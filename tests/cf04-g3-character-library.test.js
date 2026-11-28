@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newHousehold,loadHousehold,tickHousehold,getActor} from '../src/household.js';
 import {newGame,SAVE_KEY} from '../src/simulation.js';
-import {createProfile} from '../src/trait-catalog.js';
+import {createProfile,listTraits,TRAIT_CONFLICTS} from '../src/trait-catalog.js';
+import {toggleTraitDraft} from '../src/trait-picker.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {restoreCharacterLibrary,characterDirectory,proposeCharacterCreation,commitCharacterCreation,CharacterLibraryError} from '../src/character-library.js';
 import {writeV1Save,readV1Save} from '../src/qsk-09-save-safety.js';
@@ -73,4 +74,28 @@ test('strict restore rejects malformed extension and active collision; respects 
  const restored=restoreCharacterLibrary(library,advanced);
  assert.equal(restored.nextResidentSerial,71);
  assert.equal(restored.profilesById.resident_5.id,'resident_5');
+});
+
+test('combined LP02 catalog and picker persist all 24 traits through the library without changing residents',()=>{
+ let root=full(),before=JSON.stringify(root.population);
+ const legacy=[root.personality,root.otherSim.personality].map(clone);
+ for(const {id} of listTraits()){
+  const selection=toggleTraitDraft(toggleTraitDraft([],id),id==='habits.neat'||id==='habits.untidy'?'pace.patient':'habits.neat');
+  assert.equal(selection.length,2,id);
+  const personality=createProfile(selection,{likes:['books'],dislikes:['parties']});
+  const p=proposeCharacterCreation(root,{...draft(),personality},loadHousehold);
+  assert.equal(p.ok,true,p.reason+' '+id);
+  let bytes;const c=commitCharacterCreation(root,p,v=>{bytes=v;});
+  assert.equal(c.ok,true);root=loadHousehold(JSON.parse(bytes));
+  assert.deepEqual(characterDirectory(root).getUnassignedProfile(p.id).personality,personality);
+ }
+ assert.equal(characterDirectory(root).ids.length,28);
+ assert.equal(JSON.stringify(root.population),before);
+ assert.deepEqual([root.personality,root.otherSim.personality],legacy);
+ for(const [a,b] of TRAIT_CONFLICTS){
+  const personality={schema:1,traitIds:[a,b],preferences:{likes:[],dislikes:[]}};
+  assert.equal(proposeCharacterCreation(root,{...draft(),personality},loadHousehold).ok,false);
+  const corrupted=clone(root);corrupted.characterLibrary.profilesById.resident_5.personality=personality;
+  assert.throws(()=>loadHousehold(corrupted),CharacterLibraryError);
+ }
 });
