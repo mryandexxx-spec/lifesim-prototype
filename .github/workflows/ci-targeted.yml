@@ -8,6 +8,58 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  ci-lean-game-replay:
+    # Read-only pilot, not a feature or release gate. Exact historical game
+    # tree; independent benchmark of the proposed explicitly scoped iteration.
+    if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 44d912ccf780715a5f2156940de014b63aa38ae2
+          path: lean-game-replay
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm frozen LP03 game tree and explicit scope
+        run: |
+          test "$(git -C lean-game-replay rev-parse HEAD)" = 44d912ccf780715a5f2156940de014b63aa38ae2
+          test "$(git -C lean-game-replay rev-parse 'HEAD^{tree}')" = 1230c5dce6bf989811ae39d6c5da36fb8dc0dfb8
+          cp tests/ci-lean-browser-smoke.mjs lean-game-replay/tests/ci-lean-pilot-only.mjs
+      - name: Install same browser and game dependencies
+        working-directory: lean-game-replay
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install chromium
+      - name: Explicit LP03 changed Node suites and short real browser smoke
+        working-directory: lean-game-replay
+        run: |
+          SECONDS=0
+          node --check src/game.js
+          node --check src/household.js
+          node --check src/simulation.js
+          node --test tests/gc-04-09-art-market-household.test.js tests/h2b-music-dance.test.js tests/hobbies-h1.test.js tests/hobbies-h2.test.js tests/hobbies-h5.test.js tests/lp-03-b3.test.js
+          echo "CI_LEAN_C1 scoped_node_seconds=$SECONDS"
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-lean-replay-http.log 2>&1 &
+          sleep 3
+          node tests/ci-lean-pilot-only.mjs
+          echo "CI_LEAN_C1 scoped_node_and_smoke_seconds=$SECONDS"
+          echo "CI_LEAN_C1 iteration-only; historical full milestone remains separate"
+      - name: Archive short smoke replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-lean-lp03-replay
+          path: lean-game-replay/artifacts/ci-boot/
+          if-no-files-found: warn
   care-seam-parity:
     if: github.event_name == 'pull_request' && github.head_ref == 'feat/lp-01h-care-seam' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -737,7 +789,6 @@ jobs:
         id: impact
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_LEAN_DEDUP_PILOT: ${{ github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: node scripts/ci-target.mjs
       - name: QSK-05 audit actual pinned original rig clip joint matrix
         if: ${{ contains(github.event.pull_request.title, 'QSK-05') }}
