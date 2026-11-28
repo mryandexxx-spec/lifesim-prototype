@@ -325,6 +325,7 @@ test('LP03 C1 both extra IDs walk, listen, reload and complete without XP or exp
     let {root,station}=musicFixture();
     let actor=getActor(root,id);
     actor.needs.fun=45;
+    actor.skills={schema:1,xpById:{music:10}};
     const skills=clone(actor.skills),wallet=root.shop.credits;
     assert.ok(enqueueAction(root.actionQueues,id,listeningCommand(station)));
     tickHousehold(root,.1);
@@ -364,7 +365,7 @@ test('LP03 C1 only liked music in healthy spare time; manual FIFO veto',()=>{
   const {root,station}=musicFixture(),id='resident_3',actor=getActor(root,id);
   root.minutes=12*60;root.autonomy.enabled=true;actor.autonomy.enabled=true;actor.autonomy.nextAt=0;
   Object.assign(actor.needs,{energy:80,hunger:85,bladder:85,hygiene:85,social:85,fun:70});
-  actor.mind.mood.value=75;
+  actor.mind.mood.value=75;actor.mind.wish=null;
   actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:[],dislikes:['music']});
   assert.equal(startAdditionalResidentAutonomy(root,id),false);
   actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:[]});
@@ -372,4 +373,19 @@ test('LP03 C1 only liked music in healthy spare time; manual FIFO veto',()=>{
   assert.equal(startAdditionalResidentAutonomy(root,id),false);
   tickHousehold(root,.1);
   assert.equal(actor.action?.automatic,false);
+});
+
+test('LP03 C1 preferred listening is a real automatic admission for either extra identity',()=>{
+  for(const id of ['resident_3','resident_4']){
+    const {root,station}=musicFixture(),actor=getActor(root,id);
+    root.minutes=8*60;root.autonomy.enabled=true;actor.autonomy.enabled=true;actor.autonomy.nextAt=0;
+    Object.assign(actor.needs,{energy:90,hunger:90,bladder:90,hygiene:90,social:90,fun:65});
+    actor.mind.mood.value=80;actor.mind.wish=null;
+    actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:[]});
+    assert.equal(startAdditionalResidentAutonomy(root,id),true);
+    assert.equal(actor.action?.id,'music');
+    assert.equal(actor.action.automatic,true);
+    assert.equal(actor.activitySession.actorId,id);
+    assert.equal(actor.action.targetInstanceId,station.instanceId);
+  }
 });
