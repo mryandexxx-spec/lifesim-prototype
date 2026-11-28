@@ -53,6 +53,21 @@ jobs:
           node tests/ci-lean-pilot-only.mjs
           echo "CI_LEAN_C1 scoped_node_and_smoke_seconds=$SECONDS"
           echo "CI_LEAN_C1 iteration-only; historical full milestone remains separate"
+      - name: CI-LEAN C2 real mutation controls and restore
+        working-directory: lean-game-replay
+        run: |
+          cp ../scripts/ci-lean-fault-replay.mjs tests/ci-lean-fault-replay.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-lean-fault-http.log 2>&1 &
+          sleep 3
+          node tests/ci-lean-fault-replay.mjs
+          git diff --exit-code
+      - name: Archive C2 fault evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-lean-fault-replay
+          path: lean-game-replay/artifacts/ci-lean-faults/
+          if-no-files-found: warn
       - name: Archive short smoke replay evidence
         if: always()
         uses: actions/upload-artifact@v4
