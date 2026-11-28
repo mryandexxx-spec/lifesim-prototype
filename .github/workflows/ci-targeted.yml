@@ -794,6 +794,7 @@ jobs:
       lean_iteration: ${{ steps.phase.outputs.mode }}
       domain_phase: ${{ steps.phase.outputs.domain_phase }}
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
+      lp03_probes: ${{ steps.lp03_plan.outputs.probes }}
       domain_plan: ${{ steps.impact.outputs.r4_domains }}
       milestone_gate: ${{ steps.impact.outputs.milestone_gate }}
       release_gate: ${{ steps.impact.outputs.release_gate }}
@@ -864,6 +865,12 @@ jobs:
           else
             node scripts/ci-target.mjs
           fi
+      - name: Resolve affected LP-03 domain probes
+        id: lp03_plan
+        if: ${{ steps.phase.outputs.domain_phase == 'true' && steps.impact.outputs.lp03_browser == 'true' }}
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/lp03-browser-plan.mjs
       - name: R4 real archived source-tree routing replay (no game or full regression)
         if: ${{ contains(fromJSON(steps.impact.outputs.r4_domains || '[]'), 'router_replay') }}
         run: node scripts/ci-lean-r4-replay.mjs
@@ -955,18 +962,19 @@ jobs:
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
-      - name: LP-03 current affected hobby browser qualification
+      - name: LP-03 affected hobby browser qualification
         if: ${{ needs.targeted.outputs.lp03_browser == 'true' }}
+        env:
+          LP03_PROBES: ${{ needs.targeted.outputs.lp03_probes }}
         run: |
-          if [ -f tests/lp-03-c4-browser.mjs ]; then
-            node tests/lp-03-c4-browser.mjs
-          elif [ -f tests/lp-03-c3-browser.mjs ]; then
-            node tests/lp-03-c3-browser.mjs
-          elif [ -f tests/lp-03-c2-browser.mjs ]; then
-            node tests/lp-03-c2-browser.mjs
-          else
-            node tests/lp-03-b3-browser.mjs
-          fi
+          set -e
+          test -n "$LP03_PROBES"
+          for probe in $LP03_PROBES; do
+            case "$probe" in
+              tests/lp-03-d3-browser.mjs|tests/lp-03-b3-browser.mjs|tests/lp-03-c1-browser.mjs|tests/lp-03-c2-browser.mjs|tests/lp-03-c3-browser.mjs|tests/lp-03-c4-browser.mjs) node "$probe" ;;
+              *) echo "Unexpected LP03 probe $probe"; exit 1 ;;
+            esac
+          done
       - name: Archive LP-03B3 actual browser evidence
         if: ${{ always() && needs.targeted.outputs.lp03_browser == 'true' }}
         uses: actions/upload-artifact@v4
