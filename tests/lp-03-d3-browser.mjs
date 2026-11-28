@@ -10,7 +10,7 @@ import {chromium} from 'playwright';
 import {d2Seed,assignD2Tastes} from './lp-03-d2-fixture.mjs';
 import {getActor,furnitureAvailable} from '../src/household.js';
 import {optionalResidentHobbyEligible,explainAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
-import {findPath} from '../src/navigation.js';
+import {findPath,isWalkable} from '../src/navigation.js';
 import {furnitureActionApproach} from '../src/furniture-catalog.js';
 import {readingStage} from '../src/reading-journey.js';
 import {SAVE_KEY} from '../src/simulation.js';
@@ -31,6 +31,7 @@ try{
  for(const [arm,tastes] of [['original',['books','music','drawing',null]],['swapped',[null,'drawing','music','books']]]){
    const initial=assignD2Tastes(structuredClone(seed),tastes);
    initial.speed=3;initial.paused=false;
+   for(const id of ids){const a=getActor(initial,id);assert.ok(isWalkable(a.position.x,a.position.z,initial.world),'valid final-world initial position '+id);}
    const result={arm,initialMinute:initial.minutes,targetMinute:initial.minutes+100,actors:{},errors:[],samples:0,status:'OPEN'};
    report.arms.push(result);
    for(const [i,id] of ids.entries())result.actors[id]={taste:tastes[i],starts:[],completions:[],interrupted:[],eligibleSamples:0,resourceSamples:[],blocking:{}};
@@ -95,6 +96,9 @@ try{
        assert.ok(result.finalMinute>=result.targetMinute,'actual game clock did not reach bounded observation horizon');
        assert.deepEqual(result.errors,[]);
        result.status='OBSERVED';result.activeAtEnd=Object.fromEntries(active);
+       const target=arm==='original'?'resident_3':'resident_4';
+       const expected=arm==='original'?'hobby.paint.picture':'hobby.read.fiction';
+       assert.ok(result.actors[target].completions.some(e=>e.activity===expected),arm+' qualified autonomous completion '+JSON.stringify(result.actors[target]));
        await page.screenshot({path:dir+'/'+arm+'.png'});
        console.log('LP03 D3 actual mixed browser '+JSON.stringify(result));
      }

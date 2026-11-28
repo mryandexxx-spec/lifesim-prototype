@@ -891,7 +891,7 @@ import {HOBBY_SKILLS} from '../src/hobby-reading.js';
 import {preferenceAffinity} from '../src/trait-catalog.js';
 
 test('LP03 D4 exact mixed opening: isolate drawing admission from dynamic occupancy',()=>{
- const root=assignD2Tastes(loadHousehold(d2Seed(4)),['books','music','drawing',null]);
+ const root=assignD2Tastes(loadHousehold(d2Seed(4,{historicInvalidSpawn:true})),['books','music','drawing',null]);
  const id='resident_3',actor=getActor(root,id);
  const easel=resolveActionFurniture(root.world,'paint');
  assert.ok(easel);
@@ -947,7 +947,7 @@ test('LP03 D4 exact mixed opening: isolate drawing admission from dynamic occupa
 test('LP03 D4 compare actual extra reading and practice opening at fine vs coarse tick',()=>{
  const outcomes=[];
  for(const dt of [.3,10])for(const [arm,tastes] of [['original',['books','music','drawing',null]],['swapped',[null,'drawing','music','books']]]){
-   const root=assignD2Tastes(loadHousehold(d2Seed(4)),tastes);
+   const root=assignD2Tastes(loadHousehold(d2Seed(4,{historicInvalidSpawn:true})),tastes);
    const id=arm==='original'?'resident_3':'resident_4',a=getActor(root,id),start=root.minutes;
    const lane=arm==='original'?d1Lanes[3]:d1Lanes[0];
    const cash=root.shop.credits,observations=[],seen=new Set();let active=null,starts=0,completions=0,interruptions=0;
@@ -982,7 +982,7 @@ test('LP03 D4 compare actual extra reading and practice opening at fine vs coars
 
 
 test('LP03 D5 first live tick: distinguish invalid fixture spawn from persistent occupied easel',()=>{
- const seed=d2Seed(4),id='resident_3',peer='resident_4';
+ const seed=d2Seed(4,{historicInvalidSpawn:true}),id='resident_3',peer='resident_4';
  const arm=['books','music','drawing',null];
  const init=()=>assignD2Tastes(loadHousehold(clone(seed)),arm);
  const original=init(),easel=resolveActionFurniture(original.world,'paint');
@@ -1000,6 +1000,10 @@ test('LP03 D5 first live tick: distinguish invalid fixture spawn from persistent
  const before=structuredClone(describe(original));
  tickHousehold(original,.3);
  const after=structuredClone(describe(original));
+ assert.equal(before.positions[peer].walkable,false);
+ assert.equal(before.goalClear,true);
+ assert.equal(after.positions[peer].walkable,true);
+ assert.equal(after.goalClear,false);
  const corrected=init(),b=getActor(corrected,peer),from={...b.position};
  // A fixture is only valid if all residents start on the final furnished
  // world, clear of each other and the authored hobby approach. This is
@@ -1029,7 +1033,31 @@ test('LP03 D5 first live tick: distinguish invalid fixture spawn from persistent
  console.log('LP03 D5 first tick '+JSON.stringify({before,after,from,to,correctedBefore,first,started,used,completed,xp:a.skills?.xpById?.painting??0,finalEvent:a.event,finalPosition:a.position}));
  assert.equal(corrected.shop.credits,cash);
  assert.deepEqual(a.createdWorks??[],works);
- if(completed){assert.ok(started&&used);assert.equal(a.skills.xpById.painting,40.5);}
- // Qualification of the suspected fixture mechanism is explicit in the
- // report; no gameplay success is claimed if the counterfactual fails.
+ assert.ok(started&&used&&completed,'valid initial placement resolves the demonstrated block');
+ assert.equal(a.skills.xpById.painting,40.5);
+});
+
+
+test('LP03 D6 qualified final-world opening completes liked extra practice and reading without manual intervention',()=>{
+ for(const [arm,tastes,id,lane] of [
+   ['original',['books','music','drawing',null],'resident_3',d1Lanes[3]],
+   ['swapped',[null,'drawing','music','books'],'resident_4',d1Lanes[0]]
+ ]){
+   const root=assignD2Tastes(loadHousehold(d2Seed(4)),tastes);
+   const a=getActor(root,id),cash=root.shop.credits,works=clone(a.createdWorks??[]);
+   let started=false,used=false,completed=false;
+   for(let i=0;i<334;i++){
+     tickHousehold(root,.3);
+     if(a.action?.activityId===lane.activity){
+       started=true;assert.equal(a.action.automatic,true);assert.equal(a.activitySession.actorId,id);
+       if(a.action.phase==='using'&&a.activitySession.elapsed>0)used=true;
+     }
+     if(!a.action&&a.event===lane.event){completed=true;break;}
+   }
+   const xp=a.skills?.xpById?.[lane.skill]??0;
+   console.log('LP03 D6 valid opening '+JSON.stringify({arm,id,started,used,completed,xp,minutes:root.minutes,event:a.event,position:a.position}));
+   assert.ok(started&&used&&completed,arm+' fine natural extra completion');
+   assert.equal(xp,lane.xp);assert.equal(root.shop.credits,cash);
+   assert.deepEqual(a.createdWorks??[],works);
+ }
 });

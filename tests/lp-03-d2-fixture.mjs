@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import {newGame} from '../src/simulation.js';
 import {newHousehold,loadHousehold,getActor,enableArtMarketPilot} from '../src/household.js';
-import {nearestWalkable,findPath} from '../src/navigation.js';
-import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
+import {nearestWalkable,findPath,isWalkable,ACTOR_RADIUS} from '../src/navigation.js';
+import {residentIdsForSimulation,residentCollisionFree} from '../src/resident-activity-runtime.js';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 import {furnitureActionApproach} from '../src/furniture-catalog.js';
 import {chooseReadingSeat} from '../src/reading-journey.js';
@@ -39,7 +39,7 @@ export function withPopulation({fourthAtHome=true}={}){
   return loadHousehold(clone(root));
 }
 
-export function d2Seed(n){
+export function d2Seed(n,{historicInvalidSpawn=false}={}){
  const {root,items}=bothHobbies();
  if(n===4)root.population=clone(withPopulation().population);
  const ids=residentIdsForSimulation(root);
@@ -64,6 +64,33 @@ export function d2Seed(n){
  root.world.furniture=placed.world;root.shop=placed.shop;
  assert.ok(enableArtMarketPilot(root));
  let seed=loadHousehold(clone(root));
+ // Qualify spawn points against the FINAL purchased world, not the
+ // unfurnished starting room. Preserve the historic invalid fixture only
+ // for the explicit D4/D5 causal regression, never for qualification.
+ if(!historicInvalidSpawn){
+   const shelf=furnitureActionApproach(seed.world,'hobby',items.books);
+   const easel=furnitureActionApproach(seed.world,'paint',placed.instanceId);
+   assert.ok(shelf&&easel);
+   const approaches=[shelf,easel];
+   const clearance=p=>approaches.every(q=>Math.hypot(p.x-q.x,p.z-q.z)>ACTOR_RADIUS*2+.3);
+   for(const id of ids){
+     const a=getActor(seed,id),from={...a.position};
+     const valid=p=>isWalkable(p.x,p.z,seed.world)&&residentCollisionFree(seed,id,p)&&clearance(p)&&
+       Boolean(findPath(p,shelf,seed.world)&&findPath(p,easel,seed.world)&&chooseMusicListeningSpot(seed.world,p,items.music));
+     if(valid(from))continue;
+     const origin=nearestWalkable(from,seed.world),candidates=[origin];
+     for(let radius=.55;radius<=3.3;radius+=.55)for(let k=0;k<16;k++){
+       const angle=k*Math.PI/8;candidates.push({x:origin.x+radius*Math.cos(angle),z:origin.z+radius*Math.sin(angle)});
+     }
+     const to=candidates.find(p=>valid(p)&&findPath(origin,p,seed.world));
+     assert.ok(to,'final-world valid spawn '+id);
+     a.position={...to};
+   }
+   for(const id of ids){
+     const a=getActor(seed,id);
+     assert.ok(isWalkable(a.position.x,a.position.z,seed.world)&&residentCollisionFree(seed,id,a.position)&&clearance(a.position),'qualified spawn '+id);
+   }
+ }
  seed.calendar.anchorConfirmed=true;
  seed.autonomy.enabled=true;seed.otherSim.autonomy.enabled=true;
  for(const id of ids){
