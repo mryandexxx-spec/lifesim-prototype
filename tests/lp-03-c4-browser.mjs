@@ -15,7 +15,7 @@ const root=newHousehold('2026-11-28');
 root.paused=true;root.speed=3;root.autonomy.enabled=false;root.otherSim.autonomy.enabled=false;
 const placed=findMarketPlacement(root.world.furniture,root.shop,'easel.starter');
 assert.ok(placed);
-const bought=buyMarketItem(root.world.furniture,root.shop,'bookcase.starter',placed);
+const bought=buyMarketItem(root.world.furniture,root.shop,'easel.starter',placed);
 assert.ok(bought.ok);root.world.furniture=bought.world;root.shop=bought.shop;
 const target=bought.instanceId;
 function resident(id,name,x,z){
