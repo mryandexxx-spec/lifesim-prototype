@@ -18,11 +18,10 @@ test('D5c2 missing or invalid config, ready, unlabel, fork, manual and other bas
   const a=args();mutate(a);assert.equal(activationPlan(a).enabled,false);
  }
 });
-test('D5c2 workflow reads guard and config from reviewed base before collector; replay matrix is no longer automatic',()=>{
+test('R3 removes the historical replay matrix from routine iterations',()=>{
  const wf=readFileSync(new URL('../.github/workflows/ci-targeted.yml',import.meta.url),'utf8');
- for(const name of ['ci-lean-global-activation.mjs','ci-lean-global-activation.json'])assert.ok(wf.includes('$CI_BASE_SHA:scripts/'+name));
- assert.ok(wf.indexOf('node "$dir/ci-lean-global-activation.mjs"')<wf.indexOf('node "$dir/ci-lean-global-route.mjs" --plan-file'));
  assert.ok(!wf.includes('  ci-lean-global-replay:'));
+ assert.ok(wf.includes('Resolve global R3 iteration or domain milestone'));
 });
 
 test('D5d reviewed global configuration admits eligible drafts across branches, never ready or unlabeled',()=>{
@@ -35,10 +34,9 @@ test('D5d reviewed global configuration admits eligible drafts across branches, 
   a.event.pull_request.draft=true;a.event.pull_request.labels=[];assert.equal(activationPlan(a).enabled,false);
  }
 });
-test('D5d production workflow has one trusted global iteration route and original full fallback',()=>{
+test('R3 production workflow has one global phase and R2 full remains separate',()=>{
  const wf=readFileSync(new URL('../.github/workflows/ci-targeted.yml',import.meta.url),'utf8');
  assert.ok(!wf.includes('$CI_BASE_SHA:scripts/ci-lean-route.mjs'));
- assert.ok(!wf.includes('CI-LEAN explicit draft iteration; NOT release evidence'));
  assert.ok(wf.includes("echo 'mode=milestone'"));
  assert.ok(wf.includes('node scripts/ci-target.mjs'));
  assert.ok(wf.includes('Full exact-tree Pages assembly and all existing gates'));

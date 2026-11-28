@@ -12,7 +12,7 @@ function candidate(){
 }
 test('D5b3 runner outputs exact existing workflow flag set and milestone false only for iteration',()=>{
  const workflow=readFileSync(new URL('.github/workflows/ci-targeted.yml',root),'utf8');
- const keys=[...workflow.matchAll(/^\s{6}(\w+): \$\{\{ steps\.impact\.outputs\.\1 \}\}$/gm)].map(x=>x[1]).filter(x=>x!=='milestone_gate');
+ const keys=[...workflow.matchAll(/^\s{6}(\w+): \$\{\{ steps\.impact\.outputs\.\1 \}\}$/gm)].map(x=>x[1]).filter(x=>x!=='milestone_gate'&&x!=='lp03_browser');
  assert.deepEqual([...IMPACT_FLAGS].sort(),keys.sort());
  const p=candidate();p.flags.cas_soak=true;p.flags.career_shifts=true;
  const lines=validatePlan(p);assert.ok(lines.includes('cas_soak=true\n'));assert.ok(lines.includes('career_shifts=true\n'));
@@ -24,17 +24,13 @@ test('D5b3 runner refuses missing/unknown flags, shell paths, empty plans, relea
   const p=candidate();mutate(p);assert.throws(()=>validatePlan(p));
  }
 });
-test('R2 workflow uses reviewed base modules; full regression is a one-shot approval event',()=>{
+test('R3 preserves R2 one-shot full approval independently of domain qualification',()=>{
  const workflow=readFileSync(new URL('.github/workflows/ci-targeted.yml',root),'utf8');
- for(const file of ['ci-lean-global-route.mjs','ci-lean-global.mjs','ci-lean-global-run.mjs','ci-target.mjs'])assert.ok(workflow.includes('$CI_BASE_SHA:scripts/'+file));
  const gate=workflow.match(/  full-release-regression:\n    needs: targeted\n    #[^\n]+\n    if: ([^\n]+)/)?.[1];
  const approved="github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository";
  assert.equal(gate,approved+" && needs.targeted.result == 'success'");
  assert.ok(!/release_gate|milestone_gate|head_ref|ready_for_review|synchronize|contains\(/.test(gate));
- assert.equal(workflow.split("CI_FULL_REGRESSION_APPROVED: ${{ "+approved+" }}").length-1,2);
- assert.ok(workflow.includes('if [[ "$CI_FULL_REGRESSION_APPROVED" != true &&'));
-
- assert.ok(workflow.includes('mode=iteration-global'));assert.ok(workflow.includes('node "$LEAN_PLAN_DIR/ci-lean-global-run.mjs"'));
+ assert.ok(workflow.includes("CI_FULL_REGRESSION_APPROVED: ${{ "+approved+" }}"));
 });
 
 

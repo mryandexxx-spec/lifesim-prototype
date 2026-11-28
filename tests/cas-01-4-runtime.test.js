@@ -389,3 +389,19 @@ test('LP03 C1 preferred listening is a real automatic admission for either extra
     assert.equal(actor.action.targetInstanceId,station.instanceId);
   }
 });
+
+
+test('LP03 C1 care, paused household and nonresident veto optional music',()=>{
+ for(const kind of ['care','pause','absence']){
+  const {root}=musicFixture(),id='resident_3',actor=getActor(root,id);
+  root.minutes=8*60;root.autonomy.enabled=true;actor.autonomy.enabled=true;actor.autonomy.nextAt=0;
+  Object.assign(actor.needs,{energy:90,hunger:90,bladder:90,hygiene:90,social:90,fun:65});
+  actor.mind.mood.value=80;actor.mind.wish=null;
+  actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:[]});
+  if(kind==='care')actor.needs.hunger=10;
+  if(kind==='pause')root.paused=true;
+  if(kind==='absence')root.population.linksByResident[id].dwellingId='dwelling_2';
+  startAdditionalResidentAutonomy(root,id);
+  assert.notEqual(actor.action?.id,'music',kind);assert.equal(actor.activitySession??null,null,kind);
+ }
+});

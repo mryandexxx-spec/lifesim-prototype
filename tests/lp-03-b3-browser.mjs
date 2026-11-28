@@ -53,3 +53,6 @@ try{
  writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));
  await browser.close();
 }
+
+// Preserve B3 qualification and run the new C1 evidence in the same domain gate.
+await import('./lp-03-c1-browser.mjs');
