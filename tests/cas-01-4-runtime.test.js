@@ -698,3 +698,181 @@ for(const lane of d1Lanes)test('LP03 D1 matched taste and completed '+lane.activ
  }
  console.log('LP03 D1 matched '+JSON.stringify({activity:lane.activity,rows}));
 });
+
+
+// LP03-D2: paired long-horizon HEADLESS diagnostic, not full game autoplay.
+// Same-world profiles swapped across identities; no manual need resets after
+// start. Native additional-resident executor; legacy care/optional decisions
+// use canonical APIs with modeled A* arrival and work portals (GC03 precedent).
+// Social renderer, gardening/pool priority and frame idle timers are not
+// reproduced. Coarse 10-minute observations are not exact event durations.
+import {bothHobbies,profile as matchedProfile} from './lp-03-b3-fixture.mjs';
+import {bedDestinationFor,residentAutonomousChoice} from '../src/household.js';
+import {optionalResidentHobbyEligible} from '../src/resident-activity-runtime.js';
+import {acceptCareerOffer} from '../src/career-job-board.js';
+import {arriveCareerPortal,finishCareerReturn,residentUnavailableForHome} from '../src/career-work.js';
+import {nextCareerShift} from '../src/career-scheduler.js';
+import {chooseMusicListeningSpot} from '../src/music-listening.js';
+import {householdBillView,payHouseholdBill} from '../src/household-bills.js';
+
+const d2count=(map,key,n=1)=>map[key]=(map[key]||0)+n;
+const d2Activities=new Map(d1Lanes.map(l=>[l.activity,l]));
+function d2Seed(n){
+ const {root,items}=bothHobbies();
+ if(n===4)root.population=clone(withPopulation().population);
+ const ids=residentIdsForSimulation(root);
+ const first=findMarketPlacement(root.world.furniture,root.shop,'easel.starter');
+ const poses=[first,...[6.4,8.4,10.5,12.2,0,-1.5,2.8].flatMap(x=>
+   [-2.3,0,2.3,3.5].flatMap(z=>[0,90,180,270].map(yaw=>({x,z,yaw}))))].filter(Boolean);
+ let placed=null;
+ for(const pose of poses){
+   const tx=buyMarketItem(root.world.furniture,root.shop,'easel.starter',pose);
+   if(!tx.ok)continue;
+   const trial=loadHousehold(clone({...root,world:{...root.world,furniture:tx.world},shop:tx.shop}));
+   const shelf=furnitureActionApproach(trial.world,'hobby',items.books);
+   const easel=furnitureActionApproach(trial.world,'paint',tx.instanceId);
+   if(ids.every(id=>{
+     const a=getActor(trial,id);
+     return shelf&&easel&&findPath(a.position,shelf,trial.world)&&
+       findPath(a.position,easel,trial.world)&&chooseReadingSeat(trial,id,items.books)&&
+       chooseMusicListeningSpot(trial.world,a.position,items.music);
+   })){placed=tx;break;}
+ }
+ assert.ok(placed,'three-hobby common layout '+n);
+ root.world.furniture=placed.world;root.shop=placed.shop;
+ assert.ok(enableArtMarketPilot(root));
+ let seed=loadHousehold(clone(root));
+ seed.calendar.anchorConfirmed=true;
+ seed.autonomy.enabled=true;seed.otherSim.autonomy.enabled=true;
+ for(const id of ids){
+   const a=getActor(seed,id);a.autonomy.enabled=true;a.autonomy.nextAt=0;a.mind.wish=null;
+   a.personality=matchedProfile([]);a.skills={schema:1,xpById:{}};
+   Object.assign(a.needs,{energy:90,hunger:90,bladder:90,hygiene:90,social:90,fun:65});
+   a.mind.mood.value=80;
+ }
+ // One day worker in both populations; an additional night worker in four.
+ for(const [id,job] of [['alex','business-center'],...(n===4?[['resident_4','civic-service']]:[])]){
+   const offer=acceptCareerOffer(seed,id,job);assert.ok(offer.ok,offer.reason);seed.careerSystem=offer.careerSystem;
+ }
+ return clone(seed);
+}
+function d2Arrival(root,id,metrics){
+ const a=getActor(root,id),act=a.action;
+ if(!act||act.phase!=='walking'||(act.id==='hobby'&&!readingRouteId(act)))return;
+ const goal=act.id==='music'?act.musicSpot:act.id==='bed'?bedDestinationFor(root,id,act.targetInstanceId):
+   (act.id==='hobby'&&readingStage(act)==='toSeat')||(act.id==='tv'&&act.watchSeatInstanceId)?
+     furnitureActionApproach(root.world,'sofa',act.readingSeatInstanceId??act.watchSeatInstanceId):
+     furnitureActionApproach(root.world,act.id,act.targetInstanceId);
+ if(!goal||!findPath(a.position,goal,root.world)){metrics.routeFailures++;return;}
+ a.position={...goal};
+ if(act.id==='hobby')assert.ok(arriveReadingJourney(act));else arrive(a);
+}
+function d2Run(seed,tastes,arm){
+ let root=loadHousehold(clone(seed));
+ const ids=residentIdsForSimulation(root),dt=10,start=root.minutes;
+ const metrics=Object.fromEntries(ids.map((id,i)=>{
+   const a=getActor(root,id),taste=tastes[i];a.personality=matchedProfile(taste?[taste]:[],
+     taste?['books','music','drawing'].filter(x=>x!==taste):['books','music','drawing']);
+   return [id,{taste,eligibleSamples:0,starts:{},completions:{},interrupted:{},criticalMinutes:{},
+     repeatCompletions:0,routeFailures:0,lastCompleted:null,workVetoViolations:0}];
+ }));
+ const observed=new Set(),active=new Map(),receipts=new Set(root.financialHistory.entries.map(e=>e.id));
+ let wallet=root.shop.credits;
+ const snapshot=day=>({day,arm,persons:ids.length,wallet:root.shop.credits,
+   metrics:clone(metrics),actors:ids.map(id=>({id,needs:clone(getActor(root,id).needs),
+     xp:clone(getActor(root,id).skills?.xpById??{}),career:root.careerSystem.byResident[id]?
+       {worked:root.careerSystem.byResident[id].workedShifts,missed:root.careerSystem.byResident[id].missedShifts,
+        late:root.careerSystem.byResident[id].lateShifts}:null})),receipts:receipts.size});
+ function observe(){
+   for(const id of ids){
+     const a=getActor(root,id),m=metrics[id],s=a.activitySession,lane=d2Activities.get(a.action?.activityId);
+     const previous=active.get(id);
+     if(previous&&previous.session!==s?.sessionId){
+       if(!a.action&&a.event===previous.lane.event&&previous.used){
+         d2count(m.completions,previous.lane.activity);
+         if(m.lastCompleted===previous.lane.activity)m.repeatCompletions++;
+         m.lastCompleted=previous.lane.activity;
+       }else d2count(m.interrupted,previous.lane.activity);
+       active.delete(id);
+     }
+     if(!lane||!s)continue;
+     assert.equal(s.actorId,id,'session owner');
+     assert.equal(a.action.automatic,true,'no manual hobby in workload');
+     assert.equal(lane.tag,m.taste,'unliked autonomous hobby');
+     if(!active.has(id)){
+       assert.ok(!observed.has(s.sessionId),'duplicate session start');observed.add(s.sessionId);
+       active.set(id,{session:s.sessionId,lane,used:false});
+       d2count(m.starts,lane.activity);
+       assert.equal(pendingActions(root.actionQueues,id).length,0);
+       assert.equal(residentUnavailableForHome(root,id),false);
+       const contract=root.careerSystem.byResident[id];
+       const shift=contract&&nextCareerShift(root.calendar,contract,Math.max(0,root.minutes-.001));
+       if(shift&&shift.start-root.minutes<120)m.workVetoViolations++;
+       assert.equal(m.workVetoViolations,0,'hobby admission within work buffer');
+       if(lane.tag==='drawing')assert.equal(a.action.paintMode??'practice','practice');
+     }
+     if(a.action.phase==='using'&&s.elapsed>0)active.get(id).used=true;
+   }
+ }
+ const checkpoints=[];
+ for(let elapsed=0;elapsed<30*1440;elapsed+=dt){
+   // Matching owner-policy bill settlement, not a hobby intervention.
+   if(elapsed%1440===0){
+     const bill=householdBillView(root);if(bill.canPay){const r=payHouseholdBill(root);
+       assert.ok(r.ok,r.reason);Object.assign(root,{shop:r.shop,financialHistory:r.financialHistory,householdBills:r.householdBills});}
+   }
+   for(const id of ids.slice(0,2)){
+     const shift=root.careerSystem.byResident[id]?.currentShift;
+     if(shift?.phase==='departing')arriveCareerPortal(root,id,root.minutes);
+     if(shift?.phase==='returning')finishCareerReturn(root,id);
+     const a=getActor(root,id);
+     if(a.action||residentUnavailableForHome(root,id))continue;
+     const care=residentAutonomousChoice(root,id);
+     if(care&&['bed','fridge','shower','toilet','sofa','tv','wash'].includes(care))
+       chooseResidentAction(root,care,true,id);
+     else if(!care)d1Start(root,id);
+   }
+   observe();
+   for(const id of ids){
+     const a=getActor(root,id),m=metrics[id];
+     if(!a.action&&!residentUnavailableForHome(root,id)&&
+       optionalResidentHobbyEligible(root,id,a))m.eligibleSamples++;
+     for(const [need,v] of Object.entries(a.needs))if(typeof v==='number'){
+       assert.ok(Number.isFinite(v)&&v>=0&&v<=100);
+       if(v<25)d2count(m.criticalMinutes,need,dt);
+     }
+   }
+   const at=root.minutes;
+   tickHousehold(root,dt);
+   assert.equal(root.minutes,at+dt);
+   for(const id of ids.slice(0,2))if(!residentUnavailableForHome(root,id))d2Arrival(root,id,metrics[id]);
+   observe();
+   const journal=root.financialHistory.entries;
+   assert.equal(new Set(journal.map(e=>e.id)).size,journal.length);
+   let delta=0;
+   for(const e of journal)if(!receipts.has(e.id)){receipts.add(e.id);delta+=e.delta;
+     assert.ok(!['art-sale','art-material'].includes(e.kind),'unsolicited art transaction');}
+   assert.equal(root.shop.credits,wallet+delta,'unreconciled wallet');wallet=root.shop.credits;
+   assert.ok(wallet>=0);
+   for(const id of ids)assert.equal((getActor(root,id).createdWorks??[]).length,0,'practice created saleable work');
+   if((elapsed+dt)%1440===0){
+     const day=(elapsed+dt)/1440;
+     const saved=clone(root);root=loadHousehold(saved);
+     assert.equal(root.shop.credits,wallet);assert.equal(root.version,1);
+     assert.deepEqual(root.careerSystem.settlementIds,saved.careerSystem.settlementIds);
+     assert.deepEqual(residentIdsForSimulation(root),ids);
+     if(day===7||day===30){const record=snapshot(day);checkpoints.push(record);
+       console.log('LP03 D2 checkpoint '+JSON.stringify(record));}
+   }
+ }
+ assert.equal(root.minutes,start+30*1440);
+ return checkpoints;
+}
+for(const n of [2,4])test('LP03 D2 paired 7/30-day modeled workload '+n+' residents',()=>{
+ const seed=d2Seed(n),tastes=n===2?['books','music']:['books','music','drawing',null];
+ const a=d2Run(seed,tastes,'original'),b=d2Run(seed,[...tastes].reverse(),'swapped');
+ assert.equal(a.length,2);assert.equal(b.length,2);
+ // Exposure and frequency are diagnostic, not forced equal or silently
+ // promoted to a PASS if a profile never receives an eligible window.
+ console.log('LP03 D2 paired summary '+JSON.stringify({n,a,b}));
+});
