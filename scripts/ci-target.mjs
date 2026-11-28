@@ -14,7 +14,7 @@ const isUI=f=>f==='src/qsk-11-task-labels.js'||f==='src/qsk-11-toast-ui.js'||f==
   /^tests\/.*browser.*\.mjs$/.test(f);
 const normalize=f=>f.replace(/\\/g,'/').replace(/^\.\//,'');
 
-export function planChanges(files,root=ROOT){
+export function planChanges(files,root=ROOT,{iteration=false}={}){
   const changed=[...new Set(files.map(normalize))].sort();
   const docsOnly=f=>f==='README.md'||f.startsWith('docs/')||/^[^/]+\.md$/i.test(f);
   const relevant=changed.some(f=>!docsOnly(f));
@@ -22,6 +22,7 @@ export function planChanges(files,root=ROOT){
   const allTests=readdirSync(path.join(root,'tests')).filter(f=>f.endsWith('.test.js')).map(f=>'tests/'+f);
   const selected=new Set(CORE);
   const changedSrc=changed.filter(f=>f.startsWith('src/')&&/\.(?:js|mjs)$/.test(f));
+  const changedModules=iteration?changed.filter(f=>/^(?:src|scripts|tests)\//.test(f)&&/\.(?:js|mjs)$/.test(f)):changedSrc;
   for(const f of changed)if(allTests.includes(f))selected.add(f);
   const importsCache=new Map();
   const textCache=new Map();
@@ -49,7 +50,8 @@ export function planChanges(files,root=ROOT){
   function closure(file,seen=new Set()){
     if(seen.has(file))return seen;
     seen.add(file);
-    for(const dependency of importsOf(file))closure(dependency,seen);
+    // Iteration traverses test helpers, but does not fan out through every production import.
+    if(!iteration||!file.startsWith('src/'))for(const dependency of importsOf(file))closure(dependency,seen);
     return seen;
   }
   const covered=new Set();
@@ -58,19 +60,19 @@ export function planChanges(files,root=ROOT){
     // Legacy tests also read live source as text or run it through VM. Retain
     // exact literal source references in every transitive test helper.
     for(const dep of deps){
-      if(!changedSrc.length)break;
+      if(!changedModules.length)break;
       if(!/^(?:tests|scripts)\//.test(dep)||!existsSync(path.join(root,dep)))continue;
       const source=sourceText(dep);
-      for(const changedPath of changedSrc){
+      for(const changedPath of changedModules){
         if(source.includes(changedPath)||deps.has(changedPath)){
           covered.add(changedPath);selected.add(file);
         }
       }
       // Opaque readers may assemble paths dynamically. When not statically
       // attributable, keep the suite in the conservative reader union.
-      if(changedSrc.length&&/\b(?:readFileSync|readFile|createReadStream|runInNewContext|runInContext|vm\.Script)\b/.test(source)&&!/(?:src\/)[\w.-]+\.(?:js|mjs)/.test(source))selected.add(file);
+      if(!iteration&&changedSrc.length&&/\b(?:readFileSync|readFile|createReadStream|runInNewContext|runInContext|vm\.Script)\b/.test(source)&&!/(?:src\/)[\w.-]+\.(?:js|mjs)/.test(source))selected.add(file);
     }
-    if(changedSrc.some(source=>deps.has(source)))selected.add(file);
+    if(changedModules.some(source=>deps.has(source)))selected.add(file);
     for(const source of changedSrc){
       const stem=path.posix.basename(source).replace(/\.m?js$/,'').replace(/-(?:ui|visual|engine|runtime|state|core)$/,'');
       if(stem.length>=5&&file.toLowerCase().includes(stem.toLowerCase()))selected.add(file);
@@ -114,7 +116,7 @@ export function planChanges(files,root=ROOT){
     for(const name of names)if(allTests.includes(name))selected.add(name);
   // Structural game.js extraction can invalidate any legacy source contract.
   // Run every Node suite before merging this boundary, not only imported modules.
-  if(changed.some(f=>f==='src/qsk-11-home-menu.js'||f==='src/qsk-11-tour-ui.js'||f==='src/qsk-11-time-ui.js'||f==='tests/pf-01.test.js'))for(const file of allTests)selected.add(file);
+  if(!iteration&&changed.some(f=>f==='src/qsk-11-home-menu.js'||f==='src/qsk-11-tour-ui.js'||f==='src/qsk-11-time-ui.js'||f==='tests/pf-01.test.js'))for(const file of allTests)selected.add(file);
   // Full release gate uses generated assets, not the pre-generation subset.
   // Shared/unknown source and any deployment/build boundary fail closed.
   const release_gate=changed.some(f=>!docsOnly(f)&&(
@@ -161,7 +163,7 @@ export function planChanges(files,root=ROOT){
   const cas_baseline=changed.includes('tests/cas-00-browser-baseline.mjs');
   const career_shifts=changed.some(f=>
     /^(?:src\/career-rank-schedules\.js|tests\/career-shifts-r1-browser-smoke\.mjs)$/.test(f));
-  return {tests,release_gate,cas_inventory,cas_baseline,browser:changed.some(isUI)||qsk_02||cas_hud||cas_c3||career_shifts||phone_platform||fandom_tv||fandom_phone||fandom_r2a||fandom_r2b||fandom_r2c||cas_soak,qsk_02,micro_ux,load_truth,fridge_ux,grill_r1,career_shifts,phone_platform,
+  return {tests,release_gate,cas_inventory,cas_baseline,browser:(iteration&&changedSrc.length>0)||changed.some(isUI)||qsk_02||cas_hud||cas_c3||career_shifts||phone_platform||fandom_tv||fandom_phone||fandom_r2a||fandom_r2b||fandom_r2c||cas_soak,qsk_02,micro_ux,load_truth,fridge_ux,grill_r1,career_shifts,phone_platform,
     fandom_tv,fandom_phone,fandom_r2a,fandom_r2b,fandom_r2c,
     cas_modular,cas_alex,cas_styles,cas_cc0,cas_c3,e5:changed.includes('tests/lot-e5-browser-smoke.mjs'),
     integration_qa:changed.includes('tests/life-integration-qa-browser.mjs'),cas_hud,cas_soak,changed};
@@ -180,7 +182,9 @@ function main(){
   const base=process.env.CI_BASE_SHA||execFileSync('git',['rev-parse','HEAD^'],{encoding:'utf8'}).trim();
   const buffer=execFileSync('git',['diff','--name-only','-z',base+'...HEAD'],{encoding:'buffer'});
   const changed=buffer.toString('utf8').split('\0').filter(Boolean);
-  const plan=planChanges(changed);
+  const iteration=process.env.CI_R3_ITERATION==='true';
+  const plan=planChanges(changed,ROOT,{iteration});
+  console.log('CI-LEAN R3 phase:',iteration?'direct iteration; transitive and extended QA deferred':'domain milestone; dependency-aware qualification');
   console.log('CI changed files:',JSON.stringify(plan.changed));
   for(const file of plan.changed.filter(f=>/\.(?:js|mjs)$/.test(f)&&/^(?:src|tests|scripts)\//.test(f))){
     if(!existsSync(path.join(ROOT,file)))continue;
@@ -227,6 +231,7 @@ function main(){
     'cas_inventory='+(plan.cas_inventory?'true':'false')+'\n'+'cas_baseline='+(plan.cas_baseline?'true':'false')+'\n'+'cas_hud='+(plan.cas_hud?'true':'false')+'\n'+
     'cas_soak='+(plan.cas_soak?'true':'false')+'\n'+'cas_modular='+(plan.cas_modular?'true':'false')+'\n'+'cas_alex='+(plan.cas_alex?'true':'false')+'\n'+'cas_styles='+(plan.cas_styles?'true':'false')+'\n'+'cas_cc0='+(plan.cas_cc0?'true':'false')+'\n'+'cas_c3='+(plan.cas_c3?'true':'false')+'\n'+'e5='+(plan.e5?'true':'false')+'\n'+'integration_qa='+(plan.integration_qa?'true':'false')+'\n'+
     'qsk_02='+(plan.qsk_02?'true':'false')+'\n'+
+    'lp03_browser='+changed.some(f=>/^tests\/lp-03-.*(?:browser|fixture)\.mjs$/.test(f))+'\n'+
     'micro_ux='+(plan.micro_ux?'true':'false')+'\n'+
     'load_truth='+(plan.load_truth?'true':'false')+'\n'+
     'fridge_ux='+(plan.fridge_ux?'true':'false')+'\n'+

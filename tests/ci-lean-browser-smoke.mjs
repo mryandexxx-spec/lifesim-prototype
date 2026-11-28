@@ -55,7 +55,7 @@ try{
   assert.equal(after.version,1);assert.equal(after.shop.credits,before.shop.credits);
   assert.equal(after.minutes,before.minutes);
   assert.deepEqual(errors,[]);
-  console.log('CI-LEAN B1 measured smoke',JSON.stringify({seconds:(performance.now()-started)/1000,boot:true,touch:true,hud:true,reload:true,errors}));
+  console.log('CI-LEAN R3 measured smoke',JSON.stringify({seconds:(performance.now()-started)/1000,boot:true,touch:true,hud:true,reload:true,errors}));
   mkdirSync('artifacts/ci-boot',{recursive:true});
   await page.screenshot({path:'artifacts/ci-boot/ci-lean-390x844.png'});
   await context.close();
