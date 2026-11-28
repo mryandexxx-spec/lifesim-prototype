@@ -45,15 +45,22 @@ try{
  assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);
  const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
  const record=async(label,id)=>{const s=await state(),a=s.population.residentsById[id].actor;report.events.push({label,id,minutes:s.minutes,action:a.action,session:a.activitySession,position:a.position,fun:a.needs.fun,skills:a.skills,credits:s.shop.credits});return a;};
+ // v1 loading intentionally resumes time; use the actual pause control.
+ const pause=page.locator('#pause-btn');
+ assert.equal(await pause.getAttribute('aria-label'),'Пауза');
+ await pause.tap();
+ assert.equal(await pause.getAttribute('aria-label'),'Продолжить');
+ await page.locator('#pick-resident_3').tap(); // selection persists the paused root
  const before=await state();assert.equal(before.paused,true);
  const panel=page.locator('#cas-resident-details');
  // Pause holds both actual touch commands in their addressed, persistent FIFO.
  for(const id of ['resident_3','resident_4']){
    await page.locator('#pick-'+id).tap();await panel.waitFor({state:'visible'});
    await panel.getByLabel('Стиль музыки').selectOption(MUSIC_CONTENT_IDS[0]);
-   await panel.getByRole('button',{name:'Слушать музыку',exact:true}).tap();
-   await page.waitForFunction(({key,id,target})=>JSON.parse(localStorage.getItem(key)).actionQueues.byResident[id].pending?.some?.(c=>c.activityId==='hobby.listen.music'&&c.targetInstanceId===target)||JSON.stringify(JSON.parse(localStorage.getItem(key)).actionQueues.byResident[id]).includes(target),{key:SAVE_KEY,id,target},{timeout:10000});
+   await panel.getByRole('button',{name:'Слушать музыку · доступно',exact:true}).tap();
+   await page.waitForFunction(({key,id,target})=>JSON.parse(localStorage.getItem(key)).actionQueues.byResident[id].some(c=>c.activityId==='hobby.listen.music'&&c.targetInstanceId===target),{key:SAVE_KEY,id,target},{timeout:10000});
    assert.equal((await record('queued-paused',id)).action,null);
+   assert.equal((await state()).paused,true);
  }
  await page.screenshot({path:dir+'/queued.png'});
  await page.locator('#pause-btn').tap();
