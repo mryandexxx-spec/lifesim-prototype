@@ -1101,3 +1101,79 @@ for(const lane of d1Lanes)test('LP04 B manual completion and reload '+lane.activ
    assert.equal(root.shop.credits,seed.shop.credits);
  }
 });
+
+// Controlled repeated-day training. Each day starts from the same qualified
+// physical fixture, transfers only the actor's previously earned evidence,
+// and completes through the real executor. This is not a continuous 3-day soak.
+import {bothHobbies} from './lp-03-b3-fixture.mjs';
+function lp04TrainMusic(id){
+ const lane=d1Lanes[1],{seed,target}=d1Fixture(id.startsWith('resident_')?4:2,lane);
+ let earned;
+ for(let day=0;day<3;day++){
+   const raw=clone(seed);raw.minutes=480+1440*day;
+   raw.autonomy.enabled=false;
+   for(const who of residentIdsForSimulation(raw))getActor(raw,who).minutes=raw.minutes;
+   if(earned)getActor(raw,id).hobbyHabits=clone(earned);
+   const root=loadHousehold(raw),a=getActor(root,id);
+   if(id.startsWith('resident_')){
+     assert.ok(enqueueAction(root.actionQueues,id,{type:'activity',activityId:MUSIC_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:target}));
+     tickHousehold(root,.1);
+   }else assert.ok(chooseResidentAction(root,'music',false,id,target,MUSIC_ACTIVITY_ID,MUSIC_CONTENT_IDS[0]));
+   assert.equal(a.action?.automatic,false,id+' manual training admission');
+   for(let i=0;i<1200&&a.action;i++){
+     if(!id.startsWith('resident_'))d1LegacyArrival(root,id);
+     tickHousehold(root,.25);
+   }
+   assert.equal(a.event,lane.event,id+' day '+day+' native completion');
+   assert.deepEqual(a.hobbyHabits?.evidence,{music:Array.from({length:day+1},(_,i)=>i)});
+   earned=clone(a.hobbyHabits);
+ }
+ return earned;
+}
+test('LP04 B paired learned choice in same eligible world, all resident IDs and negative controls',()=>{
+ const seed2=bothHobbies().root,seed4=d2Seed(4);
+ // The comparison concerns hobbies, not shift phase. The no-career fixture
+ // remains identical in both arms and avoids advancing unrelated obligations.
+ seed4.careerSystem=clone(newHousehold().careerSystem);
+ for(const id of ['alex','mira','resident_3','resident_4']){
+   const earned=lp04TrainMusic(id);
+   const raw=clone(id.startsWith('resident_')?seed4:seed2);
+   raw.minutes=2*1440+600;raw.autonomy.enabled=true;
+   for(const who of residentIdsForSimulation(raw)){
+     const a=getActor(raw,who);a.minutes=raw.minutes;a.autonomy.enabled=true;
+     a.autonomy.nextAt=who===id?0:raw.minutes+1440;
+     a.mind.wish=null;a.mind.mood.value=80;
+     Object.assign(a.needs,{energy:90,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
+     a.personality=createProfile(['habits.neat','coordination.agile'],{likes:who===id?['books','music']:[],dislikes:[]});
+   }
+   const baseline=loadHousehold(clone(raw)),b=getActor(baseline,id);
+   b.mind.wish=null;b.mind.mood.value=80;
+   assert.ok(d1Start(baseline,id),id+' baseline legal admission');
+   assert.equal(b.action?.activityId,READING_ACTIVITY_ID,id+' baseline fixed order');
+   getActor(raw,id).hobbyHabits=earned;
+   const candidate=loadHousehold(clone(raw)),a=getActor(candidate,id);
+   a.mind.wish=null;a.mind.mood.value=80;
+   assert.ok(d1Start(candidate,id),id+' learned legal admission');
+   assert.equal(a.action?.activityId,MUSIC_ACTIVITY_ID,id+' habit changes actual selected lane');
+   assert.equal(a.action.automatic,true);
+   const before=clone(a.hobbyHabits);
+   for(let i=0;i<1200&&a.action;i++){
+     if(!id.startsWith('resident_'))d1LegacyArrival(candidate,id);
+     tickHousehold(candidate,.25);
+   }
+   assert.equal(a.event,'Слушать музыку — готово',id+' actual learned completion');
+   assert.deepEqual(a.hobbyHabits,before,id+' no self reinforcement');
+   for(const peer of residentIdsForSimulation(candidate).filter(x=>x!==id))
+     assert.equal(getActor(candidate,peer).hobbyHabits,undefined);
+   const dislike=loadHousehold(clone(raw)),d=getActor(dislike,id);
+   d.mind.wish=null;d.mind.mood.value=80;d.personality=createProfile(['habits.neat','coordination.agile'],{likes:['books'],dislikes:['music']});
+   assert.ok(d1Start(dislike,id));assert.equal(d.action?.activityId,READING_ACTIVITY_ID);
+   const urgent=loadHousehold(clone(raw)),u=getActor(urgent,id);
+   u.mind.wish=null;u.needs.hunger=10;
+   d1Start(urgent,id);assert.ok(!['music','hobby','paint'].includes(u.action?.id),id+' care veto');
+   const queued=loadHousehold(clone(raw)),q=getActor(queued,id);
+   q.mind.wish=null;q.mind.mood.value=80;
+   assert.ok(enqueueAction(queued.actionQueues,id,{type:'object',actionId:'fridge'}));
+   assert.equal(d1Start(queued,id),false,id+' FIFO veto');
+ }
+});
