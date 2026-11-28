@@ -737,6 +737,7 @@ jobs:
         id: impact
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_LEAN_DEDUP_PILOT: ${{ github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: node scripts/ci-target.mjs
       - name: QSK-05 audit actual pinned original rig clip joint matrix
         if: ${{ contains(github.event.pull_request.title, 'QSK-05') }}

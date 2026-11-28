@@ -1,3 +1,4 @@
+import {partitionFullCoverage} from './ci-lean-dedup.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {appendFileSync,existsSync,readFileSync,readdirSync} from 'node:fs';
@@ -183,9 +184,12 @@ function main(){
     const checked=spawnSync(process.execPath,['--check',file],{cwd:ROOT,stdio:'inherit'});
     assert.equal(checked.status,0,'Critical startup syntax failed: '+file);
   }
+  const partition=partitionFullCoverage(plan.tests,{root:ROOT,fullRequired:plan.release_gate,
+    pilot:process.env.CI_LEAN_DEDUP_PILOT==='true'});
   console.log('Selected Node regression files:',plan.tests.length,plan.tests.join(' '));
-  if(plan.tests.length){
-    const run=spawnSync(process.execPath,['--test',...plan.tests],{cwd:ROOT,stdio:'inherit'});
+  console.log('CI-LEAN B3 actual raw/full partition',JSON.stringify({raw:partition.raw,deferred:partition.deferred}));
+  if(partition.raw.length){
+    const run=spawnSync(process.execPath,['--test',...partition.raw],{cwd:ROOT,stdio:'inherit'});
     assert.equal(run.status,0,'Targeted Node tests failed');
   }
   console.log('Browser smoke:',plan.browser?'required':'not needed');
