@@ -22,7 +22,7 @@ const run=(file,args,env,inherit=false)=>spawnSync(file,args,{cwd,env,encoding:'
 const env={...process.env};delete env.GITHUB_OUTPUT;delete env.GITHUB_ENV;
 const file=p=>join(cwd,p);
 const fg=(...a)=>git(cwd,...a).trim();
-const commit=msg=>{fg('add','-A');fg('commit','-m',msg);return fg('rev-parse','HEAD');};
+const commit=(msg,paths)=>{fg('add','--',...paths);fg('commit','-m',msg);return fg('rev-parse','HEAD');};
 function append(path,s){writeFileSync(file(path),readFileSync(file(path),'utf8')+'\n'+s+'\n');}
 function event(base,head,merge,phase='iteration'){
  return {action:phase==='ready'?'ready_for_review':'synchronize',repository:{full_name:repo},pull_request:{number:912,draft:phase!=='ready',
@@ -73,7 +73,7 @@ try{
   const source=readFileSync(file(camera),'utf8'),marker='};\n\n/** begin/move/end/cancel';
   assert.ok(source.includes(marker)&&!source.includes(historical));
   writeFileSync(file(camera),source.replace(marker,'};\n'+historical+'\n/** begin/move/end/cancel'));
-  base=commit('D5c isolated historical preimage');
+  base=commit('D5c isolated historical preimage',[camera]);
   writeFileSync(file(camera),source);
  }else if(lane==='character-3d')append(anim,'// D5c isolated animation route fixture.');
  else if(lane==='direct-tests')append(direct,'// D5c isolated direct test route fixture.');
@@ -82,7 +82,8 @@ try{
   append(anim,'// D5c isolated animation route fixture.');
   append(direct,'// D5c isolated test route fixture.');
  }else append('src/game.js','// D5c isolated shared-boundary fallback fixture.');
- const head=commit('D5c isolated candidate');
+ const paths=lane==='interface'?[camera]:lane==='character-3d'?[anim]:lane==='direct-tests'?[direct]:lane==='cross-domain'?[camera,anim,direct]:['src/game.js'];
+ const head=commit('D5c isolated candidate',paths);
  // Create an actual two-parent merge commit without changing any named branch.
  const merge=fg('commit-tree',head+'^{tree}','-p',base,'-p',head,'-m','D5c exact synthetic merge');
  fg('checkout','--detach',merge);
@@ -117,7 +118,7 @@ try{
    // An actual regression in a changed source must be detected by the selected suite.
    const source=readFileSync(file(camera),'utf8');assert.ok(source.includes('TAP_SLOP_PX=10'));
    writeFileSync(file(camera),source.replace('TAP_SLOP_PX=10','TAP_SLOP_PX=1'));
-   const badHead=commit('D5c isolated touch mutation');
+   const badHead=commit('D5c isolated touch mutation',[camera]);
    const badMerge=fg('commit-tree',badHead+'^{tree}','-p',base,'-p',badHead,'-m','D5c mutation merge');
    fg('checkout','--detach',badMerge);
    const bad=receipt(base,badHead,badMerge,'mutation');assert.equal(bad.parsed.mode,'iteration-global');execute(bad,'mutation',true);
