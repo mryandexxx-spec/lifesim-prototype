@@ -206,7 +206,7 @@ import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePo
 import {addressedSocialPeers,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
-  residentAutonomousChoice,residentGardenOpportunity,recordResidentGardenStart,
+  residentAutonomousChoice,residentHobbyOpportunity,residentGardenOpportunity,recordResidentGardenStart,
   residentPoolOpportunity,recordResidentPoolStart,
   bedDestinationFor,preemptAutomaticForManual,
   nearestAvailableDiningTable, enableArtMarketPilot, reconcileArtMarket } from './household.js';
@@ -9752,6 +9752,14 @@ function boot() {
                   paths[residentId]={id:'swim',points:plan.landPath,index:0};
                   recordResidentPoolStart(game,residentId);
                   restartAutonomyWait(residentId);save(true);
+                }
+              }
+              if(!resident.action){
+                const hobby=residentHobbyOpportunity(game,residentId);
+                if(hobby&&beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
+                    hobby.activityId,hobby.contentId)){
+                  toast(getActorName(residentId)+' самостоятельно решил(а): '+ACTIONS[hobby.actionId].label.toLowerCase());
+                  save(true);
                 }
               }
             }

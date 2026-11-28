@@ -40,7 +40,9 @@ import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
   dispatchAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
-import {DEMO_PROFILES} from './trait-catalog.js';
+import {DEMO_PROFILES,preferenceAffinity} from './trait-catalog.js';
+import {nextCareerShift} from './career-scheduler.js';
+import {pendingWorkIncident} from './career-incidents.js';
 import {starterInventory,restoreInventory,sharedDuration,inventoryFor} from './gifts-leisure.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {NEED_DECAY_PER_MINUTE} from './need-balance.js';
@@ -1436,6 +1438,53 @@ export function tickHousehold(root,minutes) {
 /** Garden opportunity belongs to the SAME household brain, after social/self-care.
  * It never inserts an automatic task into the player's FIFO queue.
  */
+// LP03-B1: a read-only optional intent, after the established care/social/
+ // garden/pool dispatch. Only existing, free solo book and listening lanes.
+export function residentHobbyOpportunity(root,id='alex'){
+  if(!root||!HOUSEHOLD_IDS.includes(id)||root.paused||!root.autonomy?.enabled||
+    root.socialAction||root.phoneCalls?.active||additionalSocialEngaged(root,id)||
+    pendingActions(root.actionQueues,id).length||residentUnavailableForHome(root,id))return null;
+  const actor=getActor(root,id),now=root.minutes;
+  if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
+    now<actor.autonomy.nextAt||actor.workRecovery?.until>now||pendingWorkIncident(root,id))return null;
+  const hour=now%1440/60;
+  if(hour<7||hour>=20||!Number.isFinite(actor.mind?.mood?.value)||actor.mind.mood.value<50||
+    Object.entries({energy:65,hunger:55,bladder:60,hygiene:50,social:50,fun:55}).some(
+      ([key,min])=>!Number.isFinite(actor.needs?.[key])||actor.needs[key]<min)||
+    actor.needs.fun>75)return null;
+  const contract=root.careerSystem?.byResident?.[id];
+  if(contract){
+    if(contract.currentShift&&contract.currentShift.phase!=='pending')return null;
+    const upcoming=nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
+    if((upcoming&&upcoming.start-now<120)||
+      (contract.currentShift&&contract.currentShift.start-now<120))return null;
+  }
+  // An unavailable care resource must not turn a basic need into spare time.
+  if(autonomousChoice(createCareContext(actor,{residentId:id,minutes:now,
+      paused:root.paused,enabled:root.autonomy.enabled})))return null;
+  const lanes=[
+    {tag:'books',actionId:'hobby',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID},
+    {tag:'music',actionId:'music',activityId:MUSIC_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0]}
+  ];
+  for(const lane of lanes){
+    if(preferenceAffinity(actor.personality,lane.tag)<=0)continue;
+    if(lane.actionId==='hobby'&&!canReadHobbyContent(actor.skills,lane.contentId))continue;
+    const activity=getActivityDefinition(HOBBY_ACTIVITIES,lane.activityId);
+    for(const entry of root.world?.furniture?.instances||[]){
+      const item=resolveActionFurniture(root.world,lane.actionId,entry.instanceId);
+      if(!item||item.instanceId!==entry.instanceId||
+        !activityFitsItem(activity,getObjectItem(objectRegistry,item.itemDefinitionId))||
+        !furnitureAvailable(root,lane.actionId,id,item.instanceId))continue;
+      if(lane.actionId==='hobby'){
+        const point=furnitureActionApproach(root.world,'hobby',item.instanceId);
+        if(!point||!findPath(actor.position,point,root.world))continue;
+      }else if(!chooseMusicListeningSpot(root.world,actor.position,item.instanceId))continue;
+      return {actionId:lane.actionId,activityId:lane.activityId,contentId:lane.contentId,
+        targetInstanceId:item.instanceId};
+    }
+  }
+  return null;
+}
 export function residentGardenOpportunity(root,id='alex'){
   if(!root||residentUnavailableForHome(root,id))return null;
   return considerAutonomousGarden(root,id);

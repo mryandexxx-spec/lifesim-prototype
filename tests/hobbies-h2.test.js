@@ -155,3 +155,32 @@ test('H2 both Meshy residents retain original skinned appearance while listening
   assert.equal(canShowMeshy({preferred:true,ready:true,actionId:'music'}),true);
   assert.equal(canShowMiraMeshy({preferred:true,ready:true,actionId:'music'}),true);
 });
+
+
+import {residentHobbyOpportunity} from '../src/household.js';
+import {createProfile} from '../src/trait-catalog.js';
+test('LP-03B1 actual free listening opportunity and native completion for either legacy resident',()=>{
+  for(const who of ['alex','mira']){
+    let root=newHousehold(),actor=getActor(root,who);
+    Object.assign(actor.needs,{energy:90,hunger:90,hygiene:90,bladder:90,social:90,fun:65});
+    actor.mind.mood.value=80;actor.autonomy.nextAt=0;actor.autonomy.enabled=true;root.autonomy.enabled=true;
+    actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:['books']});
+    assert.equal(residentHobbyOpportunity(root,who),null);
+    const id=buyStation(root),snapshot=copy(root),plan=residentHobbyOpportunity(root,who);
+    assert.deepEqual(root,snapshot);
+    assert.deepEqual(plan,{actionId:'music',activityId:MUSIC_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:id});
+    const peer=who==='alex'?'mira':'alex';
+    assert.ok(chooseResidentAction(root,'music',false,peer,id,MUSIC_ACTIVITY_ID,MUSIC_CONTENT_IDS[0]));
+    assert.equal(residentHobbyOpportunity(root,who),null);
+    root=loadHousehold(copy(snapshot));actor=getActor(root,who);
+    const wallet=root.shop.credits,skills=copy(actor.skills);
+    assert.ok(chooseResidentAction(root,plan.actionId,true,who,id,plan.activityId,plan.contentId));
+    assert.equal(actor.action.automatic,true);
+    actor.position={...actor.action.musicSpot};arrive(actor);
+    tickHousehold(root,15);root=loadHousehold(copy(root));actor=getActor(root,who);
+    tickHousehold(root,20);
+    assert.equal(actor.action,null);assert.equal(actor.activitySession,null);
+    assert.deepEqual(actor.skills,skills);assert.equal(root.shop.credits,wallet);
+    assert.equal(residentHobbyOpportunity(root,who),null);
+  }
+});
