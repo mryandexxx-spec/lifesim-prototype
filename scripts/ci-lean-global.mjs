@@ -36,5 +36,7 @@ export function globalPlan({phase,draft,sameRepo,verified,changes,basePaths,avai
  if(!tests.size||[...tests].some(p=>!standalone.test(p)||!available.has(p)))return full('missing-suite');
  // Preserve *all* original domain outputs; short boot is additional iteration
  // evidence. This shadow result cannot disable any heavy direct domain gate.
- return {mode:'iteration-global',domains:[...domains].sort(),tests:[...tests].sort(),smoke:true,full:'milestone',preserveDomainGates:true,releaseEvidence:false};
+ const flags=Object.fromEntries(Object.entries(baseline).filter(([,v])=>typeof v==='boolean'));
+ flags.browser=true; // additive short smoke, never clear a direct domain flag
+ return {mode:'iteration-global',flags,domains:[...domains].sort(),tests:[...tests].sort(),smoke:true,full:'milestone',preserveDomainGates:true,releaseEvidence:false};
 }
