@@ -10,9 +10,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ci-lean-game-replay:
+    needs: targeted
     # Read-only pilot, not a feature or release gate. Exact historical game
     # tree; independent benchmark of the proposed explicitly scoped iteration.
-    if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -79,7 +80,8 @@ jobs:
           path: lean-game-replay/artifacts/ci-boot/
           if-no-files-found: warn
   care-seam-parity:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/lp-01h-care-seam' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/lp-01h-care-seam' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -100,7 +102,8 @@ jobs:
           CARE_BASELINE_PATH="$PWD/frozen-care-baseline" node --test tests/care-baseline-parity.test.js
           node --test tests/qsk-06-utility-autonomy.test.js tests/cas-01-5-autonomy.test.js
   care-runtime-browser:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/lp-01h-care-seam' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/lp-01h-care-seam' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     strategy:
@@ -143,7 +146,8 @@ jobs:
           path: artifacts/care-browser/
           if-no-files-found: warn
   gc-08-life-biography:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-08-biography' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-08-biography' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -173,7 +177,8 @@ jobs:
           path: artifacts/gc-08-biography/
           if-no-files-found: warn
   gc-07-life-aspirations:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-07-life-aspirations' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-07-life-aspirations' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -202,7 +207,8 @@ jobs:
           path: artifacts/gc-07-aspirations/
           if-no-files-found: warn
   gc-06-recurring-tasks:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-06-recurring-tasks' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-06-recurring-tasks' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -231,7 +237,8 @@ jobs:
           path: artifacts/gc-06-tasks/
           if-no-files-found: warn
   gc-05-skill-pacing:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-05-skill-pacing' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-05-skill-pacing' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -255,7 +262,8 @@ jobs:
           path: artifacts/gc-05-skill-pacing/
           if-no-files-found: warn
   gc-05-career-pacing:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-05-skill-pacing' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-05-skill-pacing' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -280,7 +288,8 @@ jobs:
           path: artifacts/gc-05-career-pacing/
           if-no-files-found: warn
   gc-03-adaptive-sleep:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-03-adaptive-sleep' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-03-adaptive-sleep' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -307,7 +316,8 @@ jobs:
           path: artifacts/gc-03-adaptive/
           if-no-files-found: warn
   gc-03-actual-autonomy:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-03-adaptive-sleep' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-03-adaptive-sleep' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -331,10 +341,12 @@ jobs:
           path: artifacts/gc-03-autonomy/
           if-no-files-found: warn
   gc-03-real-speed:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-03-adaptive-sleep' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-03-adaptive-sleep' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/pf-15-speed.yml
   gc-04-09-c4-ux:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/gc-04-09-art-market-core' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feature/gc-04-09-art-market-core' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -363,7 +375,8 @@ jobs:
           path: artifacts/gc-04-09-c4/
           if-no-files-found: warn
   ci-cd-r1-d-build:
-    if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-cd-r1-c-release' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'infra/ci-cd-r1-c-release' && github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -408,8 +421,8 @@ jobs:
           path: artifacts/ci-boot/
           if-no-files-found: warn
   ci-cd-r1-d-parity:
-    needs: ci-cd-r1-d-build
-    if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-cd-r1-c-release' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [targeted, ci-cd-r1-d-build]
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'infra/ci-cd-r1-c-release' && github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -458,7 +471,8 @@ jobs:
           path: artifacts/ci-cd-r1-c/site-passport.json
           if-no-files-found: error
   ux3-06-input-ownership:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/ux3-06-world-gesture-ownership' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'fix/ux3-06-world-gesture-ownership' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -489,7 +503,8 @@ jobs:
           path: artifacts/ux3-06/
           if-no-files-found: warn
   ux3-15-camera-recovery:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/ux3-15-camera-recovery' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'fix/ux3-15-camera-recovery' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -520,7 +535,8 @@ jobs:
           path: artifacts/ux3-15/
           if-no-files-found: warn
   gc-04-09-food-ui:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/gc-04-09-food-taste' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/gc-04-09-food-taste' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -549,10 +565,12 @@ jobs:
           path: artifacts/gc-04-09-food-ui/
           if-no-files-found: warn
   life-qol-r1c-shower:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/life-qol-r1-c-shower' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/life-qol-r1-c-shower' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/life-qol-r1c-shower.yml
   pf-14-garden-care:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/pf-14-garden-care' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/pf-14-garden-care' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -581,21 +599,26 @@ jobs:
           path: artifacts/pf-14/
           if-no-files-found: warn
   pf-13-flowers:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/pf-13-flower-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feat/pf-13-flower-batch' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/pf-13-flower-batch.yml
   life-qol-r1-ab:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/life-qol-r1-ab' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'fix/life-qol-r1-ab' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/life-qol-r1-ab.yml
   pf-15-speed:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/pf-15-household-auto-speed' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'fix/pf-15-household-auto-speed' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/pf-15-speed.yml
   gq-playtest:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/gq-03-playtest' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feature/gq-03-playtest' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/gq-playtest.yml
     with:
       ref: ${{ github.event.pull_request.head.sha }}
   of-integration-e:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-e' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-e' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -627,10 +650,12 @@ jobs:
             artifacts/lot-d2c/
           if-no-files-found: warn
   pf-12-rotation:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/pf-12-outdoor-rotation-preview' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'fix/pf-12-outdoor-rotation-preview' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/pf-12-rotation.yml
   of-integration-d:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-d' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-d' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -659,7 +684,8 @@ jobs:
           path: artifacts/of-d/
           if-no-files-found: warn
   of-integration-c:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-c' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-c' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -688,9 +714,10 @@ jobs:
           path: artifacts/of-c/
           if-no-files-found: warn
   of-integration-b:
+    needs: targeted
     permissions:
       contents: read
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-b' && github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-b' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -719,7 +746,8 @@ jobs:
           path: artifacts/of-b/
           if-no-files-found: warn
   of-integration-a:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-a' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'feature/of-integration-a' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -760,13 +788,16 @@ jobs:
           path: artifacts/of-a/
           if-no-files-found: warn
   cf-cpu-portability:
-    if: github.event_name == 'pull_request' && github.head_ref == 'infra/cf-infra-01-cpu-pilot' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (github.event_name == 'pull_request' && github.head_ref == 'infra/cf-infra-01-cpu-pilot' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/cf-cpu-portability.yml
   targeted:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
       lean_iteration: ${{ steps.phase.outputs.mode }}
+      domain_phase: ${{ steps.phase.outputs.domain_phase }}
+      lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       milestone_gate: ${{ steps.impact.outputs.milestone_gate }}
       release_gate: ${{ steps.impact.outputs.release_gate }}
       browser: ${{ steps.impact.outputs.browser }}
@@ -806,58 +837,53 @@ jobs:
       - run: npm ci
       - name: Prevent automatic historical workflow fan-out
         run: node scripts/ci-guard.mjs
-      - name: Resolve explicit draft phase from reviewed base (default targeted)
+      - name: Resolve global R3 iteration or domain milestone
         id: phase
         env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_FULL_REGRESSION_APPROVED: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository }}
+          DOMAIN_PHASE: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (!github.event.pull_request.draft || (github.event.action == 'labeled' && github.event.label.name == 'ci:domain-qa' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository))) }}
         run: |
-          set -e
-          dir="$(mktemp -d "$RUNNER_TEMP/ci-lean-reviewed.XXXXXX")"
-          # D5 is executable only when all policy/collector/executor modules exist in the exact reviewed base.
-          if [[ "$CI_FULL_REGRESSION_APPROVED" != true && "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-global-route.mjs" > "$dir/ci-lean-global-route.mjs" &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-global.mjs" > "$dir/ci-lean-global.mjs" &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-global-run.mjs" > "$dir/ci-lean-global-run.mjs" &&
-             git show "$CI_BASE_SHA:scripts/ci-target.mjs" > "$dir/ci-target.mjs" &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-global-activation.mjs" > "$dir/ci-lean-global-activation.mjs" &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-global-activation.json" > "$dir/ci-lean-global-activation.json" &&
-             node "$dir/ci-lean-global-activation.mjs" "$dir/ci-lean-global-activation.json" &&
-             node "$dir/ci-lean-global-route.mjs" --plan-file "$dir/global-plan.json"; then
-            printf 'mode=iteration-global\nplan_dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
-          else
+          echo "domain_phase=$DOMAIN_PHASE" >> "$GITHUB_OUTPUT"
+          if [ "$DOMAIN_PHASE" = true ]; then
             echo 'mode=milestone' >> "$GITHUB_OUTPUT"
+          else
+            echo 'mode=iteration' >> "$GITHUB_OUTPUT"
           fi
-      - name: Syntax and dependency-aware affected Node tests
+      - name: Syntax and directly affected Node tests (transitive at domain milestone)
         id: impact
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          LEAN_MODE: ${{ steps.phase.outputs.mode }}
-          LEAN_PLAN_DIR: ${{ steps.phase.outputs.plan_dir }}
+          CI_R3_ITERATION: ${{ steps.phase.outputs.mode == 'iteration' }}
           CI_FULL_REGRESSION_APPROVED: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
-          if [ "$LEAN_MODE" = iteration-global ]; then
-            node "$LEAN_PLAN_DIR/ci-lean-global-run.mjs" "$LEAN_PLAN_DIR/global-plan.json"
+          set -e
+          dir="$(mktemp -d "$RUNNER_TEMP/ci-r3-reviewed.XXXXXX")"
+          # Ordinary product work uses the reviewed base router. The R3 bootstrap
+          # and intentional router changes test the candidate implementation.
+          if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             git diff --quiet "$CI_BASE_SHA" HEAD -- scripts/ci-target.mjs &&
+             git show "$CI_BASE_SHA:scripts/ci-target.mjs" > "$dir/ci-target.mjs" &&
+             grep -q 'CI-LEAN R3 phase:' "$dir/ci-target.mjs"; then
+            CI_REPO_ROOT="$GITHUB_WORKSPACE" node "$dir/ci-target.mjs"
           else
             node scripts/ci-target.mjs
           fi
       - name: QSK-05 audit actual pinned original rig clip joint matrix
-        if: ${{ contains(github.event.pull_request.title, 'QSK-05') }}
+        if: ${{ steps.phase.outputs.domain_phase == 'true' && contains(github.event.pull_request.title, 'QSK-05') }}
         run: |
           node --test tests/qsk-05-contact-matrix.test.js
           node scripts/qsk-05-contact-matrix.mjs
       - name: Archive QSK-05 read-only source joint matrix and blocked CAS gaps
-        if: ${{ always() && contains(github.event.pull_request.title, 'QSK-05') }}
+        if: ${{ steps.phase.outputs.domain_phase == 'true' && always() && contains(github.event.pull_request.title, 'QSK-05') }}
         uses: actions/upload-artifact@v4
         with:
           name: qsk-05-original-joint-matrix-pr
           path: artifacts/qsk-05/original-rig-matrix.json
           if-no-files-found: error
       - name: QSK-04 audit pinned GLB, textures and provenance (no runtime changes)
-        if: ${{ contains(github.event.pull_request.title, 'QSK-04') }}
+        if: ${{ steps.phase.outputs.domain_phase == 'true' && contains(github.event.pull_request.title, 'QSK-04') }}
         run: node scripts/qsk-04-asset-qa.mjs
       - name: Archive QSK-04 GLB source and validation passport
-        if: ${{ always() && contains(github.event.pull_request.title, 'QSK-04') }}
+        if: ${{ steps.phase.outputs.domain_phase == 'true' && always() && contains(github.event.pull_request.title, 'QSK-04') }}
         uses: actions/upload-artifact@v4
         with:
           name: qsk-04-pinned-asset-passport-pr
@@ -882,46 +908,63 @@ jobs:
           if-no-files-found: error
   mobile-webgl-smoke:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.cas_cc0 == 'true' || (github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.browser == 'true' }}
+    timeout-minutes: 4
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-      - name: Install Chromium only when browser-facing code changed
+      - name: Install Chromium and start real PlayCanvas server
         run: |
           npm ci
           npm install --no-save playwright@1.56.1
           npx playwright install chromium
-      - name: Real PlayCanvas startup at one iPhone viewport
-        run: |
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
-          if [ "$LEAN_MODE" = iteration-global ]; then
-            node tests/ci-lean-browser-smoke.mjs
-          else
-            node tests/ci-browser-boot.mjs
-          fi
-        env:
-          LEAN_MODE: ${{ needs.targeted.outputs.lean_iteration }}
+      - name: Real PlayCanvas boot, touch, HUD, v1 save and reload (60s budget)
+        run: timeout 60s node tests/ci-lean-browser-smoke.mjs
+      - name: Preserve short smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-boot-390x844
+          path: artifacts/ci-boot/
+          if-no-files-found: ignore
+  mobile-domain-qa:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.cas_cc0 == 'true' || needs.targeted.outputs.lp03_browser == 'true') }}
+    timeout-minutes: 38
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Chromium and start real PlayCanvas server
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install chromium
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
+          sleep 3
       - name: LP-03B3 actual autonomous hobby admission, route and completion
-        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration' }}
+        if: ${{ needs.targeted.outputs.lp03_browser == 'true' }}
         run: node tests/lp-03-b3-browser.mjs
       - name: Archive LP-03B3 actual browser evidence
-        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration' }}
+        if: ${{ always() && needs.targeted.outputs.lp03_browser == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: lp-03-b3-browser
           path: artifacts/lp-03-b3/
           if-no-files-found: warn
-      - name: CI-LEAN-R1 isolated short smoke pilot (no old gate removed)
-        if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository
-        run: node tests/ci-lean-browser-smoke.mjs
       - name: GC-04/09 art market UI touch and v1 persistence
         if: ${{ contains(github.event.pull_request.title, 'GC-04/09') }}
         run: node tests/gc-04-09-art-market-browser.mjs
@@ -1282,12 +1325,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-boot-390x844
+          name: ci-domain-boot-390x844
           path: artifacts/ci-boot/
           if-no-files-found: ignore
 
   cas-c4-female-source-audit:
-    if: ${{ contains(github.event.pull_request.title, 'CAS-02.1-F2-C4A') }}
+    needs: targeted
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (contains(github.event.pull_request.title, 'CAS-02.1-F2-C4A')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
