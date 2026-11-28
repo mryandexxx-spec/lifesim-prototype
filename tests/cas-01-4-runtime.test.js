@@ -303,7 +303,7 @@ test('extra resident walks around a stationary peer in a real household tick, pr
 
 
 // LP03-C1: actual extra-resident A* and canonical activity use; no modeled arrival.
-import {MUSIC_ACTIVITY_ID,MUSIC_CONTENT_IDS} from '../src/hobby-reading.js';
+import {MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS} from '../src/hobby-reading.js';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {cancelAdditionalResidentAction,startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
@@ -404,4 +404,59 @@ test('LP03 C1 care, paused household and nonresident veto optional music',()=>{
   startAdditionalResidentAutonomy(root,id);
   assert.notEqual(actor.action?.id,'music',kind);assert.equal(actor.activitySession??null,null,kind);
  }
+});
+
+
+// LP03 C2 reuses the same physical music session, canonical tick and save.
+const danceCommand=station=>({type:'activity',activityId:MUSIC_DANCE_ACTIVITY_ID,
+  contentId:MUSIC_CONTENT_IDS[1],targetInstanceId:station.instanceId});
+test('LP03 C2 both extra IDs walk, dance, pause, reload and finish on the existing need rules',()=>{
+  for(const id of ['resident_3','resident_4']){
+    let {root,station}=musicFixture(),actor=getActor(root,id);
+    actor.needs.fun=45;actor.needs.energy=90;actor.skills={schema:1,xpById:{music:10}};
+    const wallet=root.shop.credits,skills=clone(actor.skills);
+    assert.ok(enqueueAction(root.actionQueues,id,danceCommand(station)));
+    tickHousehold(root,.1);assert.equal(actor.action?.phase,'walking');
+    assert.equal(actor.action.activityId,MUSIC_DANCE_ACTIVITY_ID);
+    assert.equal(furnitureAvailable(root,'music','alex',station.instanceId),false);
+    for(let i=0;i<200&&actor.action?.phase==='walking';i++)tickHousehold(root,.25);
+    assert.equal(actor.action?.phase,'using');
+    const before={energy:actor.needs.energy,fun:actor.needs.fun};
+    tickHousehold(root,5);
+    assert.equal(actor.activitySession.actorId,id);assert.equal(actor.activitySession.activityId,MUSIC_DANCE_ACTIVITY_ID);
+    assert.ok(actor.needs.fun>before.fun+4);
+    assert.ok(actor.needs.energy<before.energy-.5);
+    root.paused=true;const snapshot=clone(actor);tickHousehold(root,3);assert.deepEqual(actor,snapshot);
+    root.paused=false;root=loadHousehold(clone(root));actor=getActor(root,id);
+    assert.equal(actor.action.activityId,MUSIC_DANCE_ACTIVITY_ID);
+    for(let i=0;i<31&&actor.action;i++)tickHousehold(root,1);
+    assert.equal(actor.action,null);assert.equal(actor.activitySession,null);
+    assert.equal(actor.event,'Танцевать — готово');
+    assert.deepEqual(actor.skills,skills);assert.equal(root.shop.credits,wallet);
+  }
+});
+test('LP03 C2 both extra identities choose dance vs listening with the existing preference threshold',()=>{
+  for(const id of ['resident_3','resident_4'])for(const energy of [80,90]){
+    const {root,station}=musicFixture(),actor=getActor(root,id);
+    root.minutes=8*60;root.autonomy.enabled=true;actor.autonomy.enabled=true;actor.autonomy.nextAt=0;
+    Object.assign(actor.needs,{energy,hunger:90,bladder:90,hygiene:90,social:90,fun:58});
+    actor.mind.mood.value=80;actor.mind.wish=null;
+    actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:[]});
+    assert.equal(startAdditionalResidentAutonomy(root,id),true);
+    assert.equal(actor.action.activityId,energy===90?MUSIC_DANCE_ACTIVITY_ID:MUSIC_ACTIVITY_ID);
+    assert.equal(actor.action.targetInstanceId,station.instanceId);assert.equal(actor.action.automatic,true);
+  }
+});
+test('LP03 C2 shared stereo is exclusive across dance/listen, cancellation releases the other FIFO',()=>{
+  const {root,station}=musicFixture();
+  assert.ok(enqueueAction(root.actionQueues,'resident_3',danceCommand(station)));
+  assert.ok(enqueueAction(root.actionQueues,'resident_4',listeningCommand(station)));
+  tickHousehold(root,.1);
+  assert.equal(getActor(root,'resident_3').action?.activityId,MUSIC_DANCE_ACTIVITY_ID);
+  assert.equal(getActor(root,'resident_4').action,null);
+  assert.equal(pendingActions(root.actionQueues,'resident_4').length,1);
+  assert.ok(cancelAdditionalResidentAction(root,'resident_3'));
+  tickHousehold(root,.1);
+  assert.equal(getActor(root,'resident_4').action?.activityId,MUSIC_ACTIVITY_ID);
+  assert.equal(getActor(root,'resident_3').activitySession,null);
 });

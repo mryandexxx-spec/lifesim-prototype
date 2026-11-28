@@ -2,7 +2,7 @@
 """R1-C isolated exact-head release build rehearsal.
 Source pack version is pinned in reviewed code; Pages is a byte mirror,
 never a trust root. No PR artifact is deployed and no deployment credentials
-are used. Existing Pages shell steps are preserved verbatim except C4B import.
+are used. Existing Pages shell steps are preserved except explicit full-test mode.
 """
 import concurrent.futures
 import hashlib
@@ -95,7 +95,9 @@ def release_steps():
     for name in names:
         cmd='\n'.join(line[10:] for line in blocks[name].splitlines())
         if name==names[0]:
-            if cmd.count('python3 scripts/ci-cd-r1-c-rehearsal.py --prepare')!=1 or cmd.count('npm test')!=1: raise RuntimeError('Pages import/test gate changed')
+            if cmd.count('python3 scripts/ci-cd-r1-c-rehearsal.py --prepare')!=1 or cmd.count('node scripts/ci-target.mjs')!=1: raise RuntimeError('Pages import/test gate changed')
+            # This rehearsal is invoked only by explicit full authorization or historical benchmark.
+            cmd=cmd.replace('node scripts/ci-target.mjs','npm test')
         yield name,cmd
 def main():
     if len(sys.argv)>1:

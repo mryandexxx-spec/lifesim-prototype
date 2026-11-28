@@ -94,6 +94,7 @@ import {SHOP_ITEMS,MARKET_OFFERS,findMarketPlacement,findStoredPlacement,buyMark
 import {recordFinanceChange} from './finance-ledger.js';
 import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_CONTENT_ID,READING_BOOKS,READING_SKILL_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,canReadHobbyContent} from './hobby-reading.js';
 import {skillProfileRows} from './skill-presentation.js';
+import {musicMovementFrame} from './music-movement.js';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
   paintingSeedFromSession} from './painting.js';
@@ -2514,7 +2515,7 @@ function renderCasDetails(force=false){
  const activeExtra=currentActor?.action;
  const extraLabel=activeExtra
    ?(showerActionLabel(activeExtra)||mirrorActionLabel(activeExtra)||CAS_ACTIONS.find(([actionId])=>actionId===activeExtra.id)?.[1]||
-     (activeExtra.id==='move'?'Идти':activeExtra.id==='music'?'Слушать музыку':'Занятие')):null;
+     (activeExtra.id==='move'?'Идти':activeExtra.id==='music'?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
@@ -2558,13 +2559,14 @@ function renderCasDetails(force=false){
    opt.textContent=HOBBY_CONTENT.entries[contentId].label;musicSelect.append(opt);
  }
  actions.append(musicSelect);
- add('Слушать музыку',()=>{
-   if(!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
-     void musicAudio.enable().then(()=>refreshMusicAudioButton());
-   if(scheduleCommand({type:'activity',activityId:MUSIC_ACTIVITY_ID,contentId:musicSelect.value},id))
-     renderCasDetails(true);
- },blocked||!resolveActionFurniture(game.world,'music'),
-   blocked?unavailableReason:'Нужен музыкальный центр');
+ for(const [activityId,label] of [[MUSIC_ACTIVITY_ID,'Слушать музыку'],[MUSIC_DANCE_ACTIVITY_ID,'Танцевать']])
+   add(label,()=>{
+     if(!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
+       void musicAudio.enable().then(()=>refreshMusicAudioButton());
+     if(scheduleCommand({type:'activity',activityId,contentId:musicSelect.value},id))
+       renderCasDetails(true);
+   },blocked||!resolveActionFurniture(game.world,'music'),
+     blocked?unavailableReason:'Нужен музыкальный центр');
  const peers=addressedSocialPeers(game,id);
  if(peers.length){
    const peer=document.createElement('select');peer.className='cas-peer-select';
@@ -2601,7 +2603,7 @@ function renderCasDetails(force=false){
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
      ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
-     task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
    label.append(title,state);
@@ -2621,7 +2623,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='move'?'Маршрут':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     :task.type==='move'?'Маршрут':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);
@@ -4688,7 +4690,14 @@ function boot() {
       }
       const pose=residentScenePose(game,id);
       node.enabled=Boolean(pose)&&!buildMode&&!furnishMode&&!outdoorMode;
-      if(pose)node.setPosition(pose.x,0,pose.z);
+      if(pose){
+        node.setPosition(pose.x,0,pose.z);
+        // Temporary CAS stand-ins share the canonical music phase/pose.
+        // Rotate the display only; never move the simulation/collision root.
+        const action=getActor(game,id)?.action;
+        const frame=action?.id==='music'?musicMovementFrame(action):null;
+        node.setLocalEulerAngles(0,frame?.spineTwist||0,frame?.torsoRoll||0);
+      }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;
     });
