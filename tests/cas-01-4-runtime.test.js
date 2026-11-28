@@ -586,6 +586,6 @@ test('LP03 C4 exclusive easel across additional residents and no XP after cancel
  assert.ok(enqueueAction(root.actionQueues,'resident_3',cmd));assert.ok(enqueueAction(root.actionQueues,'resident_4',cmd));
  tickHousehold(root,.1);const a=getActor(root,'resident_3'),b=getActor(root,'resident_4');
  assert.equal(a.action?.id,'paint');assert.equal(b.action,null);
- assert.ok(cancelAdditionalResidentAction(root,'resident_3'));const skills=clone(a.skills);
- tickHousehold(root,.1);assert.equal(b.action?.id,'paint');assert.deepEqual(a.skills,skills);
+ assert.ok(cancelAdditionalResidentAction(root,'resident_3'));const skills=clone(a.skills??null);
+ tickHousehold(root,.1);assert.equal(b.action?.id,'paint');assert.deepEqual(a.skills??null,skills);
 });
