@@ -800,6 +800,16 @@ jobs:
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
           node tests/ci-browser-boot.mjs
+      - name: LP-03B3 actual autonomous hobby admission, route and completion
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: node tests/lp-03-b3-browser.mjs
+      - name: Archive LP-03B3 actual browser evidence
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lp-03-b3-browser
+          path: artifacts/lp-03-b3/
+          if-no-files-found: warn
       - name: GC-04/09 art market UI touch and v1 persistence
         if: ${{ contains(github.event.pull_request.title, 'GC-04/09') }}
         run: node tests/gc-04-09-art-market-browser.mjs
