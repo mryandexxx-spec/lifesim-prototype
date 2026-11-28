@@ -21,7 +21,7 @@ test('D5c2 missing or invalid config, ready, unlabel, fork, manual and other bas
 test('R3 removes the historical replay matrix from routine iterations',()=>{
  const wf=readFileSync(new URL('../.github/workflows/ci-targeted.yml',import.meta.url),'utf8');
  assert.ok(!wf.includes('  ci-lean-global-replay:'));
- assert.ok(wf.includes('Resolve global R3 iteration or domain milestone'));
+ assert.ok(wf.includes('Resolve domain qualification timing (same affected scope)'));
 });
 
 test('D5d reviewed global configuration admits eligible drafts across branches, never ready or unlabeled',()=>{

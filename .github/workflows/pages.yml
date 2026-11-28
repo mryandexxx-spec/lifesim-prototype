@@ -15,6 +15,8 @@ jobs:
     permissions:
       contents: read
       pages: read
+    env:
+      CI_BASE_SHA: ${{ github.event.before }}
     outputs:
       checked_sha: ${{ steps.identity.outputs.sha }}
       checked_tree: ${{ steps.identity.outputs.tree }}
@@ -23,6 +25,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: Confirm exact main event commit and tree
         id: identity
         run: |
@@ -62,7 +65,7 @@ jobs:
           node --check src/cas-f2-c4b-lab.js
           node --check src/cas-f2-c3-lab.js
           node --check src/cas-cc0-shoe-rig-lab.js
-          npm test
+          node scripts/ci-target.mjs
           node --check scripts/qsk-04-asset-qa.mjs
           node scripts/qsk-04-asset-qa.mjs
           node --check src/game.js
