@@ -704,8 +704,10 @@ for(const lane of d1Lanes)test('LP03 D1 matched taste and completed '+lane.activ
 // Same-world profiles swapped across identities; no manual need resets after
 // start. Native additional-resident executor; legacy care/optional decisions
 // use canonical APIs with modeled A* arrival and work portals (GC03 precedent).
-// Social renderer, gardening/pool priority and frame idle timers are not
-// reproduced. Coarse 10-minute observations are not exact event durations.
+// R2: canonical legacy spontaneous social choice, mood gate, actual shared
+// activity planning and social settlement. Extra addressed social is manual
+// only; do not fabricate auto invitations. Gardening/pool and frame idle
+// timers remain omitted. Coarse samples are not exact event durations.
 import {bothHobbies,profile as matchedProfile} from './lp-03-b3-fixture.mjs';
 import {bedDestinationFor,residentAutonomousChoice} from '../src/household.js';
 import {optionalResidentHobbyEligible} from '../src/resident-activity-runtime.js';
@@ -714,6 +716,49 @@ import {arriveCareerPortal,finishCareerReturn,residentUnavailableForHome} from '
 import {nextCareerShift} from '../src/career-scheduler.js';
 import {chooseMusicListeningSpot} from '../src/music-listening.js';
 import {householdBillView,payHouseholdBill} from '../src/household-bills.js';
+import {autonomousSocialChoice,startSocial,startSharedSocial,startBranchSocial,arriveSocial,cancelSocial} from '../src/relationships.js';
+import {moodActionPolicy} from '../src/mood-action-policy.js';
+import {planPairedHobby} from '../src/paired-hobby.js';
+import {explainAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+
+// The renderer owns the actual walk; mirror only its documented route
+// boundary in this headless workload, never assign social need directly.
+function d2SocialStart(root,id,plan){
+ const peer=id==='alex'?'mira':'alex',a=getActor(root,id),b=getActor(root,peer);
+ if(residentUnavailableForHome(root,id)||residentUnavailableForHome(root,peer))return 'away';
+ const intent=plan.type==='shared'?{type:'shared',mode:plan.mode,choiceId:plan.choiceId}:
+   plan.type==='branch'?{type:'branch',actionId:plan.actionId}:{type:'social',actionId:plan.kind};
+ if(!moodActionPolicy(a,intent,{automatic:true}).willing)return 'mood';
+ if(plan.type==='shared'&&['books','music'].includes(plan.choiceId)){
+   const physical=planPairedHobby(root,id,plan.choiceId);
+   if(!physical)return 'shared-resource';
+   return startSharedSocial(root,id,physical.places[id],'leisure',plan.choiceId,true,physical)?'started':'shared-consent';
+ }
+ const offsets=[[.84,0],[-.84,0],[0,.84],[0,-.84],[.62,.62],[-.62,.62],[.62,-.62],[-.62,-.62]];
+ const choices=offsets.map(([x,z])=>({x:b.position.x+x,z:b.position.z+z})).map(goal=>{
+   if(Math.abs(goal.x)>4.65||Math.abs(goal.z)>4.01)return null;
+   const route=findPath(a.position,goal,root.world);if(!route)return null;
+   let at=a.position,length=0;for(const p of route){length+=Math.hypot(p.x-at.x,p.z-at.z);at=p;}
+   return {goal,length};
+ }).filter(Boolean).sort((a,b)=>a.length-b.length);
+ if(!choices.length)return 'route';
+ const target=choices[0].goal;
+ const ok=plan.type==='branch'?startBranchSocial(root,id,target,plan.actionId,true):
+   plan.type==='shared'?startSharedSocial(root,id,target,plan.mode,plan.choiceId,true):
+   startSocial(root,plan.kind,id,target,true);
+ return ok?'started':'admission';
+}
+function d2SocialArrival(root){
+ const s=root.socialAction;if(s?.phase!=='walking')return null;
+ const ids=[s.initiator,s.partner];
+ if(ids.some(id=>residentUnavailableForHome(root,id))){cancelSocial(root);return 'away';}
+ const places=s.shared?.pairPlan?.places??{[s.initiator]:s.target};
+ if(Object.entries(places).some(([id,goal])=>!findPath(getActor(root,id).position,goal,root.world))){
+   cancelSocial(root);return 'route';
+ }
+ for(const [id,goal] of Object.entries(places))getActor(root,id).position={...goal};
+ return arriveSocial(root)?'arrived':'arrival-refused';
+}
 
 const d2count=(map,key,n=1)=>map[key]=(map[key]||0)+n;
 const d2Activities=new Map(d1Lanes.map(l=>[l.activity,l]));
@@ -774,12 +819,14 @@ function d2Run(seed,tastes,arm){
    const a=getActor(root,id),taste=tastes[i];a.personality=matchedProfile(taste?[taste]:[],
      taste?['books','music','drawing'].filter(x=>x!==taste):['books','music','drawing']);
    return [id,{taste,eligibleSamples:0,starts:{},completions:{},interrupted:{},criticalMinutes:{},
-     repeatCompletions:0,routeFailures:0,lastCompleted:null,workVetoViolations:0}];
+     repeatCompletions:0,routeFailures:0,lastCompleted:null,workVetoViolations:0,eligibilityBlocked:{},optionalOutcomes:{},interruptReasons:{}}];
  }));
  const observed=new Set(),active=new Map(),receipts=new Set(root.financialHistory.entries.map(e=>e.id));
  let wallet=root.shop.credits;
+ const social={proposals:0,starts:0,arrivals:0,ends:0,rejections:{},receipts:0};
+ let priorSocialSeq=root.socialGraph.nextSeq;
  const snapshot=day=>({day,arm,persons:ids.length,wallet:root.shop.credits,
-   metrics:clone(metrics),actors:ids.map(id=>({id,needs:clone(getActor(root,id).needs),
+   metrics:clone(metrics),social:clone(social),actors:ids.map(id=>({id,needs:clone(getActor(root,id).needs),
      xp:clone(getActor(root,id).skills?.xpById??{}),career:root.careerSystem.byResident[id]?
        {worked:root.careerSystem.byResident[id].workedShifts,missed:root.careerSystem.byResident[id].missedShifts,
         late:root.careerSystem.byResident[id].lateShifts}:null})),receipts:receipts.size});
@@ -792,7 +839,7 @@ function d2Run(seed,tastes,arm){
          d2count(m.completions,previous.lane.activity);
          if(m.lastCompleted===previous.lane.activity)m.repeatCompletions++;
          m.lastCompleted=previous.lane.activity;
-       }else d2count(m.interrupted,previous.lane.activity);
+       }else {d2count(m.interrupted,previous.lane.activity);d2count(m.interruptReasons,previous.lane.activity+':'+(a.event||'no-event')+':'+(a.action?.id??'idle')+':'+(previous.stage??'unknown'));}
        active.delete(id);
      }
      if(!lane||!s)continue;
@@ -801,7 +848,7 @@ function d2Run(seed,tastes,arm){
      assert.equal(lane.tag,m.taste,'unliked autonomous hobby');
      if(!active.has(id)){
        assert.ok(!observed.has(s.sessionId),'duplicate session start');observed.add(s.sessionId);
-       active.set(id,{session:s.sessionId,lane,used:false});
+       active.set(id,{session:s.sessionId,lane,used:false,stage:a.action.phase});
        d2count(m.starts,lane.activity);
        assert.equal(pendingActions(root.actionQueues,id).length,0);
        assert.equal(residentUnavailableForHome(root,id),false);
@@ -811,6 +858,7 @@ function d2Run(seed,tastes,arm){
        assert.equal(m.workVetoViolations,0,'hobby admission within work buffer');
        if(lane.tag==='drawing')assert.equal(a.action.paintMode??'practice','practice');
      }
+     active.get(id).stage=readingStage(a.action)??a.action.phase;
      if(a.action.phase==='using'&&s.elapsed>0)active.get(id).used=true;
    }
  }
@@ -825,26 +873,51 @@ function d2Run(seed,tastes,arm){
      const shift=root.careerSystem.byResident[id]?.currentShift;
      if(shift?.phase==='departing')arriveCareerPortal(root,id,root.minutes);
      if(shift?.phase==='returning')finishCareerReturn(root,id);
-     const a=getActor(root,id);
-     if(a.action||residentUnavailableForHome(root,id))continue;
+     const a=getActor(root,id),m=metrics[id];
+     if(a.action||residentUnavailableForHome(root,id)||root.socialAction)continue;
+     // Count exposure before either social/care or hobby admission.
+     if(optionalResidentHobbyEligible(root,id,a))m.eligibleSamples++;
+     else d2count(m.eligibilityBlocked,'core-spare-time');
+     const idea=autonomousSocialChoice(root,id);
+     if(idea){
+       social.proposals++;
+       const plan=typeof idea==='string'?{kind:idea}:idea;
+       const result=d2SocialStart(root,id,plan);
+       if(result==='started'){social.starts++;continue;}
+       d2count(social.rejections,result);
+       if(result!=='mood')a.autonomy.nextAt=root.minutes+15;
+     }
      const care=residentAutonomousChoice(root,id);
      if(care&&['bed','fridge','shower','toilet','sofa','tv','wash'].includes(care))
        chooseResidentAction(root,care,true,id);
-     else if(!care)d1Start(root,id);
+     else if(!care&&!idea){
+       const plan=residentHobbyOpportunity(root,id);
+       if(plan)d2count(m.optionalOutcomes,d1Start(root,id)?'admitted':'admission-rejected');
+       else d2count(m.optionalOutcomes,'no-proposal');
+     }
    }
    observe();
    for(const id of ids){
      const a=getActor(root,id),m=metrics[id];
-     if(!a.action&&!residentUnavailableForHome(root,id)&&
-       optionalResidentHobbyEligible(root,id,a))m.eligibleSamples++;
+     if(id.startsWith('resident_')&&!a.action&&!residentUnavailableForHome(root,id)){
+       const e=explainAdditionalResidentAutonomy(root,id);
+       if(optionalResidentHobbyEligible(root,id,a)&&!e.blocked&&!e.attempts.length)m.eligibleSamples++;
+       else d2count(m.eligibilityBlocked,e.blocked??(e.attempts.length?'care-priority':'core-spare-time'));
+     }
      for(const [need,v] of Object.entries(a.needs))if(typeof v==='number'){
        assert.ok(Number.isFinite(v)&&v>=0&&v<=100);
        if(v<25)d2count(m.criticalMinutes,need,dt);
      }
    }
-   const at=root.minutes;
+   const at=root.minutes,socialBefore=root.socialAction;
    tickHousehold(root,dt);
    assert.equal(root.minutes,at+dt);
+   if(socialBefore&&!root.socialAction)social.ends++;
+   const socialArrival=d2SocialArrival(root);
+   if(socialArrival==='arrived')social.arrivals++;
+   else if(socialArrival)d2count(social.rejections,'arrival:'+socialArrival);
+   assert.ok(root.socialGraph.nextSeq>=priorSocialSeq);
+   social.receipts+=root.socialGraph.nextSeq-priorSocialSeq;priorSocialSeq=root.socialGraph.nextSeq;
    for(const id of ids.slice(0,2))if(!residentUnavailableForHome(root,id))d2Arrival(root,id,metrics[id]);
    observe();
    const journal=root.financialHistory.entries;
@@ -859,6 +932,7 @@ function d2Run(seed,tastes,arm){
      const day=(elapsed+dt)/1440;
      const saved=clone(root);root=loadHousehold(saved);
      assert.equal(root.shop.credits,wallet);assert.equal(root.version,1);
+     assert.equal(root.socialGraph.nextSeq,priorSocialSeq);
      assert.deepEqual(root.careerSystem.settlementIds,saved.careerSystem.settlementIds);
      assert.deepEqual(residentIdsForSimulation(root),ids);
      if(day===7||day===30){const record=snapshot(day);checkpoints.push(record);
