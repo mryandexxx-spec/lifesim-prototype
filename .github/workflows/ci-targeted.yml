@@ -854,7 +854,19 @@ jobs:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CI_R3_ITERATION: ${{ steps.phase.outputs.mode == 'iteration' }}
           CI_FULL_REGRESSION_APPROVED: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository }}
-        run: node scripts/ci-target.mjs
+        run: |
+          set -e
+          dir="$(mktemp -d "$RUNNER_TEMP/ci-r3-reviewed.XXXXXX")"
+          # Ordinary product work uses the reviewed base router. The R3 bootstrap
+          # and intentional router changes test the candidate implementation.
+          if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             git diff --quiet "$CI_BASE_SHA" HEAD -- scripts/ci-target.mjs &&
+             git show "$CI_BASE_SHA:scripts/ci-target.mjs" > "$dir/ci-target.mjs" &&
+             grep -q 'CI-LEAN R3 phase:' "$dir/ci-target.mjs"; then
+            CI_REPO_ROOT="$GITHUB_WORKSPACE" node "$dir/ci-target.mjs"
+          else
+            node scripts/ci-target.mjs
+          fi
       - name: QSK-05 audit actual pinned original rig clip joint matrix
         if: ${{ steps.phase.outputs.domain_phase == 'true' && contains(github.event.pull_request.title, 'QSK-05') }}
         run: |

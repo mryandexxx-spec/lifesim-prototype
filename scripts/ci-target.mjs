@@ -4,7 +4,7 @@ import {appendFileSync,existsSync,readFileSync,readdirSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const ROOT=fileURLToPath(new URL('../',import.meta.url));
+const ROOT=process.env.CI_REPO_ROOT||fileURLToPath(new URL('../',import.meta.url));
 const CORE=['tests/browser-startup-graph.test.js','tests/simulation.test.js','tests/household.test.js'];
 const isCode=f=>/^(?:src\/|tests\/|scripts\/)/.test(f)||/^(?:index\.html|cas-modular-lab\.html|cas-02-2-lab\.html|cas-alex-wardrobe-lab\.html|cas-resident-footwear-lab\.html|cas-cc0-shoe-fit-lab\.html|cas-cc0-shoe-rig-lab\.html|cas-f2-footwear-lab\.html|cas-f2-c3-lab\.html|styles\.css|sw\.js|package(?:-lock)?\.json)$/.test(f)||f.startsWith('.github/workflows/');
 const isUI=f=>f==='src/qsk-11-task-labels.js'||f==='src/qsk-11-toast-ui.js'||f==='src/qsk-11-view-popover.js'||f==='src/qsk-11-home-menu.js'||f==='src/qsk-11-tour-ui.js'||f==='src/qsk-11-time-ui.js'||f==='src/cas-f2-c3-lab.js'||f==='cas-f2-c3-lab.html'||f==='src/cas-f2-footwear-lab.js'||f==='src/cas-cc0-shoe-fit-lab.js'||f==='src/cas-cc0-shoe-rig-lab.js'||f==='src/cas-cc0-shoe-fit-policy.js'||/^(?:index\.html|cas-modular-lab\.html|cas-02-2-lab\.html|cas-resident-footwear-lab\.html|cas-cc0-shoe-fit-lab\.html|cas-cc0-shoe-rig-lab\.html|styles\.css|sw\.js|assets\/)/.test(f)||
@@ -54,16 +54,25 @@ export function planChanges(files,root=ROOT,{iteration=false}={}){
     if(!iteration||!file.startsWith('src/'))for(const dependency of importsOf(file))closure(dependency,seen);
     return seen;
   }
-  const covered=new Set();
+  // A shared entry point has many unrelated consumers. In iteration only, a changed
+  // feature suite must directly reference/import that hub before its incidental
+  // consumers are deferred. Core, named, explicit and changed suites remain.
+  const sharedHubs=['src/game.js','src/household.js','src/simulation.js'];
+  const authored=changed.filter(f=>allTests.includes(f)&&!/^tests\/ci-/.test(f));
+  const scopedHubs=iteration?sharedHubs.filter(hub=>changedSrc.includes(hub)&&existsSync(path.join(root,hub))&&authored.some(f=>{
+    const deps=closure(f);return deps.has(hub)||[...deps].some(d=>/^(?:tests|scripts)\//.test(d)&&existsSync(path.join(root,d))&&sourceText(d).includes(hub));
+  })):[];
+  const directModules=changedModules.filter(f=>!scopedHubs.includes(f));
+  const covered=new Set(scopedHubs);
   for(const file of allTests){
     const deps=closure(file);
     // Legacy tests also read live source as text or run it through VM. Retain
     // exact literal source references in every transitive test helper.
     for(const dep of deps){
-      if(!changedModules.length)break;
+      if(!directModules.length)break;
       if(!/^(?:tests|scripts)\//.test(dep)||!existsSync(path.join(root,dep)))continue;
       const source=sourceText(dep);
-      for(const changedPath of changedModules){
+      for(const changedPath of directModules){
         if(source.includes(changedPath)||deps.has(changedPath)){
           covered.add(changedPath);selected.add(file);
         }
@@ -72,7 +81,7 @@ export function planChanges(files,root=ROOT,{iteration=false}={}){
       // attributable, keep the suite in the conservative reader union.
       if(!iteration&&changedSrc.length&&/\b(?:readFileSync|readFile|createReadStream|runInNewContext|runInContext|vm\.Script)\b/.test(source)&&!/(?:src\/)[\w.-]+\.(?:js|mjs)/.test(source))selected.add(file);
     }
-    if(changedModules.some(source=>deps.has(source)))selected.add(file);
+    if(directModules.some(source=>deps.has(source)))selected.add(file);
     for(const source of changedSrc){
       const stem=path.posix.basename(source).replace(/\.m?js$/,'').replace(/-(?:ui|visual|engine|runtime|state|core)$/,'');
       if(stem.length>=5&&file.toLowerCase().includes(stem.toLowerCase()))selected.add(file);
@@ -163,7 +172,7 @@ export function planChanges(files,root=ROOT,{iteration=false}={}){
   const cas_baseline=changed.includes('tests/cas-00-browser-baseline.mjs');
   const career_shifts=changed.some(f=>
     /^(?:src\/career-rank-schedules\.js|tests\/career-shifts-r1-browser-smoke\.mjs)$/.test(f));
-  return {tests,release_gate,cas_inventory,cas_baseline,browser:(iteration&&changedSrc.length>0)||changed.some(isUI)||qsk_02||cas_hud||cas_c3||career_shifts||phone_platform||fandom_tv||fandom_phone||fandom_r2a||fandom_r2b||fandom_r2c||cas_soak,qsk_02,micro_ux,load_truth,fridge_ux,grill_r1,career_shifts,phone_platform,
+  return {tests,scopedHubs,release_gate,cas_inventory,cas_baseline,browser:(iteration&&changedSrc.length>0)||changed.some(isUI)||qsk_02||cas_hud||cas_c3||career_shifts||phone_platform||fandom_tv||fandom_phone||fandom_r2a||fandom_r2b||fandom_r2c||cas_soak,qsk_02,micro_ux,load_truth,fridge_ux,grill_r1,career_shifts,phone_platform,
     fandom_tv,fandom_phone,fandom_r2a,fandom_r2b,fandom_r2c,
     cas_modular,cas_alex,cas_styles,cas_cc0,cas_c3,e5:changed.includes('tests/lot-e5-browser-smoke.mjs'),
     integration_qa:changed.includes('tests/life-integration-qa-browser.mjs'),cas_hud,cas_soak,changed};
@@ -186,6 +195,7 @@ function main(){
   const plan=planChanges(changed,ROOT,{iteration});
   console.log('CI-LEAN R3 phase:',iteration?'direct iteration; transitive and extended QA deferred':'domain milestone; dependency-aware qualification');
   console.log('CI changed files:',JSON.stringify(plan.changed));
+  console.log('R3 shared-hub incidental consumers deferred (authored direct feature evidence):',JSON.stringify(plan.scopedHubs||[]));
   for(const file of plan.changed.filter(f=>/\.(?:js|mjs)$/.test(f)&&/^(?:src|tests|scripts)\//.test(f))){
     if(!existsSync(path.join(ROOT,file)))continue;
     console.log('Syntax:',file);
