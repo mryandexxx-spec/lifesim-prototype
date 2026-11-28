@@ -14,7 +14,7 @@ const isUI=f=>f==='src/qsk-11-task-labels.js'||f==='src/qsk-11-toast-ui.js'||f==
   /^tests\/.*browser.*\.mjs$/.test(f);
 const normalize=f=>f.replace(/\\/g,'/').replace(/^\.\//,'');
 
-export function planChanges(files,root=ROOT,{iteration=false}={}){
+export function planChanges(files,root=ROOT,{iteration=false,affected=false}={}){
   const changed=[...new Set(files.map(normalize))].sort();
   const docsOnly=f=>f==='README.md'||f.startsWith('docs/')||/^[^/]+\.md$/i.test(f);
   const relevant=changed.some(f=>!docsOnly(f));
@@ -57,7 +57,7 @@ export function planChanges(files,root=ROOT,{iteration=false}={}){
   // A shared entry point has many unrelated consumers. In iteration only, a changed
   // feature suite must directly reference/import that hub before its incidental
   // consumers are deferred. Core, named, explicit and changed suites remain.
-  const sharedHubs=['src/game.js','src/household.js','src/simulation.js'];
+  const sharedHubs=['src/game.js','src/household.js','src/simulation.js',...(affected?['src/resident-activity-runtime.js']:[])];
   const authored=changed.filter(f=>allTests.includes(f)&&!/^tests\/ci-/.test(f));
   const scopedHubs=iteration?sharedHubs.filter(hub=>changedSrc.includes(hub)&&existsSync(path.join(root,hub))&&authored.some(f=>{
     const deps=closure(f);return deps.has(hub)||[...deps].some(d=>/^(?:tests|scripts)\//.test(d)&&existsSync(path.join(root,d))&&sourceText(d).includes(hub));
@@ -121,7 +121,7 @@ export function planChanges(files,root=ROOT,{iteration=false}={}){
     [/^(?:\.github\/workflows\/|scripts\/ci-|tests\/ci-)/,['tests/ci-target.test.js']],
     [/^\.github\/workflows\/pages\.yml$/,['tests/m4-release.test.js']]
   ];
-  for(const [pattern,names] of extra)if(changed.some(f=>pattern.test(f)))
+  for(const [pattern,names] of extra)if(changed.some(f=>pattern.test(f)&&!(affected&&scopedHubs.includes(f)&&names.some(n=>['tests/f4g-kitchen.test.js','tests/phone-platform-r1.test.js'].includes(n)))))
     for(const name of names)if(allTests.includes(name))selected.add(name);
   // Structural game.js extraction can invalidate any legacy source contract.
   // Run every Node suite before merging this boundary, not only imported modules.
@@ -189,8 +189,10 @@ export function classifyIndex(before,after){
   if(typeof before!=='string'||typeof after!=='string')return 'unknown';
   const canonical=s=>s.replace(/(["']\.\/src\/[\w.-]+\.js)\?v=[\w.-]+(?=["'])/g,'$1');
   if(canonical(before)===canonical(after))return 'cache-only';
-  const scripts=s=>[...canonical(s).matchAll(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi)].map(m=>m[0]).join('\n');
-  return scripts(before)===scripts(after)?'markup':'bootstrap';
+  const scripts=s=>[...canonical(s).matchAll(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi)].map(m=>m[0]);
+  const importmap=s=>/^<script\b[^>]*\btype\s*=\s*["']importmap["']/i.test(s);
+  if(JSON.stringify(scripts(before).filter(s=>!importmap(s)))!==JSON.stringify(scripts(after).filter(s=>!importmap(s))))return 'bootstrap';
+  return JSON.stringify(scripts(before))===JSON.stringify(scripts(after))?'markup':'module-wiring';
 }
 
 const SPECIALTY={
@@ -204,7 +206,6 @@ const SPECIALTY={
  'gc-05-career-pacing':/^(?:src\/(?:career-progression|career-seniority)\.js|tests\/gc-05-skill-compare\.mjs|tests\/gc-05-career-pacing\.test\.js)$/,
  'gc-03-adaptive-sleep':/^(?:src\/(?:sleep-acceleration|need-balance)\.js|tests\/gc-03-adaptive-(?:sleep\.test\.js|compare\.mjs))$/,
  'gc-03-actual-autonomy':/^(?:src\/sleep-acceleration\.js|tests\/gc-03-adaptive-(?:sleep\.test\.js|compare\.mjs))$/,
- 'gc-03-real-speed':/^(?:src\/sleep-acceleration\.js|tests\/gc-03-adaptive-sleep\.test\.js)$/,
  'gc-04-09-c4-ux':/^(?:src\/art-market\.js|tests\/gc-04-09-c4-browser\.mjs)$/,
  'ci-cd-r1-d-build':/^scripts\/ci-cd-r1-d-benchmark\.py$/,
  'ci-cd-r1-d-parity':/^scripts\/ci-cd-r1-d-benchmark\.py$/,
@@ -215,7 +216,7 @@ const SPECIALTY={
  'pf-14-garden-care':/^(?:src\/(?:garden-autonomy|garden-psychology|garden-presentation|gardening)\.js|tests\/pf-14-.*)$/,
  'pf-13-flowers':/^(?:tests\/pf-13-.*|\.github\/workflows\/pf-13-flower-batch\.yml)$/,
  'life-qol-r1-ab':/^(?:tests\/life-qol-r1-ab.*|\.github\/workflows\/life-qol-r1-ab\.yml)$/,
- 'pf-15-speed':/^(?:src\/sleep-acceleration\.js|tests\/pf-15-.*)$/,
+ 'pf-15-speed':/^(?:src\/sleep-acceleration\.js|tests\/pf-15-.*|tests\/gc-03-adaptive-sleep\.test\.js)$/,
  'gq-playtest':/^(?:scripts\/gq-.*|tests\/gq-.*|\.github\/workflows\/gq-playtest\.yml)$/,
  'of-integration-e':/^(?:src\/pool-(?:visual|swim-runtime|equipment)\.js|tests\/of-(?:integration-e\.test\.js|e-browser-smoke\.mjs))$/,
  'pf-12-rotation':/^(?:tests\/pf-12-.*|\.github\/workflows\/pf-12-rotation\.yml)$/,
@@ -228,7 +229,7 @@ const SPECIALTY={
 };
 const MOBILE_FLAGS=['parcel_editor','cas_baseline','cas_hud','cas_soak','qsk_02','cas_modular','cas_alex','cas_styles','cas_cc0','cas_c3','e5','fixture_motion','integration_qa','micro_ux','load_truth','fridge_ux','grill_r1','career_shifts','phone_platform','fandom_tv','fandom_phone','fandom_r2a','fandom_r2b','fandom_r2c','lp03_browser'];
 export function planAffectedChanges(files,root=ROOT,{indexImpact='unknown'}={}){
-  const direct=planChanges(files,root,{iteration:true});
+  const direct=planChanges(files,root,{iteration:true,affected:true});
   const changed=direct.changed;
   const has=pattern=>changed.some(f=>pattern.test(f));
   const result={...direct};
@@ -245,9 +246,10 @@ export function planAffectedChanges(files,root=ROOT,{indexImpact='unknown'}={}){
   result.lp03_browser=has(/^tests\/lp-03-.*(?:browser|fixture)\.mjs$/)||(existsSync(path.join(root,'tests/lp-03-b3-browser.mjs'))&&has(/^src\/(?:hobby-reading|hobby-content|music-listening|music-audio|music-movement|paired-hobby|reading-journey|painting|activity-session|activity-registry)\.js$/));
   const domains=Object.entries(SPECIALTY).filter(([,p])=>has(p)).map(([key])=>key);
   const mark=(key,condition)=>{if(condition)domains.push(key);};
+  mark('router_replay',changed.includes('scripts/ci-lean-r4-replay.mjs'));
   mark('art_market',has(/^(?:src\/(?:art-market|painting-gallery)\.js|tests\/gc-04-09-art-market-(?:browser\.mjs|ui\.test\.js))$/));
   mark('qsk_03',has(/^tests\/qsk-03-(?:browser-baseline\.mjs|metrics\.test\.js)$/));
-  mark('qsk_04',has(/^(?:scripts\/qsk-04-asset-qa\.mjs|tests\/qsk-04-.*)$/));
+  mark('qsk_04',has(/^(?:scripts\/qsk-04-asset-qa\.mjs|tests\/qsk-04-.*|assets\/characters\/(?:meshy-casual-v1|meshy-mira-mobile-v1)\.glb)$/));
   mark('qsk_05',has(/^(?:scripts\/qsk-05-contact-matrix\.mjs|tests\/qsk-05-.*)$/));
   mark('cas_morph',has(/^(?:scripts\/cas-02-2-morphs\.mjs|tests\/cas-02-2-.*|cas-02-2-lab\.html)$/));
   // Preserve required shared geometry dependencies, but do not run the
@@ -261,11 +263,12 @@ export function planAffectedChanges(files,root=ROOT,{indexImpact='unknown'}={}){
   // Real browser work only for a named domain; boot alone cannot activate
   // the extended browser job. Art and diagnostics have their own owners.
   mark('mobile',MOBILE_FLAGS.some(f=>result[f]===true)||domains.some(d=>['art_market','qsk_03','qsk_04','qsk_05','cas_morph'].includes(d)));
+  if(result.cas_soak&&existsSync(path.join(root,'tests/cas-01-8-soak.test.js')))result.tests=[...new Set([...result.tests,'tests/cas-01-8-soak.test.js'])].sort();
   result.domains=[...new Set(domains)].sort();
   result.browser=Boolean(direct.browser||result.qsk_02||result.cas_hud||result.cas_soak||result.lp03_browser);
   // A shared-hub change without directly linked authored feature tests is
   // an unresolved scope, not a reason to run hundreds of unrelated tests.
-  result.scopeReview=changed.filter(f=>['src/game.js','src/household.js','src/simulation.js'].includes(f)&&!(direct.scopedHubs||[]).includes(f));
+  result.scopeReview=changed.filter(f=>['src/game.js','src/household.js','src/simulation.js','src/resident-activity-runtime.js'].includes(f)&&!(direct.scopedHubs||[]).includes(f));
   return result;
 }
 

@@ -340,10 +340,6 @@ jobs:
           name: gc-03-actual-autonomy
           path: artifacts/gc-03-autonomy/
           if-no-files-found: warn
-  gc-03-real-speed:
-    needs: targeted
-    if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-03-real-speed') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: ./.github/workflows/pf-15-speed.yml
   gc-04-09-c4-ux:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-04-09-c4-ux') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -857,8 +853,8 @@ jobs:
           CI_FULL_REGRESSION_APPROVED: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           set -e
-          dir="$(mktemp -d "$RUNNER_TEMP/ci-r3-reviewed.XXXXXX")"
-          # Ordinary product work uses the reviewed base router. The R3 bootstrap
+          dir="$(mktemp -d "$RUNNER_TEMP/ci-r4-reviewed.XXXXXX")"
+          # Ordinary product work uses the reviewed base router. The R4 bootstrap
           # and intentional router changes test the candidate implementation.
           if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
              git diff --quiet "$CI_BASE_SHA" HEAD -- scripts/ci-target.mjs &&
@@ -868,6 +864,9 @@ jobs:
           else
             node scripts/ci-target.mjs
           fi
+      - name: R4 real archived source-tree routing replay (no game or full regression)
+        if: ${{ contains(fromJSON(steps.impact.outputs.r4_domains || '[]'), 'router_replay') }}
+        run: node scripts/ci-lean-r4-replay.mjs
       - name: QSK-05 audit actual pinned original rig clip joint matrix
         if: ${{ steps.phase.outputs.domain_phase == 'true' && contains(fromJSON(steps.impact.outputs.r4_domains || '[]'), 'qsk_05') }}
         run: |

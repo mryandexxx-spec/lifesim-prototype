@@ -18,7 +18,9 @@ test('R4 cache-only imports are not startup fault injection; real bootstrap chan
  const a='<script type="importmap">{"./src/game.js":"./src/game.js?v=a"}</script><div>one</div>';
  assert.equal(classifyIndex(a,a.replace('v=a','v=b')),'cache-only');
  assert.equal(classifyIndex(a,a.replace('one','two')),'markup');
- assert.equal(classifyIndex(a,a.replace('game.js?v=a','other.js?v=a')),'bootstrap');
+ assert.equal(classifyIndex(a,a.replace('game.js?v=a','other.js?v=a')),'module-wiring');
+ assert.equal(classifyIndex(a,a+'<script type="module">boot()</script>'),'bootstrap');
+ assert.equal(planAffectedChanges(['index.html'],undefined,{indexImpact:'module-wiring'}).qsk_02,false);
  assert.equal(classifyIndex(undefined,a),'unknown');
  assert.equal(planAffectedChanges(['index.html'],undefined,{indexImpact:'cache-only'}).qsk_02,false);
  assert.equal(planAffectedChanges(['index.html'],undefined,{indexImpact:'markup'}).cas_hud,false);
@@ -33,6 +35,8 @@ test('R4 positive and cross-domain negative controls',()=>{
  }
  assert.equal(planAffectedChanges(['src/kitchen.js']).domains.includes('mobile'),false);
  assert.equal(planAffectedChanges(['README.md']).browser,false);
+ const sleep=planAffectedChanges(['src/sleep-acceleration.js']);assert.ok(sleep.domains.includes('pf-15-speed'));assert.ok(!sleep.domains.includes('gc-03-real-speed'));
+ const unknown=planAffectedChanges(['src/resident-activity-runtime.js']);assert.ok(unknown.scopeReview.includes('src/resident-activity-runtime.js'));
  const both=planAffectedChanges(['src/fridge-ui.js','src/sports-identity.js']);assert.ok(both.fridge_ux&&both.fandom_r2b);
  const heel=planAffectedChanges(['scripts/cas-c4c-heel-motion.mjs']);assert.ok(heel.domains.includes('cas_c4c')&&heel.domains.includes('cas_c3_prepare'));assert.ok(!heel.domains.includes('cas_c3_visual')&&!heel.domains.includes('cas_c4b'));
  const shared=planAffectedChanges(['scripts/cas-c3-shoes.mjs']);for(const key of ['cas_c3_visual','cas_c4b','cas_c4c'])assert.ok(shared.domains.includes(key),key);
