@@ -167,6 +167,15 @@ export function planChanges(files,root=ROOT){
     integration_qa:changed.includes('tests/life-integration-qa-browser.mjs'),cas_hud,cas_soak,changed};
 }
 
+// The dependency plan may recommend a full run; it must not authorize one.
+export function checkNodeSelection(tests,allTests,approved=false){
+  const count=new Set(tests).size,total=new Set(allTests).size;
+  const full=total>0&&allTests.every(file=>tests.includes(file));
+  assert.ok(!full||approved===true,
+    'Complete Node suite requires explicit owner-approved ci:full-regression label event');
+  return {count,total,full};
+}
+
 function main(){
   const base=process.env.CI_BASE_SHA||execFileSync('git',['rev-parse','HEAD^'],{encoding:'utf8'}).trim();
   const buffer=execFileSync('git',['diff','--name-only','-z',base+'...HEAD'],{encoding:'buffer'});
@@ -183,7 +192,10 @@ function main(){
     const checked=spawnSync(process.execPath,['--check',file],{cwd:ROOT,stdio:'inherit'});
     assert.equal(checked.status,0,'Critical startup syntax failed: '+file);
   }
-  console.log('Selected Node regression files:',plan.tests.length,plan.tests.join(' '));
+  const allTests=readdirSync(path.join(ROOT,'tests')).filter(f=>f.endsWith('.test.js')).map(f=>'tests/'+f);
+  console.log('CI full-regression recommendation:',Boolean(plan.release_gate),'not an execution authorization');
+  console.log('Selected Node regression files:',plan.tests.length,'of',allTests.length,plan.tests.join(' '));
+  checkNodeSelection(plan.tests,allTests,process.env.CI_FULL_REGRESSION_APPROVED==='true');
   if(plan.tests.length){
     const run=spawnSync(process.execPath,['--test',...plan.tests],{cwd:ROOT,stdio:'inherit'});
     assert.equal(run.status,0,'Targeted Node tests failed');
