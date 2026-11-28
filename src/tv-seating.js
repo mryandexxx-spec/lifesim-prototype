@@ -7,7 +7,7 @@ import {furnitureActionApproach} from './furniture-catalog.js';
 import {furniturePoint} from './furniture-transform.js';
 import {findPath} from './navigation.js';
 import {SOFA_POSE,SOFA_APPROACH} from './pose-config.js';
-import {readingSeatId} from './reading-journey.js';
+import {occupiedReadingSeats} from './reading-journey.js';
 
 const SCREEN_FRONT=Object.freeze({x:3.39,z:0.345});
 const SCREEN_FORWARD=Object.freeze({x:2.39,z:0.345});
@@ -70,21 +70,7 @@ export function chooseTvSofa(root,residentId,tvId){
   const self=residentId==='mira'?root?.otherSim:residentId==='alex'?root:null;
   if(!self||!world?.instances?.some(i=>i.instanceId===tvId&&i.prefabId==='tv'&&i.location==='home'))
     return null;
-  const other=residentId==='mira'?root:root?.otherSim;
-  const occupied=new Set();
-  if(root?.socialAction?.eveningSofa?.instanceId)
-    occupied.add(root.socialAction.eveningSofa.instanceId);
-  if(other?.action?.id==='sofa')
-    occupied.add(other.action.targetInstanceId||'home-sofa-1');
-  if(other?.action?.id==='tv'&&other.action.watchSeatInstanceId)
-    occupied.add(other.action.watchSeatInstanceId);
-  if(readingSeatId(other?.action))occupied.add(other.action.readingSeatInstanceId);
-  const otherId=residentId==='mira'?'alex':'mira';
-  const pending=root?.actionQueues?.byResident?.[otherId]||[];
-  for(const command of pending){
-    if(command.type==='object'&&command.actionId==='sofa')
-      occupied.add(command.targetInstanceId||'home-sofa-1');
-  }
+  const occupied=occupiedReadingSeats(root,residentId);
   let best=null,bestScore=Infinity;
   for(const sofa of world.instances){
     if(sofa.prefabId!=='sofa'||sofa.location!=='home'||occupied.has(sofa.instanceId))continue;

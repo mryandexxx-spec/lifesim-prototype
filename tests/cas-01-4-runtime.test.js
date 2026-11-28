@@ -460,3 +460,69 @@ test('LP03 C2 shared stereo is exclusive across dance/listen, cancellation relea
   assert.equal(getActor(root,'resident_4').action?.activityId,MUSIC_ACTIVITY_ID);
   assert.equal(getActor(root,'resident_3').activitySession,null);
 });
+
+
+import {READING_ACTIVITY_ID,READING_CONTENT_ID,READING_ADVANCED_CONTENT_ID} from '../src/hobby-reading.js';
+import {chooseReadingSeat,readingStage} from '../src/reading-journey.js';
+import {furnitureActionApproach} from '../src/furniture-catalog.js';
+function bookFixture(){
+ const root=withPopulation();
+ const pose=findMarketPlacement(root.world.furniture,root.shop,'bookcase.starter');
+ assert.ok(pose);
+ const bought=buyMarketItem(root.world.furniture,root.shop,'bookcase.starter',pose);
+ assert.ok(bought.ok);root.world.furniture=bought.world;root.shop=bought.shop;
+ const shelf=furnitureActionApproach(root.world,'hobby',bought.instanceId);
+ for(const id of ['resident_3','resident_4']){
+   assert.ok(findPath(getActor(root,id).position,shelf,root.world),id+' shelf');
+   assert.ok(chooseReadingSeat(root,id,bought.instanceId),id+' sofa');
+ }
+ return {root,target:bought.instanceId};
+}
+const bookCommand=(target,contentId=READING_CONTENT_ID)=>({type:'activity',activityId:READING_ACTIVITY_ID,contentId,targetInstanceId:target});
+test('LP03 C3 both extra readers complete native book journey, reserve both resources and award only real reading XP',()=>{
+ for(const id of ['resident_3','resident_4']){
+   let {root,target}=bookFixture(),actor=getActor(root,id);
+   actor.skills={schema:1,xpById:{}};actor.needs.fun=45;
+   const cash=root.shop.credits,stages=new Set();
+   assert.ok(enqueueAction(root.actionQueues,id,bookCommand(target)));
+   tickHousehold(root,.1);assert.equal(readingStage(actor.action),'toShelf');
+   const seat=actor.action.readingSeatInstanceId;
+   assert.equal(furnitureAvailable(root,'hobby','alex',target),false);
+   assert.equal(furnitureAvailable(root,'sofa','alex',seat),false);
+   for(let i=0;i<2000&&actor.action;i++){
+     const stage=readingStage(actor.action);stages.add(stage);
+     if(!['reading','closing','standing','returnShelf','returning'].includes(stage))
+       assert.equal(actor.skills.xpById.literature||0,0);
+     tickHousehold(root,.25);
+     if(stage==='reading'&&actor.action?.elapsed>=4&&actor.action.elapsed<4.26){
+       const snap=clone(actor.activitySession);root=loadHousehold(clone(root));actor=getActor(root,id);
+       assert.deepEqual(actor.activitySession,snap);
+     }
+   }
+   assert.equal(actor.action,null);assert.equal(actor.activitySession,null);
+   assert.equal(actor.event,'Книга возвращена в шкаф');
+   assert.deepEqual([...stages],['toShelf','taking','toSeat','sitting','opening','reading','closing','standing','returnShelf','returning']);
+   assert.ok(actor.skills.xpById.literature>0);
+   assert.ok(actor.needs.fun>45);assert.equal(root.shop.credits,cash);
+   assert.equal(furnitureAvailable(root,'sofa','alex',seat),true);
+ }
+});
+test('LP03 C3 liked books use actual shelf, locked books blocked and cancellation frees both resources',()=>{
+ const {root,target}=bookFixture(),id='resident_3',a=getActor(root,id);
+ root.minutes=8*60;root.autonomy.enabled=true;a.autonomy.enabled=true;a.autonomy.nextAt=0;
+ Object.assign(a.needs,{energy:90,hunger:90,bladder:90,hygiene:90,social:90,fun:65});
+ a.mind.mood.value=80;a.mind.wish=null;a.personality=createProfile(['habits.neat','coordination.agile'],{likes:['books'],dislikes:[]});
+ assert.ok(enqueueAction(root.actionQueues,id,bookCommand(target,READING_ADVANCED_CONTENT_ID)));
+ assert.equal(startAdditionalResidentAutonomy(root,id),false);
+ tickHousehold(root,.1);assert.equal(a.action,null);
+ // Separate healthy fixture for automatic admission, no manipulation of queued intent.
+ const f=bookFixture(),b=getActor(f.root,id);
+ f.root.minutes=8*60;f.root.autonomy.enabled=true;b.autonomy.enabled=true;b.autonomy.nextAt=0;
+ Object.assign(b.needs,{energy:90,hunger:90,bladder:90,hygiene:90,social:90,fun:65});
+ b.mind.mood.value=80;b.mind.wish=null;b.personality=a.personality;
+ assert.equal(startAdditionalResidentAutonomy(f.root,id),true);
+ assert.equal(b.action.activityId,READING_ACTIVITY_ID);
+ const seat=b.action.readingSeatInstanceId;
+ assert.ok(cancelAdditionalResidentAction(f.root,id));
+ assert.equal(b.activitySession,null);assert.equal(furnitureAvailable(f.root,'sofa','alex',seat),true);
+});

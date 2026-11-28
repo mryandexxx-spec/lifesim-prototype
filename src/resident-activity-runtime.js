@@ -9,7 +9,7 @@ import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurrin
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP} from './furniture-interactions.js';
-import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS} from './hobby-reading.js';
+import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
 import {getActivityDefinition,activityFitsItem} from './activity-registry.js';
 import {getObjectItem} from './object-definition-registry.js';
 import {legacyObjectRegistry} from './object-legacy-adapter.js';
@@ -18,7 +18,9 @@ import {musicListeningSpots,validMusicListeningSpot} from './music-listening.js'
 import {preferenceAffinity} from './trait-catalog.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
-import {restoreSkillProgress,scaleSkillXP} from './skills-engine.js';
+import {restoreSkillProgress,scaleSkillXP,creditActivityPractice} from './skills-engine.js';
+import {chooseReadingSeat,readingSeatId,readingStage,readingRouteId,beginReadingJourney,
+  arriveReadingJourney,advanceReadingJourney,validReadingJourneyAction} from './reading-journey.js';
 import {BED_SLOT_IDS,BED_SLOTS,validBedSlot} from './bed-layout.js';
 import {furniturePoint} from './furniture-transform.js';
 import {dispatchActionQueues,pendingActions,queueHeads,parkQueuedHead,
@@ -55,7 +57,7 @@ function interruptedManualCommand(action){
   if(action.id==='move'&&Number.isFinite(action.goal?.x)&&
     Number.isFinite(action.goal?.z))
     return {type:'move',x:action.goal.x,z:action.goal.z};
-  if(action.id==='music')return {type:'activity',activityId:action.activityId,
+  if(['music','hobby'].includes(action.id))return {type:'activity',activityId:action.activityId,
     contentId:action.contentId,targetInstanceId:action.targetInstanceId};
   if(ADDITIONAL_OBJECT_ACTIONS.includes(action.id)&&
     typeof action.targetInstanceId==='string')
@@ -102,6 +104,11 @@ function additionalHeadBlockReason(root,id,command){
   if(command.type==='move')
     return isWalkable(command.x,command.z,root.world)
       ?'unreachable-route':'invalid-destination';
+  if(isReadingCommand(command)){
+    const shelf=resolveActionFurniture(root.world,'hobby',command.targetInstanceId);
+    if(!shelf)return 'missing-target';
+    return furnitureFree(root,id,'hobby',shelf.instanceId)&&chooseReadingSeat(root,id,shelf.instanceId)?'unreachable-route':'resource-busy';
+  }
   if(isMusicCommand(command)){
     const station=resolveActionFurniture(root.world,'music',command.targetInstanceId);
     if(!station)return 'missing-target';
@@ -168,6 +175,7 @@ export function extraReservesFurniture(root,itemId,instanceId){
     const a=savedAdditionalActor(root,id)?.action;
     if(!a)continue;
     if(['fridge','cook','dining'].includes(itemId)&&a.id==='fridge')return true;
+    if(itemId==='sofa'&&readingSeatId(a)===instanceId)return true;
     if(itemId==='sofa'&&a.id==='tv'&&a.watchSeatInstanceId===instanceId)return true;
     if(a.id==='bed')continue; // bed halves have independent reservations
     if(a.targetInstanceId===instanceId)return true;
@@ -206,6 +214,9 @@ export function chosenAdditionalBedSlot(root,id,instanceId,{avoidOccupiedApproac
 }
 function actionGoal(root,action){
   if(action.id==='move')return action.goal;
+  if(action.id==='hobby')return furnitureActionApproach(root.world,
+    ['toShelf','taking','returnShelf','returning'].includes(readingStage(action))?'hobby':'sofa',
+    ['toShelf','taking','returnShelf','returning'].includes(readingStage(action))?action.targetInstanceId:action.readingSeatInstanceId);
   if(action.id==='music')return validMusicListeningSpot(root.world,action.targetInstanceId,action.musicSpot)
     ?action.musicSpot:null;
   if(action.id==='bed')return validBedSlot(action.bedSlot)
@@ -221,6 +232,10 @@ export function validAdditionalAction(action){
   if(action.id==='move')return action.automatic===false&&
     action.phase==='walking'&&
     Number.isFinite(action.goal?.x)&&Number.isFinite(action.goal?.z);
+  if(action.id==='hobby')return action.activityId===READING_ACTIVITY_ID&&
+    typeof action.contentId==='string'&&typeof action.targetInstanceId==='string'&&
+    action.inventoryItemId===undefined&&validReadingJourneyAction(action)&&
+    action.elapsed<=getActivityDefinition(HOBBY_ACTIVITIES,READING_ACTIVITY_ID).timeBudget.targetMinutes;
   if(action.id==='music')return MUSIC_ACTIVITY_IDS.includes(action.activityId)&&
     MUSIC_CONTENT_IDS.includes(action.contentId)&&typeof action.targetInstanceId==='string'&&
     Number.isFinite(action.musicSpot?.x)&&Number.isFinite(action.musicSpot?.z)&&
@@ -246,6 +261,7 @@ function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
     if(actionId==='fridge'&&(
       ['fridge','cook'].includes(action.id)||
       action.id==='dining'&&['toFridge','taking'].includes(action.diningStage)))return false;
+    if(actionId==='sofa'&&readingSeatId(action)===instanceId)return false;
     if(actionId==='sofa'&&action.id==='tv'&&
       action.watchSeatInstanceId===instanceId)return false;
     if(actionId==='seat'&&action.id==='dining'&&action.diningSeatInstanceId===instanceId)
@@ -257,6 +273,58 @@ function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
     if(action.targetInstanceId===instanceId)return false;
   }
   return true;
+}
+function isReadingCommand(command){
+  return command?.type==='activity'&&command.activityId===READING_ACTIVITY_ID&&
+    command.inventoryItemId==null;
+}
+function readingSource(root,actor,action){
+  const item=resolveActionFurniture(root.world,'hobby',action.targetInstanceId);
+  return Boolean(item&&item.instanceId===action.targetInstanceId&&
+    action.activityId===READING_ACTIVITY_ID&&action.inventoryItemId==null&&
+    canReadHobbyContent(actor.skills,action.contentId)&&
+    activityFitsItem(getActivityDefinition(HOBBY_ACTIVITIES,READING_ACTIVITY_ID),
+      getObjectItem(legacyObjectRegistry(),item.itemDefinitionId)));
+}
+function prepareReading(root,id,command){
+  const actor=savedAdditionalActor(root,id);
+  if(!actor||actor.action||!isReadingCommand(command)||!readingSource(root,actor,command)||
+    !furnitureFree(root,id,'hobby',command.targetInstanceId))return null;
+  const shelf=furnitureActionApproach(root.world,'hobby',command.targetInstanceId);
+  const seat=chooseReadingSeat(root,id,command.targetInstanceId);
+  if(!seat||!shelf||!residentCollisionFree(root,id,shelf)||
+    !residentCollisionFree(root,id,seat.approach)||!findPath(actor.position,shelf,root.world))return null;
+  return {id:'hobby',activityId:command.activityId,contentId:command.contentId,
+    targetInstanceId:command.targetInstanceId,seat};
+}
+function readingSession(root,id,actor){
+  const a=actor.action,stage=readingStage(a);
+  if(!validAdditionalAction(a)||a?.id!=='hobby'||!readingSource(root,actor,a)||
+    !chooseReadingSeat(root,id,a.targetInstanceId,a.readingSeatInstanceId)||
+    !furnitureFree(root,id,'hobby',a.targetInstanceId))return null;
+  const session=restoreActivitySession(HOBBY_ACTIVITIES,actor.activitySession,HOBBY_CONTENT);
+  if(!session||session.actorId!==id||session.activityId!==a.activityId||
+    session.contentId!==a.contentId||session.targetInstanceId!==a.targetInstanceId||
+    Math.abs(session.elapsed-a.elapsed)>1e-5)return null;
+  const expected=['closing','standing','returnShelf','returning'].includes(stage)?'ready':
+    stage==='reading'?'using':'walking';
+  if(session.phase!==expected&&!(stage==='reading'&&session.phase==='walking'&&a.elapsed===0))return null;
+  const goal=actionGoal(root,a);
+  if(!goal||(!readingRouteId(a)&&distance(actor.position,goal)>.35))return null;
+  return session;
+}
+function advanceExtraReading(root,id,actor,minutes){
+  if(actor.action?.id!=='hobby')return;
+  let session=readingSession(root,id,actor);
+  if(!session){return interruptAdditionalAction(root,id,actor,'unreachable-route');}
+  if(actor.action.phase!=='using')return true;
+  if(session.phase==='walking')session=arriveActivitySession(session,{authorized:true,resourceAvailable:true});
+  if(!session)return;
+  session=advanceActivitySession(HOBBY_ACTIVITIES,session,minutes,{authorized:true,resourceAvailable:true,paused:root.paused}).session;
+  const xp=creditActivityPractice(actor.skills,HOBBY_SKILLS,HOBBY_ACTIVITIES,session,
+    {authorized:true,resourceAvailable:true,content:HOBBY_CONTENT});
+  if(xp){actor.skills=xp.progress;session=xp.session;}
+  actor.activitySession=session;return true;
 }
 function isMusicCommand(command){
   return command?.type==='activity'&&MUSIC_ACTIVITY_IDS.includes(command.activityId)&&
@@ -303,6 +371,7 @@ function advanceMusic(root,id,actor,minutes){
 function prepareCommand(root,id,command,{automatic=false}={}){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
+  if(isReadingCommand(command))return prepareReading(root,id,command);
   if(isMusicCommand(command))return prepareMusic(root,id,command);
   if(command.type==='move'){
     const goal={x:command.x,z:command.z};
@@ -336,6 +405,16 @@ function startPlannedObject(root,id,plan,automatic){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action||!furnitureFree(root,id,plan.id,
     plan.targetInstanceId,plan.bedSlot||null))return false;
+  if(plan.id==='hobby'){
+    const session=createActivitySession(HOBBY_ACTIVITIES,{
+      sessionId:'reading:'+id+':'+root.actionQueues.nextSeq+':'+Math.round(root.minutes*1000),
+      activityId:plan.activityId,actorId:id,targetInstanceId:plan.targetInstanceId,
+      contentId:plan.contentId},HOBBY_CONTENT);
+    if(!session||!chooseAction(actor,'hobby',automatic))return false;
+    Object.assign(actor.action,{activityId:plan.activityId,contentId:plan.contentId,targetInstanceId:plan.targetInstanceId});
+    if(!beginReadingJourney(actor.action,plan.seat)){actor.action=null;return false;}
+    actor.activitySession=session;actor.event='Читать книгу';return true;
+  }
   if(automatic&&!residentCollisionFree(root,id,actionGoal(root,plan)))return false;
   if(plan.id==='music'){
     const session=createActivitySession(HOBBY_ACTIVITIES,{
@@ -477,7 +556,8 @@ export function prepareAdditionalResidents(root){
       actor.action.automatic===false&&actor.action.elapsed>=MIRROR_SPEECH_DURATION){
       actor.action=null;actor.event='Действие у зеркала прервано';
     }
-    if(actor.action?.id==='music'&&!musicSession(root,id,actor)){
+    if((actor.action?.id==='music'&&!musicSession(root,id,actor))||
+       (actor.action?.id==='hobby'&&!readingSession(root,id,actor))){
       actor.action=null;actor.activitySession=null;actor.event='Некорректное сохранённое занятие';
     }
     if(!actor.action)actor.activitySession=null;
@@ -652,6 +732,15 @@ export function optionalResidentHobbyEligible(root,id,actor){
   return !autonomousChoice(createCareContext(actor,{residentId:id,minutes:now,
     paused:root.paused,enabled:root.autonomy.enabled}));
 }
+function additionalReadingOpportunity(root,id,actor){
+  if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'books')<=0)return null;
+  for(const entry of root.world?.furniture?.instances||[]){
+    const plan=prepareReading(root,id,{type:'activity',activityId:READING_ACTIVITY_ID,
+      contentId:READING_CONTENT_ID,targetInstanceId:entry.instanceId});
+    if(plan)return plan;
+  }
+  return null;
+}
 function additionalMusicOpportunity(root,id,actor){
   if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'music')<=0)return null;
   const dance=actor.needs.energy>=85&&actor.needs.fun<=60;
@@ -674,7 +763,7 @@ export function startAdditionalResidentAutonomy(root,id){
   // No eligible need: do not repeatedly postpone a future need merely
   // because this resident is presently healthy and content.
   if(explanation.attempts.length===0){
-    const music=additionalMusicOpportunity(root,id,actor);
+    const music=additionalReadingOpportunity(root,id,actor)||additionalMusicOpportunity(root,id,actor);
     return Boolean(music&&startPlannedObject(root,id,music,true));
   }
   // A bounded failure cooldown prevents tight frame retries if nothing
@@ -723,7 +812,7 @@ export function tickAdditionalResidents(root,minutes){
           actor.event='Предмет недоступен: освободи отложенные задания';
       }
     }
-    if(actor.action?.phase==='walking'){
+    if(actor.action?.phase==='walking'&&(actor.action.id!=='hobby'||readingRouteId(actor.action))){
       const current=actor.action,goal=actionGoal(root,current);
       // A* can succeed while another person prevents every collision-safe step.
       const mayRetry=walkingRetryAllowed(walkGuard,current,root.minutes);
@@ -738,17 +827,23 @@ export function tickAdditionalResidents(root,minutes){
         isClearLine(actor.position,goal,root.world)&&residentSegmentClear(root,id,actor.position,goal)){
         actor.position={x:goal.x,z:goal.z};
         if(current.id==='move'){actor.action=null;actor.event='Пришёл в выбранное место';}
+        else if(current.id==='hobby')arriveReadingJourney(current);
         else arrive(actor);
         resetWalkGuard(walkGuard);
       }
     }else resetWalkGuard(walkGuard);
     advanceMusic(root,id,actor,minutes);
-    const practice=actor.action;
+    if(actor.action?.id==='hobby'&&!advanceExtraReading(root,id,actor,minutes)){actor.minutes=root.minutes;continue;}
+    const practice=actor.action,stageBefore=readingStage(practice);
     const manualSpeech=practice?.id==='mirror'&&practice.mirrorPractice===true&&
       practice.automatic===false&&practice.phase==='using'&&practice.elapsed<MIRROR_SPEECH_DURATION;
     const leisure=captureTaskLeisure(root,actor);
     tick(actor,minutes,root.world);
-    if(!actor.action||actor.action.id!=='music')actor.activitySession=null;
+    if(actor.action?.id==='hobby'&&actor.action.phase==='walking'&&readingStage(actor.action)===stageBefore){
+      const progressed=advanceReadingJourney(actor.action,minutes);
+      if(progressed.done){actor.action=null;actor.activitySession=null;actor.event='Книга возвращена в шкаф';}
+    }
+    if(!actor.action||!['music','hobby'].includes(actor.action.id))actor.activitySession=null;
     settleTaskLeisure(root,id,actor,leisure);
     if(manualSpeech&&!actor.action&&practice.elapsed>=MIRROR_SPEECH_DURATION&&
       actor.event===mirrorActionLabel(practice)+' — готово'){

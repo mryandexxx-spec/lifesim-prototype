@@ -42,19 +42,27 @@ export const readingHasBook=action=>Boolean(readingStage(action)&&
 export const readingRouteId=action=>
   READING_ROUTE_STAGES.includes(readingStage(action))
     ?'hobby:'+action.readingStage:null;
-const occupiedSeats=(root,residentId)=>{
+// The same present-resident seat reservations apply to all household IDs.
+export function readingHouseholdActors(root){
+  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
+  return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
+    .filter(([id,entry])=>entry?.id===id&&entry?.actor&&root.population.linksByResident?.[id]?.dwellingId===dwelling)
+    .map(([id,entry])=>[id,entry.actor])];
+}
+export const occupiedReadingSeats=(root,residentId)=>{
   const blocked=new Set();
   if(root?.socialAction?.eveningSofa?.instanceId)
     blocked.add(root.socialAction.eveningSofa.instanceId);
-  const otherId=residentId==='alex'?'mira':'alex';
-  const other=otherId==='mira'?root?.otherSim:root;
-  const action=other?.action;
-  if(action?.id==='sofa')blocked.add(action.targetInstanceId||'home-sofa-1');
-  if(action?.id==='tv'&&action.watchSeatInstanceId)blocked.add(action.watchSeatInstanceId);
-  if(readingSeatId(action))blocked.add(action.readingSeatInstanceId);
-  for(const command of root?.actionQueues?.byResident?.[otherId]||[])
-    if(command.type==='object'&&command.actionId==='sofa')
-      blocked.add(command.targetInstanceId||'home-sofa-1');
+  for(const [otherId,other] of readingHouseholdActors(root)){
+    if(otherId===residentId)continue;
+    const action=other?.action;
+    if(action?.id==='sofa')blocked.add(action.targetInstanceId||'home-sofa-1');
+    if(action?.id==='tv'&&action.watchSeatInstanceId)blocked.add(action.watchSeatInstanceId);
+    if(readingSeatId(action))blocked.add(action.readingSeatInstanceId);
+    for(const command of root?.actionQueues?.byResident?.[otherId]||[])
+      if(command.type==='object'&&command.actionId==='sofa')
+        blocked.add(command.targetInstanceId||'home-sofa-1');
+  }
   return blocked;
 };
 const pathLength=(from,route)=>{
@@ -66,14 +74,14 @@ const pathLength=(from,route)=>{
  * Stable instance-ID tie break avoids save/replay divergence.
  */
 export function chooseReadingSeat(root,residentId,bookcaseId,requestedSeatId=null){
-  if(!['alex','mira'].includes(residentId)||
+  if(!readingHouseholdActors(root).some(([id,actor])=>id===residentId&&actor)||
     !validFurnitureInstanceId(bookcaseId)||
     (requestedSeatId!==null&&!validFurnitureInstanceId(requestedSeatId)))
     return null;
   const source=resolveActionFurniture(root?.world,'hobby',bookcaseId);
   const shelf=source&&furnitureActionApproach(root.world,'hobby',bookcaseId);
   if(!shelf)return null;
-  const occupied=occupiedSeats(root,residentId);
+  const occupied=occupiedReadingSeats(root,residentId);
   let best=null,bestCost=Infinity;
   for(const item of root.world?.furniture?.instances||[]){
     if(!isReadingSeat(item)||occupied.has(item.instanceId)||
