@@ -9,6 +9,35 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  lp02c-trait-picker:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.lp02_picker == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Real mobile touch and canonical admission in both browser engines
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium webkit
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/lp02c-http.log 2>&1 &
+          sleep 3
+          node tests/lp02c-trait-picker-browser.mjs
+        env:
+          LP_EXPECTED_SHA: ${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lp02c-trait-picker
+          path: artifacts/lp02c-picker/
+          if-no-files-found: warn
   ci-lean-game-replay:
     needs: targeted
     # Read-only pilot, not a feature or release gate. Exact historical game
@@ -794,6 +823,7 @@ jobs:
       lean_iteration: ${{ steps.phase.outputs.mode }}
       domain_phase: ${{ steps.phase.outputs.domain_phase }}
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
+      lp02_picker: ${{ steps.lp02_plan.outputs.required }}
       lp03_probes: ${{ steps.lp03_plan.outputs.probes }}
       domain_plan: ${{ steps.impact.outputs.r4_domains }}
       milestone_gate: ${{ steps.impact.outputs.milestone_gate }}
@@ -865,6 +895,18 @@ jobs:
           else
             node scripts/ci-target.mjs
           fi
+      - name: Resolve affected trait picker browser qualification
+        id: lp02_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          required=false
+          if [[ ! "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
+            if test -f tests/lp02c-trait-picker-browser.mjs; then required=true; fi
+          elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/trait-picker.js src/trait-catalog.js src/resident-population.js tests/lp02c-trait-picker-browser.mjs; then
+            required=true
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
       - name: Resolve affected LP-03 domain probes
         id: lp03_plan
         if: ${{ steps.phase.outputs.domain_phase == 'true' && steps.impact.outputs.lp03_browser == 'true' }}
