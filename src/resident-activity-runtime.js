@@ -265,7 +265,7 @@ function isMusicCommand(command){
 function musicSource(root,action){
   const item=resolveActionFurniture(root.world,'music',action.targetInstanceId);
   return Boolean(item&&item.instanceId===action.targetInstanceId&&
-    action.activityId===MUSIC_ACTIVITY_ID&&MUSIC_CONTENT_IDS.includes(action.contentId)&&
+    MUSIC_ACTIVITY_IDS.includes(action.activityId)&&MUSIC_CONTENT_IDS.includes(action.contentId)&&
     activityFitsItem(getActivityDefinition(HOBBY_ACTIVITIES,action.activityId),
       getObjectItem(legacyObjectRegistry(),item.itemDefinitionId)));
 }
@@ -674,8 +674,8 @@ export function startAdditionalResidentAutonomy(root,id){
   // No eligible need: do not repeatedly postpone a future need merely
   // because this resident is presently healthy and content.
   if(explanation.attempts.length===0){
-    const listening=additionalMusicOpportunity(root,id,actor);
-    return Boolean(listening&&startPlannedObject(root,id,listening,true));
+    const music=additionalMusicOpportunity(root,id,actor);
+    return Boolean(music&&startPlannedObject(root,id,music,true));
   }
   // A bounded failure cooldown prevents tight frame retries if nothing
   // eligible is physically reachable, with no queue/money/need mutation.
