@@ -9,41 +9,6 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  ci-lean-global-replay:
-    # D5c isolated evidence only; no permanent automatic fan-out.
-    if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-global' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [interface, character-3d, direct-tests, cross-domain, fallback]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - name: Install Chromium for actual interface and animation boot
-        if: matrix.lane == 'interface' || matrix.lane == 'character-3d'
-        run: |
-          npm install --no-save playwright@1.56.1
-          npx playwright install chromium
-      - name: Execute reviewed-base collector, native suites, phase and mutation controls
-        run: node scripts/ci-lean-global-replay.mjs
-        env:
-          D5_HEAD: ${{ github.event.pull_request.head.sha }}
-          D5_LANE: ${{ matrix.lane }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ci-lean-global-${{ matrix.lane }}
-          path: artifacts/ci-lean-d5/
-          if-no-files-found: error
   ci-lean-game-replay:
     # Read-only pilot, not a feature or release gate. Exact historical game
     # tree; independent benchmark of the proposed explicitly scoped iteration.
@@ -853,6 +818,9 @@ jobs:
              git show "$CI_BASE_SHA:scripts/ci-lean-global.mjs" > "$dir/ci-lean-global.mjs" &&
              git show "$CI_BASE_SHA:scripts/ci-lean-global-run.mjs" > "$dir/ci-lean-global-run.mjs" &&
              git show "$CI_BASE_SHA:scripts/ci-target.mjs" > "$dir/ci-target.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-global-activation.mjs" > "$dir/ci-lean-global-activation.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-global-activation.json" > "$dir/ci-lean-global-activation.json" &&
+             node "$dir/ci-lean-global-activation.mjs" "$dir/ci-lean-global-activation.json" &&
              node "$dir/ci-lean-global-route.mjs" --plan-file "$dir/global-plan.json"; then
             printf 'mode=iteration-global\nplan_dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
           # Keep the qualified D4 exception until the reviewed shared-scope migration is validated.
