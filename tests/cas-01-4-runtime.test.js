@@ -911,7 +911,8 @@ test('LP03 D4 exact mixed opening: isolate drawing admission from dynamic occupa
    collisionFree:residentCollisionFree(r,id,goal),
    distances:Object.fromEntries(ids.filter(i=>i!==id).map(i=>[i,dist(getActor(r,i).position,goal)]))
  });
- const baseline=snapshot(root),untouched=clone(root);
+ // Preserve signed zero and undefined in the non-mutation comparison.
+ const untouched=structuredClone(root),baseline=snapshot(root);
  const copy=loadHousehold(clone(root));
  const admitted=startAdditionalResidentAutonomy(copy,id);
  assert.deepEqual(root,untouched);
