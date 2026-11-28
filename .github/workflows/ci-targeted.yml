@@ -823,11 +823,6 @@ jobs:
              node "$dir/ci-lean-global-activation.mjs" "$dir/ci-lean-global-activation.json" &&
              node "$dir/ci-lean-global-route.mjs" --plan-file "$dir/global-plan.json"; then
             printf 'mode=iteration-global\nplan_dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
-          # Keep the qualified D4 exception until the reviewed shared-scope migration is validated.
-          elif [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-route.mjs" > "$dir/ci-lean-route.mjs" &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-phase.mjs" > "$dir/ci-lean-phase.mjs"; then
-            node "$dir/ci-lean-route.mjs" || echo 'mode=milestone' >> "$GITHUB_OUTPUT"
           else
             echo 'mode=milestone' >> "$GITHUB_OUTPUT"
           fi
@@ -840,17 +835,8 @@ jobs:
         run: |
           if [ "$LEAN_MODE" = iteration-global ]; then
             node "$LEAN_PLAN_DIR/ci-lean-global-run.mjs" "$LEAN_PLAN_DIR/global-plan.json"
-          elif [ "$LEAN_MODE" != iteration ]; then
-            node scripts/ci-target.mjs
           else
-            git diff --name-only -z "$CI_BASE_SHA" HEAD | while IFS= read -r -d '' file; do
-              case "$file" in *.js|*.mjs) node --check "$file" || exit 1 ;; esac
-            done
-            node --check src/game.js
-            node --check sw.js
-            node --test tests/gc-04-09-art-market-household.test.js tests/h2b-music-dance.test.js tests/hobbies-h1.test.js tests/hobbies-h2.test.js tests/hobbies-h5.test.js tests/lp-03-b3.test.js
-            printf 'release_gate=false\nbrowser=true\n' >> "$GITHUB_OUTPUT"
-            echo 'CI-LEAN explicit draft iteration; NOT release evidence'
+            node scripts/ci-target.mjs
           fi
       - name: QSK-05 audit actual pinned original rig clip joint matrix
         if: ${{ contains(github.event.pull_request.title, 'QSK-05') }}
@@ -913,7 +899,7 @@ jobs:
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
-          if [ "$LEAN_MODE" = iteration ] || [ "$LEAN_MODE" = iteration-global ]; then
+          if [ "$LEAN_MODE" = iteration-global ]; then
             node tests/ci-lean-browser-smoke.mjs
           else
             node tests/ci-browser-boot.mjs
