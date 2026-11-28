@@ -800,6 +800,9 @@ jobs:
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
           node tests/ci-browser-boot.mjs
+      - name: CI-LEAN-R1 isolated short smoke pilot (no old gate removed)
+        if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository
+        run: node tests/ci-lean-browser-smoke.mjs
       - name: GC-04/09 art market UI touch and v1 persistence
         if: ${{ contains(github.event.pull_request.title, 'GC-04/09') }}
         run: node tests/gc-04-09-art-market-browser.mjs
