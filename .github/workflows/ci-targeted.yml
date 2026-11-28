@@ -433,7 +433,7 @@ jobs:
           if-no-files-found: warn
   full-release-regression:
     needs: targeted
-    if: github.event_name == 'pull_request' && needs.targeted.result == 'success' && (needs.targeted.outputs.release_gate == 'true' || (github.head_ref == 'feat/gc-08-biography' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration'))
+    if: github.event_name == 'pull_request' && needs.targeted.result == 'success' && (needs.targeted.outputs.release_gate == 'true' || needs.targeted.outputs.milestone_gate == 'true' || (github.head_ref == 'feat/gc-08-biography' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration'))
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -766,6 +766,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       lean_iteration: ${{ steps.phase.outputs.mode }}
+      milestone_gate: ${{ steps.impact.outputs.milestone_gate }}
       release_gate: ${{ steps.impact.outputs.release_gate }}
       browser: ${{ steps.impact.outputs.browser }}
       parcel_editor: ${{ steps.impact.outputs.parcel_editor }}
@@ -810,11 +811,18 @@ jobs:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -e
-          dir="$(mktemp -d)"
+          dir="$(mktemp -d "$RUNNER_TEMP/ci-lean-reviewed.XXXXXX")"
+          # D5 is executable only when all policy/collector/executor modules exist in the exact reviewed base.
           if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-route.mjs" > "$dir/ci-lean-route.mjs" &&
-             git show "$CI_BASE_SHA:scripts/ci-lean-phase.mjs" > "$dir/ci-lean-phase.mjs"; then
-            node "$dir/ci-lean-route.mjs" || echo 'mode=milestone' >> "$GITHUB_OUTPUT"
+             git show "$CI_BASE_SHA:scripts/ci-lean-global-route.mjs" > "$dir/ci-lean-global-route.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-global.mjs" > "$dir/ci-lean-global.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-global-run.mjs" > "$dir/ci-lean-global-run.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-target.mjs" > "$dir/ci-target.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-global-activation.mjs" > "$dir/ci-lean-global-activation.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-global-activation.json" > "$dir/ci-lean-global-activation.json" &&
+             node "$dir/ci-lean-global-activation.mjs" "$dir/ci-lean-global-activation.json" &&
+             node "$dir/ci-lean-global-route.mjs" --plan-file "$dir/global-plan.json"; then
+            printf 'mode=iteration-global\nplan_dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
           else
             echo 'mode=milestone' >> "$GITHUB_OUTPUT"
           fi
@@ -823,18 +831,12 @@ jobs:
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           LEAN_MODE: ${{ steps.phase.outputs.mode }}
+          LEAN_PLAN_DIR: ${{ steps.phase.outputs.plan_dir }}
         run: |
-          if [ "$LEAN_MODE" != iteration ]; then
-            node scripts/ci-target.mjs
+          if [ "$LEAN_MODE" = iteration-global ]; then
+            node "$LEAN_PLAN_DIR/ci-lean-global-run.mjs" "$LEAN_PLAN_DIR/global-plan.json"
           else
-            git diff --name-only -z "$CI_BASE_SHA" HEAD | while IFS= read -r -d '' file; do
-              case "$file" in *.js|*.mjs) node --check "$file" || exit 1 ;; esac
-            done
-            node --check src/game.js
-            node --check sw.js
-            node --test tests/gc-04-09-art-market-household.test.js tests/h2b-music-dance.test.js tests/hobbies-h1.test.js tests/hobbies-h2.test.js tests/hobbies-h5.test.js tests/lp-03-b3.test.js
-            printf 'release_gate=false\nbrowser=true\n' >> "$GITHUB_OUTPUT"
-            echo 'CI-LEAN explicit draft iteration; NOT release evidence'
+            node scripts/ci-target.mjs
           fi
       - name: QSK-05 audit actual pinned original rig clip joint matrix
         if: ${{ contains(github.event.pull_request.title, 'QSK-05') }}
@@ -897,7 +899,7 @@ jobs:
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
-          if [ "$LEAN_MODE" = iteration ]; then
+          if [ "$LEAN_MODE" = iteration-global ]; then
             node tests/ci-lean-browser-smoke.mjs
           else
             node tests/ci-browser-boot.mjs
