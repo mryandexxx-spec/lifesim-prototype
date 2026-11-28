@@ -93,3 +93,40 @@ test('invalid queue mode, stale price and missing intent never debit or create a
  assert.equal(chooseResidentAction(root,'paint',false,'alex',easel,PAINT_ACTIVITY_ID,theme),false);
  assert.equal(root.action,null);assert.equal(root.shop.credits,before);assert.equal(root.financialHistory.entries.length,0);
 });
+
+
+import {residentHobbyOpportunity} from '../src/household.js';
+import {createProfile} from '../src/trait-catalog.js';
+test('LP-03B2 liked drawing selects only valid free practice, preserves old art, money and receipts',()=>{
+  for(const who of ['alex','mira']){
+    let {root,easel}=fixture(false),actor=getActor(root,who);
+    root.autonomy.enabled=true;actor.autonomy.enabled=true;actor.autonomy.nextAt=0;
+    Object.assign(actor.needs,{energy:90,hunger:90,hygiene:90,bladder:90,social:90,fun:65});
+    actor.mind.mood.value=80;
+    actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['drawing'],dislikes:[]});
+    assert.equal(residentHobbyOpportunity(root,who),null,'legacy save not auto-activated');
+    assert.ok(enableArtMarketPilot(root));
+    root.shop.credits=0;
+    const works=copy(actor.createdWorks),finance=copy(root.financialHistory),before=copy(root);
+    const plan=residentHobbyOpportunity(root,who);
+    assert.deepEqual(root,before);
+    assert.deepEqual(plan,{actionId:'paint',activityId:PAINT_ACTIVITY_ID,contentId:theme,targetInstanceId:easel,
+      paintMode:'practice',paintExpectedPrice:0});
+    assert.ok(chooseResidentAction(root,plan.actionId,true,who,easel,plan.activityId,plan.contentId,
+      null,null,null,false,false,plan.paintMode,plan.paintExpectedPrice));
+    assert.equal(actor.action.automatic,true);
+    assert.equal(root.artMarket.byResident[who].active.mode,'practice');
+    reach(root,who,easel);tickHousehold(root,20);
+    root=loadHousehold(copy(root));actor=getActor(root,who);tickHousehold(root,25);
+    assert.equal(actor.action,null);assert.equal(actor.activitySession,null);
+    assert.equal(root.artMarket.byResident[who].active,null);
+    assert.equal(root.artMarket.byResident[who].order,null);
+    assert.deepEqual(actor.createdWorks,works);assert.equal(root.shop.credits,0);
+    assert.deepEqual(root.financialHistory,finance);
+    assert.equal(actor.skills.xpById.painting,40.5);
+    tickHousehold(root,5);
+    assert.equal(actor.skills.xpById.painting,40.5);
+    assert.deepEqual(getActor(loadHousehold(copy(root)),who).createdWorks,works);
+    console.log('LP-03B2 free drawing '+who+' '+JSON.stringify({xp:actor.skills.xpById.painting,credits:root.shop.credits,works:actor.createdWorks.length}));
+  }
+});

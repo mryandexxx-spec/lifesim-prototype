@@ -342,3 +342,44 @@ test('H1 browser boot builds hidden bookcase prefab without an installed origin.
   assert.equal(added.length,2);
   assert.equal(world.instances.length,10,'template cannot add free furniture');
 });
+
+
+import {residentHobbyOpportunity} from '../src/household.js';
+import {createProfile} from '../src/trait-catalog.js';
+test('LP-03B1 actual liked book proposal, automatic native reading, return and v1 restore',()=>{
+  for(const who of ['alex','mira']){
+    let root=newHousehold(),id=buy(root),actor=getActor(root,who);
+    Object.assign(actor.needs,{energy:90,hunger:90,hygiene:90,bladder:90,social:90,fun:65});
+    actor.mind.mood.value=80;actor.autonomy.nextAt=0;actor.autonomy.enabled=true;root.autonomy.enabled=true;
+    const traits=['habits.neat','coordination.agile'];
+    for(const preferences of [{likes:[],dislikes:[]},{likes:[],dislikes:['books']}]){
+      actor.personality=createProfile(traits,preferences);assert.equal(residentHobbyOpportunity(root,who),null);
+    }
+    actor.personality=createProfile(traits,{likes:['books'],dislikes:[]});
+    const snapshot=copy(root),plan=residentHobbyOpportunity(root,who);
+    assert.deepEqual(root,snapshot);
+    assert.deepEqual(plan,{actionId:'hobby',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,targetInstanceId:id});
+    assert.equal(residentHobbyOpportunity(root,'resident_3'),null);
+    root.paused=true;assert.equal(residentHobbyOpportunity(root,who),null);root.paused=false;
+    actor.needs.hunger=10;assert.equal(residentHobbyOpportunity(root,who),null);actor.needs.hunger=90;
+    assert.ok(enqueueAction(root.actionQueues,who,{type:'object',actionId:'shower',targetInstanceId:'home-shower-1'}));
+    assert.equal(residentHobbyOpportunity(root,who),null);
+    root=loadHousehold(copy(snapshot));actor=getActor(root,who);
+    const wallet=root.shop.credits;
+    assert.equal(chooseResidentAction(root,plan.actionId,true,who,plan.targetInstanceId,plan.activityId,plan.contentId),true);
+    assert.equal(actor.action.automatic,true);
+    const anchor=furnitureActionApproach(root.world,'hobby',id);
+    assert.ok(findPath(actor.position,anchor,root.world));
+    actor.position={...anchor};assert.ok(arriveReadingJourney(actor.action));tickHousehold(root,2.4);
+    const seat=furnitureActionApproach(root.world,'sofa',actor.action.readingSeatInstanceId);
+    assert.ok(seat&&findPath(actor.position,seat,root.world));
+    actor.position={...seat};assert.ok(arriveReadingJourney(actor.action));tickHousehold(root,6);tickHousehold(root,2.4);
+    assert.equal(readingStage(actor.action),'reading');
+    tickHousehold(root,18);root=loadHousehold(copy(root));actor=getActor(root,who);
+    tickHousehold(root,18);assert.equal(readingStage(actor.action),'closing');
+    finishReturn(root,who);
+    assert.equal(actor.action,null);assert.equal(actor.activitySession,null);
+    assert.equal(actor.skills.xpById.literature,27);assert.equal(root.shop.credits,wallet);
+    assert.equal(residentHobbyOpportunity(root,who),null);
+  }
+});

@@ -36,11 +36,13 @@ import {strictLegacyActor} from './resident-registry.js';
 import {restorePopulation} from './resident-population.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
-  tickAdditionalResidents} from './resident-activity-runtime.js';
+  tickAdditionalResidents,optionalResidentHobbyEligible} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
   dispatchAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
-import {DEMO_PROFILES} from './trait-catalog.js';
+import {DEMO_PROFILES,preferenceAffinity} from './trait-catalog.js';
+import {nextCareerShift} from './career-scheduler.js';
+import {pendingWorkIncident} from './career-incidents.js';
 import {starterInventory,restoreInventory,sharedDuration,inventoryFor} from './gifts-leisure.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {NEED_DECAY_PER_MINUTE} from './need-balance.js';
@@ -75,7 +77,7 @@ import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import { newRelationship,loadRelationship,loadSocialAction,cancelSocial,
   tickSocial } from './relationships.js';
 import {HOBBY_ACTIVITIES,HOBBY_CONTENT,HOBBY_SKILLS,READING_ACTIVITY_ID,READING_CONTENT_ID,
-  MUSIC_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_SKILL_ID,
+  MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_SKILL_ID,
   canReadHobbyContent} from './hobby-reading.js';
 import {getActivityDefinition,activityFitsItem} from './activity-registry.js';
 import {createActivitySession,restoreActivitySession,arriveActivitySession,
@@ -1436,6 +1438,45 @@ export function tickHousehold(root,minutes) {
 /** Garden opportunity belongs to the SAME household brain, after social/self-care.
  * It never inserts an automatic task into the player's FIFO queue.
  */
+// LP03-B1: a read-only optional intent, after the established care/social/
+ // garden/pool dispatch. Only existing, free solo book and listening lanes.
+export function residentHobbyOpportunity(root,id='alex'){
+  if(!root||!HOUSEHOLD_IDS.includes(id)||root.paused||!root.autonomy?.enabled||
+    root.socialAction||root.phoneCalls?.active||additionalSocialEngaged(root,id)||
+    pendingActions(root.actionQueues,id).length||residentUnavailableForHome(root,id))return null;
+  const actor=getActor(root,id);
+  if(!optionalResidentHobbyEligible(root,id,actor))return null;
+  const dance=actor.needs.energy>=85&&actor.needs.fun<=60;
+  const lanes=[
+    {tag:'books',actionId:'hobby',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID},
+    {tag:'music',actionId:'music',activityId:dance?MUSIC_DANCE_ACTIVITY_ID:MUSIC_ACTIVITY_ID,
+      contentId:MUSIC_CONTENT_IDS[dance?1:0]},
+    {tag:'drawing',actionId:'paint',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0]}
+  ];
+  for(const lane of lanes){
+    if(preferenceAffinity(actor.personality,lane.tag)<=0)continue;
+    if(lane.actionId==='hobby'&&!canReadHobbyContent(actor.skills,lane.contentId))continue;
+    // Never auto-produce saleable art or activate the optional market.
+    if(lane.actionId==='paint'&&(!Object.hasOwn(root,'artMarket')||
+      !canPaintContent(actor.skills,HOBBY_SKILLS,lane.contentId)||
+      !(()=>{const q=artAdmissionQuote(root,id,'practice',lane.contentId);
+        return q.ok&&q.price===0;})()))continue;
+    const activity=getActivityDefinition(HOBBY_ACTIVITIES,lane.activityId);
+    for(const entry of root.world?.furniture?.instances||[]){
+      const item=resolveActionFurniture(root.world,lane.actionId,entry.instanceId);
+      if(!item||item.instanceId!==entry.instanceId||
+        !activityFitsItem(activity,getObjectItem(objectRegistry,item.itemDefinitionId))||
+        !furnitureAvailable(root,lane.actionId,id,item.instanceId))continue;
+      if(lane.actionId!=='music'){
+        const point=furnitureActionApproach(root.world,lane.actionId,item.instanceId);
+        if(!point||!findPath(actor.position,point,root.world))continue;
+      }else if(!chooseMusicListeningSpot(root.world,actor.position,item.instanceId))continue;
+      return {actionId:lane.actionId,activityId:lane.activityId,contentId:lane.contentId,
+        targetInstanceId:item.instanceId,...(lane.actionId==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{})};
+    }
+  }
+  return null;
+}
 export function residentGardenOpportunity(root,id='alex'){
   if(!root||residentUnavailableForHome(root,id))return null;
   return considerAutonomousGarden(root,id);
@@ -1463,15 +1504,27 @@ export function residentAutonomousChoice(root,id='alex') {
   // Essential self-care always takes precedence over housekeeping.
   const urgent=Math.min(...['hunger','energy','bladder','hygiene'].map(
     key=>resident.needs?.[key]??100))<25;
-  // Dish care uses the same ordinary physical A*/FIFO wash action.
-  // No instant count mutation, alternate economy or additional save field.
-  if(!urgent&&root.kitchen?.dirtyDishes>=DISH_AUTO_WASH_THRESHOLD&&
-    furnitureAvailable(root,'wash',id))return 'wash';
-  // Bounded original-football fandom may suggest a normal real-TV action.
-  // Never preempt work, critical needs, a call or the owner's manual FIFO.
-  if(!urgent&&sportsAutoIntent(root,id)&&furnitureAvailable(root,'tv',id))return 'tv';
+  // Existing wash executor settles one batch of up to three real dishes.
+  // Personality changes optional timing only; no new action or saved state.
+  const dishes=root.kitchen?.dirtyDishes;
+  const traits=Array.isArray(resident.personality?.traitIds)?resident.personality.traitIds:[];
+  const idleLegacy=HOUSEHOLD_IDS.includes(id)&&!resident.action;
+  const neat=idleLegacy&&traits.includes('habits.neat')&&!traits.includes('habits.untidy');
+  const untidy=idleLegacy&&traits.includes('habits.untidy')&&!traits.includes('habits.neat');
+  const standardWash=!urgent&&dishes>=DISH_AUTO_WASH_THRESHOLD&&
+    furnitureAvailable(root,'wash',id);
+  // One extra batch is a hard ceiling on discretionary postponement.
+  const deferWash=standardWash&&untidy&&dishes<DISH_AUTO_WASH_THRESHOLD+3;
+  if(standardWash&&!deferWash)return 'wash';
+  // Keep the normal sports priority when standard washing was not due.
+  if(!standardWash&&!urgent&&sportsAutoIntent(root,id)&&furnitureAvailable(root,'tv',id))return 'tv';
   const proposal=autonomousChoice(createCareContext(resident,{
     residentId:id,minutes:root.minutes,paused:root.paused,enabled:root.autonomy.enabled
   }));
-  return proposal && furnitureAvailable(root,proposal,id) ? proposal : null;
+  if(proposal&&furnitureAvailable(root,proposal,id))return proposal;
+  if(standardWash)return 'wash';
+  // Early cleaning is spare-time initiative, not a new essential need.
+  if(neat&&!urgent&&!proposal&&Number.isInteger(dishes)&&dishes>=3&&
+    dishes<DISH_AUTO_WASH_THRESHOLD&&furnitureAvailable(root,'wash',id))return 'wash';
+  return null;
 }

@@ -66,6 +66,18 @@ function activeSession(person,id,phase){
  return s?.activityId===PAINT_ACTIVITY_ID&&s.actorId===id&&s.phase===phase?s:null;
 }
 export function artAdmissionQuote(root,id,mode,contentId){
+ // Extra residents can use only the zero-price practice capability. Their
+ // existing actor action/session is the reservation; never add a market row
+ // or route them through sale/commission/finance projections.
+ if(/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)){
+  const entry=root?.population?.residentsById?.[id];
+  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
+  if(mode!=='practice'||!PAINT_CONTENT_IDS.includes(contentId)||!entry||entry.id!==id||
+    !entry.actor||!dwelling||root.population.linksByResident?.[id]?.dwellingId!==dwelling||
+    !restoreArtMarket(root.artMarket,root.minutes))return reject('invalid-market');
+  if(!integer(root.shop?.credits,0,SHOP_MAX_CREDITS))return reject('insufficient-credits');
+  return {ok:true,mode,contentId,price:0,orderWindow:null};
+ }
  const x=state(root,id);
  if(!x||!MODES.includes(mode)||!PAINT_CONTENT_IDS.includes(contentId))return reject('invalid-market');
  if(x.row.active)return reject('active-painting');

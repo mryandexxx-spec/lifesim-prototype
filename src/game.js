@@ -94,6 +94,7 @@ import {SHOP_ITEMS,MARKET_OFFERS,findMarketPlacement,findStoredPlacement,buyMark
 import {recordFinanceChange} from './finance-ledger.js';
 import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_CONTENT_ID,READING_BOOKS,READING_SKILL_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,canReadHobbyContent} from './hobby-reading.js';
 import {skillProfileRows} from './skill-presentation.js';
+import {musicMovementFrame} from './music-movement.js';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
   paintingSeedFromSession} from './painting.js';
@@ -206,7 +207,7 @@ import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePo
 import {addressedSocialPeers,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
-  residentAutonomousChoice,residentGardenOpportunity,recordResidentGardenStart,
+  residentAutonomousChoice,residentHobbyOpportunity,residentGardenOpportunity,recordResidentGardenStart,
   residentPoolOpportunity,recordResidentPoolStart,
   bedDestinationFor,preemptAutomaticForManual,
   nearestAvailableDiningTable, enableArtMarketPilot, reconcileArtMarket } from './household.js';
@@ -2514,7 +2515,7 @@ function renderCasDetails(force=false){
  const activeExtra=currentActor?.action;
  const extraLabel=activeExtra
    ?(showerActionLabel(activeExtra)||mirrorActionLabel(activeExtra)||CAS_ACTIONS.find(([actionId])=>actionId===activeExtra.id)?.[1]||
-     (activeExtra.id==='move'?'Идти':'Занятие')):null;
+     (activeExtra.id==='move'?'Идти':activeExtra.id==='paint'?'Практика живописи':['music','hobby'].includes(activeExtra.id)?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
@@ -2551,6 +2552,46 @@ function renderCasDetails(force=false){
      void musicAudio.enable().then(()=>refreshMusicAudioButton());
    if(scheduleCommand({type:'object',actionId:'shower',showerSinging:true},id))renderCasDetails(true);
  },blocked,unavailableReason);
+ const musicSelect=document.createElement('select');musicSelect.className='cas-peer-select';
+ musicSelect.setAttribute('aria-label','Стиль музыки');
+ for(const contentId of MUSIC_CONTENT_IDS){
+   const opt=document.createElement('option');opt.value=contentId;
+   opt.textContent=HOBBY_CONTENT.entries[contentId].label;musicSelect.append(opt);
+ }
+ actions.append(musicSelect);
+ for(const [activityId,label] of [[MUSIC_ACTIVITY_ID,'Слушать музыку'],[MUSIC_DANCE_ACTIVITY_ID,'Танцевать']])
+   add(label,()=>{
+     if(!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
+       void musicAudio.enable().then(()=>refreshMusicAudioButton());
+     if(scheduleCommand({type:'activity',activityId,contentId:musicSelect.value},id))
+       renderCasDetails(true);
+   },blocked||!resolveActionFurniture(game.world,'music'),
+     blocked?unavailableReason:'Нужен музыкальный центр');
+ const bookSelect=document.createElement('select');bookSelect.className='cas-peer-select';
+ bookSelect.setAttribute('aria-label','Выбор книги');
+ for(const book of READING_BOOKS){
+   const opt=document.createElement('option');opt.value=book.id;
+   opt.disabled=!canReadHobbyContent(currentActor.skills,book.id);opt.textContent=book.label;
+   bookSelect.append(opt);
+ }
+ actions.append(bookSelect);
+ add('Читать книгу',()=>{
+   if(scheduleCommand({type:'activity',activityId:READING_ACTIVITY_ID,contentId:bookSelect.value},id))renderCasDetails(true);
+ },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
+ const paintSelect=document.createElement('select');paintSelect.className='cas-peer-select';
+ paintSelect.setAttribute('aria-label','Тема рисунка');
+ for(const contentId of PAINT_CONTENT_IDS){
+   const opt=document.createElement('option');opt.value=contentId;
+   opt.disabled=!canPaintContent(currentActor.skills,HOBBY_SKILLS,contentId);
+   opt.textContent=PAINT_SUBJECTS[contentId].label;paintSelect.append(opt);
+ }
+ actions.append(paintSelect);
+ const practiceQuote=artAdmissionQuote(game,id,'practice',PAINT_CONTENT_IDS[0]);
+ add('Практиковаться в рисовании',()=>{
+   if(scheduleCommand({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:paintSelect.value,
+     paintMode:'practice',paintExpectedPrice:0},id))renderCasDetails(true);
+ },blocked||!resolveActionFurniture(game.world,'paint')||!practiceQuote.ok,
+   blocked?unavailableReason:!practiceQuote.ok?'Практика пока недоступна':'Нужен мольберт');
  const peers=addressedSocialPeers(game,id);
  if(peers.length){
    const peer=document.createElement('select');peer.className='cas-peer-select';
@@ -2586,7 +2627,8 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
-     ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':'Задание';
+     ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
+     task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
    label.append(title,state);
@@ -2606,7 +2648,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='move'?'Маршрут':'Задание';
+     :task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);
@@ -4673,7 +4715,14 @@ function boot() {
       }
       const pose=residentScenePose(game,id);
       node.enabled=Boolean(pose)&&!buildMode&&!furnishMode&&!outdoorMode;
-      if(pose)node.setPosition(pose.x,0,pose.z);
+      if(pose){
+        node.setPosition(pose.x,0,pose.z);
+        // Temporary CAS stand-ins share the canonical music phase/pose.
+        // Rotate the display only; never move the simulation/collision root.
+        const action=getActor(game,id)?.action;
+        const frame=action?.id==='music'?musicMovementFrame(action):null;
+        node.setLocalEulerAngles(0,frame?.spineTwist||0,frame?.torsoRoll||0);
+      }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;
     });
@@ -9752,6 +9801,15 @@ function boot() {
                   paths[residentId]={id:'swim',points:plan.landPath,index:0};
                   recordResidentPoolStart(game,residentId);
                   restartAutonomyWait(residentId);save(true);
+                }
+              }
+              if(!resident.action){
+                const hobby=residentHobbyOpportunity(game,residentId);
+                if(hobby&&beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
+                    hobby.activityId,hobby.contentId,null,null,false,false,
+                    hobby.paintMode??null,hobby.paintExpectedPrice??null)){
+                  toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
+                  save(true);
                 }
               }
             }

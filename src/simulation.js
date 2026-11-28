@@ -497,7 +497,7 @@ export function tick(state, minutes,world=state?.world??null) {
       {type:'object',actionId:state.action.id});
     // Enjoying books is a taste; literature XP is earned separately by work.
     if(hobby)gained*=1+preferenceAffinity(state.personality,
-      state.action.id==='music'?'music':state.action.id==='paint'?'art':'books')*.12;
+      state.action.id==='music'?'music':state.action.id==='paint'?'drawing':'books')*.12;
     state.needs[definition.need] = clamp(state.needs[definition.need] + gained);
     // MICRO-UX-R1: only minutes of verified physical speech or solo TV
     // reaction earn Social; no social event, relationship or bonus at arrival.
