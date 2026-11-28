@@ -1,6 +1,7 @@
 name: CI — change-aware Node and one-screen WebGL
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
   workflow_dispatch:
 permissions:
   contents: read
@@ -8,6 +9,75 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  ci-lean-game-replay:
+    # Read-only pilot, not a feature or release gate. Exact historical game
+    # tree; independent benchmark of the proposed explicitly scoped iteration.
+    if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 44d912ccf780715a5f2156940de014b63aa38ae2
+          path: lean-game-replay
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: C3 phase collector controls with actual git merge trees
+        run: node --test tests/ci-lean-route.test.js
+      - name: Confirm frozen LP03 game tree and explicit scope
+        run: |
+          test "$(git -C lean-game-replay rev-parse HEAD)" = 44d912ccf780715a5f2156940de014b63aa38ae2
+          test "$(git -C lean-game-replay rev-parse 'HEAD^{tree}')" = 1230c5dce6bf989811ae39d6c5da36fb8dc0dfb8
+          cp tests/ci-lean-browser-smoke.mjs lean-game-replay/tests/ci-lean-pilot-only.mjs
+      - name: Install same browser and game dependencies
+        working-directory: lean-game-replay
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install chromium
+      - name: Explicit LP03 changed Node suites and short real browser smoke
+        working-directory: lean-game-replay
+        run: |
+          SECONDS=0
+          node --check src/game.js
+          node --check src/household.js
+          node --check src/simulation.js
+          node --test tests/gc-04-09-art-market-household.test.js tests/h2b-music-dance.test.js tests/hobbies-h1.test.js tests/hobbies-h2.test.js tests/hobbies-h5.test.js tests/lp-03-b3.test.js
+          echo "CI_LEAN_C1 scoped_node_seconds=$SECONDS"
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-lean-replay-http.log 2>&1 &
+          sleep 3
+          node tests/ci-lean-pilot-only.mjs
+          echo "CI_LEAN_C1 scoped_node_and_smoke_seconds=$SECONDS"
+          echo "CI_LEAN_C1 iteration-only; historical full milestone remains separate"
+      - name: CI-LEAN C2 real mutation controls and restore
+        working-directory: lean-game-replay
+        run: |
+          cp ../scripts/ci-lean-fault-replay.mjs tests/ci-lean-fault-replay.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-lean-fault-http.log 2>&1 &
+          sleep 3
+          node tests/ci-lean-fault-replay.mjs
+          git diff --exit-code
+      - name: Archive C2 fault evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-lean-fault-replay
+          path: lean-game-replay/artifacts/ci-lean-faults/
+          if-no-files-found: warn
+      - name: Archive short smoke replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-lean-lp03-replay
+          path: lean-game-replay/artifacts/ci-boot/
+          if-no-files-found: warn
   care-seam-parity:
     if: github.event_name == 'pull_request' && github.head_ref == 'feat/lp-01h-care-seam' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -363,7 +433,7 @@ jobs:
           if-no-files-found: warn
   full-release-regression:
     needs: targeted
-    if: github.event_name == 'pull_request' && needs.targeted.result == 'success' && (needs.targeted.outputs.release_gate == 'true' || (github.head_ref == 'feat/gc-08-biography' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.event_name == 'pull_request' && needs.targeted.result == 'success' && (needs.targeted.outputs.release_gate == 'true' || (github.head_ref == 'feat/gc-08-biography' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration'))
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -695,6 +765,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
+      lean_iteration: ${{ steps.phase.outputs.mode }}
       release_gate: ${{ steps.impact.outputs.release_gate }}
       browser: ${{ steps.impact.outputs.browser }}
       parcel_editor: ${{ steps.impact.outputs.parcel_editor }}
@@ -733,11 +804,38 @@ jobs:
       - run: npm ci
       - name: Prevent automatic historical workflow fan-out
         run: node scripts/ci-guard.mjs
+      - name: Resolve explicit draft phase from reviewed base (default full)
+        id: phase
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -e
+          dir="$(mktemp -d)"
+          if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-route.mjs" > "$dir/ci-lean-route.mjs" &&
+             git show "$CI_BASE_SHA:scripts/ci-lean-phase.mjs" > "$dir/ci-lean-phase.mjs"; then
+            node "$dir/ci-lean-route.mjs" || echo 'mode=milestone' >> "$GITHUB_OUTPUT"
+          else
+            echo 'mode=milestone' >> "$GITHUB_OUTPUT"
+          fi
       - name: Syntax and dependency-aware affected Node tests
         id: impact
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-target.mjs
+          LEAN_MODE: ${{ steps.phase.outputs.mode }}
+        run: |
+          if [ "$LEAN_MODE" != iteration ]; then
+            node scripts/ci-target.mjs
+          else
+            git diff --name-only -z "$CI_BASE_SHA" HEAD | while IFS= read -r -d '' file; do
+              case "$file" in *.js|*.mjs) node --check "$file" || exit 1 ;; esac
+            done
+            node --check src/game.js
+            node --check sw.js
+            node --test tests/gc-04-09-art-market-household.test.js tests/h2b-music-dance.test.js tests/hobbies-h1.test.js tests/hobbies-h2.test.js tests/hobbies-h5.test.js tests/lp-03-b3.test.js
+            printf 'release_gate=false\nbrowser=true\n' >> "$GITHUB_OUTPUT"
+            echo 'CI-LEAN explicit draft iteration; NOT release evidence'
+          fi
       - name: QSK-05 audit actual pinned original rig clip joint matrix
         if: ${{ contains(github.event.pull_request.title, 'QSK-05') }}
         run: |
@@ -779,7 +877,7 @@ jobs:
           if-no-files-found: error
   mobile-webgl-smoke:
     needs: targeted
-    if: ${{ needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.cas_cc0 == 'true' }}
+    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.cas_cc0 == 'true' || (github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     steps:
@@ -799,17 +897,26 @@ jobs:
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
-          node tests/ci-browser-boot.mjs
+          if [ "$LEAN_MODE" = iteration ]; then
+            node tests/ci-lean-browser-smoke.mjs
+          else
+            node tests/ci-browser-boot.mjs
+          fi
+        env:
+          LEAN_MODE: ${{ needs.targeted.outputs.lean_iteration }}
       - name: LP-03B3 actual autonomous hobby admission, route and completion
-        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration' }}
         run: node tests/lp-03-b3-browser.mjs
       - name: Archive LP-03B3 actual browser evidence
-        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration' }}
         uses: actions/upload-artifact@v4
         with:
           name: lp-03-b3-browser
           path: artifacts/lp-03-b3/
           if-no-files-found: warn
+      - name: CI-LEAN-R1 isolated short smoke pilot (no old gate removed)
+        if: github.event_name == 'pull_request' && github.head_ref == 'infra/ci-lean-r1-shadow' && github.event.pull_request.head.repo.full_name == github.repository
+        run: node tests/ci-lean-browser-smoke.mjs
       - name: GC-04/09 art market UI touch and v1 persistence
         if: ${{ contains(github.event.pull_request.title, 'GC-04/09') }}
         run: node tests/gc-04-09-art-market-browser.mjs

@@ -1,0 +1,470 @@
+{
+  "repo": "mryandexxx-spec/lifesim-prototype",
+  "pr": 387,
+  "base": "a03bc6d1f2de8a65ce04b6027c2c68a46fab2d1c",
+  "head": "5032e66b23e6ab5e1ad2a0fd4298e847fa5f911f",
+  "expectedPrior": "31bbc20ecfe68644b665db891a9496702b8c739d",
+  "required": [
+    "targeted",
+    "full-release-regression",
+    "mobile-webgl-smoke",
+    "lp02c-trait-picker"
+  ],
+  "run": {
+    "id": 46144155309,
+    "run_attempt": 1,
+    "path": ".github/workflows/ci-targeted.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+    "head_repository": "mryandexxx-spec/lifesim-prototype",
+    "pull_requests": [
+      {
+        "number": 387,
+        "head": {
+          "ref": "feat/lp-02a-housekeeping",
+          "sha": "5032e66b23e6ab5e1ad2a0fd4298e847fa5f911f",
+          "repo": {
+            "id": 1457538427,
+            "url": "https://api.github.com/repos/mryandexxx-spec/lifesim-prototype",
+            "name": "lifesim-prototype"
+          }
+        },
+        "base": {
+          "ref": "main",
+          "sha": "a03bc6d1f2de8a65ce04b6027c2c68a46fab2d1c",
+          "repo": {
+            "id": 1457538427,
+            "url": "https://api.github.com/repos/mryandexxx-spec/lifesim-prototype",
+            "name": "lifesim-prototype"
+          }
+        }
+      }
+    ]
+  },
+  "jobs": {
+    "total_count": 34,
+    "jobs": [
+      {
+        "id": 140976406051,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "lp02c-trait-picker",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": []
+      },
+      {
+        "id": 140976406375,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "targeted",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": []
+      },
+      {
+        "id": 140976407045,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-03-actual-autonomy",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407077,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-03-real-speed",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407113,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "of-integration-b",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407116,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gq-playtest",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407129,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "ux3-15-camera-recovery",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407148,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "care-runtime-browser",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407180,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "cf-cpu-portability",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407203,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "cas-c4-female-source-audit",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407204,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "life-qol-r1-ab",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407224,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "pf-12-rotation",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407256,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "pf-15-speed",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407295,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-05-career-pacing",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407302,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-08-life-biography",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407307,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "of-integration-e",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407323,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-04-09-food-ui",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407324,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "ux3-06-input-ownership",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407351,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "of-integration-a",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407365,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "pf-13-flowers",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407406,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-03-adaptive-sleep",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407435,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-07-life-aspirations",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407686,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-04-09-c4-ux",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407775,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "of-integration-d",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976407947,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "ci-cd-r1-d-parity",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976429782,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-06-recurring-tasks",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976432270,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "gc-05-skill-pacing",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976438460,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "care-seam-parity",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976441104,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "life-qol-r1c-shower",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976445168,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "of-integration-c",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976445748,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "pf-14-garden-care",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976447114,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "ci-cd-r1-d-build",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 140976926377,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "mobile-webgl-smoke",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": []
+      },
+      {
+        "id": 140976926414,
+        "run_id": 46144155309,
+        "run_attempt": 1,
+        "head_sha": "31bbc20ecfe68644b665db891a9496702b8c739d",
+        "name": "full-release-regression",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Confirm exact PR merge-test commit",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Full exact-tree Pages assembly and all existing gates",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Archive site file hash passport (not a deployable artifact)",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v4",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "checkout": {
+    "jobId": 140976926414,
+    "excerpt": "2026-11-28T12:22:29.8924774Z [command]/usr/bin/git checkout --progress --force 1d3799870acc1c98f5f6e62535924a9860b7bfe6\n2026-11-28T12:22:30.0771041Z HEAD is now at 1d37998 Merge 31bbc20ecfe68644b665db891a9496702b8c739d into a03bc6d1f2de8a65ce04b6027c2c68a46fab2d1c\n2026-11-28T12:22:30.6410867Z ##[group]Run test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\""
+  },
+  "merge": {
+    "sha": "1d3799870acc1c98f5f6e62535924a9860b7bfe6",
+    "tree": "e2239eadb62aa395cec4ca9938249bb9f61c4571",
+    "parents": [
+      "a03bc6d1f2de8a65ce04b6027c2c68a46fab2d1c",
+      "31bbc20ecfe68644b665db891a9496702b8c739d"
+    ]
+  },
+  "priorTree": "e2239eadb62aa395cec4ca9938249bb9f61c4571",
+  "compare": {
+    "status": "ahead",
+    "merge_base_commit": "31bbc20ecfe68644b665db891a9496702b8c739d",
+    "total_commits": 1,
+    "ahead_by": 1,
+    "behind_by": 0,
+    "commits": [
+      "5032e66b23e6ab5e1ad2a0fd4298e847fa5f911f"
+    ],
+    "files": [
+      {
+        "filename": "tests/cas-01-8-soak.test.js",
+        "status": "modified"
+      },
+      {
+        "filename": "tests/trait-catalog.test.js",
+        "status": "modified"
+      }
+    ]
+  }
+}
