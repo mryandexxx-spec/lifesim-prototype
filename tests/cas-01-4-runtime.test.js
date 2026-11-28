@@ -589,3 +589,112 @@ test('LP03 C4 exclusive easel across additional residents and no XP after cancel
  assert.ok(cancelAdditionalResidentAction(root,'resident_3'));const skills=clone(a.skills??null);
  tickHousehold(root,.1);assert.equal(b.action?.id,'paint');assert.deepEqual(a.skills??null,skills);
 });
+
+
+// LP03-D1: matched same-trait windows, swapping identity and taste. The legacy
+// PlayCanvas locomotion boundary is modeled with static A* and native arrival;
+// additional residents run their actual household A* executor. Neither is a
+// substitute for the natural browser workload or physical-device gate.
+import {residentHobbyOpportunity,chooseResidentAction} from '../src/household.js';
+import {arrive} from '../src/simulation.js';
+import {arriveReadingJourney,readingRouteId} from '../src/reading-journey.js';
+const d1Lanes=[
+ {tag:'books',sku:'bookcase.starter',activity:READING_ACTIVITY_ID,action:'hobby',energy:90,fun:65,event:'Книга возвращена в шкаф',skill:'literature',xp:27},
+ {tag:'music',sku:'music.starter',activity:MUSIC_ACTIVITY_ID,action:'music',energy:80,fun:65,event:'Слушать музыку — готово',xp:0},
+ {tag:'music',sku:'music.starter',activity:MUSIC_DANCE_ACTIVITY_ID,action:'music',energy:90,fun:58,event:'Танцевать — готово',xp:0},
+ {tag:'drawing',sku:'easel.starter',activity:PAINT_ACTIVITY_ID,action:'paint',energy:90,fun:65,event:'Практика живописи завершена',skill:'painting',xp:40.5}
+];
+function d1Fixture(n,lane){
+ const root=n===4?withPopulation():newHousehold();
+ const pose=findMarketPlacement(root.world.furniture,root.shop,lane.sku);
+ assert.ok(pose,lane.sku);
+ const bought=buyMarketItem(root.world.furniture,root.shop,lane.sku,pose);
+ assert.ok(bought.ok,lane.sku);root.world.furniture=bought.world;root.shop=bought.shop;
+ if(lane.tag==='drawing')assert.ok(enableArtMarketPilot(root));
+ root.minutes=8*60;root.otherSim.minutes=root.minutes;
+ root.autonomy.enabled=true;root.relationship.nextSocialAt=root.minutes+1440;
+ for(const id of residentIdsForSimulation(root)){
+   const a=getActor(root,id);a.minutes=root.minutes;a.autonomy.enabled=true;a.autonomy.nextAt=root.minutes+1440;
+   Object.assign(a.needs,{energy:lane.energy,hunger:90,bladder:90,hygiene:90,social:90,fun:lane.fun});
+   a.mind.mood.value=80;a.mind.wish=null;
+   a.personality=createProfile(['habits.neat','coordination.agile'],{likes:[],dislikes:[]});
+   a.skills={schema:1,xpById:{}};
+ }
+ return {seed:clone(root),target:bought.instanceId};
+}
+function d1Start(root,id){
+ if(id.startsWith('resident_'))return startAdditionalResidentAutonomy(root,id);
+ const p=residentHobbyOpportunity(root,id);
+ return Boolean(p&&chooseResidentAction(root,p.actionId,true,id,p.targetInstanceId,p.activityId,p.contentId,
+   null,null,null,false,false,p.paintMode??null,p.paintExpectedPrice??null));
+}
+function d1LegacyArrival(root,id){
+ const a=getActor(root,id),act=a.action;
+ if(!act||act.phase!=='walking')return;
+ if(act.id==='hobby'&&!readingRouteId(act))return;
+ const goal=act.id==='music'?act.musicSpot:act.id==='hobby'&&readingStage(act)==='toSeat'
+   ?furnitureActionApproach(root.world,'sofa',act.readingSeatInstanceId)
+   :furnitureActionApproach(root.world,act.id,act.targetInstanceId);
+ assert.ok(goal&&findPath(a.position,goal,root.world),id+' valid modeled arrival '+act.id);
+ a.position={...goal};
+ if(act.id==='hobby')assert.ok(arriveReadingJourney(act));else arrive(a);
+}
+for(const lane of d1Lanes)test('LP03 D1 matched taste and completed '+lane.activity+' across 2/4 resident identities',()=>{
+ const rows=[];
+ for(const n of [2,4]){
+   const {seed,target}=d1Fixture(n,lane);
+   for(const id of residentIdsForSimulation(seed)){
+     for(const stance of ['neutral','dislike','like']){
+       let root=loadHousehold(clone(seed)),a=getActor(root,id);
+       a.autonomy.nextAt=0;a.mind.wish=null;
+       a.personality=createProfile(['habits.neat','coordination.agile'],{
+         likes:stance==='like'?[lane.tag]:[],dislikes:stance==='dislike'?[lane.tag]:[]});
+       const cash=root.shop.credits,works=clone(a.createdWorks??[]),skills=clone(a.skills??null);
+       const admitted=d1Start(root,id);
+       if(stance!=='like'){
+         assert.equal(admitted,false,n+' '+id+' '+stance);
+         assert.equal(a.action,null);assert.equal(a.activitySession??null,null);
+         assert.deepEqual(a.skills??null,skills);assert.equal(root.shop.credits,cash);
+         rows.push({n,id,stance,completed:false});continue;
+       }
+       assert.equal(admitted,true,n+' '+id+' '+lane.activity);
+       assert.equal(a.action.activityId,lane.activity);
+       assert.equal(a.action.targetInstanceId,target);
+       assert.equal(a.action.automatic,true);
+       assert.equal(a.activitySession.actorId,id);
+       if(lane.tag==='drawing')assert.equal(a.action.paintMode??'practice','practice');
+       const sessionId=a.activitySession.sessionId;
+       let used=false,reloaded=false;
+       for(let i=0;i<1200&&a.action;i++){
+         if(!id.startsWith('resident_'))d1LegacyArrival(root,id);
+         tickHousehold(root,.25);
+         if(a.action?.phase==='using'&&a.activitySession?.elapsed>0){
+           used=true;assert.equal(a.activitySession.actorId,id);assert.equal(a.activitySession.sessionId,sessionId);
+           if(!reloaded&&a.activitySession.elapsed>=5){
+             const saved=clone(a.activitySession);
+             root.paused=true;const snapshot=clone(root);tickHousehold(root,3);assert.deepEqual(root,snapshot);
+             root.paused=false;root=loadHousehold(clone(root));a=getActor(root,id);
+             assert.deepEqual(a.activitySession,saved);reloaded=true;
+           }
+         }
+       }
+       assert.ok(used&&reloaded,n+' '+id+' actual use and reload');
+       assert.equal(a.action,null,n+' '+id+' complete');
+       assert.equal(a.activitySession,null);
+       assert.equal(a.event,lane.event,n+' '+id+' actual completion');
+       const actualXP=lane.skill?(a.skills?.xpById?.[lane.skill]??0):0;
+       assert.ok(Math.abs(actualXP-lane.xp)<1e-6,n+' '+id+' exact XP '+actualXP);
+       if(!lane.skill)assert.deepEqual(a.skills??null,skills);
+       assert.deepEqual(a.createdWorks??[],works);
+       assert.equal(root.shop.credits,cash);
+       for(const peer of residentIdsForSimulation(root).filter(x=>x!==id)){
+         const other=getActor(root,peer);
+         assert.equal(other.skills?.xpById?.literature??0,0);
+         assert.equal(other.skills?.xpById?.painting??0,0);
+       }
+       rows.push({n,id,stance,completed:true,xp:actualXP,route:id.startsWith('resident_')?'native-extra':'modeled-legacy',fun:a.needs.fun});
+     }
+   }
+ }
+ console.log('LP03 D1 matched '+JSON.stringify({activity:lane.activity,rows}));
+});
