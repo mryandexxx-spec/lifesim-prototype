@@ -2514,7 +2514,7 @@ function renderCasDetails(force=false){
  const activeExtra=currentActor?.action;
  const extraLabel=activeExtra
    ?(showerActionLabel(activeExtra)||mirrorActionLabel(activeExtra)||CAS_ACTIONS.find(([actionId])=>actionId===activeExtra.id)?.[1]||
-     (activeExtra.id==='move'?'Идти':'Занятие')):null;
+     (activeExtra.id==='move'?'Идти':activeExtra.id==='music'?'Слушать музыку':'Занятие')):null;
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
@@ -2551,6 +2551,20 @@ function renderCasDetails(force=false){
      void musicAudio.enable().then(()=>refreshMusicAudioButton());
    if(scheduleCommand({type:'object',actionId:'shower',showerSinging:true},id))renderCasDetails(true);
  },blocked,unavailableReason);
+ const musicSelect=document.createElement('select');musicSelect.className='cas-peer-select';
+ musicSelect.setAttribute('aria-label','Стиль музыки');
+ for(const contentId of MUSIC_CONTENT_IDS){
+   const opt=document.createElement('option');opt.value=contentId;
+   opt.textContent=HOBBY_CONTENT.entries[contentId].label;musicSelect.append(opt);
+ }
+ actions.append(musicSelect);
+ add('Слушать музыку',()=>{
+   if(!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
+     void musicAudio.enable().then(()=>refreshMusicAudioButton());
+   if(scheduleCommand({type:'activity',activityId:MUSIC_ACTIVITY_ID,contentId:musicSelect.value},id))
+     renderCasDetails(true);
+ },blocked||!resolveActionFurniture(game.world,'music'),
+   blocked?unavailableReason:'Нужен музыкальный центр');
  const peers=addressedSocialPeers(game,id);
  if(peers.length){
    const peer=document.createElement('select');peer.className='cas-peer-select';
@@ -2586,7 +2600,8 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
-     ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':'Задание';
+     ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
+     task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
    label.append(title,state);
@@ -2606,7 +2621,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='move'?'Маршрут':'Задание';
+     :task.type==='move'?'Маршрут':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);

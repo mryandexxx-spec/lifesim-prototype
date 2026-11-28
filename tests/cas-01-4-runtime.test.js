@@ -300,3 +300,76 @@ test('extra resident walks around a stationary peer in a real household tick, pr
   assert.deepEqual(blockedActions(root.actionQueues,id),[]);
   assert.equal(root.version,1);
 });
+
+
+// LP03-C1: actual extra-resident A* and canonical activity use; no modeled arrival.
+import {MUSIC_ACTIVITY_ID,MUSIC_CONTENT_IDS} from '../src/hobby-reading.js';
+import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {cancelAdditionalResidentAction,startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+function musicFixture(){
+  const root=withPopulation();
+  const placement=findMarketPlacement(root.world.furniture,root.shop,'music.starter');
+  assert.ok(placement);
+  const bought=buyMarketItem(root.world.furniture,root.shop,'music.starter',placement);
+  assert.ok(bought.ok);
+  const station=resolveActionFurniture(root.world,'music');
+  assert.ok(station);
+  return {root,station};
+}
+const listeningCommand=station=>({type:'activity',activityId:MUSIC_ACTIVITY_ID,
+  contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:station.instanceId});
+test('LP03 C1 both extra IDs walk, listen, reload and complete without XP or expense',()=>{
+  for(const id of ['resident_3','resident_4']){
+    let {root,station}=musicFixture();
+    let actor=getActor(root,id);
+    actor.needs.fun=45;
+    const skills=clone(actor.skills),wallet=root.shop.credits;
+    assert.ok(enqueueAction(root.actionQueues,id,listeningCommand(station)));
+    tickHousehold(root,.1);
+    assert.equal(actor.action?.id,'music');
+    assert.equal(actor.action.phase,'walking');
+    assert.equal(actor.activitySession.actorId,id);
+    assert.equal(furnitureAvailable(root,'music','alex',station.instanceId),false);
+    for(let i=0;i<200&&actor.action?.phase==='walking';i++)tickHousehold(root,.25);
+    assert.equal(actor.action?.phase,'using');
+    tickHousehold(root,5);
+    assert.ok(actor.activitySession.elapsed>=5);
+    root=loadHousehold(clone(root));actor=getActor(root,id);
+    assert.equal(actor.action?.id,'music');
+    for(let i=0;i<40&&actor.action;i++)tickHousehold(root,1);
+    assert.equal(actor.action,null);
+    assert.equal(actor.activitySession,null);
+    assert.equal(actor.event,'Слушать музыку — готово');
+    assert.ok(actor.needs.fun>45);
+    assert.deepEqual(actor.skills,skills);
+    assert.equal(root.shop.credits,wallet);
+  }
+});
+test('LP03 C1 extra stereo is exclusive, manual FIFO and cancel release it',()=>{
+  const {root,station}=musicFixture(),cmd=listeningCommand(station);
+  assert.ok(enqueueAction(root.actionQueues,'resident_3',cmd));
+  assert.ok(enqueueAction(root.actionQueues,'resident_4',cmd));
+  tickHousehold(root,.1);
+  assert.equal(getActor(root,'resident_3').action?.id,'music');
+  assert.equal(getActor(root,'resident_4').action,null);
+  assert.equal(pendingActions(root.actionQueues,'resident_4').length,1);
+  assert.ok(cancelAdditionalResidentAction(root,'resident_3'));
+  assert.equal(getActor(root,'resident_3').activitySession,null);
+  tickHousehold(root,.1);
+  assert.equal(getActor(root,'resident_4').action?.id,'music');
+});
+test('LP03 C1 only liked music in healthy spare time; manual FIFO veto',()=>{
+  const {root,station}=musicFixture(),id='resident_3',actor=getActor(root,id);
+  root.minutes=12*60;root.autonomy.enabled=true;actor.autonomy.enabled=true;actor.autonomy.nextAt=0;
+  Object.assign(actor.needs,{energy:80,hunger:85,bladder:85,hygiene:85,social:85,fun:70});
+  actor.mind.mood.value=75;
+  actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:[],dislikes:['music']});
+  assert.equal(startAdditionalResidentAutonomy(root,id),false);
+  actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:[]});
+  assert.ok(enqueueAction(root.actionQueues,id,listeningCommand(station)));
+  assert.equal(startAdditionalResidentAutonomy(root,id),false);
+  pendingActions(root.actionQueues,id); // queue is dispatched by the real tick, not by the optional selector
+  tickHousehold(root,.1);
+  assert.equal(actor.action?.automatic,false);
+});

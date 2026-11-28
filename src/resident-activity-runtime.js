@@ -4,12 +4,20 @@
  * Alex/Mira keep their established visual/social pipelines; additional actors
  * use the same root clock, typed persistent FIFO and world A* geometry.
  */
-import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,createCareContext,mirrorActionLabel} from './simulation.js';
+import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP} from './furniture-interactions.js';
-import {HOBBY_SKILLS} from './hobby-reading.js';
+import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_CONTENT_IDS} from './hobby-reading.js';
+import {getActivityDefinition,activityFitsItem} from './activity-registry.js';
+import {getObjectItem} from './object-definition-registry.js';
+import {legacyObjectRegistry} from './object-legacy-adapter.js';
+import {createActivitySession,restoreActivitySession,arriveActivitySession,advanceActivitySession} from './activity-session.js';
+import {musicListeningSpots,validMusicListeningSpot} from './music-listening.js';
+import {preferenceAffinity} from './trait-catalog.js';
+import {nextCareerShift} from './career-scheduler.js';
+import {pendingWorkIncident} from './career-incidents.js';
 import {restoreSkillProgress,scaleSkillXP} from './skills-engine.js';
 import {BED_SLOT_IDS,BED_SLOTS,validBedSlot} from './bed-layout.js';
 import {furniturePoint} from './furniture-transform.js';
@@ -47,6 +55,8 @@ function interruptedManualCommand(action){
   if(action.id==='move'&&Number.isFinite(action.goal?.x)&&
     Number.isFinite(action.goal?.z))
     return {type:'move',x:action.goal.x,z:action.goal.z};
+  if(action.id==='music')return {type:'activity',activityId:action.activityId,
+    contentId:action.contentId,targetInstanceId:action.targetInstanceId};
   if(ADDITIONAL_OBJECT_ACTIONS.includes(action.id)&&
     typeof action.targetInstanceId==='string')
     return {type:'object',actionId:action.id,targetInstanceId:action.targetInstanceId,
@@ -65,7 +75,7 @@ function interruptAdditionalAction(root,id,actor,reason){
     if(!intent||!parkInterruptedAction(root.actionQueues,id,intent,reason,root.minutes))
       return false;
   }
-  actor.action=null;
+  actor.action=null;actor.activitySession=null;
   actor.event=action.automatic?'Маршрут недоступен':
     'Маршрут недоступен; задание отложено';
   if(action.automatic)actor.autonomy.nextAt=Math.max(
@@ -92,6 +102,11 @@ function additionalHeadBlockReason(root,id,command){
   if(command.type==='move')
     return isWalkable(command.x,command.z,root.world)
       ?'unreachable-route':'invalid-destination';
+  if(isListeningCommand(command)){
+    const station=resolveActionFurniture(root.world,'music',command.targetInstanceId);
+    if(!station)return 'missing-target';
+    return furnitureFree(root,id,'music',station.instanceId)?'unreachable-route':'resource-busy';
+  }
   if(command.type!=='object'||!ADDITIONAL_OBJECT_ACTIONS.includes(command.actionId))
     return null;
   const item=resolveActionFurniture(root.world,command.actionId,
@@ -191,6 +206,8 @@ export function chosenAdditionalBedSlot(root,id,instanceId,{avoidOccupiedApproac
 }
 function actionGoal(root,action){
   if(action.id==='move')return action.goal;
+  if(action.id==='music')return validMusicListeningSpot(root.world,action.targetInstanceId,action.musicSpot)
+    ?action.musicSpot:null;
   if(action.id==='bed')return validBedSlot(action.bedSlot)
     ?furniturePoint(root.world,'bed',BED_SLOTS[action.bedSlot].approach,action.targetInstanceId)
     :null;
@@ -204,6 +221,10 @@ export function validAdditionalAction(action){
   if(action.id==='move')return action.automatic===false&&
     action.phase==='walking'&&
     Number.isFinite(action.goal?.x)&&Number.isFinite(action.goal?.z);
+  if(action.id==='music')return action.activityId===MUSIC_ACTIVITY_ID&&
+    MUSIC_CONTENT_IDS.includes(action.contentId)&&typeof action.targetInstanceId==='string'&&
+    Number.isFinite(action.musicSpot?.x)&&Number.isFinite(action.musicSpot?.z)&&
+    action.elapsed<getActivityDefinition(HOBBY_ACTIVITIES,MUSIC_ACTIVITY_ID).timeBudget.targetMinutes;
   if(action.automatic&&(!ADDITIONAL_AUTONOMOUS_ACTIONS.includes(action.id)||
     (action.id==='mirror'&&action.mirrorPractice!==true)))return false;
   if(!ADDITIONAL_OBJECT_ACTIONS.includes(action.id)||
@@ -237,9 +258,52 @@ function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
   }
   return true;
 }
+function isListeningCommand(command){
+  return command?.type==='activity'&&command.activityId===MUSIC_ACTIVITY_ID&&
+    MUSIC_CONTENT_IDS.includes(command.contentId);
+}
+function listeningSource(root,action){
+  const item=resolveActionFurniture(root.world,'music',action.targetInstanceId);
+  return Boolean(item&&item.instanceId===action.targetInstanceId&&
+    action.activityId===MUSIC_ACTIVITY_ID&&MUSIC_CONTENT_IDS.includes(action.contentId)&&
+    activityFitsItem(getActivityDefinition(HOBBY_ACTIVITIES,MUSIC_ACTIVITY_ID),
+      getObjectItem(legacyObjectRegistry(),item.itemDefinitionId)));
+}
+function prepareListening(root,id,command){
+  const actor=savedAdditionalActor(root,id);
+  if(!actor||actor.action||!isListeningCommand(command)||!listeningSource(root,command)||
+    !furnitureFree(root,id,'music',command.targetInstanceId))return null;
+  const spots=musicListeningSpots(root.world,command.targetInstanceId)
+    .sort((a,b)=>distance(actor.position,a)-distance(actor.position,b));
+  const point=spots.find(p=>residentCollisionFree(root,id,p)&&findPath(actor.position,p,root.world));
+  return point?{id:'music',activityId:command.activityId,contentId:command.contentId,
+    targetInstanceId:command.targetInstanceId,musicSpot:point}:null;
+}
+function listeningSession(root,id,actor){
+  const action=actor.action;
+  if(action?.id!=='music'||!listeningSource(root,action)||!actionGoal(root,action))return null;
+  const session=restoreActivitySession(HOBBY_ACTIVITIES,actor.activitySession,HOBBY_CONTENT);
+  if(!session||session.actorId!==id||session.activityId!==action.activityId||
+    session.contentId!==action.contentId||session.targetInstanceId!==action.targetInstanceId||
+    Math.abs(session.elapsed-action.elapsed)>1e-5||
+    !(session.phase===action.phase||(session.phase==='walking'&&action.phase==='using'&&action.elapsed===0)))return null;
+  if(action.phase==='using'&&distance(actor.position,action.musicSpot)>.35)return null;
+  return session;
+}
+function advanceListening(root,id,actor,minutes){
+  if(actor.action?.id!=='music')return;
+  let session=listeningSession(root,id,actor);
+  if(!session){actor.action=null;actor.activitySession=null;actor.event='Музыка недоступна';return;}
+  if(actor.action.phase==='walking')return;
+  if(session.phase==='walking')session=arriveActivitySession(session,{authorized:true,resourceAvailable:true});
+  if(!session){actor.action=null;actor.activitySession=null;return;}
+  actor.activitySession=advanceActivitySession(HOBBY_ACTIVITIES,session,minutes,
+    {authorized:true,resourceAvailable:true,paused:root.paused}).session;
+}
 function prepareCommand(root,id,command,{automatic=false}={}){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
+  if(isListeningCommand(command))return prepareListening(root,id,command);
   if(command.type==='move'){
     const goal={x:command.x,z:command.z};
     return isWalkable(goal.x,goal.z,root.world)&&
@@ -273,6 +337,15 @@ function startPlannedObject(root,id,plan,automatic){
   if(!actor||actor.action||!furnitureFree(root,id,plan.id,
     plan.targetInstanceId,plan.bedSlot||null))return false;
   if(automatic&&!residentCollisionFree(root,id,actionGoal(root,plan)))return false;
+  if(plan.id==='music'){
+    const session=createActivitySession(HOBBY_ACTIVITIES,{
+      sessionId:'music:'+id+':'+root.actionQueues.nextSeq+':'+Math.round(root.minutes*1000),
+      activityId:plan.activityId,actorId:id,targetInstanceId:plan.targetInstanceId,
+      contentId:plan.contentId},HOBBY_CONTENT);
+    if(!session||!chooseAction(actor,'music',automatic))return false;
+    Object.assign(actor.action,plan);actor.activitySession=session;
+    actor.event='Слушать музыку';return true;
+  }
   if(!chooseAction(actor,plan.id,automatic))return false;
   Object.assign(actor.action,{targetInstanceId:plan.targetInstanceId,
     ...(plan.bedSlot?{bedSlot:plan.bedSlot}:{}),
@@ -404,6 +477,10 @@ export function prepareAdditionalResidents(root){
       actor.action.automatic===false&&actor.action.elapsed>=MIRROR_SPEECH_DURATION){
       actor.action=null;actor.event='Действие у зеркала прервано';
     }
+    if(actor.action?.id==='music'&&!listeningSession(root,id,actor)){
+      actor.action=null;actor.activitySession=null;actor.event='Некорректное сохранённое занятие';
+    }
+    if(!actor.action)actor.activitySession=null;
     if(actor.action){
       const goal=actionGoal(root,actor.action);
       if(!validAdditionalAction(actor.action)){
@@ -555,6 +632,35 @@ export function admitAdditionalCareProposal(root,id,proposal){
     targetInstanceId:actor.action.targetInstanceId,phase:actor.action.phase};
 }
 
+// Same spare-time veto as the legacy preference selector: never displace care.
+export function optionalResidentHobbyEligible(root,id,actor){
+  const now=root.minutes;
+  if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
+    now<actor.autonomy.nextAt||actor.workRecovery?.until>now||pendingWorkIncident(root,id))return false;
+  const hour=now%1440/60;
+  if(hour<7||hour>=20||!Number.isFinite(actor.mind?.mood?.value)||actor.mind.mood.value<50||
+    Object.entries({energy:65,hunger:55,bladder:60,hygiene:50,social:50,fun:55}).some(
+      ([key,min])=>!Number.isFinite(actor.needs?.[key])||actor.needs[key]<min)||
+    actor.needs.fun>75)return false;
+  const contract=root.careerSystem?.byResident?.[id];
+  if(contract){
+    if(contract.currentShift&&contract.currentShift.phase!=='pending')return false;
+    const upcoming=nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
+    if((upcoming&&upcoming.start-now<120)||
+      (contract.currentShift&&contract.currentShift.start-now<120))return false;
+  }
+  return !autonomousChoice(createCareContext(actor,{residentId:id,minutes:now,
+    paused:root.paused,enabled:root.autonomy.enabled}));
+}
+function additionalListeningOpportunity(root,id,actor){
+  if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'music')<=0)return null;
+  for(const entry of root.world?.furniture?.instances||[]){
+    const plan=prepareListening(root,id,{type:'activity',activityId:MUSIC_ACTIVITY_ID,
+      contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:entry.instanceId});
+    if(plan)return plan;
+  }
+  return null;
+}
 export function startAdditionalResidentAutonomy(root,id){
   const explanation=explainAdditionalResidentAutonomy(root,id);
   if(explanation.blocked)return false;
@@ -566,7 +672,10 @@ export function startAdditionalResidentAutonomy(root,id){
     return true;
   // No eligible need: do not repeatedly postpone a future need merely
   // because this resident is presently healthy and content.
-  if(explanation.attempts.length===0)return false;
+  if(explanation.attempts.length===0){
+    const listening=additionalListeningOpportunity(root,id,actor);
+    return Boolean(listening&&startPlannedObject(root,id,listening,true));
+  }
   // A bounded failure cooldown prevents tight frame retries if nothing
   // eligible is physically reachable, with no queue/money/need mutation.
   actor.autonomy.nextAt=Math.max(root.minutes+2,actor.autonomy.nextAt||0);
@@ -598,7 +707,7 @@ export function tickAdditionalResidents(root,minutes){
     // routine. Blocked FIFO heads still suppress autonomous replacements.
     if(actor.action?.automatic&&
       (!root.autonomy.enabled||pendingActions(root.actionQueues,id).length)){
-      actor.action=null;
+      actor.action=null;actor.activitySession=null;
       actor.event='Ждёт следующего действия';
       actor.autonomy.nextAt=Math.max(root.minutes+7,actor.autonomy.nextAt||0);
     }
@@ -632,11 +741,13 @@ export function tickAdditionalResidents(root,minutes){
         resetWalkGuard(walkGuard);
       }
     }else resetWalkGuard(walkGuard);
+    advanceListening(root,id,actor,minutes);
     const practice=actor.action;
     const manualSpeech=practice?.id==='mirror'&&practice.mirrorPractice===true&&
       practice.automatic===false&&practice.phase==='using'&&practice.elapsed<MIRROR_SPEECH_DURATION;
     const leisure=captureTaskLeisure(root,actor);
     tick(actor,minutes,root.world);
+    if(!actor.action||actor.action.id!=='music')actor.activitySession=null;
     settleTaskLeisure(root,id,actor,leisure);
     if(manualSpeech&&!actor.action&&practice.elapsed>=MIRROR_SPEECH_DURATION&&
       actor.event===mirrorActionLabel(practice)+' — готово'){

@@ -36,7 +36,7 @@ import {strictLegacyActor} from './resident-registry.js';
 import {restorePopulation} from './resident-population.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
-  tickAdditionalResidents} from './resident-activity-runtime.js';
+  tickAdditionalResidents,optionalResidentHobbyEligible} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
   dispatchAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
@@ -1444,24 +1444,8 @@ export function residentHobbyOpportunity(root,id='alex'){
   if(!root||!HOUSEHOLD_IDS.includes(id)||root.paused||!root.autonomy?.enabled||
     root.socialAction||root.phoneCalls?.active||additionalSocialEngaged(root,id)||
     pendingActions(root.actionQueues,id).length||residentUnavailableForHome(root,id))return null;
-  const actor=getActor(root,id),now=root.minutes;
-  if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
-    now<actor.autonomy.nextAt||actor.workRecovery?.until>now||pendingWorkIncident(root,id))return null;
-  const hour=now%1440/60;
-  if(hour<7||hour>=20||!Number.isFinite(actor.mind?.mood?.value)||actor.mind.mood.value<50||
-    Object.entries({energy:65,hunger:55,bladder:60,hygiene:50,social:50,fun:55}).some(
-      ([key,min])=>!Number.isFinite(actor.needs?.[key])||actor.needs[key]<min)||
-    actor.needs.fun>75)return null;
-  const contract=root.careerSystem?.byResident?.[id];
-  if(contract){
-    if(contract.currentShift&&contract.currentShift.phase!=='pending')return null;
-    const upcoming=nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
-    if((upcoming&&upcoming.start-now<120)||
-      (contract.currentShift&&contract.currentShift.start-now<120))return null;
-  }
-  // An unavailable care resource must not turn a basic need into spare time.
-  if(autonomousChoice(createCareContext(actor,{residentId:id,minutes:now,
-      paused:root.paused,enabled:root.autonomy.enabled})))return null;
+  const actor=getActor(root,id);
+  if(!optionalResidentHobbyEligible(root,id,actor))return null;
   const dance=actor.needs.energy>=85&&actor.needs.fun<=60;
   const lanes=[
     {tag:'books',actionId:'hobby',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID},

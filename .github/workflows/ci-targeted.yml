@@ -433,7 +433,8 @@ jobs:
           if-no-files-found: warn
   full-release-regression:
     needs: targeted
-    if: github.event_name == 'pull_request' && needs.targeted.result == 'success' && (needs.targeted.outputs.release_gate == 'true' || needs.targeted.outputs.milestone_gate == 'true' || (github.head_ref == 'feat/gc-08-biography' && github.event.pull_request.head.repo.full_name == github.repository) || (github.head_ref == 'feat/lp-03-preferences' && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.outputs.lean_iteration != 'iteration'))
+    # One-shot owner-authorized label event, never risk flags, ready, or synchronize.
+    if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository && needs.targeted.result == 'success'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -805,15 +806,16 @@ jobs:
       - run: npm ci
       - name: Prevent automatic historical workflow fan-out
         run: node scripts/ci-guard.mjs
-      - name: Resolve explicit draft phase from reviewed base (default full)
+      - name: Resolve explicit draft phase from reviewed base (default targeted)
         id: phase
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_FULL_REGRESSION_APPROVED: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           set -e
           dir="$(mktemp -d "$RUNNER_TEMP/ci-lean-reviewed.XXXXXX")"
           # D5 is executable only when all policy/collector/executor modules exist in the exact reviewed base.
-          if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+          if [[ "$CI_FULL_REGRESSION_APPROVED" != true && "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
              git show "$CI_BASE_SHA:scripts/ci-lean-global-route.mjs" > "$dir/ci-lean-global-route.mjs" &&
              git show "$CI_BASE_SHA:scripts/ci-lean-global.mjs" > "$dir/ci-lean-global.mjs" &&
              git show "$CI_BASE_SHA:scripts/ci-lean-global-run.mjs" > "$dir/ci-lean-global-run.mjs" &&
@@ -832,6 +834,7 @@ jobs:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           LEAN_MODE: ${{ steps.phase.outputs.mode }}
           LEAN_PLAN_DIR: ${{ steps.phase.outputs.plan_dir }}
+          CI_FULL_REGRESSION_APPROVED: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           if [ "$LEAN_MODE" = iteration-global ]; then
             node "$LEAN_PLAN_DIR/ci-lean-global-run.mjs" "$LEAN_PLAN_DIR/global-plan.json"

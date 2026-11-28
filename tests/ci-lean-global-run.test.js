@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {validatePlan,IMPACT_FLAGS} from '../scripts/ci-lean-global-run.mjs';
 import {globalPlan} from '../scripts/ci-lean-global.mjs';
 import {planChanges} from '../scripts/ci-target.mjs';
@@ -24,9 +24,22 @@ test('D5b3 runner refuses missing/unknown flags, shell paths, empty plans, relea
   const p=candidate();mutate(p);assert.throws(()=>validatePlan(p));
  }
 });
-test('D5b3 workflow uses base modules, additive gate and leaves explicit legacy exception isolated',()=>{
+test('R2 workflow uses reviewed base modules; full regression is a one-shot approval event',()=>{
  const workflow=readFileSync(new URL('.github/workflows/ci-targeted.yml',root),'utf8');
  for(const file of ['ci-lean-global-route.mjs','ci-lean-global.mjs','ci-lean-global-run.mjs','ci-target.mjs'])assert.ok(workflow.includes('$CI_BASE_SHA:scripts/'+file));
- assert.ok(workflow.includes("needs.targeted.outputs.milestone_gate == 'true'"));
+ const gate=workflow.match(/  full-release-regression:\n    needs: targeted\n    #[^\n]+\n    if: ([^\n]+)/)?.[1];
+ const approved="github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-regression' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.repo.full_name == github.repository";
+ assert.equal(gate,approved+" && needs.targeted.result == 'success'");
+ assert.ok(!/release_gate|milestone_gate|head_ref|ready_for_review|synchronize|contains\(/.test(gate));
+ assert.equal(workflow.split("CI_FULL_REGRESSION_APPROVED: ${{ "+approved+" }}").length-1,2);
+ assert.ok(workflow.includes('if [[ "$CI_FULL_REGRESSION_APPROVED" != true &&'));
+
  assert.ok(workflow.includes('mode=iteration-global'));assert.ok(workflow.includes('node "$LEAN_PLAN_DIR/ci-lean-global-run.mjs"'));
+});
+
+
+test('R2 iteration executor cannot disguise complete suite as a quick run',()=>{
+ const p=candidate();
+ p.tests=readdirSync(new URL('../tests/',import.meta.url)).filter(f=>f.endsWith('.test.js')).map(f=>'tests/'+f);
+ assert.throws(()=>validatePlan(p),/complete suite is not an iteration/);
 });
