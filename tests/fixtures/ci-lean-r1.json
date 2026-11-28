@@ -1,0 +1,103 @@
+{
+  "base": "a03bc6d1f2de8a65ce04b6027c2c68a46fab2d1c",
+  "snapshots": [
+    {
+      "pr": 385,
+      "head": "325f6e55aa4f0906484f5bda1d8b5af429c0f960",
+      "files": [
+        ".github/workflows/pages.yml",
+        "index.html",
+        "src/game.js",
+        "src/legacy-care-walk.js",
+        "tests/legacy-care-walk.test.js"
+      ]
+    },
+    {
+      "pr": 387,
+      "head": "5032e66b23e6ab5e1ad2a0fd4298e847fa5f911f",
+      "files": [
+        ".github/workflows/ci-targeted.yml",
+        "index.html",
+        "src/career-incidents.js",
+        "src/career-pf09b-scenes.js",
+        "src/career-r1-scenes.js",
+        "src/household.js",
+        "src/relationships.js",
+        "src/resident-population.js",
+        "src/social-boundaries.js",
+        "src/social-dynamics.js",
+        "src/trait-catalog.js",
+        "src/trait-picker.js",
+        "tests/cas-01-8-soak.test.js",
+        "tests/life-dish-r1.test.js",
+        "tests/lp02c-trait-picker-browser.mjs",
+        "tests/lp02d-work-motive-probe.mjs",
+        "tests/pf-10a.test.js",
+        "tests/social-autonomy-intents.test.js",
+        "tests/social-boundaries.test.js",
+        "tests/social-dynamics.test.js",
+        "tests/trait-catalog.test.js",
+        "tests/trait-picker.test.js",
+        "tests/w1b3b2-work-incidents.test.js"
+      ]
+    },
+    {
+      "pr": 388,
+      "head": "1663eb40deaa772cc2e0c9e937db517da40a47e9",
+      "files": [
+        ".github/workflows/ci-targeted.yml",
+        ".github/workflows/pages.yml",
+        "index.html",
+        "src/career-incidents.js",
+        "src/career-pf09b-scenes.js",
+        "src/career-r1-scenes.js",
+        "src/character-library.js",
+        "src/household.js",
+        "src/relationships.js",
+        "src/resident-population.js",
+        "src/social-boundaries.js",
+        "src/social-dynamics.js",
+        "src/trait-catalog.js",
+        "src/trait-picker.js",
+        "tests/cas-01-8-soak.test.js",
+        "tests/cf04-g3-character-library.test.js",
+        "tests/life-dish-r1.test.js",
+        "tests/lp02c-trait-picker-browser.mjs",
+        "tests/lp02d-work-motive-probe.mjs",
+        "tests/pf-10a.test.js",
+        "tests/social-autonomy-intents.test.js",
+        "tests/social-boundaries.test.js",
+        "tests/social-dynamics.test.js",
+        "tests/trait-catalog.test.js",
+        "tests/trait-picker.test.js",
+        "tests/w1b3b2-work-incidents.test.js"
+      ]
+    },
+    {
+      "pr": 389,
+      "head": "44d912ccf780715a5f2156940de014b63aa38ae2",
+      "files": [
+        ".github/workflows/ci-targeted.yml",
+        "index.html",
+        "src/game.js",
+        "src/household.js",
+        "src/simulation.js",
+        "tests/gc-04-09-art-market-household.test.js",
+        "tests/h2b-music-dance.test.js",
+        "tests/hobbies-h1.test.js",
+        "tests/hobbies-h2.test.js",
+        "tests/hobbies-h5.test.js",
+        "tests/lp-03-b3-browser.mjs",
+        "tests/lp-03-b3-fixture.mjs",
+        "tests/lp-03-b3.test.js"
+      ]
+    }
+  ],
+  "lp03Measured": {
+    "run": 46156817536,
+    "targetedSeconds": 105,
+    "fullSeconds": 163,
+    "browserSeconds": 528
+  },
+  "scope": "Historical filename replay on current main router, not execution of historical trees."
+}
