@@ -979,3 +979,57 @@ test('LP03 D4 compare actual extra reading and practice opening at fine vs coars
  console.log('LP03 D4 timestep comparison '+JSON.stringify(outcomes));
  assert.equal(outcomes.length,4);
 });
+
+
+test('LP03 D5 first live tick: distinguish invalid fixture spawn from persistent occupied easel',()=>{
+ const seed=d2Seed(4),id='resident_3',peer='resident_4';
+ const arm=['books','music','drawing',null];
+ const init=()=>assignD2Tastes(loadHousehold(clone(seed)),arm);
+ const original=init(),easel=resolveActionFurniture(original.world,'paint');
+ const goal=furnitureActionApproach(original.world,'paint',easel.instanceId);
+ const describe=r=>{
+   const a=getActor(r,id),b=getActor(r,peer);
+   return {minute:r.minutes,positions:Object.fromEntries(residentIdsForSimulation(r).map(i=>{
+     const x=getActor(r,i);return [i,{point:x.position,walkable:isWalkable(x.position.x,x.position.z,r.world),action:x.action?.id??null,event:x.event}];
+   })),peerDistance:dist(b.position,goal),goalClear:residentCollisionFree(r,id,goal),
+     free:furnitureAvailable(r,'paint',id,easel.instanceId),
+     staticPath:Boolean(findPath(a.position,goal,r.world)),quote:artAdmissionQuote(r,id,'practice',PAINT_CONTENT_IDS[0]),
+     eligible:optionalResidentHobbyEligible(r,id,a),care:explainAdditionalResidentAutonomy(r,id),
+     activity:a.action?.activityId??null};
+ };
+ const before=structuredClone(describe(original));
+ tickHousehold(original,.3);
+ const after=structuredClone(describe(original));
+ const corrected=init(),b=getActor(corrected,peer),from={...b.position};
+ // A fixture is only valid if all residents start on the final furnished
+ // world, clear of each other and the authored hobby approach. This is
+ // initial test setup, NOT a runtime teleport or a change to any saved game.
+ const origin=nearestWalkable(from,corrected.world);
+ const candidates=[origin];
+ for(let radius=.55;radius<=3.3;radius+=.55)for(let k=0;k<16;k++){
+   const angle=k*Math.PI/8;candidates.push({x:origin.x+radius*Math.cos(angle),z:origin.z+radius*Math.sin(angle)});
+ }
+ const to=candidates.find(p=>isWalkable(p.x,p.z,corrected.world)&&
+   residentCollisionFree(corrected,peer,p)&&dist(p,goal)>ACTOR_RADIUS*2+.3&&
+   findPath(origin,p,corrected.world));
+ assert.ok(to,'legal initial peer placement');
+ b.position={...to};
+ const correctedBefore=structuredClone(describe(corrected));
+ const a=getActor(corrected,id),cash=corrected.shop.credits,works=clone(a.createdWorks??[]);
+ let used=false,completed=false,started=false,first=null;
+ for(let i=0;i<334;i++){
+   tickHousehold(corrected,.3);
+   if(i===0)first=structuredClone(describe(corrected));
+   if(a.action?.activityId===PAINT_ACTIVITY_ID){
+     started=true;assert.equal(a.activitySession.actorId,id);
+     if(a.action.phase==='using'&&a.activitySession.elapsed>0)used=true;
+   }
+   if(!a.action&&a.event==='Практика живописи завершена'){completed=true;break;}
+ }
+ console.log('LP03 D5 first tick '+JSON.stringify({before,after,from,to,correctedBefore,first,started,used,completed,xp:a.skills?.xpById?.painting??0,finalEvent:a.event,finalPosition:a.position}));
+ assert.equal(corrected.shop.credits,cash);
+ assert.deepEqual(a.createdWorks??[],works);
+ if(completed){assert.ok(started&&used);assert.equal(a.skills.xpById.painting,40.5);}
+ // Qualification of the suspected fixture mechanism is explicit in the
+ // report; no gameplay success is claimed if the counterfactual fails.
+});
