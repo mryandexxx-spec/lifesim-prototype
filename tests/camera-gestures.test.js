@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCameraGestureSession,TAP_SLOP_PX} from '../src/camera-gestures.js';
+import {createCameraGestureSession,TAP_SLOP_PX,TAP_MAX_MS} from '../src/camera-gestures.js';
 import {CAMERA_INITIAL,CAMERA_BOUNDS} from '../src/camera-controls.js';
 const pt=(id,x,y)=>({id,x,y});
 const initial=()=>({...CAMERA_INITIAL});
@@ -95,4 +95,27 @@ test('one-finger shop mode emits drag deltas, camera stays fixed, two fingers st
  g.end(pt(4,260,210),140);
  const rest=g.move(pt(3,180,260),orb.view,740,{oneFinger:'placement'});
  assert.equal(rest.changed,false);assert.equal(rest.placementDelta,undefined);
+});
+
+test('camera tap duration and travel boundaries are exclusive, with independent sessions',()=>{
+ for(const [elapsed,dx,expected] of [
+  [TAP_MAX_MS-1,0,true],[TAP_MAX_MS,0,false],
+  [100,TAP_SLOP_PX-1,true],[100,TAP_SLOP_PX,false],
+  [TAP_MAX_MS-1,TAP_SLOP_PX-1,true],[TAP_MAX_MS,TAP_SLOP_PX-1,false]
+ ]){
+  const g=createCameraGestureSession();
+  assert.equal(g.begin(pt(1,100,100),500),true);
+  assert.deepEqual(g.end(pt(1,100+dx,100),500+elapsed),expected?{x:100+dx,y:100}:null);
+  assert.equal(g.count(),0);
+ }
+});
+test('camera rejects nonmonotonic and nonfinite release time without poisoning the next tap',()=>{
+ const g=createCameraGestureSession();
+ for(const time of [499,NaN,Infinity]){
+  assert.equal(g.begin(pt(1,100,100),500),true);
+  assert.equal(g.end(pt(1,100,100),time),null);
+  assert.equal(g.count(),0);
+ }
+ assert.equal(g.begin(pt(1,100,100),600),true);
+ assert.deepEqual(g.end(pt(1,100,100),650),{x:100,y:100});
 });
