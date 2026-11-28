@@ -38,7 +38,7 @@ test('R3 milestone request is fresh and generic; full approval remains separate'
  assert.ok(phase.includes('!github.event.pull_request.draft'));
  assert.ok(phase.includes("github.event.action == 'labeled' && github.event.label.name == 'ci:domain-qa'"));
  assert.ok(!phase.includes('head_ref')&&!phase.includes('ci:full-regression'));
- assert.ok(wf.includes("CI_R3_ITERATION: ${{ steps.phase.outputs.mode == 'iteration' }}"));
+ assert.ok(wf.includes("CI_R3_ITERATION: ${{ steps.phase.outputs.mode == 'iteration' }}")); // legacy timing signal; R4 selection is independent
 });
 
 test('R3 shared hub narrowing requires a changed directly referencing feature suite, never merely a branch or label',t=>{

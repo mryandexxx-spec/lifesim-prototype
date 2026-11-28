@@ -178,6 +178,97 @@ export function planChanges(files,root=ROOT,{iteration=false}={}){
     integration_qa:changed.includes('tests/life-integration-qa-browser.mjs'),cas_hud,cas_soak,changed};
 }
 
+
+// R4: one impact scope in draft, domain and ordinary Pages. A shared
+// integration entry point is not an owner of every subsystem it imports.
+// Keep inexpensive common contracts and require authored directly linked
+// evidence for changes to the three broad runtime hubs. Dedicated browser
+// gates are selected by subsystem owners or their actual probes, not a phase,
+// title, branch, cache-version bump, or incidental import of game.js.
+export function classifyIndex(before,after){
+  if(typeof before!=='string'||typeof after!=='string')return 'unknown';
+  const canonical=s=>s.replace(/(["']\.\/src\/[\w.-]+\.js)\?v=[\w.-]+(?=["'])/g,'$1');
+  if(canonical(before)===canonical(after))return 'cache-only';
+  const scripts=s=>[...canonical(s).matchAll(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi)].map(m=>m[0]).join('\n');
+  return scripts(before)===scripts(after)?'markup':'bootstrap';
+}
+
+const SPECIALTY={
+ 'ci-lean-game-replay':/^(?:scripts\/ci-lean-fault-replay\.mjs|tests\/ci-lean-route\.test\.js|tests\/ci-lean-browser-smoke\.mjs)$/,
+ 'care-seam-parity':/^(?:src\/(?:care-context|care-capability|legacy-care-walk|qsk-06-utility-autonomy)\.js|tests\/care-baseline-parity\.test\.js)$/,
+ 'care-runtime-browser':/^(?:src\/(?:care-context|care-capability|legacy-care-walk|qsk-06-utility-autonomy)\.js|tests\/care-runtime-browser\.mjs)$/,
+ 'gc-08-life-biography':/^(?:src\/life-biography(?:-ui)?\.js|tests\/gc-08-life-biography(?:-browser\.mjs|\.test\.js))$/,
+ 'gc-07-life-aspirations':/^(?:src\/life-aspirations(?:-ui)?\.js|tests\/gc-07-life-aspirations(?:-browser\.mjs|\.test\.js))$/,
+ 'gc-06-recurring-tasks':/^(?:src\/recurring-tasks(?:-ui)?\.js|tests\/gc-06-recurring-tasks(?:-browser\.mjs|\.test\.js))$/,
+ 'gc-05-skill-pacing':/^(?:src\/(?:skills-engine|skill-registry)\.js|tests\/gc-05-skill-compare\.mjs|tests\/gc-05-skill-pacing\.test\.js)$/,
+ 'gc-05-career-pacing':/^(?:src\/(?:career-progression|career-seniority)\.js|tests\/gc-05-skill-compare\.mjs|tests\/gc-05-career-pacing\.test\.js)$/,
+ 'gc-03-adaptive-sleep':/^(?:src\/(?:sleep-acceleration|need-balance)\.js|tests\/gc-03-adaptive-(?:sleep\.test\.js|compare\.mjs))$/,
+ 'gc-03-actual-autonomy':/^(?:src\/sleep-acceleration\.js|tests\/gc-03-adaptive-(?:sleep\.test\.js|compare\.mjs))$/,
+ 'gc-03-real-speed':/^(?:src\/sleep-acceleration\.js|tests\/gc-03-adaptive-sleep\.test\.js)$/,
+ 'gc-04-09-c4-ux':/^(?:src\/art-market\.js|tests\/gc-04-09-c4-browser\.mjs)$/,
+ 'ci-cd-r1-d-build':/^scripts\/ci-cd-r1-d-benchmark\.py$/,
+ 'ci-cd-r1-d-parity':/^scripts\/ci-cd-r1-d-benchmark\.py$/,
+ 'ux3-06-input-ownership':/^(?:src\/mobile-gesture-policy\.js|tests\/ux3-06-(?:browser\.mjs|furniture-labels\.test\.js))$/,
+ 'ux3-15-camera-recovery':/^(?:src\/camera-controls\.js|tests\/ux3-15-(?:browser\.mjs|camera-recovery\.test\.js))$/,
+ 'gc-04-09-food-ui':/^(?:tests\/gc-04-09-food-(?:browser\.mjs|(?:enjoyment|ui)\.test\.js))$/,
+ 'life-qol-r1c-shower':/^(?:src\/(?:shower-interaction|meshy-shower-runtime)\.js|tests\/life-qol-r1c[-.].*)$/,
+ 'pf-14-garden-care':/^(?:src\/(?:garden-autonomy|garden-psychology|garden-presentation|gardening)\.js|tests\/pf-14-.*)$/,
+ 'pf-13-flowers':/^(?:tests\/pf-13-.*|\.github\/workflows\/pf-13-flower-batch\.yml)$/,
+ 'life-qol-r1-ab':/^(?:tests\/life-qol-r1-ab.*|\.github\/workflows\/life-qol-r1-ab\.yml)$/,
+ 'pf-15-speed':/^(?:src\/sleep-acceleration\.js|tests\/pf-15-.*)$/,
+ 'gq-playtest':/^(?:scripts\/gq-.*|tests\/gq-.*|\.github\/workflows\/gq-playtest\.yml)$/,
+ 'of-integration-e':/^(?:src\/pool-(?:visual|swim-runtime|equipment)\.js|tests\/of-(?:integration-e\.test\.js|e-browser-smoke\.mjs))$/,
+ 'pf-12-rotation':/^(?:tests\/pf-12-.*|\.github\/workflows\/pf-12-rotation\.yml)$/,
+ 'of-integration-d':/^(?:src\/of-outdoor-(?:assets|visual)\.js|tests\/of-(?:integration-d\.test\.js|d-browser-smoke\.mjs))$/,
+ 'of-integration-c':/^(?:src\/of-garden-(?:assets|visual)\.js|tests\/of-(?:integration-c\.test\.js|c-browser-smoke\.mjs))$/,
+ 'of-integration-b':/^(?:src\/of-vegetation-(?:assets|visual|far-data)\.js|tests\/of-(?:integration-b\.test\.js|b-browser-smoke\.mjs))$/,
+ 'of-integration-a':/^(?:src\/of-interior-assets\.js|tests\/of-(?:integration-a\.test\.js|a-browser-smoke\.mjs))$/,
+ 'cf-cpu-portability':/^(?:scripts\/cf-cpu-.*|tests\/cf-cpu-.*|\.github\/workflows\/cf-cpu-portability\.yml)$/,
+ 'cas-c4-female-source-audit':/^(?:scripts\/cas-c4-(?:source-audit|mira-sources)\.py|tests\/test_cas_c4_source_audit\.py)$/
+};
+const MOBILE_FLAGS=['parcel_editor','cas_baseline','cas_hud','cas_soak','qsk_02','cas_modular','cas_alex','cas_styles','cas_cc0','cas_c3','e5','fixture_motion','integration_qa','micro_ux','load_truth','fridge_ux','grill_r1','career_shifts','phone_platform','fandom_tv','fandom_phone','fandom_r2a','fandom_r2b','fandom_r2c','lp03_browser'];
+export function planAffectedChanges(files,root=ROOT,{indexImpact='unknown'}={}){
+  const direct=planChanges(files,root,{iteration:true});
+  const changed=direct.changed;
+  const has=pattern=>changed.some(f=>pattern.test(f));
+  const result={...direct};
+  // Separate exact domain owners from shared integration hubs.
+  // Source contracts for those hubs remain in direct.tests.
+  result.qsk_02=has(/^(?:sw\.js|package(?:-lock)?\.json|src\/(?:model-cache|loading-progress|viewport-health|qsk-09-save-safety)\.js|tests\/qsk-02-startup-faults(?:-browser\.mjs|\.test\.js))$/)||(changed.includes('index.html')&&['bootstrap','unknown'].includes(indexImpact));
+  result.cas_hud=has(/^(?:src\/(?:resident-hud|resident-population|resident-membership|resident-registry|career-phone-ui|action-queue|resident-social-runtime|social-graph|qsk-11-task-labels)\.js|tests\/(?:cas-01-7-browser-smoke\.mjs|qsk-01-social-queue\.test\.js))$/);
+  result.cas_soak=has(/^(?:src\/(?:resident-population|resident-membership|resident-registry|resident-social-runtime|career-work|career-scheduler|finance-ledger|action-queue)\.js|tests\/cas-01-8-(?:browser-smoke\.mjs|soak\.test\.js))$/);
+  result.fandom_r2a=has(/^(?:src\/(?:sports-catalog|sports-calendar|sports-tv|sports-phone-model)\.js|tests\/fandom-r2-a[^/]*\.(?:mjs|js))$/);
+  result.fandom_r2b=has(/^(?:src\/sports-identity\.js|tests\/fandom-r2-b[^/]*\.(?:mjs|js)|assets\/[^/]*sports[^/]*\/.*)$/);
+  result.fandom_r2c=has(/^(?:src\/(?:sports-shared-watch|sports-phone-model)\.js|tests\/fandom-r2-c[^/]*\.(?:mjs|js))$/);
+  result.parcel_editor=has(/^src\/(?:qsk-11-home-menu|parcel-editor-ui|parcel-journal)\.js$/)||has(/^tests\/parcel-editor[^/]*\.(?:mjs|js)$/);
+  result.fixture_motion=has(/^(?:src\/(?:outdoor-character-motion|meshy-furniture-visual|pool-visual)\.js|tests\/fixture-motion-browser-smoke\.mjs|assets\/furniture\/meshy-room-v2\/(?:cream_fridge|glass_shower|bathroom_toilet)\.glb)$/);
+  result.lp03_browser=has(/^tests\/lp-03-.*(?:browser|fixture)\.mjs$/)||(existsSync(path.join(root,'tests/lp-03-b3-browser.mjs'))&&has(/^src\/(?:hobby-reading|hobby-content|music-listening|music-audio|music-movement|paired-hobby|reading-journey|painting|activity-session|activity-registry)\.js$/));
+  const domains=Object.entries(SPECIALTY).filter(([,p])=>has(p)).map(([key])=>key);
+  const mark=(key,condition)=>{if(condition)domains.push(key);};
+  mark('art_market',has(/^(?:src\/(?:art-market|painting-gallery)\.js|tests\/gc-04-09-art-market-(?:browser\.mjs|ui\.test\.js))$/));
+  mark('qsk_03',has(/^tests\/qsk-03-(?:browser-baseline\.mjs|metrics\.test\.js)$/));
+  mark('qsk_04',has(/^(?:scripts\/qsk-04-asset-qa\.mjs|tests\/qsk-04-.*)$/));
+  mark('qsk_05',has(/^(?:scripts\/qsk-05-contact-matrix\.mjs|tests\/qsk-05-.*)$/));
+  mark('cas_morph',has(/^(?:scripts\/cas-02-2-morphs\.mjs|tests\/cas-02-2-.*|cas-02-2-lab\.html)$/));
+  // Preserve required shared geometry dependencies, but do not run the
+  // completed C3 visual/fit qualification just to prepare an input for C4.
+  const c3=has(/^(?:scripts\/cas-c3-.*|src\/cas-f2-c3-lab\.js|cas-f2-c3-lab\.html|tests\/cas-02-1-f2-c3-.*|assets\/characters\/cas-c3\/(?!c4).*)$/);
+  const c4b=c3||has(/^(?:scripts\/cas-c4-(?!source-audit).*|src\/cas-f2-c4b-lab\.js|cas-f2-c4b-lab\.html|tests\/cas-02-1-f2-c4b.*|assets\/characters\/cas-c3\/c4-(?!c-).*)$/);
+  const c4c=c3||has(/^(?:scripts\/cas-c4c-.*|scripts\/cas-c4-open-upper\.mjs|scripts\/cas-c4-(?:source-verify\.mjs|mira-sources\.py)|tests\/cas-02-1-f2-c4c.*|assets\/characters\/cas-c3\/c4c-.*)$/);
+  const c4sources=c4b||c4c||has(/^scripts\/cas-c4-source-audit\.py$/);
+  mark('cas_c3_visual',c3);mark('cas_c3_prepare',c3||c4b||c4c);mark('cas_c4_sources',c4sources);mark('cas_c4b',c4b);mark('cas_c4c',c4c);
+  result.cas_c3=c3||c4b||c4c||c4sources;
+  // Real browser work only for a named domain; boot alone cannot activate
+  // the extended browser job. Art and diagnostics have their own owners.
+  mark('mobile',MOBILE_FLAGS.some(f=>result[f]===true)||domains.some(d=>['art_market','qsk_03','qsk_04','qsk_05','cas_morph'].includes(d)));
+  result.domains=[...new Set(domains)].sort();
+  result.browser=Boolean(direct.browser||result.qsk_02||result.cas_hud||result.cas_soak||result.lp03_browser);
+  // A shared-hub change without directly linked authored feature tests is
+  // an unresolved scope, not a reason to run hundreds of unrelated tests.
+  result.scopeReview=changed.filter(f=>['src/game.js','src/household.js','src/simulation.js'].includes(f)&&!(direct.scopedHubs||[]).includes(f));
+  return result;
+}
+
 // The dependency plan may recommend a full run; it must not authorize one.
 export function checkNodeSelection(tests,allTests,approved=false){
   const count=new Set(tests).size,total=new Set(allTests).size;
@@ -188,12 +279,19 @@ export function checkNodeSelection(tests,allTests,approved=false){
 }
 
 function main(){
-  const base=process.env.CI_BASE_SHA||execFileSync('git',['rev-parse','HEAD^'],{encoding:'utf8'}).trim();
+  const supplied=process.env.CI_BASE_SHA;
+  const base=supplied&&!/^0+$/.test(supplied)?supplied:execFileSync('git',['rev-parse','HEAD^'],{encoding:'utf8'}).trim();
+  assert.match(base,/^[0-9a-f]{40}$/,'missing exact comparison base');
   const buffer=execFileSync('git',['diff','--name-only','-z',base+'...HEAD'],{encoding:'buffer'});
   const changed=buffer.toString('utf8').split('\0').filter(Boolean);
-  const iteration=process.env.CI_R3_ITERATION==='true';
-  const plan=planChanges(changed,ROOT,{iteration});
-  console.log('CI-LEAN R3 phase:',iteration?'direct iteration; transitive and extended QA deferred':'domain milestone; dependency-aware qualification');
+  let indexImpact='unknown';
+  if(changed.includes('index.html')){
+    try{indexImpact=classifyIndex(execFileSync('git',['show',base+':index.html'],{encoding:'utf8'}),readFileSync(path.join(ROOT,'index.html'),'utf8'));}catch{}
+  }
+  const plan=planAffectedChanges(changed,ROOT,{indexImpact});
+  console.log('CI-LEAN R4 phase: same affected scope for iteration, domain qualification and Pages');
+  console.log('R4 index impact:',indexImpact,'dedicated domain plan:',JSON.stringify(plan.domains));
+  assert.ok(!plan.scopeReview.length||process.env.CI_FULL_REGRESSION_APPROVED==='true','Unresolved shared runtime scope; add directly linked feature tests (no automatic broad regression): '+plan.scopeReview.join(', '));
   console.log('CI changed files:',JSON.stringify(plan.changed));
   console.log('R3 shared-hub incidental consumers deferred (authored direct feature evidence):',JSON.stringify(plan.scopedHubs||[]));
   for(const file of plan.changed.filter(f=>/\.(?:js|mjs)$/.test(f)&&/^(?:src|tests|scripts)\//.test(f))){
@@ -235,13 +333,13 @@ function main(){
   console.log('CAS-00 four-viewport performance baseline:',plan.cas_baseline?'required':'not needed');
   console.log('LOT-E5 four-viewport deep check:',plan.e5?'required':'not needed');
   console.log('P4 Life Systems four-viewport integration:',plan.integration_qa?'required':'not needed');
-  const fixtureMotion=changed.some(f=>/^(?:src\/(?:outdoor-character-motion|meshy-furniture-visual|pool-visual)\.js|tests\/fixture-motion-browser-smoke\.mjs|assets\/furniture\/meshy-room-v2\/(?:cream_fridge|glass_shower|bathroom_toilet)\.glb)$/.test(f));
+  const fixtureMotion=plan.fixture_motion;
   if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,
-    'milestone_gate='+Boolean(plan.tests.length||plan.release_gate||plan.browser)+'\n'+'release_gate='+Boolean(plan.release_gate)+'\n'+'parcel_editor='+changed.some(f=>f==='src/qsk-11-home-menu.js'||f.includes('parcel-editor')||f.includes('parcel-journal'))+'\n'+'fixture_motion='+fixtureMotion+'\n'+'browser='+(plan.browser?'true':'false')+'\n'+
+    'r4_domains='+JSON.stringify(plan.domains)+'\n'+'milestone_gate='+Boolean(plan.tests.length||plan.release_gate||plan.browser)+'\n'+'release_gate='+Boolean(plan.release_gate)+'\n'+'parcel_editor='+Boolean(plan.parcel_editor)+'\n'+'fixture_motion='+fixtureMotion+'\n'+'browser='+(plan.browser?'true':'false')+'\n'+
     'cas_inventory='+(plan.cas_inventory?'true':'false')+'\n'+'cas_baseline='+(plan.cas_baseline?'true':'false')+'\n'+'cas_hud='+(plan.cas_hud?'true':'false')+'\n'+
     'cas_soak='+(plan.cas_soak?'true':'false')+'\n'+'cas_modular='+(plan.cas_modular?'true':'false')+'\n'+'cas_alex='+(plan.cas_alex?'true':'false')+'\n'+'cas_styles='+(plan.cas_styles?'true':'false')+'\n'+'cas_cc0='+(plan.cas_cc0?'true':'false')+'\n'+'cas_c3='+(plan.cas_c3?'true':'false')+'\n'+'e5='+(plan.e5?'true':'false')+'\n'+'integration_qa='+(plan.integration_qa?'true':'false')+'\n'+
     'qsk_02='+(plan.qsk_02?'true':'false')+'\n'+
-    'lp03_browser='+changed.some(f=>/^tests\/lp-03-.*(?:browser|fixture)\.mjs$/.test(f))+'\n'+
+    'lp03_browser='+Boolean(plan.lp03_browser)+'\n'+
     'micro_ux='+(plan.micro_ux?'true':'false')+'\n'+
     'load_truth='+(plan.load_truth?'true':'false')+'\n'+
     'fridge_ux='+(plan.fridge_ux?'true':'false')+'\n'+
