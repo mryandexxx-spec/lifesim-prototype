@@ -24,7 +24,7 @@ export function partitionFullCoverage(tests,{root,fullRequired=false,pilot=false
   if(risky.test(s))return mark(false);
   // Only statically named imports/exports with explicit module paths.
   // Any unmatched import/export-from keyword is ambiguous: retain raw.
-  const re=/(?:\bfrom\s*|\bimport\s*)['"]([^'"\n]+)['"]/g;
+  const re=/\b(?:import\s+(?:[\w$*,{}\s]+?\s+from\s*)?|export\s+(?:\*|\{[\w$,\s]*\})(?:\s+as\s+[\w$]+)?\s+from\s*)['"]([^'"\n]+)['"]/g;
   const matches=[...s.matchAll(re)];
   const rest=s.replace(re,'');
   if(/\bimport\b|\bfrom\s*['"]/.test(rest))return mark(false);

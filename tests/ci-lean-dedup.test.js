@@ -32,9 +32,15 @@ test('CI-LEAN B3 direct and transitive raw-sensitive or unknown tests remain in 
   put('tests/dynamic.test.js',"import('../src/pure.js');");
   put('tests/skip.test.js',"import test from 'node:test'; test.skip('x',()=>{});");
   put('tests/external.test.js',"import x from 'other';");
-  const files=['pure','risky','dynamic','skip','external','missing'].map(x=>'tests/'+x+'.test.js');
+  put('src/reexport.js',"export {number} from './pure.js';");
+  put('src/reexport-risky.js',"export * from './risky.js';");
+  put('tests/reexport.test.js',"import {number} from '../src/reexport.js';");
+  put('tests/reexport-risky.test.js',"import * as value from '../src/reexport-risky.js';");
+  put('tests/side-effect.test.js',"import '../src/pure.js';");
+  put('tests/multiline.test.js',"import test, {mock} from 'node:test';\nimport {\n number\n} from '../src/pure.js';");
+  const files=['pure','risky','dynamic','skip','external','missing','reexport','reexport-risky','side-effect','multiline'].map(x=>'tests/'+x+'.test.js');
   const opts={root:dir,fullRequired:true,pilot:true};
-  assert.deepEqual(partitionFullCoverage(files,opts).deferred,['tests/pure.test.js']);
+  assert.deepEqual(partitionFullCoverage(files,opts).deferred,['tests/pure.test.js','tests/reexport.test.js','tests/side-effect.test.js','tests/multiline.test.js']);
   for(const patch of [{pilot:false},{fullRequired:false}])assert.deepEqual(partitionFullCoverage(files,{...opts,...patch}),{raw:files,deferred:[]});
   put('package.json','{"scripts":{"test":"echo no"}}');
   assert.deepEqual(partitionFullCoverage(files,opts),{raw:files,deferred:[]});
