@@ -2,7 +2,7 @@
  * Pure projection only. No scheduling, persistence or reward ownership.
  * The future integration must call this exclusively at validated native completion.
  */
-import {READING_ACTIVITY_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID} from './hobby-reading.js';
+import {HOBBY_ACTIVITIES,HOBBY_CONTENT,READING_ACTIVITY_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID} from './hobby-reading.js';
 import {PAINT_ACTIVITY_ID} from './painting.js';
 const tags=Object.freeze(['books','music','drawing']);
 const tagByActivity=Object.freeze({
@@ -45,4 +45,59 @@ export function rankHobbyHabits(candidates,raw,now){
   return [...candidates].map((candidate,index)=>({candidate,index}))
     .sort((a,b)=>strength(b.candidate.tag)-strength(a.candidate.tag)||a.index-b.index)
     .map(x=>x.candidate);
+}
+
+import {restoreActivitySession,completeActivitySession} from './activity-session.js';
+import {getActivityDefinition} from './activity-registry.js';
+const actionByTag=Object.freeze({books:'hobby',music:'music',drawing:'paint'});
+const prefixByTag=Object.freeze({books:'reading',music:'music',drawing:'painting'});
+/** Optional, actor-owned v1 extension. Keep a monotonic per-tag native start
+ * watermark even after the evidence expires; an old receipt cannot relearn.
+ * Extra actor saves are read defensively without mutating population bytes. */
+export function restoreHobbyHabits(raw,id,now){
+  if(!validTime(now)||raw?.schema!==1||raw.residentId!==id)return null;
+  const evidence=hobbyHabitEvidence(raw.evidence,now),lastStartByTag={};
+  for(const tag of tags){
+    const value=raw.lastStartByTag?.[tag];
+    if(Number.isSafeInteger(value)&&value>=0&&value<=Math.round(now*1000)){
+      lastStartByTag[tag]=value;
+      if(evidence[tag]){
+        const days=evidence[tag].filter(d=>d<=day(now));
+        if(days.length)evidence[tag]=days;else delete evidence[tag];
+      }
+    }else delete evidence[tag];
+  }
+  return Object.keys(lastStartByTag).length?{schema:1,residentId:id,evidence,lastStartByTag}:null;
+}
+export function rankResidentHobbies(actor,id,candidates,now){
+  return rankHobbyHabits(candidates,restoreHobbyHabits(actor?.hobbyHabits,id,now)?.evidence,now);
+}
+/** Only call from the native final completion branches, after their existing
+ * source/route/use/settlement checks. No extra XP, money, mood or action.
+ * The current session must still be owned by this actor. */
+export function recordCompletedHobby(actor,id,action,session,now){
+  if(!actor||!action||!session||actor.activitySession!==session||
+    action.automatic!==false||!validTime(now)||
+    (actor.action!==null&&actor.action!==action))return false;
+  const tag=Object.hasOwn(tagByActivity,session.activityId)?tagByActivity[session.activityId]:null;
+  if(!tag||action.id!==actionByTag[tag]||session.actorId!==id||
+    action.activityId!==session.activityId||action.contentId!==session.contentId||
+    action.targetInstanceId!==session.targetInstanceId)return false;
+  const checked=restoreActivitySession(HOBBY_ACTIVITIES,session,HOBBY_CONTENT);
+  if(checked?.phase!=='ready'||Math.abs(action.elapsed-checked.elapsed)>1e-5)return false;
+  const parts=checked.sessionId.split(':');
+  if(parts.length!==4||parts[0]!==prefixByTag[tag]||parts[1]!==id||
+    !/^\d+$/.test(parts[2])||!/^\d+$/.test(parts[3]))return false;
+  const start=Number(parts[3]);
+  const duration=getActivityDefinition(HOBBY_ACTIVITIES,checked.activityId).timeBudget.targetMinutes;
+  if(!Number.isSafeInteger(start)||start<0||start/1000+duration>now+.001)return false;
+  const old=restoreHobbyHabits(actor.hobbyHabits,id,now);
+  if(start<=(old?.lastStartByTag[tag]??-1))return false;
+  const done=completeActivitySession(HOBBY_ACTIVITIES,checked,
+    {authorized:true,resourceAvailable:true,eventId:'habit:'+checked.sessionId});
+  if(!done)return false;
+  actor.hobbyHabits={schema:1,residentId:id,
+    evidence:observeHobbyHabit(old?.evidence,id,done,now,{manual:true}),
+    lastStartByTag:{...old?.lastStartByTag,[tag]:start}};
+  return true;
 }

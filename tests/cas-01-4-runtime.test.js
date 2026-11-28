@@ -1061,3 +1061,43 @@ test('LP03 D6 qualified final-world opening completes liked extra practice and r
    assert.deepEqual(a.createdWorks??[],works);
  }
 });
+
+// LP04 B: actual manual completions on all existing native hobby lanes.
+import {restoreHobbyHabits} from '../src/hobby-habits.js';
+for(const lane of d1Lanes)test('LP04 B manual completion and reload '+lane.activity+' for every resident',()=>{
+ for(const id of ['alex','mira','resident_3','resident_4']){
+   const {seed,target}=d1Fixture(id.startsWith('resident_')?4:2,lane);
+   let root=loadHousehold(clone(seed)),actor=getActor(root,id);
+   // Suppress unrelated autonomous choices while exercising manual FIFO.
+   root.autonomy.enabled=false;
+   const content=lane.tag==='books'?READING_CONTENT_ID:lane.tag==='drawing'?PAINT_CONTENT_IDS[0]:MUSIC_CONTENT_IDS[lane.activity===MUSIC_DANCE_ACTIVITY_ID?1:0];
+   const cmd={type:'activity',activityId:lane.activity,contentId:content,targetInstanceId:target,
+     ...(lane.tag==='drawing'?{paintMode:'practice',paintExpectedPrice:0}:{})};
+   if(id.startsWith('resident_')){
+     assert.ok(enqueueAction(root.actionQueues,id,cmd));tickHousehold(root,.1);
+   }else assert.ok(chooseResidentAction(root,lane.action,false,id,target,lane.activity,content,
+     null,null,null,false,false,cmd.paintMode??null,cmd.paintExpectedPrice??null));
+   assert.equal(actor.action?.automatic,false,id+' admitted');
+   let used=false,reloaded=false;
+   for(let i=0;i<1200&&actor.action;i++){
+     if(!id.startsWith('resident_'))d1LegacyArrival(root,id);
+     tickHousehold(root,.25);
+     if(actor.action?.phase==='using'&&actor.activitySession?.elapsed>0){
+       used=true;
+       assert.equal(actor.hobbyHabits,undefined,id+' not completed');
+       if(!reloaded&&actor.activitySession.elapsed>=5){
+         root=loadHousehold(clone(root));actor=getActor(root,id);reloaded=true;
+       }
+     }
+   }
+   assert.ok(used&&reloaded,id+' actual use/reload');
+   assert.equal(actor.event,lane.event,id+' complete');
+   assert.equal(actor.activitySession,null);
+   assert.deepEqual(restoreHobbyHabits(actor.hobbyHabits,id,root.minutes)?.evidence,{[lane.tag]:[0]},id+' only completed day');
+   const after=loadHousehold(clone(root));
+   assert.deepEqual(getActor(after,id).hobbyHabits,actor.hobbyHabits,id+' restored');
+   for(const peer of residentIdsForSimulation(root).filter(x=>x!==id))
+     assert.equal(getActor(root,peer).hobbyHabits,undefined,peer+' isolated');
+   assert.equal(root.shop.credits,seed.shop.credits);
+ }
+});

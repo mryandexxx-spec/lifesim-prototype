@@ -42,3 +42,22 @@ test('LP04 old, malformed and future saved evidence is neutral; projection is pu
   assert.deepEqual(hobbyHabitEvidence(history,NaN),{});
   assert.deepEqual(rankHobbyHabits(Object.freeze([...candidates]),{},day(10)),candidates);
 });
+
+import {recordCompletedHobby,restoreHobbyHabits,rankResidentHobbies} from '../src/hobby-habits.js';
+test('LP04 B native watermark survives expiration and rejects repeated or foreign receipts',()=>{
+  const ready=advanceActivitySession(HOBBY_ACTIVITIES,arriveActivitySession(createActivitySession(HOBBY_ACTIVITIES,{
+    sessionId:'music:alex:1:480000',actorId:'alex',activityId:MUSIC_ACTIVITY_ID,targetInstanceId:'furn-1',
+    contentId:MUSIC_CONTENT_IDS[0]},HOBBY_CONTENT),{authorized:true,resourceAvailable:true}),30,
+    {authorized:true,resourceAvailable:true}).session;
+  // Complete using the actual catalog duration (not a guessed timer).
+  const complete=advanceActivitySession(HOBBY_ACTIVITIES,ready,getActivityDefinition(HOBBY_ACTIVITIES,MUSIC_ACTIVITY_ID).timeBudget.targetMinutes,
+    {authorized:true,resourceAvailable:true}).session;
+  const action={id:'music',automatic:false,activityId:complete.activityId,contentId:complete.contentId,targetInstanceId:complete.targetInstanceId,elapsed:complete.elapsed};
+  const actor={action:null,activitySession:complete};
+  assert.equal(recordCompletedHobby(actor,'alex',action,complete,600),true);
+  assert.equal(recordCompletedHobby(actor,'alex',action,complete,day(9)),false);
+  assert.deepEqual(restoreHobbyHabits(actor.hobbyHabits,'alex',day(9)).evidence,{});
+  assert.equal(restoreHobbyHabits(actor.hobbyHabits,'mira',day(9)),null);
+  assert.deepEqual(rankResidentHobbies(actor,'mira',candidates,day(9)),candidates);
+  assert.equal(recordCompletedHobby(actor,'alex',{...action,automatic:true},complete,day(9)),false);
+});
