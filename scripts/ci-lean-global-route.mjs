@@ -1,12 +1,13 @@
 // D5b2 candidate collector. Execute a copy from the exact reviewed base before activation.
-// Shadow only: never write GitHub outputs, alter the checkout, or grant release evidence.
+// The default is shadow-only. A reviewed-base workflow may request a plan file, never release authority.
 import {execFileSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync,lstatSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {planChanges} from './ci-target.mjs';
 import {globalPlan} from './ci-lean-global.mjs';
+import {validatePlan} from './ci-lean-global-run.mjs';
 const fallback=reason=>({mode:'milestone',reason,preserveDomainGates:true,releaseEvidence:false});
 const sha=x=>typeof x==='string'&&/^[0-9a-f]{40}$/.test(x);
 export function collectGlobal({event,eventName,repository,mergeSha,cwd=process.cwd()}={}){
@@ -58,5 +59,9 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  let result;
  try{result=collectGlobal({event:JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')),eventName:process.env.GITHUB_EVENT_NAME,repository:process.env.GITHUB_REPOSITORY,mergeSha:process.env.GITHUB_SHA});}
  catch{result=fallback('collector-error');}
- console.log('CI-LEAN D5 SHADOW',JSON.stringify(result));
+ console.log('CI-LEAN D5 route',JSON.stringify(result));
+ if(process.argv[2]==='--plan-file'){
+  if(result.mode!=='iteration-global'){process.exitCode=1;}
+  else try{validatePlan(result);writeFileSync(process.argv[3],JSON.stringify(result),{flag:'wx',mode:0o600});}catch{process.exitCode=1;}
+ }
 }

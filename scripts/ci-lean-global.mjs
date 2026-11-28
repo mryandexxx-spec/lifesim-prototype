@@ -38,5 +38,5 @@ export function globalPlan({phase,draft,sameRepo,verified,changes,basePaths,avai
  // evidence. This shadow result cannot disable any heavy direct domain gate.
  const flags=Object.fromEntries(Object.entries(baseline).filter(([,v])=>typeof v==='boolean'));
  flags.browser=true; // additive short smoke, never clear a direct domain flag
- return {mode:'iteration-global',flags,domains:[...domains].sort(),tests:[...tests].sort(),smoke:true,full:'milestone',preserveDomainGates:true,releaseEvidence:false};
+ return {mode:'iteration-global',flags,changed:changes.map(x=>x.path).sort(),domains:[...domains].sort(),tests:[...tests].sort(),smoke:true,full:'milestone',preserveDomainGates:true,releaseEvidence:false};
 }
