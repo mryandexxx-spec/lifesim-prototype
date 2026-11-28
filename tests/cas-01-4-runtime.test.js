@@ -313,6 +313,7 @@ function musicFixture(){
   assert.ok(placement);
   const bought=buyMarketItem(root.world.furniture,root.shop,'music.starter',placement);
   assert.ok(bought.ok);
+  root.world.furniture=bought.world;root.shop=bought.shop;
   const station=resolveActionFurniture(root.world,'music');
   assert.ok(station);
   return {root,station};
@@ -369,7 +370,6 @@ test('LP03 C1 only liked music in healthy spare time; manual FIFO veto',()=>{
   actor.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:[]});
   assert.ok(enqueueAction(root.actionQueues,id,listeningCommand(station)));
   assert.equal(startAdditionalResidentAutonomy(root,id),false);
-  pendingActions(root.actionQueues,id); // queue is dispatched by the real tick, not by the optional selector
   tickHousehold(root,.1);
   assert.equal(actor.action?.automatic,false);
 });
