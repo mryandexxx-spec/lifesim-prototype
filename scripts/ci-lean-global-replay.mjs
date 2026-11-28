@@ -5,6 +5,7 @@ import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,symlinkSync,copy
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {once} from 'node:events';
 const repo='mryandexxx-spec/lifesim-prototype',root=process.cwd();
 const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']});
 const g=(...args)=>git(root,...args).trim();
@@ -17,6 +18,10 @@ const scratch=mkdtempSync(join(tmpdir(),'d5c-')),cwd=join(scratch,'fixture'),rev
 const artifact=join(root,'artifacts','ci-lean-d5',lane);
 mkdirSync(artifact,{recursive:true});mkdirSync(reviewed);
 let added=false,server;
+async function stopServer(){
+ const child=server;server=undefined;
+ if(child&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();await exited;}
+}
 const report={lane,frozen,releaseEvidence:false,receipts:[]};
 const run=(file,args,env,inherit=false)=>spawnSync(file,args,{cwd,env,encoding:'utf8',maxBuffer:24*1024*1024,stdio:inherit?'inherit':'pipe'});
 const env={...process.env};delete env.GITHUB_OUTPUT;delete env.GITHUB_ENV;
@@ -103,14 +108,15 @@ try{
    mkdirSync(file('vendor'),{recursive:true});
    copyFileSync(join(root,'node_modules/playcanvas/build/playcanvas.mjs'),file('vendor/playcanvas.mjs'));
    server=spawn('python3',['-m','http.server','8765','--bind','127.0.0.1'],{cwd,stdio:'ignore'});
-   let up=false;for(let i=0;i<30;i++){try{up=(await fetch('http://127.0.0.1:8765/')).ok;if(up)break;}catch{}await delay(200);}
+   // A bounded HEAD probe avoids retaining an unread Undici response across spawnSync/server shutdown.
+   let up=false;for(let i=0;i<30;i++){up=run('curl',['--head','--fail','--silent','--max-time','2','http://127.0.0.1:8765/'],env).status===0;if(up)break;await delay(200);}
    assert.ok(up,'fixture server unavailable');
    const start=performance.now(),b=run(process.execPath,['tests/ci-lean-browser-smoke.mjs'],env);
    const log=b.stdout+b.stderr;writeFileSync(join(artifact,'smoke.log'),log);
    assert.equal(b.status,0,log);assert.match(log,/Targeted Chromium PlayCanvas 390x844 boot PASS/);
    if(existsSync(file('artifacts/ci-boot/ci-lean-390x844.png')))copyFileSync(file('artifacts/ci-boot/ci-lean-390x844.png'),join(artifact,'smoke.png'));
    report.receipts.push({phase:'smoke',seconds:Math.round((performance.now()-start)/100)/10,pass:true});
-   server.kill();server=undefined;
+   await stopServer();
   }
   assert.equal(receipt(base,head,merge,'unlabeled').parsed.mode,'milestone');
   assert.equal(receipt(base,head,merge,'ready').parsed.mode,'milestone');
@@ -128,7 +134,7 @@ try{
  assert.equal(fg('rev-parse','HEAD'),merge);assert.equal(fg('status','--porcelain','--untracked-files=no'),'');
  report.restored=true;report.pass=true;console.log('D5C RECEIPT',JSON.stringify(report));
 }finally{
- if(server)server.kill();
+ await stopServer();
  writeFileSync(join(artifact,'receipt.json'),JSON.stringify(report,null,2));
  if(added)try{g('worktree','remove','--force',cwd)}catch{}
  rmSync(scratch,{recursive:true,force:true});
