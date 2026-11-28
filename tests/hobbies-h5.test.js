@@ -213,3 +213,56 @@ test('H5 Safari chooser, physical canvas, mesh gesture and Pages files are wired
   assert.match(pages,/cp src\/painting\.js site\/src\//);
   assert.match(pages,/cp src\/hobby-reading\.js site\/src\//);
 });
+
+
+import {createProfile} from '../src/trait-catalog.js';
+
+test('LP-03A drawing preference affects real painting enjoyment, not practice XP or completion identity',()=>{
+  for(const id of ['alex','mira']){
+    const initial=newHousehold(),easel=buy(initial);
+    const results=[];
+    for(const stance of ['dislikes','neutral','likes']){
+      let root=loadHousehold(copy(initial)),actor=getActor(root,id);
+      const preferences={likes:[],dislikes:[]};
+      if(stance!=='neutral')preferences[stance].push('drawing');
+      actor.personality=createProfile(['habits.neat','coordination.agile'],preferences);
+      actor.needs.fun=15;
+      const wallet=root.shop.credits;
+      start(root,easel,id);
+      reach(root,actor,easel);
+      tickHousehold(root,10);
+      assert.equal(actor.action.phase,'using');
+      assert.equal(actor.activitySession.awardedMinutes,10);
+      assert.equal(actor.skills.xpById.painting,9);
+      assert.equal(actor.createdWorks.length,0);
+      const fun=actor.needs.fun;
+      root.paused=true;const paused=copy(root);
+      tickHousehold(root,5);assert.deepEqual(root,paused);
+      root.paused=false;
+      root=loadHousehold(copy(root));actor=getActor(root,id);
+      assert.deepEqual(actor.personality.preferences,preferences);
+      assert.equal(actor.needs.fun,fun);
+      assert.equal(actor.skills.xpById.painting,9);
+      tickHousehold(root,35);
+      assert.equal(actor.action,null);
+      assert.equal(actor.activitySession,null);
+      assert.equal(actor.skills.xpById.painting,40.5);
+      assert.equal(actor.createdWorks.length,1);
+      const work=copy(actor.createdWorks[0]);
+      assert.equal(work.ownerId,id);
+      assert.equal(work.contentId,PAINT_CONTENT_IDS[0]);
+      assert.equal(root.shop.credits,wallet);
+      tickHousehold(root,5);
+      assert.deepEqual(actor.createdWorks,[work]);
+      assert.deepEqual(getActor(loadHousehold(copy(root)),id).createdWorks,[work]);
+      assert.equal(getActor(root,id==='alex'?'mira':'alex').createdWorks.length,0);
+      // Quality may reflect existing fun-dependent quality formula; no new
+      // quality bonus, XP, artwork, or reward pathway is introduced.
+      results.push({stance,fun,xp:actor.skills.xpById.painting,workId:work.id,quality:work.quality});
+    }
+    assert.ok(results[0].fun<results[1].fun&&results[1].fun<results[2].fun,
+      id+' canonical drawing taste must affect actual enjoyment: '+JSON.stringify(results));
+    assert.ok(results.every(x=>x.workId===results[0].workId));
+    console.log('LP-03A painting taste '+id+' '+JSON.stringify(results));
+  }
+});
