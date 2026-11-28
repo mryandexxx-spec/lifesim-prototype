@@ -9757,8 +9757,9 @@ function boot() {
               if(!resident.action){
                 const hobby=residentHobbyOpportunity(game,residentId);
                 if(hobby&&beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
-                    hobby.activityId,hobby.contentId)){
-                  toast(getActorName(residentId)+' самостоятельно решил(а): '+ACTIONS[hobby.actionId].label.toLowerCase());
+                    hobby.activityId,hobby.contentId,null,null,false,false,
+                    hobby.paintMode??null,hobby.paintExpectedPrice??null)){
+                  toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
                   save(true);
                 }
               }

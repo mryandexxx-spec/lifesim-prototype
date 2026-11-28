@@ -218,3 +218,37 @@ test('both on-screen buttons and GLB controllers use explicit activity frames',(
   }
   assert.match(workflow,/cp src\/music-movement\.js src\/meshy-music-runtime\.js site\/src\//);
 });
+
+
+import {residentHobbyOpportunity} from '../src/household.js';
+import {createProfile} from '../src/trait-catalog.js';
+test('LP-03B2 same liked music, context selects dance or listening, actual native completion',()=>{
+  for(const who of ['alex','mira']){
+    const initial=newHousehold(),id=station(initial),a=getActor(initial,who);
+    Object.assign(a.needs,{energy:90,hunger:90,hygiene:90,bladder:90,social:90,fun:58});
+    a.mind.mood.value=80;a.autonomy.nextAt=0;a.autonomy.enabled=true;initial.autonomy.enabled=true;
+    a.personality=createProfile(['habits.neat','coordination.agile'],{likes:['music'],dislikes:[]});
+    const results=[];
+    for(const energy of [80,90]){
+      let root=loadHousehold(copy(initial)),actor=getActor(root,who);
+      actor.needs.energy=energy;actor.mind.mood.value=80;
+      const snapshot=copy(root),plan=residentHobbyOpportunity(root,who);
+      assert.deepEqual(root,snapshot);
+      assert.equal(plan?.activityId,energy===90?MUSIC_DANCE_ACTIVITY_ID:MUSIC_ACTIVITY_ID);
+      assert.equal(plan.targetInstanceId,id);
+      const wallet=root.shop.credits,skills=copy(actor.skills);
+      assert.ok(chooseResidentAction(root,plan.actionId,true,who,id,plan.activityId,plan.contentId));
+      assert.equal(actor.action.automatic,true);
+      actor.position={...actor.action.musicSpot};arrive(actor);
+      tickHousehold(root,5);
+      results.push({energy,activity:plan.activityId,fun:actor.needs.fun,energyUsed:energy-actor.needs.energy});
+      root=loadHousehold(copy(root));actor=getActor(root,who);
+      tickHousehold(root,energy===90?25:30);
+      assert.equal(actor.action,null);assert.equal(actor.activitySession,null);
+      assert.deepEqual(actor.skills,skills);assert.equal(root.shop.credits,wallet);
+    }
+    assert.ok(results[1].fun>results[0].fun);
+    assert.ok(results[1].energyUsed>results[0].energyUsed);
+    console.log('LP-03B2 music '+who+' '+JSON.stringify(results));
+  }
+});

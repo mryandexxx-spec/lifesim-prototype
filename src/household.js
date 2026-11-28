@@ -77,7 +77,7 @@ import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import { newRelationship,loadRelationship,loadSocialAction,cancelSocial,
   tickSocial } from './relationships.js';
 import {HOBBY_ACTIVITIES,HOBBY_CONTENT,HOBBY_SKILLS,READING_ACTIVITY_ID,READING_CONTENT_ID,
-  MUSIC_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_SKILL_ID,
+  MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_SKILL_ID,
   canReadHobbyContent} from './hobby-reading.js';
 import {getActivityDefinition,activityFitsItem} from './activity-registry.js';
 import {createActivitySession,restoreActivitySession,arriveActivitySession,
@@ -1462,25 +1462,33 @@ export function residentHobbyOpportunity(root,id='alex'){
   // An unavailable care resource must not turn a basic need into spare time.
   if(autonomousChoice(createCareContext(actor,{residentId:id,minutes:now,
       paused:root.paused,enabled:root.autonomy.enabled})))return null;
+  const dance=actor.needs.energy>=85&&actor.needs.fun<=60;
   const lanes=[
     {tag:'books',actionId:'hobby',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID},
-    {tag:'music',actionId:'music',activityId:MUSIC_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0]}
+    {tag:'music',actionId:'music',activityId:dance?MUSIC_DANCE_ACTIVITY_ID:MUSIC_ACTIVITY_ID,
+      contentId:MUSIC_CONTENT_IDS[dance?1:0]},
+    {tag:'drawing',actionId:'paint',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0]}
   ];
   for(const lane of lanes){
     if(preferenceAffinity(actor.personality,lane.tag)<=0)continue;
     if(lane.actionId==='hobby'&&!canReadHobbyContent(actor.skills,lane.contentId))continue;
+    // Never auto-produce saleable art or activate the optional market.
+    if(lane.actionId==='paint'&&(!Object.hasOwn(root,'artMarket')||
+      !canPaintContent(actor.skills,HOBBY_SKILLS,lane.contentId)||
+      !(()=>{const q=artAdmissionQuote(root,id,'practice',lane.contentId);
+        return q.ok&&q.price===0;})()))continue;
     const activity=getActivityDefinition(HOBBY_ACTIVITIES,lane.activityId);
     for(const entry of root.world?.furniture?.instances||[]){
       const item=resolveActionFurniture(root.world,lane.actionId,entry.instanceId);
       if(!item||item.instanceId!==entry.instanceId||
         !activityFitsItem(activity,getObjectItem(objectRegistry,item.itemDefinitionId))||
         !furnitureAvailable(root,lane.actionId,id,item.instanceId))continue;
-      if(lane.actionId==='hobby'){
-        const point=furnitureActionApproach(root.world,'hobby',item.instanceId);
+      if(lane.actionId!=='music'){
+        const point=furnitureActionApproach(root.world,lane.actionId,item.instanceId);
         if(!point||!findPath(actor.position,point,root.world))continue;
       }else if(!chooseMusicListeningSpot(root.world,actor.position,item.instanceId))continue;
       return {actionId:lane.actionId,activityId:lane.activityId,contentId:lane.contentId,
-        targetInstanceId:item.instanceId};
+        targetInstanceId:item.instanceId,...(lane.actionId==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{})};
     }
   }
   return null;
