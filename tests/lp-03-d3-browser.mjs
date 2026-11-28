@@ -90,6 +90,8 @@ try{
          }
          if(root.minutes>=result.targetMinute){result.finalMinute=root.minutes;break;}
        }
+       await page.waitForTimeout(500);
+     }
        assert.ok(result.finalMinute>=result.targetMinute,'actual game clock did not reach bounded observation horizon');
        assert.deepEqual(result.errors,[]);
        result.status='OBSERVED';result.activeAtEnd=Object.fromEntries(active);
