@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planChanges} from '../scripts/ci-target.mjs';
+import {planChanges,checkNodeSelection} from '../scripts/ci-target.mjs';
 
 test('documentation-only change does not spend Node or browser runtime',()=>{
   assert.deepEqual(planChanges(['README.md','docs/notes.md']).tests,[]);
@@ -358,4 +358,15 @@ test('R1: source-text readers are selected when their exact source dependency ch
   assert.ok(planChanges(['src/hud-panel.js']).tests.includes('tests/hud-panel.test.js'));
   assert.ok(planChanges(['src/dialogue-decision.js']).tests.includes('tests/dialogue-decision.test.js'));
   assert.ok(planChanges(['src/resident-hud.js']).tests.includes('tests/pf-01.test.js'));
+});
+
+
+test('R2: entire Node suite is never automatic, even when risk routing selects everything',()=>{
+ const all=['tests/a.test.js','tests/b.test.js','tests/c.test.js'];
+ assert.deepEqual(checkNodeSelection(all.slice(0,2),all),{count:2,total:3,full:false});
+ assert.throws(()=>checkNodeSelection(all,all),/explicit owner-approved/);
+ assert.throws(()=>checkNodeSelection([...all].reverse(),all,false),/explicit owner-approved/);
+ assert.throws(()=>checkNodeSelection(all,all,'true'),/explicit owner-approved/);
+ assert.equal(checkNodeSelection(all,all,true).full,true);
+ assert.equal(checkNodeSelection([],[]).full,false);
 });
