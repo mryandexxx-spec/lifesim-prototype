@@ -89,7 +89,7 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
    assert.equal(await page.evaluate(()=>window.__registryWrites),0);
    await tap(confirm);
    const registry=await page.evaluate(()=>({result:window.__registryResult,writes:window.__registryWrites,population:window.__registryPopulation}));
-   assert.deepEqual(registry.result,{ok:true,id:'resident_5',unchanged:true});assert.equal(registry.writes,1);
+   assert.equal(registry.result.ok,true,registry.result.reason);assert.equal(registry.result.id,'resident_5');assert.equal(registry.result.unchanged,true);assert.equal(registry.writes,1);
    await page.reload({waitUntil:'domcontentloaded'});
    const restored=await page.evaluate(async()=>{
     const {loadHousehold,getActor}=await import('/src/household.js');
