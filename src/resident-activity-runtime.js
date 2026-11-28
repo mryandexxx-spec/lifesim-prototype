@@ -16,6 +16,8 @@ import {legacyObjectRegistry} from './object-legacy-adapter.js';
 import {createActivitySession,restoreActivitySession,arriveActivitySession,advanceActivitySession} from './activity-session.js';
 import {musicListeningSpots,validMusicListeningSpot} from './music-listening.js';
 import {preferenceAffinity} from './trait-catalog.js';
+import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,canPaintContent} from './painting.js';
+import {artAdmissionQuote} from './art-market.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
 import {restoreSkillProgress,scaleSkillXP,creditActivityPractice} from './skills-engine.js';
@@ -57,8 +59,9 @@ function interruptedManualCommand(action){
   if(action.id==='move'&&Number.isFinite(action.goal?.x)&&
     Number.isFinite(action.goal?.z))
     return {type:'move',x:action.goal.x,z:action.goal.z};
-  if(['music','hobby'].includes(action.id))return {type:'activity',activityId:action.activityId,
-    contentId:action.contentId,targetInstanceId:action.targetInstanceId};
+  if(['music','hobby','paint'].includes(action.id))return {type:'activity',activityId:action.activityId,
+    contentId:action.contentId,targetInstanceId:action.targetInstanceId,
+    ...(action.id==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{})};
   if(ADDITIONAL_OBJECT_ACTIONS.includes(action.id)&&
     typeof action.targetInstanceId==='string')
     return {type:'object',actionId:action.id,targetInstanceId:action.targetInstanceId,
@@ -104,6 +107,11 @@ function additionalHeadBlockReason(root,id,command){
   if(command.type==='move')
     return isWalkable(command.x,command.z,root.world)
       ?'unreachable-route':'invalid-destination';
+  if(isPracticeCommand(command)){
+    const easel=resolveActionFurniture(root.world,'paint',command.targetInstanceId);
+    if(!easel)return 'missing-target';
+    return furnitureFree(root,id,'paint',easel.instanceId)?'unreachable-route':'resource-busy';
+  }
   if(isReadingCommand(command)){
     const shelf=resolveActionFurniture(root.world,'hobby',command.targetInstanceId);
     if(!shelf)return 'missing-target';
@@ -232,6 +240,10 @@ export function validAdditionalAction(action){
   if(action.id==='move')return action.automatic===false&&
     action.phase==='walking'&&
     Number.isFinite(action.goal?.x)&&Number.isFinite(action.goal?.z);
+  if(action.id==='paint')return action.activityId===PAINT_ACTIVITY_ID&&
+    PAINT_CONTENT_IDS.includes(action.contentId)&&typeof action.targetInstanceId==='string'&&
+    action.paintMode==='practice'&&action.paintExpectedPrice===0&&
+    action.elapsed<getActivityDefinition(HOBBY_ACTIVITIES,PAINT_ACTIVITY_ID).timeBudget.targetMinutes;
   if(action.id==='hobby')return action.activityId===READING_ACTIVITY_ID&&
     typeof action.contentId==='string'&&typeof action.targetInstanceId==='string'&&
     action.inventoryItemId===undefined&&validReadingJourneyAction(action)&&
@@ -273,6 +285,53 @@ function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
     if(action.targetInstanceId===instanceId)return false;
   }
   return true;
+}
+function isPracticeCommand(command){
+  return command?.type==='activity'&&command.activityId===PAINT_ACTIVITY_ID&&
+    command.paintMode==='practice'&&command.paintExpectedPrice===0;
+}
+function practiceSource(root,id,actor,action){
+  const item=resolveActionFurniture(root.world,'paint',action.targetInstanceId);
+  const quote=artAdmissionQuote(root,id,'practice',action.contentId);
+  return Boolean(action.paintMode==='practice'&&action.paintExpectedPrice===0&&
+    quote.ok&&quote.price===0&&item&&item.instanceId===action.targetInstanceId&&
+    action.activityId===PAINT_ACTIVITY_ID&&canPaintContent(actor.skills,HOBBY_SKILLS,action.contentId)&&
+    activityFitsItem(getActivityDefinition(HOBBY_ACTIVITIES,PAINT_ACTIVITY_ID),
+      getObjectItem(legacyObjectRegistry(),item.itemDefinitionId)));
+}
+function preparePractice(root,id,command){
+  const actor=savedAdditionalActor(root,id);
+  if(!actor||actor.action||!isPracticeCommand(command)||!practiceSource(root,id,actor,command)||
+    !furnitureFree(root,id,'paint',command.targetInstanceId))return null;
+  const goal=furnitureActionApproach(root.world,'paint',command.targetInstanceId);
+  if(!goal||!residentCollisionFree(root,id,goal)||!findPath(actor.position,goal,root.world))return null;
+  return {id:'paint',activityId:PAINT_ACTIVITY_ID,contentId:command.contentId,
+    targetInstanceId:command.targetInstanceId,paintMode:'practice',paintExpectedPrice:0};
+}
+function practiceSession(root,id,actor){
+  const action=actor.action;
+  if(action?.id!=='paint'||!validAdditionalAction(action)||!practiceSource(root,id,actor,action)||
+    !furnitureFree(root,id,'paint',action.targetInstanceId))return null;
+  const session=restoreActivitySession(HOBBY_ACTIVITIES,actor.activitySession,HOBBY_CONTENT);
+  if(!session||session.actorId!==id||session.activityId!==action.activityId||
+    session.contentId!==action.contentId||session.targetInstanceId!==action.targetInstanceId||
+    Math.abs(session.elapsed-action.elapsed)>1e-5||
+    !(session.phase===action.phase||(session.phase==='walking'&&action.phase==='using'&&action.elapsed===0)))return null;
+  const goal=actionGoal(root,action);
+  if(!goal||(action.phase==='using'&&distance(actor.position,goal)>.35))return null;
+  return session;
+}
+function advanceExtraPractice(root,id,actor,minutes){
+  let session=practiceSession(root,id,actor);
+  if(!session)return interruptAdditionalAction(root,id,actor,'unreachable-route');
+  if(actor.action.phase!=='using')return true;
+  if(session.phase==='walking')session=arriveActivitySession(session,{authorized:true,resourceAvailable:true});
+  if(!session)return false;
+  session=advanceActivitySession(HOBBY_ACTIVITIES,session,minutes,{authorized:true,resourceAvailable:true,paused:root.paused}).session;
+  const xp=creditActivityPractice(actor.skills,HOBBY_SKILLS,HOBBY_ACTIVITIES,session,
+    {authorized:true,resourceAvailable:true,content:HOBBY_CONTENT});
+  if(xp){actor.skills=xp.progress;session=xp.session;}
+  actor.activitySession=session;return true;
 }
 function isReadingCommand(command){
   return command?.type==='activity'&&command.activityId===READING_ACTIVITY_ID&&
@@ -371,6 +430,7 @@ function advanceMusic(root,id,actor,minutes){
 function prepareCommand(root,id,command,{automatic=false}={}){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
+  if(isPracticeCommand(command))return preparePractice(root,id,command);
   if(isReadingCommand(command))return prepareReading(root,id,command);
   if(isMusicCommand(command))return prepareMusic(root,id,command);
   if(command.type==='move'){
@@ -405,6 +465,15 @@ function startPlannedObject(root,id,plan,automatic){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action||!furnitureFree(root,id,plan.id,
     plan.targetInstanceId,plan.bedSlot||null))return false;
+  if(plan.id==='paint'){
+    if(!practiceSource(root,id,actor,plan)||!residentCollisionFree(root,id,actionGoal(root,plan)))return false;
+    const session=createActivitySession(HOBBY_ACTIVITIES,{
+      sessionId:'painting:'+id+':'+root.actionQueues.nextSeq+':'+Math.round(root.minutes*1000),
+      activityId:plan.activityId,actorId:id,targetInstanceId:plan.targetInstanceId,
+      contentId:plan.contentId},HOBBY_CONTENT);
+    if(!session||!chooseAction(actor,'paint',automatic))return false;
+    Object.assign(actor.action,plan);actor.activitySession=session;actor.event='Практика живописи';return true;
+  }
   if(plan.id==='hobby'){
     const session=createActivitySession(HOBBY_ACTIVITIES,{
       sessionId:'reading:'+id+':'+root.actionQueues.nextSeq+':'+Math.round(root.minutes*1000),
@@ -557,7 +626,8 @@ export function prepareAdditionalResidents(root){
       actor.action=null;actor.event='Действие у зеркала прервано';
     }
     if((actor.action?.id==='music'&&!musicSession(root,id,actor))||
-       (actor.action?.id==='hobby'&&!readingSession(root,id,actor))){
+       (actor.action?.id==='hobby'&&!readingSession(root,id,actor))||
+       (actor.action?.id==='paint'&&!practiceSession(root,id,actor))){
       actor.action=null;actor.activitySession=null;actor.event='Некорректное сохранённое занятие';
     }
     if(!actor.action)actor.activitySession=null;
@@ -732,6 +802,15 @@ export function optionalResidentHobbyEligible(root,id,actor){
   return !autonomousChoice(createCareContext(actor,{residentId:id,minutes:now,
     paused:root.paused,enabled:root.autonomy.enabled}));
 }
+function additionalPracticeOpportunity(root,id,actor){
+  if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'drawing')<=0)return null;
+  for(const entry of root.world?.furniture?.instances||[]){
+    const plan=preparePractice(root,id,{type:'activity',activityId:PAINT_ACTIVITY_ID,
+      contentId:PAINT_CONTENT_IDS[0],targetInstanceId:entry.instanceId,paintMode:'practice',paintExpectedPrice:0});
+    if(plan)return plan;
+  }
+  return null;
+}
 function additionalReadingOpportunity(root,id,actor){
   if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'books')<=0)return null;
   for(const entry of root.world?.furniture?.instances||[]){
@@ -763,8 +842,8 @@ export function startAdditionalResidentAutonomy(root,id){
   // No eligible need: do not repeatedly postpone a future need merely
   // because this resident is presently healthy and content.
   if(explanation.attempts.length===0){
-    const music=additionalReadingOpportunity(root,id,actor)||additionalMusicOpportunity(root,id,actor);
-    return Boolean(music&&startPlannedObject(root,id,music,true));
+    const hobby=additionalReadingOpportunity(root,id,actor)||additionalMusicOpportunity(root,id,actor)||additionalPracticeOpportunity(root,id,actor);
+    return Boolean(hobby&&startPlannedObject(root,id,hobby,true));
   }
   // A bounded failure cooldown prevents tight frame retries if nothing
   // eligible is physically reachable, with no queue/money/need mutation.
@@ -834,7 +913,9 @@ export function tickAdditionalResidents(root,minutes){
     }else resetWalkGuard(walkGuard);
     advanceMusic(root,id,actor,minutes);
     if(actor.action?.id==='hobby'&&!advanceExtraReading(root,id,actor,minutes)){actor.minutes=root.minutes;continue;}
+    if(actor.action?.id==='paint'&&!advanceExtraPractice(root,id,actor,minutes)){actor.minutes=root.minutes;continue;}
     const practice=actor.action,stageBefore=readingStage(practice);
+    const readyPractice=practice?.id==='paint'&&actor.activitySession?.phase==='ready'?actor.activitySession:null;
     const manualSpeech=practice?.id==='mirror'&&practice.mirrorPractice===true&&
       practice.automatic===false&&practice.phase==='using'&&practice.elapsed<MIRROR_SPEECH_DURATION;
     const leisure=captureTaskLeisure(root,actor);
@@ -843,7 +924,12 @@ export function tickAdditionalResidents(root,minutes){
       const progressed=advanceReadingJourney(actor.action,minutes);
       if(progressed.done){actor.action=null;actor.activitySession=null;actor.event='Книга возвращена в шкаф';}
     }
-    if(!actor.action||!['music','hobby'].includes(actor.action.id))actor.activitySession=null;
+    if(readyPractice&&!actor.action&&actor.activitySession===readyPractice){
+      // Practice is deliberately not a saleable work, order, or financial event.
+      actor.event='Практика живописи завершена';
+      recordTaskOutcome(root,id,'paint',readyPractice.sessionId);
+    }
+    if(!actor.action||!['music','hobby','paint'].includes(actor.action.id))actor.activitySession=null;
     settleTaskLeisure(root,id,actor,leisure);
     if(manualSpeech&&!actor.action&&practice.elapsed>=MIRROR_SPEECH_DURATION&&
       actor.event===mirrorActionLabel(practice)+' — готово'){

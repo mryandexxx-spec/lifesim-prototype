@@ -958,7 +958,9 @@ jobs:
       - name: LP-03 current affected hobby browser qualification
         if: ${{ needs.targeted.outputs.lp03_browser == 'true' }}
         run: |
-          if [ -f tests/lp-03-c3-browser.mjs ]; then
+          if [ -f tests/lp-03-c4-browser.mjs ]; then
+            node tests/lp-03-c4-browser.mjs
+          elif [ -f tests/lp-03-c3-browser.mjs ]; then
             node tests/lp-03-c3-browser.mjs
           elif [ -f tests/lp-03-c2-browser.mjs ]; then
             node tests/lp-03-c2-browser.mjs

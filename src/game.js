@@ -2515,7 +2515,7 @@ function renderCasDetails(force=false){
  const activeExtra=currentActor?.action;
  const extraLabel=activeExtra
    ?(showerActionLabel(activeExtra)||mirrorActionLabel(activeExtra)||CAS_ACTIONS.find(([actionId])=>actionId===activeExtra.id)?.[1]||
-     (activeExtra.id==='move'?'Идти':['music','hobby'].includes(activeExtra.id)?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
+     (activeExtra.id==='move'?'Идти':activeExtra.id==='paint'?'Практика живописи':['music','hobby'].includes(activeExtra.id)?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
@@ -2578,6 +2578,20 @@ function renderCasDetails(force=false){
  add('Читать книгу',()=>{
    if(scheduleCommand({type:'activity',activityId:READING_ACTIVITY_ID,contentId:bookSelect.value},id))renderCasDetails(true);
  },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
+ const paintSelect=document.createElement('select');paintSelect.className='cas-peer-select';
+ paintSelect.setAttribute('aria-label','Тема рисунка');
+ for(const contentId of PAINT_CONTENT_IDS){
+   const opt=document.createElement('option');opt.value=contentId;
+   opt.disabled=!canPaintContent(currentActor.skills,HOBBY_SKILLS,contentId);
+   opt.textContent=PAINT_SUBJECTS[contentId].label;paintSelect.append(opt);
+ }
+ actions.append(paintSelect);
+ const practiceQuote=artAdmissionQuote(game,id,'practice',PAINT_CONTENT_IDS[0]);
+ add('Практиковаться в рисовании',()=>{
+   if(scheduleCommand({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:paintSelect.value,
+     paintMode:'practice',paintExpectedPrice:0},id))renderCasDetails(true);
+ },blocked||!resolveActionFurniture(game.world,'paint')||!practiceQuote.ok,
+   blocked?unavailableReason:!practiceQuote.ok?'Практика пока недоступна':'Нужен мольберт');
  const peers=addressedSocialPeers(game,id);
  if(peers.length){
    const peer=document.createElement('select');peer.className='cas-peer-select';
@@ -2614,7 +2628,7 @@ function renderCasDetails(force=false){
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
      ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
-     task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
    label.append(title,state);
@@ -2634,7 +2648,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='move'?'Маршрут':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     :task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);

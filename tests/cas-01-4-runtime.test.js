@@ -526,3 +526,66 @@ test('LP03 C3 liked books use actual shelf, locked books blocked and cancellatio
  assert.ok(cancelAdditionalResidentAction(f.root,id));
  assert.equal(b.activitySession,null);assert.equal(furnitureAvailable(f.root,'sofa','alex',seat),true);
 });
+
+
+import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS} from '../src/painting.js';
+import {enableArtMarketPilot} from '../src/household.js';
+import {artAdmissionQuote,projectArtAdmission} from '../src/art-market.js';
+function practiceFixture({market=true}={}){
+ const root=withPopulation();
+ const pose=findMarketPlacement(root.world.furniture,root.shop,'easel.starter');
+ assert.ok(pose);
+ const bought=buyMarketItem(root.world.furniture,root.shop,'easel.starter',pose);
+ assert.ok(bought.ok);root.world.furniture=bought.world;root.shop=bought.shop;
+ if(market)assert.ok(enableArtMarketPilot(root));
+ return {root,target:bought.instanceId};
+}
+const practiceCommand=target=>({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0],targetInstanceId:target,paintMode:'practice',paintExpectedPrice:0});
+test('LP03 C4 both extra IDs complete free real practice, exact XP, reload and no market/wallet/work mutation',()=>{
+ for(const id of ['resident_3','resident_4']){
+   let {root,target}=practiceFixture(),actor=getActor(root,id);
+   actor.skills={schema:1,xpById:{}};actor.needs.fun=45;root.shop.credits=0;
+   const market=clone(root.artMarket),finance=clone(root.financialHistory),works=clone(actor.createdWorks??[]);
+   assert.equal(artAdmissionQuote(root,id,'practice',PAINT_CONTENT_IDS[0]).price,0);
+   assert.ok(enqueueAction(root.actionQueues,id,practiceCommand(target)));
+   tickHousehold(root,.1);assert.equal(actor.action?.phase,'walking');
+   assert.equal(furnitureAvailable(root,'paint','alex',target),false);
+   for(let i=0;i<200&&actor.action?.phase==='walking';i++){assert.equal(actor.skills.xpById.painting||0,0);tickHousehold(root,.25);}
+   assert.equal(actor.action?.phase,'using');tickHousehold(root,5);
+   const session=clone(actor.activitySession);root=loadHousehold(clone(root));actor=getActor(root,id);
+   assert.deepEqual(actor.activitySession,session);
+   for(let i=0;i<46&&actor.action;i++)tickHousehold(root,1);
+   assert.equal(actor.action,null);assert.equal(actor.activitySession,null);
+   assert.equal(actor.event,'Практика живописи завершена');
+   assert.equal(actor.skills.xpById.painting,40.5);assert.ok(actor.needs.fun>45);
+   assert.deepEqual(actor.createdWorks??[],works);assert.equal(root.shop.credits,0);
+   assert.deepEqual(root.artMarket,market);assert.deepEqual(root.financialHistory,finance);
+   tickHousehold(root,5);assert.equal(actor.skills.xpById.painting,40.5);
+ }
+});
+test('LP03 C4 liked drawing selects free practice only with valid enabled market, paid modes forbidden',()=>{
+ for(const market of [false,true]){
+   const {root,target}=practiceFixture({market}),id='resident_3',a=getActor(root,id);
+   root.minutes=8*60;root.autonomy.enabled=true;a.autonomy.enabled=true;a.autonomy.nextAt=0;
+   Object.assign(a.needs,{energy:90,hunger:90,bladder:90,hygiene:90,social:90,fun:65});
+   a.mind.mood.value=80;a.mind.wish=null;a.personality=createProfile(['habits.neat','coordination.agile'],{likes:['drawing'],dislikes:[]});
+   assert.equal(artAdmissionQuote(root,id,'speculative',PAINT_CONTENT_IDS[0]).ok,false);
+   assert.equal(artAdmissionQuote(root,id,'commission',PAINT_CONTENT_IDS[0]).ok,false);
+   assert.equal(startAdditionalResidentAutonomy(root,id),market);
+   if(market){
+     assert.equal(a.action.activityId,PAINT_ACTIVITY_ID);assert.equal(a.action.paintMode,'practice');
+     assert.equal(projectArtAdmission(root,id,'practice',0).ok,false);
+     assert.equal(furnitureAvailable(root,'paint','mira',target),false);
+     assert.ok(cancelAdditionalResidentAction(root,id));assert.equal(a.activitySession,null);
+     assert.equal(furnitureAvailable(root,'paint','mira',target),true);
+   }else assert.equal(Object.hasOwn(root,'artMarket'),false);
+ }
+});
+test('LP03 C4 exclusive easel across additional residents and no XP after cancellation',()=>{
+ const {root,target}=practiceFixture(),cmd=practiceCommand(target);
+ assert.ok(enqueueAction(root.actionQueues,'resident_3',cmd));assert.ok(enqueueAction(root.actionQueues,'resident_4',cmd));
+ tickHousehold(root,.1);const a=getActor(root,'resident_3'),b=getActor(root,'resident_4');
+ assert.equal(a.action?.id,'paint');assert.equal(b.action,null);
+ assert.ok(cancelAdditionalResidentAction(root,'resident_3'));const skills=clone(a.skills);
+ tickHousehold(root,.1);assert.equal(b.action?.id,'paint');assert.deepEqual(a.skills,skills);
+});
