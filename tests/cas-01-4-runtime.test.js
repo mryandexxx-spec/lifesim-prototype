@@ -882,3 +882,99 @@ for(const n of [2,4])test('LP03 D2 paired 7/30-day modeled workload '+n+' reside
  // promoted to a PASS if a profile never receives an eligible window.
  console.log('LP03 D2 paired summary '+JSON.stringify({n,a,b}));
 });
+
+
+// D4: reproduce the exact D3 opening and isolate admission gates rather than
+// remove collision safety. Counterfactual positions exist ONLY in a clone.
+import {canPaintContent} from '../src/painting.js';
+import {HOBBY_SKILLS} from '../src/hobby-reading.js';
+import {preferenceAffinity} from '../src/trait-catalog.js';
+
+test('LP03 D4 exact mixed opening: isolate drawing admission from dynamic occupancy',()=>{
+ const root=assignD2Tastes(loadHousehold(d2Seed(4)),['books','music','drawing',null]);
+ const id='resident_3',actor=getActor(root,id);
+ const easel=resolveActionFurniture(root.world,'paint');
+ assert.ok(easel);
+ const goal=furnitureActionApproach(root.world,'paint',easel.instanceId);
+ assert.ok(goal);
+ const ids=residentIdsForSimulation(root);
+ const snapshot=r=>({
+   minute:r.minutes,goal,positions:Object.fromEntries(ids.map(i=>[i,{position:{...getActor(r,i).position},action:getActor(r,i).action?.id??null,
+     work:r.careerSystem.byResident[i]?.currentShift?.phase??null}])),
+   quote:artAdmissionQuote(r,id,'practice',PAINT_CONTENT_IDS[0]),
+   preference:preferenceAffinity(getActor(r,id).personality,'drawing'),
+   contentAllowed:canPaintContent(getActor(r,id).skills,HOBBY_SKILLS,PAINT_CONTENT_IDS[0]),
+   eligible:optionalResidentHobbyEligible(r,id,getActor(r,id)),
+   care:explainAdditionalResidentAutonomy(r,id),
+   free:furnitureAvailable(r,'paint',id,easel.instanceId),
+   staticRoute:Boolean(findPath(getActor(r,id).position,goal,r.world)),
+   collisionFree:residentCollisionFree(r,id,goal),
+   distances:Object.fromEntries(ids.filter(i=>i!==id).map(i=>[i,dist(getActor(r,i).position,goal)]))
+ });
+ const baseline=snapshot(root),untouched=clone(root);
+ const copy=loadHousehold(clone(root));
+ const admitted=startAdditionalResidentAutonomy(copy,id);
+ assert.deepEqual(root,untouched);
+ const counterfactual=loadHousehold(clone(root)),moves=[];
+ if(!baseline.collisionFree){
+   // Move nearby idle peers to a legal different location, preserving all
+   // needs, preferences, resource and career fields; never move real actors.
+   for(const peer of ids.filter(i=>i!==id&&dist(getActor(counterfactual,i).position,goal)<ACTOR_RADIUS*2)){
+     const person=getActor(counterfactual,peer),from={...person.position};
+     if(person.action)continue;
+     let to=null;
+     for(let radius=.6;radius<=3&&!to;radius+=.3)for(let k=0;k<16&&!to;k++){
+       const angle=k*Math.PI/8,p={x:from.x+radius*Math.cos(angle),z:from.z+radius*Math.sin(angle)};
+       if(dist(p,goal)>ACTOR_RADIUS*2+.1&&isWalkable(p.x,p.z,counterfactual.world)&&
+         residentCollisionFree(counterfactual,peer,p)&&findPath(from,p,counterfactual.world))to=p;
+     }
+     if(to){person.position=to;moves.push({peer,from,to});}
+   }
+ }
+ const after=snapshot(counterfactual);
+ const counterAdmission=startAdditionalResidentAutonomy(counterfactual,id);
+ if(admitted)assert.equal(getActor(copy,id).action?.activityId,PAINT_ACTIVITY_ID);
+ if(counterAdmission)assert.equal(getActor(counterfactual,id).action?.activityId,PAINT_ACTIVITY_ID);
+ console.log('LP03 D4 drawing exact opening '+JSON.stringify({baseline,admitted,after,moves,counterAdmission}));
+ // An actual negative control: no overlap, no phantom XP or charge when
+ // destination is occupied; retain the gate, whatever the observed cause.
+ if(!baseline.collisionFree)assert.equal(admitted,false,'occupied approach must not be bypassed');
+ assert.equal(copy.shop.credits,root.shop.credits);
+ assert.deepEqual(getActor(copy,id).skills,actor.skills);
+});
+
+test('LP03 D4 compare actual extra reading and practice opening at fine vs coarse tick',()=>{
+ const outcomes=[];
+ for(const dt of [.3,10])for(const [arm,tastes] of [['original',['books','music','drawing',null]],['swapped',[null,'drawing','music','books']]]){
+   const root=assignD2Tastes(loadHousehold(d2Seed(4)),tastes);
+   const id=arm==='original'?'resident_3':'resident_4',a=getActor(root,id),start=root.minutes;
+   const lane=arm==='original'?d1Lanes[3]:d1Lanes[0];
+   const cash=root.shop.credits,observations=[],seen=new Set();let active=null,starts=0,completions=0,interruptions=0;
+   // Same mixed seed, real additional executor, no renderer movement or
+   // injected arrivals. Compare dt only; report as diagnostic not game proof.
+   for(let t=0;t<100-1e-8;t+=dt){
+     tickHousehold(root,Math.min(dt,100-t));
+     const s=a.activitySession;
+     if(active&&active.session!==s?.sessionId){
+       if(!a.action&&a.event===lane.event&&active.used)completions++;else interruptions++;
+       observations.push({at:root.minutes,stage:'ended',event:a.event,lastStage:active.stage,position:{...a.position}});
+       active=null;
+     }
+     if(a.action?.activityId===lane.activity&&s){
+       assert.equal(s.actorId,id);assert.equal(a.action.automatic,true);
+       if(!active){assert.ok(!seen.has(s.sessionId));seen.add(s.sessionId);starts++;
+         active={session:s.sessionId,stage:null,used:false};}
+       const stage=readingStage(a.action)??a.action.phase;
+       if(stage!==active.stage)observations.push({at:root.minutes,stage,position:{...a.position}});
+       active.stage=stage;
+       if(a.action.phase==='using'&&s.elapsed>0)active.used=true;
+     }
+   }
+   assert.ok(Math.abs(root.minutes-start-100)<1e-6);
+   assert.equal((a.createdWorks??[]).length,0);
+   outcomes.push({dt,arm,id,starts,completions,interruptions,observations,finalNeeds:a.needs,finalAction:a.action?.id??null,
+     walletDelta:root.shop.credits-cash});
+ }
+ console.log('LP03 D4 timestep comparison '+JSON.stringify(outcomes));
+ assert.equal(outcomes.length,4);
+});
