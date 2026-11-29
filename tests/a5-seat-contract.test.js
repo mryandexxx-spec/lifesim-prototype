@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {seatPhase,nativeSeatContact,SEAT_CLIPS,supportCandidates} from '../src/a5-seat-contract.mjs';
 const seat={contact:{x:1,y:.6,z:2},front:{x:1,y:.6,z:3},floorY:0,yaw:90};
 test('real game elapsed selects sit, hold, rise; no visual clock',()=>{
@@ -18,4 +19,11 @@ test('native using action and real furniture only; no simulation mutation',()=>{
 test('G2 support envelope remains bounded',()=>{
  for(const span of [-.1,0,.2,.3,.9]){const {limit,candidates}=supportCandidates(span);assert.equal(candidates[0],0);assert.ok(limit<=.12&&candidates.every(x=>x<=limit+1e-8));}
  assert.ok(supportCandidates(.3).candidates.some(x=>Math.abs(x-.06)<1e-8));
+});
+
+test('world integration feeds native action, furniture and game duration to the renderer',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(source,/import\s*\{nativeSeatContact\}\s*from\s*['"]\.\/a5-seat-contract\.mjs['"]/);
+ assert.match(source,/import\(['"]\.\.\/a5-preview\/world-runtime-f2\.mjs['"]\)/);
+ assert.match(source,/a5World\.update\(id,node,pose,getActor\(game,id\),game\.population\?\.residentsById\[id\]\?\.appearance,game\.paused,dt,nativeSeatContact\(getActor\(game,id\)\?\.action,makeSofaSeat,id=>ACTIONS\[id\]\?\.duration\)\)/);
 });
