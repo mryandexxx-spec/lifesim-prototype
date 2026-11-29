@@ -6,7 +6,7 @@
  */
 import {rankResidentHobbies,recordCompletedHobby} from './hobby-habits.js';
 import {aspirationHobbyMotive} from './life-aspirations.js';
-import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
+import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,rankEligibleCare,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
@@ -715,8 +715,7 @@ export function explainAdditionalResidentAutonomy(root,id){
   if(evaluation.blocked)return {
     blocked:evaluation.blocked,selected:null,plan:null,attempts:[]};
   const attempts=[];
-  for(const candidate of evaluation.candidates){
-    if(candidate.score<=0)continue;
+  for(const candidate of rankEligibleCare(evaluation)){
     if(!ADDITIONAL_AUTONOMOUS_ACTIONS.includes(candidate.id))continue;
     let plan=probeAdditionalCare(root,id,candidate.id).plan;
     // Real TV is only an alternate reachable device for leisure.

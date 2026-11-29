@@ -3,7 +3,7 @@ import {restoreLifeBiography,recordBiographyArtwork,biographySkillBefore,recordB
 /** Two-person household without importing PlayCanvas, DOM or browser APIs.
  * Legacy root fields remain Alex's exact v1 state; otherSim is an optional extension.
  */
-import { newGame, loadGame, tick, chooseAction, autonomousChoice, createCareContext, setAutonomyEnabled,ACTIONS,mirrorActionLabel } from './simulation.js';
+import { newGame, loadGame, tick, chooseAction, autonomousChoice, evaluateAutonomy, rankEligibleCare, createCareContext, setAutonomyEnabled,ACTIONS,mirrorActionLabel } from './simulation.js';
 import {DEFAULT_CIVIL_DATE,createCalendar,restoreCalendar,gameDayIndex} from './calendar-core.js';
 import {syncRecurringTasks,restoreRecurringTasks,recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
 import {restoreLifeAspirations,recordAspirationArtwork,aspirationHobbyMotive} from './life-aspirations.js';
@@ -1538,10 +1538,13 @@ export function residentAutonomousChoice(root,id='alex') {
   if(standardWash&&!deferWash)return 'wash';
   // Keep the normal sports priority when standard washing was not due.
   if(!standardWash&&!urgent&&sportsAutoIntent(root,id)&&furnitureAvailable(root,'tv',id))return 'tv';
-  const proposal=autonomousChoice(createCareContext(resident,{
+  const evaluation=evaluateAutonomy(createCareContext(resident,{
     residentId:id,minutes:root.minutes,paused:root.paused,enabled:root.autonomy.enabled
   }));
-  if(proposal&&furnitureAvailable(root,proposal,id))return proposal;
+  const proposal=evaluation.selected;
+  for(const candidate of rankEligibleCare(evaluation)){
+    if(furnitureAvailable(root,candidate.id,id))return candidate.id;
+  }
   if(standardWash)return 'wash';
   // Early cleaning is spare-time initiative, not a new essential need.
   if(neat&&!urgent&&!proposal&&Number.isInteger(dishes)&&dishes>=3&&

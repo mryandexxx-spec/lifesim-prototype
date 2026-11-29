@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newGame,evaluateAutonomy,autonomousChoice,createCareContext,SAVE_KEY} from '../src/simulation.js';
+import {newGame,evaluateAutonomy,rankEligibleCare,autonomousChoice,createCareContext,SAVE_KEY} from '../src/simulation.js';
 import {createProfile} from '../src/trait-catalog.js';
-import {newHousehold,loadHousehold,tickHousehold,getActor} from '../src/household.js';
+import {newHousehold,loadHousehold,tickHousehold,getActor,residentAutonomousChoice} from '../src/household.js';
 import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
 import {pendingActions,enqueueAction} from '../src/action-queue.js';
 import {explainAdditionalResidentAutonomy,additionalCareCapability,proposeAdditionalCare,admitAdditionalCareProposal} from '../src/resident-activity-runtime.js';
@@ -187,4 +187,53 @@ test('care proposal uses actual adapter, rejects stale, foreign and occupied tar
   assert.equal(admitAdditionalCareProposal(restored,'resident_3',intent).reason,
     'foreign-or-used-proposal');
   assert.equal(loadHousehold(copy(restored)).version,1);
+});
+
+test('LP08A critical physical care outranks optional utility with stable ordering and no mutation',()=>{
+  const s=newGame();
+  healthy(s);s.minutes=800;s.needs.energy=23;s.needs.fun=0;
+  const before=copy(s),evaluation=evaluateAutonomy(s);
+  assert.equal(evaluation.selected,'sofa','unchanged reference rank');
+  const ranked=rankEligibleCare(evaluation);
+  assert.equal(ranked[0].id,'bed');
+  assert.equal(ranked[1].id,'sofa');
+  assert.deepEqual(s,before);
+  assert.deepEqual(rankEligibleCare(evaluateAutonomy({...s,paused:true})),[]);
+  s.needs.energy=95;
+  assert.equal(rankEligibleCare(evaluateAutonomy(s))[0].id,'sofa');
+});
+
+test('LP08A legacy resident can select next eligible care when preferred resource is reserved',()=>{
+  const root=newHousehold(),a=getActor(root,'alex'),b=getActor(root,'mira');
+  root.minutes=800;a.minutes=800;healthy(a);healthy(b);
+  a.autonomy.nextAt=0;a.needs.hunger=2;a.needs.bladder=13;
+  const fridge=resolveActionFurniture(root.world,'fridge');
+  b.action={id:'fridge',phase:'using',elapsed:0,automatic:false,targetInstanceId:fridge.instanceId};
+  assert.equal(evaluateAutonomy(a).selected,'fridge');
+  assert.equal(residentAutonomousChoice(root,'alex'),'toilet');
+  assert.equal(a.action,null);
+  assert.equal(pendingActions(root.actionQueues,'alex').length,0);
+  enqueueAction(root.actionQueues,'alex',{type:'object',actionId:'fridge',targetInstanceId:fridge.instanceId});
+  assert.equal(residentAutonomousChoice(root,'alex'),null);
+});
+
+test('LP08A additional resident selects protected critical care through existing admission',()=>{
+  const root=oneExtra(),a=getActor(root,'resident_3');
+  root.minutes=800;a.minutes=800;a.autonomy.nextAt=0;healthy(a);
+  a.needs.energy=23;a.needs.fun=0;
+  const before=copy(root);
+  const ranked=rankEligibleCare(evaluateAutonomy(a));
+  assert.equal(ranked[0].id,'bed');
+  const decision=explainAdditionalResidentAutonomy(root,'resident_3');
+  assert.equal(decision.attempts[0].id,'bed');
+  assert.deepEqual(root,before);
+  // Admission may fall back on the actual physical world; never fabricate care.
+  const proposal=proposeAdditionalCare(root,'resident_3');
+  assert.ok(proposal);
+  const outcome=admitAdditionalCareProposal(root,'resident_3',proposal);
+  assert.equal(outcome.status,'admitted');
+  assert.equal(a.action.automatic,true);
+  assert.equal(a.action.phase,'walking');
+  assert.deepEqual(a.needs,before.population.residentsById.resident_3.actor.needs);
+  assert.equal(loadHousehold(copy(root)).version,1);
 });
