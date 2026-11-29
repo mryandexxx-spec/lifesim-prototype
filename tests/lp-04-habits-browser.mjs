@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 import {newHousehold,loadHousehold,getActor,residentHobbyOpportunity,residentAutonomousChoice} from '../src/household.js';
 import {optionalResidentHobbyEligible,explainAdditionalResidentAutonomy,startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
 import {autonomousSocialChoice} from '../src/relationships.js';
-import {newGame,SAVE_KEY} from '../src/simulation.js';
+import {newGame,SAVE_KEY,AUTONOMY_WAIT_SECONDS} from '../src/simulation.js';
 import {nearestWalkable,findPath} from '../src/navigation.js';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 import {MUSIC_CONTENT_IDS} from '../src/hobby-reading.js';
@@ -149,7 +149,14 @@ try{
        // Capture ANY first actual action, not just hobby. A care veto
        // should fail with its cause instead of silently consuming 90s.
        try{
-         await p.waitForFunction(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return Boolean(a?.action||s?.socialAction);},{key:SAVE_KEY,id},{timeout:60000});
+         // At x1 the scene advances .30 game minutes per .10 active second.
+         // A software-rendered runner can advance less than 36 game minutes
+         // in 60 wall seconds. Keep the actual behavior deadline bounded by
+         // game progress; a separate wall watchdog still catches a frozen loop.
+         const deadline=initial.minutes+AUTONOMY_WAIT_SECONDS*3+9;
+         await p.waitForFunction(({key,id,deadline})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return Boolean(a?.action||s?.socialAction||s?.minutes>=deadline);},{key:SAVE_KEY,id,deadline},{timeout:180000});
+         const observed=await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+         assert.ok(getActor(observed,id)?.action||observed.socialAction,'no first native action by bounded game-time deadline '+deadline+'; actual '+observed.minutes);
        }catch(error){
          const saved=await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
          const a=getActor(saved,id);

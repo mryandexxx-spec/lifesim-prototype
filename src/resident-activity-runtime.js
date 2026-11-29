@@ -1,3 +1,4 @@
+import {recordStoryDrawing} from './life-stories.js';
 import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
 /**
  * CAS-01.4: bounded headless simulation adapter for saved additional adults.
@@ -946,7 +947,7 @@ export function tickAdditionalResidents(root,minutes){
     if(readyMusic&&!actor.action)
       recordCompletedHobby(actor,id,practice,readyMusic,root.minutes);
     if(readyPractice&&!actor.action&&actor.activitySession===readyPractice){
-      recordCompletedHobby(actor,id,practice,readyPractice,root.minutes);
+      recordCompletedHobby(actor,id,practice,readyPractice,root.minutes,(tag,stamp)=>recordStoryDrawing(root,id,tag,stamp));
       // Practice is deliberately not a saleable work, order, or financial event.
       actor.event='Практика живописи завершена';
       recordTaskOutcome(root,id,'paint',readyPractice.sessionId);

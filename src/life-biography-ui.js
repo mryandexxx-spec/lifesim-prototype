@@ -1,3 +1,4 @@
+import {storyRows,storyArchiveFull} from './life-stories.js';
 import {biographyRows} from './life-biography.js';
 import {careerDefinition} from './career-catalog.js';
 import {specializationDefinition,careerRankForContract} from './career-specializations.js';
@@ -6,6 +7,7 @@ import {furnitureProduct} from './furniture-products.js';
 import {formatCalendarDay} from './calendar-core.js';
 const rendered=new WeakMap();
 function context(root,row){
+ if(row.key.startsWith('story-'))return (row.peer?(({alex:'Алекс',mira:'Мира'})[row.peer]||root.population?.residentsById?.[row.peer]?.identity?.firstName||'Другой персонаж')+' · ':'')+'Начало: '+formatCalendarDay(row.fromDate,{includeYear:true});
  if(['artwork','sale','display'].includes(row.key))return HOBBY_CONTENT.entries[row.context]?.label||'Картина';
  if(row.key==='hire')return careerDefinition(row.context)?.title||'Профессия';
  if(row.key==='promotion'){
@@ -20,10 +22,10 @@ function context(root,row){
 }
 export function renderBiography(host,root,id){
  if(!host)return;
- const rows=biographyRows(root,id),key=JSON.stringify([id,rows]);
+ const rows=[...biographyRows(root,id),...storyRows(root,id)].sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key)),full=storyArchiveFull(root),key=JSON.stringify([id,rows,full]);
  if(rendered.get(host)===key)return;rendered.set(host,key);
  const d=host.ownerDocument,info=d.createElement('p');info.className='gc-biography-note';
- info.textContent='Здесь — реальные события, записанные с появления биографии. Прошлое до этого не восстановлено.';
+ info.textContent='Здесь — реальные события, записанные с появления биографии. Прошлое до этого не восстановлено.'+(full?' Архив историй заполнен; прежние записи сохранены.':'');
  const list=d.createElement('ol');list.className='gc-biography-list';
  for(const row of rows){
   const li=d.createElement('li');li.dataset.milestone=row.key;

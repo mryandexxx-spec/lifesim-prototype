@@ -159,7 +159,7 @@ export function rankResidentHobbies(actor,id,candidates,now,motiveTag=null){
 /** Only call from the native final completion branches, after their existing
  * source/route/use/settlement checks. No extra XP, money, mood or action.
  * The current session must still be owned by this actor. */
-export function recordCompletedHobby(actor,id,action,session,now){
+export function recordCompletedHobby(actor,id,action,session,now,onAcquired=null){
   if(!actor||!action||!session||actor.activitySession!==session||
     action.automatic!==false||!validTime(now)||
     (actor.action!==null&&actor.action!==action))return false;
@@ -202,5 +202,7 @@ export function recordCompletedHobby(actor,id,action,session,now){
   actor.hobbyHabits={schema:1,residentId:id,evidence,lastStartByTag,
     ...(Object.keys(routineSamples).length?{routineSamples}:{}),
     ...(Object.keys(experience).length?{experience}:{})};
+  if(old?.experience?.[tag]?.acquiredAt===undefined&&experience[tag]?.acquiredAt!==undefined)
+    onAcquired?.(tag,experience[tag].acquiredAt);
   return true;
 }
