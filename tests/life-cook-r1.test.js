@@ -10,7 +10,8 @@ import {newKitchen,restoreKitchen,KITCHEN_RECIPES,KITCHEN_QUALITIES,
 import {quoteCookingRecipe,quoteKitchenRestock,proposeKitchenRestock} from '../src/kitchen-market.js';
 import {HOBBY_SKILLS} from '../src/hobby-reading.js';
 import {currentSkillLevel} from '../src/skills-engine.js';
-import {newHousehold,loadHousehold,chooseResidentAction,tickHousehold} from '../src/household.js';
+import {newHousehold,loadHousehold,chooseResidentAction,tickHousehold,residentMealSequence,residentAutonomousChoice,preemptAutomaticForManual} from '../src/household.js';
+import {enqueueAction,pendingActions} from '../src/action-queue.js';
 import {ACTIONS,arrive,SAVE_KEY} from '../src/simulation.js';
 import {furnitureActionApproach} from '../src/furniture-catalog.js';
 import {diningSeatApproach} from '../src/dining.js';
@@ -242,4 +243,86 @@ test('COOK-R1: Safari source, stable IDs and no duplicate finance plumbing',()=>
   assert.match(sim,/kitchenServingMultiplier\(food.id,state.action.cookedQuality\)/);
   assert.match(pages,/cp src\/kitchen\.js src\/kitchen-market\.js/);
   assert.match(pages,/cp src\/ready-meal-catalog\.js src\/ready-food\.js/);
+});
+
+function mealHome(){
+  const h=home();h.autonomy.enabled=true;h.otherSim.autonomy.enabled=true;
+  h.needs={...h.needs,hunger:45,energy:90,hygiene:90,bladder:90,fun:90,social:90};
+  return h;
+}
+function startMeal(h,plan,id='alex'){
+  return chooseResidentAction(h,plan.actionId,true,id,plan.targetInstanceId,
+    null,null,null,null,plan.recipeId);
+}
+function storeAutomaticMeal(h,plan){
+  assert.ok(startMeal(h,plan));
+  for(const [stage,action,target,minutes] of [
+    ['taking','fridge',undefined,5],['preparing','prep','cook-prep-1',8],
+    ['cooking','cook','cook-stove-1',KITCHEN_RECIPES[plan.recipeId].cookMinutes],
+    ['storing','fridge',undefined,6]
+  ]){
+    h.position={...furnitureActionApproach(h.world,action,target)};
+    arrive(h);h.action.cookStage=stage;tickHousehold(h,minutes);
+  }
+}
+test('LP09: prepared meal preferred, plan is read-only, no synthetic queue',()=>{
+  const h=mealHome();
+  const choice=residentAutonomousChoice(h,'alex');
+  assert.equal(choice,'fridge');
+  const before=structuredClone(h);
+  const cook=residentMealSequence(h,'alex',choice);
+  assert.equal(cook?.actionId,'cook');
+  assert.deepEqual(h,before);
+  assert.ok(finishKitchenRecipe(h.kitchen,'cook.soup',0));
+  const ready=residentMealSequence(h,'alex',choice);
+  assert.equal(ready?.actionId,'dining');
+  assert.equal(ready.recipeId,'cook.soup');
+  assert.equal(pendingActions(h.actionQueues,'alex').length,0);
+  assert.equal(residentMealSequence(h,'alex','toilet'),null);
+});
+test('LP09: no cooking on urgent hunger, competing need, absent stock/station, pause or manual FIFO',()=>{
+  for(const mutate of [
+    h=>{h.needs.hunger=20;},h=>{h.needs.bladder=30;},
+    h=>{for(const key of Object.keys(h.kitchen.pantry))h.kitchen.pantry[key]=0;},
+    h=>{h.world.furniture.instances=h.world.furniture.instances.filter(x=>x.prefabId!=='prep');},
+    h=>{h.paused=true;},h=>{h.autonomy.enabled=false;},
+    h=>{enqueueAction(h.actionQueues,'alex',{type:'object',actionId:'toilet'});},
+    h=>{h.autonomy.nextAt=h.minutes+5;}
+  ]){
+    const h=mealHome();mutate(h);assert.equal(residentMealSequence(h,'alex','fridge'),null);
+  }
+});
+test('LP09: real cook stages commit one batch; fresh decision and preemptible meal survive v1',()=>{
+  const h=mealHome(),wallet=h.shop.credits;
+  const plan=residentMealSequence(h,'alex',residentAutonomousChoice(h,'alex'));
+  assert.equal(plan?.actionId,'cook');
+  storeAutomaticMeal(h,plan);
+  assert.equal(h.action,null,'storage must not create a manual dining action');
+  assert.equal(preparedKitchenMeals(h.kitchen)[0].portions,3);
+  assert.equal(h.shop.credits,wallet);
+  const restored=loadHousehold(structuredClone(h));
+  assert.equal(restored.version,1);assert.equal(restored.action,null);
+  assert.equal(residentMealSequence(restored,'alex','fridge'),null,'native cooldown');
+  tickHousehold(restored,8);
+  const ready=residentMealSequence(restored,'alex',residentAutonomousChoice(restored,'alex'));
+  assert.equal(ready?.actionId,'dining');
+  assert.ok(startMeal(restored,ready));
+  assert.equal(restored.action.automatic,true);
+  assert.ok(enqueueAction(restored.actionQueues,'alex',{type:'object',actionId:'toilet'}));
+  preemptAutomaticForManual(restored,'alex');
+  assert.equal(restored.action,null);
+  assert.equal(preparedKitchenMeals(restored.kitchen)[0].portions,3);
+  assert.equal(pendingActions(restored.actionQueues,'alex').length,1);
+});
+test('LP09: interrupting or invalidating a planned cook cannot mint servings',()=>{
+  const h=mealHome(),plan=residentMealSequence(h,'alex','fridge');
+  assert.ok(startMeal(h,plan));
+  assert.ok(enqueueAction(h.actionQueues,'alex',{type:'object',actionId:'toilet'}));
+  preemptAutomaticForManual(h,'alex');
+  tickHousehold(h,90);
+  assert.equal(h.kitchen.prepared.length,0);
+  const changed=mealHome(),stale=residentMealSequence(changed,'alex','fridge');
+  for(const key of Object.keys(changed.kitchen.pantry))changed.kitchen.pantry[key]=0;
+  assert.equal(startMeal(changed,stale),false);
+  assert.equal(changed.action,null);
 });
