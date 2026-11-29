@@ -1511,6 +1511,44 @@ export function residentPoolOpportunity(root,id='alex'){
 export function recordResidentPoolStart(root,id){
   return recordAutonomousPoolStart(root,id);
 }
+/** LP08B: explicit interests order only discretionary domain attempts.
+ * Equal affinities preserve the historical garden/pool/hobby order.
+ * Garden/pool consume their existing opportunity slots only when reached;
+ * do not speculate by calling their stateful consideration functions early.
+ * Within hobbies the existing LP04/05/06 rank remains authoritative.
+ */
+export function residentOptionalDomainOrder(profile){
+  const affinity=tag=>preferenceAffinity(profile,tag);
+  return [
+    {id:'garden',affinity:affinity('gardening'),order:0},
+    {id:'pool',affinity:affinity('games'),order:1},
+    {id:'hobby',affinity:Math.max(...['books','music','drawing'].map(affinity)),order:2}
+  ].sort((a,b)=>b.affinity-a.affinity||a.order-b.order).map(x=>x.id);
+}
+
+/** Only after the scene's existing social and ordinary-care dispatch.
+ * Each domain retains its real eligibility check, resource plan, sample
+ * accounting and native admission. This function owns no action/reward.
+ */
+export function tryResidentOptionalActivity(root,id,admit){
+  if(!root||!HOUSEHOLD_IDS.includes(id)||typeof admit!=='function'||
+    root.paused||!root.autonomy?.enabled||root.socialAction||root.phoneCalls?.active||
+    additionalSocialEngaged(root,id)||pendingActions(root.actionQueues,id).length||
+    residentUnavailableForHome(root,id))return null;
+  const actor=getActor(root,id);
+  if(!actor||actor.action||root.minutes<actor.autonomy.nextAt)return null;
+  // Do not turn a blocked ordinary care option into spare-time leisure.
+  if(autonomousChoice(createCareContext(actor,{residentId:id,minutes:root.minutes,
+    paused:root.paused,enabled:root.autonomy.enabled})))return null;
+  const opportunities={garden:residentGardenOpportunity,pool:residentPoolOpportunity,
+    hobby:residentHobbyOpportunity};
+  for(const domain of residentOptionalDomainOrder(actor.personality)){
+    if(actor.action)break;
+    const plan=opportunities[domain](root,id);
+    if(plan&&admit(domain,plan))return domain;
+  }
+  return null;
+}
 export function residentAutonomousChoice(root,id='alex') {
   if(residentUnavailableForHome(root,id))return null;
   if(root.socialAction||additionalSocialEngaged(root,id)||

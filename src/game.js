@@ -207,8 +207,8 @@ import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePo
 import {addressedSocialPeers,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
-  residentAutonomousChoice,residentHobbyOpportunity,residentGardenOpportunity,recordResidentGardenStart,
-  residentPoolOpportunity,recordResidentPoolStart,
+  residentAutonomousChoice,tryResidentOptionalActivity,recordResidentGardenStart,
+  recordResidentPoolStart,
   bedDestinationFor,preemptAutomaticForManual,
   nearestAvailableDiningTable, enableArtMarketPilot, reconcileArtMarket } from './household.js';
 
@@ -9786,33 +9786,31 @@ function boot() {
           }else if(idea && beginAction(idea,true,residentId))
             toast(getActorName(residentId)+' самостоятельно решил(а): '+ACTIONS[idea].label.toLowerCase());
           else if(!idea&&!socialIdea){
-            // LOT-C2a: lowest-priority optional gardening, never a manual FIFO task.
-            // The existing idle delay, social/need selection and work guards run first.
-            const gardenIdea=residentGardenOpportunity(game,residentId);
-            const startedGarden=gardenIdea&&
-              beginGardenAction(residentId,gardenIdea.instanceId,'water',false,true);
-            if(startedGarden)save(true);
-            else{
-              const poolIdea=residentPoolOpportunity(game,residentId);
-              if(poolIdea){
-                const plan=beginPoolSwim(game,residentId,poolIdea);
-                if(plan){
-                  plan.action.automatic=true;
-                  paths[residentId]={id:'swim',points:plan.landPath,index:0};
-                  recordResidentPoolStart(game,residentId);
-                  restartAutonomyWait(residentId);save(true);
-                }
+            // LP08B: order discretionary domains by existing interests,
+            // but let each native executor own admission and completion.
+            tryResidentOptionalActivity(game,residentId,(domain,opportunity)=>{
+              if(domain==='garden'){
+                const started=beginGardenAction(residentId,opportunity.instanceId,'water',false,true);
+                if(started)save(true);
+                return started;
               }
-              if(!resident.action){
-                const hobby=residentHobbyOpportunity(game,residentId);
-                if(hobby&&beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
-                    hobby.activityId,hobby.contentId,null,null,false,false,
-                    hobby.paintMode??null,hobby.paintExpectedPrice??null)){
-                  toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
-                  save(true);
-                }
+              if(domain==='pool'){
+                const plan=beginPoolSwim(game,residentId,opportunity);
+                if(!plan)return false;
+                plan.action.automatic=true;
+                paths[residentId]={id:'swim',points:plan.landPath,index:0};
+                recordResidentPoolStart(game,residentId);
+                restartAutonomyWait(residentId);save(true);
+                return true;
               }
-            }
+              const hobby=opportunity;
+              if(!beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
+                  hobby.activityId,hobby.contentId,null,null,false,false,
+                  hobby.paintMode??null,hobby.paintExpectedPrice??null))return false;
+              toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
+              save(true);
+              return true;
+            });
           }
         }
       }
