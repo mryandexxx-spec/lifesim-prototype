@@ -1012,7 +1012,8 @@ function advancePainting(root,id,minutes){
   actor.activitySession=session;
 }
 /** A single time step, applied to both actors without doubling the household clock. */
-export function tickHousehold(root,minutes) {
+// Optional ephemeral receipt sink for the scene; never serialized or used to admit an action.
+export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   // A paused or invalid tick must be completely side-effect free, including Mira's fields.
   if (root.paused || dialogueNeedsDecision(root) || !Number.isFinite(minutes) || minutes<=0) return;
   const biographySkills=biographySkillBefore(root,HOBBY_SKILLS,currentSkillLevel);
@@ -1253,9 +1254,11 @@ export function tickHousehold(root,minutes) {
           // Freshly cooked food belongs to the shared fridge first. Hungry
           // cooks can then fetch ONE real serving via the existing dining route.
           const table=nearestAvailableDiningTable(root,id);
-          // Automatic cooking ends at the committed storage receipt. The next
-          // native Utility decision revalidates hunger, work, queue and stock;
-          // never manufacture a non-preemptible manual dining continuation.
+          // Only a committed automatic batch can shorten the scene's repeat
+          // idle wait. The native seven-minute cooldown and ordinary admission
+          // remain authoritative; manual cooking gets no receipt.
+          if(before.action.automatic===true&&Array.isArray(automaticMealReceipts))
+            automaticMealReceipts.push(id);
           if(before.action.automatic!==true&&
             shouldEatFreshKitchenMeal(actor.needs.hunger,Boolean(table))&&
             chooseResidentAction(root,'dining',false,id,table.instanceId,
