@@ -33,6 +33,90 @@ test('native hire and promotion: owner-local original biography, no extra reward
 function p95(a){a.sort((x,y)=>x-y);return +a[Math.floor(.95*(a.length-1))].toFixed(6);}
 test('7/30/365d exact-context retrieval: real graph settlements, independent exhaustive key oracle, same ranking',()=>{for(const n of [2,4])for(const days of [7,30,365]){const ids=actors.slice(0,n),g=newSocialGraph(ids);let count=0;for(let day=0;day<days;day++)for(let i=0;i<n;i++){const a=ids[i],b=ids[(i+1+day%(n-1))%n];event(g,a,b,['argue','conversation.talk','gift.accepted','leisure.accepted'][day%4],day*D+480+i);count++;}const now=days*D,rows=socialRows(g,ids,now);assert.ok(rows.length>0&&rows.length<=n*(n-1)*18);const s=performance.now(),native=index(rows),mid=performance.now(),mini=searchIndex(rows),end=performance.now();const t=[[],[],[]];let checks=0;for(let pass=0;pass<150;pass++)for(const a of ids){const b=ids[(ids.indexOf(a)+1)%n],q=key(a,'social',b),when=now-(pass%5)*D;for(const p of ['exp','power']){let start=performance.now();const direct=select(rows,q,when,p);t[0].push(performance.now()-start);start=performance.now();const ix=native(q,when,p);t[1].push(performance.now()-start);start=performance.now();const ms=mini(q,when,p);t[2].push(performance.now()-start);assert.deepEqual(ix,direct);assert.deepEqual(ms,direct);const expected=episodesFor(getPair(g,a,b),a).filter(e=>e.at<=when);assert.equal(direct.length,Math.min(3,expected.length));assert.ok(direct.every(x=>expected.some(e=>x==='s:'+a+':'+b+':'+e.seq)));checks++;}}assert.deepEqual(mini(key('unknown','social','alex'),now,'exp'),[]);console.log('LS04_BENCH '+JSON.stringify({n,days,events:count,rows:rows.length,checks,sourceBytes:Buffer.byteLength(JSON.stringify(g)),additionalSavedBytes:0,projectionBytes:Buffer.byteLength(JSON.stringify(rows)),indexBuildMs:mid-s,miniBuildMs:end-mid,p95Ms:t.map(p95)}));}});
 test('decay candidates: monotonic and context-specific; power tail vs exponential (not calibrated balance)',()=>{const r={at:480,salience:65};for(const p of ['exp','power']){let last=Infinity;for(const day of [0,3,7,14,30,60,365]){const value=score(r,480+day*D,p);assert.ok(value<=last);last=value;console.log('LS04_DECAY '+JSON.stringify({p,day,value}));}assert.equal(score(r,480+14*D,p),32.5);}assert.ok(score(r,480+365*D,'power')>score(r,480+365*D,'exp'));});
-test('native LP08 seam: matched real garden/pool proposal screen, candidate sandbox only',async()=>{let r=poolHome();setHouseholdAutonomy(r,false);swim(r);const stamp=r.poolFirstSwimAt;assert.ok(Number.isFinite(stamp));let placed=null;for(const [x,z] of [[21,8],[19,5],[22,9],[19,11]]){const p=previewOutdoorFeatureEdit(r,{operation:'place',itemId:'garden.herb.mint',pose:{x,z,yaw:0}});if(p.ok){const tx=commitOutdoorFeatureEdit(r,p);if(tx.ok){placed=tx.root;break;}}}assert.ok(placed);r=placed;const id=r.world.outdoors.features.find(f=>f.itemId==='garden.herb.mint').instanceId;const approach=gardenApproach(r.world,id,r.position);assert.ok(approach);r.position={...approach.goal};r.personality=createProfile(['temperament.calm','habits.neat']);setHouseholdAutonomy(r,true);assert.deepEqual(residentOptionalDomainOrder(r.personality),['garden','pool','hobby']);
-const path=new URL('../src/ls04b-scratch-household.js',import.meta.url),original=readFileSync(new URL('../src/household.js',import.meta.url),'utf8'),needle='for(const domain of residentOptionalDomainOrder(actor.personality)){';assert.equal(original.split(needle).length,2);writeFileSync(path,original.replace(needle,"for(const domain of (Number.isFinite(actor.poolFirstSwimAt)&&actor.poolFirstSwimAt<=root.minutes&&root.minutes-actor.poolFirstSwimAt<=14*1440&&preferenceAffinity(actor.personality,'games')===0&&preferenceAffinity(actor.personality,'gardening')===0&&residentOptionalDomainOrder(actor.personality)[0]==='garden'?['pool','garden','hobby']:residentOptionalDomainOrder(actor.personality))){"));
-try{const candidate=(await import(path.href)).tryResidentOptionalActivity;let matched=0;for(let day=1;day<=13&&!matched;day++)for(const minute of [540,720,900,1080]){const base=copy(r);base.minutes=day*D+minute;base.otherSim.minutes=base.minutes;base.paused=false;base.autonomy.enabled=true;for(const a of [base,base.otherSim]){for(const k of Object.keys(a.needs))a.needs[k]=96;a.mind.mood={value:85,label:'Доволен'};a.mind.wish={id:'sofa',since:base.minutes,until:base.minutes+480};a.autonomy.nextAt=base.minutes;a.action=null;}const garden=base.world.outdoors.gardens[id];garden.hydratedUntil=base.minutes;garden.evaluatedAt=base.minutes;garden.progressWetMinutes=0;if(!residentGardenOpportunity(copy(base),'alex')||!residentPoolOpportunity(copy(base),'alex'))continue;const control=copy(base),trial=copy(base);const a=tryResidentOptionalActivity(control,'alex',()=>true);if(a!=='garden')continue;const result=candidate(trial,'alex',(domain,plan)=>domain==='pool'&&Boolean(beginPoolSwim(trial,'alex',{...plan,automatic:true})));assert.equal(result,'pool');assert.equal(trial.action.id,'swim');assert.equal(trial.poolFirstSwimAt,stamp);assert.equal(trial.shop.credits,control.shop.credits);const urgent=copy(base);urgent.needs.hunger=5;assert.equal(candidate(urgent,'alex',()=>{throw Error('urgent bypass');}),null);const paused=copy(base);paused.paused=true;assert.equal(candidate(paused,'alex',()=>{throw Error('pause bypass');}),null);matched++;console.log('LS04_MATCH '+JSON.stringify({at:base.minutes,stamp,control:a,candidate:result,actualAdmission:trial.action.id,notes:'controlled needs/time; control proposal only; no scene or LP10'}));break;}console.log('LS04_MATCH_COUNT '+matched);assert.ok(matched,'no matched legal garden/pool decision found; inspect fixture rather than weakening gate');}finally{unlinkSync(path);}});
+
+import {chooseAction,arrive,newGame} from '../src/simulation.js';
+import {recordResidentGardenStart,recordResidentPoolStart} from '../src/household.js';
+import {gardenActionAllowed} from '../src/gardening.js';
+import {enqueueAction} from '../src/action-queue.js';
+
+test('R2: post-upgrade manual evidence, matched native completions, bounded priority and LP10 receipt',async()=>{
+ const files=['ls04b-scratch-household.js','ls04b-scratch-reason.js'].map(x=>new URL('../src/'+x,import.meta.url));
+ const original=readFileSync(new URL('../src/household.js',import.meta.url),'utf8');
+ const reasons=readFileSync(new URL('../src/autonomy-reason.js',import.meta.url),'utf8');
+ function replaceOnce(s,a,b){assert.equal(s.split(a).length,2,a);return s.replace(a,b);}
+ // This scratch candidate is deliberately never merged: only a manual, safely
+ // completed swim admits one timestamp per actor/day. No old first-swim backfill.
+ let source=replaceOnce(original,"const actor=getActor(root,id),wasSwimming=actor.action?.id==='swim';","const actor=getActor(root,id),wasSwimming=actor.action?.id==='swim',wasManual=wasSwimming&&actor.action.automatic===false;");
+ source=replaceOnce(source,"if(wasSwimming&&!actor.action&&actor.event==='Завершил плавание')\n        completePoolSwimMind(actor,root.world);","if(wasSwimming&&!actor.action&&actor.event==='Завершил плавание'){\n        completePoolSwimMind(actor,root.world);\n        if(wasManual&&(!Number.isFinite(actor.mind.poolRecallAt)||Math.floor(actor.mind.poolRecallAt/1440)<Math.floor(root.minutes/1440)))actor.mind.poolRecallAt=root.minutes;\n      }");
+ source=replaceOnce(source,"restorePoolFirstSwimAt(raw.otherSim,mira);","restorePoolFirstSwimAt(raw.otherSim,mira);\n  for(const [a,old] of [[root,raw],[mira,raw.otherSim]]){const t=old?.mind?.poolRecallAt;if(Number.isFinite(t)&&t>=0&&t<=root.minutes&&Number.isFinite(a.poolFirstSwimAt)&&t>=a.poolFirstSwimAt)a.mind.poolRecallAt=t;}");
+ const policy="function memoryOrder(actor,now){const order=residentOptionalDomainOrder(actor.personality),t=actor.mind?.poolRecallAt;return Number.isFinite(t)&&t>=0&&t<=now&&Number.isFinite(actor.poolFirstSwimAt)&&t>=actor.poolFirstSwimAt&&Math.pow(.5,(now-t)/(14*1440))>=.5&&preferenceAffinity(actor.personality,'games')===0&&preferenceAffinity(actor.personality,'gardening')===0&&order[0]==='garden'?['pool','garden','hobby']:order;}\n";
+ source=replaceOnce(source,"export function tryResidentOptionalActivity(root,id,admit){",policy+"export function tryResidentOptionalActivity(root,id,admit){");
+ source=replaceOnce(source,"for(const domain of residentOptionalDomainOrder(actor.personality)){","const order=memoryOrder(actor,root.minutes),memoryFirst=order[0]==='pool'&&residentOptionalDomainOrder(actor.personality)[0]==='garden';\n  for(const domain of order){");
+ source=replaceOnce(source,"if(plan&&admit(domain,plan))return domain;","if(plan&&admit(domain,plan,domain==='pool'&&memoryFirst?'memory-pool':null))return domain;");
+ writeFileSync(files[0],source);
+ writeFileSync(files[1],replaceOnce(reasons,"  'pool':'Есть свободное время и возможность поплавать.',","  'pool':'Есть свободное время и возможность поплавать.',\n  'memory-pool':'Приятный опыт плавания повлиял на выбор досуга.'"));
+ try{
+  const c=await import(files[0].href),reason=await import(files[1].href);
+  function train(r,automatic=false,cancel=false,tick=c.tickHousehold){
+   const p=beginPoolSwim(r,'alex',{poolId:'pool-1',actionId:'swim'});assert.ok(p);
+   p.action.automatic=automatic;r.position={...p.action.dryApproach};assert.ok(arrivePoolApproach(r,'alex'));
+   if(cancel)assert.ok(requestPoolExit(r,'alex','player'));
+   for(let i=0;i<180&&r.action;i++)tick(r,1);assert.equal(r.action,null);
+   return r;
+  }
+  let r=poolHome();setHouseholdAutonomy(r,false);train(r);
+  const stamp=r.mind.poolRecallAt;assert.ok(Number.isFinite(stamp));assert.ok(stamp>=r.poolFirstSwimAt);
+  let old=poolHome();setHouseholdAutonomy(old,false);train(old,false,false,tickHousehold);
+  assert.ok(Number.isFinite(old.poolFirstSwimAt));assert.equal(c.loadHousehold(copy(old)).mind.poolRecallAt,undefined);
+  for(const [automatic,cancel] of [[true,false],[false,true]]){
+   const x=poolHome();setHouseholdAutonomy(x,false);train(x,automatic,cancel);assert.equal(x.mind.poolRecallAt,undefined);
+  }
+  assert.equal(c.loadHousehold(copy(r)).mind.poolRecallAt,stamp);
+  const invalid=copy(r);invalid.mind.poolRecallAt=r.minutes+D;assert.equal(c.loadHousehold(invalid).mind.poolRecallAt,undefined);
+  let placed=null;for(const [x,z] of [[21,8],[19,5],[22,9],[19,11]]){const p=previewOutdoorFeatureEdit(r,{operation:'place',itemId:'garden.herb.mint',pose:{x,z,yaw:0}});if(p.ok){const tx=commitOutdoorFeatureEdit(r,p);if(tx.ok){placed=tx.root;break;}}}assert.ok(placed);r=placed;
+  const id=r.world.outdoors.features.find(f=>f.itemId==='garden.herb.mint').instanceId;
+  const approach=gardenApproach(r.world,id,r.position);assert.ok(approach);r.position={...approach.goal};r.personality=createProfile(['temperament.calm','habits.neat']);setHouseholdAutonomy(r,true);
+  function ready(at){const x=copy(r);x.minutes=at;x.otherSim.minutes=at;x.paused=false;x.autonomy.enabled=true;for(const a of [x,x.otherSim]){for(const k of Object.keys(a.needs))a.needs[k]=96;a.mind.mood={value:85,label:'Доволен'};a.mind.wish={id:'sofa',since:at,until:at+480};a.autonomy.nextAt=at;a.action=null;}const g=x.world.outdoors.gardens[id];g.hydratedUntil=at;g.evaluatedAt=at;g.progressWetMinutes=0;return x;}
+  function admit(x,domain,plan,code){
+   if(domain==='garden'){
+    if(x.action||!gardenActionAllowed(x,'alex',plan.instanceId,'water'))return false;
+    const a=gardenApproach(x.world,plan.instanceId,x.position);if(!a||!chooseAction(x,'garden',true))return false;
+    Object.assign(x.action,{targetInstanceId:plan.instanceId,gardenActionId:'water',gardenGoal:a.goal,gardenPlantedAt:x.world.outdoors.gardens[plan.instanceId].plantedAt});
+    assert.ok(recordResidentGardenStart(x,'alex',plan.instanceId));x.position={...a.goal};arrive(x);
+   }else if(domain==='pool'){
+    const p=beginPoolSwim(x,'alex',plan);if(!p)return false;p.action.automatic=true;assert.ok(recordResidentPoolStart(x,'alex'));x.position={...p.action.dryApproach};assert.ok(arrivePoolApproach(x,'alex'));
+   }else return false;
+   assert.ok(reason.rememberAutonomyReason(x,'alex',x.action,code||domain));return true;
+  }
+  let matched=null;
+  for(let day=1;day<=13&&!matched;day++)for(const minute of [540,720,900,1080]){
+   const base=ready(day*D+minute);
+   if(!residentGardenOpportunity(copy(base),'alex')||!residentPoolOpportunity(copy(base),'alex'))continue;
+   const control=copy(base),trial=copy(base);const a=tryResidentOptionalActivity(control,'alex',(d,p)=>admit(control,d,p));if(a!=='garden')continue;
+   const result=c.tryResidentOptionalActivity(trial,'alex',(d,p,code)=>admit(trial,d,p,code));assert.equal(result,'pool');
+   assert.equal(reason.currentAutonomyReason(trial,'alex',trial),'Приятный опыт плавания повлиял на выбор досуга.');
+   assert.equal(reason.currentAutonomyReason(trial,'mira',trial.otherSim),null);
+   assert.equal(reason.currentAutonomyReason(c.loadHousehold(copy(trial)),'alex',trial),null);
+   const wallet=trial.shop.credits;for(let i=0;i<180&&(control.action||trial.action);i++){if(control.action)tickHousehold(control,1);if(trial.action)c.tickHousehold(trial,1);}
+   assert.equal(control.action,null);assert.equal(trial.action,null);assert.ok(control.world.outdoors.gardens[id].lastWateredAt>base.minutes);
+   assert.equal(trial.event,'Завершил плавание');assert.equal(trial.mind.poolRecallAt,stamp,'auto completion cannot reinforce memory');
+   assert.equal(reason.currentAutonomyReason(trial,'alex',trial),null);assert.equal(trial.shop.credits,wallet);assert.equal(control.shop.credits,wallet);
+   matched={at:base.minutes,stamp,control:a,candidate:result,gardenCompleted:control.world.outdoors.gardens[id].lastWateredAt,swimCompleted:trial.minutes};
+   for(const mode of ['urgent','pause','fifo','no-proof','future','dislike','liked-garden']){
+    const x=copy(base);if(mode==='urgent')x.needs.hunger=5;if(mode==='pause')x.paused=true;if(mode==='fifo')assert.ok(enqueueAction(x.actionQueues,'alex',{type:'move',x:19,z:7}));if(mode==='no-proof')delete x.mind.poolRecallAt;if(mode==='future')x.mind.poolRecallAt=x.minutes+D;if(mode==='dislike')x.personality=createProfile(['temperament.calm','habits.neat'],{likes:[],dislikes:['games']});if(mode==='liked-garden')x.personality=createProfile(['temperament.calm','habits.neat'],{likes:['gardening'],dislikes:[]});
+    const calls=[];c.tryResidentOptionalActivity(x,'alex',(d,p,code)=>{calls.push([d,code]);return false;});assert.ok(calls.every(([,code])=>code!=='memory-pool'),mode);if(['urgent','pause','fifo'].includes(mode))assert.equal(calls.length,0,mode);
+   }
+   break;
+  }
+  assert.ok(matched,'no matched legal pair');console.log('LS04_R2_MATCH '+JSON.stringify(matched));
+  const later=ready(stamp+30*D);const codes=[];c.tryResidentOptionalActivity(later,'alex',(d,p,code)=>{codes.push(code);return false;});assert.ok(!codes.includes('memory-pool'));
+ }finally{for(const f of files)unlinkSync(f);}
+});
+test('R2: extra-resident actual career milestone remains owner-local after root v1 restore',()=>{
+ let r=newHousehold();const extra=(id,firstName)=>{const a=newGame();a.personality.name=firstName;return{id,identity:{firstName,lastName:'Ладный',lifeStage:'adult'},actor:a};};
+ r.population={schema:1,nextResidentSerial:5,residentsById:{resident_3:extra('resident_3','Вера'),resident_4:extra('resident_4','Игорь')},linksByResident:Object.fromEntries(actors.map((id,i)=>[id,{familyId:'family_'+(i+1),dwellingId:'dwelling_1'}])),kinship:[]};
+ r=loadHousehold(copy(r));r.careerSystem=hireCareer(r.careerSystem,'resident_3','city-services',r.minutes);assert.ok(recordBiographyCareer(r,'resident_3','hire'));
+ const a=r.careerSystem.byResident.resident_3,rule=careerPromotionRule(a.careerId,a.level);a.rankShifts=rule.shifts;a.workedShifts+=rule.shifts;a.performance=100;r.minutes+=D;r.otherSim.minutes=r.minutes;assert.ok(promoteCareer(r,'resident_3').ok);
+ assert.equal(personRows(r,'resident_3').length,2);assert.equal(personRows(r,'resident_4').length,0);assert.equal(personRows(r,'alex').length,0);
+ assert.deepEqual(personRows(loadHousehold(copy(r)),'resident_3'),personRows(r,'resident_3'));
+});
