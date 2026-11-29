@@ -291,10 +291,17 @@ function completeSocial(root,conversationScore=null){
     const memoryId=sportsTalk?'sports.chat':reconciled?'reconcile'
       :s.kind==='argue'?(id===s.initiator?'regret':'hurt'):'talk';
     const memory={id:memoryId,at:root.minutes,fulfilled:false};
-    impressions.push({id,resident,memory});
+    // The legacy directed view uses the event-specific intensity. Prepare
+    // the same bounded appraisal locally, without committing actor history
+    // before the graph receipt. The graph observes the existing directed views.
+    const appraisal={minutes:resident.minutes,personality:resident.personality,
+      mind:{memories:[...resident.mind.memories,memory].slice(-12),
+        emotions:[...(resident.mind.emotions||[])]}};
+    feelMemory(appraisal,memory);
+    impressions.push({resident,mind:appraisal.mind});
     // A completed shared interaction leaves two DIFFERENT impressions.
     // The old affinity meter remains a backwards-compatible shared record.
-    applySocialPerspective(getPerspective(root,id),memory,resident,root.minutes);
+    applySocialPerspective(getPerspective(root,id),memory,appraisal,root.minutes);
     resident.autonomy.nextAt=root.minutes+15;
     resident.event=sportsTalk?'Обсудили футбол':reconciled?'Удалось помириться'
       :s.kind==='talk'?'Приятно поговорили'
@@ -303,13 +310,12 @@ function completeSocial(root,conversationScore=null){
   const completed=recordPairCompletion(root,s,sportsTalk
     ?(s.kind==='talk'?'sports.discuss':'sports.disagree')
     :s.branchAction?.resultType||(s.conversation?'conversation.'+s.kind:s.kind));
-  for(const {resident,memory} of impressions){
+  for(const {resident,mind} of impressions){
     // The existing graph receipt is authoritative; a rejected graph write
     // must not be interpreted as a remembered personal event.
     if(completed){
-      resident.mind.memories.push(memory);
-      resident.mind.memories=resident.mind.memories.slice(-12);
-      feelMemory(resident,memory);
+      resident.mind.memories=mind.memories;
+      resident.mind.emotions=mind.emotions;
     }
     refreshMind(resident);
   }
