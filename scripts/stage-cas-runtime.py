@@ -13,6 +13,19 @@ def require(ok,why):
 def safe(n):
  p=pathlib.PurePosixPath(n)
  return n==p.as_posix() and not p.is_absolute() and '..' not in p.parts and '\\' not in n and (n in ROOT or n=='build/playcanvas.mjs' or n in {'licenses/'+x for x in LICENSES} or (len(p.parts)>1 and p.parts[0] in {'models','textures','runtime','i2'} and p.suffix in {'.png','.glb','.bin','.json','.casgz'}))
+def phase_runtime(stage):
+ # Original 159 files and manifest stay immutable. Generate only two
+ # application modules, after the release hashes and notices are verified.
+ def replace_exact(text,old,new):
+  require(text.count(old)==1,'G2 phase patch anchor '+old)
+  return text.replace(old,new,1)
+ seat=(stage/'world-g2-seat.mjs').read_text()
+ seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {g2SeatSourceTime} from '../src/a5-g2-phase.mjs';")
+ seat=replace_exact(seat,"time=(1-weight)*DURATION,layer=model.anim.baseLayer","time=g2SeatSourceTime(weight),layer=model.anim.baseLayer")
+ (stage/'world-g2-seat-phase.mjs').write_text(seat)
+ runtime=(stage/'world-g2-runtime.mjs').read_text()
+ runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs'")
+ (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
  with zipfile.ZipFile(archive) as z:
@@ -33,6 +46,7 @@ def restore(archive,dest,notices):
    for n in sorted(f):
     p=stage/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(n))
    (stage/'RELEASE-MANIFEST.json').write_bytes(raw)
+   phase_runtime(stage)
    stage.rename(dest)
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':

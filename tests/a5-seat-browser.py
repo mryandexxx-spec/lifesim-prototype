@@ -19,6 +19,7 @@ async def main():
      await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready')&&__A5World.distinctBones()===208",timeout=150000)
      async def row():return await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",f['id'])
      initial=await row();assert not initial['contactError'],initial['contactError']
+     await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;if(Number.isFinite(w)){if(w<1&&!trace.held)trace.entered=true;if(w===1)trace.held=true;if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
      await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
      await page.locator('#pause-btn').tap();await page.wait_for_function("()=>__A5World.snapshot().paused")
@@ -39,7 +40,10 @@ async def main():
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=100000)
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
-     reports.append({'key':f['key'],'clip':c['clip'],'native':True,'contact':True,'twoFeet':True,'pausedStable':True,'saveStable':True,'sameRecipeRecovered':True})
+     trace=await page.evaluate('()=>window.__seatPhaseTrace');print('G2 phase trace',f['key'],json.dumps(trace),flush=True)
+     assert not trace['errors'],trace
+     assert trace['entered'] and trace['held'] and trace['exited'],trace
+     reports.append({'key':f['key'],'clip':c['clip'],'phaseTrace':trace,'native':True,'contact':True,'twoFeet':True,'pausedStable':True,'saveStable':True,'sameRecipeRecovered':True})
      (out/'a5f2-seat.json').write_text(json.dumps(reports,indent=2));await ctx.close()
     if failures:raise AssertionError(json.dumps(failures))
    finally:await browser.close()
