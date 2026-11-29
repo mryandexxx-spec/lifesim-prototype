@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+import {getActor,tickHousehold,loadHousehold,furnitureAvailable} from '../src/household.js';
+import {furnitureActionApproach} from '../src/furniture-catalog.js';
+import {enqueueAction} from '../src/action-queue.js';
+import {cancelAdditionalResidentAction,validAdditionalAction,residentCollisionFree} from '../src/resident-activity-runtime.js';
+import {grillAvailable,grillApproach,grillBusy} from '../src/grill-r1.js';
+import {previewOutdoorFeatureEdit,commitOutdoorFeatureEdit} from '../src/outdoor-proposals.js';
+import {kitchenRecipe,preparedKitchenMeals} from '../src/kitchen.js';
+const id='resident_3';
+const clone=x=>JSON.parse(JSON.stringify(x));
+function home(){
+ let r=withPopulation();
+ r.world.furniture.instances.push(
+ {instanceId:'shop-prep-901',prefabId:'prep',itemDefinitionId:'prep.oak',x:9.2,z:1.5,yaw:0,location:'home'},
+ {instanceId:'shop-stove-902',prefabId:'stove',itemDefinitionId:'stove.copper',x:11.3,z:1.5,yaw:0,location:'home'});
+ return r;
+}
+function stage(root,actor,kind,goal,expected){
+ // Stage isolation: start at the genuine approach; native arrival still runs.
+ assert.ok(goal);
+ assert.ok(residentCollisionFree(root,id,goal));
+ actor.position={x:goal.x,z:goal.z};
+ tickHousehold(root,.1);
+ assert.equal(actor.action?.phase,'using');
+ assert.equal(actor.action[kind+'Stage'],expected);
+}
+test('F3B cook: real FIFO admission, phases, shared stock, save/reload, one batch',()=>{
+ let r=home(),a=getActor(r,id);
+ const stove='shop-stove-902',recipe='cook.soup',before=r.kitchen.pantry.vegetables;
+ const fridge=furnitureActionApproach(r.world,'fridge');
+ assert.ok(residentCollisionFree(r,id,fridge));a.position={...fridge};
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'object',actionId:'cook',targetInstanceId:stove,recipeId:recipe}));
+ tickHousehold(r,.1);
+ assert.equal(a.action?.cookStage,'toFridge');
+ assert.equal(furnitureAvailable(r,'fridge','alex'),false);
+ assert.equal(furnitureAvailable(r,'cook','mira',stove),false);
+ stage(r,a,'cook',fridge,'taking');tickHousehold(r,5);
+ assert.equal(a.action?.cookStage,'toPrep');
+ stage(r,a,'cook',furnitureActionApproach(r.world,'prep',a.action.prepInstanceId),'preparing');tickHousehold(r,8);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'cook',stove),'cooking');
+ tickHousehold(r,5);
+ assert.ok(a.skills.xpById.cooking>0);
+ r=loadHousehold(clone(r));a=getActor(r,id);
+ assert.equal(a.action?.cookStage,'cooking');
+ tickHousehold(r,kitchenRecipe(recipe).cookMinutes);
+ assert.equal(a.action?.cookStage,'toFridgeStore');
+ assert.equal(r.kitchen.pantry.vegetables,before);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'fridge'),'storing');
+ tickHousehold(r,6);
+ assert.equal(a.action,null);
+ assert.equal(r.kitchen.pantry.vegetables,before-2);
+ assert.equal(preparedKitchenMeals(r.kitchen).find(x=>x.recipeId===recipe)?.portions,3);
+ tickHousehold(r,10);
+ assert.equal(r.kitchen.pantry.vegetables,before-2);
+});
+test('F3B grill: placed grill, shared reservation, cancellation and no duplicate stock',()=>{
+ let r=home();
+ const proposed=previewOutdoorFeatureEdit(r,{operation:'place',itemId:'garden.grill',pose:{x:19,z:8,yaw:0}});
+ assert.ok(proposed.ok,proposed.reason);
+ const committed=commitOutdoorFeatureEdit(r,proposed);assert.ok(committed.ok,committed.reason);
+ r=committed.root;
+ const grill=r.world.outdoors.features.find(x=>x.itemId==='garden.grill').instanceId;
+ const a=getActor(r,id),goal=grillApproach(r.world,grill),before=r.kitchen.pantry.vegetables;
+ assert.ok(goal);a.position={...goal};
+ const command={type:'grill',instanceId:grill,recipeId:'grill.vegetables'};
+ assert.ok(enqueueAction(r.actionQueues,id,command));tickHousehold(r,.1);
+ assert.equal(a.action?.id,'grill');
+ assert.equal(grillAvailable(r,'alex',grill),false);
+ assert.equal(grillBusy(r,grill),true);
+ assert.equal(furnitureAvailable(r,'fridge','mira'),false);
+ stage(r,a,'grill',goal,'cooking');
+ assert.ok(cancelAdditionalResidentAction(r,id));
+ assert.equal(r.kitchen.pantry.vegetables,before);
+ assert.ok(enqueueAction(r.actionQueues,id,command));tickHousehold(r,.1);
+ stage(r,a,'grill',goal,'cooking');tickHousehold(r,30);
+ assert.equal(a.action?.grillStage,'toFridgeStore');
+ stage(r,a,'grill',furnitureActionApproach(r.world,'fridge'),'storing');tickHousehold(r,6);
+ assert.equal(a.action,null);
+ assert.equal(r.kitchen.pantry.vegetables,before-2);
+ assert.equal(preparedKitchenMeals(r.kitchen).find(x=>x.recipeId==='grill.vegetables')?.portions,3);
+});
+test('F3B cooking stages reject forged phase/recipe and use live game UI',()=>{
+ assert.equal(validAdditionalAction({id:'cook',phase:'using',elapsed:0,automatic:false,targetInstanceId:'x',prepInstanceId:'y',recipeId:'cook.soup',cookStage:'toFridge'}),false);
+ assert.equal(validAdditionalAction({id:'grill',phase:'using',elapsed:0,automatic:false,targetInstanceId:'out-1',recipeId:'cook.soup',grillStage:'cooking'}),false);
+ const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.ok(s.includes("recipePicker('Приготовить блюдо',KITCHEN_RECIPES"));
+ assert.ok(s.includes("recipePicker('Готовить на гриле',GRILL_RECIPES"));
+ assert.ok(s.includes("type:'grill',instanceId:grill?.instanceId,recipeId},id"));
+});

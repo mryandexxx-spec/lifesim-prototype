@@ -24,13 +24,21 @@ export function grillApproach(world,id){
   const p={x:round(item.x+Math.sin(a)*1.06),z:round(item.z-Math.cos(a)*1.06)};
   return isWalkable(p.x,p.z,world)?p:null;
 }
+function presentGrillActors(root){
+  const home=root?.population?.linksByResident?.alex?.dwellingId;
+  return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
+    .filter(([id,e])=>e?.id===id&&home&&root.population.linksByResident?.[id]?.dwellingId===home)
+    .map(([id,e])=>[id,e.actor])];
+}
 export function grillAvailable(root,residentId,instanceId){
   if(!grillApproach(root?.world,instanceId))return false;
-  const other=residentId==='alex'?root?.otherSim:root;
-  return !(other?.action?.id==='grill'&&other.action.targetInstanceId===instanceId);
+  return presentGrillActors(root).every(([id,a])=>id===residentId||
+    !(a?.action?.id==='grill'&&a.action.targetInstanceId===instanceId)&&
+    (!(id.startsWith('resident_')||String(residentId).startsWith('resident_'))||
+      !['cook','grill','fridge','dining','prep'].includes(a?.action?.id)));
 }
 export function grillBusy(root,instanceId){
-  return [root,root?.otherSim].some(actor=>actor?.action?.id==='grill'&&
+  return presentGrillActors(root).some(([,actor])=>actor?.action?.id==='grill'&&
     actor.action.targetInstanceId===instanceId)||
     Object.values(root?.actionQueues?.byResident||{}).some(list=>
       list?.some(task=>task.type==='grill'&&task.instanceId===instanceId));
