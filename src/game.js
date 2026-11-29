@@ -4898,6 +4898,7 @@ function boot() {
   const legacyCareGuards={alex:newWalkGuard(),mira:newWalkGuard()};
   const legacyCareOverflow=new Set();
   const autonomyWaitSeconds={alex:0,mira:0};
+  const automaticMealReceipts=[];
   restartAutonomyWait=(id=null)=>{
     if (id) autonomyWaitSeconds[id]=0;
     else for(const key of HOUSEHOLD_IDS) autonomyWaitSeconds[key]=0;
@@ -9356,7 +9357,13 @@ function boot() {
         const priorGardenCredits=game.shop.credits;
         const priorDeliveries=game.kitchen?.deliveries?.length||0;
         const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography;
-        const careerEvents=tickHousehold(game,.30)||[];
+        automaticMealReceipts.length=0;
+        const careerEvents=tickHousehold(game,.30,automaticMealReceipts)||[];
+        for(const id of automaticMealReceipts){
+          // Successful storage is already a completed step, not a new idle
+          // episode. Skip only the repeated real-time wait, not Utility or FIFO.
+          autonomyWaitSeconds[id]=AUTONOMY_WAIT_SECONDS;
+        }
         if((game.recurringTasks!==priorRecurringTasks||game.lifeAspirations!==priorAspirations||game.lifeBiography!==priorBiography)&&!careerEvents.length)save(true);
         if(priorDeliveries>(game.kitchen?.deliveries?.length||0)){
           // A paid order moved into the same physical fridge as cooked meals.
@@ -9745,7 +9752,8 @@ function boot() {
           autonomyWaitSeconds[residentId]=0;continue;
         }
         autonomyWaitSeconds[residentId]=advanceAutonomyWait(autonomyWaitSeconds[residentId],dt,resident);
-        if(!resident.action && autonomyWaitSeconds[residentId]>=AUTONOMY_WAIT_SECONDS){
+        if(!resident.action && autonomyWaitSeconds[residentId]>=AUTONOMY_WAIT_SECONDS&&
+          game.minutes>=resident.autonomy.nextAt){
           const socialIdea=autonomousSocialChoice(game,residentId);
           const startSoloHobby=hobby=>{
             if(!beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,

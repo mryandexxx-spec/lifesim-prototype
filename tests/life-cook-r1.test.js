@@ -254,7 +254,7 @@ function startMeal(h,plan,id='alex'){
   return chooseResidentAction(h,plan.actionId,true,id,plan.targetInstanceId,
     null,null,null,null,plan.recipeId);
 }
-function storeAutomaticMeal(h,plan){
+function storeAutomaticMeal(h,plan,receipts=null){
   assert.ok(startMeal(h,plan));
   for(const [stage,action,target,minutes] of [
     ['taking','fridge',undefined,5],['preparing','prep','cook-prep-1',8],
@@ -262,7 +262,7 @@ function storeAutomaticMeal(h,plan){
     ['storing','fridge',undefined,6]
   ]){
     h.position={...furnitureActionApproach(h.world,action,target)};
-    arrive(h);h.action.cookStage=stage;tickHousehold(h,minutes);
+    arrive(h);h.action.cookStage=stage;tickHousehold(h,minutes,receipts);
   }
 }
 test('LP09: prepared meal preferred, plan is read-only, no synthetic queue',()=>{
@@ -296,7 +296,9 @@ test('LP09: real cook stages commit one batch; fresh decision and preemptible me
   const h=mealHome(),wallet=h.shop.credits;
   const plan=residentMealSequence(h,'alex',residentAutonomousChoice(h,'alex'));
   assert.equal(plan?.actionId,'cook');
-  storeAutomaticMeal(h,plan);
+  const receipts=[];
+  storeAutomaticMeal(h,plan,receipts);
+  assert.deepEqual(receipts,['alex'],'only committed automatic batch emits a transient receipt');
   assert.equal(h.action,null,'storage must not create a manual dining action');
   assert.equal(preparedKitchenMeals(h.kitchen)[0].portions,3);
   assert.equal(h.shop.credits,wallet);
@@ -325,4 +327,26 @@ test('LP09: interrupting or invalidating a planned cook cannot mint servings',()
   for(const key of Object.keys(changed.kitchen.pantry))changed.kitchen.pantry[key]=0;
   assert.equal(startMeal(changed,stale),false);
   assert.equal(changed.action,null);
+});
+
+ test('LP09B: receipt is one-shot, not saved, and native admission still gates the next step',()=>{
+  const h=mealHome(),receipts=[];
+  storeAutomaticMeal(h,residentMealSequence(h,'alex','fridge'),receipts);
+  assert.deepEqual(receipts,['alex']);
+  assert.equal(Object.hasOwn(h,'automaticMealReceipts'),false);
+  assert.equal(residentAutonomousChoice(h,'alex'),null);
+  receipts.length=0;tickHousehold(h,8,receipts);
+  assert.deepEqual(receipts,[]);
+  assert.equal(residentAutonomousChoice(h,'alex'),'fridge');
+  h.needs.bladder=5;
+  assert.equal(residentAutonomousChoice(h,'alex'),'toilet');
+  assert.equal(residentMealSequence(h,'alex','toilet'),null);
+  enqueueAction(h.actionQueues,'alex',{type:'object',actionId:'toilet'});
+  assert.equal(residentAutonomousChoice(h,'alex'),null);
+  const canceled=mealHome(),none=[];
+  assert.ok(startMeal(canceled,residentMealSequence(canceled,'alex','fridge')));
+  enqueueAction(canceled.actionQueues,'alex',{type:'object',actionId:'toilet'});
+  preemptAutomaticForManual(canceled,'alex');tickHousehold(canceled,90,none);
+  assert.deepEqual(none,[]);
+  assert.equal(canceled.kitchen.prepared.length,0);
 });
