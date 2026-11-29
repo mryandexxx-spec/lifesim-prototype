@@ -6,7 +6,7 @@ import {restoreLifeBiography,recordBiographyArtwork,biographySkillBefore,recordB
 import { newGame, loadGame, tick, chooseAction, autonomousChoice, createCareContext, setAutonomyEnabled,ACTIONS,mirrorActionLabel } from './simulation.js';
 import {DEFAULT_CIVIL_DATE,createCalendar,restoreCalendar,gameDayIndex} from './calendar-core.js';
 import {syncRecurringTasks,restoreRecurringTasks,recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
-import {restoreLifeAspirations,recordAspirationArtwork} from './life-aspirations.js';
+import {restoreLifeAspirations,recordAspirationArtwork,aspirationHobbyMotive} from './life-aspirations.js';
 import {restoreEventRecords} from './calendar-events.js';
 import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
@@ -1474,7 +1474,7 @@ export function residentHobbyOpportunity(root,id='alex'){
   // Habits only order liked lanes; the existing capability checks still
   // select the first actually reachable, available, free activity.
   for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
-    preferenceAffinity(actor.personality,l.tag)>0),root.minutes)){
+    preferenceAffinity(actor.personality,l.tag)>0),root.minutes,aspirationHobbyMotive(root,id))){
     if(lane.actionId==='hobby'&&!canReadHobbyContent(actor.skills,lane.contentId))continue;
     // Never auto-produce saleable art or activate the optional market.
     if(lane.actionId==='paint'&&(!Object.hasOwn(root,'artMarket')||

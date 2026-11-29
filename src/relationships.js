@@ -1,4 +1,9 @@
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
+import {aspirationCompanyMotive} from './life-aspirations.js';
+import {autonomousChoice,createCareContext} from './simulation.js';
+import {residentUnavailableForHome} from './career-work.js';
+import {nextCareerShift} from './career-scheduler.js';
+import {pendingWorkIncident} from './career-incidents.js';
 /** Headless two-person social relationship simulation. */
 import { refreshMind } from './psychology.js';
 import {charismaSocialBonus} from './hobby-reading.js';
@@ -579,6 +584,24 @@ export function loadSocialAction(data,root) {
 /** Current scene adapter stays two-person; policy core handles N IDs.
  * No automatic invitation reserves or deletes a player's FIFO action here.
  */
+// The new motive may tip only genuine spare-time company. Do not modify the
+// existing social policy when care, recovery or a shift is pending for either.
+function companyMotiveAvailable(root,id){
+  if(!aspirationCompanyMotive(root,id)||root.phoneCalls?.active||root.additionalSocial)return false;
+  return [id,otherId(id)].every(who=>{
+    const a=get(root,who),c=root.careerSystem?.byResident?.[who];
+    if(!a||residentUnavailableForHome(root,who)||pendingWorkIncident(root,who)||
+      a.workRecovery?.until>root.minutes)return false;
+    if(c){
+      const upcoming=nextCareerShift(root.calendar,c,Math.max(0,root.minutes-.001));
+      if((upcoming&&upcoming.start-root.minutes<120)||
+        (c.currentShift&&c.currentShift.start-root.minutes<120))return false;
+    }
+    // A cooldown must not hide a legitimate need from the new discretionary motive.
+    return !autonomousChoice(createCareContext({...a,autonomy:{...a.autonomy,nextAt:0}},
+      {residentId:who,minutes:root.minutes,paused:root.paused,enabled:root.autonomy?.enabled}));
+  });
+}
 export function autonomousSocialChoice(root,id='alex') {
   if(!validId(id)||!root?.otherSim)return null;
   const idea=proposeAutonomousSocial({
@@ -589,6 +612,7 @@ export function autonomousSocialChoice(root,id='alex') {
     socialBusy:Boolean(root.socialAction),
     nextSocialAt:root.relationship?.nextSocialAt??Infinity,
     viewOverrides:root.relationship?.views??null,
+    companyMotive:companyMotiveAvailable(root,id),
     // Existing player-accepted behaviour: a genuinely remorseful actor may
     // initiate peace, but the wounded resident never has to propose it.
     reconcileTargetId:canReconcile(root)&&lastSocialMemory(get(root,id))?.id==='regret'

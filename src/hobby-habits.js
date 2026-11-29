@@ -98,14 +98,15 @@ export function restoreHobbyHabits(raw,id,now){
   return Object.keys(lastStartByTag).length?{schema:1,residentId:id,evidence,lastStartByTag,
     ...(Object.keys(routineSamples).length?{routineSamples}:{})}:null;
 }
-export function rankResidentHobbies(actor,id,candidates,now){
+export function rankResidentHobbies(actor,id,candidates,now,motiveTag=null){
   const history=restoreHobbyHabits(actor?.hobbyHabits,id,now);
-  if(!history?.routineSamples)return rankHobbyHabits(candidates,history?.evidence,now);
-  const formed=tag=>Object.hasOwn(history.evidence,tag)&&history.evidence[tag].length>=MIN_DAYS?1:0;
-  const fit=tag=>formed(tag)&&Object.hasOwn(history.routineSamples,tag)?routineFit(history.routineSamples[tag],now):0;
+  const formed=tag=>Object.hasOwn(history?.evidence||{},tag)&&history.evidence[tag].length>=MIN_DAYS?1:0;
+  const fit=tag=>formed(tag)&&Object.hasOwn(history?.routineSamples||{},tag)?routineFit(history.routineSamples[tag],now):0;
+  const motive=tag=>tag===motiveTag?1:0;
   return candidates.map((candidate,index)=>({candidate,index}))
     .sort((a,b)=>formed(b.candidate.tag)-formed(a.candidate.tag)||
-      fit(b.candidate.tag)-fit(a.candidate.tag)||a.index-b.index)
+      fit(b.candidate.tag)-fit(a.candidate.tag)||
+      motive(b.candidate.tag)-motive(a.candidate.tag)||a.index-b.index)
     .map(x=>x.candidate);
 }
 /** Only call from the native final completion branches, after their existing

@@ -5,6 +5,7 @@
  * use the same root clock, typed persistent FIFO and world A* geometry.
  */
 import {rankResidentHobbies,recordCompletedHobby} from './hobby-habits.js';
+import {aspirationHobbyMotive} from './life-aspirations.js';
 import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
@@ -846,7 +847,7 @@ export function startAdditionalResidentAutonomy(root,id){
     const lanes=[{tag:'books',plan:additionalReadingOpportunity},
       {tag:'music',plan:additionalMusicOpportunity},{tag:'drawing',plan:additionalPracticeOpportunity}];
     for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
-      preferenceAffinity(actor.personality,l.tag)>0),root.minutes)){
+      preferenceAffinity(actor.personality,l.tag)>0),root.minutes,aspirationHobbyMotive(root,id))){
       const hobby=lane.plan(root,id,actor);
       if(hobby)return Boolean(startPlannedObject(root,id,hobby,true));
     }
