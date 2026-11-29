@@ -58,3 +58,12 @@ test('R4 workflow selects extended browser only by named impact and Pages does n
  assert.ok(py.includes("cmd=cmd.replace('node scripts/ci-target.mjs','npm test')"));
  assert.ok(w.includes("github.event.label.name == 'ci:full-regression'"));
 });
+
+test('LP04 browser scope does not activate historical LP03 or CAS domain probes',()=>{
+ for(const file of ['src/hobby-habits.js','tests/lp-04-habits-browser.mjs']){
+  const p=planAffectedChanges([file]);assert.ok(p.domains.includes('lp04_habits')&&p.domains.includes('mobile'));
+  assert.equal(p.lp03_browser,false);assert.equal(p.cas_soak,false);
+ }
+ assert.ok(!planAffectedChanges(['src/kitchen.js']).domains.includes('lp04_habits'));
+ assert.ok(read('.github/workflows/ci-targeted.yml').includes('node tests/lp-04-habits-browser.mjs'));
+});

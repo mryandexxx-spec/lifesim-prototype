@@ -1,3 +1,4 @@
+import {restoreHobbyHabits,rankResidentHobbies,recordCompletedHobby} from './hobby-habits.js';
 import {restoreLifeBiography,recordBiographyArtwork,biographySkillBefore,recordBiographySkills} from './life-biography.js';
 /** Two-person household without importing PlayCanvas, DOM or browser APIs.
  * Legacy root fields remain Alex's exact v1 state; otherSim is an optional extension.
@@ -212,6 +213,10 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   if (!root.autonomy.enabled && mira.action?.automatic &&
       !(mira.action.id==='swim'&&mira.action.exitRequested)) mira.action=null;
   root.otherSim=mira;
+  for(const [id,actor,saved] of [['alex',root,raw],['mira',mira,raw.otherSim]]){
+    const habits=restoreHobbyHabits(saved?.hobbyHabits,id,root.minutes);
+    if(habits)actor.hobbyHabits=habits;
+  }
   root.sportsFan=restoreSportsFan(raw.sportsFan,root.minutes);
   mira.sportsFan=restoreSportsFan(raw.otherSim?.sportsFan,root.minutes);
   root.poolAutoRoutine=restorePoolAutoRoutine(raw.poolAutoRoutine,root.minutes);
@@ -1151,6 +1156,11 @@ export function tickHousehold(root,minutes) {
   advanceMusic(root,'mira',minutes);
   advancePainting(root,'alex',minutes);
   advancePainting(root,'mira',minutes);
+  const readyMusic=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
+    const actor=getActor(root,id);
+    return [id,actor.action?.id==='music'&&actor.activitySession?.phase==='ready'
+      ?{action:actor.action,session:actor.activitySession}:null];
+  }));
   // Capture only genuinely finished sessions: a canceled/removed station
   // never yields a work, even if the saved timer was nearly complete.
   const readyPaint=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
@@ -1302,12 +1312,16 @@ export function tickHousehold(root,minutes) {
   settlePantryDeliveries(root);
   settleHomeDeliveries(root);
   for(const id of HOUSEHOLD_IDS){
-    const actor=getActor(root,id),completed=readyPaint[id];
+    const actor=getActor(root,id),completed=readyPaint[id],music=readyMusic[id];
+    if(music&&!residentAwayAtWork(root,id)&&!actor.action)
+      recordCompletedHobby(actor,id,music.action,music.session,root.minutes);
     if(completed&&!actor.action&&actor.activitySession===completed.session){
       if(Object.hasOwn(root,'artMarket')){
         const result=projectArtCompletion(root,id);
         if(result.ok){
           root.artMarket=result.artMarket;actor.createdWorks=result.works;
+          if(!result.work&&!residentAwayAtWork(root,id))
+            recordCompletedHobby(actor,id,completed.action,completed.session,root.minutes);
           if(result.work){recordAspirationArtwork(root,id,result.work);recordBiographyArtwork(root,id,result.work);}
           recordTaskOutcome(root,id,'paint',completed.session.sessionId);
           actor.event=result.work?'Готова картина «'+HOBBY_CONTENT.entries[result.work.contentId].label+'»':'Практика живописи завершена';
@@ -1330,6 +1344,10 @@ export function tickHousehold(root,minutes) {
       readingStage(action)===stageBefore[id]){
       const progressed=advanceReadingJourney(action,minutes);
       if(progressed.done){
+        const shelf=furnitureActionApproach(root.world,'hobby',action.targetInstanceId);
+        if(shelf&&!residentAwayAtWork(root,id)&&
+          Math.hypot(actor.position.x-shelf.x,actor.position.z-shelf.z)<=.35)
+          recordCompletedHobby(actor,id,action,actor.activitySession,root.minutes);
         actor.action=null;actor.activitySession=null;
         actor.event='Книга возвращена в шкаф';
       }
@@ -1453,8 +1471,10 @@ export function residentHobbyOpportunity(root,id='alex'){
       contentId:MUSIC_CONTENT_IDS[dance?1:0]},
     {tag:'drawing',actionId:'paint',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0]}
   ];
-  for(const lane of lanes){
-    if(preferenceAffinity(actor.personality,lane.tag)<=0)continue;
+  // Habits only order liked lanes; the existing capability checks still
+  // select the first actually reachable, available, free activity.
+  for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
+    preferenceAffinity(actor.personality,l.tag)>0),root.minutes)){
     if(lane.actionId==='hobby'&&!canReadHobbyContent(actor.skills,lane.contentId))continue;
     // Never auto-produce saleable art or activate the optional market.
     if(lane.actionId==='paint'&&(!Object.hasOwn(root,'artMarket')||

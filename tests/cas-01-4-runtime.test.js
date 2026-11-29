@@ -744,10 +744,13 @@ function d2Arrival(root,id,metrics){
  a.position={...goal};
  if(act.id==='hobby')assert.ok(arriveReadingJourney(act));else arrive(a);
 }
-function d2Run(seed,tastes,arm){
+function d2Run(seed,tastes,arm,habit=null){
  let root=loadHousehold(clone(seed));
  const ids=residentIdsForSimulation(root),dt=10,start=root.minutes;
  assignD2Tastes(root,tastes);
+ if(habit)for(const id of habit.ids){
+   const a=getActor(root,id);a.personality=createProfile(['habits.neat','coordination.agile'],{likes:['books','music'],dislikes:[]});
+ }
  const metrics=Object.fromEntries(ids.map((id,i)=>{
    const taste=tastes[i];
    return [id,{taste,eligibleSamples:0,starts:{},completions:{},interrupted:{},criticalMinutes:{},
@@ -777,7 +780,8 @@ function d2Run(seed,tastes,arm){
      if(!lane||!s)continue;
      assert.equal(s.actorId,id,'session owner');
      assert.equal(a.action.automatic,true,'no manual hobby in workload');
-     assert.equal(lane.tag,m.taste,'unliked autonomous hobby');
+     if(habit?.ids.includes(id))assert.ok(['books','music'].includes(lane.tag),'unliked trained hobby');
+     else assert.equal(lane.tag,m.taste,'unliked autonomous hobby');
      if(!active.has(id)){
        assert.ok(!observed.has(s.sessionId),'duplicate session start');observed.add(s.sessionId);
        active.set(id,{session:s.sessionId,lane,used:false,stage:a.action.phase});
@@ -795,7 +799,8 @@ function d2Run(seed,tastes,arm){
    }
  }
  const checkpoints=[];
- for(let elapsed=0;elapsed<30*1440;elapsed+=dt){
+ const horizon=habit?7:30;
+ for(let elapsed=0;elapsed<horizon*1440;elapsed+=dt){
    // Matching owner-policy bill settlement, not a hobby intervention.
    if(elapsed%1440===0){
      const bill=householdBillView(root);if(bill.canPay){const r=payHouseholdBill(root);
@@ -867,11 +872,21 @@ function d2Run(seed,tastes,arm){
      assert.equal(root.socialGraph.nextSeq,priorSocialSeq);
      assert.deepEqual(root.careerSystem.settlementIds,saved.careerSystem.settlementIds);
      assert.deepEqual(residentIdsForSimulation(root),ids);
+     if(habit){
+       for(const id of ids){
+         const a=getActor(root,id),old=habit.earned[id];
+         if(old){
+           const expected=restoreHobbyHabits(old,id,root.minutes);
+           assert.deepEqual(restoreHobbyHabits(a.hobbyHabits,id,root.minutes),expected,id+' no unsolicited reinforcement');
+           if(day===7)assert.deepEqual(expected.evidence,{},id+' decay');
+         }else assert.equal(a.hobbyHabits,undefined,id+' untrained');
+       }
+     }
      if(day===7||day===30){const record=snapshot(day);checkpoints.push(record);
        console.log('LP03 D2 checkpoint '+JSON.stringify(record));}
    }
  }
- assert.equal(root.minutes,start+30*1440);
+ assert.equal(root.minutes,start+horizon*1440);
  return checkpoints;
 }
 for(const n of [2,4])test('LP03 D2 paired 7/30-day modeled workload '+n+' residents',()=>{
@@ -1060,4 +1075,186 @@ test('LP03 D6 qualified final-world opening completes liked extra practice and r
    assert.equal(xp,lane.xp);assert.equal(root.shop.credits,cash);
    assert.deepEqual(a.createdWorks??[],works);
  }
+});
+
+// LP04 B: actual manual completions on all existing native hobby lanes.
+import {restoreHobbyHabits} from '../src/hobby-habits.js';
+for(const lane of d1Lanes)test('LP04 B manual completion and reload '+lane.activity+' for every resident',()=>{
+ for(const id of ['alex','mira','resident_3','resident_4']){
+   const {seed,target}=d1Fixture(id.startsWith('resident_')?4:2,lane);
+   let root=loadHousehold(clone(seed)),actor=getActor(root,id);
+   // Suppress unrelated autonomous choices while exercising manual FIFO.
+   root.autonomy.enabled=false;
+   const content=lane.tag==='books'?READING_CONTENT_ID:lane.tag==='drawing'?PAINT_CONTENT_IDS[0]:MUSIC_CONTENT_IDS[lane.activity===MUSIC_DANCE_ACTIVITY_ID?1:0];
+   const cmd={type:'activity',activityId:lane.activity,contentId:content,targetInstanceId:target,
+     ...(lane.tag==='drawing'?{paintMode:'practice',paintExpectedPrice:0}:{})};
+   if(id.startsWith('resident_')){
+     assert.ok(enqueueAction(root.actionQueues,id,cmd));tickHousehold(root,.1);
+   }else assert.ok(chooseResidentAction(root,lane.action,false,id,target,lane.activity,content,
+     null,null,null,false,false,cmd.paintMode??null,cmd.paintExpectedPrice??null));
+   assert.equal(actor.action?.automatic,false,id+' admitted');
+   let used=false,reloaded=false;
+   for(let i=0;i<1200&&actor.action;i++){
+     if(!id.startsWith('resident_'))d1LegacyArrival(root,id);
+     tickHousehold(root,.25);
+     if(actor.action?.phase==='using'&&actor.activitySession?.elapsed>0){
+       used=true;
+       assert.equal(actor.hobbyHabits,undefined,id+' not completed');
+       if(!reloaded&&actor.activitySession.elapsed>=5){
+         root=loadHousehold(clone(root));actor=getActor(root,id);reloaded=true;
+       }
+     }
+   }
+   assert.ok(used&&reloaded,id+' actual use/reload');
+   assert.equal(actor.event,lane.event,id+' complete');
+   assert.equal(actor.activitySession,null);
+   assert.deepEqual(restoreHobbyHabits(actor.hobbyHabits,id,root.minutes)?.evidence,{[lane.tag]:[0]},id+' only completed day');
+   const after=loadHousehold(clone(root));
+   assert.deepEqual(getActor(after,id).hobbyHabits,actor.hobbyHabits,id+' restored');
+   for(const peer of residentIdsForSimulation(root).filter(x=>x!==id))
+     assert.equal(getActor(root,peer).hobbyHabits,undefined,peer+' isolated');
+   assert.equal(root.shop.credits,seed.shop.credits);
+ }
+});
+
+// Controlled repeated-day training. Each day starts from the same qualified
+// physical fixture, transfers only the actor's previously earned evidence,
+// and completes through the real executor. This is not a continuous 3-day soak.
+import {bothHobbies} from './lp-03-b3-fixture.mjs';
+function lp04TrainMusic(id){
+ const lane=d1Lanes[1],{seed,target}=d1Fixture(id.startsWith('resident_')?4:2,lane);
+ let earned;
+ for(let day=0;day<3;day++){
+   const raw=clone(seed);raw.minutes=480+1440*day;
+   raw.autonomy.enabled=false;
+   for(const who of residentIdsForSimulation(raw))getActor(raw,who).minutes=raw.minutes;
+   if(earned)getActor(raw,id).hobbyHabits=clone(earned);
+   const root=loadHousehold(raw),a=getActor(root,id);
+   if(id.startsWith('resident_')){
+     assert.ok(enqueueAction(root.actionQueues,id,{type:'activity',activityId:MUSIC_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:target}));
+     tickHousehold(root,.1);
+   }else assert.ok(chooseResidentAction(root,'music',false,id,target,MUSIC_ACTIVITY_ID,MUSIC_CONTENT_IDS[0]));
+   assert.equal(a.action?.automatic,false,id+' manual training admission');
+   for(let i=0;i<1200&&a.action;i++){
+     if(!id.startsWith('resident_'))d1LegacyArrival(root,id);
+     tickHousehold(root,.25);
+   }
+   assert.equal(a.event,lane.event,id+' day '+day+' native completion');
+   assert.deepEqual(a.hobbyHabits?.evidence,{music:Array.from({length:day+1},(_,i)=>i)});
+   earned=clone(a.hobbyHabits);
+ }
+ return earned;
+}
+test('LP04 B paired learned choice in same eligible world, all resident IDs and negative controls',()=>{
+ const seed2=bothHobbies().root,seed4=d2Seed(4);
+ // The comparison concerns hobbies, not shift phase. The no-career fixture
+ // remains identical in both arms and avoids advancing unrelated obligations.
+ seed4.careerSystem=clone(newHousehold().careerSystem);
+ for(const id of ['alex','mira','resident_3','resident_4']){
+   const earned=lp04TrainMusic(id);
+   const raw=clone(id.startsWith('resident_')?seed4:seed2);
+   raw.minutes=2*1440+600;raw.autonomy.enabled=true;
+   for(const who of residentIdsForSimulation(raw)){
+     const a=getActor(raw,who);a.minutes=raw.minutes;a.autonomy.enabled=true;
+     a.autonomy.nextAt=who===id?0:raw.minutes+1440;
+     a.mind.wish=null;a.mind.mood.value=80;
+     Object.assign(a.needs,{energy:90,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
+     a.personality=createProfile(['habits.neat','coordination.agile'],{likes:who===id?['books','music']:[],dislikes:[]});
+   }
+   const baseline=loadHousehold(clone(raw)),b=getActor(baseline,id);
+   b.mind.wish=null;b.mind.mood.value=80;
+   assert.ok(d1Start(baseline,id),id+' baseline legal admission');
+   assert.equal(b.action?.activityId,READING_ACTIVITY_ID,id+' baseline fixed order');
+   getActor(raw,id).hobbyHabits=earned;
+   const candidate=loadHousehold(clone(raw)),a=getActor(candidate,id);
+   a.mind.wish=null;a.mind.mood.value=80;
+   assert.ok(d1Start(candidate,id),id+' learned legal admission');
+   assert.equal(a.action?.activityId,MUSIC_ACTIVITY_ID,id+' habit changes actual selected lane');
+   assert.equal(a.action.automatic,true);
+   const before=clone(a.hobbyHabits);
+   for(let i=0;i<1200&&a.action;i++){
+     if(!id.startsWith('resident_'))d1LegacyArrival(candidate,id);
+     tickHousehold(candidate,.25);
+   }
+   assert.equal(a.event,'Слушать музыку — готово',id+' actual learned completion');
+   assert.deepEqual(a.hobbyHabits,before,id+' no self reinforcement');
+   for(const peer of residentIdsForSimulation(candidate).filter(x=>x!==id))
+     assert.equal(getActor(candidate,peer).hobbyHabits,undefined);
+   const dislike=loadHousehold(clone(raw)),d=getActor(dislike,id);
+   d.mind.wish=null;d.mind.mood.value=80;d.personality=createProfile(['habits.neat','coordination.agile'],{likes:['books'],dislikes:['music']});
+   assert.ok(d1Start(dislike,id));assert.equal(d.action?.activityId,READING_ACTIVITY_ID);
+   const urgent=loadHousehold(clone(raw)),u=getActor(urgent,id);
+   u.mind.wish=null;u.needs.hunger=10;
+   d1Start(urgent,id);assert.ok(!['music','hobby','paint'].includes(u.action?.id),id+' care veto');
+   const queued=loadHousehold(clone(raw)),q=getActor(queued,id);
+   q.mind.wish=null;q.mind.mood.value=80;
+   assert.ok(enqueueAction(queued.actionQueues,id,{type:'object',actionId:'fridge'}));
+   assert.equal(d1Start(queued,id),false,id+' FIFO veto');
+ }
+});
+
+import {storeMarketItem} from '../src/furniture-shop.js';
+test('LP04 C canceled or lost source after actual use does not grant habit',()=>{
+ for(const id of ['alex','mira','resident_3','resident_4']){
+   const {seed,target}=d1Fixture(id.startsWith('resident_')?4:2,d1Lanes[1]);
+   const root=loadHousehold(clone(seed)),a=getActor(root,id);
+   root.autonomy.enabled=false;
+   if(id.startsWith('resident_')){
+     assert.ok(enqueueAction(root.actionQueues,id,{type:'activity',activityId:MUSIC_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:target}));
+     tickHousehold(root,.1);
+   }else assert.ok(chooseResidentAction(root,'music',false,id,target,MUSIC_ACTIVITY_ID,MUSIC_CONTENT_IDS[0]));
+   for(let i=0;i<1200&&!(a.action?.phase==='using'&&a.activitySession?.elapsed>1);i++){
+     assert.ok(a.action,id+' active');
+     if(!id.startsWith('resident_'))d1LegacyArrival(root,id);
+     tickHousehold(root,.25);
+   }
+   assert.ok(a.activitySession?.elapsed>1,id+' actual exposure');
+   assert.equal(a.hobbyHabits,undefined);
+   // Fault-inject a source disappearing (normal editor rejects reserved items).
+   const removed=storeMarketItem(root.world.furniture,root.shop,target);assert.ok(removed.ok);
+   root.world.furniture=removed.world;root.shop=removed.shop;
+   tickHousehold(root,1);
+   assert.equal(a.action,null,id+' canceled on missing source');
+   assert.equal(a.activitySession,null);
+   assert.equal(a.hobbyHabits,undefined,id+' no receipt');
+   assert.equal(getActor(loadHousehold(clone(root)),id).hobbyHabits,undefined);
+ }
+});
+test('LP04 C seven continuous modeled days after training: decay, no self reinforcement, care and wallet',()=>{
+ const seed=d2Seed(4);
+ seed.minutes+=2*1440;
+ const earned={};
+ for(const id of ['alex','resident_3']){
+   earned[id]=lp04TrainMusic(id);
+   getActor(seed,id).hobbyHabits=clone(earned[id]);
+ }
+ for(const id of residentIdsForSimulation(seed))getActor(seed,id).minutes=seed.minutes;
+ const result=d2Run(seed,['music','books','music',null],'lp04-trained',{ids:['alex','resident_3'],earned});
+ assert.equal(result.length,1);assert.equal(result[0].day,7);
+ console.log('LP04 C seven-day modeled outcome '+JSON.stringify(result[0]));
+});
+
+// LP04 C R2: reproduce actual browser fixture restore, without post-load
+// mood/wish edits. The default sofa wish makes the old comparison ineligible.
+test('LP04 C restored mature wish blocks old browser fixture; satisfied wish qualifies both arms',()=>{
+ const {root}=bothHobbies();
+ root.minutes=2*1440+600;root.otherSim.minutes=root.minutes;
+ root.autonomy.enabled=true;root.autonomy.nextAt=0;root.otherSim.autonomy.nextAt=root.minutes+1440;
+ root.relationship.nextSocialAt=root.minutes+1440;
+ root.personality=createProfile(['habits.neat','coordination.agile'],{likes:['books','music'],dislikes:[]});
+ Object.assign(root.needs,{energy:100,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
+ root.mind.wish=null;
+ const old=loadHousehold(clone(root));
+ assert.equal(old.mind.wish?.id,'sofa');
+ assert.equal(residentAutonomousChoice(old,'alex'),'sofa');
+ assert.equal(residentHobbyOpportunity(old,'alex'),null);
+ root.mind.wish={id:'bed',since:root.minutes,until:root.minutes+480};
+ const a=loadHousehold(clone(root));
+ assert.equal(a.mind.wish.id,'bed');
+ assert.equal(residentAutonomousChoice(a,'alex'),null);
+ assert.equal(residentHobbyOpportunity(a,'alex')?.activityId,READING_ACTIVITY_ID);
+ const learned=lp04TrainMusic('alex');root.hobbyHabits=learned;
+ const b=loadHousehold(clone(root));
+ assert.equal(residentAutonomousChoice(b,'alex'),null);
+ assert.equal(residentHobbyOpportunity(b,'alex')?.activityId,MUSIC_ACTIVITY_ID);
 });

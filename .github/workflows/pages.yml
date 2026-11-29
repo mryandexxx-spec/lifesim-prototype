@@ -389,7 +389,7 @@ jobs:
           cp src/painting-gallery.js site/src/
           cp src/art-market.js site/src/
           cp src/painting-visual.js src/meshy-painting-runtime.js site/src/
-          cp src/hobby-reading.js site/src/
+          cp src/hobby-reading.js src/hobby-habits.js site/src/
           cp src/music-audio.js site/src/
           cp src/music-listening.js site/src/
           cp src/paired-hobby.js site/src/

@@ -4,6 +4,7 @@
  * Alex/Mira keep their established visual/social pipelines; additional actors
  * use the same root clock, typed persistent FIFO and world A* geometry.
  */
+import {rankResidentHobbies,recordCompletedHobby} from './hobby-habits.js';
 import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
@@ -842,8 +843,14 @@ export function startAdditionalResidentAutonomy(root,id){
   // No eligible need: do not repeatedly postpone a future need merely
   // because this resident is presently healthy and content.
   if(explanation.attempts.length===0){
-    const hobby=additionalReadingOpportunity(root,id,actor)||additionalMusicOpportunity(root,id,actor)||additionalPracticeOpportunity(root,id,actor);
-    return Boolean(hobby&&startPlannedObject(root,id,hobby,true));
+    const lanes=[{tag:'books',plan:additionalReadingOpportunity},
+      {tag:'music',plan:additionalMusicOpportunity},{tag:'drawing',plan:additionalPracticeOpportunity}];
+    for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
+      preferenceAffinity(actor.personality,l.tag)>0),root.minutes)){
+      const hobby=lane.plan(root,id,actor);
+      if(hobby)return Boolean(startPlannedObject(root,id,hobby,true));
+    }
+    return false;
   }
   // A bounded failure cooldown prevents tight frame retries if nothing
   // eligible is physically reachable, with no queue/money/need mutation.
@@ -916,15 +923,24 @@ export function tickAdditionalResidents(root,minutes){
     if(actor.action?.id==='paint'&&!advanceExtraPractice(root,id,actor,minutes)){actor.minutes=root.minutes;continue;}
     const practice=actor.action,stageBefore=readingStage(practice);
     const readyPractice=practice?.id==='paint'&&actor.activitySession?.phase==='ready'?actor.activitySession:null;
+    const readyMusic=practice?.id==='music'&&actor.activitySession?.phase==='ready'?actor.activitySession:null;
     const manualSpeech=practice?.id==='mirror'&&practice.mirrorPractice===true&&
       practice.automatic===false&&practice.phase==='using'&&practice.elapsed<MIRROR_SPEECH_DURATION;
     const leisure=captureTaskLeisure(root,actor);
     tick(actor,minutes,root.world);
     if(actor.action?.id==='hobby'&&actor.action.phase==='walking'&&readingStage(actor.action)===stageBefore){
       const progressed=advanceReadingJourney(actor.action,minutes);
-      if(progressed.done){actor.action=null;actor.activitySession=null;actor.event='Книга возвращена в шкаф';}
+      if(progressed.done){
+        const shelf=furnitureActionApproach(root.world,'hobby',actor.action.targetInstanceId);
+        if(shelf&&distance(actor.position,shelf)<=.35)
+          recordCompletedHobby(actor,id,actor.action,actor.activitySession,root.minutes);
+        actor.action=null;actor.activitySession=null;actor.event='Книга возвращена в шкаф';
+      }
     }
+    if(readyMusic&&!actor.action)
+      recordCompletedHobby(actor,id,practice,readyMusic,root.minutes);
     if(readyPractice&&!actor.action&&actor.activitySession===readyPractice){
+      recordCompletedHobby(actor,id,practice,readyPractice,root.minutes);
       // Practice is deliberately not a saleable work, order, or financial event.
       actor.event='Практика живописи завершена';
       recordTaskOutcome(root,id,'paint',readyPractice.sessionId);
