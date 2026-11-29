@@ -1,3 +1,4 @@
+import {restoreLifeStories,recordStoryDrawing} from './life-stories.js';
 import {careReason} from './autonomy-reason.js';
 import {restoreHobbyHabits,rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity} from './hobby-habits.js';
 import {restoreLifeBiography,recordBiographyArtwork,biographySkillBefore,recordBiographySkills} from './life-biography.js';
@@ -519,6 +520,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   }
   restoreLifeAspirations(root,raw.lifeAspirations);
   restoreLifeBiography(root,raw.lifeBiography);
+  restoreLifeStories(root,raw.lifeStories);
   restoreRecurringTasks(root,raw.recurringTasks);
   return root;
 }
@@ -1331,7 +1333,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
         if(result.ok){
           root.artMarket=result.artMarket;actor.createdWorks=result.works;
           if(!result.work&&!residentAwayAtWork(root,id))
-            recordCompletedHobby(actor,id,completed.action,completed.session,root.minutes);
+            recordCompletedHobby(actor,id,completed.action,completed.session,root.minutes,(tag,stamp)=>recordStoryDrawing(root,id,tag,stamp));
           if(result.work){recordAspirationArtwork(root,id,result.work);recordBiographyArtwork(root,id,result.work);}
           recordTaskOutcome(root,id,'paint',completed.session.sessionId);
           actor.event=result.work?'Готова картина «'+HOBBY_CONTENT.entries[result.work.contentId].label+'»':'Практика живописи завершена';
