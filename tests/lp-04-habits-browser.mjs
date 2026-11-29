@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
-import {newHousehold,loadHousehold,getActor} from '../src/household.js';
+import {newHousehold,loadHousehold,getActor,residentHobbyOpportunity,residentAutonomousChoice} from '../src/household.js';
+import {optionalResidentHobbyEligible,explainAdditionalResidentAutonomy,startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+import {autonomousSocialChoice} from '../src/relationships.js';
 import {newGame,SAVE_KEY} from '../src/simulation.js';
 import {nearestWalkable,findPath} from '../src/navigation.js';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
@@ -91,27 +93,58 @@ try{
  for(const id of ['alex','resident_3']){
    const baseline=id==='alex'?bothHobbies().root:d2Seed(4);
    baseline.careerSystem=structuredClone(newHousehold().careerSystem);
-   baseline.minutes=2*1440+600;baseline.paused=false;baseline.speed=3;baseline.autonomy.enabled=true;
+   baseline.minutes=2*1440+600;baseline.paused=false;baseline.speed=1;baseline.autonomy.enabled=true;
    baseline.relationship.nextSocialAt=baseline.minutes+1440;
    for(const who of id==='alex'?['alex','mira']:['alex','mira','resident_3','resident_4']){
      const a=getActor(baseline,who);a.minutes=baseline.minutes;a.autonomy.enabled=true;
-     a.autonomy.nextAt=who===id?0:baseline.minutes+1440;a.mind.wish=null;a.mind.mood.value=80;
-     Object.assign(a.needs,{energy:90,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
+     a.autonomy.nextAt=who===id?0:baseline.minutes+1440;
+     // Null does NOT mean no wish on restore: createMind supplies sofa,
+     // which is eligible at fun=65 after minute 540. Use a valid satisfied
+     // saved wish in both arms, without changing production priority.
+     a.mind.wish={id:'bed',since:baseline.minutes,until:baseline.minutes+480};
+     Object.assign(a.needs,{energy:100,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
      a.personality=profile(who===id?['books','music']:[]);
    }
    for(const learned of [false,true]){
      const initial=structuredClone(baseline);
      if(learned)getActor(initial,id).hobbyHabits={...structuredClone(trained),residentId:id};
      const expected=learned?'hobby.listen.music':'hobby.read.fiction';
+     // Qualify the exact restored fixture, rather than clearing wishes
+     // AFTER loading as in the older headless test. No browser mutation.
+     const preflight=loadHousehold(structuredClone(initial)),person=getActor(preflight,id);
+     assert.equal(person.mind.wish?.id,'bed',id+' restored satisfied wish');
+     assert.ok(optionalResidentHobbyEligible(preflight,id,person),id+' restored eligibility');
+     if(id==='alex'){
+       assert.equal(residentAutonomousChoice(preflight,id),null,id+' care');
+       assert.equal(autonomousSocialChoice(preflight,id),null,id+' social');
+       assert.equal(residentHobbyOpportunity(preflight,id)?.activityId,expected,id+' restored choice');
+     }else{
+       assert.equal(explainAdditionalResidentAutonomy(preflight,id).attempts.length,0);
+       assert.ok(startAdditionalResidentAutonomy(preflight,id),id+' restored admission');
+       assert.equal(person.action?.activityId,expected,id+' restored choice');
+     }
+     console.log('LP04 matched preflight '+JSON.stringify({id,learned,expected,wish:person.mind.wish,needs:person.needs}));
      const matched=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true});
      try{
        await matched.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:initial,tour:UI_TOUR_STORAGE_KEY});
        const p=await matched.newPage();p.on('pageerror',e=>report.errors.push(e.message));p.on('crash',()=>report.errors.push('renderer crashed'));
        await p.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
        await p.locator('#loading').waitFor({state:'hidden',timeout:65000});
-       await p.waitForFunction(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return a?.action?.automatic===true&&['hobby','music','paint'].includes(a.action.id);},{key:SAVE_KEY,id},{timeout:90000});
-       const actual=await p.evaluate(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s.population.residentsById[id].actor;return {activity:a.action?.activityId,session:a.activitySession,minutes:s.minutes,habits:a.hobbyHabits};},{key:SAVE_KEY,id});
-       report.choices.push({id,learned,expected,...actual});assert.equal(actual.activity,expected,id+' matched first choice');
+       // Capture ANY first actual action, not just hobby. A care veto
+       // should fail with its cause instead of silently consuming 90s.
+       try{
+         await p.waitForFunction(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return Boolean(a?.action||s?.socialAction);},{key:SAVE_KEY,id},{timeout:60000});
+       }catch(error){
+         const saved=await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+         const a=getActor(saved,id);
+         const diagnostic={id,learned,minutes:saved.minutes,needs:a?.needs,wish:a?.mind?.wish,mood:a?.mind?.mood,autonomy:a?.autonomy,paused:saved.paused,action:a?.action,social:saved.socialAction,eligible:optionalResidentHobbyEligible(saved,id,a),care:id==='alex'?residentAutonomousChoice(structuredClone(saved),id):explainAdditionalResidentAutonomy(saved,id),hobby:id==='alex'?residentHobbyOpportunity(saved,id):null};
+         report.choices.push({status:'timeout',...diagnostic});console.log('LP04 first choice timeout '+JSON.stringify(diagnostic));
+         await p.screenshot({path:dir+'/'+id+'-'+(learned?'learned':'baseline')+'-timeout.png'});
+         throw error;
+       }
+       const actual=await p.evaluate(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s.population.residentsById[id].actor;return {activity:a.action?.activityId,action:a.action,session:a.activitySession,minutes:s.minutes,habits:a.hobbyHabits,needs:a.needs,wish:a.mind?.wish,mood:a.mind?.mood,social:s.socialAction};},{key:SAVE_KEY,id});
+       report.choices.push({id,learned,expected,...actual});console.log('LP04 matched first actual action '+JSON.stringify(report.choices.at(-1)));
+       assert.equal(actual.activity,expected,id+' matched first choice');assert.equal(actual.action.automatic,true);
        assert.equal(actual.session.actorId,id);
        await p.screenshot({path:dir+'/'+id+'-'+(learned?'learned':'baseline')+'.png'});
      }finally{await matched.close();}

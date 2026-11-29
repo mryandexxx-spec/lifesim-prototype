@@ -1233,3 +1233,28 @@ test('LP04 C seven continuous modeled days after training: decay, no self reinfo
  assert.equal(result.length,1);assert.equal(result[0].day,7);
  console.log('LP04 C seven-day modeled outcome '+JSON.stringify(result[0]));
 });
+
+// LP04 C R2: reproduce actual browser fixture restore, without post-load
+// mood/wish edits. The default sofa wish makes the old comparison ineligible.
+test('LP04 C restored mature wish blocks old browser fixture; satisfied wish qualifies both arms',()=>{
+ const {root}=bothHobbies();
+ root.minutes=2*1440+600;root.otherSim.minutes=root.minutes;
+ root.autonomy.enabled=true;root.autonomy.nextAt=0;root.otherSim.autonomy.nextAt=root.minutes+1440;
+ root.relationship.nextSocialAt=root.minutes+1440;
+ root.personality=createProfile(['habits.neat','coordination.agile'],{likes:['books','music'],dislikes:[]});
+ Object.assign(root.needs,{energy:100,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
+ root.mind.wish=null;
+ const old=loadHousehold(clone(root));
+ assert.equal(old.mind.wish?.id,'sofa');
+ assert.equal(residentAutonomousChoice(old,'alex'),'sofa');
+ assert.equal(residentHobbyOpportunity(old,'alex'),null);
+ root.mind.wish={id:'bed',since:root.minutes,until:root.minutes+480};
+ const a=loadHousehold(clone(root));
+ assert.equal(a.mind.wish.id,'bed');
+ assert.equal(residentAutonomousChoice(a,'alex'),null);
+ assert.equal(residentHobbyOpportunity(a,'alex')?.activityId,READING_ACTIVITY_ID);
+ const learned=lp04TrainMusic('alex');root.hobbyHabits=learned;
+ const b=loadHousehold(clone(root));
+ assert.equal(residentAutonomousChoice(b,'alex'),null);
+ assert.equal(residentHobbyOpportunity(b,'alex')?.activityId,MUSIC_ACTIVITY_ID);
+});
