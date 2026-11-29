@@ -170,7 +170,13 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(source,/readV1Save\(localStorage,SAVE_KEY\)/,
     'root-v1 loads must use the protected storage boundary');
   const writes=[...source.matchAll(/writeV1Save\(localStorage,SAVE_KEY,/g)];
-  assert.equal(writes.length,5,'all five writers must use the guarded atomic v1 boundary');
+  assert.equal(writes.length,6,'all six writers must use the guarded atomic v1 boundary');
+  // CAS creation is an additional guarded writer, not a bypass of the original five.
+  const cas=source.slice(source.indexOf("  if(new URLSearchParams(location.search).get('cas')==='preview'){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(new URLSearchParams(location.search).get('cas')==='preview'){")));
+  assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
+    'CAS creation must guard both proposal and persistence before changing live state');
+  assert.match(cas,/if\(!result.ok\)return result;\s*\/\/[^\n]*\n\s*game.characterLibrary=result.root.characterLibrary;/,
+    'only successful persistence may publish the created profile');
   // PF-13: the fifth writer is short-circuit guarded and must persist before
   // the live world, wallet, history or placement progress can be advanced.
   const flower=source.slice(source.indexOf('// PF-13: persist each confirmed flower'),source.indexOf('outdoorTimeline=outdoorTimeline.slice',source.indexOf('// PF-13: persist each confirmed flower')));
@@ -178,6 +184,6 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
     'flower payment and placement must be fail-closed before publishing the committed root');
   assert.doesNotMatch(source,/localStorage\.setItem\(SAVE_KEY,/,
     'bypassing protected save writer risks corruption or quota loss');
-  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,4,
-    'four early-return guards plus the separately checked PF-13 short-circuit guard');
+  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,6,
+    'original four early-return guards plus two CAS guards; PF-13 separately checked');
 });
