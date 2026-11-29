@@ -6,6 +6,7 @@ import {residentHobbyAffinity} from './hobby-habits.js';
 import {pendingActions} from './action-queue.js';
 import {resolveActionFurniture} from './furniture-catalog.js';
 import {quoteArtSale} from './art-market.js';
+import {residentUnavailableForHome} from './career-work.js';
 const DAY=1440,AGE=7*DAY,LIMIT=64;
 const kinds=new Set(['intro','truce','drawing','sale']);
 const person=(r,id)=>id==='alex'?r:id==='mira'?r.otherSim:r.population?.residentsById?.[id]?.actor;
@@ -37,7 +38,7 @@ export function setOpportunitiesEnabled(r,enabled){
 }
 function idle(r,id){
  const a=person(r,id);
- return !!a&&!a.action&&!a.activitySession&&!r.socialAction&&!r.additionalSocial&&
+ return !!a&&!residentUnavailableForHome(r,id)&&!a.action&&!a.activitySession&&!r.socialAction&&!r.additionalSocial&&
  !pendingActions(r.actionQueues,id).length&&['hunger','energy','bladder','hygiene'].every(k=>Number.isFinite(a.needs?.[k])&&a.needs[k]>20);
 }
 const conflict=new Set(['argue','conversation.argue','rival.taunt']);
@@ -57,6 +58,9 @@ function socialOffers(r,ids,out){
  for(const actor of ids){
   if(!idle(r,actor))continue;
   const peers=addressedSocialPeers(r,actor).filter(p=>p.ready&&ids.includes(p.id)&&idle(r,p.id));
+  // The addressed runtime intentionally excludes the legacy pair; keep its native path.
+  const other=actor==='alex'?'mira':'alex';
+  if(legacy(actor)&&ids.includes(other)&&idle(r,other))peers.push({id:other,name:other==='alex'?'Алекс':'Мира'});
   for(const p of peers){
    const pair=getPair(r.socialGraph,actor,p.id),events=pair?.events||[];
    for(const kind of ['intro','truce']){
