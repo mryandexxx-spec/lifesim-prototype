@@ -69,12 +69,23 @@ try{
     const active=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
     assert.ok(active.phoneCalls.active,'real call state saved with the v1 root');
     assert.equal(active.shop.credits,first.shop.credits,'remote call has no price');
-    await page.waitForFunction(key=>{
-      const s=JSON.parse(localStorage.getItem(key)||'{}');
-      return s.phoneCalls?.receipts?.length===1;
-    },SAVE_KEY,{timeout:18000});
+    // The contract is eight GAME minutes, not eighteen wall-clock seconds.
+    // Software WebGL may advance the fixed-step simulation slowly on CI.
+    const call=active.phoneCalls.active;
+    try{
+      await page.waitForFunction(({key,id,endAt})=>{
+        const s=JSON.parse(localStorage.getItem(key)||'{}'),p=s.phoneCalls;
+        return p?.receipts?.some(r=>r.id===id)||
+          (p&&p.active?.id!==id)||s.minutes>endAt+1;
+      },{key:SAVE_KEY,id:call.id,endAt:call.endAt},{timeout:90000});
+    }catch(error){
+      const last=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)||'{}'),SAVE_KEY);
+      throw new Error('Call did not settle: '+JSON.stringify({viewport:width+'x'+height,minutes:last.minutes,paused:last.paused,speed:last.speed,phoneCalls:last.phoneCalls,errors}),{cause:error});
+    }
     const completed=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
-    assert.equal(completed.phoneCalls.receipts.length,1);
+    assert.equal(completed.phoneCalls.receipts.length,1,'call must settle exactly once, not cancel or miss deadline: '+JSON.stringify({minutes:completed.minutes,phoneCalls:completed.phoneCalls}));
+    assert.equal(completed.phoneCalls.receipts[0].id,call.id);
+    assert.ok(completed.phoneCalls.receipts[0].at>=call.endAt&&completed.phoneCalls.receipts[0].at<=call.endAt+0.31,'native call game-time deadline');
     assert.equal(completed.phoneCalls.active,null);
     assert.equal(completed.shop.credits,first.shop.credits);
     assert.ok(completed.relationship.affinity>first.relationship.affinity);
