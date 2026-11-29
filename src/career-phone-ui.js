@@ -1,3 +1,4 @@
+import {recordChainTermination} from './life-chains.js';
 /** W1-B.2a — accessible touch-first in-game smartphone and authentic job feed.
  * It is presentation only: game state changes solely through explicit contract actions.
  */
@@ -718,7 +719,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       if(!window.confirm('Расторгнуть договор с '+career.title+'?'))return;
       const result=leaveCareer(getRoot(),who);
       if(!result.ok){notify(result.reason);return;}
-      setCareerSystem(result.careerSystem);save(true);notify('Договор расторгнут');
+      setCareerSystem(result.careerSystem);recordChainTermination(getRoot(),who,result.archived);save(true);notify('Договор расторгнут');
       view='list';chosen=null;render();
     },'career-phone-secondary'));
   }
