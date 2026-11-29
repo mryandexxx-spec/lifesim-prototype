@@ -12,7 +12,9 @@ import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,rankEligibleCare,auton
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
-import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP} from './furniture-interactions.js';
+import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
+import {settlePhysicalDishWash} from './kitchen.js';
+import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
 import {getActivityDefinition,activityFitsItem} from './activity-registry.js';
 import {getObjectItem} from './object-definition-registry.js';
@@ -35,7 +37,7 @@ import {newQueuedHeadGuard,resetQueuedHeadGuard,inspectQueuedHead,
   from './qsk-07-fairness.js';
 
 export const ADDITIONAL_OBJECT_ACTIONS=Object.freeze([
-  'bed','sofa','fridge','shower','toilet','seat','tv','mirror','dresser','wardrobe'
+  'bed','sofa','fridge','shower','toilet','seat','tv','mirror','dresser','wardrobe','lamp','prep','wash'
 ]);
 // CAS-01.5: only core, physically verified self-care runs autonomously.
 // The remaining objects stay manual; career, social, food inventory and hobbies
@@ -130,6 +132,7 @@ function additionalHeadBlockReason(root,id,command){
   const item=resolveActionFurniture(root.world,command.actionId,
     command.targetInstanceId||null);
   if(!item)return 'missing-target';
+  if(command.actionId==='wash'&&!(root.kitchen?.dirtyDishes>0))return 'resource-busy';
   const slot=command.actionId==='bed'?chosenAdditionalBedSlot(root,id,item.instanceId):null;
   if(command.actionId==='bed'&&!slot)return 'resource-busy';
   if(!furnitureFree(root,id,command.actionId,item.instanceId,slot))
@@ -446,7 +449,7 @@ function prepareCommand(root,id,command,{automatic=false}={}){
     return null; // later CAS-01.5 handles social, hobbies, career and advanced objects
   const item=resolveActionFurniture(root.world,command.actionId,
     command.targetInstanceId||null);
-  if(!item)return null;
+  if(!item||command.actionId==='wash'&&!(root.kitchen?.dirtyDishes>0))return null;
   const slot=command.actionId==='bed'
     ?chosenAdditionalBedSlot(root,id,item.instanceId,{avoidOccupiedApproach:automatic}):null;
   if(command.actionId==='bed'&&!slot)return null;
@@ -933,8 +936,14 @@ export function tickAdditionalResidents(root,minutes){
     const readyMusic=practice?.id==='music'&&actor.activitySession?.phase==='ready'?actor.activitySession:null;
     const manualSpeech=practice?.id==='mirror'&&practice.mirrorPractice===true&&
       practice.automatic===false&&practice.phase==='using'&&practice.elapsed<MIRROR_SPEECH_DURATION;
+    // Use the same native one-shot lamp receipt and secondary object effects
+    // as the original residents. No renderer or independent wallet writes.
+    switchLampAtArrival(root.world,actor);
+    const objectUse=captureObjectUse(actor);
     const leisure=captureTaskLeisure(root,actor);
     tick(actor,minutes,root.world);
+    if(practice?.id==='wash')settlePhysicalDishWash(root,actor,practice,ACTIONS.wash);
+    settleObjectUseStep({world:root.world,actor,before:objectUse});
     if(actor.action?.id==='hobby'&&actor.action.phase==='walking'&&readingStage(actor.action)===stageBefore){
       const progressed=advanceReadingJourney(actor.action,minutes);
       if(progressed.done){
