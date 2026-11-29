@@ -961,7 +961,7 @@ jobs:
         run: |
           required=false
           if test -f tests/a5-world-browser.py && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
-            if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/a5-admission.mjs src/appearance-recipe.mjs src/cas-create-ui.js src/character-library.js src/resident-population.js scripts/stage-cas-runtime.py 'tests/a5-*' licenses/cas-a5 .github/workflows/cas-a5-world.yml; then
+            if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/a5-admission.mjs src/a5-seat-contract.mjs src/a5-seat-contact.mjs src/appearance-recipe.mjs src/cas-create-ui.js src/character-library.js src/resident-population.js scripts/stage-cas-runtime.py 'tests/a5-*' licenses/cas-a5 .github/workflows/cas-a5-world.yml; then
               required=true
             fi
           fi
