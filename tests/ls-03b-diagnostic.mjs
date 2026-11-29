@@ -120,13 +120,13 @@ test('native social graph receipts on two and four identities, actual friendship
  for(const residents of [ids.slice(0,2),ids]){
   const g=newSocialGraph(residents);const events=[];
   for(let i=0;i<residents.length;i+=2){
-   const actor=residents[i],peer=residents[i+1];let at=0;
+   const actor=residents[i],peer=residents[i+1];let at=i*100000;
    for(const type of ['introduced','talk','conversation.talk','talk','conversation.talk','talk','conversation.talk','talk']){
     at+=DAY;const before=getPair(g,actor,peer)?.friendship??'none';
     const receipt=applySocialEvent(g,{type,actorId:actor,targetId:peer,at});assert.ok(receipt);
     const after=getPair(g,actor,peer).friendship;
     const kind=type==='introduced'?'intro':before==='none'&&after!=='none'?'friendship':'talk';
-    events.push(event(receipt.seq,'friend',kind,{actor,peer,at:at+i*100000,context:'pair'}));
+    events.push(event(receipt.seq,'friend',kind,{actor,peer,at:receipt.at,context:'pair'}));
    }
   }
   const s=replay(events);assert.equal(s.done.length,residents.length/2);assert.ok(s.done.every(t=>t.phase==='done'));assert.deepEqual(restore(clone(s)),s);
