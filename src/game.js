@@ -2464,6 +2464,9 @@ function togglePause(){
   if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||furnishMode)return;
   if(buildMode||outdoorMode)return;
   game.paused = !game.paused;
+  // Commit the paused snapshot synchronously before any periodic autosave.
+  // A paused session must not leave the last running state on disk.
+  if(game.paused)save(true);
   renderPauseButton();
   toast(game.paused ? 'Симуляция на паузе' : 'Время снова идёт');
 }

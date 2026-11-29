@@ -34,6 +34,8 @@ async def main():
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
      assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
      before=await page.evaluate("()=>JSON.stringify(__A5World.snapshot())");saved=await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])
+     # A pause must persist the actual frozen root, not merely leave stale bytes stable.
+     assert json.loads(saved)==json.loads(before), 'paused live state must already be persisted'
      await page.wait_for_timeout(350);again=(await row())['contact']
      assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
