@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold,tickHousehold,setHouseholdAutonomy,residentOptionalDomainOrder,tryResidentOptionalActivity,residentGardenOpportunity,residentPoolOpportunity} from '../src/household.js';
 import {newSocialGraph,applySocialEvent,getPair,episodeContext,restoreSocialGraph} from '../src/social-graph.js';
 import {episodesFor} from '../src/social-episodes.js';
@@ -99,4 +100,17 @@ test('one optional number per resident; no new archive, no repeated same-day rei
  assert.equal(memoryProfile(r,'alex').active,true);assert.equal(memoryProfile(r,'mira').active,false);
  assert.equal(recallContext(r,'alex','leisure','pool').length,1);assert.equal(recallContext(r,'mira','leisure','pool').length,0);
  assert.ok(Buffer.byteLength(JSON.stringify({poolRecallAt:r.mind.poolRecallAt}))<64);
+});
+
+test('LS04 scene integration passes memory reason only after actual native pool admission',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const start=source.indexOf('tryResidentOptionalActivity(game,residentId,(domain,opportunity,memoryReason)=>{');
+ assert.ok(start>=0);
+ const end=source.indexOf('return startSoloHobby(opportunity);',start);
+ assert.ok(end>start);
+ const dispatch=source.slice(start,end);
+ assert.match(dispatch,/beginGardenAction\(residentId,opportunity\.instanceId,'water',false,true\)/);
+ assert.match(dispatch,/if\(started\)\{remember\('garden'\);save\(true\);\}/);
+ assert.match(dispatch,/const plan=beginPoolSwim\(game,residentId,opportunity\);\s*if\(!plan\)return false;\s*plan\.action\.automatic=true;/);
+ assert.match(dispatch,/recordResidentPoolStart\(game,residentId\);\s*remember\(memoryReason\|\|'pool'\);\s*restartAutonomyWait\(residentId\);save\(true\);/);
 });
