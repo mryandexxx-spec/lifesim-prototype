@@ -1,4 +1,5 @@
 import {rememberAutonomyReason,currentAutonomyReason} from './autonomy-reason.js';
+import {residentHobbyReason,acquiredHobbyInterests,removeAcquiredHobby} from './hobby-habits.js';
 import {compatibleFurnitureProduct} from './furniture-products.js';
 import {recordBiographySale,recordBiographyDisplay,recordBiographyHome,biographyFactKeys,BIOGRAPHY_DEFINITIONS} from './life-biography.js';
 import {renderBiography} from './life-biography-ui.js';
@@ -859,6 +860,32 @@ document.addEventListener('keydown',event=>{
 
 // H4 — read-only projection of saved personal XP into an accessible tab.
 let mindTab='overview',skillProfileKey='',mindInspectResident=game.selectedSim;
+// LP11: owner-scoped display, re-render only when the actual interest list changes.
+function renderLearnedInterests(container,id){
+ const actor=getActor(game,id),rows=acquiredHobbyInterests(actor,id,game.minutes);
+ const key=JSON.stringify([id,rows]);
+ if(container.dataset.interestKey===key)return;
+ container.dataset.interestKey=key;container.hidden=!rows.length;
+ container.replaceChildren();
+ if(!rows.length)return;
+ const title=document.createElement('span');title.className='eyebrow';title.textContent='НОВЫЕ УВЛЕЧЕНИЯ';
+ container.append(title);
+ for(const row of rows){
+   const button=document.createElement('button');button.type='button';
+   button.textContent=row.label+' · убрать';button.setAttribute('aria-label','Убрать приобретённое увлечение: '+row.label);
+   button.addEventListener('click',()=>{
+     if(dialogueNeedsDecision(game)||!canWriteGameSave()||
+       (container.id==='mind-learned-interests'?mindInspectResident!==id:activeHudResident()!==id))return;
+     const actor=getActor(game,id);
+     if(!actor)return;
+     const before=actor.hobbyHabits;
+     if(!removeAcquiredHobby(actor,id,row.tag,game.minutes))return;
+     if(!save(true)){actor.hobbyHabits=before;return;}
+     renderLearnedInterests(container,id);
+   });
+   container.append(button);
+ }
+}
 function renderMindIdentity(){
  const actor=getActor(game,mindInspectResident),id=mindInspectResident;
  renderPersonalAspiration($('mind-aspiration-card'),id);
@@ -875,6 +902,7 @@ function renderMindIdentity(){
  $('mind-preferences-label').textContent=
   (likes.length?'Любит: '+likes.join(', '):'')+
   (dislikes.length?' · Не любит: '+dislikes.join(', '):'');
+ renderLearnedInterests($('mind-learned-interests'),id);
 }
 for(const id of HOUSEHOLD_IDS)$('mind-view-'+id).addEventListener('click',()=>{
  if(dialogueNeedsDecision(game))return;
@@ -2439,6 +2467,8 @@ function updateCareerHud(){
 }
 const residentSwitch=$('dashboard').querySelector('.resident-switch');
 const casDetails=document.createElement('section');
+const extraLearnedInterests=document.createElement('div');extraLearnedInterests.id='extra-learned-interests';extraLearnedInterests.className='mind-preferences';
+const extraLearnedReason=document.createElement('p');extraLearnedReason.className='cas-detail-job';
 const extraAspirationCards=document.createElement('div');extraAspirationCards.id='extra-aspiration-card';
 const extraBiography=document.createElement('details');extraBiography.className='gc-task-details';
 const extraBiographySummary=document.createElement('summary');extraBiographySummary.textContent='Биография';
@@ -2503,6 +2533,10 @@ function renderCasDetails(force=false){
  const id=activeHudResident(),row=residentRoster(game,id).find(x=>x.id===id);
  casDetails.hidden=!row||row.legacy;
  if(casDetails.hidden){lastCasDetailsKey='';return;}
+ renderLearnedInterests(extraLearnedInterests,id);
+ const reason=currentAutonomyReason(game,id,getActor(game,id));
+ extraLearnedReason.hidden=!reason||!reason.endsWith('новым увлечением.');
+ extraLearnedReason.textContent=extraLearnedReason.hidden?'':reason;
  renderPersonalAspiration(extraAspirationCards,id);
  renderBiography(extraBiographyBody,game,id);
  renderPersonalTaskCards(extraTaskCards,id);
@@ -2681,7 +2715,7 @@ function renderCasDetails(force=false){
    });
    item.append(label,retry,remove);list.append(item);
  }
- casDetails.replaceChildren(heading,job,extraAspirationCards,extraTaskDetails,extraBiography,actions,list);
+ casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,actions,list);
 }
 function updateResidentPicker(){
  const rows=residentRoster(game,hudResidentId);
@@ -9798,7 +9832,7 @@ function boot() {
             if(!beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
                 hobby.activityId,hobby.contentId,null,null,false,false,
                 hobby.paintMode??null,hobby.paintExpectedPrice??null))return false;
-            remember(({hobby:'liked-books',music:'liked-music',paint:'liked-drawing'})[hobby.actionId]);
+            remember(residentHobbyReason(resident,residentId,({hobby:'books',music:'music',paint:'drawing'})[hobby.actionId],game.minutes));
             toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
             save(true);
             return true;
@@ -10890,7 +10924,10 @@ function boot() {
         (readingActor.action?.id==='hobby'&&readingActor.action.phase==='using'?' · 📖 читает':'');
       if(!$('reading-content-field').hidden)updateReadingContentChoice();
       renderSkillsTab(false);
-      if(!$('mind-panel').hidden&&mindTab==='overview')renderPersonalAspiration($('mind-aspiration-card'),mindInspectResident);
+      if(!$('mind-panel').hidden&&mindTab==='overview'){
+         renderLearnedInterests($('mind-learned-interests'),mindInspectResident);
+         renderPersonalAspiration($('mind-aspiration-card'),mindInspectResident);
+       }
       if(!$('mind-panel').hidden&&mindTab==='biography')renderBiography($('mind-biography-tab'),game,mindInspectResident);
       const relation=game.relationship;
       $('relationship-value').textContent=Math.round(relation.affinity)+'/100';

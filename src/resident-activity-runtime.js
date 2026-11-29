@@ -5,7 +5,7 @@ import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
  * Alex/Mira keep their established visual/social pipelines; additional actors
  * use the same root clock, typed persistent FIFO and world A* geometry.
  */
-import {rankResidentHobbies,recordCompletedHobby} from './hobby-habits.js';
+import {rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity,residentHobbyReason} from './hobby-habits.js';
 import {aspirationHobbyMotive} from './life-aspirations.js';
 import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,rankEligibleCare,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
@@ -18,7 +18,6 @@ import {getObjectItem} from './object-definition-registry.js';
 import {legacyObjectRegistry} from './object-legacy-adapter.js';
 import {createActivitySession,restoreActivitySession,arriveActivitySession,advanceActivitySession} from './activity-session.js';
 import {musicListeningSpots,validMusicListeningSpot} from './music-listening.js';
-import {preferenceAffinity} from './trait-catalog.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,canPaintContent} from './painting.js';
 import {artAdmissionQuote} from './art-market.js';
 import {nextCareerShift} from './career-scheduler.js';
@@ -807,7 +806,7 @@ export function optionalResidentHobbyEligible(root,id,actor){
     paused:root.paused,enabled:root.autonomy.enabled}));
 }
 function additionalPracticeOpportunity(root,id,actor){
-  if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'drawing')<=0)return null;
+  if(!optionalResidentHobbyEligible(root,id,actor)||residentHobbyAffinity(actor,id,'drawing',root.minutes)<=0)return null;
   for(const entry of root.world?.furniture?.instances||[]){
     const plan=preparePractice(root,id,{type:'activity',activityId:PAINT_ACTIVITY_ID,
       contentId:PAINT_CONTENT_IDS[0],targetInstanceId:entry.instanceId,paintMode:'practice',paintExpectedPrice:0});
@@ -816,7 +815,7 @@ function additionalPracticeOpportunity(root,id,actor){
   return null;
 }
 function additionalReadingOpportunity(root,id,actor){
-  if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'books')<=0)return null;
+  if(!optionalResidentHobbyEligible(root,id,actor)||residentHobbyAffinity(actor,id,'books',root.minutes)<=0)return null;
   for(const entry of root.world?.furniture?.instances||[]){
     const plan=prepareReading(root,id,{type:'activity',activityId:READING_ACTIVITY_ID,
       contentId:READING_CONTENT_ID,targetInstanceId:entry.instanceId});
@@ -825,7 +824,7 @@ function additionalReadingOpportunity(root,id,actor){
   return null;
 }
 function additionalMusicOpportunity(root,id,actor){
-  if(!optionalResidentHobbyEligible(root,id,actor)||preferenceAffinity(actor.personality,'music')<=0)return null;
+  if(!optionalResidentHobbyEligible(root,id,actor)||residentHobbyAffinity(actor,id,'music',root.minutes)<=0)return null;
   const dance=actor.needs.energy>=85&&actor.needs.fun<=60;
   for(const entry of root.world?.furniture?.instances||[]){
     const plan=prepareMusic(root,id,{type:'activity',activityId:dance?MUSIC_DANCE_ACTIVITY_ID:MUSIC_ACTIVITY_ID,
@@ -849,11 +848,11 @@ export function startAdditionalResidentAutonomy(root,id){
     const lanes=[{tag:'books',plan:additionalReadingOpportunity},
       {tag:'music',plan:additionalMusicOpportunity},{tag:'drawing',plan:additionalPracticeOpportunity}];
     for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
-      preferenceAffinity(actor.personality,l.tag)>0),root.minutes,aspirationHobbyMotive(root,id))){
+      residentHobbyAffinity(actor,id,l.tag,root.minutes)>0),root.minutes,aspirationHobbyMotive(root,id))){
       const hobby=lane.plan(root,id,actor);
       if(hobby){
         const started=Boolean(startPlannedObject(root,id,hobby,true));
-        if(started)rememberAutonomyReason(root,id,actor.action,'liked-'+lane.tag);
+        if(started)rememberAutonomyReason(root,id,actor.action,residentHobbyReason(actor,id,lane.tag,root.minutes));
         return started;
       }
     }

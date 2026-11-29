@@ -1,5 +1,5 @@
 import {careReason} from './autonomy-reason.js';
-import {restoreHobbyHabits,rankResidentHobbies,recordCompletedHobby} from './hobby-habits.js';
+import {restoreHobbyHabits,rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity} from './hobby-habits.js';
 import {restoreLifeBiography,recordBiographyArtwork,biographySkillBefore,recordBiographySkills} from './life-biography.js';
 /** Two-person household without importing PlayCanvas, DOM or browser APIs.
  * Legacy root fields remain Alex's exact v1 state; otherSim is an optional extension.
@@ -1468,7 +1468,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
  */
 // LP03-B1: a read-only optional intent, after the established care/social/
  // garden/pool dispatch. Only existing, free solo book and listening lanes.
-export function residentHobbyOpportunity(root,id='alex'){
+export function residentHobbyOpportunity(root,id='alex',explicitOnly=false){
   if(!root||!HOUSEHOLD_IDS.includes(id)||root.paused||!root.autonomy?.enabled||
     root.socialAction||root.phoneCalls?.active||additionalSocialEngaged(root,id)||
     pendingActions(root.actionQueues,id).length||residentUnavailableForHome(root,id))return null;
@@ -1484,7 +1484,7 @@ export function residentHobbyOpportunity(root,id='alex'){
   // Habits only order liked lanes; the existing capability checks still
   // select the first actually reachable, available, free activity.
   for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
-    preferenceAffinity(actor.personality,l.tag)>0),root.minutes,aspirationHobbyMotive(root,id))){
+    residentHobbyAffinity(actor,id,l.tag,root.minutes)>(explicitOnly ? .5 : 0)),root.minutes,aspirationHobbyMotive(root,id))){
     if(lane.actionId==='hobby'&&!canReadHobbyContent(actor.skills,lane.contentId))continue;
     // Never auto-produce saleable art or activate the optional market.
     if(lane.actionId==='paint'&&(!Object.hasOwn(root,'artMarket')||
@@ -1518,7 +1518,7 @@ export function preferredSoloHobbyBeforeTalk(root,id,socialIdea){
   if(!actor||!peer||[actor,peer].some(a=>!Number.isFinite(a.needs?.social)||a.needs.social<65)||
     preferenceAffinity(actor.personality,'socializing')>0||
     root.kitchen?.dirtyDishes>=3||sportsAutoIntent(root,id))return null;
-  return residentHobbyOpportunity(root,id);
+  return residentHobbyOpportunity(root,id,true);
 }
 export function residentGardenOpportunity(root,id='alex'){
   if(!root||residentUnavailableForHome(root,id))return null;
