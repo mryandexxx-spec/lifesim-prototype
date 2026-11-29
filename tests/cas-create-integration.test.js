@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {newHousehold,loadHousehold} from '../src/household.js';
+import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from '../src/character-library.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {writeV1Save} from '../src/qsk-09-save-safety.js';
+import {SAVE_KEY} from '../src/simulation.js';
+// Execute the actual live integration block, not a separately recreated adapter.
+const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+const start=source.indexOf("  if(new URLSearchParams(location.search).get('cas')==='preview'){");
+const end=source.indexOf("  $('menu-find-resident-btn').addEventListener",start);
+assert.ok(start>=0&&end>start,'live CAS integration block');
+const block=source.slice(start,end);
+const active=source.match(/const active=(!game\.paused&&!casCreation\?\.isOpen\(\)[\s\S]*?&&!document\.hidden);/)?.[1];
+assert.ok(active,'live simulation gate');
+const draft=()=>({identity:{firstName:'Вера',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}});
+function harness(search='?cas=preview'){
+ const game=newHousehold('2026-11-21');
+ const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
+ let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0;
+ const ctx={game,URLSearchParams,location:{search},casCreation:null,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+  document:{hidden:false,createElement:()=>({}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
+  $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
+  canWriteGameSave:()=>flags.write,dialogueNeedsDecision:()=>flags.dialogue,
+  careerPhone:{interviewNeedsDecision:()=>flags.interview},shiftSummary:{isOpen:()=>flags.shift},
+  setViewOpen:v=>{assert.equal(v,false);closedMenu++},residentDoubleTap:{clear(){}},
+  mountCharacterCreation:o=>{options=o;return {isOpen:()=>flags.open}},
+  characterDirectory,proposeCharacterCreation,commitCharacterCreation,loadHousehold,writeV1Save,
+  localStorage:{getItem:k=>{assert.equal(k,SAVE_KEY);return stored},setItem:(k,v)=>{assert.equal(k,SAVE_KEY);if(flags.fail)throw new Error('quota');writes++;stored=v}}
+ };
+ runInNewContext(block,ctx);
+ return {ctx,game,flags,options,trigger,stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
+}
+test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
+ const normal=harness('');assert.equal(normal.trigger,undefined);assert.equal(normal.ctx.casCreation,null);
+ const h=harness();assert.equal(h.trigger.id,'menu-cas-create-btn');assert.ok(h.options.mayOpen());
+ for(const key of ['dialogue','interview','shift','parcel']){h.flags[key]=true;assert.equal(h.options.mayOpen(),false,key);h.flags[key]=false}
+ for(const key of ['buildMode','furnishMode','outdoorMode']){h.ctx[key]=true;assert.equal(h.options.mayOpen(),false,key);h.ctx[key]=false}
+ h.flags.write=false;assert.equal(h.options.mayOpen(),false);h.flags.write=true;
+ h.options.beforeOpen();assert.equal(h.closedMenu(),1);assert.equal(h.ctx.cameraFocus,null);
+});
+test('real onCreate writes once then updates only live library, preserves household and dormant status',()=>{
+ const h=harness();const before=JSON.stringify(h.game);const expected=JSON.parse(before);
+ const result=h.options.onCreate(draft());assert.equal(result.ok,true,result.reason);assert.equal(result.id,'resident_3');assert.equal(h.writes(),1);
+ assert.equal(h.ctx.game,h.game);const {characterLibrary,...rest}=h.game;assert.equal(JSON.stringify(rest),before);
+ const saved=JSON.parse(h.stored());assert.deepEqual(saved.population,expected.population);
+ assert.deepEqual(saved.characterLibrary,characterLibrary);assert.deepEqual(h.options.directory().getUnassignedProfile(result.id).appearance,draft().appearance);
+ assert.equal(characterLibrary.nextResidentSerial,4);
+});
+test('actual live adapter fails closed for locked or failed writes and retries without consuming serial',()=>{
+ const h=harness(),before=JSON.stringify(h.game),stored=h.stored();
+ h.flags.write=false;assert.equal(h.options.onCreate(draft()).ok,false);
+ h.flags.write=true;h.flags.fail=true;assert.equal(h.options.onCreate(draft()).ok,false);
+ assert.equal(JSON.stringify(h.game),before);assert.equal(h.stored(),stored);assert.equal(h.writes(),0);
+ h.flags.fail=false;assert.equal(h.options.onCreate(draft()).id,'resident_3');assert.equal(h.writes(),1);
+});
+test('real frame gate suspends simulation only while CAS is open, without altering saved pause',()=>{
+ const h=harness();h.game.paused=false;assert.equal(h.active(),true);
+ h.flags.open=true;assert.equal(h.active(),false);assert.equal(h.game.paused,false);
+ h.flags.open=false;assert.equal(h.active(),true);h.game.paused=true;assert.equal(h.active(),false);
+});

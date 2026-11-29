@@ -27,7 +27,7 @@ test('F1/F2 mobile UI has real mode enter/exit, 3D picking and accessible shop c
 });
 test('F1 edit mode freezes sim without overwriting persisted manual pause or queuing actions',()=>{
   assert.match(game,/let furnishMode=false/);
-  assert.match(game,/const active=!game.paused&&!furnishMode&&!dialogueNeedsDecision\(game\)/);
+  assert.match(game,/const active=!game\.paused&&!casCreation\?\.isOpen\(\)&&!furnishMode&&!dialogueNeedsDecision\(game\)/);
   assert.match(game,/if\(dialogueNeedsDecision\(game\)\)\{\s*toast\('Сначала выбери ответ/);
   assert.match(game,/editSession=createFurnitureEditor\(game\.world\.furniture,game\.shop\)/);
   assert.match(game,/game.world.furniture=result.world/);
