@@ -22,9 +22,22 @@ def phase_runtime(stage):
  seat=(stage/'world-g2-seat.mjs').read_text()
  seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {g2SeatSourceTime} from '../src/a5-g2-phase.mjs';")
  seat=replace_exact(seat,"time=(1-weight)*DURATION,layer=model.anim.baseLayer","time=g2SeatSourceTime(weight),layer=model.anim.baseLayer")
+ seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferSeatMarker} from '../src/a5-g2-marker.mjs';")
+ seat=replace_exact(seat,"makeSeatAdapter(a,bytes,receipt){","makeSeatAdapter(a,bytes,receipt,referenceBytes=null,bank=null){")
+ seat=replace_exact(seat,"require(qualifiedGrid(p.sex,p.axes),'marker grid unsupported');","require(qualifiedGrid(p.sex,p.axes)||referenceBytes&&bank,'marker reference missing');")
+ seat=replace_exact(seat,"const flatRefs=deriveFlatFeet(bytes)","if(referenceBytes)m.contact=transferSeatMarker(referenceBytes,bytes,bank,m.contact);\n const flatRefs=deriveFlatFeet(bytes)")
  (stage/'world-g2-seat-phase.mjs').write_text(seat)
  runtime=(stage/'world-g2-runtime.mjs').read_text()
  runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs'")
+ runtime=replace_exact(runtime,"if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);",'''try{
+    if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);
+    else{
+     const reference=await configureBody(p.sex,p.sex==='female'?[1,-1,0]:[-1,1,0],p.outfit);
+     const bank=await bankFor(p.sex,receipt.banks[p.sex]);
+     candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex],reference.bytes,bank);
+    }
+   }catch(e){candidate.seatSetupError=String(e);}''')
+ runtime=replace_exact(runtime,"}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}","}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}else if(a&&row.contact&&!a.seatAdapter){show=false;row.contactError=a.seatSetupError||'G2 seat adapter unavailable';}else if(!row.contact){row.contactError=null;}")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

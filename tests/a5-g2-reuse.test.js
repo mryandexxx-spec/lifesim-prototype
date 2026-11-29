@@ -40,3 +40,11 @@ test('G2 playback keeps the whole original track and aligns the existing contact
  assert.match(stage,/time=g2SeatSourceTime\(weight\)/);
  assert.match(stage,/world-g2-seat-phase\.mjs/);
 });
+
+test('G2 marker transfer and QA framing use actual configured geometry without replacing the frozen solver',()=>{
+ const s=read('scripts/stage-cas-runtime.py');
+ assert.match(s,/transferSeatMarker\(referenceBytes,bytes,bank,m.contact\)/);
+ assert.match(s,/configureBody\(p.sex,p.sex==='female'\?\[1,-1,0\]:\[-1,1,0\],p.outfit\)/);
+ assert.match(s,/candidate.seatSetupError=String\(e\)/);
+ assert.match(read('src/game.js'),/focusSeat\(id\).*makeSofaSeat/);
+});

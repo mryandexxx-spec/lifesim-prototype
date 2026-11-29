@@ -4807,7 +4807,7 @@ function boot() {
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game))};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusSeat(id){const action=getActor(game,id)?.action,seat=action?.targetInstanceId&&makeSofaSeat(action.targetInstanceId);if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){

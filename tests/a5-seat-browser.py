@@ -1,7 +1,7 @@
 """Native FIFO -> adaptive skin contact -> completion on published runtime."""
 import asyncio,json,pathlib,threading,functools,http.server,math
 from playwright.async_api import async_playwright
-P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seat-seed.json').read_text())
+P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seat-seed.json').read_text());morph=json.loads(P('seat-morph-seed.json').read_text());assert seed['key']==morph['key'] and seed['tour']==morph['tour'];seed['fixtures']+=morph['fixtures']
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -24,7 +24,8 @@ async def main():
      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
      await page.locator('#pause-btn').tap();await page.wait_for_function("()=>__A5World.snapshot().paused")
      seated=await row();c=seated['contact'];print('A5 seat contact',f['key'],json.dumps(c),seated['contactError'],flush=True)
-     await page.screenshot(path=str(out/(f['key']+'-seated.png')));(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
+     assert await page.evaluate('(id)=>__A5World.focusSeat(id)',f['id']);await page.wait_for_timeout(200)
+     await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}');(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
      if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f['target'] and c['finite']):
       failures.append({'key':f['key'],'error':seated['contactError'],'mode':seated['mode']});await ctx.close();continue
      assert c['clip']=='Toyxyz_Sit_to_Stand_Transition_M' and c['support']['feasible'],c

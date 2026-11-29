@@ -9,7 +9,8 @@ import {residentCollisionFree} from '../src/resident-activity-runtime.js';
 const seed=JSON.parse(readFileSync(process.argv[2],'utf8')),copy=x=>JSON.parse(JSON.stringify(x));
 let admitted=copy(seed.root);for(const id of seed.ids.slice(0,2)){const p=proposeResidentAdmission(admitted,id);if(!p.ok)throw Error(p.reason);admitted=p.root;}
 const ids=['alex','mira',...seed.ids.slice(0,2)];
-const fixtures=[{key:'female-sofa',id:seed.ids[0],action:'sofa'},{key:'male-armchair',id:seed.ids[1],action:'seat',sku:'armchair.shell'}];
+const prefix=process.argv.includes('--morph')?'morph-':'';
+const fixtures=[{key:prefix+'female-sofa',id:seed.ids[0],action:'sofa'},{key:prefix+'male-armchair',id:seed.ids[1],action:'seat',sku:'armchair.shell'}];
 function preflight(root,f,target){
  const approach=furnitureActionApproach(root.world,f.action,target);
  if(!approach||!residentCollisionFree(root,f.id,approach))return null;
