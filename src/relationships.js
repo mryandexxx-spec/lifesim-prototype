@@ -616,7 +616,7 @@ function companyMotiveAvailable(root,id){
       {residentId:who,minutes:root.minutes,paused:root.paused,enabled:root.autonomy?.enabled}));
   });
 }
-export function autonomousSocialChoice(root,id='alex') {
+export function autonomousSocialChoice(root,id='alex',onReason=null) {
   if(!validId(id)||!root?.otherSim)return null;
   const idea=proposeAutonomousSocial({
     graph:root.socialGraph,actorId:id,
@@ -626,7 +626,7 @@ export function autonomousSocialChoice(root,id='alex') {
     socialBusy:Boolean(root.socialAction),
     nextSocialAt:root.relationship?.nextSocialAt??Infinity,
     viewOverrides:root.relationship?.views??null,
-    companyMotive:companyMotiveAvailable(root,id),
+    companyMotive:companyMotiveAvailable(root,id),onReason,
     // Existing player-accepted behaviour: a genuinely remorseful actor may
     // initiate peace, but the wounded resident never has to propose it.
     reconcileTargetId:canReconcile(root)&&lastSocialMemory(get(root,id))?.id==='regret'

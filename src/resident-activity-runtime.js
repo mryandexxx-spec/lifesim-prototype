@@ -1,3 +1,4 @@
+import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
 /**
  * CAS-01.4: bounded headless simulation adapter for saved additional adults.
  * No renderer, career, inventory or household finance ownership is duplicated.
@@ -742,17 +743,17 @@ export function explainAdditionalResidentAutonomy(root,id){
 // Provenance is transient and weakly held; it cannot survive a saved-game
 // reload, bind another household, or become a reusable admission ticket.
 const careProposalOrigins=new WeakMap();
-function careProposal(root,id,plan){
+function careProposal(root,id,plan,attempt=null){
   if(!plan)return null;
   const proposal=Object.freeze({type:'additional-care',residentId:id,
     at:root.minutes,actionId:plan.id,targetInstanceId:plan.targetInstanceId,
     bedSlot:plan.bedSlot??null});
-  careProposalOrigins.set(proposal,root);
+  careProposalOrigins.set(proposal,{root,reason:careReason(attempt)});
   return proposal;
 }
 export function proposeAdditionalCare(root,id){
   const explanation=explainAdditionalResidentAutonomy(root,id);
-  return careProposal(root,id,explanation.plan);
+  return careProposal(root,id,explanation.plan,explanation.attempts.at(-1));
 }
 /** Reuse the real care adapter at the current clock and exact target. The
  * returned result describes admission only; the existing tick owns effects.
@@ -763,7 +764,8 @@ export function admitAdditionalCareProposal(root,id,proposal){
     typeof proposal.targetInstanceId!=='string'||
     !ADDITIONAL_AUTONOMOUS_ACTIONS.includes(proposal.actionId))
     return rejected('invalid-proposal');
-  if(careProposalOrigins.get(proposal)!==root)return rejected('foreign-or-used-proposal');
+  const origin=careProposalOrigins.get(proposal);
+  if(origin?.root!==root)return rejected('foreign-or-used-proposal');
   careProposalOrigins.delete(proposal);
   if(!Number.isFinite(root?.minutes)||proposal.at!==root.minutes)
     return rejected('stale-clock');
@@ -779,6 +781,7 @@ export function admitAdditionalCareProposal(root,id,proposal){
   actor.autonomy.enabled=root.autonomy.enabled;
   actor.minutes=root.minutes;
   if(!startPlannedObject(root,id,plan,true))return rejected('admission-failed');
+  rememberAutonomyReason(root,id,actor.action,origin.reason);
   return {status:'admitted',residentId:id,actionId:actor.action.id,
     targetInstanceId:actor.action.targetInstanceId,phase:actor.action.phase};
 }
@@ -837,7 +840,7 @@ export function startAdditionalResidentAutonomy(root,id){
   const actor=savedAdditionalActor(root,id);
   actor.autonomy.enabled=root.autonomy.enabled;
   actor.minutes=root.minutes;
-  const proposal=careProposal(root,id,explanation.plan);
+  const proposal=careProposal(root,id,explanation.plan,explanation.attempts.at(-1));
   if(proposal&&admitAdditionalCareProposal(root,id,proposal).status==='admitted')
     return true;
   // No eligible need: do not repeatedly postpone a future need merely
@@ -848,7 +851,11 @@ export function startAdditionalResidentAutonomy(root,id){
     for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
       preferenceAffinity(actor.personality,l.tag)>0),root.minutes,aspirationHobbyMotive(root,id))){
       const hobby=lane.plan(root,id,actor);
-      if(hobby)return Boolean(startPlannedObject(root,id,hobby,true));
+      if(hobby){
+        const started=Boolean(startPlannedObject(root,id,hobby,true));
+        if(started)rememberAutonomyReason(root,id,actor.action,'liked-'+lane.tag);
+        return started;
+      }
     }
     return false;
   }

@@ -1,3 +1,4 @@
+import {rememberAutonomyReason,currentAutonomyReason} from './autonomy-reason.js';
 import {compatibleFurnitureProduct} from './furniture-products.js';
 import {recordBiographySale,recordBiographyDisplay,recordBiographyHome,biographyFactKeys,BIOGRAPHY_DEFINITIONS} from './life-biography.js';
 import {renderBiography} from './life-biography-ui.js';
@@ -784,11 +785,15 @@ function renderInsightPanel(force=true){
       ?relationSummary(game.socialGraph,game.selectedSim,partnerId)?.label:null,
     perspective:getPerspective(game,game.selectedSim)
   });
-  const key=JSON.stringify([game.selectedSim,info]);
+  const reason=currentAutonomyReason(game,game.selectedSim,selectedActor());
+  const key=JSON.stringify([game.selectedSim,info,reason]);
   if(!force&&key===insightDisplayKey)return;
   insightDisplayKey=key;
   $('insight-title').textContent='Почему '+info.name+' так себя чувствует?';
   $('insight-summary').textContent=info.mood+' · '+info.summary;
+  const reasonEl=$('insight-action-reason');
+  reasonEl.hidden=!reason;
+  reasonEl.textContent=reason?'Почему действует сам: '+reason:'';
   const list=$('insight-causes');list.replaceChildren();
   for(const item of info.needs){
     const card=document.createElement('div');card.className='insight-cause';
@@ -9786,11 +9791,14 @@ function boot() {
           autonomyWaitSeconds[residentId]=AUTONOMY_WAIT_SECONDS;
         }
         if(!resident.action && autonomyWaitSeconds[residentId]>=AUTONOMY_WAIT_SECONDS){
-          const socialIdea=autonomousSocialChoice(game,residentId);
+          let socialReason=null,careReason=null;
+          const socialIdea=autonomousSocialChoice(game,residentId,code=>{socialReason=code;});
+          const remember=code=>rememberAutonomyReason(game,residentId,resident.action,code);
           const startSoloHobby=hobby=>{
             if(!beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
                 hobby.activityId,hobby.contentId,null,null,false,false,
                 hobby.paintMode??null,hobby.paintExpectedPrice??null))return false;
+            remember(({hobby:'liked-books',music:'liked-music',paint:'liked-drawing'})[hobby.actionId]);
             toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
             save(true);
             return true;
@@ -9812,6 +9820,7 @@ function boot() {
                 ?beginSocial('talk',true,residentId,null,null,plan.actionId)
                 :beginSocial(plan.kind,true,residentId));
             if(started){
+              rememberAutonomyReason(game,residentId,game.socialAction,socialReason);
               const label=plan.type==='shared'
                 ?LEISURE_CATALOG[plan.choiceId]?.label.toLowerCase()
                 :plan.type==='branch'
@@ -9825,23 +9834,25 @@ function boot() {
             if(willing)resident.autonomy.nextAt=game.minutes+15;
             restartAutonomyWait(residentId);
           }
-          const idea=residentAutonomousChoice(game,residentId);
+          const idea=residentAutonomousChoice(game,residentId,code=>{careReason=code;});
           // LP09: advance a food sequence only by native admission, and
           // replan after each completed action. The existing snack is fallback.
           const meal=residentMealSequence(game,residentId,idea);
           if(meal&&beginAction(meal.actionId,true,residentId,false,meal.targetInstanceId,
               null,null,null,meal.recipeId)){
+            remember(meal.actionId==='cook'?'cook-meal':'ready-meal');
             toast(getActorName(residentId)+(meal.actionId==='cook'?' готовит: ':' берёт готовое: ')+
               kitchenRecipe(meal.recipeId).label);
-          }else if(idea && beginAction(idea,true,residentId))
+          }else if(idea && beginAction(idea,true,residentId)){
+            remember(careReason);
             toast(getActorName(residentId)+' самостоятельно решил(а): '+ACTIONS[idea].label.toLowerCase());
-          else if(!idea&&!socialIdea){
+          }else if(!idea&&!socialIdea){
             // LP08B: order discretionary domains by existing interests,
             // but let each native executor own admission and completion.
             tryResidentOptionalActivity(game,residentId,(domain,opportunity)=>{
               if(domain==='garden'){
                 const started=beginGardenAction(residentId,opportunity.instanceId,'water',false,true);
-                if(started)save(true);
+                if(started){remember('garden');save(true);}
                 return started;
               }
               if(domain==='pool'){
@@ -9850,6 +9861,7 @@ function boot() {
                 plan.action.automatic=true;
                 paths[residentId]={id:'swim',points:plan.landPath,index:0};
                 recordResidentPoolStart(game,residentId);
+                remember('pool');
                 restartAutonomyWait(residentId);save(true);
                 return true;
               }
