@@ -4898,10 +4898,10 @@ function boot() {
   const legacyCareGuards={alex:newWalkGuard(),mira:newWalkGuard()};
   const legacyCareOverflow=new Set();
   const autonomyWaitSeconds={alex:0,mira:0};
-  const automaticMealReceipts=[];
+  const automaticMealReceipts=[],mealHandoffPending=new Set();
   restartAutonomyWait=(id=null)=>{
-    if (id) autonomyWaitSeconds[id]=0;
-    else for(const key of HOUSEHOLD_IDS) autonomyWaitSeconds[key]=0;
+    if (id){autonomyWaitSeconds[id]=0;mealHandoffPending.delete(id);}
+    else{for(const key of HOUSEHOLD_IDS)autonomyWaitSeconds[key]=0;mealHandoffPending.clear();}
   };
   onManualCommandQueued=removed=>{
     if(!removed)return;
@@ -9362,7 +9362,7 @@ function boot() {
         for(const id of automaticMealReceipts){
           // Successful storage is already a completed step, not a new idle
           // episode. Skip only the repeated real-time wait, not Utility or FIFO.
-          autonomyWaitSeconds[id]=AUTONOMY_WAIT_SECONDS;
+          mealHandoffPending.add(id);
         }
         if((game.recurringTasks!==priorRecurringTasks||game.lifeAspirations!==priorAspirations||game.lifeBiography!==priorBiography)&&!careerEvents.length)save(true);
         if(priorDeliveries>(game.kitchen?.deliveries?.length||0)){
@@ -9749,11 +9749,15 @@ function boot() {
       for(const residentId of HOUSEHOLD_IDS){
         const resident=getActor(game,residentId);
         if(game.socialAction||pendingActions(game.actionQueues,residentId).length){
-          autonomyWaitSeconds[residentId]=0;continue;
+          restartAutonomyWait(residentId);continue;
         }
         autonomyWaitSeconds[residentId]=advanceAutonomyWait(autonomyWaitSeconds[residentId],dt,resident);
-        if(!resident.action && autonomyWaitSeconds[residentId]>=AUTONOMY_WAIT_SECONDS&&
-          game.minutes>=resident.autonomy.nextAt){
+        if(resident.action||!resident.autonomy.enabled)mealHandoffPending.delete(residentId);
+        if(mealHandoffPending.has(residentId)&&game.minutes>=resident.autonomy.nextAt){
+          mealHandoffPending.delete(residentId);
+          autonomyWaitSeconds[residentId]=AUTONOMY_WAIT_SECONDS;
+        }
+        if(!resident.action && autonomyWaitSeconds[residentId]>=AUTONOMY_WAIT_SECONDS){
           const socialIdea=autonomousSocialChoice(game,residentId);
           const startSoloHobby=hobby=>{
             if(!beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
