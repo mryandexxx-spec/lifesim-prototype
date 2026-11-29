@@ -9970,7 +9970,7 @@ function boot() {
           }else if(!idea&&!socialIdea){
             // LP08B: order discretionary domains by existing interests,
             // but let each native executor own admission and completion.
-            tryResidentOptionalActivity(game,residentId,(domain,opportunity)=>{
+            tryResidentOptionalActivity(game,residentId,(domain,opportunity,memoryReason)=>{
               if(domain==='garden'){
                 const started=beginGardenAction(residentId,opportunity.instanceId,'water',false,true);
                 if(started){remember('garden');save(true);}
@@ -9982,7 +9982,7 @@ function boot() {
                 plan.action.automatic=true;
                 paths[residentId]={id:'swim',points:plan.landPath,index:0};
                 recordResidentPoolStart(game,residentId);
-                remember('pool');
+                remember(memoryReason||'pool');
                 restartAutonomyWait(residentId);save(true);
                 return true;
               }

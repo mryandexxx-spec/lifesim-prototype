@@ -1,3 +1,5 @@
+import {memoryProfile} from './life-memory.js';
+import {calendarAt} from './calendar-core.js';
 import {chainRows,chainArchiveFull} from './life-chains.js';
 import {storyRows,storyArchiveFull} from './life-stories.js';
 import {biographyRows} from './life-biography.js';
@@ -23,9 +25,10 @@ function context(root,row){
 }
 export function renderBiography(host,root,id){
  if(!host)return;
- const rows=[...biographyRows(root,id),...storyRows(root,id)].sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key)),chains=chainRows(root,id),full=storyArchiveFull(root)||chainArchiveFull(root),key=JSON.stringify([id,rows,chains,full]);
+ const rows=[...biographyRows(root,id),...storyRows(root,id)].sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key)),chains=chainRows(root,id),full=storyArchiveFull(root)||chainArchiveFull(root),memory=memoryProfile(root,id),key=JSON.stringify([id,rows,chains,full,memory]);
  if(rendered.get(host)===key)return;rendered.set(host,key);
  const open=new Set([...host.querySelectorAll('details[data-chain-id][open]')].map(e=>e.dataset.chainId));
+ const memoryOpen=!!host.querySelector('details[data-memory-profile][open]');
  const d=host.ownerDocument,info=d.createElement('p');info.className='gc-biography-note';
  info.textContent='Здесь — реальные события, записанные с появления биографии. Прошлое до этого не восстановлено.'+(full?' Архив историй заполнен; прежние записи сохранены.':'');
  const list=d.createElement('ol');list.className='gc-biography-list';
@@ -39,6 +42,16 @@ export function renderBiography(host,root,id){
  const chainList=d.createElement('section');chainList.className='gc-chain-list';
  if(chains.length){const heading=d.createElement('strong');heading.textContent='Жизненные истории';chainList.append(heading);}
  for(const c of chains){const item=d.createElement('details');item.dataset.chainId=c.id;item.className='gc-chain-item';item.open=open.has(c.id);const summary=d.createElement('summary');summary.textContent=c.title+(c.peer?' · '+(({alex:'Алекс',mira:'Мира'})[c.peer]||root.population?.residentsById?.[c.peer]?.identity?.firstName||'Другой персонаж'):'')+' · '+(c.phase==='done'?'Завершена':c.phase==='changed'?'Изменилась':'Продолжается');item.append(summary);const list=d.createElement('ol');list.className='gc-biography-list';for(const step of c.steps){const li=d.createElement('li'),date=d.createElement('time'),label=d.createElement('span');date.dateTime=step.date;date.textContent=formatCalendarDay(step.date,{includeYear:true});label.textContent=step.label;li.append(date,label);list.append(li);}item.append(list);chainList.append(item);}
- if(!rows.length&&!chains.length){const empty=d.createElement('p');empty.className='gc-biography-empty';empty.textContent='Пока нет записанных событий. Живи как хочется — важное останется здесь.';host.replaceChildren(info,empty);}
- else host.replaceChildren(info,chainList,list);
+ const recall=d.createElement('details');recall.dataset.memoryProfile='true';recall.className='gc-chain-item';recall.open=memoryOpen;
+ const heading=d.createElement('summary');heading.textContent='Значимые воспоминания';recall.append(heading);
+ const notes=d.createElement('ul');notes.className='gc-biography-list';
+ const add=t=>{const li=d.createElement('li');li.textContent=t;notes.append(li);};
+ if(memory?.first!==null&&memory?.first!==undefined)add('Первое плавание: '+formatCalendarDay(calendarAt(root.calendar,memory.first).iso,{includeYear:true}));
+ if(memory?.last!==null&&memory?.last!==undefined)add('Опыт плавания: '+(memory.active?'ещё может влиять на свободный выбор досуга.':'влияние ослабло.'));
+ if(memory?.cared)add('Помнит уход за растениями: '+memory.cared+'.');
+ if(memory?.bloom)add('Помнит цветение растений: '+memory.bloom+'.');
+ if(!notes.children.length)add('Пока нет записанного значимого опыта садоводства или плавания.');
+ add('Воспоминания об отношениях — в карточках отношений; карьера и творчество — в биографии ниже.');recall.append(notes);
+ if(!rows.length&&!chains.length){const empty=d.createElement('p');empty.className='gc-biography-empty';empty.textContent='Пока нет записанных событий. Живи как хочется — важное останется здесь.';host.replaceChildren(info,recall,empty);}
+ else host.replaceChildren(info,recall,chainList,list);
 }

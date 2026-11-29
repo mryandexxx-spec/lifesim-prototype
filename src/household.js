@@ -1,3 +1,4 @@
+import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
 import {restoreLifeStories,recordStoryDrawing} from './life-stories.js';
@@ -228,6 +229,8 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   root.poolAutoRoutine=restorePoolAutoRoutine(raw.poolAutoRoutine,root.minutes);
   restorePoolFirstSwimAt(raw,root);
   restorePoolFirstSwimAt(raw.otherSim,mira);
+  restorePoolRecall(root,raw,root.minutes);
+  restorePoolRecall(mira,raw.otherSim,root.minutes);
   applyWorkMoodContext(root);
   // Restored off-lot residents cannot resume a stale home action or grant
   // cooking/painting/social rewards after refreshing Safari midshift.
@@ -1231,14 +1234,16 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   // Pool movement and rewards run exactly once after natural need decay,
   // never on UI frames, queue dispatch or inside the PlayCanvas renderer.
   for(const id of HOUSEHOLD_IDS){
-    const actor=getActor(root,id),wasSwimming=actor.action?.id==='swim';
+    const actor=getActor(root,id),wasSwimming=actor.action?.id==='swim',wasManual=wasSwimming&&actor.action.automatic===false;
     if(wasSwimming&&residentAwayAtWork(root,id))
       interruptPoolSwimForWork(root,id);
     if(!residentAwayAtWork(root,id)){
       advancePoolSwim(root,id,minutes);
       // Wet time alone is insufficient: the swimmer must safely exit.
-      if(wasSwimming&&!actor.action&&actor.event==='Завершил плавание')
+      if(wasSwimming&&!actor.action&&actor.event==='Завершил плавание'){
         completePoolSwimMind(actor,root.world);
+        recordManualPoolRecall(actor,root.minutes,wasManual);
+      }
       if(actor.action?.id==='swim'||actor.event==='Завершил плавание')
         refreshMind(actor,root.world);
     }
@@ -1571,10 +1576,11 @@ export function tryResidentOptionalActivity(root,id,admit){
     paused:root.paused,enabled:root.autonomy.enabled})))return null;
   const opportunities={garden:residentGardenOpportunity,pool:residentPoolOpportunity,
     hobby:residentHobbyOpportunity};
-  for(const domain of residentOptionalDomainOrder(actor.personality)){
+  const baseline=residentOptionalDomainOrder(actor.personality),order=memoryOptionalOrder(actor,root.minutes,baseline);
+  for(const domain of order){
     if(actor.action)break;
     const plan=opportunities[domain](root,id);
-    if(plan&&admit(domain,plan))return domain;
+    if(plan&&admit(domain,plan,domain==='pool'&&order!==baseline?'memory-pool':null))return domain;
   }
   return null;
 }
