@@ -17,7 +17,7 @@ import {progressCareerWork,residentUnavailableForHome,residentAwayAtWork,cancelU
 import {progressWorkNeeds} from './career-work-needs.js';
 import {applyWorkMoodContext} from './career-worklife.js';
 import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,restoreKitchen,replenishKitchen,
-  canCookRecipe,chooseKitchenPlan,cookingSourceValid,finishKitchenRecipe,
+  KITCHEN_RECIPES,preparedKitchenMeals,canCookRecipe,chooseKitchenPlan,cookingSourceValid,finishKitchenRecipe,
   takeKitchenServingDetails,hasKitchenServing,shouldEatFreshKitchenMeal,
   recordDirtyDish,washKitchenDishes} from './kitchen.js';
 import {currentSkillLevel,scaleSkillXP} from './skills-engine.js';
@@ -1253,7 +1253,11 @@ export function tickHousehold(root,minutes) {
           // Freshly cooked food belongs to the shared fridge first. Hungry
           // cooks can then fetch ONE real serving via the existing dining route.
           const table=nearestAvailableDiningTable(root,id);
-          if(shouldEatFreshKitchenMeal(actor.needs.hunger,Boolean(table))&&
+          // Automatic cooking ends at the committed storage receipt. The next
+          // native Utility decision revalidates hunger, work, queue and stock;
+          // never manufacture a non-preemptible manual dining continuation.
+          if(before.action.automatic!==true&&
+            shouldEatFreshKitchenMeal(actor.needs.hunger,Boolean(table))&&
             chooseResidentAction(root,'dining',false,id,table.instanceId,
               null,null,null,null,before.recipeId))
             actor.event='Проголодался · берёт одну порцию «'+
@@ -1564,6 +1568,50 @@ export function tryResidentOptionalActivity(root,id,admit){
   }
   return null;
 }
+/** LP09: one freshly evaluated food intent, never a saved FIFO or a second
+ * executor. A ready meal wins; cooking is a bounded alternative to a snack
+ * only when there is time, existing stock and a real kitchen/table.
+ * Native scene admission still rechecks the exact action and route. */
+export function residentMealSequence(root,id,idea){
+  if(idea!=='fridge'||!HOUSEHOLD_IDS.includes(id)||!root?.autonomy?.enabled||
+    root.paused||root.socialAction||root.phoneCalls?.active||
+    additionalSocialEngaged(root,id)||residentUnavailableForHome(root,id)||
+    pendingActions(root.actionQueues,id).length)return null;
+  const actor=getActor(root,id),now=root.minutes;
+  if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
+    now<actor.autonomy.nextAt)return null;
+  const ready=preparedKitchenMeals(root.kitchen);
+  if(ready.length){
+    const table=nearestAvailableDiningTable(root,id);
+    return table?{actionId:'dining',targetInstanceId:table.instanceId,
+      recipeId:ready[0].recipeId}:null;
+  }
+  // Preserve the immediate snack for urgent care, imminent work or a
+  // competing physical deficit. These conservative bounds are provisional.
+  const hour=now%1440/60;
+  if(hour<7||hour>=20||!Number.isFinite(actor.needs?.hunger)||
+    actor.needs.hunger<35||actor.needs.hunger>55||
+    ['energy','bladder','hygiene'].some(key=>
+      !Number.isFinite(actor.needs?.[key])||actor.needs[key]<45)||
+    actor.workRecovery?.until>now||pendingWorkIncident(root,id))return null;
+  const contract=root.careerSystem?.byResident?.[id];
+  if(contract){
+    const shift=nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
+    if((shift&&shift.start-now<120)||
+      (contract.currentShift&&contract.currentShift.start-now<120))return null;
+  }
+  const level=currentSkillLevel(actor.skills,HOBBY_SKILLS,COOKING_SKILL_ID);
+  const recipe=Object.values(KITCHEN_RECIPES)
+    .filter(r=>canCookRecipe(root.kitchen,r.id,level))
+    .sort((a,b)=>a.cookMinutes-b.cookMinutes||a.id.localeCompare(b.id))[0];
+  if(!recipe||!nearestAvailableDiningTable(root,id))return null;
+  const stove=(root.world?.furniture?.instances||[])
+    .filter(item=>item.prefabId==='stove'&&item.location==='home')
+    .sort((a,b)=>a.instanceId.localeCompare(b.instanceId))
+    .find(item=>furnitureAvailable(root,'cook',id,item.instanceId));
+  return stove?{actionId:'cook',targetInstanceId:stove.instanceId,recipeId:recipe.id}:null;
+}
+
 export function residentAutonomousChoice(root,id='alex') {
   if(residentUnavailableForHome(root,id))return null;
   if(root.socialAction||additionalSocialEngaged(root,id)||

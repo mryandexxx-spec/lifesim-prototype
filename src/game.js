@@ -209,7 +209,7 @@ import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePo
 import {addressedSocialPeers,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
-  residentAutonomousChoice,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
+  residentAutonomousChoice,residentMealSequence,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
   recordResidentPoolStart,
   bedDestinationFor,preemptAutomaticForManual,
   nearestAvailableDiningTable, enableArtMarketPilot, reconcileArtMarket } from './household.js';
@@ -9814,13 +9814,13 @@ function boot() {
             restartAutonomyWait(residentId);
           }
           const idea=residentAutonomousChoice(game,residentId);
-          // Like a real household: when hungry, prefer an already cooked
-          // portion over producing a new snack. The same table/chair A* applies.
-          const ready=idea==='fridge'?preparedKitchenMeals(game.kitchen):[];
-          const table=ready.length?nearestAvailableDiningTable(game,residentId):null;
-          if(table&&beginAction('dining',true,residentId,false,table.instanceId,
-              null,null,null,ready[0].recipeId)){
-            toast(getActorName(residentId)+' берёт готовое: '+ready[0].label);
+          // LP09: advance a food sequence only by native admission, and
+          // replan after each completed action. The existing snack is fallback.
+          const meal=residentMealSequence(game,residentId,idea);
+          if(meal&&beginAction(meal.actionId,true,residentId,false,meal.targetInstanceId,
+              null,null,null,meal.recipeId)){
+            toast(getActorName(residentId)+(meal.actionId==='cook'?' готовит: ':' берёт готовое: ')+
+              kitchenRecipe(meal.recipeId).label);
           }else if(idea && beginAction(idea,true,residentId))
             toast(getActorName(residentId)+' самостоятельно решил(а): '+ACTIONS[idea].label.toLowerCase());
           else if(!idea&&!socialIdea){
