@@ -4,7 +4,7 @@ import * as pc from 'playcanvas';
 import {parseGlb,dense} from '../a5-preview/configure-avatar.mjs';
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
 import {seatGroundedAnkleTargets,solveTwoBoneTargets} from './interaction-anchors.js';
-import {SEAT_CLIPS,seatPhase,supportCandidates} from './a5-seat-contract.mjs';
+import {SEAT_CLIPS,seatPhase,supportCandidates,floorSupportCandidates,HOLD_SAMPLES} from './a5-seat-contract.mjs';
 const require=(ok,why)=>{if(!ok)throw Error('A5 seat: '+why)};
 const xyz=v=>({x:v.x,y:v.y,z:v.z}),read=n=>xyz(n.getPosition());
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
@@ -85,34 +85,47 @@ export function makeSeatContact(a,bytes){
   return Math.hypot(target.x-ankle.x,target.z-ankle.z)<=.38-margin&&Math.abs(target.y-ankle.y)<=.34-margin&&!!sol?.reachable&&distance(hip,target)<=(sol.lengthUpper+sol.lengthLower)*.995-margin;
  }
  const nominal=seat=>seatGroundedAnkleTargets({seat,scale:1,halfStance:profile.halfStance,soleDrops:profile.soleDrops,frontClearance:profile.frontClearance,groundClearance:profile.groundClearance,sideSigns:profile.footSideSigns});
- function projected(ankle,stock,seat){
-  const yaw=seat.yaw*Math.PI/180,fx=Math.sin(yaw),fz=Math.cos(yaw);
-  const push=Math.max(0,profile.frontClearance-((ankle.x-seat.front.x)*fx+(ankle.z-seat.front.z)*fz));
-  return {x:ankle.x+fx*push,y:stock.y,z:ankle.z+fz*push};
+ function options(leg,stock,seat,margin=0){
+  const hip=read(leg.thigh),knee=read(leg.shin),ankle=read(leg.ankle);
+  return floorSupportCandidates({hip,ankle,stock,seat,reach:(distance(hip,knee)+distance(knee,ankle))*.995-margin-.001,clearance:profile.frontClearance});
  }
  function grounded({seat}){
-  const stock=nominal(seat);targets=refs.feet.map((f,i)=>measure(f.leg,stock[i])?stock[i]:projected(read(f.leg.ankle),stock[i],seat));return targets;
+  const stock=nominal(seat);targets=refs.feet.map((f,i)=>options(f.leg,stock[i],seat).find(t=>measure(f.leg,t))||stock[i]);return targets;
  }
  function prepare(seat){
-  wrapper.setLocalPosition(0,0,0);wrapper.setLocalEulerAngles(0,seat.yaw,0);evaluate(SEAT_CLIPS.hold,.5);
-  if(!controller){
+  const yaw=seat.yaw*Math.PI/180,fx=Math.sin(yaw),fz=Math.cos(yaw),span=(seat.front.x-seat.contact.x)*fx+(seat.front.z-seat.contact.z)*fz;
+  const {limit,candidates}=supportCandidates(span),diagnostics=[];
+  for(const held of HOLD_SAMPLES){
+   wrapper.setLocalPosition(0,0,0);wrapper.setLocalEulerAngles(0,seat.yaw,0);evaluate(held.clip,held.fraction);
    const patch=refs.pelvis.map(sample).sort((a,b)=>a.y-b.y).slice(0,12),contact=new pc.Vec3();
    for(const p of patch)contact.add(p);contact.mulScalar(1/patch.length);
-   marker=new pc.Mat4().copy(refs.root.getWorldTransform()).invert().transformPoint(contact);require(finite(marker),'pelvis marker');
-   profile.contact=xyz(marker);controller=createSkinnedSeatController({pc,model:wrapper,avatar:wrapper,profile,footIK:false,footPlant:true,groundedTargets:grounded});
-   require(controller.validFootChains===2,'two leg chains');
+   const local=new pc.Mat4().copy(refs.root.getWorldTransform()).invert().transformPoint(contact);require(finite(local),'pelvis marker');
+   const delta={x:seat.contact.x-contact.x,y:seat.contact.y+profile.clearance-contact.y,z:seat.contact.z-contact.z};
+   const raw=refs.feet.map(f=>({hip:read(f.leg.thigh),knee:read(f.leg.shin),ankle:read(f.leg.ankle),soleDrop:f.drop}));
+   const forward=raw.map(f=>(f.knee.x-f.hip.x)*fx+(f.knee.z-f.hip.z)*fz);
+   const diag={...held,delta,forward,raw,first:null,last:null};diagnostics.push(diag);
+   // A bent knee must point toward the real front; do not accept backward
+   // sitting or a standing endpoint simply because the ankles can reach.
+   if(forward.some(v=>v<.10)||Math.abs(delta.y)>.55)continue;
+   for(const trial of candidates){
+    if(Math.hypot(delta.x+fx*trial,delta.z+fz*trial)>1.8)continue;
+    wrapper.setLocalPosition(delta.x+fx*trial,delta.y,delta.z+fz*trial);
+    const stock=nominal(seat),margin=trial===0?0:.005;
+    const evidence=refs.feet.map((f,i)=>{
+     const hip=read(f.leg.thigh),ankle=read(f.leg.ankle),knee=read(f.leg.shin);
+     const goals=options(f.leg,stock[i],seat,margin);
+     return {ankle,hip,reach:(distance(hip,knee)+distance(knee,ankle))*.995,goals:goals.map(t=>({target:t,horizontal:Math.hypot(t.x-ankle.x,t.z-ankle.z),vertical:Math.abs(t.y-ankle.y),hipDistance:distance(t,hip),ok:measure(f.leg,t,margin)}))};
+    });
+    const record={trial,feet:evidence};if(!diag.first)diag.first=record;diag.last=record;
+    if(!evidence.every(f=>f.goals.some(t=>t.ok)))continue;
+    marker=local;profile.contact=xyz(marker);
+    controller=createSkinnedSeatController({pc,model:wrapper,avatar:wrapper,profile,footIK:false,footPlant:true,groundedTargets:grounded});
+    require(controller.validFootChains===2,'two leg chains');wrapper.setLocalPosition(0,0,0);
+    return {seat:{...seat,contact:{...seat.contact,x:seat.contact.x+fx*trial,z:seat.contact.z+fz*trial}},shift:trial,limit,held};
+   }
   }
-  const c=refs.root.getWorldTransform().transformPoint(marker),delta={x:seat.contact.x-c.x,y:seat.contact.y+profile.clearance-c.y,z:seat.contact.z-c.z};
-  const yaw=seat.yaw*Math.PI/180,fx=Math.sin(yaw),fz=Math.cos(yaw),span=(seat.front.x-seat.contact.x)*fx+(seat.front.z-seat.contact.z)*fz;
-  const {limit,candidates}=supportCandidates(span);let shift=null;
-  for(const trial of candidates){
-   if(Math.abs(delta.y)>.55||Math.hypot(delta.x+fx*trial,delta.z+fz*trial)>1.8)continue;
-   wrapper.setLocalPosition(delta.x+fx*trial,delta.y,delta.z+fz*trial);
-   const stock=nominal(seat),margin=trial===0?0:.005;
-   if(refs.feet.every((f,i)=>[stock[i],projected(read(f.leg.ankle),stock[i],seat)].some(t=>measure(f.leg,t,margin)))){shift=trial;break;}
-  }
-  wrapper.setLocalPosition(0,0,0);require(shift!==null,'G2 support infeasible within physical envelope');
-  return {seat:{...seat,contact:{...seat.contact,x:seat.contact.x+fx*shift,z:seat.contact.z+fz*shift}},shift,limit};
+  wrapper.setLocalPosition(0,0,0);
+  throw Error('A5 seat: G2 support infeasible '+JSON.stringify({seat,limit,samples:diagnostics}));
  }
  function sole(seat,weight,chains){
   if(weight<=.62||chains!==2)return [];
@@ -132,12 +145,12 @@ export function makeSeatContact(a,bytes){
   active=true;const seat=contact.seat,key=JSON.stringify([contact.targetId,seat.contact,seat.front,seat.floorY,seat.yaw]);
   if(supportCache?.key!==key)supportCache={key,value:prepare(seat)};
   const support=supportCache.value,selected=support.seat;
-  wrapper.setLocalPosition(0,0,0);wrapper.setLocalEulerAngles(0,selected.yaw,0);evaluate(phase.clip,phase.fraction);
+  wrapper.setLocalPosition(0,0,0);wrapper.setLocalEulerAngles(0,selected.yaw,0);const held=phase.clip===SEAT_CLIPS.hold?support.held:phase;evaluate(held.clip,held.fraction);
   const c=refs.root.getWorldTransform().transformPoint(marker),dx=selected.contact.x-c.x,dz=selected.contact.z-c.z;
   require(Math.hypot(dx,dz)<=1.8,'horizontal reach');targets=[];
   const result=controller.placeVertical({seat:selected,weight:phase.weight,scale:1,base:{x:0,y:0,z:0},horizontalOffset:{x:dx*phase.weight,z:dz*phase.weight}});
   const soles=sole(selected,phase.weight,result.footChains),actual=refs.root.getWorldTransform().transformPoint(marker);
-  info={targetId:contact.targetId,clip:phase.clip,weight:phase.weight,support:{shift:support.shift,limit:support.limit},footChains:result.footChains,
+  info={targetId:contact.targetId,clip:held.clip,weight:phase.weight,support:{shift:support.shift,limit:support.limit,held:support.held},footChains:result.footChains,
    feet:targets.map((target,i)=>({target,actual:read(refs.feet[i].leg.ankle),residual:distance(target,read(refs.feet[i].leg.ankle))})),soles,
    contact:actual.toArray(),target:[selected.contact.x,selected.contact.y+.02,selected.contact.z],finite:a.bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite))};
   return true;

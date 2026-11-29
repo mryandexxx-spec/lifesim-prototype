@@ -26,9 +26,10 @@ def world_f2(stage):
  sub("model.anim.assignAnimation(name,track,undefined,1,true)","model.anim.assignAnimation(name,track,undefined,1,name==='Toyxyz_Idle_relaxed'||name==='Toyxyz_Walk_forwards'||name===SEAT_CLIPS.hold)")
  sub("const a=row.current;const show=!!(a&&row.present&&row.supported);","""const a=row.current;let show=!!(a&&row.present&&row.supported);
   if(a&&row.contact&&row.present){
-   try{a.wrapper.enabled=true;if(!a.seatContact)throw Error(a.seatBuildError||'contact unavailable');show=a.seatContact.update(row.contact);a.worldMode='seat';row.contactError=null;}
-   catch(e){a.seatContact?.reset();show=false;row.contactError=String(e);}
-  }else if(a&&a.worldMode==='seat'){a.seatContact?.reset();a.worldMode='Toyxyz_Idle_relaxed';row.contactError=null;}""")
+   if(row.contactFailure===row.contact.targetId){show=false;}
+   else try{a.wrapper.enabled=true;if(!a.seatContact)throw Error(a.seatBuildError||'contact unavailable');show=a.seatContact.update(row.contact);a.worldMode='seat';row.contactError=null;}
+   catch(e){a.seatContact?.reset();show=false;row.contactError=String(e);row.contactFailure=row.contact.targetId;a.worldMode='seat';}
+  }else if(a&&a.worldMode==='seat'){a.seatContact?.reset();a.worldMode='Toyxyz_Idle_relaxed';row.contactError=null;row.contactFailure=null;}""")
  sub("a.model.anim.speed=show&&!row.paused?1:0;","a.model.anim.speed=show&&!row.paused&&!row.contact?1:0;")
  sub("if(!show)return;\n  a.wrapper.setLocalEulerAngles","if(!show||row.contact)return;\n  a.wrapper.setLocalEulerAngles")
  sub("candidate.wrapper.setLocalPosition(0,0,0);\n   candidate.worldMode","candidate.wrapper.setLocalPosition(0,0,0);\n   try{candidate.seatContact=makeSeatContact(candidate,q.bytes);}catch(e){candidate.seatBuildError=String(e);}\n   candidate.worldMode")

@@ -6,7 +6,7 @@ async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
  url=f'http://127.0.0.1:{server.server_port}/?cas=preview&furniture=qa&garden-start-paused=1'
- reports=[]
+ reports=[];failures=[]
  try:
   async with async_playwright() as pw:
    browser=await pw.webkit.launch()
@@ -24,7 +24,8 @@ async def main():
      await page.locator('#pause-btn').tap();await page.wait_for_function("()=>__A5World.snapshot().paused")
      seated=await row();c=seated['contact'];print('A5 seat contact',f['key'],json.dumps(c),seated['contactError'],flush=True)
      await page.screenshot(path=str(out/(f['key']+'-seated.png')));(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
-     assert c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f['target'] and c['finite'],seated
+     if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f['target'] and c['finite']):
+      failures.append({'key':f['key'],'error':seated['contactError'],'mode':seated['mode']});await ctx.close();continue
      assert 0<=c['support']['shift']<=c['support']['limit']<=.12
      assert math.dist(c['contact'],c['target'])<.035,c
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
@@ -39,6 +40,7 @@ async def main():
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
      reports.append({'key':f['key'],'native':True,'contact':True,'twoFeet':True,'pausedStable':True,'saveStable':True,'sameRecipeRecovered':True})
      (out/'a5f2-seat.json').write_text(json.dumps(reports,indent=2));await ctx.close()
+    if failures:raise AssertionError(json.dumps(failures))
    finally:await browser.close()
  finally:server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=650))
