@@ -15,19 +15,29 @@ try{
  mkdirSync('artifacts/cas-create',{recursive:true});
  const boot=async url=>{try{await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);assert.deepEqual(errors,[])}catch(e){console.error('CAS_BOOT',url,await page.locator('#loading').innerText().catch(()=>''),errors);await page.screenshot({path:'artifacts/cas-create/'+engine+'-boot-failure.png'}).catch(()=>{});throw e}};
  const root=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+ // Invoke the existing synchronous lifecycle save handler while the modal is open.
+ // Do not compare against an older pre-open autosave or alter the live clock.
+ const checkpoint=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));return root()};
  const tap=id=>page.locator('#'+id).tap();
  const open=async()=>{await tap('view-toggle');await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor()};
  const fill=async name=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
  await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'normal entry unchanged');
- await boot('http://127.0.0.1:8765/?cas=preview');const before=await root();await open();await fill('Вера');
+ await boot('http://127.0.0.1:8765/?cas=preview');
+ assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
+ await open();const before=await checkpoint();await fill('Вера');
+ const review=await checkpoint();assert.equal(review.minutes,before.minutes,'clock frozen throughout editing');assert.equal(review.paused,before.paused,'manual pause unchanged');assert.deepEqual(review.population,before.population);
  mkdirSync('artifacts/cas-create',{recursive:true});await page.screenshot({path:'artifacts/cas-create/'+engine+'-review.png'});
  await tap('cas-commit');await page.locator('[data-profile="resident_3"]').waitFor();let saved=await root();assert.equal(saved.characterLibrary.schema,1);const p=saved.characterLibrary.profilesById.resident_3;
  assert.equal(p.identity.firstName,'Вера');assert.deepEqual(p.personality.traitIds,['temperament.calm','habits.neat']);assert.deepEqual(p.personality.preferences.likes,['books']);assert.equal(p.aspirationId,'career');assert.equal(saved.characterLibrary.nextResidentSerial,4);assert.deepEqual(saved.population,before.population);assert.deepEqual(saved.personality,before.personality);assert.equal(saved.minutes,before.minutes);
  await fill('Ошибка');await page.evaluate(key=>{const set=Storage.prototype.setItem;window.__casRestoreWrite=()=>{Storage.prototype.setItem=set};Storage.prototype.setItem=function(k,v){if(k===key)throw new DOMException('test quota','QuotaExceededError');return set.call(this,k,v)}},SAVE_KEY);
  await tap('cas-commit');await page.locator('.cas-error').filter({hasText:'Не удалось сохранить'}).waitFor();assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  await page.evaluate(()=>window.__casRestoreWrite());await tap('cas-commit');await page.locator('[data-profile="resident_4"]').waitFor();saved=await root();assert.equal(saved.characterLibrary.nextResidentSerial,5);assert.equal(saved.characterLibrary.profilesById.resident_4.identity.firstName,'Ошибка');
- await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});await open();assert.equal(await page.locator('[data-profile]').count(),2);assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
+ await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();
+ assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','manual running state restored');
+ let resumed=await checkpoint();for(let i=0;i<20&&resumed.minutes<=saved.minutes;i++){await page.waitForTimeout(250);resumed=await checkpoint()}
+ assert.ok(resumed.minutes>saved.minutes,'simulation resumes after closing CAS');
+ await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});await open();assert.equal(await page.locator('[data-profile]').count(),2);assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  const bounds=await page.locator('#cas-create-dialog').evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,innerWidth,innerHeight}));assert.ok(bounds.width<=bounds.innerWidth&&bounds.height<=bounds.innerHeight);
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-library.png'});assert.deepEqual(errors,[]);
- console.log('G3A_CREATE_QA',JSON.stringify({engine,normalEntryHidden:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,errors}));await ctx.close()
+ console.log('G3A_CREATE_QA',JSON.stringify({engine,normalEntryHidden:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
 }finally{await browser.close()}
