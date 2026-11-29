@@ -1,3 +1,4 @@
+import {restoreLifeOpportunities} from './life-opportunities.js';
 import {restoreLifeStories,recordStoryDrawing} from './life-stories.js';
 import {careReason} from './autonomy-reason.js';
 import {restoreHobbyHabits,rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity} from './hobby-habits.js';
@@ -521,6 +522,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   restoreLifeAspirations(root,raw.lifeAspirations);
   restoreLifeBiography(root,raw.lifeBiography);
   restoreLifeStories(root,raw.lifeStories);
+  restoreLifeOpportunities(root,raw.lifeOpportunities);
   restoreRecurringTasks(root,raw.recurringTasks);
   return root;
 }
