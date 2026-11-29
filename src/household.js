@@ -76,7 +76,7 @@ import {liveSharedTv} from './tv-together.js';
 import {livePairedHobby} from './paired-hobby.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import { newRelationship,loadRelationship,loadSocialAction,cancelSocial,
-  tickSocial } from './relationships.js';
+  tickSocial,canReconcile } from './relationships.js';
 import {HOBBY_ACTIVITIES,HOBBY_CONTENT,HOBBY_SKILLS,READING_ACTIVITY_ID,READING_CONTENT_ID,
   MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_SKILL_ID,
   canReadHobbyContent} from './hobby-reading.js';
@@ -1496,6 +1496,19 @@ export function residentHobbyOpportunity(root,id='alex'){
     }
   }
   return null;
+}
+/** LP08B3: only an ordinary, discretionary conversation may yield to
+ * a real liked solo hobby. The existing 65 social-urge boundary is shared
+ * by both participants; preserve repairs, conflict and all richer invitations.
+ * No outdoor sampling or social receipt is consumed by this projection.
+ */
+export function preferredSoloHobbyBeforeTalk(root,id,socialIdea){
+  if(socialIdea!=='talk'||!root||!HOUSEHOLD_IDS.includes(id)||canReconcile(root))return null;
+  const actor=getActor(root,id),peer=getActor(root,id==='alex'?'mira':'alex');
+  if(!actor||!peer||[actor,peer].some(a=>!Number.isFinite(a.needs?.social)||a.needs.social<65)||
+    preferenceAffinity(actor.personality,'socializing')>0||
+    root.kitchen?.dirtyDishes>=3||sportsAutoIntent(root,id))return null;
+  return residentHobbyOpportunity(root,id);
 }
 export function residentGardenOpportunity(root,id='alex'){
   if(!root||residentUnavailableForHome(root,id))return null;

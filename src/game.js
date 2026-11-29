@@ -207,7 +207,7 @@ import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePo
 import {addressedSocialPeers,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
-  residentAutonomousChoice,tryResidentOptionalActivity,recordResidentGardenStart,
+  residentAutonomousChoice,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
   recordResidentPoolStart,
   bedDestinationFor,preemptAutomaticForManual,
   nearestAvailableDiningTable, enableArtMarketPilot, reconcileArtMarket } from './household.js';
@@ -9747,6 +9747,16 @@ function boot() {
         autonomyWaitSeconds[residentId]=advanceAutonomyWait(autonomyWaitSeconds[residentId],dt,resident);
         if(!resident.action && autonomyWaitSeconds[residentId]>=AUTONOMY_WAIT_SECONDS){
           const socialIdea=autonomousSocialChoice(game,residentId);
+          const startSoloHobby=hobby=>{
+            if(!beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
+                hobby.activityId,hobby.contentId,null,null,false,false,
+                hobby.paintMode??null,hobby.paintExpectedPrice??null))return false;
+            toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
+            save(true);
+            return true;
+          };
+          const solo=preferredSoloHobbyBeforeTalk(game,residentId,socialIdea);
+          if(solo&&startSoloHobby(solo))continue;
           if(socialIdea){
             const plan=typeof socialIdea==='string'?{kind:socialIdea}:socialIdea;
             const intent=plan.type==='shared'
@@ -9803,13 +9813,7 @@ function boot() {
                 restartAutonomyWait(residentId);save(true);
                 return true;
               }
-              const hobby=opportunity;
-              if(!beginAction(hobby.actionId,true,residentId,false,hobby.targetInstanceId,
-                  hobby.activityId,hobby.contentId,null,null,false,false,
-                  hobby.paintMode??null,hobby.paintExpectedPrice??null))return false;
-              toast(getActorName(residentId)+' самостоятельно решил(а): '+(getActivityDefinition(HOBBY_ACTIVITIES,hobby.activityId)?.label||ACTIONS[hobby.actionId].label).toLowerCase());
-              save(true);
-              return true;
+              return startSoloHobby(opportunity);
             });
           }
         }
