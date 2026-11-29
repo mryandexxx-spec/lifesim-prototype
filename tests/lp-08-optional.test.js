@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bothHobbies,profile,restored} from './lp-03-b3-fixture.mjs';
@@ -49,4 +50,18 @@ test('LP08B critical care, pause, disabled autonomy and manual FIFO block option
     assert.equal(tryResidentOptionalActivity(world,id,()=>{throw Error('unexpected admission');}),null);
     assert.equal(JSON.stringify(world),before);
   }
+});
+
+test('LP08B scene dispatch calls the shared arbiter and preserves native admissions and receipts',()=>{
+  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+  const start=source.indexOf('tryResidentOptionalActivity(game,residentId,(domain,opportunity)=>{');
+  assert.ok(start>=0,'real frame dispatch must use the shared arbiter');
+  const end=source.indexOf('\n            });',start);
+  assert.ok(end>start);
+  const dispatch=source.slice(start,end);
+  assert.match(dispatch,/beginGardenAction\(residentId,opportunity\.instanceId,'water',false,true\)/);
+  assert.match(dispatch,/beginPoolSwim\(game,residentId,opportunity\)/);
+  assert.match(dispatch,/recordResidentPoolStart\(game,residentId\)/);
+  assert.match(dispatch,/beginAction\(hobby\.actionId,true,residentId,false,hobby\.targetInstanceId/);
+  assert.match(source.slice(start-450,start),/else if\(!idea&&!socialIdea\)/);
 });
