@@ -189,14 +189,15 @@ test('care proposal uses actual adapter, rejects stale, foreign and occupied tar
   assert.equal(loadHousehold(copy(restored)).version,1);
 });
 
-test('LP08A critical physical care outranks optional utility with stable ordering and no mutation',()=>{
+test('LP08B2 eligible core needs retain the established utility order without mutation',()=>{
   const s=newGame();
   healthy(s);s.minutes=800;s.needs.energy=23;s.needs.fun=0;
   const before=copy(s),evaluation=evaluateAutonomy(s);
   assert.equal(evaluation.selected,'sofa','unchanged reference rank');
   const ranked=rankEligibleCare(evaluation);
-  assert.equal(ranked[0].id,'bed');
-  assert.equal(ranked[1].id,'sofa');
+  assert.equal(ranked[0].id,'sofa','Fun is a genuine core need, not an optional hobby');
+  assert.equal(ranked[1].id,'bed');
+  assert.deepEqual(ranked,evaluation.candidates.filter(c=>c.eligible&&c.score>0));
   assert.deepEqual(s,before);
   assert.deepEqual(rankEligibleCare(evaluateAutonomy({...s,paused:true})),[]);
   s.needs.energy=95;
@@ -217,15 +218,15 @@ test('LP08A legacy resident can select next eligible care when preferred resourc
   assert.equal(residentAutonomousChoice(root,'alex'),null);
 });
 
-test('LP08A additional resident selects protected critical care through existing admission',()=>{
+test('LP08B2 additional resident uses established core utility through existing admission',()=>{
   const root=oneExtra(),a=getActor(root,'resident_3');
   root.minutes=800;a.minutes=800;a.autonomy.nextAt=0;healthy(a);
   a.needs.energy=23;a.needs.fun=0;
   const before=copy(root);
   const ranked=rankEligibleCare(evaluateAutonomy(a));
-  assert.equal(ranked[0].id,'bed');
+  assert.equal(ranked[0].id,'sofa');
   const decision=explainAdditionalResidentAutonomy(root,'resident_3');
-  assert.equal(decision.attempts[0].id,'bed');
+  assert.equal(decision.attempts[0].id,'sofa');
   assert.deepEqual(root,before);
   // Admission may fall back on the actual physical world; never fabricate care.
   const proposal=proposeAdditionalCare(root,'resident_3');
