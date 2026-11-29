@@ -13,7 +13,7 @@ import {
  * systems have evaluated the imported skin pose (PlayCanvas 2.24).
  */
 export function createSkinnedSeatController({
-  pc,model,avatar,profile,footIK=true,footPlant=false
+  pc,model,avatar,profile,footIK=true,footPlant=false,groundedTargets=null
 }) {
   if(!model?.findByName || !avatar || !profile)throw new TypeError('Seat rig required');
   const pelvis=model.findByName(profile.pelvisBone);
@@ -62,7 +62,7 @@ export function createSkinnedSeatController({
     if(!footPlant||feet.length!==2||weight<=.62)return 0;
     const strength=smoothContactWeight((weight-.62)/.38);
     if(strength<=0)return 0;
-    const targets=seatGroundedAnkleTargets({
+    const targets=groundedTargets?groundedTargets({seat,scale}):seatGroundedAnkleTargets({
       seat,scale,halfStance:profile.halfStance,
       soleDrops:profile.soleDrops,
       frontClearance:profile.frontClearance,

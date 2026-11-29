@@ -1,0 +1,5 @@
+LifeSim — incorporated Meshy animation notice
+Source: Meshy, Sit to Stand Transition Male (library preset 53).
+https://www.meshy.ai/animation-library/daily-actions/transitioning/sit-to-stand-transition-m
+https://www.meshy.ai/terms-of-use (Service Assets, section 3.1).
+This animation is retargeted to LifeSim's character rigs and incorporated in the LifeSim game runtime. The original source model, raw preset and standalone source animation are not distributed by this package. The Meshy service asset is not licensed under CC0, Apache-2.0 or MIT by LifeSim; no separate redistribution rights are granted. This notice does not license LifeSim's own code or expand rights to any other third-party asset.
