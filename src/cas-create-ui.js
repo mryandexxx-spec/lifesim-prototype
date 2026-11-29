@@ -6,6 +6,15 @@ import {mountTraitPicker} from './trait-picker.js';
 import {PREFERENCE_CATALOG,traitLabels,createProfile} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
 const CSS=`
+#cas-create-dialog .cas-stage[data-step=appearance]{overflow:hidden;gap:8px;touch-action:auto}
+#cas-create-dialog .cas-preview-panel{position:relative;flex:none;width:100%;height:min(280px,36dvh);min-height:120px;max-height:46%;overflow:hidden;border-radius:12px;background:#283744}
+#cas-create-dialog .cas-preview-panel iframe{display:block;width:100%;height:100%;border:0}
+#cas-create-dialog .cas-preview-panel #cas-turn{position:absolute;right:8px;bottom:8px;padding:8px 10px;font-size:13px;background:#233e44ee}
+#cas-create-dialog .cas-appearance-controls{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;display:flex;flex-direction:column;gap:12px;padding:0 2px 6px}
+#cas-create-dialog .cas-appearance-controls>*{flex:none}
+
+#cas-create-dialog select{-webkit-appearance:none;appearance:none;color-scheme:dark;background-color:#233e44!important;color:#eaf1ef!important;background-image:linear-gradient(45deg,transparent 50%,#eaf1ef 50%),linear-gradient(135deg,#eaf1ef 50%,transparent 50%);background-size:5px 5px;background-repeat:no-repeat;background-position:calc(100% - 17px) center,calc(100% - 12px) center;padding-right:32px!important}
+
 #cas-create-dialog{box-sizing:border-box;width:min(560px,calc(100vw - 24px));height:min(740px,calc(100dvh - 24px));max-width:none;max-height:none;inset:0;margin:auto;padding:0;border:1px solid #536a73;border-radius:16px;background:#172b32;color:#eaf1ef;overflow:hidden;font:inherit}
 #cas-create-dialog::backdrop{background:rgba(10,20,25,.78)}
 #cas-create-dialog *{box-sizing:border-box}
@@ -30,7 +39,7 @@ const CSS=`
 #cas-create-dialog .cas-trait-picker{padding:0;background:transparent}
 `;
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -38,38 +47,125 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  const close=el('button','×');close.type='button';close.setAttribute('aria-label','Закрыть редактор');
  const progress=el('p','','cas-note'),stage=el('div','','cas-stage'),error=el('p','','cas-error'),actions=el('div','','cas-actions');
  error.setAttribute('role','status');head.append(title,close);shell.append(head,progress,stage,error,actions);dialog.append(style,shell);doc.body.append(dialog);
- let draft=null,step='library',busy=false,picker=null;
+ let draft=null,step='library',busy=false,picker=null,previewFrame=null;
  function button(label,id,fn,primary=false){const b=el('button',label,primary?'cas-primary':'');b.id=id;b.type='button';b.addEventListener('click',fn);return b}
  function message(s){error.textContent=s}
  function set(next){step=next;render()}
  function field(label,id,initial){const l=el('label',label),n=el('input');n.id=id;n.maxLength=40;n.value=initial;n.autocomplete='off';l.append(n);return [l,n]}
  function select(label,id,entries,selected){const l=el('label',label),n=el('select');n.id=id;for(const [v,t] of entries){const o=el('option',t);o.value=v;n.append(o)}n.value=selected;l.append(n);return [l,n]}
  function reset(){draft={firstName:'',lastName:'',sex:'female',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};set('identity')}
- function end(){if(busy)return;dialog.close();draft=null;picker?.destroy();picker=null;returnFocus?.focus({preventScroll:true})}
+ async function end(){if(busy)return;busy=true;close.disabled=true;try{await releasePreview()}finally{busy=false;close.disabled=false;dialog.close();draft=null;picker?.destroy();picker=null;returnFocus?.focus({preventScroll:true})}}
+ async function releasePreview(){
+  const f=previewFrame;if(!f)return;
+  try{
+   if(f.contentWindow?.labReady){
+    const s=await f.contentWindow.lab.clear();
+    if(s.resources.registryCount!==0||s.distinctBones!==0)throw Error('preview resources remain');
+    dialog.dataset.previewReleased='true';
+   }
+  }finally{previewFrame=null;f.remove()}
+ }
+ const waitReady=async f=>{
+  for(let i=0;i<600;i++){
+   if(f.contentWindow?.labReady)return f.contentWindow.lab;
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  throw Error('preview init timeout')
+ };
+ async function renderAppearance(){
+  const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';f.src='./a5-preview/index.html';
+  f.style.cssText='width:100%;height:100%;border:0;background:#283744';
+  previewFrame=f;delete dialog.dataset.previewReleased;
+  const [sl,skin]=select('Тон кожи','cas-skin',['original','fair','light','medium','tan','deep'].map(x=>[x,({original:'Исходный',fair:'Очень светлый',light:'Светлый',medium:'Средний',tan:'Смуглый',deep:'Тёмный'})[x]]),draft.appearance?.slots.skin?.color||'original');
+  const [il,iris]=select('Цвет глаз','cas-iris',['brown','hazel','green','blue','grey'].map(x=>[x,({brown:'Карий',hazel:'Ореховый',green:'Зелёный',blue:'Голубой',grey:'Серый'})[x]]),draft.appearance?.slots.iris?.color||(draft.sex==='male'?'green':'blue'));
+  const [hl,hair]=select('Цвет волос','cas-hair-color',['original','black','brown','blond','copper','grey'].map(x=>[x,({original:'Исходный',black:'Чёрный',brown:'Каштановый',blond:'Светлый',copper:'Рыжий',grey:'Седой'})[x]]),draft.appearance?.slots.hair?.color||'original');
+  const turn=button('Повернуть','cas-turn',()=>void operate(async lab=>{angle+=Math.PI/2;return lab.previewSample(angle)}));
+  const next=button('Далее','cas-next',()=>void leave('traits'),true);
+  const back=button('Назад','cas-back',()=>void leave('identity'));
+  const defaults=draft.appearance?.base??{axes:draft.sex==='male'?[0,0,0]:[.5,-.4,.35],outfitId:draft.sex==='male'?'male_casualsuit02':'female_sportsuit01'};
+  const axisLabels=['Ось тела 1','Ось тела 2','Ось тела 3'];
+  const axes=defaults.axes.map((v,i)=>{const label=el('label',axisLabels[i]),range=el('input');range.type='range';range.min='-1';range.max='1';range.step='.05';range.value=String(v);range.id='cas-axis-'+i;label.append(range);return [label,range]});
+  const outfits=draft.sex==='male'?[['male_casualsuit02','Повседневный'],['male_worksuit01','Рабочий']]:[['female_sportsuit01','Спортивный'],['female_casualsuit02','Повседневный']];
+  const [ol,outfit]=select('Комплект одежды','cas-outfit',outfits,defaults.outfitId);
+  const savedAppearance=draft.appearance?JSON.parse(JSON.stringify(draft.appearance)):null;
+  const male=draft.sex==='male',colors=[['original','Исходный'],['black','Чёрный'],['brown','Каштановый'],['blond','Светлый'],['copper','Рыжий'],['grey','Седой']];
+  const [hairLabel,hairModel]=select('Причёска','cas-hair-model',male?[['short02','Короткие'],['afro01','Афро']]:[['ponytail01','Хвост'],['short02','Короткие']],savedAppearance?.slots.hair?.model||(male?'short02':'ponytail01'));
+  const [browLabel,browColor]=select('Цвет бровей','cas-brow-color',colors,savedAppearance?.slots.brows?.color||'original');
+  const [hatLabel,hat]=select('Головной убор','cas-headwear',[['none','Без головного убора'],['original','Клош — исходный'],['blue','Клош — синий'],['red','Клош — красный']],savedAppearance?(savedAppearance.slots.headwear?.color||'none'):(male?'blue':'original'));
+  const facial=male?[
+   ['beard',...select('Борода','cas-beard',[['none','Без бороды'],['viking','Викинг'],['faun','Фавн']],savedAppearance?(savedAppearance.slots.beard?.model||'none'):'viking')],
+   ['moustache',...select('Усы','cas-moustache',[['none','Без усов'],['viking','Викинг']],savedAppearance?(savedAppearance.slots.moustache?.model||'none'):'viking')],
+   ['stubble',...select('Щетина','cas-stubble',[['none','Без щетины'],...colors.slice(1)],savedAppearance?.slots.stubble?.color||'none')]
+  ]:[];
+  const slotControls=[['hair',hairLabel,hairModel],['brows',browLabel,browColor],['headwear',hatLabel,hat],...facial];
+  const inputs=[skin,iris,hair,turn,outfit,...axes.map(x=>x[1]),...slotControls.map(x=>x[2])];let angle=0,valid=false,lab=null;
+  stage.append(f,el('p','Испытанный профиль '+(draft.sex==='male'?'мужчины':'женщины')+' · два комплекта одежды, три непрерывные оси тела.','cas-note'),sl,il,hl,...slotControls.map(x=>x[1]),...axes.map(x=>x[0]),ol,turn);actions.append(back,next);
+  const panel=el('div','','cas-preview-panel'),controls=el('div','','cas-appearance-controls');
+  for(const node of [...stage.children])if(node!==f&&node!==turn)controls.append(node);
+  panel.append(f,turn);stage.replaceChildren(panel,controls);
+  function lock(value){busy=value;close.disabled=value;back.disabled=value;for(const e of inputs)e.disabled=value||!valid||(e===hat&&!male&&draft.appearance?.slots?.hair?.model==='short02');next.disabled=value||!valid}
+  function accept(s){
+   if(s.rows.length!==1||s.distinctBones!==104||s.scene.boneNodes!==104||!s.rows[0].sharedSkin||!s.rows[0].finite||!s.webgl2||s.gpuError||s.lost||s.errors.length)throw Error('invalid preview receipt');
+   draft.appearance=JSON.parse(JSON.stringify(s.rows[0].recipe));valid=true;
+   const slots=draft.appearance.slots;hairModel.value=slots.hair.model;browColor.value=slots.brows.color;hat.value=slots.headwear?.color||'none';
+   for(const [slot,,el] of facial)el.value=(slot==='stubble'?slots[slot]?.color:slots[slot]?.model)||'none';
+   // An incompatible hat must be explicitly removed, never silently dropped.
+   const incompatible=!male&&slots.hair.model==='short02';
+   for(const option of hat.options)option.disabled=incompatible&&option.value!=='none';
+   for(const option of hairModel.options)option.disabled=!male&&!!slots.headwear&&option.value==='short02';
+
+  }
+  async function operate(fn){
+   if(busy||!valid)return;lock(true);
+   try{accept(await fn(lab));message('')}catch(e){valid=false;message('Не удалось обновить внешность. Вернитесь назад и повторите.');console.error('A5_PREVIEW_EDIT',e)}
+   finally{lock(false)}
+  }
+  async function leave(dest){
+   if(busy||(dest==='traits'&&!valid))return;lock(true);
+   try{await releasePreview();set(dest)}catch(e){valid=false;message('Не удалось освободить предпросмотр');console.error('A5_PREVIEW_RELEASE',e)}
+   finally{busy=false;close.disabled=false;if(step==='appearance')lock(false)}
+  }
+  skin.addEventListener('change',()=>void operate(l=>l.previewEdit('skin','reference_skin',skin.value)));
+  iris.addEventListener('change',()=>void operate(l=>l.previewEdit('iris','reference_iris',iris.value)));
+  hair.addEventListener('change',()=>void operate(l=>l.previewEdit('hair',draft.appearance.slots.hair.model,hair.value)));
+  const changeBody=()=>void operate(l=>l.previewBody(axes.map(x=>Number(x[1].value)),outfit.value,angle));
+  for(const [,range] of axes)range.addEventListener('change',changeBody);
+  outfit.addEventListener('change',changeBody);
+  for(const [slot,,el] of slotControls)el.addEventListener('change',()=>void operate(l=>l.previewSlots(slot,el.value,angle)));
+  lock(true);
+  try{
+   lab=await waitReady(f);accept(await lab.preview(draft.sex));
+   if(savedAppearance)accept(await lab.previewBody(defaults.axes,defaults.outfitId,angle,savedAppearance));
+   accept(await lab.previewEdit('skin','reference_skin',skin.value));accept(await lab.previewEdit('iris','reference_iris',iris.value));accept(await lab.previewEdit('hair',draft.appearance.slots.hair.model,hair.value));
+   message('');
+  }catch(e){valid=false;message('3D-предпросмотр недоступен. Создание не разрешено.');console.error('A5_PREVIEW_INIT',e)}
+  finally{lock(false)}
+ }
  function render(){
   picker?.destroy();picker=null;stage.replaceChildren();actions.replaceChildren();message('');stage.dataset.step=step;
   const back=next=>actions.append(button('Назад','cas-back',()=>set(next)));
   if(step==='library'){
-   title.textContent='Персонажи';progress.textContent='Библиотека · создание без заселения';
+   title.textContent='Персонажи';progress.textContent='Библиотека · заселение по выбору';
    const d=directory(),profiles=d.ids.map(id=>d.getUnassignedProfile(id)).filter(Boolean);
    stage.append(el('p','Создано вне дома: '+profiles.length,'cas-note'));
-   for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+(p.appearance.sex==='male'?'Мужчина':'Женщина')));stage.append(row)}
+   for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-aspiration':'Выбранная жизненная цель пока недоступна дополнительному жителю.'})[result?.reason]||'Заселение не выполнено. Прежнее сохранение не изменено.')}});b.disabled=!canAdmit();row.append(b)}stage.append(row)}
    if(!profiles.length)stage.append(el('p','Пока нет созданных персонажей.','cas-note'));
    actions.append(button('+ Создать персонажа','cas-new',reset,true));return
   }
   title.textContent='Создание персонажа';
-  const order=['identity','traits','preferences','review'];progress.textContent='Шаг '+(order.indexOf(step)+1)+' из 4 · '+({identity:'Личность',traits:'Характер',preferences:'Интересы и цель',review:'Подтверждение'})[step];
+  const order=['identity','appearance','traits','preferences','review'];progress.textContent='Шаг '+(order.indexOf(step)+1)+' из 5 · '+({identity:'Личность',appearance:'Внешность',traits:'Характер',preferences:'Интересы и цель',review:'Подтверждение'})[step];
   if(step==='identity'){
    const [f,first]=field('Имя','cas-first-name',draft.firstName),[l,last]=field('Фамилия (необязательно)','cas-last-name',draft.lastName),[s,sex]=select('Пол','cas-sex',[['female','Женщина'],['male','Мужчина']],draft.sex);
-   stage.append(f,l,s,el('p','Только взрослые. Внешность пока нейтральная: 3D-предпросмотр подключается отдельно.','cas-note'));
-   const capture=()=>{draft.firstName=first.value.trim();draft.lastName=last.value.trim();draft.sex=sex.value};
+   stage.append(f,l,s,el('p','Только взрослые. Настройте форму тела и одежду.','cas-note'));
+   const capture=()=>{draft.firstName=first.value.trim();draft.lastName=last.value.trim();if(draft.sex!==sex.value)delete draft.appearance;draft.sex=sex.value};
    actions.append(button('Отмена','cas-back',()=>{draft=null;set('library')}),button('Далее','cas-next',()=>{
-    capture();if(!draft.firstName||[draft.firstName,draft.lastName].some(v=>/[\u0000-\u001f\u007f<>]/.test(v)||v.length>40)){message('Введите допустимое имя и фамилию.');return}set('traits')
+    capture();if(!draft.firstName||[draft.firstName,draft.lastName].some(v=>/[\u0000-\u001f\u007f<>]/.test(v)||v.length>40)){message('Введите допустимое имя и фамилию.');return}set('appearance')
    },true));return
   }
+  if(step==='appearance'){void renderAppearance();return}
   if(step==='traits'){
    picker=mountTraitPicker(stage,{initial:draft.traits,preferences:draft.preferences,onConfirm:p=>{draft.traits=[...p.traitIds];set('preferences')}});
-   actions.append(button('Назад','cas-back',()=>{draft.traits=picker.selection();set('identity')}));return
+   actions.append(button('Назад','cas-back',()=>{draft.traits=picker.selection();set('appearance')}));return
   }
   if(step==='preferences'){
    const prefs=el('div','','cas-prefs'),controls=[];
@@ -87,7 +183,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const save=button('Создать','cas-commit',()=>{
    if(busy)return;busy=true;save.disabled=true;close.disabled=true;
    let result;
-   try{result=onCreate({identity:{firstName:draft.firstName,lastName:draft.lastName,lifeStage:'adult'},personality,aspirationId:draft.aspirationId,appearance:neutral(draft.sex)})}catch{result={ok:false,reason:'storage-failed'}}
+   try{result=onCreate({identity:{firstName:draft.firstName,lastName:draft.lastName,lifeStage:'adult'},personality,aspirationId:draft.aspirationId,appearance:draft.appearance})}catch{result={ok:false,reason:'storage-failed'}}
    busy=false;close.disabled=false;save.disabled=false;
    if(!result?.ok){message('Не удалось сохранить. Черновик и прежнее сохранение не изменены.');return}
    draft=null;set('library');message('Персонаж создан и сохранён.');

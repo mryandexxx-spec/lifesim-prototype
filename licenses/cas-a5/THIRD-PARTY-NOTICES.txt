@@ -1,0 +1,25 @@
+LifeSim / Блин’С — third-party notices for the qualified A5 character runtime
+
+PlayCanvas Engine 2.24.1 — Copyright (c) 2011-2026 PlayCanvas Ltd.
+MIT. Full copyright and permission notice: PlayCanvas-v2.24.1-MIT.txt.
+https://github.com/playcanvas/engine/tree/v2.24.1
+
+Anny — Copyright (C) 2025 NAVER Corporation. Native Anny topology and rig; adapted MakeHuman/MPFB2 data and Face Units by Mika Suominen.
+Anny software: Apache-2.0; MPFB2 data and Face Units: CC0 1.0.
+Full texts: Anny-Apache-2.0.txt; Anny-MPFB-CC0.md.
+https://github.com/naver/anny/tree/8f35dc2df1c4062fd2fae86734f9705de50c0c2b
+No SMPL-X data intended for this distribution.
+
+MakeHuman Community / MPFB2 system assets — CC0 1.0.
+Qualified source models: short02, afro01, ponytail01, eyebrow001, eyebrow005, eyelashes01, eyelashes02, male_casualsuit02, male_worksuit01, female_casualsuit02, female_sportsuit01. Adapted to LifeSim character geometry; material, color and geometry derivatives.
+https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+Viking beard and moustache — RehmanPolanski; faun beard — culturalibre. CC0 1.0.
+https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html
+Cloche hat — Aethelraed_Unraed. CC0 1.0.
+https://static.makehumancommunity.org/assets/assetpacks/hats01.html
+
+Animation data — Quaternius Universal Animation Library; retargeted and exported by KinemIQ, Free Game Animations v1.0 (CC0 1.0). 11 selected motions adapted to the LifeSim rig. Full CC0 text: KinemIQ-v1.0-CC0.txt.
+https://github.com/Kinemiq/free-game-animations/tree/v1.0
+https://quaternius.com/packs/universalanimationlibrary.html
+
+These notices apply to the identified third-party components, not to LifeSim's own code or all other assets. No license for LifeSim's own code is granted by this notice. No endorsement implied.
