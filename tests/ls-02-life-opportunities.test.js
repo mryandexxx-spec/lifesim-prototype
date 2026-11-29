@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {applySocialEvent} from '../src/social-graph.js';
-import {opportunityRows,decideOpportunity,setOpportunitiesEnabled,restoreLifeOpportunities} from '../src/life-opportunities.js';
+import {opportunityRows,decideOpportunity,setOpportunitiesEnabled,restoreLifeOpportunities,markNewOpportunity,unreadOpportunityActor,readOpportunityMarker} from '../src/life-opportunities.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 function setup(){const r=newHousehold();setHouseholdAutonomy(r,false);r.paused=false;for(const a of [r,r.otherSim]){a.action=null;a.activitySession=null;Object.assign(a.needs,{hunger:95,energy:95,bladder:95,hygiene:95});}return r;}
 test('native graph introduction projection, passive read, dismissal and old-save restore',()=>{
@@ -55,4 +55,19 @@ test('snooze expires at 24h and stale source expires at seven days',()=>{
  assert.ok(decideOpportunity(r,'alex',o.key,'later'));assert.equal(opportunityRows(r,'alex').length,0);
  r.minutes+=1440;assert.equal(opportunityRows(r,'alex')[0]?.key,o.key);
  r.minutes+=6*1440+1;assert.equal(opportunityRows(r,'alex').length,0);
+});
+
+test('nonmodal marker is once per game day, persisted and acknowledged without gameplay writes',()=>{
+ let r=setup();applySocialEvent(r.socialGraph,{type:'introduced',actorId:'alex',targetId:'mira',at:r.minutes});
+ const baseline=copy(r);assert.ok(markNewOpportunity(r));assert.equal(unreadOpportunityActor(r),'alex');
+ const snap=copy(r);delete snap.lifeOpportunities;assert.deepEqual(snap,baseline);
+ assert.equal(markNewOpportunity(r),false);r=loadHousehold(copy(r));assert.equal(unreadOpportunityActor(r),'alex');
+ assert.ok(readOpportunityMarker(r,'alex'));assert.equal(unreadOpportunityActor(r),null);
+ assert.equal(markNewOpportunity(r),false);r.minutes+=1440;assert.equal(markNewOpportunity(r),false);
+});
+test('native art work remains a voluntary opportunity while displayed and vanishes on removal',()=>{
+ const r=setup();r.createdWorks=[{id:'work:ls02',ownerId:'alex',kind:'artwork',location:'studio',createdAt:r.minutes,quality:50}];
+ const row=opportunityRows(r,'alex').find(x=>x.kind==='sale');assert.ok(row);assert.match(row.reason,/инвентарь/);
+ assert.equal(opportunityRows(r,'mira').some(x=>x.kind==='sale'),false);
+ r.createdWorks=[];assert.equal(opportunityRows(r,'alex').some(x=>x.kind==='sale'),false);
 });

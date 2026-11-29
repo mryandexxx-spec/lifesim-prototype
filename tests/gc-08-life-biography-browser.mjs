@@ -90,12 +90,18 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
    await tap('#mind-toggle');await tap('#mind-tab-opportunities');
    const panel=page.locator('#mind-opportunities-tab');
    assert.match(await panel.innerText(),/Необязательные продолжения/);
+   const offer=panel.locator('[data-opportunity="sale"]');await offer.waitFor({state:'visible'});
+   assert.match(await offer.innerText(),/Первая работа на продажу/);
    const before=await state();
    await tap('#mind-opportunities-tab button[aria-pressed="true"]');
    await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeOpportunities?.enabled===false,SAVE_KEY);
    const after=await state();assert.deepEqual(snap(after),snap(before));
    await tap('#mind-opportunities-tab button[aria-pressed="false"]');
    await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeOpportunities?.enabled===true,SAVE_KEY);
+   await tap('#mind-opportunities-tab [data-opportunity="sale"] button:text-is("Не сейчас")');
+   await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeOpportunities?.decisions?.some(d=>d.kind==='sale'&&d.mode==='later'),SAVE_KEY);
+   assert.equal(await panel.locator('[data-opportunity="sale"]').count(),0);
+   assert.deepEqual(snap(await state()),snap(before));
    await tap('#mind-close',false);await layout();
   });
   await step('open-and-skip',async()=>{await open();const before=await state();

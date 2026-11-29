@@ -2919,3 +2919,7 @@ button.time-card:active {transform:translateY(1px);}
  #mind-biography-tab .gc-biography-note,#mind-biography-tab .gc-biography-empty{margin:3px 0 7px;line-height:1.35}
  #mind-biography-tab .gc-biography-list li{padding:7px 9px}
 }
+
+/* LS-02: small nonmodal new-opportunity mark on existing touch targets. */
+.resident-switch button[data-opportunity-new="true"],#mind-toggle[data-opportunity-new="true"]{position:relative}
+.resident-switch button[data-opportunity-new="true"]::after,#mind-toggle[data-opportunity-new="true"]::after{content:'';position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:#3b846b;box-shadow:0 0 0 1px #fff;pointer-events:none}

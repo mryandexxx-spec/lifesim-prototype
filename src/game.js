@@ -3,7 +3,7 @@ import {residentHobbyReason,acquiredHobbyInterests,removeAcquiredHobby} from './
 import {compatibleFurnitureProduct} from './furniture-products.js';
 import {recordBiographySale,recordBiographyDisplay,recordBiographyHome,biographyFactKeys,BIOGRAPHY_DEFINITIONS} from './life-biography.js';
 import {renderBiography} from './life-biography-ui.js';
-import {opportunityRows,opportunitiesEnabled,setOpportunitiesEnabled,decideOpportunity,rememberOpportunity} from './life-opportunities.js';
+import {opportunityRows,opportunitiesEnabled,setOpportunitiesEnabled,decideOpportunity,rememberOpportunity,markNewOpportunity,unreadOpportunityActor,readOpportunityMarker} from './life-opportunities.js';
 import {renderOpportunities} from './life-opportunities-ui.js';
 import {PARCEL_SECTIONS,areaBuildTool,parcelCamera,balanceQuote,outdoorSectionFor,installParcelTray} from './parcel-editor-ui.js';
 import {createParcelJournal} from './parcel-journal.js';
@@ -1061,11 +1061,27 @@ function renderSkillsTab(force=false){
   }
 }
 // LS-02: offer projection only; commands use the existing manual path.
-let opportunityRefreshKey='';
+let opportunityRefreshKey='',opportunityMarkBucket=-1,opportunityMarkRoot=null;
+function refreshOpportunityMark(){
+ if(opportunityMarkRoot!==game){opportunityMarkRoot=game;opportunityMarkBucket=-1;}
+ const bucket=Math.floor(game.minutes/30);
+ if(!game.paused&&canWriteGameSave()&&bucket!==opportunityMarkBucket){
+  opportunityMarkBucket=bucket;const old=game.lifeOpportunities;
+  if(markNewOpportunity(game)&&!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}
+ }
+ const marked=unreadOpportunityActor(game);
+ for(const row of residentRoster(game,activeHudResident())){const b=$('pick-'+row.id);if(b)b.dataset.opportunityNew=String(marked===row.id);}
+ $('mind-toggle').dataset.opportunityNew=String(marked===activeHudResident());
+}
+function acknowledgeOpportunity(id){
+ const old=game.lifeOpportunities;
+ if(readOpportunityMarker(game,id)&&!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}
+}
 function refreshOpportunities(host,id,force=false){
  if(!host||host.hidden)return;
  const k=JSON.stringify([host.id,id,activeHudResident(),Math.floor(game.minutes/5),game.paused]);
  if(!force&&opportunityRefreshKey===k)return;opportunityRefreshKey=k;
+ if(activeHudResident()===id)acknowledgeOpportunity(id);
  renderOpportunities(host,game,id,activeHudResident()===id,handleOpportunity);
 }
 function handleOpportunity(id,key,mode){
@@ -1080,7 +1096,7 @@ function handleOpportunity(id,key,mode){
  if(game.paused)return;
  const o=opportunityRows(game,id).find(x=>x.key===key);
  if(!o){refreshOpportunities(host,id,true);return;}
- if(o.kind==='sale'){setMindTab('skills');return;}
+ if(o.kind==='sale'){setMindTab('skills');$('mind-painting-works').scrollIntoView({block:'nearest'});return;}
  if(o.kind==='drawing'&&HOUSEHOLD_IDS.includes(id)){select('paint',o.instanceId);return;}
  let accepted=false;
  if(o.kind==='drawing'){
@@ -10975,7 +10991,8 @@ function boot() {
          renderLearnedInterests($('mind-learned-interests'),mindInspectResident);
          renderPersonalAspiration($('mind-aspiration-card'),mindInspectResident);
        }
-      if(!$('mind-panel').hidden&&mindTab==='opportunities')refreshOpportunities($('mind-opportunities-tab'),mindInspectResident);
+      refreshOpportunityMark();
+       if(!$('mind-panel').hidden&&mindTab==='opportunities')refreshOpportunities($('mind-opportunities-tab'),mindInspectResident);
        if(!$('mind-panel').hidden&&mindTab==='biography')renderBiography($('mind-biography-tab'),game,mindInspectResident);
       const relation=game.relationship;
       $('relationship-value').textContent=Math.round(relation.affinity)+'/100';
