@@ -3,6 +3,8 @@ import {residentHobbyReason,acquiredHobbyInterests,removeAcquiredHobby} from './
 import {compatibleFurnitureProduct} from './furniture-products.js';
 import {recordBiographySale,recordBiographyDisplay,recordBiographyHome,biographyFactKeys,BIOGRAPHY_DEFINITIONS} from './life-biography.js';
 import {renderBiography} from './life-biography-ui.js';
+import {opportunityRows,opportunitiesEnabled,setOpportunitiesEnabled,decideOpportunity,rememberOpportunity} from './life-opportunities.js';
+import {renderOpportunities} from './life-opportunities-ui.js';
 import {PARCEL_SECTIONS,areaBuildTool,parcelCamera,balanceQuote,outdoorSectionFor,installParcelTray} from './parcel-editor-ui.js';
 import {createParcelJournal} from './parcel-journal.js';
 import {wateringFrame} from './outdoor-character-motion.js';
@@ -910,7 +912,7 @@ for(const id of HOUSEHOLD_IDS)$('mind-view-'+id).addEventListener('click',()=>{
  // The former resident's active wish control must never remain tappable,
  // even during the 140ms HUD refresh interval on Safari.
  $('wish-do-btn').disabled=true;
- renderMindIdentity();renderSkillsTab(true);
+ renderMindIdentity();renderSkillsTab(true);if(mindTab==='opportunities')refreshOpportunities($('mind-opportunities-tab'),mindInspectResident,true);
 });
 
 function renderSkillsTab(force=false){
@@ -1058,10 +1060,45 @@ function renderSkillsTab(force=false){
     item.append(actions);portfolio.append(item);
   }
 }
+// LS-02: offer projection only; commands use the existing manual path.
+let opportunityRefreshKey='';
+function refreshOpportunities(host,id,force=false){
+ if(!host||host.hidden)return;
+ const k=JSON.stringify([host.id,id,activeHudResident(),Math.floor(game.minutes/5),game.paused]);
+ if(!force&&opportunityRefreshKey===k)return;opportunityRefreshKey=k;
+ renderOpportunities(host,game,id,activeHudResident()===id,handleOpportunity);
+}
+function handleOpportunity(id,key,mode){
+ if(activeHudResident()!==id||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
+ const host=HOUSEHOLD_IDS.includes(id)?$('mind-opportunities-tab'):extraOpportunitiesBody;
+ const old=game.lifeOpportunities;
+ if(mode==='toggle'||mode==='later'||mode==='dismiss'){
+  const changed=mode==='toggle'?setOpportunitiesEnabled(game,!opportunitiesEnabled(game)):decideOpportunity(game,id,key,mode);
+  if(changed&&!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}
+  refreshOpportunities(host,id,true);return;
+ }
+ const o=opportunityRows(game,id).find(x=>x.key===key);
+ if(!o){refreshOpportunities(host,id,true);return;}
+ if(o.kind==='sale'){setMindTab('skills');return;}
+ if(o.kind==='drawing'&&HOUSEHOLD_IDS.includes(id)){select('paint',o.instanceId);return;}
+ let accepted=false;
+ if(o.kind==='drawing'){
+  const q=artAdmissionQuote(game,id,'practice',PAINT_CONTENT_IDS[0]);
+  if(q.ok)accepted=scheduleCommand({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0],targetInstanceId:o.instanceId,paintMode:'practice',paintExpectedPrice:0},id);
+ }else if(HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(o.target)){
+  accepted=scheduleCommand({type:o.kind==='intro'?'social':'branch',targetId:o.target,actionId:o.kind==='intro'?'talk':'rival.truce'},id);
+ }else{
+  accepted=!!queueAddressedSocial(game,id,o.target,o.kind==='intro'?'talk':'rival.truce');
+  if(accepted){save(true);renderQueuePanel(true);}
+ }
+ if(accepted){rememberOpportunity(game,o,'queued');if(!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}}
+ refreshOpportunities(host,id,true);
+}
+
 function setMindTab(tab){
   if(tab==='skills')tryEnableArtMarket();
-  mindTab=['skills','biography'].includes(tab)?tab:'overview';
-  for(const name of ['overview','skills','biography']){
+  mindTab=['skills','biography','opportunities'].includes(tab)?tab:'overview';
+  for(const name of ['overview','skills','biography','opportunities']){
     const chosen=mindTab===name,b=$('mind-tab-'+name);
     b.setAttribute('aria-selected',String(chosen));b.tabIndex=chosen?0:-1;
     $(name==='overview'?'mind-overview':'mind-'+name+'-tab').hidden=!chosen;
@@ -1069,8 +1106,9 @@ function setMindTab(tab){
   if(mindTab==='biography')$('mind-panel').scrollTop=0;
   renderSkillsTab(true);
   renderBiography($('mind-biography-tab'),game,mindInspectResident);
+  if(mindTab==='opportunities')refreshOpportunities($('mind-opportunities-tab'),mindInspectResident,true);
 }
-for(const tab of ['overview','skills','biography'])
+for(const tab of ['overview','skills','biography','opportunities'])
   $('mind-tab-'+tab).addEventListener('click',()=>setMindTab(tab));
 /** Keep existing option nodes stable while Safari's native picker is open. */
 function updateReadingContentChoice(){
@@ -2484,6 +2522,11 @@ extraBiography.addEventListener('toggle',()=>{
   casDetails.scrollTop+=delta;
  });
 });
+const extraOpportunities=document.createElement('details');extraOpportunities.className='gc-task-details';
+const extraOpportunitiesSummary=document.createElement('summary');extraOpportunitiesSummary.textContent='Возможности';
+const extraOpportunitiesBody=document.createElement('div');extraOpportunitiesBody.id='extra-opportunities';
+extraOpportunities.append(extraOpportunitiesSummary,extraOpportunitiesBody);
+extraOpportunities.addEventListener('toggle',()=>{if(extraOpportunities.open)refreshOpportunities(extraOpportunitiesBody,activeHudResident(),true);});
 const extraTaskDetails=document.createElement('details');extraTaskDetails.className='gc-task-details';
 const extraTaskSummary=document.createElement('summary');extraTaskSummary.textContent='Задания · сегодня и неделя';
 const extraTaskCards=document.createElement('div');extraTaskCards.id='extra-recurring-cards';
@@ -2541,6 +2584,7 @@ function renderCasDetails(force=false){
  extraLearnedReason.textContent=extraLearnedReason.hidden?'':reason;
  renderPersonalAspiration(extraAspirationCards,id);
  renderBiography(extraBiographyBody,game,id);
+ if(extraOpportunities.open)refreshOpportunities(extraOpportunitiesBody,id);
  renderPersonalTaskCards(extraTaskCards,id);
  const pending=pendingActions(game.actionQueues,id);
  const blockedTasks=blockedActions(game.actionQueues,id);
@@ -2717,7 +2761,7 @@ function renderCasDetails(force=false){
    });
    item.append(label,retry,remove);list.append(item);
  }
- casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,actions,list);
+ casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,extraOpportunities,actions,list);
 }
 function updateResidentPicker(){
  const rows=residentRoster(game,hudResidentId);
@@ -10930,7 +10974,8 @@ function boot() {
          renderLearnedInterests($('mind-learned-interests'),mindInspectResident);
          renderPersonalAspiration($('mind-aspiration-card'),mindInspectResident);
        }
-      if(!$('mind-panel').hidden&&mindTab==='biography')renderBiography($('mind-biography-tab'),game,mindInspectResident);
+      if(!$('mind-panel').hidden&&mindTab==='opportunities')refreshOpportunities($('mind-opportunities-tab'),mindInspectResident);
+       if(!$('mind-panel').hidden&&mindTab==='biography')renderBiography($('mind-biography-tab'),game,mindInspectResident);
       const relation=game.relationship;
       $('relationship-value').textContent=Math.round(relation.affinity)+'/100';
       $('relationship-label').textContent=relationshipLabel(relation.affinity);
