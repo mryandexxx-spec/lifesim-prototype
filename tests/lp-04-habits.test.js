@@ -61,3 +61,57 @@ test('LP04 B native watermark survives expiration and rejects repeated or foreig
   assert.deepEqual(rankResidentHobbies(actor,'mira',candidates,day(9)),candidates);
   assert.equal(recordCompletedHobby(actor,'alex',{...action,automatic:true},complete,day(9)),false);
 });
+
+function routineReceipt(actor,id,activityId,start,now,automatic=false){
+  const music=activityId===MUSIC_ACTIVITY_ID;
+  const sessionId=(music?'music':'reading')+':'+id+':1:'+Math.round(start*1000);
+  const contentId=music?MUSIC_CONTENT_IDS[0]:READING_CONTENT_ID;
+  const initial=createActivitySession(HOBBY_ACTIVITIES,{sessionId,actorId:id,activityId,
+    targetInstanceId:'furn-1',contentId},HOBBY_CONTENT);
+  const ready=advanceActivitySession(HOBBY_ACTIVITIES,arriveActivitySession(initial,
+    {authorized:true,resourceAvailable:true}),getActivityDefinition(HOBBY_ACTIVITIES,activityId).timeBudget.targetMinutes,
+    {authorized:true,resourceAvailable:true}).session;
+  actor.activitySession=ready;actor.action=null;
+  return recordCompletedHobby(actor,id,{id:music?'music':'hobby',automatic,activityId,contentId,
+    targetInstanceId:'furn-1',elapsed:ready.elapsed},ready,now);
+}
+test('LP05 native validated starts form flexible actor-specific time context only within LP04 ties',()=>{
+  const a={},b={};
+  for(let d=0;d<3;d++){
+    const morning=d*1440+540,evening=d*1440+1020;
+    for(const [actor,id,first,second] of [[a,'alex',READING_ACTIVITY_ID,MUSIC_ACTIVITY_ID],
+      [b,'resident_3',MUSIC_ACTIVITY_ID,READING_ACTIVITY_ID]]){
+      assert.equal(routineReceipt(actor,id,first,morning,morning+100),true);
+      assert.equal(routineReceipt(actor,id,second,evening,evening+100),true);
+    }
+  }
+  for(const [actor,id,early,late] of [[a,'alex','books','music'],[b,'resident_3','music','books']]){
+    const now=3*1440+540,night=3*1440+1020;
+    const restored=restoreHobbyHabits(JSON.parse(JSON.stringify(actor.hobbyHabits)),id,now);
+    assert.deepEqual(restored,actor.hobbyHabits);
+    const before=JSON.stringify(actor);
+    assert.equal(rankResidentHobbies(actor,id,candidates,now)[0].tag,early);
+    assert.equal(rankResidentHobbies(actor,id,candidates,night)[0].tag,late);
+    assert.equal(rankResidentHobbies(actor,id,candidates,3*1440+780)[0].tag,'books');
+    assert.deepEqual(rankResidentHobbies(actor,id,[candidates[2]],night),[candidates[2]]);
+    assert.equal(JSON.stringify(actor),before);
+    assert.deepEqual(rankResidentHobbies(actor,id,candidates,10*1440+1020),candidates);
+  }
+  const old={...a.hobbyHabits};delete old.routineSamples;
+  assert.deepEqual(restoreHobbyHabits(old,'alex',3*1440+1020),old);
+  assert.equal(rankResidentHobbies({hobbyHabits:old},'alex',candidates,3*1440+1020)[0].tag,'books');
+  assert.deepEqual(rankResidentHobbies(a,'mira',candidates,3*1440+1020),candidates);
+});
+test('LP05 no automatic/replayed learning, first daily sample and invalid/future data are bounded',()=>{
+  const a={},start=540;
+  assert.equal(routineReceipt(a,'alex',MUSIC_ACTIVITY_ID,start,start+100),true);
+  assert.equal(routineReceipt(a,'alex',MUSIC_ACTIVITY_ID,start,start+120),false);
+  assert.equal(routineReceipt(a,'alex',MUSIC_ACTIVITY_ID,start+130,start+230),true);
+  assert.deepEqual(a.hobbyHabits.routineSamples.music,[{day:0,start:540000}]);
+  assert.equal(routineReceipt(a,'alex',MUSIC_ACTIVITY_ID,1440+540,1440+640,true),false);
+  const raw={...a.hobbyHabits,routineSamples:{music:[
+    {day:0,start:540000},{day:0,start:670000},{day:1,start:1980000},{day:0,start:-1},
+    {day:0,start:NaN}],unknown:[{day:0,start:1}]}};
+  assert.deepEqual(restoreHobbyHabits(raw,'alex',1440+640).routineSamples,{music:[{day:0,start:540000}]});
+  assert.equal(restoreHobbyHabits(raw,'alex',8*1440).routineSamples,undefined);
+});

@@ -12,6 +12,33 @@ const tagByActivity=Object.freeze({
 const validTime=n=>Number.isFinite(n)&&n>=0&&n<=10000000;
 const day=n=>Math.floor(n/1440);
 const DAYS=7,MIN_DAYS=3;
+// LP05: provisional tolerance, not a calendar appointment or new eligibility gate.
+const ROUTINE_RADIUS_MINUTES=120;
+function restoreRoutineSamples(raw,evidence,watermarks,now){
+  const result={};
+  for(const tag of tags){
+    if(!Array.isArray(raw?.[tag])||!evidence[tag])continue;
+    const byDay=new Map();
+    for(const sample of raw[tag]){
+      const d=sample?.day,s=sample?.start;
+      if(!evidence[tag].includes(d)||!Number.isSafeInteger(s)||s<0||
+        s>watermarks[tag]||s>Math.round(now*1000)||day(s/1000)>d||day(s/1000)<d-1)continue;
+      if(!byDay.has(d)||s<byDay.get(d))byDay.set(d,s);
+    }
+    if(byDay.size)result[tag]=[...byDay].sort((a,b)=>a[0]-b[0]).map(([day,start])=>({day,start}));
+  }
+  return result;
+}
+function routineFit(samples,now){
+  const phase=now%1440;
+  let support=0;
+  for(const sample of samples||[]){
+    const delta=Math.abs(phase-(sample.start/1000)%1440);
+    if(Math.min(delta,1440-delta)<=ROUTINE_RADIUS_MINUTES)support++;
+  }
+  // Require independently observed days; old history never invents time data.
+  return support>=MIN_DAYS?1:0;
+}
 export function hobbyHabitEvidence(raw,now){
   const result={};
   if(!validTime(now))return result;
@@ -67,10 +94,19 @@ export function restoreHobbyHabits(raw,id,now){
       }
     }else delete evidence[tag];
   }
-  return Object.keys(lastStartByTag).length?{schema:1,residentId:id,evidence,lastStartByTag}:null;
+  const routineSamples=restoreRoutineSamples(raw.routineSamples,evidence,lastStartByTag,now);
+  return Object.keys(lastStartByTag).length?{schema:1,residentId:id,evidence,lastStartByTag,
+    ...(Object.keys(routineSamples).length?{routineSamples}:{})}:null;
 }
 export function rankResidentHobbies(actor,id,candidates,now){
-  return rankHobbyHabits(candidates,restoreHobbyHabits(actor?.hobbyHabits,id,now)?.evidence,now);
+  const history=restoreHobbyHabits(actor?.hobbyHabits,id,now);
+  if(!history?.routineSamples)return rankHobbyHabits(candidates,history?.evidence,now);
+  const formed=tag=>Object.hasOwn(history.evidence,tag)&&history.evidence[tag].length>=MIN_DAYS?1:0;
+  const fit=tag=>formed(tag)&&Object.hasOwn(history.routineSamples,tag)?routineFit(history.routineSamples[tag],now):0;
+  return candidates.map((candidate,index)=>({candidate,index}))
+    .sort((a,b)=>formed(b.candidate.tag)-formed(a.candidate.tag)||
+      fit(b.candidate.tag)-fit(a.candidate.tag)||a.index-b.index)
+    .map(x=>x.candidate);
 }
 /** Only call from the native final completion branches, after their existing
  * source/route/use/settlement checks. No extra XP, money, mood or action.
@@ -96,8 +132,16 @@ export function recordCompletedHobby(actor,id,action,session,now){
   const done=completeActivitySession(HOBBY_ACTIVITIES,checked,
     {authorized:true,resourceAvailable:true,eventId:'habit:'+checked.sessionId});
   if(!done)return false;
-  actor.hobbyHabits={schema:1,residentId:id,
-    evidence:observeHobbyHabit(old?.evidence,id,done,now,{manual:true}),
-    lastStartByTag:{...old?.lastStartByTag,[tag]:start}};
+  const evidence=observeHobbyHabit(old?.evidence,id,done,now,{manual:true});
+  const lastStartByTag={...old?.lastStartByTag,[tag]:start};
+  const routineSamples=restoreRoutineSamples(old?.routineSamples,evidence,lastStartByTag,now);
+  const d=day(now);
+  // One sample per tag/completion day, taken from the validated native session
+  // start, not the end of use; no synthetic timestamps for older saves.
+  if(day(start/1000)>=d-1&&!routineSamples[tag]?.some(s=>s.day===d)){
+    routineSamples[tag]=[...(routineSamples[tag]||[]),{day:d,start}].sort((a,b)=>a.day-b.day);
+  }
+  actor.hobbyHabits={schema:1,residentId:id,evidence,lastStartByTag,
+    ...(Object.keys(routineSamples).length?{routineSamples}:{})};
   return true;
 }
