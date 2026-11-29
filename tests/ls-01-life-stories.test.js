@@ -62,3 +62,21 @@ test('sale rollback and autosave include optional immutable story state',()=>{
  assert.equal((source.match(/if\(old\.stories\)game\.lifeStories=old\.stories;else delete game\.lifeStories;/g)||[]).length,2);
  assert.match(source,/game\.lifeStories!==priorStories/);
 });
+
+import {residentIdsForSimulation,dispatchAdditionalResidentQueues} from '../src/resident-activity-runtime.js';
+import {withPopulation,d2Seed} from './lp-03-d2-fixture.mjs';
+import {enqueueAction} from '../src/action-queue.js';
+test('four-resident production runtime uses native extra practice without creating artworks',()=>{
+ const r=loadHousehold(d2Seed(4));setHouseholdAutonomy(r,false);
+ r.careerSystem=newHousehold().careerSystem;
+ assert.deepEqual(residentIdsForSimulation(r),['alex','mira','resident_3','resident_4']);
+ const id='resident_3',a=getActor(r,id),item=r.world.furniture.instances.find(x=>x.itemDefinitionId==='easel.starter');
+ assert.ok(item);a.personality=createProfile(['temperament.calm','habits.neat']);
+ for(const who of residentIdsForSimulation(r)){const actor=getActor(r,who);actor.action=null;actor.activitySession=null;Object.assign(actor.needs,{energy:95,hunger:95,bladder:95,hygiene:95,social:95,fun:65});}
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:'painting.hills',targetInstanceId:item.instanceId,paintMode:'practice',paintExpectedPrice:0}));
+ dispatchAdditionalResidentQueues(r);
+ assert.equal(a.action?.id,'paint');
+ for(let i=0;i<180&&a.action;i++)tickHousehold(r,.5);
+ assert.equal(a.action,null);assert.ok(a.hobbyHabits?.experience?.drawing?.days?.length===1,'native practice settled');
+ assert.equal(storyRows(r,id).length,0);assert.equal(a.createdWorks?.length||0,0);
+});
