@@ -13,6 +13,31 @@ def require(ok,why):
 def safe(n):
  p=pathlib.PurePosixPath(n)
  return n==p.as_posix() and not p.is_absolute() and '..' not in p.parts and '\\' not in n and (n in ROOT or n=='build/playcanvas.mjs' or n in {'licenses/'+x for x in LICENSES} or (len(p.parts)>1 and p.parts[0] in {'models','textures','runtime','i2'} and p.suffix in {'.png','.glb','.bin','.json','.casgz'}))
+
+def world_f2(stage):
+ # Original release and manifest remain immutable; this is application code.
+ source=(stage/'world-runtime.mjs').read_text()
+ def sub(a,b):
+  nonlocal source
+  require(source.count(a)==1,'world F2 exact anchor '+a[:90])
+  source=source.replace(a,b,1)
+ sub("import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {makeSeatContact} from '../src/a5-seat-contact.mjs';\nimport {SEAT_CLIPS} from '../src/a5-seat-contract.mjs';")
+ sub("const clips=['Toyxyz_Idle_relaxed','Toyxyz_Walk_forwards'];","const clips=['Toyxyz_Idle_relaxed','Toyxyz_Walk_forwards',...Object.values(SEAT_CLIPS)];")
+ sub("model.anim.assignAnimation(name,track,undefined,1,true)","model.anim.assignAnimation(name,track,undefined,1,name==='Toyxyz_Idle_relaxed'||name==='Toyxyz_Walk_forwards'||name===SEAT_CLIPS.hold)")
+ sub("const a=row.current;const show=!!(a&&row.present&&row.supported);","""const a=row.current;let show=!!(a&&row.present&&row.supported);
+  if(a&&row.contact&&row.present){
+   if(row.contactFailure===row.contact.targetId){show=false;}
+   else try{a.wrapper.enabled=true;if(!a.seatContact)throw Error(a.seatBuildError||'contact unavailable');show=a.seatContact.update(row.contact);a.worldMode='seat';row.contactError=null;}
+   catch(e){a.seatContact?.reset();show=false;row.contactError=String(e);row.contactFailure=row.contact.targetId;a.worldMode='seat';}
+  }else if(a&&a.worldMode==='seat'){a.seatContact?.reset();a.worldMode='Toyxyz_Idle_relaxed';row.contactError=null;row.contactFailure=null;}""")
+ sub("a.model.anim.speed=show&&!row.paused?1:0;","a.model.anim.speed=show&&!row.paused&&!row.contact?1:0;")
+ sub("if(!show)return;\n  a.wrapper.setLocalEulerAngles","if(!show||row.contact)return;\n  a.wrapper.setLocalEulerAngles")
+ sub("candidate.wrapper.setLocalPosition(0,0,0);\n   candidate.worldMode","candidate.wrapper.setLocalPosition(0,0,0);\n   try{candidate.seatContact=makeSeatContact(candidate,q.bytes);}catch(e){candidate.seatBuildError=String(e);}\n   candidate.worldMode")
+ sub("update(id,node,pose,actor,appearance,paused,dt){","update(id,node,pose,actor,appearance,paused,dt,contact=null){")
+ sub("row.present=!!pose&&node.enabled;row.paused=paused;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;")
+ sub("error:row.error||null,recipe:","error:row.error||null,contactError:row.contactError||row.current?.seatBuildError||null,contact:row.current?.seatContact?.info||null,recipe:")
+ (stage/'world-runtime-f2.mjs').write_text(source)
+
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
  with zipfile.ZipFile(archive) as z:
@@ -33,6 +58,7 @@ def restore(archive,dest,notices):
    for n in sorted(f):
     p=stage/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(n))
    (stage/'RELEASE-MANIFEST.json').write_bytes(raw)
+   world_f2(stage)
    stage.rename(dest)
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':

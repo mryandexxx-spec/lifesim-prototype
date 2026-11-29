@@ -1,2 +1,4 @@
 # CAS runtime package
 The preview editor and world runtime use an immutable, hash-verified public release asset. Run `python3 scripts/stage-cas-runtime.py a5-preview` before using the CAS preview locally. The package includes full required third-party notices. Ordinary gameplay and existing residents do not load these models unless the preview is enabled. No license to LifeSim's own code is implied by these notices.
+
+A5 furniture candidate: the stage script derives a separate world-runtime-f2.mjs application module from the exact verified original runtime; original files and release manifest remain unchanged. The seat adapter uses the existing CC0 sit/hold/rise tracks and native skinned-seat controller. Only ordinary sofa/seat native using actions are candidates; unqualified activities still use the existing fallback. Actual WebKit contact, soles, pause, save and recovery gates must pass before publication.
