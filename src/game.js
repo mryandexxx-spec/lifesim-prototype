@@ -32,6 +32,8 @@ import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
+import {mountCharacterCreation} from './cas-create-ui.js';
+import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from './character-library.js';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
 import {createNeedTrendTracker} from './need-trends.js';
 import {appendNotification} from './notification-history.js';
@@ -429,6 +431,7 @@ let focusSelectedCamera=()=>false; // Bound once to the live PlayCanvas camera i
 let cancelSelectedCameraFocus=()=>{};
 const residentDoubleTap=createResidentDoubleTap();
 let updatePhoneProps=()=>{}; // Cosmetic phone mesh is bound when the 3D rigs exist.
+let casCreation=null; // QA-only transient CAS screen; never serialized.
 let furnishMode=false; // F1 is an independent, unsaved UI mode; manual pause is untouched.
 let buildMode=false; // F5-A separate pause-on-editor; house geometry persists, UI mode does not.
 let outdoorMode=false; // LOT-B1 transient outdoor editor: world and credits still persist in root-v1.
@@ -5574,6 +5577,31 @@ function boot() {
     // Camera reset must not teleport a pending shop object.
     toast('Камера сброшена');
   });
+  if(new URLSearchParams(location.search).get('cas')==='preview'){
+    const trigger=document.createElement('button');
+    trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent='Семья · Персонажи (тест)';
+    $('menu-find-resident-btn').after(trigger);
+    casCreation=mountCharacterCreation({
+      document,trigger,returnFocus:$('view-toggle'),
+      directory:()=>characterDirectory(game),
+      mayOpen:()=>canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&
+        !dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&
+        !document.querySelector('.app-shell').dataset.parcel,
+      beforeOpen:()=>{setViewOpen(false);residentDoubleTap.clear();cameraFocus=null;},
+      onCreate:draft=>{
+        if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        const proposal=proposeCharacterCreation(game,draft,loadHousehold);
+        const result=commitCharacterCreation(game,proposal,bytes=>{
+          if(!canWriteGameSave())return false;
+          return writeV1Save(localStorage,SAVE_KEY,JSON.parse(bytes)).ok;
+        });
+        if(!result.ok)return result;
+        // The live household reference and every active subsystem remain unchanged.
+        game.characterLibrary=result.root.characterLibrary;
+        return {ok:true,id:proposal.id};
+      }
+    });
+  }
   $('menu-find-resident-btn').addEventListener('click',()=>{
     if(dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode||
       document.querySelector('.app-shell').dataset.parcel)return;
@@ -9315,7 +9343,7 @@ function boot() {
     // Mandatory dialogue decisions freeze clock/needs/autonomy/animation
     // without altering the player's saved manual pause preference.
     shiftSummary.flush();
-    const active=!game.paused&&!furnishMode&&!dialogueNeedsDecision(game)&&
+    const active=!game.paused&&!casCreation?.isOpen()&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!document.hidden;
     const frameActive=active&&!buildMode&&!outdoorMode;
     const sharedSound=frameActive&&game.socialAction?.phase==='using'&&
