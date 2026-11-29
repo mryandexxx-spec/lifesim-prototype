@@ -13,10 +13,10 @@ const check=(v,m)=>{if(!v)throw Error(m)};
 const copy=x=>JSON.parse(JSON.stringify(x));
 let root=newHousehold('2026-11-21');root.autonomy.enabled=false;root.otherSim.autonomy.enabled=false;
 root=loadHousehold(copy(root));
-const ids=[],profiles=[];
+const ids=[],profiles=[],g2=process.argv.includes('--g2');
 for(const [sex,axes,outfitId,hair,iris] of [
- ['female',[.13,-.7,.45],'female_casualsuit02','short02','grey'],
- ['male',[-.35,.55,.2],'male_worksuit01','afro01','green'],
+ ['female',g2?[1,-1,0]:[.13,-.7,.45],'female_casualsuit02','short02','grey'],
+ ['male',g2?[-1,1,0]:[-.35,.55,.2],'male_worksuit01','afro01','green'],
  ['female',[0,0,0],'female_sportsuit01','ponytail01','brown']
 ]){
  let appearance=migrateLegacy({sex,axes,outfitId});

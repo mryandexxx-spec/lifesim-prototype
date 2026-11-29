@@ -1,25 +1,51 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
 import hashlib, json, pathlib, stat, sys, tempfile, urllib.request, zipfile
 P=pathlib.Path
-URL='https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v1/lifesim-cas-runtime-v1.zip'
-DIGEST='064fb772d6a71f487d346bc5556d7a1a138fdf35e9327b4cffc00b029da3b411'
-MANIFEST='f8e010ce9e6e7d76e7201c45efe3bd8d10152870e971a017da77c85d4a167fc9'
-SIZE=208792163
-LICENSES=('Anny-Apache-2.0.txt','Anny-MPFB-CC0.md','KinemIQ-v1.0-CC0.txt','PlayCanvas-v2.24.1-MIT.txt','THIRD-PARTY-NOTICES.txt')
-ROOT={'index.html','body-worker.mjs','browser_lab.mjs','configure-avatar.mjs','profiles.json','recipe.mjs','shared_motion.mjs','textures.json','verified-cache.mjs','world-motion.mjs','world-runtime.mjs'}
+URL='https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip'
+DIGEST='26ac90b30c690e31baf1dcf2b252d19b1527c99fbf9f8a479beb2ae3e8d8c5e8'
+MANIFEST='3b4fe93dd8325b7c25c0b2340b522f63a841d3d9661f53e63a4894ba3b5752e3'
+SIZE=210146691
+LICENSES=('Anny-Apache-2.0.txt','Anny-MPFB-CC0.md','KinemIQ-v1.0-CC0.txt','PlayCanvas-v2.24.1-MIT.txt','THIRD-PARTY-NOTICES.txt','Meshy-Service-Assets-NOTICE.txt')
+ROOT={'index.html','body-worker.mjs','browser_lab.mjs','configure-avatar.mjs','profiles.json','recipe.mjs','shared_motion.mjs','textures.json','verified-cache.mjs','world-motion.mjs','world-runtime.mjs','world-g2-runtime.mjs','world-g2-motion.mjs','world-g2-seat.mjs'}
 def sha(b):return hashlib.sha256(b).hexdigest()
 def require(ok,why):
  if not ok:raise ValueError(why)
 def safe(n):
  p=pathlib.PurePosixPath(n)
  return n==p.as_posix() and not p.is_absolute() and '..' not in p.parts and '\\' not in n and (n in ROOT or n=='build/playcanvas.mjs' or n in {'licenses/'+x for x in LICENSES} or (len(p.parts)>1 and p.parts[0] in {'models','textures','runtime','i2'} and p.suffix in {'.png','.glb','.bin','.json','.casgz'}))
+def phase_runtime(stage):
+ # Original 159 files and manifest stay immutable. Generate only two
+ # application modules, after the release hashes and notices are verified.
+ def replace_exact(text,old,new):
+  require(text.count(old)==1,'G2 phase patch anchor '+old)
+  return text.replace(old,new,1)
+ seat=(stage/'world-g2-seat.mjs').read_text()
+ seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {g2SeatSourceTime} from '../src/a5-g2-phase.mjs';")
+ seat=replace_exact(seat,"time=(1-weight)*DURATION,layer=model.anim.baseLayer","time=g2SeatSourceTime(weight),layer=model.anim.baseLayer")
+ seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferSeatMarker} from '../src/a5-g2-marker.mjs';")
+ seat=replace_exact(seat,"makeSeatAdapter(a,bytes,receipt){","makeSeatAdapter(a,bytes,receipt,referenceBytes=null,bank=null){")
+ seat=replace_exact(seat,"require(qualifiedGrid(p.sex,p.axes),'marker grid unsupported');","require(qualifiedGrid(p.sex,p.axes)||referenceBytes&&bank,'marker reference missing');")
+ seat=replace_exact(seat,"const flatRefs=deriveFlatFeet(bytes)","if(referenceBytes)m.contact=transferSeatMarker(referenceBytes,bytes,bank,m.contact);\n const flatRefs=deriveFlatFeet(bytes)")
+ (stage/'world-g2-seat-phase.mjs').write_text(seat)
+ runtime=(stage/'world-g2-runtime.mjs').read_text()
+ runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs'")
+ runtime=replace_exact(runtime,"if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);",'''try{
+    if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);
+    else{
+     const reference=await configureBody(p.sex,p.sex==='female'?[1,-1,0]:[-1,1,0],p.outfit);
+     const bank=await bankFor(p.sex,receipt.banks[p.sex]);
+     candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex],reference.bytes,bank);
+    }
+   }catch(e){candidate.seatSetupError=String(e);}''')
+ runtime=replace_exact(runtime,"}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}","}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}else if(a&&row.contact&&!a.seatAdapter){show=false;row.contactError=a.seatSetupError||'G2 seat adapter unavailable';}else if(!row.contact){row.contactError=null;}")
+ (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
  with zipfile.ZipFile(archive) as z:
   raw=z.read('RELEASE-MANIFEST.json')
   require(sha(raw)==MANIFEST,'manifest digest')
   f=json.loads(raw)['files']
-  require(len(f)==148 and set(z.namelist())==set(f)|{'RELEASE-MANIFEST.json'} and len(z.namelist())==149,'exact member set')
+  require(len(f)==159 and set(z.namelist())==set(f)|{'RELEASE-MANIFEST.json'} and len(z.namelist())==160,'exact member set')
   require(all(safe(n) for n in f),'runtime allowlist')
   for i in z.infolist():require(stat.S_IFMT(i.external_attr>>16)==stat.S_IFREG,'nonregular archive member')
   for n,m in f.items():
@@ -33,6 +59,7 @@ def restore(archive,dest,notices):
    for n in sorted(f):
     p=stage/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(n))
    (stage/'RELEASE-MANIFEST.json').write_bytes(raw)
+   phase_runtime(stage)
    stage.rename(dest)
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':

@@ -1,0 +1,52 @@
+"""Native FIFO -> adaptive skin contact -> completion on published runtime."""
+import asyncio,json,pathlib,threading,functools,http.server,math
+from playwright.async_api import async_playwright
+P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seat-seed.json').read_text());morph=json.loads(P('seat-morph-seed.json').read_text());assert seed['key']==morph['key'] and seed['tour']==morph['tour'];seed['fixtures']+=morph['fixtures']
+async def main():
+ server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
+ threading.Thread(target=server.serve_forever,daemon=True).start()
+ url=f'http://127.0.0.1:{server.server_port}/?cas=preview&furniture=qa&garden-start-paused=1'
+ reports=[];failures=[]
+ try:
+  async with async_playwright() as pw:
+   browser=await pw.webkit.launch()
+   try:
+    for f in seed['fixtures']:
+     errors=[];ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+     await ctx.add_init_script(script="const s="+json.dumps({'root':f['root'],'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
+     page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+     await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+     await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready')&&__A5World.distinctBones()===208",timeout=150000)
+     async def row():return await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",f['id'])
+     initial=await row();assert not initial['contactError'],initial['contactError']
+     await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;if(Number.isFinite(w)){if(w<1&&!trace.held)trace.entered=true;if(w===1)trace.held=true;if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
+     await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
+     await page.locator('#pause-btn').tap();await page.wait_for_function("()=>__A5World.snapshot().paused")
+     seated=await row();c=seated['contact'];print('A5 seat contact',f['key'],json.dumps(c),seated['contactError'],flush=True)
+     assert await page.evaluate('(id)=>__A5World.focusSeat(id)',f['id']);await page.wait_for_timeout(200)
+     await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}');(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
+     if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f['target'] and c['finite']):
+      failures.append({'key':f['key'],'error':seated['contactError'],'mode':seated['mode']});await ctx.close();continue
+     assert c['clip']=='Toyxyz_Sit_to_Stand_Transition_M' and c['support']['feasible'],c
+     assert 0<=c['support']['shift']<=c['support']['limit']<=.12
+     assert math.dist(c['contact'],c['target'])<.035,c
+     assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
+     assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
+     before=await page.evaluate("()=>JSON.stringify(__A5World.snapshot())");saved=await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])
+     await page.wait_for_timeout(350);again=(await row())['contact']
+     assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
+     assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
+     assert await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])==saved
+     await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=100000)
+     after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
+     trace=await page.evaluate('()=>window.__seatPhaseTrace');print('G2 phase trace',f['key'],json.dumps(trace),flush=True)
+     assert not trace['errors'],trace
+     assert trace['entered'] and trace['held'] and trace['exited'],trace
+     reports.append({'key':f['key'],'clip':c['clip'],'phaseTrace':trace,'native':True,'contact':True,'twoFeet':True,'pausedStable':True,'saveStable':True,'sameRecipeRecovered':True})
+     (out/'a5f2-seat.json').write_text(json.dumps(reports,indent=2));await ctx.close()
+    if failures:raise AssertionError(json.dumps(failures))
+   finally:await browser.close()
+ finally:server.shutdown()
+asyncio.run(asyncio.wait_for(main(),timeout=650))

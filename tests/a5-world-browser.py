@@ -47,7 +47,7 @@ async def main():
    # Notices are required in served output; read actual bytes and compare release manifest.
    manifest=json.loads((game/'a5-preview/RELEASE-MANIFEST.json').read_text())['files']
    lic=[n for n in manifest if n.startswith('licenses/')]
-   assert len(lic)==5
+   assert len(lic)==6 and 'licenses/Meshy-Service-Assets-NOTICE.txt' in lic
    for name in lic:
     res=await page.request.get(url.split('/?')[0]+'/a5-preview/'+name);raw=await res.body()
     assert res.ok and hashlib.sha256(raw).hexdigest()==manifest[name]['sha256'],name
