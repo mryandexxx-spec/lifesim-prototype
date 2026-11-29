@@ -77,3 +77,37 @@ test('existing sale rollback and autosave include LS03, archive limits explicit'
  assert.equal((source.match(/if\(old\.chains\)game\.lifeChains=old\.chains;else delete game\.lifeChains;/g)||[]).length,2);
  assert.match(source,/game\.lifeChains!==priorChains/);assert.equal(CHAIN_LIMIT,64);
 });
+
+import {leaveCareer} from '../src/career-job-board.js';
+import {progressCareerWork} from '../src/career-work.js';
+import {recordChainTermination} from '../src/life-chains.js';
+test('resignation ends only observed contract; rehire starts separate history; repeated proof ignored',()=>{
+ let r=newHousehold();r.careerSystem=hireCareer(r.careerSystem,'alex','city-services',r.minutes);recordBiographyCareer(r,'alex','hire');
+ const first=r.careerSystem.byResident.alex.employmentId;
+ r.minutes+=1440;r.otherSim.minutes=r.minutes;
+ const tx=leaveCareer(r,'alex');assert.ok(tx.ok);assert.equal(r.careerSystem.byResident.alex.employmentId,first);
+ r.careerSystem=tx.careerSystem;assert.ok(recordChainTermination(r,'alex',tx.archived));
+ assert.equal(recordChainTermination(r,'alex',tx.archived),false);assert.equal(chainRows(r,'alex')[0].phase,'changed');
+ r.minutes+=1440;r.otherSim.minutes=r.minutes;r.careerSystem=hireCareer(r.careerSystem,'alex','city-services',r.minutes);recordBiographyCareer(r,'alex','hire');
+ assert.notEqual(r.careerSystem.byResident.alex.employmentId,first);assert.equal(r.lifeChains.active.length,1);assert.equal(r.lifeChains.completed.length,1);
+ assert.deepEqual(loadHousehold(copy(r)).lifeChains,r.lifeChains);
+});
+test('canonical automatic dismissal captures actual archived employment, no extra reward',()=>{
+ const r=newHousehold();r.paused=false;r.careerSystem=hireCareer(r.careerSystem,'alex','city-services',r.minutes);recordBiographyCareer(r,'alex','hire');
+ const contract=r.careerSystem.byResident.alex;contract.discipline.pendingDismissal=true;
+ const events=progressCareerWork(r,r.minutes,r.minutes+1);assert.ok(events.some(x=>x.type==='dismissed'));
+ assert.equal(r.careerSystem.byResident.alex,null);assert.equal(chainRows(r,'alex')[0].phase,'changed');
+});
+test('archive saturation never deletes completed records and reserve fits 64 slots',()=>{
+ const r=newHousehold();for(let i=0;i<70;i++){
+  r.careerSystem=hireCareer(r.careerSystem,'alex','city-services',r.minutes);recordBiographyCareer(r,'alex','hire');
+  const tx=leaveCareer(r,'alex');assert.ok(tx.ok);r.careerSystem=tx.careerSystem;recordChainTermination(r,'alex',tx.archived);r.minutes+=1440;r.otherSim.minutes=r.minutes;
+ }
+ assert.equal(r.lifeChains.completed.length,64);assert.equal(r.lifeChains.active.length,0);
+ assert.equal(r.lifeChains.completed[0].context,'e1');assert.equal(r.lifeChains.completed.at(-1).context,'e64');assert.deepEqual(loadHousehold(copy(r)).lifeChains,r.lifeChains);
+});
+test('idle expiry is observation only, date tampering fails closed',()=>{
+ const r=newHousehold();r.socialGraph=newSocialGraph(['alex','mira']);social(r,'introduced');social(r,'talk');
+ assert.equal(chainRows(r,'alex').length,1);const bad=copy(r);bad.lifeChains.active[0].steps[0].date='2000-01-01';assert.equal(loadHousehold(bad).lifeChains,undefined);
+ r.minutes+=31*1440;r.otherSim.minutes=r.minutes;assert.equal(chainRows(r,'alex').length,0);assert.equal(loadHousehold(copy(r)).lifeChains.active.length,0);
+});
