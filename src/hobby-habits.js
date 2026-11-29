@@ -86,19 +86,22 @@ const prefixByTag=Object.freeze({books:'reading',music:'music',drawing:'painting
 const validProfile=p=>p?.schema===PROFILE_RULES.schema&&validateSelection(p.traitIds).valid&&validatePreferences(p.preferences).valid;
 const neutral=(actor,tag)=>validProfile(actor?.personality)&&preferenceAffinity(actor.personality,tag)===0;
 const stamp=(v,now)=>Number.isSafeInteger(v)&&v>=0&&v<=Math.round(now*1000);
-function restoreExperience(raw,watermarks,now){
+function restoreExperience(raw,watermarks,evidence,now){
   const out={};
   for(const tag of tags){
     const e=raw?.[tag];
     if(!e||!Object.hasOwn(watermarks,tag))continue;
     const removedAt=stamp(e.removedAt,now)?e.removedAt:null;
-    // Acquired timestamps need not follow subsequent manual sessions.
-    const acquired=stamp(e.acquiredAt,now)&&(removedAt===null||e.acquiredAt>removedAt)
-      ?e.acquiredAt:null;
+    // Preserve the five-day proof separately from the expiring LP04 window.
+    const earned=stamp(e.acquiredAt,now)?
+      (hobbyHabitEvidence({[tag]:e.earnedDays},e.acquiredAt/1000)[tag]||[]):[];
+    const acquired=earned.length===5&&earned.at(-1)===day(e.acquiredAt/1000)&&
+      (removedAt===null||(e.acquiredAt>removedAt&&earned[0]>=day(removedAt/1000)))&&
+      day(watermarks[tag]/1000)>=earned[0]?e.acquiredAt:null;
     const days=(hobbyHabitEvidence({[tag]:e.days},now)[tag]||[])
-      .filter(d=>(removedAt===null||d>=day(removedAt/1000)));
+      .filter(d=>evidence[tag]?.includes(d)&&(removedAt===null||d>=day(removedAt/1000)));
     if(acquired!==null||removedAt!==null||days.length)
-      out[tag]={days,...(acquired!==null?{acquiredAt:acquired}:{}),...(removedAt!==null?{removedAt}:{})};
+      out[tag]={days,...(acquired!==null?{acquiredAt:acquired,earnedDays:earned}:{}),...(removedAt!==null?{removedAt}:{})};
   }
   return out;
 }
@@ -136,7 +139,7 @@ export function restoreHobbyHabits(raw,id,now){
     }else delete evidence[tag];
   }
   const routineSamples=restoreRoutineSamples(raw.routineSamples,evidence,lastStartByTag,now);
-  const experience=restoreExperience(raw.experience,lastStartByTag,now);
+  const experience=restoreExperience(raw.experience,lastStartByTag,evidence,now);
   return Object.keys(lastStartByTag).length?{schema:1,residentId:id,evidence,lastStartByTag,
     ...(Object.keys(routineSamples).length?{routineSamples}:{}),
     ...(Object.keys(experience).length?{experience}:{})}:null;
@@ -146,8 +149,8 @@ export function rankResidentHobbies(actor,id,candidates,now,motiveTag=null){
   const formed=tag=>Object.hasOwn(history?.evidence||{},tag)&&history.evidence[tag].length>=MIN_DAYS?1:0;
   const fit=tag=>formed(tag)&&Object.hasOwn(history?.routineSamples||{},tag)?routineFit(history.routineSamples[tag],now):0;
   const motive=tag=>tag===motiveTag?1:0;
-  return candidates.map((candidate,index)=>({candidate,index}))
-    .sort((a,b)=>residentHobbyAffinity(actor,id,b.candidate.tag,now)-residentHobbyAffinity(actor,id,a.candidate.tag,now)||
+  return candidates.map((candidate,index)=>({candidate,index,affinity:residentHobbyAffinity(actor,id,candidate.tag,now)}))
+    .sort((a,b)=>b.affinity-a.affinity||
       formed(b.candidate.tag)-formed(a.candidate.tag)||
       fit(b.candidate.tag)-fit(a.candidate.tag)||
       motive(b.candidate.tag)-motive(a.candidate.tag)||a.index-b.index)
@@ -191,7 +194,7 @@ export function recordCompletedHobby(actor,id,action,session,now){
     const prior=experience[tag]||{days:[]};
     if(prior.acquiredAt===undefined&&start>(prior.removedAt??-1)){
       const days=[...new Set([...prior.days,d])].filter(x=>x>d-DAYS).sort((a,b)=>a-b);
-      experience[tag]={...prior,days,...(days.length>=5?{acquiredAt:Math.round(now*1000)}:{})};
+      experience[tag]={...prior,days,...(days.length>=5?{acquiredAt:Math.round(now*1000),earnedDays:days.slice(-5)}:{})};
     }
   }else if(experience[tag]&&experience[tag].acquiredAt===undefined){
     delete experience[tag];

@@ -874,8 +874,10 @@ function renderLearnedInterests(container,id){
    const button=document.createElement('button');button.type='button';
    button.textContent=row.label+' · убрать';button.setAttribute('aria-label','Убрать приобретённое увлечение: '+row.label);
    button.addEventListener('click',()=>{
-     if(dialogueNeedsDecision(game)||!canWriteGameSave()||getActor(game,id)!==actor||
+     if(dialogueNeedsDecision(game)||!canWriteGameSave()||
        (container.id==='mind-learned-interests'?mindInspectResident!==id:activeHudResident()!==id))return;
+     const actor=getActor(game,id);
+     if(!actor)return;
      const before=actor.hobbyHabits;
      if(!removeAcquiredHobby(actor,id,row.tag,game.minutes))return;
      if(!save(true)){actor.hobbyHabits=before;return;}
@@ -2465,7 +2467,8 @@ function updateCareerHud(){
 }
 const residentSwitch=$('dashboard').querySelector('.resident-switch');
 const casDetails=document.createElement('section');
-const extraLearnedInterests=document.createElement('div');extraLearnedInterests.id='extra-learned-interests';
+const extraLearnedInterests=document.createElement('div');extraLearnedInterests.id='extra-learned-interests';extraLearnedInterests.className='mind-preferences';
+const extraLearnedReason=document.createElement('p');extraLearnedReason.className='cas-detail-job';
 const extraAspirationCards=document.createElement('div');extraAspirationCards.id='extra-aspiration-card';
 const extraBiography=document.createElement('details');extraBiography.className='gc-task-details';
 const extraBiographySummary=document.createElement('summary');extraBiographySummary.textContent='Биография';
@@ -2531,6 +2534,9 @@ function renderCasDetails(force=false){
  casDetails.hidden=!row||row.legacy;
  if(casDetails.hidden){lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
+ const reason=currentAutonomyReason(game,id,getActor(game,id));
+ extraLearnedReason.hidden=!reason||!reason.endsWith('новым увлечением.');
+ extraLearnedReason.textContent=extraLearnedReason.hidden?'':reason;
  renderPersonalAspiration(extraAspirationCards,id);
  renderBiography(extraBiographyBody,game,id);
  renderPersonalTaskCards(extraTaskCards,id);
@@ -2709,7 +2715,7 @@ function renderCasDetails(force=false){
    });
    item.append(label,retry,remove);list.append(item);
  }
- casDetails.replaceChildren(heading,job,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,actions,list);
+ casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,actions,list);
 }
 function updateResidentPicker(){
  const rows=residentRoster(game,hudResidentId);

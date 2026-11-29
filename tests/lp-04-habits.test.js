@@ -196,3 +196,78 @@ test('LP11 adapters use native eligibility and remove with guarded save; no seco
  assert.equal(typeof residentHobbyOpportunity,'function');
  assert.equal(typeof startAdditionalResidentAutonomy,'function');
 });
+
+import {bothHobbies,profile as matchedProfile,restored as restoreHobbyWorld} from './lp-03-b3-fixture.mjs';
+import {d2Seed} from './lp-03-d2-fixture.mjs';
+import {chooseResidentAction,preferredSoloHobbyBeforeTalk} from '../src/household.js';
+import {explainAdditionalResidentAutonomy,residentIdsForSimulation} from '../src/resident-activity-runtime.js';
+
+function healthyHobbyFixture(root,id){
+ root.minutes=5*1440+900;root.relationship.nextSocialAt=root.minutes+1440;
+ for(const who of residentIdsForSimulation(root)){
+  const a=getActor(root,who);
+  a.minutes=root.minutes;a.autonomy.enabled=true;a.autonomy.nextAt=who===id?0:root.minutes+1440;
+  Object.assign(a.needs,{energy:100,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
+  a.mind.wish={id:'bed',since:root.minutes,until:root.minutes+480};
+  a.personality=matchedProfile([]);
+ }
+ return root;
+}
+function trainForMusic(root,id){
+ const actor=getActor(root,id);
+ for(let d=0;d<5;d++)assert.equal(routineReceipt(actor,id,MUSIC_ACTIVITY_ID,d*1440+540,d*1440+640),true);
+ actor.activitySession=null;
+ return actor;
+}
+test('LP11 matched legacy physical lane: neutral baseline, acquired music, explicit priority, care/FIFO and removal',()=>{
+ const {root,items}=bothHobbies();
+ for(const id of ['alex','mira']){
+  const control=healthyHobbyFixture(restoreHobbyWorld(root),id),actor=getActor(control,id);
+  assert.equal(residentHobbyOpportunity(control,id),null);
+  trainForMusic(control,id);
+  const world=restoreHobbyWorld(control),a=getActor(world,id);
+  const before=JSON.stringify(world),plan=residentHobbyOpportunity(world,id);
+  assert.equal(plan?.targetInstanceId,items.music);assert.equal(JSON.stringify(world),before);
+  assert.equal(preferredSoloHobbyBeforeTalk(world,id,'talk'),null,'learned does not preempt social LP08');
+  a.personality=matchedProfile(['books']);
+  assert.equal(residentHobbyOpportunity(world,id)?.targetInstanceId,items.books);
+  a.personality=matchedProfile([],['music']);
+  assert.equal(residentHobbyOpportunity(world,id),null);
+  a.personality=matchedProfile([]);
+  a.needs.hunger=10;
+  assert.equal(residentHobbyOpportunity(world,id),null);
+  a.needs.hunger=95;
+  assert.ok(chooseResidentAction(world,plan.actionId,true,id,plan.targetInstanceId,plan.activityId,plan.contentId));
+  assert.equal(a.action?.automatic,true);
+  assert.equal(world.shop.credits,control.shop.credits);
+  const clean=restoreHobbyWorld(control),b=getActor(clean,id);
+  assert.equal(removeAcquiredHobby(b,id,'music',clean.minutes),true);
+  assert.equal(residentHobbyOpportunity(restoreHobbyWorld(clean),id),null);
+ }
+});
+test('LP11 extra resident native admission on matched legal layout, reason and no automatic reinforcement',()=>{
+ const id='resident_3',control=healthyHobbyFixture(d2Seed(4),id);
+ assert.equal(explainAdditionalResidentAutonomy(control,id).attempts.length,0);
+ assert.equal(startAdditionalResidentAutonomy(control,id),false);
+ trainForMusic(control,id);
+ const root=restoreHobbyWorld(control),actor=getActor(root,id),history=JSON.stringify(actor.hobbyHabits),wallet=root.shop.credits;
+ assert.equal(residentHobbyAffinity(actor,id,'music',root.minutes),.5);
+ assert.equal(explainAdditionalResidentAutonomy(root,id).attempts.length,0);
+ assert.ok(startAdditionalResidentAutonomy(root,id));
+ assert.equal(actor.action?.id,'music');assert.equal(actor.action?.automatic,true);
+ assert.match(currentAutonomyReason(root,id,actor),/новым увлечением/);
+ assert.equal(JSON.stringify(actor.hobbyHabits),history);assert.equal(root.shop.credits,wallet);
+ const peer=getActor(root,'resident_4');
+ assert.equal(residentHobbyAffinity(peer,'resident_4','music',root.minutes),0);
+});
+test('LP11 removal requires fresh starts and persistent proof, malformed dates cannot unlock',()=>{
+ const actor={personality:neutralProfile()};
+ for(let d=0;d<5;d++)routineReceipt(actor,'alex',MUSIC_ACTIVITY_ID,d*1440+540,d*1440+640);
+ const now=5*1440+600;
+ const forged=structuredClone(actor);delete forged.hobbyHabits.experience.music.earnedDays;
+ assert.equal(residentHobbyAffinity(forged,'alex','music',now),0);
+ assert.equal(removeAcquiredHobby(actor,'alex','music',now),true);
+ assert.equal(routineReceipt(actor,'alex',MUSIC_ACTIVITY_ID,now-90,now+100),true);
+ assert.equal(residentHobbyAffinity(actor,'alex','music',now+100),0);
+ assert.deepEqual(actor.hobbyHabits.experience.music.days,[]);
+});
