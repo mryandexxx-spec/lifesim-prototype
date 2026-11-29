@@ -154,3 +154,75 @@ test('7/30/365 day controlled traces, storage bounds, exact prefix equivalence',
  }
  console.log('LS03_DEPENDENCY '+JSON.stringify({version:pkg.version,license:pkg.license,dependencies:pkg.dependencies??{},entryBytes:readFileSync(require.resolve('xstate')).length,comparisonScope:'normalized controlled receipts; native social graph only, not Safari'}));
 });
+
+import {newHousehold,loadHousehold,tickHousehold,chooseResidentAction,enableArtMarketPilot,getActor,setHouseholdAutonomy} from '../src/household.js';
+import {storyRows,STORY_LIMIT,restoreLifeStories,recordStorySocial,recordStoryDrawing} from '../src/life-stories.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {residentHobbyAffinity,removeAcquiredHobby} from '../src/hobby-habits.js';
+import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
+import {furnitureActionApproach} from '../src/furniture-catalog.js';
+import {PAINT_ACTIVITY_ID} from '../src/painting.js';
+import {arrive} from '../src/simulation.js';
+import {transactPainting} from '../src/painting-gallery.js';
+import {recordFinanceChange} from '../src/finance-ledger.js';
+import {recordBiographySale,recordBiographyCareer,recordBiographySocial,biographyPairBefore} from '../src/life-biography.js';
+import {hireCareer} from '../src/career-state.js';
+import {promoteCareer,careerPromotionRule} from '../src/career-progression.js';
+test('real five native practices, artwork and same-item finance settlement feed both candidates',()=>{
+ let r=newHousehold('2026-11-23');setHouseholdAutonomy(r,false);
+ r.personality=createProfile(['temperament.calm','habits.neat']);r.paused=false;
+ const pose=findMarketPlacement(r.world.furniture,r.shop,'easel.starter');assert.ok(pose);
+ const b=buyMarketItem(r.world.furniture,r.shop,'easel.starter',pose);assert.ok(b.ok);r.world.furniture=b.world;r.shop=b.shop;assert.ok(enableArtMarketPilot(r));
+ function paint(day,mode){
+  r.minutes=day*1440+480;r.otherSim.minutes=r.minutes;
+  for(const id of ['alex','mira'])Object.assign(getActor(r,id).needs,{energy:95,hunger:95,bladder:95,hygiene:95,social:95,fun:65});
+  assert.ok(chooseResidentAction(r,'paint',false,'alex',b.instanceId,PAINT_ACTIVITY_ID,'painting.hills',null,null,null,false,false,mode,mode==='practice'?0:20));
+  r.position=furnitureActionApproach(r.world,'paint',b.instanceId);arrive(r);
+  for(let i=0;i<45&&r.action;i++)tickHousehold(r,1);
+  assert.equal(r.action,null);assert.equal(r.activitySession,null);
+ }
+ for(let d=0;d<5;d++){paint(d,'practice');assert.equal(r.createdWorks.length,0);assert.equal(storyRows(r,'alex').length,0);assert.equal(residentHobbyAffinity(r,'alex','drawing',r.minutes),d===4?.5:0);r=loadHousehold(clone(r));setHouseholdAutonomy(r,false);}
+ assert.equal(r.lifeStories.pending.length,1);paint(5,'speculative');assert.equal(storyRows(r,'alex')[0]?.key,'story-drawing');
+ let w=r.createdWorks[0];if(w.location!=='inventory'){const stored=transactPainting(r,'alex',w.id,'store');assert.ok(stored.ok);r.createdWorks=stored.works;w=r.createdWorks[0];}
+ const tx=transactPainting(r,'alex',w.id,'sell');assert.ok(tx.ok);const finance=recordFinanceChange(r,tx.shop,{kind:'art-sale',sourceId:w.id,actorId:'alex',atGameMinute:Math.floor(r.minutes),receiptId:'art:alex:'+w.id});assert.ok(finance.ok&&finance.recorded);
+ r.createdWorks=tx.works;r.shop=finance.shop;r.financialHistory=finance.financialHistory;assert.ok(recordBiographySale(r,finance.entry,w));
+ assert.equal(recordBiographySale(r,finance.entry,w),false);assert.equal(storyRows(r,'alex').length,2);assert.equal(storyRows(r,'mira').length,0);
+ assert.ok(removeAcquiredHobby(r,'alex','drawing',r.minutes));assert.deepEqual(loadHousehold(clone(r)).lifeStories,r.lifeStories);
+ const a=r.lifeStories.completed.find(s=>s.to.story==='drawing'),b=r.lifeStories.completed.find(s=>s.to.story==='artSale');
+ assert.ok(a&&b);assert.equal(b.from.context,w.id);
+ const facts=[event(1,'art','interest',{at:a.from.at,source:a.from.proof}),event(2,'art','artwork',{at:a.to.at,work:b.from.context,source:b.from.proof}),event(3,'art','sale',{at:b.to.at,work:b.to.context,source:b.to.proof})];
+ const before=JSON.stringify(r),s=replay(facts);assert.equal(phase(s),'done');assert.deepEqual(restore(clone(s)),s);assert.equal(JSON.stringify(r),before);
+ console.log('LS03_NATIVE_ART '+JSON.stringify({proofs:facts.map(f=>f.source),work:w.id}));
+
+});
+test('native hire and two actual gated promotions, same contract, observer pure',()=>{
+ let r=newHousehold();r.careerSystem=hireCareer(r.careerSystem,'alex','city-services',r.minutes);
+ assert.ok(recordBiographyCareer(r,'alex','hire'));const contract=r.careerSystem.byResident.alex.employmentId;
+ const facts=[event(1,'career','hire',{at:r.minutes,context:contract})];
+ for(let i=1;i<=2;i++){
+  const c=r.careerSystem.byResident.alex,rule=careerPromotionRule(c.careerId,c.level);
+  assert.equal(promoteCareer(r,'alex').ok,false);
+  // Controlled prerequisites, real native promotion API; no actual shifts claimed.
+  c.rankShifts=rule.shifts;c.workedShifts+=rule.shifts;c.performance=100;
+  r.minutes+=1440;r.otherSim.minutes=r.minutes;
+  assert.ok(promoteCareer(r,'alex').ok);assert.equal(c.employmentId,contract);assert.equal(c.level,i);
+  facts.push(event(i+1,'career','promotion',{at:r.minutes,context:contract,rank:c.level}));
+  r=loadHousehold(clone(r));
+ }
+ const before=JSON.stringify(r),s=replay(facts);assert.equal(phase(s),'done');assert.equal(JSON.stringify(r),before);assert.deepEqual(restore(clone(s)),s);
+ console.log('LS03_NATIVE_CAREER '+JSON.stringify({contract,ranks:facts.slice(1).map(f=>f.rank)}));
+});
+test('independent batch oracle for all prefixes of short single-context traces',()=>{
+ const patterns={friend:{done:['intro','talk','friendship'],changed:['intro','conflict']},conflict:{done:['conflict','truce','recovery'],changed:['conflict','truce','conflict']},art:{done:['interest','artwork','sale'],changed:['interest','removed']},career:{done:['hire','promotion','specialization'],changed:['hire','termination']}};
+ // Enumerate curated traces with noise but no competing terminal paths or repeated starts.
+ const suites={friend:[['intro','talk','friendship'],['intro','conflict'],['intro','friendship','talk']],conflict:[['conflict','refused','truce','recovery'],['conflict','truce','conflict'],['conflict','refused','recovery']],art:[['interest','artwork','sale'],['interest','removed'],['interest','sale','artwork']],career:[['hire','promotion','specialization'],['hire','termination'],['hire','specialization','promotion']]};
+ const contains=(a,b)=>{let i=0;for(const k of a)if(k===b[i])i++;return i===b.length;};
+ let n=0;
+ for(const [lane,traces] of Object.entries(suites))for(const trace of traces)for(let mask=0;mask<2**trace.length;mask++){
+  const ks=trace.filter((_,i)=>mask&(1<<i));
+  const events=ks.map((k,i)=>event(i+1,lane,k,{work:'w1',rank:1}));
+  const s=replay(events),p=patterns[lane];const expected=contains(ks,p.done)?'done':contains(ks,p.changed)?'changed':null;
+  assert.equal(s.done.at(-1)?.phase??null,expected,JSON.stringify([lane,ks]));n++;
+ }
+ console.log('LS03_BATCH_ORACLE '+n);
+});
