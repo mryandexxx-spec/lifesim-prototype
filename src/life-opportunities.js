@@ -120,8 +120,10 @@ export function markNewOpportunity(r){
 }
 export function unreadOpportunityActor(r){
  if(!opportunitiesEnabled(r))return null;
- const n=(state(r).notices||[]).findLast(n=>validNotice(r,n)&&!n.read);
- return n&&residentIdsForSimulation(r).includes(n.actor)?n.actor:null;
+ const notices=(state(r).notices||[]).filter(n=>validNotice(r,n)&&!n.read);
+ if(!notices.length)return null;
+ const visible=new Set(allRows(r).map(o=>o.key));
+ return notices.findLast(n=>visible.has(n.key))?.actor??null;
 }
 export function readOpportunityMarker(r,id){
  const prior=state(r),notices=prior.notices||[];

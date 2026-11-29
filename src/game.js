@@ -38,6 +38,7 @@ import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {mountCharacterCreation} from './cas-create-ui.js';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from './character-library.js';
+import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
 import {createNeedTrendTracker} from './need-trends.js';
 import {appendNotification} from './notification-history.js';
@@ -1061,15 +1062,17 @@ function renderSkillsTab(force=false){
   }
 }
 // LS-02: offer projection only; commands use the existing manual path.
-let opportunityRefreshKey='',opportunityMarkBucket=-1,opportunityMarkRoot=null;
+let opportunityRefreshKey='',opportunityMarkBucket=-1,opportunityMarkRoot=null,opportunityBadgeKey='',opportunityBadgeActor=null;
 function refreshOpportunityMark(){
- if(opportunityMarkRoot!==game){opportunityMarkRoot=game;opportunityMarkBucket=-1;}
+ if(opportunityMarkRoot!==game){opportunityMarkRoot=game;opportunityMarkBucket=-1;opportunityBadgeKey='';}
  const bucket=Math.floor(game.minutes/30);
  if(!game.paused&&canWriteGameSave()&&bucket!==opportunityMarkBucket){
   opportunityMarkBucket=bucket;const old=game.lifeOpportunities;
   if(markNewOpportunity(game)&&!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}
  }
- const marked=unreadOpportunityActor(game);
+ const badgeKey=JSON.stringify([Math.floor(game.minutes/5),game.paused,game.lifeOpportunities]);
+ if(opportunityBadgeKey!==badgeKey){opportunityBadgeKey=badgeKey;opportunityBadgeActor=unreadOpportunityActor(game);}
+ const marked=opportunityBadgeActor;
  for(const row of residentRoster(game,activeHudResident())){const b=$('pick-'+row.id);if(b)b.dataset.opportunityNew=String(marked===row.id);}
  $('mind-toggle').dataset.opportunityNew=String(marked===activeHudResident());
 }
@@ -4799,10 +4802,16 @@ function boot() {
   const reactionRigs={alex:alexRig,mira:miraRig};
   // CAS-01.7: two original low-cost scene stand-ins (not new rigs or actors).
   const casFigures=new Map(),casMaterials=[mat('#608b90'),mat('#ba8a70')];
-  function syncCasFigures(){
+  let a5World=null,a5WorldLoading=false;
+  const a5WorldEnabled=new URLSearchParams(location.search).get('cas')==='preview';
+  function syncCasFigures(dt){
+    if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
+      a5WorldLoading=true;
+      import('../a5-preview/world-runtime.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game))};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+    }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
-      node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
+      a5World?.remove(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
     }
     ids.forEach((id,index)=>{
       let node=casFigures.get(id);
@@ -4830,6 +4839,7 @@ function boot() {
       }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;
+      if(a5World)a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt);
     });
   }
   const moodOrbit=$('mood-orbit');
@@ -5691,6 +5701,14 @@ function boot() {
         !dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&
         !document.querySelector('.app-shell').dataset.parcel,
       beforeOpen:()=>{setViewOpen(false);residentDoubleTap.clear();cameraFocus=null;},
+      canAdmit:()=>canWriteGameSave()&&residentIdsForSimulation(game).length<4,
+      onAdmit:id=>{
+        if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        const proposal=proposeResidentAdmission(game,id);
+        const result=commitResidentAdmission(game,proposal,bytes=>canWriteGameSave()&&writeV1Save(localStorage,SAVE_KEY,JSON.parse(bytes)).ok);
+        if(result.ok){restoreReloadPending=true;window.location.reload()}
+        return result;
+      },
       onCreate:draft=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
         const proposal=proposeCharacterCreation(game,draft,loadHousehold);
@@ -9396,7 +9414,7 @@ function boot() {
     vegetationTimer+=dt;if(vegetationTimer>=.25){vegetationTimer=0;vegetation.update(camera.getPosition());}
     viewportHealth.markUpdate(performance.now());
     dt=Math.min(dt,.06);
-    syncCasFigures();
+    syncCasFigures(dt);
     if(cameraFocus){
       if(buildMode||furnishMode||outdoorMode||parcel||cameraGesture.count()||
         dialogueNeedsDecision(game)||residentAwayAtWork(game,cameraFocus.id))cameraFocus=null;

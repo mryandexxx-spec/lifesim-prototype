@@ -341,7 +341,10 @@ jobs:
           cp src/queue-rescue.js site/src/
           cp src/qsk-07-fairness.js src/legacy-care-walk.js site/src/
           cp src/qsk-08-touch-ux.js site/src/
-          cp src/resident-population.js src/character-library.js src/cas-create-ui.js src/trait-picker.js src/resident-membership.js src/resident-registry.js src/resident-activity-runtime.js src/resident-social-runtime.js src/resident-hud.js site/src/
+          cp src/resident-population.js src/character-library.js src/cas-create-ui.js src/trait-picker.js src/resident-membership.js src/resident-registry.js src/resident-activity-runtime.js src/resident-social-runtime.js src/resident-hud.js site/src
+          cp src/appearance-recipe.mjs src/a5-admission.mjs site/src/
+          cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt site/vendor/PlayCanvas-LICENSE.txt
+          python3 scripts/stage-cas-runtime.py site/a5-preview/
           cp src/phone-app-registry.js src/phone-calls.js site/src/
           cp src/sports-catalog.js src/sports-calendar.js src/sports-league.js src/sports-fandom.js src/sports-tv.js src/sports-phone-model.js src/sports-identity.js src/sports-autonomy.js src/sports-shared-watch.js site/src/
           cp src/insight-presentation.js site/src/
@@ -505,6 +508,8 @@ jobs:
           path: artifacts/ci-cd-r1-c/site-passport.json
           if-no-files-found: error
       - uses: actions/configure-pages@v5
+      - name: Enforce Pages site size limit
+        run: test "$(du -sb site | cut -f1)" -le 1000000000
       - uses: actions/upload-pages-artifact@v4
         with:
           path: ./site

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
-import {applySocialEvent} from '../src/social-graph.js';
+import {newHousehold,loadHousehold,setHouseholdAutonomy,tickHousehold,getActor} from '../src/household.js';
+import {applySocialEvent,getPair} from '../src/social-graph.js';
 import {opportunityRows,decideOpportunity,setOpportunitiesEnabled,restoreLifeOpportunities,markNewOpportunity,unreadOpportunityActor,readOpportunityMarker} from '../src/life-opportunities.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 function setup(){const r=newHousehold();setHouseholdAutonomy(r,false);r.paused=false;for(const a of [r,r.otherSim]){a.action=null;a.activitySession=null;Object.assign(a.needs,{hunger:95,energy:95,bladder:95,hygiene:95});}return r;}
@@ -33,8 +33,8 @@ test('UI uses selected actor and existing native action/quote paths',()=>{
  assert.match(src,/restoreReloadPending/);
 });
 
-import {d2Seed} from './lp-03-d2-fixture.mjs';
-import {queueAddressedSocial,dispatchAddressedSocial,tickAddressedSocial} from '../src/resident-social-runtime.js';
+import {d2Seed,withPopulation} from './lp-03-d2-fixture.mjs';
+import {queueAddressedSocial,cancelAddressedSocial} from '../src/resident-social-runtime.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 test('four residents: exact addressed proof, queued native interaction and no offer while queued',()=>{
  const r=loadHousehold(d2Seed(4));setHouseholdAutonomy(r,false);r.paused=false;
@@ -70,4 +70,54 @@ test('native art work remains a voluntary opportunity while displayed and vanish
  const row=opportunityRows(r,'alex').find(x=>x.kind==='sale');assert.ok(row);assert.match(row.reason,/инвентарь/);
  assert.equal(opportunityRows(r,'mira').some(x=>x.kind==='sale'),false);
  r.createdWorks=[];assert.equal(opportunityRows(r,'alex').some(x=>x.kind==='sale'),false);
+});
+
+import {isWalkable,findPath} from '../src/navigation.js';
+function placePair(r,id,peer){
+ const a=getActor(r,id),b=getActor(r,peer);
+ for(let x=-4;x<=3;x+=.5)for(let z=-3;z<=3;z+=.5){
+  const p={x,z},q={x:x+1.05,z};
+  if(!isWalkable(p.x,p.z,r.world)||!isWalkable(q.x,q.z,r.world)||!findPath(p,q,r.world)||residentIdsForSimulation(r).filter(k=>k!==id&&k!==peer).some(k=>[p,q].some(v=>Math.hypot(v.x-getActor(r,k).position.x,v.z-getActor(r,k).position.z)<1.2)))continue;
+  a.position=p;b.position=q;return;
+ }
+ assert.fail('native social spacing');
+}
+test('real addressed introduction then cancelled and completed talk, no premature factual completion',()=>{
+ const r=withPopulation();setHouseholdAutonomy(r,false);r.paused=false;
+ const id='resident_3',peer='resident_4';placePair(r,id,peer);
+ for(const k of residentIdsForSimulation(r)){const a=getActor(r,k);a.action=null;a.activitySession=null;Object.assign(a.needs,{hunger:95,energy:95,bladder:95,hygiene:95,social:65});}
+ assert.ok(queueAddressedSocial(r,id,peer,'acquaint.introduce'));
+ tickHousehold(r,.1);assert.equal(r.additionalSocial?.phase,'using');tickHousehold(r,18);
+ const first=getPair(r.socialGraph,id,peer).events.at(-1);assert.equal(first.type,'introduced');
+ const row=opportunityRows(r,id).find(x=>x.kind==='intro');assert.ok(row);assert.equal(row.proof,'social:'+first.seq);
+ assert.ok(queueAddressedSocial(r,id,peer,'talk'));tickHousehold(r,.1);
+ assert.equal(r.additionalSocial?.phase,'using');assert.ok(cancelAddressedSocial(r,id));assert.equal(getPair(r.socialGraph,id,peer).events.length,1);
+ assert.ok(opportunityRows(r,id).some(x=>x.key===row.key),'cancel did not settle proof');
+ assert.ok(queueAddressedSocial(r,id,peer,'talk'));tickHousehold(r,.1);tickHousehold(r,18);
+ assert.equal(getPair(r.socialGraph,id,peer).events.at(-1).type,'talk');
+ assert.equal(opportunityRows(r,id).some(x=>x.key===row.key),false);
+});
+test('unread marker vanishes when real context is no longer available',()=>{
+ const r=setup();applySocialEvent(r.socialGraph,{type:'introduced',actorId:'alex',targetId:'mira',at:r.minutes});
+ assert.ok(markNewOpportunity(r));assert.equal(unreadOpportunityActor(r),'alex');
+ r.minutes+=1;applySocialEvent(r.socialGraph,{type:'talk',actorId:'alex',targetId:'mira',at:r.minutes});
+ assert.equal(unreadOpportunityActor(r),null);assert.equal(markNewOpportunity(r),false);
+});
+test('7/30 game-day controlled receipt traces: daily cap and save reload, no reward or RNG mutation',()=>{
+ for(const days of [7,30]){
+  let r=setup(),last=-Infinity,total=0;
+  for(let day=0;day<days;day++){
+   r.minutes=480+1440*day;r.otherSim.minutes=r.minutes;
+   applySocialEvent(r.socialGraph,{type:'introduced',actorId:'alex',targetId:'mira',at:r.minutes});
+   const before=copy(r);delete before.lifeOpportunities;
+   for(let j=0;j<4;j++){
+    if(markNewOpportunity(r)){assert.ok(r.minutes-last>=1440);last=r.minutes;total++;}
+    const clean=copy(r);delete clean.lifeOpportunities;assert.deepEqual(clean,before);
+   }
+   r=loadHousehold(copy(r));setHouseholdAutonomy(r,false);
+  }
+  assert.ok(total<=days);assert.ok(total>0);
+  assert.ok((r.lifeOpportunities?.notices||[]).length<=64);
+  console.log('LS02 controlled cadence',JSON.stringify({days,total,notices:r.lifeOpportunities?.notices?.length||0}));
+ }
 });
