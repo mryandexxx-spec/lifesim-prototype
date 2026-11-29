@@ -47,3 +47,62 @@ test('LP10 reuses existing panel and updates cache for all production adapters',
   assert.match(game,/JSON.stringify\(\[game.selectedSim,info,reason\]\)/);
   assert.match(html,/autonomy-reason\.js\?v=lp10/);
 });
+
+import {newGame} from '../src/simulation.js';
+import {newHousehold,loadHousehold,getActor,residentAutonomousChoice} from '../src/household.js';
+import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
+import {enqueueAction} from '../src/action-queue.js';
+import {explainAdditionalResidentAutonomy,proposeAdditionalCare,admitAdditionalCareProposal} from '../src/resident-activity-runtime.js';
+import {newSocialGraph,markAcquainted,observePairViews} from '../src/social-graph.js';
+import {newActionQueues} from '../src/action-queue.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {proposeAutonomousSocial} from '../src/social-dynamics.js';
+const healthy=a=>{for(const key of ['hunger','energy','hygiene','fun','bladder','social'])a.needs[key]=95;};
+test('LP10 legacy reason comes from feasible fallback, not unavailable highest score',()=>{
+  const root=newHousehold(),a=getActor(root,'alex'),b=getActor(root,'mira');
+  root.minutes=800;a.minutes=800;healthy(a);healthy(b);
+  a.autonomy.nextAt=0;a.needs.hunger=2;a.needs.bladder=13;
+  const fridge=resolveActionFurniture(root.world,'fridge');
+  b.action={id:'fridge',phase:'using',elapsed:0,automatic:false,targetInstanceId:fridge.instanceId};
+  let code=null;
+  assert.equal(evaluateAutonomy(a).selected,'fridge');
+  assert.equal(residentAutonomousChoice(root,'alex',x=>{code=x;}),'toilet');
+  assert.equal(code,'need-bladder');
+  assert.equal(currentAutonomyReason(root,'alex',a),null);
+  enqueueAction(root.actionQueues,'alex',{type:'object',actionId:'fridge',targetInstanceId:fridge.instanceId});
+  code=null;
+  assert.equal(residentAutonomousChoice(root,'alex',x=>{code=x;}),null);
+  assert.equal(code,null);
+});
+test('LP10 additional resident native admission records receipt; proposal and reload do not',()=>{
+  const root=newHousehold(),actor=newGame();
+  actor.personality.name='Вера';
+  actor.position={...furnitureActionApproach(root.world,'toilet')};
+  root.population={schema:1,nextResidentSerial:4,
+    residentsById:{resident_3:{id:'resident_3',identity:{firstName:'Вера',lastName:'Тестовая',lifeStage:'adult'},actor}},
+    linksByResident:Object.fromEntries(['alex','mira','resident_3'].map(id=>[id,{familyId:'family_1',dwellingId:'dwelling_1'}])),kinship:[]};
+  const game=loadHousehold(JSON.parse(JSON.stringify(root))),a=getActor(game,'resident_3');
+  game.minutes=800;a.minutes=800;a.autonomy.nextAt=0;healthy(a);
+  a.needs.bladder=8;
+  const decision=explainAdditionalResidentAutonomy(game,'resident_3');
+  assert.equal(decision.selected,'toilet');
+  const proposal=proposeAdditionalCare(game,'resident_3');
+  assert.ok(proposal);
+  assert.equal(currentAutonomyReason(game,'resident_3',a),null);
+  assert.equal(admitAdditionalCareProposal(game,'resident_3',proposal).status,'admitted');
+  assert.equal(currentAutonomyReason(game,'resident_3',a),'Нужно в туалет.');
+  const restored=loadHousehold(JSON.parse(JSON.stringify(game)));
+  assert.equal(currentAutonomyReason(restored,'resident_3',getActor(restored,'resident_3')),null);
+});
+test('LP10 actual social proposal supplies shared interest motive without altering proposal shape',()=>{
+  const ids=['nova','ember'],graph=newSocialGraph(ids);
+  markAcquainted(graph,'nova','ember',480);
+  observePairViews(graph,'nova','ember',{nova:{friendship:70,trust:72,tension:3},ember:{friendship:71,trust:70,tension:5}});
+  const actor=()=>({needs:{energy:88,hunger:88,hygiene:87,fun:22},personality:createProfile(['temperament.cheerful','social.outgoing'],{likes:['music'],dislikes:[]}),mind:{mood:{value:72}},paused:false,autonomy:{enabled:true},action:null});
+  const args={graph,residents:{nova:actor(),ember:actor()},queues:newActionQueues(ids),actorId:'nova',minutes:1000,nextSocialAt:0,enabled:true};
+  let reason=null;
+  const selected=proposeAutonomousSocial({...args,onReason:x=>{reason=x;}});
+  assert.deepEqual(selected,proposeAutonomousSocial(args));
+  assert.deepEqual(selected?.action,{type:'shared',mode:'leisure',choiceId:'music'});
+  assert.equal(reason,'social-shared');
+});
