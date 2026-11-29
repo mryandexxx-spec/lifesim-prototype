@@ -5,11 +5,12 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {d2Seed} from './lp-03-d2-fixture.mjs';
 import {profile} from './lp-03-b3-fixture.mjs';
-import {getActor,newHousehold,loadHousehold,residentHobbyOpportunity,residentAutonomousChoice} from '../src/household.js';
-import {optionalResidentHobbyEligible,startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+import {getActor,newHousehold,loadHousehold,tickHousehold,residentHobbyOpportunity,residentAutonomousChoice} from '../src/household.js';
+import {optionalResidentHobbyEligible,explainAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
 import {autonomousSocialChoice} from '../src/relationships.js';
 import {chooseAspiration} from '../src/life-aspirations.js';
 import {hireCareer} from '../src/career-state.js';
+import {nextCareerShift} from '../src/career-scheduler.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
@@ -27,8 +28,12 @@ function check(root,id,expected){
    assert.equal(autonomousSocialChoice(r,id),null);
    assert.equal(residentHobbyOpportunity(r,id)?.activityId,expected);
  }else{
-   assert.ok(startAdditionalResidentAutonomy(r,id));
-   assert.equal(a.action?.activityId,expected);
+   // The live game advances the shared clock before the extra actor decides.
+   // Prove the first real tick, not an admission at the unadvanced boundary.
+   const before=r.minutes;
+   tickHousehold(r,.30);
+   assert.ok(r.minutes>before,id+' first canonical tick');
+   assert.equal(a.action?.activityId,expected,id+' first canonical tick action');
  }
 }
 try{
@@ -39,7 +44,9 @@ try{
    let initial=loadHousehold(structuredClone(baseline));
    if(id==='resident_3')initial.careerSystem=hireCareer(initial.careerSystem,id,'art-studio',initial.minutes);
    const ids=residentIdsForSimulation(initial);
-   // Select a real legal daytime off-shift window using the existing adapter.
+   // Select a legal window with room for an entire hobby and route. The
+   // prior fixture accepted exactly T-120; the first real +.30 tick vetoed
+   // the hobby. Do not alter the production two-hour protection.
    let seed=null;
    for(let day=0;day<7&&!seed;day++)for(const hour of [9,11,14,16]){
      const s=structuredClone(initial);
@@ -54,7 +61,23 @@ try{
        delete a.hobbyHabits;
      }
      const preflight=loadHousehold(structuredClone(s));
-     if(optionalResidentHobbyEligible(preflight,id,getActor(preflight,id))){seed=s;break;}
+     if(!optionalResidentHobbyEligible(preflight,id,getActor(preflight,id)))continue;
+     const contract=preflight.careerSystem.byResident[id];
+     if(contract){
+       const shift=nextCareerShift(preflight.calendar,contract,Math.max(0,preflight.minutes-.001));
+       const buffer=shift?shift.start-preflight.minutes:Infinity;
+       if(buffer===120){
+         const before=preflight.minutes;
+         tickHousehold(preflight,.30);
+         const a=getActor(preflight,id);
+         assert.ok(preflight.minutes>before);
+         assert.equal(a.action,null,id+' no hobby on first tick inside protected shift window');
+         assert.equal(optionalResidentHobbyEligible(preflight,id,a),false);
+         console.log('LP06 exact boundary rejection '+JSON.stringify({id,before,after:preflight.minutes,shiftStart:shift.start,action:a.action}));
+       }
+       if(buffer<240)continue;
+     }
+     seed=s;break;
    }
    assert.ok(seed,id+' no legal off-shift window');
    for(const motivated of [false,true]){
@@ -62,7 +85,10 @@ try{
      if(motivated)assert.ok(chooseAspiration(s,id,goal));
      const expected=motivated?PAINT_ACTIVITY_ID:READING_ACTIVITY_ID;
      check(s,id,expected);
-     const row={id,motivated,expected,errors:[],status:'OPEN'};report.arms.push(row);
+     const contract=s.careerSystem.byResident[id];
+     const shift=contract?nextCareerShift(s.calendar,contract,Math.max(0,s.minutes-.001)):null;
+     const row={id,motivated,expected,initialMinute:s.minutes,nextShift:shift?.start??null,errors:[],status:'OPEN'};report.arms.push(row);
+     console.log('LP06 actual qualified fixture '+JSON.stringify({id,motivated,initialMinute:row.initialMinute,nextShift:row.nextShift}));
      const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
      try{
        await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:s,tour:UI_TOUR_STORAGE_KEY});
@@ -70,7 +96,19 @@ try{
        await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
        await page.locator('#loading').waitFor({state:'hidden',timeout:85000});
        const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
-       await page.waitForFunction(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return Boolean(a?.action||s?.socialAction);},{key:SAVE_KEY,id},{timeout:65000});
+       try{
+         await page.waitForFunction(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return Boolean(a?.action||s?.socialAction);},{key:SAVE_KEY,id},{timeout:65000});
+       }catch(error){
+         const saved=await state(),a=getActor(saved,id);
+         row.timeout={minutes:saved.minutes,paused:saved.paused,needs:a?.needs,wish:a?.mind?.wish,mood:a?.mind?.mood,autonomy:a?.autonomy,
+           career:saved.careerSystem?.byResident?.[id],action:a?.action,event:a?.event,social:saved.socialAction,queue:saved.actionQueues?.byResident?.[id],
+           eligible:optionalResidentHobbyEligible(saved,id,a),
+           care:id==='alex'?residentAutonomousChoice(structuredClone(saved),id):explainAdditionalResidentAutonomy(saved,id),
+           hobby:id==='alex'?residentHobbyOpportunity(saved,id):null};
+         console.log('LP06 first action timeout diagnostic '+JSON.stringify(row.timeout));
+         await page.screenshot({path:out+'/'+id+'-'+motivated+'-timeout.png'});
+         throw error;
+       }
        let saved=await state(),a=getActor(saved,id);
        row.first={minutes:saved.minutes,action:a.action,session:a.activitySession,credits:saved.shop.credits};
        console.log('LP06 matched first actual action '+JSON.stringify({id,motivated,...row.first}));
