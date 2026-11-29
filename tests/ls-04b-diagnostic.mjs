@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
 import MiniSearch from 'minisearch';
 import {newHousehold,loadHousehold,tickHousehold,setHouseholdAutonomy,residentOptionalDomainOrder,tryResidentOptionalActivity,residentGardenOpportunity,residentPoolOpportunity} from '../src/household.js';
@@ -54,8 +56,9 @@ test('R2: post-upgrade manual evidence, matched native completions, bounded prio
  source=replaceOnce(source,"for(const domain of residentOptionalDomainOrder(actor.personality)){","const order=memoryOrder(actor,root.minutes),memoryFirst=order[0]==='pool'&&residentOptionalDomainOrder(actor.personality)[0]==='garden';\n  for(const domain of order){");
  source=replaceOnce(source,"if(plan&&admit(domain,plan))return domain;","if(plan&&admit(domain,plan,domain==='pool'&&memoryFirst?'memory-pool':null))return domain;");
  writeFileSync(files[0],source);
- writeFileSync(files[1],replaceOnce(reasons,"  'pool':'Есть свободное время и возможность поплавать.',","  'pool':'Есть свободное время и возможность поплавать.',\n  'memory-pool':'Приятный опыт плавания повлиял на выбор досуга.'"));
+ writeFileSync(files[1],replaceOnce(reasons,"  'pool':'Есть свободное время и возможность поплавать.',","  'pool':'Есть свободное время и возможность поплавать.',\n  'memory-pool':'Приятный опыт плавания повлиял на выбор досуга.',"));
  try{
+  for(const f of files)execFileSync(process.execPath,['--check',fileURLToPath(f)],{stdio:'inherit'});
   const c=await import(files[0].href),reason=await import(files[1].href);
   function train(r,automatic=false,cancel=false,tick=c.tickHousehold){
    const p=beginPoolSwim(r,'alex',{poolId:'pool-1',actionId:'swim'});assert.ok(p);
@@ -96,7 +99,7 @@ test('R2: post-upgrade manual evidence, matched native completions, bounded prio
    const result=c.tryResidentOptionalActivity(trial,'alex',(d,p,code)=>admit(trial,d,p,code));assert.equal(result,'pool');
    assert.equal(reason.currentAutonomyReason(trial,'alex',trial),'Приятный опыт плавания повлиял на выбор досуга.');
    assert.equal(reason.currentAutonomyReason(trial,'mira',trial.otherSim),null);
-   assert.equal(reason.currentAutonomyReason(c.loadHousehold(copy(trial)),'alex',trial),null);
+   const reloaded=c.loadHousehold(copy(trial));assert.equal(reason.currentAutonomyReason(reloaded,'alex',reloaded),null);
    const wallet=trial.shop.credits;for(let i=0;i<180&&(control.action||trial.action);i++){if(control.action)tickHousehold(control,1);if(trial.action)c.tickHousehold(trial,1);}
    assert.equal(control.action,null);assert.equal(trial.action,null);assert.ok(control.world.outdoors.gardens[id].lastWateredAt>base.minutes);
    assert.equal(trial.event,'Завершил плавание');assert.equal(trial.mind.poolRecallAt,stamp,'auto completion cannot reinforce memory');
