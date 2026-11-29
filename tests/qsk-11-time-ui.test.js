@@ -71,7 +71,7 @@ test('F actual game callbacks keep editor/decision guards and original mutations
   ctx.blocked=true;$('pause-btn').click();ctx.blocked=false;
   ctx.interview=true;$('pause-btn').click();ctx.interview=false;assert.deepEqual(calls,[]);
   $('pause-btn').click();assert.equal(state.paused,true);assert.equal($('pause-icon').textContent,'▶');
-  assert.deepEqual(calls,[['save',true],'Симуляция на паузе']);
+  assert.deepEqual(calls,['Симуляция на паузе',['save',true]]);
   $('speed-btn').click();assert.equal(state.speed,3);assert.equal($('speed-btn').textContent,'3×');
   $('auto-btn').click();assert.equal(state.autonomy.enabled,true);assert.equal(state.event,'Свободное время');
   assert.deepEqual(calls.slice(-4),['set','restart',['save',true],'Автономность включена. Жители скоро решат, чем заняться.']);

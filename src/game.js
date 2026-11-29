@@ -2464,11 +2464,11 @@ function togglePause(){
   if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||furnishMode)return;
   if(buildMode||outdoorMode)return;
   game.paused = !game.paused;
-  // Commit the paused snapshot synchronously before any periodic autosave.
-  // A paused session must not leave the last running state on disk.
-  if(game.paused)save(true);
   renderPauseButton();
   toast(game.paused ? 'Симуляция на паузе' : 'Время снова идёт');
+  // The toast records a household notification. Persist AFTER that mutation,
+  // so the paused snapshot includes both the pause and its journal receipt.
+  if(game.paused)save(true);
 }
 function toggleSpeed(){
   if(furnishMode||buildMode||outdoorMode)return;

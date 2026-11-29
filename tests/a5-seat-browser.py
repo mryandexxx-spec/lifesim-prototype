@@ -33,9 +33,11 @@ async def main():
      assert math.dist(c['contact'],c['target'])<.035,c
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
      assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
-     before=await page.evaluate("()=>JSON.stringify(__A5World.snapshot())");saved=await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])
-     # A pause must persist the actual frozen root, not merely leave stale bytes stable.
-     assert json.loads(saved)==json.loads(before), 'paused live state must already be persisted'
+     before,saved=await page.evaluate("(key)=>[JSON.stringify(__A5World.snapshot()),localStorage.getItem(key)]",seed['key'])
+     # Compare both in one browser turn; report differing field names, not save contents.
+     live_root,saved_root=json.loads(before),json.loads(saved)
+     differing=sorted(k for k in live_root.keys()|saved_root.keys() if live_root.get(k)!=saved_root.get(k))
+     assert not differing, ('paused live state must already be persisted',f['key'],differing)
      await page.wait_for_timeout(350);again=(await row())['contact']
      assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
