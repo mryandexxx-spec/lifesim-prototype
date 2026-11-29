@@ -5,7 +5,8 @@ import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
  * automatic intimacy, private NPC identity inference or free social rewards.
  */
 import {residentIdsForSimulation,savedAdditionalActor,residentSegmentClear} from './resident-activity-runtime.js';
-import {enqueueAction,pendingActions,queueHeads} from './action-queue.js';
+import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction} from './action-queue.js';
+import {RESOURCE_WAIT_MINUTES} from './qsk-07-fairness.js';
 import {findPath,isWalkable,isClearLine} from './navigation.js';
 import {registerPerson,setLifeStage,addFamilyLink,restoreSocialGraph,
   availableSocialActions,resolveBranchResponse,applySocialEvent,
@@ -217,6 +218,22 @@ function stepTowards(root,id,goal,minutes){
   person.position=next;
   return true;
 }
+/** Bound an accepted invitation's approach, including a reloaded session.
+ * The saved creation time is already canonical. No new save fields, clock,
+ * rewards or automatic retry; the existing review tray owns manual recovery.
+ */
+function deferStalledAddressedSocial(root,s){
+  const request=s.conversation?{type:'conversation',targetId:s.partner,topicId:s.conversation.topic}:
+    {type:ADDRESSED_BRANCHES.includes(s.actionId)?'branch':'social',targetId:s.partner,actionId:s.actionId};
+  const parked=parkInterruptedAction(root.actionQueues,s.initiator,request,'unreachable-route',root.minutes);
+  // A full review tray must not trap both actors forever. Explicitly report
+  // the failed request, as for an impossible route; do not overwrite tasks.
+  actor(root,s.initiator).event=parked?'Маршрут недоступен; задание отложено':
+    'Разговор прерван: список отложенных заданий заполнен';
+  actor(root,s.partner).event='Разговор прерван: маршрут недоступен';
+  cancelAddressedSocial(root);
+  return false;
+}
 const hasTime=(root,s)=>root.minutes>=s.createdAt&&
   Number.isFinite(root.minutes)&&root.minutes<=10000000;
 /** Physical arrival and recipient's fresh response are mandatory before
@@ -234,6 +251,8 @@ export function tickAddressedSocial(root,minutes){
   }
   const a=actor(root,s.initiator),b=actor(root,s.partner);
   if(s.phase==='walking'){
+    if(root.minutes-s.createdAt>=RESOURCE_WAIT_MINUTES)
+      return deferStalledAddressedSocial(root,s);
     const goal=approach(root,s.initiator,s.partner);
     if(!goal){cancelAddressedSocial(root);return false;}
     if(dist(a.position,b.position)>=.76&&dist(a.position,b.position)<=1.5&&
