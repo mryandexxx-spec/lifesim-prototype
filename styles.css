@@ -2923,3 +2923,9 @@ button.time-card:active {transform:translateY(1px);}
 /* LS-02: small nonmodal new-opportunity mark on existing touch targets. */
 .resident-switch button[data-opportunity-new="true"],#mind-toggle[data-opportunity-new="true"]{position:relative}
 .resident-switch button[data-opportunity-new="true"]::after,#mind-toggle[data-opportunity-new="true"]::after{content:'';position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:#3b846b;box-shadow:0 0 0 1px #fff;pointer-events:none}
+
+/* LS03: collapsed chronology within the existing biography scroll area. */
+.gc-chain-list{display:grid;gap:6px;min-width:0;margin:6px 0;}
+.gc-chain-item{min-width:0;overflow-wrap:anywhere;}
+.gc-chain-item>summary{min-height:44px;padding:8px;box-sizing:border-box;cursor:pointer;line-height:1.35;}
+.gc-chain-item>ol{margin:0 0 6px;}
