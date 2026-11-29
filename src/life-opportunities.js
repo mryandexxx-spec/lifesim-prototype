@@ -93,7 +93,7 @@ function personalOffers(r,ids,out){
  }
 }
 export function opportunityRows(r,id){
- if(!opportunitiesEnabled(r)||r.paused)return [];
+ if(!opportunitiesEnabled(r))return [];
  const ids=residentIdsForSimulation(r).filter(x=>person(r,x)).slice(0,4);
  if(!ids.includes(id))return [];
  const history=state(r).decisions.filter(d=>validDecision(r,d));

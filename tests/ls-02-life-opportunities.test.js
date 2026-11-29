@@ -32,3 +32,27 @@ test('UI uses selected actor and existing native action/quote paths',()=>{
  assert.match(src,/setMindTab\('skills'\)/);assert.match(src,/select\('paint',o.instanceId\)/);
  assert.match(src,/restoreReloadPending/);
 });
+
+import {d2Seed} from './lp-03-d2-fixture.mjs';
+import {queueAddressedSocial,dispatchAddressedSocial,tickAddressedSocial} from '../src/resident-social-runtime.js';
+import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
+test('four residents: exact addressed proof, queued native interaction and no offer while queued',()=>{
+ const r=loadHousehold(d2Seed(4));setHouseholdAutonomy(r,false);r.paused=false;
+ for(const id of residentIdsForSimulation(r)){
+  const a=id==='alex'?r:id==='mira'?r.otherSim:r.population.residentsById[id].actor;
+  a.action=null;a.activitySession=null;Object.assign(a.needs,{hunger:95,energy:95,bladder:95,hygiene:95});
+ }
+ const id='resident_3',peer='resident_4';
+ const receipt=applySocialEvent(r.socialGraph,{type:'introduced',actorId:id,targetId:peer,at:r.minutes});assert.ok(receipt);
+ const rows=opportunityRows(r,id);assert.ok(rows.some(x=>x.kind==='intro'&&x.target===peer));
+ assert.ok(!opportunityRows(r,'alex').some(x=>x.proof==='social:'+receipt.seq));
+ const task=queueAddressedSocial(r,id,peer,'talk');assert.ok(task);
+ assert.ok(!opportunityRows(r,id).some(x=>x.proof==='social:'+receipt.seq));
+});
+test('snooze expires at 24h and stale source expires at seven days',()=>{
+ const r=setup();applySocialEvent(r.socialGraph,{type:'introduced',actorId:'alex',targetId:'mira',at:r.minutes});
+ const o=opportunityRows(r,'alex')[0];assert.ok(o);
+ assert.ok(decideOpportunity(r,'alex',o.key,'later'));assert.equal(opportunityRows(r,'alex').length,0);
+ r.minutes+=1440;assert.equal(opportunityRows(r,'alex')[0]?.key,o.key);
+ r.minutes+=6*1440+1;assert.equal(opportunityRows(r,'alex').length,0);
+});

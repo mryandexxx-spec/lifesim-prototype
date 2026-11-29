@@ -1077,6 +1077,7 @@ function handleOpportunity(id,key,mode){
   if(changed&&!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}
   refreshOpportunities(host,id,true);return;
  }
+ if(game.paused)return;
  const o=opportunityRows(game,id).find(x=>x.key===key);
  if(!o){refreshOpportunities(host,id,true);return;}
  if(o.kind==='sale'){setMindTab('skills');return;}
@@ -1103,7 +1104,7 @@ function setMindTab(tab){
     b.setAttribute('aria-selected',String(chosen));b.tabIndex=chosen?0:-1;
     $(name==='overview'?'mind-overview':'mind-'+name+'-tab').hidden=!chosen;
   }
-  if(mindTab==='biography')$('mind-panel').scrollTop=0;
+  if(mindTab==='biography'||mindTab==='opportunities')$('mind-panel').scrollTop=0;
   renderSkillsTab(true);
   renderBiography($('mind-biography-tab'),game,mindInspectResident);
   if(mindTab==='opportunities')refreshOpportunities($('mind-opportunities-tab'),mindInspectResident,true);
