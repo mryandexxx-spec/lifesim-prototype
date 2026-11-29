@@ -284,15 +284,14 @@ function completeSocial(root,conversationScore=null){
   root.relationship.affinity=clamp(root.relationship.affinity+gain,0,100);
   root.relationship.lastKind=s.kind;
   root.relationship.nextSocialAt=root.minutes+SOCIAL_COOLDOWN_MINUTES;
+  const impressions=[];
   for(const id of ['alex','mira']){
     const resident=get(root,id);
     resident.needs.fun=clamp(resident.needs.fun+(sportsTalk?(s.kind==='talk'?2:0):def.fun),0,100);
     const memoryId=sportsTalk?'sports.chat':reconciled?'reconcile'
       :s.kind==='argue'?(id===s.initiator?'regret':'hurt'):'talk';
     const memory={id:memoryId,at:root.minutes,fulfilled:false};
-    resident.mind.memories.push(memory);
-    resident.mind.memories=resident.mind.memories.slice(-12);
-    feelMemory(resident,memory);
+    impressions.push({id,resident,memory});
     // A completed shared interaction leaves two DIFFERENT impressions.
     // The old affinity meter remains a backwards-compatible shared record.
     applySocialPerspective(getPerspective(root,id),memory,resident,root.minutes);
@@ -300,11 +299,20 @@ function completeSocial(root,conversationScore=null){
     resident.event=sportsTalk?'Обсудили футбол':reconciled?'Удалось помириться'
       :s.kind==='talk'?'Приятно поговорили'
       :id===s.initiator?'Сожалеет о ссоре':'Обиделся после ссоры';
-    refreshMind(resident);
   }
   const completed=recordPairCompletion(root,s,sportsTalk
     ?(s.kind==='talk'?'sports.discuss':'sports.disagree')
     :s.branchAction?.resultType||(s.conversation?'conversation.'+s.kind:s.kind));
+  for(const {resident,memory} of impressions){
+    // The existing graph receipt is authoritative; a rejected graph write
+    // must not be interpreted as a remembered personal event.
+    if(completed){
+      resident.mind.memories.push(memory);
+      resident.mind.memories=resident.mind.memories.slice(-12);
+      feelMemory(resident,memory);
+    }
+    refreshMind(resident);
+  }
   if(completed&&sportsTalk)recordSportsDiscussion(root);
   if(completed&&s.conversation){
     // No premature discovery from a started, abandoned or merely queued talk.

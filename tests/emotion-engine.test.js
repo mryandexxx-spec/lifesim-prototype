@@ -240,3 +240,16 @@ test('LP07: actual quarrel, matched mood ablation and recovery do not invent rew
   assert.deepEqual(saved.otherSim.mind.emotions,s.otherSim.mind.emotions);
   assert.equal(saved.relationship.affinity,s.relationship.affinity);
 });
+
+test('LP07: legacy social completion without a canonical graph receipt cannot create an emotion',()=>{
+  const s=newHousehold();
+  assert.equal(startSocial(s,'talk','alex',place),true);
+  assert.equal(arriveSocial(s),true);
+  // Controlled failed-commit probe; ordinary loaded households own a graph.
+  s.socialGraph=null;
+  tickHousehold(s,SOCIAL_ACTIONS.talk.duration+1);
+  for(const actor of [s,s.otherSim]){
+    assert.equal(actor.mind.memories.some(m=>m.id==='talk'),false);
+    assert.equal(actor.mind.emotions.some(e=>e.source==='talk'),false);
+  }
+});
