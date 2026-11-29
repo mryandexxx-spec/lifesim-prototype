@@ -34,6 +34,9 @@ jobs:
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           test -s vendor/playcanvas.mjs
+      - name: Stage released CAS runtime and notices
+        if: ${{ hashFiles('scripts/stage-cas-runtime.py') != '' }}
+        run: python3 scripts/stage-cas-runtime.py a5-preview
       - name: Real game menu, creation, save rollback and reload
         run: |
           set -euo pipefail

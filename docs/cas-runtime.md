@@ -1,0 +1,2 @@
+# CAS runtime package
+The preview editor and world runtime use an immutable, hash-verified public release asset. Run `python3 scripts/stage-cas-runtime.py a5-preview` before using the CAS preview locally. The package includes full required third-party notices. Ordinary gameplay and existing residents do not load these models unless the preview is enabled. No license to LifeSim's own code is implied by these notices.
