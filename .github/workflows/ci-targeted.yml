@@ -9,6 +9,44 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  cas-create-qa:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_create_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install exact game engine and selected browser
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          test -s vendor/playcanvas.mjs
+      - name: Real game menu, creation, save rollback and reload
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/cas-http.log 2>&1 &
+          sleep 2
+          curl --fail --silent --output /dev/null http://127.0.0.1:8765/vendor/playcanvas.mjs
+          node tests/cas-create-browser.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-create-${{ matrix.engine }}
+          path: artifacts/cas-create/
+          if-no-files-found: warn
   lp02c-trait-picker:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.lp02_picker == 'true' }}
@@ -824,6 +862,7 @@ jobs:
       domain_phase: ${{ steps.phase.outputs.domain_phase }}
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       lp02_picker: ${{ steps.lp02_plan.outputs.required }}
+      cas_create_qa: ${{ steps.cas_create_plan.outputs.required }}
       lp03_probes: ${{ steps.lp03_plan.outputs.probes }}
       domain_plan: ${{ steps.impact.outputs.r4_domains }}
       milestone_gate: ${{ steps.impact.outputs.milestone_gate }}
@@ -895,6 +934,20 @@ jobs:
           else
             node scripts/ci-target.mjs
           fi
+      - name: Resolve affected CAS creation flow qualification
+        id: cas_create_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_REF: ${{ github.head_ref }}
+          DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}
+        run: |
+          required=false
+          if test -f tests/cas-create-browser.mjs && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
+            if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js; then
+              if [ "$CI_HEAD_REF" = feat/g3a-cas-create-screen ] || [ "$DOMAIN_PHASE" = true ]; then required=true; fi
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
       - name: Resolve affected trait picker browser qualification
         id: lp02_plan
         env:
