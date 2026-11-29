@@ -9,6 +9,10 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  cas-world-qa:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_world_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: ./.github/workflows/cas-a5-world.yml
   cas-create-qa:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.cas_create_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -866,6 +870,7 @@ jobs:
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       lp02_picker: ${{ steps.lp02_plan.outputs.required }}
       cas_create_qa: ${{ steps.cas_create_plan.outputs.required }}
+      cas_world_qa: ${{ steps.cas_world_plan.outputs.required }}
       lp03_probes: ${{ steps.lp03_plan.outputs.probes }}
       domain_plan: ${{ steps.impact.outputs.r4_domains }}
       milestone_gate: ${{ steps.impact.outputs.milestone_gate }}
@@ -945,6 +950,18 @@ jobs:
           required=false
           if test -f tests/cas-create-browser.mjs && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
             if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js; then
+              required=true
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: Resolve affected CAS world qualification
+        id: cas_world_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          required=false
+          if test -f tests/a5-world-browser.py && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
+            if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/a5-admission.mjs src/appearance-recipe.mjs src/cas-create-ui.js src/character-library.js src/resident-population.js scripts/stage-cas-runtime.py 'tests/a5-*' licenses/cas-a5 .github/workflows/cas-a5-world.yml; then
               required=true
             fi
           fi

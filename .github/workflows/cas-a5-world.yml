@@ -1,8 +1,6 @@
 name: CAS world integration (WebKit)
 on:
-  pull_request:
-    branches: [main]
-    paths: ['src/a5-admission.mjs','src/appearance-recipe.mjs','src/cas-create-ui.js','src/character-library.js','src/resident-population.js','scripts/stage-cas-runtime.py','tests/a5-*','licenses/cas-a5/**','.github/workflows/cas-a5-world.yml']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
