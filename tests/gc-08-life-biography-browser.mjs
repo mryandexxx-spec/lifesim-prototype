@@ -4,6 +4,9 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {chromium,webkit} from 'playwright';
+import {hireCareer} from '../src/career-state.js';
+import {recordBiographyCareer} from '../src/life-biography.js';
+import {promoteCareer,careerPromotionRule} from '../src/career-progression.js';
 import {newHousehold,loadHousehold} from '../src/household.js';
 import {newGame,SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
@@ -29,6 +32,7 @@ function fixture(extra=false){
  const root=loadHousehold(JSON.parse(JSON.stringify(seed)));
  for(let i=0;i<6&&root.recurringTasks.byResident.alex.day.kind!=='sale';i++)assert.ok(changeRecurringTask(root,'alex','day','replace'));
  assert.equal(root.recurringTasks.byResident.alex.day.kind,'sale');
+ if(extra){const id='resident_3';root.careerSystem=hireCareer(root.careerSystem,id,'city-services',root.minutes);recordBiographyCareer(root,id,'hire');const c=root.careerSystem.byResident[id],rule=careerPromotionRule(c.careerId,c.level);c.rankShifts=rule.shifts;c.workedShifts+=rule.shifts;c.performance=100;assert.ok(promoteCareer(root,id).ok);}
  return root;
 }
 for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
@@ -161,7 +165,7 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
    await tap('#mind-close',false);await open();assert.equal(await page.locator(day).getAttribute('data-status'),'complete');await tap('#queue-close');});
   await step('biography-reload-isolation',async()=>{const before=await state();await page.reload({waitUntil:'domcontentloaded'});await ready();await pause();assert.deepEqual((await state()).lifeBiography,before.lifeBiography);await tap('#mind-toggle');await tap('#mind-tab-biography');assert.match(await page.locator('#mind-biography-tab').innerText(),/продажа картины/i);await biographyLayout('#mind-panel','#mind-biography-tab .gc-biography-list strong');row.steps.at(-1).openBiographyImage=await screenshot('open-filled-biography');await tap('#mind-view-mira',false);assert.match(await page.locator('#mind-biography-tab').innerText(),/Пока нет записанных/);await tap('#mind-tab-overview');await tap('#mind-close',false);await layout();});
   if(extra)await step('extra-resident',async()=>{await tap('#pick-resident_3');await page.locator('#cas-resident-details').waitFor({state:'visible'});
-   await tap('#cas-resident-details details:has(> #extra-biography) summary');assert.match(await page.locator('#extra-biography').innerText(),/Пока нет записанных/);await biographyLayout('#cas-resident-details','#extra-biography .gc-biography-empty');row.steps.at(-1).openBiographyImage=await screenshot('open-extra-biography');
+   await tap('#cas-resident-details details:has(> #extra-biography) summary');assert.match(await page.locator('#extra-biography').innerText(),/Профессиональный путь/);const chain='#extra-biography details[data-chain-id]';assert.equal(await page.locator(chain).getAttribute('open'),null);const beforeChain=await state();await tap(chain+' summary');assert.match(await page.locator(chain).innerText(),/Получено повышение/);assert.equal(await page.locator(chain+' li').count(),2);assert.deepEqual((await state()).lifeChains,beforeChain.lifeChains);await tap(chain+' summary');await biographyLayout('#cas-resident-details',chain+' summary');row.steps.at(-1).openBiographyImage=await screenshot('open-extra-biography');
    const profile='#extra-aspiration-card';assert.match(await page.locator(profile).innerText(),/не выбрано/);
    await tap(profile+' .gc-aspiration-picker summary');assert.equal(await page.locator(profile+' [data-aspiration="creative"]').isDisabled(),true);
    await tap(profile+' [data-aspiration="career"]');
