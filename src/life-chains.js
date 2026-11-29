@@ -22,6 +22,21 @@ const valid=(e,r)=>e&&Object.hasOwn(starts,e.lane)&&Object.hasOwn(labels,e.kind)
  (shared(e)?id(e.peer)&&e.peer!==e.actor:e.peer===null)&&token(e.context)&&token(e.proof)&&
  time(e.at)&&e.at<=r.minutes&&typeof e.date==='string'&&!!parseCivilDate(e.date)&&
  (e.work===null||token(e.work))&&(e.rank===null||Number.isInteger(e.rank)&&e.rank>0&&e.rank<=100);
+function proofMatches(e){
+ if(shared(e))return e.context==='social'&&/^social:[1-9][0-9]*$/.test(e.proof)&&e.work===null&&e.rank===null;
+ if(e.lane==='art'){
+  if(!/^drawing:[0-9]+$/.test(e.context)||e.rank!==null)return false;
+  if(e.kind==='interest')return e.work===null&&e.proof==='interest:'+e.actor+':'+e.context.slice(8);
+  if(e.kind==='artwork')return !!e.work&&e.proof==='work:'+e.work;
+  return e.kind==='sale'&&!!e.work&&e.proof.startsWith('sale:');
+ }
+ if(e.lane==='career'&&e.work===null){
+  if(e.kind==='promotion')return e.rank!==null&&e.proof==='promotion:'+e.context+':'+e.rank;
+  if(e.rank!==null)return false;
+  return e.kind==='specialization'?e.proof.startsWith('specialization:'+e.context+':'):['hire','termination'].includes(e.kind)&&e.proof===e.kind+':'+e.context;
+ }
+ return false;
+}
 function next(t,e){
  const s=t.phase,k=e.kind;
  switch(e.lane){
@@ -65,7 +80,7 @@ function admit(state,e){
 function observe(root,lane,kind,who,context,proof,{peer=null,work=null,rank=null,socialSeq=null}={}){
  if(!resident(root,who)||(peer!==null&&!resident(root,peer)))return false;
  let date;try{date=calendarAt(root.calendar,root.minutes).iso;}catch{return false;}
- const e={lane,kind,actor:who,peer,context,proof,at:root.minutes,date,work,rank};if(!valid(e,root))return false;
+ const e={lane,kind,actor:who,peer,context,proof,at:root.minutes,date,work,rank};if(!valid(e,root)||!proofMatches(e))return false;
  const old=get(root);
  if(socialSeq!==null&&(!Number.isSafeInteger(socialSeq)||socialSeq<=old.socialThrough))return false;
  const kept=old.active.filter(t=>alive(t,root.minutes));
@@ -79,7 +94,7 @@ export function restoreLifeChains(root,raw){
  !Array.isArray(raw.active)||!Array.isArray(raw.completed)||raw.active.length>CHAIN_ACTIVE_LIMIT||raw.active.length+raw.completed.length>CHAIN_LIMIT)return;
  const active=[],completed=[],seen=new Set(),keys=new Set(),counts=new Map();
  for(const [list,finished] of [[raw.active,false],[raw.completed,true]])for(const t of list){
-  if(!Array.isArray(t?.steps)||t.steps.length<1||t.steps.length>5||!t.steps.every(e=>valid(e,root)))return;
+  if(!Array.isArray(t?.steps)||t.steps.length<1||t.steps.length>5||!t.steps.every(e=>valid(e,root)&&proofMatches(e)&&calendarAt(root.calendar,e.at).iso===e.date))return;
   const es=t.steps.map(clean);if(es[0].kind!==starts[es[0].lane])return;
   let u=begin(es[0]);for(const e of es.slice(1)){if(terminal(u.phase))return;const next=evolve(u,e);if(next===u)return;u=next;}
   if(terminal(u.phase)!==finished||u.phase!==t.phase||u.context!==t.context||u.key!==t.key||u.lane!==t.lane||JSON.stringify(u.people)!==JSON.stringify(t.people))return;
