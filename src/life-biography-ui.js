@@ -52,6 +52,6 @@ export function renderBiography(host,root,id){
  if(memory?.bloom)add('Помнит цветение растений: '+memory.bloom+'.');
  if(!notes.children.length)add('Пока нет записанного значимого опыта садоводства или плавания.');
  add('Воспоминания об отношениях — в карточках отношений; карьера и творчество — в биографии ниже.');recall.append(notes);
- if(!rows.length&&!chains.length){const empty=d.createElement('p');empty.className='gc-biography-empty';empty.textContent='Пока нет записанных событий. Живи как хочется — важное останется здесь.';host.replaceChildren(info,recall,empty);}
- else host.replaceChildren(info,recall,chainList,list);
+ if(!rows.length&&!chains.length){const empty=d.createElement('p');empty.className='gc-biography-empty';empty.textContent='Пока нет записанных событий. Живи как хочется — важное останется здесь.';host.replaceChildren(info,empty,recall);}
+ else host.replaceChildren(info,chainList,list,recall);
 }

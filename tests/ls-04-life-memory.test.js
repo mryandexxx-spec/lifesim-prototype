@@ -58,7 +58,9 @@ test('LS04: post-upgrade manual evidence, matched native completions, bounded pr
   for(let day=1;day<=13&&!matched;day++)for(const minute of [540,720,900,1080]){
    const base=ready(day*D+minute);
    if(!residentGardenOpportunity(copy(base),'alex')||!residentPoolOpportunity(copy(base),'alex'))continue;
-   const control=copy(base),trial=copy(base);const a=tryResidentOptionalActivity(control,'alex',(d,p)=>admit(control,d,p));if(a!=='garden')continue;
+   const control=copy(base),trial=copy(base);delete control.mind.poolRecallAt;
+   assert.equal(poolRecallStrength(control,control.minutes),0);assert.ok(poolRecallStrength(trial,trial.minutes)>=.5);
+   const a=tryResidentOptionalActivity(control,'alex',(d,p)=>admit(control,d,p));if(a!=='garden')continue;
    const result=c.tryResidentOptionalActivity(trial,'alex',(d,p,code)=>admit(trial,d,p,code));assert.equal(result,'pool');
    assert.equal(reason.currentAutonomyReason(trial,'alex',trial),'Удачное плавание в прошлом повлияло на выбор досуга.');
    assert.equal(reason.currentAutonomyReason(trial,'mira',trial.otherSim),null);
