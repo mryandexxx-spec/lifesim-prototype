@@ -623,19 +623,14 @@ export function evaluateAutonomy(state) {
     selected:candidates[0]?.score>0?candidates[0].id:null,candidates};
 }
 
-/** LP08A: common eligible care order for both household adapters.
- * Critical physical needs form a protected tier, then retain existing Utility
- * scores and stable order. A blocked candidate is not an admitted action.
- * The caller still owns reservation, reachability and execution.
+/** LP08B2: preserve established Utility order among all genuine core
+ * needs, including Fun. Hard priority belongs to admission gates for
+ * discretionary activities, not a second score tier within core care.
+ * The native adapter still owns availability, reservation and execution.
  */
 export function rankEligibleCare(evaluation){
   if(evaluation?.blocked)return [];
-  // Fun is a core need but is not essential bodily care in this tier.
-  const critical=c=>c.need!=='fun'&&PHYSICAL_NEEDS.includes(c.need)&&c.value<24;
-  return (evaluation?.candidates||[]).filter(c=>c.eligible&&c.score>0)
-    .map((candidate,index)=>({candidate,index}))
-    .sort((a,b)=>Number(critical(b.candidate))-Number(critical(a.candidate))||
-      a.index-b.index).map(x=>x.candidate);
+  return (evaluation?.candidates||[]).filter(c=>c.eligible&&c.score>0);
 }
 
 /** Compatibility API for the existing Alex/Mira game decision callers. */
