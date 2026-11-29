@@ -94,17 +94,34 @@ export function emotionFromMemory(memory,personality,{legacy=false}={}){
     fulfilled:memory.fulfilled===true
   };
 }
+/** The same owner-local, retained memory must back every live reaction.
+ * One key is counted and displayed once. No new history or event is created. */
+function linkedEmotions(mind,minutes){
+  if(!Number.isFinite(minutes))return [];
+  const memories=Array.isArray(mind?.memories)?mind.memories:[];
+  const keys=new Set(memories.filter(m=>isRecord(m)&&isSource(m.id)&&
+    Number.isFinite(m.at)&&m.at>=0&&m.at<=minutes).map(memoryEmotionKey));
+  const seen=new Set(),out=[];
+  for(const entry of (Array.isArray(mind?.emotions)?mind.emotions:[])){
+    if(!active(entry,minutes))continue;
+    const key=eventKey(entry.source,entry.at,entry.fulfilled===true);
+    if(!keys.has(key)||seen.has(key))continue;
+    seen.add(key);out.push(entry);
+  }
+  return out.slice(-EMOTION_LIMIT);
+}
 export function pruneEmotions(mind,minutes){
   if(!isRecord(mind))return [];
-  mind.emotions=(Array.isArray(mind.emotions)?mind.emotions:[])
-    .filter(entry=>active(entry,minutes)).slice(-EMOTION_LIMIT);
+  mind.emotions=linkedEmotions(mind,minutes);
   return mind.emotions;
 }
 /** Called once immediately after a completed action appends its memory. */
 export function feelMemory(state,memory){
   if(!state?.mind||!memory||!Number.isFinite(state.minutes))return false;
   const entry=emotionFromMemory(memory,state.personality);
-  if(!entry||entry.at!==state.minutes)return false;
+  if(!entry||entry.at!==state.minutes||
+    !(Array.isArray(state.mind.memories)&&state.mind.memories.some(m=>isRecord(m)&&
+      memoryEmotionKey(m)===memoryEmotionKey(memory))))return false;
   const current=pruneEmotions(state.mind,state.minutes);
   const key=eventKey(entry.source,entry.at,entry.fulfilled);
   if(current.some(item=>eventKey(item.source,item.at,item.fulfilled)===key))return false;
@@ -133,8 +150,7 @@ export function restoreEmotions(raw,memories,minutes,personality){
 /** Read-only snapshots. UI labels and reasons are always from our trusted catalog. */
 export function visibleEmotions(mind,minutes,personality=null){
   if(!Number.isFinite(minutes))return [];
-  return (Array.isArray(mind?.emotions)?mind.emotions:[])
-    .filter(entry=>active(entry,minutes))
+  return linkedEmotions(mind,minutes)
     .map(entry=>{
       const remaining=entry.until-minutes;
       const intensity=Math.round(entry.intensity*remaining/EMOTION_DURATION);
@@ -153,12 +169,8 @@ export function emotionMoodImpact(mind,minutes){
   let delta=0;
   const covered=new Set();
   if(!Number.isFinite(minutes))return {delta,covered};
-  const memories=Array.isArray(mind?.memories)?mind.memories:[];
-  for(const entry of (Array.isArray(mind?.emotions)?mind.emotions:[])){
-    if(!active(entry,minutes)||!memories.some(m=>m.id===entry.source&&m.at===entry.at&&
-      (m.fulfilled===true)===(entry.fulfilled===true)))continue;
-    const key=eventKey(entry.source,entry.at,entry.fulfilled);
-    if(covered.has(key))continue;
+  for(const entry of linkedEmotions(mind,minutes)){
+    const key=eventKey(entry.source,entry.at,entry.fulfilled===true);
     covered.add(key);
     const def=EMOTION_SOURCES[entry.source];
     const strength=(entry.until-minutes)/EMOTION_DURATION;

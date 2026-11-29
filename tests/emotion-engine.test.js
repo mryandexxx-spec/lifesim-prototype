@@ -5,6 +5,7 @@ import {EMOTION_KINDS,EMOTION_SOURCES,EMOTION_DURATION,EMOTION_LIMIT,
   emotionMoodImpact,memoryEmotionKey} from '../src/emotion-engine.js';
 import {DEMO_PROFILES,createProfile} from '../src/trait-catalog.js';
 import {calculateMood,recentMemoryEffect,refreshMind} from '../src/psychology.js';
+import {moodActionPolicy} from '../src/mood-action-policy.js';
 import {newGame,loadGame,chooseAction,arrive,tick,ACTIONS,SAVE_KEY} from '../src/simulation.js';
 import {newHousehold,loadHousehold,tickHousehold} from '../src/household.js';
 import {startSocial,arriveSocial,SOCIAL_ACTIONS} from '../src/relationships.js';
@@ -177,4 +178,78 @@ test('interrupted actions generate no new feelings',()=>{
   chooseAction(s,'bed');
   assert.equal(s.mind.emotions.length,0);
   assert.equal(s.mind.memories.length,0);
+});
+
+test('LP07: orphan, duplicate and foreign-owner emotions cannot display or influence mood',()=>{
+  const s=newHousehold();complete(s,'argue','alex');
+  const a=s.mind.emotions.at(-1),b=s.otherSim.mind.emotions.at(-1);
+  assert.notEqual(a.source,b.source);
+  const baseline=emotionMoodImpact(s.mind,s.minutes).delta;
+  s.mind.emotions.push(deep(a),deep(b));
+  const before=JSON.stringify(s.mind);
+  assert.deepEqual(visibleEmotions(s.mind,s.minutes,s.personality).map(x=>x.source),[a.source]);
+  assert.equal(emotionMoodImpact(s.mind,s.minutes).delta,baseline);
+  assert.equal(JSON.stringify(s.mind),before);
+  refreshMind(s);
+  assert.deepEqual(s.mind.emotions,[a]);
+  const empty=newGame();const unbacked={id:'hurt',at:empty.minutes,fulfilled:false};
+  assert.equal(feelMemory(empty,unbacked),false);
+  assert.deepEqual(empty.mind.emotions,[]);
+});
+
+test('LP07: unmatched legacy fallback counts a historical memory once, never a future event',()=>{
+  const s=newGame(),at=s.minutes;
+  const memory={id:'hurt',at,fulfilled:false};
+  s.mind.memories=[memory,deep(memory),{id:'hurt',at:at+1,fulfilled:false},
+    {id:'unknown',at,fulfilled:false}];
+  assert.equal(recentMemoryEffect(s.mind,at),-22);
+  assert.equal(feelMemory(s,memory),true);
+  const impact=emotionMoodImpact(s.mind,at);
+  assert.equal(recentMemoryEffect(s.mind,at,impact.covered),0);
+});
+
+test('LP07: actual quarrel, matched mood ablation and recovery do not invent rewards or veto care',()=>{
+  const s=newHousehold();complete(s,'argue','alex');
+  for(const actor of [s,s.otherSim]){
+    const full=deep(actor),legacy=deep(actor),noEvent=deep(actor);
+    for(const arm of [full,legacy,noEvent]){
+      arm.minutes=s.minutes;
+      for(const key of Object.keys(arm.needs))arm.needs[key]=55;
+    }
+    legacy.mind.emotions=[];
+    noEvent.mind.emotions=[];noEvent.mind.memories=[];
+    const cmd={type:'object',actionId:'sofa'};
+    const a=moodActionPolicy(full,cmd),b=moodActionPolicy(legacy,cmd),c=moodActionPolicy(noEvent,cmd);
+    assert.ok(a.mood<c.mood,'actual emotion decreases derived mood');
+    assert.ok(b.mood<c.mood,'legacy fallback is not the no-event control');
+    assert.ok(a.efficiency<=c.efficiency);
+    assert.ok(Math.abs(a.mood-b.mood)<12,'replacement not duplicate penalty');
+    for(const arm of [full,legacy,noEvent]){
+      arm.needs.energy=6;
+      for(const actionId of ['bed','fridge','shower','toilet'])
+        assert.equal(moodActionPolicy(arm,{type:'object',actionId}).willing,true);
+      assert.equal(moodActionPolicy(arm,{type:'social',actionId:'talk'},{automatic:true}).willing,false);
+      arm.minutes+=EMOTION_DURATION;
+      for(const key of Object.keys(arm.needs))arm.needs[key]=55;
+    }
+    assert.equal(moodActionPolicy(full,cmd).mood,moodActionPolicy(noEvent,cmd).mood);
+    assert.equal(moodActionPolicy(legacy,cmd).mood,moodActionPolicy(noEvent,cmd).mood);
+  }
+  const saved=loadHousehold(deep(s));
+  assert.deepEqual(saved.mind.emotions,s.mind.emotions);
+  assert.deepEqual(saved.otherSim.mind.emotions,s.otherSim.mind.emotions);
+  assert.equal(saved.relationship.affinity,s.relationship.affinity);
+});
+
+test('LP07: legacy social completion without a canonical graph receipt cannot create an emotion',()=>{
+  const s=newHousehold();
+  assert.equal(startSocial(s,'talk','alex',place),true);
+  assert.equal(arriveSocial(s),true);
+  // Controlled failed-commit probe; ordinary loaded households own a graph.
+  s.socialGraph=null;
+  tickHousehold(s,SOCIAL_ACTIONS.talk.duration+1);
+  for(const actor of [s,s.otherSim]){
+    assert.equal(actor.mind.memories.some(m=>m.id==='talk'),false);
+    assert.equal(actor.mind.emotions.some(e=>e.source==='talk'),false);
+  }
 });

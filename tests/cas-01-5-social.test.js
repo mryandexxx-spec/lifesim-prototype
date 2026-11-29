@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SAVE_KEY,newGame} from '../src/simulation.js';
+import {visibleEmotions,EMOTION_DURATION,emotionMoodImpact} from '../src/emotion-engine.js';
+import {moodActionPolicy} from '../src/mood-action-policy.js';
 import {newHousehold,loadHousehold,tickHousehold,getActor,setHouseholdAutonomy} from '../src/household.js';
 import {isWalkable,findPath} from '../src/navigation.js';
 import {enqueueAction,pendingActions} from '../src/action-queue.js';
@@ -222,4 +224,53 @@ test('CAS-01.5-social a queued invitation preempts only involved automatic tasks
   assert.equal(b.action,null);
   assert.ok(pendingActions(root.actionQueues,'resident_3').length);
   assert.equal(root.relationship.affinity,50);
+});
+
+test('LP07: real addressed completion creates one actor-owned appraisal; cancellation and reload do not replay',()=>{
+  const root=household();placePair(root,'resident_3','resident_4');
+  const ids=['resident_3','resident_4'];
+  const actors=ids.map(id=>getActor(root,id));
+  const others=[root,root.otherSim].map(a=>JSON.stringify(a.mind.memories));
+  assert.ok(queueAddressedSocial(root,...ids,'talk'));
+  tickHousehold(root,.1);tickHousehold(root,4);
+  for(const actor of actors){
+    assert.equal(actor.mind.memories.length,0);
+    assert.equal(actor.mind.emotions.length,0);
+  }
+  const canceled=loadHousehold(clone(root));
+  assert.equal(cancelAddressedSocial(canceled,ids[0]),true);
+  tickHousehold(canceled,20);
+  assert.equal(canceled.socialGraph.nextSeq,1);
+  for(const id of ids){
+    assert.equal(getActor(canceled,id).mind.memories.length,0);
+    assert.equal(getActor(canceled,id).mind.emotions.length,0);
+  }
+  tickHousehold(root,15);
+  const event=getPair(root.socialGraph,...ids).events.at(-1);
+  assert.equal(event.type,'talk');
+  assert.equal(root.socialGraph.nextSeq,2);
+  assert.deepEqual([root,root.otherSim].map(a=>JSON.stringify(a.mind.memories)),others);
+  for(const actor of actors){
+    assert.equal(actor.mind.memories.length,1);
+    assert.equal(actor.mind.emotions.length,1);
+    assert.equal(actor.mind.emotions[0].at,event.at);
+    assert.equal(actor.mind.emotions[0].source,'talk');
+    assert.equal(visibleEmotions(actor.mind,root.minutes,actor.personality).length,1);
+    assert.ok(emotionMoodImpact(actor.mind,root.minutes).delta>0);
+    const full=clone(actor),noEvent=clone(actor),legacy=clone(actor);
+    for(const arm of [full,noEvent,legacy]){
+      for(const key of Object.keys(arm.needs))arm.needs[key]=55;
+    }
+    noEvent.mind.memories=[];noEvent.mind.emotions=[];
+    legacy.mind.emotions=[];
+    const cmd={type:'object',actionId:'sofa'};
+    assert.ok(moodActionPolicy(full,cmd).mood>moodActionPolicy(noEvent,cmd).mood);
+    assert.ok(moodActionPolicy(legacy,cmd).mood>moodActionPolicy(noEvent,cmd).mood);
+    assert.equal(emotionMoodImpact(full.mind,event.at+EMOTION_DURATION).delta,0);
+  }
+  const restored=loadHousehold(clone(root));
+  for(const id of ids)assert.deepEqual(getActor(restored,id).mind.emotions,getActor(root,id).mind.emotions);
+  tickHousehold(restored,.1);
+  assert.equal(restored.socialGraph.nextSeq,2);
+  for(const id of ids)assert.equal(getActor(restored,id).mind.emotions.length,1);
 });

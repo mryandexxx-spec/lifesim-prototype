@@ -284,27 +284,41 @@ function completeSocial(root,conversationScore=null){
   root.relationship.affinity=clamp(root.relationship.affinity+gain,0,100);
   root.relationship.lastKind=s.kind;
   root.relationship.nextSocialAt=root.minutes+SOCIAL_COOLDOWN_MINUTES;
+  const impressions=[];
   for(const id of ['alex','mira']){
     const resident=get(root,id);
     resident.needs.fun=clamp(resident.needs.fun+(sportsTalk?(s.kind==='talk'?2:0):def.fun),0,100);
     const memoryId=sportsTalk?'sports.chat':reconciled?'reconcile'
       :s.kind==='argue'?(id===s.initiator?'regret':'hurt'):'talk';
     const memory={id:memoryId,at:root.minutes,fulfilled:false};
-    resident.mind.memories.push(memory);
-    resident.mind.memories=resident.mind.memories.slice(-12);
-    feelMemory(resident,memory);
+    // The legacy directed view uses the event-specific intensity. Prepare
+    // the same bounded appraisal locally, without committing actor history
+    // before the graph receipt. The graph observes the existing directed views.
+    const appraisal={minutes:resident.minutes,personality:resident.personality,
+      mind:{memories:[...resident.mind.memories,memory].slice(-12),
+        emotions:[...(resident.mind.emotions||[])]}};
+    feelMemory(appraisal,memory);
+    impressions.push({resident,mind:appraisal.mind});
     // A completed shared interaction leaves two DIFFERENT impressions.
     // The old affinity meter remains a backwards-compatible shared record.
-    applySocialPerspective(getPerspective(root,id),memory,resident,root.minutes);
+    applySocialPerspective(getPerspective(root,id),memory,appraisal,root.minutes);
     resident.autonomy.nextAt=root.minutes+15;
     resident.event=sportsTalk?'Обсудили футбол':reconciled?'Удалось помириться'
       :s.kind==='talk'?'Приятно поговорили'
       :id===s.initiator?'Сожалеет о ссоре':'Обиделся после ссоры';
-    refreshMind(resident);
   }
   const completed=recordPairCompletion(root,s,sportsTalk
     ?(s.kind==='talk'?'sports.discuss':'sports.disagree')
     :s.branchAction?.resultType||(s.conversation?'conversation.'+s.kind:s.kind));
+  for(const {resident,mind} of impressions){
+    // The existing graph receipt is authoritative; a rejected graph write
+    // must not be interpreted as a remembered personal event.
+    if(completed){
+      resident.mind.memories=mind.memories;
+      resident.mind.emotions=mind.emotions;
+    }
+    refreshMind(resident);
+  }
   if(completed&&sportsTalk)recordSportsDiscussion(root);
   if(completed&&s.conversation){
     // No premature discovery from a started, abandoned or merely queued talk.

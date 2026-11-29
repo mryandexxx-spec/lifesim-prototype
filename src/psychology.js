@@ -84,10 +84,15 @@ export function createMind(minutes = 480) {
 const isWorkMemory=id=>typeof id==='string'&&
   (id.startsWith('work.')||id.startsWith('worklife.'));
 export function recentMemoryEffect(mind, minutes, excluded=new Set(),scope='all') {
+  const seen=new Set();
   return (mind.memories || []).reduce((sum, memory) => {
-    if(excluded.has(memoryEmotionKey(memory))||
+    if(!memory||!Object.hasOwn(MEMORY_TEXT,memory.id)||!finite(memory.at)||
+      memory.at<0||memory.at>minutes)return sum;
+    const key=memoryEmotionKey(memory);
+    if(seen.has(key)||excluded.has(key)||
       (scope==='work'&&!isWorkMemory(memory.id))||
       (scope==='other'&&isWorkMemory(memory.id)))return sum;
+    seen.add(key);
     const elapsed = clamp(minutes - memory.at, 0, 10000000);
     const strength = Math.max(0, 1 - elapsed / 360);
     // Identical social event, different memories: the initiator regrets
