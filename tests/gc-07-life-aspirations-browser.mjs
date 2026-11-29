@@ -144,3 +144,6 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
 }
 console.log(JSON.stringify(report.cases.map(x=>({id:x.id,status:x.status,error:x.error,errors:x.errors,steps:x.steps.map(s=>({name:s.name,status:s.status}))}))));
 assert.ok(report.cases.every(c=>c.status==='PASS'),'GC-07 browser matrix incomplete');
+
+// LP06 extends the same aspiration domain, not a second UI or full regression.
+await import('./lp-06-motives-browser.mjs');

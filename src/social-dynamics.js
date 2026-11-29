@@ -254,7 +254,10 @@ export function proposeAutonomousSocial({
     // The usual repetition, consent and admission gates still apply below.
     if(companyMotive===true&&!repair&&!distressed&&!severe&&mood>=55&&recipientMood>=55&&
       directed.trust>=55&&targetView.trust>=55&&directed.tension<20&&targetView.tension<20&&
-      !boundary&&!recipientWound.unresolved)score+=4;
+      !boundary&&!recipientWound.unresolved&&
+      [self,recipient].every(a=>a.needs.energy>=70&&a.needs.hunger>=55&&
+        a.needs.hygiene>=58&&(finite(a.needs.bladder)?a.needs.bladder:75)>=50&&
+        !(a.workRecovery?.until>minutes)))score+=4;
     if(score<26)continue; // Having nothing to say is a valid autonomous choice.
     const candidate={actorId,targetId,
       kind:distressed?'argue':'talk',

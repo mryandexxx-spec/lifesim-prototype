@@ -445,3 +445,48 @@ test('LP06 unfinished chosen company motive can tip a safe marginal conversation
  }
  assert.ok(found,'same eligible safe context with a marginal conversation');
 });
+
+import {chooseAspiration} from '../src/life-aspirations.js';
+import {hireCareer} from '../src/career-state.js';
+import {nextCareerShift} from '../src/career-scheduler.js';
+import {createCareContext,autonomousChoice} from '../src/simulation.js';
+test('LP06 real legacy adapter applies chosen company only in actual spare time',()=>{
+ const s=legacy();
+ s.autonomy.enabled=s.otherSim.autonomy.enabled=true;
+ s.personality=profile([]);s.otherSim.personality=profile([]);
+ for(const a of [s,s.otherSim]){
+   Object.assign(a.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:75,social:95});
+   a.autonomy.nextAt=0;a.mind.wish={id:'bed',since:s.minutes,until:s.minutes+480};
+ }
+ const pair=getPair(s.socialGraph,'alex','mira');
+ pair.views.alex.tension=pair.views.mira.tension=0;
+ s.relationship.views.alex.tension=s.relationship.views.mira.tension=0;
+ assert.ok(chooseAspiration(s,'alex','relationships'));
+ let found=null;
+ for(let social=20;social<=85;social++){
+   const a=copy(s);a.needs.social=social;
+   const control=copy(a);delete control.lifeAspirations;
+   if(autonomousSocialChoice(control,'alex')===null&&autonomousSocialChoice(a,'alex')!==null){found=a;break;}
+ }
+ assert.ok(found,'a matched real legacy social choice must differ');
+ const proposal=autonomousSocialChoice(found,'alex');
+ assert.ok(proposal==='talk'||proposal.kind==='talk');
+ for(const who of ['alex','mira']){
+   const blocked=copy(found),control=copy(found),a=who==='alex'?blocked:blocked.otherSim,
+     b=who==='alex'?control:control.otherSim;
+   a.needs.hunger=b.needs.hunger=50;delete control.lifeAspirations;
+   assert.equal(autonomousChoice(createCareContext(a,{residentId:who,minutes:blocked.minutes,enabled:true,paused:false})),'fridge');
+   assert.deepEqual(autonomousSocialChoice(blocked,'alex'),autonomousSocialChoice(control,'alex'));
+   const recovering=copy(found),peer=who==='alex'?recovering:recovering.otherSim;
+   peer.workRecovery={until:recovering.minutes+30};
+   const neutral=copy(recovering);delete neutral.lifeAspirations;
+   assert.deepEqual(autonomousSocialChoice(recovering,'alex'),autonomousSocialChoice(neutral,'alex'));
+ }
+ // A real upcoming shift (not a fabricated work flag) vetoes the new boost.
+ const working=copy(found);working.careerSystem=hireCareer(working.careerSystem,'mira','city-services',working.minutes);
+ const shift=nextCareerShift(working.calendar,working.careerSystem.byResident.mira,working.minutes);
+ assert.ok(shift);
+ working.minutes=working.otherSim.minutes=shift.start-60;
+ const neutral=copy(working);delete neutral.lifeAspirations;
+ assert.deepEqual(autonomousSocialChoice(working,'alex'),autonomousSocialChoice(neutral,'alex'));
+});
