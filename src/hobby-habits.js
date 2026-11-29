@@ -4,6 +4,7 @@
  */
 import {HOBBY_ACTIVITIES,HOBBY_CONTENT,READING_ACTIVITY_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID} from './hobby-reading.js';
 import {PAINT_ACTIVITY_ID} from './painting.js';
+import {preferenceAffinity,validateSelection,validatePreferences,PROFILE_RULES,PREFERENCE_CATALOG} from './trait-catalog.js';
 const tags=Object.freeze(['books','music','drawing']);
 const tagByActivity=Object.freeze({
   [READING_ACTIVITY_ID]:'books',[MUSIC_ACTIVITY_ID]:'music',
@@ -81,6 +82,46 @@ const prefixByTag=Object.freeze({books:'reading',music:'music',drawing:'painting
 /** Optional, actor-owned v1 extension. Keep a monotonic per-tag native start
  * watermark even after the evidence expires; an old receipt cannot relearn.
  * Extra actor saves are read defensively without mutating population bytes. */
+// LP11: independent, bounded experience evidence; old LP04 days never backfill.
+const validProfile=p=>p?.schema===PROFILE_RULES.schema&&validateSelection(p.traitIds).valid&&validatePreferences(p.preferences).valid;
+const neutral=(actor,tag)=>validProfile(actor?.personality)&&preferenceAffinity(actor.personality,tag)===0;
+const stamp=(v,now)=>Number.isSafeInteger(v)&&v>=0&&v<=Math.round(now*1000);
+function restoreExperience(raw,watermarks,now){
+  const out={};
+  for(const tag of tags){
+    const e=raw?.[tag];
+    if(!e||!Object.hasOwn(watermarks,tag))continue;
+    const removedAt=stamp(e.removedAt,now)?e.removedAt:null;
+    // Acquired timestamps need not follow subsequent manual sessions.
+    const acquired=stamp(e.acquiredAt,now)&&(removedAt===null||e.acquiredAt>removedAt)
+      ?e.acquiredAt:null;
+    const days=(hobbyHabitEvidence({[tag]:e.days},now)[tag]||[])
+      .filter(d=>(removedAt===null||d>=day(removedAt/1000)));
+    if(acquired!==null||removedAt!==null||days.length)
+      out[tag]={days,...(acquired!==null?{acquiredAt:acquired}:{}),...(removedAt!==null?{removedAt}:{})};
+  }
+  return out;
+}
+export function residentHobbyAffinity(actor,id,tag,now){
+  const explicit=preferenceAffinity(actor?.personality,tag);
+  if(explicit!==0)return explicit;
+  if(!tags.includes(tag)||!neutral(actor,tag))return 0;
+  return Number.isSafeInteger(restoreHobbyHabits(actor.hobbyHabits,id,now)?.experience?.[tag]?.acquiredAt) ? .5 : 0;
+}
+export function residentHobbyReason(actor,id,tag,now){
+  const affinity=residentHobbyAffinity(actor,id,tag,now);
+  return affinity===1?'liked-'+tag:affinity===.5?'learned-'+tag:null;
+}
+export function acquiredHobbyInterests(actor,id,now){
+  return tags.filter(tag=>residentHobbyAffinity(actor,id,tag,now)===.5)
+    .map(tag=>({tag,label:PREFERENCE_CATALOG[tag]}));
+}
+export function removeAcquiredHobby(actor,id,tag,now){
+  if(residentHobbyAffinity(actor,id,tag,now)!==.5)return false;
+  const old=restoreHobbyHabits(actor.hobbyHabits,id,now);
+  actor.hobbyHabits={...old,experience:{...old.experience,[tag]:{days:[],removedAt:Math.round(now*1000)}}};
+  return true;
+}
 export function restoreHobbyHabits(raw,id,now){
   if(!validTime(now)||raw?.schema!==1||raw.residentId!==id)return null;
   const evidence=hobbyHabitEvidence(raw.evidence,now),lastStartByTag={};
@@ -95,8 +136,10 @@ export function restoreHobbyHabits(raw,id,now){
     }else delete evidence[tag];
   }
   const routineSamples=restoreRoutineSamples(raw.routineSamples,evidence,lastStartByTag,now);
+  const experience=restoreExperience(raw.experience,lastStartByTag,now);
   return Object.keys(lastStartByTag).length?{schema:1,residentId:id,evidence,lastStartByTag,
-    ...(Object.keys(routineSamples).length?{routineSamples}:{})}:null;
+    ...(Object.keys(routineSamples).length?{routineSamples}:{}),
+    ...(Object.keys(experience).length?{experience}:{})}:null;
 }
 export function rankResidentHobbies(actor,id,candidates,now,motiveTag=null){
   const history=restoreHobbyHabits(actor?.hobbyHabits,id,now);
@@ -104,7 +147,8 @@ export function rankResidentHobbies(actor,id,candidates,now,motiveTag=null){
   const fit=tag=>formed(tag)&&Object.hasOwn(history?.routineSamples||{},tag)?routineFit(history.routineSamples[tag],now):0;
   const motive=tag=>tag===motiveTag?1:0;
   return candidates.map((candidate,index)=>({candidate,index}))
-    .sort((a,b)=>formed(b.candidate.tag)-formed(a.candidate.tag)||
+    .sort((a,b)=>residentHobbyAffinity(actor,id,b.candidate.tag,now)-residentHobbyAffinity(actor,id,a.candidate.tag,now)||
+      formed(b.candidate.tag)-formed(a.candidate.tag)||
       fit(b.candidate.tag)-fit(a.candidate.tag)||
       motive(b.candidate.tag)-motive(a.candidate.tag)||a.index-b.index)
     .map(x=>x.candidate);
@@ -142,7 +186,18 @@ export function recordCompletedHobby(actor,id,action,session,now){
   if(day(start/1000)>=d-1&&!routineSamples[tag]?.some(s=>s.day===d)){
     routineSamples[tag]=[...(routineSamples[tag]||[]),{day:d,start}].sort((a,b)=>a.day-b.day);
   }
+  const experience={...old?.experience};
+  if(neutral(actor,tag)){
+    const prior=experience[tag]||{days:[]};
+    if(prior.acquiredAt===undefined&&start>(prior.removedAt??-1)){
+      const days=[...new Set([...prior.days,d])].filter(x=>x>d-DAYS).sort((a,b)=>a-b);
+      experience[tag]={...prior,days,...(days.length>=5?{acquiredAt:Math.round(now*1000)}:{})};
+    }
+  }else if(experience[tag]&&experience[tag].acquiredAt===undefined){
+    delete experience[tag];
+  }
   actor.hobbyHabits={schema:1,residentId:id,evidence,lastStartByTag,
-    ...(Object.keys(routineSamples).length?{routineSamples}:{})};
+    ...(Object.keys(routineSamples).length?{routineSamples}:{}),
+    ...(Object.keys(experience).length?{experience}:{})};
   return true;
 }
