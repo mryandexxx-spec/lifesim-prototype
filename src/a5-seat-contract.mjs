@@ -44,3 +44,15 @@ export const HOLD_SAMPLES=Object.freeze([.5,.25,.75,.05,.95].map(fraction=>Objec
  Object.freeze({clip:SEAT_CLIPS.sit,fraction:.999}),Object.freeze({clip:SEAT_CLIPS.rise,fraction:.001}),
  Object.freeze({clip:SEAT_CLIPS.sit,fraction:.95}),Object.freeze({clip:SEAT_CLIPS.rise,fraction:.05})
 ]));
+
+// MakeHuman/Anny's 104-joint rig splits both upper and lower leg into
+// deform segments. The two-bone solver must use the anatomical endpoints,
+// not the last two parent nodes of the foot (both are lower-leg segments).
+export function anatomicalLegChain(nodes,side){
+ if(!['L','R'].includes(side))throw new Error('invalid leg side');
+ const names=['upperleg01','upperleg02','lowerleg01','lowerleg02','foot'].map(n=>n+'.'+side);
+ const indices=names.map(name=>nodes.findIndex(n=>n.name===name));
+ if(indices.some(i=>i<0)||names.some(name=>nodes.filter(n=>n.name===name).length!==1))throw new Error('missing anatomical leg chain '+side);
+ for(let i=1;i<indices.length;i++)if(!(nodes[indices[i-1]].children||[]).includes(indices[i]))throw new Error('invalid anatomical leg hierarchy '+side);
+ return {thigh:indices[0],shin:indices[2],ankle:indices[4],segments:indices,names:{thigh:names[0],shin:names[2],ankle:names[4]}};
+}

@@ -26,6 +26,10 @@ async def main():
      await page.screenshot(path=str(out/(f['key']+'-seated.png')));(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
      if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f['target'] and c['finite']):
       failures.append({'key':f['key'],'error':seated['contactError'],'mode':seated['mode']});await ctx.close();continue
+     assert len(c['legGeometry'])==2
+     for leg,side in zip(c['legGeometry'],('L','R')):
+      assert leg['names']=={'thigh':'upperleg01.'+side,'shin':'lowerleg01.'+side,'ankle':'foot.'+side},leg
+      assert leg['restReach']['upper']>.18 and leg['restReach']['lower']>.18 and sum(leg['restReach'].values())>.50,leg
      assert 0<=c['support']['shift']<=c['support']['limit']<=.12
      assert math.dist(c['contact'],c['target'])<.035,c
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c

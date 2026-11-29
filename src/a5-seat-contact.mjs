@@ -4,7 +4,7 @@ import * as pc from 'playcanvas';
 import {parseGlb,dense} from '../a5-preview/configure-avatar.mjs';
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
 import {seatGroundedAnkleTargets,solveTwoBoneTargets} from './interaction-anchors.js';
-import {SEAT_CLIPS,seatPhase,supportCandidates,floorSupportCandidates,HOLD_SAMPLES} from './a5-seat-contract.mjs';
+import {SEAT_CLIPS,seatPhase,supportCandidates,floorSupportCandidates,HOLD_SAMPLES,anatomicalLegChain} from './a5-seat-contract.mjs';
 const require=(ok,why)=>{if(!ok)throw Error('A5 seat: '+why)};
 const xyz=v=>({x:v.x,y:v.y,z:v.z}),read=n=>xyz(n.getPosition());
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
@@ -24,12 +24,14 @@ function derive(a,bytes){
  const index=new Map(skin.joints.map((n,i)=>[n,i])),inverse=dense(g,skin.inverseBindMatrices);
  const root=nodes.findIndex(n=>n.name==='root');require(index.has(root),'pelvis joint');const hip=world(root).pos;
  const feet=['L','R'].map(side=>{
-  const id=nodes.findIndex(n=>n.name==='foot.'+side),shin=parents.get(id),thigh=parents.get(shin);
-  require([id,shin,thigh].every(n=>index.has(n)),'leg chain');
+  const chain=anatomicalLegChain(nodes,side),{ankle:id,shin,thigh}=chain;
+  require(chain.segments.every(n=>index.has(n)),'anatomical skin leg chain');
+  const upper=world(thigh).pos.distance(world(shin).pos),lower=world(shin).pos.distance(world(id).pos);
+  require(upper>.18&&lower>.18&&upper+lower>.50,'anatomical rest reach');
   const desc=[id];for(const k of desc)desc.push(...(nodes[k].children||[]));
   const indices=new Set(desc.map(k=>index.get(k)));require(indices.size>5&&!indices.has(undefined),'toe joints');
-  const names={thigh:nodes[thigh].name,shin:nodes[shin].name,ankle:nodes[id].name};
-  return {names,indices,rot:world(id).rot,ankleY:world(id).pos.y,
+  const names=chain.names;
+  return {names,indices,restReach:{upper,lower},rot:world(id).rot,ankleY:world(id).pos.y,
    toes:desc.slice(1).map(k=>({node:byName.get(nodes[k].name),rotation:new pc.Quat(...(nodes[k].rotation||[0,0,0,1]))})),samples:[]};
  });
  const pelvis=[];
@@ -101,7 +103,7 @@ export function makeSeatContact(a,bytes){
    for(const p of patch)contact.add(p);contact.mulScalar(1/patch.length);
    const local=new pc.Mat4().copy(refs.root.getWorldTransform()).invert().transformPoint(contact);require(finite(local),'pelvis marker');
    const delta={x:seat.contact.x-contact.x,y:seat.contact.y+profile.clearance-contact.y,z:seat.contact.z-contact.z};
-   const raw=refs.feet.map(f=>({hip:read(f.leg.thigh),knee:read(f.leg.shin),ankle:read(f.leg.ankle),soleDrop:f.drop}));
+   const raw=refs.feet.map(f=>({hip:read(f.leg.thigh),knee:read(f.leg.shin),ankle:read(f.leg.ankle),soleDrop:f.drop,chain:f.names,restReach:f.restReach}));
    const forward=raw.map(f=>(f.knee.x-f.hip.x)*fx+(f.knee.z-f.hip.z)*fz);
    const diag={...held,delta,forward,raw,first:null,last:null};diagnostics.push(diag);
    // A bent knee must point toward the real front; do not accept backward
@@ -150,7 +152,7 @@ export function makeSeatContact(a,bytes){
   require(Math.hypot(dx,dz)<=1.8,'horizontal reach');targets=[];
   const result=controller.placeVertical({seat:selected,weight:phase.weight,scale:1,base:{x:0,y:0,z:0},horizontalOffset:{x:dx*phase.weight,z:dz*phase.weight}});
   const soles=sole(selected,phase.weight,result.footChains),actual=refs.root.getWorldTransform().transformPoint(marker);
-  info={targetId:contact.targetId,clip:held.clip,weight:phase.weight,support:{shift:support.shift,limit:support.limit,held:support.held},footChains:result.footChains,
+  info={targetId:contact.targetId,clip:held.clip,weight:phase.weight,support:{shift:support.shift,limit:support.limit,held:support.held},legGeometry:refs.feet.map(f=>({names:f.names,restReach:f.restReach})),footChains:result.footChains,
    feet:targets.map((target,i)=>({target,actual:read(refs.feet[i].leg.ankle),residual:distance(target,read(refs.feet[i].leg.ankle))})),soles,
    contact:actual.toArray(),target:[selected.contact.x,selected.contact.y+.02,selected.contact.z],finite:a.bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite))};
   return true;

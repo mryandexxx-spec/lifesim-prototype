@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {seatPhase,nativeSeatContact,SEAT_CLIPS,supportCandidates,floorSupportCandidates,HOLD_SAMPLES} from '../src/a5-seat-contract.mjs';
+import {seatPhase,nativeSeatContact,SEAT_CLIPS,supportCandidates,floorSupportCandidates,HOLD_SAMPLES,anatomicalLegChain} from '../src/a5-seat-contract.mjs';
 const seat={contact:{x:1,y:.6,z:2},front:{x:1,y:.6,z:3},floorY:0,yaw:90};
 test('real game elapsed selects sit, hold, rise; no visual clock',()=>{
  assert.deepEqual(seatPhase(0,42),{clip:SEAT_CLIPS.sit,fraction:0,weight:0});
@@ -36,4 +36,16 @@ test('reachable floor intersection retains physical front and reach limits',()=>
  const rotated=floorSupportCandidates({hip:{x:-.15,y:.6,z:0},ankle:{x:.2,y:.1,z:-.4},stock:{x:.09,y:.1,z:-.5},seat:{...s,yaw:90},reach});
  assert.ok(rotated.slice(2).every(t=>t.x>=.09-1e-8));
  assert.equal(HOLD_SAMPLES[0].clip,SEAT_CLIPS.hold);assert.equal(HOLD_SAMPLES[0].fraction,.5);assert.ok(HOLD_SAMPLES.every(s=>s.fraction>0&&s.fraction<1));
+});
+
+test('split Anny deformation chain maps actual hip, knee and ankle, not calf halves',()=>{
+ const nodes=[{name:'root',children:[1,6]}];
+ for(const side of ['L','R'])for(const [i,n] of ['upperleg01','upperleg02','lowerleg01','lowerleg02','foot'].entries()){
+  const idx=nodes.length;nodes.push({name:n+'.'+side,children:i===4?[]:[idx+1]});
+ }
+ const l=anatomicalLegChain(nodes,'L'),r=anatomicalLegChain(nodes,'R');
+ assert.deepEqual([l.thigh,l.shin,l.ankle],[1,3,5]);assert.deepEqual([r.thigh,r.shin,r.ankle],[6,8,10]);
+ assert.deepEqual(l.names,{thigh:'upperleg01.L',shin:'lowerleg01.L',ankle:'foot.L'});
+ const changed=structuredClone(nodes);changed[2].children=[4];assert.throws(()=>anatomicalLegChain(changed,'L'),/hierarchy/);
+ assert.throws(()=>anatomicalLegChain(nodes.slice(0,9),'R'),/missing/);
 });
