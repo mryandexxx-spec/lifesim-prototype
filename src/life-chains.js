@@ -58,7 +58,7 @@ function admit(state,e){
   return {...state,active:[...state.active,begin(e)]};
  }
  // Native new employment supersedes a stale unfinished contract, never joins it.
- if(e.lane==='career'&&e.kind==='hire'&&t.context!==e.context)return {...state,active:state.active.map((x,j)=>j===i?begin(e):x)};
+ if((e.lane==='career'&&e.kind==='hire'||e.lane==='art'&&e.kind==='interest'&&t.phase==='start')&&t.context!==e.context&&e.at>=t.steps.at(-1).at)return {...state,active:state.active.map((x,j)=>j===i?begin(e):x)};
  const u=evolve(t,e);if(u===t)return state;
  return terminal(u.phase)?{...state,active:state.active.filter((_,j)=>j!==i),completed:[...state.completed,u]}:{...state,active:state.active.map((x,j)=>j===i?u:x)};
 }
@@ -104,7 +104,7 @@ export function recordChainSocial(root,receipt,before){
   changed=observe(root,'friend',milestone,a,'social',proof,opt)||changed;
   if(before.rivalry!=='none'&&p.rivalry==='none')changed=observe(root,'conflict','recovery',a,'social',proof,opt)||changed;
  }
- if(changed||root.lifeChains){root.lifeChains={...get(root),socialThrough:e.seq};return true;}
+ if(changed){root.lifeChains={...get(root),socialThrough:e.seq};return true;}
  return false;
 }
 export function recordChainInterest(root,who,stamp){
@@ -125,6 +125,13 @@ export function recordChainCareer(root,who,kind,c){
  if(kind==='promotion')return observe(root,'career',kind,who,c.employmentId,'promotion:'+c.employmentId+':'+c.level,{rank:c.level});
  if(kind==='specialization')return observe(root,'career',kind,who,c.employmentId,'specialization:'+c.employmentId+':'+c.specialization.id+':'+Math.round(root.minutes*1000));
  return false;
+}
+export function recordChainTermination(root,who,archived){
+ const latest=root.careerSystem?.endedContracts?.[who]?.at(-1);
+ if(!latest||root.careerSystem.byResident?.[who]||latest.employmentId!==archived?.employmentId||
+ latest.at!==archived.at||latest.at!==Math.floor(root.minutes)||latest.reason!==archived.reason||
+ !['resigned','dismissed'].includes(latest.reason))return false;
+ return observe(root,'career','termination',who,latest.employmentId,'termination:'+latest.employmentId);
 }
 export function chainRows(root,who){
  if(!resident(root,who))return [];
