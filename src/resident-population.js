@@ -7,6 +7,7 @@ import {createResidentMembership} from './resident-membership.js';
 import {validAdditionalAction} from './resident-activity-runtime.js';
 import {PROFILE_RULES,validateSelection,validatePreferences} from './trait-catalog.js';
 
+import {restoreRecipe,migrateLegacy,SCHEMA as APPEARANCE_SCHEMA} from './appearance-recipe.mjs';
 export const POPULATION_SCHEMA=1;
 const isRecord=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
@@ -60,6 +61,7 @@ function validPersonality(profile){
 function validateResident(id,entry){
   if(!EXTRA_ID.test(id)||!isRecord(entry)||entry.id!==id||!isRecord(entry.identity))
     invalid('invalid additional resident ID or identity');
+  if(own(entry,'appearance')){try{entry.appearance?.schema===APPEARANCE_SCHEMA?restoreRecipe(entry.appearance):migrateLegacy(entry.appearance)}catch{invalid('invalid resident appearance')}}
   const identity=entry.identity;
   if(!validName(identity.firstName)||!validName(identity.lastName,{allowEmpty:true})||
     identity.lifeStage!=='adult')invalid('invalid adult identity');
