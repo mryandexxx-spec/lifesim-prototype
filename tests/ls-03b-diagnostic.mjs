@@ -188,9 +188,9 @@ test('real five native practices, artwork and same-item finance settlement feed 
  r.createdWorks=tx.works;r.shop=finance.shop;r.financialHistory=finance.financialHistory;assert.ok(recordBiographySale(r,finance.entry,w));
  assert.equal(recordBiographySale(r,finance.entry,w),false);assert.equal(storyRows(r,'alex').length,2);assert.equal(storyRows(r,'mira').length,0);
  assert.ok(removeAcquiredHobby(r,'alex','drawing',r.minutes));assert.deepEqual(loadHousehold(clone(r)).lifeStories,r.lifeStories);
- const a=r.lifeStories.completed.find(s=>s.to.story==='drawing'),b=r.lifeStories.completed.find(s=>s.to.story==='artSale');
- assert.ok(a&&b);assert.equal(b.from.context,w.id);
- const facts=[event(1,'art','interest',{at:a.from.at,source:a.from.proof}),event(2,'art','artwork',{at:a.to.at,work:b.from.context,source:b.from.proof}),event(3,'art','sale',{at:b.to.at,work:b.to.context,source:b.to.proof})];
+ const drawingStory=r.lifeStories.completed.find(s=>s.to.story==='drawing'),saleStory=r.lifeStories.completed.find(s=>s.to.story==='artSale');
+ assert.ok(drawingStory&&saleStory);assert.equal(saleStory.from.context,w.id);
+ const facts=[event(1,'art','interest',{at:drawingStory.from.at,source:drawingStory.from.proof}),event(2,'art','artwork',{at:drawingStory.to.at,work:saleStory.from.context,source:saleStory.from.proof}),event(3,'art','sale',{at:saleStory.to.at,work:saleStory.to.context,source:saleStory.to.proof})];
  const before=JSON.stringify(r),s=replay(facts);assert.equal(phase(s),'done');assert.deepEqual(restore(clone(s)),s);assert.equal(JSON.stringify(r),before);
  console.log('LS03_NATIVE_ART '+JSON.stringify({proofs:facts.map(f=>f.source),work:w.id}));
 
