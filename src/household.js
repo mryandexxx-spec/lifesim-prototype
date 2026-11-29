@@ -1,3 +1,4 @@
+import {careReason} from './autonomy-reason.js';
 import {restoreHobbyHabits,rankResidentHobbies,recordCompletedHobby} from './hobby-habits.js';
 import {restoreLifeBiography,recordBiographyArtwork,biographySkillBefore,recordBiographySkills} from './life-biography.js';
 /** Two-person household without importing PlayCanvas, DOM or browser APIs.
@@ -1615,7 +1616,8 @@ export function residentMealSequence(root,id,idea){
   return stove?{actionId:'cook',targetInstanceId:stove.instanceId,recipeId:recipe.id}:null;
 }
 
-export function residentAutonomousChoice(root,id='alex') {
+export function residentAutonomousChoice(root,id='alex',onReason=null) {
+  const selected=(action,code)=>{onReason?.(code);return action;};
   if(residentUnavailableForHome(root,id))return null;
   if(root.socialAction||additionalSocialEngaged(root,id)||
     root.phoneCalls?.active||pendingActions(root.actionQueues,id).length)return null;
@@ -1639,19 +1641,19 @@ export function residentAutonomousChoice(root,id='alex') {
     furnitureAvailable(root,'wash',id);
   // One extra batch is a hard ceiling on discretionary postponement.
   const deferWash=standardWash&&untidy&&dishes<DISH_AUTO_WASH_THRESHOLD+3;
-  if(standardWash&&!deferWash)return 'wash';
+  if(standardWash&&!deferWash)return selected('wash','dirty-dishes');
   // Keep the normal sports priority when standard washing was not due.
-  if(!standardWash&&!urgent&&sportsAutoIntent(root,id)&&furnitureAvailable(root,'tv',id))return 'tv';
+  if(!standardWash&&!urgent&&sportsAutoIntent(root,id)&&furnitureAvailable(root,'tv',id))return selected('tv','sports');
   const evaluation=evaluateAutonomy(createCareContext(resident,{
     residentId:id,minutes:root.minutes,paused:root.paused,enabled:root.autonomy.enabled
   }));
   const proposal=evaluation.selected;
   for(const candidate of rankEligibleCare(evaluation)){
-    if(furnitureAvailable(root,candidate.id,id))return candidate.id;
+    if(furnitureAvailable(root,candidate.id,id))return selected(candidate.id,careReason(candidate));
   }
-  if(standardWash)return 'wash';
+  if(standardWash)return selected('wash','dirty-dishes');
   // Early cleaning is spare-time initiative, not a new essential need.
   if(neat&&!urgent&&!proposal&&Number.isInteger(dishes)&&dishes>=3&&
-    dishes<DISH_AUTO_WASH_THRESHOLD&&furnitureAvailable(root,'wash',id))return 'wash';
+    dishes<DISH_AUTO_WASH_THRESHOLD&&furnitureAvailable(root,'wash',id))return selected('wash','neat-dishes');
   return null;
 }

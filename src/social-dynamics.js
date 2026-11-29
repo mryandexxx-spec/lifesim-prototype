@@ -156,7 +156,7 @@ function safeEvent(pair,now){
  */
 export function proposeAutonomousSocial({
   graph,actorId,residents,queues,minutes,enabled=true,paused=false,
-  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null,companyMotive=false
+  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null,companyMotive=false,onReason=null
 }={}){
   if(!enabled||paused||socialBusy||!validId(actorId)||!finite(minutes)||
     minutes<540||minutes<nextSocialAt||!record(residents)||
@@ -181,7 +181,7 @@ export function proposeAutonomousSocial({
   const recovery=self.workRecovery?.until>minutes&&socialLevel<35?5:0;
   const urge=clamp(65-self.needs.fun,0,65)*.8+socialUrge+recovery+axes.sociability*11-
     axes.independence*5+(mood>60?3:0);
-  let chosen=null;
+  let chosen=null,chosenReason=null;
   for(const targetId of graph.persons){
     if(targetId===actorId||!validId(targetId)||
       !Object.hasOwn(queues.byResident,targetId))continue;
@@ -299,7 +299,13 @@ export function proposeAutonomousSocial({
       finite(pair.lastAt)&&minutes-pair.lastAt<AUTONOMOUS_PAIR_COOLDOWN*2)
       continue;
     if(!chosen||candidate.score>chosen.score||
-      (candidate.score===chosen.score&&targetId<chosen.targetId))chosen=candidate;
+      (candidate.score===chosen.score&&targetId<chosen.targetId)){
+      chosen=candidate;
+      chosenReason=repair?'social-repair':distressed?'social-conflict':
+        candidate.action?.type==='shared'?'social-shared':socialUrge>0?'social-need':
+        self.needs.fun<65?'social-fun':'social-company';
+    }
   }
+  if(chosen)onReason?.(chosenReason);
   return chosen;
 }
