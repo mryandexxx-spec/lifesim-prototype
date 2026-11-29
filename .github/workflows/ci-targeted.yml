@@ -1024,6 +1024,16 @@ jobs:
           name: lp-03-b3-browser
           path: artifacts/lp-03-b3/
           if-no-files-found: warn
+      - name: LP-04 habits actual touch, persistence and learned autonomy
+        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'lp04_habits') }}
+        run: node tests/lp-04-habits-browser.mjs
+      - name: Archive LP-04 habit evidence
+        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'lp04_habits') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lp-04-habits-browser
+          path: artifacts/lp-04-habits/
+          if-no-files-found: warn
       - name: GC-04/09 art market UI touch and v1 persistence
         if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'art_market') }}
         run: node tests/gc-04-09-art-market-browser.mjs

@@ -262,7 +262,8 @@ export function planAffectedChanges(files,root=ROOT,{indexImpact='unknown'}={}){
   result.cas_c3=c3||c4b||c4c||c4sources;
   // Real browser work only for a named domain; boot alone cannot activate
   // the extended browser job. Art and diagnostics have their own owners.
-  mark('mobile',MOBILE_FLAGS.some(f=>result[f]===true)||domains.some(d=>['art_market','qsk_03','qsk_04','qsk_05','cas_morph'].includes(d)));
+  mark('lp04_habits',has(/^(?:src\/hobby-habits\.js|tests\/lp-04-habits-browser\.mjs)$/));
+  mark('mobile',MOBILE_FLAGS.some(f=>result[f]===true)||domains.some(d=>['art_market','qsk_03','qsk_04','qsk_05','cas_morph','lp04_habits'].includes(d)));
   if(result.cas_soak&&existsSync(path.join(root,'tests/cas-01-8-soak.test.js')))result.tests=[...new Set([...result.tests,'tests/cas-01-8-soak.test.js'])].sort();
   result.domains=[...new Set(domains)].sort();
   result.browser=Boolean(direct.browser||result.qsk_02||result.cas_hud||result.cas_soak||result.lp03_browser);
