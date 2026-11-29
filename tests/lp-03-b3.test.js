@@ -56,3 +56,32 @@ test('LP-03B3 exact shift buffer and recovery veto for either resident, not an a
    assert.equal(residentHobbyOpportunity(world,id),null);
  }
 });
+
+test('LP05 same legal physical lanes, actor-specific time context and manual/work/care veto preserved',()=>{
+ const {root,items}=bothHobbies();
+ for(const id of ['alex','mira']){
+   const world=restored(root),actor=getActor(world,id);
+   actor.personality=profile(['books','music']);actor.mind.wish=null;
+   const byTag=id==='alex'?{books:540,music:1020}:{books:1020,music:540};
+   const samples=Object.fromEntries(Object.entries(byTag).map(([tag,phase])=>
+     [tag,[0,1,2].map(day=>({day,start:(day*1440+phase)*1000}))]));
+   actor.hobbyHabits={schema:1,residentId:id,evidence:{books:[0,1,2],music:[0,1,2]},
+     lastStartByTag:Object.fromEntries(Object.entries(samples).map(([tag,s])=>[tag,s[2].start])),
+     routineSamples:samples};
+   const time=phase=>{world.minutes=3*1440+phase;world.otherSim.minutes=world.minutes;};
+   time(540);
+   assert.equal(residentHobbyOpportunity(world,id)?.targetInstanceId,items[id==='alex'?'books':'music']);
+   time(1020);
+   assert.equal(residentHobbyOpportunity(world,id)?.targetInstanceId,items[id==='alex'?'music':'books']);
+   actor.needs.hunger=10;
+   assert.equal(residentHobbyOpportunity(world,id),null);
+   actor.needs.hunger=95;actor.workRecovery={until:world.minutes+1};
+   assert.equal(residentHobbyOpportunity(world,id),null);
+   delete actor.workRecovery;
+   const reloaded=restored(world),loaded=getActor(reloaded,id);
+   assert.deepEqual(loaded.hobbyHabits,actor.hobbyHabits);
+   // Restored wish may legitimately preempt optional leisure.
+   loaded.mind.wish=null;
+   assert.equal(residentHobbyOpportunity(reloaded,id)?.targetInstanceId,items[id==='alex'?'music':'books']);
+ }
+});
