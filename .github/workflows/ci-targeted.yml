@@ -9,6 +9,25 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  ls04b-diagnostic:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'diagnostic/ls-04b-memory-comparison' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pinned offline search and affected native contracts
+        run: |
+          npm ci
+          npm install --no-save --package-lock=false minisearch@7.1.2
+          node -e "const p=require('./node_modules/minisearch/package.json'); if(p.version!=='7.1.2'||p.license!=='MIT')process.exit(1); console.log(JSON.stringify({version:p.version,license:p.license,dependencies:p.dependencies||{}}))"
+          node --test tests/social-episodes.test.js tests/lot-d2d.test.js tests/lot-c2a-autonomy.test.js tests/ls-03-life-chains.test.js
+          node --test tests/ls-04b-diagnostic.mjs
   cas-world-qa:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_world_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -862,6 +881,7 @@ jobs:
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cf-cpu-portability') && (github.event_name == 'pull_request' && github.head_ref == 'infra/cf-infra-01-cpu-pilot' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/cf-cpu-portability.yml
   targeted:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'diagnostic/ls-04b-memory-comparison' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
