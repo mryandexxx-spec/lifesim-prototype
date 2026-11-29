@@ -630,7 +630,8 @@ export function evaluateAutonomy(state) {
  */
 export function rankEligibleCare(evaluation){
   if(evaluation?.blocked)return [];
-  const critical=c=>PHYSICAL_NEEDS.includes(c.need)&&c.value<24;
+  // Fun is a core need but is not essential bodily care in this tier.
+  const critical=c=>c.need!=='fun'&&PHYSICAL_NEEDS.includes(c.need)&&c.value<24;
   return (evaluation?.candidates||[]).filter(c=>c.eligible&&c.score>0)
     .map((candidate,index)=>({candidate,index}))
     .sort((a,b)=>Number(critical(b.candidate))-Number(critical(a.candidate))||
