@@ -420,3 +420,28 @@ test('LP-02D2 communication affordances: actual explicit dialogue alternatives a
  }
  console.log('LP-02D2 explicit line affordances '+JSON.stringify(results));
 });
+
+test('LP06 unfinished chosen company motive can tip a safe marginal conversation, not bypass vetoes',()=>{
+ const c=generic([],[]);
+ // Controlled same-state sweep around existing threshold; no retuning or new action.
+ c.residents.nova.needs.social=75;
+ c.residents.ember.needs.social=75;
+ let found=false;
+ for(let fun=25;fun<=90;fun++){
+   c.residents.nova.needs.fun=fun;
+   const before=copy(c);
+   const base=proposeAutonomousSocial(c);
+   const motivated=proposeAutonomousSocial({...c,companyMotive:true});
+   assert.deepEqual(c,before);
+   if(!base&&motivated?.kind==='talk'){
+     found=true;
+     assert.equal(proposeAutonomousSocial({...c,companyMotive:true,paused:true}),null);
+     const low=copy(c);low.residents.nova.needs.hunger=10;
+     assert.equal(proposeAutonomousSocial({...low,companyMotive:true}),null);
+     const busy=copy(c);busy.residents.ember.action={id:'bed'};
+     assert.equal(proposeAutonomousSocial({...busy,companyMotive:true}),null);
+     break;
+   }
+ }
+ assert.ok(found,'same eligible safe context with a marginal conversation');
+});

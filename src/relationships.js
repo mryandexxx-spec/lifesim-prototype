@@ -1,4 +1,5 @@
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
+import {aspirationCompanyMotive} from './life-aspirations.js';
 /** Headless two-person social relationship simulation. */
 import { refreshMind } from './psychology.js';
 import {charismaSocialBonus} from './hobby-reading.js';
@@ -589,6 +590,7 @@ export function autonomousSocialChoice(root,id='alex') {
     socialBusy:Boolean(root.socialAction),
     nextSocialAt:root.relationship?.nextSocialAt??Infinity,
     viewOverrides:root.relationship?.views??null,
+    companyMotive:aspirationCompanyMotive(root,id),
     // Existing player-accepted behaviour: a genuinely remorseful actor may
     // initiate peace, but the wounded resident never has to propose it.
     reconcileTargetId:canReconcile(root)&&lastSocialMemory(get(root,id))?.id==='regret'

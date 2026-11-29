@@ -156,7 +156,7 @@ function safeEvent(pair,now){
  */
 export function proposeAutonomousSocial({
   graph,actorId,residents,queues,minutes,enabled=true,paused=false,
-  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null
+  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null,companyMotive=false
 }={}){
   if(!enabled||paused||socialBusy||!validId(actorId)||!finite(minutes)||
     minutes<540||minutes<nextSocialAt||!record(residents)||
@@ -249,6 +249,12 @@ export function proposeAutonomousSocial({
         score+=3;
       if(axes.empathy>=.70&&boundary?.count>=1)score-=3;
     }
+    // LP06: an explicit unfinished relationship aspiration can tip a marginal
+    // safe conversation, never repair/conflict, distress or a known boundary.
+    // The usual repetition, consent and admission gates still apply below.
+    if(companyMotive===true&&!repair&&!distressed&&!severe&&mood>=55&&recipientMood>=55&&
+      directed.trust>=55&&targetView.trust>=55&&directed.tension<20&&targetView.tension<20&&
+      !boundary&&!recipientWound.unresolved)score+=4;
     if(score<26)continue; // Having nothing to say is a valid autonomous choice.
     const candidate={actorId,targetId,
       kind:distressed?'argue':'talk',

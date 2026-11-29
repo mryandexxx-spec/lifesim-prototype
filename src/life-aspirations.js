@@ -3,7 +3,11 @@
  * may advance bounded earned-income and completed-art counters.
  */
 import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
-import {careerRankForContract} from './career-specializations.js';
+import {careerRankForContract,specializationReadiness} from './career-specializations.js';
+import {careerPromotionRule} from './career-progression.js';
+import {seniorPromotionReadiness} from './career-seniority.js';
+import {currentSkillLevel} from './skills-engine.js';
+import {HOBBY_SKILLS} from './hobby-reading.js';
 import {getPair} from './social-graph.js';
 import {compatibleFurnitureProduct} from './furniture-products.js';
 import {furnitureProvenance} from './furniture-catalog.js';
@@ -73,6 +77,28 @@ export function restoreLifeAspirations(root,raw){
 export function aspirationTaskPreferences(root,id){
  const key=rowFor(root,id)?.definitionId;
  return own(ASPIRATIONS,key)?ASPIRATIONS[key].tasks:[];
+}
+/** LP06: a transient motive, not another goal, task or receipt. Only existing
+ * voluntary free hobby lanes can consume it. A completed or unsupported goal
+ * is neutral; practice never counts as a created artwork or income. */
+export function aspirationHobbyMotive(root,id){
+ const row=rowFor(root,id);
+ if(!active(root,id)||!row||!time(row.selectedAt)||row.selectedAt>root.minutes)return null;
+ const person=actor(root,id);
+ if(row.definitionId==='creative'&&paintingSupported(id)&&row.created<ART_TARGET&&
+    currentSkillLevel(person.skills,HOBBY_SKILLS,'painting')<10)return 'drawing';
+ if(row.definitionId!=='career')return null;
+ const c=root.careerSystem?.byResident?.[id];
+ if(!c||!Number.isInteger(c.level)||c.level<0||c.level>=7)return null;
+ const rule=c.level===4?specializationReadiness(root,id)?.selected?.requirements:
+   c.level>=5?seniorPromotionReadiness(root,id)?.rule:careerPromotionRule(c.careerId,c.level);
+ if(!rule?.skill||currentSkillLevel(person.skills,HOBBY_SKILLS,rule.skill)>=rule.level)return null;
+ return rule.skill==='literature'?'books':rule.skill==='painting'?'drawing':null;
+}
+export function aspirationCompanyMotive(root,id){
+ const row=rowFor(root,id);
+ return Boolean(active(root,id)&&row?.definitionId==='relationships'&&time(row.selectedAt)&&
+   row.selectedAt<=root.minutes&&!aspirationView(root,id).currentTargetMet);
 }
 const newWork=(row,id,w)=>row?.definitionId==='creative'&&w?.kind==='artwork'&&w.ownerId===id&&
  safeId(w.id)&&!row.initialWorkIds.includes(w.id)&&time(w.createdAt)&&w.createdAt+.01>=row.selectedAt;

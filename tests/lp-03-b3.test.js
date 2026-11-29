@@ -85,3 +85,24 @@ test('LP05 same legal physical lanes, actor-specific time context and manual/wor
    assert.equal(residentHobbyOpportunity(reloaded,id)?.targetInstanceId,items[id==='alex'?'music':'books']);
  }
 });
+
+import {chooseAspiration} from '../src/life-aspirations.js';
+import {d2Seed} from './lp-03-d2-fixture.mjs';
+test('LP06 existing physical creative lane responds to a chosen aspiration without creating art or spending',()=>{
+ const root=d2Seed(2);
+ const actor=getActor(root,'mira');
+ actor.personality=profile(['books','drawing']);actor.mind.wish=null;
+ root.minutes=root.otherSim.minutes=900;
+ assert.equal(residentHobbyOpportunity(root,'mira')?.actionId,'hobby');
+ assert.ok(chooseAspiration(root,'mira','creative'));
+ const before=JSON.stringify(root);
+ const plan=residentHobbyOpportunity(root,'mira');
+ assert.equal(plan?.actionId,'paint');
+ assert.equal(plan.paintMode,'practice');
+ assert.equal(plan.paintExpectedPrice,0);
+ assert.equal(JSON.stringify(root),before);
+ actor.personality=profile(['books'],['drawing']);
+ assert.equal(residentHobbyOpportunity(root,'mira')?.actionId,'hobby');
+ actor.needs.hunger=10;
+ assert.equal(residentHobbyOpportunity(root,'mira'),null);
+});

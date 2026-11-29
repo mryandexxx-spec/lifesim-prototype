@@ -172,3 +172,35 @@ test('GC-07: selection does not reset daily/weekly proof; next period prefers fe
  const seen=new Set();for(let i=0;i<8;i++){seen.add(taskView(r,'alex')[0].kind);assert.ok(changeRecurringTask(r,'alex','day','replace'));}
  assert.ok(seen.has('social'));assert.ok(seen.has('rest')||seen.has('tv'));
 });
+
+import {aspirationHobbyMotive,aspirationCompanyMotive} from '../src/life-aspirations.js';
+test('LP06 motives use chosen actor goal and canonical promotion gap, never a new saved field',()=>{
+ const r=extra(setup());
+ r.careerSystem=hireCareer(r.careerSystem,'alex','art-studio',r.minutes);
+ r.careerSystem=hireCareer(r.careerSystem,'resident_3','editorial',r.minutes);
+ assert.equal(aspirationHobbyMotive(r,'alex'),null);
+ assert.ok(chooseAspiration(r,'alex','career'));
+ assert.ok(chooseAspiration(r,'resident_3','career'));
+ assert.ok(chooseAspiration(r,'mira','creative'));
+ const snapshot=copy(r);
+ assert.equal(aspirationHobbyMotive(r,'alex'),'drawing');
+ assert.equal(aspirationHobbyMotive(r,'resident_3'),'books');
+ assert.equal(aspirationHobbyMotive(r,'mira'),'drawing');
+ assert.deepEqual(r,snapshot);
+ const restored=loadHousehold(copy(r));
+ assert.equal(aspirationHobbyMotive(restored,'resident_3'),'books');
+ assert.ok(chooseAspiration(r,'alex','wealth'));
+ assert.equal(aspirationHobbyMotive(r,'alex'),null);
+ assert.ok(chooseAspiration(r,'alex','home'));
+ assert.equal(aspirationHobbyMotive(r,'alex'),null);
+ assert.ok(chooseAspiration(r,'alex','relationships'));
+ assert.equal(aspirationCompanyMotive(r,'alex'),true);
+ assert.equal(aspirationCompanyMotive(r,'mira'),false);
+ assert.equal(aspirationCompanyMotive(r,'ghost'),false);
+ for(let i=1;i<=12;i++){
+   advance(r,(i+1)*DAY+480);
+   applySocialEvent(r.socialGraph,{actorId:'alex',targetId:'mira',type:'friend.confide',at:r.minutes});
+ }
+ assert.equal(aspirationView(r,'alex').currentTargetMet,true);
+ assert.equal(aspirationCompanyMotive(r,'alex'),false);
+});

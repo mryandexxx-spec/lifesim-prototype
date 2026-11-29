@@ -115,3 +115,13 @@ test('LP05 no automatic/replayed learning, first daily sample and invalid/future
   assert.deepEqual(restoreHobbyHabits(raw,'alex',1440+640).routineSamples,{music:[{day:0,start:540000}]});
   assert.equal(restoreHobbyHabits(raw,'alex',8*1440).routineSamples,undefined);
 });
+
+test('LP06 motive is a tie-break only, never overrides learned habit/time or inserts a lane',()=>{
+ const now=3*1440+600;
+ const actor={hobbyHabits:{schema:1,residentId:'alex',evidence:{music:[0,1,2]},
+   lastStartByTag:{music:(2*1440+600)*1000}}};
+ assert.deepEqual(rankResidentHobbies({},'alex',candidates,now,'drawing').map(x=>x.tag),['drawing','books','music']);
+ assert.deepEqual(rankResidentHobbies(actor,'alex',candidates,now,'drawing').map(x=>x.tag),['music','drawing','books']);
+ assert.deepEqual(rankResidentHobbies({},'alex',candidates.slice(0,2),now,'drawing'),candidates.slice(0,2));
+ assert.deepEqual(rankResidentHobbies({},'alex',candidates,now),candidates);
+});
