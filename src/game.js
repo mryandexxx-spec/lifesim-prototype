@@ -992,7 +992,7 @@ function renderSkillsTab(force=false){
             offer.amount+' кр.?'+(offer.belowMaterialCost?' Цена ниже стоимости материалов.':'')))return;
           const tx=projectArtSale(game,owner,work.id,offer);
           if(!tx.ok){toast(artReason(tx.reason));renderSkillsTab(true);return;}
-          const a=getActor(game,owner),old={shop:game.shop,financialHistory:game.financialHistory,artMarket:game.artMarket,works:a.createdWorks,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories};
+          const a=getActor(game,owner),old={shop:game.shop,financialHistory:game.financialHistory,artMarket:game.artMarket,works:a.createdWorks,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
           game.shop=tx.shop;game.financialHistory=tx.financialHistory;game.artMarket=tx.artMarket;a.createdWorks=tx.works;
           recordAspirationIncome(game,tx.entry,work);
           recordBiographySale(game,tx.entry,work);
@@ -1002,6 +1002,7 @@ function renderSkillsTab(force=false){
             if(old.aspirations)game.lifeAspirations=old.aspirations;else delete game.lifeAspirations;
             if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
             if(old.stories)game.lifeStories=old.stories;else delete game.lifeStories;
+            if(old.chains)game.lifeChains=old.chains;else delete game.lifeChains;
             renderSkillsTab(true);return;
           }
           updateFamilyBalance();renderSkillsTab(true);toast('Картина продана · +'+tx.amount+' кр.');return;
@@ -1018,7 +1019,7 @@ function renderSkillsTab(force=false){
             receiptId:'art:'+game.selectedSim+':'+work.id})
           :null;
         if(finance&&!finance.ok){toast('Не удалось записать доход от картины');return;}
-        const person=selectedActor(),old={works:person.createdWorks,shop:game.shop,history:game.financialHistory,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories};
+        const person=selectedActor(),old={works:person.createdWorks,shop:game.shop,history:game.financialHistory,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
         person.createdWorks=result.works;
         if(result.shop)game.shop=finance?.shop||result.shop;
         if(finance){
@@ -1031,6 +1032,7 @@ function renderSkillsTab(force=false){
           if(old.aspirations)game.lifeAspirations=old.aspirations;else delete game.lifeAspirations;
             if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
             if(old.stories)game.lifeStories=old.stories;else delete game.lifeStories;
+            if(old.chains)game.lifeChains=old.chains;else delete game.lifeChains;
           renderSkillsTab(true);return;
         }
         updateFamilyBalance();renderSkillsTab(true);
@@ -9504,7 +9506,7 @@ function boot() {
         const priorHerbStock=game.kitchen?.pantry?.herbs??0;
         const priorGardenCredits=game.shop.credits;
         const priorDeliveries=game.kitchen?.deliveries?.length||0;
-        const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography,priorStories=game.lifeStories;
+        const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography,priorStories=game.lifeStories,priorChains=game.lifeChains;
         automaticMealReceipts.length=0;
         const careerEvents=tickHousehold(game,.30,automaticMealReceipts)||[];
         for(const id of automaticMealReceipts){
@@ -9512,7 +9514,7 @@ function boot() {
           // episode. Skip only the repeated real-time wait, not Utility or FIFO.
           mealHandoffPending.add(id);
         }
-        if((game.recurringTasks!==priorRecurringTasks||game.lifeAspirations!==priorAspirations||game.lifeBiography!==priorBiography||game.lifeStories!==priorStories)&&!careerEvents.length)save(true);
+        if((game.recurringTasks!==priorRecurringTasks||game.lifeAspirations!==priorAspirations||game.lifeBiography!==priorBiography||game.lifeStories!==priorStories||game.lifeChains!==priorChains)&&!careerEvents.length)save(true);
         if(priorDeliveries>(game.kitchen?.deliveries?.length||0)){
           // A paid order moved into the same physical fridge as cooked meals.
           save(true);careerPhone.refresh();

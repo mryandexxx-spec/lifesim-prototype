@@ -1,3 +1,4 @@
+import {recordChainInterest} from './life-chains.js';
 /** LS-01: first factual life stories; passive, bounded and root-v1 optional. */
 import {calendarAt,parseCivilDate} from './calendar-core.js';
 export const STORY_LIMIT=64,STORY_PENDING_LIMIT=64;
@@ -59,6 +60,7 @@ export function recordStorySocial(root,receipt){
 // All non-social calls originate at native, once-only GC08/LP11 settlement.
 export function recordStoryDrawing(root,id,tag,stamp){
  if(tag!=='drawing'||stamp!==Math.round(root.minutes*1000))return false;
+ recordChainInterest(root,id,stamp);
  return observe(root,'drawing','interest',[id],'drawing','interest:'+id+':'+stamp);
 }
 export function recordStoryArtwork(root,id,work){

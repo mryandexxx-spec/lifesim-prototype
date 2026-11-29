@@ -1,3 +1,4 @@
+import {recordChainArtwork,recordChainSale,recordChainCareer,recordChainSocial} from './life-chains.js';
 import {recordStoryArtwork,recordStorySale,recordStoryCareer,recordStorySocial} from './life-stories.js';
 /** GC-08: bounded factual biography; never grants gameplay rewards. */
 import {calendarAt,parseCivilDate} from './calendar-core.js';
@@ -66,6 +67,7 @@ export function recordBiographyArtwork(root,id,work){
  if(work?.kind!=='artwork'||work.ownerId!==id||!time(work.createdAt)||
  Math.abs(work.createdAt-root.minutes)>.01||
  !(actor(root,id)?.createdWorks||[]).some(w=>w.id===work.id&&w.ownerId===id&&w.createdAt===work.createdAt))return false;
+ recordChainArtwork(root,id,work);
  const added=append(root,id,'artwork',work.id,work.contentId);
  if(added)recordStoryArtwork(root,id,work);return added;
 }
@@ -77,6 +79,7 @@ export function recordBiographySale(root,entry,work){
  entry.atGameMinute!==Math.floor(root.minutes)||work?.ownerId!==id||work.id!==entry.sourceId||
  work.kind!=='artwork'||work.location!=='inventory'||!actor(root,id)||
  (actor(root,id).createdWorks||[]).some(w=>w.id===work.id))return false;
+ recordChainSale(root,id,work,entry);
  const added=append(root,id,'sale',entry.id,work.contentId);
  if(added)recordStorySale(root,id,work,entry);return added;
 }
@@ -89,17 +92,18 @@ export function recordBiographyDisplay(root,id,oldWork){
 export function recordBiographyCareer(root,id,key){
  const c=root?.careerSystem?.byResident?.[id];
  if(c?.residentId!==id||c.status!=='employed')return false;
- if(key==='hire'&&Math.floor(root.minutes)===Math.floor(c.hiredAt)){const added=append(root,id,key,c.employmentId,c.careerId);if(added)recordStoryCareer(root,id,key,c);return added;}
- if(key==='promotion'&&Number.isInteger(c.level)&&c.level>0){const added=append(root,id,key,c.employmentId+':'+c.level,c.careerId,String(c.level)+(c.specialization?.id?':'+c.specialization.id:''));if(added)recordStoryCareer(root,id,key,c);return added;}
- if(key==='specialization'&&c.specialization?.chosenAt===root.minutes)return append(root,id,key,c.employmentId+':'+c.specialization.id,c.careerId,c.specialization.id);
+ if(key==='hire'&&Math.floor(root.minutes)===Math.floor(c.hiredAt)){recordChainCareer(root,id,key,c);const added=append(root,id,key,c.employmentId,c.careerId);if(added)recordStoryCareer(root,id,key,c);return added;}
+ if(key==='promotion'&&Number.isInteger(c.level)&&c.level>0){recordChainCareer(root,id,key,c);const added=append(root,id,key,c.employmentId+':'+c.level,c.careerId,String(c.level)+(c.specialization?.id?':'+c.specialization.id:''));if(added)recordStoryCareer(root,id,key,c);return added;}
+ if(key==='specialization'&&c.specialization?.chosenAt===root.minutes){recordChainCareer(root,id,key,c);return append(root,id,key,c.employmentId+':'+c.specialization.id,c.careerId,c.specialization.id);}
  return false;
 }
 const pair=(r,a,b)=>r?.socialGraph?.pairs?.[JSON.stringify(a<b?[a,b]:[b,a])];
 const committed=p=>['engaged','married'].includes(p?.romance?.bond?.status);
-export function biographyPairBefore(root,a,b){const p=pair(root,a,b);return {close:p?.friendship==='close',committed:committed(p)};}
+export function biographyPairBefore(root,a,b){const p=pair(root,a,b);return {close:p?.friendship==='close',committed:committed(p),friendship:p?.friendship??'none',rivalry:p?.rivalry??'none'};}
 export function recordBiographySocial(root,receipt,before){
  if(!receipt||!before)return false;
  recordStorySocial(root,receipt);
+ recordChainSocial(root,receipt,before);
  const a=receipt.actorId,b=receipt.targetId,p=pair(root,a,b);
  if(!p?.events?.some(e=>e.seq===receipt.seq&&e.type===receipt.type&&e.actorId===a&&e.targetId===b)||
  receipt.type.endsWith('.refused')||['argue','conversation.argue','sports.disagree','rival.taunt','introduced','romance.breakup','romance.divorce','romance.jealousy'].includes(receipt.type))return false;

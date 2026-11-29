@@ -89,7 +89,7 @@ export function leaveCareer(root,residentId){
   if(!result.ok)return result;
   recordWorkFeeling(root,residentId,result.archived.reason==='dismissed'
     ?'worklife.dismissal':satisfaction<40?'worklife.resignationRelief':'worklife.resignation');
-  return {ok:true,careerSystem:result.careerSystem};
+  return {ok:true,careerSystem:result.careerSystem,archived:result.archived};
 }
 
 /** Read-only work dates for the EXISTING family calendar. Employment contract is

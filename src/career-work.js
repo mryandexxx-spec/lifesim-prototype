@@ -1,3 +1,4 @@
+import {recordChainTermination} from './life-chains.js';
 /** W1-B.3a: canonical game-minute rabbit-hole attendance and idempotent payroll.
  * This module is pure gameplay data: no renderer, browser time, or DOM.
  * The household root owns the sole clock and authoritative shop credits.
@@ -205,6 +206,7 @@ export function progressCareerWork(root,before,after){
       const finished=separateCareer(root.careerSystem,id,'dismissed',Math.floor(before));
       if(finished.ok){
         root.careerSystem=finished.careerSystem;
+        recordChainTermination(root,id,finished.archived);
         recordWorkFeeling(root,id,'worklife.dismissal',before);
         applyWorkMoodContext(root);
         const archived=finished.archived;
