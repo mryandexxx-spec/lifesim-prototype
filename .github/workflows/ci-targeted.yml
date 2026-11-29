@@ -11,7 +11,7 @@ concurrency:
 jobs:
   cas-create-qa:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_create_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.cas_create_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -938,13 +938,11 @@ jobs:
         id: cas_create_plan
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_HEAD_REF: ${{ github.head_ref }}
-          DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}
         run: |
           required=false
           if test -f tests/cas-create-browser.mjs && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
             if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js; then
-              if [ "$CI_HEAD_REF" = feat/g3a-cas-create-screen ] || [ "$DOMAIN_PHASE" = true ]; then required=true; fi
+              required=true
             fi
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
