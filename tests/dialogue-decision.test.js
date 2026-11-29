@@ -70,7 +70,7 @@ test('1.0q: simulation time and animation stop while player has decisions',()=>{
   // PF-15: decision gates are checked again before every fixed quantum.
   assert.match(gameSource,/if\(frameActive\)\{\s*accumulator\+=dt;/);
   assert.match(gameSource,/while\(accumulator>=\.10\/3\)\{\s*if\(dialogueNeedsDecision\(game\)\|\|careerPhone\.interviewNeedsDecision\(\)\|\|shiftSummary\.isOpen\(\)\)\{\s*accumulator=0;break;\s*\}\s*const speed=householdSpeed\.read\(game\);/);
-  assert.ok(gameSource.includes('tickHousehold(game,.30)||[];'));
+  assert.ok(gameSource.includes('tickHousehold(game,.30,automaticMealReceipts)||[];'));
   assert.ok(gameSource.includes('renderPauseButton();'));
 });
 test('1.0q: UI choice can be confirmed despite manual pause without lifting saved pause',()=>{
