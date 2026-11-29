@@ -225,6 +225,18 @@ export function washKitchenDishes(kitchen){
   kitchen.dirtyDishes-=cleaned;
   return cleaned;
 }
+/** Settle one real completed sink use for any resident. The completion event
+ * is consumed by changing it to the result; replay cannot clean twice. */
+export function settlePhysicalDishWash(root,actor,action,definition){
+  if(action?.id!=='wash'||action.phase!=='using'||actor?.action||
+    !Number.isFinite(definition?.duration)||action.elapsed<definition.duration||
+    actor?.event!==definition.label+' — готово')return 0;
+  const point=furnitureActionApproach(root.world,'wash',action.targetInstanceId);
+  if(!point||Math.hypot(actor.position.x-point.x,actor.position.z-point.z)>.5)return 0;
+  const cleaned=washKitchenDishes(root.kitchen);
+  if(cleaned)actor.event='Посуда вымыта: '+cleaned;
+  return cleaned;
+}
 export function kitchenSummary(kitchen){
   const prepared=Array.isArray(kitchen?.prepared)?
     kitchen.prepared.reduce((n,x)=>n+x.portions,0):0;

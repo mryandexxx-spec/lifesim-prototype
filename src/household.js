@@ -23,7 +23,7 @@ import {applyWorkMoodContext} from './career-worklife.js';
 import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,restoreKitchen,replenishKitchen,
   KITCHEN_RECIPES,preparedKitchenMeals,canCookRecipe,chooseKitchenPlan,cookingSourceValid,finishKitchenRecipe,
   takeKitchenServingDetails,hasKitchenServing,shouldEatFreshKitchenMeal,
-  recordDirtyDish,washKitchenDishes} from './kitchen.js';
+  recordDirtyDish,settlePhysicalDishWash} from './kitchen.js';
 import {currentSkillLevel,scaleSkillXP} from './skills-engine.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {settleReadyMealDeliveries} from './ready-food.js';
@@ -1311,15 +1311,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
     }
     if(before.id==='dining'&&before.phase==='using'&&
       before.stage==='eating'&&!actor.action)recordDirtyDish(root.kitchen);
-    if(before.id==='wash'&&before.phase==='using'&&!actor.action&&
-      before.action?.elapsed>=ACTIONS.wash.duration){
-      const point=furnitureActionApproach(root.world,'wash',before.action.targetInstanceId);
-      // A cancelled, relocated or stored sink is never a completed wash.
-      if(point&&Math.hypot(actor.position.x-point.x,actor.position.z-point.z)<=.5){
-        const cleaned=washKitchenDishes(root.kitchen);
-        if(cleaned)actor.event='Посуда вымыта: '+cleaned;
-      }
-    }
+    if(before.id==='wash')settlePhysicalDishWash(root,actor,before.action,ACTIONS.wash);
   }
   replenishKitchen(root.kitchen,root.minutes);
   // FOOD-R1: only elapsed game time can fulfill a paid delivery, once.

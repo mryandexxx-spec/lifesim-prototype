@@ -7,7 +7,7 @@ import {careerRankForContract} from './career-specializations.js';
 const LEGACY=Object.freeze({alex:'Алекс',mira:'Мира'});
 const NEEDS=['hunger','energy','hygiene','fun','social','bladder'];
 const finite=n=>Number.isFinite(n);
-export const CAS_ACTIONS=Object.freeze([['fridge','Поесть'],['bed','Спать'],['shower','Душ'],['toilet','Туалет'],['sofa','Отдых'],['tv','ТВ']]);
+export const CAS_ACTIONS=Object.freeze([['fridge','Поесть'],['bed','Спать'],['shower','Душ'],['toilet','Туалет'],['sofa','Отдых'],['tv','ТВ'],['seat','Посидеть на стуле'],['lamp','Переключить свет'],['prep','Осмотреть рабочую поверхность'],['wash','Вымыть посуду'],['dresser','Осмотреть комод'],['wardrobe','Разобрать гардероб']]);
 export function validHudSelection(root,id){return residentIdsForSimulation(root).includes(id);}
 export function effectiveHudSelection(root,id){return validHudSelection(root,id)?id:validHudSelection(root,root?.selectedSim)?root.selectedSim:'alex';}
 export function residentDisplayName(root,id){

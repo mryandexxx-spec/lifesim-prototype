@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+import {getActor,tickHousehold,loadHousehold,furnitureAvailable} from '../src/household.js';
+import {settlePhysicalDishWash} from '../src/kitchen.js';
+import {ACTIONS} from '../src/simulation.js';
+import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
+import {enqueueAction,pendingActions} from '../src/action-queue.js';
+import {cancelAdditionalResidentAction,residentCollisionFree} from '../src/resident-activity-runtime.js';
+import {switchLampAtArrival,lampIsOn} from '../src/furniture-interactions.js';
+import {CAS_ACTIONS} from '../src/resident-hud.js';
+const clone=x=>JSON.parse(JSON.stringify(x));
+const id='resident_3';
+function home(){
+ const root=withPopulation();
+ root.world.furniture.instances.push(
+ {instanceId:'shop-sink-903',prefabId:'sink',itemDefinitionId:'sink.farm',x:13,z:1.5,yaw:0,location:'home'},
+ {instanceId:'shop-floorlamp-906',prefabId:'floorlamp',itemDefinitionId:'floorlamp.simple',x:9,z:1.5,yaw:0,location:'home'});
+ return root;
+}
+test('F3B shared sink settlement requires a real completed use and consumes the completion once',()=>{
+ const root=home(), actor=getActor(root,id), sink=resolveActionFurniture(root.world,'wash');
+ assert.ok(sink);
+ root.kitchen.dirtyDishes=7;
+ actor.position=furnitureActionApproach(root.world,'wash',sink.instanceId);
+ assert.ok(actor.position);
+ const a={id:'wash',phase:'using',targetInstanceId:sink.instanceId,elapsed:ACTIONS.wash.duration};
+ actor.action=null;actor.event=ACTIONS.wash.label+' — готово';
+ assert.equal(settlePhysicalDishWash(root,actor,a,ACTIONS.wash),3);
+ assert.equal(root.kitchen.dirtyDishes,4);
+ assert.equal(settlePhysicalDishWash(root,actor,a,ACTIONS.wash),0);
+ actor.event=ACTIONS.wash.label+' — готово';actor.position={x:0,z:0};
+ assert.equal(settlePhysicalDishWash(root,actor,a,ACTIONS.wash),0);
+ assert.equal(root.kitchen.dirtyDishes,4);
+});
+test('F3B actual extra-resident FIFO sink lifecycle: reservation, reload, cancellation and exactly one settlement',()=>{
+ let root=home();const sink=resolveActionFurniture(root.world,'wash');assert.ok(sink);
+ const goal=furnitureActionApproach(root.world,'wash',sink.instanceId);assert.ok(goal);
+ root.kitchen.dirtyDishes=7;
+ // Use the actual installed sink and a collision-safe starting approach.
+ const actor=getActor(root,id);assert.ok(residentCollisionFree(root,id,goal));actor.position={...goal};
+ const wallet=root.shop.credits;
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'wash',targetInstanceId:sink.instanceId}));
+ tickHousehold(root,.1);assert.equal(actor.action?.id,'wash');
+ assert.equal(furnitureAvailable(root,'wash','alex',sink.instanceId),false);
+ assert.equal(root.kitchen.dirtyDishes,7);
+ for(let i=0;i<20&&actor.action?.phase!=='using';i++)tickHousehold(root,.2);
+ assert.equal(actor.action?.phase,'using');
+ assert.equal(root.kitchen.dirtyDishes,7);
+ assert.ok(cancelAdditionalResidentAction(root,id));
+ assert.equal(root.kitchen.dirtyDishes,7);
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'wash',targetInstanceId:sink.instanceId}));
+ tickHousehold(root,.1);tickHousehold(root,.2);
+ root=loadHousehold(clone(root));const restored=getActor(root,id);
+ assert.equal(restored.action?.id,'wash');
+ for(let i=0;i<180&&restored.action;i++)tickHousehold(root,.2);
+ assert.equal(restored.action,null);
+ assert.equal(root.kitchen.dirtyDishes,4);
+ assert.equal(root.shop.credits,wallet);
+ assert.equal(pendingActions(root.actionQueues,id).length,0);
+ tickHousehold(root,1);assert.equal(root.kitchen.dirtyDishes,4);
+});
+test('F2/F3 UI surfaces existing G2 chair and native utility commands',()=>{
+ for(const id of ['seat','lamp','prep','wash','dresser','wardrobe'])assert.ok(CAS_ACTIONS.some(([key])=>key===id));
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const ui=source.slice(source.indexOf('for(const [actionId,label] of CAS_ACTIONS)'),source.indexOf("for(const [label,speech] of [['Причесаться"));
+ assert.ok(ui.includes('resolveActionFurniture(game.world,actionId)'));
+ assert.ok(ui.includes('targetInstanceId:item?.instanceId},id)'));
+ assert.ok(ui.includes('blocked||!item||noDishes'));
+ assert.match(source,/const washing=item\.prefabId==='sink'&&residentIdsForSimulation\(game\)\.some/);
+});

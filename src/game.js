@@ -2613,7 +2613,8 @@ function renderCasDetails(force=false){
  const currentActor=getActor(game,id);
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
-   currentActor?.action?.phase,currentActor?.action?.mirrorPractice]);
+   currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
+   game.world.furniture.revision,game.kitchen?.dirtyDishes]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
@@ -2648,10 +2649,13 @@ function renderCasDetails(force=false){
  const blocked=row.away||buildMode||furnishMode||outdoorMode;
  const unavailableReason=row.away?'Житель сейчас на работе':
    'Закрой режим редактирования участка';
- for(const [actionId,label] of CAS_ACTIONS)
+ for(const [actionId,label] of CAS_ACTIONS){
+   const item=resolveActionFurniture(game.world,actionId);
+   const noDishes=actionId==='wash'&&!(game.kitchen?.dirtyDishes>0);
    add(label,()=>{
-     if(scheduleCommand({type:'object',actionId},id))renderCasDetails(true);
-   },blocked,unavailableReason);
+     if(scheduleCommand({type:'object',actionId,targetInstanceId:item?.instanceId},id))renderCasDetails(true);
+   },blocked||!item||noDishes,blocked?unavailableReason:!item?'Нужен подходящий предмет':noDishes?'Нет грязной посуды':'');
+ }
  for(const [label,speech] of [['Причесаться у зеркала',false],['Репетировать речь',true]])
    add(label,()=>{
      if(scheduleCommand({type:'object',actionId:'mirror',...(speech?{mirrorPractice:true}:{})},id))
@@ -10573,7 +10577,7 @@ function boot() {
       if(item.prefabId==='chair'&&item.itemDefinitionId!=='chair.cross')continue;
       const node=decorNodes.get(item.instanceId);
       if(!node)continue;
-      const busy=item.location==='home'&&HOUSEHOLD_IDS.some(id=>{
+      const busy=item.location==='home'&&residentIdsForSimulation(game).some(id=>{
         const action=getActor(game,id)?.action;
         if(action?.targetInstanceId!==item.instanceId)return false;
         return item.prefabId==='easel'?action.id==='paint':
@@ -10601,7 +10605,7 @@ function boot() {
          item.prefabId==='prep'&&resident.action.cookStage==='preparing'&&
           resident.action.prepInstanceId===item.instanceId));
       const active=Boolean(actor)&&item.location==='home'&&!furnishMode;
-      const washing=item.prefabId==='sink'&&HOUSEHOLD_IDS.some(id=>{
+      const washing=item.prefabId==='sink'&&residentIdsForSimulation(game).some(id=>{
         const action=getActor(game,id)?.action;
         return action?.id==='wash'&&action.phase==='using'&&action.targetInstanceId===item.instanceId;
       });
