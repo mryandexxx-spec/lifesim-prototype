@@ -241,7 +241,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   }
   mira.objectOnceLedger=restoreObjectOnceLedger(raw.otherSim?.objectOnceLedger);
   root.selectedSim=raw.selectedSim==='mira' ? 'mira' : 'alex';
-  root.inventory=restoreInventory(raw.inventory);
+  root.inventory=restoreInventory(raw.inventory,Object.keys(root.population?.residentsById||{}));
   root.actionQueues=restoreActionQueues(raw.actionQueues,
     [...HOUSEHOLD_IDS,...Object.keys(root.population?.residentsById||{})]);
   // Retain the exact object target in persistent commands. Old un-targeted

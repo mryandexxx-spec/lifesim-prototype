@@ -211,7 +211,7 @@ import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
 import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction} from './resident-activity-runtime.js';
 import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
-import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
+import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
   residentAutonomousChoice,residentMealSequence,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
@@ -2293,6 +2293,7 @@ function renderSharedPanel(force=true){
       }
     }));
   }
+  appendAddressedSharedPicker(options,game.selectedSim,addressedSocialPeers(game,game.selectedSim).filter(p=>!HOUSEHOLD_IDS.includes(p.id)));
 }
 function conversationButton(label,callback,secondary=false){
   const button=document.createElement('button');
@@ -2579,6 +2580,26 @@ function alignCasDetails(){
  if(host.style.getPropertyValue('--resident-panel-bottom')!==bottom)host.style.setProperty('--resident-panel-bottom',bottom);
 }
 window.addEventListener('resize',alignCasDetails);
+function appendAddressedSharedPicker(host,id,peers,existingPeer=null){
+ if(!peers.length)return;
+ const peer=existingPeer||document.createElement('select');
+ if(!existingPeer){
+   peer.className='cas-peer-select';peer.setAttribute('aria-label','Получатель подарка');
+   for(const p of peers){const opt=document.createElement('option');opt.value=p.id;opt.textContent=p.name;peer.append(opt);}
+   host.append(peer);
+ }
+ const panel=document.createElement('div');panel.className='conversation-options';
+ const label=document.createElement('strong');label.textContent='Подарки и совместный досуг';panel.append(label);
+ const queue=(mode,choiceId)=>{
+   if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return;
+   if(!queueAddressedShared(game,id,peer.value,mode,choiceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
+   save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');
+ };
+ for(const item of inventoryFor(game,id))panel.append(conversationButton('Подарить: '+GIFT_CATALOG[item.type].label,()=>queue('gift',item.id)));
+ if(!inventoryFor(game,id).length){const note=document.createElement('small');note.textContent='Инвентарь подарков пуст';panel.append(note);}
+ panel.append(conversationButton(LEISURE_CATALOG.games.label,()=>queue('leisure','games')));
+ host.append(panel);
+}
 function appendAddressedBranchPicker(host,id,peers,existingPeer=null,category=null){
  if(!peers.length)return;
  const peer=existingPeer||document.createElement('select');
@@ -2675,7 +2696,7 @@ function renderCasDetails(force=false){
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
-   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
+   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
@@ -2865,7 +2886,7 @@ function renderCasDetails(force=false){
        toast(row.name+': беседа добавлена в очередь №'+position);
      }else toast('Беседа недоступна: собеседник занят или отсутствует');
    },blocked,unavailableReason);
-   if(!blocked){appendAddressedTopicPicker(actions,id,peers,peer);appendAddressedBranchPicker(actions,id,peers,peer);}
+   if(!blocked){appendAddressedTopicPicker(actions,id,peers,peer);appendAddressedBranchPicker(actions,id,peers,peer);appendAddressedSharedPicker(actions,id,peers,peer);}
  }
  if(game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(id)&&!game.additionalSocial.conversation){
    add('Прервать общение',()=>{if(window.confirm('Прервать общение?')&&cancelAddressedSocial(game,id)){save(true);renderCasDetails(true);}});
@@ -2887,7 +2908,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
-     task.type==='branch'?taskLabel(task):['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
+     ['branch','shared'].includes(task.type)?taskLabel(task):['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
      task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
@@ -2908,7 +2929,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='branch'?taskLabel(task):task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     :['branch','shared'].includes(task.type)?taskLabel(task):task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);
