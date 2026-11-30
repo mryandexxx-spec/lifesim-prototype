@@ -204,13 +204,7 @@ try{
  const imp=p=>import(pathToFileURL(join(yr,'dist',p)).href);
  const {parseYarn}=await imp('parse/parser.js'),{compile}=await imp('compile/compiler.js'),{YarnRunner}=await imp('runtime/runner.js');
  const ys=['title: Hub','---',
- ...contexts.flatMap(c=>['-> '+c.id+' [if $topic == "'+c.topic+'" and 'All candidates use shared native fact extraction; isolated content/flow, not gameplay settlement or Safari evidence. Ink timings include constructing story and setting variables each call; not steady-state VM latency. Generic lines are IDs only, not full migrated catalog.';
-console.log('LS06B_RESULT '+JSON.stringify(out));mkdirSync('artifacts/ls06b',{recursive:true});writeFileSync('artifacts/ls06b/result.json',JSON.stringify(out,null,2));
-+c.flag+' and not $refused and not 'All candidates use shared native fact extraction; isolated content/flow, not gameplay settlement or Safari evidence. Ink timings include constructing story and setting variables each call; not steady-state VM latency. Generic lines are IDs only, not full migrated catalog.';
-console.log('LS06B_RESULT '+JSON.stringify(out));mkdirSync('artifacts/ls06b',{recursive:true});writeFileSync('artifacts/ls06b/result.json',JSON.stringify(out,null,2));
-+names[c.flag]+']','    <<set 'All candidates use shared native fact extraction; isolated content/flow, not gameplay settlement or Safari evidence. Ink timings include constructing story and setting variables each call; not steady-state VM latency. Generic lines are IDs only, not full migrated catalog.';
-console.log('LS06B_RESULT '+JSON.stringify(out));mkdirSync('artifacts/ls06b',{recursive:true});writeFileSync('artifacts/ls06b/result.json',JSON.stringify(out,null,2));
-+names[c.flag]+' = true>>','    Speaker: '+c.id,'    <<jump Hub>>']),
+ ...contexts.flatMap(c=>['-> '+c.id+' [if $topic == "'+c.topic+'" and $'+c.flag+' and not $refused and not $'+names[c.flag]+']','    <<set $'+names[c.flag]+' = true>>','    Speaker: '+c.id,'    <<jump Hub>>']),
  ...topics.flatMap(t=>['-> '+generic(t)+' [if $topic == "'+t+'"]','    Speaker: '+generic(t),'    <<jump Hub>>']),
  '-> repair [if $refused]','    Speaker: repair','    <<jump Hub>>','-> switch','    <<jump Pick>>','-> end','    <<jump End>>','===','title: Pick','---',
  ...topics.flatMap(t=>['-> '+t,'    <<set $topic = "'+t+'">>','    <<jump Hub>>']),
