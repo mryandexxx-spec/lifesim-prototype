@@ -100,7 +100,7 @@ const markup=`
 <p id="lc-holiday-error" class="lc-error" role="alert" hidden></p>
 <div class="lc-form-actions"><button type="button" id="lc-holiday-back">Назад</button><button type="button" id="lc-holiday-delete">Удалить</button><button type="submit">Сохранить</button></div>
 </form></div>`;
-export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,notify,onAnchor,onClose=()=>{}}){
+export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,getActiveResident=()=>getRoot().selectedSim,notify,onAnchor,onClose=()=>{}}){
  const wrap=document.createElement('section');wrap.id='life-calendar';wrap.className='life-calendar';wrap.hidden=true;wrap.innerHTML=markup;host.append(wrap);
  const el=id=>wrap.querySelector('#'+id),eventForm=el('lc-event-form'),holidayForm=el('lc-holiday-form');
  const field=(f,name)=>f.elements.namedItem(name),browse=el('lc-browse'),familyDetail=el('lc-family-detail');
@@ -188,7 +188,6 @@ export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,
    }
   }else{const p=document.createElement('p');p.className='lc-day-summary';p.textContent=showDate(selected)+' · '+WEEKDAYS_RU[weekdayFromSerial(civilToSerial(selected))];grid.append(p);}
   el('lc-selected').textContent=showDate(selected)+(selected===now?' · сегодня':'')+(isCalendarDayOff(c,selected)?' · выходной':'');
-  const day=calendarAgendaSummary(root,selected);
   const rows=calendarDaySegments(root,projected,selected);
   const conflictRows=calendarProjection(root,selected);
   el('lc-legend').replaceChildren();
@@ -229,12 +228,12 @@ export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,
    });
    el('lc-anchor').disabled=Boolean(c.events?.length||c.holidays?.length||c.reminderReceipts?.length);
  }
- function showFamily(id=null){
-  const root=getRoot(),who=root.selectedSim||'alex';
+ function showFamily(id=null,startNew=id===null){
+  const root=getRoot(),who=getActiveResident()||'alex';
   browse.hidden=true;eventForm.hidden=true;holidayForm.hidden=true;familyDetail.hidden=false;
   const body=el('lc-family-body');
-  renderFamilyPhone({body,root,who,getCurrent:getRoot,save:saveFamily,notify,refresh:()=>{cache='';showFamily(id);},
-   focusPlanId:id,initialDate:selected,startNew:id===null,compact:true});
+  renderFamilyPhone({body,root,who,getCurrent:getRoot,save:saveFamily,notify,refresh:()=>{cache='';showFamily(id,false);},
+   focusPlanId:id,initialDate:selected,startNew,compact:true});
  }
  function eventFields(){
   el('lc-week').hidden=field(eventForm,'repeat').value!=='weekly';

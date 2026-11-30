@@ -39,8 +39,8 @@ import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation} from './cas-create-ui.js?v=iphone-recovery-2';
-import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from './character-library.js';
+import {mountCharacterCreation} from './cas-create-ui.js?v=iphone-recovery-5';
+import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
 import {createNeedTrendTracker} from './need-trends.js';
@@ -490,6 +490,7 @@ const toast=createToastUI({
 // Never serialize a not-yet-rendered fallback household during a failed 3D boot.
 // The last valid on-device save stays byte-for-byte untouched until startup succeeds.
 let bootReadyToSave=false;
+let casStartupPending=false;
 // After confirmed backup import, pagehide/visibility/timer must NEVER write the old live family.
 let restoreReloadPending=false;
 const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending;
@@ -597,7 +598,7 @@ const datePanel=$('calendar-anchor-panel');
 const calendarUI=createCalendarUI({
   host:document.querySelector('.app-shell'),getRoot:()=>game,
   setCalendar:calendar=>{const previous=game.calendar;game.calendar=calendar;if(!save(true)){game.calendar=previous;throw new Error('Не удалось сохранить календарь');}},
-  saveFamily:()=>save(true),
+  saveFamily:()=>save(true),getActiveResident:activeHudResident,
   notify:toast,
   onClose:()=>$('calendar-anchor-toggle').setAttribute('aria-expanded','false'),
   onAnchor:()=>{datePanel.hidden=false;$('calendar-anchor-date').value=calendarAt(game.calendar,game.minutes).iso;
@@ -1170,7 +1171,8 @@ function closeMindPanel() {
 }
 $('mind-toggle').addEventListener('click', () => {
   if(!HOUSEHOLD_IDS.includes(activeHudResident())){
-    focusSelectedCamera(activeHudResident());return;
+    if(dialogueNeedsDecision(game))return;
+    casDetailsClosedId=casDetails.hidden?null:activeHudResident();renderCasDetails(true);return;
   }
   if(dialogueNeedsDecision(game))return;
   const open = $('mind-panel').hidden;
@@ -2735,7 +2737,7 @@ const casSceneTags=document.createElement('div');
 casSceneTags.className='cas-scene-tags';casSceneTags.id='cas-scene-tags';
 document.querySelector('.app-shell').append(casSceneTags);
 const casTags=new Map(),casButtons=new Map();
-let lastCasDetailsKey='';
+let lastCasDetailsKey='',casDetailsClosedId=null;
 // Actual compact HUD grows by one row with 3–4 people. Anchor the extra
 // panel ABOVE its current bounding box, never over another resident's button.
 function alignCasDetails(){
@@ -2855,7 +2857,7 @@ function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
 function renderCasDetails(force=false){
  alignCasDetails();
  const id=activeHudResident(),row=residentRoster(game,id).find(x=>x.id===id);
- casDetails.hidden=!row||row.legacy;
+ casDetails.hidden=!row||row.legacy||casDetailsClosedId===id;
  if(casDetails.hidden){lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
  const reason=currentAutonomyReason(game,id,getActor(game,id));
@@ -2887,7 +2889,8 @@ function renderCasDetails(force=false){
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
- heading.append(name,status);
+ const close=document.createElement('button');close.type='button';close.id='cas-details-close';close.textContent='×';close.setAttribute('aria-label','Закрыть панель жителя');close.addEventListener('click',()=>{casDetailsClosedId=id;renderCasDetails(true);$('mind-toggle').focus({preventScroll:true});});
+ heading.append(name,status,close);
  const job=document.createElement('p');job.className='cas-detail-job';
  job.textContent=(row.career?row.career+(row.rank?' · '+row.rank:''):'Без работы')+
    ' · '+(row.away?'Вне участка':'На участке')+' · в плане '+row.queued;
@@ -3179,7 +3182,7 @@ function updateResidentPicker(){
    button.remove();casButtons.delete(id);
  }
  $('resident-name').textContent=hudName();
- $('mind-toggle').setAttribute('aria-label',(HOUSEHOLD_IDS.includes(hudResidentId)?'Профиль: ':'Найти жителя: ')+hudName());
+ $('mind-toggle').setAttribute('aria-label',(HOUSEHOLD_IDS.includes(hudResidentId)?'Профиль: ':'Панель жителя: ')+hudName());
  $('avatar-symbol').textContent=hudResidentId==='alex'?'☺':hudResidentId==='mira'?'✿':'●';
  updateCareerHud();updateFamilyBalance();refreshIncidentNotifications();
  if(HOUSEHOLD_IDS.includes(hudResidentId))renderMindIdentity();
@@ -3189,7 +3192,7 @@ function chooseHudResident(id,{focus=true}={}){
  if(!residentIdsForSimulation(game).includes(id)||dialogueNeedsDecision(game))return false;
  careerPhone.close({focus:false});setHomeOpen(false);setViewOpen(false);
  if(HOUSEHOLD_IDS.includes(id))selectResident(game,id);
- hudResidentId=id;
+ hudResidentId=id;casDetailsClosedId=null;
  mindInspectResident=game.selectedSim;
  if(focus){residentDoubleTap.clear();focusSelectedCamera(id);}
  closeInsightPanel();
@@ -5198,7 +5201,12 @@ function boot() {
     prop.tray.setPosition(anchor.x,anchor.y,anchor.z);prop.tray.setLocalEulerAngles(0,anchor.yaw,0);prop.tray.setLocalScale(width,.025,.32);
     prop.food.setPosition(anchor.x,anchor.y+.065,anchor.z);
   }
-  let a5World=null,a5WorldLoading=false;
+  let a5World=null,a5WorldLoading=false,a5WorldInitError=null;
+  const casStartupIds=residentIdsForSimulation(game).slice(2).filter(id=>game.population?.residentsById[id]?.appearance);
+  casStartupPending=casStartupIds.length>0;
+  const casStartupAssets=new Map();
+  const onCasStartupAsset=e=>{const d=e.detail;if(casStartupPending&&d?.type==='cas-asset-progress'&&typeof d.key==='string')casStartupAssets.set(d.key,d)};
+  window.addEventListener('cas-world-asset-progress',onCasStartupAsset);
   // QA only: remember the authoritative input of the exact render update.
   const casFrameInputs=new URLSearchParams(location.search).get('furniture')==='qa'?new Map():null;
   let casFrameSequence=0;
@@ -5231,7 +5239,7 @@ function boot() {
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -6147,6 +6155,13 @@ function boot() {
         !document.querySelector('.app-shell').dataset.parcel,
       beforeOpen:()=>{setViewOpen(false);residentDoubleTap.clear();cameraFocus=null;},
       canAdmit:()=>canWriteGameSave()&&residentIdsForSimulation(game).length<4,
+      onDelete:id=>{
+        if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        const proposal=proposeCharacterDeletion(game,id,loadHousehold);
+        const result=commitCharacterCreation(game,proposal,bytes=>canWriteGameSave()&&writeV1Save(localStorage,SAVE_KEY,JSON.parse(bytes)).ok);
+        if(result.ok)game.characterLibrary=result.root.characterLibrary;
+        return result;
+      },
       onAdmit:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
         const proposal=proposeResidentAdmission(game,id);
@@ -9913,7 +9928,7 @@ function boot() {
     // Mandatory dialogue decisions freeze clock/needs/autonomy/animation
     // without altering the player's saved manual pause preference.
     shiftSummary.flush();
-    const active=!game.paused&&!casCreation?.isOpen()&&!furnishMode&&!dialogueNeedsDecision(game)&&
+    const active=!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!document.hidden;
     const frameActive=active&&!buildMode&&!outdoorMode;
     const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;
@@ -11700,9 +11715,35 @@ function boot() {
       loadingProgress.failUnresolved({onlyOptional:true});
     }
   },18000);
-  void loadingProgress.wait().then(()=>{
+  // CAS is a real startup stage, not an optional legacy placeholder.
+  async function awaitCasStartup(){
+    if(!casStartupIds.length)return true;
+    const started=performance.now(),list=$('loading-stages'),row=document.createElement('li');row.dataset.stage='cas-residents';row.dataset.status='pending';list.append(row);
+    $('loading-count').textContent=loadingProgress.snapshot().total+' / '+(loadingProgress.snapshot().total+1);
+    $('loading-bar').style.width=(loadingProgress.snapshot().total/(loadingProgress.snapshot().total+1)*100)+'%';
+    for(;;){
+      const stats=a5World?.stats()||[],ready=casStartupIds.filter(id=>stats.some(r=>r.id===id&&r.status==='ready'&&r.bones===104&&(!residentScenePose(game,id)||getActor(game,id)?.action||r.visible&&!r.fallback))).length;
+      const current=[...casStartupAssets.values()].find(d=>!['done','cached','error'].includes(d.state));
+      const detail=current?' · '+current.key.split('/').pop()+(current.total?' · '+(current.loaded/1048576).toFixed(2)+' / '+(current.total/1048576).toFixed(2)+' МБ':''):'';
+      row.textContent='Загружаем новых жителей: '+ready+' / '+casStartupIds.length+detail;
+      $('loading-status').textContent=row.textContent;
+      if(ready===casStartupIds.length){row.dataset.status='ready';$('loading-count').textContent=(loadingProgress.snapshot().total+1)+' / '+(loadingProgress.snapshot().total+1);$('loading-bar').style.width='100%';return true;}
+      const error=a5WorldInitError||stats.find(r=>r.status==='failed')?.error;
+      if(error||performance.now()-started>240000){
+        console.warn('CAS_STARTUP_BLOCKED',error||'timeout',stats.map(r=>({id:r.id,status:r.status,error:r.error})));
+        row.dataset.status='fallback';row.textContent='Не удалось подготовить 3D новых жителей. Сохранение не изменено.';
+        $('loading-status').textContent=row.textContent;
+        const retry=document.createElement('button');retry.type='button';retry.id='cas-startup-retry';retry.className='startup-retry';retry.textContent='Повторить';retry.addEventListener('click',()=>location.reload());
+        const skip=document.createElement('button');skip.type='button';skip.className='startup-retry';skip.textContent='Войти с резервными обликами';row.append(retry,skip);
+        await new Promise(resolve=>skip.addEventListener('click',resolve,{once:true}));return false;
+      }
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+  }
+  void loadingProgress.wait().then(async()=>{
     clearTimeout(loadingWatchdog);
     if(loadingAborted||!loadingProgress.requiredReady())return;
+    const casReady=await awaitCasStartup();casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
     bootReadyToSave=true;
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');
     else tryEnableArtMarket();
@@ -11714,7 +11755,7 @@ function boot() {
     if(shouldShowTour(seen)&&!dialogueNeedsDecision(game))openTour();
     const modelFallback=loadingProgress.stages().some(stage=>
       (stage.id==='alex'||stage.id==='mira')&&stage.status==='fallback');
-    toast(modelFallback
+    toast(!casReady?'3D новых жителей недоступно — можно повторить загрузку':modelFallback
       ? 'Часть 3D-моделей недоступна — включены старые облики'
       : 'Коснись жителя или мебели · МЕТКИ — названия предметов',{record:modelFallback});
   });

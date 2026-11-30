@@ -10,6 +10,7 @@ const browser=await (engine==='chromium'?chromium.launch({headless:true,args:['-
 try{
  const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true});
  await ctx.addInitScript(({key,seed,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done')},{key:SAVE_KEY,seed,tour:UI_TOUR_STORAGE_KEY});
+ await ctx.addInitScript(()=>{window.__casMobWorldAssets=[];window.addEventListener('cas-world-asset-progress',e=>{if(e.detail)window.__casMobWorldAssets.push({...e.detail,at:performance.now()})})});
  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('CAS_PAGE_ERROR',e.message)});page.on('crash',()=>errors.push('crash'));
  page.on('response',r=>{if(r.status()>=400)console.error('CAS_HTTP',r.status(),r.url())});page.on('requestfailed',r=>console.error('CAS_REQUEST',r.url(),r.failure()?.errorText));page.on('console',m=>{if(m.type()==='error')console.error('CAS_CONSOLE',m.text())});
  mkdirSync('artifacts/cas-create',{recursive:true});
@@ -20,13 +21,26 @@ try{
  const checkpoint=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));return root()};
  const tap=id=>page.locator('#'+id).tap();
  const open=async()=>{await tap('view-toggle');await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor()};
- const fill=async (name,warm=false)=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');if(warm){await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled&&!!document.querySelector('#cas-asset-list [data-source="cache"]'),{},{timeout:150000});}await page.locator('#cas-next').tap({timeout:150000});await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
+ const perfRows=[];
+ const ready=()=>page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled&&document.querySelectorAll('#cas-asset-list [data-status="done"],#cas-asset-list [data-status="cached"]').length>0,{},{timeout:150000});
+ async function sample(label,start){
+  const assets=await page.locator('#cas-asset-list [data-asset]').evaluateAll(nodes=>nodes.map(n=>({key:n.dataset.asset,state:n.dataset.status,source:n.dataset.source,loaded:Number(n.dataset.loaded),total:Number(n.dataset.total)})));
+  const row={label,ms:Math.round(performance.now()-start),assets,networkBytes:assets.filter(a=>a.source==='network'&&a.state==='done').reduce((n,a)=>n+a.loaded,0),cacheHits:assets.filter(a=>a.source==='cache').length};
+  perfRows.push(row);console.log('CAS_MOB_PHASE',JSON.stringify(row));return row;
+ }
+ const fill=async (name,warm=false,probe=false)=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);const started=performance.now();await tap('cas-next');if(warm||probe){await ready();const row=await sample(warm?'female-warm':'female-first',started);
+   if(warm){assert.ok(row.cacheHits>0,'warm cache hit');assert.ok(row.assets.some(a=>a.key.includes('female_ponytail01-base')&&a.source==='cache'),'female donor reused');}
+   if(probe){assert.ok(row.assets.every(a=>!/(?:^|\/)male[_-]/.test(a.key)),row);const select=page.locator('#cas-outfit');const first=await select.inputValue();
+    if(first==='female_casualsuit02'){const t=performance.now();await select.selectOption('female_sportsuit01');await ready();await sample('female-sports-switch',t);}
+    const t=performance.now();await select.selectOption('female_casualsuit02');await ready();await sample('female-casual-switch',t);
+   }
+ }await page.locator('#cas-next').tap({timeout:150000});await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
  await boot('http://127.0.0.1:8765/?cas=off');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'creation disabled without a save mutation');
  await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'ordinary menu entry');
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
  await open();const before=await checkpoint();
  const previewRoute='**/a5-preview/editor.html?*';
- const beginAppearance=async name=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
+ const beginAppearance=async (name,sex='female')=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await page.locator('#cas-sex').selectOption(sex);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
  const closeEditor=()=>page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap({timeout:5000});
  // Reproduce a live iframe whose model promise never settles. Navigation
  // and close must remain usable; no profile can be committed without receipt.
@@ -37,17 +51,20 @@ try{
  await page.unroute(previewRoute);
  // A rejected real loading stage must offer retry, not enable creation.
  await page.route(previewRoute,r=>r.fulfill({contentType:'text/html',body:'<script>window.labReady=true;window.lab={preview:()=>Promise.reject(new Error("test load failure"))}</script>'}));
- await open();await beginAppearance('Ошибка загрузки');await page.locator('#cas-preview-retry').waitFor({state:'visible',timeout:10000});
+ await open();await beginAppearance('Ошибка загрузки','male');await page.locator('#cas-preview-retry').waitFor({state:'visible',timeout:10000});
  assert.equal(await page.locator('#cas-next').isDisabled(),true);assert.equal(await page.locator('#cas-back').isEnabled(),true);
- await page.unroute(previewRoute);await tap('cas-preview-retry');
+ await page.unroute(previewRoute);const maleStart=performance.now();await tap('cas-preview-retry');
  await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled&&document.querySelectorAll('#cas-asset-list [data-status="done"],#cas-asset-list [data-status="cached"]').length>0,{},{timeout:150000});
- assert.ok(await page.locator('#cas-asset-list [data-source="network"]').count()>0,'cold asset transfer shown');
- const outfit=page.locator('#cas-outfit'),current=await outfit.inputValue();await outfit.selectOption(current==='female_sportsuit01'?'female_casualsuit02':'female_sportsuit01');
+ assert.ok(await page.locator('#cas-asset-list [data-source="network"]').count()>0,'cold asset transfer shown');await sample('male-cold',maleStart);
+ const maleRows=await page.locator('#cas-asset-list [data-asset]').evaluateAll(nodes=>nodes.map(n=>n.dataset.asset));
+ assert.ok(maleRows.some(n=>n.includes('male_short02'))&&maleRows.every(n=>!/(?:^|\/)female[_-]/.test(n))&&maleRows.every(n=>!/-hat\.glb|facial-/.test(n)),maleRows);
+ const receipt=await page.locator('#cas-real-preview').evaluate(f=>f.contentWindow.lab.stats());assert.equal(receipt.rows[0].recipe.base.sex,'male');assert.equal(receipt.rows[0].recipe.slots.headwear,null);assert.equal(receipt.rows[0].recipe.slots.beard,null);assert.equal(receipt.rows[0].recipe.slots.moustache,null);
+ const outfit=page.locator('#cas-outfit'),current=await outfit.inputValue(),maleSwitch=performance.now();await outfit.selectOption(current==='male_worksuit01'?'male_casualsuit02':'male_worksuit01');
  await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled,{},{timeout:150000});
- assert.ok(await page.locator('#cas-load-status').innerText().then(x=>x.includes('Модель готова')));
+ assert.ok(await page.locator('#cas-load-status').innerText().then(x=>x.includes('Модель готова')));await sample('male-outfit-switch',maleSwitch);
  await page.locator('#cas-next').tap({timeout:150000});
  await closeEditor();assert.deepEqual((await root()).characterLibrary,before.characterLibrary);
- await open();const normalBefore=await checkpoint();await fill('Вера');
+ await open();const normalBefore=await checkpoint();await fill('Вера',false,true);
  const review=await checkpoint();assert.equal(review.minutes,normalBefore.minutes,'clock frozen throughout editing');assert.equal(review.paused,normalBefore.paused,'manual pause unchanged');assert.deepEqual(review.population,normalBefore.population);
  mkdirSync('artifacts/cas-create',{recursive:true});await page.screenshot({path:'artifacts/cas-create/'+engine+'-review.png'});
  await tap('cas-commit');await page.locator('[data-profile="resident_3"]').waitFor();let saved=await root();assert.equal(saved.characterLibrary.schema,2);const p=saved.characterLibrary.profilesById.resident_3;
@@ -64,6 +81,18 @@ try{
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-library.png'});assert.deepEqual(errors,[]);
  await page.setViewportSize({width:320,height:568});await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await open();await fill('Малый экран',true);
  const small=await page.locator('#cas-create-dialog').evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1});assert.ok(small,'320x568 creation stays within viewport');
- await page.screenshot({path:'artifacts/cas-create/'+engine+'-320-review.png'});await tap('cas-commit');await page.locator('[data-profile="resident_5"]').waitFor();assert.equal((await root()).characterLibrary.nextResidentSerial,6);assert.deepEqual(errors,[]);
+ await page.screenshot({path:'artifacts/cas-create/'+engine+'-320-review.png'});await tap('cas-commit');await page.locator('[data-profile="resident_5"]').waitFor();assert.equal((await root()).characterLibrary.nextResidentSerial,6);page.once('dialog',d=>d.accept());await tap('cas-delete-resident_5');await page.locator('[data-profile="resident_5"]').waitFor({state:'detached'});assert.equal((await root()).characterLibrary.nextResidentSerial,6);assert.deepEqual(errors,[]);
+ if(engine==='webkit'){
+  // Actual editor-created resident, same browser storage, then production admission.
+  await page.evaluate(()=>history.replaceState(null,'','?furniture=qa'));
+  page.once('dialog',d=>d.accept());const t=performance.now();await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:120000}),tap('cas-admit-resident_3')]);
+  await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+  const world=await page.evaluate(()=>({rigs:window.__A5World?.stats()||[],events:window.__casMobWorldAssets||[]}));
+  assert.ok(world.rigs.some(r=>r.id==='resident_3'&&r.status==='ready'&&r.bones===104&&!r.fallback),'real model before play');
+  assert.ok(world.events.some(a=>a.key.includes('female_ponytail01-base')&&a.state==='cached'),'same editor donor reused at admission');
+  assert.ok(!world.events.some(a=>a.key.includes('female_ponytail01-base')&&a.source==='network'),'no duplicate donor transfer');
+  console.log('CAS_MOB_ADMISSION',JSON.stringify({ms:Math.round(performance.now()-t),events:world.events.filter(a=>['done','cached','error'].includes(a.state))}));
+  assert.deepEqual(errors,[]);
+ }
  console.log('G3A_CREATE_QA',JSON.stringify({engine,ordinaryMenu:true,safeFeatureDisable:true,smallViewportCreate:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
 }finally{await browser.close()}

@@ -170,7 +170,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(source,/readV1Save\(localStorage,SAVE_KEY\)/,
     'root-v1 loads must use the protected storage boundary');
   const writes=[...source.matchAll(/writeV1Save\(localStorage,SAVE_KEY,/g)];
-  assert.equal(writes.length,7,'all seven writers must use the guarded atomic v1 boundary');
+  assert.equal(writes.length,8,'all eight writers must use the guarded atomic v1 boundary');
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
   const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
   assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
@@ -179,6 +179,8 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
     'only successful persistence may publish the created profile');
   assert.match(cas,/onAdmit:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeResidentAdmission\(game,id\);\s*const result=commitResidentAdmission\(game,proposal,bytes=>canWriteGameSave\(\)&&writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\).ok\);\s*if\(result.ok\)\{restoreReloadPending=true;window.location.reload\(\)\}\s*return result;\s*\}/,
     'CAS admission guards proposal and atomic persistence; only success locks autosave and reloads');
+  assert.match(cas,/onDelete:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeCharacterDeletion\(game,id,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>canWriteGameSave\(\)&&writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\)\.ok\);\s*if\(result.ok\)game.characterLibrary=result.root.characterLibrary;\s*return result;/,
+    'dormant deletion guards proposal and atomic persistence; publish only after success');
   // PF-13: the fifth writer is short-circuit guarded and must persist before
   // the live world, wallet, history or placement progress can be advanced.
   const flower=source.slice(source.indexOf('// PF-13: persist each confirmed flower'),source.indexOf('outdoorTimeline=outdoorTimeline.slice',source.indexOf('// PF-13: persist each confirmed flower')));
@@ -186,6 +188,6 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
     'flower payment and placement must be fail-closed before publishing the committed root');
   assert.doesNotMatch(source,/localStorage\.setItem\(SAVE_KEY,/,
     'bypassing protected save writer risks corruption or quota loss');
-  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,7,
-    'original four early-return guards plus two creation guards and one admission guard; short-circuit persistence guards separately checked');
+  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,8,
+    'original four early-return guards plus two creation guards, admission and deletion guards; short-circuit persistence guards separately checked');
 });

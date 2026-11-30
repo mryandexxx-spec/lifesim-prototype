@@ -50,7 +50,7 @@ test('UX08: reachable controls, no duplicate listeners or save schema change',()
  const cal=read('src/calendar-ui.js'),game=read('src/game.js');
  const html=read('index.html'),css=read('styles.css'),pages=read('.github/workflows/pages.yml');
  assert.match(cal,/selected=today\(\);view='day'/);
- assert.match(cal,/calendarAgendaSummary\(root,selected\)/);
+ assert.match(cal,/calendarDaySegments\(root,projected,selected\)/);
  assert.match(cal,/lc-jump-date/);
  assert.match(cal,/visualViewport\?\.addEventListener\('resize',syncViewport\)/);
  assert.match(cal,/id="lc-event-done">Готово/);
