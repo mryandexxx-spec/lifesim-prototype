@@ -20,12 +20,12 @@ try{
  const checkpoint=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));return root()};
  const tap=id=>page.locator('#'+id).tap();
  const open=async()=>{await tap('view-toggle');await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor()};
- const fill=async name=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');await page.locator('#cas-next').tap({timeout:150000});await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
+ const fill=async (name,warm=false)=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');if(warm){await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled&&!!document.querySelector('#cas-asset-list [data-source="cache"]'),{},{timeout:150000});}await page.locator('#cas-next').tap({timeout:150000});await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
  await boot('http://127.0.0.1:8765/?cas=off');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'creation disabled without a save mutation');
  await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'ordinary menu entry');
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
  await open();const before=await checkpoint();
- const previewRoute='**/a5-preview/index.html?*';
+ const previewRoute='**/a5-preview/editor.html?*';
  const beginAppearance=async name=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
  const closeEditor=()=>page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap({timeout:5000});
  // Reproduce a live iframe whose model promise never settles. Navigation
@@ -39,7 +39,13 @@ try{
  await page.route(previewRoute,r=>r.fulfill({contentType:'text/html',body:'<script>window.labReady=true;window.lab={preview:()=>Promise.reject(new Error("test load failure"))}</script>'}));
  await open();await beginAppearance('Ошибка загрузки');await page.locator('#cas-preview-retry').waitFor({state:'visible',timeout:10000});
  assert.equal(await page.locator('#cas-next').isDisabled(),true);assert.equal(await page.locator('#cas-back').isEnabled(),true);
- await page.unroute(previewRoute);await tap('cas-preview-retry');await page.locator('#cas-next').waitFor({state:'visible'});await page.locator('#cas-next').tap({timeout:150000});
+ await page.unroute(previewRoute);await tap('cas-preview-retry');
+ await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled&&document.querySelectorAll('#cas-asset-list [data-status="done"],#cas-asset-list [data-status="cached"]').length>0,{},{timeout:150000});
+ assert.ok(await page.locator('#cas-asset-list [data-source="network"]').count()>0,'cold asset transfer shown');
+ const outfit=page.locator('#cas-outfit'),current=await outfit.inputValue();await outfit.selectOption(current==='female_sportsuit01'?'female_casualsuit02':'female_sportsuit01');
+ await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled,{},{timeout:150000});
+ assert.ok(await page.locator('#cas-load-status').innerText().then(x=>x.includes('Модель готова')));
+ await page.locator('#cas-next').tap({timeout:150000});
  await closeEditor();assert.deepEqual((await root()).characterLibrary,before.characterLibrary);
  await open();const normalBefore=await checkpoint();await fill('Вера');
  const review=await checkpoint();assert.equal(review.minutes,normalBefore.minutes,'clock frozen throughout editing');assert.equal(review.paused,normalBefore.paused,'manual pause unchanged');assert.deepEqual(review.population,normalBefore.population);
@@ -56,7 +62,7 @@ try{
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});await open();assert.equal(await page.locator('[data-profile]').count(),2);assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  const bounds=await page.locator('#cas-create-dialog').evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,innerWidth,innerHeight}));assert.ok(bounds.width<=bounds.innerWidth&&bounds.height<=bounds.innerHeight);
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-library.png'});assert.deepEqual(errors,[]);
- await page.setViewportSize({width:320,height:568});await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await open();await fill('Малый экран');
+ await page.setViewportSize({width:320,height:568});await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await open();await fill('Малый экран',true);
  const small=await page.locator('#cas-create-dialog').evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1});assert.ok(small,'320x568 creation stays within viewport');
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-320-review.png'});await tap('cas-commit');await page.locator('[data-profile="resident_5"]').waitFor();assert.equal((await root()).characterLibrary.nextResidentSerial,6);assert.deepEqual(errors,[]);
  console.log('G3A_CREATE_QA',JSON.stringify({engine,ordinaryMenu:true,safeFeatureDisable:true,smallViewportCreate:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()

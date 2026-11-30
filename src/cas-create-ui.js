@@ -12,6 +12,12 @@ const CSS=`
 #cas-create-dialog .cas-preview-panel #cas-turn{position:absolute;right:8px;bottom:8px;padding:8px 10px;font-size:13px;background:#233e44ee}
 #cas-create-dialog .cas-appearance-controls{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;display:flex;flex-direction:column;gap:12px;padding:0 2px 6px}
 #cas-create-dialog .cas-appearance-controls>*{flex:none}
+#cas-create-dialog .cas-load-status{flex:none;font-size:12px;line-height:1.35;color:#c3d5d4;overflow-wrap:anywhere}
+#cas-create-dialog .cas-load-details{font-size:12px;line-height:1.35;border:1px solid #536a73;border-radius:8px;padding:8px}
+#cas-create-dialog .cas-load-details summary{cursor:pointer;min-height:28px;touch-action:manipulation}
+#cas-create-dialog .cas-asset-row{display:grid;gap:3px;padding:5px 0;border-top:1px solid #536a73;overflow-wrap:anywhere}
+#cas-create-dialog .cas-asset-row progress{width:100%;height:7px;accent-color:#b9e8d7}
+#cas-create-dialog .cas-preview-panel{height:min(240px,32dvh)}
 
 #cas-create-dialog select{-webkit-appearance:none;appearance:none;color-scheme:dark;background-color:#233e44!important;color:#eaf1ef!important;background-image:linear-gradient(45deg,transparent 50%,#eaf1ef 50%),linear-gradient(135deg,#eaf1ef 50%,transparent 50%);background-size:5px 5px;background-repeat:no-repeat;background-position:calc(100% - 17px) center,calc(100% - 12px) center;padding-right:32px!important}
 
@@ -70,6 +76,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  function discardPreview(session=previewSession){
   if(!session)return;
   session.controller.abort();
+  session.cleanup?.();
   session.frame.remove();
   if(previewSession===session){previewSession=null;previewFrame=null;}
  }
@@ -99,7 +106,9 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   throw Error('preview cancelled');
  };
  async function renderAppearance(){
-  const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';f.src='./a5-preview/index.html?cas-editor=2';
+  const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';
+  const token=String(Date.now())+'-'+Math.random().toString(36).slice(2);
+  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token);
   f.style.cssText='width:100%;height:100%;border:0;background:#283744';
   previewFrame=f;const session={frame:f,controller:new AbortController(),failure:null};previewSession=session;delete dialog.dataset.previewReleased;
   const live=()=>previewSession===session&&!session.controller.signal.aborted&&dialog.open&&step==='appearance';
@@ -132,9 +141,37 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   stage.append(f,el('p','Выберите внешность и одежду. Персонажа можно повернуть.','cas-note'),sl,il,hl,...slotControls.map(x=>x[1]),...axes.map(x=>x[0]),ol,turn);actions.append(back,next);
   const panel=el('div','','cas-preview-panel'),controls=el('div','','cas-appearance-controls');
   for(const node of [...stage.children])if(node!==f&&node!==turn)controls.append(node);
-  panel.append(f,turn);controls.prepend(retry);stage.replaceChildren(panel,controls);
+  const status=el('div','Подключаем 3D-редактор…','cas-load-status');status.id='cas-load-status';status.setAttribute('role','status');
+  const details=el('details','','cas-load-details'),summary=el('summary','Ресурсы: ожидание'),assetList=el('div');assetList.id='cas-asset-list';details.append(summary,assetList);
+  const rows=new Map();
+  const mb=n=>(Math.max(0,n||0)/1048576).toFixed(2)+' МБ';
+  const names={checking:'Проверяем кеш',network:'Загрузка',verifying:'Проверка данных',decoding:'Распаковка',cached:'Из кеша',saving:'Сохранение в кеш',done:'Готово',error:'Ошибка'};
+  let operation='Подключаем 3D-редактор';
+  function refreshStatus(){
+   const list=[...rows.values()],ready=list.filter(x=>x.state==='done'||x.state==='cached').length,network=list.filter(x=>x.source==='network');
+   const bytes=network.reduce((n,x)=>n+(x.loaded||0),0),total=network.reduce((n,x)=>n+(x.total||0),0);
+   summary.textContent='Ресурсы: '+ready+'/'+list.length+(bytes?' · сеть '+mb(bytes)+' / '+mb(total):'');
+   const active=list.find(x=>!['done','cached','error'].includes(x.state));
+   status.textContent=operation+(list.length?' · '+ready+'/'+list.length+' ресурсов':'')+(active?' · '+(names[active.state]||active.state)+' '+active.key.split('/').pop():'');
+  }
+  function report(data){
+   if(!live()||!data||data.type!=='cas-asset-progress'||data.session!==token||typeof data.key!=='string')return;
+   const key=data.key,prior=rows.get(key);let row=prior;
+   if(!row){const node=el('div','','cas-asset-row'),label=el('strong',key),info=el('span'),bar=el('progress');node.dataset.asset=key;node.append(label,info,bar);assetList.append(node);row={key,node,info,bar};rows.set(key,row)}
+   row.state=data.state;row.source=data.source||row.source||'';row.loaded=Number.isFinite(data.loaded)?data.loaded:row.loaded||0;row.total=Number.isFinite(data.total)?data.total:row.total||0;
+   row.node.dataset.status=row.state;row.node.dataset.source=row.source;
+   row.info.textContent=(names[row.state]||row.state)+(row.source==='cache'?' · устройство':row.source==='network'?' · сеть':'')+(row.total?' · '+mb(row.loaded)+' / '+mb(row.total):'');
+   if(row.total>0&&row.state!=='checking'){row.bar.max=row.total;row.bar.value=Math.min(row.loaded,row.total)}else row.bar.removeAttribute('value');
+   refreshStatus();
+  }
+  function beginStatus(label){operation=label;rows.clear();assetList.replaceChildren();refreshStatus()}
+  const win=doc.defaultView,onMessage=e=>{if(e.origin===win.location.origin&&e.source===f.contentWindow)report(e.data)};
+  win.addEventListener('message',onMessage);
+  let channel=null;try{if(typeof win.BroadcastChannel==='function'){channel=new win.BroadcastChannel('lifesim-cas-assets-'+token);channel.onmessage=e=>report(e.data)}}catch{}
+  session.cleanup=()=>{win.removeEventListener('message',onMessage);channel?.close()};
+  panel.append(f,turn);controls.prepend(details,retry);stage.replaceChildren(panel,status,controls);
   function lock(value){if(!live())return;busy=value;close.disabled=false;back.disabled=false;retry.disabled=value;for(const e of inputs)e.disabled=value||!valid||(e===hat&&!male&&draft.appearance?.slots?.hair?.model==='short02');next.disabled=value||!valid;}
-  function failed(e,code){if(!live())return;valid=false;message('Не удалось загрузить 3D-модель ('+code+'). Повторите загрузку или вернитесь назад.');retry.hidden=false;console.error('A5_PREVIEW_'+code,e);}
+  function failed(e,code){if(!live())return;valid=false;operation='Ошибка загрузки: '+code;refreshStatus();details.open=true;message('Не удалось загрузить 3D-модель ('+code+'). Повторите загрузку или вернитесь назад.');retry.hidden=false;f.remove();console.error('A5_PREVIEW_'+code,e);}
   function checked(s){if(!live())throw Error('preview cancelled');accept(s);}
   function accept(s){
    if(s.rows.length!==1||s.distinctBones!==104||s.scene.boneNodes!==104||!s.rows[0].sharedSkin||!s.rows[0].finite||!s.webgl2||s.gpuError||s.lost||s.errors.length)throw Error('invalid preview receipt');
@@ -147,9 +184,9 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    for(const option of hairModel.options)option.disabled=!male&&!!slots.headwear&&option.value==='short02';
 
   }
-  async function operate(fn){
-   if(!live()||busy||!valid)return;lock(true);message('Обновляем внешность…');
-   try{checked(await phase('edit',45000,()=>fn(lab)));message('')}catch(e){failed(e,'EDIT')}
+  async function operate(fn,label='Обновляем внешность'){
+   if(!live()||busy||!valid)return;lock(true);beginStatus(label);message('Обновляем внешность…');
+   try{checked(await phase('edit',45000,()=>fn(lab)));operation='Модель готова';refreshStatus();message('')}catch(e){failed(e,'EDIT')}
    finally{lock(false)}
   }
   async function leave(dest){
@@ -163,14 +200,14 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   skin.addEventListener('change',()=>void operate(l=>l.previewEdit('skin','reference_skin',skin.value)));
   iris.addEventListener('change',()=>void operate(l=>l.previewEdit('iris','reference_iris',iris.value)));
   hair.addEventListener('change',()=>void operate(l=>l.previewEdit('hair',draft.appearance.slots.hair.model,hair.value)));
-  const changeBody=()=>void operate(l=>l.previewBody(axes.map(x=>Number(x[1].value)),outfit.value,angle));
+  const changeBody=()=>void operate(l=>l.previewBody(axes.map(x=>Number(x[1].value)),outfit.value,angle),'Загрузка одежды и сборка модели');
   for(const [,range] of axes)range.addEventListener('change',changeBody);
   outfit.addEventListener('change',changeBody);
   for(const [slot,,el] of slotControls)el.addEventListener('change',()=>void operate(l=>l.previewSlots(slot,el.value,angle)));
   lock(true);message('Загрузка 3D-модели… Можно вернуться назад или закрыть редактор.');
   let initPhase='READY';
   try{
-   lab=await phase('ready',60000,()=>waitReady(session));initPhase='MODEL';
+   lab=await phase('ready',60000,()=>waitReady(session));initPhase='MODEL';operation='Загрузка и сборка модели';refreshStatus();
    checked(await phase('model',60000,()=>lab.preview(draft.sex)));
    if(savedAppearance){initPhase='BODY';checked(await phase('body',45000,()=>lab.previewBody(defaults.axes,defaults.outfitId,angle,savedAppearance)));}
    // The default preview already contains most selections; do not rebuild it
@@ -179,7 +216,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     const prior=draft.appearance.slots[slot];if(prior?.model===model&&prior.color===color)continue;
     initPhase=slot.toUpperCase();checked(await phase(slot,45000,()=>lab.previewEdit(slot,model,color)));
    }
-   message('');
+   operation='Модель готова';refreshStatus();message('');
   }catch(e){failed(e,initPhase)}
   finally{lock(false)}
 

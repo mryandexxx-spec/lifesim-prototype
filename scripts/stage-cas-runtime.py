@@ -1,5 +1,5 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
-import hashlib, json, pathlib, stat, sys, tempfile, urllib.request, zipfile
+import gzip, hashlib, json, pathlib, re, stat, sys, tempfile, urllib.request, zipfile
 P=pathlib.Path
 URL='https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip'
 DIGEST='26ac90b30c690e31baf1dcf2b252d19b1527c99fbf9f8a479beb2ae3e8d8c5e8'
@@ -83,6 +83,114 @@ def phase_runtime(stage):
   if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}''')
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
+def editor_runtime(stage,files):
+ # Preserve all pinned bytes. Generate a separate production-editor entry
+ # and modules after verification, just like the existing G2 derivatives.
+ root_modules=sorted(n for n in ROOT if n.endswith('.mjs') and not n.startswith('world-'))
+ mapping={n:'editor-'+n for n in root_modules}
+ for n in root_modules:
+  source=(stage/n).read_text()
+  for old,new in mapping.items():
+   source=source.replace("'./"+old+"'","'./"+new+"'").replace('"./'+old+'"','"./'+new+'"')
+  if n=='browser_lab.mjs':
+   source,count=re.subn(r"(new Worker\(['\"]\./editor-body-worker\.mjs['\"])",r"\1+location.search",source)
+   require(count==1,'editor worker session wiring')
+  (stage/mapping[n]).write_text(source)
+ html=(stage/'index.html').read_text()
+ require('browser_lab.mjs' in html,'editor entry anchor')
+ (stage/'editor.html').write_text(html.replace('browser_lab.mjs',mapping['browser_lab.mjs']))
+ p=stage/mapping['verified-cache.mjs'];s=p.read_text()
+ def patch(old,new):
+  nonlocal s
+  require(s.count(old)==1,'editor cache anchor '+old)
+  s=s.replace(old,new,1)
+ # Use the same decoded SHA-verified IndexedDB cache as world rendering.
+ # Improve only lossless GLB wire sizes where measured improvement warrants
+ # extra derived bytes. Never change authored GLB geometry or original hashes.
+ match=re.search(r'const transport=(\{[^\n]*\});',s)
+ require(match is not None,'transport map')
+ transport=json.loads(match.group(1));audit=[]
+ glbs=sorted((n for n in files if n.endswith('.glb')),key=lambda n:files[n]['bytes'],reverse=True)
+ for i,n in enumerate(glbs):
+  size=files[n]['bytes'];previous=transport.get(n,{}).get('bytes',size);wire=previous
+  if i<4 and size>=65536:
+   raw=(stage/n).read_bytes();packed=gzip.compress(raw,compresslevel=9,mtime=0)
+   if previous-len(packed)>=max(65536,previous*.02):
+    require(gzip.decompress(packed)==raw,'editor GLB lossless')
+    path=n+'.editor.casgz';(stage/path).write_bytes(packed)
+    transport[n]={'path':path,'bytes':len(packed),'sha256':sha(packed)};wire=len(packed)
+  audit.append({'asset':n,'decodedBytes':size,'previousWireBytes':previous,'editorWireBytes':wire})
+ report={'glbs':len(audit),'decodedBytes':sum(x['decodedBytes'] for x in audit),'previousWireBytes':sum(x['previousWireBytes'] for x in audit),'editorWireBytes':sum(x['editorWireBytes'] for x in audit),'assets':audit}
+ (stage/'editor-glb-budget.json').write_text(json.dumps(report,indent=2))
+ print('CAS_EDITOR_GLB_BUDGET',json.dumps({k:v for k,v in report.items() if k!='assets'}),flush=True)
+ s=s[:match.start(1)]+json.dumps(transport,separators=(',',':'))+s[match.end(1):]
+ helpers=r"""
+const editorSession=new URL(location.href).searchParams.get('cas-session');
+let editorChannel=null;
+try{if(editorSession&&typeof window==='undefined'&&typeof BroadcastChannel==='function')editorChannel=new BroadcastChannel('lifesim-cas-assets-'+editorSession)}catch{}
+function editorReport(key,state,source='',loaded=0,total=0){
+ if(!editorSession)return;
+ const data={type:'cas-asset-progress',session:editorSession,key,state,source,loaded,total};
+ try{if(typeof window!=='undefined')window.parent.postMessage(data,location.origin);else editorChannel?.postMessage(data)}catch{}
+}
+async function cacheDeadline(promise,ms){
+ let timer;
+ try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('CAS cache timeout')),ms)})])}
+ finally{clearTimeout(timer)}
+}
+async function editorRead(res,meta,key){
+ editorReport(key,'network','network',0,meta.bytes);
+ if(!res.body?.getReader){
+  const b=await res.arrayBuffer();editorReport(key,'network','network',b.byteLength,meta.bytes);return b;
+ }
+ const reader=res.body.getReader(),out=new Uint8Array(meta.bytes);let offset=0,last=0;
+ try{
+  for(;;){
+   const {done,value}=await reader.read();if(done)break;
+   if(offset+value.byteLength>out.byteLength)throw Error('asset exceeds receipt '+key);
+   out.set(value,offset);offset+=value.byteLength;
+   const now=Date.now();if(now-last>=120){editorReport(key,'network','network',offset,meta.bytes);last=now}
+  }
+ }catch(e){try{await reader.cancel()}catch{}throw e}
+ finally{reader.releaseLock()}
+ if(offset!==meta.bytes)throw Error('asset length '+key);
+ editorReport(key,'network','network',offset,meta.bytes);return out.buffer;
+}
+"""
+ # Keep actual SHA checks and fallback to independently verified raw bytes
+ # if native gzip is unsupported/broken on the device.
+ start=s.index('export async function fetchOriginal(');end=s.index('export async function verifiedFetch(',start)
+ s=s[:start]+helpers+r"""
+export async function fetchOriginal(key,m,url,allowPacked=true){
+ const packed=transport[key];
+ if(allowPacked&&packed&&typeof DecompressionStream==='function'){
+  try{
+   const r=await fetch(new URL(packed.path,import.meta.url));
+   if(!r.ok)throw Error('packed HTTP '+r.status+' '+key);
+   const bytes=await editorRead(r,packed,key);
+   editorReport(key,'verifying','network',packed.bytes,packed.bytes);
+   if(!await valid(bytes,packed))throw Error('packed transport integrity '+key);
+   editorReport(key,'decoding','network',packed.bytes,packed.bytes);
+   const decoded=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+   if(!await valid(decoded,m))throw Error('immutable asset integrity '+key);
+   const type=key.endsWith('.json')?'application/json':key.endsWith('.png')?'image/png':key.endsWith('.glb')?'model/gltf-binary':'application/octet-stream';
+   return {bytes:decoded,type,wireBytes:packed.bytes};
+  }catch(e){console.warn('CAS_PACKED_FALLBACK',key,String(e))}
+ }
+ const res=await fetch(url);if(!res.ok)throw Error('asset HTTP '+res.status+' '+key);
+ const b=await editorRead(res,m,key);editorReport(key,'verifying','network',m.bytes,m.bytes);
+ if(!await valid(b,m))throw Error('immutable asset integrity '+key);
+ return {bytes:b,type:res.headers.get('Content-Type'),wireBytes:m.bytes};
+}
+"""+s[end:]
+ patch("const hit=await cacheRead(key);","editorReport(key,'checking','',0,m.bytes);\n  const hit=await cacheDeadline(cacheRead(key),2500);")
+ patch("counts.hits++;return response(hit.bytes,hit.type)","counts.hits++;editorReport(key,'cached','cache',m.bytes,m.bytes);return response(hit.bytes,hit.type)")
+ patch("await cacheDelete(key);","await cacheDeadline(cacheDelete(key),2500);")
+ patch("const {bytes:b,type}=await fetchOriginal(key,m,url);","let result;try{result=await fetchOriginal(key,m,url)}catch(e){editorReport(key,'error','network');throw e}\n const {bytes:b,type,wireBytes=m.bytes}=result;")
+ patch("try{await cacheWrite(key,{bytes:b,type})}","editorReport(key,'saving','network',wireBytes,wireBytes);\n try{await cacheDeadline(cacheWrite(key,{bytes:b,type}),3000)}")
+ patch("return response(b,type)\n}","editorReport(key,'done','network',wireBytes,wireBytes);\n return response(b,type)\n}")
+ p.write_text(s)
+
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
  with zipfile.ZipFile(archive) as z:
@@ -104,6 +212,7 @@ def restore(archive,dest,notices):
     p=stage/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(n))
    (stage/'RELEASE-MANIFEST.json').write_bytes(raw)
    phase_runtime(stage)
+   editor_runtime(stage,f)
    stage.rename(dest)
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':
