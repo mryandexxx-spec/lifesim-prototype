@@ -427,7 +427,8 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
       return work;
     });
   }
-  root.phoneCalls=restorePhoneCalls(raw.phoneCalls,root.minutes);
+  root.phoneCalls=restorePhoneCalls(raw.phoneCalls,root.minutes,
+    ['alex','mira',...Object.keys(root.population?.residentsById||{})],residentIdsForSimulation(root));
   root.notificationHistory=restoreNotificationHistory(raw.notificationHistory,root.minutes);
   root.relationship=loadRelationship(raw.relationship,root.minutes,{
     alex:root.mind.memories,mira:mira.mind.memories
