@@ -98,3 +98,42 @@ test('G time-based canonical household tick completes exactly once with pause an
   assert.equal(s.phoneCalls.receipts.length,1);
   assert.equal(tickHousehold(s,1).filter(e=>e.type==='phone-call').length,0);
 });
+
+
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+import {getActor} from '../src/household.js';
+import {getDirectedView,markAcquainted} from '../src/social-graph.js';
+import {enqueueAction} from '../src/action-queue.js';
+test('CAS addressed calls settle only actual extra pair and keep v1 receipt across reload',()=>{
+ let r=withPopulation();const ids=['resident_3','resident_4'];
+ for(const id of ids)getActor(r,id).needs.social=50;
+ const legacy=structuredClone(r.relationship),alex=r.needs.social,mira=r.otherSim.needs.social;
+ assert.ok(markAcquainted(r.socialGraph,ids[0],ids[1],r.minutes));
+ const before=getDirectedView(r.socialGraph,ids[0],ids[1]).friendship;
+ assert.ok(startPhoneCall(r,...ids).ok);
+ r=loadHousehold(structuredClone(r));assert.equal(r.phoneCalls.active.from,ids[0]);
+ assert.equal(r.phoneCalls.active.to,ids[1]);
+ r.minutes+=CALL_DURATION;
+ assert.equal(progressPhoneCalls(r).length,1);
+ assert.equal(getDirectedView(r.socialGraph,ids[0],ids[1]).friendship,Math.min(100,before+1));
+ for(const id of ids)assert.equal(getActor(r,id).needs.social,56);
+ assert.equal(r.needs.social,alex);assert.equal(r.otherSim.needs.social,mira);
+ assert.deepEqual(r.relationship,legacy);
+ r=loadHousehold(structuredClone(r));assert.equal(r.phoneCalls.receipts.length,1);
+ assert.equal(r.phoneCalls.receipts[0].to,ids[1]);assert.equal(progressPhoneCalls(r).length,0);
+ assert.equal(startPhoneCall(r,'alex',ids[0]).reason,'cooldown');
+});
+test('CAS mixed pair calls respect queue, other dwelling and cancellation',()=>{
+ let r=withPopulation({fourthAtHome:false});
+ assert.equal(startPhoneCall(r,'resident_3','resident_4').reason,'invalid-resident');
+ assert.equal(startPhoneCall(r,'resident_3','resident_3').reason,'invalid-resident');
+ assert.equal(startPhoneCall(r,'resident_3','resident_99').reason,'invalid-resident');
+ const a=getActor(r,'resident_3');
+ assert.ok(enqueueAction(r.actionQueues,'resident_3',{type:'move',x:a.position.x,z:a.position.z}));
+ assert.equal(startPhoneCall(r,'alex','resident_3').reason,'busy');
+ r.actionQueues.byResident.resident_3=[];
+ assert.ok(startPhoneCall(r,'alex','resident_3').ok);
+ r.population.linksByResident.resident_3.dwellingId='dwelling_2';
+ r.minutes+=CALL_DURATION;assert.deepEqual(progressPhoneCalls(r),[]);
+ assert.equal(r.phoneCalls.active,null);assert.equal(r.phoneCalls.receipts.length,0);
+});

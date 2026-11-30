@@ -1294,24 +1294,29 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   }
   function renderPhoneCalls(root){
     body.replaceChildren();
-    const recipient=who==='alex'?'mira':'alex';
-    const name=NAMES[recipient],status=phoneContactStatus(root,recipient);
     const active=root.phoneCalls?.active;
     body.append(element('p','career-phone-person','☎ '+NAMES[who]+' · ЗВОНКИ'),
       element('h2','career-phone-section-title','Контакты'));
-    const card=element('section','phone-platform-contact');
-    card.append(element('strong',null,name),
-      element('span','phone-platform-call-status',active?'Идёт разговор':status.label));
     if(active){
+      const card=element('section','phone-platform-contact');
+      const participant=[active.from,active.to].includes(who);
+      const peer=active.from===who?active.to:active.from;
+      card.append(element('strong',null,participant?NAMES[peer]:NAMES[active.from]+' · '+NAMES[active.to]),
+        element('span','phone-platform-call-status','Идёт разговор'));
       card.append(element('p','career-phone-muted',
         'Разговор идёт · осталось '+Math.max(0,Math.ceil(active.endAt-root.minutes))+
         ' игровых мин. · кнопка закрытия телефона не прерывает звонок.'));
-      card.append(action('Завершить без бонуса',()=>{
+      if(participant)card.append(action('Завершить без бонуса',()=>{
+        if(![getRoot().phoneCalls?.active?.from,getRoot().phoneCalls?.active?.to].includes(who))return;
         const result=onCancelCall();
         notify(result.ok?'Звонок завершён без награды':'Завершить звонок не удалось');
         render();
       },'career-phone-secondary phone-call-cancel'));
-    }else{
+      body.append(card);
+    }else for(const recipient of residentIdsForSimulation(root).filter(id=>id!==who)){
+      const status=phoneContactStatus(root,recipient),card=element('section','phone-platform-contact');
+      card.append(element('strong',null,NAMES[recipient]),
+        element('span','phone-platform-call-status',status.label));
       const own=phoneContactStatus(root,who);
       const cooldown=root.phoneCalls?.lastCompletedAt===null?0:
         Math.max(0,Math.ceil(CALL_COOLDOWN-
@@ -1335,8 +1340,8 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       },'career-phone-primary phone-call-start');
       button.disabled=disabled;
       card.append(button);
+      body.append(card);
     }
-    body.append(card);
     body.append(element('p','career-phone-muted',
       'Звонок работает дистанционно, в том числе во время смены. '+
       'За завершённый разговор: общение +6 обоим, отношения +1. Перерыв '+CALL_COOLDOWN+

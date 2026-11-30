@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newHousehold,loadHousehold} from '../src/household.js';
+import {newHousehold,loadHousehold,getActor,setHouseholdAutonomy,tickHousehold} from '../src/household.js';
+import {newGame} from '../src/simulation.js';
+import {startSocial,arriveSocial,cancelSocial} from '../src/relationships.js';
+import {queueAddressedSocial,cancelAddressedSocial} from '../src/resident-social-runtime.js';
+import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
+import {markAcquainted,getPair} from '../src/social-graph.js';
 import {applySocialEvent} from '../src/social-graph.js';
 import {proposeFamilyPlan,respondFamilyPlan,reviseFamilyPlan,markFamilyPlanRunning,observeFamilySocialReceipt,advanceFamilyPlans,familyPlanView,restoreFamilyPlans,traditionStatus,commonFamilyInterval,FAMILY_PLAN_LIMIT} from '../src/family-plans.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -20,3 +25,41 @@ test('same-day duplicates do not form traditions; rejected receipt types ignored
 test('invalid saved fields fail closed, running without native binding cancelled on load',()=>{let r=make();const p=proposal(r);agree(r,p);r.minutes=p.start;markFamilyPlanRunning(r,p.id,1);const raw=clone(r);assert.equal(loadHousehold(raw).familyPlans.history[0].status,'cancelled');raw.familyPlans.nextId=1;assert.throws(()=>loadHousehold(raw),/Invalid family plan/);});
 test('interval intersection and input bounds',()=>{assert.equal(commonFamilyInterval([[0,15],[20,30],[25,40]],0,60,15),40);assert.equal(commonFamilyInterval([[0,50]],0,60,15),null);assert.equal(commonFamilyInterval([[20,10]],0,60,15),null);assert.equal(commonFamilyInterval([],1430,1500,30),1430);});
 test('3/4 resident agreement is independent and pair receipt cannot claim group',()=>{for(const n of [3,4]){const r=make(),extra=['resident_3','resident_4'].slice(0,n-2);r.population={linksByResident:Object.fromEntries(['alex','mira',...extra].map(id=>[id,{familyId:'family_1',dwellingId:'dwelling_1'}])),residentsById:Object.fromEntries(extra.map(id=>[id,{}])),kinship:[]};const p=proposal(r,{participants:[...ids,...extra]});assert.ok(p);agree(r,p);assert.equal(r.familyPlans.plans[0].status,'proposed');for(const id of extra)assert.ok(respondFamilyPlan(r,p.id,1,id,'accept'));r.minutes=p.start;assert.ok(markFamilyPlanRunning(r,p.id,1));assert.ok(observeFamilySocialReceipt(r,receipt(r),p.id,1));assert.equal(r.familyPlans.plans[0].status,'running');assert.equal(r.familyPlans.history.length,0);r.population.linksByResident[extra[0]].dwellingId='dwelling_2';assert.ok(advanceFamilyPlans(r));assert.equal(r.familyPlans.history[0].status,'cancelled');}});
+
+
+function realHousehold(n){
+ let r=newHousehold();const all=['alex','mira','resident_3','resident_4'].slice(0,n);
+ if(n>2){r.population={schema:1,nextResidentSerial:n+1,residentsById:Object.fromEntries(all.slice(2).map(id=>[id,{id,identity:{firstName:id,lastName:'Тест',lifeStage:'adult'},actor:newGame()}])),linksByResident:Object.fromEntries(all.map(id=>[id,{familyId:'family_1',dwellingId:'dwelling_1'}])),kinship:[]};r=loadHousehold(clone(r));}
+ setHouseholdAutonomy(r,false);r.paused=false;return r;
+}
+function placePair(r,a,b){
+ for(let x=-4;x<=3;x+=.5)for(let z=-3;z<=3;z+=.5){
+ const p={x,z},q={x:x+1.05,z};if(!isWalkable(p.x,p.z,r.world)||!isWalkable(q.x,q.z,r.world)||!isClearLine(p,q,r.world)||!findPath(p,q,r.world)||r.socialGraph.persons.filter(id=>id!==a&&id!==b).some(id=>[p,q].some(v=>Math.hypot(v.x-getActor(r,id).position.x,v.z-getActor(r,id).position.z)<1.2)))continue;
+ getActor(r,a).position=p;getActor(r,b).position=q;return;
+ }assert.fail('no walkable interaction spot');
+}
+function readyPair(r,a,b){
+ placePair(r,a,b);markAcquainted(r.socialGraph,a,b,r.minutes);
+ for(const id of [a,b]){const p=getActor(r,id);for(const key of ['energy','hunger','hygiene','bladder','fun','social'])p.needs[key]=90;getPair(r.socialGraph,a,b).views[id]={friendship:90,trust:90,tension:0};}
+}
+for(const n of [2,3,4])test('C2 native pair session binds exact plan, survives reload and settles once: '+n+' residents',()=>{
+ let r=realHousehold(n),a=n===2?'alex':'resident_3',b=n===4?'resident_4':'mira';readyPair(r,a,b);
+ const p=proposeFamilyPlan(r,{initiator:a,participants:[a,b],activity:'conversation',start:Math.ceil(r.minutes)+1,end:Math.ceil(r.minutes)+100});
+ assert.ok(respondFamilyPlan(r,p.id,1,b,'accept'));r.minutes=p.start;r.otherSim.minutes=r.minutes;
+ if(n===2){assert.ok(startSocial(r,'talk',a,getActor(r,a).position));assert.ok(arriveSocial(r));}else{assert.ok(queueAddressedSocial(r,a,b,'talk'));tickHousehold(r,.1);}
+ assert.equal(r.familyPlans.plans[0].status,'running');const seq=r.socialGraph.nextSeq;
+ tickHousehold(r,4);r=loadHousehold(clone(r));r.paused=false;
+ assert.equal(r.familyPlans.plans[0].status,'running');tickHousehold(r,30);
+ assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.deepEqual(r.familyPlans.history[0].attended,[a,b].sort());assert.equal(r.socialGraph.nextSeq,seq+1);
+ assert.equal(r.familyPlans.traditions.length,1);const saved=clone(r.familyPlans);tickHousehold(r,10);assert.deepEqual(r.familyPlans,saved);
+});
+test('C2 actual cancelled legacy action cannot complete plan; unrelated talk does not bind expired plan',()=>{
+ const r=realHousehold(2);readyPair(r,'alex','mira');const p=proposal(r,{activity:'conversation'});agree(r,p);r.minutes=p.start;r.otherSim.minutes=r.minutes;
+ assert.ok(startSocial(r,'talk','alex',r.position));assert.ok(arriveSocial(r));assert.ok(cancelSocial(r));tickHousehold(r,1);
+ assert.equal(r.familyPlans.history[0].status,'cancelled');assert.equal(r.familyPlans.traditions.length,0);
+});
+test('C2 ordinary native social completions create tradition evidence without plan',()=>{
+ const r=realHousehold(2);readyPair(r,'alex','mira');
+ for(let i=0;i<3;i++){r.minutes+=1440;r.otherSim.minutes=r.minutes;assert.ok(startSocial(r,'talk','alex',r.position));assert.ok(arriveSocial(r));tickHousehold(r,30);}
+ assert.equal(r.familyPlans.traditions.length,1);assert.equal(traditionStatus(r.familyPlans.traditions[0],r.minutes),'active');
+});

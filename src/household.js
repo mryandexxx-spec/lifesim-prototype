@@ -1,4 +1,4 @@
-import {restoreFamilyPlans} from './family-plans.js';
+import {restoreFamilyPlans,reconcileFamilySocial} from './family-plans.js';
 import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
@@ -428,7 +428,8 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
       return work;
     });
   }
-  root.phoneCalls=restorePhoneCalls(raw.phoneCalls,root.minutes);
+  root.phoneCalls=restorePhoneCalls(raw.phoneCalls,root.minutes,
+    ['alex','mira',...Object.keys(root.population?.residentsById||{})],residentIdsForSimulation(root));
   root.notificationHistory=restoreNotificationHistory(raw.notificationHistory,root.minutes);
   root.relationship=loadRelationship(raw.relationship,root.minutes,{
     alex:root.mind.memories,mira:mira.mind.memories
@@ -1434,6 +1435,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   for(const id of HOUSEHOLD_IDS)if(residentAwayAtWork(root,id))
     refreshMind(getActor(root,id),root.world);
   tickSocial(root,minutes);
+  reconcileFamilySocial(root);
   const phoneEvents=progressPhoneCalls(root,root.minutes);
   // One sports timeline for the whole household; UI and both residents only read it.
   const sportsCompleted=advanceSportsWorld(root);

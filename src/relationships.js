@@ -1,3 +1,4 @@
+import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {aspirationCompanyMotive} from './life-aspirations.js';
 import {autonomousChoice,createCareContext} from './simulation.js';
@@ -187,6 +188,7 @@ function recordPairCompletion(root,session,type,token=null,dialogueTurns=null){
   // never queued, walked-to, refused, cancelled, reloaded or replayed.
   // Household is only a two-resident adapter; the need function itself
   // accepts arbitrary person IDs without referring to Alex or Mira.
+  settleFamilySocialSession(root,session,committed);
   if(committed)recordBiographySocial(root,committed,beforeBiography);
   if(committed)recordSocialTaskOutcome(root,committed);
   if(committed&&creditCompletedSocialNeed({[a]:get(root,a),[b]:get(root,b)},committed)){
@@ -258,7 +260,7 @@ export function arriveSocial(root) {
         response?.accepted===true;
     }
   }
-  social.phase='using';social.elapsed=0;return true;
+  social.phase='using';social.elapsed=0;bindFamilySocialSession(root,social);return true;
 }
 export function cancelSocial(root) {
   if(!root.socialAction)return false;
@@ -582,6 +584,7 @@ export function loadSocialAction(data,root) {
   return {kind:data.kind,initiator:data.initiator,partner:data.partner,
     target:{x:data.target.x,z:data.target.z},phase:data.phase,
     elapsed:data.elapsed,automatic:data.automatic===true,
+    ...(restoreFamilySocialRef(data.familyPlan)?{familyPlan:restoreFamilySocialRef(data.familyPlan)}:{}),
     ...(session?{conversation:session}:{}),
     ...(shared?{shared}:{}),
     ...(data.eveningStage?{eveningStage:{instanceId:data.eveningStage.instanceId,

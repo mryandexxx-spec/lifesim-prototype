@@ -1,3 +1,4 @@
+import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 /**
  * CAS-01.5-social — headless N-resident social rendezvous.
@@ -278,7 +279,8 @@ export function restoreAddressedSocial(raw,root){
   if(raw==null)return null;
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!['schema','seq','initiator','partner','actionId',
-      'phase','elapsed','createdAt','conversation','shared','pairPlan'].includes(k))||
+      'phase','elapsed','createdAt','conversation','shared','pairPlan','familyPlan'].includes(k))||
+    (raw.familyPlan!==undefined&&!restoreFamilySocialRef(raw.familyPlan))||
     raw.schema!==ADDRESSED_SOCIAL_SCHEMA||
     !Number.isSafeInteger(raw.seq)||raw.seq<1||
     raw.seq>=root.actionQueues?.nextSeq||
@@ -359,7 +361,7 @@ export function tickAddressedSocial(root,minutes){
         if(evaluateLeisure(root,s.initiator,s.shared.choiceId,s.partner)?.accepted!==true){
           a.event='Совместный досуг не состоялся';b.event='Предложение не принято';cancelAddressedSocial(root);return false;
         }
-        s.phase='using';s.elapsed=0;a.event=b.event=LEISURE_CATALOG[s.shared.choiceId].label;return false;
+        s.phase='using';s.elapsed=0;bindFamilySocialSession(root,s);a.event=b.event=LEISURE_CATALOG[s.shared.choiceId].label;return false;
       }
       for(const id of ids)if(dist(actor(root,id).position,s.pairPlan.places[id])>=.25)stepTowards(root,id,s.pairPlan.places[id],minutes);
       return false;
@@ -388,7 +390,7 @@ export function tickAddressedSocial(root,minutes){
     if(!goal){cancelAddressedSocial(root);return false;}
     if(dist(a.position,b.position)>=.76&&dist(a.position,b.position)<=1.5&&
       isClearLine(a.position,b.position,root.world)){
-      s.phase='using';s.elapsed=0;
+      s.phase='using';s.elapsed=0;bindFamilySocialSession(root,s);
       a.event='Общается';b.event='Слушает собеседника';
       return false; // no benefit in the arrival tick
     }
@@ -445,6 +447,7 @@ function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
     token:'cas-social:'+s.seq,
     ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
   });
+  settleFamilySocialSession(root,s,receipt);
   if(receipt){
     if(outcome.inventory)root.inventory=outcome.inventory;
     if(outcome.accepted&&outcome.tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,outcome.tag);

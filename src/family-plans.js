@@ -110,6 +110,44 @@ function addTradition(s,activity,ids,dwelling,at,seq){
 export function traditionStatus(t,now){
  return t.formedAt===null?'forming':now-t.lastAt>=7*DAY?'dormant':'active';
 }
+// Bind only at an existing native arrival/using transition. No action
+// admission, resource ownership or queue changes happen here.
+const sessionActivity=s=>s?.shared?.mode==='leisure'?'leisure':s?.shared||s?.branchAction||s?.actionId&&s.actionId!=='talk'||s?.kind&&s.kind!=='talk'?null:'conversation';
+export function restoreFamilySocialRef(raw){
+ return record(raw)&&serial(raw.id)&&serial(raw.revision)?{id:raw.id,revision:raw.revision}:null;
+}
+function matchingSession(root,p,s){
+ return Boolean(s&&s.phase==='using'&&p.status==='running'&&s.familyPlan?.id===p.id&&s.familyPlan?.revision===p.revision&&
+  sessionActivity(s)===p.activity&&same(p.participants,[s.initiator,s.partner])&&current(root,p)&&
+  p.changedAt>=p.start&&p.changedAt<=root.minutes);
+}
+export function bindFamilySocialSession(root,s){
+ if(!s||s.phase!=='using'||s.familyPlan||!root.familyPlans)return false;
+ const activity=sessionActivity(s),ids=[s.initiator,s.partner];
+ if(!activity||!scope(root,ids))return false;
+ advanceFamilyPlans(root);
+ const p=root.familyPlans.plans.filter(p=>p.status==='agreed'&&p.activity===activity&&same(p.participants,ids)&&p.start<=root.minutes&&p.end>root.minutes)
+  .sort((a,b)=>a.end-b.end||a.id-b.id)[0];
+ if(!p||!markFamilyPlanRunning(root,p.id,p.revision))return false;
+ s.familyPlan={id:p.id,revision:p.revision};return true;
+}
+export function settleFamilySocialSession(root,s,receipt){
+ const p=root.familyPlans?.plans.find(p=>matchingSession(root,p,s));
+ // Receipt is canonical; a failed action can only close the plan neutrally.
+ const ok=receipt&&observeFamilySocialReceipt(root,receipt,p?.id??null,p?.revision??null);
+ if(p&&root.familyPlans.plans.includes(p))archive(root.familyPlans,p,'cancelled',root.minutes);
+ return Boolean(ok);
+}
+export function reconcileFamilySocial(root){
+ if(!root.familyPlans)return false;
+ let changed=advanceFamilyPlans(root);
+ for(const p of [...root.familyPlans.plans]){
+  if(p.status==='running'&&p.participants.length===2&&!matchingSession(root,p,root.socialAction)&&!matchingSession(root,p,root.additionalSocial)){
+   archive(root.familyPlans,p,'cancelled',root.minutes);changed=true;
+  }
+ }
+ return changed;
+}
 const activityForReceipt=r=>r.type==='leisure.accepted'?'leisure':r.type==='conversation.talk'||r.type==='talk'?'conversation':null;
 export function observeFamilySocialReceipt(root,receipt,planId=null,revision=null){
  if(!record(receipt)||!time(root.minutes)||!time(receipt.at)||receipt.at>root.minutes||root.minutes-receipt.at>1||!serial(receipt.seq))return false;
@@ -160,7 +198,8 @@ export function restoreFamilyPlans(root,raw){
   keys.add(key);s.traditions.push({key,activity:t.activity,participants:ids,dwellingId:t.dwellingId,days:[...t.days],firstAt:t.firstAt,lastAt:t.lastAt,lastSeq:t.lastSeq,formedAt:t.formedAt});
  }
  root.familyPlans=s;advanceFamilyPlans(root);
- // Native running-session binding is not restored by C1; never manufacture a
- // completion. C2 adds explicit reconciliation with actual native execution.
- for(const p of s.plans.filter(x=>x.status==='running'))archive(s,p,'cancelled',root.minutes);
+ // Reconcile pair bindings with already restored native sessions. Other group
+ // lanes are not admitted yet; unbound running plans fail closed on restore.
+ reconcileFamilySocial(root);
+ for(const p of s.plans.filter(x=>x.status==='running'&&x.participants.length>2))archive(s,p,'cancelled',root.minutes);
 }
