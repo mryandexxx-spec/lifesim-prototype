@@ -14,7 +14,7 @@ import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurrin
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
-import {settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
+import {DISH_AUTO_WASH_THRESHOLD,settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
 import {chooseDiningSeat,diningSeatApproach} from './dining.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions.js';
@@ -54,7 +54,7 @@ export const ADDITIONAL_OBJECT_ACTIONS=Object.freeze([
 // The remaining objects stay manual; career, social, food inventory and hobbies
 // require their own N-resident household settlement stages.
 export const ADDITIONAL_AUTONOMOUS_ACTIONS=Object.freeze([
-  'fridge','bed','shower','toilet','sofa','tv','mirror'
+  'fridge','bed','shower','toilet','sofa','tv','mirror','wash'
 ]);
 const owned=(v,k)=>Object.prototype.hasOwnProperty.call(v||{},k);
 const extraPattern=/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/;
@@ -378,7 +378,7 @@ export function validAdditionalAction(action){
     Number.isFinite(action.gardenGoal?.x)&&Number.isFinite(action.gardenGoal?.z)&&Number.isFinite(action.gardenPlantedAt)&&action.gardenPlantedAt>=0;
   if(action.id==='dining'){
     const stage=action.diningStage;
-    return !action.automatic&&typeof action.targetInstanceId==='string'&&typeof action.diningSeatInstanceId==='string'&&
+    return (!action.automatic||Boolean(kitchenRecipe(action.selectedRecipeId)))&&typeof action.targetInstanceId==='string'&&typeof action.diningSeatInstanceId==='string'&&
       ['toFridge','taking','toSeat','eating'].includes(stage)&&
       (action.phase==='using')===['taking','eating'].includes(stage)&&
       (!action.selectedRecipeId||Boolean(kitchenRecipe(action.selectedRecipeId)))&&
@@ -386,7 +386,7 @@ export function validAdditionalAction(action){
         (action.cookedRecipeId==null&&!action.selectedRecipeId||Boolean(kitchenRecipe(action.cookedRecipeId))));
   }
   if(isCookingAction(action)){
-    if(action.automatic||typeof action.targetInstanceId!=='string')return false;
+    if(action.automatic&&action.id==='grill'||typeof action.targetInstanceId!=='string')return false;
     const stage=action.id==='cook'?action.cookStage:action.grillStage;
     if(action.id==='cook')return Object.hasOwn(KITCHEN_RECIPES,action.recipeId)&&typeof action.prepInstanceId==='string'&&
       (Object.hasOwn(cookArrival,stage)||isFoodUsingStage(stage))&&
@@ -614,8 +614,8 @@ function prepareCommand(root,id,command,{automatic=false}={}){
       ?{id:'garden',targetInstanceId:command.instanceId,gardenActionId:command.actionId,
         gardenGoal:approach.goal,gardenPlantedAt:root.world.outdoors.gardens[command.instanceId].plantedAt}:null;
   }
-  if(command.type==='object'&&command.actionId==='dining')return automatic?null:prepareDining(root,id,command);
-  if(isCookingCommand(command))return automatic?null:prepareFood(root,id,actor,command);
+  if(command.type==='object'&&command.actionId==='dining')return !automatic||command.recipeId?prepareDining(root,id,command):null;
+  if(isCookingCommand(command))return automatic&&command.type==='grill'?null:prepareFood(root,id,actor,command);
   if(isPracticeCommand(command))return preparePractice(root,id,command);
   if(isReadingCommand(command))return prepareReading(root,id,command);
   if(isMusicCommand(command))return prepareMusic(root,id,command);
@@ -658,11 +658,11 @@ function startPlannedObject(root,id,plan,automatic){
     Object.assign(actor.action,plan);return true;
   }
   if(plan.id==='dining'){
-    if(automatic||!diningSourceValid(root,id,plan)||!chooseAction(actor,'dining',false))return false;
+    if(!diningSourceValid(root,id,plan)||!chooseAction(actor,'dining',automatic))return false;
     Object.assign(actor.action,plan);return true;
   }
   if(isCookingAction(plan)){
-    if(automatic||!foodSourceValid(root,id,actor,plan)||!chooseAction(actor,plan.id,false))return false;
+    if(automatic&&plan.id==='grill'||!foodSourceValid(root,id,actor,plan)||!chooseAction(actor,plan.id,automatic))return false;
     Object.assign(actor.action,plan);return true;
   }
   if(plan.id==='paint'){
@@ -929,6 +929,19 @@ export function explainAdditionalResidentAutonomy(root,id){
   if(evaluation.blocked)return {
     blocked:evaluation.blocked,selected:null,plan:null,attempts:[]};
   const attempts=[];
+  const urgent=Math.min(...['hunger','energy','bladder','hygiene'].map(k=>actor.needs[k]??100))<25;
+  const dishes=root.kitchen?.dirtyDishes,traits=actor.personality?.traitIds||[];
+  const untidy=traits.includes('habits.untidy')&&!traits.includes('habits.neat');
+  const neat=traits.includes('habits.neat')&&!traits.includes('habits.untidy');
+  const standardWash=!urgent&&dishes>=DISH_AUTO_WASH_THRESHOLD;
+  const wash=reason=>{
+    const plan=probeAdditionalCare(root,id,'wash').plan;
+    attempts.push({id:'wash',reason,availability:plan?'free-and-reachable':'unavailable-or-unreachable',plannedAction:plan?.id||null});
+    return plan?{blocked:null,selected:'wash',plan,attempts}:null;
+  };
+  if(standardWash&&(!untidy||dishes>=DISH_AUTO_WASH_THRESHOLD+3)){
+    const result=wash('dirty-dishes');if(result)return result;
+  }
   for(const candidate of rankEligibleCare(evaluation)){
     if(!ADDITIONAL_AUTONOMOUS_ACTIONS.includes(candidate.id))continue;
     let plan=probeAdditionalCare(root,id,candidate.id).plan;
@@ -941,6 +954,8 @@ export function explainAdditionalResidentAutonomy(root,id){
       plannedAction:plan?.id||null});
     if(plan)return {blocked:null,selected:plan.id,plan,attempts};
   }
+  if(standardWash&&!attempts.some(a=>a.id==='wash')){const result=wash('dirty-dishes');if(result)return result;}
+  if(neat&&!urgent&&evaluation.selected===null&&dishes>=3&&dishes<DISH_AUTO_WASH_THRESHOLD){const result=wash('neat-dishes');if(result)return result;}
   if(evaluation.selected===null&&Number.isFinite(actor.needs.social)&&
     actor.needs.social<35){
     const mirror=probeAdditionalCare(root,id,'mirror').plan;
@@ -961,7 +976,7 @@ function careProposal(root,id,plan,attempt=null){
   const proposal=Object.freeze({type:'additional-care',residentId:id,
     at:root.minutes,actionId:plan.id,targetInstanceId:plan.targetInstanceId,
     bedSlot:plan.bedSlot??null});
-  careProposalOrigins.set(proposal,{root,reason:careReason(attempt)});
+  careProposalOrigins.set(proposal,{root,reason:['dirty-dishes','neat-dishes'].includes(attempt?.reason)?attempt.reason:careReason(attempt)});
   return proposal;
 }
 export function proposeAdditionalCare(root,id){
@@ -1047,12 +1062,25 @@ function additionalMusicOpportunity(root,id,actor){
   }
   return null;
 }
-export function startAdditionalResidentAutonomy(root,id){
+export function startAdditionalResidentAutonomy(root,id,mealSequence=null){
   const explanation=explainAdditionalResidentAutonomy(root,id);
   if(explanation.blocked)return false;
   const actor=savedAdditionalActor(root,id);
   actor.autonomy.enabled=root.autonomy.enabled;
   actor.minutes=root.minutes;
+  // LP09 supplies the same conditional meal policy used by Alex/Mira.
+  // This adapter rechecks the native route, actual shared stock and reservations.
+  if(explanation.selected==='fridge'&&typeof mealSequence==='function'&&actor.minutes>=actor.autonomy.nextAt){
+    const intent=mealSequence(root,id,'fridge');
+    if(intent){
+      const plan=prepareCommand(root,id,{type:'object',...intent},{automatic:true});
+      const goal=plan&&actionGoal(root,plan);
+      if(goal&&residentCollisionFree(root,id,goal)&&findPath(actor.position,goal,root.world)&&startPlannedObject(root,id,plan,true)){
+        rememberAutonomyReason(root,id,actor.action,plan.id==='dining'?'ready-meal':'cook-meal');
+        return true;
+      }
+    }
+  }
   const proposal=careProposal(root,id,explanation.plan,explanation.attempts.at(-1));
   if(proposal&&admitAdditionalCareProposal(root,id,proposal).status==='admitted')
     return true;
@@ -1080,7 +1108,7 @@ export function startAdditionalResidentAutonomy(root,id){
 /** Additional people share the canonical clock and core need tick. They
  * neither own nor settle household career, social, finance or inventory.
  */
-export function tickAdditionalResidents(root,minutes){
+export function tickAdditionalResidents(root,minutes,mealSequence=null){
   if(!root?.population||root.paused||!Number.isFinite(minutes)||minutes<=0)return;
   if(!preparedRoots.has(root)){
     prepareAdditionalResidents(root);
@@ -1228,7 +1256,7 @@ export function tickAdditionalResidents(root,minutes){
       if(finish(root.kitchen,recipe.id,level)){
         actor.event='Убрал «'+recipe.label+'» в холодильник';
         const plan=prepareDining(root,id,{type:'object',actionId:'dining',autoTable:true,recipeId:recipe.id});
-        if(plan&&!pendingActions(root.actionQueues,id).length&&shouldEatFreshKitchenMeal(actor.needs.hunger,true))
+        if(!practice.automatic&&plan&&!pendingActions(root.actionQueues,id).length&&shouldEatFreshKitchenMeal(actor.needs.hunger,true))
           startPlannedObject(root,id,plan,false);
       }
     }
@@ -1292,5 +1320,5 @@ export function tickAdditionalResidents(root,minutes){
   // Both paths recheck reservation/physical A* access at actual start.
   dispatchAdditionalResidentQueues(root);
   for(const id of residentIdsForSimulation(root).slice(2))
-    startAdditionalResidentAutonomy(root,id);
+    startAdditionalResidentAutonomy(root,id,mealSequence);
 }

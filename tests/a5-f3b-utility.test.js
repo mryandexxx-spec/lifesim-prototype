@@ -70,3 +70,20 @@ test('F2/F3 UI surfaces existing G2 chair and native utility commands',()=>{
  assert.ok(ui.includes('blocked||!item||noDishes'));
  assert.match(source,/const washing=item\.prefabId==='sink'&&residentIdsForSimulation\(game\)\.some/);
 });
+
+import {setHouseholdAutonomy} from '../src/household.js';
+import {startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+test('CAS autonomous housekeeping uses one real sink and honors FIFO and urgent care',()=>{
+ let r=home(),a=getActor(r,id);setHouseholdAutonomy(r,true);
+ for(const who of ['alex','mira','resident_4'])getActor(r,who).autonomy.nextAt=r.minutes+999;
+ Object.assign(a.needs,{hunger:90,energy:90,bladder:90,hygiene:90,fun:90,social:90});
+ a.mind.wish=null;a.autonomy.nextAt=0;r.kitchen.dirtyDishes=7;
+ a.position=furnitureActionApproach(r.world,'wash','shop-sink-903');
+ assert.ok(startAdditionalResidentAutonomy(r,id));assert.equal(a.action?.id,'wash');assert.equal(a.action.automatic,true);
+ assert.equal(r.kitchen.dirtyDishes,7);assert.equal(furnitureAvailable(r,'wash','alex','shop-sink-903'),false);
+ tickHousehold(r,.1);r=loadHousehold(clone(r));a=getActor(r,id);
+ assert.equal(a.action?.automatic,true);tickHousehold(r,14);
+ assert.equal(r.kitchen.dirtyDishes,4);
+ a.autonomy.nextAt=0;a.needs.hunger=8;r.kitchen.dirtyDishes=7;
+ assert.ok(startAdditionalResidentAutonomy(r,id));assert.equal(a.action?.id,'fridge');
+});
