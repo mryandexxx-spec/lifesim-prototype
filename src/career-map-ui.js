@@ -13,7 +13,6 @@ function btn(label,callback,klass=''){
   x.addEventListener('click',callback);
   return x;
 }
-const NAMES={alex:'Алекс',mira:'Мира'};
 
 /** Returns the DOM subtree, or null if there is no active job contract. */
 export function renderCareerMap({root,residentId,onBack,onChooseTrack}){
@@ -27,7 +26,7 @@ export function renderCareerMap({root,residentId,onBack,onChooseTrack}){
   title.id='career-map-title';title.tabIndex=-1;
   shell.append(title);
   shell.append(el('p','career-map-caption',
-    NAMES[residentId]+' · '+map.currentLevel+' из 8 · пять общих ступеней и две специализации'));
+    map.residentName+' · '+map.currentLevel+' из 8 · пять общих ступеней и две специализации'));
   const legend=el('p','career-map-legend',
     '✓ Пройдено · ● Сейчас · ◉ Доступно · 🔒 Закрыто');
   shell.append(legend);

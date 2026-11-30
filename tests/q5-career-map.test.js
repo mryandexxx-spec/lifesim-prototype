@@ -152,3 +152,42 @@ test('Q5 alternative track stays visible and uses existing guarded switching wit
   contract.currentShift={phase:'pending'};
   assert.equal(chooseCareerSpecialization(root,'alex','logistics').ok,false);
 });
+
+
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+import {acceptCareerOffer} from '../src/career-job-board.js';
+import {getActor} from '../src/household.js';
+import {HOBBY_SKILLS} from '../src/hobby-reading.js';
+import {currentSkillLevel} from '../src/skills-engine.js';
+
+test('CAS career map projects each real contract and personal readiness for four residents',()=>{
+  const root=withPopulation();
+  for(const [id,job] of [['alex','editorial'],['mira','city-services'],['resident_3','editorial'],['resident_4','city-services']]){
+    const offer=acceptCareerOffer(root,id,job);assert.ok(offer.ok,offer.reason);root.careerSystem=offer.careerSystem;
+  }
+  const extra=root.careerSystem.byResident.resident_3;
+  extra.level=2;extra.rankShifts=3;extra.performance=80;
+  const skill=careerPromotionRule(extra.careerId,2).skill;
+  if(skill)getActor(root,'resident_3').skills={schema:1,xpById:{[skill]:1000}};
+  const snapshot=JSON.stringify(root);
+  for(const [id,name] of [['alex','Алекс'],['mira','Мира'],['resident_3','Вера'],['resident_4','Игорь']]){
+    const map=careerMapView(root,id),contract=root.careerSystem.byResident[id];
+    assert.equal(map?.residentName,name);assert.equal(map.currentLevel,contract.level+1);
+    assert.equal(map.all.length,11);assert.equal(map.all.filter(n=>n.status==='current').length,1);
+    assert.deepEqual(map.common[contract.level+1].requirements.map(r=>[r.label,r.current,r.target,r.met]),promotionReadiness(root,id).requirements.map(r=>[r.label,r.current,r.target,r.met]));
+    for(const node of map.all.filter(n=>!n.immediate))for(const r of node.requirements){
+      const sk=Object.keys(HOBBY_SKILLS.skills).find(k=>HOBBY_SKILLS.skills[k].label===r.label);
+      if(sk)assert.equal(r.current,currentSkillLevel(getActor(root,id).skills,HOBBY_SKILLS,sk));
+    }
+  }
+  assert.equal(JSON.stringify(root),snapshot);
+  assert.deepEqual(careerMapView(loadHousehold(copy(root)),'resident_3'),careerMapView(root,'resident_3'));
+});
+
+test('CAS career map rejects unknown and nonresident IDs even with a contract',()=>{
+  const root=withPopulation();
+  const offer=acceptCareerOffer(root,'resident_4','editorial');assert.ok(offer.ok);root.careerSystem=offer.careerSystem;
+  root.population.linksByResident.resident_4.dwellingId='dwelling_2';
+  assert.equal(careerMapView(root,'resident_4'),null);
+  assert.equal(careerMapView(root,'resident_99'),null);
+});
