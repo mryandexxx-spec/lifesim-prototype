@@ -23,6 +23,9 @@ import {requestPoolExit} from './pool-swim-runtime.js';
 import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATALOG,LEISURE_CATALOG,GIFT_DURATION} from './gifts-leisure.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {resolveActionFurniture} from './furniture-catalog.js';
+import {planSharedTv,validSharedTvPlan,liveAddressedTv} from './tv-together.js';
+import {ACTIONS} from './simulation.js';
+import {NEED_DECAY_PER_MINUTE} from './need-balance.js';
 import {planPairedHobby,validPairedHobbyPlan,liveAddressedPairedHobby,creditPairedHobbyMinutes} from './paired-hobby.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
@@ -45,8 +48,8 @@ const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const participating=(s,id)=>s&&(s.initiator===id||s.partner===id);
 const validAction=actionId=>['talk','argue',...ADDRESSED_BRANCHES].includes(actionId);
 const validTopic=topic=>typeof topic==='string'&&Object.hasOwn(CONVERSATION_TOPICS,topic);
-const paired=s=>s?.mode==='leisure'&&['books','music'].includes(s.choiceId);
-const stationAction=s=>s.choiceId==='books'?'hobby':'music';
+const paired=s=>s?.mode==='leisure'&&['books','music','tv'].includes(s.choiceId);
+const stationAction=s=>s.choiceId==='books'?'hobby':s.choiceId==='tv'?'tv':'music';
 const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId','targetInstanceId'].includes(k))&&
  (s.mode==='gift'&&typeof s.choiceId==='string'&&/^[am][0-9]{1,8}$/.test(s.choiceId)&&s.targetInstanceId===undefined||
   s.mode==='leisure'&&s.choiceId==='games'&&s.targetInstanceId===undefined||
@@ -183,14 +186,25 @@ const canBegin=(root,id,command)=>{
 function stationFree(root,a,b,target){
  return Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||p.action?.targetInstanceId!==target);
 }
+function addressedSeatFree(root,a,b,seat){
+ return Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||
+  p.action?.targetInstanceId!==seat&&p.action?.readingSeatInstanceId!==seat&&p.action?.watchSeatInstanceId!==seat&&
+  !pendingActions(root.actionQueues,id).some(c=>c.type==='object'&&c.actionId==='sofa'&&(c.targetInstanceId||'home-sofa-1')===seat));
+}
 function addressedHobbyPlan(root,a,b,s){
  if(!stationFree(root,a,b,s.targetInstanceId))return null;
- return planPairedHobby(root,a,s.choiceId,s.targetInstanceId,{partner:b,
-  spotAvailable:(_id,point)=>Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||dist(p.position,point)>=.82)});
+ const spotAvailable=(_id,point)=>Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||dist(p.position,point)>=.82);
+ if(s.choiceId==='tv'){
+   const plan=planSharedTv(root,a,s.targetInstanceId,{partner:b,spotAvailable,seatAvailable:seat=>addressedSeatFree(root,a,b,seat)});
+   return plan?{choiceId:'tv',instanceId:plan.tvId,places:plan.places}:null;
+ }
+ return planPairedHobby(root,a,s.choiceId,s.targetInstanceId,{partner:b,spotAvailable});
 }
 function validAddressedHobby(root,s){
  return paired(s.shared)&&s.pairPlan?.instanceId===s.shared.targetInstanceId&&s.pairPlan.choiceId===s.shared.choiceId&&
-  stationFree(root,s.initiator,s.partner,s.shared.targetInstanceId)&&validPairedHobbyPlan(root,s.pairPlan,s.initiator,{partner:s.partner});
+  stationFree(root,s.initiator,s.partner,s.shared.targetInstanceId)&&(s.shared.choiceId==='tv'?
+    validSharedTvPlan(root,{tvId:s.pairPlan.instanceId,places:s.pairPlan.places},s.initiator,{partner:s.partner})&&Object.values(s.pairPlan.places).every(p=>!p.seatId||addressedSeatFree(root,s.initiator,s.partner,p.seatId)):
+    validPairedHobbyPlan(root,s.pairPlan,s.initiator,{partner:s.partner}));
 }
 const reachable=(root,a,b,point)=>{
   if(!isWalkable(point.x,point.z,root.world)||
@@ -342,9 +356,17 @@ export function tickAddressedSocial(root,minutes){
       for(const id of ids)if(dist(actor(root,id).position,s.pairPlan.places[id])>=.25)stepTowards(root,id,s.pairPlan.places[id],minutes);
       return false;
     }
-    if(!liveAddressedPairedHobby(root)){cancelAddressedSocial(root);return false;}
+    const tv=s.shared.choiceId==='tv';
+    if(!(tv?liveAddressedTv(root):liveAddressedPairedHobby(root))){cancelAddressedSocial(root);return false;}
     const credited=Math.min(minutes,Math.max(0,duration(s)-s.elapsed));
-    if(credited>0&&!creditPairedHobbyMinutes(root,[s.initiator,s.partner],s.shared.choiceId,credited)){cancelAddressedSocial(root);return false;}
+    if(tv){
+      for(const id of [s.initiator,s.partner]){
+        const person=actor(root,id),efficiency=voluntaryMoodEfficiency(person,{type:'shared',mode:'leisure'});
+        person.needs.fun=Math.min(100,person.needs.fun+ACTIONS.tv.benefitPerMinute*efficiency*credited);
+        if(s.pairPlan.places[id].seatId)person.needs.energy=Math.min(100,person.needs.energy+NEED_DECAY_PER_MINUTE.energy*credited);
+        refreshMind(person,root.world);
+      }
+    }else if(credited>0&&!creditPairedHobbyMinutes(root,[s.initiator,s.partner],s.shared.choiceId,credited)){cancelAddressedSocial(root);return false;}
     s.elapsed+=credited;
     if(s.elapsed<duration(s))return false;
     return settleAddressedSocial(root,s,{type:'leisure.accepted',accepted:true,tag:LEISURE_CATALOG[s.shared.choiceId].tag,

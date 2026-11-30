@@ -7,7 +7,9 @@ import {furniturePoint} from './furniture-transform.js';
 import {findPath,isWalkable} from './navigation.js';
 import {tvSofaView} from './tv-seating.js';
 import {TV_APPROACH} from './tv-interaction.js';
-const ids=['alex','mira'];
+const legacyIds=['alex','mira'];
+const actor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
+const pairIds=(initiator,partner)=>[initiator,partner??(initiator==='alex'?'mira':'alex')];
 const magnitude=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const validPoint=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&
   Math.abs(p.x)<=4.65&&Math.abs(p.z)<=4.01;
@@ -21,15 +23,14 @@ const routeCost=(from,to,world)=>{
 /** Two independent sofa candidates plus physically separated standing places.
  * The plan is computed before the session starts and committed atomically.
  */
-export function planSharedTv(root,initiator,tvId){
-  if(!ids.includes(initiator)||!root?.world||typeof tvId!=='string')return null;
+export function planSharedTv(root,initiator,tvId,{partner=null,spotAvailable=()=>true,seatAvailable=()=>true}={}){
+  const ids=pairIds(initiator,partner);
+  if((partner===null&&!legacyIds.includes(initiator))||ids[0]===ids[1]||!root?.world||typeof tvId!=='string')return null;
   const world=root.world,items=world.furniture?.instances;
   if(!Array.isArray(items)||!items.some(i=>i.instanceId===tvId&&i.prefabId==='tv'&&i.location==='home'))
     return null;
-  const peer=initiator==='alex'?'mira':'alex',positions={
-    alex:root.position,mira:root.otherSim?.position
-  };
-  if(!validPoint(positions.alex)||!validPoint(positions.mira))return null;
+  const peer=ids[1],positions=Object.fromEntries(ids.map(id=>[id,actor(root,id)?.position]));
+  if(!ids.every(id=>validPoint(positions[id])))return null;
   const occupied=new Set();
   // Other ongoing object actions are ruled out by the normal social preflight.
   // Queued personal sofa actions still have the right to their named object.
@@ -39,13 +40,12 @@ export function planSharedTv(root,initiator,tvId){
         occupied.add(task.targetInstanceId||'home-sofa-1');
   const seats=[];
   for(const item of items){
-    if(item.prefabId!=='sofa'||item.location!=='home'||occupied.has(item.instanceId))continue;
+    if(item.prefabId!=='sofa'||item.location!=='home'||occupied.has(item.instanceId)||!seatAvailable(item.instanceId))continue;
     const view=tvSofaView(world,item.instanceId,tvId);
     const at=furnitureActionApproach(world,'sofa',item.instanceId);
     if(view&&at&&validPoint(at)){
       seats.push({seatId:item.instanceId,point:at,view,
-        alex:routeCost(positions.alex,at,world),
-        mira:routeCost(positions.mira,at,world)});
+        costs:Object.fromEntries(ids.map(id=>[id,routeCost(positions[id],at,world)]))});
     }
   }
   const sideOffsets=[
@@ -57,16 +57,16 @@ export function planSharedTv(root,initiator,tvId){
   const stands=sideOffsets.map(([dx,dz])=>
     furniturePoint(world,'tv',{x:TV_APPROACH.x+dx,z:TV_APPROACH.z+dz},tvId))
     .filter(point=>validPoint(point)&&isWalkable(point.x,point.z,world));
-  const candidates={alex:[],mira:[]};
+  const candidates=Object.fromEntries(ids.map(id=>[id,[]]));
   for(const id of ids){
     for(const seat of seats){
-      const cost=seat[id];
-      if(Number.isFinite(cost))candidates[id].push({seatId:seat.seatId,
+      const cost=seat.costs[id];
+      if(Number.isFinite(cost)&&spotAvailable(id,seat.point))candidates[id].push({seatId:seat.seatId,
         x:seat.point.x,z:seat.point.z,cost});
     }
     for(const point of stands){
       const cost=routeCost(positions[id],point,world);
-      if(Number.isFinite(cost))candidates[id].push({
+      if(Number.isFinite(cost)&&spotAvailable(id,point))candidates[id].push({
         seatId:null,x:point.x,z:point.z,cost:cost+2.2});
     }
     candidates[id].sort((a,b)=>a.cost-b.cost||
@@ -90,24 +90,26 @@ export function planSharedTv(root,initiator,tvId){
 /** Validate existing v1 save, not just presence of IDs: never fabricate a
  * seat or route on reload, nor collect a receipt from vanished furniture.
  */
-export function validSharedTvPlan(root,plan,initiator){
+export function validSharedTvPlan(root,plan,initiator,{partner=null,requireRoutes=true}={}){
+  const ids=pairIds(initiator,partner);
   if(!plan||typeof plan!=='object'||Array.isArray(plan)||
-    !ids.includes(initiator)||typeof plan.tvId!=='string')return false;
+    (partner===null&&!legacyIds.includes(initiator))||ids[0]===ids[1]||typeof plan.tvId!=='string')return false;
   const world=root?.world,items=world?.furniture?.instances;
   if(!Array.isArray(items)||!items.some(i=>i.prefabId==='tv'&&
     i.instanceId===plan.tvId&&i.location==='home'))return false;
-  const a=plan.places?.alex,b=plan.places?.mira;
+  if(Object.keys(plan.places||{}).length!==2)return false;
+  const a=plan.places?.[ids[0]],b=plan.places?.[ids[1]];
   if(!validPoint(a)||!validPoint(b)||magnitude(a,b)<.82)return false;
   if(a.seatId&&a.seatId===b.seatId)return false;
-  for(const [id,point] of [['alex',a],['mira',b]]){
-    const origin=id==='alex'?root.position:root.otherSim?.position;
+  for(const [id,point] of [[ids[0],a],[ids[1],b]]){
+    const origin=actor(root,id)?.position;
     if(!validPoint(origin))return false;
     if(point.seatId){
       if(typeof point.seatId!=='string'||!tvSofaView(world,point.seatId,plan.tvId))return false;
       const at=furnitureActionApproach(world,'sofa',point.seatId);
       if(!at||magnitude(at,point)>.08)return false;
     }else if(point.seatId!==null||!isWalkable(point.x,point.z,world))return false;
-    if(!findPath(origin,point,world))return false;
+    if(requireRoutes&&!findPath(origin,point,world))return false;
   }
   return true;
 }
@@ -120,4 +122,12 @@ export function liveSharedTv(root){
     shared.choiceId==='tv'&&shared.tvConsent===true&&
     shared.tvPlan?.places?.alex&&shared.tvPlan?.places?.mira
       ?shared.tvPlan:null;
+}
+
+/** Only a real, accepted addressed viewing session can activate the screen. */
+export function liveAddressedTv(root){
+ const s=root?.additionalSocial,p=s?.pairPlan;
+ if(s?.phase!=='using'||s.shared?.mode!=='leisure'||s.shared.choiceId!=='tv'||p?.choiceId!=='tv'||p.instanceId!==s.shared.targetInstanceId)return null;
+ const plan={tvId:p.instanceId,places:p.places};
+ return validSharedTvPlan(root,plan,s.initiator,{partner:s.partner,requireRoutes:false})&&[s.initiator,s.partner].every(id=>magnitude(actor(root,id).position,p.places[id])<.35)?plan:null;
 }

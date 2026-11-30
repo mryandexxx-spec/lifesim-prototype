@@ -98,6 +98,6 @@ test('BOOK-R1 iPhone selector and Pages use the real catalog, no alternate save 
  assert.match(html,/reading-content-select/);
  assert.match(html,/h5c-book-r1/);
  assert.match(html,/game.js\?v=1\.2u[^"]*book-r1-20261121/);
- assert.match(source('../.github/workflows/pages.yml'),/cp src\/hobby-reading\.js site\/src\//);
+ assert.match(source('../.github/workflows/pages.yml'),/^\s*cp (?:src\/[^\s]+ )*src\/hobby-reading\.js (?:src\/[^\s]+ )*site\/src\/\s*$/m);
  assert.equal(readingBookMinLevel(READING_ADVANCED_CONTENT_ID),3);
 });
