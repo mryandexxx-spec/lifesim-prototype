@@ -40,3 +40,16 @@ test('Safari startup has bounded SW registration and optional model loading',()=
  assert.match(html,/Повторить загрузку/);
  assert.match(html,/game\.js\?v=1\.2u/);
 });
+
+test('CAS deferred G2 imports are explicitly published, not just present in the checkout',()=>{
+ const workflow=read('.github/workflows/pages.yml');
+ const stage=read('scripts/stage-cas-runtime.py');
+ for(const name of ['a5-g2-phase.mjs','a5-g2-marker.mjs']){
+  assert.ok(stage.includes('../src/'+name),'staged runtime dependency '+name);
+  assert.match(workflow,new RegExp('cp [^\\n]*src/'+name.replace('.','\\.')+'[^\\n]*site/src/'));
+ }
+ assert.ok(workflow.includes('scripts/cas-pages-layout.py --verify site'));
+ const ci=read('.github/workflows/ci-targeted.yml'),world=read('.github/workflows/cas-a5-world.yml');
+ assert.ok(ci.includes('scripts/cas-pages-layout.py --qa site')&&ci.includes('--directory site --bind 127.0.0.1 >/tmp/cas-http.log'));
+ assert.ok(world.includes('scripts/cas-pages-layout.py --qa site'));
+});
