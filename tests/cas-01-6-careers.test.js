@@ -9,6 +9,7 @@ import {residentWorkStatus,residentAwayAtWork,skipCareerShift} from '../src/care
 import {enqueueAction,pendingActions} from '../src/action-queue.js';
 import {careerResidentIds} from '../src/career-state.js';
 import {recordFinanceChange} from '../src/finance-ledger.js';
+import {shiftSummaryForEvent,createShiftSummaryQueue} from '../src/career-shift-summary-ui.js';
 
 const copy=x=>JSON.parse(JSON.stringify(x));
 const extra=(id,name)=>{
@@ -181,4 +182,37 @@ test('CAS-01.6 rejected unsaved actor cannot forge a financial salary transactio
     {kind:'salary',sourceId:'fake',actorId:'resident_99',receiptId:'salary:fake',atGameMinute:root.minutes});
   assert.equal(result.ok,false);
   assert.deepEqual(root.financialHistory,before);
+});
+
+
+test('CAS career summaries use each real simultaneous salary, identity and stable queue key',()=>{
+  const root=household();
+  employ(root,'resident_3','business-center');employ(root,'resident_4','business-center');
+  const shift=nextShift(root,'resident_3');
+  root.minutes=shift.start-5;root.otherSim.minutes=root.minutes;
+  const events=tickHousehold(root,shift.end-root.minutes).filter(e=>e.type==='salary');
+  assert.equal(events.length,2);
+  const snapshot=JSON.stringify(root),queue=createShiftSummaryQueue();
+  for(const [id,name] of [['resident_3','Вера'],['resident_4','Игорь']]){
+    const event=events.find(e=>e.residentId===id);
+    assert.ok(event);
+    const view=shiftSummaryForEvent(root,event);
+    assert.equal(view?.name,name);assert.equal(view.residentId,id);
+    assert.equal(view.salary,root.careerSystem.byResident[id].lastShift.salary);
+    assert.ok(view.key.startsWith(id+':'));assert.ok(queue.add(view));
+    assert.equal(queue.add(view),false);
+    assert.deepEqual(shiftSummaryForEvent(loadHousehold(copy(root)),event),view);
+  }
+  assert.equal(queue.count(),2);assert.notEqual(queue.take().residentId,queue.take().residentId);
+  assert.equal(JSON.stringify(root),snapshot);
+});
+
+test('CAS dismissal view identifies a present resident without a live contract and excludes unknown or remote identities',()=>{
+  const root=household({remote:true});
+  const event={type:'dismissed',residentId:'resident_3',termination:{employmentId:'e1',careerId:'editorial',risk:12,retryAt:4320}};
+  const snapshot=JSON.stringify(root),view=shiftSummaryForEvent(root,event);
+  assert.equal(view?.name,'Вера');assert.equal(view.dismissed,true);assert.equal(view.salary,0);
+  assert.equal(shiftSummaryForEvent(root,{...event,residentId:'resident_4'}),null);
+  assert.equal(shiftSummaryForEvent(root,{...event,residentId:'resident_99'}),null);
+  assert.equal(JSON.stringify(root),snapshot);
 });

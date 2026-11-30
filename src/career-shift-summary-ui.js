@@ -4,8 +4,15 @@ import {careerRankForContract} from './career-specializations.js';
 import {clockAt} from './career-work.js';
 import {MEMORY_TEXT} from './psychology.js';
 import {workLoadLabel} from './career-worklife.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
 
 const NAMES={alex:'Алекс',mira:'Мира'};
+function summaryName(root,id){
+  if(!root||!residentIdsForSimulation(root).includes(id))return null;
+  if(Object.hasOwn(NAMES,id))return NAMES[id];
+  const name=root.population?.residentsById?.[id]?.identity?.firstName;
+  return typeof name==='string'&&name.trim()?name:null;
+}
 const signed=n=>(n>0?'+':'')+n;
 const duration=minutes=>{
   const n=Math.max(0,Math.floor(minutes||0)),h=Math.floor(n/60),m=n%60;
@@ -14,10 +21,12 @@ const duration=minutes=>{
 
 /** Immutable view model, built from the already settled canonical contract. */
 export function shiftSummaryForEvent(root,event){
-  if(event?.type==='dismissed'&&event?.termination&&NAMES[event.residentId]){
+  const name=summaryName(root,event?.residentId);
+  if(!name)return null;
+  if(event?.type==='dismissed'&&event?.termination){
     const ended=event.termination;
     return Object.freeze({key:event.residentId+':'+ended.employmentId+':dismissed',
-      residentId:event.residentId,name:NAMES[event.residentId],
+      residentId:event.residentId,name,
       career:careerDefinition(ended.careerId)?.title||'Работа',
       role:ended.role||'Сотрудник',dismissed:true,missed:false,
       risk:ended.risk,retryAt:ended.retryAt,
@@ -25,7 +34,7 @@ export function shiftSummaryForEvent(root,event){
       lateMinutes:0,performance:0,performanceDelta:null,
       detail:event.text||''});
   }
-  if(!root||!event||!['salary','missed'].includes(event.type)||!NAMES[event.residentId])return null;
+  if(!['salary','missed'].includes(event.type))return null;
   const contract=root.careerSystem?.byResident?.[event.residentId];
   const last=contract?.lastShift;
   if(!last||!last.id||!['worked','missed'].includes(last.outcome))return null;
@@ -35,7 +44,7 @@ export function shiftSummaryForEvent(root,event){
   return Object.freeze({
     key:event.residentId+':'+last.id,
     residentId:event.residentId,
-    name:NAMES[event.residentId],
+    name,
     career:career?.title||'Работа',
     role:careerRankForContract(contract)?.title||'Сотрудник',
     missed:last.outcome==='missed',
