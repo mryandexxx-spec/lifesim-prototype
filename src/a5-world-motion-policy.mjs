@@ -5,6 +5,7 @@
 import {readingStage,readingSeatId} from './reading-journey.js';
 import {wateringFrame} from './outdoor-character-motion.js';
 import {poolSwimVisualFrame} from './pool-swim-visual.js';
+import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_LISTEN_ACTIVITY_ID,musicMovementFrame} from './music-movement.js';
 export const A5_MOTION_CLIPS=Object.freeze({
  idle:'Toyxyz_Idle_relaxed',walk:'Toyxyz_Walk_forwards',
@@ -19,7 +20,7 @@ const facing=(root,actor,target)=>yaw(actor?.position,root?.world?.furniture?.in
 const carryKind=a=>a?.phase==='walking'?
  a.id==='hobby'&&['toSeat','returnShelf'].includes(readingStage(a))?'book':
  a.id==='dining'&&a.diningStage==='toSeat'?'meal':
- a.id==='cook'&&a.cookStage==='toFridgeStore'||a.id==='grill'&&a.grillStage==='toFridgeStore'?'meal':null:null;
+ a.id==='cook'&&['toPrep','toStove','toFridgeStore'].includes(a.cookStage)||a.id==='grill'&&a.grillStage==='toFridgeStore'?'meal':null:null;
 export function a5WorldMotion(root,id,actor){
  if(!actor)return null;
  const a=actor.action,carry=carryKind(a);
@@ -30,6 +31,8 @@ export function a5WorldMotion(root,id,actor){
  const reading=readingStage(a);
  if(readingSeatId(a)&&['sitting','opening','reading','closing','standing'].includes(reading))
   return {clip:A5_MOTION_CLIPS.idle,special:{kind:'reading',frame:{active:true,stage:reading,elapsed:a.elapsed??0,stepElapsed:a.readingStepElapsed??0}}};
+ const kitchen=kitchenMotionFrame(root?.world,actor);
+ if(kitchen)return {clip:A5_MOTION_CLIPS.idle,yaw:kitchen.yaw,special:kitchen};
  if(carry)return {clip:A5_MOTION_CLIPS.carry,prop:carry,locomotion:true};
  if(a){
   if(a.phase!=='using')return null;

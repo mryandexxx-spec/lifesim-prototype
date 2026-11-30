@@ -71,7 +71,7 @@ def phase_runtime(stage):
    }catch(e){row.specialError=String(e);a.specialAdapter?.clear();a.wrapper.enabled=false;for(const n of row.fallback)n.enabled=true;}
   }
   if(!show)return;
-  if(row.contact&&a.seatAdapter){if(special?.kind==='reading')applySpecial();return;}''')
+  if(row.contact&&a.seatAdapter){if(['reading','meal'].includes(special?.kind))applySpecial();return;}''')
  runtime=replace_exact(runtime,"  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}",'''  if(special){
    const layer=a.model.anim.baseLayer;
    if(!a.specialClock||layer.activeState!==A5_MOTION_CLIPS.idle){layer.play(A5_MOTION_CLIPS.idle);a.specialClock=true;}

@@ -21,6 +21,9 @@ import {outdoorCellAt} from '../src/lot-surface.js';
 import {previewOutdoorFeatureEdit,commitOutdoorFeatureEdit} from '../src/outdoor-proposals.js';
 import {gardenApproach} from '../src/gardening.js';
 import {poolSwimVisualFrame} from '../src/pool-swim-visual.js';
+import {grillApproach} from '../src/grill-r1.js';
+import {diningSeatApproach} from '../src/dining.js';
+import {finishKitchenRecipe,kitchenRecipe} from '../src/kitchen.js';
 const check=(v,m)=>{if(!v)throw Error(m)};
 const copy=x=>JSON.parse(JSON.stringify(x));
 let root=newHousehold('2026-11-21');root.autonomy.enabled=false;root.otherSim.autonomy.enabled=false;
@@ -111,6 +114,34 @@ check(movement,'no native reachable move fixture');
   for(let i=0;i<100&&a.action?.stage!=='swimming';i++)tickHousehold(x,1);
   check(a.action?.stage==='swimming'&&poolSwimVisualFrame(x.world,a.action),'native swim');
   tickHousehold(x,5);check(a5WorldMotion(x,dancer,a)?.special?.kind==='swim','native swim overlay');
-  motions={standing,carry,reading,watering,swimming:copy(x),dancer,speaker};
+  const swimming=copy(x),food={};
+  const homeKitchen=()=>{const r=loadHousehold(copy(world));r.world.furniture.instances.push(
+   {instanceId:'shop-prep-901',prefabId:'prep',itemDefinitionId:'prep.oak',x:9.2,z:1.5,yaw:0,location:'home'},
+   {instanceId:'shop-stove-902',prefabId:'stove',itemDefinitionId:'stove.copper',x:11.3,z:1.5,yaw:0,location:'home'},
+   {instanceId:'shop-sink-903',prefabId:'sink',itemDefinitionId:'sink.farm',x:13,z:1.5,yaw:0,location:'home'},
+   {instanceId:'shop-diningtable-904',prefabId:'diningtable',itemDefinitionId:'diningtable.farm',x:6.8,z:-1.5,yaw:0,location:'home'},
+   {instanceId:'shop-chair-905',prefabId:'chair',itemDefinitionId:'chair.loft',x:6.8,z:.75,yaw:0,location:'home'});
+   return r;};
+  const at=(r,goal)=>{check(goal&&residentCollisionFree(r,dancer,goal),'qualified kitchen stage approach');getActor(r,dancer).position={...goal};};
+  const save=(r,kind)=>{const native=getActor(r,dancer);check(a5WorldMotion(r,dancer,native)?.special?.kind===kind,'native '+kind);food[kind]=copy(r);};
+  x=homeKitchen();a=getActor(x,dancer);at(x,furnitureActionApproach(x.world,'fridge'));
+  check(enqueueAction(x.actionQueues,dancer,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}),'cook queue');
+  tickHousehold(x,.1);tickHousehold(x,.1);tickHousehold(x,2.7);save(x,'fridge');
+  tickHousehold(x,5);at(x,furnitureActionApproach(x.world,'prep',a.action.prepInstanceId));tickHousehold(x,.1);tickHousehold(x,2);save(x,'prep');
+  tickHousehold(x,8);at(x,furnitureActionApproach(x.world,'cook','shop-stove-902'));tickHousehold(x,.1);tickHousehold(x,3);save(x,'cook');
+  x=homeKitchen();x.kitchen.dirtyDishes=7;at(x,furnitureActionApproach(x.world,'wash','shop-sink-903'));
+  check(enqueueAction(x.actionQueues,dancer,{type:'object',actionId:'wash',targetInstanceId:'shop-sink-903'}),'wash queue');
+  tickHousehold(x,.1);tickHousehold(x,.1);tickHousehold(x,2);save(x,'wash');
+  x=homeKitchen();check(finishKitchenRecipe(x.kitchen,'cook.soup',0),'prepared meal');at(x,furnitureActionApproach(x.world,'fridge'));
+  check(enqueueAction(x.actionQueues,dancer,{type:'object',actionId:'dining',autoTable:true,recipeId:'cook.soup'}),'meal queue');
+  tickHousehold(x,.1);tickHousehold(x,.1);tickHousehold(x,10);
+  at(x,diningSeatApproach(x.world,'shop-diningtable-904','shop-chair-905'));tickHousehold(x,.1);tickHousehold(x,3);save(x,'meal');
+  x=loadHousehold(copy(world));
+  const g=previewOutdoorFeatureEdit(x,{operation:'place',itemId:'garden.grill',pose:{x:19,z:8,yaw:0}});
+  check(g.ok,g.reason);const gr=commitOutdoorFeatureEdit(x,g);check(gr.ok,gr.reason);x=gr.root;
+  const grill=x.world.outdoors.features.find(o=>o.itemId==='garden.grill').instanceId;at(x,grillApproach(x.world,grill));
+  check(enqueueAction(x.actionQueues,dancer,{type:'grill',instanceId:grill,recipeId:'grill.vegetables'}),'grill queue');
+  tickHousehold(x,.1);tickHousehold(x,.1);tickHousehold(x,3);save(x,'grill');
+  motions={standing,carry,reading,watering,swimming,food,dancer,speaker};
  }
  writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,ids,profiles,movement,motions}));
