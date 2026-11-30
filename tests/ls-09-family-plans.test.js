@@ -161,10 +161,12 @@ function startFamilyShared(r,activity,choice,plan){
  assert.ok(startSharedSocial(r,'alex',plan.places.alex,'leisure',choice,false,plan));for(const id of ['alex','mira'])getActor(r,id).position={x:plan.places[id].x,z:plan.places[id].z};assert.ok(arriveSocial(r));assert.equal(r.familyPlans.plans[0].status,'running');return p;
 }
 test('C4C native paired music establishes specific evidence and fulfills exact music plan',()=>{
- const r=realHousehold(2);readyPair(r,'alex','mira');const plan=planPairedHobby(r,'alex','music');startFamilyShared(r,'music','music',plan);for(let i=0;i<8;i++)tickHousehold(r,4);
+ const r=realHousehold(2);readyPair(r,'alex','mira');const ctx={residents:[r.position,r.otherSim.position]};const first=findMarketPlacement(r.world.furniture,r.shop,'music.starter',ctx);const poses=[first,...[6.4,8.4,10.5,12.2,0,-1.5,2.8].flatMap(x=>[-2.3,0,2.3,3.5].flatMap(z=>[0,90,180,270].map(yaw=>({x,z,yaw}))))].filter(Boolean);let plan=null;for(const pose of poses){const tx=buyMarketItem(r.world.furniture,r.shop,'music.starter',pose,ctx);if(!tx.ok)continue;const trial={...r,world:{...r.world,furniture:tx.world},shop:tx.shop};const candidate=planPairedHobby(trial,'alex','music',tx.instanceId);if(candidate){r.world.furniture=tx.world;r.shop=tx.shop;plan=candidate;break;}}assert.ok(plan,'legal purchase with two actual reachable positions');startFamilyShared(r,'music','music',plan);for(let i=0;i<8;i++)tickHousehold(r,4);
  assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.equal(r.familyPlans.traditions[0].activity,'music');assert.deepEqual(loadHousehold(clone(r)).familyPlans,r.familyPlans);
 });
 test('C4C actual live match versus ordinary TV: only native sports memory fulfills sport plan',()=>{
  for(const live of [true,false]){const r=realHousehold(2);readyPair(r,'alex','mira');const match=sportsFixtures(r.sportsWorld)[0];r.minutes=live?match.kickoff+7:Math.max(0,match.kickoff-100);r.otherSim.minutes=r.minutes;const plan=planSharedTv(r,'alex','home-tv-1');startFamilyShared(r,'sports','tv',plan);for(let i=0;i<8;i++)tickHousehold(r,4);
  assert.equal(r.familyPlans.history[0].status,live?'fulfilled':'cancelled');assert.equal(r.familyPlans.traditions[0].activity,live?'sports':'leisure');}
 });
+
+import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
