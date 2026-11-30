@@ -6,6 +6,7 @@ import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {createMeshyReadingController} from './meshy-reading-runtime.js';
 import {createMeshyFridgeController} from './meshy-fridge-runtime.js';
 import {createKitchenOverlay} from './a5-kitchen-motion.mjs';
+import {createMeshyBedController} from './meshy-bed-runtime.js';
 export const A5_SPECIAL_BONES=Object.freeze({
  ...Object.fromEntries(['Left','Right'].flatMap((side,i)=>{
   const suffix=i?'R':'L';
@@ -20,7 +21,7 @@ export function createA5SpecialMotion(pc,a){
   getWorldTransform:()=>a.model.getWorldTransform(),parent:a.wrapper};
  const selected=Object.values(A5_SPECIAL_BONES).map(n=>names.get(n));
  if(selected.some(b=>!b?.getPosition||!b?.getLocalRotation))throw Error('CAS special semantic bone map');
- let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,info=null;
+ let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,bed=null,info=null;
  const pose=()=>selected.flatMap(b=>b.getLocalRotation().toArray());
  const find=name=>a.wrapper.findByName(name);
  function clear(){
@@ -32,7 +33,11 @@ export function createA5SpecialMotion(pc,a){
   let prop=null,kind=s.kind,targetError=null,leftError=null;
   if(kind!=='fridge')fridge?.setFrame(null);
   if(!['prep','cook','grill','wash','meal'].includes(kind))kitchen?.clear();
-  if(kind==='water'||kind==='swim'){
+  if(kind==='bed'){
+   outdoor?.setFrame(null);reading?.setFrame(null);
+   if(!bed){bed=createMeshyBedController({pc,model});if(!bed.ready)throw Error('CAS bed adapter unavailable');}
+   bed.setFrame(s.frame,false);bed.apply();
+  }else if(kind==='water'||kind==='swim'){
    reading?.setFrame(null);
    if(!outdoor){outdoor=createOutdoorMotion({pc,model,avatar:a.wrapper});if(!outdoor)throw Error('CAS outdoor adapter unavailable');}
    outdoor.setFrame(s.frame);outdoor.apply();
