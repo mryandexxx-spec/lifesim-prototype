@@ -24,7 +24,8 @@ import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATAL
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {resolveActionFurniture} from './furniture-catalog.js';
 import {planSharedTv,validSharedTvPlan,liveAddressedTv} from './tv-together.js';
-import {ACTIONS,NEED_DECAY_PER_MINUTE} from './simulation.js';
+import {ACTIONS} from './simulation.js';
+import {NEED_DECAY_PER_MINUTE} from './need-balance.js';
 import {planPairedHobby,validPairedHobbyPlan,liveAddressedPairedHobby,creditPairedHobbyMinutes} from './paired-hobby.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
