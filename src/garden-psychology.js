@@ -2,7 +2,7 @@
  * Every event is emitted only after a real physical garden completion.
  */
 import {validOutdoorId} from './outdoor-catalog.js';
-import {gardenFeature,gardenView,gardenApproach,gardenRequestStillValid,gardenBusy,gardenResident} from './gardening.js';
+import {gardenFeature,gardenView,gardenApproach,gardenRequestStillValid,gardenBusy,gardenResident,gardenHouseholdActors} from './gardening.js';
 import {selectWish,refreshMind} from './psychology.js';
 import {feelMemory} from './emotion-engine.js';
 
@@ -70,12 +70,12 @@ const targeted=w=>w&&Object.hasOwn(GARDEN_WISHES,w.id)&&
 
 export function gardenWishEligible(root,id,w){
   const actor=resident(root,id);
-  if(!actor||!PEOPLE.includes(id)||!targeted(w)||!root?.world?.outdoors||
+  if(!actor||!targeted(w)||!root?.world?.outdoors||
     !gardenFeature(root.world,w.targetInstanceId)||
     !validAt(w.plantedAt,root.minutes))return false;
   const view=gardenView(root.world.outdoors,w.targetInstanceId,root.minutes);
   if(!view||view.plantedAt!==w.plantedAt)return false;
-  const prior=ledger(root,id).plots.find(x=>
+  const prior=root.gardenMilestones?.byResident?.[id]?.plots?.find(x=>
     x.instanceId===w.targetInstanceId&&x.plantedAt===view.plantedAt);
   if(w.id==='garden.care')return !view.mature&&view.waterRemaining<=360&&
     gardenRequestStillValid(root,id,w.targetInstanceId,'water');
@@ -91,9 +91,10 @@ function ordinary(actor,now){
 export function refreshGardenWishes(root){
   if(!root?.world?.outdoors||!Number.isFinite(root.minutes))return;
   const now=root.minutes;
-  for(const id of PEOPLE){
-    const actor=resident(root,id),data=ledger(root,id),wish=actor?.mind?.wish;
+  for(const [id,actor] of gardenHouseholdActors(root)){
+    const wish=actor?.mind?.wish;
     if(!actor||!wish)continue;
+    const data=ledger(root,id);
     if(Object.hasOwn(GARDEN_WISHES,wish.id)){
       if(wish.until<=now||!gardenWishEligible(root,id,wish)){
         ordinary(actor,now);refreshMind(actor,root.world);

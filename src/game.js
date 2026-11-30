@@ -2854,7 +2854,7 @@ function renderCasDetails(force=false){
  const blockedTasks=blockedActions(game.actionQueues,id);
  const currentActor=getActor(game,id);
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
-   pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
+   pending,blockedTasks,currentActor?.event,currentActor?.mind?.wish,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
    game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial?.seq,game.additionalSocial?.phase,game.additionalSocial?.actionId,game.additionalSocial?.shared,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
@@ -2892,6 +2892,17 @@ function renderCasDetails(force=false){
  const blocked=row.away||buildMode||furnishMode||outdoorMode;
  const unavailableReason=row.away?'Житель сейчас на работе':
    'Закрой режим редактирования участка';
+ const gardenWish=currentActor?.mind?.wish;
+ if(gardenWish?.id?.startsWith('garden.')){
+   const command=gardenWishCommand(game,id);
+   add('Хочет: '+(WISHES[gardenWish.id]?.label||'Уход за растением'),()=>{
+     if(activeHudResident()!==id||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
+     const live=gardenWishCommand(game,id);
+     if(!live||live.instanceId!==command?.instanceId||live.actionId!==command?.actionId||
+       getActor(game,id)?.mind?.wish?.plantedAt!==gardenWish.plantedAt){renderCasDetails(true);return;}
+     if(scheduleCommand(live,id))renderCasDetails(true);
+   },blocked||!command,blocked?unavailableReason:'Растение недоступно');
+ }
  for(const [actionId,label] of CAS_ACTIONS){
    const item=resolveActionFurniture(game.world,actionId);
    const noDishes=actionId==='wash'&&!(game.kitchen?.dirtyDishes>0);
