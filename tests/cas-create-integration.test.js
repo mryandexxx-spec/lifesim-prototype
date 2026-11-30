@@ -63,3 +63,14 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
  h.flags.open=true;assert.equal(h.active(),false);assert.equal(h.game.paused,false);
  h.flags.open=false;assert.equal(h.active(),true);h.game.paused=true;assert.equal(h.active(),false);
 });
+
+// The production editor is cache-versioned and owns cancellation/progress;
+// the live game keeps its existing persistence and modal frame gate.
+test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
+ const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
+ const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=iphone-recovery-2'/);
+ assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
+ assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
+ assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('cacheDeadline(cacheRead(key),2500)')&&staged.includes('editor-glb-budget.json'));
+});
