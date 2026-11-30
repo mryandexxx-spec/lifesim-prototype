@@ -1,5 +1,5 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
-import gzip, hashlib, json, pathlib, re, stat, sys, tempfile, urllib.request, zipfile
+import gzip, hashlib, json, pathlib, re, stat, struct, sys, tempfile, urllib.request, zipfile
 P=pathlib.Path
 URL='https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip'
 DIGEST='26ac90b30c690e31baf1dcf2b252d19b1527c99fbf9f8a479beb2ae3e8d8c5e8'
@@ -83,6 +83,89 @@ def phase_runtime(stage):
   if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}''')
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
+
+def compact_editor_donor(raw):
+ # Losslessly keep only the actual donor draws used by attach(): hair, brow,
+ # lashes. Preserve node transforms, skin joints and every retained accessor,
+ # including sparse morphs. No quantization or changes to vertex values.
+ require(raw[:4]==b'glTF','donor GLB')
+ magic,version,length=struct.unpack_from('<III',raw)
+ require(version==2 and length==len(raw),'donor header')
+ jlen,jtype=struct.unpack_from('<II',raw,12)
+ require(jtype==0x4e4f534a,'donor JSON')
+ j=json.loads(raw[20:20+jlen])
+ pos=20+jlen;blen,btype=struct.unpack_from('<II',raw,pos)
+ require(btype==0x004e4942 and pos+8+blen==len(raw),'donor BIN')
+ binary=raw[pos+8:]
+ require(len(j['buffers'])==1 and not j['buffers'][0].get('uri'),'single internal buffer')
+ # Conservative: compressed/extension-specific accessor or view references
+ # require a separate qualification, not an unsafe generic rewrite.
+ if any(not x.startswith(('KHR_materials_','KHR_texture_transform')) for x in j.get('extensionsUsed',[])):return raw,0
+ meshes=j.get('meshes',[]);materials=j.get('materials',[])
+ def hidden(mesh):
+  return all(materials[p['material']].get('name') in ('skin','eyes') for p in mesh['primitives'] if 'material' in p) and all('material' in p for p in mesh['primitives'])
+ removed={i for i,m in enumerate(meshes) if hidden(m)}
+ if not removed:return raw,0
+ keep=[i for i in range(len(meshes)) if i not in removed];remap={n:i for i,n in enumerate(keep)}
+ for node in j['nodes']:
+  if node.get('mesh') in removed:
+   node.pop('mesh');node.pop('skin',None);node.pop('weights',None)
+  elif 'mesh' in node:node['mesh']=remap[node['mesh']]
+ j['meshes']=[meshes[i] for i in keep]
+ # Prune discarded materials and their exclusive embedded textures/images.
+ def texture_infos(obj):
+  if isinstance(obj,dict):
+   for k,v in obj.items():
+    if k.endswith('Texture') and isinstance(v,dict) and isinstance(v.get('index'),int):yield v
+    else:yield from texture_infos(v)
+  elif isinstance(obj,list):
+   for v in obj:yield from texture_infos(v)
+ primitives=[p for m in j['meshes'] for p in m['primitives']]
+ mat_ids=sorted({p['material'] for p in primitives if 'material' in p})
+ mat_map={n:i for i,n in enumerate(mat_ids)}
+ j['materials']=[materials[i] for i in mat_ids]
+ for p in primitives:
+  if 'material' in p:p['material']=mat_map[p['material']]
+ infos=list(texture_infos(j['materials']))
+ tex_ids=sorted({v['index'] for v in infos});tex_map={n:i for i,n in enumerate(tex_ids)}
+ old_tex=j.get('textures',[]);j['textures']=[old_tex[i] for i in tex_ids]
+ for v in infos:v['index']=tex_map[v['index']]
+ img_ids=sorted({t['source'] for t in j['textures'] if 'source' in t});img_map={n:i for i,n in enumerate(img_ids)}
+ old_img=j.get('images',[]);j['images']=[old_img[i] for i in img_ids]
+ for t in j['textures']:
+  if 'source' in t:t['source']=img_map[t['source']]
+ # All retained accessor references are core glTF, with morph targets and skins.
+ refs=[]
+ for p in primitives:
+  if 'indices' in p:refs.append((p,'indices'))
+  refs.extend((p['attributes'],k) for k in p['attributes'])
+  for target in p.get('targets',[]):refs.extend((target,k) for k in target)
+ for skin in j.get('skins',[]):
+  if 'inverseBindMatrices' in skin:refs.append((skin,'inverseBindMatrices'))
+ for anim in j.get('animations',[]):
+  for sampler in anim['samplers']:refs.extend((sampler,k) for k in ('input','output'))
+ ids=sorted({obj[k] for obj,k in refs});amap={n:i for i,n in enumerate(ids)}
+ old_access=j['accessors'];j['accessors']=[old_access[i] for i in ids]
+ for obj,k in refs:obj[k]=amap[obj[k]]
+ views=[]
+ for a in j['accessors']:
+  if 'bufferView' in a:views.append(a)
+  if 'sparse' in a:views.extend([a['sparse']['indices'],a['sparse']['values']])
+ views.extend(i for i in j['images'] if 'bufferView' in i)
+ ids=sorted({obj['bufferView'] for obj in views});vmap={n:i for i,n in enumerate(ids)}
+ old_views=j['bufferViews'];new_bin=bytearray();new_views=[]
+ for i in ids:
+  v=old_views[i].copy();off=v.get('byteOffset',0);size=v['byteLength']
+  require(v['buffer']==0 and off+size<=len(binary),'retained donor view')
+  new_bin.extend(b'\0'*((-len(new_bin))%4));v['byteOffset']=len(new_bin);new_bin.extend(binary[off:off+size]);new_views.append(v)
+  require(new_bin[v['byteOffset']:v['byteOffset']+size]==binary[off:off+size],'retained bytes parity')
+ for obj in views:obj['bufferView']=vmap[obj['bufferView']]
+ j['bufferViews']=new_views;j['buffers'][0]['byteLength']=len(new_bin)
+ new_bin.extend(b'\0'*((-len(new_bin))%4))
+ js=json.dumps(j,separators=(',',':'),ensure_ascii=False).encode();js+=b' '*((-len(js))%4)
+ out=struct.pack('<III',magic,2,12+8+len(js)+8+len(new_bin))+struct.pack('<II',len(js),jtype)+js+struct.pack('<II',len(new_bin),btype)+new_bin
+ return (out,len(removed)) if len(out)<len(raw) else (raw,0)
+
 def editor_runtime(stage,files):
  # Preserve all pinned bytes. Generate a separate production-editor entry
  # and modules after verification, just like the existing G2 derivatives.
@@ -93,6 +176,18 @@ def editor_runtime(stage,files):
   for old,new in mapping.items():
    source=source.replace("'./"+old+"'","'./"+new+"'").replace('"./'+old+'"','"./'+new+'"')
   if n=='browser_lab.mjs':
+   # Resolve the selected semantic profile, never an array position.
+   old="await clear();actors.push(await create(specs[sex==='male'?0:1],0));"
+   require(source.count(old)==1,'editor semantic profile anchor')
+   source=source.replace(old,"await clear();const hair=sex==='male'?'short02':'ponytail01';const p=profiles.find(p=>p.sex===sex&&p.hair===hair);check(p,'requested profile');const spec=specs.find(s=>s[0]===p.name);check(spec,'requested spec');actors.push(await create([spec[0],null,spec[2],null],0));")
+   old="if(p.hat){"
+   require(source.count(old)==1,'lazy hat anchor')
+   source=source.replace(old,"if(p.hat&&(selected?selected.slots.headwear:color)){")
+   old="(r.slots.beard?.model||'viking')"
+   require(source.count(old)==1,'lazy facial anchor')
+   source=source.replace(old,"(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
+   source=source.replace("fetch('./profiles.json')","fetch('./editor-profiles.json')")
+   source=source.replace("},45000);","},240000);")
    source,count=re.subn(r"(new Worker\(['\"]\./editor-body-worker\.mjs['\"])",r"\1+location.search",source)
    require(count==1,'editor worker session wiring')
   (stage/mapping[n]).write_text(source)
@@ -109,23 +204,43 @@ def editor_runtime(stage,files):
  # extra derived bytes. Never change authored GLB geometry or original hashes.
  match=re.search(r'const transport=(\{[^\n]*\});',s)
  require(match is not None,'transport map')
- transport=json.loads(match.group(1));audit=[]
+ transport=json.loads(match.group(1));audit=[];derived={}
+ profiles=json.loads((stage/'profiles.json').read_text())
+ for profile in profiles:
+  n='models/'+profile['name']+'-base.glb'
+  if n not in files:continue
+  raw=(stage/n).read_bytes();optimized,removed=compact_editor_donor(raw)
+  if not removed:continue
+  name=n.replace('.glb','.editor.glb');(stage/name).write_bytes(optimized)
+  receipt={'bytes':len(optimized),'sha256':sha(optimized)};derived[n]={'path':name,**receipt,'removedMeshes':removed}
+  profile['base']={**profile['base'],**receipt}
+  packed=gzip.compress(optimized,compresslevel=6,mtime=0);wire=name+'.casgz';(stage/wire).write_bytes(packed)
+  transport[n]={'path':wire,'bytes':len(packed),'sha256':sha(packed)}
+ (stage/'editor-profiles.json').write_text(json.dumps(profiles,separators=(',',':')))
+ require(derived,'no donor geometry reduction')
+ assets_match=re.search(r'const assets=(\{[^\n]*\});',s)
+ require(assets_match is not None,'asset map');asset_map=json.loads(assets_match.group(1))
+ for n,m in derived.items():asset_map[n]={'bytes':m['bytes'],'sha256':m['sha256']}
+ s=s[:assets_match.start(1)]+json.dumps(asset_map,separators=(',',':'))+s[assets_match.end(1):]
+ match=re.search(r'const transport=(\{[^\n]*\});',s)
  glbs=sorted((n for n in files if n.endswith('.glb')),key=lambda n:files[n]['bytes'],reverse=True)
  for i,n in enumerate(glbs):
-  size=files[n]['bytes'];previous=transport.get(n,{}).get('bytes',size);wire=previous
-  if i<4 and size>=65536:
+  size=files[n]['bytes'];original_wire=(stage/(n+'.casgz')).stat().st_size if (stage/(n+'.casgz')).exists() else size;previous=original_wire;wire=transport.get(n,{}).get('bytes',size)
+  if i<4 and size>=65536 and n not in derived:
    raw=(stage/n).read_bytes();packed=gzip.compress(raw,compresslevel=9,mtime=0)
    if previous-len(packed)>=max(65536,previous*.02):
     require(gzip.decompress(packed)==raw,'editor GLB lossless')
     path=n+'.editor.casgz';(stage/path).write_bytes(packed)
     transport[n]={'path':path,'bytes':len(packed),'sha256':sha(packed)};wire=len(packed)
-  audit.append({'asset':n,'decodedBytes':size,'previousWireBytes':previous,'editorWireBytes':wire})
- report={'glbs':len(audit),'decodedBytes':sum(x['decodedBytes'] for x in audit),'previousWireBytes':sum(x['previousWireBytes'] for x in audit),'editorWireBytes':sum(x['editorWireBytes'] for x in audit),'assets':audit}
+  audit.append({'asset':n,'decodedBytes':size,'editorDecodedBytes':derived.get(n,{}).get('bytes',size),'removedMeshes':derived.get(n,{}).get('removedMeshes',0),'previousWireBytes':previous,'editorWireBytes':wire})
+ report={'glbs':len(audit),'decodedBytes':sum(x['decodedBytes'] for x in audit),'editorDecodedBytes':sum(x['editorDecodedBytes'] for x in audit),'removedMeshes':sum(x['removedMeshes'] for x in audit),'previousWireBytes':sum(x['previousWireBytes'] for x in audit),'editorWireBytes':sum(x['editorWireBytes'] for x in audit),'assets':audit}
  (stage/'editor-glb-budget.json').write_text(json.dumps(report,indent=2))
  print('CAS_EDITOR_GLB_BUDGET',json.dumps({k:v for k,v in report.items() if k!='assets'}),flush=True)
  s=s[:match.start(1)]+json.dumps(transport,separators=(',',':'))+s[match.end(1):]
+ s=s.replace('export async function fetchOriginal(', 'const editorDerived='+json.dumps(derived,separators=(',',':'))+';\nexport async function fetchOriginal(',1)
  helpers=r"""
 const editorSession=new URL(location.href).searchParams.get('cas-session');
+const editorSex=new URL(location.href).searchParams.get('sex');
 let editorChannel=null;
 try{if(editorSession&&typeof window==='undefined'&&typeof BroadcastChannel==='function')editorChannel=new BroadcastChannel('lifesim-cas-assets-'+editorSession)}catch{}
 function editorReport(key,state,source='',loaded=0,total=0){
@@ -138,7 +253,7 @@ async function cacheDeadline(promise,ms){
  try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('CAS cache timeout')),ms)})])}
  finally{clearTimeout(timer)}
 }
-async function editorRead(res,meta,key){
+async function editorRead(res,meta,key,controller,arm){
  editorReport(key,'network','network',0,meta.bytes);
  if(!res.body?.getReader){
   const b=await res.arrayBuffer();editorReport(key,'network','network',b.byteLength,meta.bytes);return b;
@@ -146,15 +261,25 @@ async function editorRead(res,meta,key){
  const reader=res.body.getReader(),out=new Uint8Array(meta.bytes);let offset=0,last=0;
  try{
   for(;;){
-   const {done,value}=await reader.read();if(done)break;
+   const {done,value}=await reader.read();if(done)break;arm();
    if(offset+value.byteLength>out.byteLength)throw Error('asset exceeds receipt '+key);
    out.set(value,offset);offset+=value.byteLength;
    const now=Date.now();if(now-last>=120){editorReport(key,'network','network',offset,meta.bytes);last=now}
   }
- }catch(e){try{await reader.cancel()}catch{}throw e}
+ }catch(e){controller.abort();try{await reader.cancel()}catch{}throw e}
  finally{reader.releaseLock()}
  if(offset!==meta.bytes)throw Error('asset length '+key);
  editorReport(key,'network','network',offset,meta.bytes);return out.buffer;
+}
+async function editorDownload(url,meta,key){
+ let last;
+ for(let attempt=0;attempt<2;attempt++){
+  const controller=new AbortController();let timer;
+  const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>controller.abort(),30000)};
+  try{arm();const r=await fetch(url,{signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status+' '+key);const bytes=await editorRead(r,meta,key,controller,arm);return {bytes,type:r.headers.get('Content-Type')}}
+  catch(e){last=e;if(attempt===0)editorReport(key,'retrying','network',0,meta.bytes)}finally{clearTimeout(timer)}
+ }
+ throw last;
 }
 """
  # Keep actual SHA checks and fallback to independently verified raw bytes
@@ -165,9 +290,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  const packed=transport[key];
  if(allowPacked&&packed&&typeof DecompressionStream==='function'){
   try{
-   const r=await fetch(new URL(packed.path,import.meta.url));
-   if(!r.ok)throw Error('packed HTTP '+r.status+' '+key);
-   const bytes=await editorRead(r,packed,key);
+   const {bytes}=await editorDownload(new URL(packed.path,import.meta.url),packed,key);
    editorReport(key,'verifying','network',packed.bytes,packed.bytes);
    if(!await valid(bytes,packed))throw Error('packed transport integrity '+key);
    editorReport(key,'decoding','network',packed.bytes,packed.bytes);
@@ -177,17 +300,17 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
    return {bytes:decoded,type,wireBytes:packed.bytes};
   }catch(e){console.warn('CAS_PACKED_FALLBACK',key,String(e))}
  }
- const res=await fetch(url);if(!res.ok)throw Error('asset HTTP '+res.status+' '+key);
- const b=await editorRead(res,m,key);editorReport(key,'verifying','network',m.bytes,m.bytes);
+ const {bytes:b,type}=await editorDownload(editorDerived[key]?new URL(editorDerived[key].path,import.meta.url):url,m,key);editorReport(key,'verifying','network',m.bytes,m.bytes);
  if(!await valid(b,m))throw Error('immutable asset integrity '+key);
- return {bytes:b,type:res.headers.get('Content-Type'),wireBytes:m.bytes};
+ return {bytes:b,type,wireBytes:m.bytes};
 }
 """+s[end:]
- patch("const hit=await cacheRead(key);","editorReport(key,'checking','',0,m.bytes);\n  const hit=await cacheDeadline(cacheRead(key),2500);")
+ patch("const hit=await cacheRead(key);","editorReport(key,'checking','',0,m.bytes);\n  const hit=await cacheDeadline(cacheRead(cacheKey),2500);")
+ patch("const url=new URL(key,import.meta.url).href;","const url=new URL(key,import.meta.url).href;\n const sex=key.match(/(?:^|\\/)(female|male)(?=[_-])/i)?.[1];\n if(editorSex&&sex&&sex!==editorSex)throw Error('cross-sex resource blocked '+key);\n const cacheKey=editorDerived[key]?key+'@'+m.sha256:key;")
  patch("counts.hits++;return response(hit.bytes,hit.type)","counts.hits++;editorReport(key,'cached','cache',m.bytes,m.bytes);return response(hit.bytes,hit.type)")
- patch("await cacheDelete(key);","await cacheDeadline(cacheDelete(key),2500);")
+ patch("await cacheDelete(key);","await cacheDeadline(cacheDelete(cacheKey),2500);")
  patch("const {bytes:b,type}=await fetchOriginal(key,m,url);","let result;try{result=await fetchOriginal(key,m,url)}catch(e){editorReport(key,'error','network');throw e}\n const {bytes:b,type,wireBytes=m.bytes}=result;")
- patch("try{await cacheWrite(key,{bytes:b,type})}","editorReport(key,'saving','network',wireBytes,wireBytes);\n try{await cacheDeadline(cacheWrite(key,{bytes:b,type}),3000)}")
+ patch("try{await cacheWrite(key,{bytes:b,type})}","editorReport(key,'saving','network',wireBytes,wireBytes);\n try{await cacheDeadline(cacheWrite(cacheKey,{bytes:b,type}),3000)}")
  patch("return response(b,type)\n}","editorReport(key,'done','network',wireBytes,wireBytes);\n return response(b,type)\n}")
  p.write_text(s)
 

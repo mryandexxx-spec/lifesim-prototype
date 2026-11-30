@@ -26,7 +26,7 @@ try{
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
  await open();const before=await checkpoint();
  const previewRoute='**/a5-preview/editor.html?*';
- const beginAppearance=async name=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
+ const beginAppearance=async (name,sex='female')=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await page.locator('#cas-sex').selectOption(sex);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
  const closeEditor=()=>page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap({timeout:5000});
  // Reproduce a live iframe whose model promise never settles. Navigation
  // and close must remain usable; no profile can be committed without receipt.
@@ -37,12 +37,15 @@ try{
  await page.unroute(previewRoute);
  // A rejected real loading stage must offer retry, not enable creation.
  await page.route(previewRoute,r=>r.fulfill({contentType:'text/html',body:'<script>window.labReady=true;window.lab={preview:()=>Promise.reject(new Error("test load failure"))}</script>'}));
- await open();await beginAppearance('Ошибка загрузки');await page.locator('#cas-preview-retry').waitFor({state:'visible',timeout:10000});
+ await open();await beginAppearance('Ошибка загрузки','male');await page.locator('#cas-preview-retry').waitFor({state:'visible',timeout:10000});
  assert.equal(await page.locator('#cas-next').isDisabled(),true);assert.equal(await page.locator('#cas-back').isEnabled(),true);
  await page.unroute(previewRoute);await tap('cas-preview-retry');
  await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled&&document.querySelectorAll('#cas-asset-list [data-status="done"],#cas-asset-list [data-status="cached"]').length>0,{},{timeout:150000});
  assert.ok(await page.locator('#cas-asset-list [data-source="network"]').count()>0,'cold asset transfer shown');
- const outfit=page.locator('#cas-outfit'),current=await outfit.inputValue();await outfit.selectOption(current==='female_sportsuit01'?'female_casualsuit02':'female_sportsuit01');
+ const maleRows=await page.locator('#cas-asset-list [data-asset]').evaluateAll(nodes=>nodes.map(n=>n.dataset.asset));
+ assert.ok(maleRows.some(n=>n.includes('male_short02'))&&maleRows.every(n=>!/(?:^|\/)female[_-]/.test(n))&&maleRows.every(n=>!/-hat\.glb|facial-/.test(n)),maleRows);
+ const receipt=await page.locator('#cas-real-preview').evaluate(f=>f.contentWindow.lab.stats());assert.equal(receipt.rows[0].recipe.base.sex,'male');assert.equal(receipt.rows[0].recipe.slots.headwear,null);
+ const outfit=page.locator('#cas-outfit'),current=await outfit.inputValue();await outfit.selectOption(current==='male_worksuit01'?'male_casualsuit02':'male_worksuit01');
  await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled,{},{timeout:150000});
  assert.ok(await page.locator('#cas-load-status').innerText().then(x=>x.includes('Модель готова')));
  await page.locator('#cas-next').tap({timeout:150000});
