@@ -16,6 +16,10 @@ import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './fur
 import {settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
 import {chooseDiningSeat,diningSeatApproach} from './dining.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
+import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions.js';
+import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_ACTIONS,settleGardenAction} from './gardening.js';
+import {creditGardenPractice} from './garden-skill.js';
+import {completeGardenExperience} from './garden-psychology.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
@@ -70,6 +74,8 @@ function interruptedManualCommand(action){
   if(['music','hobby','paint'].includes(action.id))return {type:'activity',activityId:action.activityId,
     contentId:action.contentId,targetInstanceId:action.targetInstanceId,
     ...(action.id==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{})};
+  if(action.id==='bench')return {type:'outdoor',instanceId:action.targetInstanceId};
+  if(action.id==='garden')return {type:'garden',instanceId:action.targetInstanceId,actionId:action.gardenActionId};
   if(action.id==='dining')return action.portionTaken?null:{type:'object',actionId:'dining',autoTable:true,...(action.selectedRecipeId?{recipeId:action.selectedRecipeId}:{})};
   if(action.id==='cook')return {type:'object',actionId:'cook',targetInstanceId:action.targetInstanceId,recipeId:action.recipeId};
   if(action.id==='grill')return {type:'grill',instanceId:action.targetInstanceId,recipeId:action.recipeId};
@@ -135,6 +141,10 @@ function additionalHeadBlockReason(root,id,command){
     if(!station)return 'missing-target';
     return furnitureFree(root,id,'music',station.instanceId)?'unreachable-route':'resource-busy';
   }
+  if(command.type==='outdoor')return !outdoorBenchApproach(root.world,command.instanceId)?'missing-target':
+    outdoorBenchAvailable(root,id,command.instanceId)?'unreachable-route':'resource-busy';
+  if(command.type==='garden')return !gardenFeature(root.world,command.instanceId)?'missing-target':
+    gardenActionAllowed(root,id,command.instanceId,command.actionId,{ignoreReservation:true})?'unreachable-route':'resource-busy';
   if(command.type==='object'&&command.actionId==='dining')return 'resource-busy';
   if(isCookingCommand(command)){
     const target=command.type==='grill'?grillApproach(root.world,command.instanceId):resolveActionFurniture(root.world,'cook',command.targetInstanceId);
@@ -308,6 +318,8 @@ function prepareFood(root,id,actor,command){
 }
 function actionGoal(root,action){
   if(action.id==='move')return action.goal;
+  if(action.id==='bench')return outdoorBenchApproach(root.world,action.targetInstanceId);
+  if(action.id==='garden')return action.gardenGoal;
   if(action.id==='tv'&&action.watchSeatInstanceId)return furnitureActionApproach(root.world,'sofa',action.watchSeatInstanceId);
   if(action.id==='dining')return diningCollecting(action)?furnitureActionApproach(root.world,'fridge'):
     diningSeatApproach(root.world,action.targetInstanceId,action.diningSeatInstanceId);
@@ -336,6 +348,10 @@ export function validAdditionalAction(action){
   if(action.id==='move')return action.automatic===false&&
     action.phase==='walking'&&
     Number.isFinite(action.goal?.x)&&Number.isFinite(action.goal?.z);
+  if(action.id==='bench')return !action.automatic&&typeof action.targetInstanceId==='string'&&action.elapsed<ACTIONS.bench.duration;
+  if(action.id==='garden')return !action.automatic&&typeof action.targetInstanceId==='string'&&
+    GARDEN_ACTIONS.includes(action.gardenActionId)&&action.elapsed<GARDEN_DURATION[action.gardenActionId]&&
+    Number.isFinite(action.gardenGoal?.x)&&Number.isFinite(action.gardenGoal?.z)&&Number.isFinite(action.gardenPlantedAt)&&action.gardenPlantedAt>=0;
   if(action.id==='dining'){
     const stage=action.diningStage;
     return !action.automatic&&typeof action.targetInstanceId==='string'&&typeof action.diningSeatInstanceId==='string'&&
@@ -375,6 +391,8 @@ export function validAdditionalAction(action){
   return true;
 }
 function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
+  if(actionId==='bench')return outdoorBenchAvailable(root,id,instanceId);
+  if(actionId==='garden')return others(root,id).every(([,a])=>a.action?.id!=='garden'||a.action.targetInstanceId!==instanceId);
   if(actionId==='dining')return true; // explicit chair/phase validation below
   if(['cook','grill'].includes(actionId))return foodLaneFree(root,id);
   if(['fridge','dining','prep'].includes(actionId)&&others(root,id).some(([,a])=>isCookingAction(a.action)))return false;
@@ -548,6 +566,17 @@ function advanceMusic(root,id,actor,minutes){
 function prepareCommand(root,id,command,{automatic=false}={}){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
+  if(command.type==='outdoor'){
+    const point=outdoorBenchApproach(root.world,command.instanceId);
+    return !automatic&&point&&outdoorBenchAvailable(root,id,command.instanceId)&&findPath(actor.position,point,root.world)
+      ?{id:'bench',targetInstanceId:command.instanceId}:null;
+  }
+  if(command.type==='garden'){
+    const approach=gardenApproach(root.world,command.instanceId,actor.position);
+    return !automatic&&approach&&gardenActionAllowed(root,id,command.instanceId,command.actionId,{ignoreReservation:true})
+      ?{id:'garden',targetInstanceId:command.instanceId,gardenActionId:command.actionId,
+        gardenGoal:approach.goal,gardenPlantedAt:root.world.outdoors.gardens[command.instanceId].plantedAt}:null;
+  }
   if(command.type==='object'&&command.actionId==='dining')return automatic?null:prepareDining(root,id,command);
   if(isCookingCommand(command))return automatic?null:prepareFood(root,id,actor,command);
   if(isPracticeCommand(command))return preparePractice(root,id,command);
@@ -587,6 +616,10 @@ function startPlannedObject(root,id,plan,automatic){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action||!furnitureFree(root,id,plan.id,
     plan.targetInstanceId,plan.bedSlot||null))return false;
+  if(['bench','garden'].includes(plan.id)){
+    if(automatic||!chooseAction(actor,plan.id,false))return false;
+    Object.assign(actor.action,plan);return true;
+  }
   if(plan.id==='dining'){
     if(automatic||!diningSourceValid(root,id,plan)||!chooseAction(actor,'dining',false))return false;
     Object.assign(actor.action,plan);return true;
@@ -1024,6 +1057,16 @@ export function tickAdditionalResidents(root,minutes){
     }
     const action=actor.action;
     const walkGuard=residentGuards(root,id).walk;
+    if(action?.id==='garden'){
+      const point=gardenApproach(root.world,action.targetInstanceId,action.gardenGoal)?.goal;
+      if(!point||distance(point,action.gardenGoal)>.05||
+        root.world.outdoors.gardens[action.targetInstanceId]?.plantedAt!==action.gardenPlantedAt||
+        !gardenActionAllowed(root,id,action.targetInstanceId,action.gardenActionId,{ignoreReservation:true})){
+        if(!interruptAdditionalAction(root,id,actor,'resource-busy')){
+          actor.event='Грядка недоступна';actor.minutes=root.minutes;continue;
+        }
+      }
+    }
     if(action?.id==='dining'&&!diningSourceValid(root,id,action)){
       if(!interruptAdditionalAction(root,id,actor,'resource-busy')){
         actor.event='Стол недоступен: освободи отложенные задания';actor.minutes=root.minutes;continue;
@@ -1045,7 +1088,7 @@ export function tickAdditionalResidents(root,minutes){
         (action.phase==='using'&&distance(actor.position,goal)>.4)){
         if(!interruptAdditionalAction(root,id,actor,'unreachable-route')){
           actor.event='Предмет недоступен: освободи отложенные задания';
-          if(isCookingAction(action)||action.id==='dining'||lostTvSeat){actor.minutes=root.minutes;continue;}
+          if(isCookingAction(action)||['dining','bench','garden'].includes(action.id)||lostTvSeat){actor.minutes=root.minutes;continue;}
         }
       }
     }
@@ -1117,6 +1160,14 @@ export function tickAdditionalResidents(root,minutes){
       }
     }
     if(practice?.id==='dining'&&practice.phase==='using'&&practice.diningStage==='eating'&&practice.portionTaken&&!actor.action)recordDirtyDish(root.kitchen);
+    if(practice?.id==='garden'&&practice.phase==='using'&&!actor.action&&
+      practice.elapsed>=GARDEN_DURATION[practice.gardenActionId]&&
+      distance(actor.position,practice.gardenGoal)<=.4&&
+      settleGardenAction(root,id,practice.targetInstanceId,practice.gardenActionId)){
+      completeGardenExperience(root,id,practice.targetInstanceId,practice.gardenActionId);
+      const award=creditGardenPractice(actor.skills,HOBBY_SKILLS,practice.gardenActionId,{automatic:practice.automatic});
+      if(award){actor.skills=award.progress;if(award.gained>0)actor.event+=' · садоводство +'+award.gained+' XP';}
+    }
     if(practice?.id==='wash')settlePhysicalDishWash(root,actor,practice,ACTIONS.wash);
     settleObjectUseStep({world:root.world,actor,before:objectUse});
     if(actor.action?.id==='hobby'&&actor.action.phase==='walking'&&readingStage(actor.action)===stageBefore){

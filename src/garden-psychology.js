@@ -2,7 +2,7 @@
  * Every event is emitted only after a real physical garden completion.
  */
 import {validOutdoorId} from './outdoor-catalog.js';
-import {gardenFeature,gardenView,gardenApproach,gardenRequestStillValid,gardenBusy} from './gardening.js';
+import {gardenFeature,gardenView,gardenApproach,gardenRequestStillValid,gardenBusy,gardenResident} from './gardening.js';
 import {selectWish,refreshMind} from './psychology.js';
 import {feelMemory} from './emotion-engine.js';
 
@@ -11,7 +11,7 @@ export const GARDEN_WISHES=Object.freeze({
 });
 const PEOPLE=['alex','mira'],TIME_MAX=10000000,PLOT_LIMIT=32,HISTORY_LIMIT=16;
 const validAt=(v,now)=>Number.isFinite(v)&&v>=0&&v<=now&&v<=TIME_MAX;
-const resident=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:null;
+const resident=gardenResident;
 const blank=()=>({plots:[],wishHistory:[],lastMilestoneAt:null,lastOfferSlot:-1});
 const validPlot=(x,now)=>x&&validOutdoorId(x.instanceId)&&validAt(x.plantedAt,now)&&
   Number.isInteger(x.lastObservedStage)&&x.lastObservedStage>=-1&&x.lastObservedStage<=3&&
@@ -19,7 +19,8 @@ const validPlot=(x,now)=>x&&validOutdoorId(x.instanceId)&&validAt(x.plantedAt,no
 
 export function restoreGardenMilestones(raw,now=480){
   const time=validAt(now,TIME_MAX)?now:480,result={schema:1,byResident:{}};
-  for(const id of PEOPLE){
+  const extra=Object.keys(raw?.byResident||{}).filter(id=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)).slice(-32);
+  for(const id of [...PEOPLE,...extra]){
     const saved=raw?.schema===1?raw.byResident?.[id]:null;
     const data=blank(),seen=new Set();
     if(saved&&typeof saved==='object'&&!Array.isArray(saved)){
@@ -51,7 +52,7 @@ function ledger(root,id){
   if(!root?.gardenMilestones||root.gardenMilestones.schema!==1||
     !root.gardenMilestones.byResident?.alex||!root.gardenMilestones.byResident?.mira)
     root.gardenMilestones=restoreGardenMilestones(root?.gardenMilestones,root?.minutes);
-  return root.gardenMilestones.byResident[id];
+  return root.gardenMilestones.byResident[id]??(root.gardenMilestones.byResident[id]=blank());
 }
 function plot(root,id,instanceId,view){
   const data=ledger(root,id);

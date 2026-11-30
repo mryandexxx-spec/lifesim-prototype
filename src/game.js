@@ -2617,7 +2617,7 @@ function renderCasDetails(force=false){
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
-   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking]);
+   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
@@ -2681,6 +2681,31 @@ function renderCasDetails(force=false){
  recipePicker('Готовить на гриле',GRILL_RECIPES,
    recipeId=>canGrillRecipe(game.kitchen,recipeId,cookingLevel),
    recipeId=>scheduleCommand({type:'grill',instanceId:grill?.instanceId,recipeId},id),Boolean(grill));
+ const benchPicker=document.createElement('select');benchPicker.className='cas-peer-select';benchPicker.setAttribute('aria-label','Выбор садовой скамейки');
+ for(const item of (game.world.outdoors?.features||[]).filter(f=>f.itemId==='garden.bench')){
+   const opt=document.createElement('option');opt.value=item.instanceId;opt.textContent='Скамейка '+(benchPicker.options.length+1);benchPicker.append(opt);
+ }
+ actions.append(benchPicker);
+ add('Отдохнуть в саду',()=>{if(scheduleCommand({type:'outdoor',instanceId:benchPicker.value},id))renderCasDetails(true);},
+   blocked||!benchPicker.options.length,blocked?unavailableReason:'Нужна садовая скамейка');
+ const plotPicker=document.createElement('select');plotPicker.className='cas-peer-select';plotPicker.setAttribute('aria-label','Выбор садового растения');
+ const gardenPicker=document.createElement('select');gardenPicker.className='cas-peer-select';gardenPicker.setAttribute('aria-label','Действие с растением');
+ for(const item of (game.world.outdoors?.features||[]).filter(f=>isGardenItem(f.itemId))){
+   const opt=document.createElement('option');opt.value=item.instanceId;opt.textContent=(OUTDOOR_CATALOG[item.itemId]?.name||'Грядка')+' '+(plotPicker.options.length+1);plotPicker.append(opt);
+ }
+ const updateGardenOptions=()=>{
+   gardenPicker.replaceChildren();
+   for(const action of gardenActionSheet(game,id,plotPicker.value)?.actions||[]){
+     if(action.command.type!=='garden')continue;
+     const opt=document.createElement('option');opt.value=action.actionId;opt.textContent=action.label;opt.disabled=!action.available;gardenPicker.append(opt);
+   }
+   const first=Array.from(gardenPicker.options).find(opt=>!opt.disabled);if(first)gardenPicker.value=first.value;
+ };
+ plotPicker.addEventListener('change',updateGardenOptions);updateGardenOptions();
+ actions.append(plotPicker,gardenPicker);
+ add('Ухаживать за растением',()=>{
+   if(scheduleCommand({type:'garden',instanceId:plotPicker.value,actionId:gardenPicker.value},id))renderCasDetails(true);
+ },blocked||!plotPicker.options.length,blocked?unavailableReason:'Нужно растение');
  const mealPicker=document.createElement('select');mealPicker.className='cas-peer-select';mealPicker.setAttribute('aria-label','Выбор блюда для обеда');
  for(const meal of [{recipeId:'',label:'Любое доступное блюдо'},...preparedKitchenMeals(game.kitchen)]){
    const opt=document.createElement('option');opt.value=meal.recipeId;opt.textContent=meal.label;mealPicker.append(opt);
@@ -4854,8 +4879,10 @@ function boot() {
     const readingSeat=readingIsSeated(action)?action.readingSeatInstanceId:null;
     const tvSeat=action.phase==='using'&&action.id==='tv'?action.watchSeatInstanceId:null;
     const seatId=diningSeat||readingSeat||tvSeat||(action.phase==='using'&&['sofa','seat'].includes(action.id)?action.targetInstanceId:null);
-    const seat=seatId?(diningSeat?.startsWith('out-')?outdoorBenchSurface(game.world,seatId):makeSofaSeat(seatId)):null;
-    return seat?{seat,targetId:seatId,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null;
+    const benchSeat=action.phase==='using'&&action.id==='bench'?action.targetInstanceId:null;
+    const target=benchSeat||seatId;
+    const seat=target?(target.startsWith('out-')?outdoorBenchSurface(game.world,target):makeSofaSeat(target)):null;
+    return seat?{seat,targetId:target,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null;
   }
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){

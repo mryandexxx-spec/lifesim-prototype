@@ -102,23 +102,33 @@ export function gardenApproach(world,instanceId,from){
   }
   return chosen;
 }
+export function gardenHouseholdActors(root){
+  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
+  return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
+    .filter(([id,e])=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&e?.id===id&&e.actor&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling)
+    .map(([id,e])=>[id,e.actor])];
+}
+export const gardenResident=(root,id)=>gardenHouseholdActors(root).find(([key])=>key===id)?.[1];
+const rewardKey=(id,verb)=>id+'Last'+verb+'At';
 export function restoreGardenRewards(raw){
   return {schema:1,
     alexLastAdmireAt:validMinute(raw?.alexLastAdmireAt)?raw.alexLastAdmireAt:null,
     miraLastAdmireAt:validMinute(raw?.miraLastAdmireAt)?raw.miraLastAdmireAt:null,
     // Optional v1 watermarks: absence in existing saves means no prior talk.
     ...(validMinute(raw?.alexLastTalkAt)?{alexLastTalkAt:raw.alexLastTalkAt}:{}),
-    ...(validMinute(raw?.miraLastTalkAt)?{miraLastTalkAt:raw.miraLastTalkAt}:{})};
+    ...(validMinute(raw?.miraLastTalkAt)?{miraLastTalkAt:raw.miraLastTalkAt}:{}),
+    ...Object.fromEntries(Object.entries(raw||{}).filter(([key,value])=>
+      /^resident_(?:[3-9]|[1-9][0-9]{1,7})Last(?:Admire|Talk)At$/.test(key)&&validMinute(value)).slice(-64))};
 }
 export function gardenBusy(root,instanceId){
-  return [root,root?.otherSim].some(a=>a?.action?.id==='garden'&&
+  return gardenHouseholdActors(root).some(([,a])=>a?.action?.id==='garden'&&
     a.action.targetInstanceId===instanceId)||
     Object.values(root?.actionQueues?.byResident||{}).some(queue=>
       Array.isArray(queue)&&queue.some(c=>c.type==='garden'&&c.instanceId===instanceId));
 }
 /** Validity is independent of current ownership: a FIFO request can go stale. */
 export function gardenRequestStillValid(root,residentId,instanceId,actionId){
-  if(!['alex','mira'].includes(residentId)||!GARDEN_ACTIONS.includes(actionId)||!gardenFeature(root?.world,instanceId))return false;
+  if(!gardenResident(root,residentId)||!GARDEN_ACTIONS.includes(actionId)||!gardenFeature(root?.world,instanceId))return false;
   const view=gardenView(root.world.outdoors,instanceId,root.minutes);
   if(!view)return false;
   const feature=gardenFeature(root.world,instanceId),herbs=root?.kitchen?.pantry?.herbs;
@@ -133,18 +143,18 @@ export function gardenRequestStillValid(root,residentId,instanceId,actionId){
     (view.lastWateredAt===null||root.minutes-view.lastWateredAt>=GARDEN_CARE_COOLDOWN);
   if(actionId==='talk')return true;
   const rewards=restoreGardenRewards(root.gardenRewards);
-  const last=residentId==='mira'?rewards.miraLastAdmireAt:rewards.alexLastAdmireAt;
+  const last=rewards[rewardKey(residentId,'Admire')]??null;
   return view.mature&&(last===null||root.minutes-last>=GARDEN_CARE_COOLDOWN);
 }
 export function gardenActionAllowed(root,residentId,instanceId,actionId,{ignoreReservation=false}={}){
   if(!gardenRequestStillValid(root,residentId,instanceId,actionId))return false;
   if(!ignoreReservation&&gardenBusy(root,instanceId))return false;
-  const other=residentId==='alex'?root.otherSim:root;
-  return !(other?.action?.id==='garden'&&other.action.targetInstanceId===instanceId);
+  return gardenHouseholdActors(root).every(([id,a])=>id===residentId||
+    !(a?.action?.id==='garden'&&a.action.targetInstanceId===instanceId));
 }
 export function settleGardenAction(root,residentId,instanceId,actionId){
   if(!gardenActionAllowed(root,residentId,instanceId,actionId,{ignoreReservation:true}))return false;
-  const actor=residentId==='mira'?root.otherSim:root;
+  const actor=gardenResident(root,residentId);
   if(!actor)return false;
   const skillLevel=currentSkillLevel(actor.skills,HOBBY_SKILLS,GARDENING_SKILL_ID);
   if(actionId==='harvest'){
@@ -181,7 +191,7 @@ export function settleGardenAction(root,residentId,instanceId,actionId){
     actor.event='Полил(а) грядку — растение растёт · досуг';
   }else if(actionId==='talk'){
     const rewards=restoreGardenRewards(root.gardenRewards);
-    const key=residentId==='mira'?'miraLastTalkAt':'alexLastTalkAt';
+    const key=rewardKey(residentId,'Talk');
     // Retain the v1 watermark to reject replay of a settlement at the same tick.
     if(rewards[key]===root.minutes)return false;
     rewards[key]=root.minutes;
@@ -194,7 +204,7 @@ export function settleGardenAction(root,residentId,instanceId,actionId){
     actor.event='Осмотрел(а), как подросло растение';
   }else{
     const rewards=restoreGardenRewards(root.gardenRewards);
-    rewards[residentId==='mira'?'miraLastAdmireAt':'alexLastAdmireAt']=root.minutes;
+    rewards[rewardKey(residentId,'Admire')]=root.minutes;
     root.gardenRewards=rewards;
     actor.needs.fun=Math.min(100,actor.needs.fun+5);
     actor.event='Полюбовался(ась) своим садом';
