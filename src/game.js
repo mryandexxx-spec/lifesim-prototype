@@ -11733,7 +11733,7 @@ function boot() {
         row.dataset.status='fallback';row.textContent='Не удалось подготовить 3D новых жителей. Сохранение не изменено.';
         $('loading-status').textContent=row.textContent;
         const retry=document.createElement('button');retry.type='button';retry.id='cas-startup-retry';retry.className='startup-retry';retry.textContent='Повторить';retry.addEventListener('click',()=>location.reload());
-        const skip=document.createElement('button');skip.type='button';skip.className='startup-retry';skip.textContent='Войти без 3D новых жителей';row.append(retry,skip);
+        const skip=document.createElement('button');skip.type='button';skip.className='startup-retry';skip.textContent='Войти с резервными обликами';row.append(retry,skip);
         await new Promise(resolve=>skip.addEventListener('click',resolve,{once:true}));return false;
       }
       await new Promise(resolve=>setTimeout(resolve,200));
