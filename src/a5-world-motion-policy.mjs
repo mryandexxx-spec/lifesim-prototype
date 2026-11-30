@@ -1,6 +1,6 @@
 /** A5F2: select only existing rights-qualified full-body motions from real native
  * action phases. Render-only: never change the clock, action, actor or save.
- * Unsupported contact/bed/wet/privacy actions deliberately remain unsupported.
+ * Unqualified contact actions remain explicit; care uses original timelines.
  */
 import {readingStage,readingSeatId} from './reading-journey.js';
 import {wateringFrame} from './outdoor-character-motion.js';
@@ -21,9 +21,33 @@ const carryKind=a=>a?.phase==='walking'?
  a.id==='hobby'&&['toSeat','returnShelf'].includes(readingStage(a))?'book':
  a.id==='dining'&&a.diningStage==='toSeat'?'meal':
  a.id==='cook'&&['toPrep','toStove','toFridgeStore'].includes(a.cookStage)||a.id==='grill'&&a.grillStage==='toFridgeStore'?'meal':null:null;
+import {actionDuration} from './simulation.js';
+import {bedTransitionPose,BED_ENTER_SECONDS} from './bed-transition.js';
+import {validBedSlot} from './bed-layout.js';
+import {showerSequence} from './shower-interaction.js';
+import {toiletSequence} from './toilet-interaction.js';
+import {furniturePose} from './furniture-transform.js';
+// Authoritative native elapsed, no independent visual timer or saved fields.
+export function a5CareMotion(world,a){
+ if(a?.phase!=='using'||!['bed','shower','toilet'].includes(a.id))return null;
+ const privateKind=a.id!=='bed';
+ if(!Number.isFinite(a.elapsed)||a.elapsed<0||typeof a.targetInstanceId!=='string')return privateKind?{private:true,kind:a.id}:null;
+ if(!world?.furniture?.instances?.some(i=>i.instanceId===a.targetInstanceId&&i.prefabId===a.id&&i.location==='home'))return privateKind?{private:true,kind:a.id}:null;
+ if(a.id==='bed'){
+  if(!validBedSlot(a.bedSlot))return null;
+  const progress=Math.min(1,a.elapsed/BED_ENTER_SECONDS);
+  const frame=furniturePose(world,'bed',bedTransitionPose({slot:a.bedSlot,progress}),a.targetInstanceId);
+  return frame?{kind:'bed',pose:frame,frame,progress,targetId:a.targetInstanceId}:null;
+ }
+ const duration=actionDuration(a);
+ const frame=(a.id==='shower'?showerSequence:toiletSequence)(a.elapsed,duration);
+ const pose=furniturePose(world,a.id,frame.pose,a.targetInstanceId);
+ return {kind:a.id,pose,frame,private:!pose||frame.privacy,walk:(frame.stepWeight??frame.walkWeight??0)>.015,targetId:a.targetInstanceId};
+}
 export function a5WorldMotion(root,id,actor){
  if(!actor)return null;
- const a=actor.action,carry=carryKind(a);
+ const a=actor.action,carry=carryKind(a),care=a5CareMotion(root?.world,a);
+ if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame}}:{})};
  const swim=poolSwimVisualFrame(root?.world,a);
  if(swim)return {clip:A5_MOTION_CLIPS.idle,yaw:0,special:{kind:'swim',frame:swim}};
  const water=a?.id==='garden'&&root?.world?.outdoors?wateringFrame(root.world,actor):null;
