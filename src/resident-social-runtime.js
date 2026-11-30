@@ -9,7 +9,7 @@ import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction,parkQueued
 import {RESOURCE_WAIT_MINUTES} from './qsk-07-fairness.js';
 import {findPath,isWalkable,isClearLine} from './navigation.js';
 import {registerPerson,setLifeStage,addFamilyLink,restoreSocialGraph,
-  availableSocialActions,resolveBranchResponse,applySocialEvent,
+  COMMUNICATION_ACTIONS,availableSocialActions,resolveBranchResponse,applySocialEvent,
   getDirectedView,relationSummary} from './social-graph.js';
 import {evaluateSocialReaction} from './social-reactions.js';
 import {creditCompletedSocialNeed} from './social-need.js';
@@ -36,6 +36,7 @@ export const ADDRESSED_SOCIAL_DURATION=18;
 // Complex paired props, physical affection and relationship milestones
 // remain with the existing fully staged renderer until CAS-01.7/02.
 export const ADDRESSED_BRANCHES=Object.freeze([
+  ...COMMUNICATION_ACTIONS,
   'acquaint.introduce','acquaint.chat','friend.tease','friend.confide',
   'rival.taunt','rival.truce','romance.flirt','romance.confess',
   'romance.date','romance.breakup','romance.tender','romance.propose',
@@ -453,7 +454,7 @@ function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
       const memory={id:outcome.memories?.[id===s.initiator?0:1]??(outcome.type.startsWith('sports.')?'sports.chat':outcome.accepted?
         (s.actionId==='argue'||outcome.type==='conversation.argue')?(id===s.initiator?'regret':'hurt'):'talk':
         'hurt'),at:root.minutes,fulfilled:false};
-      if(Array.isArray(person.mind?.memories)){
+      if(!COMMUNICATION_ACTIONS.includes(s.actionId)&&Array.isArray(person.mind?.memories)){
         person.mind.memories.push(memory);
         person.mind.memories=person.mind.memories.slice(-12);
         feelMemory(person,memory);
