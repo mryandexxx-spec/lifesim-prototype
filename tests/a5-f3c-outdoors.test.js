@@ -101,6 +101,10 @@ test('CAS manual plot claim preempts an additional automatic gardener only after
 import {refreshGardenWishes,gardenWishCommand,gardenWishEligible} from '../src/garden-psychology.js';
 test('CAS garden wish uses own eligible planting, native FIFO, reload and physical fulfillment',()=>{
  let {r,target}=place('garden.herb.mint'),a=getActor(r,id);
+ // The population/placement restore has already evaluated the initial 480-minute slot.
+ // Exercise the next real daylight opportunity, not a second offer in that slot.
+ r.minutes=960;
+ assert.ok((r.gardenMilestones.byResident[id]?.lastOfferSlot??-1)<Math.floor(r.minutes/480));
  for(const who of ['alex','mira','resident_3','resident_4']){
    const actor=getActor(r,who);actor.minutes=r.minutes;
    Object.assign(actor.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:95,social:95});
