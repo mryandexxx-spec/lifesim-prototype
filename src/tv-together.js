@@ -90,7 +90,7 @@ export function planSharedTv(root,initiator,tvId,{partner=null,spotAvailable=()=
 /** Validate existing v1 save, not just presence of IDs: never fabricate a
  * seat or route on reload, nor collect a receipt from vanished furniture.
  */
-export function validSharedTvPlan(root,plan,initiator,{partner=null}={}){
+export function validSharedTvPlan(root,plan,initiator,{partner=null,requireRoutes=true}={}){
   const ids=pairIds(initiator,partner);
   if(!plan||typeof plan!=='object'||Array.isArray(plan)||
     (partner===null&&!legacyIds.includes(initiator))||ids[0]===ids[1]||typeof plan.tvId!=='string')return false;
@@ -109,7 +109,7 @@ export function validSharedTvPlan(root,plan,initiator,{partner=null}={}){
       const at=furnitureActionApproach(world,'sofa',point.seatId);
       if(!at||magnitude(at,point)>.08)return false;
     }else if(point.seatId!==null||!isWalkable(point.x,point.z,world))return false;
-    if(!findPath(origin,point,world))return false;
+    if(requireRoutes&&!findPath(origin,point,world))return false;
   }
   return true;
 }
@@ -129,5 +129,5 @@ export function liveAddressedTv(root){
  const s=root?.additionalSocial,p=s?.pairPlan;
  if(s?.phase!=='using'||s.shared?.mode!=='leisure'||s.shared.choiceId!=='tv'||p?.choiceId!=='tv'||p.instanceId!==s.shared.targetInstanceId)return null;
  const plan={tvId:p.instanceId,places:p.places};
- return validSharedTvPlan(root,plan,s.initiator,{partner:s.partner})&&[s.initiator,s.partner].every(id=>magnitude(actor(root,id).position,p.places[id])<.35)?plan:null;
+ return validSharedTvPlan(root,plan,s.initiator,{partner:s.partner,requireRoutes:false})&&[s.initiator,s.partner].every(id=>magnitude(actor(root,id).position,p.places[id])<.35)?plan:null;
 }
