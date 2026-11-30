@@ -17,6 +17,11 @@ const validId=x=>Number.isSafeInteger(x)&&x>0&&x<Number.MAX_SAFE_INTEGER;
 const actor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:savedAdditionalActor(root,id);
 const pairAllowed=(ids,from,to)=>from!==to&&ids.includes(from)&&ids.includes(to);
 const currentPair=(root,from,to)=>pairAllowed(residentIdsForSimulation(root),from,to);
+/** The one call occupies its actual endpoints, not all four household actors. */
+export function phoneCallEngaged(root,id){
+  const active=root?.phoneCalls?.active;
+  return Boolean(active&&(active.from===id||active.to===id));
+}
 const clamp=n=>Math.max(0,Math.min(100,n));
 export const newPhoneCalls=()=>({schema:1,nextId:1,active:null,lastCompletedAt:null,receipts:[]});
 
@@ -49,8 +54,8 @@ export function phoneContactStatus(root,id){
   if(root.recruitmentSystem?.byResident?.[id]?.phase==='interview_active'||
     pendingWorkIncident(root,id))
     return {ok:false,reason:'mandatory-choice',label:'Требуется важное решение'};
-  if(root.socialAction||root.phoneCalls?.active||
-    [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))
+  if(root.phoneCalls?.active||
+    [root.socialAction,root.additionalSocial].some(s=>s&&(s.initiator===id||s.partner===id)))
     return {ok:false,reason:'busy',label:'Уже занят разговором'};
   if(phase!=='working'&&(actor(root,id)?.action||pendingActions(root.actionQueues,id).length))
     return {ok:false,reason:'busy',label:'Занят действием'};
