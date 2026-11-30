@@ -72,3 +72,28 @@ test('R1-E actual spectator gets a once-only result emotion at final whistle wit
  tickHousehold(root,1);
  assert.equal(root.sportsFan.lastReactedMatchIds.length,count);
 });
+
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+import {getActor,setHouseholdAutonomy} from '../src/household.js';
+import {startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+import {furnitureActionApproach} from '../src/furniture-catalog.js';
+import {sportsTvFrame} from '../src/sports-tv.js';
+test('CAS personal fan: actual native TV autonomy, live broadcast and single final result',()=>{
+ let root=withPopulation(),id='resident_3',a=getActor(root,id),m=sportsFixtures(root.sportsWorld)[0];
+ assert.ok(selectSportsClub(root,id,m.home).ok);
+ tickHousehold(root,m.end-root.minutes-25);
+ setHouseholdAutonomy(root,true);
+ for(const who of ['alex','mira','resident_4'])getActor(root,who).autonomy.nextAt=root.minutes+999;
+ Object.assign(a.needs,{hunger:90,energy:90,bladder:90,hygiene:90,social:90,fun:90});
+ a.autonomy.nextAt=0;a.mind.wish=null;a.sportsFan.fanIntensity=100;
+ const intent=sportsAutoIntent(root,id);assert.ok(intent);
+ assert.ok(startAdditionalResidentAutonomy(root,id));assert.equal(a.action?.id,'tv');
+ assert.equal(a.sportsFan.lastAutoMatchId,m.id);
+ a.position=furnitureActionApproach(root.world,a.action.watchSeatInstanceId?'sofa':'tv',a.action.watchSeatInstanceId||a.action.targetInstanceId);
+ tickHousehold(root,.1);assert.equal(a.action?.phase,'using');assert.equal(sportsTvFrame(root,intent.tvId)?.matchId,m.id);
+ root=loadHousehold(structuredClone(root));a=getActor(root,id);
+ assert.equal(a.sportsFan.lastAutoMatchId,m.id);
+ tickHousehold(root,25);
+ assert.deepEqual(a.sportsFan.lastReactedMatchIds,[m.id]);assert.equal(root.sportsFan.lastReactedMatchIds.length,0);
+ tickHousehold(root,1);assert.deepEqual(a.sportsFan.lastReactedMatchIds,[m.id]);
+});
