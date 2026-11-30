@@ -2650,7 +2650,7 @@ button.time-card:active {transform:translateY(1px);}
 .parcel-actions,.parcel-editor nav{grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;flex:none}.parcel-actions button.primary,.parcel-editor nav button[aria-pressed=true]{background:#315e40;color:white}.parcel-editor nav{border-top:1px solid #cdd4c5;padding-top:5px}.parcel-actions button,.parcel-editor nav button{padding:5px;font-size:13px}
 .parcel-native{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}.parcel-native>.furnish-shop,.parcel-native>.furnish-warehouse{display:flex;flex-direction:column;max-height:none;overflow:visible}.parcel-native #furnish-placement-controls,.parcel-native .furnish-purchase-actions,.parcel-native .furnish-map-tip{display:none}.parcel-editor button:focus-visible,.parcel-bar button:focus-visible{outline:3px solid #aa592b;outline-offset:-3px}
 @media(orientation:landscape) and (min-width:540px){.parcel-editor{left:auto;width:min(38%,420px);max-height:calc(100% - max(62px,env(safe-area-inset-top)));bottom:0;right:0;border-radius:14px 0 0 0}.parcel-bar{right:auto;gap:6px;max-width:100%}}
-.app-shell[data-parcel] :is(.control-tray,.dashboard,.life-clock-controls,#mood-orbit,#reaction-layer,#hotspots,.scene-badge){display:none!important}
+.app-shell[data-parcel] :is(.control-tray,.dashboard,.life-clock-controls,#mood-orbit,.cas-scene-tags,#reaction-layer,#hotspots,.scene-badge){display:none!important}
 
 /* Keep plan usable in portrait while catalog browsing remains scrollable. */
 .parcel-editor[data-stage="list"]{max-height:42dvh}
@@ -2704,21 +2704,16 @@ button.time-card:active {transform:translateY(1px);}
 .cas-queue-item{display:flex;align-items:center;gap:5px;font-size:11px}
 .cas-queue-item button{min-height:32px;padding:2px 8px}
 .cas-scene-tags{position:absolute;inset:0;z-index:5;pointer-events:none}
-.cas-scene-tag{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;min-width:48px;min-height:44px;border:1px solid #90b9a0;border-radius:22px;background:#eaf6ebee;color:#26543f;font-size:11px;font-weight:800;padding:4px 7px;box-shadow:0 2px 12px #143f332c;touch-action:manipulation}
+.cas-scene-tag.mood-orbit{pointer-events:auto;width:44px;height:44px;min-width:44px;min-height:44px;border:0;border-radius:50%;background:transparent;padding:0;box-shadow:none;touch-action:manipulation}
 .cas-scene-tag[hidden]{display:none!important}
 .cas-scene-tag:focus-visible,.cas-detail-actions button:focus-visible{outline:3px solid #2b745a;outline-offset:2px}
 .app-shell[data-build-mode="true"] .cas-resident-details,.app-shell[data-furnish-mode="true"] .cas-resident-details{display:none!important}
-.app-shell[data-cas-extra-selected="true"] .social-bar,.app-shell[data-cas-extra-selected="true"] .social-context,.app-shell[data-cas-extra-selected="true"] .social-menu{display:none!important}
+.app-shell[data-cas-extra-selected="true"] .social-bar,.app-shell[data-cas-extra-selected="true"] .social-context{display:none!important}
 @media(max-width:370px){.cas-resident-details{bottom:calc(203px + env(safe-area-inset-bottom));max-height:32dvh}#dashboard[data-residents="4"] .resident-switch button{font-size:10px}}
 @media(max-height:560px){.cas-resident-details{left:max(8px,env(safe-area-inset-left));right:auto;bottom:calc(108px + env(safe-area-inset-bottom));width:min(315px,50vw);max-height:50dvh}}
 
 /* A third/fourth resident must never silently inherit the old two-rig action panels. */
-.app-shell[data-cas-extra-selected="true"] #action-sheet,
-.app-shell[data-cas-extra-selected="true"] #queue-toggle,
-.app-shell[data-cas-extra-selected="true"] #plan-peek,
-.app-shell[data-cas-extra-selected="true"] .social-bar,
-.app-shell[data-cas-extra-selected="true"] .social-context,
-.app-shell[data-cas-extra-selected="true"] .social-menu{display:none!important}
+.app-shell[data-cas-extra-selected="true"] .social-menu:not([data-social-category="relationships"]){display:none!important}
 
 /* QSK-08: fingertip-friendly, compact queue feedback above the real HUD.
  * The world stays visible; only the inside of this opt-in panel scrolls. */
@@ -2961,3 +2956,6 @@ button.time-card:active {transform:translateY(1px);}
 .cas-startup-recovery p{font-size:12px;line-height:1.35;overflow-wrap:anywhere;max-height:76px;overflow-y:auto;margin:0;color:#815333}
 .loading .cas-startup-recovery .startup-retry{box-sizing:border-box;width:100%;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-height:500px){.loading.cas-startup-failed{justify-content:flex-start}.loading.cas-startup-failed .loading-mark{display:none}}
+
+.queue-resident-tabs{flex-wrap:wrap}
+.queue-resident-tabs button{min-width:0;flex:1 1 40%}

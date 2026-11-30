@@ -40,16 +40,26 @@ test('UX-01 real DOM and handlers target inspected queues, not a resident switch
  }
  assert.match(html,/id="queue-panel"[^>]*hidden/);
  assert.match(html,/id="plan-peek"[^>]*aria-controls="queue-panel"/);
- assert.match(game,/const residentId=queueViewerResident\(game.selectedSim,queueInspectResident\)/);
+ assert.match(game,/const residentId=queueViewerResident\(activeHudResident\(\),queueInspectResident,residentIdsForSimulation\(game\)\)/);
  assert.match(game,/queueInspectResident=id;\s*renderQueuePanel\(true\)/);
  assert.match(game,/removeQueuedAction\(game.actionQueues,residentId,task.seq\)/);
  assert.match(game,/if\(dialogueNeedsDecision\(game\)\)return;/);
  assert.match(game,/preemptAutomaticForManual\(game,residentId\)/);
- assert.match(game,/function scheduleCommand\(command,residentId=game.selectedSim\)/);
+ assert.match(game,/function scheduleCommand\(command,residentId=activeHudResident\(\)\)/);
  assert.match(game,/const receipt=commandReceipt/);
  assert.match(game,/offerWorldAction\(point,'Действия на земле'/);
  assert.match(game,/offerWorldAction\(point,def.name,'🪑 Отдохнуть'/);
  assert.match(css,/#plan-peek #plan-label/);
  assert.match(css,/\.queue-resident-tabs button\[aria-pressed="true"\]/);
  assert.match(css,/\.queue-items li button\{min-width:62px;min-height:44px/);
+});
+
+test('CAS uses explicit resident context and common object and FIFO UI',()=>{
+ assert.equal(queueViewerResident('resident_3','invalid',['alex','mira','resident_3']),'resident_3');
+ assert.equal(queueViewerResident('resident_3','resident_4',['alex','mira','resident_3','resident_4']),'resident_4');
+ assert.ok(game.includes('casDetailsOpenId!==id')&&game.includes('hudResidentId=id;casDetailsOpenId=null'));
+ assert.ok(game.includes('const contextActor=()=>getActor(game,activeHudResident())'));
+ assert.ok(game.includes('selectedFurnitureInstanceId=id&&typeof instanceId'));
+ assert.doesNotMatch(game,/Для выбранного жителя используй личную панель действий/);
+ assert.doesNotMatch(css,/data-cas-extra-selected="true"\]\s+#(?:action-sheet|queue-toggle|plan-peek)/);
 });

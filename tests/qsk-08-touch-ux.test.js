@@ -101,7 +101,7 @@ test('QSK-08: production browser uses real module, iPhone safe 44px hit targets,
   assert.match(game,/blockedActionMessage\(task\.blockedReason\)/);
   assert.match(game,/window\.confirm\(interruptionQuestion/);
   assert.match(game,/cancelAdditionalResidentAction\(game,id\)/);
-  assert.match(game,/retryBlockedAction\(game\.actionQueues,id/);
+  assert.match(game,/retryBlockedAction\(game\.actionQueues,residentId/);
   assert.match(css,/queue-items li button,[\s\S]*?min-width:44px;min-height:44px/);
   assert.match(css,/\.queue-panel\{top:auto;bottom:calc\(env\(safe-area-inset-bottom\)/);
   assert.match(html,/src\/game\.js\?v=[^"]+qsk-08/);
