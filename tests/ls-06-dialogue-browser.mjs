@@ -35,15 +35,18 @@ function fixture(extra){
    if(c.topic!==topic)assert.ok(switchConversationTopic(r,topic));else if(c.phase==='response')assert.ok(nextSocialLine(r));
    const opt=conversationOptions(c,r).find(o=>!o.locked);assert.ok(opt);assert.ok(chooseSocialLine(r,opt.id));
  }
- r.paused=true; // user-owned pause persists while explicit choices remain possible
+ r.paused=true; // old saved manual pause; normal v1 loader intentionally resumes
  r.otherSim.paused=true;
- assert.equal(session(loadHousehold(clone(r))).turns.length,36);
+ const restored=loadHousehold(clone(r));
+ assert.equal(session(restored).turns.length,36);
+ assert.equal(restored.paused,false,'ordinary v1 load resumes time; dialogue gates the clock independently');
  return r;
 }
 const browser=await webkit.launch({headless:true});
 try{
  for(const [width,height,extra] of [[390,844,false],[320,568,true]]){
-  const row={width,height,extra,status:'OPEN',steps:[],errors:[]};report.cases.push(row);flush();
+  const manualPause=!extra; // existing QA-only explicit pause, vs ordinary production reload
+  const row={width,height,extra,manualPause,status:'OPEN',steps:[],errors:[]};report.cases.push(row);flush();
   const seed=fixture(extra),before=seed.socialGraph.nextSeq,at=seed.minutes;
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
   try{
@@ -53,7 +56,8 @@ try{
    const panel=page.locator('#conversation-panel'),list=page.locator('#conversation-lines');
    const ready=async()=>{await page.locator('#loading').waitFor({state:'hidden',timeout:85000});await panel.waitFor({state:'visible',timeout:15000});assert.equal(await panel.getAttribute('aria-modal'),'true');};
    const tap=async(name)=>{const b=panel.getByRole('button',{name,exact:true});await b.scrollIntoViewIfNeeded();await b.tap({timeout:15000});};
-   await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});await ready();
+   const url='http://127.0.0.1:8765/'+(manualPause?'?furniture=qa&garden-start-paused=1':'');
+   await page.goto(url,{waitUntil:'domcontentloaded'});await ready();
    const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));
    assert.ok(dims.w<=dims.vw+1&&dims.h<=dims.vh+1,JSON.stringify(dims));
    assert.equal(await list.locator('li').count(),25);
@@ -66,12 +70,17 @@ try{
    const choice=panel.locator('#conversation-options > div.conversation-options > button:not(:disabled)').first();
    await choice.scrollIntoViewIfNeeded();await choice.tap();
    assert.equal(session(await state()).turns.length,37);assert.equal((await state()).socialGraph.nextSeq,before);
-   assert.equal((await state()).minutes,at);
+   assert.equal((await state()).minutes,at,'dialogue gate freezes game time');
+   assert.equal((await state()).paused,manualPause,'choice preserves actual manual pause mode');
    await page.reload({waitUntil:'domcontentloaded'});await ready();assert.equal(session(await state()).turns.length,37);
    assert.ok((await panel.textContent()).includes('Работа и карьера'));
    await tap(extra?'Прервать без результата':'Завершить разговор');
    await panel.waitFor({state:'hidden',timeout:10000});
-   const final=await state();assert.equal(Boolean(session(final)),false);assert.equal(final.socialGraph.nextSeq,before+(extra?0:1));assert.equal(final.paused,true);
+   const final=await state();
+   assert.equal(Boolean(session(final)),false,'conversation is settled or cancelled');
+   assert.equal(final.socialGraph.nextSeq,before+(extra?0:1),'exactly one finish receipt or zero on cancel');
+   assert.equal(final.paused,manualPause,'finish/cancel preserves actual manual pause mode');
+   assert.equal(final.minutes,at,'no game tick during explicit decision');
    assert.deepEqual(row.errors,[]);row.steps.push('topic switch, real choice, reload, finish/cancel');
    await page.screenshot({path:out+'/'+width+'x'+height+'.png'});row.status='PASS';flush();
   }catch(e){row.status='FAIL';row.error=String(e);flush();throw e;}finally{await ctx.close();}
