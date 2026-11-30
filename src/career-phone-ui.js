@@ -15,7 +15,7 @@ import {seniorTrack} from './career-seniority.js';
 import {renderCareerMap} from './career-map-ui.js';
 import {phoneWorkLanding} from './ux06-phone-state.js';
 import {residentWorkStatus,requestCareerDeparture,skipCareerShift,clockAt,selectCareerWorkMode} from './career-work.js';
-import {WORK_MODES,WORK_MODE_IDS,cleanWorkMode,workNeedsReport} from './career-work-needs.js';
+import {WORK_MODES,WORK_MODE_IDS,cleanWorkMode,workNeedsReport,currentWorkNeeds} from './career-work-needs.js';
 
 import {createFinancePhoneUI} from './finance-phone-ui.js';
 import {markNotificationsRead,unreadNotifications,notificationIncidentCurrent} from './notification-history.js';
@@ -395,11 +395,11 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     }
     const report=workNeedsReport(active);
     if(active?.phase==='working'){
-      const sim=who==='mira'?root.otherSim:root;
-      modeDetails.append(element('p','career-phone-notice',
-        'На работе: голод '+Math.round(sim.needs.hunger)+
-        ' · туалет '+Math.round(sim.needs.bladder)+
-        ' · общение '+Math.round(sim.needs.social)));
+      const needs=currentWorkNeeds(root,who);
+      if(needs)modeDetails.append(element('p','career-phone-notice',
+        'На работе: голод '+needs.hunger+
+        ' · туалет '+needs.bladder+
+        ' · общение '+needs.social));
       modeDetails.append(element('p','career-phone-muted',
         'Обед: '+(report.meal?'был':'ещё нет')+
         ' · туалет: '+report.toilet+

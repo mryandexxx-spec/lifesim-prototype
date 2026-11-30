@@ -77,3 +77,27 @@ for(const mode of ['disable','manual'])test('CAS autonomous swim: '+mode+' reque
  assert.notEqual(a.action?.id,'swim');assert.ok(isWalkable(a.position.x,a.position.z,r.world));
  assert.equal(r.poolAutoRoutine.byResident[id].count,1);
 });
+
+
+import {poolWishCommand} from '../src/pool-touch-policy.js';
+test('CAS pool wish and first-swim memory settle only after a complete safe dry exit and persist',()=>{
+ let r=home(),a=getActor(r,id);
+ Object.assign(a.needs,{energy:95,bladder:95,hunger:95,fun:50});
+ a.mind.wish={id:'pool.swim',since:r.minutes,until:r.minutes+480};
+ const snapshot=JSON.stringify(r),cmd=poolWishCommand(r,id);
+ assert.deepEqual(cmd,request);assert.equal(JSON.stringify(r),snapshot);
+ assert.ok(enqueueAction(r.actionQueues,id,cmd));tickHousehold(r,.1);
+ a.position={...a.action.dryApproach};reach(r,id,'swimming');
+ tickHousehold(r,20);assert.equal(a.mind.wish.id,'pool.swim');assert.ok(!Number.isFinite(a.poolFirstSwimAt));
+ r=loadHousehold(structuredClone(r));a=getActor(r,id);assert.equal(a.mind.wish.id,'pool.swim');
+ for(let i=0;i<160&&a.action;i++)tickHousehold(r,1);
+ assert.equal(a.action,null);assert.ok(isWalkable(a.position.x,a.position.z,r.world));
+ assert.notEqual(a.mind.wish.id,'pool.swim');assert.equal(a.poolFirstSwimAt,r.minutes);
+ assert.equal(a.mind.poolRecallAt,r.minutes);assert.equal(a.mind.memories.filter(m=>m.id==='pool.firstSwim').length,1);
+ assert.ok(!Number.isFinite(r.poolFirstSwimAt));assert.ok(!Number.isFinite(getActor(r,'resident_4').poolFirstSwimAt));
+ r=loadHousehold(structuredClone(r));a=getActor(r,id);assert.equal(a.poolFirstSwimAt,r.minutes);
+ assert.equal(a.mind.poolRecallAt,r.minutes);tickHousehold(r,1);
+ assert.equal(a.mind.memories.filter(m=>m.id==='pool.firstSwim').length,1);
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.ok(source.includes('const live=poolWishCommand(game,id)'));
+});

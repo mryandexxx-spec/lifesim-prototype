@@ -236,6 +236,15 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   restorePoolFirstSwimAt(raw.otherSim,mira);
   restorePoolRecall(root,raw,root.minutes);
   restorePoolRecall(mira,raw.otherSim,root.minutes);
+  for(const [id,entry] of Object.entries(root.population?.residentsById||{})){
+    const source=raw.population?.residentsById?.[id]?.actor;
+    // Additional actor fields are optional: do not introduce a null marker on
+    // untouched v1 population records (CAS atomic preflight requires exact roundtrip).
+    if(Object.hasOwn(source??{},'poolFirstSwimAt')||source?.mind?.memories?.some(m=>m.id==='pool.firstSwim'))
+      restorePoolFirstSwimAt(source,entry.actor);
+    if(Object.hasOwn(source?.mind??{},'poolRecallAt'))
+      restorePoolRecall(entry.actor,source,root.minutes);
+  }
   applyWorkMoodContext(root);
   // Restored off-lot residents cannot resume a stale home action or grant
   // cooking/painting/social rewards after refreshing Safari midshift.
