@@ -58,3 +58,12 @@ test('R1-D proposed match-watch action does not become a false reward while paus
  root.world.furniture.instances=root.world.furniture.instances.filter(x=>x.prefabId!=='tv');
  assert.equal(sportsPhoneView(root,'alex').watch,null);
 });
+
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+test('CAS sports phone has personal fan controls but no legacy-only paired receipt for extras',()=>{
+ const root=withPopulation(),id='resident_3',m=sportsFixtures(root.sportsWorld)[0];
+ assert.ok(selectSportsClub(root,id,m.home).ok);
+ const view=sportsPhoneView(root,id);assert.equal(view.personalSupported,true);assert.equal(view.pairedSupported,false);
+ assert.equal(view.favoriteTeamId,m.home);assert.deepEqual(view.sharedMemories,[]);
+ assert.equal(sportsPhoneView(root,'resident_99'),null);assert.equal(sportsPhoneView(root,'alex').favoriteTeamId,null);
+});
