@@ -13,7 +13,8 @@ import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurrin
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
-import {settlePhysicalDishWash} from './kitchen.js';
+import {settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,COOKING_SKILL_ID,KITCHEN_RECIPES} from './kitchen.js';
+import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
 import {getActivityDefinition,activityFitsItem} from './activity-registry.js';
@@ -25,7 +26,7 @@ import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,canPaintContent} from './painting.js
 import {artAdmissionQuote} from './art-market.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
-import {restoreSkillProgress,scaleSkillXP,creditActivityPractice} from './skills-engine.js';
+import {restoreSkillProgress,scaleSkillXP,creditActivityPractice,currentSkillLevel} from './skills-engine.js';
 import {chooseReadingSeat,readingSeatId,readingStage,readingRouteId,beginReadingJourney,
   arriveReadingJourney,advanceReadingJourney,validReadingJourneyAction} from './reading-journey.js';
 import {BED_SLOT_IDS,BED_SLOTS,validBedSlot} from './bed-layout.js';
@@ -67,6 +68,8 @@ function interruptedManualCommand(action){
   if(['music','hobby','paint'].includes(action.id))return {type:'activity',activityId:action.activityId,
     contentId:action.contentId,targetInstanceId:action.targetInstanceId,
     ...(action.id==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{})};
+  if(action.id==='cook')return {type:'object',actionId:'cook',targetInstanceId:action.targetInstanceId,recipeId:action.recipeId};
+  if(action.id==='grill')return {type:'grill',instanceId:action.targetInstanceId,recipeId:action.recipeId};
   if(ADDITIONAL_OBJECT_ACTIONS.includes(action.id)&&
     typeof action.targetInstanceId==='string')
     return {type:'object',actionId:action.id,targetInstanceId:action.targetInstanceId,
@@ -126,6 +129,11 @@ function additionalHeadBlockReason(root,id,command){
     const station=resolveActionFurniture(root.world,'music',command.targetInstanceId);
     if(!station)return 'missing-target';
     return furnitureFree(root,id,'music',station.instanceId)?'unreachable-route':'resource-busy';
+  }
+  if(isCookingCommand(command)){
+    const target=command.type==='grill'?grillApproach(root.world,command.instanceId):resolveActionFurniture(root.world,'cook',command.targetInstanceId);
+    if(!target)return 'missing-target';
+    return foodLaneFree(root,id)&&foodStockReady(root,actor,command.recipeId,command.type==='grill'?'grill':'cook')?'unreachable-route':'resource-busy';
   }
   if(command.type!=='object'||!ADDITIONAL_OBJECT_ACTIONS.includes(command.actionId))
     return null;
@@ -189,6 +197,7 @@ export function extraReservesFurniture(root,itemId,instanceId){
     const a=savedAdditionalActor(root,id)?.action;
     if(!a)continue;
     if(['fridge','cook','dining'].includes(itemId)&&a.id==='fridge')return true;
+    if(['fridge','cook','dining','prep'].includes(itemId)&&isCookingAction(a))return true;
     if(itemId==='sofa'&&readingSeatId(a)===instanceId)return true;
     if(itemId==='sofa'&&a.id==='tv'&&a.watchSeatInstanceId===instanceId)return true;
     if(a.id==='bed')continue; // bed halves have independent reservations
@@ -226,8 +235,42 @@ export function chosenAdditionalBedSlot(root,id,instanceId,{avoidOccupiedApproac
   }
   return winner;
 }
+const isCookingAction=a=>a?.id==='cook'||a?.id==='grill';
+const isCookingCommand=c=>c?.type==='grill'||c?.type==='object'&&c.actionId==='cook';
+// A CAS batch owns the shared food lane end to end until dining parity.
+// Original two-resident behavior is unchanged.
+const foodLaneFree=(root,id)=>others(root,id).every(([,a])=>!['cook','grill','fridge','dining','prep'].includes(a.action?.id));
+const foodStockReady=(root,actor,recipeId,kind)=>{
+  const level=currentSkillLevel(actor.skills,HOBBY_SKILLS,COOKING_SKILL_ID);
+  return kind==='grill'?canGrillRecipe(root.kitchen,recipeId,level):canCookRecipe(root.kitchen,recipeId,level);
+};
+const cookArrival={toFridge:'taking',toPrep:'preparing',toStove:'cooking',toFridgeStore:'storing'};
+const isFoodUsingStage=s=>['taking','preparing','cooking','storing'].includes(s);
+function foodSourceValid(root,id,actor,a){
+  return foodLaneFree(root,id)&&foodStockReady(root,actor,a.recipeId,a.id)&&
+    (a.id==='cook'?cookingSourceValid(root.world,a):Boolean(grillApproach(root.world,a.targetInstanceId)&&furnitureActionApproach(root.world,'fridge')));
+}
+function prepareFood(root,id,actor,command){
+  const grill=command.type==='grill',kind=grill?'grill':'cook';
+  if(!foodLaneFree(root,id)||!foodStockReady(root,actor,command.recipeId,kind))return null;
+  if(grill){
+    const goal=grillApproach(root.world,command.instanceId),fridge=furnitureActionApproach(root.world,'fridge');
+    if(!goal||!fridge||!findPath(actor.position,goal,root.world)||!findPath(goal,fridge,root.world))return null;
+    return {id:kind,targetInstanceId:command.instanceId,recipeId:command.recipeId,grillStage:'cooking'};
+  }
+  const plan=chooseKitchenPlan(root.world,actor.position,command.targetInstanceId);
+  if(!plan)return null;
+  return {id:kind,targetInstanceId:command.targetInstanceId,recipeId:command.recipeId,prepInstanceId:plan.prepInstanceId,cookStage:'toFridge'};
+}
 function actionGoal(root,action){
   if(action.id==='move')return action.goal;
+  if(action.id==='cook'){
+    if(['toFridge','taking','toFridgeStore','storing'].includes(action.cookStage))return furnitureActionApproach(root.world,'fridge');
+    if(['toPrep','preparing'].includes(action.cookStage))return furnitureActionApproach(root.world,'prep',action.prepInstanceId);
+    return furnitureActionApproach(root.world,'cook',action.targetInstanceId);
+  }
+  if(action.id==='grill')return ['toFridgeStore','storing'].includes(action.grillStage)
+    ?furnitureActionApproach(root.world,'fridge'):grillApproach(root.world,action.targetInstanceId);
   if(action.id==='hobby')return furnitureActionApproach(root.world,
     ['toShelf','taking','returnShelf','returning'].includes(readingStage(action))?'hobby':'sofa',
     ['toShelf','taking','returnShelf','returning'].includes(readingStage(action))?action.targetInstanceId:action.readingSeatInstanceId);
@@ -246,6 +289,15 @@ export function validAdditionalAction(action){
   if(action.id==='move')return action.automatic===false&&
     action.phase==='walking'&&
     Number.isFinite(action.goal?.x)&&Number.isFinite(action.goal?.z);
+  if(isCookingAction(action)){
+    if(action.automatic||typeof action.targetInstanceId!=='string')return false;
+    const stage=action.id==='cook'?action.cookStage:action.grillStage;
+    if(action.id==='cook')return Object.hasOwn(KITCHEN_RECIPES,action.recipeId)&&typeof action.prepInstanceId==='string'&&
+      (Object.hasOwn(cookArrival,stage)||isFoodUsingStage(stage))&&
+      (action.phase==='using')===isFoodUsingStage(stage);
+    return Boolean(grillRecipe(action.recipeId)&&(
+      stage==='cooking'||stage==='toFridgeStore'&&action.phase==='walking'||stage==='storing'&&action.phase==='using'));
+  }
   if(action.id==='paint')return action.activityId===PAINT_ACTIVITY_ID&&
     PAINT_CONTENT_IDS.includes(action.contentId)&&typeof action.targetInstanceId==='string'&&
     action.paintMode==='practice'&&action.paintExpectedPrice===0&&
@@ -266,6 +318,8 @@ export function validAdditionalAction(action){
   return true;
 }
 function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
+  if(['cook','grill'].includes(actionId))return foodLaneFree(root,id);
+  if(['fridge','dining','prep'].includes(actionId)&&others(root,id).some(([,a])=>isCookingAction(a.action)))return false;
   for(const [other,actor] of others(root,id)){
     const action=actor.action;
     if(!action)continue;
@@ -436,6 +490,7 @@ function advanceMusic(root,id,actor,minutes){
 function prepareCommand(root,id,command,{automatic=false}={}){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
+  if(isCookingCommand(command))return automatic?null:prepareFood(root,id,actor,command);
   if(isPracticeCommand(command))return preparePractice(root,id,command);
   if(isReadingCommand(command))return prepareReading(root,id,command);
   if(isMusicCommand(command))return prepareMusic(root,id,command);
@@ -471,6 +526,10 @@ function startPlannedObject(root,id,plan,automatic){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action||!furnitureFree(root,id,plan.id,
     plan.targetInstanceId,plan.bedSlot||null))return false;
+  if(isCookingAction(plan)){
+    if(automatic||!foodSourceValid(root,id,actor,plan)||!chooseAction(actor,plan.id,false))return false;
+    Object.assign(actor.action,plan);return true;
+  }
   if(plan.id==='paint'){
     if(!practiceSource(root,id,actor,plan)||!residentCollisionFree(root,id,actionGoal(root,plan)))return false;
     const session=createActivitySession(HOBBY_ACTIVITIES,{
@@ -899,13 +958,21 @@ export function tickAdditionalResidents(root,minutes){
     }
     const action=actor.action;
     const walkGuard=residentGuards(root,id).walk;
-    if(action&&action.id!=='move'){
+    if(isCookingAction(action)&&!foodSourceValid(root,id,actor,action)){
+      if(!interruptAdditionalAction(root,id,actor,'resource-busy')){
+        actor.event='Готовка недоступна: освободи отложенные задания';
+        actor.minutes=root.minutes;continue;
+      }
+    }
+    if(actor.action&&action.id!=='move'){
       const goal=actionGoal(root,action);
       if(!goal||!furnitureFree(root,id,action.id,action.targetInstanceId,
         action.bedSlot||null)||
         (action.phase==='using'&&distance(actor.position,goal)>.4)){
-        if(!interruptAdditionalAction(root,id,actor,'unreachable-route'))
+        if(!interruptAdditionalAction(root,id,actor,'unreachable-route')){
           actor.event='Предмет недоступен: освободи отложенные задания';
+          if(isCookingAction(action)){actor.minutes=root.minutes;continue;}
+        }
       }
     }
     if(actor.action?.phase==='walking'&&(actor.action.id!=='hobby'||readingRouteId(actor.action))){
@@ -924,6 +991,8 @@ export function tickAdditionalResidents(root,minutes){
         actor.position={x:goal.x,z:goal.z};
         if(current.id==='move'){actor.action=null;actor.event='Пришёл в выбранное место';}
         else if(current.id==='hobby')arriveReadingJourney(current);
+        else if(current.id==='cook'){arrive(actor);current.cookStage=cookArrival[current.cookStage];}
+        else if(current.id==='grill'){arrive(actor);current.grillStage=current.grillStage==='toFridgeStore'?'storing':'cooking';}
         else arrive(actor);
         resetWalkGuard(walkGuard);
       }
@@ -941,7 +1010,21 @@ export function tickAdditionalResidents(root,minutes){
     switchLampAtArrival(root.world,actor);
     const objectUse=captureObjectUse(actor);
     const leisure=captureTaskLeisure(root,actor);
+    const recipe=isCookingAction(practice)?kitchenRecipe(practice.recipeId):null;
+    const stage=practice?.id==='cook'?practice.cookStage:practice?.grillStage;
+    const cookingMinutes=recipe&&practice.phase==='using'&&stage==='cooking'
+      ?Math.min(minutes,Math.max(0,recipe.cookMinutes-practice.elapsed)):0;
     tick(actor,minutes,root.world);
+    if(cookingMinutes>0){
+      actor.skills=restoreSkillProgress(actor.skills,HOBBY_SKILLS);
+      const cap=HOBBY_SKILLS.skills[COOKING_SKILL_ID].xpThresholds.at(-1);
+      actor.skills.xpById[COOKING_SKILL_ID]=Math.min(cap,Math.round(((actor.skills.xpById[COOKING_SKILL_ID]||0)+scaleSkillXP(cookingMinutes*1.05))*1e6)/1e6);
+    }
+    if(recipe&&stage==='storing'&&practice.phase==='using'&&practice.elapsed>=6&&!actor.action){
+      const level=currentSkillLevel(actor.skills,HOBBY_SKILLS,COOKING_SKILL_ID);
+      const finish=practice.id==='grill'?finishGrillRecipe:finishKitchenRecipe;
+      if(finish(root.kitchen,recipe.id,level))actor.event='Убрал «'+recipe.label+'» в холодильник';
+    }
     if(practice?.id==='wash')settlePhysicalDishWash(root,actor,practice,ACTIONS.wash);
     settleObjectUseStep({world:root.world,actor,before:objectUse});
     if(actor.action?.id==='hobby'&&actor.action.phase==='walking'&&readingStage(actor.action)===stageBefore){

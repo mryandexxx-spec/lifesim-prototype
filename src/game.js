@@ -105,7 +105,7 @@ import {musicMovementFrame} from './music-movement.js';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
   paintingSeedFromSession} from './painting.js';
-import {COOKING_SKILL_ID,kitchenRecipe,KITCHEN_QUALITIES,cookingQuality,canCookRecipe,kitchenSummary,
+import {COOKING_SKILL_ID,kitchenRecipe,KITCHEN_RECIPES,KITCHEN_QUALITIES,cookingQuality,canCookRecipe,kitchenSummary,
   preparedKitchenMeals,hasKitchenServing,chooseKitchenPlan} from './kitchen.js';
 import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,proposeKitchenRestock,
   quoteCookingRecipe,proposePantryDelivery} from './kitchen-market.js';
@@ -2466,6 +2466,9 @@ function togglePause(){
   game.paused = !game.paused;
   renderPauseButton();
   toast(game.paused ? 'Симуляция на паузе' : 'Время снова идёт');
+  // The toast records a household notification. Persist AFTER that mutation,
+  // so the paused snapshot includes both the pause and its journal receipt.
+  if(game.paused)save(true);
 }
 function toggleSpeed(){
   if(furnishMode||buildMode||outdoorMode)return;
@@ -2614,7 +2617,7 @@ function renderCasDetails(force=false){
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
-   game.world.furniture.revision,game.kitchen?.dirtyDishes]);
+   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
@@ -2656,6 +2659,28 @@ function renderCasDetails(force=false){
      if(scheduleCommand({type:'object',actionId,targetInstanceId:item?.instanceId},id))renderCasDetails(true);
    },blocked||!item||noDishes,blocked?unavailableReason:!item?'Нужен подходящий предмет':noDishes?'Нет грязной посуды':'');
  }
+ const stove=resolveActionFurniture(game.world,'cook');
+ const cookingLevel=currentSkillLevel(currentActor.skills,HOBBY_SKILLS,COOKING_SKILL_ID);
+ function recipePicker(label,recipes,available,submit,enabled){
+   const picker=document.createElement('select');picker.className='cas-peer-select';picker.setAttribute('aria-label',label);
+   for(const recipe of Object.values(recipes)){
+     const option=document.createElement('option');option.value=recipe.id;option.textContent=recipe.label;
+     option.disabled=!available(recipe.id);picker.append(option);
+   }
+   const first=Array.from(picker.options).find(option=>!option.disabled);
+   if(first)picker.value=first.value;
+   actions.append(picker);
+   add(label,()=>{if(available(picker.value)&&submit(picker.value))renderCasDetails(true);},
+     blocked||!enabled||!first,blocked?unavailableReason:!enabled?'Нужно оборудование':'Нет доступных рецептов');
+ }
+ recipePicker('Приготовить блюдо',KITCHEN_RECIPES,
+   recipeId=>canCookRecipe(game.kitchen,recipeId,cookingLevel),
+   recipeId=>scheduleCommand({type:'object',actionId:'cook',targetInstanceId:stove?.instanceId,recipeId},id),
+   Boolean(stove));
+ const grill=(game.world.outdoors?.features||[]).find(item=>item.itemId==='garden.grill');
+ recipePicker('Готовить на гриле',GRILL_RECIPES,
+   recipeId=>canGrillRecipe(game.kitchen,recipeId,cookingLevel),
+   recipeId=>scheduleCommand({type:'grill',instanceId:grill?.instanceId,recipeId},id),Boolean(grill));
  for(const [label,speech] of [['Причесаться у зеркала',false],['Репетировать речь',true]])
    add(label,()=>{
      if(scheduleCommand({type:'object',actionId:'mirror',...(speech?{mirrorPractice:true}:{})},id))
@@ -10559,7 +10584,7 @@ function boot() {
       }
     }
     for(const grill of grillAnimated){
-      const actor=HOUSEHOLD_IDS.map(id=>getActor(game,id)).find(a=>
+      const actor=residentIdsForSimulation(game).map(id=>getActor(game,id)).find(a=>
         a?.action?.id==='grill'&&a.action.phase==='using'&&
         a.action.grillStage==='cooking'&&
         a.action.targetInstanceId===grill.instanceId);
@@ -10598,7 +10623,7 @@ function boot() {
       if(!['stove','prep','sink'].includes(item.prefabId))continue;
       const node=decorNodes.get(item.instanceId);
       if(!node)continue;
-      const actor=HOUSEHOLD_IDS.map(id=>getActor(game,id)).find(resident=>
+      const actor=residentIdsForSimulation(game).map(id=>getActor(game,id)).find(resident=>
         resident?.action?.id==='cook'&&resident.action.phase==='using'&&
         (item.prefabId==='stove'&&resident.action.cookStage==='cooking'&&
           resident.action.targetInstanceId===item.instanceId||
