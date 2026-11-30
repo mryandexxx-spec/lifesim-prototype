@@ -6,6 +6,7 @@
 import {biographyRows} from './life-biography.js';
 import {recallContext} from './life-memory.js';
 import {getPair} from './social-graph.js';
+import {relationshipFacts} from './relationship-context.js';
 import {knownPreferences} from './social-compatibility.js';
 import {acquiredHobbyInterests} from './hobby-habits.js';
 import {householdBillView} from './household-bills.js';
@@ -63,6 +64,7 @@ function sameHome(root,a,b){
 export function dialogueContextFacts(root,a,b,previous,actor){
  const self=actor(root,a),peer=actor(root,b),now=root?.minutes;
  if(!self||!peer||a===b||!Number.isFinite(now)||now<0||!sameHome(root,a,b))return null;
+ const relationship=relationshipFacts(root.socialGraph,a,b,now);
  const pair=getPair(root.socialGraph,a,b),rows=biographyRows(root,a).filter(x=>x.owner===a&&recent(x.at,now));
  const contract=root.careerSystem?.byResident?.[a],shift=contract?.lastShift;
  const goal=root.lifeAspirations?.schema===1?root.lifeAspirations.byResident?.[a]:null;
@@ -81,7 +83,7 @@ export function dialogueContextFacts(root,a,b,previous,actor){
   'own-creative-goal':ownGoal&&goal.definitionId==='creative',
   'own-company-goal':ownGoal&&goal.definitionId==='relationships',
   'shared-improvement':biographyRows(root,a).some(x=>x.owner==='household'&&x.key==='home'&&recent(x.at,now)),
-  'shared-bond':['dating','engaged','married'].includes(pair?.romance?.bond?.status)&&recent(pair.romance.bond.since,now,Number.MAX_SAFE_INTEGER),
+  'shared-bond':Boolean(relationship?.committed),
   'known-books':knownPreferences(pair,a).some(x=>x.tag==='books'&&x.stance==='likes'&&recent(x.at,now,Number.MAX_SAFE_INTEGER)),
   'own-learned':acquiredHobbyInterests(self,a,now).length>0,
   'own-playful':traits.includes('tone.playful')||traits.includes('temperament.cheerful'),
@@ -94,7 +96,7 @@ export function dialogueContextFacts(root,a,b,previous,actor){
   'own-goal':ownGoal,
   'household-bill':householdBillView(root).unpaidCount>0,
   'shared-home':true,
-  'shared-close':pair?.friendship==='close'&&Number.isFinite(pair.metAt)&&pair.metAt>=0&&pair.metAt<=now,
+  'shared-close':Boolean(relationship?.close),
   'own-practical':traits.includes('approach.pragmatic')||traits.includes('tone.serious'),
   'known-music':knownPreferences(pair,a).some(x=>x.tag==='music'&&x.stance==='likes'&&recent(x.at,now,Number.MAX_SAFE_INTEGER))
  };
