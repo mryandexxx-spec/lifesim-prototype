@@ -42,3 +42,45 @@ export function relationshipContext(graph,a,b,now){
   // Eligibility remains native and must be rechecked at execution.
   actions:availableSocialActions(graph,a,b,now).map(x=>({...x}))};
 }
+
+/** Contextual opportunities: descriptive, not a second progression system.
+ * Only actual completed receipts and the viewer's own feelings are used.
+ * A recommendation is not a command, acceptance or a new saved event. */
+export function relationshipSituations(graph,a,b,now){
+ const facts=relationshipFacts(graph,a,b,now);
+ if(!facts?.met)return null;
+ const pair=getPair(graph,a,b),own=pair.romance?.views?.[a];
+ const events=pair.events.filter(e=>at(e.at,now)&&e.type!=='introduced');
+ const last=events.at(-1),dynamic=pairDynamic(pair,a,now);
+ const friend=['friends','close'].includes(pair.friendship);
+ const recent=events.filter(e=>now-e.at<=7*1440);
+ const lastConflict=recent.filter(e=>['argue','conversation.argue','rival.taunt'].includes(e.type)).at(-1);
+ const laterTruce=recent.some(e=>['rival.truce','romance.repair'].includes(e.type)&&e.seq>lastConflict?.seq);
+ const climate=facts.committed?romanceClimate(graph,a,b,now).state:'none';
+ const enabled=new Set(availableSocialActions(graph,a,b,now).filter(x=>x.enabled).map(x=>x.id));
+ return {friend,playful:friend&&dynamic.id==='playful',
+  supportive:friend&&dynamic.id==='supportive',
+  reconnect:friend&&Boolean(last&&now-last.at>=5*1440),
+  sharedLeisure:friend&&recent.some(e=>e.type==='leisure.accepted'),
+  disagreement:friend&&Boolean(lastConflict&&!laterTruce),
+  ownInterest:own?.attraction>=18&&own.boundary!=='closed',
+  committed:facts.committed,former:!facts.committed&&pair.romance?.bond?.ex===true&&at(pair.romance.bond.lastEndedAt,now),
+  climate,enabled};
+}
+const opportunities=Object.freeze([
+ {id:'friend.reconnect',when:s=>s.reconnect,topic:'relationships',reason:'Давно не проводили время вместе'},
+ {id:'friend.repair',when:s=>s.disagreement,topic:'conflict',reason:'После недавнего разногласия'},
+ {id:'friend.support',when:s=>s.supportive,topic:'support',reason:'Уже есть опыт взаимной поддержки'},
+ {id:'friend.playful',when:s=>s.playful,actionId:'friend.tease',reason:'Есть опыт дружеского юмора'},
+ {id:'friend.leisure',when:s=>s.sharedLeisure,topic:'hobbies',reason:'Недавно занимались чем-то вместе'},
+ {id:'romance.repair',when:s=>s.committed&&s.climate==='strained',actionId:'romance.repair',reason:'После ссоры можно попробовать поговорить'},
+ {id:'romance.reconnect',when:s=>s.committed&&s.climate==='distant',actionId:'romance.checkin',reason:'Давно не уделяли друг другу внимания'},
+ {id:'romance.care',when:s=>s.committed&&s.climate==='steady',actionId:'romance.tender',reason:'Можно выразить заботу без смены статуса'},
+ {id:'romance.courting',when:s=>!s.committed&&!s.former&&s.ownInterest,actionId:'romance.flirt',reason:'Есть собственная симпатия; ответ неизвестен'}
+]);
+export function relationshipSuggestions(graph,a,b,now){
+ const s=relationshipSituations(graph,a,b,now);
+ if(!s)return [];
+ return opportunities.filter(r=>r.when(s)&&(!r.actionId||s.enabled.has(r.actionId)))
+  .map(({when,...r})=>({...r}));
+}

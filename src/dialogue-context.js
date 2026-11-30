@@ -6,7 +6,7 @@
 import {biographyRows} from './life-biography.js';
 import {recallContext} from './life-memory.js';
 import {getPair} from './social-graph.js';
-import {relationshipFacts} from './relationship-context.js';
+import {relationshipFacts,relationshipSituations} from './relationship-context.js';
 import {knownPreferences} from './social-compatibility.js';
 import {acquiredHobbyInterests} from './hobby-habits.js';
 import {householdBillView} from './household-bills.js';
@@ -52,7 +52,19 @@ const authored=[
  rule('family','family.context.improvement','family.ask','shared-improvement','Вспомнить улучшение дома','Мы уже кое-что улучшили в доме. Что ещё может сделать жизнь здесь удобнее?','Лучше всего начать с повседневных мелочей.','Пока меня всё устраивает.'),
  rule('relationships','relationships.context.bond','relationships.share','shared-bond','Обсудить близость','Мне важно, чтобы в наших отношениях было место и близости, и личному пространству. Что ты об этом думаешь?','Давай будем говорить о том, что нам удобно.','Мне сейчас нужно немного пространства.'),
  rule('philosophy','philosophy.context.curiosity','philosophy.ask','own-curious','Обсудить любопытство','Мне интересно пробовать новое. Как отличить любопытство от желания всё менять без причины?','Может быть, стоит спросить себя, чему это научит.','Сегодня не хочется размышлять.'),
- rule('gossip','gossip.context.knownbooks','gossip.share','known-books','Уточнить интерес к книгам','Мне запомнилось, что тебе нравятся книги. Это ещё актуально?','Здорово, что ты решил уточнить, а не додумывать.','Не хочу сейчас говорить о своих вкусах.')
+ rule('gossip','gossip.context.knownbooks','gossip.share','known-books','Уточнить интерес к книгам','Мне запомнилось, что тебе нравятся книги. Это ещё актуально?','Здорово, что ты решил уточнить, а не додумывать.','Не хочу сейчас говорить о своих вкусах.'),
+ rule('relationships','relationships.context.reconnect','relationships.ask','ls07-reconnect','Возобновить общение','Мы давно не разговаривали по душам. Как у тебя дела?','Хорошо снова поговорить.','Мне сейчас не до общения.'),
+ rule('relationships','relationships.context.supportive','relationships.share','ls07-supportive','Ценить дружескую поддержку','Мне приятно, что у нас получалось поддерживать друг друга. Что помогает сохранить это?','Хочется продолжать слышать друг друга.','Мне пока не хочется об этом говорить.'),
+ rule('humor','humor.context.friendplay','humor.joke','ls07-playful','Поделиться дружеской шуткой','Представь, если бы наши тапочки объявили себя хозяевами дома!','Тогда им пришлось бы платить за свет!','Давай сегодня без шуток.'),
+ rule('support','support.context.friendlisten','support.listen','ls07-friend','Предложить дружескую поддержку','Если захочешь чем-то поделиться, я готов выслушать без советов.','Приятно, что ты рядом.','Мне хочется справиться самостоятельно.'),
+ rule('hobbies','hobbies.context.sharedtime','hobbies.extra','ls07-leisure','Вспомнить совместный досуг','Недавно мы проводили время вместе. Какое занятие тебе хотелось бы повторить?','Можно выбрать что-нибудь по настроению.','Мне сейчас хочется заняться своими делами.'),
+ rule('conflict','conflict.context.friendrepair','conflict.apologize','ls07-disagreement','Попробовать сохранить дружбу','Мы недавно поспорили. Не хочу, чтобы один спор перечеркнул всё хорошее.','Давай спокойно попробуем разобраться.','Мне ещё нужно время.'),
+ rule('relationships','relationships.context.achievement','relationships.share','ls07-own-achievement','Поделиться радостью с другом','Недавно у меня получилось кое-что важное. Хочется поделиться этой радостью с тобой.','Расскажи, что для тебя было самым важным.','Мне сейчас трудно сосредоточиться на разговоре.'),
+ rule('relationships','relationships.context.caredaily','relationships.ask','ls07-steady','Поговорить о заботе','Что из маленьких ежедневных поступков помогает нам чувствовать себя ближе?','Наверное, внимание к мелочам.','Не хочется сейчас обсуждать это.'),
+ rule('relationships','relationships.context.caredistance','relationships.ask','ls07-romance-distant','Обсудить нехватку внимания','Кажется, мы давно не находили времени друг для друга. Может, обсудим, что нам удобно?','Давай попробуем найти время.','Мне пока нужно пространство.'),
+ rule('conflict','conflict.context.couple','conflict.apologize','ls07-romance-strained','Обсудить разногласие в паре','После нашего спора мне хотелось бы понять твою точку зрения.','Попробуем спокойно поговорить.','Я пока не готов к этому.'),
+ rule('relationships','relationships.context.recovery','relationships.share','ls07-romance-recovering','Обсудить восстановление близости','Мне важно не торопить нас после недавнего примирения. Как тебе сейчас комфортнее?','Лучше двигаться постепенно.','Мне нужно ещё немного времени.'),
+ rule('relationships','relationships.context.former','relationships.share','ls07-former','Поговорить о дальнейшем общении','Наши отношения изменились. Можно обсудить, как нам общаться дальше, без обязательств?','Мне кажется, уважение важно в любом случае.','Я не хочу сейчас обсуждать прошлое.')
 ];
 const recent=(at,now,days=7)=>Number.isFinite(at)&&at>=0&&at<=now&&now-at<=days*DAY;
 const owns=(o,k)=>Object.hasOwn(o||{},k);
@@ -65,6 +77,7 @@ export function dialogueContextFacts(root,a,b,previous,actor){
  const self=actor(root,a),peer=actor(root,b),now=root?.minutes;
  if(!self||!peer||a===b||!Number.isFinite(now)||now<0||!sameHome(root,a,b))return null;
  const relationship=relationshipFacts(root.socialGraph,a,b,now);
+ const situations=relationshipSituations(root.socialGraph,a,b,now);
  const pair=getPair(root.socialGraph,a,b),rows=biographyRows(root,a).filter(x=>x.owner===a&&recent(x.at,now));
  const contract=root.careerSystem?.byResident?.[a],shift=contract?.lastShift;
  const goal=root.lifeAspirations?.schema===1?root.lifeAspirations.byResident?.[a]:null;
@@ -97,6 +110,18 @@ export function dialogueContextFacts(root,a,b,previous,actor){
   'household-bill':householdBillView(root).unpaidCount>0,
   'shared-home':true,
   'shared-close':Boolean(relationship?.close),
+  'ls07-friend':Boolean(situations?.friend),
+  'ls07-reconnect':Boolean(situations?.reconnect),
+  'ls07-supportive':Boolean(situations?.supportive),
+  'ls07-playful':Boolean(situations?.playful),
+  'ls07-leisure':Boolean(situations?.sharedLeisure),
+  'ls07-disagreement':Boolean(situations?.disagreement),
+  'ls07-own-achievement':Boolean(situations?.friend&&rows.some(x=>['promotion','artwork','sale','hire'].includes(x.key))),
+  'ls07-steady':situations?.climate==='steady',
+  'ls07-romance-distant':situations?.climate==='distant',
+  'ls07-romance-strained':situations?.climate==='strained',
+  'ls07-romance-recovering':situations?.climate==='recovering',
+  'ls07-former':Boolean(situations?.former),
   'own-practical':traits.includes('approach.pragmatic')||traits.includes('tone.serious'),
   'known-music':knownPreferences(pair,a).some(x=>x.tag==='music'&&x.stance==='likes'&&recent(x.at,now,Number.MAX_SAFE_INTEGER))
  };
