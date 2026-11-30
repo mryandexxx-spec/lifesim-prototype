@@ -6,6 +6,27 @@ import {addCalendarEvent,editCalendarEvent,removeCalendarEvent,changeEventOccurr
 import {holidayDefinitions,expandHolidays,saveHoliday,removeHoliday,isCalendarDayOff} from './calendar-holidays.js';
 import {calendarCareerShifts,clockLabel} from './career-job-board.js';
 import {sportsCalendarEvents} from './sports-calendar.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+function calendarResidentName(root,id){
+  return id==='alex'?'Алекс':id==='mira'?'Мира':root.population?.residentsById?.[id]?.identity?.firstName||id;
+}
+const participantValue=ids=>[...ids].sort().join(',')==='alex,mira'?'both':[...ids].sort().join(',');
+function participantOptions(root,select,chosen){
+  const ids=residentIdsForSimulation(root).slice(0,4);
+  const groups=[];
+  for(let mask=1;mask<(1<<ids.length);mask++)groups.push(ids.filter((_,i)=>mask&(1<<i)));
+  groups.sort((a,b)=>b.length-a.length||participantValue(a).localeCompare(participantValue(b)));
+  const selected=chosen??ids;
+  if(!groups.some(g=>participantValue(g)===participantValue(selected)))groups.push(selected);
+  select.replaceChildren();
+  for(const g of groups){
+    const option=document.createElement('option');
+    option.value=participantValue(g);
+    option.textContent=g.map(id=>calendarResidentName(root,id)).join(' и ')+(g.some(id=>!ids.includes(id))?' (прежние участники)':'');
+    select.append(option);
+  }
+  select.value=participantValue(selected);
+}
 import {sportsTeam} from './sports-catalog.js';
 import {matchAt} from './sports-league.js';
 const pad=n=>String(n).padStart(2,'0'),time=n=>pad(Math.floor(n/60))+':'+pad(n%60);
@@ -121,7 +142,7 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
   if(wrap.hidden||!eventForm.hidden||!holidayForm.hidden)return;
   const root=getRoot(),now=today(),d=parseCivilDate(selected),c=root.calendar;
   if(!d)return;
-  const key=[view,selected,now,JSON.stringify(c.events||[]),JSON.stringify(c.holidays||[]),
+  const key=[view,selected,now,JSON.stringify(residentIdsForSimulation(root).map(id=>[id,calendarResidentName(root,id)])),JSON.stringify(c.events||[]),JSON.stringify(c.holidays||[]),
    JSON.stringify(c.occurrenceOverrides||[]),JSON.stringify(root.careerSystem?.byResident||{}),
    root.sportsWorld?.seasonId,root.sportsWorld?.results?.length].join('|');
   if(cache===key)return;cache=key;
@@ -170,7 +191,7 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
    agenda.append(row('✦ '+h.title,'Праздник'+(h.dayOffWork?' · нерабочий':''),()=>showHoliday(h),true));
   for(const e of day.events)
    agenda.append(row(e.title,'Событие · '+(e.allDay?'Весь день':time(e.start)+'–'+time(e.end))+' · '+
-    (e.participants.length===2?'Алекс и Мира':e.participants[0]==='alex'?'Алекс':'Мира')+
+    e.participants.map(id=>calendarResidentName(root,id)).join(' и ')+
     (e.repeat!=='none'?' · ↻':''),()=>showEvent(e)));
   for(const match of day.sports){
     const data=matchAt(root.sportsWorld,match.matchId,root.minutes);
@@ -184,7 +205,7 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
       w.timeOff==='unpaid'?'🏖 Отгул':'▣ Работа: '+w.title,
       'Смена · '+clockLabel(w.start)+'–'+clockLabel(w.end)+
       (w.overnight?' (+1 день)':'')+' · '+
-      (w.residentId==='alex'?'Алекс':'Мира')+' · '+w.rankTitle,null));
+      calendarResidentName(root,w.residentId)+' · '+w.rankTitle,null));
   if(!agenda.childNodes.length){const p=document.createElement('p');p.textContent='На эту дату событий нет.';agenda.append(p);}
   const upcoming=el('lc-upcoming');upcoming.replaceChildren();
   const future=[...expandCalendarEvents(c,now,addDays(now,30)),...expandHolidays(c,now,addDays(now,30)),
@@ -218,7 +239,7 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
   f('allDay').checked=source?.allDay||false;
   f('start').value=time(source?.start??1080);
   f('end').value=time(source?.end===1440?1439:source?.end??1140);
-  f('participants').value=source?.participants?.length===2?'both':source?.participants?.[0]||'both';
+  participantOptions(getRoot(),f('participants'),source?.participants);
   f('category').value=source?.category||'family';
   f('repeat').value=source?.repeat||'none';f('until').value=source?.until||'';
   f('count').value=source?.count||'';
@@ -255,7 +276,7 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
   const weekdays=Array.from({length:7},(_,i)=>i).filter(i=>f('w'+i).checked);
   if(f('repeat').value==='weekly'&&!weekdays.length)throw new RangeError('Выберите дни недели');
   return {title:f('title').value,description:f('description').value,date:f('date').value,
-   allDay,start,end,participants:f('participants').value==='both'?['alex','mira']:[f('participants').value],
+   allDay,start,end,participants:f('participants').value==='both'?['alex','mira']:f('participants').value.split(',').filter(Boolean),
    category:f('category').value,repeat:f('repeat').value,weekdays,
    until:f('until').value||null,count:f('count').value?Number(f('count').value):null,
    reminder:f('reminder').value==='none'?null:Number(f('reminder').value)};
@@ -295,8 +316,9 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
    const conflicts=findEventConflicts(calendar,{...data,id:editing?.id||'draft'});
    const one=editing&&field(eventForm,'scope').value==='one'&&editing.repeat!=='none';
    if(one&&data.date!==editing.iso)throw new RangeError('Дата отдельного повтора не меняется');
-   commit(one?changeEventOccurrence(calendar,editing.id,editing.iso,data):
-    editing?editCalendarEvent(calendar,editing.id,data):addCalendarEvent(calendar,data));
+   const admitted=residentIdsForSimulation(getRoot());
+   commit(one?changeEventOccurrence(calendar,editing.id,editing.iso,data,admitted):
+    editing?editCalendarEvent(calendar,editing.id,data,admitted):addCalendarEvent(calendar,data,admitted));
    back();render();notify(conflicts.length?'Сохранено · есть пересечения':'Событие сохранено');
   }catch(err){el('lc-event-error').textContent=err.message;el('lc-event-error').hidden=false;}
  });
