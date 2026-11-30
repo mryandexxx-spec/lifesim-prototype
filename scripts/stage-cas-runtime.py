@@ -1,5 +1,5 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
-import gzip, hashlib, json, pathlib, re, stat, struct, sys, tempfile, urllib.request, zipfile
+import gzip, hashlib, json, pathlib, re, stat, struct, subprocess, sys, tempfile, urllib.request, zipfile
 from cas_mobile_optimize import optimize_glb,self_test
 P=pathlib.Path
 URL='https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip'
@@ -254,6 +254,35 @@ def editor_runtime(stage,files):
  require(mobile_report['selectedFiles']>0 and mobile_report['wireAfter']<mobile_report['wireBefore'],'no measured mobile asset improvement')
  (stage/'editor-profiles-mob2.json').write_text(json.dumps(profiles,separators=(',',':')))
  require(derived,'no donor geometry reduction')
+ # The exact I2 composer prebuilds missing default/reference outfits and
+ # splits the full lattice into only the FLOAT32 fields configure() reads.
+ # A byte-for-byte comparison against full-lattice output gates every build.
+ subprocess.run(['node',str(P(__file__).with_name('cas-mobile-prebuild.mjs')),str(stage)],check=True)
+ build=json.loads((stage/'mobile-body-build.json').read_text())
+ extra=0
+ for n in build['newPaths']:
+  raw=(stage/n).read_bytes();packed=gzip.compress(raw,compresslevel=6,mtime=0)
+  require(gzip.decompress(packed)==raw,'mobile body packed parity')
+  wire=n+'.casgz';(stage/wire).write_bytes(packed)
+  derived[n]={'path':n,'bytes':len(raw),'sha256':sha(raw),'removedMeshes':0}
+  transport[n]={'path':wire,'bytes':len(packed),'sha256':sha(packed)}
+  extra+=len(raw)+len(packed)
+ def wire_size(n):
+  return transport.get(n,{}).get('bytes',(stage/n).stat().st_size)
+ for item in build['prebuilt']:
+  sex=item['sex'];outfit=item['outfit']
+  item['wireBytes']=wire_size(item['path'])
+  item['oldColdWireBytes']=sum(wire_size('i2/'+n) for n in (sex+'-d1.glb',sex+'-c.glb',outfit+'-opaque.glb',outfit+'-coverage.json','rig.json'))
+  require(item['wireBytes']<item['oldColdWireBytes'],'prebuild must reduce cold wardrobe bytes '+outfit)
+ for item in build['lattices']:
+  sex=item['sex'];fields=[n for n in build['newPaths'] if n.startswith('i2/mobile/'+sex+'-grid_')]
+  item['fieldWireBytes']=sum(wire_size(n) for n in fields)
+  item['maxSingleFieldWireBytes']=max(wire_size(n) for n in fields)
+  item['originalWireBytes']=wire_size('i2/'+sex+'-c.glb')
+  require(item['maxSingleFieldWireBytes']<item['originalWireBytes'],'single field transport')
+ build['additionalSiteBytes']=extra
+ (stage/'mobile-body-build.json').write_text(json.dumps(build,indent=2))
+ print('CAS_MOB2B_BUDGET',json.dumps({k:v for k,v in build.items() if k!='newPaths'}),flush=True)
  assets_match=re.search(r'const assets=(\{[^\n]*\});',s)
  require(assets_match is not None,'asset map');asset_map=json.loads(assets_match.group(1))
  for n,m in derived.items():asset_map[n]={'bytes':m['bytes'],'sha256':m['sha256']}
@@ -366,7 +395,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   w=w.replace(old,new,1)
  world_patch("import {verifiedFetch} from './verified-cache.mjs';","import {verifiedFetch,worldAssetSession} from './editor-verified-cache.mjs';")
  world_patch("'./profiles.json'","'./editor-profiles-mob2.json'")
- world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?cas-world-session='+encodeURIComponent(worldAssetSession||''),import.meta.url)")
+ world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2b&cas-world-session='+encodeURIComponent(worldAssetSession||''),import.meta.url)")
  world_patch("if(p.hat){","if(p.hat&&(selected?selected.slots.headwear:color)){")
  world_patch("(r.slots.beard?.model||'viking')","(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
  # A factory-qualified exact default is already the final body GLB.
@@ -381,7 +410,17 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  worker=stage/mapping['body-worker.mjs'];w=worker.read_text()
  old="import {verifiedFetch} from './editor-verified-cache.mjs';"
  require(w.count(old)==1,'shared worker import')
- w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,cacheDeadline,editorReport} from './editor-verified-cache.mjs';")
+ w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,cacheDeadline,editorReport} from './editor-verified-cache.mjs';\nimport {bodyIndex} from './editor-mobile-body-index.mjs?mob=2b';\nimport {assembleLattice,neededGridKeys} from './editor-mobile-lattice.mjs?mob=2b';")
+ # Preserve existing I2 math. Only transport selected grid fields.
+ w=w.replace('self.onmessage=async',"""async function mobileLattice(sex,axes){
+ const meta=bodyIndex.lattice[sex],keys=neededGridKeys(weights(axes));
+ const fields=await Promise.all(keys.map(async k=>{
+  const path=meta.paths[k];if(!path)throw Error('missing lattice field '+k);
+  return [k,new Uint8Array(await (await verifiedFetch('./'+path)).arrayBuffer())];
+ }));
+ return assembleLattice(meta,new Map(fields));
+}
+self.onmessage=async""",1)
  old="  const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),input(sex+'-c.glb'),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);\n  const bytes=configure({body,lattice,garment,coverage,rig,sex,axes}),g=parseGlb(bytes),j=g.j,gm=j.meshes[1];"
  require(w.count(old)==1,'shared worker composition anchor')
  w=w.replace(old,"""  const ref=sex==='female'?[1,-1,0]:[-1,1,0],isRef=axes.every((v,i)=>v===ref[i]);
@@ -390,16 +429,23 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   let bytes=null,hit=null;
   editorReport(label,'checking');
   try{hit=await cacheDeadline(cacheRead(key),2500);if(hit?.axes===axisKey&&hit.bytes instanceof ArrayBuffer&&await digest(hit.bytes)===hit.sha256){bytes=new Uint8Array(hit.bytes);editorReport(label,'cached','cache',bytes.byteLength,bytes.byteLength)}}catch{}
-  const reused=!!bytes;
+  const reused=!!bytes,prebuiltPath=bodyIndex.prebuilt[JSON.stringify([sex,outfit,axes])];
+  let prebuilt=false;
+  if(!bytes&&prebuiltPath){
+   // The immutable verified cache already owns these bytes: do not store
+   // another generated-body copy or fetch composer inputs for this variant.
+   bytes=new Uint8Array(await (await verifiedFetch('./'+prebuiltPath)).arrayBuffer());prebuilt=true;
+   editorReport(label,'done','',bytes.byteLength,bytes.byteLength);
+  }
   if(!bytes){
-   const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),input(sex+'-c.glb'),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);
+   const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),mobileLattice(sex,axes),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);
    editorReport(label,'generating');
    bytes=configure({body,lattice,garment,coverage,rig,sex,axes});
   }
   const g=parseGlb(bytes),j=g.j,gm=j.meshes[1];""")
  old="  self.postMessage({id,bytes,bodyPaths,garmentWeights},[bytes.buffer])"
  require(w.count(old)==1,'shared worker output anchor')
- w=w.replace(old,"""  if(!reused){
+ w=w.replace(old,"""  if(!reused&&!prebuilt){
    const data=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
    try{await cacheDeadline(cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data)}),3000)}catch{}
    editorReport(label,'done','device',bytes.byteLength,bytes.byteLength);
@@ -414,9 +460,9 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   source=module.read_text()
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2'").replace('"./'+target+'"','"./'+target+'?mob=2"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2b'").replace('"./'+target+'"','"./'+target+'?mob=2b"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2b'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

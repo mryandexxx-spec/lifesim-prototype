@@ -28,11 +28,16 @@ try{
   const row={label,ms:Math.round(performance.now()-start),assets,networkBytes:assets.filter(a=>a.source==='network'&&a.state==='done').reduce((n,a)=>n+a.loaded,0),cacheHits:assets.filter(a=>a.source==='cache').length};
   perfRows.push(row);console.log('CAS_MOB_PHASE',JSON.stringify(row));return row;
  }
+ const standardSwitch=row=>{
+  assert.ok(row.networkBytes<9000000,'standard outfit transfer budget '+JSON.stringify(row));
+  assert.ok(!row.assets.some(a=>/^i2\/(?:[^/]+-(?:d1|c|opaque)\.glb|[^/]+-coverage\.json|rig\.json)$/.test(a.key)),'standard outfit must bypass composer inputs');
+  assert.ok(row.assets.some(a=>/^(?:models\/.*-body\.glb|i2\/mobile\/.*-standard-\d+\.glb)$/.test(a.key)&&['done','cached'].includes(a.state)),'verified prebuilt body');
+ };
  const fill=async (name,warm=false,probe=false)=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);const started=performance.now();await tap('cas-next');if(warm||probe){await ready();const row=await sample(warm?'female-warm':'female-first',started);
    if(warm){assert.ok(row.cacheHits>0,'warm cache hit');assert.ok(row.assets.some(a=>a.key.includes('female_ponytail01-base')&&a.source==='cache'),'female donor reused');}
    if(probe){assert.ok(row.assets.every(a=>!/(?:^|\/)male[_-]/.test(a.key)),row);const select=page.locator('#cas-outfit');const first=await select.inputValue();
     if(first==='female_casualsuit02'){const t=performance.now();await select.selectOption('female_sportsuit01');await ready();await sample('female-sports-switch',t);}
-    const t=performance.now();await select.selectOption('female_casualsuit02');await ready();await sample('female-casual-switch',t);
+    const t=performance.now();await select.selectOption('female_casualsuit02');await ready();const switched=await sample('female-casual-switch',t);standardSwitch(switched);
    }
  }await page.locator('#cas-next').tap({timeout:150000});await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
  await boot('http://127.0.0.1:8765/?cas=off');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'creation disabled without a save mutation');
@@ -61,7 +66,10 @@ try{
  const receipt=await page.locator('#cas-real-preview').evaluate(f=>f.contentWindow.lab.stats());assert.equal(receipt.rows[0].recipe.base.sex,'male');assert.equal(receipt.rows[0].recipe.slots.headwear,null);assert.equal(receipt.rows[0].recipe.slots.beard,null);assert.equal(receipt.rows[0].recipe.slots.moustache,null);
  const outfit=page.locator('#cas-outfit'),current=await outfit.inputValue(),maleSwitch=performance.now();await outfit.selectOption(current==='male_worksuit01'?'male_casualsuit02':'male_worksuit01');
  await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled,{},{timeout:150000});
- assert.ok(await page.locator('#cas-load-status').innerText().then(x=>x.includes('Модель готова')));await sample('male-outfit-switch',maleSwitch);
+ assert.ok(await page.locator('#cas-load-status').innerText().then(x=>x.includes('Модель готова')));standardSwitch(await sample('male-outfit-switch',maleSwitch));
+ // A real custom axis edit must fetch only the non-neutral grid it needs.
+ const customStart=performance.now();await page.locator('#cas-axis-0').evaluate(el=>{for(let i=0;i<3;i++)document.querySelector('#cas-axis-'+i).value=i===0?'0.25':'0';el.dispatchEvent(new Event('change',{bubbles:true}))});await ready();
+ const custom=await sample('male-custom-single-field',customStart);assert.ok(custom.assets.some(a=>a.key==='i2/mobile/male-grid_211.bin'&&['done','cached'].includes(a.state)),custom);assert.ok(!custom.assets.some(a=>a.key==='i2/male-c.glb'),custom);const customReceipt=await page.locator('#cas-real-preview').evaluate(f=>f.contentWindow.lab.stats());assert.deepEqual(customReceipt.rows[0].recipe.base.axes,[.25,0,0]);
  await page.locator('#cas-next').tap({timeout:150000});
  await closeEditor();assert.deepEqual((await root()).characterLibrary,before.characterLibrary);
  await open();const normalBefore=await checkpoint();await fill('Вера',false,true);
@@ -91,6 +99,8 @@ try{
   assert.ok(world.rigs.some(r=>r.id==='resident_3'&&r.status==='ready'&&r.bones===104&&!r.fallback),'real model before play');
   assert.ok(world.events.some(a=>a.key.includes('female_ponytail01-base')&&a.state==='cached'),'same editor donor reused at admission');
   assert.ok(!world.events.some(a=>a.key.includes('female_ponytail01-base')&&a.source==='network'),'no duplicate donor transfer');
+  const selected=perfRows.find(r=>r.label==='female-casual-switch')?.assets.find(a=>/^(?:models\/.*-body\.glb|i2\/mobile\/.*-standard-\d+\.glb)$/.test(a.key))?.key;
+  assert.ok(selected&&world.events.some(a=>a.key===selected&&a.state==='cached'),'same prebuilt body reused at admission');assert.ok(!world.events.some(a=>a.key===selected&&a.source==='network'),'no duplicate selected body transfer');
   console.log('CAS_MOB_ADMISSION',JSON.stringify({ms:Math.round(performance.now()-t),events:world.events.filter(a=>['done','cached','error'].includes(a.state))}));
   assert.deepEqual(errors,[]);
  }
