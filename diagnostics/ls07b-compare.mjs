@@ -5,6 +5,48 @@ import {performance} from 'node:perf_hooks';
 import {newSocialGraph,markAcquainted,getPair,applySocialEvent,availableSocialActions,relationSummary,restoreSocialGraph,setLifeStage,addFamilyLink} from '../src/social-graph.js';
 import {pairDynamic} from '../src/social-dynamics.js';
 import {romanceClimate,setRomancePreference} from '../src/romance.js';
+import {newHousehold,loadHousehold,tickHousehold,getActor,setHouseholdAutonomy} from '../src/household.js';
+import {newGame} from '../src/simulation.js';
+import {isWalkable,findPath} from '../src/navigation.js';
+import {queueAddressedSocial,cancelAddressedSocial} from '../src/resident-social-runtime.js';
+import {startSocial,arriveSocial,cancelSocial,tickSocial} from '../src/relationships.js';
+const clone=value=>JSON.parse(JSON.stringify(value));
+function makeExtra(id,name){
+  const actor=newGame();actor.personality.name=name;
+  return {id,identity:{firstName:name,lastName:'Тестовый',lifeStage:'adult'},actor};
+}
+function household({away=false,kinship=[]}={}){
+  const root=newHousehold();
+  root.population={schema:1,nextResidentSerial:5,
+    residentsById:{resident_3:makeExtra('resident_3','Вера'),
+      resident_4:makeExtra('resident_4','Игорь')},
+    linksByResident:{
+      alex:{familyId:'family_1',dwellingId:'dwelling_1'},
+      mira:{familyId:'family_1',dwellingId:'dwelling_1'},
+      resident_3:{familyId:'family_1',dwellingId:'dwelling_1'},
+      resident_4:{familyId:'family_2',dwellingId:away?'dwelling_2':'dwelling_1'}},
+    kinship};
+  const restored=loadHousehold(clone(root));
+  setHouseholdAutonomy(restored,false);
+  return restored;
+}
+/** Find genuine walkable social spacing on the furnished lot, not a teleport. */
+function placePair(root,idA,idB){
+  const a=getActor(root,idA),b=getActor(root,idB);
+  for(let x=-4;x<=3;x+=.5)for(let z=-3;z<=3;z+=.5){
+    const p={x,z},q={x:x+1.05,z};
+    const other=['alex','mira','resident_3','resident_4'].filter(id=>
+      id!==idA&&id!==idB&&getActor(root,id));
+    if(!isWalkable(p.x,p.z,root.world)||!isWalkable(q.x,q.z,root.world)||
+      !findPath(p,q,root.world)||other.some(id=>
+        [p,q].some(point=>Math.hypot(point.x-getActor(root,id).position.x,
+          point.z-getActor(root,id).position.z)<1.2)))continue;
+    a.position=p;b.position=q;
+    return;
+  }
+  assert.fail('A physical social spot must exist');
+}
+
 const source=readFileSync(process.env.ENSEMBLE_JS,'utf8');
 const ids=['alex','mira','resident_3','resident_4'];
 const types=['friendship','trust','tension','elapsed','positive','conflicts','refusals','attraction','reciprocal','romanceeligible','repairable'];
@@ -61,11 +103,11 @@ function run(cast,days){
    const saved=JSON.stringify(g),expected={};let t=performance.now();
    for(const [a,b] of pairs){const pair=getPair(g,a,b);states.add(pairDynamic(pair,a,now).id);relationSummary(g,a,b);romanceClimate(g,a,b,now);availableSocialActions(g,a,b,now);}
    timings.baseline.push(performance.now()-t);
-   const facts=pairs.map(([a,b])=>[a,b,projection(g,a,b,now)]);
    t=performance.now();
+   const facts=pairs.map(([a,b])=>[a,b,projection(g,a,b,now)]);
    for(const [a,b,f] of facts)expected[a+'|'+b]=native(f);
    timings.native.push(performance.now()-t);
-   t=performance.now();for(const [a,b,f] of facts)adapter.project(a,b,f);
+   t=performance.now();for(const [a,b] of pairs)adapter.project(a,b,projection(g,a,b,now));
    const out=adapter.evaluate();timings.ensemble.push(performance.now()-t);
    for(const [a,b] of pairs){
      const result=Object.fromEntries(intents.map(k=>[k,0]));
@@ -99,3 +141,41 @@ assert.equal(projection(g,'alex','mira',480).romanceeligible,0);
 setLifeStage(g,'mira','teen');assert.equal(projection(g,'alex','mira',480).romanceeligible,0);
 const results=[];for(const n of [2,3,4])for(const days of [7,30,365])results.push(run(ids.slice(0,n),days));
 console.log(JSON.stringify({scope:'graph projection and volition only; not full native action parity, physical paths or Safari',ensembleBytes:statSync(process.env.ENSEMBLE_JS).size,results},null,2));
+
+function verifyLive(root,a,b,adapter,label){
+ const g=root.socialGraph, before=JSON.stringify(root), now=root.minutes;
+ for(const [x,y] of [[a,b],[b,a]])adapter.project(x,y,projection(g,x,y,now));
+ const out=adapter.evaluate();
+ for(const [x,y] of [[a,b],[b,a]]){
+   const result=Object.fromEntries(intents.map(k=>[k,0]));
+   for(const v of out[x]?.[y]??[])if(v.category==='intent'&&v.intentType===true&&intents.includes(v.type))result[v.type]+=v.weight;
+   assert.deepEqual(result,native(projection(g,x,y,now)),label+' '+x);
+ }
+ assert.equal(JSON.stringify(root),before,label+' read-only');
+ console.log('LIVE PASS '+label);
+}
+for(const addressed of [false,true]){
+ let root=addressed?household():newHousehold();
+ setHouseholdAutonomy(root,false);
+ const [a,b]=addressed?['resident_3','resident_4']:['alex','mira'];
+ markAcquainted(root.socialGraph,a,b,root.minutes);
+ const adapter=engine([a,b]);
+ verifyLive(root,a,b,adapter,'initial '+a);
+ const start=()=>{
+   if(addressed){placePair(root,a,b);assert.ok(queueAddressedSocial(root,a,b,'talk'));tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');}
+   else{assert.ok(startSocial(root,'talk',a,{x:-.2,z:1.85}));assert.ok(arriveSocial(root));}
+ };
+ const cancel=()=>addressed?cancelAddressedSocial(root,a):cancelSocial(root);
+ const seq=root.socialGraph.nextSeq;
+ start();verifyLive(root,a,b,adapter,'pending '+a);
+ assert.ok(cancel());assert.equal(root.socialGraph.nextSeq,seq);
+ verifyLive(root,a,b,adapter,'cancelled '+a);
+ start();root=loadHousehold(json(root));verifyLive(root,a,b,adapter,'restored pending '+a);
+ if(addressed){tickHousehold(root,9);tickHousehold(root,9);}
+ else tickSocial(root,19);
+ assert.equal(root.socialGraph.nextSeq,seq+1);
+ assert.equal(getPair(root.socialGraph,a,b).events.at(-1).type,'talk');
+ verifyLive(root,a,b,adapter,'completed '+a);
+ root=loadHousehold(json(root));verifyLive(root,a,b,adapter,'restored completed '+a);
+ assert.equal(root.socialGraph.nextSeq,seq+1);
+}

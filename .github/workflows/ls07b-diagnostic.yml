@@ -22,10 +22,10 @@ jobs:
           set -euo pipefail
           curl --fail --location --retry 2 https://github.com/ensemble-engine/ensemble/releases/download/v1.1.0/ensemble.js -o "$RUNNER_TEMP/ensemble.js"
           test -s "$RUNNER_TEMP/ensemble.js"
-          sha256sum "$RUNNER_TEMP/ensemble.js"
+          echo "e790003b24c195ce573f33be8a12e85c0245e465a2e883d19c4f990c1e6b40e1  $RUNNER_TEMP/ensemble.js" | sha256sum -c -
           curl --fail --location --retry 2 https://raw.githubusercontent.com/ensemble-engine/ensemble/v1.1.0/LICENSE.md -o "$RUNNER_TEMP/ensemble-LICENSE.md"
           cat "$RUNNER_TEMP/ensemble-LICENSE.md"
       - name: Native affected graph tests
-        run: node --test tests/social-graph.test.js
+        run: node --test tests/social-graph.test.js tests/cas-01-5-social.test.js tests/romance-dating.test.js tests/romance-climate.test.js tests/social-dynamics.test.js tests/social-episodes.test.js tests/social-boundaries.test.js tests/lp-12-addressed-social.test.js tests/ls-06-contextual-dialogue.test.js
       - name: Matched projection and volition comparison
         run: ENSEMBLE_JS="$RUNNER_TEMP/ensemble.js" node diagnostics/ls07b-compare.mjs
