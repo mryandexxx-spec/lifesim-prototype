@@ -179,7 +179,7 @@ def editor_runtime(stage,files):
    # Resolve the selected semantic profile, never an array position.
    old="await clear();actors.push(await create(specs[sex==='male'?0:1],0));"
    require(source.count(old)==1,'editor semantic profile anchor')
-   source=source.replace(old,"await clear();const hair=sex==='male'?'short02':'ponytail01';const p=profiles.find(p=>p.sex===sex&&p.hair===hair);check(p,'requested profile');const spec=specs.find(s=>s[0]===p.name);check(spec,'requested spec');actors.push(await create([spec[0],null,spec[2],null],0));")
+   source=source.replace(old,"await clear();const hair=sex==='male'?'short02':'ponytail01';const p=profiles.find(p=>p.sex===sex&&p.hair===hair);check(p,'requested profile');const spec=specs.find(s=>s[0]===p.name);check(spec,'requested spec');const selected=recipe(p,null,spec[2],null);for(const slot of ['headwear','beard','moustache'])selected.slots[slot]=null;actors.push(await create([spec[0],null,spec[2],null],0,null,selected));")
    old="if(p.hat){"
    require(source.count(old)==1,'lazy hat anchor')
    source=source.replace(old,"if(p.hat&&(selected?selected.slots.headwear:color)){")

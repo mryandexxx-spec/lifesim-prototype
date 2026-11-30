@@ -44,7 +44,7 @@ try{
  assert.ok(await page.locator('#cas-asset-list [data-source="network"]').count()>0,'cold asset transfer shown');
  const maleRows=await page.locator('#cas-asset-list [data-asset]').evaluateAll(nodes=>nodes.map(n=>n.dataset.asset));
  assert.ok(maleRows.some(n=>n.includes('male_short02'))&&maleRows.every(n=>!/(?:^|\/)female[_-]/.test(n))&&maleRows.every(n=>!/-hat\.glb|facial-/.test(n)),maleRows);
- const receipt=await page.locator('#cas-real-preview').evaluate(f=>f.contentWindow.lab.stats());assert.equal(receipt.rows[0].recipe.base.sex,'male');assert.equal(receipt.rows[0].recipe.slots.headwear,null);
+ const receipt=await page.locator('#cas-real-preview').evaluate(f=>f.contentWindow.lab.stats());assert.equal(receipt.rows[0].recipe.base.sex,'male');assert.equal(receipt.rows[0].recipe.slots.headwear,null);assert.equal(receipt.rows[0].recipe.slots.beard,null);assert.equal(receipt.rows[0].recipe.slots.moustache,null);
  const outfit=page.locator('#cas-outfit'),current=await outfit.inputValue();await outfit.selectOption(current==='male_worksuit01'?'male_casualsuit02':'male_worksuit01');
  await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled,{},{timeout:150000});
  assert.ok(await page.locator('#cas-load-status').innerText().then(x=>x.includes('Модель готова')));
