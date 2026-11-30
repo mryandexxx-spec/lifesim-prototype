@@ -256,6 +256,7 @@ jobs:
           node --check src/life-stories.js
           node --check src/life-chains.js
           node --check src/family-plans.js
+          node --check src/family-plans-ui.js
           node --check src/life-opportunities.js
           node --check src/life-opportunities-ui.js
           node --check src/ux01-plan-ui.js
@@ -341,7 +342,7 @@ jobs:
           cp src/plan-preview.js src/work-presence-ui.js src/ui-layout.js src/required-choice-focus.js site/src/
           cp src/recurring-tasks.js src/recurring-tasks-ui.js site/src/
           cp src/life-aspirations.js src/life-aspirations-ui.js site/src/
-          cp src/life-memory.js src/life-biography.js src/life-biography-ui.js src/life-stories.js src/life-chains.js src/life-opportunities.js src/life-opportunities-ui.js src/family-plans.js site/src/
+          cp src/life-memory.js src/life-biography.js src/life-biography-ui.js src/life-stories.js src/life-chains.js src/life-opportunities.js src/life-opportunities-ui.js src/family-plans.js src/family-plans-ui.js site/src/
           cp src/cas-f2-c4b-lab.js src/cas-f2-c3-lab.js src/cas-f2-footwear-lab.js src/cas-footwear-standard.js src/cas-footwear-layers.js site/src/
           cp src/ux01-plan-ui.js site/src/
           cp src/queue-rescue.js site/src/
