@@ -23,6 +23,8 @@ import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_
 import {considerAutonomousGarden,noteAutonomousGardenStart} from './garden-autonomy.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {completeGardenExperience} from './garden-psychology.js';
+import {completePoolSwimMind,refreshMind} from './psychology.js';
+import {recordManualPoolRecall} from './life-memory.js';
 import {considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
 import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
@@ -1192,7 +1194,14 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
       }
       tick(actor,minutes,root.world);
       advancePoolSwim(root,id,minutes);
-      actor.minutes=root.minutes;continue;
+      actor.minutes=root.minutes;
+      // Same successful dry-exit boundary as the legacy actors, never credit a cancelled swim.
+      if(!actor.action&&actor.event==='Завершил плавание'){
+        completePoolSwimMind(actor,root.world);
+        recordManualPoolRecall(actor,root.minutes,action.automatic===false);
+      }
+      if(actor.action?.id==='swim'||actor.event==='Завершил плавание')refreshMind(actor,root.world);
+      continue;
     }
     if(action?.id==='garden'){
       const point=gardenApproach(root.world,action.targetInstanceId,action.gardenGoal)?.goal;

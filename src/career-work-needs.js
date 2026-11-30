@@ -45,6 +45,14 @@ export function workNeedsReport(shift){
   return {meal:w?.mealUsed===true,toilet:w?.toiletCount||0,
     socialMinutes:w?.socialMinutes||0,strain:Math.round(w?.strain||0)};
 }
+/** Read-only phone projection of the selected current worker, never Alex by fallback. */
+export function currentWorkNeeds(root,id){
+  if(!residentIdsForSimulation(root).includes(id)||
+    root.careerSystem?.byResident?.[id]?.currentShift?.phase!=='working')return null;
+  const needs=actorFor(root,id)?.needs;
+  if(!needs||['hunger','bladder','social'].some(k=>!Number.isFinite(needs[k])))return null;
+  return Object.fromEntries(['hunger','bladder','social'].map(k=>[k,Math.round(clamp(needs[k]))]));
+}
 /** Process only whole GAME minutes in [before, after] intersected with real working.
  * New shifts carry their arrival marker. Legacy saves start at the current
  * tick boundary, avoiding retrospective meals/rewards from already played time.

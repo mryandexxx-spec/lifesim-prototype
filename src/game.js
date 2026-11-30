@@ -2903,6 +2903,15 @@ function renderCasDetails(force=false){
      if(scheduleCommand(live,id))renderCasDetails(true);
    },blocked||!command,blocked?unavailableReason:'Растение недоступно');
  }
+ if(currentActor?.mind?.wish?.id==='pool.swim'){
+   const command=poolWishCommand(game,id);
+   add('Хочет: '+WISHES['pool.swim'].label,()=>{
+     if(activeHudResident()!==id||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
+     const live=poolWishCommand(game,id);
+     if(!live||live.poolId!==command?.poolId){renderCasDetails(true);return;}
+     if(scheduleCommand(live,id))renderCasDetails(true);
+   },blocked||!command,blocked?unavailableReason:'Бассейн недоступен');
+ }
  for(const [actionId,label] of CAS_ACTIONS){
    const item=resolveActionFurniture(game.world,actionId);
    const noDishes=actionId==='wash'&&!(game.kitchen?.dirtyDishes>0);
