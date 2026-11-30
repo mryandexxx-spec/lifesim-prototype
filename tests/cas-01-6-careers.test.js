@@ -218,16 +218,19 @@ test('CAS dismissal view identifies a present resident without a live contract a
 });
 
 
-test('CAS canonical career events use personal display names, including simultaneous pay and reminder',()=>{
+test('CAS canonical career events use personal display names, including simultaneous pay and shift start',()=>{
   const root=household();
   employ(root,'resident_3','business-center');employ(root,'resident_4','business-center');
   const shift=nextShift(root,'resident_3');
   root.minutes=shift.start-61;root.otherSim.minutes=root.minutes;
-  const notices=tickHousehold(root,2).filter(e=>e.type==='reminder');
+  tickHousehold(root,2);
+  for(const id of ['resident_3','resident_4'])assert.equal(root.careerSystem.byResident[id].currentShift.phase,'waiting');
+  // Extra residents arrive at work immediately at T-60, so a pending-phase
+  // reminder is not emitted. Test the actual waiting-to-working event instead.
+  const notices=tickHousehold(root,shift.start-root.minutes).filter(e=>e.type==='work-start');
   for(const [id,name] of [['resident_3','Вера'],['resident_4','Игорь']]){
     const notice=notices.find(e=>e.residentId===id);assert.ok(notice);assert.ok(notice.text.startsWith(name+': '));
   }
-  root.minutes=shift.start-5;root.otherSim.minutes=root.minutes;
   const before=root.shop.credits,events=tickHousehold(root,shift.end-root.minutes).filter(e=>e.type==='salary');
   assert.equal(events.length,2);
   for(const [id,name] of [['resident_3','Вера'],['resident_4','Игорь']]){
