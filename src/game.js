@@ -9518,6 +9518,28 @@ function boot() {
     return pickWorldRayTarget(near,far,
       [...residents,...finishedArt,...sofaCopies,...bedCopies,...tvCopies,...bookshelves,...diningTables,...chairSeats,...musicStations,...kitchenAppliances,...easels,...outdoorTargets,...poolTargets,...movedVolumes,...blockers]);
   };
+  // QA only: locate an unobstructed screen point of an actual installed
+  // object. No synthetic selection or command; the test must touch the canvas.
+  if(furnitureVisualMode==='qa')window.__LifeSimObjectTapQA=(instanceId)=>{
+    const item=game.world.furniture.instances.find(i=>i.instanceId===instanceId&&i.location==='home');
+    if(!item)return null;
+    const rect=canvas.getBoundingClientRect();
+    const candidates=[0,.18,-.18,.36,-.36];
+    for(const y of [.65,.95,.35,1.15])for(const dx of candidates)for(const dz of candidates){
+      const p=camera.camera.worldToScreen(new pc.Vec3(item.x+dx,y,item.z+dz));
+      const x=Math.round(rect.left+p.x),yy=Math.round(rect.top+p.y);
+      if(document.elementFromPoint(x,yy)!==canvas)continue;
+      const hit=worldTargetAt({x,y:yy});
+      if(hit?.kind==='object'&&hit.instanceId===instanceId)return {x,y:yy};
+    }
+    return null;
+  };
+  if(furnitureVisualMode==='qa')window.__LifeSimFocusObjectQA=(instanceId,yaw)=>{
+    const item=game.world.furniture.instances.find(i=>i.instanceId===instanceId&&i.location==='home');
+    if(!item)return false;
+    cameraFocus=null;setView({centerX:item.x,centerY:.6,centerZ:item.z,yaw,pitch:36,distance:6.5});
+    return true;
+  };
   let tapCueTimeout=null;
   const confirmWorldTap=pos=>{
     const cue=$('world-tap-cue');

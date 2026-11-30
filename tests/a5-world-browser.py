@@ -73,15 +73,25 @@ async def main():
     await page.locator('#plan-peek').tap();await page.locator('#queue-panel').wait_for(state='visible')
     assert await page.locator('#queue-'+id).get_attribute('aria-pressed')=='true'
     await page.locator('#queue-close').tap()
-    if not await page.locator('#hotspots').is_visible(): await page.locator('#item-labels-btn').evaluate("e=>e.click()")
-    marker=page.locator('#hotspots button[data-action-id="bed"]').first
-    await marker.evaluate("e=>e.click()")
+    # The physical 3D route must work with optional object labels disabled.
+    # Choose a ray-confirmed unobstructed pixel before sending one trusted tap.
+    if await page.locator('#hotspots').is_visible(): await page.locator('#item-labels-btn').evaluate("e=>e.click()")
+    assert await page.locator('#hotspots').is_hidden()
+    bed=next(x['instanceId'] for x in root['world']['furniture']['instances'] if x['prefabId']=='bed' and x['location']=='home')
+    point=None
+    for yaw in [30,120,210,300]:
+     assert await page.evaluate("(x)=>__LifeSimFocusObjectQA(x.id,x.yaw)",{'id':bed,'yaw':yaw})
+     await page.evaluate("()=>new Promise(requestAnimationFrame)")
+     point=await page.evaluate("(id)=>__LifeSimObjectTapQA(id)",bed)
+     if point:break
+    assert point,('no unobstructed bed canvas pixel',bed)
+    await page.touchscreen.tap(point['x'],point['y'])
     await page.locator('#action-sheet').wait_for(state='visible')
     assert profile['identity']['firstName'] in await page.locator('#action-recipient').inner_text()
     before=await page.evaluate("()=>__A5World.snapshot().actionQueues.byResident")
     await page.locator('#action-button').tap()
     after=await page.evaluate("()=>__A5World.snapshot().actionQueues.byResident")
-    assert len(after[id])==len(before[id])+1 and after[id][-1]['actionId']=='bed'
+    assert len(after[id])==len(before[id])+1 and after[id][-1]['actionId']=='bed' and after[id][-1]['targetInstanceId']==bed
     assert all(before[k]==after[k] for k in before if k!=id)
     await page.locator('#plan-peek').tap();await page.locator('#queue-items button').first.tap();await page.locator('#queue-close').tap()
     assert await page.locator('#cas-resident-details').is_hidden()
