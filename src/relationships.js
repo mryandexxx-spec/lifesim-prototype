@@ -174,13 +174,15 @@ function recordPairCompletion(root,session,type,token=null,dialogueTurns=null){
   const graph=root.socialGraph,a=session.initiator,b=session.partner;
   if(!graph||!root.relationship?.views?.[a]||!root.relationship.views[b])return false;
   const views={[a]:root.relationship.views[a],[b]:root.relationship.views[b]};
-  observePairViews(graph,a,b,views);
   const beforeBiography=biographyPairBefore(root,a,b);
   const committed=applySocialEvent(graph,{
     actorId:a,targetId:b,type,at:root.minutes,
     ...(typeof token==='string'?{token}:{}),
     ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
-  },{observedViews:views})||null;
+  },{observedViews:views,settleTrust:true})||null;
+  // Canonical trust is settled once, legacy views only mirror it.
+  const pair=getPair(graph,a,b);
+  if(pair)for(const id of [a,b])views[id].trust=pair.views[id].trust;
   // Only NEW canonical positive receipts can refill the fifth need:
   // never queued, walked-to, refused, cancelled, reloaded or replayed.
   // Household is only a two-resident adapter; the need function itself
