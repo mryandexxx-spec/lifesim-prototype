@@ -73,8 +73,13 @@ test('R1b age, kinship, consent boundary and in-flight changes fail closed',()=>
   assert.equal(romanceAvailability(c.socialGraph,'alex','mira','romance.kiss',c.minutes).enabled,false);
   const d=couple();assert.ok(startBranchSocial(d,'alex',point,'romance.kiss'));
   assert.ok(arriveSocial(d));setRomanceBoundary(d.socialGraph,'mira','alex','closed');
-  assert.equal(tickSocial(d,16),true);
-  assert.deepEqual(receipts(d).map(e=>e.type),['romance.kiss.refused']);
+  const p=getPair(d.socialGraph,'alex','mira'),before=JSON.stringify(p.views),romance=JSON.stringify(p.romance.views);
+  assert.equal(tickSocial(d,1),false);
+  assert.equal(d.socialAction,null);
+  assert.deepEqual(receipts(d),[]);
+  assert.equal(JSON.stringify(p.views),before);
+  assert.equal(JSON.stringify(p.romance.views),romance);
+  assert.equal(tickSocial(d,16),false);
 });
 test('R1b cancellation and pause do not leave receipts',()=>{
   const s=couple();assert.ok(startBranchSocial(s,'alex',point,'romance.kiss'));
