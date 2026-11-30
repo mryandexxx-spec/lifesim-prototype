@@ -3,7 +3,23 @@ import {civilToSerial,serialToCivil,toISODate,parseCivilDate,weekdayFromSerial,d
 export const MAX_CALENDAR_EVENTS=256;
 const CATEGORIES=['personal','family','meeting','holiday','other'];
 const REPEATS=['none','daily','weekly','monthly','yearly'];
+// Legacy fallback for old v1 records / callers, not the resident registry.
 export const EVENT_PARTICIPANTS=Object.freeze(['alex','mira']);
+const residentId=id=>typeof id==='string'&&(EVENT_PARTICIPANTS.includes(id)||/^resident_[1-9][0-9]{0,8}$/.test(id));
+function participantIds(raw){
+  if(!Array.isArray(raw))return EVENT_PARTICIPANTS.slice();
+  const ids=[...new Set(raw.filter(residentId))].sort();
+  return ids.length<=4?ids:[];
+}
+// Restore retains syntactically valid historic IDs even when no longer admitted.
+// New assignments must be admitted; an unchanged historical assignment remains editable.
+function validateAssignment(raw,admitted,previous=[]){
+  if(!Array.isArray(raw)||raw.length<1||raw.length>4||raw.some(id=>!residentId(id))||
+    new Set(raw).size!==raw.length)throw new RangeError('Некорректные участники');
+  const ids=participantIds(raw),old=participantIds(previous);
+  if(ids.length===old.length&&ids.every((id,i)=>id===old[i]))return;
+  if(!Array.isArray(admitted)||ids.some(id=>!admitted.includes(id)))throw new RangeError('Участник не проживает в доме');
+}
 const clean=(value,max=160)=>String(value??'').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,max);
 const validDate=(iso)=>Boolean(parseCivilDate(iso));
 const boundedInt=(n,min,max,defaultValue)=>Number.isInteger(n)&&n>=min&&n<=max?n:defaultValue;
@@ -18,8 +34,7 @@ function normalize(raw,id){
   const repeat=REPEATS.includes(raw.repeat)?raw.repeat:'none';
   const days=Array.isArray(raw.weekdays)?[...new Set(raw.weekdays.filter(n=>Number.isInteger(n)&&n>=0&&n<=6))].sort((a,b)=>a-b):[];
   const weekdays=repeat==='weekly'&&days.length?days:[weekdayFromSerial(civilToSerial(raw.date))];
-  const participants=Array.isArray(raw.participants)
-    ?EVENT_PARTICIPANTS.filter(p=>raw.participants.includes(p)):EVENT_PARTICIPANTS.slice();
+  const participants=participantIds(raw.participants);
   if(!participants.length)return null;
   const until=validDate(raw.until)&&civilToSerial(raw.until)>=civilToSerial(raw.date)?raw.until:null;
   const count=boundedInt(Number(raw.count),1,10000,null);
@@ -48,7 +63,7 @@ export function restoreEventRecords(raw){
       title:clean(x.title,80),description:clean(x.description,280),
       start:boundedInt(x.start,0,1439,0),end:boundedInt(x.end,1,1440,1440),allDay:x.allDay===true,
       ...(Array.isArray(x.participants)
-        ?{participants:EVENT_PARTICIPANTS.filter(p=>x.participants.includes(p))}:{}),
+        ?{participants:participantIds(x.participants)}:{}),
       ...(CATEGORIES.includes(x.category)?{category:x.category}:{})
     };
     if(x.deleted!==true&&(!fields.title||(fields.end<=fields.start&&!fields.allDay)||
@@ -59,7 +74,8 @@ export function restoreEventRecords(raw){
   const eventSeq=Math.max(maxId+1,boundedInt(raw?.eventSeq,1,100000000,1));
   return {events,occurrenceOverrides:overrides,eventSeq};
 }
-export function addCalendarEvent(calendar,input){
+export function addCalendarEvent(calendar,input,admitted=EVENT_PARTICIPANTS){
+  validateAssignment(input?.participants??EVENT_PARTICIPANTS,admitted);
   const records=restoreEventRecords(calendar);
   if(records.events.length>=MAX_CALENDAR_EVENTS)throw new RangeError('Слишком много событий');
   const id='ce-'+records.eventSeq;
@@ -67,10 +83,11 @@ export function addCalendarEvent(calendar,input){
   if(!event)throw new RangeError('Некорректное событие');
   return {...calendar,...records,events:[...records.events,event],eventSeq:records.eventSeq+1};
 }
-export function editCalendarEvent(calendar,id,changes){
+export function editCalendarEvent(calendar,id,changes,admitted=EVENT_PARTICIPANTS){
   const records=restoreEventRecords(calendar);
   const original=records.events.find(e=>e.id===id);
   if(!original)throw new RangeError('Событие не найдено');
+  if(changes?.participants!==undefined)validateAssignment(changes.participants,admitted,original.participants);
   const updated=normalize({...original,...changes},id);
   if(!updated)throw new RangeError('Некорректное событие');
   return {...calendar,...records,events:records.events.map(e=>e.id===id?updated:e)};
@@ -137,14 +154,12 @@ export function expandCalendarEvents(calendar,fromISO,toISO,{limit=600}={}){
           participants:override.participants??e.participants,category:override.category??e.category,
           overridden:true}:{})};
       result.push(item);
-      if(result.length>=limit)break;
     }
-    if(result.length>=limit)break;
   }
-  return result.sort((a,b)=>a.iso.localeCompare(b.iso)||a.start-b.start||a.id.localeCompare(b.id));
+  return result.sort((a,b)=>a.iso.localeCompare(b.iso)||a.start-b.start||a.id.localeCompare(b.id)).slice(0,limit);
 }
 /** Edit/delete one instance of a repeating series; stable key is original occurrence day. */
-export function changeEventOccurrence(calendar,id,iso,changes=null){
+export function changeEventOccurrence(calendar,id,iso,changes=null,admitted=EVENT_PARTICIPANTS){
   const records=restoreEventRecords(calendar);
   const event=records.events.find(x=>x.id===id);
   if(!event||!expandCalendarEvents({...calendar,...records,occurrenceOverrides:[]},iso,iso)
@@ -153,7 +168,9 @@ export function changeEventOccurrence(calendar,id,iso,changes=null){
   if(changes!==null){
     if(changes.deleted===true)next.push({eventId:id,date:iso,deleted:true});
     else {
-      const projected=normalize({...event,...changes,date:iso},id);
+      const prior=records.occurrenceOverrides.find(x=>x.eventId===id&&x.date===iso&&!x.deleted);
+      if(changes.participants!==undefined)validateAssignment(changes.participants,admitted,prior?.participants??event.participants);
+      const projected=normalize({...event,...(prior??{}),...changes,date:iso},id);
       if(!projected)throw new RangeError('Некорректное изменение');
       next.push({eventId:id,date:iso,deleted:false,title:projected.title,
         description:projected.description,start:projected.start,end:projected.end,
