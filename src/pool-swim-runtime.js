@@ -17,7 +17,8 @@ const STAGES=['approaching','waiting','entering','swimming','exiting','recoverin
 const validCell=n=>Number.isSafeInteger(n)&&n>=0&&n<3072;
 const validPoint=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z);
 const clamp=n=>Math.max(0,Math.min(100,n));
-const actorFor=poolResident;
+// Resolve only when an action is called: simulation and navigation share an ESM cycle.
+const actorFor=(root,id)=>poolResident(root,id);
 const peers=(root,id)=>poolHouseholdActors(root).filter(([key])=>key!==id).map(([,a])=>a.action);
 const active=a=>a?.id==='swim';
 const pool=(root,id)=>root?.world?.outdoors?.pools?.find(p=>p.poolId===id);

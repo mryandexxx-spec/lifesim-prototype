@@ -1077,10 +1077,15 @@ export function tickAdditionalResidents(root,minutes){
       // moved by the land walker; all wet routes and benefits belong to D2b.
       if(action.stage==='approaching'){
         const goal=action.dryApproach;
-        const routeValid=advanceExtraPosition(root,id,actor,goal,minutes);
+        const mayRetry=walkingRetryAllowed(walkGuard,action,root.minutes);
+        const routeValid=Boolean(goal&&(!mayRetry||advanceExtraPosition(root,id,actor,goal,minutes)));
         const outcome=inspectWalkingAction(walkGuard,action,actor.position,minutes,root.minutes,{routeValid});
         if(outcome==='exhausted'||outcome==='invalid-position')requestPoolExit(root,id,'unreachable-route');
-        else if(routeValid&&distance(actor.position,goal)<.065)arrivePoolApproach(root,id);
+        else if(routeValid&&goal&&distance(actor.position,goal)<.065&&
+          isClearLine(actor.position,goal,root.world)&&residentSegmentClear(root,id,actor.position,goal)){
+          actor.position={x:goal.x,z:goal.z};
+          arrivePoolApproach(root,id);resetWalkGuard(walkGuard);
+        }
       }
       tick(actor,minutes,root.world);
       advancePoolSwim(root,id,minutes);

@@ -18,11 +18,14 @@ test('CAS-00.2 discovers documented critical two-person hotspots without calling
   const inventory=auditResidentCoupling();
   const byName=Object.fromEntries(inventory.files.map(row=>[row.path,row]));
   for(const path of ['src/household.js','src/game.js','src/relationships.js',
-    'src/career-state.js','src/phone-calls.js','src/pool-swim-runtime.js',
+    'src/career-state.js','src/phone-calls.js','src/pool-navigation.js',
     'src/finance-ledger.js','src/tv-together.js','src/gifts-leisure.js',
     'src/calendar-ui.js']){
     assert.ok(byName[path]?.flagged,'missing audited hotspot: '+path);
   }
+  assert.ok(byName['src/pool-swim-runtime.js'],'pool executor remains in the full inventory');
+  assert.equal(byName['src/pool-swim-runtime.js'].flagged,false,
+    'the generalized swim executor must not reintroduce binary actor coupling');
   assert.ok(byName['src/household.js'].counts.otherSim>0);
   assert.ok(byName['src/game.js'].counts.householdIds>0);
   assert.ok(byName['src/career-state.js'].counts.careerIds>0);

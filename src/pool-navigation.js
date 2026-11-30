@@ -207,7 +207,7 @@ export function poolHouseholdActors(root){
     .filter(([id,e])=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&e?.id===id&&e.actor&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling)
     .map(([id,e])=>[id,e.actor])].filter(([,a])=>a?.position);
 }
-export const poolResident=(root,id)=>poolHouseholdActors(root).find(([key])=>key===id)?.[1];
+export function poolResident(root,id){return poolHouseholdActors(root).find(([key])=>key===id)?.[1];}
 export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=null}={}){
   if(!root?.world)return null;
   const actor=poolResident(root,residentId);
