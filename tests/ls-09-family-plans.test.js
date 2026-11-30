@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newHousehold,loadHousehold,getActor,setHouseholdAutonomy,tickHousehold} from '../src/household.js';
+import {newHousehold,loadHousehold,getActor,setHouseholdAutonomy,tickHousehold,residentMealSequence} from '../src/household.js';
 import {newGame} from '../src/simulation.js';
 import {startSocial,arriveSocial,cancelSocial} from '../src/relationships.js';
 import {queueAddressedSocial,cancelAddressedSocial} from '../src/resident-social-runtime.js';
@@ -106,4 +106,31 @@ test('C2B deadline crossed in long tick settles once within window',()=>{
 });
 test('C2B shared eating survives paused save and reload',()=>{
  let {r,all}=diningHome(2);const now=Math.ceil(r.minutes)+1,p=proposeFamilyPlan(r,{initiator:'alex',participants:all,activity:'meal',start:now,end:now+90});respondFamilyPlan(r,p.id,1,'mira','accept');r.minutes=now;r.otherSim.minutes=now;tickHousehold(r,5);const saved=clone(r.familyPlans);r.paused=true;tickHousehold(r,15);assert.deepEqual(r.familyPlans,saved);r=loadHousehold(clone(r));r.paused=false;assert.equal(r.familyPlans.mealTracks[0].duration,5);tickHousehold(r,30);assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.equal(r.familyPlans.nextMealSeq,2);
+});
+
+import {readFileSync} from 'node:fs';
+import {currentAutonomyReason,rememberAutonomyReason} from '../src/autonomy-reason.js';
+import {finishKitchenRecipe} from '../src/kitchen.js';
+import {enqueueAction} from '../src/action-queue.js';
+function willingMealHome(n){
+ const {r,all}=diningHome(n);setHouseholdAutonomy(r,true);r.minutes=12*60;r.otherSim.minutes=r.minutes;
+ for(const id of all){const p=getActor(r,id);p.action=null;p.autonomy.nextAt=0;p.needs.hunger=65;for(const k of ['energy','bladder','hygiene','fun','social'])p.needs[k]=90;}
+ assert.ok(finishKitchenRecipe(r.kitchen,'cook.soup',0));if(n===4)assert.ok(finishKitchenRecipe(r.kitchen,'cook.soup',0));
+ const plan=proposeFamilyPlan(r,{initiator:'alex',participants:all,activity:'meal',start:r.minutes,end:r.minutes+90});return {r,all,plan};
+}
+for(const n of [2,3,4])test('C2C agreed family meal is optional native intent for '+n+' residents',()=>{
+ const {r,all,plan}=willingMealHome(n);assert.equal(residentMealSequence(r,'alex',null),null);
+ for(const id of all.slice(1))assert.ok(respondFamilyPlan(r,plan.id,1,id,'accept'));
+ const saved=clone(r);for(const id of all){const intent=residentMealSequence(r,id,null);assert.equal(intent?.reason,'family-meal');assert.equal(intent.targetInstanceId,mealTable);}
+ assert.deepEqual(clone(r),saved,'read-only intent, no reservations/queue/stock mutations');
+ const last=all.at(-1);assert.ok(enqueueAction(r.actionQueues,last,{type:'object',actionId:'fridge'}));assert.equal(residentMealSequence(r,'alex',null),null);
+});
+test('C2C competing care and withdrawn agreement veto discretionary meal',()=>{
+ const {r,all,plan}=willingMealHome(2);respondFamilyPlan(r,plan.id,1,'mira','accept');assert.equal(residentMealSequence(r,'alex','bed'),null);
+ getActor(r,'mira').needs.energy=20;assert.equal(residentMealSequence(r,'alex',null),null);getActor(r,'mira').needs.energy=90;
+ respondFamilyPlan(r,plan.id,1,'mira','withdraw');assert.equal(residentMealSequence(r,'alex',null),null);
+});
+test('C2C LP10 explanation is attached only to admitted action; live scene forwards reason',()=>{
+ const r=realHousehold(2),action={id:'dining',automatic:true};r.action=action;assert.equal(currentAutonomyReason(r,'alex',r),null);assert.ok(rememberAutonomyReason(r,'alex',action,'family-meal'));assert.match(currentAutonomyReason(r,'alex',r),/семейный план/);r.action={...action};assert.equal(currentAutonomyReason(r,'alex',r),null);
+ assert.match(readFileSync(new URL('../src/game.js',import.meta.url),'utf8'),/remember\(meal\.reason\|\|/);
 });

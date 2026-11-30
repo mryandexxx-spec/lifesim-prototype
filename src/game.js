@@ -10333,7 +10333,7 @@ function boot() {
           const meal=residentMealSequence(game,residentId,idea);
           if(meal&&beginAction(meal.actionId,true,residentId,false,meal.targetInstanceId,
               null,null,null,meal.recipeId)){
-            remember(meal.actionId==='cook'?'cook-meal':'ready-meal');
+            remember(meal.reason||(meal.actionId==='cook'?'cook-meal':'ready-meal'));
             toast(getActorName(residentId)+(meal.actionId==='cook'?' готовит: ':' берёт готовое: ')+
               kitchenRecipe(meal.recipeId).label);
           }else if(idea && beginAction(idea,true,residentId)){

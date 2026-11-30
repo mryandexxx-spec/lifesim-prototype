@@ -1081,13 +1081,13 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
   actor.minutes=root.minutes;
   // LP09 supplies the same conditional meal policy used by Alex/Mira.
   // This adapter rechecks the native route, actual shared stock and reservations.
-  if(explanation.selected==='fridge'&&typeof mealSequence==='function'&&actor.minutes>=actor.autonomy.nextAt){
-    const intent=mealSequence(root,id,'fridge');
+  if((explanation.selected==='fridge'||explanation.selected===null&&explanation.attempts.length===0)&&typeof mealSequence==='function'&&actor.minutes>=actor.autonomy.nextAt){
+    const intent=mealSequence(root,id,explanation.selected);
     if(intent){
       const plan=prepareCommand(root,id,{type:'object',...intent},{automatic:true});
       const goal=plan&&actionGoal(root,plan);
       if(goal&&residentCollisionFree(root,id,goal)&&findPath(actor.position,goal,root.world)&&startPlannedObject(root,id,plan,true)){
-        rememberAutonomyReason(root,id,actor.action,plan.id==='dining'?'ready-meal':'cook-meal');
+        rememberAutonomyReason(root,id,actor.action,intent.reason||(plan.id==='dining'?'ready-meal':'cook-meal'));
         return true;
       }
     }

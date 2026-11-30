@@ -1,4 +1,4 @@
-import {restoreFamilyPlans,reconcileFamilySocial,captureFamilyMeal,collectFamilyMeal,settleFamilyMeals} from './family-plans.js';
+import {restoreFamilyPlans,reconcileFamilySocial,captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,familyMealCandidates} from './family-plans.js';
 import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
@@ -1579,8 +1579,52 @@ export function tryResidentOptionalActivity(root,id,admit){
  * executor. A ready meal wins; cooking is a bounded alternative to a snack
  * only when there is time, existing stock and a real kitchen/table.
  * Native scene admission still rechecks the exact action and route. */
+/** LS09: a mutually accepted meal is only a discretionary suggestion to LP09.
+ * Existing food stock, route admission and single refrigerator remain authoritative.
+ * Never enqueue peers or hold seats ahead of their own decisions. */
+function familyMealIntent(root,id,ready){
+  const now=root.minutes,actor=getActor(root,id);
+  const hour=now%1440/60;
+  if(hour<7||hour>=22||actor.needs.hunger<25||actor.needs.hunger>70)return null;
+  const tables=[...(root.world?.furniture?.instances??[]).filter(t=>t.prefabId==='diningtable'&&t.location==='home'),
+    ...(root.world?.outdoors?.features??[]).filter(t=>t.itemId==='garden.table')];
+  for(const plan of familyMealCandidates(root,id)){
+    const peers=plan.participants.map(who=>({id:who,actor:getActor(root,who)}));
+    if(peers.some(({id:who,actor:p})=>{
+      if(!p||residentUnavailableForHome(root,who)||additionalSocialEngaged(root,who)||
+        pendingActions(root.actionQueues,who).length||p.workRecovery?.until>now||pendingWorkIncident(root,who))return true;
+      if(p.action?.id==='dining')return false;
+      if(p.action||now<p.autonomy.nextAt||p.needs.hunger<25||p.needs.hunger>70||
+        ['energy','bladder','hygiene'].some(k=>!Number.isFinite(p.needs[k])||p.needs[k]<55))return true;
+      const contract=root.careerSystem?.byResident?.[who];
+      const shift=contract&&nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
+      return Boolean(shift&&shift.start-now<90||contract?.currentShift&&contract.currentShift.start-now<90);
+    }))continue;
+    const dining=peers.filter(p=>p.actor.action?.id==='dining');
+    const fixed=[...new Set(dining.map(p=>p.actor.action.targetInstanceId))];
+    if(fixed.length>1)continue;
+    // Stock must cover unserved participants; this is a check, not a reservation.
+    const unserved=peers.filter(p=>!p.actor.action?.portionTaken).length;
+    if(ready.reduce((n,x)=>n+x.portions,0)<unserved)continue;
+    let best=null;
+    for(const table of tables){
+      if(fixed.length&&table.instanceId!==fixed[0])continue;
+      if(HOUSEHOLD_IDS.includes(id)?!furnitureAvailable(root,'dining',id,table.instanceId):!additionalDiningPlan(root,id,table.instanceId))continue;
+      const taken=occupiedDiningSeats(root,id),seats=[...taken];
+      let cost=0,valid=true;
+      for(const p of [{id,actor},...peers.filter(p=>p.id!==id&&!p.actor.action)]){
+        const seat=chooseDiningSeat(root.world,p.actor.position,table.instanceId,seats);
+        if(!seat){valid=false;break;}seats.push(seat.instanceId);cost+=seat.cost;
+      }
+      if(valid&&(!best||cost<best.cost||cost===best.cost&&table.instanceId<best.id))best={id:table.instanceId,cost};
+    }
+    if(best)return {actionId:'dining',targetInstanceId:best.id,recipeId:ready[0].recipeId,reason:'family-meal'};
+  }
+  return null;
+}
+
 export function residentMealSequence(root,id,idea){
-  if(idea!=='fridge'||!root?.autonomy?.enabled||!residentIdsForSimulation(root).includes(id)||
+  if((idea!=='fridge'&&idea!==null)||!root?.autonomy?.enabled||!residentIdsForSimulation(root).includes(id)||
     root.paused||root.socialAction||root.phoneCalls?.active||
     additionalSocialEngaged(root,id)||residentUnavailableForHome(root,id)||
     pendingActions(root.actionQueues,id).length)return null;
@@ -1588,6 +1632,9 @@ export function residentMealSequence(root,id,idea){
   if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
     now<actor.autonomy.nextAt)return null;
   const ready=preparedKitchenMeals(root.kitchen);
+  const family=ready.length?familyMealIntent(root,id,ready):null;
+  if(family)return family;
+  if(idea!=='fridge')return null;
   if(ready.length){
     const table=nearestAvailableDiningTable(root,id);
     return table?{actionId:'dining',targetInstanceId:table.instanceId,

@@ -37,6 +37,11 @@ const current=(r,p)=>scope(r,p.participants)===p.dwellingId;
 const state=r=>r.familyPlans?.schema===1?r.familyPlans:blank();
 const copy=x=>JSON.parse(JSON.stringify(x));
 export function familyPlanView(root){return copy(state(root));}
+// Read-only candidates; never consent, reserve, enqueue or change lifecycle.
+export function familyMealCandidates(root,id){
+ if(!root?.autonomy?.enabled||root.paused||!time(root.minutes))return [];
+ return (root.familyPlans?.plans??[]).filter(p=>p.activity==='meal'&&['agreed','running'].includes(p.status)&&p.participants.includes(id)&&current(root,p)&&p.start<=root.minutes&&p.end-root.minutes>=8&&p.accepted.length===p.participants.length).sort((a,b)=>a.end-b.end||a.id-b.id).map(copy);
+}
 const window=(start,end,now)=>Number.isInteger(start)&&Number.isInteger(end)&&time(start)&&time(end)&&start>=now&&end>start&&end<=now+HORIZON;
 function archive(s,p,status,at,proof=null,attended=[]){
  s.plans=s.plans.filter(x=>x.id!==p.id);
