@@ -9,6 +9,25 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  ls14-diagnostic-comparison:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'diagnostic/ls-14-reputation-b' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Native receipt and sparse reputation diagnostic (Node and WebKit)
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps webkit
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls14-http.log 2>&1 &
+          sleep 2
+          node tests/ls-14-reputation-b-runner.mjs
   ls10-calendar:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.ls10_calendar == 'true' }}
