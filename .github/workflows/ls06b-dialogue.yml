@@ -1,0 +1,29 @@
+name: LS06B isolated dialogue comparison
+on:
+  push:
+    branches: [diagnostic/ls-06b-dialogue]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pinned external candidate and native fixture comparison
+        run: |
+          export LS06_PREFIX="$RUNNER_TEMP/ls06"
+          mkdir -p "$LS06_PREFIX"
+          npm install --prefix "$LS06_PREFIX" --ignore-scripts --no-audit --no-fund --save-exact inkjs@2.4.0
+          node diagnostics/ls06b/compare.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ls06b-result
+          path: artifacts/ls06b/
+          if-no-files-found: warn
