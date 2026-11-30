@@ -240,15 +240,23 @@ def editor_runtime(stage,files):
  s=s.replace('export async function fetchOriginal(', 'const editorDerived='+json.dumps(derived,separators=(',',':'))+';\nexport async function fetchOriginal(',1)
  helpers=r"""
 const editorSession=new URL(location.href).searchParams.get('cas-session');
-const editorSex=new URL(location.href).searchParams.get('sex');
-let editorChannel=null;
-try{if(editorSession&&typeof window==='undefined'&&typeof BroadcastChannel==='function')editorChannel=new BroadcastChannel('lifesim-cas-assets-'+editorSession)}catch{}
-function editorReport(key,state,source='',loaded=0,total=0){
- if(!editorSession)return;
+const editorSex=editorSession?new URL(location.href).searchParams.get('sex'):null;
+export const worldAssetSession=editorSession?null:(new URL(location.href).searchParams.get('cas-world-session')||(typeof window!=='undefined'?String(Date.now())+'-'+Math.random().toString(36).slice(2):null));
+let editorChannel=null,worldChannel=null;
+try{
+ if(typeof BroadcastChannel==='function'){
+  if(editorSession&&typeof window==='undefined')editorChannel=new BroadcastChannel('lifesim-cas-assets-'+editorSession);
+  if(worldAssetSession){worldChannel=new BroadcastChannel('lifesim-cas-world-'+worldAssetSession);if(typeof window!=='undefined')worldChannel.onmessage=e=>window.dispatchEvent(new CustomEvent('cas-world-asset-progress',{detail:e.data}));}
+ }
+}catch{}
+export function editorReport(key,state,source='',loaded=0,total=0){
  const data={type:'cas-asset-progress',session:editorSession,key,state,source,loaded,total};
- try{if(typeof window!=='undefined')window.parent.postMessage(data,location.origin);else editorChannel?.postMessage(data)}catch{}
+ try{
+  if(editorSession){if(typeof window!=='undefined')window.parent.postMessage(data,location.origin);else editorChannel?.postMessage(data)}
+  else if(worldAssetSession){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('cas-world-asset-progress',{detail:data}));else worldChannel?.postMessage(data)}
+ }catch{}
 }
-async function cacheDeadline(promise,ms){
+export async function cacheDeadline(promise,ms){
  let timer;
  try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('CAS cache timeout')),ms)})])}
  finally{clearTimeout(timer)}
@@ -313,6 +321,55 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  patch("try{await cacheWrite(key,{bytes:b,type})}","editorReport(key,'saving','network',wireBytes,wireBytes);\n try{await cacheDeadline(cacheWrite(cacheKey,{bytes:b,type}),3000)}")
  patch("return response(b,type)\n}","editorReport(key,'done','network',wireBytes,wireBytes);\n return response(b,type)\n}")
  p.write_text(s)
+ # Use one verified asset namespace and compact donor receipt in editor/world.
+ # Original release modules/GLBs remain byte-identical.
+ world=stage/'world-g2-runtime-phase.mjs';w=world.read_text()
+ def world_patch(old,new):
+  nonlocal w
+  require(w.count(old)==1,'world shared-cache anchor '+old)
+  w=w.replace(old,new,1)
+ world_patch("import {verifiedFetch} from './verified-cache.mjs';","import {verifiedFetch,worldAssetSession} from './editor-verified-cache.mjs';")
+ world_patch("'./profiles.json'","'./editor-profiles.json'")
+ world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?cas-world-session='+encodeURIComponent(worldAssetSession||''),import.meta.url)")
+ world_patch("if(p.hat){","if(p.hat&&(selected?selected.slots.headwear:color)){")
+ world_patch("(r.slots.beard?.model||'viking')","(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
+ # A factory-qualified exact default is already the final body GLB.
+ # Avoid re-running the garment composer and fetching all source inputs.
+ world_patch("const q=await configureBody(base.sex,base.axes,base.outfitId);", """const exact=profiles.find(p=>p.sex===base.sex&&p.outfit===base.outfitId&&p.axes.every((v,i)=>v===base.axes[i]));
+   const q=exact?{bytes:new Uint8Array(await (await verifiedFetch('./models/'+exact.name+'-body.glb')).arrayBuffer()),bodyPaths:exact.bodyPaths,garmentWeights:exact.garmentWeights}:await configureBody(base.sex,base.axes,base.outfitId);""")
+ w=w.replace("},45000);","},240000);")
+ world.write_text(w)
+ # Cache the actual composed body bytes, not a second GPU entity. A bounded
+ # pair of entries per outfit separates canonical contact-reference builds
+ # from the most recently edited body. Validate the digest on every hit.
+ worker=stage/mapping['body-worker.mjs'];w=worker.read_text()
+ old="import {verifiedFetch} from './editor-verified-cache.mjs';"
+ require(w.count(old)==1,'shared worker import')
+ w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,cacheDeadline,editorReport} from './editor-verified-cache.mjs';")
+ old="  const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),input(sex+'-c.glb'),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);\n  const bytes=configure({body,lattice,garment,coverage,rig,sex,axes}),g=parseGlb(bytes),j=g.j,gm=j.meshes[1];"
+ require(w.count(old)==1,'shared worker composition anchor')
+ w=w.replace(old,"""  const ref=sex==='female'?[1,-1,0]:[-1,1,0],isRef=axes.every((v,i)=>v===ref[i]);
+  const key='composed-v1-'+sex+'-'+outfit+'-'+(isRef?'reference':'latest'),label='generated/'+outfit+'.glb',axisKey=JSON.stringify(axes);
+  const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
+  let bytes=null,hit=null;
+  editorReport(label,'checking');
+  try{hit=await cacheDeadline(cacheRead(key),2500);if(hit?.axes===axisKey&&hit.bytes instanceof ArrayBuffer&&await digest(hit.bytes)===hit.sha256){bytes=new Uint8Array(hit.bytes);editorReport(label,'cached','cache',bytes.byteLength,bytes.byteLength)}}catch{}
+  const reused=!!bytes;
+  if(!bytes){
+   const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),input(sex+'-c.glb'),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);
+   editorReport(label,'generating');
+   bytes=configure({body,lattice,garment,coverage,rig,sex,axes});
+  }
+  const g=parseGlb(bytes),j=g.j,gm=j.meshes[1];""")
+ old="  self.postMessage({id,bytes,bodyPaths,garmentWeights},[bytes.buffer])"
+ require(w.count(old)==1,'shared worker output anchor')
+ w=w.replace(old,"""  if(!reused){
+   const data=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+   try{await cacheDeadline(cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data)}),3000)}catch{}
+   editorReport(label,'done','device',bytes.byteLength,bytes.byteLength);
+  }
+  self.postMessage({id,bytes,bodyPaths,garmentWeights},[bytes.buffer])""")
+ worker.write_text(w)
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

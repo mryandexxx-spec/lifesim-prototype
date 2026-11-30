@@ -45,7 +45,7 @@ const CSS=`
 #cas-create-dialog .cas-trait-picker{padding:0;background:transparent}
 `;
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -147,23 +147,26 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const details=el('details','','cas-load-details'),summary=el('summary','Ресурсы: ожидание'),assetList=el('div');assetList.id='cas-asset-list';details.append(summary,assetList);
   const rows=new Map();
   const mb=n=>(Math.max(0,n||0)/1048576).toFixed(2)+' МБ';
-  const names={checking:'Проверяем кеш',network:'Загрузка',verifying:'Проверка данных',decoding:'Распаковка',cached:'Из кеша',saving:'Сохранение в кеш',retrying:'Повтор загрузки',done:'Готово',error:'Ошибка'};
+  const names={checking:'Проверяем кеш',network:'Загрузка',verifying:'Проверка данных',decoding:'Распаковка',cached:'Из кеша',saving:'Сохранение в кеш',retrying:'Повтор загрузки',generating:'Сборка одежды',done:'Готово',error:'Ошибка'};
   let operation='Подключаем 3D-редактор';
   function refreshStatus(){
    const list=[...rows.values()],ready=list.filter(x=>x.state==='done'||x.state==='cached').length,network=list.filter(x=>x.source==='network');
    const bytes=network.reduce((n,x)=>n+(x.loaded||0),0),total=network.reduce((n,x)=>n+(x.total||0),0);
-   summary.textContent='Ресурсы: '+ready+'/'+list.length+(bytes?' · сеть '+mb(bytes)+' / '+mb(total):'');
+   summary.textContent='Готово: '+ready+' из '+list.length+' обнаруженных ресурсов'+(bytes?' · сеть '+mb(bytes)+' / '+mb(total):'');
    const active=list.find(x=>!['done','cached','error'].includes(x.state));
-   status.textContent=operation+(list.length?' · '+ready+'/'+list.length+' ресурсов':'')+(active?' · '+(names[active.state]||active.state)+' '+active.key.split('/').pop():'');
+   const eta=active?.rate>0&&active.total>active.loaded?Math.ceil((active.total-active.loaded)/active.rate):null;
+   status.textContent=operation+(list.length?' · '+ready+'/'+list.length+' ресурсов':'')+(active?' · '+(names[active.state]||active.state)+' '+active.key.split('/').pop()+(active.total?' · '+mb(active.loaded)+' / '+mb(active.total):'')+(eta!==null?' · ~'+eta+' с':''):'');
   }
   function report(data){
    if(!live()||!data||data.type!=='cas-asset-progress'||data.session!==token||typeof data.key!=='string')return;
    const key=data.key,prior=rows.get(key);let row=prior;
    if(!prior||prior.state!==data.state||Number(data.loaded)>prior.loaded)session.onProgress?.();
    if(!row){const node=el('div','','cas-asset-row'),label=el('strong',key),info=el('span'),bar=el('progress');node.dataset.asset=key;node.append(label,info,bar);assetList.append(node);row={key,node,info,bar};rows.set(key,row)}
-   row.state=data.state;row.source=data.source||row.source||'';row.loaded=Number.isFinite(data.loaded)?data.loaded:row.loaded||0;row.total=Number.isFinite(data.total)?data.total:row.total||0;
+   const now=performance.now(),loaded=Number.isFinite(data.loaded)?data.loaded:row.loaded||0;
+   if(data.state==='network'&&row.state==='network'&&loaded>row.loaded&&now>row.sampleAt){const rate=(loaded-row.loaded)*1000/(now-row.sampleAt);row.rate=row.rate?row.rate*.65+rate*.35:rate}else if(data.state!=='network'||loaded<(row.loaded||0))row.rate=0;
+   row.sampleAt=now;row.state=data.state;row.source=data.source||row.source||'';row.loaded=loaded;row.total=Number.isFinite(data.total)?data.total:row.total||0;
    row.node.dataset.status=row.state;row.node.dataset.source=row.source;
-   row.info.textContent=(names[row.state]||row.state)+(row.source==='cache'?' · устройство':row.source==='network'?' · сеть':'')+(row.total?' · '+mb(row.loaded)+' / '+mb(row.total):'');
+   row.info.textContent=(names[row.state]||row.state)+(row.source==='cache'?' · устройство':row.source==='network'?' · сеть':row.source==='device'?' · собрано на устройстве':'')+(row.total?' · '+mb(row.loaded)+' / '+mb(row.total):'');
    if(row.total>0&&row.state!=='checking'){row.bar.max=row.total;row.bar.value=Math.min(row.loaded,row.total)}else row.bar.removeAttribute('value');
    refreshStatus();
   }
@@ -233,7 +236,9 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    const d=directory(),profiles=d.ids.map(id=>d.getUnassignedProfile(id)).filter(Boolean);
    stage.append(el('p','Создано вне дома: '+profiles.length,'cas-note'));
    for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-appearance':'Этот вариант внешности пока недоступен. Персонаж сохранён в семье.',
- 'unsupported-aspiration':'Выбранная жизненная цель пока недоступна дополнительному жителю.'})[result?.reason]||'Заселение не выполнено. Прежнее сохранение не изменено.')}});b.disabled=!canAdmit();row.append(b)}stage.append(row)}
+ 'unsupported-aspiration':'Выбранная жизненная цель пока недоступна дополнительному жителю.'})[result?.reason]||'Заселение не выполнено. Прежнее сохранение не изменено.')}});b.disabled=!canAdmit();row.append(b)}
+    if(onDelete){const remove=button('Удалить','cas-delete-'+p.id,()=>{if(busy||!doc.defaultView.confirm('Удалить персонажа '+p.identity.firstName+' из библиотеки? Действие необратимо.'))return;busy=true;let result;try{result=onDelete(p.id)}catch{result={ok:false}}busy=false;if(result?.ok){set('library');message('Персонаж удалён.')}else message('Удаление не выполнено. Сохранение не изменено.');});row.append(remove)}
+    stage.append(row)}
    if(!profiles.length)stage.append(el('p','Пока нет созданных персонажей.','cas-note'));
    actions.append(button('+ Создать персонажа','cas-new',reset,true));return
   }

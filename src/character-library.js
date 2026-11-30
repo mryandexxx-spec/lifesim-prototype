@@ -117,3 +117,17 @@ export function proposeCharacterCreation(root,draft,restoreSnapshot){
 export function commitCharacterCreation(root,proposal,write){
  return commitPopulationSave(root,proposal,write);
 }
+
+/** Delete a dormant profile only. Active actors and monotonically allocated IDs are untouched. */
+export function proposeCharacterDeletion(root,id,restoreSnapshot){
+ if(root?.version!==1||typeof restoreSnapshot!=='function'||typeof id!=='string')return {ok:false,reason:'invalid-root'};
+ try{
+  const base=JSON.stringify(root);if(base.length>8_000_000)return {ok:false,reason:'snapshot-too-large'};
+  const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population);
+  if(!own(lib.profilesById,id))return {ok:false,reason:'unknown-profile'};
+  delete lib.profilesById[id];if(lib.schema===2&&!Object.values(lib.profilesById).some(p=>p.appearance.schema===APPEARANCE_SCHEMA))lib.schema=1;
+  next.characterLibrary=lib;const serialized=JSON.stringify(next),restored=restoreSnapshot(JSON.parse(serialized));
+  if(!restored||JSON.stringify(restored.characterLibrary)!==JSON.stringify(lib)||JSON.stringify(restored.population)!==JSON.stringify(next.population))return {ok:false,reason:'preflight-mismatch'};
+  return Object.freeze({ok:true,id,base,serialized,root:restored});
+ }catch{return {ok:false,reason:'preflight-failed'}}
+}

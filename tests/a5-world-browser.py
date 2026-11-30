@@ -39,7 +39,8 @@ async def main():
     async with page.expect_navigation(wait_until='domcontentloaded',timeout=120000):
      await page.locator('#cas-admit-'+id).tap()
     await page.locator('#loading').wait_for(state='hidden',timeout=90000)
-    actual=await rows(page,i+1)
+    actual=await page.evaluate('()=>__A5World.stats()')
+    assert len(actual)==i+1 and all(r['status']=='ready' and r['bones']==104 and r['visible'] and not r['fallback'] for r in actual),actual
     page.boot_ms=(time.monotonic()-started)*1000
     root=await page.evaluate("()=>__A5World.snapshot()")
     profile=seed['profiles'][i];entry=root['population']['residentsById'][id]
@@ -50,6 +51,7 @@ async def main():
     assert next(r for r in actual if r['id']==id)['recipe']==profile['appearance']
     await budget(page,str(i+3)+'-residents-admitted')
     await page.locator('#pick-'+id).tap();await page.screenshot(path=str(out/('admitted-'+id+'.png')))
+    await page.locator('#cas-details-close').tap();await page.locator('#cas-resident-details').wait_for(state='hidden');await page.wait_for_timeout(500);assert await page.locator('#cas-resident-details').is_hidden();await page.locator('#mind-toggle').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
     assert await page.locator('#dashboard .resident-switch button').count()==i+3
    await editor(page);assert await page.locator('#cas-admit-'+seed['ids'][2]).is_disabled()
    snapshot=await page.evaluate("()=>__A5World.snapshot()")
