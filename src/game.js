@@ -5214,7 +5214,7 @@ function boot() {
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -5238,15 +5238,15 @@ function boot() {
       const actor=getActor(game,id),motion=a5WorldMotion(game,id,actor);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
-      const pose=swimFrame||dryPose;
-      node.enabled=Boolean(pose)&&!buildMode&&!furnishMode&&!outdoorMode;
+      const pose=dryPose?(motion?.care?.pose||swimFrame||dryPose):null;
+      node.enabled=Boolean(pose)&&!motion?.care?.private&&!buildMode&&!furnishMode&&!outdoorMode;
       if(pose){
-        node.setPosition(pose.x,swimFrame?.y??lotActorHeight(game.world,pose),pose.z);
+        node.setPosition(pose.x,motion?.care?.pose?.y??swimFrame?.y??lotActorHeight(game.world,pose),pose.z);
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
         const action=getActor(game,id)?.action;
         const frame=motion?.sway||(!a5World&&action?.id==='music'?musicMovementFrame(action):null);
-        node.setLocalEulerAngles(swimFrame?.pitch||0,swimFrame?.yaw||frame?.spineTwist||0,frame?.torsoRoll||0);
+        node.setLocalEulerAngles(motion?.care?.pose?.pitch??swimFrame?.pitch??0,motion?.care?.pose?.yaw??swimFrame?.yaw??frame?.spineTwist??0,motion?.care?.pose?.roll??frame?.torsoRoll??0);
       }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;
@@ -11277,7 +11277,7 @@ function boot() {
       for(const slot of ['left','right']){
         const progress=Math.max(...HOUSEHOLD_IDS.map(id=>
           bedVisualTargets[id]===item.instanceId&&bedStates[id].slot===slot
-            ?bedStates[id].progress:0));
+            ?bedStates[id].progress:0),...residentIdsForSimulation(game).slice(2).map(id=>{const a=getActor(game,id),care=a5WorldMotion(game,id,a)?.care;return care?.kind==='bed'&&care.targetId===item.instanceId&&a.action.bedSlot===slot?care.progress:0;}));
         const quilt=bedBeddingPose(progress),bx=BED_SLOTS[slot].x;
         if(meshyFurniture.setBedCover(node,slot,Math.max(0,quilt.depth-.45)))continue;
         const body=item.instanceId==='home-bed-1'
@@ -11294,22 +11294,24 @@ function boot() {
     const activeFridge=alexFridge||miraFridge||extraFridge?.frame;
     fridgeOpen=activeFridge?activeFridge.doorOpen:closeFridgeDoor(fridgeOpen,frameAnimDt);
     meshyFurniture.setFixtureMotion(decorNodes.get('home-fridge-1'),fridgeOpen);
-    const shower=alexShower||miraShower;
-    const leaving=alexShower?useId!=='shower':miraUseId!=='shower';
+    const extraCare=residentIdsForSimulation(game).slice(2).map(id=>a5WorldMotion(game,id,getActor(game,id))?.care);
+    const extraShower=extraCare.find(c=>c?.kind==='shower'),extraToilet=extraCare.find(c=>c?.kind==='toilet');
+    const shower=alexShower||miraShower||extraShower?.frame;
+    const leaving=alexShower?useId!=='shower':miraShower?miraUseId!=='shower':false;
     const door=shower?(leaving?Math.sin(Math.PI*shower.progress):
       Math.min(1,shower.progress/.05,Math.max(0,(.28-shower.progress)/.06))):0;
     meshyFurniture.setFixtureMotion(decorNodes.get('home-shower-1'),door);
     meshyFurniture.setFixtureMotion(decorNodes.get('home-toilet-1'),
-      (alexToilet||miraToilet)?.flush?1:0);
+      (alexToilet||miraToilet||extraToilet?.frame)?.flush?1:0);
     fridgeHinge.setLocalEulerAngles(0,FRIDGE_LAYOUT.doorAngle*fridgeOpen,0);
     const shelfFood=activeFridge?.shelfFood||0;
     fridgeFood.enabled=shelfFood>.012;
     if(fridgeFood.enabled)fridgeFood.setLocalScale(.20*shelfFood,.18*shelfFood,.20*shelfFood);
     // The private resident is never rendered: the screen is opaque from ALL
     // viewpoints, even when camera is rotating during the shower.
-    showerPrivacy.enabled=Boolean(alexShower?.privacy||miraShower?.privacy);
-    toiletPrivacy.enabled=Boolean(alexToilet?.privacy||miraToilet?.privacy);
-    const waterOn=Boolean(alexShower?.water||miraShower?.water);
+    showerPrivacy.enabled=Boolean(alexShower?.privacy||miraShower?.privacy||extraShower?.private);
+    toiletPrivacy.enabled=Boolean(alexToilet?.privacy||miraToilet?.privacy||extraToilet?.private);
+    const waterOn=Boolean(alexShower?.water||miraShower?.water||extraShower?.frame?.water);
     for(let i=0;i<showerDrops.length;i++){
       const drop=showerDrops[i];
       drop.enabled=waterOn;
@@ -11392,7 +11394,7 @@ function boot() {
     }
     for(const [id,tag] of casTags){
       const pose=residentScenePose(game,id);
-      if(!pose||buildMode||furnishMode||outdoorMode){tag.hidden=true;continue;}
+      if(!pose||a5WorldMotion(game,id,getActor(game,id))?.care?.private||buildMode||furnishMode||outdoorMode){tag.hidden=true;continue;}
       const point=new pc.Vec3(pose.x,2.15,pose.z);
       const pos=camera.camera.worldToScreen(point);
       const behind=camera.camera.viewMatrix.transformPoint(point).z>=0;
