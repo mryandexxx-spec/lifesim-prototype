@@ -9,6 +9,7 @@ import {newGame,SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {startConversation,arriveSocial,chooseSocialLine,nextSocialLine} from '../src/relationships.js';
 import {conversationOptions,switchConversationTopic} from '../src/conversation-engine.js';
+import {markAcquainted,applySocialEvent} from '../src/social-graph.js';
 import {queueAddressedConversation} from '../src/resident-social-runtime.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -97,7 +98,11 @@ try{
    seed=loadHousehold(clone(seed));
   }
   setHouseholdAutonomy(seed,false);
-  const a=extra?'resident_3':'alex',b=extra?'resident_4':'mira',seq=seed.socialGraph.nextSeq;
+  const a=extra?'resident_3':'alex',b=extra?'resident_4':'mira';
+  markAcquainted(seed.socialGraph,a,b,seed.minutes);
+  assert.ok(applySocialEvent(seed.socialGraph,{actorId:b,targetId:a,type:'boundary.space',at:seed.minutes}));
+  assert.ok(applySocialEvent(seed.socialGraph,{actorId:a,targetId:b,type:'expectation.space',at:seed.minutes}));
+  const seq=seed.socialGraph.nextSeq;
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
   try{
    await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
@@ -118,6 +123,16 @@ try{
    await peer.selectOption(b);assert.equal(await peer.inputValue(),b);
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Дружба/);
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Романтика/);
+   assert.match(await panel.locator('.ls07-pair-card').textContent(),/Доверие/);
+   const limits=panel.locator('details[data-ls07-group="Личные границы и договорённости"]');
+   await tap(limits.locator('summary'));
+   assert.match(await limits.textContent(),/Собеседник попросил личное пространство/);
+   assert.match(await limits.textContent(),/Действует взаимная договорённость/);
+   await tap(limits.getByRole('button',{name:'Отменить договорённость о пространстве',exact:true}));
+   await tap(panel.locator('[data-ux05-confirm]').getByRole('button',{name:'Отмена',exact:true}));
+   assert.equal((await state()).socialGraph.nextSeq,seq);
+   assert.equal((await state()).actionQueues.byResident[a].length,0);
+   row.steps.push('LS08 visible directed trust, communicated space, agreement and real cancel');
    const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));
    assert.ok(dims.w<=dims.vw+1&&dims.h<=dims.vh+1,JSON.stringify(dims));
    await page.screenshot({path:out+'/ls07-'+width+'x'+height+'.png'});
@@ -141,6 +156,16 @@ try{
    const restored=await state();
    assert.ok(restored.actionQueues.byResident[a].some(t=>t.type==='conversation'&&t.targetId===b&&t.topicId==='career'),'queue survives reload');
    assert.equal(restored.socialGraph.nextSeq,seq);
+   await open();await panel.getByLabel('С кем отношения').selectOption(b);
+   const restoredLimits=panel.locator('details[data-ls07-group="Личные границы и договорённости"]');
+   if(await restoredLimits.getAttribute('open')===null)await tap(restoredLimits.locator('summary'));
+   assert.match(await restoredLimits.textContent(),/Действует взаимная договорённость/);
+   await tap(restoredLimits.getByRole('button',{name:'Отменить договорённость о пространстве',exact:true}));
+   await tap(panel.locator('[data-ux05-confirm]').getByRole('button',{name:'В очередь',exact:true}));
+   const afterLimits=await state();
+   assert.ok(afterLimits.actionQueues.byResident[a].some(t=>t.type==='branch'&&t.actionId==='expectation.release'&&t.targetId===b));
+   assert.equal(afterLimits.socialGraph.nextSeq,seq);
+   row.steps.push('LS08 reload communicated facts, tap actual release command into FIFO');
    assert.deepEqual(row.errors,[]);row.steps.push('open common card, select peer, bounded viewport, real tap cancel and confirm, native FIFO and reload');
    row.status='PASS';flush();
   }catch(e){row.status='FAIL';row.error=String(e);flush();throw e;}finally{await ctx.close();}
