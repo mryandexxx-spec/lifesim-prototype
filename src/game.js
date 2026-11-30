@@ -9380,7 +9380,7 @@ function boot() {
       if(!present)return null; // Sold/stored starter cannot intercept taps.
       const bounds=furnitureBounds(game.world,volume.fixtureType,
         volume.bounds,originalId);
-      return bounds?{...volume,bounds}:null;
+      return bounds?{...volume,bounds,...(volume.kind==='object'?{instanceId:originalId}:{})}:null;
     }).filter(Boolean).concat(game.world.furniture.instances
       .filter(item=>item.location==='home'&&
         Object.values(UTILITY_FURNITURE).some(p=>p.prefabId===item.prefabId))
