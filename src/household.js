@@ -226,6 +226,11 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   }
   root.sportsFan=restoreSportsFan(raw.sportsFan,root.minutes);
   mira.sportsFan=restoreSportsFan(raw.otherSim?.sportsFan,root.minutes);
+  for(const entry of Object.values(root.population?.residentsById||{})){
+    const sim=entry.actor;if(!sim?.sportsFan)continue;
+    // Preserve discussion cooldown even for residents with no favorite club.
+    sim.sportsFan=restoreSportsFan(sim.sportsFan,root.minutes);
+  }
   root.poolAutoRoutine=restorePoolAutoRoutine(raw.poolAutoRoutine,root.minutes);
   restorePoolFirstSwimAt(raw,root);
   restorePoolFirstSwimAt(raw.otherSim,mira);

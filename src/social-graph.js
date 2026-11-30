@@ -2,6 +2,7 @@ import {initialPairEpisodes,rememberPairReceipt,restorePairEpisodes,episodeAppra
 import {newSocialKnowledge,discoverPreference,restoreSocialKnowledge,discoveryNotes} from './social-compatibility.js';
 import {newSocialCues,observeSocialCue,restoreSocialCues,socialCueNotes,cueConversationBias} from './social-boundaries.js';
 import {evaluateSocialReaction} from './social-reactions.js';
+import {CONVERSATION_ACTS} from './dialogue-catalog.js';
 import {ROMANCE_ACTION_IDS,newRomanceState,restoreRomanceState,romanceClimate,setLifeStage,
   addFamilyLink,romanceSafety,romanceAvailability,recordRomanceReceipt,
   currentDatingPartner} from './romance.js';
@@ -14,6 +15,8 @@ export const MAX_PEOPLE=512;
 export const MAX_PAIRS=8192;
 export const EVENT_LIMIT=32;
 const DAY=1440;
+// Reuse the existing social cooldown; never gates actual speech.
+export const SOCIAL_DIALOGUE_REPEAT_MINUTES=180;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 export const validPersonId=id=>typeof id==='string'&&/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(id);
@@ -250,12 +253,36 @@ function recordWitnessedJealousy(graph,source,partnerId,witnessId){
   pair.revision++;
   return receipt;
 }
+/** Pair-owned bounded projection of completed dialogue receipts. The receipt
+ * ring can evict unrelated events, so the latest credited semantic IDs survive
+ * that eviction. No per-turn state, no independent relationship history. */
+const dialogueType=t=>['conversation.talk','conversation.argue','sports.discuss','sports.disagree'].includes(t);
+const validDialogueAct=id=>typeof id==='string'&&Object.hasOwn(CONVERSATION_ACTS,id);
+const validDialogueActs=ids=>Array.isArray(ids)&&ids.length>0&&ids.length<=Object.keys(CONVERSATION_ACTS).length&&
+  ids.every(validDialogueAct)&&new Set(ids).size===ids.length;
+export function dialogueRecentlyCredited(pair,id,now){
+  if(!validDialogueAct(id)||!safeAt(now)||!Object.hasOwn(pair?.dialogueRecent||{},id))return false;
+  const item=pair.dialogueRecent[id];
+  return safeAt(item?.at)&&item.at<=now&&now-item.at<SOCIAL_DIALOGUE_REPEAT_MINUTES;
+}
+function restoreDialogueRecent(raw,lastAt,maxSeq){
+  const out={};
+  if(!record(raw)||!safeAt(lastAt))return out;
+  for(const id of Object.keys(CONVERSATION_ACTS)){
+    const item=raw[id];
+    if(!record(item)||!safeAt(item.at)||item.at>lastAt||lastAt-item.at>=SOCIAL_DIALOGUE_REPEAT_MINUTES||
+       !Number.isSafeInteger(item.seq)||item.seq<1||item.seq>=maxSeq)continue;
+    out[id]={at:item.at,seq:item.seq};
+  }
+  return out;
+}
 export function applySocialEvent(graph,event,{observedViews=null}={}){
   // Jealousy is derived, never directly issued or queue-spawned.
   if(event?.type==='romance.jealousy')return null;
   if(!record(event)||!TYPES.has(event.type)||!safeAt(event.at)||
     !validPersonId(event.actorId)||!validPersonId(event.targetId)||
     event.actorId===event.targetId||!Number.isSafeInteger(graph?.nextSeq))return null;
+  if(event.dialogueActs!==undefined&&(!dialogueType(event.type)||!validDialogueActs(event.dialogueActs)))return null;
   const romanceEvent=ROMANCE_ACTION_IDS.some(id=>
     event.type===id||event.type===id+'.refused');
   if(romanceEvent&&!['romance.breakup','romance.divorce'].includes(event.type)&&
@@ -278,6 +305,7 @@ export function applySocialEvent(graph,event,{observedViews=null}={}){
     return null;
   const pair=getOrCreatePair(graph,event.actorId,event.targetId);
   if(!pair)return null;
+  if(event.dialogueActs?.some(id=>dialogueRecentlyCredited(pair,id,event.at)))return null;
   if(pair.metAt===null)pair.metAt=event.at;
   if(typeof event.token==='string'&&pair.events.some(e=>e.token===event.token))
     return null;
@@ -311,6 +339,11 @@ export function applySocialEvent(graph,event,{observedViews=null}={}){
     ...(typeof event.token==='string'&&event.token.length<=80?{token:event.token}:{})};
   pair.events.push(receipt);
   pair.events=pair.events.slice(-EVENT_LIMIT);
+  if(event.dialogueActs){
+    const recent=restoreDialogueRecent(pair.dialogueRecent,event.at,graph.nextSeq);
+    for(const id of event.dialogueActs)recent[id]={at:event.at,seq:receipt.seq};
+    pair.dialogueRecent=recent;
+  }
   rememberPairReceipt(pair,receipt);
   if(romanceEvent)recordRomanceReceipt(graph,pair,receipt);
   pair.lastAt=event.at;
@@ -387,6 +420,55 @@ export function availableSocialActions(graph,a,b,minutes=0){
       id==='rival.taunt'||id==='rival.truce'?status.rivalry!=='none':false;
     return {id,label:def.label,category:def.category,enabled,reason:enabled?'':def.reason};
   });
+}
+/** Contextual wording only after actual branch assessment. Facts are limited
+ * to the receiver's own state and shared canonical pair history. */
+/** Shared replies use the actual completed receipt, not private knowledge
+ * exposed to the initiator in advance. */
+/** Direct/remote conversation uses the actual outcome and receiver's own
+ * circumstances. No additional simulated choice, history or reward. */
+export function briefDialogueReply(type,recipient,reaction=null){
+ if(type==='argue')return 'Мне неприятен этот разговор. Давай не будем обострять.';
+ if(type!=='talk'&&type!=='phone.call')return null;
+ if(Number.isFinite(recipient?.needs?.energy)&&recipient.needs.energy<30)
+   return type==='phone.call'?'Спасибо, что позвонил. Теперь хочется немного отдохнуть.':'Мне приятно, что мы поговорили. Теперь хочется отдохнуть.';
+ if(reaction&&['hostile','defensive','awkward'].includes(reaction.outcome))
+   return 'Давай вернёмся к разговору, когда будет удобнее.';
+ if(type==='phone.call')return 'Спасибо, что нашлось время поговорить.';
+ if(reaction?.outcome==='warm')return 'Хорошо, что мы нашли время друг для друга.';
+ return 'Спасибо за разговор.';
+}
+export function sharedDialogueReply(type,recipient,{liked=false}={}){
+ if(type==='gift.accepted')return liked?'Спасибо! Это как раз то, что мне нравится.':'Спасибо за внимание, мне приятно.';
+ if(type==='leisure.accepted')return 'Хорошо, что мы провели это время вместе.';
+ if(type==='gift.refused')return 'Спасибо за предложение, но я не хочу принимать подарок.';
+ if(type==='leisure.refused')return Number.isFinite(recipient?.needs?.energy)&&recipient.needs.energy<42?'Мне нужно отдохнуть. Давай в другой раз.':'Мне сейчас не хочется этим заниматься.';
+ return null;
+}
+export function branchDialogueReply(graph,a,b,id,response,context={}){
+  if(typeof response?.accepted!=='boolean'||a===b)return null;
+  const pair=getPair(graph,a,b),recipient=context.recipient;
+  if(!response.accepted){
+    if(id.startsWith('romance.')){
+      if(Number.isFinite(recipient?.needs?.energy)&&recipient.needs.energy<42)return 'Мне сейчас нужно отдохнуть. Давай не будем торопиться.';
+      if(Number.isFinite(recipient?.needs?.hunger)&&recipient.needs.hunger<42)return 'Я сейчас хочу поесть. Давай поговорим позже.';
+      return 'Я пока не хочу этого. Пожалуйста, уважай моё решение.';
+    }
+    return 'Мне сейчас не подходит этот разговор. Давай в другой раз.';
+  }
+  if(id==='romance.breakup'||id==='romance.divorce')return 'Я услышал твоё решение.';
+  if(id==='romance.repair'||id==='rival.truce'){
+    const recent=episodeContext(graph,b,a,context.minutes??0);
+    return recent.bias<0?'Мне ещё непросто, но я готов обсудить это спокойно.':'Давай попробуем понять друг друга.';
+  }
+  if(id==='romance.checkin')return pair?.romance?.bond?.status==='married'?'Мне важно, что мы продолжаем интересоваться чувствами друг друга.':'Спасибо, что спрашиваешь о моих чувствах.';
+  if(id==='friend.confide')return pair?.friendship==='close'?'Ценю наше доверие. Спасибо, что делишься.':'Спасибо, что решил поделиться.';
+  if(id==='romance.date')return 'Да, мне хотелось бы попробовать встречаться.';
+  if(id==='romance.propose')return 'Да, я хочу сделать этот шаг вместе с тобой.';
+  if(id==='romance.marry')return 'Да, я согласен на этот шаг.';
+  if(id==='romance.flirt'||id==='romance.confess'||id==='romance.tender')return 'Мне приятно это слышать.';
+  if(id==='romance.hug'||id==='romance.kiss'||id==='romance.intimacy'||id==='romance.evening')return null; // staged physical consent owns its own scene
+  return 'Давай поговорим.';
 }
 export function resolveBranchResponse(graph,a,b,id,context={}){
   const available=availableSocialActions(graph,a,b,context.minutes??0).find(x=>x.id===id);
@@ -497,6 +579,8 @@ export function restoreSocialGraph(raw,personIds=[],legacyPair=null){
             e.causeSeq>0&&e.causeSeq<graph.nextSeq?{causeSeq:e.causeSeq}:{}),
           ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{})})):[];
       p.lastAt=safeAt(entry.lastAt)?entry.lastAt:null;
+      const dialogueRecent=restoreDialogueRecent(entry.dialogueRecent,p.lastAt,graph.nextSeq);
+      if(Object.keys(dialogueRecent).length)p.dialogueRecent=dialogueRecent;
       p.episodes=restorePairEpisodes(entry.episodes,pairIds,graph.nextSeq,
         p.lastAt===null?1e7:p.lastAt);
       p.knowledge=restoreSocialKnowledge(entry.knowledge,pairIds,graph.nextSeq,

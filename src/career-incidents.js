@@ -134,6 +134,16 @@ export function workStoryFollowUp(root,id,scene){
     h.careerId===contract.careerId&&h.scenarioId===track.scenarioId&&
     h.choiceId===scene.echoChoiceId&&h.performanceDelta>0);
 }
+/** Context of the actual assigned work scene, not invented dialogue or a
+ * different incident. Existing specialization evidence stays authoritative. */
+export function workIncidentDialogue(root,id,scene){
+  const contract=root?.careerSystem?.byResident?.[id],shift=contract?.currentShift;
+  if(contract?.residentId!==id||shift?.phase!=='working'||!scene||
+     workScenario(contract.careerId,shift.incident?.scenarioId||'legacy')!==scene||!shift.incident)return null;
+  const prefix=workStoryFollowUp(root,id,scene)?'Возвращаемся к задаче, которую уже решали раньше. ':
+    Number.isFinite(shift.readiness)&&shift.readiness<40?'Ситуация требует внимания. Не спеши с решением. ':'';
+  return prefix+scene.text;
+}
 /** Contextual, reproducible scoring; never a random call or a second game clock. */
 export function selectWorkScenario(root,id,shift=root?.careerSystem?.byResident?.[id]?.currentShift,plan=null){
   const bank=WORK_INCIDENT_CATALOG[shift?.careerId],contract=root?.careerSystem?.byResident?.[id];

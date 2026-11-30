@@ -16,14 +16,15 @@ import {creditCompletedSocialNeed} from './social-need.js';
 import {recordSocialTaskOutcome} from './recurring-tasks.js';
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
-import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS} from './conversation-engine.js';
-import {learnSocialPreference,learnSocialCue} from './social-graph.js';
+import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports,conversationCreditOutcome,conversationIsSportsOnly} from './conversation-engine.js';
+import {learnSocialPreference,learnSocialCue,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
 import {requestPoolExit} from './pool-swim-runtime.js';
 import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATALOG,LEISURE_CATALOG,GIFT_DURATION} from './gifts-leisure.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
+import {sportsConversationReady,recordSportsDiscussion} from './sports-fandom.js';
 
 export const ADDRESSED_SOCIAL_SCHEMA=1;
 export const ADDRESSED_SOCIAL_DURATION=18;
@@ -41,8 +42,7 @@ const isExtra=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.t
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const participating=(s,id)=>s&&(s.initiator===id||s.partner===id);
 const validAction=actionId=>['talk','argue',...ADDRESSED_BRANCHES].includes(actionId);
-// Sports currently has a separate legacy-pair match receipt; do not fabricate one for other pairs.
-const validTopic=topic=>typeof topic==='string'&&topic!=='sports'&&Object.hasOwn(CONVERSATION_TOPICS,topic);
+const validTopic=topic=>typeof topic==='string'&&Object.hasOwn(CONVERSATION_TOPICS,topic);
 const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId'].includes(k))&&
  (s.mode==='gift'&&typeof s.choiceId==='string'&&/^[am][0-9]{1,8}$/.test(s.choiceId)||
   s.mode==='leisure'&&s.choiceId==='games'));
@@ -133,7 +133,7 @@ export function queueAddressedShared(root,initiator,partner,mode,choiceId){
  return receipt;
 }
 export function queueAddressedConversation(root,initiator,partner,topicId){
-  if(!validTopic(topicId)||!canMeet(root,initiator,partner)||!root.actionQueues||dialogueNeedsDecision(root))return null;
+  if(!validTopic(topicId)||(topicId==='sports'&&!sportsConversationReady(root,initiator,partner))||!canMeet(root,initiator,partner)||!root.actionQueues||dialogueNeedsDecision(root))return null;
   const receipt=enqueueAction(root.actionQueues,initiator,{type:'conversation',targetId:partner,topicId});
   if(receipt)for(const id of [initiator,partner]){
     const person=actor(root,id);
@@ -160,7 +160,8 @@ const canBegin=(root,id,command)=>{
   if(!canMeet(root,id,peer)||root.paused||root.socialAction||
     root.additionalSocial||!validCommand(command)||!available(root,id)||
     !available(root,peer)||!actionAllowed(root,id,peer,command.actionId)||
-    (command.type==='shared'&&!sharedAvailable(root,id,peer,sharedIntent(command))))return false;
+    (command.type==='shared'&&!sharedAvailable(root,id,peer,sharedIntent(command)))||
+    (command.type==='conversation'&&command.topicId==='sports'&&!sportsConversationReady(root,id,peer)))return false;
   // Never hijack another person's manual work/queued action or active routine.
   if(actor(root,id).action||actor(root,peer).action||
     (command.type==='conversation'
@@ -348,16 +349,18 @@ export function tickAddressedSocial(root,minutes){
       view:getDirectedView(root.socialGraph,s.partner,s.initiator),
       minutes:root.minutes,tone:s.actionId==='argue'?'harsh':'warm',
       weight:s.actionId==='argue'?-4:3});
-    if(response?.accepted)outcome={type:s.actionId,accepted:true};
+    if(response?.accepted)outcome={type:s.actionId,accepted:true,reaction:response};
   }
   return settleAddressedSocial(root,s,outcome);
 }
-function settleAddressedSocial(root,s,outcome){
+function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
   const a=actor(root,s.initiator),b=actor(root,s.partner);
   const beforeBiography=biographyPairBefore(root,s.initiator,s.partner);
+  const spoken=outcome&&(s.shared?sharedDialogueReply(outcome.type,b,{liked:outcome.memories?.[1]==='gift.liked'}):ADDRESSED_BRANCHES.includes(s.actionId)?branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.actionId,outcome,{recipient:b,minutes:root.minutes}):!s.conversation?briefDialogueReply(s.actionId,b,outcome.reaction):null);
   const receipt=outcome&&applySocialEvent(root.socialGraph,{
     actorId:s.initiator,targetId:s.partner,type:outcome.type,at:root.minutes,
-    token:'cas-social:'+s.seq
+    token:'cas-social:'+s.seq,
+    ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
   });
   if(receipt){
     if(outcome.inventory)root.inventory=outcome.inventory;
@@ -366,13 +369,14 @@ function settleAddressedSocial(root,s,outcome){
     recordBiographySocial(root,receipt,beforeBiography);
     recordSocialTaskOutcome(root,receipt);
     creditCompletedSocialNeed(allActors(root),receipt);
-    if(s.conversation)for(const turn of s.conversation.turns){
-      const tag=CONVERSATION_DISCOVERY_TAGS[turn.id];
+    if(dialogueTurns&&conversationHasSports({turns:dialogueTurns}))recordSportsDiscussion(root,s.initiator,s.partner);
+    if(s.conversation)for(const turn of dialogueTurns??conversationSemanticTurns(s.conversation)){
+      const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,tag);
-      if(cueFromAnswer(turn.id,turn.accepted))learnSocialCue(root.socialGraph,receipt,s.initiator,s.partner,turn.id,turn.accepted);
+      if(cueFromAnswer(semantic,turn.accepted))learnSocialCue(root.socialGraph,receipt,s.initiator,s.partner,semantic,turn.accepted);
     }
     for(const [id,person] of [[s.initiator,a],[s.partner,b]]){
-      const memory={id:outcome.memories?.[id===s.initiator?0:1]??(outcome.accepted?
+      const memory={id:outcome.memories?.[id===s.initiator?0:1]??(outcome.type.startsWith('sports.')?'sports.chat':outcome.accepted?
         (s.actionId==='argue'||outcome.type==='conversation.argue')?(id===s.initiator?'regret':'hurt'):'talk':
         'hurt'),at:root.minutes,fulfilled:false};
       if(Array.isArray(person.mind?.memories)){
@@ -382,7 +386,7 @@ function settleAddressedSocial(root,s,outcome){
       }
       refreshMind(person,root.world);
       person.autonomy.nextAt=Math.max(person.autonomy.nextAt||0,root.minutes+15);
-      person.event=outcome.label||(outcome.accepted?'Состоялось общение':'Собеседник отказался');
+      person.event=(id===s.partner?spoken:null)||outcome.label||(outcome.accepted?'Состоялось общение':'Собеседник отказался');
     }
   }
   root.additionalSocial=null;
@@ -397,7 +401,9 @@ export function finishAddressedConversation(root){
   if(a.action||b.action||root.socialAction||!isWalkable(a.position.x,a.position.z,root.world)||
     !isWalkable(b.position.x,b.position.z,root.world)||dist(a.position,b.position)<.76||
     dist(a.position,b.position)>1.55||!isClearLine(a.position,b.position,root.world))return null;
-  const outcome=conversationOutcome(s.conversation);
-  if(!outcome)return null;
-  return settleAddressedSocial(root,s,{type:'conversation.'+outcome.kind,accepted:true})?outcome:null;
+  if(!s.conversation.turns.length)return null;
+  const {turns,outcome}=conversationCreditOutcome(root,s);
+  if(outcome.repeated){root.additionalSocial=null;return outcome;}
+  const type=conversationIsSportsOnly({turns})?(outcome.kind==='talk'?'sports.discuss':'sports.disagree'):'conversation.'+outcome.kind;
+  return settleAddressedSocial(root,s,{type,accepted:true},turns)?outcome:null;
 }

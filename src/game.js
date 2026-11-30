@@ -164,7 +164,7 @@ import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from '.
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,sharedDuration} from './gifts-leisure.js';
 import {CONVERSATION_TOPICS,conversationOptions,conversationTranscript,
-  CONVERSATION_MAX_TURNS,activeConversationAction} from './conversation-engine.js';
+  conversationTopicChoices,switchConversationTopic,conversationClosureReason,activeConversationAction} from './conversation-engine.js';
 import { WISHES, MEMORY_TEXT, refreshMind } from './psychology.js';
 import {getPerspective,latestSentiments} from './social-perspective.js';
 import {visibleEmotions} from './emotion-engine.js';
@@ -2357,7 +2357,7 @@ function renderConversationPanel(force=true){
     panel.setAttribute('aria-describedby','conversation-subtitle');
   }else {panel.removeAttribute('aria-modal');panel.removeAttribute('aria-describedby');}
   const key=JSON.stringify([conversationTopicPicker,required,socialMenuCategory,
-    game.selectedSim,game.paused,s?.phase,session?.topic,session?.phase,session?.turns]);
+    game.selectedSim,game.paused,s?.phase,session?.topic,session?.phase,session?.turns.length,session?.turns.at(-1)]);
   if(!force&&key===conversationDisplayKey)return;
   conversationDisplayKey=key;
   const open=conversationTopicPicker||required;
@@ -2398,12 +2398,32 @@ function renderConversationPanel(force=true){
     }
     return;
   }
-  for(const entry of conversationTranscript(session)){
+  const transcript=conversationTranscript(session);
+  const appendTranscript=entries=>{for(const entry of entries){
     const li=document.createElement('li');
     li.textContent=(residentDisplayName(game,entry.speaker==='initiator'?s.initiator:s.partner)||getActorName(entry.speaker==='initiator'?s.initiator:s.partner))+
       ': '+entry.line;
     li.className=entry.speaker==='initiator'?'conversation-speaker':'conversation-reply';
     list.append(li);
+  }};
+  // Page the complete saved history; never grow the DOM with conversation length.
+  const windowSize=25,lastStart=Math.max(0,transcript.length-windowSize);
+  let shown=lastStart;
+  appendTranscript(transcript.slice(shown,shown+windowSize));
+  if(shown){
+    let earlier,later;
+    const showHistory=()=>{
+      list.replaceChildren();appendTranscript(transcript.slice(shown,shown+windowSize));
+      earlier.disabled=shown===0;later.disabled=shown===lastStart;
+      list.scrollTop=shown===lastStart?list.scrollHeight:0;
+    };
+    earlier=conversationButton('Предыдущие реплики',()=>{
+      shown=Math.max(0,shown-windowSize);showHistory();return false;
+    },true);
+    later=conversationButton('К последним репликам',()=>{
+      shown=lastStart;showHistory();return false;
+    },true);
+    later.disabled=true;options.append(earlier,later);
   }
   list.scrollTop=list.scrollHeight;
   if(s.phase!=='using'){
@@ -2411,8 +2431,9 @@ function renderConversationPanel(force=true){
     return;
   }
   if(session.phase==='response'){
-    if(session.turns.length<CONVERSATION_MAX_TURNS)
-      options.append(conversationButton('Продолжить беседу',()=>{
+    const closure=conversationClosureReason(game);
+    if(closure){$('conversation-subtitle').textContent=closure;}
+    else options.append(conversationButton('Продолжить беседу',()=>{
         if(applyDialogueDecision(game,root=>nextSocialLine(root))){
           save(true);renderConversationPanel();
         }
@@ -2442,6 +2463,18 @@ function renderConversationPanel(force=true){
       }
     };
     showPage();
+  }
+  if(session.turns.length){
+    const topics=conversationTopicChoices(game);
+    if(topics.length){
+      const picker=document.createElement('details'),summary=document.createElement('summary');
+      summary.className='conversation-option';summary.textContent='Сменить тему';
+      const items=document.createElement('div');items.className='conversation-options';
+      for(const id of topics)items.append(conversationButton(CONVERSATION_TOPICS[id].label,()=>{
+        if(applyDialogueDecision(game,root=>switchConversationTopic(root,id))){save(true);renderConversationPanel();}
+      }));
+      picker.append(summary,items);options.append(picker);
+    }
   }
   // Explicit completion records the actual turns; explicit cancellation never does.
   options.append(conversationButton('Завершить разговор',endPlayerConversation,true));
@@ -2665,7 +2698,6 @@ function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
  const topic=document.createElement('select');topic.className='cas-peer-select';
  topic.setAttribute('aria-label','Тема беседы');
  for(const [key,value] of Object.entries(CONVERSATION_TOPICS)){
-   if(key==='sports')continue;
    const opt=document.createElement('option');opt.value=key;opt.textContent=value.label;topic.append(opt);
  }
  const button=conversationButton('В очередь · беседа',()=>{
@@ -2696,7 +2728,7 @@ function renderCasDetails(force=false){
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
-   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
+   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial?.seq,game.additionalSocial?.phase,game.additionalSocial?.actionId,game.additionalSocial?.shared,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&

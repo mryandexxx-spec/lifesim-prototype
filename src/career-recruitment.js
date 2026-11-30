@@ -262,6 +262,29 @@ export function progressCareerRecruitment(root,before,after){
   }
   return messages;
 }
+
+/** Contextual presentation of a formal assessment. Only saved interview
+ * answers and their actual authored scores are consulted; not a new verdict. */
+export function interviewDialogueQuestion(app){
+  const interview=app?.interview,bank=INTERVIEW_QUESTIONS_BY_CAREER[app?.careerId];
+  if(app?.phase!=='interview_active'||!Array.isArray(interview?.answers)||!bank)return null;
+  const index=interview.answers.length,question=bank[index];
+  if(!question)return null;
+  let prefix='';
+  if(index>0){
+    const previous=bank[index-1],choice=previous.answers.find(a=>a.id===interview.answers[index-1]);
+    if(choice){
+      const high=Math.max(...previous.answers.map(a=>a.score)),low=Math.min(...previous.answers.map(a=>a.score));
+      prefix=choice.score===high?'Продолжим. Рассмотрим ещё одну ситуацию. ':
+        choice.score===low?'Теперь попробуем рассмотреть другой случай. ':
+        'Хорошо, перейдём к следующей ситуации. ';
+    }
+  }else if(Number.isFinite(interview.mood)&&interview.mood<45){
+    prefix='Не спешите с ответом. ';
+  }
+  return prefix+question.text;
+}
+
 export function startCareerInterview(root,id){
   const app=getApp(root,id);
   if(app?.phase!=='interview_invited'||root.careerSystem?.byResident?.[id])

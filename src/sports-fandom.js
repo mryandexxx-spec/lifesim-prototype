@@ -8,8 +8,11 @@ import {refreshMind} from './psychology.js';
 const LIMIT=32,CHANGE_COOLDOWN=7*1440,TALK_COOLDOWN=60,MAX_TIME=10000000;
 const validTime=n=>Number.isFinite(n)&&n>=0&&n<=MAX_TIME;
 const record=x=>x&&typeof x==='object'&&!Array.isArray(x);
-const ids=['alex','mira'];
-const actor=(root,id)=>id==='mira'?root?.otherSim:id==='alex'?root:null;
+const actor=(root,id)=>{
+ if(id==='mira')return root?.otherSim;if(id==='alex')return root;
+ const p=root?.population,home=p?.linksByResident?.alex?.dwellingId;
+ return typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&home&&p.linksByResident?.[id]?.dwellingId===home&&p.residentsById?.[id]?.id===id?p.residentsById[id].actor:null;
+};
 const matchId=id=>typeof id==='string'&&/^\d+-\d+-[0-2]$/.test(id);
 export const newSportsFan=()=>({schema:1,favoriteTeamId:null,fanIntensity:0,
   followSince:null,nextChangeAt:0,lastReactedMatchIds:[],lastDiscussedAt:null,
@@ -17,7 +20,10 @@ export const newSportsFan=()=>({schema:1,favoriteTeamId:null,fanIntensity:0,
 export function restoreSportsFan(raw,now=0){
   const fan=newSportsFan();
   if(!record(raw)||raw.schema!==1||!validTime(now))return fan;
-  if(!sportsTeam(raw.favoriteTeamId))return fan;
+  if(!sportsTeam(raw.favoriteTeamId)){
+    fan.lastDiscussedAt=validTime(raw.lastDiscussedAt)&&raw.lastDiscussedAt<=now?raw.lastDiscussedAt:null;
+    return fan;
+  }
   fan.favoriteTeamId=raw.favoriteTeamId;
   fan.fanIntensity=Number.isFinite(raw.fanIntensity)
     ?Math.max(0,Math.min(100,Math.round(raw.fanIntensity))):40;
@@ -93,17 +99,23 @@ export function readSportsNews(root,id,selectedMatchId=null){
 /** Participants can discuss a verified recent score, even if one is a non-fan.
  * The physical dialogue is handled by the existing path+consent system.
  */
-export function sportsConversationReady(root){
-  if(!root||root.paused||!validTime(root.minutes)||!root.sportsWorld?.results?.length)
+export function hasCompletedSportsResult(root){
+  if(!validTime(root?.minutes)||!Array.isArray(root.sportsWorld?.results))return false;
+  const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
+  return root.sportsWorld.results.some(r=>fixtures.has(r?.id)&&fixtures.get(r.id).end<=root.minutes&&
+    Number.isSafeInteger(r.home)&&r.home>=0&&Number.isSafeInteger(r.away)&&r.away>=0);
+}
+export function sportsConversationReady(root,a='alex',b='mira'){
+  if(!root||root.paused||!hasCompletedSportsResult(root))
     return false;
-  return ids.every(id=>{
+  return a!==b&&[a,b].every(id=>{
     const resident=actor(root,id),since=resident?.sportsFan?.lastDiscussedAt;
     return resident&&(!validTime(since)||root.minutes-since>=TALK_COOLDOWN);
   });
 }
-export function recordSportsDiscussion(root){
-  if(!root||!validTime(root.minutes))return false;
-  for(const id of ids){
+export function recordSportsDiscussion(root,a='alex',b='mira'){
+  if(!root||!validTime(root.minutes)||a===b||!actor(root,a)||!actor(root,b))return false;
+  for(const id of [a,b]){
     const sim=actor(root,id);
     if(!sim?.sportsFan)sim.sportsFan=newSportsFan();
     sim.sportsFan.lastDiscussedAt=root.minutes;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CONVERSATION_TOPICS,CONVERSATION_ACTS,createConversation,conversationOptions,restoreConversation,conversationTranscript,evaluateResponse,chooseConversationTurn,continueConversation} from '../src/conversation-engine.js';
+import {CONVERSATION_TOPICS,CONVERSATION_ACTS,CONTEXT_DIALOGUE_ACTS,createConversation,conversationOptions,restoreConversation,conversationTranscript,evaluateResponse,chooseConversationTurn,continueConversation} from '../src/conversation-engine.js';
 import {newHousehold,loadHousehold} from '../src/household.js';
 import {newGame} from '../src/simulation.js';
 import {registerPerson,markAcquainted,applySocialEvent,learnSocialPreference} from '../src/social-graph.js';
@@ -23,7 +23,8 @@ test('PF-10/B catalogue: distinct authored lines, valid reply and old IDs',()=>{
 test('PF-10/B charisma threshold previews and actual dispatch, both accepted and refusal branches',()=>{
  for(const topic of newTopics)for(const [xp,level] of [[0,0],[149,2],[150,3],[484,5],[485,6],[1089,8],[1090,9],[1360,10]]){
   const [root,c]=setup(topic,xp);const options=conversationOptions(c,root);
-  assert.equal(options.length,5);
+  assert.equal(options.filter(o=>Object.hasOwn(CONVERSATION_ACTS,o.id)).length,5);
+  assert.ok(options.every(o=>Object.hasOwn(CONVERSATION_ACTS,o.id)||Object.hasOwn(CONTEXT_DIALOGUE_ACTS,o.id)));
   assert.ok(options.some(o=>!o.locked));
   for(const [suffix,min] of [['tact',3],['reflect',6],['deep',9]]){
    const id=topic+'.'+suffix;assert.equal(options.find(o=>o.id===id)?.locked,level<min);
