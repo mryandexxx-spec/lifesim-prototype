@@ -6,10 +6,11 @@
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {createProfile,PROFILE_RULES} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
-import {commitPopulationSave} from './resident-population.js';
+import {commitPopulationSave,restoreDormantLife} from './resident-population.js';
 import {restoreRecipe,project,SCHEMA as APPEARANCE_SCHEMA} from './appearance-recipe.mjs';
 export const CHARACTER_LIBRARY_SCHEMA=1;
 export const EXTENDED_CHARACTER_LIBRARY_SCHEMA=2;
+export const DORMANT_LIFE_LIBRARY_SCHEMA=3;
 const own=(o,k)=>Object.hasOwn(o||{},k);
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&
  (Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
@@ -61,20 +62,32 @@ function populationNext(population){
  if(!Number.isSafeInteger(n)||n<3||n>maxSerial)invalid('population serial');
  return n;
 }
+/** Choose the minimal schema without discarding archives or unknown appearance slots. */
+export function normalizeLibrarySchema(lib){
+ const profiles=Object.values(lib.profilesById);
+ lib.schema=profiles.some(p=>own(p,'lifeArchive'))?DORMANT_LIFE_LIBRARY_SCHEMA:
+  profiles.some(p=>p.appearance.schema===APPEARANCE_SCHEMA)?EXTENDED_CHARACTER_LIBRARY_SCHEMA:CHARACTER_LIBRARY_SCHEMA;
+ return lib;
+}
 /** Strict optional extension. Existing actor IDs cannot also be dormant. */
 export function restoreCharacterLibrary(raw,population=null){
- if(!exact(raw,['schema','nextResidentSerial','profilesById'])||![CHARACTER_LIBRARY_SCHEMA,EXTENDED_CHARACTER_LIBRARY_SCHEMA].includes(raw.schema)||
+ if(!exact(raw,['schema','nextResidentSerial','profilesById'])||![CHARACTER_LIBRARY_SCHEMA,EXTENDED_CHARACTER_LIBRARY_SCHEMA,DORMANT_LIFE_LIBRARY_SCHEMA].includes(raw.schema)||
     !Number.isSafeInteger(raw.nextResidentSerial)||raw.nextResidentSerial<3||
     raw.nextResidentSerial>maxSerial||!record(raw.profilesById))invalid('schema');
  const entries=[];
- const extended=raw.schema===EXTENDED_CHARACTER_LIBRARY_SCHEMA;
+ const extended=raw.schema>=EXTENDED_CHARACTER_LIBRARY_SCHEMA;
  for(const [id,p] of Object.entries(raw.profilesById)){
   if(!idPattern.test(id)||serial(id)>=raw.nextResidentSerial||own(population?.residentsById,id)||
-     !exact(p,['id','identity','personality','aspirationId','appearance'])||p.id!==id)
+     !exact(p,['id','identity','personality','aspirationId','appearance',...(own(p,'lifeArchive')&&raw.schema===DORMANT_LIFE_LIBRARY_SCHEMA?['lifeArchive']:[])])||p.id!==id)
     invalid('profile identity or collision');
-  const {id:_,...draft}=p;entries.push([id,{id,...validateDraft(draft,{allowV2:extended})}]);
+  const {id:_,lifeArchive,...draft}=p,profile={id,...validateDraft(draft,{allowV2:extended})};
+  if(own(p,'lifeArchive')){
+   try{profile.lifeArchive=restoreDormantLife(lifeArchive,profile);}catch{invalid('dormant life archive');}
+  }
+  entries.push([id,profile]);
  }
- if(extended&&!entries.some(([,p])=>p.appearance.schema===APPEARANCE_SCHEMA))invalid('empty extended schema');
+ if(raw.schema===DORMANT_LIFE_LIBRARY_SCHEMA&&!entries.some(([,p])=>own(p,'lifeArchive')))invalid('empty dormant schema');
+ if(raw.schema===EXTENDED_CHARACTER_LIBRARY_SCHEMA&&!entries.some(([,p])=>p.appearance.schema===APPEARANCE_SCHEMA))invalid('empty extended schema');
  return {schema:raw.schema,
   nextResidentSerial:Math.max(raw.nextResidentSerial,populationNext(population)),
   profilesById:Object.fromEntries(entries)};
@@ -103,7 +116,7 @@ export function proposeCharacterCreation(root,draft,restoreSnapshot){
   const id='resident_'+n;
   if(own(pop?.residentsById,id)||own(lib.profilesById,id))invalid('serial collision');
   lib.profilesById[id]={id,...profile};lib.nextResidentSerial=n+1;
-  if(profile.appearance.schema===APPEARANCE_SCHEMA)lib.schema=EXTENDED_CHARACTER_LIBRARY_SCHEMA;
+  normalizeLibrarySchema(lib);
   next.characterLibrary=lib;
   const serialized=JSON.stringify(next);
   if(serialized.length>8_000_000)return {ok:false,reason:'snapshot-too-large'};
@@ -125,7 +138,8 @@ export function proposeCharacterDeletion(root,id,restoreSnapshot){
   const base=JSON.stringify(root);if(base.length>8_000_000)return {ok:false,reason:'snapshot-too-large'};
   const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population);
   if(!own(lib.profilesById,id))return {ok:false,reason:'unknown-profile'};
-  delete lib.profilesById[id];if(lib.schema===2&&!Object.values(lib.profilesById).some(p=>p.appearance.schema===APPEARANCE_SCHEMA))lib.schema=1;
+  if(own(lib.profilesById[id],'lifeArchive'))return {ok:false,reason:'archived-life-requires-lifecycle'};
+  delete lib.profilesById[id];normalizeLibrarySchema(lib);
   next.characterLibrary=lib;const serialized=JSON.stringify(next),restored=restoreSnapshot(JSON.parse(serialized));
   if(!restored||JSON.stringify(restored.characterLibrary)!==JSON.stringify(lib)||JSON.stringify(restored.population)!==JSON.stringify(next.population))return {ok:false,reason:'preflight-mismatch'};
   return Object.freeze({ok:true,id,base,serialized,root:restored});

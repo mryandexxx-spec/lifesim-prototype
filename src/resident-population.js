@@ -157,3 +157,62 @@ export function commitPopulationSave(liveRoot,proposal,write){
   }catch{return {ok:false,reason:'storage-failed'};}
   return {ok:true,root:proposal.root};
 }
+
+
+// MOB-03A: a dormant snapshot is not a second simulated actor. Store only
+// owner-specific durable records. Shared history remains in its native stores.
+const ARCHIVE_ROWS=Object.freeze({
+  careerContract:['careerSystem','byResident'],
+  careerHistory:['careerSystem','endedContracts'],
+  careerLeave:['careerSystem','portableLeave'],
+  careerIncidents:['careerSystem','incidentHistory'],
+  careerGoals:['careerSystem','professionalGoals','byResident'],
+  aspiration:['lifeAspirations','byResident'],
+  biography:['lifeBiography','byResident'],
+  inventory:['inventory'],
+  gardenRoutine:['gardenRoutine','byResident'],
+  gardenMilestones:['gardenMilestones','byResident'],
+  artMarket:['artMarket','byResident'],
+  recurringTasks:['recurringTasks','byResident']
+});
+const exactKeys=(v,ks)=>isRecord(v)&&Object.keys(v).length===ks.length&&ks.every(k=>own(v,k));
+const copyJson=v=>JSON.parse(JSON.stringify(v));
+function ownerRow(root,path,id){
+  const map=path.reduce((v,k)=>v?.[k],root);
+  return map&&own(map,id)?copyJson(map[id]):null;
+}
+export function restoreDormantLife(raw,profile){
+  if(!exactKeys(raw,['schema','evictedAt','actor','membership','rows'])||raw.schema!==1||
+    !Number.isFinite(raw.evictedAt)||raw.evictedAt<0||raw.evictedAt>10000000||
+    !profile||!EXTRA_ID.test(profile.id)||!exactKeys(raw.rows,Object.keys(ARCHIVE_ROWS)))
+    invalid('dormant life schema');
+  assertJson(raw);
+  validateResident(profile.id,{id:profile.id,identity:profile.identity,appearance:profile.appearance,actor:raw.actor});
+  if(!validPersonality(raw.actor.personality)||JSON.stringify(raw.actor.personality)!==JSON.stringify(profile.personality)||
+    raw.actor.minutes>raw.evictedAt||raw.actor.action!==null||raw.actor.activitySession!=null)
+    invalid('dormant actor identity or live action');
+  try{createResidentMembership(['alex','mira',profile.id],{alex:raw.membership,mira:raw.membership,[profile.id]:raw.membership},[]);}catch{invalid('dormant membership');}
+  const rows=raw.rows;
+  if(!exactKeys(raw.membership,['familyId','dwellingId'])||!isRecord(rows.aspiration)||rows.aspiration.definitionId!==profile.aspirationId||
+    (rows.careerContract!==null&&(!isRecord(rows.careerContract)||rows.careerContract.residentId!==profile.id||
+     rows.careerContract.currentShift!=null))||
+    (rows.careerLeave!==null&&(!Number.isSafeInteger(rows.careerLeave)||rows.careerLeave<0||rows.careerLeave>64))||
+    ['careerHistory','careerIncidents','inventory'].some(k=>rows[k]!==null&&!Array.isArray(rows[k]))||
+    ['careerGoals','biography','gardenRoutine','gardenMilestones','artMarket','recurringTasks'].some(k=>rows[k]!==null&&!isRecord(rows[k]))||
+    rows.artMarket?.active!=null)
+    invalid('dormant owner records');
+  return copyJson(raw);
+}
+/** Capture a quiescent resident without mutating any root field. Runtime
+ * eviction must first settle/cancel actions and release live references.
+ * This intentionally does NOT perform eviction or re-admission. */
+export function captureDormantLife(root,id){
+  if(root?.version!==1||!EXTRA_ID.test(id)||!own(root.population?.residentsById||{},id))
+    invalid('dormant source resident');
+  const entry=root.population.residentsById[id],actor=entry.actor,rows=Object.fromEntries(
+    Object.entries(ARCHIVE_ROWS).map(([k,path])=>[k,ownerRow(root,path,id)]));
+  const profile={id,identity:copyJson(entry.identity),personality:copyJson(actor.personality),
+    appearance:copyJson(entry.appearance),aspirationId:rows.aspiration?.definitionId};
+  return {...profile,lifeArchive:restoreDormantLife({schema:1,evictedAt:root.minutes,
+    actor:copyJson(actor),membership:copyJson(root.population.linksByResident[id]),rows},profile)};
+}
