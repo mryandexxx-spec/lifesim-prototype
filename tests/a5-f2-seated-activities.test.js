@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+import {getActor,tickHousehold,loadHousehold,furnitureAvailable,chooseResidentAction} from '../src/household.js';
+import {furnitureActionApproach} from '../src/furniture-catalog.js';
+import {enqueueAction} from '../src/action-queue.js';
+import {chooseTvSofa} from '../src/tv-seating.js';
+import {tvScreenFrame} from '../src/tv-interaction.js';
+import {cancelAdditionalResidentAction,residentCollisionFree} from '../src/resident-activity-runtime.js';
+const id='resident_3',sofa='home-sofa-1',tv='home-tv-1';
+test('CAS TV selects and reserves a genuine reachable sofa, reloads, completes and releases it',()=>{
+ let r=withPopulation(),a=getActor(r,id);
+ const goal=furnitureActionApproach(r.world,'sofa',sofa);
+ assert.ok(residentCollisionFree(r,id,goal));a.position={...goal};
+ assert.equal(chooseTvSofa(r,id,tv)?.sofaId,sofa);
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'object',actionId:'tv',targetInstanceId:tv}));
+ tickHousehold(r,.1);
+ assert.equal(a.action?.watchSeatInstanceId,sofa);
+ assert.equal(furnitureAvailable(r,'sofa','alex',sofa),false);
+ tickHousehold(r,.1);
+ assert.equal(a.action?.phase,'using');
+ assert.equal(tvScreenFrame([r,r.otherSim,a],tv).on,true);
+ r=loadHousehold(structuredClone(r));a=getActor(r,id);
+ assert.equal(a.action?.watchSeatInstanceId,sofa);
+ tickHousehold(r,36);
+ assert.equal(a.action,null);
+ assert.equal(furnitureAvailable(r,'sofa','alex',sofa),true);
+ assert.equal(tvScreenFrame([r,r.otherSim,a],tv).on,false);
+});
+test('CAS TV never steals occupied sofa, standing fallback preserves actual TV target',()=>{
+ const r=withPopulation(),a=getActor(r,id);
+ assert.ok(chooseResidentAction(r,'sofa',false,'alex',sofa));
+ assert.equal(chooseTvSofa(r,id,tv),null);
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'object',actionId:'tv',targetInstanceId:tv}));
+ tickHousehold(r,.1);
+ assert.equal(a.action?.targetInstanceId,tv);
+ assert.equal(a.action?.watchSeatInstanceId,undefined);
+ assert.ok(cancelAdditionalResidentAction(r,id));
+});
+test('G2 routes native reading and TV to reserved seat, not bookcase or TV',()=>{
+ const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(s,/readingIsSeated\(action\)\?action\.readingSeatInstanceId/);
+ assert.match(s,/action\.id==='tv'\?action\.watchSeatInstanceId/);
+ assert.match(s,/tvScreenFrame\(residentIdsForSimulation\(game\)\.map\(id=>getActor\(game,id\)\)/);
+ assert.match(s,/a5World\.update\(id,node,pose,getActor\(game,id\).*casSeatContact\(action\)/);
+});

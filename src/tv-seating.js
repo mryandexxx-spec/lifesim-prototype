@@ -7,7 +7,7 @@ import {furnitureActionApproach} from './furniture-catalog.js';
 import {furniturePoint} from './furniture-transform.js';
 import {findPath} from './navigation.js';
 import {SOFA_POSE,SOFA_APPROACH} from './pose-config.js';
-import {occupiedReadingSeats} from './reading-journey.js';
+import {occupiedReadingSeats,readingHouseholdActors} from './reading-journey.js';
 
 const SCREEN_FRONT=Object.freeze({x:3.39,z:0.345});
 const SCREEN_FORWARD=Object.freeze({x:2.39,z:0.345});
@@ -67,7 +67,7 @@ export function tvSofaView(world,sofaId,tvId){
  */
 export function chooseTvSofa(root,residentId,tvId){
   const world=root?.world?.furniture||root?.world;
-  const self=residentId==='mira'?root?.otherSim:residentId==='alex'?root:null;
+  const self=readingHouseholdActors(root).find(([id])=>id===residentId)?.[1];
   if(!self||!world?.instances?.some(i=>i.instanceId===tvId&&i.prefabId==='tv'&&i.location==='home'))
     return null;
   const occupied=occupiedReadingSeats(root,residentId);
