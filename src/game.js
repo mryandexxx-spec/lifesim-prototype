@@ -2406,14 +2406,24 @@ function renderConversationPanel(force=true){
     li.className=entry.speaker==='initiator'?'conversation-speaker':'conversation-reply';
     list.append(li);
   }};
-  // Keep the entire saved conversation; render a window with explicit reveal.
-  let shown=Math.max(0,transcript.length-25);
-  appendTranscript(transcript.slice(shown));
+  // Page the complete saved history; never grow the DOM with conversation length.
+  const windowSize=25,lastStart=Math.max(0,transcript.length-windowSize);
+  let shown=lastStart;
+  appendTranscript(transcript.slice(shown,shown+windowSize));
   if(shown){
-    const earlier=conversationButton('Показать предыдущие реплики',()=>{
-      shown=Math.max(0,shown-24);list.replaceChildren();appendTranscript(transcript.slice(shown));
-      if(!shown)earlier.disabled=true;
-    },true);options.append(earlier);
+    let earlier,later;
+    const showHistory=()=>{
+      list.replaceChildren();appendTranscript(transcript.slice(shown,shown+windowSize));
+      earlier.disabled=shown===0;later.disabled=shown===lastStart;
+      list.scrollTop=shown===lastStart?list.scrollHeight:0;
+    };
+    earlier=conversationButton('Предыдущие реплики',()=>{
+      shown=Math.max(0,shown-windowSize);showHistory();return false;
+    },true);
+    later=conversationButton('К последним репликам',()=>{
+      shown=lastStart;showHistory();return false;
+    },true);
+    later.disabled=true;options.append(earlier,later);
   }
   list.scrollTop=list.scrollHeight;
   if(s.phase!=='using'){
@@ -2718,7 +2728,7 @@ function renderCasDetails(force=false){
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
-   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
+   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial?.seq,game.additionalSocial?.phase,game.additionalSocial?.actionId,game.additionalSocial?.shared,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&

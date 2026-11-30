@@ -108,7 +108,7 @@ test('LS06C3 every declared predicate has positive and negative fixture coverage
  const declared=[...new Set(Object.values(CONTEXT_DIALOGUE_ACTS).map(r=>r.when))].sort();
  assert.deepEqual(Object.keys(cases).sort(),declared);
  for(const key of declared){
-  const r=fresh();r.personality.traitIds=['pace.patient'];r.personality.preferences={likes:[],dislikes:[]};r.needs.energy=r.needs.hunger=r.needs.social=80;r.householdBills.activatedDayIndex=8;
+  const r=fresh();r.personality.traitIds=['pace.patient','habits.neat'];r.personality.preferences={likes:[],dislikes:[]};r.needs.energy=r.needs.hunger=r.needs.social=80;r.householdBills.activatedDayIndex=8;
   const negative=facts(r)[key];if(key!=='shared-home')assert.equal(Boolean(negative),false,key+' negative');
   const prev=cases[key](r)||null,before=JSON.stringify(r);
   assert.equal(Boolean(facts(r,prev)[key]),true,key+' positive');
