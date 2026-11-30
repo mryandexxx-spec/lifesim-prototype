@@ -79,7 +79,7 @@ test('CAS garden autonomous water shares bounded opportunity and survives v1 wit
  assert.equal(a.action?.automatic,true);assert.equal(r.gardenRoutine.byResident[id].count,1);
  tickHousehold(r,GARDEN_DURATION.water);
  assert.ok(r.world.outdoors.gardens[target].lastWateredAt!==null);
- assert.equal(a.skills.xpById.gardening,undefined);
+ assert.equal(a.skills?.xpById?.gardening??0,0,'automatic watering must not grant manual practice XP');
  assert.equal(r.gardenRoutine.householdCount,1);
 });
 
