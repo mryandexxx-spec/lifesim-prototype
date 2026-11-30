@@ -1,5 +1,6 @@
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
+import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
 import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
 /**
  * CAS-01.4: bounded headless simulation adapter for saved additional adults.
@@ -944,6 +945,13 @@ export function explainAdditionalResidentAutonomy(root,id){
   if(standardWash&&(!untidy||dishes>=DISH_AUTO_WASH_THRESHOLD+3)){
     const result=wash('dirty-dishes');if(result)return result;
   }
+  if(!standardWash&&!urgent){
+    const intent=sportsAutoIntent(root,id);
+    if(intent){
+      const plan=probeAdditionalCare(root,id,'tv',intent.tvId).plan;
+      if(plan)return {blocked:null,selected:'tv',plan,attempts:[...attempts,{id:'tv',reason:'sports',availability:'free-and-reachable',plannedAction:'tv'}]};
+    }
+  }
   for(const candidate of rankEligibleCare(evaluation)){
     if(!ADDITIONAL_AUTONOMOUS_ACTIONS.includes(candidate.id))continue;
     let plan=probeAdditionalCare(root,id,candidate.id).plan;
@@ -978,7 +986,7 @@ function careProposal(root,id,plan,attempt=null){
   const proposal=Object.freeze({type:'additional-care',residentId:id,
     at:root.minutes,actionId:plan.id,targetInstanceId:plan.targetInstanceId,
     bedSlot:plan.bedSlot??null});
-  careProposalOrigins.set(proposal,{root,reason:['dirty-dishes','neat-dishes'].includes(attempt?.reason)?attempt.reason:careReason(attempt)});
+  careProposalOrigins.set(proposal,{root,reason:['dirty-dishes','neat-dishes','sports'].includes(attempt?.reason)?attempt.reason:careReason(attempt)});
   return proposal;
 }
 export function proposeAdditionalCare(root,id){
@@ -1083,9 +1091,12 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
       }
     }
   }
+  const fanIntent=explanation.selected==='tv'?sportsAutoIntent(root,id):null;
   const proposal=careProposal(root,id,explanation.plan,explanation.attempts.at(-1));
-  if(proposal&&admitAdditionalCareProposal(root,id,proposal).status==='admitted')
+  if(proposal&&admitAdditionalCareProposal(root,id,proposal).status==='admitted'){
+    if(fanIntent)recordSportsAutoStart(root,id,fanIntent.matchId,actor.action.targetInstanceId);
     return true;
+  }
   // No eligible need: do not repeatedly postpone a future need merely
   // because this resident is presently healthy and content.
   if(explanation.attempts.length===0){
