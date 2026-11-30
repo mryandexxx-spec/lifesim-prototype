@@ -1,3 +1,4 @@
+import {restoreFamilyPlans} from './family-plans.js';
 import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
@@ -534,6 +535,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   restoreLifeChains(root,raw.lifeChains);
   restoreLifeOpportunities(root,raw.lifeOpportunities);
   restoreRecurringTasks(root,raw.recurringTasks);
+  restoreFamilyPlans(root,raw.familyPlans);
   return root;
 }
 
