@@ -1,29 +1,37 @@
 """Targeted real game: two library admissions, native save and actual world rendering.
 No asset regeneration or full regression. WebKit is primary.
 """
-import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys
+import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys, time
 from playwright.async_api import async_playwright
 P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seed.json').read_text());engine=sys.argv[1]
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
- url=f'http://127.0.0.1:{server.server_port}/?cas=preview&furniture=qa&garden-start-paused=1'
- errors=[]
+ url=f'http://127.0.0.1:{server.server_port}/?furniture=qa&garden-start-paused=1'
+ errors=[];budgets=[]
  async with async_playwright() as pw:
   browser=await (pw.webkit.launch() if engine=='webkit' else pw.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']))
   try:
-   async def fresh(root):
-    ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+   async def fresh(root,small=False):
+    ctx=await browser.new_context(viewport={'width':320 if small else 390,'height':568 if small else 844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script="const s="+json.dumps({'root':root,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
     page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+    started=time.monotonic()
     await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+    page.boot_ms=(time.monotonic()-started)*1000
     return ctx,page
    async def editor(page):
     await page.locator('#view-toggle').tap();await page.locator('#menu-cas-create-btn').tap();await page.locator('#cas-create-dialog[open]').wait_for()
    async def rows(page,n):
     await page.wait_for_function("(n)=>window.__A5World?.stats().length===n&&__A5World.stats().every(r=>r.status==='ready'&&r.bones===104&&r.visible&&!r.fallback)&&__A5World.distinctBones()===104*n",arg=n,timeout=150000)
     return await page.evaluate("()=>__A5World.stats()")
+   async def budget(page,label):
+    value=await page.evaluate("""async()=>{const {Application}=await import('playcanvas'),app=Application.getApplication();const samples=[];let last=performance.now();for(let i=0;i<32;i++){await new Promise(requestAnimationFrame);const now=performance.now();samples.push(now-last);last=now;}samples.sort((a,b)=>a-b);return {frameMedianMs:samples[16],frameP95Ms:samples[30],drawCalls:app.stats.drawCalls.total,gpuBytes:app.stats.vram.totalUsed,textureBytes:app.stats.vram.tex,geometryBytes:app.stats.vram.geom,jsHeapBytes:performance.memory?.usedJSHeapSize??null,bodyScroll:document.documentElement.scrollWidth>innerWidth+1||document.documentElement.scrollHeight>innerHeight+1};}""")
+    assert not value['bodyScroll'],value
+    assert all(isinstance(value[k],(int,float)) and value[k]>=0 for k in ['frameMedianMs','frameP95Ms','drawCalls','gpuBytes']),value
+    budgets.append({'label':label,'bootMs':page.boot_ms,**value})
    ctx,page=await fresh(seed['root'])
+   await budget(page,'2-residents-cold')
    assert await page.locator('#dashboard .resident-switch button').count()==2
    for i,id in enumerate(seed['ids'][:2]):
     await editor(page)
@@ -38,6 +46,7 @@ async def main():
     assert root['lifeAspirations']['byResident'][id]['definitionId']==profile['aspirationId']
     assert id in root['socialGraph']['persons'] and id in root['careerSystem']['byResident'] and id in root['actionQueues']['byResident']
     assert next(r for r in actual if r['id']==id)['recipe']==profile['appearance']
+    await budget(page,str(i+3)+'-residents-admitted')
     await page.locator('#pick-'+id).tap();await page.screenshot(path=str(out/('admitted-'+id+'.png')))
     assert await page.locator('#dashboard .resident-switch button').count()==i+3
    await editor(page);assert await page.locator('#cas-admit-'+seed['ids'][2]).is_disabled()
@@ -65,6 +74,7 @@ async def main():
     if moved and walking and animated:break
     await page.wait_for_timeout(150)
    assert moved and walking and animated,(moved,walking,animated)
+   await budget(page,'4-residents-active')
    await page.screenshot(path=str(out/'world-walking.png'))
    await ctx.close()
    # Actual native dance and verbal session in two independent configured rigs.
@@ -155,7 +165,7 @@ async def main():
    # independent bones, paused stability and visible non-root motion.
    for name,saved in m['finalStages'].items():
     kind='garden' if name.startswith('garden-') else name
-    ctx,page=await fresh(saved);await rows(page,2)
+    ctx,page=await fresh(saved,small=True);await rows(page,2)
     if kind=='evening':
      await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.mode==='Toyxyz_Idle_talking')",arg=m['dancer'],timeout=30000)
     else:
@@ -171,7 +181,7 @@ async def main():
     await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.visible&&!r.fallback&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'pose':second['pose']},timeout=15000)
     await ctx.close()
    assert not errors,errors
-   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill'],'nativeCare':['bed','shower','toilet'],'nativeFinalStages':list(m['finalStages'])}
+   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill'],'nativeCare':['bed','shower','toilet'],'nativeFinalStages':list(m['finalStages']),'browserBudgets':budgets}
    (out/'a5f1-world.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
    await ctx.close()
   finally:await browser.close();server.shutdown()

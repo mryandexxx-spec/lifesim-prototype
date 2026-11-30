@@ -37,6 +37,7 @@ import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
+import {casCreationEnabled} from './cas-release.mjs';
 import {mountCharacterCreation} from './cas-create-ui.js';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
@@ -5188,7 +5189,7 @@ function boot() {
     prop.food.setPosition(anchor.x,anchor.y+.065,anchor.z);
   }
   let a5World=null,a5WorldLoading=false;
-  const a5WorldEnabled=new URLSearchParams(location.search).get('cas')==='preview';
+  const a5WorldEnabled=true;
   // Bind the existing G2 contact controller to the actual reserved seat, not
   // the TV, shelf or table. Reading's native non-walking seat phases share it.
   function addressedTvVisualAction(id){
@@ -6115,9 +6116,9 @@ function boot() {
     // Camera reset must not teleport a pending shop object.
     toast('Камера сброшена');
   });
-  if(new URLSearchParams(location.search).get('cas')==='preview'){
+  if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
-    trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent='Семья · Персонажи (тест)';
+    trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent='Семья · Персонажи';
     $('menu-find-resident-btn').after(trigger);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),

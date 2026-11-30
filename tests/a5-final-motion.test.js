@@ -38,3 +38,17 @@ test('CAS missing painting and garden actions use their native clocks and the sa
  assert.ok(adapter.includes('createMeshyPaintingController({pc,model,avatar:a.wrapper})'));
  assert.ok(adapter.includes('bedContacts(s.frame)'));
 });
+test('CAS stand/watch, shelf book stages and shared leisure retain the real configured body and props',()=>{
+ const r=withPopulation(),a=getActor(r,'resident_3');
+ a.action={id:'tv',phase:'using',elapsed:3,targetInstanceId:'home-tv-1'};
+ assert.ok(a5WorldMotion(r,'resident_3',a)?.clip);
+ for(const stage of ['taking','returning']){
+  a.action={id:'hobby',phase:'using',elapsed:3,readingStage:stage,readingStepElapsed:1,targetInstanceId:'home-bookcase-1',readingSeatInstanceId:'home-sofa-1'};
+  assert.equal(a5WorldMotion(r,'resident_3',a)?.special?.kind,'reading');
+ }
+ a.action=null;r.additionalSocial={initiator:'resident_3',partner:'resident_4',phase:'using',elapsed:6,shared:{mode:'leisure',choiceId:'books'}};
+ assert.equal(a5WorldMotion(r,'resident_3',a)?.special?.kind,'reading');
+ for(const shared of [{mode:'gift',choiceId:'a1'},{mode:'leisure',choiceId:'games'},{mode:'leisure',choiceId:'tv'}]){
+  r.additionalSocial.shared=shared;assert.ok(a5WorldMotion(r,'resident_3',a)?.clip);
+ }
+});

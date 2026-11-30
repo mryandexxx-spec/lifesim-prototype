@@ -13,7 +13,7 @@ export function physicalSocialView(root){
 const actor=(r,id)=>id==='alex'?r:id==='mira'?r.otherSim:r.population?.residentsById?.[id]?.actor;
 export function physicalPairFrame(root,id){
  const s=physicalSocialView(root);
- if(!s||s.phase!=='using'||![s.initiator,s.partner].includes(id))return null;
+ if(!s||!physicalBranch(s.branchAction?.id)||s.phase!=='using'||![s.initiator,s.partner].includes(id))return null;
  const mine=actor(root,id)?.position,peer=id===s.initiator?s.partner:s.initiator,theirs=actor(root,peer)?.position;
  if(!mine||!theirs)return null;
  const kiss=s.branchAction.id==='romance.kiss',hug=s.branchAction.id==='romance.hug';

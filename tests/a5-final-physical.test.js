@@ -64,3 +64,10 @@ test('CAS physical runtime is wired to native UI, privacy, furniture editor and 
  assert.ok(game.includes("hugFrame:hugFor('alex')"));
  assert.ok(game.includes("hugFrame:hugFor('mira')"));
 });
+test('ordinary legacy dialogue and shared sessions never enter the physical scene projection',()=>{
+ const r=warmCouple(withPopulation());
+ for(const session of [{kind:'talk',conversation:{topic:'daily'}},{kind:'talk',shared:{mode:'leisure',choiceId:'games'}},{kind:'talk'}]){
+  r.socialAction={initiator:'alex',partner:'mira',phase:'using',elapsed:0,...session};
+  assert.equal(physicalPairFrame(r,'alex'),null);assert.equal(physicalPairFrame(r,'mira'),null);
+ }
+});

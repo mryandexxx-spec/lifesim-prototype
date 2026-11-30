@@ -99,7 +99,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   ]:[];
   const slotControls=[['hair',hairLabel,hairModel],['brows',browLabel,browColor],['headwear',hatLabel,hat],...facial];
   const inputs=[skin,iris,hair,turn,outfit,...axes.map(x=>x[1]),...slotControls.map(x=>x[2])];let angle=0,valid=false,lab=null;
-  stage.append(f,el('p','Испытанный профиль '+(draft.sex==='male'?'мужчины':'женщины')+' · два комплекта одежды, три непрерывные оси тела.','cas-note'),sl,il,hl,...slotControls.map(x=>x[1]),...axes.map(x=>x[0]),ol,turn);actions.append(back,next);
+  stage.append(f,el('p','Выберите внешность и одежду. Персонажа можно повернуть.','cas-note'),sl,il,hl,...slotControls.map(x=>x[1]),...axes.map(x=>x[0]),ol,turn);actions.append(back,next);
   const panel=el('div','','cas-preview-panel'),controls=el('div','','cas-appearance-controls');
   for(const node of [...stage.children])if(node!==f&&node!==turn)controls.append(node);
   panel.append(f,turn);stage.replaceChildren(panel,controls);
