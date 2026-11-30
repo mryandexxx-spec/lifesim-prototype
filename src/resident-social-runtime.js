@@ -22,6 +22,10 @@ import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
 import {requestPoolExit} from './pool-swim-runtime.js';
 import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATALOG,LEISURE_CATALOG,GIFT_DURATION} from './gifts-leisure.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
+import {resolveActionFurniture} from './furniture-catalog.js';
+import {planPairedHobby,validPairedHobbyPlan,liveAddressedPairedHobby} from './paired-hobby.js';
+import {HOBBY_SKILLS,READING_SKILL_ID} from './hobby-reading.js';
+import {restoreSkillProgress,scaleSkillXP} from './skills-engine.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 
@@ -43,14 +47,18 @@ const participating=(s,id)=>s&&(s.initiator===id||s.partner===id);
 const validAction=actionId=>['talk','argue',...ADDRESSED_BRANCHES].includes(actionId);
 // Sports currently has a separate legacy-pair match receipt; do not fabricate one for other pairs.
 const validTopic=topic=>typeof topic==='string'&&topic!=='sports'&&Object.hasOwn(CONVERSATION_TOPICS,topic);
-const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId'].includes(k))&&
- (s.mode==='gift'&&typeof s.choiceId==='string'&&/^[am][0-9]{1,8}$/.test(s.choiceId)||
-  s.mode==='leisure'&&s.choiceId==='games'));
-const sharedIntent=command=>({mode:command.mode,choiceId:command.choiceId});
-const duration=s=>s.shared?(s.shared.mode==='gift'?GIFT_DURATION:LEISURE_CATALOG.games.duration):ADDRESSED_SOCIAL_DURATION;
+const paired=s=>s?.mode==='leisure'&&['books','music'].includes(s.choiceId);
+const stationAction=s=>s.choiceId==='books'?'hobby':'music';
+const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId','targetInstanceId'].includes(k))&&
+ (s.mode==='gift'&&typeof s.choiceId==='string'&&/^[am][0-9]{1,8}$/.test(s.choiceId)&&s.targetInstanceId===undefined||
+  s.mode==='leisure'&&s.choiceId==='games'&&s.targetInstanceId===undefined||
+  paired(s)&&typeof s.targetInstanceId==='string'));
+const sharedIntent=command=>({mode:command.mode,choiceId:command.choiceId,...(command.targetInstanceId?{targetInstanceId:command.targetInstanceId}:{})});
+const duration=s=>s.shared?(s.shared.mode==='gift'?GIFT_DURATION:LEISURE_CATALOG[s.shared.choiceId].duration):ADDRESSED_SOCIAL_DURATION;
 const validCommand=command=>command?.type==='conversation'?validTopic(command.topicId):
  command?.type==='shared'?validShared(sharedIntent(command)):validAction(command?.actionId);
-const sharedAvailable=(root,a,b,s)=>validShared(s)&&(s.mode==='leisure'||Boolean(projectGiftTransfer(root,a,b,s.choiceId)));
+const sharedAvailable=(root,a,b,s)=>validShared(s)&&(paired(s)?Boolean(resolveActionFurniture(root.world,stationAction(s),s.targetInstanceId)):
+ s.mode==='leisure'||Boolean(projectGiftTransfer(root,a,b,s.choiceId)));
 const validPair=(root,a,b)=>Boolean(root?.population&&a!==b&&
   (isExtra(a)||isExtra(b))&&residentIdsForSimulation(root).includes(a)&&
   residentIdsForSimulation(root).includes(b)&&actor(root,a)?.position&&actor(root,b)?.position);
@@ -116,8 +124,13 @@ export function queueAddressedSocial(root,initiator,partner,actionId='talk'){
   }
   return receipt;
 }
-export function queueAddressedShared(root,initiator,partner,mode,choiceId){
+export function queueAddressedShared(root,initiator,partner,mode,choiceId,targetInstanceId=null){
  const shared={mode,choiceId};
+ if(paired(shared)){
+   const target=resolveActionFurniture(root.world,stationAction(shared),targetInstanceId);
+   if(!target)return null;
+   shared.targetInstanceId=target.instanceId;
+ }
  if(root.paused||dialogueNeedsDecision(root)||!canMeet(root,initiator,partner)||
    !sharedAvailable(root,initiator,partner,shared))return null;
  if(mode==='gift'&&(pendingActions(root.actionQueues,initiator).some(c=>c.type==='shared'&&c.mode==='gift'&&c.choiceId===choiceId)||
@@ -166,8 +179,20 @@ const canBegin=(root,id,command)=>{
     (command.type==='conversation'
       ?(pendingActions(root.actionQueues,peer)[0]?.seq??Infinity)<command.seq
       :pendingActions(root.actionQueues,peer).length))return false;
-  return Boolean(approach(root,id,peer));
+  return command.type==='shared'&&paired(command)?Boolean(addressedHobbyPlan(root,id,peer,command)):Boolean(approach(root,id,peer));
 };
+function stationFree(root,a,b,target){
+ return Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||p.action?.targetInstanceId!==target);
+}
+function addressedHobbyPlan(root,a,b,s){
+ if(!stationFree(root,a,b,s.targetInstanceId))return null;
+ return planPairedHobby(root,a,s.choiceId,s.targetInstanceId,{partner:b,
+  spotAvailable:(_id,point)=>Object.entries(allActors(root)).every(([id,p])=>id===a||id===b||dist(p.position,point)>=.82)});
+}
+function validAddressedHobby(root,s){
+ return paired(s.shared)&&s.pairPlan?.instanceId===s.shared.targetInstanceId&&s.pairPlan.choiceId===s.shared.choiceId&&
+  stationFree(root,s.initiator,s.partner,s.shared.targetInstanceId)&&validPairedHobbyPlan(root,s.pairPlan,s.initiator,{partner:s.partner});
+}
 const reachable=(root,a,b,point)=>{
   if(!isWalkable(point.x,point.z,root.world)||
     !findPath(a.position,point,root.world))return false;
@@ -203,14 +228,19 @@ export function dispatchAddressedSocial(root){
     if(command.type==='shared'&&command.mode==='gift'&&!inventoryFor(root,residentId).some(item=>item.id===command.choiceId)){
       parkQueuedHead(root.actionQueues,residentId,command.seq,'unavailable-gift',root.minutes);continue;
     }
+    if(command.type==='shared'&&paired(command)&&!sharedAvailable(root,residentId,command.targetId,sharedIntent(command))){
+      parkQueuedHead(root.actionQueues,residentId,command.seq,'missing-target',root.minutes);continue;
+    }
     if(!canBegin(root,residentId,command))continue;
+    const plan=command.type==='shared'&&paired(command)?addressedHobbyPlan(root,residentId,command.targetId,command):null;
+    if(command.type==='shared'&&paired(command)&&!plan)continue;
     const head=pendingActions(root.actionQueues,residentId);
     if(head[0]?.seq!==command.seq)continue;
     root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:command.seq,
       initiator:residentId,partner:command.targetId,actionId:['conversation','shared'].includes(command.type)?'talk':command.actionId,
       phase:'walking',elapsed:0,createdAt:root.minutes,
       ...(command.type==='conversation'?{conversation:createConversation(command.topicId)}:{}),
-      ...(command.type==='shared'?{shared:sharedIntent(command)}:{})};
+      ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
     head.shift();
     actor(root,residentId).event='Идёт к собеседнику';
     actor(root,command.targetId).event='Ожидает разговора';
@@ -228,7 +258,7 @@ export function restoreAddressedSocial(raw,root){
   if(raw==null)return null;
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!['schema','seq','initiator','partner','actionId',
-      'phase','elapsed','createdAt','conversation','shared'].includes(k))||
+      'phase','elapsed','createdAt','conversation','shared','pairPlan'].includes(k))||
     raw.schema!==ADDRESSED_SOCIAL_SCHEMA||
     !Number.isSafeInteger(raw.seq)||raw.seq<1||
     raw.seq>=root.actionQueues?.nextSeq||
@@ -242,7 +272,9 @@ export function restoreAddressedSocial(raw,root){
     !validAction(raw.actionId)||!canMeet(root,raw.initiator,raw.partner)||
     root.socialAction||actor(root,raw.initiator).action||
     actor(root,raw.partner).action)return null;
-  if(raw.phase==='using'){
+  if(paired(raw.shared)?!validAddressedHobby(root,raw):raw.pairPlan!==undefined)return null;
+  if(raw.phase==='using'&&paired(raw.shared)&&![raw.initiator,raw.partner].every(id=>dist(actor(root,id).position,raw.pairPlan.places[id])<.35))return null;
+  if(raw.phase==='using'&&!paired(raw.shared)){
     const a=actor(root,raw.initiator),b=actor(root,raw.partner);
     if(dist(a.position,b.position)<.76||dist(a.position,b.position)>1.55||
       !isClearLine(a.position,b.position,root.world))return null;
@@ -297,6 +329,37 @@ export function tickAddressedSocial(root,minutes){
     cancelAddressedSocial(root);return false;
   }
   const a=actor(root,s.initiator),b=actor(root,s.partner);
+  if(paired(s.shared)){
+    if(!validAddressedHobby(root,s)){cancelAddressedSocial(root);return false;}
+    if(s.phase==='walking'){
+      if(root.minutes-s.createdAt>=RESOURCE_WAIT_MINUTES)return deferStalledAddressedSocial(root,s);
+      const ids=[s.initiator,s.partner];
+      if(ids.every(id=>dist(actor(root,id).position,s.pairPlan.places[id])<.25)){
+        if(evaluateLeisure(root,s.initiator,s.shared.choiceId,s.partner)?.accepted!==true){
+          a.event='Совместный досуг не состоялся';b.event='Предложение не принято';cancelAddressedSocial(root);return false;
+        }
+        s.phase='using';s.elapsed=0;a.event=b.event=LEISURE_CATALOG[s.shared.choiceId].label;return false;
+      }
+      for(const id of ids)if(dist(actor(root,id).position,s.pairPlan.places[id])>=.25)stepTowards(root,id,s.pairPlan.places[id],minutes);
+      return false;
+    }
+    if(!liveAddressedPairedHobby(root)){cancelAddressedSocial(root);return false;}
+    const credited=Math.min(minutes,Math.max(0,duration(s)-s.elapsed));
+    for(const person of [a,b]){
+      const efficiency=voluntaryMoodEfficiency(person,{type:'shared',mode:'leisure'});
+      person.needs.fun=Math.min(100,person.needs.fun+credited*(s.shared.choiceId==='books'?1.05:.94)*efficiency);
+      if(s.shared.choiceId==='books'){
+        person.skills=restoreSkillProgress(person.skills,HOBBY_SKILLS);
+        const max=HOBBY_SKILLS.skills[READING_SKILL_ID].xpThresholds.at(-1);
+        person.skills.xpById[READING_SKILL_ID]=Math.min(max,Math.round(((person.skills.xpById[READING_SKILL_ID]||0)+scaleSkillXP(credited))*1e6)/1e6);
+      }
+      refreshMind(person,root.world);
+    }
+    s.elapsed+=credited;
+    if(s.elapsed<duration(s))return false;
+    return settleAddressedSocial(root,s,{type:'leisure.accepted',accepted:true,tag:LEISURE_CATALOG[s.shared.choiceId].tag,
+      memories:['leisure.'+s.shared.choiceId,'leisure.'+s.shared.choiceId],label:'Хорошо провели время вместе'});
+  }
   if(s.phase==='walking'){
     if(root.minutes-s.createdAt>=RESOURCE_WAIT_MINUTES)
       return deferStalledAddressedSocial(root,s);
