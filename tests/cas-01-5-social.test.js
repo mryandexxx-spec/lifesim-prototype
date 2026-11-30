@@ -434,3 +434,48 @@ test('CAS shared TV reserves actual screen and unique seats, resumes and grants 
  assert.equal(getPair(root.socialGraph,a,b).events.at(-1).type,'leisure.accepted');
  tickHousehold(root,1);assert.equal(getPair(root.socialGraph,a,b).events.length,1);
 });
+
+import {sportsFixtures} from '../src/sports-league.js';
+import {sharedSportsMemoriesFor} from '../src/sports-shared-watch.js';
+import {sportsPhoneView} from '../src/sports-phone-model.js';
+test('CAS shared live match: native consent, partial v1 restore, distinct pair receipt and no leakage',()=>{
+ let root=household(),a='resident_3',b='resident_4',m=sportsFixtures(root.sportsWorld)[0];
+ const tv=resolveActionFurniture(root.world,'tv').instanceId;
+ root.minutes=m.kickoff+25;
+ // A historical legacy pair watched this same match; it must not suppress a different pair.
+ root.sportsSharedWatch.memories=[{matchId:m.id,seasonId:root.sportsWorld.seasonId,tvId:tv,at:m.kickoff+20,watchedMinutes:20}];
+ for(const id of [a,b]){
+   const p=getActor(root,id);Object.assign(p.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:50,social:95});
+   p.mind.mood.value=90;
+ }
+ assert.ok(enqueueAction(root.actionQueues,a,{type:'shared',targetId:b,mode:'leisure',choiceId:'tv',targetInstanceId:tv,sportsMatchId:m.id}));
+ assert.ok(dispatchAddressedSocial(root));const plan=root.additionalSocial.pairPlan;
+ assert.equal(sharedSportsMemoriesFor(root,a).length,0);
+ for(const id of [a,b])getActor(root,id).position={x:plan.places[id].x,z:plan.places[id].z};
+ tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');
+ tickHousehold(root,8);assert.equal(root.sportsSharedWatch.active?.watchedMinutes,8);
+ root=loadHousehold(clone(root));assert.equal(root.sportsSharedWatch.active?.watchedMinutes,8);
+ tickHousehold(root,8);
+ assert.equal(root.sportsSharedWatch.memories.length,2);
+ const record=sharedSportsMemoriesFor(root,a)[0];
+ assert.deepEqual(record.pairIds,[a,b]);assert.equal(record.matchId,m.id);
+ assert.deepEqual(sharedSportsMemoriesFor(root,b),[record]);
+ assert.equal(sharedSportsMemoriesFor(root,'alex').length,1);assert.equal(sharedSportsMemoriesFor(root,'alex')[0].pairIds,undefined);
+ assert.equal(sportsPhoneView(root,a).sharedMemories[0].partnerName,'Игорь');
+ tickHousehold(root,16);assert.equal(root.additionalSocial,null);assert.equal(getPair(root.socialGraph,a,b).events.length,1);
+ root=loadHousehold(clone(root));assert.equal(root.sportsSharedWatch.memories.length,2);
+});
+test('CAS shared match expired before dispatch or cancelled short viewing never creates a receipt',()=>{
+ let root=household(),a='resident_3',b='resident_4',m=sportsFixtures(root.sportsWorld)[0],tv=resolveActionFurniture(root.world,'tv').instanceId;
+ root.minutes=m.end+1;
+ assert.ok(enqueueAction(root.actionQueues,a,{type:'shared',targetId:b,mode:'leisure',choiceId:'tv',targetInstanceId:tv,sportsMatchId:m.id}));
+ assert.equal(dispatchAddressedSocial(root),false);assert.equal(root.additionalSocial,null);
+ root=household();root.minutes=m.kickoff+7;
+ for(const id of [a,b]){let p=getActor(root,id);Object.assign(p.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:50,social:95});p.mind.mood.value=90;}
+ assert.ok(queueAddressedShared(root,a,b,'leisure','tv',tv));assert.ok(dispatchAddressedSocial(root));
+ for(const id of [a,b])getActor(root,id).position={x:root.additionalSocial.pairPlan.places[id].x,z:root.additionalSocial.pairPlan.places[id].z};
+ tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');
+ tickHousehold(root,8);assert.equal(root.sportsSharedWatch.active?.watchedMinutes,8);
+ assert.ok(cancelAddressedSocial(root,a));tickHousehold(root,20);
+ root=loadHousehold(clone(root));assert.equal(root.sportsSharedWatch.active,null);assert.deepEqual(root.sportsSharedWatch.memories,[]);
+});
