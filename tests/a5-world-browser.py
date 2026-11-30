@@ -161,7 +161,7 @@ async def main():
      await page.wait_for_function("(x)=>{const r=window.__A5World?.stats().find(r=>r.id===x.id),p=window.__A5World?.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=150000)
     await page.screenshot(path=str(out/('world-motion-care-'+kind+'.png')))
     await page.locator('#pick-'+m['dancer']).tap()
-    await page.locator('#cas-resident-details').get_by_role('button',name='Прервать',exact=True).tap()
+    await page.locator('#cas-resident-details').get_by_role('button',name='Прервать · доступно',exact=True).tap()
     await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
     if kind!='bed':
      assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
