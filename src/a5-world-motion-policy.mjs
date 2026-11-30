@@ -2,7 +2,9 @@
  * action phases. Render-only: never change the clock, action, actor or save.
  * Unsupported contact/bed/wet/privacy actions deliberately remain unsupported.
  */
-import {readingStage} from './reading-journey.js';
+import {readingStage,readingSeatId} from './reading-journey.js';
+import {wateringFrame} from './outdoor-character-motion.js';
+import {poolSwimVisualFrame} from './pool-swim-visual.js';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_LISTEN_ACTIVITY_ID,musicMovementFrame} from './music-movement.js';
 export const A5_MOTION_CLIPS=Object.freeze({
  idle:'Toyxyz_Idle_relaxed',walk:'Toyxyz_Walk_forwards',
@@ -21,6 +23,13 @@ const carryKind=a=>a?.phase==='walking'?
 export function a5WorldMotion(root,id,actor){
  if(!actor)return null;
  const a=actor.action,carry=carryKind(a);
+ const swim=poolSwimVisualFrame(root?.world,a);
+ if(swim)return {clip:A5_MOTION_CLIPS.idle,yaw:0,special:{kind:'swim',frame:swim}};
+ const water=a?.id==='garden'&&root?.world?.outdoors?wateringFrame(root.world,actor):null;
+ if(water)return {clip:A5_MOTION_CLIPS.idle,yaw:water.yaw,special:{kind:'water',frame:water}};
+ const reading=readingStage(a);
+ if(readingSeatId(a)&&['sitting','opening','reading','closing','standing'].includes(reading))
+  return {clip:A5_MOTION_CLIPS.idle,special:{kind:'reading',frame:{active:true,stage:reading,elapsed:a.elapsed??0,stepElapsed:a.readingStepElapsed??0}}};
  if(carry)return {clip:A5_MOTION_CLIPS.carry,prop:carry,locomotion:true};
  if(a){
   if(a.phase!=='using')return null;

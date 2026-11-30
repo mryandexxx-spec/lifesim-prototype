@@ -17,6 +17,10 @@ import {queueAddressedSocial} from '../src/resident-social-runtime.js';
 import {isClearLine} from '../src/navigation.js';
 import {a5WorldMotion,A5_MOTION_CLIPS} from '../src/a5-world-motion-policy.mjs';
 import {writeFileSync} from 'node:fs';
+import {outdoorCellAt} from '../src/lot-surface.js';
+import {previewOutdoorFeatureEdit,commitOutdoorFeatureEdit} from '../src/outdoor-proposals.js';
+import {gardenApproach} from '../src/gardening.js';
+import {poolSwimVisualFrame} from '../src/pool-swim-visual.js';
 const check=(v,m)=>{if(!v)throw Error(m)};
 const copy=x=>JSON.parse(JSON.stringify(x));
 let root=newHousehold('2026-11-21');root.autonomy.enabled=false;root.otherSim.autonomy.enabled=false;
@@ -78,6 +82,35 @@ check(movement,'no native reachable move fixture');
   check(enqueueAction(x.actionQueues,dancer,{type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,targetInstanceId:books.instanceId}),'reading queue');
   for(let i=0;i<150;i++){tickHousehold(x,.1);if(a.action?.phase==='walking'&&a.action.readingStage==='toSeat')break;}
   check(a5WorldMotion(x,dancer,a)?.clip===A5_MOTION_CLIPS.carry,'native carried book');
-  motions={standing,carry:copy(x),dancer,speaker};
+  const carry=copy(x);
+  // Qualify the actual reading substage at its reserved, reachable approach.
+  const sit=furnitureActionApproach(x.world,'sofa',a.action.readingSeatInstanceId);
+  check(sit&&residentCollisionFree(x,dancer,sit),'native reading seat approach');a.position={...sit};
+  for(let i=0;i<180;i++){tickHousehold(x,.1);if(a.action?.readingStage==='reading'&&a.action.elapsed>3)break;}
+  check(a5WorldMotion(x,dancer,a)?.special?.kind==='reading','native reading overlay');
+  const reading=copy(x);
+  // Existing real outdoor purchase and native garden queue.
+  x=loadHousehold(copy(world));
+  const offer=previewOutdoorFeatureEdit(x,{operation:'place',itemId:'garden.herb.mint',pose:{x:19,z:8,yaw:90}});
+  check(offer.ok,offer.reason);const purchase=commitOutdoorFeatureEdit(x,offer);check(purchase.ok,purchase.reason);
+  x=purchase.root;a=getActor(x,dancer);
+  const plot=x.world.outdoors.features.at(-1).instanceId,goal=gardenApproach(x.world,plot,a.position).goal;
+  check(goal&&residentCollisionFree(x,dancer,goal),'native garden approach');a.position={...goal};
+  check(enqueueAction(x.actionQueues,dancer,{type:'garden',instanceId:plot,actionId:'water'}),'garden queue');
+  for(let i=0;i<100;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>3)break;}
+  check(a5WorldMotion(x,dancer,a)?.special?.kind==='water','native watering overlay');const watering=copy(x);
+  // Same valid ladder/lane geometry as a5-f3c-pool.test.js.
+  x=loadHousehold(copy(world));a=getActor(x,dancer);
+  const cell=outdoorCellAt(18.25,8.25);
+  x.world.outdoors={...x.world.outdoors,revision:x.world.outdoors.revision+1,
+   pools:[{poolId:'pool-1',cells:Array.from({length:16},(_,i)=>cell+Math.floor(i/4)*64+i%4)}],
+   poolFixtures:[{fixtureId:'fixture-1',poolId:'pool-1',kind:'ladder',edgeCell:cell,side:'west',purchasePriceCredits:120}]};
+  check(enqueueAction(x.actionQueues,dancer,{type:'pool',poolId:'pool-1',actionId:'swim'}),'swim queue');
+  tickHousehold(x,.1);check(a.action?.stage==='approaching','swim admission');
+  check(residentCollisionFree(x,dancer,a.action.dryApproach),'swim dry approach');a.position={...a.action.dryApproach};
+  for(let i=0;i<100&&a.action?.stage!=='swimming';i++)tickHousehold(x,1);
+  check(a.action?.stage==='swimming'&&poolSwimVisualFrame(x.world,a.action),'native swim');
+  tickHousehold(x,5);check(a5WorldMotion(x,dancer,a)?.special?.kind==='swim','native swim overlay');
+  motions={standing,carry,reading,watering,swimming:copy(x),dancer,speaker};
  }
  writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,ids,profiles,movement,motions}));

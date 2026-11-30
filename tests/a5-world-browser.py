@@ -96,8 +96,30 @@ async def main():
    carried=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
    assert .06<=carried['carry']['span']<=.72,carried['carry']
    await page.screenshot(path=str(out/'world-motion-carry.png'))
+   await ctx.close()
+   # Actual saved, admitted CAS rigs at native reading, water and swim phases.
+   for name,kind,has_prop in [('reading','reading',True),('watering','water',True),('swimming','swim',False)]:
+    ctx,page=await fresh(m[name])
+    await rows(page,2)
+    await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.visible&&!r.fallback&&r.special?.kind===x.kind&&r.special.finite&&r.special.applied&&!r.specialError)",arg={'id':m['dancer'],'kind':kind},timeout=30000)
+    if kind=='reading':await page.evaluate("(id)=>__A5World.focusSeat(id)",m['dancer'])
+    else:await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
+    stat=lambda:page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    first=await stat()
+    assert first['special']['propVisible']==has_prop,first['special']
+    if kind=='reading':
+     assert first['special']['spreadVisible'] and first['contact']['weight']>.99,first
+     assert first['special']['wristDistance']<.45,first['special']
+    if kind=='water':assert first['special']['wristDistance']<.02,first['special']
+    await page.wait_for_timeout(300)
+    again=await stat()
+    assert max(abs(a-b) for a,b in zip(first['pose'],again['pose']))<.0001,'special pose accumulates at pause '+kind
+    await page.screenshot(path=str(out/('world-motion-'+name+'.png')))
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.special?.kind===x.kind&&r.special.applied&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'kind':kind,'pose':again['pose']},timeout=15000)
+    await ctx.close()
    assert not errors,errors
-   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True}
+   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True}
    (out/'a5f1-world.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
    await ctx.close()
   finally:await browser.close();server.shutdown()
