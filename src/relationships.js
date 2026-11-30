@@ -19,7 +19,7 @@ import {proposeAutonomousSocial,AUTONOMOUS_FRIEND_BRANCHES,autonomousLeisureToke
 import {moodActionPolicy} from './mood-action-policy.js';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,evaluateLeisure} from './gifts-leisure.js';
 import {newPerspective,restorePerspective,applySocialPerspective,getPerspective} from './social-perspective.js';
-import {createConversation,restoreConversation,chooseConversationTurn,continueConversation,conversationOutcome,dialogueSemanticId} from './conversation-engine.js';
+import {createConversation,restoreConversation,chooseConversationTurn,continueConversation,conversationOutcome,dialogueSemanticId,conversationSemanticTurns,conversationIsSportsOnly,conversationHasSports} from './conversation-engine.js';
 import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSession} from './gifts-leisure.js';
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
@@ -269,7 +269,7 @@ function completeSocial(root,conversationScore=null){
     kind:'direct',actionId:s.kind,recipient:get(root,s.partner),
     view:getPerspective(root,s.partner),minutes:root.minutes
   });
-  const sportsTalk=s.conversation?.topic==='sports';
+  const sportsTalk=conversationIsSportsOnly(s.conversation);
   const reconciled=!sportsTalk&&s.kind==='talk'&&canReconcile(root);
   // Old one-click talk/argue keep exact +8 / -12 / reconciliation +12.
   // A multi-turn talk has a single context-dependent signed result.
@@ -319,10 +319,10 @@ function completeSocial(root,conversationScore=null){
     }
     refreshMind(resident);
   }
-  if(completed&&sportsTalk)recordSportsDiscussion(root);
+  if(completed&&conversationHasSports(s.conversation))recordSportsDiscussion(root);
   if(completed&&s.conversation){
     // No premature discovery from a started, abandoned or merely queued talk.
-    for(const turn of s.conversation.turns||[]){
+    for(const turn of conversationSemanticTurns(s.conversation)){
       const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,completed,
         s.initiator,s.partner,get(root,s.partner).personality,tag);

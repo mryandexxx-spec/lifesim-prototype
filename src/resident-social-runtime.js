@@ -16,7 +16,7 @@ import {creditCompletedSocialNeed} from './social-need.js';
 import {recordSocialTaskOutcome} from './recurring-tasks.js';
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
-import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId} from './conversation-engine.js';
+import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports} from './conversation-engine.js';
 import {learnSocialPreference,learnSocialCue} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
 import {cueFromAnswer} from './social-boundaries.js';
@@ -202,7 +202,7 @@ export function restoreAddressedSocial(raw,root){
       !isClearLine(a.position,b.position,root.world))return null;
   }
   const conversation=raw.conversation===undefined?null:restoreConversation(raw.conversation);
-  if(raw.conversation!==undefined&&(!conversation||!validTopic(conversation.topic)||raw.actionId!=='talk'||raw.elapsed!==0||raw.phase==='walking'&&conversation.phase!=='opening'))return null;
+  if(raw.conversation!==undefined&&(!conversation||!validTopic(conversation.topic)||conversationHasSports(conversation)||conversation.initialTopic==='sports'||raw.actionId!=='talk'||raw.elapsed!==0||raw.phase==='walking'&&conversation.phase!=='opening'))return null;
   return {...raw,...(conversation?{conversation}:{})};
 }
 function stepTowards(root,id,goal,minutes){
@@ -300,7 +300,7 @@ function settleAddressedSocial(root,s,outcome){
     recordBiographySocial(root,receipt,beforeBiography);
     recordSocialTaskOutcome(root,receipt);
     creditCompletedSocialNeed(allActors(root),receipt);
-    if(s.conversation)for(const turn of s.conversation.turns){
+    if(s.conversation)for(const turn of conversationSemanticTurns(s.conversation)){
       const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,tag);
       if(cueFromAnswer(semantic,turn.accepted))learnSocialCue(root.socialGraph,receipt,s.initiator,s.partner,semantic,turn.accepted);

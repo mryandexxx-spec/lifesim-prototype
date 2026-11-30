@@ -164,7 +164,7 @@ import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from '.
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,sharedDuration} from './gifts-leisure.js';
 import {CONVERSATION_TOPICS,conversationOptions,conversationTranscript,
-  CONVERSATION_MAX_TURNS,activeConversationAction} from './conversation-engine.js';
+  conversationTopicChoices,switchConversationTopic,conversationClosureReason,activeConversationAction} from './conversation-engine.js';
 import { WISHES, MEMORY_TEXT, refreshMind } from './psychology.js';
 import {getPerspective,latestSentiments} from './social-perspective.js';
 import {visibleEmotions} from './emotion-engine.js';
@@ -2352,7 +2352,7 @@ function renderConversationPanel(force=true){
     panel.setAttribute('aria-describedby','conversation-subtitle');
   }else {panel.removeAttribute('aria-modal');panel.removeAttribute('aria-describedby');}
   const key=JSON.stringify([conversationTopicPicker,required,socialMenuCategory,
-    game.selectedSim,game.paused,s?.phase,session?.topic,session?.phase,session?.turns]);
+    game.selectedSim,game.paused,s?.phase,session?.topic,session?.phase,session?.turns.length,session?.turns.at(-1)]);
   if(!force&&key===conversationDisplayKey)return;
   conversationDisplayKey=key;
   const open=conversationTopicPicker||required;
@@ -2393,12 +2393,22 @@ function renderConversationPanel(force=true){
     }
     return;
   }
-  for(const entry of conversationTranscript(session)){
+  const transcript=conversationTranscript(session);
+  const appendTranscript=entries=>{for(const entry of entries){
     const li=document.createElement('li');
     li.textContent=(residentDisplayName(game,entry.speaker==='initiator'?s.initiator:s.partner)||getActorName(entry.speaker==='initiator'?s.initiator:s.partner))+
       ': '+entry.line;
     li.className=entry.speaker==='initiator'?'conversation-speaker':'conversation-reply';
     list.append(li);
+  }};
+  // Keep the entire saved conversation; render a window with explicit reveal.
+  let shown=Math.max(0,transcript.length-25);
+  appendTranscript(transcript.slice(shown));
+  if(shown){
+    const earlier=conversationButton('Показать предыдущие реплики',()=>{
+      shown=Math.max(0,shown-24);list.replaceChildren();appendTranscript(transcript.slice(shown));
+      if(!shown)earlier.disabled=true;
+    },true);options.append(earlier);
   }
   list.scrollTop=list.scrollHeight;
   if(s.phase!=='using'){
@@ -2406,8 +2416,9 @@ function renderConversationPanel(force=true){
     return;
   }
   if(session.phase==='response'){
-    if(session.turns.length<CONVERSATION_MAX_TURNS)
-      options.append(conversationButton('Продолжить беседу',()=>{
+    const closure=conversationClosureReason(game);
+    if(closure){$('conversation-subtitle').textContent=closure;}
+    else options.append(conversationButton('Продолжить беседу',()=>{
         if(applyDialogueDecision(game,root=>nextSocialLine(root))){
           save(true);renderConversationPanel();
         }
@@ -2437,6 +2448,18 @@ function renderConversationPanel(force=true){
       }
     };
     showPage();
+  }
+  if(session.turns.length){
+    const topics=conversationTopicChoices(game);
+    if(topics.length){
+      const picker=document.createElement('details'),summary=document.createElement('summary');
+      summary.className='conversation-option';summary.textContent='Сменить тему';
+      const items=document.createElement('div');items.className='conversation-options';
+      for(const id of topics)items.append(conversationButton(CONVERSATION_TOPICS[id].label,()=>{
+        if(applyDialogueDecision(game,root=>switchConversationTopic(root,id))){save(true);renderConversationPanel();}
+      }));
+      picker.append(summary,items);options.append(picker);
+    }
   }
   // Explicit completion records the actual turns; explicit cancellation never does.
   options.append(conversationButton('Завершить разговор',endPlayerConversation,true));

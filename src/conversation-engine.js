@@ -8,13 +8,13 @@ import {boundaryDisposition,cueConversationBias} from './social-boundaries.js';
 import {socialCompatibility,CONVERSATION_DISCOVERY_TAGS,knownPreferences} from './social-compatibility.js';
 import {evaluateSocialReaction} from './social-reactions.js';
 import {emitSocialReaction,socialOutcome} from './social-feedback.js';
+import {sportsConversationReady} from './sports-fandom.js';
 
 import {CONVERSATION_TOPICS,CONVERSATION_ACTS,pilotActs} from './dialogue-catalog.js';
 import {CONTEXT_DIALOGUE_ACTS,contextDialogueAllowed,contextDialogueOptions,dialogueSemanticId} from './dialogue-context.js';
 export {CONVERSATION_TOPICS,CONVERSATION_ACTS} from './dialogue-catalog.js';
 export {CONTEXT_DIALOGUE_ACTS,dialogueSemanticId} from './dialogue-context.js';
 
-export const CONVERSATION_MAX_TURNS=3;
 const isRecord=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const knownTopic=x=>typeof x==='string'&&Object.hasOwn(CONVERSATION_TOPICS,x);
 const inTopic=(topic,id)=>knownTopic(topic)&&(CONVERSATION_TOPICS[topic].lines.includes(id)||(topic==='daily'&&Object.hasOwn(pilotActs,id))||(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,id)&&CONTEXT_DIALOGUE_ACTS[id].topic===topic));
@@ -66,23 +66,64 @@ const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 export function createConversation(topic){
   return knownTopic(topic)?{topic,phase:'opening',turns:[],score:0}:null;
 }
+// Topic is the current topic; initialTopic is only stored after a switch.
+// Stable act IDs encode their original topic; the full transcript is retained.
+const turnTopic=id=>typeof id==='string'?id.split('.')[0]:null;
+const previousInTopic=c=>{const t=c.turns?.at(-1);return turnTopic(t?.id)===c.topic?t:null;};
+export function conversationSemanticTurns(c){
+  const seen=new Set(),out=[];
+  for(const t of c?.turns||[]){
+    const id=dialogueSemanticId(t.id);
+    if(seen.has(id))continue;
+    seen.add(id);out.push(t);
+  }
+  return out;
+}
+const semanticScore=c=>conversationSemanticTurns(c).reduce((sum,t)=>sum+contribution(t.id,t.accepted),0);
+export const conversationHasSports=c=>Boolean(c?.turns?.some(t=>turnTopic(t.id)==='sports'));
+export const conversationIsSportsOnly=c=>Boolean(c?.turns?.length&&c.turns.every(t=>turnTopic(t.id)==='sports'));
 export function restoreConversation(raw){
   if(!isRecord(raw)||!knownTopic(raw.topic)||!['opening','response','followUp'].includes(raw.phase)||
-    !Array.isArray(raw.turns)||raw.turns.length>CONVERSATION_MAX_TURNS||
-    !Number.isInteger(raw.score)||Math.abs(raw.score)>30)return null;
-  const turns=[],seen=new Set();
+    !Array.isArray(raw.turns)||!Number.isSafeInteger(raw.score)||
+    (raw.initialTopic!==undefined&&!knownTopic(raw.initialTopic)))return null;
+  const initial=raw.initialTopic??raw.topic,turns=[];
   for(const turn of raw.turns){
-    if(!isRecord(turn)||!inTopic(raw.topic,turn.id)||seen.has(turn.id)||
-      typeof turn.accepted!=='boolean')return null;
-    const branch=act(turn.id).branch;
-    if(branch&&branch!=='any'&&(!turns.length||(branch==='accepted')!==turns.at(-1).accepted))return null;
-    turns.push({id:turn.id,accepted:turn.accepted});seen.add(turn.id);
+    const topic=turnTopic(turn?.id);
+    if(!isRecord(turn)||!inTopic(topic,turn.id)||typeof turn.accepted!=='boolean'||
+      (raw.initialTopic===undefined&&topic!==raw.topic)||(!turns.length&&topic!==initial))return null;
+    const previous=turns.at(-1),branch=act(turn.id).branch;
+    if(branch&&branch!=='any'&&(!previous||turnTopic(previous.id)!==topic||(branch==='accepted')!==previous.accepted))return null;
+    turns.push({id:turn.id,accepted:turn.accepted});
   }
-  if((raw.phase==='opening'&&turns.length!==0)||
-    (raw.phase==='response'&&turns.length===0)||
-    (raw.phase==='followUp'&&(turns.length===0||turns.length>=CONVERSATION_MAX_TURNS)))return null;
-  if(turns.reduce((sum,x)=>sum+contribution(x.id,x.accepted),0)!==raw.score)return null;
-  return {topic:raw.topic,phase:raw.phase,turns,score:raw.score};
+  if((raw.phase==='opening'&&(turns.length!==0||raw.initialTopic!==undefined))||
+    (raw.phase==='response'&&(!turns.length||turnTopic(turns.at(-1).id)!==raw.topic))||
+    (raw.phase==='followUp'&&!turns.length))return null;
+  const c={topic:raw.topic,phase:raw.phase,turns,score:raw.score,...(raw.initialTopic!==undefined?{initialTopic:initial}:{})};
+  return semanticScore(c)===raw.score?c:null;
+}
+/** Native circumstances, not a turn counter, may make a partner end the conversation. */
+export function conversationClosureReason(root){
+  const s=activeConversationAction(root),c=s?.conversation;
+  if(!c||!c.turns.length||c.turns.at(-1).accepted)return null;
+  const peer=conversationActor(root,s.partner);
+  if(!peer)return 'Собеседник больше недоступен.';
+  const reasons={bladder:'Собеседнику срочно нужно в туалет.',energy:'Собеседнику необходимо отдохнуть.',hunger:'Собеседнику нужно поесть.'};
+  for(const [need,reason] of Object.entries(reasons))if(Number.isFinite(peer.needs?.[need])&&peer.needs[need]<=10)return reason;
+  return null;
+}
+export function conversationTopicChoices(root){
+  const s=activeConversationAction(root),c=s?.conversation;
+  if(!c||s.phase!=='using'||!validLiveSession(root,s)||conversationClosureReason(root))return [];
+  return Object.keys(CONVERSATION_TOPICS).filter(topic=>topic!==c.topic&&
+    (topic!=='sports'||(!extraPair(s.initiator,s.partner)&&(conversationHasSports(c)||sportsConversationReady(root)))));
+}
+export function switchConversationTopic(root,topic){
+  const s=activeConversationAction(root),c=s?.conversation;
+  if(root?.paused||!conversationTopicChoices(root).includes(topic))return false;
+  if(c.turns.length){
+    c.initialTopic??=c.topic;c.phase='followUp';
+  }
+  c.topic=topic;return true;
 }
 export function conversationOptions(session,root=null){
   if(!isRecord(session)||!knownTopic(session.topic)||
@@ -90,8 +131,10 @@ export function conversationOptions(session,root=null){
   const used=new Set((session.turns||[]).map(x=>x.id));
   const action=activeConversationAction(root);
   let ids=[...CONVERSATION_TOPICS[session.topic].lines,
-    ...(root&&session.topic==='daily'?Object.keys(pilotActs):[])].filter(id=>!used.has(id));
-  const previous=session.turns?.at(-1);
+    ...(root&&session.topic==='daily'?Object.keys(pilotActs):[])];
+  const genericIds=[...ids];
+  ids=ids.filter(id=>!used.has(id));
+  const previous=previousInTopic(session);
   if(action?.conversation===session)ids=[...contextDialogueOptions(root,action.initiator,action.partner,session.topic,previous,used,conversationActor),...ids];
   ids=ids.filter(id=>(!act(id).branch||act(id).branch==='any'||(previous&&(act(id).branch==='accepted')===previous.accepted))&&
     hasConversationEvidence(root,action?.initiator,action?.partner,act(id).evidence));
@@ -102,14 +145,20 @@ export function conversationOptions(session,root=null){
     const priority=['daily.listen','daily.news','daily.tact','daily.reframe','daily.inspire'];
     ids.sort((a,b)=>Number(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,b))-Number(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,a))||(priority.includes(a)?priority.indexOf(a):99)-(priority.includes(b)?priority.indexOf(b):99));
   }
-  return ids.map(id=>{
+  const describe=id=>{
     const a=act(id),minLevel=a.minLevel||0;
     const skillLocked=tier(root,action?.initiator)<minLevel;
     const contextLocked=Boolean(previous&&!previous.accepted&&(['daily.tact','daily.inspire'].includes(id)||a.minLevel>=9));
     return {id,label:a.label,tone:a.tone,...(root?{minLevel,locked:skillLocked||contextLocked,
       lockReason:skillLocked?'Харизма '+minLevel:contextLocked?'Собеседник пока не готов':null}:{})};
 
-  });
+  };
+  const fresh=ids.map(describe);
+  // Revisit old generic acts only when no fresh playable choice remains.
+  // Factual variants are not repeated; old utterances still remain in history.
+  if(fresh.some(o=>!o.locked)||(!root&&fresh.length))return fresh;
+  const repeats=genericIds.filter(id=>used.has(id)&&(!act(id).branch||act(id).branch==='any'||(previous&&(act(id).branch==='accepted')===previous.accepted))&&hasConversationEvidence(root,action?.initiator,action?.partner,act(id).evidence)).map(describe);
+  return [...repeats.filter(o=>!o.locked),...fresh,...repeats.filter(o=>o.locked)];
 }
 export function evaluateResponse(root,initiator,topic,id,partnerId=initiator==='alex'?'mira':initiator==='mira'?'alex':null,previous=null){
   if(!inTopic(topic,id)||initiator===partnerId)return null;
@@ -136,11 +185,12 @@ export function evaluateResponse(root,initiator,topic,id,partnerId=initiator==='
 /** No social event is applied before explicit completion of the conversation. */
 export function chooseConversationTurn(root,id){
   const s=activeConversationAction(root),c=s?.conversation;
-  if(root?.paused||s?.phase!=='using'||!c||!validLiveSession(root,s)||c.turns.length>=CONVERSATION_MAX_TURNS||!conversationOptions(c,root).some(x=>x.id===id&&!x.locked))return null;
-  const reaction=evaluateResponse(root,s.initiator,c.topic,id,s.partner,c.turns.at(-1));
+  if(root?.paused||s?.phase!=='using'||!c||!validLiveSession(root,s)||conversationClosureReason(root)||!conversationOptions(c,root).some(x=>x.id===id&&!x.locked))return null;
+  const reaction=evaluateResponse(root,s.initiator,c.topic,id,s.partner,previousInTopic(c));
   if(!reaction)return null;
+  const semantic=dialogueSemanticId(id);
+  if(!c.turns.some(t=>dialogueSemanticId(t.id)===semantic))c.score+=contribution(id,reaction.accepted);
   c.turns.push({id,accepted:reaction.accepted});
-  c.score+=contribution(id,reaction.accepted);
   c.phase='response';
   // A spoken reply really happened now; a queued invitation does not.
   emitSocialReaction(root,{
@@ -154,15 +204,15 @@ export function chooseConversationTurn(root,id){
 export function continueConversation(root){
   const s=activeConversationAction(root),c=s?.conversation;
   if(root?.paused||s?.phase!=='using'||c?.phase!=='response'||!validLiveSession(root,s)||
-    c.turns.length>=CONVERSATION_MAX_TURNS)return false;
+    conversationClosureReason(root))return false;
   c.phase='followUp';
   return true;
 }
 export function conversationTranscript(c){
   if(!isRecord(c)||!knownTopic(c.topic)||!Array.isArray(c.turns))return [];
-  const out=[{speaker:'initiator',line:CONVERSATION_TOPICS[c.topic].opener}];
-  for(const t of c.turns.slice(0,CONVERSATION_MAX_TURNS)){
-    if(!inTopic(c.topic,t.id)||typeof t.accepted!=='boolean')continue;
+  const out=[{speaker:'initiator',line:CONVERSATION_TOPICS[c.initialTopic??c.topic].opener}];
+  for(const t of c.turns){
+    if(!inTopic(turnTopic(t.id),t.id)||typeof t.accepted!=='boolean')continue;
     const a=act(t.id);
     out.push({speaker:'initiator',line:a.line},{speaker:'partner',line:t.accepted?a.yes:a.no});
   }
@@ -170,7 +220,10 @@ export function conversationTranscript(c){
 }
 export function conversationOutcome(c){
   if(!isRecord(c)||!Array.isArray(c.turns)||!c.turns.length)return null;
-  const score=clamp(c.score,-12,12);
+  // Sports-only retains the original special settlement; mixed conversations
+  // do not convert football lines into ordinary relationship gains.
+  const mixed=conversationHasSports(c)&&!conversationIsSportsOnly(c);
+  const score=clamp(mixed?semanticScore({turns:c.turns.filter(t=>turnTopic(t.id)!=='sports')}):c.score,-12,12);
   return {kind:score<0?'argue':'talk',score,label:score<0?'Разошлись во мнениях':
     score>=6?'Нашли общий язык':'Поговорили и узнали друг друга лучше'};
 }
