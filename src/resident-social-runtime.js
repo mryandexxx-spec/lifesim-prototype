@@ -108,7 +108,8 @@ export function additionalSocialEngaged(root,id){
  */
 export function queueAddressedSocial(root,initiator,partner,actionId='talk'){
   if(!canMeet(root,initiator,partner)||!validAction(actionId)||
-    !root.actionQueues||root.paused||
+    !root.actionQueues||dialogueNeedsDecision(root)||
+    (root.paused&&!COMMUNICATION_ACTIONS.includes(actionId))||
     (ADDRESSED_BRANCHES.includes(actionId)&&
       !actionAllowed(root,initiator,partner,actionId)))return null;
   const command=ADDRESSED_BRANCHES.includes(actionId)
