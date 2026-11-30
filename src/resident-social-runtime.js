@@ -5,7 +5,7 @@ import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
  * automatic intimacy, private NPC identity inference or free social rewards.
  */
 import {residentIdsForSimulation,savedAdditionalActor,residentSegmentClear} from './resident-activity-runtime.js';
-import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction} from './action-queue.js';
+import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction,parkQueuedHead} from './action-queue.js';
 import {RESOURCE_WAIT_MINUTES} from './qsk-07-fairness.js';
 import {findPath,isWalkable,isClearLine} from './navigation.js';
 import {registerPerson,setLifeStage,addFamilyLink,restoreSocialGraph,
@@ -16,11 +16,15 @@ import {creditCompletedSocialNeed} from './social-need.js';
 import {recordSocialTaskOutcome} from './recurring-tasks.js';
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
-import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports,conversationCreditOutcome} from './conversation-engine.js';
-import {learnSocialPreference,learnSocialCue} from './social-graph.js';
+import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports,conversationCreditOutcome,conversationIsSportsOnly} from './conversation-engine.js';
+import {learnSocialPreference,learnSocialCue,branchDialogueReply,sharedDialogueReply} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
+import {requestPoolExit} from './pool-swim-runtime.js';
+import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATALOG,LEISURE_CATALOG,GIFT_DURATION} from './gifts-leisure.js';
+import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
+import {sportsConversationReady,recordSportsDiscussion} from './sports-fandom.js';
 
 export const ADDRESSED_SOCIAL_SCHEMA=1;
 export const ADDRESSED_SOCIAL_DURATION=18;
@@ -28,7 +32,9 @@ export const ADDRESSED_SOCIAL_DURATION=18;
 // remain with the existing fully staged renderer until CAS-01.7/02.
 export const ADDRESSED_BRANCHES=Object.freeze([
   'acquaint.introduce','acquaint.chat','friend.tease','friend.confide',
-  'rival.taunt','rival.truce','romance.flirt','romance.confess'
+  'rival.taunt','rival.truce','romance.flirt','romance.confess',
+  'romance.date','romance.breakup','romance.tender','romance.propose',
+  'romance.marry','romance.divorce','romance.checkin','romance.repair'
 ]);
 const legacy=id=>id==='alex'||id==='mira';
 const actor=(root,id)=>id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
@@ -36,9 +42,15 @@ const isExtra=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.t
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const participating=(s,id)=>s&&(s.initiator===id||s.partner===id);
 const validAction=actionId=>['talk','argue',...ADDRESSED_BRANCHES].includes(actionId);
-// Sports currently has a separate legacy-pair match receipt; do not fabricate one for other pairs.
-const validTopic=topic=>typeof topic==='string'&&topic!=='sports'&&Object.hasOwn(CONVERSATION_TOPICS,topic);
-const validCommand=command=>command?.type==='conversation'?validTopic(command.topicId):validAction(command?.actionId);
+const validTopic=topic=>typeof topic==='string'&&Object.hasOwn(CONVERSATION_TOPICS,topic);
+const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId'].includes(k))&&
+ (s.mode==='gift'&&typeof s.choiceId==='string'&&/^[am][0-9]{1,8}$/.test(s.choiceId)||
+  s.mode==='leisure'&&s.choiceId==='games'));
+const sharedIntent=command=>({mode:command.mode,choiceId:command.choiceId});
+const duration=s=>s.shared?(s.shared.mode==='gift'?GIFT_DURATION:LEISURE_CATALOG.games.duration):ADDRESSED_SOCIAL_DURATION;
+const validCommand=command=>command?.type==='conversation'?validTopic(command.topicId):
+ command?.type==='shared'?validShared(sharedIntent(command)):validAction(command?.actionId);
+const sharedAvailable=(root,a,b,s)=>validShared(s)&&(s.mode==='leisure'||Boolean(projectGiftTransfer(root,a,b,s.choiceId)));
 const validPair=(root,a,b)=>Boolean(root?.population&&a!==b&&
   (isExtra(a)||isExtra(b))&&residentIdsForSimulation(root).includes(a)&&
   residentIdsForSimulation(root).includes(b)&&actor(root,a)?.position&&actor(root,b)?.position);
@@ -98,19 +110,46 @@ export function queueAddressedSocial(root,initiator,partner,actionId='talk'){
   if(receipt)for(const id of [initiator,partner]){
     const person=actor(root,id);
     if(person?.action?.automatic){
-      person.action=null;person.event='Ожидает социального действия';
+      if(person.action.id==='swim')requestPoolExit(root,id,'social-invitation');
+      else {person.action=null;person.event='Ожидает социального действия';}
     }
   }
   return receipt;
 }
+export function queueAddressedShared(root,initiator,partner,mode,choiceId){
+ const shared={mode,choiceId};
+ if(root.paused||dialogueNeedsDecision(root)||!canMeet(root,initiator,partner)||
+   !sharedAvailable(root,initiator,partner,shared))return null;
+ if(mode==='gift'&&(pendingActions(root.actionQueues,initiator).some(c=>c.type==='shared'&&c.mode==='gift'&&c.choiceId===choiceId)||
+   root.additionalSocial?.initiator===initiator&&root.additionalSocial.shared?.mode==='gift'&&root.additionalSocial.shared.choiceId===choiceId))return null;
+ const receipt=enqueueAction(root.actionQueues,initiator,{type:'shared',targetId:partner,...shared});
+ if(receipt)for(const id of [initiator,partner]){
+   const person=actor(root,id);
+   if(person.action?.automatic){
+     if(person.action.id==='swim')requestPoolExit(root,id,'social-invitation');
+     else{person.action=null;person.activitySession=null;person.event='Ожидает совместного действия';}
+   }
+ }
+ return receipt;
+}
 export function queueAddressedConversation(root,initiator,partner,topicId){
-  if(!validTopic(topicId)||!canMeet(root,initiator,partner)||!root.actionQueues||dialogueNeedsDecision(root))return null;
+  if(!validTopic(topicId)||(topicId==='sports'&&!sportsConversationReady(root,initiator,partner))||!canMeet(root,initiator,partner)||!root.actionQueues||dialogueNeedsDecision(root))return null;
   const receipt=enqueueAction(root.actionQueues,initiator,{type:'conversation',targetId:partner,topicId});
   if(receipt)for(const id of [initiator,partner]){
     const person=actor(root,id);
-    if(person?.action?.automatic){person.action=null;person.event='Ожидает социального действия';}
+    if(person?.action?.automatic){
+      if(person.action.id==='swim')requestPoolExit(root,id,'social-invitation');
+      else {person.action=null;person.event='Ожидает социального действия';}
+    }
   }
   return receipt;
+}
+/** Shared picker: use canonical graph availability, never enable a physical
+ * branch whose paired scene has not been integrated into the CAS renderer. */
+export function addressedBranchChoices(root,a,b){
+  if(!canMeet(root,a,b))return [];
+  return availableSocialActions(root.socialGraph,a,b,root.minutes)
+    .filter(x=>ADDRESSED_BRANCHES.includes(x.id));
 }
 const allowedBranch=(root,a,b,id)=>availableSocialActions(
   root.socialGraph,a,b,root.minutes).some(x=>x.id===id&&x.enabled);
@@ -120,7 +159,9 @@ const canBegin=(root,id,command)=>{
   const peer=command?.targetId;
   if(!canMeet(root,id,peer)||root.paused||root.socialAction||
     root.additionalSocial||!validCommand(command)||!available(root,id)||
-    !available(root,peer)||!actionAllowed(root,id,peer,command.actionId))return false;
+    !available(root,peer)||!actionAllowed(root,id,peer,command.actionId)||
+    (command.type==='shared'&&!sharedAvailable(root,id,peer,sharedIntent(command)))||
+    (command.type==='conversation'&&command.topicId==='sports'&&!sportsConversationReady(root,id,peer)))return false;
   // Never hijack another person's manual work/queued action or active routine.
   if(actor(root,id).action||actor(root,peer).action||
     (command.type==='conversation'
@@ -159,14 +200,18 @@ function approach(root,sourceId,targetId){
 export function dispatchAddressedSocial(root){
   if(!root?.population||root.paused||root.additionalSocial)return false;
   for(const {residentId,command} of queueHeads(root.actionQueues)){
-    if(!['social','branch','conversation'].includes(command.type)||!isExtra(residentId)&&
-      !isExtra(command.targetId)||!canBegin(root,residentId,command))continue;
+    if(!['social','branch','conversation','shared'].includes(command.type)||!isExtra(residentId)&&!isExtra(command.targetId))continue;
+    if(command.type==='shared'&&command.mode==='gift'&&!inventoryFor(root,residentId).some(item=>item.id===command.choiceId)){
+      parkQueuedHead(root.actionQueues,residentId,command.seq,'unavailable-gift',root.minutes);continue;
+    }
+    if(!canBegin(root,residentId,command))continue;
     const head=pendingActions(root.actionQueues,residentId);
     if(head[0]?.seq!==command.seq)continue;
     root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:command.seq,
-      initiator:residentId,partner:command.targetId,actionId:command.type==='conversation'?'talk':command.actionId,
+      initiator:residentId,partner:command.targetId,actionId:['conversation','shared'].includes(command.type)?'talk':command.actionId,
       phase:'walking',elapsed:0,createdAt:root.minutes,
-      ...(command.type==='conversation'?{conversation:createConversation(command.topicId)}:{})};
+      ...(command.type==='conversation'?{conversation:createConversation(command.topicId)}:{}),
+      ...(command.type==='shared'?{shared:sharedIntent(command)}:{})};
     head.shift();
     actor(root,residentId).event='Идёт к собеседнику';
     actor(root,command.targetId).event='Ожидает разговора';
@@ -184,13 +229,15 @@ export function restoreAddressedSocial(raw,root){
   if(raw==null)return null;
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!['schema','seq','initiator','partner','actionId',
-      'phase','elapsed','createdAt','conversation'].includes(k))||
+      'phase','elapsed','createdAt','conversation','shared'].includes(k))||
     raw.schema!==ADDRESSED_SOCIAL_SCHEMA||
     !Number.isSafeInteger(raw.seq)||raw.seq<1||
     raw.seq>=root.actionQueues?.nextSeq||
     !['walking','using'].includes(raw.phase)||
     !Number.isFinite(raw.elapsed)||raw.elapsed<0||
-    raw.elapsed>=ADDRESSED_SOCIAL_DURATION||
+    (raw.shared!==undefined&&(!validShared(raw.shared)||raw.conversation!==undefined||raw.actionId!=='talk'||
+      !sharedAvailable(root,raw.initiator,raw.partner,raw.shared)))||
+    raw.elapsed>=duration(raw)||
     !Number.isFinite(raw.createdAt)||raw.createdAt<0||
     raw.createdAt>root.minutes||raw.elapsed>root.minutes-raw.createdAt+1e-6||
     !validAction(raw.actionId)||!canMeet(root,raw.initiator,raw.partner)||
@@ -202,7 +249,7 @@ export function restoreAddressedSocial(raw,root){
       !isClearLine(a.position,b.position,root.world))return null;
   }
   const conversation=raw.conversation===undefined?null:restoreConversation(raw.conversation);
-  if(raw.conversation!==undefined&&(!conversation||!validTopic(conversation.topic)||conversationHasSports(conversation)||conversation.initialTopic==='sports'||raw.actionId!=='talk'||raw.elapsed!==0||raw.phase==='walking'&&conversation.phase!=='opening'))return null;
+  if(raw.conversation!==undefined&&(!conversation||!validTopic(conversation.topic)||raw.actionId!=='talk'||raw.elapsed!==0||raw.phase==='walking'&&conversation.phase!=='opening'))return null;
   return {...raw,...(conversation?{conversation}:{})};
 }
 function stepTowards(root,id,goal,minutes){
@@ -223,7 +270,7 @@ function stepTowards(root,id,goal,minutes){
  * rewards or automatic retry; the existing review tray owns manual recovery.
  */
 function deferStalledAddressedSocial(root,s){
-  const request=s.conversation?{type:'conversation',targetId:s.partner,topicId:s.conversation.topic}:
+  const request=s.shared?{type:'shared',targetId:s.partner,...s.shared}:s.conversation?{type:'conversation',targetId:s.partner,topicId:s.conversation.topic}:
     {type:ADDRESSED_BRANCHES.includes(s.actionId)?'branch':'social',targetId:s.partner,actionId:s.actionId};
   const parked=parkInterruptedAction(root.actionQueues,s.initiator,request,'unreachable-route',root.minutes);
   // A full review tray must not trap both actors forever. Explicitly report
@@ -246,7 +293,8 @@ export function tickAddressedSocial(root,minutes){
     root.socialAction||actor(root,s.initiator).action||actor(root,s.partner).action||
     (!s.conversation&&(pendingActions(root.actionQueues,s.initiator).length||
       pendingActions(root.actionQueues,s.partner).length))||
-    !actionAllowed(root,s.initiator,s.partner,s.actionId)){
+    !actionAllowed(root,s.initiator,s.partner,s.actionId)||
+    (s.shared&&!sharedAvailable(root,s.initiator,s.partner,s.shared))){
     cancelAddressedSocial(root);return false;
   }
   const a=actor(root,s.initiator),b=actor(root,s.partner);
@@ -275,9 +323,25 @@ export function tickAddressedSocial(root,minutes){
   }
   if(s.conversation)return false; // shared explicit-choice gate; no automatic receipt
   s.elapsed+=minutes;
-  if(s.elapsed<ADDRESSED_SOCIAL_DURATION)return false;
+  if(s.elapsed<duration(s))return false;
   let outcome=null;
-  if(ADDRESSED_BRANCHES.includes(s.actionId)){
+  if(s.shared){
+    if(s.shared.mode==='gift'){
+      const item=inventoryFor(root,s.initiator).find(x=>x.id===s.shared.choiceId);
+      const response=evaluateGift(root,s.initiator,item,s.partner);
+      if(response){
+        const inventory=response.accepted?projectGiftTransfer(root,s.initiator,s.partner,item.id):null;
+        if(!response.accepted||inventory)outcome={type:response.accepted?'gift.accepted':'gift.refused',accepted:response.accepted,
+          inventory,tag:GIFT_CATALOG[item.type].tag,memories:response.accepted?['gift.given',response.liked?'gift.liked':'gift.neutral']:['gift.rejected','gift.refused'],
+          label:response.accepted?(response.liked?'Подарок очень понравился!':'Подарок принят'):'От подарка отказались'};
+      }
+    }else{
+      const response=evaluateLeisure(root,s.initiator,'games',s.partner);
+      if(response)outcome={type:response.accepted?'leisure.accepted':'leisure.refused',accepted:response.accepted,
+        tag:LEISURE_CATALOG.games.tag,memories:[response.accepted?'leisure.games':'leisure.refused',response.accepted?'leisure.games':'leisure.refused'],
+        fun:response.accepted?12:0,label:response.accepted?'Хорошо провели время вместе':'Сегодня не получилось отдохнуть вместе'};
+    }
+  }else if(ADDRESSED_BRANCHES.includes(s.actionId)){
     outcome=resolveBranchResponse(root.socialGraph,s.initiator,s.partner,s.actionId,
       {recipient:b,minutes:root.minutes});
   }else{
@@ -292,24 +356,29 @@ export function tickAddressedSocial(root,minutes){
 function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
   const a=actor(root,s.initiator),b=actor(root,s.partner);
   const beforeBiography=biographyPairBefore(root,s.initiator,s.partner);
+  const spoken=outcome&&(s.shared?sharedDialogueReply(outcome.type,b,{liked:outcome.memories?.[1]==='gift.liked'}):ADDRESSED_BRANCHES.includes(s.actionId)?branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.actionId,outcome,{recipient:b,minutes:root.minutes}):null);
   const receipt=outcome&&applySocialEvent(root.socialGraph,{
     actorId:s.initiator,targetId:s.partner,type:outcome.type,at:root.minutes,
     token:'cas-social:'+s.seq,
     ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
   });
   if(receipt){
+    if(outcome.inventory)root.inventory=outcome.inventory;
+    if(outcome.accepted&&outcome.tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,outcome.tag);
+    if(outcome.fun)for(const person of [a,b])person.needs.fun=Math.min(100,person.needs.fun+outcome.fun*voluntaryMoodEfficiency(person,{type:'shared',mode:'leisure'}));
     recordBiographySocial(root,receipt,beforeBiography);
     recordSocialTaskOutcome(root,receipt);
     creditCompletedSocialNeed(allActors(root),receipt);
+    if(dialogueTurns&&conversationHasSports({turns:dialogueTurns}))recordSportsDiscussion(root,s.initiator,s.partner);
     if(s.conversation)for(const turn of dialogueTurns??conversationSemanticTurns(s.conversation)){
       const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,tag);
       if(cueFromAnswer(semantic,turn.accepted))learnSocialCue(root.socialGraph,receipt,s.initiator,s.partner,semantic,turn.accepted);
     }
     for(const [id,person] of [[s.initiator,a],[s.partner,b]]){
-      const memory={id:outcome.accepted?
+      const memory={id:outcome.memories?.[id===s.initiator?0:1]??(outcome.type.startsWith('sports.')?'sports.chat':outcome.accepted?
         (s.actionId==='argue'||outcome.type==='conversation.argue')?(id===s.initiator?'regret':'hurt'):'talk':
-        'hurt',at:root.minutes,fulfilled:false};
+        'hurt'),at:root.minutes,fulfilled:false};
       if(Array.isArray(person.mind?.memories)){
         person.mind.memories.push(memory);
         person.mind.memories=person.mind.memories.slice(-12);
@@ -317,7 +386,7 @@ function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
       }
       refreshMind(person,root.world);
       person.autonomy.nextAt=Math.max(person.autonomy.nextAt||0,root.minutes+15);
-      person.event=outcome.accepted?'Состоялось общение':'Собеседник отказался';
+      person.event=(id===s.partner?spoken:null)||outcome.label||(outcome.accepted?'Состоялось общение':'Собеседник отказался');
     }
   }
   root.additionalSocial=null;
@@ -335,5 +404,6 @@ export function finishAddressedConversation(root){
   if(!s.conversation.turns.length)return null;
   const {turns,outcome}=conversationCreditOutcome(root,s);
   if(outcome.repeated){root.additionalSocial=null;return outcome;}
-  return settleAddressedSocial(root,s,{type:'conversation.'+outcome.kind,accepted:true},turns)?outcome:null;
+  const type=conversationIsSportsOnly({turns})?(outcome.kind==='talk'?'sports.discuss':'sports.disagree'):'conversation.'+outcome.kind;
+  return settleAddressedSocial(root,s,{type,accepted:true},turns)?outcome:null;
 }

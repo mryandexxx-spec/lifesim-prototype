@@ -3,7 +3,7 @@
  * never starts, pays for, or simulates a swimming action.
  */
 import {poolHasExit} from './pool-equipment.js';
-import {planPoolEntry} from './pool-navigation.js';
+import {planPoolEntry,poolResident,poolHouseholdActors} from './pool-navigation.js';
 import {MAX_ACTION_QUEUE} from './action-queue.js';
 import {SWIM_START} from './pool-swim-runtime.js';
 
@@ -14,7 +14,7 @@ const STAGE_TEXT=Object.freeze({
 });
 
 export function poolActionStatus(root,id,poolId,{actionId='swim',fixtureId=null}={}){
-  const actor=id==='alex'?root:id==='mira'?root?.otherSim:null;
+  const actor=poolResident(root,id);
   const pool=root?.world?.outdoors?.pools?.find(p=>p.poolId===poolId);
   const result=(available,reason='',info='')=>({available,reason,info});
   if(!actor)return result(false,'Персонаж не найден');
@@ -42,15 +42,14 @@ export function poolActionStatus(root,id,poolId,{actionId='swim',fixtureId=null}
   if(!plan)return result(false,
     actionId==='jump'?'Нет безопасного прыжка или подхода к трамплину':
       'Нет безопасного подхода, свободного водного маршрута или выхода');
-  const other=id==='alex'?root.otherSim:root;
-  const busy=other?.action?.id==='swim'&&other.action.poolId===poolId;
+  const busy=poolHouseholdActors(root).some(([key,a])=>key!==id&&a.action?.id==='swim'&&a.action.poolId===poolId);
   return result(true,'',busy?'Вход занят: действие подождёт в общей очереди.':
     '45 игровых минут в воде · действия можно отменить в плане.');
 }
 
 /** Existing wish button issues one normal typed v1 FIFO command. */
 export function poolWishCommand(root,id){
-  const actor=id==='alex'?root:id==='mira'?root?.otherSim:null;
+  const actor=poolResident(root,id);
   if(actor?.mind?.wish?.id!=='pool.swim')return null;
   for(const pool of root.world?.outdoors?.pools||[])
     if(poolActionStatus(root,id,pool.poolId).available)

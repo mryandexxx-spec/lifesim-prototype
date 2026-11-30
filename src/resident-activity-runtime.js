@@ -20,6 +20,7 @@ import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions
 import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_ACTIONS,settleGardenAction} from './gardening.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {completeGardenExperience} from './garden-psychology.js';
+import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
@@ -29,7 +30,9 @@ import {legacyObjectRegistry} from './object-legacy-adapter.js';
 import {createActivitySession,restoreActivitySession,arriveActivitySession,advanceActivitySession} from './activity-session.js';
 import {musicListeningSpots,validMusicListeningSpot} from './music-listening.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,canPaintContent} from './painting.js';
-import {artAdmissionQuote} from './art-market.js';
+import {artAdmissionQuote,projectArtAdmission,projectArtCompletion,projectArtCancellation,ART_MARKET_PILOT} from './art-market.js';
+import {recordAspirationArtwork} from './life-aspirations.js';
+import {recordBiographyArtwork} from './life-biography.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
 import {restoreSkillProgress,scaleSkillXP,creditActivityPractice,currentSkillLevel} from './skills-engine.js';
@@ -71,6 +74,7 @@ function interruptedManualCommand(action){
   if(action.id==='move'&&Number.isFinite(action.goal?.x)&&
     Number.isFinite(action.goal?.z))
     return {type:'move',x:action.goal.x,z:action.goal.z};
+  if(action.id==='paint'&&action.paintMode!=='practice')return null; // paid materials must never be purchased again by automatic retry
   if(['music','hobby','paint'].includes(action.id))return {type:'activity',activityId:action.activityId,
     contentId:action.contentId,targetInstanceId:action.targetInstanceId,
     ...(action.id==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{})};
@@ -89,18 +93,25 @@ function interruptedManualCommand(action){
 /** Once accepted, player intent is parked in saved explicit-retry tray.
  * When the tray is full, refuse to erase the active intent.
  */
+function cancelPaidPainting(root,id,actor){
+  if(actor.action?.id!=='paint'||actor.action.paintMode==='practice')return false;
+  const cancelled=projectArtCancellation(root,id,actor.activitySession?.sessionId);
+  if(cancelled.ok)root.artMarket=cancelled.artMarket;
+  return true;
+}
 function interruptAdditionalAction(root,id,actor,reason){
   const action=actor.action;
   if(!action)return false;
   if(!action.automatic){
     const intent=interruptedManualCommand(action);
     // A meal already consumed cannot be replayed as a new paid portion.
-    if(!(action.id==='dining'&&action.portionTaken)&&
+    if(!(action.id==='dining'&&action.portionTaken)&&!(action.id==='paint'&&action.paintMode!=='practice')&&
       (!intent||!parkInterruptedAction(root.actionQueues,id,intent,reason,root.minutes)))
       return false;
   }
+  const paid=cancelPaidPainting(root,id,actor);
   actor.action=null;actor.activitySession=null;
-  actor.event=action.automatic?'Маршрут недоступен':
+  actor.event=paid?'Живопись прервана; материалы уже использованы':action.automatic?'Маршрут недоступен':
     'Маршрут недоступен; задание отложено';
   if(action.automatic)actor.autonomy.nextAt=Math.max(
     root.minutes+4,actor.autonomy.nextAt||0);
@@ -115,6 +126,8 @@ export function cancelAdditionalResidentAction(root,id){
   if(!residentIdsForSimulation(root).slice(2).includes(id))return false;
   const actor=savedAdditionalActor(root,id);
   if(!actor?.action)return false;
+  if(actor.action.id==='swim')return requestPoolExit(root,id,'player');
+  cancelPaidPainting(root,id,actor);
   actor.action=null;actor.activitySession=null;
   actor.event='Действие прервано по команде игрока';
   resetWalkGuard(residentGuards(root,id).walk);
@@ -141,6 +154,7 @@ function additionalHeadBlockReason(root,id,command){
     if(!station)return 'missing-target';
     return furnitureFree(root,id,'music',station.instanceId)?'unreachable-route':'resource-busy';
   }
+  if(command.type==='pool')return !root.world.outdoors?.pools?.some(p=>p.poolId===command.poolId)?'missing-target':'resource-busy';
   if(command.type==='outdoor')return !outdoorBenchApproach(root.world,command.instanceId)?'missing-target':
     outdoorBenchAvailable(root,id,command.instanceId)?'unreachable-route':'resource-busy';
   if(command.type==='garden')return !gardenFeature(root.world,command.instanceId)?'missing-target':
@@ -342,6 +356,8 @@ function actionGoal(root,action){
 }
 export function validAdditionalAction(action){
   if(action===null)return true;
+  if(action?.id==='swim')return Boolean(sanitizeSwimAction(action))&&action.automatic===false&&
+    action.phase===(action.stage==='approaching'?'walking':'using');
   if(!action||typeof action!=='object'||Array.isArray(action)||
     !['walking','using'].includes(action.phase)||typeof action.automatic!=='boolean'||
     !Number.isFinite(action.elapsed)||action.elapsed<0||action.elapsed>1000)return false;
@@ -372,7 +388,8 @@ export function validAdditionalAction(action){
   }
   if(action.id==='paint')return action.activityId===PAINT_ACTIVITY_ID&&
     PAINT_CONTENT_IDS.includes(action.contentId)&&typeof action.targetInstanceId==='string'&&
-    action.paintMode==='practice'&&action.paintExpectedPrice===0&&
+    (action.paintMode==='practice'?action.paintExpectedPrice===0:
+      !action.automatic&&['speculative','commission'].includes(action.paintMode)&&action.paintExpectedPrice===ART_MARKET_PILOT.materials)&&
     action.elapsed<getActivityDefinition(HOBBY_ACTIVITIES,PAINT_ACTIVITY_ID).timeBudget.targetMinutes;
   if(action.id==='hobby')return action.activityId===READING_ACTIVITY_ID&&
     typeof action.contentId==='string'&&typeof action.targetInstanceId==='string'&&
@@ -424,13 +441,20 @@ function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
 }
 function isPracticeCommand(command){
   return command?.type==='activity'&&command.activityId===PAINT_ACTIVITY_ID&&
-    command.paintMode==='practice'&&command.paintExpectedPrice===0;
+    (command.paintMode==='practice'?command.paintExpectedPrice===0:
+      ['speculative','commission'].includes(command.paintMode)&&command.paintExpectedPrice===ART_MARKET_PILOT.materials);
 }
 function practiceSource(root,id,actor,action){
   const item=resolveActionFurniture(root.world,'paint',action.targetInstanceId);
-  const quote=artAdmissionQuote(root,id,'practice',action.contentId);
-  return Boolean(action.paintMode==='practice'&&action.paintExpectedPrice===0&&
-    quote.ok&&quote.price===0&&item&&item.instanceId===action.targetInstanceId&&
+  // A started paid session is authorized by its canonical market receipt,
+  // not by a fresh quote (which would incorrectly demand a second payment).
+  const active=root.artMarket?.byResident?.[id]?.active;
+  const paid=action.paintMode!=='practice'&&actor.action===action;
+  const quote=paid?null:artAdmissionQuote(root,id,action.paintMode,action.contentId);
+  const authorized=paid?active?.sessionId===actor.activitySession?.sessionId&&
+    active?.mode===action.paintMode&&active.contentId===action.contentId:
+    quote?.ok&&quote.price===action.paintExpectedPrice;
+  return Boolean(authorized&&item&&item.instanceId===action.targetInstanceId&&
     action.activityId===PAINT_ACTIVITY_ID&&canPaintContent(actor.skills,HOBBY_SKILLS,action.contentId)&&
     activityFitsItem(getActivityDefinition(HOBBY_ACTIVITIES,PAINT_ACTIVITY_ID),
       getObjectItem(legacyObjectRegistry(),item.itemDefinitionId)));
@@ -442,7 +466,7 @@ function preparePractice(root,id,command){
   const goal=furnitureActionApproach(root.world,'paint',command.targetInstanceId);
   if(!goal||!residentCollisionFree(root,id,goal)||!findPath(actor.position,goal,root.world))return null;
   return {id:'paint',activityId:PAINT_ACTIVITY_ID,contentId:command.contentId,
-    targetInstanceId:command.targetInstanceId,paintMode:'practice',paintExpectedPrice:0};
+    targetInstanceId:command.targetInstanceId,paintMode:command.paintMode,paintExpectedPrice:command.paintExpectedPrice};
 }
 function practiceSession(root,id,actor){
   const action=actor.action;
@@ -566,6 +590,7 @@ function advanceMusic(root,id,actor,minutes){
 function prepareCommand(root,id,command,{automatic=false}={}){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
+  if(command.type==='pool')return !automatic&&canBeginPoolSwim(root,id,command)?{id:'swim',request:command}:null;
   if(command.type==='outdoor'){
     const point=outdoorBenchApproach(root.world,command.instanceId);
     return !automatic&&point&&outdoorBenchAvailable(root,id,command.instanceId)&&findPath(actor.position,point,root.world)
@@ -635,7 +660,13 @@ function startPlannedObject(root,id,plan,automatic){
       activityId:plan.activityId,actorId:id,targetInstanceId:plan.targetInstanceId,
       contentId:plan.contentId},HOBBY_CONTENT);
     if(!session||!chooseAction(actor,'paint',automatic))return false;
-    Object.assign(actor.action,plan);actor.activitySession=session;actor.event='Практика живописи';return true;
+    Object.assign(actor.action,plan);actor.activitySession=session;
+    if(plan.paintMode!=='practice'){
+      const tx=projectArtAdmission(root,id,plan.paintMode,plan.paintExpectedPrice);
+      if(!tx.ok){actor.action=null;actor.activitySession=null;return false;}
+      root.artMarket=tx.artMarket;root.shop=tx.shop;root.financialHistory=tx.financialHistory;
+    }
+    actor.event=plan.paintMode==='practice'?'Практика живописи':'Работа над картиной';return true;
   }
   if(plan.id==='hobby'){
     const session=createActivitySession(HOBBY_ACTIVITIES,{
@@ -681,6 +712,9 @@ export function dispatchAdditionalResidentQueues(root){
         invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
         !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
         !(residentId==='alex'?root:residentId==='mira'?root.otherSim:savedAdditionalActor(root,residentId))?.action))return false;
+      if(command.type==='pool'&&Number.isFinite(command.queuedAt)&&root.minutes-command.queuedAt>=SWIM_MAX_WAIT_MINUTES){
+        parkQueuedHead(root.actionQueues,id,command.seq,'resource-busy',root.minutes);return false;
+      }
       const guard=residentGuards(root,id).head;
       // A* must not execute every render tick during deterministic backoff.
       // A busy item can be released at any time: inspect the cheap physical
@@ -703,6 +737,7 @@ export function dispatchAdditionalResidentQueues(root){
       const actor=savedAdditionalActor(root,id),plan=prepared.get(id);
       if(!actor||!plan||!prepareCommand(root,id,command))return false;
       resetWalkGuard(residentGuards(root,id).walk);
+      if(plan.id==='swim')return Boolean(beginPoolSwim(root,id,command));
       if(plan.id==='move'){
         actor.action={id:'move',phase:'walking',elapsed:0,automatic:false,goal:plan.goal};
         actor.event='Идёт в выбранное место';
@@ -795,6 +830,10 @@ export function prepareAdditionalResidents(root){
       actor.action=null;actor.activitySession=null;actor.event='Некорректное сохранённое занятие';
     }
     if(!actor.action)actor.activitySession=null;
+    if(actor.action?.id==='swim'){
+      validateRestoredPoolSwim(root,id);
+      continue;
+    }
     if(actor.action){
       const goal=actionGoal(root,actor.action);
       if(!validAdditionalAction(actor.action)){
@@ -1043,6 +1082,8 @@ export function tickAdditionalResidents(root,minutes){
     // action. Their work needs were advanced by the canonical career sweep.
     if(['departing','waiting','working','returning'].includes(
       root.careerSystem?.byResident?.[id]?.currentShift?.phase)){
+      if(actor.action?.id==='swim')interruptPoolSwimForWork(root,id);
+      cancelPaidPainting(root,id,actor);
       actor.action=null;actor.activitySession=null;
       actor.minutes=root.minutes;
       continue;
@@ -1057,6 +1098,25 @@ export function tickAdditionalResidents(root,minutes){
     }
     const action=actor.action;
     const walkGuard=residentGuards(root,id).walk;
+    if(action?.id==='swim'){
+      // Reuse the native D2b state machine. Only the approaching stage is
+      // moved by the land walker; all wet routes and benefits belong to D2b.
+      if(action.stage==='approaching'){
+        const goal=action.dryApproach;
+        const mayRetry=walkingRetryAllowed(walkGuard,action,root.minutes);
+        const routeValid=Boolean(goal&&(!mayRetry||advanceExtraPosition(root,id,actor,goal,minutes)));
+        const outcome=inspectWalkingAction(walkGuard,action,actor.position,minutes,root.minutes,{routeValid});
+        if(outcome==='exhausted'||outcome==='invalid-position')requestPoolExit(root,id,'unreachable-route');
+        else if(routeValid&&goal&&distance(actor.position,goal)<.065&&
+          isClearLine(actor.position,goal,root.world)&&residentSegmentClear(root,id,actor.position,goal)){
+          actor.position={x:goal.x,z:goal.z};
+          arrivePoolApproach(root,id);resetWalkGuard(walkGuard);
+        }
+      }
+      tick(actor,minutes,root.world);
+      advancePoolSwim(root,id,minutes);
+      actor.minutes=root.minutes;continue;
+    }
     if(action?.id==='garden'){
       const point=gardenApproach(root.world,action.targetInstanceId,action.gardenGoal)?.goal;
       if(!point||distance(point,action.gardenGoal)>.05||
@@ -1182,10 +1242,23 @@ export function tickAdditionalResidents(root,minutes){
     if(readyMusic&&!actor.action)
       recordCompletedHobby(actor,id,practice,readyMusic,root.minutes);
     if(readyPractice&&!actor.action&&actor.activitySession===readyPractice){
-      recordCompletedHobby(actor,id,practice,readyPractice,root.minutes,(tag,stamp)=>recordStoryDrawing(root,id,tag,stamp));
-      // Practice is deliberately not a saleable work, order, or financial event.
-      actor.event='Практика живописи завершена';
-      recordTaskOutcome(root,id,'paint',readyPractice.sessionId);
+      if(practice.paintMode==='practice'){
+        recordCompletedHobby(actor,id,practice,readyPractice,root.minutes,(tag,stamp)=>recordStoryDrawing(root,id,tag,stamp));
+        actor.event='Практика живописи завершена';
+        recordTaskOutcome(root,id,'paint',readyPractice.sessionId);
+      }else{
+        const result=projectArtCompletion(root,id);
+        if(result.ok&&result.work){
+          root.artMarket=result.artMarket;actor.createdWorks=result.works;
+          recordAspirationArtwork(root,id,result.work);recordBiographyArtwork(root,id,result.work);
+          recordTaskOutcome(root,id,'paint',readyPractice.sessionId);
+          actor.event='Готова картина «'+HOBBY_CONTENT.entries[result.work.contentId].label+'»';
+        }else{
+          const cancelled=projectArtCancellation(root,id,readyPractice.sessionId);
+          if(cancelled.ok)root.artMarket=cancelled.artMarket;
+          actor.event='Картина не завершена';
+        }
+      }
     }
     if(!actor.action||!['music','hobby','paint'].includes(actor.action.id))actor.activitySession=null;
     settleTaskLeisure(root,id,actor,leisure);

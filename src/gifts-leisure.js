@@ -2,7 +2,7 @@
  * Pure simulation with an optional saved session; no renderer or wall clock.
  */
 import {evaluateSocialReaction} from './social-reactions.js';
-import {episodeContext} from './social-graph.js';
+import {episodeContext,getDirectedView} from './social-graph.js';
 import {socialCompatibility} from './social-compatibility.js';
 import {feelMemory} from './emotion-engine.js';
 import {getPerspective,applySocialPerspective} from './social-perspective.js';
@@ -30,7 +30,8 @@ const isRecord=v=>Boolean(v)&&typeof v==='object'&&!Array.isArray(v);
 const validId=id=>typeof id==='string'&&/^[am][0-9]{1,8}$/.test(id);
 const resident=id=>id==='alex'||id==='mira';
 const other=id=>id==='alex'?'mira':'alex';
-const actor=(root,id)=>id==='mira'?root.otherSim:root;
+const extraId=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
+const actor=(root,id)=>id==='mira'?root?.otherSim:id==='alex'?root:extraId(id)&&root?.population?.residentsById?.[id]?.id===id?root.population.residentsById[id].actor:null;
 const has=(catalog,id)=>typeof id==='string'&&Object.hasOwn(catalog,id);
 export function starterInventory(){
   // Each person starts with a thoughtful gift matching the OTHER's interests.
@@ -40,12 +41,14 @@ export function starterInventory(){
 /** Missing inventory is an OLD v1 save; a present empty inventory stays empty.
  * Strict whitelist, de-duplication across both owners and bounded arrays.
  */
-export function restoreInventory(raw){
+export function restoreInventory(raw,additionalIds=[]){
   if(raw===undefined)return starterInventory();
   const inventory={alex:[],mira:[]},seen=new Set();
   if(!isRecord(raw))return inventory;
-  for(const id of ['alex','mira']){
+  for(const id of ['alex','mira',...new Set(additionalIds.filter(extraId))]){
     const entries=Array.isArray(raw[id])?raw[id]:[];
+    if(extraId(id)&&!Object.hasOwn(raw,id))continue;
+    inventory[id]=[];
     for(const item of entries){
       if(!isRecord(item)||!validId(item.id)||!has(GIFT_CATALOG,item.type)||
         seen.has(item.id))continue;
@@ -56,7 +59,7 @@ export function restoreInventory(raw){
   return inventory;
 }
 export function inventoryFor(root,id){
-  return resident(id)&&Array.isArray(root?.inventory?.[id])?root.inventory[id]:[];
+  return actor(root,id)&&Array.isArray(root?.inventory?.[id])?root.inventory[id]:[];
 }
 export function createSharedSession(root,initiator,mode,choiceId,physicalPlan=null){
   if(!resident(initiator)||!root?.otherSim)return null;
@@ -118,24 +121,24 @@ export function restoreSharedSession(raw,root,initiator){
 /** After the item was offered, the recipient decides deterministically.
  * A dislike can lead to refusal; a neutral gift can be accepted politely.
  */
-export function evaluateGift(root,initiator,item){
-  if(!resident(initiator)||!has(GIFT_CATALOG,item?.type))return null;
-  const receiverId=other(initiator),receiver=actor(root,receiverId);
+export function evaluateGift(root,initiator,item,receiverId=other(initiator)){
+  if(!actor(root,initiator)||receiverId===initiator||!has(GIFT_CATALOG,item?.type))return null;
+  const receiver=actor(root,receiverId);
   if(!receiver)return null;
   const reaction=evaluateSocialReaction({
-    kind:'gift',recipient:receiver,view:getPerspective(root,receiverId),
+    kind:'gift',recipient:receiver,view:resident(initiator)&&resident(receiverId)?getPerspective(root,receiverId):getDirectedView(root.socialGraph,receiverId,initiator),
     minutes:root.minutes,tag:GIFT_CATALOG[item.type].tag,
     historyBias:episodeContext(root.socialGraph,receiverId,initiator,root.minutes).bias,
     compatibilityBias:socialCompatibility(receiver.personality,actor(root,initiator)?.personality).bias
   });
   return reaction?{accepted:reaction.accepted,liked:reaction.liked,score:reaction.score}:null;
 }
-export function evaluateLeisure(root,initiator,id){
-  if(!resident(initiator)||!has(LEISURE_CATALOG,id))return null;
-  const peerId=other(initiator),peer=actor(root,peerId);
+export function evaluateLeisure(root,initiator,id,peerId=other(initiator)){
+  if(!actor(root,initiator)||peerId===initiator||!has(LEISURE_CATALOG,id))return null;
+  const peer=actor(root,peerId);
   if(!peer)return null;
   const reaction=evaluateSocialReaction({
-    kind:'leisure',recipient:peer,view:getPerspective(root,peerId),
+    kind:'leisure',recipient:peer,view:resident(initiator)&&resident(peerId)?getPerspective(root,peerId):getDirectedView(root.socialGraph,peerId,initiator),
     minutes:root.minutes,tag:LEISURE_CATALOG[id].tag,
     historyBias:episodeContext(root.socialGraph,peerId,initiator,root.minutes).bias,
     compatibilityBias:socialCompatibility(peer.personality,actor(root,initiator)?.personality).bias
@@ -151,11 +154,19 @@ const remember=(root,id,memoryId)=>{
   person.autonomy.nextAt=root.minutes+15;
   refreshMind(person);
 };
+/** A transfer projection preserves identity and fails closed before any receipt.
+ * Additional residents start empty; no extra copies of starter gifts. */
+export function projectGiftTransfer(root,owner,recipient,id){
+  if(owner===recipient||!actor(root,owner)||!actor(root,recipient))return null;
+  const from=inventoryFor(root,owner),to=inventoryFor(root,recipient);
+  const gift=from.find(x=>x.id===id);
+  if(!gift||to.length>=INVENTORY_LIMIT||to.some(x=>x.id===id))return null;
+  return {...root.inventory,[owner]:from.filter(x=>x.id!==id),[recipient]:[...to,gift]};
+}
 const transfer=(root,owner,id)=>{
-  const from=inventoryFor(root,owner),to=inventoryFor(root,other(owner));
-  const at=from.findIndex(x=>x.id===id);
-  if(at<0||to.length>=INVENTORY_LIMIT)return false;
-  const [gift]=from.splice(at,1);to.push(gift);return true;
+  const projected=projectGiftTransfer(root,owner,other(owner),id);
+  if(!projected)return false;
+  root.inventory=projected;return true;
 };
 /** Called by relationships.tickSocial once, only when the shared session ended.
  * Full action receipt: needs / inventory / each person's memory+emotion /

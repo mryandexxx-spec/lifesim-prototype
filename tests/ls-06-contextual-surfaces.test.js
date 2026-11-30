@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {newHousehold} from '../src/household.js';
 import {CONTEXT_DIALOGUE_ACTS,dialogueContextFacts} from '../src/dialogue-context.js';
 import {CONVERSATION_TOPICS,conversationActor} from '../src/conversation-engine.js';
-import {branchDialogueReply,newSocialGraph,applySocialEvent} from '../src/social-graph.js';
+import {branchDialogueReply,sharedDialogueReply,newSocialGraph,applySocialEvent} from '../src/social-graph.js';
 import {INTERVIEW_QUESTIONS_BY_CAREER,interviewDialogueQuestion} from '../src/career-recruitment.js';
 import {hireCareer} from '../src/career-state.js';
 import {recordBiographyCareer} from '../src/life-biography.js';
@@ -49,4 +49,12 @@ test('LS06C3 work dialogue only describes actual current incident, no fabricated
  const scene=workScenario('city-services','legacy');assert.ok(scene);assert.equal(workIncidentDialogue(r,'alex',scene),null);
  const c=r.careerSystem.byResident.alex;c.currentShift={phase:'working',readiness:20,incident:{scenarioId:'legacy'}};
  const before=JSON.stringify(r);assert.ok(workIncidentDialogue(r,'alex',scene).endsWith(scene.text));assert.equal(workIncidentDialogue(r,'mira',scene),null);assert.equal(JSON.stringify(r),before);
+});
+
+test('LS06C3 shared reply follows actual outcome, not assumed liking or successful transfer',()=>{
+ assert.match(sharedDialogueReply('gift.accepted',null,{liked:true}),/нравится/);
+ assert.doesNotMatch(sharedDialogueReply('gift.accepted',null),/нравится/);
+ assert.match(sharedDialogueReply('gift.refused',null),/не хочу/);
+ assert.match(sharedDialogueReply('leisure.refused',{needs:{energy:10}}),/отдохнуть/);
+ assert.equal(sharedDialogueReply('introduced',null),null);
 });

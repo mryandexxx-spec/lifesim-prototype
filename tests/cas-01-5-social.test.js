@@ -8,7 +8,7 @@ import {isWalkable,findPath} from '../src/navigation.js';
 import {enqueueAction,pendingActions} from '../src/action-queue.js';
 import {getPair,applySocialEvent,romanceSafety,relationSummary} from '../src/social-graph.js';
 import {ADDRESSED_BRANCHES,addressedSocialPeers,queueAddressedSocial,
-  dispatchAddressedSocial,cancelAddressedSocial,restoreAddressedSocial,
+  dispatchAddressedSocial,cancelAddressedSocial,restoreAddressedSocial,addressedBranchChoices,queueAddressedShared,
   additionalSocialEngaged} from '../src/resident-social-runtime.js';
 
 const clone=value=>JSON.parse(JSON.stringify(value));
@@ -273,4 +273,95 @@ test('LP07: real addressed completion creates one actor-owned appraisal; cancell
   tickHousehold(restored,.1);
   assert.equal(restored.socialGraph.nextSeq,2);
   for(const id of ids)assert.equal(getActor(restored,id).mind.emotions.length,1);
+});
+
+// A5F3E: real addressed verbal commitments, independent of the legacy pair.
+import {observePairViews,availableSocialActions} from '../src/social-graph.js';
+import {currentDatingPartner,setRomancePreference} from '../src/romance.js';
+import {readFileSync} from 'node:fs';
+function courtship(){
+ const root=household(),a='resident_3',b='resident_4';
+ placePair(root,a,b);root.minutes=4500;
+ assert.ok(applySocialEvent(root.socialGraph,{type:'introduced',actorId:a,targetId:b,at:480}));
+ assert.ok(observePairViews(root.socialGraph,a,b,{[a]:{friendship:85,trust:86,tension:0},[b]:{friendship:86,trust:87,tension:0}}));
+ for(const [actor,target,type,at] of [[a,b,'romance.flirt',900],[b,a,'romance.flirt',2400],[a,b,'romance.flirt',3900],[a,b,'romance.confess',4200]])
+   assert.ok(applySocialEvent(root.socialGraph,{actorId:actor,targetId:target,type,at}));
+ for(const id of [a,b]){const person=getActor(root,id);person.minutes=root.minutes;
+   Object.assign(person.needs,{energy:95,hunger:95,hygiene:95,fun:95,social:95,bladder:95});person.mind.mood.value=90;}
+ return {root,a,b};
+}
+test('A5F3E real addressed date and unilateral separation after reload; no physical branch shortcuts',()=>{
+ let {root,a,b}=courtship();
+ assert.ok(addressedBranchChoices(root,a,b).find(x=>x.id==='romance.date')?.enabled);
+ assert.ok(!addressedBranchChoices(root,a,b).some(x=>['romance.hug','romance.kiss','romance.intimacy','romance.evening'].includes(x.id)));
+ assert.equal(queueAddressedSocial(root,a,b,'romance.kiss'),null);
+ assert.ok(queueAddressedSocial(root,a,b,'romance.date'));
+ tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');
+ assert.equal(currentDatingPartner(root.socialGraph,a),null);
+ tickHousehold(root,5);root=loadHousehold(clone(root));
+ assert.equal(root.additionalSocial?.elapsed,5);
+ tickHousehold(root,13);assert.equal(currentDatingPartner(root.socialGraph,a),b);
+ assert.equal(root.relationship.affinity,50);
+ assert.ok(setRomancePreference(root.socialGraph,b,a,'boundary','closed'));
+ assert.ok(queueAddressedSocial(root,a,b,'romance.breakup'));
+ tickHousehold(root,.1);tickHousehold(root,18);
+ assert.equal(currentDatingPartner(root.socialGraph,a),null);
+ const pair=getPair(root.socialGraph,a,b);assert.equal(pair.events.filter(e=>e.type==='romance.breakup').length,1);
+ assert.equal(currentDatingPartner(loadHousehold(clone(root)).socialGraph,b),null);
+});
+test('A5F3E canonical picker blocks closed boundaries and invalid targets; both interfaces use it',()=>{
+ const {root,a,b}=courtship();
+ assert.ok(setRomancePreference(root.socialGraph,b,a,'boundary','closed'));
+ assert.equal(addressedBranchChoices(root,a,b).find(x=>x.id==='romance.date').enabled,false);
+ assert.equal(queueAddressedSocial(root,a,b,'romance.date'),null);
+ assert.deepEqual(addressedBranchChoices(root,a,'ghost'),[]);
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.ok(source.includes('appendAddressedBranchPicker(actions,id,peers,peer)'));
+ assert.ok(source.includes('appendAddressedBranchPicker(options,game.selectedSim,addressedSocialPeers'));
+});
+
+import {inventoryFor,restoreInventory} from '../src/gifts-leisure.js';
+test('A5F3E gift keeps exact identity across extra-resident transfer, save and second transfer',()=>{
+ let root=household();const a='alex',b='resident_3';placePair(root,a,b);
+ const gift=inventoryFor(root,a)[0];assert.ok(gift);
+ for(const id of [a,b]){const p=getActor(root,id);Object.assign(p.needs,{energy:95,hunger:95,hygiene:95,fun:95,social:95,bladder:95});p.mind.mood.value=90;}
+ assert.ok(queueAddressedShared(root,a,b,'gift',gift.id));
+ assert.equal(queueAddressedShared(root,a,b,'gift',gift.id),null);
+ tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');
+ tickHousehold(root,4);root=loadHousehold(clone(root));assert.equal(root.additionalSocial?.elapsed,4);
+ assert.ok(inventoryFor(root,a).some(x=>x.id===gift.id));assert.equal(inventoryFor(root,b).length,0);
+ tickHousehold(root,8);assert.ok(inventoryFor(root,b).some(x=>x.id===gift.id));
+ assert.ok(!inventoryFor(root,a).some(x=>x.id===gift.id));
+ assert.equal(getPair(root.socialGraph,a,b).events.at(-1).type,'gift.accepted');
+ assert.equal(root.relationship.affinity,50);
+ root=loadHousehold(clone(root));assert.deepEqual(inventoryFor(root,b),[gift]);
+ assert.equal(queueAddressedShared(root,a,b,'gift',gift.id),null);
+ assert.ok(queueAddressedShared(root,b,a,'gift',gift.id));
+ tickHousehold(root,.1);tickHousehold(root,12);
+ assert.ok(inventoryFor(root,a).some(x=>x.id===gift.id));assert.equal(inventoryFor(root,b).length,0);
+ assert.equal(getPair(root.socialGraph,a,b).events.filter(x=>x.type==='gift.accepted').length,2);
+});
+test('A5F3E gift cancellation cannot transfer; duplicate saved item is never cloned',()=>{
+ const root=household();placePair(root,'mira','resident_3');const gift=inventoryFor(root,'mira')[0];
+ assert.ok(queueAddressedShared(root,'mira','resident_3','gift',gift.id));tickHousehold(root,.1);
+ assert.ok(cancelAddressedSocial(root,'resident_3'));tickHousehold(root,20);
+ assert.ok(inventoryFor(root,'mira').some(x=>x.id===gift.id));assert.equal(inventoryFor(root,'resident_3').length,0);
+ const restored=restoreInventory({...root.inventory,resident_3:[gift]},['resident_3']);
+ assert.deepEqual(restored.resident_3,[]);
+});
+test('A5F3E shared games run full native leisure duration and do not fabricate paired-TV receipt',()=>{
+ let root=household();const a='resident_3',b='resident_4';placePair(root,a,b);
+ for(const id of [a,b]){const p=getActor(root,id);Object.assign(p.needs,{energy:95,hunger:95,hygiene:95,fun:50,social:30,bladder:95});p.mind.mood.value=90;}
+ assert.equal(queueAddressedShared(root,a,b,'leisure','tv'),null);
+ assert.ok(queueAddressedShared(root,a,b,'leisure','games'));tickHousehold(root,.1);
+ tickHousehold(root,20);root=loadHousehold(clone(root));assert.equal(root.additionalSocial?.elapsed,20);
+ assert.equal(getPair(root.socialGraph,a,b),null);
+ tickHousehold(root,16);assert.equal(getPair(root.socialGraph,a,b).events.at(-1).type,'leisure.accepted');
+ assert.ok(getActor(root,a).needs.fun>50);assert.equal(root.additionalSocial,null);
+ tickHousehold(root,.1);assert.equal(getPair(root.socialGraph,a,b).events.length,1);
+});
+test('A5F3E legacy and CAS shared UI use actual addressed recipient',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.ok(source.includes('appendAddressedSharedPicker(actions,id,peers,peer)'));
+ assert.ok(source.includes('appendAddressedSharedPicker(options,game.selectedSim,addressedSocialPeers'));
 });

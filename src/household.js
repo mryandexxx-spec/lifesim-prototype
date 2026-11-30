@@ -226,6 +226,11 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   }
   root.sportsFan=restoreSportsFan(raw.sportsFan,root.minutes);
   mira.sportsFan=restoreSportsFan(raw.otherSim?.sportsFan,root.minutes);
+  for(const entry of Object.values(root.population?.residentsById||{})){
+    const sim=entry.actor;if(!sim?.sportsFan)continue;
+    // Preserve discussion cooldown even for residents with no favorite club.
+    sim.sportsFan=restoreSportsFan(sim.sportsFan,root.minutes);
+  }
   root.poolAutoRoutine=restorePoolAutoRoutine(raw.poolAutoRoutine,root.minutes);
   restorePoolFirstSwimAt(raw,root);
   restorePoolFirstSwimAt(raw.otherSim,mira);
@@ -241,7 +246,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   }
   mira.objectOnceLedger=restoreObjectOnceLedger(raw.otherSim?.objectOnceLedger);
   root.selectedSim=raw.selectedSim==='mira' ? 'mira' : 'alex';
-  root.inventory=restoreInventory(raw.inventory);
+  root.inventory=restoreInventory(raw.inventory,Object.keys(root.population?.residentsById||{}));
   root.actionQueues=restoreActionQueues(raw.actionQueues,
     [...HOUSEHOLD_IDS,...Object.keys(root.population?.residentsById||{})]);
   // Retain the exact object target in persistent commands. Old un-targeted
@@ -543,7 +548,7 @@ export function enableArtMarketPilot(root){
 }
 export function reconcileArtMarket(root){
   if(!Object.hasOwn(root,'artMarket'))return;
-  for(const id of HOUSEHOLD_IDS){
+  for(const id of residentIdsForSimulation(root)){
     const actor=getActor(root,id),a=root.artMarket?.byResident?.[id]?.active;
     const matches=actor?.action?.id==='paint'&&actor.activitySession?.sessionId===a?.sessionId&&
       actor.activitySession?.contentId===a?.contentId&&a?.sessionId;
@@ -551,7 +556,7 @@ export function reconcileArtMarket(root){
       const cancelled=projectArtCancellation(root,id,a.sessionId);
       if(cancelled.ok)root.artMarket=cancelled.artMarket;
     }
-    if(actor?.action?.id==='paint'&&!matches){
+    if(actor?.action?.id==='paint'&&!matches&&(HOUSEHOLD_IDS.includes(id)||actor.action.paintMode!=='practice')){
       actor.action=null;actor.activitySession=null;actor.event='Действие живописи отменено';
     }
   }

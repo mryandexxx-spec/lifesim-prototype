@@ -7,6 +7,8 @@ import {conversationOptions,conversationTranscript,restoreConversation,conversat
 import {queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from '../src/resident-social-runtime.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
 import {getPair,applySocialEvent,SOCIAL_DIALOGUE_REPEAT_MINUTES} from '../src/social-graph.js';
+import {sportsFixtures,advanceSportsWorld} from '../src/sports-league.js';
+import {sportsConversationReady} from '../src/sports-fandom.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const begin=(r,t='daily')=>{setHouseholdAutonomy(r,false);assert.ok(startConversation(r,'alex',{x:-.2,z:1.85},t));assert.ok(arriveSocial(r));};
 function four(){
@@ -107,4 +109,22 @@ test('LS06C2 contextual alias and underlying generic share the same credit',()=>
  let r=newHousehold();r.needs.energy=15;begin(r);speak(r,'daily','daily.context.tired');
  assert.ok(finishSocialConversation(r));begin(r);speak(r,'daily','daily.listen');
  const before=snapshot(r);assert.equal(finishSocialConversation(r).repeated,true);assert.deepEqual(snapshot(r),before);
+});
+
+test('LS06C3 sports real completed match permits addressed dialogue; receipt and cooldown belong only to that pair',()=>{
+ let r=four();
+ assert.equal(sportsConversationReady(r,'resident_3','resident_4'),false);
+ assert.equal(queueAddressedConversation(r,'resident_3','resident_4','sports'),null);
+ const match=sportsFixtures(r.sportsWorld)[0];assert.ok(match);
+ r.minutes=match.end+1;r.otherSim.minutes=r.minutes;
+ for(const id of ['resident_3','resident_4'])getActor(r,id).minutes=r.minutes;
+ advanceSportsWorld(r);assert.ok(r.sportsWorld.results.length);
+ assert.ok(sportsConversationReady(r,'resident_3','resident_4'));
+ setHouseholdAutonomy(r,false);assert.ok(queueAddressedConversation(r,'resident_3','resident_4','sports'));tickHousehold(r,.1);
+ assert.equal(r.additionalSocial?.phase,'using');speak(r,'sports','sports.result');
+ const seq=r.socialGraph.nextSeq;assert.ok(finishAddressedConversation(r));
+ const receipt=getPair(r.socialGraph,'resident_3','resident_4').events.at(-1);
+ assert.ok(['sports.discuss','sports.disagree'].includes(receipt.type));assert.equal(r.socialGraph.nextSeq,seq+1);
+ assert.equal(sportsConversationReady(r,'resident_3','resident_4'),false);assert.equal(sportsConversationReady(r),true);
+ r=loadHousehold(clone(r));assert.equal(sportsConversationReady(r,'resident_3','resident_4'),false);
 });

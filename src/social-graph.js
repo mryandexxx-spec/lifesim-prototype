@@ -423,6 +423,15 @@ export function availableSocialActions(graph,a,b,minutes=0){
 }
 /** Contextual wording only after actual branch assessment. Facts are limited
  * to the receiver's own state and shared canonical pair history. */
+/** Shared replies use the actual completed receipt, not private knowledge
+ * exposed to the initiator in advance. */
+export function sharedDialogueReply(type,recipient,{liked=false}={}){
+ if(type==='gift.accepted')return liked?'Спасибо! Это как раз то, что мне нравится.':'Спасибо за внимание, мне приятно.';
+ if(type==='leisure.accepted')return 'Хорошо, что мы провели это время вместе.';
+ if(type==='gift.refused')return 'Спасибо за предложение, но я не хочу принимать подарок.';
+ if(type==='leisure.refused')return Number.isFinite(recipient?.needs?.energy)&&recipient.needs.energy<42?'Мне нужно отдохнуть. Давай в другой раз.':'Мне сейчас не хочется этим заниматься.';
+ return null;
+}
 export function branchDialogueReply(graph,a,b,id,response,context={}){
   if(typeof response?.accepted!=='boolean'||a===b)return null;
   const pair=getPair(graph,a,b),recipient=context.recipient;

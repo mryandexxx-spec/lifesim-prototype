@@ -16,7 +16,12 @@ const UNIT=1440, MAX_MINUTE=10000000;
 const IDS=['alex','mira'];
 const MODES=['practice','speculative','commission'];
 const SUBJECT='painting.hills';
-const actor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:null;
+const extraId=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
+const actor=(root,id)=>{
+ if(id==='alex')return root;if(id==='mira')return root?.otherSim;
+ const entry=root?.population?.residentsById?.[id],dwelling=root?.population?.linksByResident?.alex?.dwellingId;
+ return extraId(id)&&entry?.id===id&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling?entry.actor:null;
+};
 const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const clock=n=>Number.isFinite(n)&&n>=0&&n<=MAX_MINUTE?Math.floor(n):null;
 const validId=s=>typeof s==='string'&&/^[a-z][a-z0-9._:-]{1,95}$/.test(s);
@@ -52,13 +57,17 @@ export function restoreArtMarket(raw,minutes){
   !integer(raw.activatedAt,0,now)||!integer(raw.demandAt,raw.activatedAt,now)||
   !integer(raw.demandUnits,0,ART_MARKET_PILOT.capacity*UNIT)||
   !IDS.every(id=>validPerson(raw.byResident?.[id],id,raw,now)))return null;
+ const extras=Object.keys(raw.byResident||{}).filter(extraId);
+ if(extras.length>64||!extras.every(id=>validPerson(raw.byResident[id],id,raw,now)))return null;
  return {schema:ART_MARKET_SCHEMA,activatedAt:raw.activatedAt,demandAt:raw.demandAt,demandUnits:raw.demandUnits,
-  byResident:Object.fromEntries(IDS.map(id=>{const r=raw.byResident[id];return [id,{lastStartedAt:r.lastStartedAt,active:r.active?{sessionId:r.active.sessionId,mode:r.active.mode,contentId:r.active.contentId,startedAt:r.active.startedAt}:null,order:r.order?{window:r.order.window,subject:r.order.subject,sessionId:r.order.sessionId,acceptedAt:r.order.acceptedAt,status:r.order.status,workId:r.order.workId}:null}];}))};
+  byResident:Object.fromEntries([...IDS,...extras].map(id=>{const r=raw.byResident[id];return [id,{lastStartedAt:r.lastStartedAt,active:r.active?{sessionId:r.active.sessionId,mode:r.active.mode,contentId:r.active.contentId,startedAt:r.active.startedAt}:null,order:r.order?{window:r.order.window,subject:r.order.subject,sessionId:r.order.sessionId,acceptedAt:r.order.acceptedAt,status:r.order.status,workId:r.order.workId}:null}];}))};
 }
 function state(root,id){
  const now=clock(root?.minutes),m=restoreArtMarket(root?.artMarket,root?.minutes);
  const person=actor(root,id);
- return m&&person&&IDS.includes(id)?{now,m,person,row:m.byResident[id]}:null;
+ if(!m||!person)return null;
+ const row=m.byResident[id]??(m.byResident[id]=newPerson());
+ return {now,m,person,row};
 }
 function buyer(m,now){return Math.min(ART_MARKET_PILOT.capacity*UNIT,m.demandUnits+(now-m.demandAt)*ART_MARKET_PILOT.dailyDemand);}
 function activeSession(person,id,phase){
@@ -66,18 +75,6 @@ function activeSession(person,id,phase){
  return s?.activityId===PAINT_ACTIVITY_ID&&s.actorId===id&&s.phase===phase?s:null;
 }
 export function artAdmissionQuote(root,id,mode,contentId){
- // Extra residents can use only the zero-price practice capability. Their
- // existing actor action/session is the reservation; never add a market row
- // or route them through sale/commission/finance projections.
- if(/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)){
-  const entry=root?.population?.residentsById?.[id];
-  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
-  if(mode!=='practice'||!PAINT_CONTENT_IDS.includes(contentId)||!entry||entry.id!==id||
-    !entry.actor||!dwelling||root.population.linksByResident?.[id]?.dwellingId!==dwelling||
-    !restoreArtMarket(root.artMarket,root.minutes))return reject('invalid-market');
-  if(!integer(root.shop?.credits,0,SHOP_MAX_CREDITS))return reject('insufficient-credits');
-  return {ok:true,mode,contentId,price:0,orderWindow:null};
- }
  const x=state(root,id);
  if(!x||!MODES.includes(mode)||!PAINT_CONTENT_IDS.includes(contentId))return reject('invalid-market');
  if(x.row.active)return reject('active-painting');
@@ -90,6 +87,8 @@ export function artAdmissionQuote(root,id,mode,contentId){
 /** Called only after canonical walking admission succeeds. Never charge for
  * mere queue insertion; caller rolls back admission if this projection fails. */
 export function projectArtAdmission(root,id,mode,expectedPrice){
+ // Historical CAS free practice is a physical session without a market receipt.
+ if(extraId(id)&&mode==='practice')return reject('practice-no-market-receipt');
  const x=state(root,id);if(!x)return reject('invalid-market');
  const s=activeSession(x.person,id,'walking');
  if(!s||x.person.action?.id!=='paint'||x.person.action.targetInstanceId!==s.targetInstanceId||

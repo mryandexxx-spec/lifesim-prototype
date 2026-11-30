@@ -24,7 +24,7 @@ import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSe
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
 import {availableSocialActions,resolveBranchResponse,observePairViews,
-  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply} from './social-graph.js';
+  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply} from './social-graph.js';
 import {romanceAvailability} from './romance.js';
 import {validRomanticEveningStage} from './romantic-evening-stage.js';
 import {validRomanticEveningSofa} from './romantic-sofa-stage.js';
@@ -493,6 +493,7 @@ export function tickSocial(root,minutes){
       if(tag)learnSocialPreference(root.socialGraph,completed,
         s.initiator,s.partner,get(root,s.partner).personality,tag);
     }
+    if(completed){const spoken=sharedDialogueReply(completed.type,get(root,s.partner),{liked:receipt.kind==='liked'});if(spoken)get(root,s.partner).event=spoken;}
     const recipientOutcome=!accepted?'refused':
       receipt.kind==='liked'||s.shared.mode==='leisure'?'warm':'neutral';
     emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,

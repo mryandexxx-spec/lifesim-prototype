@@ -211,7 +211,7 @@ import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
 import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction} from './resident-activity-runtime.js';
 import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
-import {addressedSocialPeers,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
+import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
   residentAutonomousChoice,residentMealSequence,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
@@ -960,7 +960,9 @@ function renderSkillsTab(force=false){
     }
     card.append(unlocks);list.append(card);
   }
-  const portfolio=$('mind-painting-works');
+  renderPaintingPortfolio($('mind-painting-works'),actor,mindInspectResident,mindInspectResident===game.selectedSim,()=>renderSkillsTab(true));
+}
+function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
   const works=Array.isArray(actor.createdWorks)?actor.createdWorks:[];
   portfolio.replaceChildren();
   const heading=document.createElement('strong');
@@ -979,19 +981,19 @@ function renderSkillsTab(force=false){
     name.textContent=(PAINT_SUBJECTS[work.contentId]?.label||'Картина')+
       ' · качество '+work.quality+'/100 · '+status;
     item.append(name);
-    if(mindInspectResident!==game.selectedSim){portfolio.append(item);continue;}
+    if(!canControl){portfolio.append(item);continue;}
     const actions=document.createElement('div');actions.className='skill-work-actions';
     const command=(label,operation,slot=null,offer=null)=>{
       const button=document.createElement('button');
       button.type='button';button.textContent=label;
       button.addEventListener('click',()=>{
         if(operation==='sell'&&game.artMarket){
-          const owner=game.selectedSim;
+          const owner=ownerId;
           if(owner!==work.ownerId||!offer?.ok)return;
           if(!window.confirm((offer.kind==='commission'?'Выполнить заказ за ':'Продать картину за ')+
             offer.amount+' кр.?'+(offer.belowMaterialCost?' Цена ниже стоимости материалов.':'')))return;
           const tx=projectArtSale(game,owner,work.id,offer);
-          if(!tx.ok){toast(artReason(tx.reason));renderSkillsTab(true);return;}
+          if(!tx.ok){toast(artReason(tx.reason));refresh();return;}
           const a=getActor(game,owner),old={shop:game.shop,financialHistory:game.financialHistory,artMarket:game.artMarket,works:a.createdWorks,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
           game.shop=tx.shop;game.financialHistory=tx.financialHistory;game.artMarket=tx.artMarket;a.createdWorks=tx.works;
           recordAspirationIncome(game,tx.entry,work);
@@ -1003,39 +1005,39 @@ function renderSkillsTab(force=false){
             if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
             if(old.stories)game.lifeStories=old.stories;else delete game.lifeStories;
             if(old.chains)game.lifeChains=old.chains;else delete game.lifeChains;
-            renderSkillsTab(true);return;
+            refresh();return;
           }
-          updateFamilyBalance();renderSkillsTab(true);toast('Картина продана · +'+tx.amount+' кр.');return;
+          updateFamilyBalance();refresh();toast('Картина продана · +'+tx.amount+' кр.');return;
         }
         if(operation==='sell'&&!window.confirm('Продать картину за '+
           paintingResaleCredits(work)+' пробных кредитов?'))return;
-        const result=transactPainting(game,game.selectedSim,work.id,operation,slot===null
+        const result=transactPainting(game,ownerId,work.id,operation,slot===null
           ?null:Number(slot.value));
         if(!result.ok){toast('Картина: действие недоступно ('+result.reason+')');return;}
         const finance=operation==='sell'
           ?recordFinanceChange(game,result.shop,{kind:'art-sale',
-            sourceId:work.id,actorId:game.selectedSim,
+            sourceId:work.id,actorId:ownerId,
             atGameMinute:Math.floor(game.minutes),
-            receiptId:'art:'+game.selectedSim+':'+work.id})
+            receiptId:'art:'+ownerId+':'+work.id})
           :null;
         if(finance&&!finance.ok){toast('Не удалось записать доход от картины');return;}
-        const person=selectedActor(),old={works:person.createdWorks,shop:game.shop,history:game.financialHistory,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
+        const person=getActor(game,ownerId),old={works:person.createdWorks,shop:game.shop,history:game.financialHistory,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
         person.createdWorks=result.works;
         if(result.shop)game.shop=finance?.shop||result.shop;
         if(finance){
           game.financialHistory=finance.financialHistory;
-          if(finance.recorded){recordAspirationIncome(game,finance.entry,work);recordBiographySale(game,finance.entry,work);recordTaskOutcome(game,game.selectedSim,'sale',finance.entry.id);}
+          if(finance.recorded){recordAspirationIncome(game,finance.entry,work);recordBiographySale(game,finance.entry,work);recordTaskOutcome(game,ownerId,'sale',finance.entry.id);}
         }
-        if(operation==='hang')recordBiographyDisplay(game,game.selectedSim,work);
+        if(operation==='hang')recordBiographyDisplay(game,ownerId,work);
         if(!save(true)){
           person.createdWorks=old.works;game.shop=old.shop;game.financialHistory=old.history;game.recurringTasks=old.tasks;
           if(old.aspirations)game.lifeAspirations=old.aspirations;else delete game.lifeAspirations;
             if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
             if(old.stories)game.lifeStories=old.stories;else delete game.lifeStories;
             if(old.chains)game.lifeChains=old.chains;else delete game.lifeChains;
-          renderSkillsTab(true);return;
+          refresh();return;
         }
-        updateFamilyBalance();renderSkillsTab(true);
+        updateFamilyBalance();refresh();
         toast(operation==='sell'?'Картина продана · +'+result.amount+' кредитов':
           operation==='hang'?'Картина на стене':
           'Картина в личном инвентаре');
@@ -1055,7 +1057,7 @@ function renderSkillsTab(force=false){
       else{const note=document.createElement('small');note.textContent='Свободных мест нет';
         actions.append(note);}
       if(game.artMarket){
-        const q=quoteArtSale(game,game.selectedSim,work.id);
+        const q=quoteArtSale(game,ownerId,work.id);
         const button=command(q.ok?(q.kind==='commission'?'Сдать заказ':'Продать')+' · +'+q.amount+' кр.':artReason(q.reason),'sell',null,q);
         button.disabled=!q.ok;
       }else command('Продать · +'+paintingResaleCredits(work),'sell');
@@ -1872,6 +1874,8 @@ function renderSocialMenu(force=true){
     addBranch('rival.taunt');
     addBranch('rival.truce');
   }
+  const addressedCategory={conversation:'acquaintance',humor:'friendship',friendship:'friendship',romance:'romance',conflict:'conflict'}[category];
+  if(addressedCategory)appendAddressedBranchPicker(options,game.selectedSim,addressedSocialPeers(game,game.selectedSim).filter(p=>!HOUSEHOLD_IDS.includes(p.id)),null,addressedCategory);
   // Preference updates should not throw the player's place in a long list.
   if(sameCategory)panel.scrollTop=previousScroll;
 }
@@ -2289,6 +2293,7 @@ function renderSharedPanel(force=true){
       }
     }));
   }
+  appendAddressedSharedPicker(options,game.selectedSim,addressedSocialPeers(game,game.selectedSim).filter(p=>!HOUSEHOLD_IDS.includes(p.id)));
 }
 function conversationButton(label,callback,secondary=false){
   const button=document.createElement('button');
@@ -2598,6 +2603,80 @@ function alignCasDetails(){
  if(host.style.getPropertyValue('--resident-panel-bottom')!==bottom)host.style.setProperty('--resident-panel-bottom',bottom);
 }
 window.addEventListener('resize',alignCasDetails);
+function appendAddressedSharedPicker(host,id,peers,existingPeer=null){
+ if(!peers.length)return;
+ const peer=existingPeer||document.createElement('select');
+ if(!existingPeer){
+   peer.className='cas-peer-select';peer.setAttribute('aria-label','Получатель подарка');
+   for(const p of peers){const opt=document.createElement('option');opt.value=p.id;opt.textContent=p.name;peer.append(opt);}
+   host.append(peer);
+ }
+ const panel=document.createElement('div');panel.className='conversation-options';
+ const label=document.createElement('strong');label.textContent='Подарки и совместный досуг';panel.append(label);
+ const queue=(mode,choiceId)=>{
+   if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return;
+   if(!queueAddressedShared(game,id,peer.value,mode,choiceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
+   save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');
+ };
+ for(const item of inventoryFor(game,id))panel.append(conversationButton('Подарить: '+GIFT_CATALOG[item.type].label,()=>queue('gift',item.id)));
+ if(!inventoryFor(game,id).length){const note=document.createElement('small');note.textContent='Инвентарь подарков пуст';panel.append(note);}
+ panel.append(conversationButton(LEISURE_CATALOG.games.label,()=>queue('leisure','games')));
+ host.append(panel);
+}
+function appendAddressedBranchPicker(host,id,peers,existingPeer=null,category=null){
+ if(!peers.length)return;
+ const peer=existingPeer||document.createElement('select');
+ if(!existingPeer){
+   peer.className='cas-peer-select';peer.setAttribute('aria-label','Персонаж для общения');
+   for(const p of peers){const opt=document.createElement('option');opt.value=p.id;opt.textContent=p.name;peer.append(opt);}
+   host.append(peer);
+ }
+ const panel=document.createElement('div');panel.className='conversation-options';
+ const refresh=()=>{
+   panel.replaceChildren();
+   const target=peer.value;
+   const choices=addressedBranchChoices(game,id,target).filter(x=>!category||x.category===category);
+   if(!choices.length){const note=document.createElement('small');note.textContent='Собеседник сейчас недоступен';panel.append(note);return;}
+   const select=document.createElement('select');select.className='cas-peer-select';
+   select.setAttribute('aria-label','Действие с выбранным персонажем');
+   const note=document.createElement('small');
+   for(const action of choices){
+     const opt=document.createElement('option');opt.value=action.id;opt.textContent=action.label+(action.enabled?'':' · недоступно');
+     opt.disabled=!action.enabled;select.append(opt);
+   }
+   const first=choices.find(x=>x.enabled);if(first)select.value=first.id;
+   const button=conversationButton('В очередь · действие',()=>{
+     if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return false;
+     const action=addressedBranchChoices(game,id,target).find(x=>x.id===select.value&&x.enabled);
+     if(!action){toast('Условия общения изменились');refresh();return false;}
+     if(['romance.date','romance.propose','romance.marry','romance.breakup','romance.divorce'].includes(action.id)&&!window.confirm(action.label+'?'))return false;
+     if(!queueAddressedSocial(game,id,target,action.id)){toast('Действие сейчас недоступно');refresh();return false;}
+     save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');return true;
+   });
+   const sync=()=>{const selected=choices.find(x=>x.id===select.value);button.disabled=!selected?.enabled;
+     note.textContent=selected?.reason||(!first?choices.find(x=>x.reason)?.reason:'')||'';};
+   select.addEventListener('change',sync);sync();panel.append(select,note,button);
+   if(!category||category==='romance'){
+     const prefs=romancePreferenceSummary(game.socialGraph,id,target);
+     if(prefs)for(const [kind,label,values] of [
+       ['boundary','Романтическое общение',['open','closed']],
+       ['touchBoundary','Прикосновения',['open','closed']],
+       ['exclusivity','Ожидание верности',['exclusive','open']]
+     ]){
+       const control=document.createElement('select');control.className='cas-peer-select';control.setAttribute('aria-label',label);
+       for(const value of values){const opt=document.createElement('option');opt.value=value;
+         opt.textContent=label+' · '+({open:kind==='exclusivity'?'открытые ожидания':'открыто',closed:'закрыто',exclusive:'исключительность'}[value]);control.append(opt);}
+       control.value=prefs[kind];
+       control.addEventListener('change',()=>{
+         if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode){refresh();return;}
+         if(setRomancePreference(game.socialGraph,id,target,kind,control.value)){save(true);refresh();}
+       });
+       panel.append(control);
+     }
+   }
+ };
+ peer.addEventListener('change',refresh);host.append(panel);refresh();
+}
 function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
  if(!peers.length)return;
  const peer=existingPeer||document.createElement('select');
@@ -2640,7 +2719,7 @@ function renderCasDetails(force=false){
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
-   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
+   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
@@ -2652,7 +2731,7 @@ function renderCasDetails(force=false){
  const activeExtra=currentActor?.action;
  const extraLabel=activeExtra
    ?(showerActionLabel(activeExtra)||mirrorActionLabel(activeExtra)||CAS_ACTIONS.find(([actionId])=>actionId===activeExtra.id)?.[1]||
-     (activeExtra.id==='move'?'Идти':activeExtra.id==='paint'?'Практика живописи':['music','hobby'].includes(activeExtra.id)?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
+     (activeExtra.id==='move'?'Идти':activeExtra.id==='paint'?(activeExtra.paintMode==='practice'?'Практика живописи':'Работа над картиной'):['music','hobby'].includes(activeExtra.id)?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
@@ -2704,6 +2783,22 @@ function renderCasDetails(force=false){
  recipePicker('Готовить на гриле',GRILL_RECIPES,
    recipeId=>canGrillRecipe(game.kitchen,recipeId,cookingLevel),
    recipeId=>scheduleCommand({type:'grill',instanceId:grill?.instanceId,recipeId},id),Boolean(grill));
+ const poolPicker=document.createElement('select');poolPicker.className='cas-peer-select';poolPicker.setAttribute('aria-label','Выбор бассейна');
+ for(const item of game.world.outdoors?.pools||[]){
+   const opt=document.createElement('option');opt.value=item.poolId;opt.textContent='Бассейн '+(poolPicker.options.length+1);poolPicker.append(opt);
+ }
+ actions.append(poolPicker);
+ add('Плавать в бассейне',()=>{if(scheduleCommand({type:'pool',poolId:poolPicker.value,actionId:'swim'},id))renderCasDetails(true);},
+   blocked||!poolPicker.options.length,blocked?unavailableReason:'Нужен бассейн с выходом');
+ const boardPicker=document.createElement('select');boardPicker.className='cas-peer-select';boardPicker.setAttribute('aria-label','Выбор трамплина');
+ for(const item of (game.world.outdoors?.poolFixtures||[]).filter(f=>f.kind==='board')){
+   const opt=document.createElement('option');opt.value=item.fixtureId;opt.textContent='Трамплин '+(boardPicker.options.length+1);boardPicker.append(opt);
+ }
+ actions.append(boardPicker);
+ add('Прыгнуть в бассейн',()=>{
+   const board=game.world.outdoors.poolFixtures.find(f=>f.fixtureId===boardPicker.value);
+   if(board&&scheduleCommand({type:'pool',poolId:board.poolId,actionId:'jump',fixtureId:board.fixtureId},id))renderCasDetails(true);
+ },blocked||!boardPicker.options.length,blocked?unavailableReason:'Нужен трамплин');
  const benchPicker=document.createElement('select');benchPicker.className='cas-peer-select';benchPicker.setAttribute('aria-label','Выбор садовой скамейки');
  for(const item of (game.world.outdoors?.features||[]).filter(f=>f.itemId==='garden.bench')){
    const opt=document.createElement('option');opt.value=item.instanceId;opt.textContent='Скамейка '+(benchPicker.options.length+1);benchPicker.append(opt);
@@ -2787,6 +2882,17 @@ function renderCasDetails(force=false){
      paintMode:'practice',paintExpectedPrice:0},id))renderCasDetails(true);
  },blocked||!resolveActionFurniture(game.world,'paint')||!practiceQuote.ok,
    blocked?unavailableReason:!practiceQuote.ok?'Практика пока недоступна':'Нужен мольберт');
+ for(const [mode,label] of [['speculative','Написать картину'],['commission','Выполнить заказ']]){
+   const content=()=>mode==='commission'?PAINT_CONTENT_IDS[0]:paintSelect.value;
+   const quote=artAdmissionQuote(game,id,mode,content());
+   add(label+' · 20 кр.',()=>{
+     if(!tryEnableArtMarket())return;
+     const q=artAdmissionQuote(game,id,mode,content());
+     if(!q.ok){toast(artReason(q.reason));return;}
+     if(!window.confirm(label+'? Материалы: '+q.price+' кр. при начале.'))return;
+     if(scheduleCommand({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:content(),paintMode:mode,paintExpectedPrice:q.price},id))renderCasDetails(true);
+   },blocked||!resolveActionFurniture(game.world,'paint')||Boolean(game.artMarket&&!quote.ok),blocked?unavailableReason:!resolveActionFurniture(game.world,'paint')?'Нужен мольберт':artReason(quote.reason));
+ }
  const peers=addressedSocialPeers(game,id);
  if(peers.length){
    const peer=document.createElement('select');peer.className='cas-peer-select';
@@ -2803,7 +2909,10 @@ function renderCasDetails(force=false){
        toast(row.name+': беседа добавлена в очередь №'+position);
      }else toast('Беседа недоступна: собеседник занят или отсутствует');
    },blocked,unavailableReason);
-   if(!blocked)appendAddressedTopicPicker(actions,id,peers,peer);
+   if(!blocked){appendAddressedTopicPicker(actions,id,peers,peer);appendAddressedBranchPicker(actions,id,peers,peer);appendAddressedSharedPicker(actions,id,peers,peer);}
+ }
+ if(game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(id)&&!game.additionalSocial.conversation){
+   add('Прервать общение',()=>{if(window.confirm('Прервать общение?')&&cancelAddressedSocial(game,id)){save(true);renderCasDetails(true);}});
  }
  if(activeExtra&&!row.away){
    add('Прервать',()=>{
@@ -2822,8 +2931,8 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
-     ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
-     task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     ['branch','shared'].includes(task.type)?taskLabel(task):['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
+     task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
    label.append(title,state);
@@ -2843,7 +2952,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     :['branch','shared'].includes(task.type)?taskLabel(task):task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);
@@ -2868,7 +2977,9 @@ function renderCasDetails(force=false){
    });
    item.append(label,retry,remove);list.append(item);
  }
- casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,extraOpportunities,actions,list);
+ const portfolio=document.createElement('div');portfolio.className='mind-painting-works';
+ renderPaintingPortfolio(portfolio,currentActor,id,!blocked,()=>renderCasDetails(true));
+ casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,extraOpportunities,actions,portfolio,list);
 }
 function updateResidentPicker(){
  const rows=residentRoster(game,hudResidentId);
@@ -3517,7 +3628,7 @@ function boot() {
   // independent from the temporary paint preview and purchased easel node.
   // H5b will transfer these IDs to inventory/walls without recreating art.
   const artworkNodes=new Map();
-  const allArtwork=()=>[...(game.createdWorks||[]),...(game.otherSim.createdWorks||[])]
+  const allArtwork=()=>residentIdsForSimulation(game).flatMap(id=>getActor(game,id)?.createdWorks||[])
     .filter(work=>work.kind==='artwork'&&['studio','wall'].includes(work.location))
     .sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
   const updateArtworkNodes=()=>{
@@ -4930,15 +5041,17 @@ function boot() {
         tag.addEventListener('click',()=>chooseHudResident(id));
         casSceneTags.append(tag);casTags.set(id,tag);
       }
-      const pose=residentScenePose(game,id);
+      const dryPose=residentScenePose(game,id);
+      const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
+      const pose=swimFrame||dryPose;
       node.enabled=Boolean(pose)&&!buildMode&&!furnishMode&&!outdoorMode;
       if(pose){
-        node.setPosition(pose.x,0,pose.z);
+        node.setPosition(pose.x,swimFrame?.y??lotActorHeight(game.world,pose),pose.z);
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
         const action=getActor(game,id)?.action;
         const frame=action?.id==='music'?musicMovementFrame(action):null;
-        node.setLocalEulerAngles(0,frame?.spineTwist||0,frame?.torsoRoll||0);
+        node.setLocalEulerAngles(swimFrame?.pitch||0,swimFrame?.yaw||frame?.spineTwist||0,frame?.torsoRoll||0);
       }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;

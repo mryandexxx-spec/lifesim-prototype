@@ -128,7 +128,7 @@ export function conversationTopicChoices(root){
   const s=activeConversationAction(root),c=s?.conversation;
   if(!c||s.phase!=='using'||!validLiveSession(root,s)||conversationClosureReason(root))return [];
   return Object.keys(CONVERSATION_TOPICS).filter(topic=>topic!==c.topic&&
-    (topic!=='sports'||(!extraPair(s.initiator,s.partner)&&(conversationHasSports(c)||sportsConversationReady(root)))));
+    (topic!=='sports'||(conversationHasSports(c)||sportsConversationReady(root,s.initiator,s.partner))));
 }
 export function switchConversationTopic(root,topic){
   const s=activeConversationAction(root),c=s?.conversation;

@@ -168,7 +168,7 @@ test('F3c: social session cannot be completed after its screen disappears',()=>{
   assert.equal(root.socialGraph.nextSeq,seq);
   assert.equal(root.socialAction,null);
 });
-test('F3c: Safari wires both independently routed citizens and protected two resource slots',()=>{
+test('F3c: Safari wires independently routed citizens, all-resident screen and protected two resource slots',()=>{
   const g=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
   const pages=readFileSync(new URL('../.github/workflows/pages.yml',import.meta.url),'utf8');
   assert.match(g,/planSharedTv\(game,actorId/);
