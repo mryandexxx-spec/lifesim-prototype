@@ -238,3 +238,19 @@ test('CAS canonical career events use personal display names, including simultan
   }
   assert.equal(root.shop.credits,before+root.careerSystem.byResident.resident_3.lastShift.salary+root.careerSystem.byResident.resident_4.lastShift.salary);
 });
+
+
+import {currentWorkNeeds} from '../src/career-work-needs.js';
+test('CAS working phone projection reads the actual resident, not Alex, and rejects unavailable identity',()=>{
+ let root=household();employ(root,'resident_3');employ(root,'resident_4');
+ const shift=nextShift(root,'resident_3');advanceToShift(root,shift);
+ Object.assign(root.needs,{hunger:90,bladder:90,social:90});
+ Object.assign(getActor(root,'resident_3').needs,{hunger:31.2,bladder:42.8,social:53.3});
+ Object.assign(getActor(root,'resident_4').needs,{hunger:64.2,bladder:75.8,social:86.3});
+ const snapshot=JSON.stringify(root);
+ assert.deepEqual(currentWorkNeeds(root,'resident_3'),{hunger:31,bladder:43,social:53});
+ assert.deepEqual(currentWorkNeeds(root,'resident_4'),{hunger:64,bladder:76,social:86});
+ assert.equal(currentWorkNeeds(root,'alex'),null);assert.equal(currentWorkNeeds(root,'resident_99'),null);
+ assert.equal(JSON.stringify(root),snapshot);
+ root=loadHousehold(copy(root));assert.deepEqual(currentWorkNeeds(root,'resident_3'),{hunger:31,bladder:43,social:53});
+});

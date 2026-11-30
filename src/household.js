@@ -236,6 +236,11 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   restorePoolFirstSwimAt(raw.otherSim,mira);
   restorePoolRecall(root,raw,root.minutes);
   restorePoolRecall(mira,raw.otherSim,root.minutes);
+  for(const [id,entry] of Object.entries(root.population?.residentsById||{})){
+    const source=raw.population?.residentsById?.[id]?.actor;
+    restorePoolFirstSwimAt(source,entry.actor);
+    restorePoolRecall(entry.actor,source,root.minutes);
+  }
   applyWorkMoodContext(root);
   // Restored off-lot residents cannot resume a stale home action or grant
   // cooking/painting/social rewards after refreshing Safari midshift.
