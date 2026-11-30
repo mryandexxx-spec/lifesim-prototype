@@ -1,6 +1,6 @@
 /** LOT-C2c: pure mobile garden sheet model, no DOM/renderer/save mutation. */
 import {OUTDOOR_CATALOG} from './outdoor-catalog.js';
-import {gardenFeature,gardenView,gardenApproach,gardenBusy,GARDEN_CARE_COOLDOWN,GARDEN_REPLANT_PRICE,GARDEN_TALK_SOCIAL_CAP} from './gardening.js';
+import {gardenFeature,gardenView,gardenApproach,gardenBusy,GARDEN_CARE_COOLDOWN,GARDEN_REPLANT_PRICE,GARDEN_TALK_SOCIAL_CAP,gardenResident} from './gardening.js';
 import {KITCHEN_HERB_LIMIT,KITCHEN_HARVEST_UNITS} from './kitchen.js';
 import {HOBBY_SKILLS} from './hobby-reading.js';
 import {currentSkillLevel} from './skills-engine.js';
@@ -14,7 +14,7 @@ const LABELS={water:'💧 Полить · 15 мин · досуг',inspect:'🔎
 const hours=m=>Math.ceil(Math.max(0,m)/60);
 export function gardenActionSheet(root,residentId,instanceId){
   const feature=gardenFeature(root?.world,instanceId);
-  const person=residentId==='alex'?root:residentId==='mira'?root?.otherSim:null;
+  const person=gardenResident(root,residentId);
   if(!feature||!person)return null;
   const view=gardenView(root.world.outdoors,instanceId,root.minutes);
   if(!view)return null;
