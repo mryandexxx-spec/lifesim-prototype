@@ -147,6 +147,7 @@ import { SOCIAL_ACTIONS, relationshipLabel, canStartSocial, startSocial,
   chooseSocialLine,nextSocialLine,finishSocialConversation,startSharedSocial,startBranchSocial } from './relationships.js';
 import {availableSocialActions,relationSummary,BRANCH_ACTIONS,getPair,episodeContext,socialKnowledgeNotes,socialCommunicationNotes} from './social-graph.js';
 import {latestEpisodes} from './social-episodes.js';
+import {relationshipPanelModel} from './relationship-context.js';
 import {pairDynamic} from './social-dynamics.js';
 import {romanceStatus,romanceLoveDescription,romanceClimate,romanceAvailability,
   setRomancePreference,romancePreferenceSummary} from './romance.js';
@@ -1674,6 +1675,103 @@ function closeSocialPickers(){
   renderConversationPanel();renderSharedPanel();renderBranchPanel();renderSocialMenu();
   renderSocialContext();
 }
+let relationshipPeer=null,relationshipOwner=null,relationshipDisplayKey='';
+function openRelationshipCard(){
+ if(dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
+ closeSocialPickers();select(null);closeMindPanel();setHomeOpen(false);closeInsightPanel();
+ socialMenuCategory='relationships';relationshipDisplayKey='';
+ renderSocialMenu(true);renderSocialContext();
+}
+$('relationship-card-btn').addEventListener('click',openRelationshipCard);
+$('mind-relationship-card-btn').addEventListener('click',openRelationshipCard);
+function renderRelationshipCard(force=false){
+ const panel=$('social-menu-panel'),host=$('social-menu-options'),id=activeHudResident();
+ const peers=game.population?addressedSocialPeers(game,id):HOUSEHOLD_IDS.filter(x=>x!==id).map(x=>({id:x,name:getActorName(x)}));
+ if(relationshipOwner!==id){relationshipOwner=id;relationshipPeer=null;}
+ if(!peers.some(x=>x.id===relationshipPeer))relationshipPeer=peers[0]?.id||null;
+ const target=relationshipPeer,legacy=HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(target);
+ const branchChoices=target?(legacy?availableSocialActions(game.socialGraph,id,target,game.minutes):addressedBranchChoices(game,id,target)):[];
+ const choices=branchChoices.map(x=>legacy&&x.id==='romance.intimacy'&&!intimacyBedPlan(game,id)?{...x,enabled:false,reason:'Нужна свободная двуспальная кровать'}:x);
+ const view=target?relationshipPanelModel(game.socialGraph,id,target,game.minutes,choices):null;
+ const prefs=target?romancePreferenceSummary(game.socialGraph,id,target):null;
+ const blocked=!target||residentUnavailableForHome(game,id)||residentUnavailableForHome(game,target)||buildMode||furnishMode||outdoorMode;
+ const gifts=inventoryFor(game,id);
+ const stations=Object.fromEntries(['books','music'].map(k=>[k,resolveActionFurniture(game.world,k==='books'?'hobby':'music')?.instanceId||null]));
+ const key=JSON.stringify([id,peers.map(p=>[p.id,p.name]),target,view,prefs,blocked,gifts,stations]);
+ panel.hidden=false;panel.dataset.socialCategory='relationships';
+ $('social-menu-title').textContent='Отношения';
+ $('social-menu-subtitle').textContent=getActorName(id)+' · выбери человека';
+ if(!force&&key===relationshipDisplayKey)return;
+ if(!force&&(host.contains(document.activeElement)&&document.activeElement?.tagName==='SELECT'||host.querySelector('[data-ux05-confirm]')))return;
+ relationshipDisplayKey=key;
+ const scroll=panel.scrollTop;host.replaceChildren();
+ const picker=document.createElement('select');picker.className='cas-peer-select ls07-peer';picker.setAttribute('aria-label','С кем отношения');
+ for(const p of peers){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;picker.append(o);}
+ if(target)picker.value=target;
+ picker.addEventListener('change',()=>{relationshipPeer=picker.value;relationshipDisplayKey='';renderRelationshipCard(true);panel.scrollTop=0;});
+ host.append(picker);
+ if(!view){const p=document.createElement('p');p.textContent='Пока нет других жителей для общения';host.append(p);return;}
+ const note=(text,parent=host)=>{const p=document.createElement('p');p.className='ls07-note';p.textContent=text;parent.append(p);return p;};
+ const heading=(text,parent=host)=>{const h=document.createElement('h3');h.textContent=text;parent.append(h);return h;};
+ const card=document.createElement('div');card.className='ls07-pair-card';
+ heading('Дружба · '+view.friendship.label,card);
+ const tone={forming:'Привычный стиль общения ещё складывается',supportive:'Поддерживающее общение',playful:'Дружеский юмор',strained:'После разногласий нужно время',distant:'Держат дистанцию'};
+ note(tone[view.friendship.tone],card);
+ const romance={dating:'Встречаются',engaged:'Помолвлены',married:'Супруги',former:'Бывшие партнёры',none:'Нет отношений'};
+ heading('Романтика · '+romance[view.romance.status],card);
+ if(view.romance.status==='none'&&view.romance.ownInterest==='interested')note('Есть собственная симпатия; ответ неизвестен',card);
+ if(view.romance.climate.label)note(view.romance.climate.label,card);
+ if(view.romance.depth)note(view.romance.depth,card);
+ if(view.episodes.length){heading('Общие события',card);for(const e of view.episodes)note(e.label+' · '+readableTime(e.at).day,card);}
+ host.append(card);
+ if(blocked)note('Сейчас личное общение недоступно: участник отсутствует или открыт режим строительства.');
+ const queue=(request)=>{
+   if(dialogueNeedsDecision(game)||activeHudResident()!==id||relationshipPeer!==target||buildMode||furnishMode||outdoorMode||residentUnavailableForHome(game,id)||residentUnavailableForHome(game,target))return false;
+   if(request.type==='branch'){
+     const live=legacy?availableSocialActions(game.socialGraph,id,target,game.minutes):addressedBranchChoices(game,id,target);
+     if(!live.some(x=>x.id===request.actionId&&x.enabled))return false;
+   }
+   if(legacy)return scheduleCommand({targetId:target,...request},id);
+   let result=request.type==='conversation'?queueAddressedConversation(game,id,target,request.topicId):request.type==='shared'?queueAddressedShared(game,id,target,request.mode,request.choiceId,request.targetInstanceId):queueAddressedSocial(game,id,target,request.actionId);
+   if(result){save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');}
+   return Boolean(result);
+ };
+ const add=(label,request,parent=host,disabled=false)=>{
+   const button=conversationButton(label,()=>{
+     host.querySelector('[data-ux05-confirm]')?.remove();
+     const box=document.createElement('div');box.className='social-confirm';box.dataset.ux05Confirm='true';
+     note(getActorName(id)+' → '+getActorName(target)+' · '+label,box);
+     box.append(conversationButton('В очередь',oncePerButton(()=>{const ok=queue(request);if(!ok){box.remove();toast('Действие сейчас недоступно');renderRelationshipCard(true);}return ok;})),conversationButton('Отмена',()=>{box.remove();renderRelationshipCard(true);},true));
+     button.after(box);box.scrollIntoView({block:'nearest',inline:'nearest'});
+   });button.disabled=blocked||disabled;parent.append(button);
+ };
+ if(view.suggestions.length){heading('Подходящие сейчас действия');for(const s of view.suggestions){
+   const action=view.actions.find(x=>x.id===s.actionId),topic=CONVERSATION_TOPICS[s.topic];
+   if(action||topic)add(s.reason+' · '+(action?.label||topic.label),action?{type:'branch',actionId:action.id}:{type:'conversation',topicId:s.topic});
+ }}
+ const group=(label)=>{const d=document.createElement('details');const sum=document.createElement('summary');sum.className='conversation-option';sum.textContent=label;d.append(sum);const body=document.createElement('div');body.className='conversation-options';d.append(body);host.append(d);return body;};
+ const talk=group('Беседа');add('Поговорить',{type:'social',actionId:'talk'},talk);
+ for(const [topicId,t] of Object.entries(CONVERSATION_TOPICS))add(t.label,{type:'conversation',topicId},talk);
+ for(const [category,label] of [['acquaintance','Знакомство'],['friendship','Дружба'],['romance','Романтика'],['conflict','Разногласия']]){
+   const actions=view.actions.filter(x=>x.category===category);if(!actions.length)continue;
+   const body=group(label);
+   for(const action of actions){if(action.enabled)add(action.label,{type:'branch',actionId:action.id},body);else note(action.label+' · '+action.reason,body);}
+   if(category==='conflict')add('Поспорить',{type:'social',actionId:'argue'},body);
+   if(category==='romance'&&prefs)for(const [kind,label,values] of [['boundary','Романтическое общение',['open','closed']],['touchBoundary','Прикосновения',['open','closed']],['exclusivity','Ожидание верности',['exclusive','open']]]){
+     const control=document.createElement('select');control.className='cas-peer-select';control.setAttribute('aria-label',label);
+     for(const value of values){const o=document.createElement('option');o.value=value;o.textContent=label+' · '+({open:kind==='exclusivity'?'открытые ожидания':'открыто',closed:'закрыто',exclusive:'исключительность'}[value]);control.append(o);}
+     control.value=prefs[kind];control.addEventListener('change',()=>{if(activeHudResident()===id&&relationshipPeer===target&&!dialogueNeedsDecision(game)&&!buildMode&&!furnishMode&&!outdoorMode&&setRomancePreference(game.socialGraph,id,target,kind,control.value))save(true);renderRelationshipCard(true);});body.append(control);
+   }
+ }
+ const shared=group('Вместе');
+ for(const item of gifts)add('Подарить: '+GIFT_CATALOG[item.type].label,{type:'shared',mode:'gift',choiceId:item.id},shared);
+ add(LEISURE_CATALOG.games.label,{type:'shared',mode:'leisure',choiceId:'games'},shared);
+ for(const choiceId of ['books','music'])add(LEISURE_CATALOG[choiceId].label,{type:'shared',mode:'leisure',choiceId,targetInstanceId:stations[choiceId]},shared,!stations[choiceId]);
+ const discoveries=group('Что известно о собеседнике');
+ for(const item of [...view.known,...view.cues])note(item.text,discoveries);
+ if(!view.known.length&&!view.cues.length)note('Пока нет наблюдений',discoveries);
+ panel.scrollTop=scroll;scheduleSocialPosition();
+}
 function showSocialCategory(category){
   // A multi-turn conversation requires the player's next answer, but opening
   // it is opt-in. Its button becomes "Продолжить беседу" while active.
@@ -1732,6 +1830,8 @@ if(new URLSearchParams(window.location.search).get('debug')==='relations')
   branchPicker=true;
 function renderSocialMenu(force=true){
   const category=socialMenuCategory;
+  if(category==='relationships'){renderRelationshipCard(force);return;}
+  relationshipDisplayKey='';
   const targetId=game.selectedSim==='alex'?'mira':'alex';
   const status=relationSummary(game.socialGraph,game.selectedSim,targetId);
   const rev=game.socialGraph?.pairs?.[JSON.stringify([game.selectedSim,targetId].sort())]?.revision||0;
@@ -2768,6 +2868,7 @@ function renderCasDetails(force=false){
    b.addEventListener('click',handler);actions.append(b);return b;
  };
  add('💼 Карьера',()=>careerPhone.openWork());
+ add('Отношения',openRelationshipCard);
  add('◎ Камера',()=>focusSelectedCamera(id),row.away);
  const blocked=row.away||buildMode||furnishMode||outdoorMode;
  const unavailableReason=row.away?'Житель сейчас на работе':

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newSocialGraph,markAcquainted,getPair,applySocialEvent,observePairViews,availableSocialActions,restoreSocialGraph,setLifeStage} from '../src/social-graph.js';
-import {relationshipContext,relationshipFacts} from '../src/relationship-context.js';
+import {relationshipContext,relationshipFacts,relationshipPanelModel} from '../src/relationship-context.js';
 const ids=['alex','mira','resident_3','resident_4'],a=ids[2],b=ids[3];
 const setup=()=>{const g=newSocialGraph(ids);for(const id of ids)setLifeStage(g,id,'adult');return g;};
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -42,4 +42,16 @@ test('LS07 shares existing facts and native eligibility, no fabricated romantic 
  assert.equal(relationshipFacts(g,a,b,900).committed,true);
  setLifeStage(g,b,'teen');
  assert.equal(relationshipContext(g,a,b,900).actions.find(x=>x.id==='romance.flirt').enabled,false);
+});
+
+test('LS07 common card filters suggestions by actual adapter availability and never allocates a new pair',()=>{
+ const g=setup();markAcquainted(g,a,b,480);
+ const p=getPair(g,a,b);p.romance.views[a].attraction=40;
+ observePairViews(g,a,b,{[a]:{friendship:85,trust:85,tension:0},[b]:{friendship:85,trust:85,tension:0}});
+ const all=relationshipPanelModel(g,a,b,480);
+ assert.ok(all.suggestions.some(s=>s.actionId==='romance.flirt'));
+ const before=JSON.stringify(g),limited=relationshipPanelModel(g,a,b,480,[]);
+ assert.deepEqual(limited.actions,[]);assert.ok(!limited.suggestions.some(s=>s.actionId==='romance.flirt'));
+ assert.equal(JSON.stringify(g),before);
+ assert.equal(relationshipPanelModel(g,a,'ghost',480,[]),null);
 });

@@ -84,3 +84,14 @@ export function relationshipSuggestions(graph,a,b,now){
  return opportunities.filter(r=>r.when(s)&&(!r.actionId||s.enabled.has(r.actionId)))
   .map(({when,...r})=>({...r}));
 }
+
+/** Stable selection and truthful availability for the common relationship card.
+ * The caller supplies adapter-specific actions, so physical CAS gaps cannot
+ * accidentally become executable just because the graph permits them. */
+export function relationshipPanelModel(graph,a,b,now,choices){
+ const context=relationshipContext(graph,a,b,now);if(!context)return null;
+ const actions=Array.isArray(choices)?choices:context.actions;
+ const suggestions=relationshipSuggestions(graph,a,b,now)
+  .filter(s=>!s.actionId||actions.some(x=>x.id===s.actionId&&x.enabled));
+ return {...context,actions:actions.map(x=>({...x})),suggestions};
+}
