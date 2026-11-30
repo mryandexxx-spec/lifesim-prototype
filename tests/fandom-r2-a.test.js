@@ -72,7 +72,7 @@ test('R2-A mobile feed renders current offline match without a TV, a fake action
   assert.equal(sportsPhoneView(root,'alex')?.broadcast,null);
 });
 
-test('PF-02 current household residents share the feed and personal fan controls, without unqualified paired TV receipts',()=>{
+test('PF-02 current household residents share the feed and personal fan controls, with explicit co-resident partner selection and no unrelated receipts',()=>{
   const root=newHousehold('2026-11-22'),m=sportsFixtures(root.sportsWorld)[0];
   const make=(id,firstName)=>({id,identity:{firstName,lastName:'Тест',lifeStage:'adult'},actor:newGame()});
   root.population={schema:1,nextResidentSerial:5,
@@ -87,7 +87,8 @@ test('PF-02 current household residents share the feed and personal fan controls
   assert.equal(extra?.residentName,'Вера');
   assert.deepEqual(extra.broadcast,legacy.broadcast);
   assert.equal(extra.personalSupported,true);
-  assert.equal(extra.pairedSupported,false);
+  assert.equal(extra.pairedSupported,true);
+  assert.deepEqual(extra.invitePartners.map(p=>p.id),['alex','mira']);
   assert.equal(extra.canChangeClub,true);
   assert.deepEqual(extra.watch,legacy.watch);
   assert.equal(extra.watch?.matchId,m.id);
