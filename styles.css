@@ -2948,3 +2948,6 @@ button.time-card:active {transform:translateY(1px);}
 .family-phone-field input[type=checkbox]{width:24px;height:24px;accent-color:#377e69;margin:8px}
 .family-phone-input{font:inherit;font-size:16px;min-height:44px;min-width:0;max-width:100%;width:100%;box-sizing:border-box;padding:8px;border:1px solid #b9d2c4;border-radius:10px;background:#fff;color:#274b3e}
 .family-phone-editor-slot:empty{display:none}.family-phone-plan p,.family-phone-tradition p,.family-phone-history p{overflow-wrap:anywhere;margin:2px 0}.family-phone-history summary{min-height:44px;padding:12px 0;cursor:pointer}
+
+/* LS10 calendar controls: internal sheet scrolling, touch targets, no width overflow. */
+.lc-filters{margin:8px 0}.lc-filters label{display:grid;min-width:0;gap:4px;font-size:13px;font-weight:700;color:#294d3b}.lc-filters select{min-width:0;width:100%;min-height:44px;font:inherit;border:1px solid #c4d7c8;border-radius:10px;background:white;color:#294d3b;padding:6px}.lc-entry{overflow-wrap:anywhere}#lc-family-body{min-width:0;display:grid;gap:8px}#lc-family-detail[hidden]{display:none!important}

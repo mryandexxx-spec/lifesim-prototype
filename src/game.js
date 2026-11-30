@@ -596,7 +596,8 @@ function buyHomeDelivery(itemId,actorId=game.selectedSim){
 const datePanel=$('calendar-anchor-panel');
 const calendarUI=createCalendarUI({
   host:document.querySelector('.app-shell'),getRoot:()=>game,
-  setCalendar:calendar=>{game.calendar=calendar;save(true);},
+  setCalendar:calendar=>{const previous=game.calendar;game.calendar=calendar;if(!save(true)){game.calendar=previous;throw new Error('Не удалось сохранить календарь');}},
+  saveFamily:()=>save(true),
   notify:toast,
   onClose:()=>$('calendar-anchor-toggle').setAttribute('aria-expanded','false'),
   onAnchor:()=>{datePanel.hidden=false;$('calendar-anchor-date').value=calendarAt(game.calendar,game.minutes).iso;
@@ -9993,7 +9994,7 @@ function boot() {
             else if(otherEvents.length)toast('💼 '+otherEvents.map(entry=>entry.text).join(' · '));
           }
         }
-        const dueReminders=consumeCalendarReminders(game.calendar,priorCalendarMinute,game.minutes);
+        const dueReminders=consumeCalendarReminders(game.calendar,priorCalendarMinute,game.minutes,game);
         if(dueReminders.messages.length){
           game.calendar=dueReminders.calendar;save(true);
           const due=dueReminders.messages;
