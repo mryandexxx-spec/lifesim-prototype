@@ -154,7 +154,53 @@ const NEGATIVE=new Set(['argue','conversation.argue','gift.refused','leisure.ref
   'romance.checkin.refused','romance.repair.refused',
   'romance.hug.refused','romance.kiss.refused','romance.intimacy.refused',
   'romance.evening.refused','romance.jealousy']);
-const TYPES=new Set([...POSITIVE,...NEGATIVE,'introduced']);
+export const COMMUNICATION_ACTIONS=Object.freeze(['boundary.space','boundary.open','expectation.space','expectation.release']);
+const communicationEvents=new Set([...COMMUNICATION_ACTIONS,'expectation.space.refused']);
+const TYPES=new Set([...POSITIVE,...NEGATIVE,...communicationEvents,'introduced']);
+const spaceRefusals=new Set(['gift.refused','leisure.refused','acquaint.chat.refused','friend.confide.refused']);
+const communicationAllowed=(pair,a,id)=>Boolean(pair&&pair.metAt!==null&&(
+  id==='boundary.space'?!pair.communication?.space?.[a]:
+  id==='boundary.open'?pair.communication?.space?.[a]:
+  id==='expectation.space'?!pair.communication?.agreement:
+  id==='expectation.release'?pair.communication?.agreement:false));
+function restoreCommunication(raw,ids,lastAt,nextSeq){
+  const out={space:{},agreement:null,refusals:{},pressureDay:{}};
+  if(!record(raw)||!safeAt(lastAt))return out;
+  const valid=e=>record(e)&&safeAt(e.at)&&e.at<=lastAt&&Number.isSafeInteger(e.seq)&&e.seq>0&&e.seq<nextSeq;
+  const copy=e=>({at:e.at,seq:e.seq});
+  for(const id of ids){
+    if(valid(raw.space?.[id]))out.space[id]=copy(raw.space[id]);
+    if(valid(raw.refusals?.[id]))out.refusals[id]=copy(raw.refusals[id]);
+    if(raw.pressureDay?.[id]===Math.floor(lastAt/DAY))out.pressureDay[id]=raw.pressureDay[id];
+  }
+  if(valid(raw.agreement)&&ids.includes(raw.agreement.proposedBy))out.agreement={...copy(raw.agreement),proposedBy:raw.agreement.proposedBy};
+  return out;
+}
+export function communicationSummary(pair,id){
+  if(!pair?.ids?.includes(id))return null;
+  const peer=pair.ids.find(x=>x!==id),state=pair.communication;
+  return {ownSpace:Boolean(state?.space?.[id]),peerSpace:Boolean(state?.space?.[peer]),agreement:Boolean(state?.agreement)};
+}
+function recordCommunication(pair,receipt){
+  const {type,actorId,targetId,at,seq}=receipt;
+  if(!communicationEvents.has(type)&&!spaceRefusals.has(type))return;
+  const state=pair.communication??{space:{},agreement:null,refusals:{}};
+  if(type==='boundary.space'){state.space[actorId]={at,seq};delete state.refusals[actorId];}
+  else if(type==='boundary.open'){delete state.space[actorId];delete state.refusals[actorId];}
+  else if(type==='expectation.space'){state.agreement={at,seq,proposedBy:actorId};state.refusals={};}
+  else if(type==='expectation.release'){state.agreement=null;state.refusals={};}
+  else if(spaceRefusals.has(type)&&(state.space[targetId]||state.agreement)){
+    const prior=state.refusals[targetId];
+    // Two actual declined invitations after communicated space; only the
+    // person subjected to repeated pressure loses trust. A single no is neutral.
+    if(prior&&at>=prior.at&&at-prior.at<DAY&&Math.floor(at/DAY)!==state.pressureDay?.[targetId]){
+      pair.views[targetId].trust=clamp(pair.views[targetId].trust-6,0,100);
+      (state.pressureDay??={})[targetId]=Math.floor(at/DAY);
+    }
+    state.refusals[targetId]={at,seq};
+  }
+  if(communicationEvents.has(type)||pair.communication)pair.communication=state;
+}
 const positive=type=>POSITIVE.has(type);
 // Declining a proposal is not evidence that either person is unreliable.
 // A hurtful joke remains a separate adverse event, not an ordinary invitation.
@@ -340,6 +386,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
     'romance.repair','romance.evening'].includes(event.type)&&
     !romanceAvailability(graph,event.actorId,event.targetId,event.type,event.at).enabled)
     return null;
+  if(communicationEvents.has(event.type)&&!communicationAllowed(getPair(graph,event.actorId,event.targetId),event.actorId,event.type==='expectation.space.refused'?'expectation.space':event.type))return null;
   const pair=getOrCreatePair(graph,event.actorId,event.targetId);
   if(!pair)return null;
   if(event.dialogueActs?.some(id=>dialogueRecentlyCredited(pair,id,event.at)))return null;
@@ -351,7 +398,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
   if(observedViews){
     if(!observePairViews(graph,a,b,observedViews))return null;
   }else if(event.type!=='introduced'){
-    const delta=weights[event.type];
+    const delta=weights[event.type]??{friendship:0,trust:0,tension:0};
     for(const id of [a,b])for(const axis of ['friendship','trust','tension'])
       pair.views[id][axis]=clamp(pair.views[id][axis]+delta[axis],0,100);
   }
@@ -359,7 +406,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
   // Counters rate-limit identical action categories on one game day.
   const day=Math.floor(event.at/DAY);
   const countKey=event.type+':'+day;
-  const substantive=event.type!=='introduced'&&(!neutralTrust(event.type)||positive(event.type))&&!pair.counted.includes(countKey);
+  const substantive=!communicationEvents.has(event.type)&&event.type!=='introduced'&&(!neutralTrust(event.type)||positive(event.type))&&!pair.counted.includes(countKey);
   if(substantive){
     pair.counted.push(countKey);
     pair.counted=pair.counted.slice(-32);
@@ -384,6 +431,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
     pair.dialogueRecent=recent;
   }
   rememberPairReceipt(pair,receipt);
+  recordCommunication(pair,receipt);
   if(romanceEvent)recordRomanceReceipt(graph,pair,receipt);
   pair.lastAt=event.at;
   pair.revision++;
@@ -418,6 +466,10 @@ export function relationSummary(graph,sourceId,targetId){
 }
 const action=(label,category,reason)=>Object.freeze({label,category,reason});
 export const BRANCH_ACTIONS=Object.freeze({
+  'boundary.space':action('Попросить личное пространство','friendship','Сначала познакомьтесь или граница уже обозначена'),
+  'boundary.open':action('Сказать, что снова открыт к общению','friendship','Личное пространство не запрашивали'),
+  'expectation.space':action('Договориться давать друг другу пространство','friendship','Договорённость уже действует или вы незнакомы'),
+  'expectation.release':action('Отменить договорённость о пространстве','friendship','Нет действующей договорённости'),
   'acquaint.introduce':action('Представиться','acquaintance','Вы уже знакомы'),
   'acquaint.chat':action('Узнать друг друга получше','acquaintance','Сначала нужно познакомиться'),
   'friend.tease':action('Дружески подшутить','friendship','Нужна взаимная дружба'),
@@ -451,7 +503,7 @@ export function availableSocialActions(graph,a,b,minutes=0){
       return {id,label,category:def.category,enabled:decision.enabled,
         reason:decision.reason};
     }
-    const enabled=id==='acquaint.introduce'?!status.met:
+    const enabled=COMMUNICATION_ACTIONS.includes(id)?communicationAllowed(pair,a,id):id==='acquaint.introduce'?!status.met:
       id==='acquaint.chat'?status.met:
       id==='friend.tease'?status.friendship!=='none':
       id==='friend.confide'?status.friendship!=='none'&&
@@ -487,6 +539,7 @@ export function sharedDialogueReply(type,recipient,{liked=false}={}){
 export function branchDialogueReply(graph,a,b,id,response,context={}){
   if(typeof response?.accepted!=='boolean'||a===b)return null;
   const pair=getPair(graph,a,b),recipient=context.recipient;
+  if(COMMUNICATION_ACTIONS.includes(id))return response.accepted?(id==='expectation.space'?'Хорошо, будем давать друг другу пространство.':'Я услышал твоё решение.'):'Мне не хочется договариваться об этом сейчас.';
   if(!response.accepted){
     if(id.startsWith('romance.')){
       if(Number.isFinite(recipient?.needs?.energy)&&recipient.needs.energy<42)return 'Мне сейчас нужно отдохнуть. Давай не будем торопиться.';
@@ -512,6 +565,12 @@ export function branchDialogueReply(graph,a,b,id,response,context={}){
 export function resolveBranchResponse(graph,a,b,id,context={}){
   const available=availableSocialActions(graph,a,b,context.minutes??0).find(x=>x.id===id);
   if(!available?.enabled)return null;
+  if(COMMUNICATION_ACTIONS.includes(id)){
+    const recipient=context.recipient;
+    const reaction=id==='expectation.space'&&recipient?evaluateSocialReaction({kind:'branch',actionId:'friend.confide',recipient,view:getDirectedView(graph,b,a),minutes:context.minutes??0}):null;
+    const accepted=id!=='expectation.space'||Boolean(reaction?.accepted&&recipient.needs?.energy>=42&&recipient.needs?.hunger>=42);
+    return {accepted,id,type:accepted?id:id+'.refused',outcome:accepted?'neutral':'refused',intensity:20,label:accepted?'Границы обсуждены':'Договорённость не принята'};
+  }
   // The generic N-resident graph doesn't know rendering or resident shape.
   // The runtime adapter can inject a recipient snapshot; old pure callers
   // without a snapshot still get safe, neutral deterministic behavior.
@@ -618,6 +677,7 @@ export function restoreSocialGraph(raw,personIds=[],legacyPair=null){
             e.causeSeq>0&&e.causeSeq<graph.nextSeq?{causeSeq:e.causeSeq}:{}),
           ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{})})):[];
       p.lastAt=safeAt(entry.lastAt)?entry.lastAt:null;
+      if(record(entry.communication))p.communication=restoreCommunication(entry.communication,pairIds,p.lastAt,graph.nextSeq);
       const trustCredit=restoreTrustCredit(entry.trustCredit,p.lastAt);
       if(Object.keys(trustCredit).length)p.trustCredit=trustCredit;
       const dialogueRecent=restoreDialogueRecent(entry.dialogueRecent,p.lastAt,graph.nextSeq);
