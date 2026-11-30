@@ -2951,3 +2951,13 @@ button.time-card:active {transform:translateY(1px);}
 
 /* LS10 calendar controls: internal sheet scrolling, touch targets, no width overflow. */
 .lc-filters{margin:8px 0}.lc-filters label{display:grid;min-width:0;gap:4px;font-size:13px;font-weight:700;color:#294d3b}.lc-filters select{min-width:0;width:100%;min-height:44px;font:inherit;border:1px solid #c4d7c8;border-radius:10px;background:white;color:#294d3b;padding:6px}.lc-entry{overflow-wrap:anywhere}#lc-family-body{min-width:0;display:grid;gap:8px}#lc-family-detail[hidden]{display:none!important}
+
+/* CAS device recovery: keep controls outside the scrollable stage list. */
+.loading.cas-startup-failed{overflow-y:auto;overscroll-behavior:contain;justify-content:center;gap:8px}
+.loading.cas-startup-failed .loading-mark{font-size:30px}
+.loading.cas-startup-failed .loading-stage-title{display:none}
+.loading .loading-stages[hidden]{display:none}
+.cas-startup-recovery{box-sizing:border-box;width:min(320px,100%);min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;flex-shrink:0}
+.cas-startup-recovery p{font-size:12px;line-height:1.35;overflow-wrap:anywhere;max-height:76px;overflow-y:auto;margin:0;color:#815333}
+.loading .cas-startup-recovery .startup-retry{box-sizing:border-box;width:100%;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@media(max-height:500px){.loading.cas-startup-failed{justify-content:flex-start}.loading.cas-startup-failed .loading-mark{display:none}}

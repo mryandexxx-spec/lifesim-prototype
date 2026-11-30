@@ -5239,7 +5239,7 @@ function boot() {
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2c').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
+      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2d').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -11728,13 +11728,23 @@ function boot() {
       row.textContent='Загружаем новых жителей: '+ready+' / '+casStartupIds.length+detail;
       $('loading-status').textContent=row.textContent;
       if(ready===casStartupIds.length){row.dataset.status='ready';$('loading-count').textContent=(loadingProgress.snapshot().total+1)+' / '+(loadingProgress.snapshot().total+1);$('loading-bar').style.width='100%';return true;}
-      const error=a5WorldInitError||stats.find(r=>r.status==='failed')?.error;
+      const failed=stats.find(r=>r.status==='failed');
+      const error=a5WorldInitError||(failed?(failed.error||'Неизвестная ошибка сборки модели'):null);
       if(error||performance.now()-started>240000){
         console.warn('CAS_STARTUP_BLOCKED',error||'timeout',stats.map(r=>({id:r.id,status:r.status,error:r.error})));
         row.dataset.status='fallback';row.textContent='Не удалось подготовить 3D новых жителей. Сохранение не изменено.';
         $('loading-status').textContent=row.textContent;
-        const retry=document.createElement('button');retry.type='button';retry.id='cas-startup-retry';retry.className='startup-retry';retry.textContent='Повторить';retry.addEventListener('click',()=>location.reload());
-        const skip=document.createElement('button');skip.type='button';skip.className='startup-retry';skip.textContent='Войти с резервными обликами';row.append(retry,skip);
+        const panel=document.createElement('section');panel.id='cas-startup-recovery';panel.className='cas-startup-recovery';
+        // Never put actionable buttons into the clipped flex-row stage list.
+        const diagnostic=document.createElement('p');diagnostic.id='cas-startup-diagnostic';
+        const clean=value=>String(value??'').replace(/[\\r\\n]+/g,' ').slice(0,200);
+        const assetErrors=[...casStartupAssets.values()].filter(d=>d.state==='error').slice(-3).map(d=>clean(d.key));
+        const code=clean(error||'CAS startup timeout');
+        diagnostic.textContent='Причина: '+code+(assetErrors.length?' · '+assetErrors.join(', '):'');
+        const retry=document.createElement('button');retry.type='button';retry.id='cas-startup-retry';retry.className='startup-retry';retry.textContent='Повторить без кеша';
+        retry.addEventListener('click',()=>{const url=new URL(location.href);url.searchParams.set('cas-recovery','network');location.replace(url.href)});
+        const skip=document.createElement('button');skip.type='button';skip.id='cas-startup-reserve';skip.className='startup-retry';skip.textContent='Войти с резервными обликами';
+        panel.append(diagnostic,retry,skip);list.hidden=true;$('loading').classList.add('cas-startup-failed');$('loading').append(panel);
         await new Promise(resolve=>skip.addEventListener('click',resolve,{once:true}));return false;
       }
       await new Promise(resolve=>setTimeout(resolve,200));
@@ -11744,6 +11754,7 @@ function boot() {
     clearTimeout(loadingWatchdog);
     if(loadingAborted||!loadingProgress.requiredReady())return;
     const casReady=await awaitCasStartup();casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
+    if(casReady&&new URLSearchParams(location.search).has('cas-recovery')){const url=new URL(location.href);url.searchParams.delete('cas-recovery');history.replaceState(null,'',url.href);}
     bootReadyToSave=true;
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');
     else tryEnableArtMarket();

@@ -65,6 +65,29 @@ async def main():
     res=await page.request.get(url.split('/?')[0]+'/a5-preview/'+name);raw=await res.body()
     assert res.ok and hashlib.sha256(raw).hexdigest()==manifest[name]['sha256'],name
    await ctx.close()
+   # Physical-device recovery regression: block the real runtime module,
+   # keep the original save unchanged and both controls reachable at 320px.
+   faultctx=await browser.new_context(viewport={'width':320,'height':568},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+   await faultctx.add_init_script(script="const s="+json.dumps({'root':snapshot,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
+   fault=await faultctx.new_page()
+   route='**/a5-preview/world-g2-runtime-phase.mjs*'
+   await fault.route(route,lambda r:r.abort())
+   await fault.goto(url,wait_until='domcontentloaded',timeout=60000)
+   await fault.locator('#cas-startup-recovery').wait_for(state='visible',timeout=90000)
+   assert await fault.locator('#cas-startup-diagnostic').inner_text()
+   for selector in ['#cas-startup-retry','#cas-startup-reserve']:
+    rect=await fault.locator(selector).bounding_box()
+    assert rect and rect['x']>=0 and rect['x']+rect['width']<=321 and rect['y']>=0 and rect['y']+rect['height']<=569,rect
+   actual=await fault.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",seed['key'])
+   assert actual==snapshot,'failed 3D startup must not write save'
+   await fault.screenshot(path=str(out/'world-motion-startup-recovery.png'))
+   await fault.unroute(route)
+   async with fault.expect_navigation(wait_until='domcontentloaded',timeout=120000):
+    await fault.locator('#cas-startup-retry').tap()
+   await fault.locator('#loading').wait_for(state='hidden',timeout=150000)
+   await rows(fault,2)
+   assert 'cas-recovery' not in fault.url
+   await faultctx.close()
    # Isolated fresh browser context with the actual saved admissions and exact native move queue.
    id=seed['movement']['id'];snapshot['actionQueues']['byResident'][id]=seed['movement']['queue']
    ctx,page=await fresh(snapshot);initial=await rows(page,2);start=next(r for r in initial if r['id']==id)
