@@ -75,6 +75,6 @@ test('FullCalendar actual WebKit event-source refetch and mobile layout',async()
   c.render();const first=c.getEvents().map(x=>[x.id,x.extendedProps.revision]);rows=[{...rows[0],start:'2026-11-30T22:30:00',extendedProps:{revision:2}}];c.refetchEvents();
   const revised=c.getEvents().map(x=>[x.id,x.extendedProps.revision]);rows=[];c.refetchEvents();return {first,revised,remaining:c.getEvents().length,scroll:document.documentElement.scrollWidth,width:innerWidth};
  });
- assert.deepEqual(info.first,[['family:1',1]]);assert.deepEqual(info.revised,[['family:1',2]]);assert.equal(info.remaining,0);console.log('LS10_B FullCalendar '+JSON.stringify({...info,globalBundleBytes:statSync(path).size}));
+ assert.deepEqual(info.first,[['family:1',1]]);assert.deepEqual(info.revised,[['family:1',2]]);assert.equal(info.remaining,0);assert.equal(info.scroll,info.width);console.log('LS10_B FullCalendar '+JSON.stringify({...info,globalBundleBytes:statSync(path).size}));
  }finally{await browser.close();}
 });
