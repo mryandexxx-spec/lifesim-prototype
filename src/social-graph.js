@@ -176,10 +176,11 @@ function restoreCommunication(raw,ids,lastAt,nextSeq){
   if(valid(raw.agreement)&&ids.includes(raw.agreement.proposedBy))out.agreement={...copy(raw.agreement),proposedBy:raw.agreement.proposedBy};
   return out;
 }
-export function communicationSummary(pair,id){
+export function communicationSummary(pair,id,now=1e7){
   if(!pair?.ids?.includes(id))return null;
   const peer=pair.ids.find(x=>x!==id),state=pair.communication;
-  return {ownSpace:Boolean(state?.space?.[id]),peerSpace:Boolean(state?.space?.[peer]),agreement:Boolean(state?.agreement)};
+  const visible=e=>safeAt(e?.at)&&e.at<=now;
+  return {ownSpace:visible(state?.space?.[id]),peerSpace:visible(state?.space?.[peer]),agreement:visible(state?.agreement)};
 }
 function recordCommunication(pair,receipt){
   const {type,actorId,targetId,at,seq}=receipt;
