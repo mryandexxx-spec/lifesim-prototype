@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
+import {createMachine,createActor,assign} from 'xstate';
 import {createResidentMembership} from '../src/resident-membership.js';
 import {createCalendar,calendarAt} from '../src/calendar-core.js';
 import {newActionQueues,enqueueAction,pendingActions,MAX_ACTION_QUEUE} from '../src/action-queue.js';
@@ -38,6 +39,29 @@ const machine={
 function revision(p,e){return p.participants.includes(e.id)&&Number.isInteger(e.start)&&Number.isInteger(e.end)&&e.start>=e.at&&e.end>e.start?{rev:p.rev+1,start:e.start,end:e.end,accepted:[e.id],status:'proposed'}:null;}
 const common={tick:(p,e)=>e.at>=p.end?{status:'expired'}:null,cancel:()=>({status:'cancelled'}),withdraw:(p,e)=>p.participants.includes(e.id)?{status:'cancelled'}:null,move:(p,e)=>p.participants.includes(e.id)?{status:'cancelled'}:null};
 function table(p,e){if(!live(p,e))return p;const fn=machine[p.status]?.[e.type]??common[e.type];const patch=fn?.(p,e);return patch?{...p,...patch}:p;}
+
+// Actual XState v5 actor with explicit transitions, injected game-time events
+// and library-owned persistence. Same policy predicates, not a second AI.
+const statuses=['proposed','agreed','running',...terminal];
+const eventTypes=['accept','revise','withdraw','move','cancel','tick','begin','complete'];
+const graph=createMachine({id:'ls09',initial:'proposed',context:({input})=>make(input.n),
+ states:Object.fromEntries(statuses.map(from=>[from,{on:terminal.includes(from)?{}:Object.fromEntries(eventTypes.map(type=>[type,statuses.map(to=>({
+  guard:({context,event})=>{const next=table(context,event);return next!==context&&next.status===to;},
+  ...(to===from?{}:{target:'#ls09.'+to}),
+  actions:assign(({context,event})=>table(context,event))
+ }))]))}]))
+});
+function runX(n,events,reload=false){
+ let actor=createActor(graph,{input:{n}}).start();
+ for(const event of events){
+  actor.send(event);
+  assert.equal(actor.getSnapshot().value,actor.getSnapshot().context.status);
+  if(reload){const snapshot=clone(actor.getPersistedSnapshot());actor.stop();actor=createActor(graph,{snapshot}).start();}
+ }
+ const state=actor.getSnapshot().context,bytes=Buffer.byteLength(JSON.stringify(actor.getPersistedSnapshot()));actor.stop();
+ return {state,bytes};
+}
+
 const evt=(type,fields={})=>({type,rev:1,at:1400,...fields});
 const accepts=n=>ids.slice(1,n).map(id=>evt('accept',{id}));
 const begin=evt('begin',{at:1450,free:true,manual:false,resource:true,present:true});
@@ -70,6 +94,7 @@ for(const n of [2,3,4]){
  for(const [name,events,expected] of cases)test(n+' residents: '+name,()=>{
   const a=run(direct,n,events),b=run(table,n,events);
   assert.deepEqual(a,b);assert.equal(a.status,expected);
+  assert.deepEqual(runX(n,events).state,a);assert.deepEqual(runX(n,events,true).state,a);
   assert.deepEqual(events.reduce((p,e)=>clone(direct(clone(p),e)),make(n)),a);
   if(expected==='partial')assert.deepEqual(a.attended,ids.slice(0,2).sort());
  });
@@ -128,3 +153,5 @@ test('matched transition workload timing, snapshot sizes (Node only, not mobile)
  const events=[...accepts(4),begin,complete(4)];const outcomes=[];
  for(const [name,fn] of [['native',direct],['table',table]]){const ms=[];let result;for(let i=0;i<15;i++){const t=performance.now();for(let j=0;j<2000;j++)result=run(fn,4,events);ms.push(performance.now()-t);}ms.sort((a,b)=>a-b);outcomes.push(result);console.log(name,'2000 lifecycles p50/p95 ms',ms[7],ms[14],'bytes',Buffer.byteLength(JSON.stringify(result)));}assert.deepEqual(...outcomes);
 });
+
+test('actual XState actor timing and persisted snapshot comparison',()=>{const events=[...accepts(4),begin,complete(4)];const ms=[];let result;for(let i=0;i<15;i++){const t=performance.now();for(let j=0;j<2000;j++)result=runX(4,events);ms.push(performance.now()-t);}ms.sort((a,b)=>a-b);assert.deepEqual(result.state,run(direct,4,events));console.log('XState 5.24.0 2000 lifecycles p50/p95 ms',ms[7],ms[14],'persisted bytes',result.bytes);const active=runX(4,accepts(4),true);console.log('XState active snapshot bytes',active.bytes);assert.equal(active.state.status,'agreed');});
