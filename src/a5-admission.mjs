@@ -1,4 +1,5 @@
 // F1. Transfer an existing dormant ID, never create a second actor.
+import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {restoreCharacterLibrary} from './character-library.js';
 import {restorePopulation,commitPopulationSave} from './resident-population.js';
 import {newGame} from './simulation.js';
@@ -29,6 +30,7 @@ export function proposeResidentAdmission(root,id){
   if(!base||base.length>8_000_000)return {ok:false,reason:'snapshot-too-large'};
   const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population),profile=lib.profilesById[id];
   if(!Object.hasOwn(lib.profilesById,id)||!profile)return {ok:false,reason:'unknown-profile'};
+  if(!qualifiedRuntimeAppearance(profile.appearance))return {ok:false,reason:'unsupported-appearance'};
   if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return {ok:false,reason:'house-full'};
   const point=spawn(root,id);if(!point)return {ok:false,reason:'no-safe-start'};
   const pop=next.population||{schema:1,nextResidentSerial:3,residentsById:{},linksByResident:{},kinship:[]};

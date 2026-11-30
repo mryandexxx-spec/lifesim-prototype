@@ -3,6 +3,7 @@
  * No global gameplay quota; practical storage/ID bounds are separate.
  * Do not enumerate this library in simulation, queues, career, social or 3D.
  */
+import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {createProfile,PROFILE_RULES} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
 import {commitPopulationSave} from './resident-population.js';
@@ -51,6 +52,7 @@ function validateDraft(d,{allowV2=false,creation=false}={}){
      !/^[a-z][a-z0-9_]{2,63}$/.test(a.outfitId))invalid('appearance recipe');
   appearance={sex:a.sex,axes:[...a.axes],outfitId:a.outfitId};
  }
+ if(creation&&!qualifiedRuntimeAppearance(appearance))invalid('appearance runtime unavailable');
  return {identity:{...i},personality,aspirationId:d.aspirationId,appearance};
 }
 function populationNext(population){

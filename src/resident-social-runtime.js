@@ -8,7 +8,7 @@ import {moodActionPolicy} from './mood-action-policy.js';
  * One existing household clock/queue/graph. No visual actors, new wallets,
  * automatic intimacy, private NPC identity inference or free social rewards.
  */
-import {residentIdsForSimulation,savedAdditionalActor,residentSegmentClear} from './resident-activity-runtime.js';
+import {residentIdsForSimulation,savedAdditionalActor,residentSegmentClear,advanceExtraPosition} from './resident-activity-runtime.js';
 import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction,parkQueuedHead} from './action-queue.js';
 import {RESOURCE_WAIT_MINUTES} from './qsk-07-fairness.js';
 import {findPath,isWalkable,isClearLine} from './navigation.js';
@@ -38,12 +38,13 @@ import {sportsWatchOpportunity} from './sports-tv.js';
 import {sportsConversationReady,recordSportsDiscussion} from './sports-fandom.js';
 import {phoneCallEngaged} from './phone-calls.js';
 
+import {PHYSICAL_BRANCHES,physicalBranch,physicalDuration} from './a5-physical-social.mjs';
+import {intimacyBedPlan,validIntimacyPlan} from './romantic-intimacy.js';
 export const ADDRESSED_SOCIAL_SCHEMA=1;
 export const ADDRESSED_SOCIAL_DURATION=18;
-// Complex paired props, physical affection and relationship milestones
-// remain with the existing fully staged renderer until CAS-01.7/02.
+// Physical invitations use the existing consent/graph and scene timelines.
 export const ADDRESSED_BRANCHES=Object.freeze([
-  ...COMMUNICATION_ACTIONS,
+  ...COMMUNICATION_ACTIONS,...PHYSICAL_BRANCHES,
   'acquaint.introduce','acquaint.chat','friend.tease','friend.confide',
   'rival.taunt','rival.truce','romance.flirt','romance.confess',
   'romance.date','romance.breakup','romance.tender','romance.propose',
@@ -64,7 +65,7 @@ const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId','targ
   s.mode==='leisure'&&s.choiceId==='games'&&s.targetInstanceId===undefined||
   paired(s)&&typeof s.targetInstanceId==='string'));
 const sharedIntent=command=>({mode:command.mode,choiceId:command.choiceId,...(command.targetInstanceId?{targetInstanceId:command.targetInstanceId}:{}),...(command.sportsMatchId?{sportsMatchId:command.sportsMatchId}:{})});
-const duration=s=>s.shared?(s.shared.mode==='gift'?GIFT_DURATION:LEISURE_CATALOG[s.shared.choiceId].duration):ADDRESSED_SOCIAL_DURATION;
+const duration=s=>physicalBranch(s.actionId)?physicalDuration(s):s.shared?(s.shared.mode==='gift'?GIFT_DURATION:LEISURE_CATALOG[s.shared.choiceId].duration):ADDRESSED_SOCIAL_DURATION;
 const validCommand=command=>command?.type==='conversation'?validTopic(command.topicId):
  command?.type==='shared'?validShared(sharedIntent(command)):validAction(command?.actionId);
 const sharedAvailable=(root,a,b,s)=>validShared(s)&&(paired(s)?Boolean(resolveActionFurniture(root.world,stationAction(s),s.targetInstanceId)):
@@ -174,12 +175,12 @@ export function queueAddressedConversation(root,initiator,partner,topicId){
 export function addressedBranchChoices(root,a,b){
   if(!canMeet(root,a,b))return [];
   return availableSocialActions(root.socialGraph,a,b,root.minutes)
-    .filter(x=>ADDRESSED_BRANCHES.includes(x.id));
+    .filter(x=>ADDRESSED_BRANCHES.includes(x.id)).map(x=>x.id==='romance.intimacy'&&!intimacyBedPlan(root,a,b)?{...x,enabled:false,reason:'Нужна свободная двуспальная кровать'}:x);
 }
 const allowedBranch=(root,a,b,id)=>availableSocialActions(
   root.socialGraph,a,b,root.minutes).some(x=>x.id===id&&x.enabled);
-const actionAllowed=(root,a,b,id)=>!ADDRESSED_BRANCHES.includes(id)||
-  allowedBranch(root,a,b,id);
+const actionAllowed=(root,a,b,id)=>(!ADDRESSED_BRANCHES.includes(id)||allowedBranch(root,a,b,id))&&
+ (id!=='romance.intimacy'||Boolean(intimacyBedPlan(root,a,b)));
 const canBegin=(root,id,command)=>{
   const peer=command?.targetId;
   if(command?.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==command.sportsMatchId)return false;
@@ -321,7 +322,7 @@ export function restoreAddressedSocial(raw,root){
   if(raw==null)return null;
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!['schema','seq','initiator','partner','actionId',
-      'phase','elapsed','createdAt','conversation','shared','pairPlan','familyPlan','automatic','familyIntent'].includes(k))||
+      'phase','elapsed','createdAt','conversation','shared','pairPlan','consent','physicalPlan','familyPlan','automatic','familyIntent'].includes(k))||
     (raw.automatic!==undefined&&(raw.automatic!==true||!restoreFamilySocialRef(raw.familyIntent)))||
     (raw.familyIntent!==undefined&&raw.automatic!==true)||
     (raw.familyPlan!==undefined&&!restoreFamilySocialRef(raw.familyPlan))||
@@ -340,8 +341,16 @@ export function restoreAddressedSocial(raw,root){
     root.socialAction||actor(root,raw.initiator).action||
     actor(root,raw.partner).action)return null;
   if(paired(raw.shared)?!validAddressedHobby(root,raw):raw.pairPlan!==undefined)return null;
+  const physical=physicalBranch(raw.actionId);
+  if(physical){
+   if(raw.shared||raw.conversation||raw.phase==='using'&&typeof raw.consent!=='boolean'||raw.consent!==undefined&&typeof raw.consent!=='boolean'||!actionAllowed(root,raw.initiator,raw.partner,raw.actionId))return null;
+   if(raw.actionId==='romance.intimacy'&&raw.consent===true){
+    if(!validIntimacyPlan(root.world,raw.physicalPlan))return null;
+    if(raw.phase==='using'&&![['initiator','actor'],['partner','partner']].every(([id,key])=>dist(actor(root,raw[id]).position,raw.physicalPlan[key])<.25))return null;
+   }else if(raw.physicalPlan!==undefined)return null;
+  }else if(raw.consent!==undefined||raw.physicalPlan!==undefined)return null;
   if(raw.phase==='using'&&paired(raw.shared)&&![raw.initiator,raw.partner].every(id=>dist(actor(root,id).position,raw.pairPlan.places[id])<.35))return null;
-  if(raw.phase==='using'&&!paired(raw.shared)){
+  if(raw.phase==='using'&&!paired(raw.shared)&&!raw.physicalPlan){
     const a=actor(root,raw.initiator),b=actor(root,raw.partner);
     if(dist(a.position,b.position)<.76||dist(a.position,b.position)>1.55||
       !isClearLine(a.position,b.position,root.world))return null;
@@ -351,18 +360,9 @@ export function restoreAddressedSocial(raw,root){
   return {...raw,...(conversation?{conversation}:{})};
 }
 function stepTowards(root,id,goal,minutes){
-  const person=actor(root,id),path=findPath(person.position,goal,root.world);
-  if(!path)return false;
-  const first=path.find(p=>dist(person.position,p)>.0001);
-  if(!first)return true;
-  const length=dist(person.position,first),step=Math.min(length,Math.max(0,minutes*2.2),1);
-  const next={x:person.position.x+(first.x-person.position.x)*step/length,
-    z:person.position.z+(first.z-person.position.z)*step/length};
-  if(!isClearLine(person.position,next,root.world)||
-    !residentSegmentClear(root,id,person.position,next))return false;
-  person.position=next;
-  return true;
+  return advanceExtraPosition(root,id,actor(root,id),goal,minutes);
 }
+
 /** Bound an accepted invitation's approach, including a reloaded session.
  * The saved creation time is already canonical. No new save fields, clock,
  * rewards or automatic retry; the existing review tray owns manual recovery.
@@ -431,6 +431,17 @@ export function tickAddressedSocial(root,minutes){
     return settleAddressedSocial(root,s,{type:'leisure.accepted',accepted:true,tag:LEISURE_CATALOG[s.shared.choiceId].tag,
       memories:['leisure.'+s.shared.choiceId,'leisure.'+s.shared.choiceId],label:'Хорошо провели время вместе'});
   }
+  if(s.physicalPlan){
+    if(!validIntimacyPlan(root.world,s.physicalPlan)){cancelAddressedSocial(root);return false;}
+    if(s.phase==='walking'){
+      if(root.minutes-s.createdAt>=RESOURCE_WAIT_MINUTES)return deferStalledAddressedSocial(root,s);
+      const places=[[s.initiator,s.physicalPlan.actor],[s.partner,s.physicalPlan.partner]];
+      if(places.every(([id,p])=>dist(actor(root,id).position,p)<.18)){s.phase='using';s.elapsed=0;return false;}
+      for(const [id,p] of places)if(dist(actor(root,id).position,p)>=.18)stepTowards(root,id,p,minutes);
+      return false;
+    }
+    if(dist(a.position,s.physicalPlan.actor)>.25||dist(b.position,s.physicalPlan.partner)>.25){cancelAddressedSocial(root);return false;}
+  }
   if(s.phase==='walking'){
     if(root.minutes-s.createdAt>=RESOURCE_WAIT_MINUTES)
       return deferStalledAddressedSocial(root,s);
@@ -438,6 +449,15 @@ export function tickAddressedSocial(root,minutes){
     if(!goal){cancelAddressedSocial(root);return false;}
     if(dist(a.position,b.position)>=.76&&dist(a.position,b.position)<=1.5&&
       isClearLine(a.position,b.position,root.world)){
+      if(physicalBranch(s.actionId)){
+        const reply=resolveBranchResponse(root.socialGraph,s.initiator,s.partner,s.actionId,{recipient:b,minutes:root.minutes});
+        if(!reply){cancelAddressedSocial(root);return false;}
+        s.consent=reply.accepted===true;
+        if(s.consent&&s.actionId==='romance.intimacy'){
+          const plan=intimacyBedPlan(root,s.initiator,s.partner);if(!plan){cancelAddressedSocial(root);return false;}
+          s.physicalPlan=plan;s.createdAt=root.minutes;return false;
+        }
+      }
       s.phase='using';s.elapsed=0;bindFamilySocialSession(root,s);
       a.event='Общается';b.event='Слушает собеседника';
       return false; // no benefit in the arrival tick
@@ -448,10 +468,10 @@ export function tickAddressedSocial(root,minutes){
     }
     return false;
   }
-  if(dist(a.position,b.position)<.76||dist(a.position,b.position)>1.55||
+  if(!s.physicalPlan&&(dist(a.position,b.position)<.76||dist(a.position,b.position)>1.55||
     !isWalkable(a.position.x,a.position.z,root.world)||
     !isWalkable(b.position.x,b.position.z,root.world)||
-    !isClearLine(a.position,b.position,root.world)){
+    !isClearLine(a.position,b.position,root.world))){
     cancelAddressedSocial(root);return false;
   }
   if(s.conversation)return false; // shared explicit-choice gate; no automatic receipt
@@ -474,6 +494,8 @@ export function tickAddressedSocial(root,minutes){
         tag:LEISURE_CATALOG.games.tag,memories:[response.accepted?'leisure.games':'leisure.refused',response.accepted?'leisure.games':'leisure.refused'],
         fun:response.accepted?12:0,label:response.accepted?'Хорошо провели время вместе':'Сегодня не получилось отдохнуть вместе'};
     }
+  }else if(physicalBranch(s.actionId)){
+    outcome={accepted:s.consent===true,type:s.actionId+(s.consent===true?'':'.refused'),label:s.consent===true?'Провели время вместе':'Приглашение не принято'};
   }else if(ADDRESSED_BRANCHES.includes(s.actionId)){
     outcome=resolveBranchResponse(root.socialGraph,s.initiator,s.partner,s.actionId,
       {recipient:b,minutes:root.minutes});

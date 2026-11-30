@@ -18,13 +18,18 @@ const distance=(from,route)=>{
  * A furniture move/removal invalidates this plan; no room coordinates are
  * stored on the romance graph or conjured by the view layer.
  */
-export function intimacyBedPlan(root,initiator='alex'){
-  if(initiator!=='alex'&&initiator!=='mira')return null;
+export function intimacyBedPlan(root,initiator='alex',partnerId=initiator==='alex'?'mira':'alex'){
+  if(initiator===partnerId)return null;
+  const person=id=>id==='alex'?root:id==='mira'?root.otherSim:root?.population?.linksByResident?.[id]?.dwellingId===root?.population?.linksByResident?.alex?.dwellingId?root.population.residentsById?.[id]?.actor:null;
   const instances=root?.world?.furniture?.instances;
   const bed=Array.isArray(instances)?instances.find(i=>i.prefabId==='bed'&&i.location==='home'):null;
-  if(!bed||!root?.otherSim?.position||!root?.position)return null;
-  const actor=initiator==='alex'?root:root.otherSim;
-  const partner=initiator==='alex'?root.otherSim:root;
+  const actor=person(initiator),partner=person(partnerId);
+  if(!bed||!actor?.position||!partner?.position)return null;
+  const extra=![initiator,partnerId].every(id=>['alex','mira'].includes(id));
+  if(extra){
+   const ids=['alex','mira',...Object.keys(root.population?.residentsById||{})];
+   if(ids.some(id=>![initiator,partnerId].includes(id)&&(person(id)?.action?.targetInstanceId===bed.instanceId||root.actionQueues?.byResident?.[id]?.some(c=>c.targetInstanceId===bed.instanceId))))return null;
+  }
   let chosen=null;
   for(const [mine,theirs] of [['left','right'],['right','left']]){
     const a=furniturePoint(root.world,'bed',BED_SLOTS[mine].approach,bed.instanceId);
@@ -51,4 +56,12 @@ export function intimacyFrame(social){
     Number.isFinite(social.elapsed);
   return {active:Boolean(active),
     progress:active?Math.max(0,Math.min(1,social.elapsed/INTIMACY_DURATION_MINUTES)):0};
+}
+
+/** Saved private approaches must still be the two actual sides of that bed. */
+export function validIntimacyPlan(world,plan){
+ if(!plan||Object.keys(plan).some(k=>!['bedId','actor','partner'].includes(k)))return false;
+ const bed=world?.furniture?.instances?.find(i=>i.instanceId===plan.bedId&&i.prefabId==='bed'&&i.location==='home');if(!bed)return false;
+ const same=(p,q)=>p&&q&&['x','z'].every(k=>Number.isFinite(p[k])&&Math.abs(p[k]-q[k])<.012);
+ return [['left','right'],['right','left']].some(([a,b])=>same(plan.actor,furniturePoint(world,'bed',BED_SLOTS[a].approach,bed.instanceId))&&same(plan.partner,furniturePoint(world,'bed',BED_SLOTS[b].approach,bed.instanceId)));
 }

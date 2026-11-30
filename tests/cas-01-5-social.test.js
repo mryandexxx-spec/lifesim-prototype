@@ -150,8 +150,8 @@ test('CAS-01.5-social explicit parent/sibling kinship disallows romance; name/fa
   const sibling=household({kinship:[{fromId:'resident_3',toId:'resident_4',type:'sibling'}]});
   const graph=sibling.socialGraph;
   assert.ok(ADDRESSED_BRANCHES.includes('romance.flirt'));
-  assert.ok(!ADDRESSED_BRANCHES.includes('romance.intimacy'),
-    'physical romance remains in dedicated later stages');
+  assert.ok(ADDRESSED_BRANCHES.includes('romance.intimacy'));
+  assert.equal(queueAddressedSocial(sibling,'resident_3','resident_4','romance.intimacy'),null,'kinship still blocks physical romance');
   applySocialEvent(graph,{type:'introduced',actorId:'resident_3',
     targetId:'resident_4',at:sibling.minutes});
   assert.equal(romanceSafety(graph,'resident_3','resident_4').allowed,false);
@@ -293,7 +293,7 @@ function courtship(){
 test('A5F3E real addressed date and unilateral separation after reload; no physical branch shortcuts',()=>{
  let {root,a,b}=courtship();
  assert.ok(addressedBranchChoices(root,a,b).find(x=>x.id==='romance.date')?.enabled);
- assert.ok(!addressedBranchChoices(root,a,b).some(x=>['romance.hug','romance.kiss','romance.intimacy','romance.evening'].includes(x.id)));
+ assert.equal(addressedBranchChoices(root,a,b).find(x=>x.id==='romance.kiss')?.enabled,false,'a verbal confession does not yet permit a kiss');
  assert.equal(queueAddressedSocial(root,a,b,'romance.kiss'),null);
  assert.ok(queueAddressedSocial(root,a,b,'romance.date'));
  tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');

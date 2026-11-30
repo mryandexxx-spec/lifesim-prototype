@@ -1,36 +1,46 @@
 """Targeted real game: two library admissions, native save and actual world rendering.
 No asset regeneration or full regression. WebKit is primary.
 """
-import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys
+import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys, time
 from playwright.async_api import async_playwright
 P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seed.json').read_text());engine=sys.argv[1]
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
- url=f'http://127.0.0.1:{server.server_port}/?cas=preview&furniture=qa&garden-start-paused=1'
- errors=[]
+ url=f'http://127.0.0.1:{server.server_port}/?furniture=qa&garden-start-paused=1'
+ errors=[];budgets=[]
  async with async_playwright() as pw:
   browser=await (pw.webkit.launch() if engine=='webkit' else pw.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']))
   try:
-   async def fresh(root):
-    ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+   async def fresh(root,small=False):
+    ctx=await browser.new_context(viewport={'width':320 if small else 390,'height':568 if small else 844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script="const s="+json.dumps({'root':root,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
     page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+    started=time.monotonic()
     await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+    page.boot_ms=(time.monotonic()-started)*1000
     return ctx,page
    async def editor(page):
     await page.locator('#view-toggle').tap();await page.locator('#menu-cas-create-btn').tap();await page.locator('#cas-create-dialog[open]').wait_for()
    async def rows(page,n):
     await page.wait_for_function("(n)=>window.__A5World?.stats().length===n&&__A5World.stats().every(r=>r.status==='ready'&&r.bones===104&&r.visible&&!r.fallback)&&__A5World.distinctBones()===104*n",arg=n,timeout=150000)
     return await page.evaluate("()=>__A5World.stats()")
+   async def budget(page,label):
+    value=await page.evaluate("""async()=>{const {Application}=await import('playcanvas'),app=Application.getApplication();const samples=[];let last=performance.now();for(let i=0;i<32;i++){await new Promise(requestAnimationFrame);const now=performance.now();samples.push(now-last);last=now;}samples.sort((a,b)=>a-b);return {frameMedianMs:samples[16],frameP95Ms:samples[30],drawCalls:app.stats.drawCalls.total,gpuBytes:app.stats.vram.totalUsed,textureBytes:app.stats.vram.tex,geometryBytes:app.stats.vram.geom,jsHeapBytes:performance.memory?.usedJSHeapSize??null,bodyScroll:document.documentElement.scrollWidth>innerWidth+1||document.documentElement.scrollHeight>innerHeight+1};}""")
+    assert not value['bodyScroll'],value
+    assert all(isinstance(value[k],(int,float)) and value[k]>=0 for k in ['frameMedianMs','frameP95Ms','drawCalls','gpuBytes']),value
+    budgets.append({'label':label,'bootMs':page.boot_ms,**value})
    ctx,page=await fresh(seed['root'])
+   await budget(page,'2-residents-cold')
    assert await page.locator('#dashboard .resident-switch button').count()==2
    for i,id in enumerate(seed['ids'][:2]):
     await editor(page)
+    started=time.monotonic()
     async with page.expect_navigation(wait_until='domcontentloaded',timeout=120000):
      await page.locator('#cas-admit-'+id).tap()
     await page.locator('#loading').wait_for(state='hidden',timeout=90000)
     actual=await rows(page,i+1)
+    page.boot_ms=(time.monotonic()-started)*1000
     root=await page.evaluate("()=>__A5World.snapshot()")
     profile=seed['profiles'][i];entry=root['population']['residentsById'][id]
     assert entry['id']==id and entry['identity']==profile['identity'] and entry['appearance']==profile['appearance'] and entry['actor']['personality']==profile['personality'],entry
@@ -38,6 +48,7 @@ async def main():
     assert root['lifeAspirations']['byResident'][id]['definitionId']==profile['aspirationId']
     assert id in root['socialGraph']['persons'] and id in root['careerSystem']['byResident'] and id in root['actionQueues']['byResident']
     assert next(r for r in actual if r['id']==id)['recipe']==profile['appearance']
+    await budget(page,str(i+3)+'-residents-admitted')
     await page.locator('#pick-'+id).tap();await page.screenshot(path=str(out/('admitted-'+id+'.png')))
     assert await page.locator('#dashboard .resident-switch button').count()==i+3
    await editor(page);assert await page.locator('#cas-admit-'+seed['ids'][2]).is_disabled()
@@ -65,6 +76,7 @@ async def main():
     if moved and walking and animated:break
     await page.wait_for_timeout(150)
    assert moved and walking and animated,(moved,walking,animated)
+   await budget(page,'4-residents-active')
    await page.screenshot(path=str(out/'world-walking.png'))
    await ctx.close()
    # Actual native dance and verbal session in two independent configured rigs.
@@ -150,9 +162,67 @@ async def main():
      await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)
      await page.wait_for_function("(x)=>{const r=window.__A5World?.stats().find(r=>r.id===x.id),p=window.__A5World?.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=150000)
     await page.screenshot(path=str(out/('world-motion-care-'+kind+'.png')))
+    await page.locator('#pick-'+m['dancer']).tap()
+    await page.locator('#cas-resident-details').get_by_role('button',name='Прервать · доступно',exact=True).tap()
+    await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
+    if kind!='bed':
+     assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
+    # Name labels are camera-clipped independently of privacy. Put the real
+    # actor's approach in view before requiring its post-exit visible label.
+    assert await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
+    await page.locator('#pause-btn').tap()
+    # The privacy mask can clear before the transient exit finishes. Require
+    # the actual controller to release its frame, independently of camera/rig.
+    try:
+     await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id);return f&&f.input.care===null&&f.rig.visible&&!f.rig.fallback&&!f.privacy.shower&&!f.privacy.toilet&&f.privacy.node&&!f.privacy.tagHidden&&f.rig.mode!=='special:bed'}",arg=m['dancer'],timeout=60000)
+     # Capture the source pose actually consumed by the renderer, not a
+     # separate simulation snapshot that could belong to the next tick.
+     # Do not poll until the coordinates happen to agree: mismatch must fail.
+     await page.wait_for_timeout(350)
+     await page.locator('#pause-btn').tap()
+     frame=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+     await page.wait_for_function("(x)=>{const f=__A5World.careFrame(x.id);return f&&f.input.sequence>x.sequence&&f.paused}",arg={'id':m['dancer'],'sequence':frame['input']['sequence']},timeout=15000)
+     restored=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+     print('CARE_EXIT_SAMPLE '+json.dumps({'kind':kind,**restored}),flush=True)
+     source=restored['input'];rig=restored['rig'];expected=source['position']
+     assert restored['paused'] and source['care'] is None and source['action'] is None and restored['currentAction'] is None,restored
+     assert rig['visible'] and not rig['fallback'] and not rig.get('specialError') and not rig.get('special'),restored
+     assert restored['privacy']['node'] and not restored['privacy']['tagHidden'] and not restored['privacy']['shower'] and not restored['privacy']['toilet'],restored
+     assert expected==restored['currentPosition']==source['projected'],('authoritative frame',restored)
+     assert abs(source['node']['x']-expected['x'])<.02 and abs(source['node']['z']-expected['z'])<.02,('scene root',restored)
+     assert abs(rig['position'][0]-expected['x'])<.02 and abs(rig['position'][2]-expected['z'])<.02,('exit returns to authoritative position',restored)
+    except Exception:
+     debug=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+     print('CARE_EXIT_FAILURE '+json.dumps({'kind':kind,'frame':debug}),flush=True)
+     raise
+    await page.screenshot(path=str(out/('world-motion-care-exit-'+kind+'.png')))
+    await ctx.close()
+   # Remaining native actions: actual configured rigs, native phase clocks,
+   # independent bones, paused stability and visible non-root motion.
+   for name,saved in m['finalStages'].items():
+    kind='garden' if name.startswith('garden-') else name
+    ctx,page=await fresh(saved,small=True);await rows(page,2)
+    if kind=='intimacy':
+     await page.wait_for_function("()=>document.querySelector('#intimacy-veil').classList.contains('visible')",timeout=30000)
+     await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+     assert await page.locator('#intimacy-veil').evaluate("e=>e.classList.contains('visible')")
+     await page.screenshot(path=str(out/'world-motion-final-intimacy.png'));await ctx.close();continue
+    if kind=='evening':
+     await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.mode==='Toyxyz_Idle_talking')",arg=m['dancer'],timeout=30000)
+    else:
+     await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.visible&&!r.fallback&&r.special?.kind===x.kind&&r.special.finite&&r.special.applied&&!r.specialError)",arg={'id':m['dancer'],'kind':kind},timeout=30000)
+    first=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
+    await page.wait_for_timeout(250)
+    second=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'final pause '+name
+    if kind=='paint':assert first['special']['propVisible'],first
+    await page.screenshot(path=str(out/('world-motion-final-'+name+'.png')))
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.visible&&!r.fallback&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'pose':second['pose']},timeout=15000)
     await ctx.close()
    assert not errors,errors
-   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill'],'nativeCare':['bed','shower','toilet']}
+   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill'],'nativeCare':['bed','shower','toilet'],'nativeFinalStages':list(m['finalStages']),'browserBudgets':budgets}
    (out/'a5f1-world.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
    await ctx.close()
   finally:await browser.close();server.shutdown()

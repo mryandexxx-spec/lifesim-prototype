@@ -99,7 +99,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   ]:[];
   const slotControls=[['hair',hairLabel,hairModel],['brows',browLabel,browColor],['headwear',hatLabel,hat],...facial];
   const inputs=[skin,iris,hair,turn,outfit,...axes.map(x=>x[1]),...slotControls.map(x=>x[2])];let angle=0,valid=false,lab=null;
-  stage.append(f,el('p','Испытанный профиль '+(draft.sex==='male'?'мужчины':'женщины')+' · два комплекта одежды, три непрерывные оси тела.','cas-note'),sl,il,hl,...slotControls.map(x=>x[1]),...axes.map(x=>x[0]),ol,turn);actions.append(back,next);
+  stage.append(f,el('p','Выберите внешность и одежду. Персонажа можно повернуть.','cas-note'),sl,il,hl,...slotControls.map(x=>x[1]),...axes.map(x=>x[0]),ol,turn);actions.append(back,next);
   const panel=el('div','','cas-preview-panel'),controls=el('div','','cas-appearance-controls');
   for(const node of [...stage.children])if(node!==f&&node!==turn)controls.append(node);
   panel.append(f,turn);stage.replaceChildren(panel,controls);
@@ -148,7 +148,8 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    title.textContent='Персонажи';progress.textContent='Библиотека · заселение по выбору';
    const d=directory(),profiles=d.ids.map(id=>d.getUnassignedProfile(id)).filter(Boolean);
    stage.append(el('p','Создано вне дома: '+profiles.length,'cas-note'));
-   for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-aspiration':'Выбранная жизненная цель пока недоступна дополнительному жителю.'})[result?.reason]||'Заселение не выполнено. Прежнее сохранение не изменено.')}});b.disabled=!canAdmit();row.append(b)}stage.append(row)}
+   for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-appearance':'Этот вариант внешности пока недоступен. Персонаж сохранён в семье.',
+ 'unsupported-aspiration':'Выбранная жизненная цель пока недоступна дополнительному жителю.'})[result?.reason]||'Заселение не выполнено. Прежнее сохранение не изменено.')}});b.disabled=!canAdmit();row.append(b)}stage.append(row)}
    if(!profiles.length)stage.append(el('p','Пока нет созданных персонажей.','cas-note'));
    actions.append(button('+ Создать персонажа','cas-new',reset,true));return
   }

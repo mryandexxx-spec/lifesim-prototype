@@ -156,7 +156,8 @@ test('R1a renderer and production Pages include pair poses, script and fallback'
   const game=read('../src/game.js'),alex=read('../src/meshy-visual.js'),
     mira=read('../src/meshy-mira-visual.js'),ci=read('../.github/workflows/pages.yml');
   assert.ok(game.includes('hugPairTarget(game.position,game.otherSim.position'));
-  assert.ok(game.includes('hugFrame,'));
+  assert.ok(game.includes("hugFrame:hugFor('alex')"));
+  assert.ok(game.includes("hugFrame:hugFor('mira')"));
   assert.ok(game.includes('hugWeight:hugFrame.weight'));
   assert.ok(alex.includes('createMeshyHugController'));
   assert.ok(mira.includes('createMeshyHugController'));

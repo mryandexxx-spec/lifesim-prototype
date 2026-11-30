@@ -233,7 +233,7 @@ export function residentSegmentClear(root,id,from,to,{additionalOnly=false}={}){
 /** A legacy action cannot steal an additional resident's occupied resource. */
 export function addressedReservesFurniture(root,instanceId){
   const plan=root.additionalSocial?.pairPlan;
-  return Boolean(plan&&(plan.instanceId===instanceId||Object.values(plan.places||{}).some(p=>p.seatId===instanceId)));
+  return root.additionalSocial?.physicalPlan?.bedId===instanceId||Boolean(plan&&(plan.instanceId===instanceId||Object.values(plan.places||{}).some(p=>p.seatId===instanceId)));
 }
 export function extraReservesFurniture(root,itemId,instanceId){
   if(addressedReservesFurniture(root,instanceId))return true;
@@ -770,11 +770,13 @@ export function dispatchAdditionalResidentQueues(root){
 /** Coordinates are shared with legacy scene residents. No intersection with
  * furniture (static A*) or another actor's swept collision disc is accepted.
  */
-function advanceExtraPosition(root,id,actor,goal,minutes){
+export function advanceExtraPosition(root,id,actor,goal,minutes){
   if(!isWalkable(goal?.x,goal?.z,root.world))return false;
-  let path=findPath(actor.position,goal,root.world);
-  if(!path)return false;
   const peerClear=snapshotPeerClear(root,id);
+  // A precise point between grid nodes may need the connected-start query
+  // even with no peer on its route. Reuse the SAME A*, without teleporting.
+  let path=findPath(actor.position,goal,root.world)||findPath(actor.position,goal,root.world,peerClear);
+  if(!path)return false;
   // Use the ordinary static route unless a present peer intersects it.
   // A single query reuses existing A* and its static grid; no second planner,
   // saved path, forced peer movement or clearance reduction.

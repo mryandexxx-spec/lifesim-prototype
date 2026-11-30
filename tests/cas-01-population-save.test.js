@@ -172,7 +172,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   const writes=[...source.matchAll(/writeV1Save\(localStorage,SAVE_KEY,/g)];
   assert.equal(writes.length,7,'all seven writers must use the guarded atomic v1 boundary');
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
-  const cas=source.slice(source.indexOf("  if(new URLSearchParams(location.search).get('cas')==='preview'){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(new URLSearchParams(location.search).get('cas')==='preview'){")));
+  const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
   assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
     'CAS creation must guard both proposal and persistence before changing live state');
   assert.match(cas,/if\(!result.ok\)return result;\s*\/\/[^\n]*\n\s*game.characterLibrary=result.root.characterLibrary;/,
