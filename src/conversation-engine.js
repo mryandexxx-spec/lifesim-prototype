@@ -1,3 +1,4 @@
+import {parseReputationAct,reputationAct,reputationReportChoices,reputationReportEvidence} from './reputation.js';
 /** Original, headless 0.9a conversation engine. Saves only validated IDs, no player text. */
 import {getPerspective} from './social-perspective.js';
 import {charismaSocialBonus,HOBBY_SKILLS,CHARISMA_SKILL_ID} from './hobby-reading.js';
@@ -17,8 +18,10 @@ export {CONTEXT_DIALOGUE_ACTS,dialogueSemanticId} from './dialogue-context.js';
 
 const isRecord=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const knownTopic=x=>typeof x==='string'&&Object.hasOwn(CONVERSATION_TOPICS,x);
-const inTopic=(topic,id)=>knownTopic(topic)&&(CONVERSATION_TOPICS[topic].lines.includes(id)||(topic==='daily'&&Object.hasOwn(pilotActs,id))||(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,id)&&CONTEXT_DIALOGUE_ACTS[id].topic===topic));
-const act=id=>Object.hasOwn(CONTEXT_DIALOGUE_ACTS,id)?CONTEXT_DIALOGUE_ACTS[id]:CONVERSATION_ACTS[id];
+const inTopic=(topic,id)=>knownTopic(topic)&&((topic==='gossip'&&Boolean(parseReputationAct(id)))||CONVERSATION_TOPICS[topic].lines.includes(id)||(topic==='daily'&&Object.hasOwn(pilotActs,id))||(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,id)&&CONTEXT_DIALOGUE_ACTS[id].topic===topic));
+const act=id=>reputationAct(id)??(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,id)?CONTEXT_DIALOGUE_ACTS[id]:CONVERSATION_ACTS[id]);
+const cleanName=x=>typeof x==='string'?x.replace(/[<>&\u0000-\u001f]/g,'').trim().slice(0,64):'';
+const reportName=(root,id)=>cleanName(id==='alex'?'Алекс':id==='mira'?'Мира':root?.population?.residentsById?.[id]?.identity?.firstName)||'Этот знакомый';
 const contribution=(id,accepted)=>accepted?Math.max(1,act(id).weight):-4;
 export const activeConversationAction=root=>root?.socialAction?.conversation?root.socialAction:
   root?.additionalSocial?.conversation?root.additionalSocial:null;
@@ -106,7 +109,8 @@ export function restoreConversation(raw){
       (raw.initialTopic===undefined&&topic!==raw.topic)||(!turns.length&&topic!==initial))return null;
     const previous=turns.at(-1),branch=act(turn.id).branch;
     if(branch&&branch!=='any'&&(!previous||turnTopic(previous.id)!==topic||(branch==='accepted')!==previous.accepted))return null;
-    turns.push({id:turn.id,accepted:turn.accepted});
+    if(parseReputationAct(turn.id)){if(typeof turn.reportName!=='string'||cleanName(turn.reportName)!==turn.reportName||!turn.reportName||typeof turn.reportIndirect!=='boolean')return null;turns.push({id:turn.id,accepted:turn.accepted,reportName:turn.reportName,reportIndirect:turn.reportIndirect});}
+    else turns.push({id:turn.id,accepted:turn.accepted});
   }
   if((raw.phase==='opening'&&(turns.length!==0||raw.initialTopic!==undefined))||
     (raw.phase==='response'&&(!turns.length||turnTopic(turns.at(-1).id)!==raw.topic))||
@@ -149,6 +153,7 @@ export function conversationOptions(session,root=null){
   ids=ids.filter(id=>!used.has(id));
   const previous=previousInTopic(session);
   if(action?.conversation===session)ids=[...contextDialogueOptions(root,action.initiator,action.partner,session.topic,previous,used,conversationActor),...ids];
+  if(action?.conversation===session&&session.topic==='gossip'&&previous?.accepted!==false&&!session.turns.some(t=>dialogueSemanticId(t.id)==='gossip.share'))ids=[...reputationReportChoices(root.socialGraph,action.initiator,action.partner,root.minutes).filter(id=>conversationActor(root,parseReputationAct(id).subject)),...ids];
   ids=ids.filter(id=>(!act(id).branch||act(id).branch==='any'||(previous&&(act(id).branch==='accepted')===previous.accepted))&&
     hasConversationEvidence(root,action?.initiator,action?.partner,act(id).evidence));
   if(previous){
@@ -159,7 +164,7 @@ export function conversationOptions(session,root=null){
     ids.sort((a,b)=>Number(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,b))-Number(Object.hasOwn(CONTEXT_DIALOGUE_ACTS,a))||(priority.includes(a)?priority.indexOf(a):99)-(priority.includes(b)?priority.indexOf(b):99));
   }
   const describe=id=>{
-    const a=act(id),minLevel=a.minLevel||0;
+    const rep=parseReputationAct(id),a=rep?reputationAct(id,reportName(root,rep.subject)):act(id),minLevel=a.minLevel||0;
     const skillLocked=tier(root,action?.initiator)<minLevel;
     const contextLocked=Boolean(previous&&!previous.accepted&&(['daily.tact','daily.inspire'].includes(id)||a.minLevel>=9));
     return {id,label:a.label,tone:a.tone,...(root?{minLevel,locked:skillLocked||contextLocked,
@@ -177,7 +182,8 @@ export function evaluateResponse(root,initiator,topic,id,partnerId=initiator==='
   if(!inTopic(topic,id)||initiator===partnerId||topic==='sports'&&!hasCompletedSportsResult(root))return null;
   const self=conversationActor(root,initiator),partner=conversationActor(root,partnerId);
   if(!self||!partner||!Number.isFinite(root?.minutes))return null;
-  const a=act(id);
+  const a=act(id),rep=parseReputationAct(id);
+  if(rep&&(!conversationActor(root,rep.subject)||!reputationReportEvidence(root.socialGraph,initiator,partnerId,id,root.minutes)||previous?.accepted===false))return null;
   if(!hasConversationEvidence(root,initiator,partnerId,a.evidence)||!contextDialogueAllowed(root,initiator,partnerId,id,previous,conversationActor))return null;
   const semantic=dialogueSemanticId(id);
   const reaction=evaluateSocialReaction({
@@ -203,7 +209,8 @@ export function chooseConversationTurn(root,id){
   if(!reaction)return null;
   const semantic=dialogueSemanticId(id);
   if(!c.turns.some(t=>dialogueSemanticId(t.id)===semantic))c.score+=contribution(id,reaction.accepted);
-  c.turns.push({id,accepted:reaction.accepted});
+  const rep=parseReputationAct(id),e=rep?reputationReportEvidence(root.socialGraph,s.initiator,s.partner,id,root.minutes):null;
+  c.turns.push({id,accepted:reaction.accepted,...(rep?{reportName:reportName(root,rep.subject),reportIndirect:!e?.direct}:{})});
   c.phase='response';
   // A spoken reply really happened now; a queued invitation does not.
   emitSocialReaction(root,{
@@ -226,7 +233,7 @@ export function conversationTranscript(c){
   const out=[{speaker:'initiator',line:CONVERSATION_TOPICS[c.initialTopic??c.topic].opener}];
   for(const t of c.turns){
     if(!inTopic(turnTopic(t.id),t.id)||typeof t.accepted!=='boolean')continue;
-    const a=act(t.id);
+    const a=parseReputationAct(t.id)?reputationAct(t.id,cleanName(t.reportName)||'Этот знакомый',t.reportIndirect===true):act(t.id);
     out.push({speaker:'initiator',line:a.line},{speaker:'partner',line:t.accepted?a.yes:a.no});
   }
   return out;

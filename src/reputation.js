@@ -1,5 +1,5 @@
 /** LS14: sparse directional factual impressions, owned by the native social graph.
- * No relationship mutation, autonomy, public gossip, or historical backfill.
+ * No relationship mutation, autonomy, public broadcast, or historical backfill.
  * v1 optional field; rows carry canonical origin receipt identity and game time.
  */
 export const REPUTATION_TTL=30*1440;
@@ -38,10 +38,11 @@ function trim(store,now){
 }
 function insert(store,viewer,subject,row){
  const k=key(viewer,subject),rows=store.byPair[k]??[];
- if(rows.some(r=>r[0]===row[0]))return false;
+ const previous=rows.find(r=>r[0]===row[0]);
+ if(previous&&!(previous.length>3&&row.length===3))return false;
  // Repeated same behavior on a single game day is evidence, not a way to farm reputation.
- if(rows.some(r=>r[2]===row[2]&&Math.floor(r[1]/1440)===Math.floor(row[1]/1440)))return false;
- store.byPair[k]=[...rows,row].sort(compare).slice(-REPUTATION_PAIR_LIMIT);return true;
+ if(rows.some(r=>r[0]!==row[0]&&r.length===row.length&&r[2]===row[2]&&Math.floor(r[1]/1440)===Math.floor(row[1]/1440)))return false;
+ store.byPair[k]=[...rows.filter(r=>r[0]!==row[0]),row].sort(compare).slice(-REPUTATION_PAIR_LIMIT);return true;
 }
 export function recordReputationReceipt(graph,receipt){
  if(!receipt||!own(kinds,receipt.type)||!time(receipt.at)||!Number.isSafeInteger(receipt.seq)||receipt.seq<1||receipt.seq>=graph?.nextSeq)return false;
@@ -76,15 +77,80 @@ export function restoreReputation(graph,raw,now=null,allowed=null){
    insert(store,a,b,[...row]);
   }
  }
+ // Second pass: reports carry original witness, immediate teller and delivery receipt.
+ // No reconstruction from conversations in old saves.
+ scanned=0;
+ for(const [k,rows] of Object.entries(raw.byPair)){
+  if(scanned++>=REPUTATION_GLOBAL_LIMIT*2)break;
+  const ids=decode(k);if(!ids||!ids.every(id=>people.has(id))||!Array.isArray(rows))continue;
+  const [a,b]=ids;
+  for(const row of rows.slice(-REPUTATION_PAIR_LIMIT*2)){
+   if(!Array.isArray(row)||row.length!==7||!Number.isSafeInteger(row[0])||row[0]<1||row[0]>=graph.nextSeq||!active(row,actualNow)||!own(kinds,row[2]))continue;
+   const [origin,at,kind,witness,source,via,reportedAt]=row;
+   if(!people.has(witness)||!people.has(source)||witness===b||witness===a||source===b||source===a||!Number.isSafeInteger(via)||via<=origin||via>=graph.nextSeq||!time(reportedAt)||reportedAt<at||reportedAt>actualNow)continue;
+   const op=pair(graph,witness,b),dp=pair(graph,a,source);
+   const proof=(p,seq,when,match)=>{if(!p||!time(p.metAt)||!time(p.lastAt)||when<p.metAt||when>p.lastAt)return false;const live=retained.get(seq);return live?match(live):p.events.length===32&&seq<p.events[0].seq&&when<=p.events[0].at;};
+   if(!proof(op,origin,at,e=>same(e,row,witness,b))||!proof(dp,via,reportedAt,e=>e.actorId===source&&e.targetId===a&&e.at===reportedAt&&['conversation.talk','conversation.argue'].includes(e.type)))continue;
+   insert(store,a,b,[...row]);
+  }
+ }
  trim(store,actualNow);return Object.keys(store.byPair).length?store:null;
 }
 export function reputationEvidence(graph,viewer,subject,now){
  if(viewer===subject||!graph?.persons?.includes(viewer)||!graph.persons.includes(subject)||!time(now))return [];
- return (graph.reputation?.byPair?.[key(viewer,subject)]??[]).filter(r=>active(r,now)).map(r=>({origin:r[0],at:r[1],kind:r[2],dimension:kinds[r[2]].dimension,sign:kinds[r[2]].sign,source:subject,direct:true}));
+ return (graph.reputation?.byPair?.[key(viewer,subject)]??[]).filter(r=>active(r,now)).map(r=>({origin:r[0],at:r[1],kind:r[2],dimension:kinds[r[2]].dimension,sign:kinds[r[2]].sign,source:r.length===3?subject:r[4],witness:r.length===3?viewer:r[3],direct:r.length===3,reportedAt:r.length===3?r[1]:r[6]}));
 }
 export function reputationContext(graph,viewer,subject,now){
  const evidence=reputationEvidence(graph,viewer,subject,now),dimensions={};
- for(const e of evidence){const d=dimensions[e.dimension]??{count:0,weight:0};d.count++;d.weight+=e.sign*2**(-(now-e.at)/REPUTATION_HALF_LIFE);dimensions[e.dimension]=d;}
- for(const d of Object.values(dimensions))d.weight=Math.max(-3,Math.min(3,d.weight));
+ for(const e of evidence){const d=dimensions[e.dimension]??{count:0,directCount:0,directWeight:0,reportedWeight:0,weight:0};d.count++;const w=e.sign*2**(-(now-e.at)/REPUTATION_HALF_LIFE);if(e.direct){d.directCount++;d.directWeight+=w;}else d.reportedWeight+=w*.35;dimensions[e.dimension]=d;}
+ for(const d of Object.values(dimensions)){d.directWeight=Math.max(-3,Math.min(3,d.directWeight));d.reportedWeight=Math.max(-1,Math.min(1,d.reportedWeight));d.weight=d.directCount?d.directWeight:d.reportedWeight;}
  return {known:evidence.length>0,dimensions,evidence};
+}
+
+const reportId=(subject,e)=>'gossip.rep.'+subject+'.'+e.origin+'.'+e.kind;
+export function parseReputationAct(id){
+ const m=typeof id==='string'&&/^gossip\.rep\.([a-zA-Z][a-zA-Z0-9_-]{0,47})\.([1-9][0-9]{0,8})\.(gift\.accepted|rival\.truce|rival\.taunt|argue)$/.exec(id);
+ return m?{subject:m[1],origin:Number(m[2]),kind:m[3]}:null;
+}
+export function reputationReportEvidence(graph,speaker,listener,id,now){
+ const p=parseReputationAct(id);if(!p||speaker===listener||p.subject===speaker||p.subject===listener||!graph?.persons?.includes(listener)||!graph.persons.includes(speaker))return null;
+ const familiar=pair(graph,listener,p.subject);
+ if(!time(familiar?.metAt)||familiar.metAt>now)return null;
+ const e=reputationEvidence(graph,speaker,p.subject,now).find(e=>e.origin===p.origin&&e.kind===p.kind);
+ if(!e||e.witness===listener||reputationEvidence(graph,listener,p.subject,now).some(x=>x.origin===e.origin))return null;
+ return {...e,subject:p.subject};
+}
+export function reputationReportChoices(graph,speaker,listener,now){
+ if(!graph?.reputation?.byPair)return [];
+ const out=[];
+ for(const k of Object.keys(graph.reputation.byPair)){
+  const ids=decode(k);if(!ids||ids[0]!==speaker)continue;
+  for(const e of reputationEvidence(graph,speaker,ids[1],now)){
+   const id=reportId(ids[1],e);if(reputationReportEvidence(graph,speaker,listener,id,now))out.push({id,at:e.at});
+  }
+ }
+ return out.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).slice(0,4).map(x=>x.id);
+}
+const phrases=Object.freeze({
+ 'gift.accepted':'подарил подарок, который был принят',
+ 'rival.truce':'предложил примирение, и оно состоялось',
+ 'rival.taunt':'насмехался над собеседником',
+ 'argue':'вступил в спор'
+});
+export function reputationAct(id,name='Этот знакомый',indirect=false){
+ const p=parseReputationAct(id);if(!p)return null;
+ return {label:'Рассказать о поступке: '+name+' — '+phrases[p.kind],line:(indirect?'Мне рассказывали, что ':'По собственному опыту знаю: ')+name+' '+phrases[p.kind]+'.',yes:'Спасибо, учту. Но лучше составлю собственное мнение.',no:'Я не хочу обсуждать чужие поступки.',tone:'neutral',weight:2,minLevel:0,branch:'any'};
+}
+// Only accepted, explicitly selected report acts in a committed native conversation.
+// The caller passes the credited turns from the existing settlement path.
+export function settleReputationReports(graph,receipt,turns){
+ if(!receipt||!['conversation.talk','conversation.argue'].includes(receipt.type)||!pair(graph,receipt.actorId,receipt.targetId)?.events.some(e=>e.seq===receipt.seq&&e.at===receipt.at&&e.type===receipt.type&&e.actorId===receipt.actorId&&e.targetId===receipt.targetId))return false;
+ let changed=false;
+ for(const t of turns??[]){
+  if(t?.accepted!==true)continue;
+  const e=reputationReportEvidence(graph,receipt.actorId,receipt.targetId,t.id,receipt.at);if(!e)continue;
+  const store=graph.reputation, row=[e.origin,e.at,e.kind,e.witness,receipt.actorId,receipt.seq,receipt.at];
+  if(insert(store,receipt.targetId,e.subject,row)){trim(store,receipt.at);changed=true;}
+ }
+ return changed;
 }
