@@ -87,6 +87,8 @@ export function artAdmissionQuote(root,id,mode,contentId){
 /** Called only after canonical walking admission succeeds. Never charge for
  * mere queue insertion; caller rolls back admission if this projection fails. */
 export function projectArtAdmission(root,id,mode,expectedPrice){
+ // Historical CAS free practice is a physical session without a market receipt.
+ if(extraId(id)&&mode==='practice')return reject('practice-no-market-receipt');
  const x=state(root,id);if(!x)return reject('invalid-market');
  const s=activeSession(x.person,id,'walking');
  if(!s||x.person.action?.id!=='paint'||x.person.action.targetInstanceId!==s.targetInstanceId||

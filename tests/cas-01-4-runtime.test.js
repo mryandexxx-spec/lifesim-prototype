@@ -537,15 +537,19 @@ test('LP03 C4 both extra IDs complete free real practice, exact XP, reload and n
    tickHousehold(root,5);assert.equal(actor.skills.xpById.painting,40.5);
  }
 });
-test('LP03 C4 liked drawing selects free practice only with valid enabled market, paid modes forbidden',()=>{
+test('LP03 C4 autonomy selects free practice only, paid modes are explicit manual actions',()=>{
  for(const market of [false,true]){
    const {root,target}=practiceFixture({market}),id='resident_3',a=getActor(root,id);
    root.minutes=8*60;root.autonomy.enabled=true;a.autonomy.enabled=true;a.autonomy.nextAt=0;
    Object.assign(a.needs,{energy:90,hunger:90,bladder:90,hygiene:90,social:90,fun:65});
    a.mind.mood.value=80;a.mind.wish=null;a.personality=createProfile(['habits.neat','coordination.agile'],{likes:['drawing'],dislikes:[]});
-   assert.equal(artAdmissionQuote(root,id,'speculative',PAINT_CONTENT_IDS[0]).ok,false);
-   assert.equal(artAdmissionQuote(root,id,'commission',PAINT_CONTENT_IDS[0]).ok,false);
+   assert.equal(artAdmissionQuote(root,id,'speculative',PAINT_CONTENT_IDS[0]).ok,market);
+   assert.equal(artAdmissionQuote(root,id,'commission',PAINT_CONTENT_IDS[0]).ok,market);
+   const wallet=root.shop.credits,history=clone(root.financialHistory),beforeMarket=clone(root.artMarket??null);
    assert.equal(startAdditionalResidentAutonomy(root,id),market);
+   assert.equal(root.shop.credits,wallet);
+   assert.deepEqual(root.financialHistory,history);
+   assert.deepEqual(root.artMarket??null,beforeMarket);
    if(market){
      assert.equal(a.action.activityId,PAINT_ACTIVITY_ID);assert.equal(a.action.paintMode,'practice');
      assert.equal(projectArtAdmission(root,id,'practice',0).ok,false);
