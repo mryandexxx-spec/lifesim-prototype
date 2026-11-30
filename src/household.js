@@ -1032,9 +1032,11 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   // Preserve the actual verified TV-use window BEFORE the simulation action
   // expires during this tick. A score itself never grants an unobserved reward.
   const previousSportMinute=root.minutes;
-  const sportsViewing=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
-    const act=getActor(root,id)?.action;
-    return [id,act?.id==='tv'&&act.phase==='using'&&!act.tvTalk
+  const sportsViewing=Object.fromEntries(residentIdsForSimulation(root).map(id=>{
+    const actor=getActor(root,id),act=actor?.action;
+    const goal=act?.id==='tv'&&furnitureActionApproach(root.world,act.watchSeatInstanceId?'sofa':'tv',act.watchSeatInstanceId||act.targetInstanceId);
+    const verified=HOUSEHOLD_IDS.includes(id)||Boolean(goal&&Math.hypot(actor.position.x-goal.x,actor.position.z-goal.z)<=.4&&!residentUnavailableForHome(root,id)&&resolveActionFurniture(root.world,'tv',act.targetInstanceId));
+    return [id,verified&&act?.id==='tv'&&act.phase==='using'&&!act.tvTalk
       ?Math.max(0,(ACTIONS.tv?.duration||36)-(act.elapsed||0)):0];
   }));
   const other=root.otherSim;
@@ -1438,7 +1440,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
     for(const matchId of sportsCompleted){
       const match=fixtureById.get(matchId);
       if(!match)continue;
-      for(const id of HOUSEHOLD_IDS){
+      for(const id of residentIdsForSimulation(root)){
         const watching=sportsViewing[id];
         if(watching>0&&match.end>previousSportMinute&&
           match.end<=previousSportMinute+Math.min(minutes,watching))
