@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('A5 G2 transport reuses native action, actual furniture and existing shared controller',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs\?mob=2c'\)/);
+ assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs\?mob=2d'\)/);
  assert.match(s,/action\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)\?action\.targetInstanceId:null/);
  assert.match(s,/diningStage==='eating'\?action\.diningSeatInstanceId:null/);
  assert.match(s,/makeSofaSeat\(target\)/);
