@@ -194,6 +194,7 @@ export function proposeAutonomousSocial({
     if(Math.min(recipient.needs.energy,recipient.needs.hunger,
       recipient.needs.hygiene,
       finite(recipient.needs.bladder)?recipient.needs.bladder:75)<48)continue;
+    if(pair.communication?.space?.[targetId]||pair.communication?.agreement)continue;
     const latest=safeEvent(pair,minutes);
     const severe=latest&&(conflict.has(latest.type)||refusals.has(latest.type));
     // A remorseful initiator may make one gentle repair approach after the
