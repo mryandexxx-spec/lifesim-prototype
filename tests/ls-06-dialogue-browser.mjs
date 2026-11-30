@@ -14,7 +14,7 @@ import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(process.env.LS06_EXPECTED_SHA)assert.equal(sha,process.env.LS06_EXPECTED_SHA);
 const out='artifacts/ls06-dialogue';mkdirSync(out,{recursive:true});
-const report={sha,engine:'webkit',physicalIPhone:false,cases:[]};
+const report={sha,engine:'webkit',physicalIPhone:false,cases:[],relationships:[]};
 const flush=()=>writeFileSync(out+'/report.json',JSON.stringify(report,null,2)+'\n');
 const session=r=>(r.socialAction||r.additionalSocial)?.conversation;
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -85,5 +85,65 @@ try{
    await page.screenshot({path:out+'/'+width+'x'+height+'.png'});row.status='PASS';flush();
   }catch(e){row.status='FAIL';row.error=String(e);flush();throw e;}finally{await ctx.close();}
  }
- console.log('LS06 real WebKit touch PASS: '+JSON.stringify(report));
+
+ // LS07 qualification shares the already-reviewed WebKit job, server and engine.
+ for(const [width,height,extra] of [[390,844,false],[320,568,true]]){
+  const row={width,height,extra,status:'OPEN',steps:[],errors:[]};report.relationships.push(row);flush();
+  let seed=newHousehold('2026-11-30');seed.calendar.anchorConfirmed=true;
+  const ids=extra?['alex','mira','resident_3','resident_4']:['alex','mira'];
+  if(extra){
+   const make=id=>({id,identity:{firstName:id==='resident_3'?'Вера':'Илья',lastName:'Тест',lifeStage:'adult'},actor:newGame()});
+   seed.population={schema:1,nextResidentSerial:5,residentsById:{resident_3:make('resident_3'),resident_4:make('resident_4')},linksByResident:Object.fromEntries(ids.map((id,i)=>[id,{familyId:'family_'+(i+1),dwellingId:'dwelling_1'}])),kinship:[]};
+   seed=loadHousehold(clone(seed));
+  }
+  setHouseholdAutonomy(seed,false);
+  const a=extra?'resident_3':'alex',b=extra?'resident_4':'mira',seq=seed.socialGraph.nextSeq;
+  const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
+  try{
+   await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
+   const page=await ctx.newPage();page.on('pageerror',e=>row.errors.push(e.message));page.on('crash',()=>row.errors.push('renderer crash'));
+   const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+   const panel=page.locator('#social-menu-panel');
+   const url='http://127.0.0.1:8765/?furniture=qa&garden-start-paused=1';
+   const ready=async()=>page.locator('#loading').waitFor({state:'hidden',timeout:85000});
+   const tap=async(el)=>{await el.scrollIntoViewIfNeeded();await el.tap({timeout:15000});};
+   const open=async()=>{
+    if(extra){await tap(page.locator('#pick-resident_3'));await tap(page.locator('#cas-resident-details').getByRole('button',{name:'Отношения · доступно',exact:true}));}
+    else{await tap(page.locator('#mind-toggle'));await tap(page.locator('#mind-relationship-card-btn'));}
+    await panel.waitFor({state:'visible',timeout:10000});
+   };
+   await page.goto(url,{waitUntil:'domcontentloaded'});await ready();await open();
+   const peer=panel.getByLabel('С кем отношения');
+   assert.equal(await peer.locator('option').count(),ids.length-1);
+   await peer.selectOption(b);assert.equal(await peer.inputValue(),b);
+   assert.match(await panel.locator('.ls07-pair-card').textContent(),/Дружба/);
+   assert.match(await panel.locator('.ls07-pair-card').textContent(),/Романтика/);
+   const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));
+   assert.ok(dims.w<=dims.vw+1&&dims.h<=dims.vh+1,JSON.stringify(dims));
+   await page.screenshot({path:out+'/ls07-'+width+'x'+height+'.png'});
+   const group=panel.locator('details[data-ls07-group="Беседа"]');
+   await tap(group.locator('summary'));
+   const option=group.getByRole('button',{name:'Работа и карьера',exact:true});
+   await tap(option);
+   let confirm=panel.locator('[data-ux05-confirm]');
+   assert.match(await confirm.textContent(),extra?/Вера.*Илья/:/Алекс.*Мира/);
+   await tap(confirm.getByRole('button',{name:'Отмена',exact:true}));
+   assert.equal(await panel.locator('[data-ux05-confirm]').count(),0);
+   assert.equal((await state()).socialGraph.nextSeq,seq);
+   assert.equal((await state()).actionQueues.byResident[a].length,0);
+   assert.equal(await group.getAttribute('open'),'');
+   await tap(option);confirm=panel.locator('[data-ux05-confirm]');
+   await tap(confirm.getByRole('button',{name:'В очередь',exact:true}));
+   const queued=await state();
+   assert.ok(queued.actionQueues.byResident[a].some(t=>t.type==='conversation'&&t.targetId===b&&t.topicId==='career'),'native FIFO correct pair');
+   assert.equal(queued.socialGraph.nextSeq,seq,'queue is not a social receipt');
+   await page.reload({waitUntil:'domcontentloaded'});await ready();
+   const restored=await state();
+   assert.ok(restored.actionQueues.byResident[a].some(t=>t.type==='conversation'&&t.targetId===b&&t.topicId==='career'),'queue survives reload');
+   assert.equal(restored.socialGraph.nextSeq,seq);
+   assert.deepEqual(row.errors,[]);row.steps.push('open common card, select peer, bounded viewport, real tap cancel and confirm, native FIFO and reload');
+   row.status='PASS';flush();
+  }catch(e){row.status='FAIL';row.error=String(e);flush();throw e;}finally{await ctx.close();}
+ }
+ console.log('LS06/LS07 real WebKit touch PASS: '+JSON.stringify(report));
 }finally{await browser.close();}
