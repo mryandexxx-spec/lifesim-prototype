@@ -156,6 +156,43 @@ const NEGATIVE=new Set(['argue','conversation.argue','gift.refused','leisure.ref
   'romance.evening.refused','romance.jealousy']);
 const TYPES=new Set([...POSITIVE,...NEGATIVE,'introduced']);
 const positive=type=>POSITIVE.has(type);
+// Declining a proposal is not evidence that either person is unreliable.
+// A hurtful joke remains a separate adverse event, not an ordinary invitation.
+const neutralTrust=type=>(type.endsWith('.refused')&&type!=='friend.tease.refused')||
+  ['sports.disagree','romance.breakup','romance.divorce'].includes(type);
+const trustCategory=type=>['talk','conversation.talk','acquaint.chat','sports.discuss'].includes(type)?'conversation':
+  ['romance.flirt','romance.confess','romance.tender','romance.hug','romance.kiss','romance.intimacy'].includes(type)?'affection':
+  ['romance.date','romance.propose','romance.marry'].includes(type)?'commitment':
+  ['rival.truce','romance.repair'].includes(type)?'repair':type;
+const creditCategories=new Set([...POSITIVE].map(trustCategory));
+function restoreTrustCredit(raw,lastAt){
+  const out={};
+  if(!record(raw)||!safeAt(lastAt))return out;
+  const day=Math.floor(lastAt/DAY);
+  for(const key of creditCategories)if(Object.hasOwn(raw,key)&&raw[key]===day)out[key]=day;
+  return out;
+}
+function settleDirectedTrust(pair,event,before){
+  const type=event.type,day=Math.floor(event.at/DAY);
+  const delta=weights[type]?.trust??0;
+  let credit=delta;
+  if(neutralTrust(type))credit=0;
+  if(credit>0){
+    const category=trustCategory(type);
+    const previous=restoreTrustCredit(pair.trustCredit,event.at);
+    if(previous[category]===day)credit=0;
+    else previous[category]=day;
+    pair.trustCredit=previous;
+  }
+  for(const id of pair.ids){
+    let amount=credit;
+    // The target of a conflict is hurt more than the initiator.
+    if(credit<0&&id===event.actorId)amount=Math.ceil(credit*.6);
+    // An unresolved wound cannot be erased by one pleasant interaction.
+    if(amount>0&&episodeAppraisal(pair,id,event.at).unresolved)amount=Math.min(amount,2);
+    pair.views[id].trust=clamp(before[id]+amount,0,100);
+  }
+}
 const weights={
   'phone.call':{friendship:1,trust:0,tension:0},
   'sports.discuss':{friendship:1,trust:1,tension:0},
@@ -276,7 +313,7 @@ function restoreDialogueRecent(raw,lastAt,maxSeq){
   }
   return out;
 }
-export function applySocialEvent(graph,event,{observedViews=null}={}){
+export function applySocialEvent(graph,event,{observedViews=null,settleTrust=false}={}){
   // Jealousy is derived, never directly issued or queue-spawned.
   if(event?.type==='romance.jealousy')return null;
   if(!record(event)||!TYPES.has(event.type)||!safeAt(event.at)||
@@ -310,6 +347,7 @@ export function applySocialEvent(graph,event,{observedViews=null}={}){
   if(typeof event.token==='string'&&pair.events.some(e=>e.token===event.token))
     return null;
   const [a,b]=pair.ids;
+  const trustBefore={[a]:pair.views[a].trust,[b]:pair.views[b].trust};
   if(observedViews){
     if(!observePairViews(graph,a,b,observedViews))return null;
   }else if(event.type!=='introduced'){
@@ -317,10 +355,11 @@ export function applySocialEvent(graph,event,{observedViews=null}={}){
     for(const id of [a,b])for(const axis of ['friendship','trust','tension'])
       pair.views[id][axis]=clamp(pair.views[id][axis]+delta[axis],0,100);
   }
+  if(!observedViews||settleTrust)settleDirectedTrust(pair,event,trustBefore);
   // Counters rate-limit identical action categories on one game day.
   const day=Math.floor(event.at/DAY);
   const countKey=event.type+':'+day;
-  const substantive=event.type!=='introduced'&&!pair.counted.includes(countKey);
+  const substantive=event.type!=='introduced'&&(!neutralTrust(event.type)||positive(event.type))&&!pair.counted.includes(countKey);
   if(substantive){
     pair.counted.push(countKey);
     pair.counted=pair.counted.slice(-32);
@@ -579,6 +618,8 @@ export function restoreSocialGraph(raw,personIds=[],legacyPair=null){
             e.causeSeq>0&&e.causeSeq<graph.nextSeq?{causeSeq:e.causeSeq}:{}),
           ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{})})):[];
       p.lastAt=safeAt(entry.lastAt)?entry.lastAt:null;
+      const trustCredit=restoreTrustCredit(entry.trustCredit,p.lastAt);
+      if(Object.keys(trustCredit).length)p.trustCredit=trustCredit;
       const dialogueRecent=restoreDialogueRecent(entry.dialogueRecent,p.lastAt,graph.nextSeq);
       if(Object.keys(dialogueRecent).length)p.dialogueRecent=dialogueRecent;
       p.episodes=restorePairEpisodes(entry.episodes,pairIds,graph.nextSeq,
