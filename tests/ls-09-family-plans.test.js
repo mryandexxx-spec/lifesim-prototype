@@ -65,14 +65,15 @@ test('C2 ordinary native social completions create tradition evidence without pl
 });
 
 import {diningSeatApproach} from '../src/dining.js';
-import {residentIdsForSimulation,tickAdditionalResidents} from '../src/resident-activity-runtime.js';
+import {residentIdsForSimulation,tickAdditionalResidents,validAdditionalAction,residentCollisionFree} from '../src/resident-activity-runtime.js';
 const mealTable='shop-dining-ls09';
 function diningHome(n){
  const r=realHousehold(n),all=residentIdsForSimulation(r);assert.equal(all.length,n);
  r.world.furniture.instances.push({instanceId:mealTable,prefabId:'diningtable',itemDefinitionId:'diningtable.farm',x:8,z:0,yaw:0,location:'home'});
  const points=[[-.95,2.25,0],[.95,-2.25,180],[.95,2.25,0],[-.95,-2.25,180]];
  for(let i=0;i<n;i++){const [x,z,yaw]=points[i],seat='shop-chair-ls09-'+i;r.world.furniture.instances.push({instanceId:seat,prefabId:'chair',itemDefinitionId:'chair.loft',x:8+x,z,yaw,location:'home'});}
- for(let i=0;i<n;i++){const actor=getActor(r,all[i]),seat='shop-chair-ls09-'+i,point=diningSeatApproach(r.world,mealTable,seat);assert.ok(point,'physical seat '+seat);actor.position={x:point.x,z:point.z};actor.action={id:'dining',phase:'using',elapsed:0,automatic:false,targetInstanceId:mealTable,diningSeatInstanceId:seat,diningStage:'eating',portionTaken:false};}
+ for(let i=0;i<n;i++){const actor=getActor(r,all[i]),seat='shop-chair-ls09-'+i,point=diningSeatApproach(r.world,mealTable,seat);assert.ok(point,'physical seat '+seat);actor.position={x:point.x,z:point.z};actor.action={id:'dining',phase:'using',elapsed:0,automatic:false,targetInstanceId:mealTable,diningSeatInstanceId:seat,diningStage:'eating'};assert.ok(validAdditionalAction(actor.action),'native dining shape '+all[i]);}
+ for(const id of all)assert.ok(residentCollisionFree(r,id,getActor(r,id).position),'separate physical chair '+id);
  return {r,all};
 }
 for(const n of [2,3,4])test('C2B real overlapping dining ticks '+n+' residents, full plan proof',()=>{
