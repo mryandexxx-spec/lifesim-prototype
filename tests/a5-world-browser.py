@@ -160,12 +160,29 @@ async def main():
      await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)
      await page.wait_for_function("(x)=>{const r=window.__A5World?.stats().find(r=>r.id===x.id),p=window.__A5World?.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=150000)
     await page.screenshot(path=str(out/('world-motion-care-'+kind+'.png')))
+    await page.locator('#pick-'+m['dancer']).tap()
+    await page.locator('#cas-resident-details').get_by_role('button',name='Прервать',exact=True).tap()
+    await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
+    if kind!='bed':
+     assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(id)=>{const r=__A5World.stats().find(r=>r.id===id),p=__A5World.carePrivacy(id);return r.visible&&!r.fallback&&!p.shower&&!p.toilet&&p.node&&!p.tagHidden&&r.mode!=='special:bed'}",arg=m['dancer'],timeout=15000)
+    await page.wait_for_timeout(350)
+    restored=await stat();root=await page.evaluate("()=>__A5World.snapshot()")
+    expected=root['population']['residentsById'][m['dancer']]['actor']['position']
+    assert abs(restored['position'][0]-expected['x'])<.02 and abs(restored['position'][2]-expected['z'])<.02,'exit returns to authoritative position'
+    await page.screenshot(path=str(out/('world-motion-care-exit-'+kind+'.png')))
     await ctx.close()
    # Remaining native actions: actual configured rigs, native phase clocks,
    # independent bones, paused stability and visible non-root motion.
    for name,saved in m['finalStages'].items():
     kind='garden' if name.startswith('garden-') else name
     ctx,page=await fresh(saved,small=True);await rows(page,2)
+    if kind=='intimacy':
+     await page.wait_for_function("()=>document.querySelector('#intimacy-veil').classList.contains('visible')",timeout=30000)
+     await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+     assert await page.locator('#intimacy-veil').evaluate("e=>e.classList.contains('visible')")
+     await page.screenshot(path=str(out/'world-motion-final-intimacy.png'));await ctx.close();continue
     if kind=='evening':
      await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.mode==='Toyxyz_Idle_talking')",arg=m['dancer'],timeout=30000)
     else:

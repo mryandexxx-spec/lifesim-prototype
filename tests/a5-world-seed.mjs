@@ -169,10 +169,13 @@ check(movement,'no native reachable move fixture');
   check(enqueueAction(x.actionQueues,dancer,{type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0],targetInstanceId:easel.instanceId,paintMode:'practice',paintExpectedPrice:0}),'paint queue');
   for(let i=0;i<100;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>3)break;}
   check(a5WorldMotion(x,dancer,a)?.special?.kind==='paint','native painting '+JSON.stringify({action:a.action,queue:x.actionQueues.byResident[dancer],event:a.event,session:a.activitySession}));finalStages.paint=copy(x);
-  for(const kind of ['hug','kiss','evening']){
+  for(const kind of ['hug','kiss','evening','intimacy']){
    x=warmCouple(loadHousehold(copy(world)),dancer,speaker);
    check(queueAddressedSocial(x,dancer,speaker,'romance.'+kind),'native physical queue '+kind);
-   tickHousehold(x,.1);tickHousehold(x,6);
+   tickHousehold(x,.1);
+   if(kind==='intimacy')for(let i=0;i<900&&x.additionalSocial?.phase==='walking';i++)tickHousehold(x,.05);
+   check(x.additionalSocial?.phase==='using','native physical arrival '+kind);
+   tickHousehold(x,6);
    check(x.additionalSocial?.consent===true,'native physical consent '+kind);finalStages[kind]=copy(x);
   }
   for(const kind of ['inspect','harvest','replant','admire','talk']){
