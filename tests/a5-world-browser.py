@@ -50,7 +50,23 @@ async def main():
     assert id in root['socialGraph']['persons'] and id in root['careerSystem']['byResident'] and id in root['actionQueues']['byResident']
     assert next(r for r in actual if r['id']==id)['recipe']==profile['appearance']
     await budget(page,str(i+3)+'-residents-admitted')
-    await page.locator('#pick-'+id).tap();await page.screenshot(path=str(out/('admitted-'+id+'.png')))
+    await page.locator('#pick-'+id).tap()
+    # Real per-resident DOM: no visible name, same original SVG, own mood
+    # rather than the selected HUD actor's tone, even after selection changes.
+    await page.wait_for_function("""async (ids)=>{
+      const {moodTone}=await import('/src/mood-presentation.js');
+      const root=__A5World.snapshot(),original=document.querySelector('#mood-orbit svg');
+      const tags=[...document.querySelectorAll('.cas-scene-tag')];
+      return tags.length===ids.length&&ids.every(id=>{
+        const tag=tags.find(t=>t.dataset.residentId===id),actor=root.population.residentsById[id].actor;
+        const tone=moodTone(actor.mind.mood.value);
+        return tag?.classList.contains('mood-orbit')&&tag.textContent.trim()===''&&
+          tag.querySelector('svg')?.isEqualNode(original)&&tag.dataset.mood===tone.id&&
+          tag.style.getPropertyValue('--mood-tone')===tone.color&&
+          tag.getAttribute('aria-label').includes(root.population.residentsById[id].identity.firstName);
+      });
+    }""",arg=seed['ids'][:i+1])
+    await page.screenshot(path=str(out/('admitted-'+id+'.png')))
     assert await page.locator('#cas-resident-details').is_hidden()
     await page.locator('#mind-toggle').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
     await page.locator('#cas-details-close').tap();await page.locator('#cas-resident-details').wait_for(state='hidden');await page.wait_for_timeout(500);assert await page.locator('#cas-resident-details').is_hidden()
@@ -211,7 +227,7 @@ async def main():
     await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
     if kind!='bed':
      assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
-    # Name labels are camera-clipped independently of privacy. Put the real
+    # Mood markers are camera-clipped independently of privacy. Put the real
     # actor's approach in view before requiring its post-exit visible label.
     assert await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
     await page.locator('#pause-btn').tap()

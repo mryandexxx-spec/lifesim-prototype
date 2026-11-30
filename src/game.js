@@ -177,7 +177,7 @@ import {getPerspective,latestSentiments} from './social-perspective.js';
 import {visibleEmotions} from './emotion-engine.js';
 import {consumeSocialReactions,clearSocialReactions} from './social-feedback.js';
 import {createReactionBadges} from './reaction-badges.js';
-import {needPresentation,moodPresentation,moodOrbitPoint} from './mood-presentation.js';
+import {needPresentation,moodPresentation,moodTone,moodOrbitPoint} from './mood-presentation.js';
 import {moodActionPolicy} from './mood-action-policy.js';
 import {traitLabels,interestLabels} from './trait-catalog.js';
 import { createCharacterRig,applyShowerAppearance } from './characters.js';
@@ -5057,9 +5057,10 @@ function boot() {
         ball('CAS head '+id,0,1.67,0,.43,.43,.43,M.skin,node);
         box('CAS legs '+id,0,.41,0,.34,.72,.30,M.trousers,node);
         casFigures.set(id,node);
-        const tag=document.createElement('button');tag.type='button';tag.className='cas-scene-tag';
-        tag.textContent=residentDisplayName(game,id);
-        tag.setAttribute('aria-label','Взаимодействовать с '+tag.textContent+' в 3D-сцене');
+        const tag=document.createElement('button');tag.type='button';tag.className='cas-scene-tag mood-orbit';
+        tag.dataset.residentId=id;
+        tag.append($('mood-orbit').querySelector('svg').cloneNode(true));
+        tag.setAttribute('aria-label','Взаимодействовать с '+residentDisplayName(game,id)+' в 3D-сцене');
         tag.addEventListener('click',()=>{if(activeHudResident()===id)return;openRelationshipCard(id);});
         casSceneTags.append(tag);casTags.set(id,tag);
       }
@@ -5084,6 +5085,12 @@ function boot() {
         node.setLocalEulerAngles(motion?.care?.pose?.pitch??swimFrame?.pitch??0,motion?.care?.pose?.yaw??swimFrame?.yaw??frame?.spineTwist??0,motion?.care?.pose?.roll??frame?.torsoRoll??0);
       }
       const tag=casTags.get(id);
+      // The visible glyph uses this actor's mood, never the active HUD actor.
+      const tone=moodTone(actor?.mind?.mood?.value);
+      if(tag.dataset.mood!==tone.id){
+        tag.dataset.mood=tone.id;
+        tag.style.setProperty('--mood-tone',tone.color);
+      }
       tag.hidden=!node.enabled;
       if(a5World){
         const action=actor?.action||addressedTvVisualAction(id);
@@ -11260,9 +11267,10 @@ function boot() {
       if(pos){moodOrbit.style.left=pos.x+'px';moodOrbit.style.top=pos.y+'px';}
     }
     for(const [id,tag] of casTags){
-      const pose=residentScenePose(game,id);
-      if(!pose||casCareFrames.get(id)?.private||buildMode||furnishMode||outdoorMode){tag.hidden=true;continue;}
-      const point=new pc.Vec3(pose.x,2.15,pose.z);
+      const node=casFigures.get(id);
+      if(!node?.enabled||!workPresenceView(residentWorkPhase(game,id)).overlayVisible||casCareFrames.get(id)?.private||buildMode||furnishMode||outdoorMode){tag.hidden=true;continue;}
+      const p=node.getPosition();
+      const point=new pc.Vec3(p.x,p.y+2.15,p.z);
       const pos=camera.camera.worldToScreen(point);
       const behind=camera.camera.viewMatrix.transformPoint(point).z>=0;
       const visible=!behind&&pos.x>=25&&pos.x<=canvas.clientWidth-25&&
