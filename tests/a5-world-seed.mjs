@@ -11,6 +11,8 @@ import {enqueueAction} from '../src/action-queue.js';
 import {d2Seed} from './lp-03-d2-fixture.mjs';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
+import {BED_SLOTS} from '../src/bed-layout.js';
+import {furniturePoint} from '../src/furniture-transform.js';
 import {musicListeningSpots} from '../src/music-listening.js';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID} from '../src/hobby-reading.js';
 import {queueAddressedSocial} from '../src/resident-social-runtime.js';
@@ -142,6 +144,21 @@ check(movement,'no native reachable move fixture');
   const grill=x.world.outdoors.features.find(o=>o.itemId==='garden.grill').instanceId;at(x,grillApproach(x.world,grill));
   check(enqueueAction(x.actionQueues,dancer,{type:'grill',instanceId:grill,recipeId:'grill.vegetables'}),'grill queue');
   tickHousehold(x,.1);tickHousehold(x,.1);tickHousehold(x,3);save(x,'grill');
-  motions={standing,carry,reading,watering,swimming,food,dancer,speaker};
+  const care={};
+  for(const kind of ['bed','shower','toilet']){
+   x=loadHousehold(copy(world));a=getActor(x,dancer);
+   if(kind==='bed')a.needs.energy=15;
+   const target=resolveActionFurniture(x.world,kind);
+   check(target,'care target '+kind);
+   check(enqueueAction(x.actionQueues,dancer,{type:'object',actionId:kind,targetInstanceId:target.instanceId}),'care queue '+kind);
+   tickHousehold(x,.1);check(a.action,'care admission '+kind);
+   const goal=kind==='bed'?furniturePoint(x.world,'bed',BED_SLOTS[a.action.bedSlot].approach,target.instanceId):furnitureActionApproach(x.world,kind,target.instanceId);
+   check(goal,'care approach '+kind);a.position={x:goal.x,z:goal.z};
+   for(let i=0;i<150;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>=12)break;}
+   const projected=a5WorldMotion(x,dancer,a)?.care;
+   check(projected?.kind===kind&& (kind==='bed'?projected.progress===1:projected.private),'native care '+kind);
+   care[kind]=copy(x);
+  }
+  motions={standing,carry,reading,watering,swimming,food,care,dancer,speaker};
  }
  writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,ids,profiles,movement,motions}));

@@ -10,6 +10,7 @@ import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {startConversation,arriveSocial,chooseSocialLine,nextSocialLine} from '../src/relationships.js';
 import {conversationOptions,switchConversationTopic} from '../src/conversation-engine.js';
 import {markAcquainted,applySocialEvent} from '../src/social-graph.js';
+import {proposeFamilyPlan} from '../src/family-plans.js';
 import {queueAddressedConversation} from '../src/resident-social-runtime.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -100,6 +101,7 @@ try{
   setHouseholdAutonomy(seed,false);
   const a=extra?'resident_3':'alex',b=extra?'resident_4':'mira';
   markAcquainted(seed.socialGraph,a,b,seed.minutes);
+  assert.ok(proposeFamilyPlan(seed,{initiator:a,participants:[a,b],activity:'meal',start:Math.ceil(seed.minutes)+60,end:Math.ceil(seed.minutes)+150}));
   assert.ok(applySocialEvent(seed.socialGraph,{actorId:b,targetId:a,type:'boundary.space',at:seed.minutes}));
   assert.ok(applySocialEvent(seed.socialGraph,{actorId:a,targetId:b,type:'expectation.space',at:seed.minutes}));
   const seq=seed.socialGraph.nextSeq;
@@ -124,6 +126,8 @@ try{
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Дружба/);
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Романтика/);
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Доверие/);
+   assert.match(await panel.locator('.ls07-pair-card').textContent(),/Общие планы и традиции/);
+   assert.match(await panel.locator('.ls07-pair-card').textContent(),/Семейный стол.*ждёт согласия/);
    const limits=panel.locator('details[data-ls07-group="Личные границы и договорённости"]');
    await tap(limits.locator('summary'));
    assert.match(await limits.textContent(),/Собеседник попросил личное пространство/);

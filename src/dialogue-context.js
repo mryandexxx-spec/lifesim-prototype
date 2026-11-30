@@ -4,6 +4,7 @@
  * The old catalogue remains intact; semantic aliases reuse native reactions.
  */
 import {biographyRows} from './life-biography.js';
+import {familyPairFacts} from './family-plans.js';
 import {recallContext} from './life-memory.js';
 import {getPair,communicationSummary} from './social-graph.js';
 import {relationshipFacts,relationshipSituations} from './relationship-context.js';
@@ -18,6 +19,9 @@ import {CONVERSATION_TOPICS,CONVERSATION_ACTS} from './dialogue-catalog.js';
 const DAY=1440;
 const rule=(topic,id,semantic,when,label,line,yes,no)=>({topic,id,semantic,when,label,line,yes,no});
 const authored=[
+ rule('plans','plans.context.ls09proposal','plans.idea','ls09-proposal','Обсудить предложенный совместный план','У нас есть предложение провести время вместе. Тебе удобно обсудить его?','Давай посмотрим время и участников в телефоне.','Мне пока не хочется решать; можно отказаться или перенести.'),
+ rule('plans','plans.context.ls09agreed','plans.idea','ls09-agreed','Обсудить согласованный план','Мы договорились провести время вместе. Если обстоятельства изменятся, можем перенести встречу.','Да, важно, чтобы нам было удобно.','Мне сейчас не хочется обсуждать планы.'),
+ rule('family','family.context.ls09tradition','family.share','ls09-tradition','Вспомнить общую традицию','У нас уже сложилась общая традиция. Хотелось бы иногда возвращаться к ней, когда всем удобно.','Хорошо, если это будет по желанию.','Мне сейчас хочется заняться своими делами.'),
  rule('relationships','relationships.context.ls08space','relationships.share','ls08-peer-space','Уважить просьбу о пространстве','Ты просил немного пространства. Не буду настаивать на совместных делах.','Спасибо, мне важно, что ты это помнишь.','Мне пока нужно побыть наедине.'),
  rule('relationships','relationships.context.ls08own','relationships.share','ls08-own-space','Напомнить о своей просьбе','Мне по-прежнему важно иметь время на себя.','Понимаю, не будем торопиться.','Давай поговорим об этом позже.'),
  rule('relationships','relationships.context.ls08agreement','relationships.ask','ls08-agreement','Обсудить действующую договорённость','Мы договорились оставлять друг другу личное пространство. Тебе всё ещё удобно так общаться?','Да, важно учитывать желания друг друга.','Я пока не хочу обсуждать нашу договорённость.'),
@@ -88,7 +92,11 @@ export function dialogueContextFacts(root,a,b,previous,actor){
  const ownGoal=Boolean(goal&&owns(ASPIRATIONS,goal.definitionId)&&recent(goal.selectedAt,now,Number.MAX_SAFE_INTEGER));
  const traits=self.personality?.traitIds||[],energy=self.needs?.energy;
  const communication=relationship?.met?communicationSummary(pair,a,now):null;
+ const family=familyPairFacts(root,a,b);
  const facts={
+  'ls09-proposal':family.plans.some(p=>p.status==='proposed'),
+  'ls09-agreed':family.plans.some(p=>p.status==='agreed'||p.status==='running'),
+  'ls09-tradition':family.traditions.some(t=>t.status==='active'||t.status==='dormant'),
   'ls08-peer-space':communication?.peerSpace===true,
   'ls08-own-space':communication?.ownSpace===true,
   'ls08-agreement':communication?.agreement===true,
