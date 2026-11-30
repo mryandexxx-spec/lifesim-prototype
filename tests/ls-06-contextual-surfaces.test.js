@@ -10,7 +10,7 @@ import {hireCareer} from '../src/career-state.js';
 import {recordBiographyCareer} from '../src/life-biography.js';
 import {workIncidentDialogue,workScenario} from '../src/career-incidents.js';
 test('LS06C3 more than one context for every theme, all stable semantic IDs',()=>{
- assert.equal(Object.keys(CONTEXT_DIALOGUE_ACTS).length,46);
+ assert.equal(Object.keys(CONTEXT_DIALOGUE_ACTS).length,49);
  for(const topic of Object.keys(CONVERSATION_TOPICS))assert.ok(Object.values(CONTEXT_DIALOGUE_ACTS).filter(x=>x.topic===topic).length>=2,topic);
 });
 test('LS06C3 factual conditions are owner scoped and read-only; absent proof not invented',()=>{
@@ -113,7 +113,10 @@ test('LS06C3 every declared predicate has positive and negative fixture coverage
  'ls07-romance-distant':r=>{r.minutes+=4*1440;r.otherSim.minutes=r.minutes;couple(r,r.minutes-6*1440);},
  'ls07-romance-strained':r=>{couple(r,r.minutes-500);write(r,'argue',r.minutes-100);},
  'ls07-romance-recovering':r=>{couple(r,r.minutes-500);write(r,'argue',r.minutes-100);write(r,'romance.repair',r.minutes-50);},
- 'ls07-former':r=>{couple(r,r.minutes-500);write(r,'romance.breakup',r.minutes-100);}
+ 'ls07-former':r=>{couple(r,r.minutes-500);write(r,'romance.breakup',r.minutes-100);},
+ 'ls08-peer-space':r=>{write(r,'boundary.space',r.minutes,'mira','alex');},
+ 'ls08-own-space':r=>{write(r,'boundary.space',r.minutes,'alex','mira');},
+ 'ls08-agreement':r=>{write(r,'expectation.space',r.minutes,'alex','mira');}
  };
  function write(r,type,at,actorId='alex',targetId='mira',observedViews=null){
   const receipt=applySocialEvent(r.socialGraph,{actorId,targetId,type,at},{observedViews});

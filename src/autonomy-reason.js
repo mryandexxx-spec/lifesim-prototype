@@ -32,7 +32,8 @@ const copy=Object.freeze({
   'social-shared':'Хочется провести время за общим увлечением.',
   'social-need':'Не хватает общения.',
   'social-fun':'Хочется развлечься в компании.',
-  'social-company':'Хочется провести время вместе.'
+  'social-company':'Хочется провести время вместе.',
+  'social-respect-space':'Хочется общения, но важно учитывать просьбу о личном пространстве; выбран другой собеседник.'
 });
 export function careReason(candidate){
   if(!candidate)return null;
