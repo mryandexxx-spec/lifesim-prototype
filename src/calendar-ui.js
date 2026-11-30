@@ -6,6 +6,31 @@ import {addCalendarEvent,editCalendarEvent,removeCalendarEvent,changeEventOccurr
 import {holidayDefinitions,expandHolidays,saveHoliday,removeHoliday,isCalendarDayOff} from './calendar-holidays.js';
 import {calendarCareerShifts,clockLabel} from './career-job-board.js';
 import {sportsCalendarEvents} from './sports-calendar.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {calendarProjection,calendarDaySegments,calendarProjectionConflicts} from './calendar-projection.js';
+import {renderFamilyPhone} from './family-plans-ui.js';
+const sourceLabels={personal:'Личное событие',holiday:'Праздник',career:'Работа',sports:'Матч','family-plan':'Совместный план',biography:'Биография',anniversary:'Годовщина',tradition:'Традиция'};
+const statusLabels={proposed:'Ждёт согласия',agreed:'Согласован',running:'Идёт',fulfilled:'Состоялся',partial:'Частично состоялся',cancelled:'Отменён',expired:'Не состоялся',fact:'Факт жизни',commemoration:'Памятная дата',leave:'Отпуск / отгул'};
+function calendarResidentName(root,id){
+  return id==='alex'?'Алекс':id==='mira'?'Мира':root.population?.residentsById?.[id]?.identity?.firstName||id;
+}
+const participantValue=ids=>[...ids].sort().join(',')==='alex,mira'?'both':[...ids].sort().join(',');
+function participantOptions(root,select,chosen){
+  const ids=residentIdsForSimulation(root).slice(0,4);
+  const groups=[];
+  for(let mask=1;mask<(1<<ids.length);mask++)groups.push(ids.filter((_,i)=>mask&(1<<i)));
+  groups.sort((a,b)=>b.length-a.length||participantValue(a).localeCompare(participantValue(b)));
+  const selected=chosen??ids;
+  if(!groups.some(g=>participantValue(g)===participantValue(selected)))groups.push(selected);
+  select.replaceChildren();
+  for(const g of groups){
+    const option=document.createElement('option');
+    option.value=participantValue(g);
+    option.textContent=g.map(id=>calendarResidentName(root,id)).join(' и ')+(g.some(id=>!ids.includes(id))?' (прежние участники)':'');
+    select.append(option);
+  }
+  select.value=participantValue(selected);
+}
 import {sportsTeam} from './sports-catalog.js';
 import {matchAt} from './sports-league.js';
 const pad=n=>String(n).padStart(2,'0'),time=n=>pad(Math.floor(n/60))+':'+pad(n%60);
@@ -31,8 +56,9 @@ const markup=`
 <div class="lc-tabs" role="group" aria-label="Вид календаря"><button type="button" data-lc-view="month">Месяц</button><button type="button" data-lc-view="week">Неделя</button><button type="button" data-lc-view="day">День</button></div>
 <label class="lc-jump" for="lc-jump-date">Перейти к дате <input id="lc-jump-date" type="date" aria-label="Выбрать игровую дату"/></label>
 <div id="lc-browse">
+ <div class="lc-fields lc-filters"><label>Персонаж<select id="lc-person-filter" aria-label="Персонаж календаря"></select></label><label>Категория<select id="lc-category-filter" aria-label="Категория календаря"><option value="">Все категории</option><option value="personal">Личное</option><option value="family">Семья</option><option value="meeting">Встречи</option><option value="holiday">Праздники</option><option value="career">Работа</option><option value="sports">Спорт</option><option value="biography">Биография</option><option value="other">Другое</option></select></label></div>
  <div id="lc-days" class="lc-days"></div>
- <div class="lc-heading"><h3 id="lc-selected" aria-live="polite"></h3><button id="lc-add" type="button">+ Событие</button></div>
+ <div class="lc-heading"><h3 id="lc-selected" aria-live="polite"></h3><button id="lc-add" type="button">+ Событие</button></div><div class="lc-heading"><button id="lc-family-new" type="button">+ Совместный план</button></div>
  <div id="lc-legend" class="lc-legend" aria-label="Сводка выбранной даты"></div>
  <div id="lc-agenda" class="lc-agenda"></div>
  <div class="lc-heading"><h3>Ближайшее</h3><button id="lc-add-holiday">+ Праздник</button></div>
@@ -45,6 +71,7 @@ const markup=`
   <label><input type="checkbox" data-weekend="6"/>Вс</label></div></fieldset>
  <div id="lc-holidays"></div><button id="lc-anchor">Начальная дата игры</button><small>Изменить дату можно до появления событий и пользовательских праздников.</small></details>
 </div>
+<section id="lc-family-detail" class="lc-form" hidden><div class="lc-form-toolbar"><button id="lc-family-back" type="button">← К дате</button><strong>Семейный план</strong></div><div id="lc-family-body"></div></section>
 <form id="lc-event-form" class="lc-form" hidden>
 <div class="lc-form-toolbar"><button type="button" id="lc-event-back-top">← К дате</button><strong>Событие</strong><button type="submit" id="lc-event-done">Готово</button></div>
 <label>Название<input name="title" required maxlength="80"/></label>
@@ -73,10 +100,10 @@ const markup=`
 <p id="lc-holiday-error" class="lc-error" role="alert" hidden></p>
 <div class="lc-form-actions"><button type="button" id="lc-holiday-back">Назад</button><button type="button" id="lc-holiday-delete">Удалить</button><button type="submit">Сохранить</button></div>
 </form></div>`;
-export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClose=()=>{}}){
+export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,getActiveResident=()=>getRoot().selectedSim,notify,onAnchor,onClose=()=>{}}){
  const wrap=document.createElement('section');wrap.id='life-calendar';wrap.className='life-calendar';wrap.hidden=true;wrap.innerHTML=markup;host.append(wrap);
  const el=id=>wrap.querySelector('#'+id),eventForm=el('lc-event-form'),holidayForm=el('lc-holiday-form');
- const field=(f,name)=>f.elements.namedItem(name),browse=el('lc-browse');
+ const field=(f,name)=>f.elements.namedItem(name),browse=el('lc-browse'),familyDetail=el('lc-family-detail');
  let view='day',selected=null,editing=null,holidayEditing=null,cache='',focusBeforeOpen=null;
  const today=()=>calendarAt(getRoot().calendar,getRoot().minutes).iso;
  function syncViewport(){
@@ -89,13 +116,13 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
  function commit(calendar){setCalendar(calendar);cache='';}
  function close({restoreFocus=true}={}){
   if(wrap.hidden)return;
-  wrap.hidden=true;eventForm.hidden=true;holidayForm.hidden=true;
+  wrap.hidden=true;eventForm.hidden=true;holidayForm.hidden=true;familyDetail.hidden=true;
   editing=null;holidayEditing=null;wrap.style.height='';wrap.style.top='';
   onClose();
   if(restoreFocus&&focusBeforeOpen?.isConnected)focusBeforeOpen.focus({preventScroll:true});
   focusBeforeOpen=null;
  }
- function back(){browse.hidden=false;eventForm.hidden=true;holidayForm.hidden=true;editing=null;holidayEditing=null;}
+ function back(){browse.hidden=false;eventForm.hidden=true;holidayForm.hidden=true;familyDetail.hidden=true;el('lc-family-body').replaceChildren();editing=null;holidayEditing=null;}
  function open(){
   focusBeforeOpen=document.activeElement;
   selected=today();view='day';wrap.hidden=false;back();cache='';render();
@@ -118,10 +145,14 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
   return b;
  }
  function render(){
-  if(wrap.hidden||!eventForm.hidden||!holidayForm.hidden)return;
+  if(wrap.hidden||!eventForm.hidden||!holidayForm.hidden||!familyDetail.hidden)return;
   const root=getRoot(),now=today(),d=parseCivilDate(selected),c=root.calendar;
   if(!d)return;
-  const key=[view,selected,now,JSON.stringify(c.events||[]),JSON.stringify(c.holidays||[]),
+  const person=el('lc-person-filter'),chosen=person.value,roster=residentIdsForSimulation(root);
+  const rosterKey=JSON.stringify(roster.map(id=>[id,calendarResidentName(root,id)]));
+  if(person.dataset.roster!==rosterKey){person.replaceChildren();for(const id of ['',...roster]){const o=document.createElement('option');o.value=id;o.textContent=id?calendarResidentName(root,id):'Все жители';person.append(o);}person.value=roster.includes(chosen)?chosen:'';person.dataset.roster=rosterKey;}
+  const category=el('lc-category-filter').value,filters={residentId:person.value||null,categories:category?[category]:null};
+  const key=[view,selected,now,person.value,category,JSON.stringify(root.familyPlans||null),JSON.stringify(root.lifeBiography||null),Math.floor(root.minutes/15),JSON.stringify(residentIdsForSimulation(root).map(id=>[id,calendarResidentName(root,id)])),JSON.stringify(c.events||[]),JSON.stringify(c.holidays||[]),
    JSON.stringify(c.occurrenceOverrides||[]),JSON.stringify(root.careerSystem?.byResident||{}),
    root.sportsWorld?.seasonId,root.sportsWorld?.results?.length].join('|');
   if(cache===key)return;cache=key;
@@ -134,9 +165,8 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
    view==='week'?addDays(from,6):selected;
   el('lc-period').textContent=view==='month'?monthNames[d.month-1]+' '+d.year:
     view==='week'?showDate(from)+' — '+showDate(to):showDate(selected);
-  const events=expandCalendarEvents(c,from,to),holidays=expandHolidays(c,from,to);
-  const work=calendarCareerShifts(root,from,to);
-  const sports=sportsCalendarEvents(root.sportsWorld,root.calendar,from,to);
+  const cellsRange=view==='month'?monthCells(d.year,d.month):null;
+  const projected=calendarProjection(root,cellsRange?.[0]?.iso||from,cellsRange?.at(-1)?.iso||to,filters);
   const grid=el('lc-days');grid.replaceChildren();grid.className='lc-days lc-'+view;
   if(view!=='day'){
    for(const s of WEEKDAYS_RU){const tag=document.createElement('span');tag.textContent=s;tag.className='lc-week-label';grid.append(tag);}
@@ -148,9 +178,8 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
     if(day.iso===selected)b.classList.add('lc-active');
     if(day.iso===now)b.classList.add('lc-today');
     if(isCalendarDayOff(c,day.iso))b.classList.add('lc-day-off');
-    const n=events.filter(e=>e.iso===day.iso).length,h=holidays.filter(x=>x.iso===day.iso).length,
-      w=work.filter(x=>x.iso===day.iso).length,
-      f=sports.filter(x=>x.iso===day.iso).length;
+    const entries=calendarDaySegments(root,projected,day.iso);
+    const h=entries.filter(x=>x.source==='holiday').length,w=entries.filter(x=>x.source==='career').length,f=entries.filter(x=>x.source==='sports').length,n=entries.length-h-w-f;
     b.setAttribute('aria-label',showDate(day.iso)+(day.iso===now?' сегодня':'')+(n?' событий '+n:'')+(h?' праздников '+h:'')+(w?' рабочих смен '+w:'')+(f?' матчей '+f:''));
     b.setAttribute('aria-pressed',String(day.iso===selected));
     const span=document.createElement('span');span.textContent=String(day.day);b.append(span);
@@ -159,42 +188,36 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
    }
   }else{const p=document.createElement('p');p.className='lc-day-summary';p.textContent=showDate(selected)+' · '+WEEKDAYS_RU[weekdayFromSerial(civilToSerial(selected))];grid.append(p);}
   el('lc-selected').textContent=showDate(selected)+(selected===now?' · сегодня':'')+(isCalendarDayOff(c,selected)?' · выходной':'');
-  const day=calendarAgendaSummary(root,selected);
+  const rows=calendarDaySegments(root,projected,selected);
+  const conflictRows=calendarProjection(root,selected);
   el('lc-legend').replaceChildren();
-  for(const [label,count] of [['Событие',day.events.length],['Смена',day.shifts.length],['Праздник',day.holidays.length],['Матч',day.sports.length]]){
-   const item=document.createElement('span');item.textContent=label+' · '+count;
-   el('lc-legend').append(item);
+  for(const [label,count] of [['Событие',rows.filter(x=>x.source==='personal').length],['Семья',rows.filter(x=>x.source==='family-plan').length],['Смена',rows.filter(x=>x.source==='career').length],['Праздник',rows.filter(x=>x.source==='holiday').length],['Матч',rows.filter(x=>x.source==='sports').length],['Биография',rows.filter(x=>x.category==='biography').length]]){
+   const item=document.createElement('span');item.textContent=label+' · '+count;el('lc-legend').append(item);
   }
   const agenda=el('lc-agenda');agenda.replaceChildren();
-  for(const h of day.holidays)
-   agenda.append(row('✦ '+h.title,'Праздник'+(h.dayOffWork?' · нерабочий':''),()=>showHoliday(h),true));
-  for(const e of day.events)
-   agenda.append(row(e.title,'Событие · '+(e.allDay?'Весь день':time(e.start)+'–'+time(e.end))+' · '+
-    (e.participants.length===2?'Алекс и Мира':e.participants[0]==='alex'?'Алекс':'Мира')+
-    (e.repeat!=='none'?' · ↻':''),()=>showEvent(e)));
-  for(const match of day.sports){
-    const data=matchAt(root.sportsWorld,match.matchId,root.minutes);
-    const score=data?.state==='completed'?' · '+data.score.join(':'):
-      data?.state==='live'?' · '+data.score.join(':')+' · идёт':'';
-    agenda.append(row('⚽ '+sportsTeam(match.home)?.short+' — '+sportsTeam(match.away)?.short,
-      'Лига Блин’С · '+time(match.start)+'–'+time(match.end)+score,null));
+  for(const x of rows){
+   const rec=x.record,kind=sourceLabels[x.source]||x.source;
+   let title=x.title,detail=kind+' · '+(x.allDay?'Весь день':time(x.dayStart)+'–'+time(x.dayEnd));
+   if(x.source==='sports'){const data=matchAt(root.sportsWorld,rec.matchId,root.minutes);title='⚽ '+sportsTeam(rec.home)?.short+' — '+sportsTeam(rec.away)?.short;if(['completed','live'].includes(data?.state))detail+=' · '+data.score.join(':')+(data.state==='live'?' · идёт':'');}
+   if(x.source==='career'){title=rec.timeOff==='paid'?'🌴 Оплачиваемый отпуск':rec.timeOff==='unpaid'?'🏖 Отгул':'▣ Работа: '+title;detail+=' · '+rec.rankTitle;}
+   if(x.source==='holiday')title='✦ '+title;
+   if(x.participants.length)detail+=' · '+x.participants.map(id=>calendarResidentName(root,id)).join(' и ');
+   if(statusLabels[x.status])detail+=' · '+statusLabels[x.status];
+   if(x.continuesBefore||x.continuesAfter)detail+=' · '+(x.continuesBefore?'с прошлого дня':'до следующего дня');
+   if(x.years)detail+=' · лет: '+x.years;
+   if(x.source==='personal'&&rec.repeat!=='none')detail+=' · ↻';
+   if(x.source==='family-plan'&&!x.readonly||x.source==='personal'){
+    const conflicts=calendarProjectionConflicts(conflictRows,x);
+    if(conflicts.length)detail+=' · '+(conflicts.some(y=>y.severity==='confirmed')?'Пересечение':'Возможное пересечение');
+   }
+   const callback=x.source==='personal'?()=>showEvent(rec):x.source==='holiday'?()=>showHoliday(rec):x.source==='family-plan'&&!x.readonly?()=>showFamily(x.id):null;
+   const node=row(title,detail,callback,x.source==='holiday');node.dataset.calendarSource=x.source;node.dataset.calendarKey=x.key;agenda.append(node);
   }
-  for(const w of day.shifts)
-    agenda.append(row(w.timeOff==='paid'?'🌴 Оплачиваемый отпуск':
-      w.timeOff==='unpaid'?'🏖 Отгул':'▣ Работа: '+w.title,
-      'Смена · '+clockLabel(w.start)+'–'+clockLabel(w.end)+
-      (w.overnight?' (+1 день)':'')+' · '+
-      (w.residentId==='alex'?'Алекс':'Мира')+' · '+w.rankTitle,null));
   if(!agenda.childNodes.length){const p=document.createElement('p');p.textContent='На эту дату событий нет.';agenda.append(p);}
   const upcoming=el('lc-upcoming');upcoming.replaceChildren();
-  const future=[...expandCalendarEvents(c,now,addDays(now,30)),...expandHolidays(c,now,addDays(now,30)),
-    ...calendarCareerShifts(root,now,addDays(now,30)),
-    ...sportsCalendarEvents(root.sportsWorld,root.calendar,now,addDays(now,30))]
-   .sort((a,b)=>a.iso.localeCompare(b.iso)||a.start-b.start).slice(0,8);
-  for(const x of future){const holiday=x.id.startsWith('h-');
-    upcoming.append(row((holiday?'✦ ':x.work?'▣ ':'')+x.title,showDate(x.iso)+' · '+
-     (holiday||x.allDay?'весь день':x.work?clockLabel(x.start):time(x.start)),
-     ()=>{selected=x.iso;cache='';render();},holiday));}
+  const future=calendarProjection(root,now,addDays(now,30),filters).filter(x=>x.end>root.minutes&&!['fact','cancelled','expired','fulfilled','partial'].includes(x.status)).slice(0,8);
+  for(const x of future){const day=calendarAt(c,Math.max(0,x.start,Math.floor(root.minutes/1440)*1440)).iso;
+   upcoming.append(row(x.title,showDate(day)+' · '+(x.allDay?'весь день':time(Math.max(0,x.start)%1440))+(statusLabels[x.status]?' · '+statusLabels[x.status]:''),()=>{selected=day;cache='';render();},x.source==='holiday'));}
   if(!future.length)upcoming.textContent='На ближайший месяц событий нет.';
   const holidaysList=el('lc-holidays');holidaysList.replaceChildren();
   for(const h of holidayDefinitions(c))
@@ -204,6 +227,13 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
     box.checked=(c.weekendDays??[5,6]).includes(Number(box.dataset.weekend));
    });
    el('lc-anchor').disabled=Boolean(c.events?.length||c.holidays?.length||c.reminderReceipts?.length);
+ }
+ function showFamily(id=null,startNew=id===null){
+  const root=getRoot(),who=getActiveResident()||'alex';
+  browse.hidden=true;eventForm.hidden=true;holidayForm.hidden=true;familyDetail.hidden=false;
+  const body=el('lc-family-body');
+  renderFamilyPhone({body,root,who,getCurrent:getRoot,save:saveFamily,notify,refresh:()=>{cache='';showFamily(id,false);},
+   focusPlanId:id,initialDate:selected,startNew,compact:true});
  }
  function eventFields(){
   el('lc-week').hidden=field(eventForm,'repeat').value!=='weekly';
@@ -218,7 +248,7 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
   f('allDay').checked=source?.allDay||false;
   f('start').value=time(source?.start??1080);
   f('end').value=time(source?.end===1440?1439:source?.end??1140);
-  f('participants').value=source?.participants?.length===2?'both':source?.participants?.[0]||'both';
+  participantOptions(getRoot(),f('participants'),source?.participants);
   f('category').value=source?.category||'family';
   f('repeat').value=source?.repeat||'none';f('until').value=source?.until||'';
   f('count').value=source?.count||'';
@@ -255,7 +285,7 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
   const weekdays=Array.from({length:7},(_,i)=>i).filter(i=>f('w'+i).checked);
   if(f('repeat').value==='weekly'&&!weekdays.length)throw new RangeError('Выберите дни недели');
   return {title:f('title').value,description:f('description').value,date:f('date').value,
-   allDay,start,end,participants:f('participants').value==='both'?['alex','mira']:[f('participants').value],
+   allDay,start,end,participants:f('participants').value==='both'?['alex','mira']:f('participants').value.split(',').filter(Boolean),
    category:f('category').value,repeat:f('repeat').value,weekdays,
    until:f('until').value||null,count:f('count').value?Number(f('count').value):null,
    reminder:f('reminder').value==='none'?null:Number(f('reminder').value)};
@@ -275,6 +305,8 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
   if(parseCivilDate(e.target.value)){selected=e.target.value;cache='';render();}
  });
  wrap.querySelectorAll('[data-lc-view]').forEach(b=>b.addEventListener('click',()=>{view=b.dataset.lcView;cache='';render();}));
+ for(const id of ['lc-person-filter','lc-category-filter'])el(id).addEventListener('change',()=>{cache='';render();});
+ el('lc-family-new').addEventListener('click',()=>showFamily());el('lc-family-back').addEventListener('click',()=>{back();cache='';render();});
  el('lc-add').addEventListener('click',()=>showEvent());el('lc-add-holiday').addEventListener('click',()=>showHoliday());
  for(const id of ['lc-event-back','lc-event-back-top'])
   el(id).addEventListener('click',()=>{back();cache='';render();el('lc-selected').focus?.({preventScroll:true});});
@@ -292,11 +324,13 @@ export function createCalendarUI({host,getRoot,setCalendar,notify,onAnchor,onClo
  eventForm.addEventListener('submit',e=>{
   e.preventDefault();try{
    const data=eventData(),calendar=getRoot().calendar;
-   const conflicts=findEventConflicts(calendar,{...data,id:editing?.id||'draft'});
+   const root=getRoot(),base=(civilToSerial(data.date)-civilToSerial(calendar.startCivilDate))*1440;
+   const conflicts=calendarProjectionConflicts(calendarProjection(root,data.date).filter(x=>x.source!=='personal'||x.id!==editing?.id),{start:base+data.start,end:base+data.end,participants:data.participants});
    const one=editing&&field(eventForm,'scope').value==='one'&&editing.repeat!=='none';
    if(one&&data.date!==editing.iso)throw new RangeError('Дата отдельного повтора не меняется');
-   commit(one?changeEventOccurrence(calendar,editing.id,editing.iso,data):
-    editing?editCalendarEvent(calendar,editing.id,data):addCalendarEvent(calendar,data));
+   const admitted=residentIdsForSimulation(getRoot());
+   commit(one?changeEventOccurrence(calendar,editing.id,editing.iso,data,admitted):
+    editing?editCalendarEvent(calendar,editing.id,data,admitted):addCalendarEvent(calendar,data,admitted));
    back();render();notify(conflicts.length?'Сохранено · есть пересечения':'Событие сохранено');
   }catch(err){el('lc-event-error').textContent=err.message;el('lc-event-error').hidden=false;}
  });

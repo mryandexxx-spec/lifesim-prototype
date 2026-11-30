@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {newHousehold,loadHousehold} from '../src/household.js';
+import {applyFamilyPhoneChange} from '../src/family-plans-ui.js';
+import {consumeCalendarReminders,restoreReminderReceipts} from '../src/calendar-reminders.js';
+import {calendarProjection} from '../src/calendar-projection.js';
+const clone=x=>JSON.parse(JSON.stringify(x));
+test('LS10 C3 family reminder only agreed, one per revision, no receipt on reopen or pause',()=>{
+ let r=newHousehold('2026-11-30'),start=Math.ceil(r.minutes)+90;
+ assert.ok(applyFamilyPhoneChange(r,'alex',{type:'propose',activity:'meal',peers:['mira'],start,end:start+90},()=>true).ok);
+ assert.equal(consumeCalendarReminders(r.calendar,start-16,start-15,r).messages.length,0);
+ assert.ok(applyFamilyPhoneChange(r,'mira',{type:'respond',id:1,revision:1,decision:'accept'},()=>true).ok);
+ let due=consumeCalendarReminders(r.calendar,start-16,start-15,r);
+ assert.equal(due.messages.length,1);assert.equal(due.messages[0].id,'fp-1@r1@15');r.calendar=due.calendar;
+ assert.deepEqual(restoreReminderReceipts(r.calendar.reminderReceipts),['fp-1@r1@15']);
+ r=loadHousehold(clone(r));assert.equal(consumeCalendarReminders(r.calendar,start-16,start,r).messages.length,0);
+ assert.equal(consumeCalendarReminders(r.calendar,start,start,r).messages.length,0);
+ assert.ok(applyFamilyPhoneChange(r,'alex',{type:'revise',id:1,revision:1,start:start+120,end:start+210},()=>true).ok);
+ assert.ok(applyFamilyPhoneChange(r,'mira',{type:'respond',id:1,revision:2,decision:'accept'},()=>true).ok);
+ due=consumeCalendarReminders(r.calendar,start+104,start+105,r);assert.equal(due.messages[0].id,'fp-1@r2@15');
+ assert.ok(applyFamilyPhoneChange(r,'mira',{type:'respond',id:1,revision:2,decision:'decline'},()=>true).ok);
+ assert.equal(consumeCalendarReminders(r.calendar,start+104,start+105,r).messages.length,0);
+});

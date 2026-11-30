@@ -51,7 +51,7 @@ const element=(tag,className,text)=>{const e=document.createElement(tag);if(clas
 const button=(text,callback,kind='career-phone-secondary')=>{const e=element('button','career-phone-action '+kind,text);e.type='button';e.addEventListener('click',callback);return e;};
 function dateLabel(root,at){const d=calendarAt(root.calendar,at);return formatCalendarDay(d)+' · '+d.time;}
 function windowLabel(root,p){return dateLabel(root,p.start)+' — '+dateLabel(root,p.end);}
-export function renderFamilyPhone({body,root,who,getCurrent,save,notify,refresh}){
+export function renderFamilyPhone({body,root,who,getCurrent,save,notify,refresh,focusPlanId=null,initialDate=null,startNew=false,compact=false}){
  const model=familyPhoneView(root,who);body.replaceChildren();if(!model)return;
  const name=id=>model.names[id]||(id==='alex'?'Алекс':id==='mira'?'Мира':root.population?.residentsById?.[id]?.identity?.firstName||'Бывший житель');
  const names=ids=>ids.map(name).join(' · ');
@@ -79,7 +79,7 @@ export function renderFamilyPhone({body,root,who,getCurrent,save,notify,refresh}
    for(const c of checks)c.addEventListener('change',()=>{if(c.checked&&activity.value!=='meal')for(const other of checks)if(other!==c)other.checked=false;});
   }
   const start=Math.max(Math.ceil(root.minutes)+15,existing?.start??0),d=calendarAt(root.calendar,start);
-  const date=element('input','family-phone-input');date.type='date';date.value=d.iso;date.min=calendarAt(root.calendar,root.minutes).iso;date.max=calendarAt(root.calendar,root.minutes+30*1440).iso;date.setAttribute('aria-label','Дата в игре');
+  const date=element('input','family-phone-input');date.type='date';date.value=!existing&&initialDate&&initialDate>=d.iso?initialDate:d.iso;date.min=calendarAt(root.calendar,root.minutes).iso;date.max=calendarAt(root.calendar,root.minutes+30*1440).iso;date.setAttribute('aria-label','Дата в игре');
   field('Дата в игре',date);
   const clock=element('input','family-phone-input');clock.type='time';clock.value=d.time;clock.setAttribute('aria-label','Время начала');field('Время начала',clock);
   const duration=element('select','family-phone-input');duration.setAttribute('aria-label','Время на занятие');
@@ -97,10 +97,11 @@ export function renderFamilyPhone({body,root,who,getCurrent,save,notify,refresh}
  }
  body.append(element('p','career-phone-person','СЕМЬЯ · '+name(who)),element('p','career-phone-muted','Договорённость добровольная. Каждый участник отвечает сам. Работа и потребности важнее плана.'));
  const editorSlot=element('div','family-phone-editor-slot');
- body.append(button('＋ Новый план',()=>editorSlot.replaceChildren(editor()),'career-phone-primary family-phone-new'),editorSlot);
+ if(!compact||focusPlanId===null)body.append(button('＋ Новый план',()=>editorSlot.replaceChildren(editor()),'career-phone-primary family-phone-new'),editorSlot);
+ if(startNew)editorSlot.replaceChildren(editor());
  body.append(element('h2','career-phone-section-title','Совместные планы'));
  if(!model.active.length)body.append(element('p','career-phone-muted','Пока нет совместных планов.'));
- for(const p of model.active){
+ for(const p of model.active.filter(p=>focusPlanId===null||p.id===focusPlanId)){
   const card=element('section','career-phone-card family-phone-plan');card.dataset.planId=String(p.id);
   card.append(element('strong',null,FAMILY_ACTIVITIES[p.activity]),element('span','phone-platform-call-status',p.label),
    element('p',null,windowLabel(root,p)),element('p','career-phone-muted',p.participants.map(id=>name(id)+(p.accepted.includes(id)?' ✓':' · ждёт ответа')).join(' / ')));
@@ -110,6 +111,7 @@ export function renderFamilyPhone({body,root,who,getCurrent,save,notify,refresh}
   if(p.canRevise)card.append(button('Перенести',()=>{card.querySelector('.family-phone-editor')?.remove();const form=editor(p);card.append(form);form.scrollIntoView({block:'nearest'});},'career-phone-secondary family-phone-revise'));
   body.append(card);
  }
+ if(compact){if(focusPlanId!==null&&!model.active.some(p=>p.id===focusPlanId))body.append(element('p','career-phone-muted','План закрыт или выбранный персонаж не участвует. Выберите участника в игре.'));return;}
  body.append(element('h2','career-phone-section-title','Наши традиции'));
  if(!model.traditions.length)body.append(element('p','career-phone-muted','Традиции появляются из реально повторяющихся совместных занятий.'));
  for(const t of model.traditions){

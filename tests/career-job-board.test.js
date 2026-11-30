@@ -154,7 +154,10 @@ test('W1-B.2a: calendar renders both persons read-only, after refresh and indepe
  assert.deepEqual(calendarCareerShifts(game,'1900-01-01','1900-01-04'),[]);
  assert.deepEqual(calendarCareerShifts(game,'2026-11-17','2027-11-17'),[],'Bound lookahead');
  const ui=read('src/calendar-ui.js');
- assert.match(ui,/calendarCareerShifts\(root,from,to\)/);
+ const projection=read('src/calendar-projection.js');
+ assert.match(ui,/calendarProjection\(root,/);
+ assert.match(projection,/calendarCareerShifts\(root,fromISO,toISO\)/);
+ assert.match(projection,/add\('career',w.id,w.iso,start,end,\[w.residentId\]/);
  assert.match(ui,/lc-readonly/);
  assert.match(ui,/▣ Работа:/);
  assert.match(read('index.html'),/calendar-ui\.js\?v=w1a4-20261117-w1b2a/);
