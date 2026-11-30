@@ -231,7 +231,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
     // Preserve discussion cooldown even for residents with no favorite club.
     sim.sportsFan=restoreSportsFan(sim.sportsFan,root.minutes);
   }
-  root.poolAutoRoutine=restorePoolAutoRoutine(raw.poolAutoRoutine,root.minutes);
+  root.poolAutoRoutine=restorePoolAutoRoutine(raw.poolAutoRoutine,root.minutes,residentIdsForSimulation(root));
   restorePoolFirstSwimAt(raw,root);
   restorePoolFirstSwimAt(raw.otherSim,mira);
   restorePoolRecall(root,raw,root.minutes);
@@ -886,7 +886,7 @@ export function preemptAutomaticForManual(root,residentId){
   if(resident?.action?.automatic===true){
     removed.objectId=resident.action.id;
     removed.objectPhase=resident.action.phase;
-    if(removed.objectId==='swim')requestPoolExit(root,residentId,'manual-command');
+    if(removed.objectId==='swim'){if(!resident.action.exitRequested)requestPoolExit(root,residentId,'manual-command');}
     else resident.action=null;
     resident.activitySession=null;
     resident.event='Выполняет поручение игрока';
@@ -915,7 +915,8 @@ export function setHouseholdAutonomy(root,enabled) {
     if(!actor)continue;
     actor.autonomy.enabled=root.autonomy.enabled;
     if(!root.autonomy.enabled&&actor.action?.automatic){
-      actor.action=null;actor.event='Ждёт указаний';
+      if(actor.action.id==='swim'){if(!actor.action.exitRequested)requestPoolExit(root,id,'autonomy-disabled');}
+      else {actor.action=null;actor.event='Ждёт указаний';}
     }
   }
   if(!root.autonomy.enabled&&root.socialAction?.automatic)cancelSocial(root);
@@ -1031,9 +1032,11 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   // Preserve the actual verified TV-use window BEFORE the simulation action
   // expires during this tick. A score itself never grants an unobserved reward.
   const previousSportMinute=root.minutes;
-  const sportsViewing=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
-    const act=getActor(root,id)?.action;
-    return [id,act?.id==='tv'&&act.phase==='using'&&!act.tvTalk
+  const sportsViewing=Object.fromEntries(residentIdsForSimulation(root).map(id=>{
+    const actor=getActor(root,id),act=actor?.action;
+    const goal=act?.id==='tv'&&furnitureActionApproach(root.world,act.watchSeatInstanceId?'sofa':'tv',act.watchSeatInstanceId||act.targetInstanceId);
+    const verified=HOUSEHOLD_IDS.includes(id)||Boolean(goal&&Math.hypot(actor.position.x-goal.x,actor.position.z-goal.z)<=.4&&!residentUnavailableForHome(root,id)&&resolveActionFurniture(root.world,'tv',act.targetInstanceId));
+    return [id,verified&&act?.id==='tv'&&act.phase==='using'&&!act.tvTalk
       ?Math.max(0,(ACTIONS.tv?.duration||36)-(act.elapsed||0)):0];
   }));
   const other=root.otherSim;
@@ -1437,7 +1440,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
     for(const matchId of sportsCompleted){
       const match=fixtureById.get(matchId);
       if(!match)continue;
-      for(const id of HOUSEHOLD_IDS){
+      for(const id of residentIdsForSimulation(root)){
         const watching=sportsViewing[id];
         if(watching>0&&match.end>previousSportMinute&&
           match.end<=previousSportMinute+Math.min(minutes,watching))

@@ -58,3 +58,28 @@ test('R1-D proposed match-watch action does not become a false reward while paus
  root.world.furniture.instances=root.world.furniture.instances.filter(x=>x.prefabId!=='tv');
  assert.equal(sportsPhoneView(root,'alex').watch,null);
 });
+
+import {withPopulation} from './lp-03-d2-fixture.mjs';
+test('CAS sports phone has personal fan controls but no legacy-only paired receipt for extras',()=>{
+ const root=withPopulation(),id='resident_3',m=sportsFixtures(root.sportsWorld)[0];
+ assert.ok(selectSportsClub(root,id,m.home).ok);
+ const view=sportsPhoneView(root,id);assert.equal(view.personalSupported,true);assert.equal(view.pairedSupported,false);
+ assert.equal(view.favoriteTeamId,m.home);assert.deepEqual(view.sharedMemories,[]);
+ assert.equal(sportsPhoneView(root,'resident_99'),null);assert.equal(sportsPhoneView(root,'alex').favoriteTeamId,null);
+});
+
+import {readFileSync} from 'node:fs';
+test('CAS personal sports phone uses active HUD resident and typed physical watch command, not legacy selection',()=>{
+ const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const start=game.indexOf('onWatchSportsMatch:(who,tvId)=>{');
+ const end=game.indexOf('onInviteSportsMatch:',start);
+ assert.ok(start>=0&&end>start);
+ const handler=game.slice(start,end);
+ assert.ok(handler.includes('activeHudResident()!==who'));
+ assert.ok(handler.includes("scheduleCommand({type:'object',actionId:'tv',targetInstanceId:tvId},who)"));
+ assert.ok(handler.includes('residentUnavailableForHome(game,who)'));
+ assert.ok(handler.includes('dialogueNeedsDecision(game)'));
+ const phone=readFileSync(new URL('../src/career-phone-ui.js',import.meta.url),'utf8');
+ assert.ok(phone.includes('onWatchSportsMatch(who,current.watch.tvId)'));
+ assert.ok(phone.includes('if(model.pairedSupported){'));
+});

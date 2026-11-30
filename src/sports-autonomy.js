@@ -5,7 +5,7 @@ import {sportsFixtures} from './sports-league.js';
 import {sportsWatchOpportunity} from './sports-tv.js';
 import {pendingActions} from './action-queue.js';
 import {residentUnavailableForHome} from './career-work.js';
-const actor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:null;
+import {poolResident as actor} from './pool-navigation.js';
 const validNow=n=>Number.isFinite(n)&&n>=0&&n<=10000000;
 const safeHash=(seed,id)=>{
  let h=2166136261;
@@ -16,7 +16,7 @@ export function sportsAutoIntent(root,id){
  const person=actor(root,id),fan=person?.sportsFan,now=root?.minutes;
  if(!person||!fan?.favoriteTeamId||fan.fanIntensity<30||
    !root.autonomy?.enabled||root.paused||!validNow(now)||root.socialAction||
-   root.phoneCalls?.active||person.action||residentUnavailableForHome(root,id)||
+   root.phoneCalls?.active||[root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id)||person.action||residentUnavailableForHome(root,id)||
    pendingActions(root.actionQueues,id).length||
    (Number.isFinite(person.autonomy?.nextAt)&&now<person.autonomy.nextAt)||
    (Number.isFinite(fan.nextAutoAt)&&now<fan.nextAutoAt))return null;

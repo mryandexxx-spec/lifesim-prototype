@@ -1392,7 +1392,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     const model=sportsPhoneView(root,who);
     sportsSignature=sportsKey(model);
     if(!model){top('⚽ Лига Блин’С пока недоступна');return null;}
-    top('⚽ '+NAMES[who]+' · ЛИГА БЛИН’С');
+    top('⚽ '+model.residentName+' · ЛИГА БЛИН’С');
     body.append(element('h2','career-phone-section-title','Блин’С Спорт'));
     const header=element('section','career-phone-facts sports-phone-summary');
     header.append(element('strong',null,'Сезон '+(model.seasonId+1)),
@@ -1443,6 +1443,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       },'career-phone-primary sports-watch-match');
       watch.disabled=!model.watch;
       card.append(watch);
+      if(model.pairedSupported){
       const invite=action('👥 Пригласить смотреть матч вместе',()=>{
         const live=personRoot();if(!live)return;
         const current=sportsPhoneView(live,who);
@@ -1454,6 +1455,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       },'career-phone-secondary sports-watch-together');
       invite.disabled=!model.watch;
       card.append(invite);
+      }
       }else card.append(element('small',null,'Доступен просмотр общего игрового эфира.'));
       body.append(card);
     }
@@ -1490,7 +1492,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         shield.style.backgroundColor=model.crest.color;
         shield.setAttribute('role','img');
         shield.setAttribute('aria-label','Символ клуба '+model.crest.name);
-        badge.append(shield,element('strong',null,NAMES[who]+' · '+model.crest.name));
+        badge.append(shield,element('strong',null,model.residentName+' · '+model.crest.name));
         card.append(badge);
       }
       card.append(element('p',null,model.favorite

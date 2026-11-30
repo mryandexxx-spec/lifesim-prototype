@@ -3,6 +3,8 @@
  */
 import {sportsTeam} from './sports-catalog.js';
 import {sportsFixtures,matchAt} from './sports-league.js';
+import {poolHouseholdActors} from './pool-navigation.js';
+import {liveAddressedTv} from './tv-together.js';
 import {tvScreenFrame} from './tv-interaction.js';
 const homeTv=(root,id)=>typeof id==='string'&&root?.world?.furniture?.instances?.some(
  item=>item.instanceId===id&&item.prefabId==='tv'&&item.location==='home');
@@ -35,8 +37,8 @@ export function sportsBroadcastFrame(root,now=root?.minutes){
 /** Physical TV remains gated on a real installed set in a USING session. */
 export function sportsTvFrame(root,tvId,now=root?.minutes){
  if(!root?.sportsWorld||!Number.isFinite(now)||!homeTv(root,tvId))return null;
- const frame=tvScreenFrame([root,root.otherSim],tvId,0,root.socialAction);
- return frame.on?sportsBroadcastFrame(root,now):null;
+ const frame=tvScreenFrame(poolHouseholdActors(root).map(([,a])=>a),tvId,0,root.socialAction);
+ return (frame.on||liveAddressedTv(root)?.tvId===tvId)?sportsBroadcastFrame(root,now):null;
 }
 const line=(ctx,x,y,X,Y)=>{ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke();};
 /** Uses only standard CanvasRenderingContext2D primitives; all canvas color
