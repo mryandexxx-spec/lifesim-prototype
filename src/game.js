@@ -39,7 +39,7 @@ import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation} from './cas-create-ui.js';
+import {mountCharacterCreation} from './cas-create-ui.js?v=iphone-recovery-2';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
