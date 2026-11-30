@@ -201,7 +201,7 @@ import {TV_WATCH_POSE,tvScreenFrame} from './tv-interaction.js';
 import {sportsTvFrame,paintSportsTv,sportsWatchOpportunity} from './sports-tv.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
-import {planSharedTv,liveSharedTv} from './tv-together.js';
+import {planSharedTv,liveSharedTv,liveAddressedTv} from './tv-together.js';
 import {planPairedHobby,livePairedHobby,liveAddressedPairedHobby} from './paired-hobby.js';
 import {createBedTransition,advanceBedTransition,bedTransitionPose,bedBeddingPose} from './bed-transition.js';
 import {FRIDGE_LAYOUT,FRIDGE_FACING_YAW,fridgeActionFrame,carriedFridgePortion,closeFridgeDoor,mealRouteMetersPerSecond} from './fridge-interaction.js';
@@ -2598,8 +2598,8 @@ function appendAddressedSharedPicker(host,id,peers,existingPeer=null){
  for(const item of inventoryFor(game,id))panel.append(conversationButton('Подарить: '+GIFT_CATALOG[item.type].label,()=>queue('gift',item.id)));
  if(!inventoryFor(game,id).length){const note=document.createElement('small');note.textContent='Инвентарь подарков пуст';panel.append(note);}
  panel.append(conversationButton(LEISURE_CATALOG.games.label,()=>queue('leisure','games')));
- for(const choiceId of ['books','music']){
-   const target=resolveActionFurniture(game.world,choiceId==='books'?'hobby':'music');
+ for(const choiceId of ['books','music','tv']){
+   const target=resolveActionFurniture(game.world,choiceId==='books'?'hobby':choiceId==='tv'?'tv':'music');
    const button=conversationButton(LEISURE_CATALOG[choiceId].label,()=>{
      if(choiceId==='music'&&!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
        void musicAudio.enable().then(()=>refreshMusicAudioButton());
@@ -4998,6 +4998,10 @@ function boot() {
   const a5WorldEnabled=new URLSearchParams(location.search).get('cas')==='preview';
   // Bind the existing G2 contact controller to the actual reserved seat, not
   // the TV, shelf or table. Reading's native non-walking seat phases share it.
+  function addressedTvVisualAction(id){
+    const plan=liveAddressedTv(game),seatId=plan?.places?.[id]?.seatId;
+    return seatId?{id:'tv',phase:'using',watchSeatInstanceId:seatId,targetInstanceId:plan.tvId,elapsed:game.additionalSocial.elapsed}:null;
+  }
   function casSeatContact(action){
     if(!action)return null;
     const diningSeat=action.phase==='using'&&action.id==='dining'&&action.diningStage==='eating'?action.diningSeatInstanceId:null;
@@ -5012,7 +5016,7 @@ function boot() {
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusSeat(id){const action=getActor(game,id)?.action,contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -5047,7 +5051,7 @@ function boot() {
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;
       if(a5World){
-        const actor=getActor(game,id),action=actor?.action;
+        const actor=getActor(game,id),action=actor?.action||addressedTvVisualAction(id);
         a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,casSeatContact(action));
       }
     });
@@ -6052,6 +6056,8 @@ function boot() {
       lockPrefab('toilet');
     if(fridgeOpen>.001||Object.values(fridgeLeaving).some(Boolean))
       lockPrefab('fridge');
+    const addressedPlan=game.additionalSocial?.pairPlan;
+    if(addressedPlan){busy.add(addressedPlan.instanceId);for(const p of Object.values(addressedPlan.places))if(p.seatId)busy.add(p.seatId);}
     const jointTv=game.socialAction?.shared?.tvPlan;
     if(jointTv){
       busy.add(jointTv.tvId);
@@ -11026,8 +11032,9 @@ function boot() {
       if(item.prefabId!=='tv'||item.location!=='home')continue;
       const program=decorNodes.get(item.instanceId)?.findByName('tv program');
       if(!program)continue;
+      const addressedTv=liveAddressedTv(game);
       const frame=tvScreenFrame(residentIdsForSimulation(game).map(id=>getActor(game,id)),item.instanceId,effectTime,
-        game.socialAction);
+        game.socialAction||(addressedTv?{phase:'using',shared:{mode:'leisure',choiceId:'tv',tvConsent:true,tvPlan:addressedTv}}:null));
       meshyFurniture.useProcedural(decorNodes.get(item.instanceId),frame.on);
       program.enabled=frame.on;
       if(!frame.on)continue;
