@@ -53,7 +53,7 @@ export function createMeshyHugController({pc,model,avatar,partnerAvatar}={}){
       const a=arms[i];
       const shoulder=xyz(a.upper.getPosition()),
         elbow=xyz(a.fore.getPosition()),wrist=xyz(a.hand.getPosition());
-      partnerAvatar.getWorldTransform().transformPoint(targets[i],target);
+      (frame.partnerAvatar||partnerAvatar).getWorldTransform().transformPoint(targets[i],target);
       avatar.getWorldTransform().transformVector(poles[i],poleWorld);
       const upperLength=Math.hypot(elbow.x-shoulder.x,
         elbow.y-shoulder.y,elbow.z-shoulder.z);

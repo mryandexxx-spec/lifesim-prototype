@@ -1,3 +1,4 @@
+import {createNativeKitchenMotion} from './a5-kitchen-motion.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {bedSkinSupport,placeBedSkin} from './meshy-bed-runtime.js';
 import {MIRA_MESHY_URL,miraHasClips,miraClipFor,
@@ -54,7 +55,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
   const state={ready:false,status:'loading',error:null,
     root:null,model:null,clip:null,visible:false,base:null,
     seatRuntime:null,sofaReady:false,sofaOffset:{x:0,z:0},sofaRelease:null,
-    bedReady:false,bedRuntime:null,fridgeRuntime:null,readingRuntime:null,musicRuntime:null,paintingRuntime:null,
+    bedReady:false,bedRuntime:null,fridgeRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,
     showerRuntime:null,hugRuntime:null,walkDuration:0,toiletReady:false};
   function attach(asset){
     const model=asset.resource.instantiateRenderEntity();
@@ -234,6 +235,17 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       // H5a: use the same post-Anim mechanism as reading/dining, but with
       // a dedicated right-wrist paintbrush and a physical canvas target.
       try{
+        const kitchen=createNativeKitchenMotion(pc,model,rig.avatar);
+        if(kitchen.ready&&pc.Script){
+          if(!model.script)model.addComponent('script');
+          class KitchenPostUpdate extends pc.Script{
+            static scriptName='blinsMiraKitchenPostUpdate';
+            postUpdate(){kitchen.apply();}
+          }
+          model.script.create(KitchenPostUpdate);state.kitchenRuntime=kitchen;
+        }
+      }catch(error){console.warn('Native kitchen motion unavailable',error);}
+      try{
         const painting=createMeshyPaintingController({pc,model,avatar:rig.avatar});
         if(painting.ready&&pc.Script){
           if(!model.script)model.addComponent('script');
@@ -283,7 +295,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       showerBusy=false,showerFrame=null,
       toiletBusy=false,toiletFrame=null,
       fridgeBusy=false,fridgeFrame=null,readingElapsed=null,
-      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null}={}){
+      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null}={}){
       const show=canShowMiraMeshy({
         preferred:preferred&&(!hugFrame?.active||Boolean(state.hugRuntime?.ready))&&
           (!kissFrame?.active||Boolean(state.kissRuntime?.ready)),ready:state.ready,actionId,
@@ -293,8 +305,8 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         fridgeBusy,fridgeReady:Boolean(state.fridgeRuntime?.ready),
         readingReady:Boolean(state.readingRuntime?.ready),
         musicBusy:musicFrame?.phase==='using',musicReady:Boolean(state.musicRuntime?.ready),
-        paintingReady:Boolean(state.paintingRuntime?.ready),
-        outdoorReady:Boolean(state.outdoorRuntime)&&(actionId==='swim'||outdoorFrame?.kind==='water'),
+        paintingReady:Boolean(state.paintingRuntime?.ready),kitchenReady:Boolean(state.kitchenRuntime?.ready&&kitchenFrame),
+        outdoorReady:Boolean(state.outdoorRuntime)&&(actionId==='swim'||['water','garden'].includes(outdoorFrame?.kind)),
         toiletBusy,toiletReady:state.toiletReady
       });
       const support=platformBed?bedSkinSupport('mira',bedFrame):null;
@@ -311,7 +323,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         state.readingRuntime?.setFrame(null);
         state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
-        state.paintingRuntime?.setFrame(null);
+        state.paintingRuntime?.setFrame(null);state.kitchenRuntime?.setFrame(null);
         state.bedRuntime?.setFrame(null);
         state.hugRuntime?.setFrame(null);
         state.kissRuntime?.setFrame(null);
@@ -328,6 +340,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       state.outdoorRuntime?.setFrame(outdoorFrame);
       state.musicRuntime?.setFrame(actionId==='music'?musicFrame:diningFrame,paused);
       state.paintingRuntime?.setFrame(actionId==='paint'?paintingFrame:null,paused);
+      state.kitchenRuntime?.setFrame(kitchenFrame,paused);
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       const shower=actionId==='shower'||showerBusy;
@@ -520,7 +533,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       state.bedRuntime?.setFrame(null);
       state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
-        state.paintingRuntime?.setFrame(null);
+        state.paintingRuntime?.setFrame(null);state.kitchenRuntime?.setFrame(null);
       state.fridgeRuntime?.setFrame(null);
       state.showerRuntime?.setFrame(null);
       state.hugRuntime?.setFrame(null);

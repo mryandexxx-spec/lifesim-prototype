@@ -8,7 +8,7 @@ import {opportunityRows,opportunitiesEnabled,setOpportunitiesEnabled,decideOppor
 import {renderOpportunities} from './life-opportunities-ui.js';
 import {PARCEL_SECTIONS,areaBuildTool,parcelCamera,balanceQuote,outdoorSectionFor,installParcelTray} from './parcel-editor-ui.js';
 import {createParcelJournal} from './parcel-journal.js';
-import {wateringFrame} from './outdoor-character-motion.js';
+import {gardenMotionFrame} from './outdoor-character-motion.js';
 import * as pc from 'playcanvas';
 import {dialogueNeedsDecision,applyDialogueDecision} from './dialogue-decision.js';
 import {pickWorldRayTarget} from './world-interactions.js';
@@ -103,7 +103,9 @@ import {recordFinanceChange} from './finance-ledger.js';
 import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_CONTENT_ID,READING_BOOKS,READING_SKILL_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,canReadHobbyContent} from './hobby-reading.js';
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
-import {a5WorldMotion} from './a5-world-motion-policy.mjs';
+import {createA5CarePresentation} from './a5-care-presentation.mjs';
+import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
+import {A5_MOTION_CLIPS,a5WorldMotion} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
   paintingSeedFromSession} from './painting.js';
@@ -187,6 +189,7 @@ import {UTILITY_FURNITURE,UTILITY_ACTION_IDS,furnitureUseWeight,lampIsOn} from '
 import {MOUNTED_LIGHTS,lightingMountPose,mountedAnchorAt,mountedLightIsOn,setMountedLightMode,
   mountedFixturesSurviveEdit,prioritizeVisibleLights} from './mounted-lighting.js';
 import {createMiraMeshyVisual} from './meshy-mira-visual.js?v=1.2t';
+import {physicalSocialView,physicalPairFrame} from './a5-physical-social.mjs';
 import {hugMotion,hugPairTarget} from './romantic-hug.js';
 import {kissMotion,kissPairTarget} from './romantic-kiss.js';
 import {intimacyFrame,intimacyBedPlan} from './romantic-intimacy.js';
@@ -1736,7 +1739,7 @@ function renderRelationshipCard(force=false){
      if(!live.some(x=>x.id===request.actionId&&x.enabled))return false;
    }
    if(request.type==='conversation'&&request.topicId==='sports'&&!sportsConversationReady(game,id,target))return false;
-   if(request.type==='branch'&&request.actionId==='romance.intimacy'&&!intimacyBedPlan(game,id))return false;
+   if(request.type==='branch'&&request.actionId==='romance.intimacy'&&!intimacyBedPlan(game,id,target))return false;
    if(request.type==='shared'&&request.mode==='leisure'&&request.choiceId==='music'&&!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
      void musicAudio.enable().then(()=>refreshMusicAudioButton());
    if(legacy)return scheduleCommand({targetId:target,...request},id);
@@ -5167,7 +5170,7 @@ function boot() {
   const reactionRigs={alex:alexRig,mira:miraRig};
   // CAS-01.7: two original low-cost scene stand-ins (not new rigs or actors).
   const casFigures=new Map(),casMaterials=[mat('#608b90'),mat('#ba8a70')];
-  const casCarryProps=new Map();
+  const casCarryProps=new Map(),casCarePresentation=new Map(),casCareFrames=new Map();
   function syncCasCarry(id,anchor){
     let prop=casCarryProps.get(id);
     if(!prop&&!anchor)return;
@@ -5218,7 +5221,7 @@ function boot() {
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
-      a5World?.remove(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
+      a5World?.remove(id);casCarePresentation.delete(id);casCareFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
       const props=casCarryProps.get(id);if(props)for(const part of Object.values(props))part.destroy();casCarryProps.delete(id);
     }
     ids.forEach((id,index)=>{
@@ -5235,10 +5238,17 @@ function boot() {
         tag.addEventListener('click',()=>chooseHudResident(id));
         casSceneTags.append(tag);casTags.set(id,tag);
       }
-      const actor=getActor(game,id),motion=a5WorldMotion(game,id,actor);
+      const actor=getActor(game,id);
+      let motion=a5WorldMotion(game,id,actor);
+      if(!casCarePresentation.has(id))casCarePresentation.set(id,createA5CarePresentation());
+      const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,game.paused);
+      if(care){
+        casCareFrames.set(id,care);
+        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame}}:{})};
+      }else casCareFrames.delete(id);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
-      const pose=dryPose?(motion?.care?.pose||swimFrame||dryPose):null;
+      const pose=dryPose?(motion?.care?.pose||physicalPairFrame(game,id)?.pose||swimFrame||dryPose):null;
       node.enabled=Boolean(pose)&&!motion?.care?.private&&!buildMode&&!furnishMode&&!outdoorMode;
       if(pose){
         node.setPosition(pose.x,motion?.care?.pose?.y??swimFrame?.y??lotActorHeight(game.world,pose),pose.z);
@@ -6221,6 +6231,8 @@ function boot() {
   marketGhost.enabled=false;
   const lockedFurnitureIds=(includePending=true)=>{
     const busy=new Set();
+    for(const c of casCareFrames.values())if(c.targetId)busy.add(c.targetId);
+    if(game.additionalSocial?.physicalPlan?.bedId)busy.add(game.additionalSocial.physicalPlan.bedId);
     if(game.socialAction?.eveningStage?.instanceId)
       busy.add(game.socialAction.eveningStage.instanceId);
     if(game.socialAction?.eveningSofa?.instanceId)
@@ -7126,7 +7138,7 @@ function boot() {
   };
   const enterFurniture=()=>{
     if(furnishMode)return;
-    if(intimacyFrame(game.socialAction).active){
+    if(intimacyFrame(physicalSocialView(game)).active){
       toast('Сначала завершите личное время вдвоём');return;
     }
     if(dialogueNeedsDecision(game)){
@@ -7746,7 +7758,7 @@ function boot() {
   };
   const enterBuild=()=>{
     if(buildMode)return;
-    if(intimacyFrame(game.socialAction).active||dialogueNeedsDecision(game)){
+    if(intimacyFrame(physicalSocialView(game)).active||dialogueNeedsDecision(game)){
       toast('Сначала закончи текущее взаимодействие');return;
     }
     if(furnishMode)exitFurniture();
@@ -8409,7 +8421,7 @@ function boot() {
     renderPauseButton();save(true);
   };
   const enterOutdoor=()=>{
-    if(intimacyFrame(game.socialAction).active||dialogueNeedsDecision(game)||
+    if(intimacyFrame(physicalSocialView(game)).active||dialogueNeedsDecision(game)||
       careerPhone.interviewNeedsDecision()){
       toast('Сначала закончи текущее взаимодействие');return;
     }
@@ -8863,7 +8875,7 @@ function boot() {
   }
   function openParcel(section){
     if(!Object.hasOwn(PARCEL_SECTIONS,section))return;
-    if(dialogueNeedsDecision(game)||intimacyFrame(game.socialAction).active||careerPhone.interviewNeedsDecision()){
+    if(dialogueNeedsDecision(game)||intimacyFrame(physicalSocialView(game)).active||careerPhone.interviewNeedsDecision()){
       toast('Сначала закончи текущее взаимодействие');return;
     }
     const cameraBefore={...view},fresh=!parcel,previousSection=parcel?.section;
@@ -10427,7 +10439,7 @@ function boot() {
     const kissFrame=kissTargets?kissCandidate:{weight:0,progress:0,active:false};
     // Only the consented adult R2 action can activate this opaque
     // fade-to-black. No explicit characters or anatomy are displayed.
-    const privateFrame=intimacyFrame(game.socialAction);
+    const privateFrame=intimacyFrame(physicalSocialView(game));
     intimacyVeil.classList.toggle('visible',privateFrame.active);
     intimacyVeil.setAttribute('aria-hidden',String(!privateFrame.active));
     $('intimacy-progress').textContent=privateFrame.active
@@ -10435,6 +10447,13 @@ function boot() {
     const kissAlexFrame={...kissFrame,initiator:game.socialAction?.initiator==='alex'};
     const kissMiraFrame={...kissFrame,initiator:game.socialAction?.initiator==='mira'};
     const pairTargets=hugTargets||kissTargets;
+    const physicalFor=id=>physicalPairFrame(game,id);
+    const legacyPhysicalPosition=id=>physicalFor(id)?.pose;
+    const hugFor=id=>{
+      const frame=physicalFor(id);if(!frame)return {active:false,weight:0};
+      const peer=frame.frame.partnerId;
+      return {...frame.frame,partnerAvatar:peer==='alex'?alexRig.avatar:peer==='mira'?miraRig.avatar:casFigures.get(peer)};
+    };
     const legacyPairedTv=liveSharedTv(game),addressedPairedTv=liveAddressedTv(game);
     const pairedTv=legacyPairedTv||(addressedPairedTv?.places?.alex?addressedPairedTv:null);
     const miraPairedTv=legacyPairedTv||(addressedPairedTv?.places?.mira?addressedPairedTv:null);
@@ -10521,7 +10540,7 @@ function boot() {
       ?{...pairedTv.places.alex,y:0,pitch:0,
         yaw:furniturePose(game.world,'tv',TV_WATCH_POSE,pairedTv.tvId)?.yaw||0}:null;
     const alexSwimFrame=poolSwimVisualFrame(game.world,game.action);
-    const alexWater=wateringFrame(game.world,game);
+    const alexWater=gardenMotionFrame(game.world,game);
     const pose=pairedTvStand||(useId&&!pairedHobby&&!seating&&useId!=='sofa'&&useId!=='bed'&&useId!=='shower'&&useId!=='toilet'&&useId!=='swim'
       ?(useId==='grill'
         ?{x:game.position.x,z:game.position.z,
@@ -10539,9 +10558,9 @@ function boot() {
               ?game.action.prepInstanceId:game.action?.targetInstanceId)):null);
     const previousAlexXZ={x:display.x,z:display.z};
     const desired=alexToilet?alexToilet.pose:alexShower?alexShower.pose:bedding?bedPose:seating?seatPose:alexSwimFrame||{
-      x:pose?pose.x:pairTargets?.a.x??game.position.x,
+      x:pose?pose.x:legacyPhysicalPosition('alex')?.x??pairTargets?.a.x??game.position.x,
       y:pose?pose.y:animationStates.alex.walkBob+lotActorHeight(game.world,game.position),
-      z:pose?pose.z:pairTargets?.a.z??game.position.z,
+      z:pose?pose.z:legacyPhysicalPosition('alex')?.z??pairTargets?.a.z??game.position.z,
       pitch:pose?pose.pitch:0,
       yaw:alexWater?alexWater.yaw:pose?pose.yaw:socialUsing
         ? Math.atan2(game.otherSim.position.x-game.position.x,
@@ -10732,11 +10751,11 @@ function boot() {
               ?game.otherSim.action.prepInstanceId:game.otherSim.action?.targetInstanceId)):null);
     const previousMiraXZ={x:miraDisplay.x,z:miraDisplay.z};
     const miraSwimFrame=poolSwimVisualFrame(game.world,game.otherSim.action);
-    const miraWater=wateringFrame(game.world,game.otherSim);
+    const miraWater=gardenMotionFrame(game.world,game.otherSim);
     const miraDesired=miraToilet?miraToilet.pose:miraShower?miraShower.pose:miraBedding?miraBedPose:miraSeating?miraSeatPose:miraSwimFrame||{
-      x:miraPose?miraPose.x:pairTargets?.b.x??game.otherSim.position.x,
+      x:miraPose?miraPose.x:legacyPhysicalPosition('mira')?.x??pairTargets?.b.x??game.otherSim.position.x,
       y:miraPose?miraPose.y:animationStates.mira.walkBob+lotActorHeight(game.world,game.otherSim.position),
-      z:miraPose?miraPose.z:pairTargets?.b.z??game.otherSim.position.z,
+      z:miraPose?miraPose.z:legacyPhysicalPosition('mira')?.z??pairTargets?.b.z??game.otherSim.position.z,
       pitch:miraPose?miraPose.pitch:0,
       yaw:miraWater?miraWater.yaw:miraPose?miraPose.yaw:socialUsing
         ? Math.atan2(game.position.x-game.otherSim.position.x,
@@ -10829,7 +10848,7 @@ function boot() {
         socialWalkingFor('mira'))&&
         !miraSeating&&!miraBedding&&!miraShower,
       social:socialUsing&&!miraPairedTv&&!pairedHobby?game.socialAction.kind:null,
-      hugFrame,kissFrame:kissMiraFrame,
+      hugFrame:hugFor('mira'),kissFrame:physicalFor('mira')?.kind==='kiss'?physicalFor('mira').frame:kissMiraFrame,
       actionId:(miraUseId==='seat'||miraUseId==='bench'||miraDining)?'sofa':miraUseId,
       outdoorFrame:miraWater||miraSwimFrame,
       readingStage:pairedBooks?'reading':miraReadingStage,
@@ -10843,6 +10862,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:game.otherSim.action.elapsed}:null,
+      kitchenFrame:kitchenMotionFrame(game.world,game.otherSim),
       paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:game.otherSim.action?.elapsed||0}:null,
       sofaBusy:sofaStates.mira.progress>0,
       sofaWeight:miraSeatPose.sofaWeight,
@@ -10884,7 +10904,7 @@ function boot() {
       social:socialUsing&&!pairedTv&&!pairedHobby?game.socialAction.kind:null,
       socialInitiator:socialUsing&&game.socialAction.initiator==='alex',
       socialElapsed:socialUsing?game.socialAction.elapsed:null,
-      hugFrame,kissFrame:kissAlexFrame,
+      hugFrame:hugFor('alex'),kissFrame:physicalFor('alex')?.kind==='kiss'?physicalFor('alex').frame:kissAlexFrame,
       actionId:(useId==='seat'||useId==='bench'||alexDining)?'sofa':useId,
       outdoorFrame:alexWater||alexSwimFrame,
       readingStage:pairedBooks?'reading':alexReadingStage,
@@ -10896,6 +10916,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:game.action.elapsed}:null,
+      kitchenFrame:kitchenMotionFrame(game.world,game),
       paintingFrame:useId==='paint'?{phase:'using',elapsed:game.action?.elapsed||0}:null,
       sofaBusy:sofaStates.alex.progress>0,
       sofaWeight:seatPose.sofaWeight,
@@ -11277,7 +11298,7 @@ function boot() {
       for(const slot of ['left','right']){
         const progress=Math.max(...HOUSEHOLD_IDS.map(id=>
           bedVisualTargets[id]===item.instanceId&&bedStates[id].slot===slot
-            ?bedStates[id].progress:0),...residentIdsForSimulation(game).slice(2).map(id=>{const a=getActor(game,id),care=a5WorldMotion(game,id,a)?.care;return care?.kind==='bed'&&care.targetId===item.instanceId&&a.action.bedSlot===slot?care.progress:0;}));
+            ?bedStates[id].progress:0),...residentIdsForSimulation(game).slice(2).map(id=>{const care=casCareFrames.get(id);return care?.kind==='bed'&&care.targetId===item.instanceId&&care.slot===slot?care.progress:0;}));
         const quilt=bedBeddingPose(progress),bx=BED_SLOTS[slot].x;
         if(meshyFurniture.setBedCover(node,slot,Math.max(0,quilt.depth-.45)))continue;
         const body=item.instanceId==='home-bed-1'
@@ -11294,7 +11315,7 @@ function boot() {
     const activeFridge=alexFridge||miraFridge||extraFridge?.frame;
     fridgeOpen=activeFridge?activeFridge.doorOpen:closeFridgeDoor(fridgeOpen,frameAnimDt);
     meshyFurniture.setFixtureMotion(decorNodes.get('home-fridge-1'),fridgeOpen);
-    const extraCare=residentIdsForSimulation(game).slice(2).map(id=>a5WorldMotion(game,id,getActor(game,id))?.care);
+    const extraCare=[...casCareFrames.values()];
     const extraShower=extraCare.find(c=>c?.kind==='shower'),extraToilet=extraCare.find(c=>c?.kind==='toilet');
     const shower=alexShower||miraShower||extraShower?.frame;
     const leaving=alexShower?useId!=='shower':miraShower?miraUseId!=='shower':false;
@@ -11394,7 +11415,7 @@ function boot() {
     }
     for(const [id,tag] of casTags){
       const pose=residentScenePose(game,id);
-      if(!pose||a5WorldMotion(game,id,getActor(game,id))?.care?.private||buildMode||furnishMode||outdoorMode){tag.hidden=true;continue;}
+      if(!pose||casCareFrames.get(id)?.private||buildMode||furnishMode||outdoorMode){tag.hidden=true;continue;}
       const point=new pc.Vec3(pose.x,2.15,pose.z);
       const pos=camera.camera.worldToScreen(point);
       const behind=camera.camera.viewMatrix.transformPoint(point).z>=0;

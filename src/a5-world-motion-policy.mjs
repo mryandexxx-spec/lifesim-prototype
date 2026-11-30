@@ -2,9 +2,11 @@
  * action phases. Render-only: never change the clock, action, actor or save.
  * Unqualified contact actions remain explicit; care uses original timelines.
  */
+import {physicalPairFrame} from './a5-physical-social.mjs';
 import {readingStage,readingSeatId} from './reading-journey.js';
-import {wateringFrame} from './outdoor-character-motion.js';
+import {gardenMotionFrame} from './outdoor-character-motion.js';
 import {poolSwimVisualFrame} from './pool-swim-visual.js';
+import {easelPaintingPose} from './painting-visual.js';
 import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_LISTEN_ACTIVITY_ID,musicMovementFrame} from './music-movement.js';
 export const A5_MOTION_CLIPS=Object.freeze({
@@ -50,8 +52,10 @@ export function a5WorldMotion(root,id,actor){
  if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame}}:{})};
  const swim=poolSwimVisualFrame(root?.world,a);
  if(swim)return {clip:A5_MOTION_CLIPS.idle,yaw:0,special:{kind:'swim',frame:swim}};
- const water=a?.id==='garden'&&root?.world?.outdoors?wateringFrame(root.world,actor):null;
- if(water)return {clip:A5_MOTION_CLIPS.idle,yaw:water.yaw,special:{kind:'water',frame:water}};
+ const water=a?.id==='garden'&&root?.world?.outdoors?gardenMotionFrame(root.world,actor):null;
+ if(water)return {clip:A5_MOTION_CLIPS.idle,yaw:water.yaw,special:{kind:water.kind,frame:water}};
+ const paint=a?.id==='paint'&&a.phase==='using'&&easelPaintingPose(root?.world,a.targetInstanceId,actor.position);
+ if(paint)return {clip:A5_MOTION_CLIPS.idle,yaw:paint.yaw,special:{kind:'paint',frame:{phase:'using',elapsed:a.elapsed}}};
  const reading=readingStage(a);
  if(readingSeatId(a)&&['sitting','opening','reading','closing','standing'].includes(reading))
   return {clip:A5_MOTION_CLIPS.idle,special:{kind:'reading',frame:{active:true,stage:reading,elapsed:a.elapsed??0,stepElapsed:a.readingStepElapsed??0}}};
@@ -70,6 +74,8 @@ export function a5WorldMotion(root,id,actor){
   if(inspection.has(a.id))return {clip:A5_MOTION_CLIPS.interact,yaw:facing(root,actor,a.targetInstanceId)};
   return null;
  }
+ const physical=physicalPairFrame(root,id);
+ if(physical)return {clip:A5_MOTION_CLIPS.idle,yaw:physical.pose.yaw,special:physical};
  const s=root?.additionalSocial;
  if(s?.phase!=='using'||![s.initiator,s.partner].includes(id))return null;
  const peer=id===s.initiator?s.partner:s.initiator,heading=yaw(actor.position,point(root,peer));

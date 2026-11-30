@@ -151,8 +151,27 @@ async def main():
      await page.wait_for_function("(x)=>{const r=window.__A5World?.stats().find(r=>r.id===x.id),p=window.__A5World?.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=150000)
     await page.screenshot(path=str(out/('world-motion-care-'+kind+'.png')))
     await ctx.close()
+   # Remaining native actions: actual configured rigs, native phase clocks,
+   # independent bones, paused stability and visible non-root motion.
+   for name,saved in m['finalStages'].items():
+    kind='garden' if name.startswith('garden-') else name
+    ctx,page=await fresh(saved);await rows(page,2)
+    if kind=='evening':
+     await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.mode==='Toyxyz_Idle_talking')",arg=m['dancer'],timeout=30000)
+    else:
+     await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.visible&&!r.fallback&&r.special?.kind===x.kind&&r.special.finite&&r.special.applied&&!r.specialError)",arg={'id':m['dancer'],'kind':kind},timeout=30000)
+    first=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
+    await page.wait_for_timeout(250)
+    second=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'final pause '+name
+    if kind=='paint':assert first['special']['propVisible'],first
+    await page.screenshot(path=str(out/('world-motion-final-'+name+'.png')))
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.visible&&!r.fallback&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'pose':second['pose']},timeout=15000)
+    await ctx.close()
    assert not errors,errors
-   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill'],'nativeCare':['bed','shower','toilet']}
+   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill'],'nativeCare':['bed','shower','toilet'],'nativeFinalStages':list(m['finalStages'])}
    (out/'a5f1-world.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
    await ctx.close()
   finally:await browser.close();server.shutdown()

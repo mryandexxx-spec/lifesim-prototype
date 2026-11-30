@@ -1,4 +1,4 @@
-import {newHousehold,loadHousehold,getActor,tickHousehold} from '../src/household.js';
+import {newHousehold,loadHousehold,getActor,tickHousehold,enableArtMarketPilot} from '../src/household.js';
 import {newGame,SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {createProfile} from '../src/trait-catalog.js';
@@ -14,10 +14,12 @@ import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-c
 import {BED_SLOTS} from '../src/bed-layout.js';
 import {furniturePoint} from '../src/furniture-transform.js';
 import {musicListeningSpots} from '../src/music-listening.js';
+import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS} from '../src/painting.js';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID} from '../src/hobby-reading.js';
 import {queueAddressedSocial} from '../src/resident-social-runtime.js';
 import {isClearLine} from '../src/navigation.js';
 import {a5WorldMotion,A5_MOTION_CLIPS} from '../src/a5-world-motion-policy.mjs';
+import {warmCouple} from './a5-physical-fixture.mjs';
 import {writeFileSync} from 'node:fs';
 import {outdoorCellAt} from '../src/lot-surface.js';
 import {previewOutdoorFeatureEdit,commitOutdoorFeatureEdit} from '../src/outdoor-proposals.js';
@@ -159,6 +161,31 @@ check(movement,'no native reachable move fixture');
    check(projected?.kind===kind&& (kind==='bed'?projected.progress===1:projected.private),'native care '+kind);
    care[kind]=copy(x);
   }
-  motions={standing,carry,reading,watering,swimming,food,care,dancer,speaker};
+  const finalStages={};
+  x=fixture();a=getActor(x,dancer);
+  check(enableArtMarketPilot(x),'art market fixture');
+  const easel=resolveActionFurniture(x.world,'paint');
+  a.position={...furnitureActionApproach(x.world,'paint',easel.instanceId)};
+  check(enqueueAction(x.actionQueues,dancer,{type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0],targetInstanceId:easel.instanceId,paintMode:'practice',paintExpectedPrice:0}),'paint queue');
+  for(let i=0;i<100;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>3)break;}
+  check(a5WorldMotion(x,dancer,a)?.special?.kind==='paint','native painting '+JSON.stringify({action:a.action,queue:x.actionQueues.byResident[dancer],event:a.event,session:a.activitySession}));finalStages.paint=copy(x);
+  for(const kind of ['hug','kiss','evening']){
+   x=warmCouple(loadHousehold(copy(world)),dancer,speaker);
+   check(queueAddressedSocial(x,dancer,speaker,'romance.'+kind),'native physical queue '+kind);
+   tickHousehold(x,.1);tickHousehold(x,6);
+   check(x.additionalSocial?.consent===true,'native physical consent '+kind);finalStages[kind]=copy(x);
+  }
+  for(const kind of ['inspect','harvest','replant','admire','talk']){
+   x=loadHousehold(copy(watering));a=getActor(x,dancer);a.action=null;a.activitySession=null;
+   const record=x.world.outdoors.gardens[plot];
+   if(kind==='inspect')record.progressWetMinutes=1440;
+   if(kind==='admire')record.progressWetMinutes=4320;
+   if(kind==='harvest'){record.plantedAt=0;record.evaluatedAt=x.minutes;record.progressWetMinutes=4320;record.hydratedUntil=x.minutes+2160;record.harvestedAt=null;}
+   if(kind==='replant'){record.plantedAt=0;record.evaluatedAt=x.minutes;record.progressWetMinutes=4320;record.harvestedAt=x.minutes;}
+   check(enqueueAction(x.actionQueues,dancer,{type:'garden',instanceId:plot,actionId:kind}),'native garden queue '+kind);
+   for(let i=0;i<100;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>3)break;}
+   check(a5WorldMotion(x,dancer,a)?.special?.kind==='garden','native garden '+kind+' '+JSON.stringify({action:a.action,event:a.event,queue:x.actionQueues.byResident[dancer]}));finalStages['garden-'+kind]=copy(x);
+  }
+  motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
  }
  writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,ids,profiles,movement,motions}));

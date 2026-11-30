@@ -646,6 +646,7 @@ export function furnitureAvailable(root,itemId,residentId='alex',targetInstanceI
       x.itemId==='garden.table')||resolveActionFurniture(root.world,itemId,targetInstanceId))
     :resolveActionFurniture(root.world,itemId,targetInstanceId);
   if(!item)return false;
+  if(root.additionalSocial?.physicalPlan?.bedId===item.instanceId)return false;
   if(itemId==='bed')return bedSlotFor(root,residentId,item.instanceId)!==null;
   if(extraReservesFurniture(root,itemId,item.instanceId))return false;
   if(itemId==='wash'&&!(root.kitchen?.dirtyDishes>0))return false;
