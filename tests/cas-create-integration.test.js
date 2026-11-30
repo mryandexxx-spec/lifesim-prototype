@@ -86,7 +86,7 @@ test('mobile GLB derivation retains shared verified source identities and versio
  const optimizer=readFileSync(new URL('../scripts/cas_mobile_optimize.py',import.meta.url),'utf8');
  assert.ok(s.includes('mobile-asset-budget.json')&&s.includes('editor-profiles-mob2.json')&&s.includes('composed-mob2-'));
  assert.ok(optimizer.includes('retained view changed')&&optimizer.includes('psnr>=38')&&optimizer.includes('p99<=24')&&optimizer.includes('getchannel(\'A\')'));
- assert.ok(source.includes('world-g2-runtime-phase.mjs?mob=2b'));
+ assert.ok(source.includes('world-g2-runtime-phase.mjs?mob=2c'));
 });
 
 test('MOB-02B prebuild and split lattice share the verified composer pipeline',()=>{

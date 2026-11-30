@@ -101,6 +101,9 @@ try{
   assert.ok(!world.events.some(a=>a.key.includes('female_ponytail01-base')&&a.source==='network'),'no duplicate donor transfer');
   const selected=perfRows.find(r=>r.label==='female-casual-switch')?.assets.find(a=>/^(?:models\/.*-body\.glb|i2\/mobile\/.*-standard-\d+\.glb)$/.test(a.key))?.key;
   assert.ok(selected&&world.events.some(a=>a.key===selected&&a.state==='cached'),'same prebuilt body reused at admission');assert.ok(!world.events.some(a=>a.key===selected&&a.source==='network'),'no duplicate selected body transfer');
+  const marker=world.events.find(a=>a.key==='i2/mobile/female_casualsuit02-seat.json'&&a.state==='done');
+  assert.ok(marker&&marker.source==='network'&&marker.loaded<4000,'verified compact contact receipt');
+  assert.ok(!world.events.some(a=>a.key==='i2/mobile/female_casualsuit02-standard-1.glb'&&a.source==='network'),'no full seating reference transfer');
   console.log('CAS_MOB_ADMISSION',JSON.stringify({ms:Math.round(performance.now()-t),events:world.events.filter(a=>['done','cached','error'].includes(a.state))}));
   assert.deepEqual(errors,[]);
  }
