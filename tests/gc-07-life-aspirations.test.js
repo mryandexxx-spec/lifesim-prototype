@@ -53,9 +53,9 @@ test('GC-07: CAS proposal requires new identity and explicit supported choice, n
  const old=setup(),candidate=extra(copy(old)),before=copy(candidate);
  assert.equal(prepareNewResidentAspiration(old,candidate,'resident_3',undefined).ok,false);
  assert.equal(prepareNewResidentAspiration(old,candidate,'alex','career').ok,false);
- assert.equal(prepareNewResidentAspiration(old,candidate,'resident_3','creative').ok,false);
+ assert.equal(prepareNewResidentAspiration(old,candidate,'resident_3','creative').ok,true);
  assert.equal(aspirationChoices(candidate,'resident_3').length,5);
- assert.equal(aspirationChoices(candidate,'resident_3').find(x=>x.id==='creative').enabled,false);
+ assert.equal(aspirationChoices(candidate,'resident_3').find(x=>x.id==='creative').enabled,true);
  const p=prepareNewResidentAspiration(old,candidate,'resident_3','relationships');
  assert.ok(p.ok);assert.equal(p.lifeAspirations.byResident.resident_3.definitionId,'relationships');
  assert.deepEqual(candidate,before);assert.equal(aspirationView(candidate,'resident_3').id,null);

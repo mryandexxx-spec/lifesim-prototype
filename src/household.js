@@ -543,7 +543,7 @@ export function enableArtMarketPilot(root){
 }
 export function reconcileArtMarket(root){
   if(!Object.hasOwn(root,'artMarket'))return;
-  for(const id of HOUSEHOLD_IDS){
+  for(const id of residentIdsForSimulation(root)){
     const actor=getActor(root,id),a=root.artMarket?.byResident?.[id]?.active;
     const matches=actor?.action?.id==='paint'&&actor.activitySession?.sessionId===a?.sessionId&&
       actor.activitySession?.contentId===a?.contentId&&a?.sessionId;
@@ -551,7 +551,7 @@ export function reconcileArtMarket(root){
       const cancelled=projectArtCancellation(root,id,a.sessionId);
       if(cancelled.ok)root.artMarket=cancelled.artMarket;
     }
-    if(actor?.action?.id==='paint'&&!matches){
+    if(actor?.action?.id==='paint'&&!matches&&(HOUSEHOLD_IDS.includes(id)||actor.action.paintMode!=='practice')){
       actor.action=null;actor.activitySession=null;actor.event='Действие живописи отменено';
     }
   }

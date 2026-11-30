@@ -32,7 +32,7 @@ const int=(x,max)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
 const safeId=x=>typeof x==='string'&&x.length>0&&x.length<=180&&!/[\u0000-\u001f]/.test(x);
 const actor=(r,id)=>id==='alex'?r:id==='mira'?r.otherSim:savedAdditionalActor(r,id);
 const active=(r,id)=>!!r&&residentIdsForSimulation(r).includes(id)&&!!actor(r,id);
-const paintingSupported=id=>id==='alex'||id==='mira';
+const paintingSupported=id=>id==='alex'||id==='mira'||/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
 const financeSeq=r=>Number.isSafeInteger(r?.financialHistory?.nextId)&&r.financialHistory.nextId>=1
  ?r.financialHistory.nextId-1:0;
 const rowFor=(r,id)=>r?.lifeAspirations?.schema===1&&own(r.lifeAspirations.byResident,id)
