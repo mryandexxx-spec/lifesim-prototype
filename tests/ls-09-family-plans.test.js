@@ -151,3 +151,20 @@ test('C4B live pair and biography reuse family evidence, not duplicate storage',
 });
 
 test('C4B slot selection returns canonical integer game minutes after fractional busy interval',()=>assert.equal(commonFamilyInterval([[0,15.2]],0,60,15),16));
+
+import {startSharedSocial} from '../src/relationships.js';
+import {planPairedHobby} from '../src/paired-hobby.js';
+import {planSharedTv} from '../src/tv-together.js';
+import {sportsFixtures} from '../src/sports-league.js';
+function startFamilyShared(r,activity,choice,plan){
+ assert.ok(plan,'native two-person station');const p=proposeFamilyPlan(r,{initiator:'alex',participants:['alex','mira'],activity,start:Math.ceil(r.minutes),end:Math.ceil(r.minutes)+100});assert.ok(p);assert.ok(agree(r,p));r.minutes=p.start;r.otherSim.minutes=p.start;
+ assert.ok(startSharedSocial(r,'alex',plan.places.alex,'leisure',choice,false,plan));for(const id of ['alex','mira'])getActor(r,id).position={x:plan.places[id].x,z:plan.places[id].z};assert.ok(arriveSocial(r));assert.equal(r.familyPlans.plans[0].status,'running');return p;
+}
+test('C4C native paired music establishes specific evidence and fulfills exact music plan',()=>{
+ const r=realHousehold(2);readyPair(r,'alex','mira');const plan=planPairedHobby(r,'alex','music');startFamilyShared(r,'music','music',plan);for(let i=0;i<8;i++)tickHousehold(r,4);
+ assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.equal(r.familyPlans.traditions[0].activity,'music');assert.deepEqual(loadHousehold(clone(r)).familyPlans,r.familyPlans);
+});
+test('C4C actual live match versus ordinary TV: only native sports memory fulfills sport plan',()=>{
+ for(const live of [true,false]){const r=realHousehold(2);readyPair(r,'alex','mira');const match=sportsFixtures(r.sportsWorld)[0];r.minutes=live?match.kickoff+7:Math.max(0,match.kickoff-100);r.otherSim.minutes=r.minutes;const plan=planSharedTv(r,'alex','home-tv-1');startFamilyShared(r,'sports','tv',plan);for(let i=0;i<8;i++)tickHousehold(r,4);
+ assert.equal(r.familyPlans.history[0].status,live?'fulfilled':'cancelled');assert.equal(r.familyPlans.traditions[0].activity,live?'sports':'leisure');}
+});

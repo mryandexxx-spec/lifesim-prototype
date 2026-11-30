@@ -5,7 +5,7 @@ import {familyPlanView,FAMILY_ACTIVITIES,traditionStatus,proposeFamilyPlan,respo
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {calendarAt,civilToSerial,parseCivilDate,formatCalendarDay} from './calendar-core.js';
 
-export const FAMILY_PHONE_ACTIVITIES=Object.freeze(['meal','conversation','leisure']);
+export const FAMILY_PHONE_ACTIVITIES=Object.freeze(['meal','conversation','leisure','music','sports']);
 const labels=Object.freeze({proposed:'Ждёт согласия',agreed:'Согласован',running:'Идёт',fulfilled:'Состоялся',partial:'Частично состоялся',cancelled:'Отменён',expired:'Не состоялся'});
 const traditionLabels=Object.freeze({forming:'Зарождается',active:'Сложилась',dormant:'Давно не повторялась'});
 export function familyCalendarProjection(root,residentId=null){

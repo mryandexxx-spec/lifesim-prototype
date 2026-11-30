@@ -133,13 +133,25 @@ export function traditionStatus(t,now){
 }
 // Bind only at an existing native arrival/using transition. No action
 // admission, resource ownership or queue changes happen here.
-const sessionActivity=s=>s?.shared?.mode==='leisure'?'leisure':s?.shared||s?.branchAction||s?.actionId&&s.actionId!=='talk'||s?.kind&&s.kind!=='talk'?null:'conversation';
+const sessionActivity=s=>s?.shared?.mode==='leisure'?(s.shared.choiceId==='music'?'music':'leisure'):s?.shared||s?.branchAction||s?.actionId&&s.actionId!=='talk'||s?.kind&&s.kind!=='talk'?null:'conversation';
+const canMatchActivity=(p,s)=>p.activity===sessionActivity(s)||p.activity==='leisure'&&sessionActivity(s)==='music'||p.activity==='sports'&&s?.shared?.mode==='leisure'&&s.shared.choiceId==='tv';
+// Actual match receipt is owned by FANDOM-R2-C; ordinary TV is not sport.
+// Require same physical TV, exact pair and receipt inside this completed session.
+function completedSessionActivity(root,s){
+ const activity=sessionActivity(s);
+ if(activity==='leisure'&&s.shared.choiceId==='tv'){
+  const tv=s.shared.tvPlan?.tvId||s.pairPlan?.tvId||s.shared.targetInstanceId;
+  const ids=[s.initiator,s.partner],start=root.minutes-s.elapsed;
+  if(tv&&Number.isFinite(start)&&root.sportsSharedWatch?.memories?.some(m=>m.tvId===tv&&same(m.pairIds||['alex','mira'],ids)&&m.at>start&&m.at<=root.minutes&&m.watchedMinutes>=15))return 'sports';
+ }
+ return activity;
+}
 export function restoreFamilySocialRef(raw){
  return record(raw)&&serial(raw.id)&&serial(raw.revision)?{id:raw.id,revision:raw.revision}:null;
 }
 function matchingSession(root,p,s){
  return Boolean(s&&s.phase==='using'&&p.status==='running'&&s.familyPlan?.id===p.id&&s.familyPlan?.revision===p.revision&&
-  sessionActivity(s)===p.activity&&same(p.participants,[s.initiator,s.partner])&&current(root,p)&&
+  canMatchActivity(p,s)&&same(p.participants,[s.initiator,s.partner])&&current(root,p)&&
   p.changedAt>=p.start&&p.changedAt<=root.minutes);
 }
 export function bindFamilySocialSession(root,s){
@@ -147,7 +159,7 @@ export function bindFamilySocialSession(root,s){
  const activity=sessionActivity(s),ids=[s.initiator,s.partner];
  if(!activity||!scope(root,ids))return false;
  advanceFamilyPlans(root);
- const p=root.familyPlans.plans.filter(p=>p.status==='agreed'&&p.activity===activity&&same(p.participants,ids)&&p.start<=root.minutes&&p.end>root.minutes)
+ const p=root.familyPlans.plans.filter(p=>p.status==='agreed'&&canMatchActivity(p,s)&&same(p.participants,ids)&&p.start<=root.minutes&&p.end>root.minutes)
   .sort((a,b)=>a.end-b.end||a.id-b.id)[0];
  if(!p||!markFamilyPlanRunning(root,p.id,p.revision))return false;
  s.familyPlan={id:p.id,revision:p.revision};return true;
@@ -155,7 +167,7 @@ export function bindFamilySocialSession(root,s){
 export function settleFamilySocialSession(root,s,receipt){
  const p=root.familyPlans?.plans.find(p=>matchingSession(root,p,s));
  // Receipt is canonical; a failed action can only close the plan neutrally.
- const ok=receipt&&observeFamilySocialReceipt(root,receipt,p?.id??null,p?.revision??null);
+ const ok=receipt&&observeFamilySocialReceipt(root,receipt,p?.id??null,p?.revision??null,s);
  if(p&&root.familyPlans.plans.includes(p))archive(root.familyPlans,p,'cancelled',root.minutes);
  return Boolean(ok);
 }
@@ -170,9 +182,13 @@ export function reconcileFamilySocial(root){
  return changed;
 }
 const activityForReceipt=r=>r.type==='leisure.accepted'?'leisure':r.type==='conversation.talk'||r.type==='talk'?'conversation':null;
-export function observeFamilySocialReceipt(root,receipt,planId=null,revision=null){
+export function observeFamilySocialReceipt(root,receipt,planId=null,revision=null,session=null){
  if(!record(receipt)||!time(root.minutes)||!time(receipt.at)||receipt.at>root.minutes||root.minutes-receipt.at>1||!serial(receipt.seq))return false;
- const activity=activityForReceipt(receipt),ids=[receipt.actorId,receipt.targetId].sort(),dwelling=scope(root,ids);
+ const baseActivity=activityForReceipt(receipt),ids=[receipt.actorId,receipt.targetId].sort(),dwelling=scope(root,ids);
+ // The native session must still be the current one at settlement; an arbitrary
+ // caller cannot relabel a generic graph receipt as a physical hobby/match.
+ const live=session&&(session===root.socialAction||session===root.additionalSocial)&&session.phase==='using'&&same(ids,[session.initiator,session.partner]);
+ const activity=baseActivity==='leisure'&&live?completedSessionActivity(root,session)||baseActivity:baseActivity;
  if(!activity||!dwelling||receipt.seq!==root.socialGraph?.nextSeq-1)return false;
  const canonical=getPair(root.socialGraph,...ids)?.events?.find(e=>e.seq===receipt.seq);
  if(!canonical||canonical.type!==receipt.type||canonical.at!==receipt.at||canonical.actorId!==receipt.actorId||canonical.targetId!==receipt.targetId)return false;
@@ -181,7 +197,7 @@ export function observeFamilySocialReceipt(root,receipt,planId=null,revision=nul
  // Pair evidence may fulfill a pair plan, never a four-person event.
  // An explicitly bound session ID/revision is required; C2 owns that binding.
  const p=s.plans.find(x=>x.id===planId&&x.revision===revision);
- if(p&&p.status==='running'&&p.activity===activity&&p.dwellingId===dwelling&&same(p.participants,ids)&&receipt.at>=p.changedAt&&receipt.at<=p.end){
+ if(p&&p.status==='running'&&(p.activity===activity||p.activity==='leisure'&&['music','sports'].includes(activity))&&p.dwellingId===dwelling&&same(p.participants,ids)&&receipt.at>=p.changedAt&&receipt.at<=p.end){
   archive(s,p,'fulfilled',receipt.at,'social:'+receipt.seq,ids);
  }
  root.familyPlans=s;return true;
