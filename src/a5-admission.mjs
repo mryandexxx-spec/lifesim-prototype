@@ -1,6 +1,6 @@
 // F1. Transfer an existing dormant ID, never create a second actor.
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
-import {restoreCharacterLibrary} from './character-library.js';
+import {restoreCharacterLibrary,normalizeLibrarySchema} from './character-library.js';
 import {restorePopulation,commitPopulationSave} from './resident-population.js';
 import {newGame} from './simulation.js';
 import {loadHousehold} from './household.js';
@@ -30,6 +30,8 @@ export function proposeResidentAdmission(root,id){
   if(!base||base.length>8_000_000)return {ok:false,reason:'snapshot-too-large'};
   const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population),profile=lib.profilesById[id];
   if(!Object.hasOwn(lib.profilesById,id)||!profile)return {ok:false,reason:'unknown-profile'};
+  // Until the inverse transfer is wired, never reset an archived actor via newGame.
+  if(Object.hasOwn(profile,'lifeArchive'))return {ok:false,reason:'archived-life-requires-lifecycle'};
   if(!qualifiedRuntimeAppearance(profile.appearance))return {ok:false,reason:'unsupported-appearance'};
   if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return {ok:false,reason:'house-full'};
   const point=spawn(root,id);if(!point)return {ok:false,reason:'no-safe-start'};
@@ -42,7 +44,7 @@ export function proposeResidentAdmission(root,id){
   pop.residentsById[id]={id,identity:clone(profile.identity),appearance:restoreResidentAppearance(profile.appearance),actor};
   pop.nextResidentSerial=Math.max(pop.nextResidentSerial,lib.nextResidentSerial);
   delete lib.profilesById[id];
-  if(lib.schema===2&&!Object.values(lib.profilesById).some(p=>p.appearance.schema===SCHEMA))lib.schema=1;
+  normalizeLibrarySchema(lib);
   next.population=restorePopulation(pop);next.characterLibrary=restoreCharacterLibrary(lib,next.population);
   // Existing native loader creates queue, career and social records; do not implement parallel systems.
   const loaded=loadHousehold(next);
