@@ -17,7 +17,7 @@ import {recordSocialTaskOutcome} from './recurring-tasks.js';
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
 import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports,conversationCreditOutcome,conversationIsSportsOnly} from './conversation-engine.js';
-import {learnSocialPreference,learnSocialCue,branchDialogueReply,sharedDialogueReply} from './social-graph.js';
+import {learnSocialPreference,learnSocialCue,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
 import {requestPoolExit} from './pool-swim-runtime.js';
 import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATALOG,LEISURE_CATALOG,GIFT_DURATION} from './gifts-leisure.js';
@@ -349,14 +349,14 @@ export function tickAddressedSocial(root,minutes){
       view:getDirectedView(root.socialGraph,s.partner,s.initiator),
       minutes:root.minutes,tone:s.actionId==='argue'?'harsh':'warm',
       weight:s.actionId==='argue'?-4:3});
-    if(response?.accepted)outcome={type:s.actionId,accepted:true};
+    if(response?.accepted)outcome={type:s.actionId,accepted:true,reaction:response};
   }
   return settleAddressedSocial(root,s,outcome);
 }
 function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
   const a=actor(root,s.initiator),b=actor(root,s.partner);
   const beforeBiography=biographyPairBefore(root,s.initiator,s.partner);
-  const spoken=outcome&&(s.shared?sharedDialogueReply(outcome.type,b,{liked:outcome.memories?.[1]==='gift.liked'}):ADDRESSED_BRANCHES.includes(s.actionId)?branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.actionId,outcome,{recipient:b,minutes:root.minutes}):null);
+  const spoken=outcome&&(s.shared?sharedDialogueReply(outcome.type,b,{liked:outcome.memories?.[1]==='gift.liked'}):ADDRESSED_BRANCHES.includes(s.actionId)?branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.actionId,outcome,{recipient:b,minutes:root.minutes}):!s.conversation?briefDialogueReply(s.actionId,b,outcome.reaction):null);
   const receipt=outcome&&applySocialEvent(root.socialGraph,{
     actorId:s.initiator,targetId:s.partner,type:outcome.type,at:root.minutes,
     token:'cas-social:'+s.seq,

@@ -24,7 +24,7 @@ import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSe
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
 import {availableSocialActions,resolveBranchResponse,observePairViews,
-  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply} from './social-graph.js';
+  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {romanceAvailability} from './romance.js';
 import {validRomanticEveningStage} from './romantic-evening-stage.js';
 import {validRomanticEveningSofa} from './romantic-sofa-stage.js';
@@ -334,6 +334,7 @@ function completeSocial(root,conversationScore=null,dialogueTurns=null){
   }
   // Legacy one-button actions only show a response after their effects finish.
   if(directReaction){
+    if(completed){const spoken=briefDialogueReply(s.kind,get(root,s.partner),directReaction);if(spoken)get(root,s.partner).event=spoken;}
     emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,
       outcome:directReaction.outcome,intensity:directReaction.intensity,
       eventType:'direct.reply'});

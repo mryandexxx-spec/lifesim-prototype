@@ -2867,6 +2867,11 @@ function renderCasDetails(force=false){
  add('Читать книгу',()=>{
    if(scheduleCommand({type:'activity',activityId:READING_ACTIVITY_ID,contentId:bookSelect.value},id))renderCasDetails(true);
  },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
+ for(const item of inventoryFor(game,id).filter(item=>item.type==='book')){
+   add('Читать свою книгу · подарок сохраняется',()=>{
+     if(scheduleCommand({type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,inventoryItemId:item.id},id))renderCasDetails(true);
+   },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
+ }
  const paintSelect=document.createElement('select');paintSelect.className='cas-peer-select';
  paintSelect.setAttribute('aria-label','Тема рисунка');
  for(const contentId of PAINT_CONTENT_IDS){

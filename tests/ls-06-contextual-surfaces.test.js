@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {newHousehold} from '../src/household.js';
+import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {CONTEXT_DIALOGUE_ACTS,dialogueContextFacts} from '../src/dialogue-context.js';
 import {CONVERSATION_TOPICS,conversationActor} from '../src/conversation-engine.js';
-import {branchDialogueReply,sharedDialogueReply,newSocialGraph,applySocialEvent} from '../src/social-graph.js';
+import {branchDialogueReply,sharedDialogueReply,briefDialogueReply,newSocialGraph,applySocialEvent,learnSocialPreference,getPair} from '../src/social-graph.js';
 import {INTERVIEW_QUESTIONS_BY_CAREER,interviewDialogueQuestion} from '../src/career-recruitment.js';
 import {hireCareer} from '../src/career-state.js';
 import {recordBiographyCareer} from '../src/life-biography.js';
@@ -66,4 +66,66 @@ test('LS06C3 CAS picker uses the complete topic catalogue and native queue admis
  assert.match(picker,/Object\.entries\(CONVERSATION_TOPICS\)/);
  assert.match(picker,/queueAddressedConversation\(game,id,peer\.value,topic\.value\)/);
  assert.doesNotMatch(picker,/if\(key==='sports'\)continue/);
+});
+
+import {restoreLifeBiography} from '../src/life-biography.js';
+import {chooseAspiration} from '../src/life-aspirations.js';
+import {newSportsFan,hasCompletedSportsResult} from '../src/sports-fandom.js';
+import {sportsFixtures,advanceSportsWorld} from '../src/sports-league.js';
+import {progressPhoneCalls,startPhoneCall} from '../src/phone-calls.js';
+import {contextDialogueOptions} from '../src/dialogue-context.js';
+const fresh=()=>{const r=newHousehold('2026-11-30');r.minutes=8*1440+480;r.otherSim.minutes=r.minutes;return r;};
+const facts=(r,prev=null)=>dialogueContextFacts(r,'alex','mira',prev,conversationActor);
+test('LS06C3 every declared predicate has positive and negative fixture coverage without selector writes',()=>{
+ const cases={
+ 'worked-shift':r=>{r.careerSystem=hireCareer(r.careerSystem,'alex','city-services',r.minutes-1000);r.careerSystem.byResident.alex.lastShift={outcome:'worked',finishedAt:r.minutes-10};},
+ 'own-tired':r=>{r.needs.energy=15;},
+ 'own-art':r=>bio(r,'artwork'),'own-sale':r=>bio(r,'sale'),'own-hire':r=>bio(r,'hire'),'own-promotion':r=>bio(r,'promotion'),
+ 'own-hungry':r=>{r.needs.hunger=10;},'own-lonely':r=>{r.needs.social=10;},
+ 'own-cooking':r=>{r.personality.preferences={likes:['cooking'],dislikes:[]};},
+ 'own-curious':r=>{r.personality.traitIds=['novelty.curious'];},
+ 'own-creative-goal':r=>{assert.ok(chooseAspiration(r,'alex','creative'));},
+ 'own-company-goal':r=>{assert.ok(chooseAspiration(r,'alex','relationships'));},
+ 'shared-improvement':r=>bio(r,'home'),
+ 'shared-bond':r=>{const p=getPair(r.socialGraph,'alex','mira');p.romance.bond={status:'dating',since:r.minutes,ex:false,lastEndedAt:null};},
+ 'known-books':r=>learn(r,'books'),
+ 'own-learned':r=>{r.personality.preferences={likes:[],dislikes:[]};const d=Math.floor(r.minutes/1440),days=[d-4,d-3,d-2,d-1,d];r.hobbyHabits={schema:1,residentId:'alex',evidence:{books:days},lastStartByTag:{books:r.minutes*1000},experience:{books:{days,earnedDays:days,acquiredAt:r.minutes*1000}}};},
+ 'own-playful':r=>{r.personality.traitIds=['tone.playful'];},
+ 'previous-refused':()=>({accepted:false}),
+ 'own-home-goal':r=>{assert.ok(chooseAspiration(r,'alex','home'));},
+ 'shared-conflict':r=>{assert.ok(applySocialEvent(r.socialGraph,{actorId:'alex',targetId:'mira',type:'argue',at:r.minutes}));},
+ 'own-club':r=>{r.sportsFan={...newSportsFan(),favoriteTeamId:'moon-foxes',followSince:0};advanceSportsWorld(r);assert.ok(hasCompletedSportsResult(r));},
+ 'own-swim':r=>{r.poolFirstSwimAt=r.minutes-100;},
+ 'own-goal':r=>{assert.ok(chooseAspiration(r,'alex','career'));},
+ 'household-bill':r=>{r.householdBills.activatedDayIndex=0;},
+ 'shared-home':()=>null,
+ 'shared-close':r=>{const p=getPair(r.socialGraph,'alex','mira');p.friendship='close';p.metAt=r.minutes-1;},
+ 'own-practical':r=>{r.personality.traitIds=['approach.pragmatic'];},
+ 'known-music':r=>learn(r,'music')
+ };
+ function bio(r,key){const fact={at:r.minutes,date:'2026-11-30',proof:'fixture-'+key,context:'fixture',detail:null};restoreLifeBiography(r,{schema:1,byResident:key==='home'?{}:{alex:{[key]:fact}},household:key==='home'?{home:fact}:{}});}
+ function learn(r,tag){r.otherSim.personality.preferences={likes:[tag],dislikes:[]};const receipt=applySocialEvent(r.socialGraph,{actorId:'alex',targetId:'mira',type:'conversation.talk',at:r.minutes});assert.ok(learnSocialPreference(r.socialGraph,receipt,'alex','mira',r.otherSim.personality,tag));}
+ const declared=[...new Set(Object.values(CONTEXT_DIALOGUE_ACTS).map(r=>r.when))].sort();
+ assert.deepEqual(Object.keys(cases).sort(),declared);
+ for(const key of declared){
+  const r=fresh();r.personality.traitIds=['pace.patient'];r.personality.preferences={likes:[],dislikes:[]};r.needs.energy=r.needs.hunger=r.needs.social=80;r.householdBills.activatedDayIndex=8;
+  const negative=facts(r)[key];if(key!=='shared-home')assert.equal(Boolean(negative),false,key+' negative');
+  const prev=cases[key](r)||null,before=JSON.stringify(r);
+  assert.equal(Boolean(facts(r,prev)[key]),true,key+' positive');
+  for(const rule of Object.values(CONTEXT_DIALOGUE_ACTS).filter(x=>x.when===key)){
+   const previous=prev??(rule.branch==='accepted'?{accepted:true}:rule.branch==='refused'?{accepted:false}:null);
+   assert.ok(contextDialogueOptions(r,'alex','mira',rule.topic,previous,new Set(),conversationActor).includes(rule.id),rule.id);
+  }
+  assert.equal(JSON.stringify(r),before,key+' read only');
+ }
+});
+test('LS06C3 direct and remote replies retain actual event and no extra reward',()=>{
+ assert.match(briefDialogueReply('argue',null),/неприятен/);
+ assert.match(briefDialogueReply('talk',{needs:{energy:90}},{outcome:'awkward'}),/удобнее/);
+ assert.match(briefDialogueReply('phone.call',{needs:{energy:10}}),/отдохнуть/);
+ const r=newHousehold();setHouseholdAutonomy(r,false);r.otherSim.needs.energy=20;
+ const before=r.socialGraph.nextSeq,started=startPhoneCall(r,'alex','mira');assert.ok(started.ok);
+ r.minutes=started.endAt;r.otherSim.minutes=r.minutes;assert.equal(progressPhoneCalls(r).length,1);
+ assert.equal(r.socialGraph.nextSeq,before+1);assert.match(r.otherSim.event,/отдохнуть/);
+ assert.equal(progressPhoneCalls(r).length,0);assert.equal(r.socialGraph.nextSeq,before+1);
 });

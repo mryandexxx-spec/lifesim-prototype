@@ -425,6 +425,19 @@ export function availableSocialActions(graph,a,b,minutes=0){
  * to the receiver's own state and shared canonical pair history. */
 /** Shared replies use the actual completed receipt, not private knowledge
  * exposed to the initiator in advance. */
+/** Direct/remote conversation uses the actual outcome and receiver's own
+ * circumstances. No additional simulated choice, history or reward. */
+export function briefDialogueReply(type,recipient,reaction=null){
+ if(type==='argue')return 'Мне неприятен этот разговор. Давай не будем обострять.';
+ if(type!=='talk'&&type!=='phone.call')return null;
+ if(Number.isFinite(recipient?.needs?.energy)&&recipient.needs.energy<30)
+   return type==='phone.call'?'Спасибо, что позвонил. Теперь хочется немного отдохнуть.':'Мне приятно, что мы поговорили. Теперь хочется отдохнуть.';
+ if(reaction&&['hostile','defensive','awkward'].includes(reaction.outcome))
+   return 'Давай вернёмся к разговору, когда будет удобнее.';
+ if(type==='phone.call')return 'Спасибо, что нашлось время поговорить.';
+ if(reaction?.outcome==='warm')return 'Хорошо, что мы нашли время друг для друга.';
+ return 'Спасибо за разговор.';
+}
 export function sharedDialogueReply(type,recipient,{liked=false}={}){
  if(type==='gift.accepted')return liked?'Спасибо! Это как раз то, что мне нравится.':'Спасибо за внимание, мне приятно.';
  if(type==='leisure.accepted')return 'Хорошо, что мы провели это время вместе.';

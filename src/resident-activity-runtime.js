@@ -1,4 +1,5 @@
 import {recordStoryDrawing} from './life-stories.js';
+import {inventoryFor} from './gifts-leisure.js';
 import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
 /**
  * CAS-01.4: bounded headless simulation adapter for saved additional adults.
@@ -77,7 +78,8 @@ function interruptedManualCommand(action){
   if(action.id==='paint'&&action.paintMode!=='practice')return null; // paid materials must never be purchased again by automatic retry
   if(['music','hobby','paint'].includes(action.id))return {type:'activity',activityId:action.activityId,
     contentId:action.contentId,targetInstanceId:action.targetInstanceId,
-    ...(action.id==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{})};
+    ...(action.id==='paint'?{paintMode:'practice',paintExpectedPrice:0}:{}),
+    ...(action.id==='hobby'&&action.inventoryItemId?{inventoryItemId:action.inventoryItemId}:{})};
   if(action.id==='bench')return {type:'outdoor',instanceId:action.targetInstanceId};
   if(action.id==='garden')return {type:'garden',instanceId:action.targetInstanceId,actionId:action.gardenActionId};
   if(action.id==='dining')return action.portionTaken?null:{type:'object',actionId:'dining',autoTable:true,...(action.selectedRecipeId?{recipeId:action.selectedRecipeId}:{})};
@@ -145,6 +147,7 @@ function additionalHeadBlockReason(root,id,command){
     return furnitureFree(root,id,'paint',easel.instanceId)?'unreachable-route':'resource-busy';
   }
   if(isReadingCommand(command)){
+    if(!readingBookOwned(root,id,command))return 'unavailable-gift';
     const shelf=resolveActionFurniture(root.world,'hobby',command.targetInstanceId);
     if(!shelf)return 'missing-target';
     return furnitureFree(root,id,'hobby',shelf.instanceId)&&chooseReadingSeat(root,id,shelf.instanceId)?'unreachable-route':'resource-busy';
@@ -393,7 +396,7 @@ export function validAdditionalAction(action){
     action.elapsed<getActivityDefinition(HOBBY_ACTIVITIES,PAINT_ACTIVITY_ID).timeBudget.targetMinutes;
   if(action.id==='hobby')return action.activityId===READING_ACTIVITY_ID&&
     typeof action.contentId==='string'&&typeof action.targetInstanceId==='string'&&
-    action.inventoryItemId===undefined&&validReadingJourneyAction(action)&&
+    (action.inventoryItemId===undefined||!action.automatic&&validReadingGiftId(action.inventoryItemId))&&validReadingJourneyAction(action)&&
     action.elapsed<=getActivityDefinition(HOBBY_ACTIVITIES,READING_ACTIVITY_ID).timeBudget.targetMinutes;
   if(action.id==='music')return MUSIC_ACTIVITY_IDS.includes(action.activityId)&&
     MUSIC_CONTENT_IDS.includes(action.contentId)&&typeof action.targetInstanceId==='string'&&
@@ -493,32 +496,35 @@ function advanceExtraPractice(root,id,actor,minutes){
   if(xp){actor.skills=xp.progress;session=xp.session;}
   actor.activitySession=session;return true;
 }
+const validReadingGiftId=id=>typeof id==='string'&&/^[am][0-9]{1,8}$/.test(id);
+const readingBookOwned=(root,id,action)=>action.inventoryItemId==null||inventoryFor(root,id).some(item=>item.type==='book'&&item.id===action.inventoryItemId);
 function isReadingCommand(command){
   return command?.type==='activity'&&command.activityId===READING_ACTIVITY_ID&&
-    command.inventoryItemId==null;
+    (command.inventoryItemId==null||validReadingGiftId(command.inventoryItemId));
 }
-function readingSource(root,actor,action){
+function readingSource(root,id,actor,action){
   const item=resolveActionFurniture(root.world,'hobby',action.targetInstanceId);
   return Boolean(item&&item.instanceId===action.targetInstanceId&&
-    action.activityId===READING_ACTIVITY_ID&&action.inventoryItemId==null&&
+    action.activityId===READING_ACTIVITY_ID&&readingBookOwned(root,id,action)&&
     canReadHobbyContent(actor.skills,action.contentId)&&
     activityFitsItem(getActivityDefinition(HOBBY_ACTIVITIES,READING_ACTIVITY_ID),
       getObjectItem(legacyObjectRegistry(),item.itemDefinitionId)));
 }
 function prepareReading(root,id,command){
   const actor=savedAdditionalActor(root,id);
-  if(!actor||actor.action||!isReadingCommand(command)||!readingSource(root,actor,command)||
+  if(!actor||actor.action||!isReadingCommand(command)||!readingSource(root,id,actor,command)||
     !furnitureFree(root,id,'hobby',command.targetInstanceId))return null;
   const shelf=furnitureActionApproach(root.world,'hobby',command.targetInstanceId);
   const seat=chooseReadingSeat(root,id,command.targetInstanceId);
   if(!seat||!shelf||!residentCollisionFree(root,id,shelf)||
     !residentCollisionFree(root,id,seat.approach)||!findPath(actor.position,shelf,root.world))return null;
   return {id:'hobby',activityId:command.activityId,contentId:command.contentId,
-    targetInstanceId:command.targetInstanceId,seat};
+    targetInstanceId:command.targetInstanceId,seat,
+    ...(command.inventoryItemId?{inventoryItemId:command.inventoryItemId}:{})};
 }
 function readingSession(root,id,actor){
   const a=actor.action,stage=readingStage(a);
-  if(!validAdditionalAction(a)||a?.id!=='hobby'||!readingSource(root,actor,a)||
+  if(!validAdditionalAction(a)||a?.id!=='hobby'||!readingSource(root,id,actor,a)||
     !chooseReadingSeat(root,id,a.targetInstanceId,a.readingSeatInstanceId)||
     !furnitureFree(root,id,'hobby',a.targetInstanceId))return null;
   const session=restoreActivitySession(HOBBY_ACTIVITIES,actor.activitySession,HOBBY_CONTENT);
@@ -535,7 +541,7 @@ function readingSession(root,id,actor){
 function advanceExtraReading(root,id,actor,minutes){
   if(actor.action?.id!=='hobby')return;
   let session=readingSession(root,id,actor);
-  if(!session){return interruptAdditionalAction(root,id,actor,'unreachable-route');}
+  if(!session){return interruptAdditionalAction(root,id,actor,readingBookOwned(root,id,actor.action)?'unreachable-route':'unavailable-gift');}
   if(actor.action.phase!=='using')return true;
   if(session.phase==='walking')session=arriveActivitySession(session,{authorized:true,resourceAvailable:true});
   if(!session)return;
@@ -674,7 +680,8 @@ function startPlannedObject(root,id,plan,automatic){
       activityId:plan.activityId,actorId:id,targetInstanceId:plan.targetInstanceId,
       contentId:plan.contentId},HOBBY_CONTENT);
     if(!session||!chooseAction(actor,'hobby',automatic))return false;
-    Object.assign(actor.action,{activityId:plan.activityId,contentId:plan.contentId,targetInstanceId:plan.targetInstanceId});
+    Object.assign(actor.action,{activityId:plan.activityId,contentId:plan.contentId,targetInstanceId:plan.targetInstanceId,
+      ...(plan.inventoryItemId?{inventoryItemId:plan.inventoryItemId}:{})});
     if(!beginReadingJourney(actor.action,plan.seat)){actor.action=null;return false;}
     actor.activitySession=session;actor.event='Читать книгу';return true;
   }

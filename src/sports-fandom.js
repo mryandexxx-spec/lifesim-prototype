@@ -99,8 +99,14 @@ export function readSportsNews(root,id,selectedMatchId=null){
 /** Participants can discuss a verified recent score, even if one is a non-fan.
  * The physical dialogue is handled by the existing path+consent system.
  */
+export function hasCompletedSportsResult(root){
+  if(!validTime(root?.minutes)||!Array.isArray(root.sportsWorld?.results))return false;
+  const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
+  return root.sportsWorld.results.some(r=>fixtures.has(r?.id)&&fixtures.get(r.id).end<=root.minutes&&
+    Number.isSafeInteger(r.home)&&r.home>=0&&Number.isSafeInteger(r.away)&&r.away>=0);
+}
 export function sportsConversationReady(root,a='alex',b='mira'){
-  if(!root||root.paused||!validTime(root.minutes)||!root.sportsWorld?.results?.length)
+  if(!root||root.paused||!hasCompletedSportsResult(root))
     return false;
   return a!==b&&[a,b].every(id=>{
     const resident=actor(root,id),since=resident?.sportsFan?.lastDiscussedAt;

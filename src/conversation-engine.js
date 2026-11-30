@@ -8,7 +8,7 @@ import {boundaryDisposition,cueConversationBias} from './social-boundaries.js';
 import {socialCompatibility,CONVERSATION_DISCOVERY_TAGS,knownPreferences} from './social-compatibility.js';
 import {evaluateSocialReaction} from './social-reactions.js';
 import {emitSocialReaction,socialOutcome} from './social-feedback.js';
-import {sportsConversationReady} from './sports-fandom.js';
+import {sportsConversationReady,hasCompletedSportsResult} from './sports-fandom.js';
 
 import {CONVERSATION_TOPICS,CONVERSATION_ACTS,pilotActs} from './dialogue-catalog.js';
 import {CONTEXT_DIALOGUE_ACTS,contextDialogueAllowed,contextDialogueOptions,dialogueSemanticId} from './dialogue-context.js';
@@ -174,7 +174,7 @@ export function conversationOptions(session,root=null){
   return [...repeats.filter(o=>!o.locked),...fresh,...repeats.filter(o=>o.locked)];
 }
 export function evaluateResponse(root,initiator,topic,id,partnerId=initiator==='alex'?'mira':initiator==='mira'?'alex':null,previous=null){
-  if(!inTopic(topic,id)||initiator===partnerId)return null;
+  if(!inTopic(topic,id)||initiator===partnerId||topic==='sports'&&!hasCompletedSportsResult(root))return null;
   const self=conversationActor(root,initiator),partner=conversationActor(root,partnerId);
   if(!self||!partner||!Number.isFinite(root?.minutes))return null;
   const a=act(id);
