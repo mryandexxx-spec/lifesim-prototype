@@ -37,6 +37,20 @@ const current=(r,p)=>scope(r,p.participants)===p.dwellingId;
 const state=r=>r.familyPlans?.schema===1?r.familyPlans:blank();
 const copy=x=>JSON.parse(JSON.stringify(x));
 export function familyPlanView(root){return copy(state(root));}
+// Read-only facts for the existing relationship card and biography. No
+// separate biography receipt, notification or new relationship effect.
+export function familyPairFacts(root,a,b){
+ if(a===b||!scope(root,[a,b]))return {plans:[],traditions:[]};
+ const both=x=>x.participants.includes(a)&&x.participants.includes(b)&&current(root,x);
+ const s=state(root);
+ return {plans:s.plans.filter(p=>both(p)&&p.end>root.minutes).sort((a,b)=>a.start-b.start||a.id-b.id).slice(0,3).map(p=>({id:p.id,activity:p.activity,start:p.start,status:p.status})),
+ traditions:s.traditions.filter(both).map(t=>({activity:t.activity,participants:[...t.participants],status:traditionStatus(t,root.minutes)}))};
+}
+export function familyBiographyFacts(root,id){
+ return state(root).traditions.filter(t=>t.participants.includes(id)&&t.formedAt!==null)
+  .sort((a,b)=>b.formedAt-a.formedAt||a.key.localeCompare(b.key))
+  .map(t=>({key:t.key,activity:t.activity,participants:[...t.participants],at:t.formedAt}));
+}
 // Read-only candidates; never consent, reserve, enqueue or change lifecycle.
 export function familyMealCandidates(root,id){
  if(!root?.autonomy?.enabled||root.paused||!time(root.minutes))return [];

@@ -137,3 +137,14 @@ test('C2C LP10 explanation is attached only to admitted action; live scene forwa
 
 // Shared fractional clock: CAS reconstructs the previous tick from the root clock.
 test('C4 fractional native clock samples retain exact cohort',()=>{const {r,all}=diningHome(2);const start=r.minutes;for(let i=0;i<100;i++)tickHousehold(r,.3);tickHousehold(r,2);assert.equal(r.familyPlans.traditions[0].participants.length,2);assert.equal(r.familyPlans.nextMealSeq,2);});
+
+import {familyPairFacts,familyBiographyFacts} from '../src/family-plans.js';
+test('C4B read-only pair summary and formed biography use actual cohort, not promises',()=>{
+ const {r,all}=willingMealHome(4),p=r.familyPlans.plans[0];assert.equal(familyPairFacts(r,'alex','mira').plans[0].id,p.id);assert.equal(familyBiographyFacts(r,'alex').length,0);
+ const at=r.minutes;for(const id of all.slice(1))assert.ok(respondFamilyPlan(r,p.id,1,id,'accept'));
+ assert.equal(familyPairFacts(r,'resident_3','resident_4').plans[0].status,'agreed');assert.equal(familyPairFacts(r,'alex','resident_99').plans.length,0);assert.equal(r.minutes,at);
+ const snapshot=clone(r);familyPairFacts(r,'alex','mira');familyBiographyFacts(r,'alex');assert.deepEqual(clone(r),snapshot);
+});
+test('C4B live pair and biography reuse family evidence, not duplicate storage',()=>{
+ const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8'),bio=readFileSync(new URL('../src/life-biography-ui.js',import.meta.url),'utf8');assert.match(game,/familyPairFacts\(game,id,target\)/);assert.match(bio,/familyBiographyFacts\(root,id\)/);
+});

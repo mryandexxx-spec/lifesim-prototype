@@ -4,6 +4,7 @@ import {residentHobbyReason,acquiredHobbyInterests,removeAcquiredHobby} from './
 import {compatibleFurnitureProduct} from './furniture-products.js';
 import {recordBiographySale,recordBiographyDisplay,recordBiographyHome,biographyFactKeys,BIOGRAPHY_DEFINITIONS} from './life-biography.js';
 import {renderBiography} from './life-biography-ui.js';
+import {familyPairFacts,FAMILY_ACTIVITIES} from './family-plans.js';
 import {opportunityRows,opportunitiesEnabled,setOpportunitiesEnabled,decideOpportunity,rememberOpportunity,markNewOpportunity,unreadOpportunityActor,readOpportunityMarker} from './life-opportunities.js';
 import {renderOpportunities} from './life-opportunities-ui.js';
 import {PARCEL_SECTIONS,areaBuildTool,parcelCamera,balanceQuote,outdoorSectionFor,installParcelTray} from './parcel-editor-ui.js';
@@ -1700,7 +1701,8 @@ function renderRelationshipCard(force=false){
  const gifts=inventoryFor(game,id);
  const stations=Object.fromEntries(['books','music','tv'].map(k=>[k,game.world.furniture.instances.filter(item=>resolveActionFurniture(game.world,k==='books'?'hobby':k,item.instanceId)).map(item=>item.instanceId)]));
  const sportsReady=target&&sportsConversationReady(game,id,target);
- const key=JSON.stringify([id,peers.map(p=>[p.id,p.name]),target,view,prefs,blocked,gifts,stations,sportsReady]);
+ const family=target?familyPairFacts(game,id,target):null;
+ const key=JSON.stringify([id,peers.map(p=>[p.id,p.name]),target,view,prefs,blocked,gifts,stations,sportsReady,family]);
  panel.hidden=false;panel.dataset.socialCategory='relationships';
  $('social-menu-title').textContent='Отношения';
  $('social-menu-subtitle').textContent=(residentDisplayName(game,id)||getActorName(id))+' · выбери человека';
@@ -1727,6 +1729,13 @@ function renderRelationshipCard(force=false){
  if(view.romance.climate.label)note(view.romance.climate.label,card);
  if(view.romance.depth)note(view.romance.depth,card);
  if(view.episodes.length){heading('Общие события',card);for(const e of view.episodes)note(e.label+' · '+readableTime(e.at).day,card);}
+ if(family?.plans.length||family?.traditions.length){
+  heading('Общие планы и традиции',card);
+  const planLabels={proposed:'ждёт согласия',agreed:'согласован',running:'идёт'},traditionLabels={forming:'зарождается',active:'сложилась',dormant:'давно не повторялась'};
+  for(const p of family.plans)note(FAMILY_ACTIVITIES[p.activity]+' · '+planLabels[p.status]+' · '+readableTime(p.start).day,card);
+  for(const t of family.traditions)note(FAMILY_ACTIVITIES[t.activity]+' · '+traditionLabels[t.status],card);
+  note('Изменить планы можно в телефоне → Семья.',card);
+ }
  host.append(card);
  if(blocked)note('Сейчас личное общение недоступно: участник отсутствует или открыт режим строительства.');
  const queue=(request)=>{
