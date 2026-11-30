@@ -365,3 +365,40 @@ test('A5F3E legacy and CAS shared UI use actual addressed recipient',()=>{
  assert.ok(source.includes('appendAddressedSharedPicker(actions,id,peers,peer)'));
  assert.ok(source.includes('appendAddressedSharedPicker(options,game.selectedSim,addressedSocialPeers'));
 });
+
+import {d2Seed} from './lp-03-d2-fixture.mjs';
+import {resolveActionFurniture} from '../src/furniture-catalog.js';
+import {liveAddressedPairedHobby} from '../src/paired-hobby.js';
+import {READING_SKILL_ID} from '../src/hobby-reading.js';
+import {extraReservesFurniture} from '../src/resident-activity-runtime.js';
+for(const choice of ['books','music'])test('CAS addressed '+choice+' uses actual two-person station and timed credit',()=>{
+ let root=loadHousehold(d2Seed(4)),a='resident_3',b='resident_4';
+ setHouseholdAutonomy(root,false);
+ const action=choice==='books'?'hobby':'music',target=resolveActionFurniture(root.world,action).instanceId;
+ for(const id of [a,b]){
+  const p=getActor(root,id);Object.assign(p.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:50,social:95});
+  p.mind.mood.value=90;
+ }
+ assert.ok(queueAddressedShared(root,a,b,'leisure',choice,target));
+ assert.ok(dispatchAddressedSocial(root));
+ const plan=root.additionalSocial.pairPlan;
+ assert.equal(plan.instanceId,target);assert.deepEqual(Object.keys(plan.places),[a,b]);
+ assert.ok(extraReservesFurniture(root,action,target));
+ // Isolate actual arrival phase; no claim of continuous routing.
+ for(const id of [a,b])getActor(root,id).position={...plan.places[id]};
+ tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');
+ assert.equal(liveAddressedPairedHobby(root)?.instanceId,target);
+ tickHousehold(root,5);
+ const before=getActor(root,a).skills?.xpById?.[READING_SKILL_ID]||0;
+ if(choice==='books')assert.ok(before>0);else assert.equal(before,0);
+ root=loadHousehold(clone(root));assert.equal(root.additionalSocial?.elapsed,5);
+ assert.equal(getActor(root,a).skills?.xpById?.[READING_SKILL_ID]||0,before);
+ assert.equal(getPair(root.socialGraph,a,b),null);
+ tickHousehold(root,choice==='books'?25:23);
+ assert.equal(root.additionalSocial,null);assert.equal(getPair(root.socialGraph,a,b).events.at(-1).type,'leisure.accepted');
+ assert.equal(extraReservesFurniture(root,action,target),false);
+ const after=getActor(root,a).skills?.xpById?.[READING_SKILL_ID]||0;
+ if(choice==='books')assert.ok(after>before);
+ tickHousehold(root,1);assert.equal(getPair(root.socialGraph,a,b).events.length,1);
+ assert.equal(getActor(root,a).skills?.xpById?.[READING_SKILL_ID]||0,after);
+});
