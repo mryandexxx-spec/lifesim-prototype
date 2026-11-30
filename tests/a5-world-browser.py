@@ -147,6 +147,46 @@ async def main():
    await budget(page,'4-residents-active')
    await page.screenshot(path=str(out/'world-walking.png'))
    await ctx.close()
+   # Baseline locomotion trace of the shipped controller, not a contact qualification.
+   import copy
+   traces=[]
+   id=seed['movement']['id']
+   source=(game/'a5-preview/world-g2-runtime-phase.mjs').read_text().splitlines()
+   print('CAS_LOCOMOTION_SOURCE '+json.dumps([s for s in source if any(k in s for k in ['row.moving','anim.speed','row.last','setLocalEulerAngles','transition(mode'])]),flush=True)
+   for speed in [1,3]:
+    walking_root=copy.deepcopy(snapshot)
+    walking_root['speed']=speed
+    walking_root['actionQueues']['byResident'][id]=seed['movement']['queue']
+    ctx,page=await fresh(walking_root);await rows(page,2)
+    assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
+    assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
+    await page.evaluate("""(id)=>{
+      window.__walkSamples=[];window.__walkTraceOn=true;
+      const sample=()=>{if(!window.__walkTraceOn)return;
+        const x=__A5World.locomotionTrace(id),last=__walkSamples.at(-1);
+        if(x&&(!last||last.input.sequence!==x.input.sequence))
+          __walkSamples.push({...x,wall:performance.now()});
+        requestAnimationFrame(sample);
+      };requestAnimationFrame(sample);
+    }""",id)
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(id)=>{const t=__A5World.locomotionTrace(id);return t?.rig.mode==='Toyxyz_Walk_forwards'&&t.rig.visible}",arg=id,timeout=30000)
+    if speed==1:
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_timeout(350)
+     await page.locator('#pause-btn').tap()
+    await page.wait_for_function("""(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;
+      return !a.action&&Math.hypot(a.position.x-x.goal.x,a.position.z-x.goal.z)<.11;
+    }""",arg={'id':id,'goal':seed['movement']['goal']},timeout=30000)
+    await page.wait_for_timeout(350)
+    samples=await page.evaluate("()=>{window.__walkTraceOn=false;return __walkSamples}")
+    assert len(samples)>4 and any(s['rig']['mode']=='Toyxyz_Walk_forwards' for s in samples),samples[:2]
+    assert all(s['speed']==speed for s in samples),('unexpected household speed',speed)
+    traces.append({'speed':speed,'id':id,'goal':seed['movement']['goal'],'samples':samples})
+    (out/'world-motion-locomotion-baseline.json').write_text(json.dumps(traces))
+    print('CAS_LOCOMOTION_BASELINE '+json.dumps({'speed':speed,'frames':len(samples),'moving':sum(s['rig']['moving'] for s in samples),'modes':sorted(set(s['rig']['mode'] for s in samples if s['rig']['mode'])),'feet':sorted(set(f['name'] for s in samples for f in s['rig']['feet']))}),flush=True)
+    print('CAS_LOCOMOTION_TRACE '+json.dumps({'speed':speed,'samples':samples},separators=(',',':')),flush=True)
+    await ctx.close()
    # Actual native dance and verbal session in two independent configured rigs.
    m=seed['motions'];ctx,page=await fresh(m['standing']);initial=await rows(page,2)
    await page.wait_for_function("(m)=>__A5World.stats().some(r=>r.id===m.dancer&&r.mode==='Toyxyz_Action_dance')&&__A5World.stats().some(r=>r.id===m.speaker&&r.mode==='Toyxyz_Idle_talking')",arg=m,timeout=30000)

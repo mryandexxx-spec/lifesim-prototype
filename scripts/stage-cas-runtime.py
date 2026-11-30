@@ -86,6 +86,18 @@ def phase_runtime(stage):
   }
   if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}''')
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
+ # Diagnostic reader only: no mutation of the actual playback controller.
+ runtime=replace_exact(runtime,"  remove,carryAnchor,\n  distinctBones()",'''  remove,carryAnchor,
+  locomotionTrace(id){
+   const row=rows.get(id),a=row?.current;
+   if(!a)return null;
+   const xyz=p=>[p.x,p.y,p.z],layer=a.model.anim.baseLayer;
+   return {moving:!!row.moving,mode:a.worldMode,visible:a.wrapper.enabled,
+    root:xyz(a.wrapper.getPosition()),rotation:xyz(a.wrapper.getEulerAngles()),
+    speed:a.model.anim.speed,time:layer.activeStateCurrentTime,playing:layer.playing,
+    feet:a.bones.filter(b=>/ankle|foot|toe/i.test(b.name)).map(b=>({name:b.name,world:xyz(b.getPosition())}))};
+  },
+  distinctBones()''')
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):
