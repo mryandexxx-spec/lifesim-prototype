@@ -96,3 +96,43 @@ test('CAS manual plot claim preempts an additional automatic gardener only after
  assert.equal(r.world.outdoors.gardens[target].lastWateredAt,null);
  assert.equal(r.actionQueues.byResident.alex.length,1);
 });
+
+
+import {refreshGardenWishes,gardenWishCommand,gardenWishEligible} from '../src/garden-psychology.js';
+test('CAS garden wish uses own eligible planting, native FIFO, reload and physical fulfillment',()=>{
+ let {r,target}=place('garden.herb.mint'),a=getActor(r,id);
+ for(const who of ['alex','mira','resident_3','resident_4']){
+   const actor=getActor(r,who);actor.minutes=r.minutes;
+   Object.assign(actor.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:95,social:95});
+   actor.mind.wish={id:'sofa',since:r.minutes-(who===id?0:1),until:r.minutes+479};
+ }
+ refreshGardenWishes(r);
+ assert.equal(a.mind.wish.id,'garden.care');assert.equal(a.mind.wish.targetInstanceId,target);
+ assert.equal(getActor(r,'resident_4').mind.wish.id,'sofa');
+ const wish=structuredClone(a.mind.wish),snapshot=JSON.stringify(r);
+ const cmd=gardenWishCommand(r,id);
+ assert.deepEqual(cmd,{type:'garden',instanceId:target,actionId:'water'});
+ assert.equal(JSON.stringify(r),snapshot,'wish projection must not write');
+ r=loadHousehold(structuredClone(r));a=getActor(r,id);
+ assert.deepEqual(a.mind.wish,wish);assert.deepEqual(gardenWishCommand(r,id),cmd);
+ const goal=gardenApproach(r.world,target,a.position).goal;assert.ok(residentCollisionFree(r,id,goal));a.position={...goal};
+ assert.ok(enqueueAction(r.actionQueues,id,cmd));assert.equal(a.mind.wish.id,'garden.care');
+ tickHousehold(r,.1);tickHousehold(r,.1);assert.equal(a.action?.phase,'using');
+ tickHousehold(r,GARDEN_DURATION.water);assert.notEqual(a.mind.wish.id,'garden.care');
+ assert.equal(r.gardenMilestones.byResident[id].wishHistory.length,1);
+ assert.ok(r.gardenMilestones.byResident[id].plots[0].firstCare);
+ assert.equal(r.skills.xpById.gardening,undefined);assert.equal(a.skills.xpById.gardening,7.5);
+ assert.equal(gardenWishEligible(r,id,wish),false);
+});
+test('CAS garden wish rejects stale planting and nonresident; panel uses current typed command',()=>{
+ const {r,target}=place('garden.herb.mint'),a=getActor(r,id);
+ const wish={id:'garden.care',since:r.minutes,until:r.minutes+480,targetInstanceId:target,plantedAt:r.world.outdoors.gardens[target].plantedAt};
+ a.mind.wish=wish;assert.ok(gardenWishCommand(r,id));
+ r.population.linksByResident[id].dwellingId='dwelling_2';assert.equal(gardenWishCommand(r,id),null);
+ r.population.linksByResident[id].dwellingId='dwelling_1';r.world.outdoors.gardens[target].plantedAt+=1;
+ assert.equal(gardenWishCommand(r,id),null);
+ const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.ok(s.includes('const live=gardenWishCommand(game,id)'));
+ assert.ok(s.includes('if(scheduleCommand(live,id))renderCasDetails(true)'));
+ assert.ok(s.includes('currentActor?.mind?.wish,currentActor?.action?.id'));
+});
