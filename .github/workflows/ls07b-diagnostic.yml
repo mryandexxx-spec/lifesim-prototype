@@ -1,0 +1,31 @@
+name: LS07B isolated comparison (never merge)
+on:
+  push:
+    branches: [diagnostic/ls-07b-relationship]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/diagnostic/ls-07b-relationship'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch pinned upstream standalone library
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 https://github.com/ensemble-engine/ensemble/releases/download/v1.1.0/ensemble.js -o "$RUNNER_TEMP/ensemble.js"
+          test -s "$RUNNER_TEMP/ensemble.js"
+          sha256sum "$RUNNER_TEMP/ensemble.js"
+          curl --fail --location --retry 2 https://raw.githubusercontent.com/ensemble-engine/ensemble/v1.1.0/LICENSE.md -o "$RUNNER_TEMP/ensemble-LICENSE.md"
+          cat "$RUNNER_TEMP/ensemble-LICENSE.md"
+      - name: Native affected graph tests
+        run: node --test tests/social-graph.test.js
+      - name: Matched projection and volition comparison
+        run: ENSEMBLE_JS="$RUNNER_TEMP/ensemble.js" node diagnostics/ls07b-compare.mjs
