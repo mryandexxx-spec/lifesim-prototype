@@ -54,3 +54,21 @@ test('LS08C4 accepted invitation interrupts refusal streak, not standing space',
  const p=getPair(r.socialGraph,a,b),before=p.views[b].trust;
  assert.ok(event(r,a,b,'gift.refused'));assert.equal(p.views[b].trust,before);assert.equal(communicationSummary(p,a).peerSpace,true);
 });
+
+test('LS08C4 paused CAS communication queues without settlement and resumes normally',()=>{
+ const r=household(4),a='resident_3',b='resident_4';place(r,a,b);
+ markAcquainted(r.socialGraph,a,b,r.minutes);
+ assert.ok(event(r,a,b,'expectation.space'));
+ const seq=r.socialGraph.nextSeq,at=r.minutes;
+ r.paused=true;
+ assert.ok(queueAddressedSocial(r,b,a,'expectation.release'));
+ assert.ok(r.actionQueues.byResident[b].some(x=>x.type==='branch'&&x.actionId==='expectation.release'&&x.targetId===a));
+ tickHousehold(r,20);
+ assert.equal(r.minutes,at);assert.equal(r.additionalSocial,null);assert.equal(r.socialGraph.nextSeq,seq);
+ assert.equal(communicationSummary(getPair(r.socialGraph,a,b),a).agreement,true);
+ const restored=loadHousehold(clone(r));assert.equal(restored.actionQueues.byResident[b][0].actionId,'expectation.release');
+ assert.equal(restored.socialGraph.nextSeq,seq);
+ restored.paused=false;tickHousehold(restored,.1);assert.equal(restored.additionalSocial?.phase,'using');
+ tickHousehold(restored,18);assert.equal(restored.socialGraph.nextSeq,seq+1);
+ assert.equal(communicationSummary(getPair(restored.socialGraph,a,b),a).agreement,false);
+});
