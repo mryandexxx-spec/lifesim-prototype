@@ -1,6 +1,7 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
 import gzip, hashlib, json, pathlib, re, stat, struct, subprocess, sys, tempfile, urllib.request, zipfile
 from cas_mobile_optimize import optimize_glb,self_test,parse
+from cas_html_modules import insert_before_module,test_html_modules
 from PIL import Image
 import io
 P=pathlib.Path
@@ -25,13 +26,13 @@ def phase_runtime(stage):
  seat=(stage/'world-g2-seat.mjs').read_text()
  seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {g2SeatSourceTime} from '../src/a5-g2-phase.mjs';")
  seat=replace_exact(seat,"time=(1-weight)*DURATION,layer=model.anim.baseLayer","time=g2SeatSourceTime(weight),layer=model.anim.baseLayer")
- seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferCompactSeatMarker} from '../src/a5-g2-marker.mjs?mob=2d';")
+ seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferCompactSeatMarker} from '../src/a5-g2-marker.mjs?mob=2e';")
  seat=replace_exact(seat,"makeSeatAdapter(a,bytes,receipt){","makeSeatAdapter(a,bytes,receipt,referenceBytes=null,bank=null){")
  seat=replace_exact(seat,"require(qualifiedGrid(p.sex,p.axes),'marker grid unsupported');","require(qualifiedGrid(p.sex,p.axes)||referenceBytes&&bank,'marker reference missing');")
  seat=replace_exact(seat,"const flatRefs=deriveFlatFeet(bytes)","if(referenceBytes)m.contact=transferCompactSeatMarker(referenceBytes,bytes,bank,m.contact);\n const flatRefs=deriveFlatFeet(bytes)")
  (stage/'world-g2-seat-phase.mjs').write_text(seat)
  runtime=(stage/'world-g2-runtime.mjs').read_text()
- runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs?mob=2d'")
+ runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs?mob=2e'")
  runtime=replace_exact(runtime,"if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);",'''try{
     if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);
     else{
@@ -196,6 +197,16 @@ def editor_runtime(stage,files):
   (stage/mapping[n]).write_text(source)
  html=(stage/'index.html').read_text()
  require('browser_lab.mjs' in html,'editor entry anchor')
+ # Capture the failing module URL in the parent, including browsers that
+ # only emit a script-element error when a transitive import fails.
+ diagnostic=r"""<script>
+ (()=>{const session=new URL(location.href).searchParams.get('cas-session');
+ const send=message=>{if(session)parent.postMessage({type:'cas-editor-module-error',session,message:String(message).slice(0,240)},location.origin)};
+ addEventListener('error',e=>{if(e.target instanceof HTMLScriptElement)send('Module load failed: '+e.target.src);else if(e.message)send(e.message+(e.filename?' · '+e.filename:''))},true);
+ addEventListener('unhandledrejection',e=>send(e.reason?.message||e.reason));
+ })();
+ </script>"""
+ html=insert_before_module(html,'browser_lab.mjs',diagnostic)
  (stage/'editor.html').write_text(html.replace('browser_lab.mjs',mapping['browser_lab.mjs']))
  p=stage/mapping['verified-cache.mjs'];s=p.read_text()
  def patch(old,new):
@@ -423,7 +434,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   w=w.replace(old,new,1)
  world_patch("import {verifiedFetch} from './verified-cache.mjs';","import {verifiedFetch,worldAssetSession} from './editor-verified-cache.mjs';")
  world_patch("'./profiles.json'","'./editor-profiles-mob2.json'")
- world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2d&cas-world-session='+encodeURIComponent(worldAssetSession||'')+(new URL(location.href).searchParams.get('cas-recovery')==='network'?'&cas-recovery=network':''),import.meta.url)")
+ world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2e&cas-world-session='+encodeURIComponent(worldAssetSession||'')+(new URL(location.href).searchParams.get('cas-recovery')==='network'?'&cas-recovery=network':''),import.meta.url)")
  world_patch("if(p.hat){","if(p.hat&&(selected?selected.slots.headwear:color)){")
  world_patch("(r.slots.beard?.model||'viking')","(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
  # A factory-qualified exact default is already the final body GLB.
@@ -438,7 +449,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  worker=stage/mapping['body-worker.mjs'];w=worker.read_text()
  old="import {verifiedFetch} from './editor-verified-cache.mjs';"
  require(w.count(old)==1,'shared worker import')
- w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,optionalCache,editorReport} from './editor-verified-cache.mjs';\nimport {bodyIndex} from './editor-mobile-body-index.mjs?mob=2d';\nimport {assembleLattice,neededGridKeys} from './editor-mobile-lattice.mjs?mob=2d';")
+ w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,optionalCache,editorReport} from './editor-verified-cache.mjs';\nimport {bodyIndex} from './editor-mobile-body-index.mjs?mob=2e';\nimport {assembleLattice,neededGridKeys} from './editor-mobile-lattice.mjs?mob=2e';")
  # Preserve existing I2 math. Only transport selected grid fields.
  w=w.replace('self.onmessage=async',"""async function mobileLattice(sex,axes){
  const meta=bodyIndex.lattice[sex],keys=neededGridKeys(weights(axes));
@@ -488,9 +499,9 @@ self.onmessage=async""",1)
   source=module.read_text()
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2d'").replace('"./'+target+'"','"./'+target+'?mob=2d"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e'").replace('"./'+target+'"','"./'+target+'?mob=2e"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2d'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
@@ -518,6 +529,7 @@ def restore(archive,dest,notices):
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':
  self_test()
+ test_html_modules()
  dest=P(sys.argv[1]);notices=P(__file__).resolve().parents[1]/'licenses/cas-a5'
  if len(sys.argv)>2:restore(P(sys.argv[2]),dest,notices)
  else:

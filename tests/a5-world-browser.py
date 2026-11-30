@@ -3,7 +3,7 @@ No asset regeneration or full regression. WebKit is primary.
 """
 import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys, time
 from playwright.async_api import async_playwright
-P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seed.json').read_text());engine=sys.argv[1]
+P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');seed=json.loads(P('seed.json').read_text());engine=sys.argv[1]
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()

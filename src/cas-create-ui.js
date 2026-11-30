@@ -110,7 +110,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';
   const token=String(Date.now())+'-'+Math.random().toString(36).slice(2);
   const requestedSex=draft.sex;
-  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=6';
+  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=8';
   f.style.cssText='width:100%;height:100%;border:0;background:#283744';
   previewFrame=f;const session={frame:f,controller:new AbortController(),failure:null};previewSession=session;delete dialog.dataset.previewReleased;
   const live=()=>previewSession===session&&!session.controller.signal.aborted&&dialog.open&&step==='appearance';
@@ -171,13 +171,19 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    refreshStatus();
   }
   function beginStatus(label){operation=label;rows.clear();assetList.replaceChildren();refreshStatus()}
-  const win=doc.defaultView,onMessage=e=>{if(e.origin===win.location.origin&&e.source===f.contentWindow)report(e.data)};
+  const win=doc.defaultView,onMessage=e=>{
+   if(e.origin!==win.location.origin||e.source!==f.contentWindow)return;
+   if(e.data?.type==='cas-editor-module-error'&&e.data.session===token&&typeof e.data.message==='string'){
+    session.failure=Error(e.data.message.slice(0,240));return;
+   }
+   report(e.data);
+  };
   win.addEventListener('message',onMessage);
   let channel=null;try{if(typeof win.BroadcastChannel==='function'){channel=new win.BroadcastChannel('lifesim-cas-assets-'+token);channel.onmessage=e=>report(e.data)}}catch{}
   session.cleanup=()=>{win.removeEventListener('message',onMessage);channel?.close()};
   panel.append(f,turn);controls.prepend(details,retry);stage.replaceChildren(panel,status,controls);
   function lock(value){if(!live())return;busy=value;close.disabled=false;back.disabled=false;retry.disabled=value;for(const e of inputs)e.disabled=value||!valid||(e===hat&&!male&&draft.appearance?.slots?.hair?.model==='short02');next.disabled=value||!valid;}
-  function failed(e,code){if(!live())return;valid=false;operation='Ошибка загрузки: '+code;refreshStatus();details.open=true;message('Не удалось загрузить 3D-модель ('+code+'). Повторите загрузку или вернитесь назад.');retry.hidden=false;f.remove();console.error('A5_PREVIEW_'+code,e);}
+  function failed(e,code){if(!live())return;valid=false;operation='Ошибка загрузки: '+code;refreshStatus();details.open=true;message('Не удалось загрузить 3D-модель ('+code+'): '+String(e?.message||e).slice(0,240)+'. Повторите загрузку или вернитесь назад.');retry.hidden=false;f.remove();console.error('A5_PREVIEW_'+code,e);}
   function checked(s){if(!live())throw Error('preview cancelled');accept(s);}
   function accept(s){
    if(s.rows.length!==1||s.distinctBones!==104||s.scene.boneNodes!==104||!s.rows[0].sharedSkin||!s.rows[0].finite||!s.webgl2||s.gpuError||s.lost||s.errors.length)throw Error('invalid preview receipt');
