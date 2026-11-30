@@ -35,10 +35,12 @@ async def main():
    assert await page.locator('#dashboard .resident-switch button').count()==2
    for i,id in enumerate(seed['ids'][:2]):
     await editor(page)
+    started=time.monotonic()
     async with page.expect_navigation(wait_until='domcontentloaded',timeout=120000):
      await page.locator('#cas-admit-'+id).tap()
     await page.locator('#loading').wait_for(state='hidden',timeout=90000)
     actual=await rows(page,i+1)
+    page.boot_ms=(time.monotonic()-started)*1000
     root=await page.evaluate("()=>__A5World.snapshot()")
     profile=seed['profiles'][i];entry=root['population']['residentsById'][id]
     assert entry['id']==id and entry['identity']==profile['identity'] and entry['appearance']==profile['appearance'] and entry['actor']['personality']==profile['personality'],entry
@@ -165,8 +167,16 @@ async def main():
     await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
     if kind!='bed':
      assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
+    # Name labels are camera-clipped independently of privacy. Put the real
+    # actor's approach in view before requiring its post-exit visible label.
+    assert await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
     await page.locator('#pause-btn').tap()
-    await page.wait_for_function("(id)=>{const r=__A5World.stats().find(r=>r.id===id),p=__A5World.carePrivacy(id);return r.visible&&!r.fallback&&!p.shower&&!p.toilet&&p.node&&!p.tagHidden&&r.mode!=='special:bed'}",arg=m['dancer'],timeout=15000)
+    try:
+     await page.wait_for_function("(id)=>{const r=__A5World.stats().find(r=>r.id===id),p=__A5World.carePrivacy(id);return r.visible&&!r.fallback&&!p.shower&&!p.toilet&&p.node&&!p.tagHidden&&r.mode!=='special:bed'}",arg=m['dancer'],timeout=15000)
+    except Exception:
+     debug=await page.evaluate("(id)=>{const root=__A5World.snapshot(),r=__A5World.stats().find(r=>r.id===id);return {paused:root.paused,actor:root.population.residentsById[id].actor.action,privacy:__A5World.carePrivacy(id),rig:{visible:r.visible,fallback:r.fallback,mode:r.mode,position:r.position,special:r.special,specialError:r.specialError}}}",m['dancer'])
+     print('CARE_EXIT_FAILURE '+json.dumps({'kind':kind,**debug}),flush=True)
+     raise
     await page.wait_for_timeout(350)
     restored=await stat();root=await page.evaluate("()=>__A5World.snapshot()")
     expected=root['population']['residentsById'][m['dancer']]['actor']['position']
