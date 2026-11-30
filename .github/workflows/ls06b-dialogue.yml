@@ -20,6 +20,7 @@ jobs:
           export LS06_PREFIX="$RUNNER_TEMP/ls06"
           mkdir -p "$LS06_PREFIX"
           npm install --prefix "$LS06_PREFIX" --ignore-scripts --no-audit --no-fund --save-exact inkjs@2.4.0
+          npm install --prefix "$LS06_PREFIX" --ignore-scripts --no-audit --no-fund --save-exact yarn-spinner-runner-ts@0.1.5-c || echo 'Optional Yarn package unavailable'
           node diagnostics/ls06b/compare.mjs
       - uses: actions/upload-artifact@v4
         if: always()
