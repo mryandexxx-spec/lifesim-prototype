@@ -3,18 +3,21 @@
 source-module allowlist in PR browser QA. QA symlinks only assets and the
 already verified staged CAS bundle; no source or test directory is exposed."""
 import pathlib, posixpath, re, shlex, shutil, sys
+from cas_html_modules import module_entries,test_html_modules
 P=pathlib.Path
 ROOT=P(__file__).resolve().parents[1]
 # Static imports, re-exports, literal lazy imports and worker entries.
 SPEC=re.compile(r"""(?:^\s*(?:import|export)\s+(?:[^;'"]*?\s+from\s*)?|\bimport\s*\(\s*|\bnew\s+(?:Worker|URL)\s*\(\s*)['"](\.[^'"\n]+?\.(?:mjs|js)(?:\?[^'"\n]*)?)['"]""",re.M)
-HTML_MODULE=re.compile(r"""<script\b(?=[^>]*\btype=['"]module['"])[^>]*\bsrc=['"]([^'"]+)['"]""",re.I)
 def verify(site):
     roots=['src/game.js','a5-preview/world-g2-runtime-phase.mjs','a5-preview/editor-body-worker.mjs']
     for html in ['index.html','a5-preview/editor.html']:
         content=(site/html).read_text()
-        entries=HTML_MODULE.findall(content)
+        entries=module_entries(content)
         if not entries: raise RuntimeError('No module entry '+html)
-        roots += [posixpath.normpath(posixpath.join(posixpath.dirname(html),x.split('?')[0])) for x in entries if not x.startswith(('https:','http:'))]
+        specs=[m['src'] for m in entries if m['src']]
+        specs += [s for m in entries if not m['src'] for s in SPEC.findall(m['inline'])]
+        if not specs: raise RuntimeError('No module entry URL '+html)
+        roots += [posixpath.normpath(posixpath.join(posixpath.dirname(html),x.split('?')[0])) for x in specs if not x.startswith(('https:','http:'))]
     # Some editor imports are constructed indirectly. Include all production
     # derivative entry modules, not just paths discovered in the main graph.
     roots += [p.relative_to(site).as_posix() for p in (site/'a5-preview').glob('editor-*.mjs')]
@@ -70,6 +73,7 @@ def qa(site):
     print('CAS_PAGES_MISSING_MODULE_NEGATIVE_CONTROL PASS',flush=True)
     verify(site)
 if __name__=='__main__':
+    test_html_modules()
     mode,folder=sys.argv[1:]
     site=P(folder).absolute()
     if mode=='--qa': qa(site)

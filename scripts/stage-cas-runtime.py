@@ -1,6 +1,7 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
 import gzip, hashlib, json, pathlib, re, stat, struct, subprocess, sys, tempfile, urllib.request, zipfile
 from cas_mobile_optimize import optimize_glb,self_test,parse
+from cas_html_modules import insert_before_module,test_html_modules
 from PIL import Image
 import io
 P=pathlib.Path
@@ -205,8 +206,8 @@ def editor_runtime(stage,files):
  addEventListener('unhandledrejection',e=>send(e.reason?.message||e.reason));
  })();
  </script>"""
- require('</head>' in html,'editor diagnostic head')
- (stage/'editor.html').write_text(html.replace('browser_lab.mjs',mapping['browser_lab.mjs']).replace('</head>',diagnostic+'</head>',1))
+ html=insert_before_module(html,'browser_lab.mjs',diagnostic)
+ (stage/'editor.html').write_text(html.replace('browser_lab.mjs',mapping['browser_lab.mjs']))
  p=stage/mapping['verified-cache.mjs'];s=p.read_text()
  def patch(old,new):
   nonlocal s
@@ -528,6 +529,7 @@ def restore(archive,dest,notices):
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':
  self_test()
+ test_html_modules()
  dest=P(sys.argv[1]);notices=P(__file__).resolve().parents[1]/'licenses/cas-a5'
  if len(sys.argv)>2:restore(P(sys.argv[2]),dest,notices)
  else:
