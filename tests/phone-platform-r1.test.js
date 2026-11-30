@@ -102,12 +102,13 @@ test('G time-based canonical household tick completes exactly once with pause an
 
 import {withPopulation} from './lp-03-d2-fixture.mjs';
 import {getActor} from '../src/household.js';
-import {getDirectedView} from '../src/social-graph.js';
+import {getDirectedView,markAcquainted} from '../src/social-graph.js';
 import {enqueueAction} from '../src/action-queue.js';
 test('CAS addressed calls settle only actual extra pair and keep v1 receipt across reload',()=>{
  let r=withPopulation();const ids=['resident_3','resident_4'];
  for(const id of ids)getActor(r,id).needs.social=50;
  const legacy=structuredClone(r.relationship),alex=r.needs.social,mira=r.otherSim.needs.social;
+ assert.ok(markAcquainted(r.socialGraph,ids[0],ids[1],r.minutes));
  const before=getDirectedView(r.socialGraph,ids[0],ids[1]).friendship;
  assert.ok(startPhoneCall(r,...ids).ok);
  r=loadHousehold(structuredClone(r));assert.equal(r.phoneCalls.active.from,ids[0]);
