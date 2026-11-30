@@ -79,7 +79,7 @@ import {chooseReadingSeat,readingSeatId,readingStage,readingRouteId,
   beginReadingJourney,arriveReadingJourney,advanceReadingJourney,
   validReadingJourneyAction} from './reading-journey.js';
 import {liveSharedTv} from './tv-together.js';
-import {livePairedHobby} from './paired-hobby.js';
+import {livePairedHobby,creditPairedHobbyMinutes} from './paired-hobby.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import { newRelationship,loadRelationship,loadSocialAction,cancelSocial,
   tickSocial,canReconcile } from './relationships.js';
@@ -1387,19 +1387,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
     const credited=Math.min(pairMinutes,Math.max(0,
       sharedDuration(session)-Math.max(session.creditedMinutes,root.socialAction.elapsed)));
     if(credited>0){
-      for(const id of HOUSEHOLD_IDS){
-        const actor=getActor(root,id);
-        const efficiency=voluntaryMoodEfficiency(actor,{type:'shared',mode:'leisure'});
-        const perMinute=session.choiceId==='books'?1.05:.94;
-        actor.needs.fun=Math.min(100,actor.needs.fun+credited*perMinute*efficiency);
-        if(session.choiceId==='books'){
-          // Genuine synchronized reading, not XP for discussion alone.
-          const max=HOBBY_SKILLS.skills?.[READING_SKILL_ID]?.xpThresholds?.at(-1)??1380;
-          actor.skills.xpById[READING_SKILL_ID]=Math.min(max,
-            Math.round(((actor.skills.xpById[READING_SKILL_ID]||0)+scaleSkillXP(credited))*1e6)/1e6);
-        }
-        refreshMind(actor,root.world);
-      }
+      creditPairedHobbyMinutes(root,HOUSEHOLD_IDS,session.choiceId,credited);
       session.creditedMinutes=Math.min(sharedDuration(session),
         session.creditedMinutes+credited);
     }
