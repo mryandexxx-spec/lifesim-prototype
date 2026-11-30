@@ -10234,7 +10234,10 @@ function boot() {
     const kissAlexFrame={...kissFrame,initiator:game.socialAction?.initiator==='alex'};
     const kissMiraFrame={...kissFrame,initiator:game.socialAction?.initiator==='mira'};
     const pairTargets=hugTargets||kissTargets;
-    const pairedTv=liveSharedTv(game),pairedHobby=livePairedHobby(game);
+    const legacyPairedTv=liveSharedTv(game),addressedPairedTv=liveAddressedTv(game);
+    const pairedTv=legacyPairedTv||(addressedPairedTv?.places?.alex?addressedPairedTv:null);
+    const miraPairedTv=legacyPairedTv||(addressedPairedTv?.places?.mira?addressedPairedTv:null);
+    const pairedHobby=livePairedHobby(game);
     const pairedBooks=pairedHobby?.choiceId==='books';
     const pairedMusic=pairedHobby?.choiceId==='music';
     const using=game.action?.phase==='using',
@@ -10434,7 +10437,7 @@ function boot() {
       game.otherSim.action.id==='cook'&&game.otherSim.action.cookStage==='preparing'?'prep':
       game.otherSim.action.id==='grill'&&game.otherSim.action.grillStage==='storing'?'fridge':
       game.otherSim.action.id):
-      pairedTv?'tv':pairedBooks?'hobby':pairedMusic?'music':null;
+      miraPairedTv?'tv':pairedBooks?'hobby':pairedMusic?'music':null;
     const miraDining=miraUseId==='dining'&&game.otherSim.action?.diningStage==='eating';
     const miraDiningVisual=miraDining?diningVisualFor('mira',game.otherSim):diningVisual.mira;
     const miraFridge=miraUseId==='fridge'?fridgeActionFrame(game.otherSim.action,ACTIONS.fridge.duration):null;
@@ -10454,7 +10457,7 @@ function boot() {
       (game.otherSim.action.id!=='hobby'||Boolean(readingRouteId(game.otherSim.action))))||
       socialWalkingFor('mira')||residentWorkPhase(game,'mira')==='departing');
     const miraWatchSeat=miraUseId==='tv'
-      ?(pairedTv?.places?.mira?.seatId||game.otherSim.action?.watchSeatInstanceId):null;
+      ?(miraPairedTv?.places?.mira?.seatId||game.otherSim.action?.watchSeatInstanceId):null;
     const miraDateSofa=romanticSofa.active;
     if(miraDateSofa){
       sofaVisualTargets.mira=romanticSofa.sofaId;
@@ -10508,9 +10511,9 @@ function boot() {
       ?furniturePose(game.world,'bed',bedTransitionPose(bedStates.mira),bedVisualTargets.mira):null;
     if(bedStates.mira.progress===0)bedVisualTargets.mira=null;
     const miraBedding=Boolean(miraBedPose);
-    const pairedTvMiraStand=pairedTv&&!miraWatchSeat
-      ?{...pairedTv.places.mira,y:0,pitch:0,
-        yaw:furniturePose(game.world,'tv',TV_WATCH_POSE,pairedTv.tvId)?.yaw||0}:null;
+    const pairedTvMiraStand=miraPairedTv&&!miraWatchSeat
+      ?{...miraPairedTv.places.mira,y:0,pitch:0,
+        yaw:furniturePose(game.world,'tv',TV_WATCH_POSE,miraPairedTv.tvId)?.yaw||0}:null;
     const miraPose=pairedTvMiraStand||(miraUseId&&!pairedHobby&&!miraSeating&&miraUseId!=='sofa'&&miraUseId!=='bed'&&miraUseId!=='shower'&&miraUseId!=='toilet'&&miraUseId!=='swim'
       ?(miraUseId==='grill'
         ?{x:game.otherSim.position.x,z:game.otherSim.position.z,
@@ -10582,13 +10585,13 @@ function boot() {
       romanticSeatTurn:miraDateSofa
         ?(romanticSofaSlots.mira===0?-12:12)*eveningFrame.weight:0,
       tvGazeYaw:miraWatchSeat?tvSofaView(game.world,miraWatchSeat,
-        pairedTv?.tvId||game.otherSim.action?.targetInstanceId)?.torsoYaw||0:0,
+        miraPairedTv?.tvId||game.otherSim.action?.targetInstanceId)?.torsoYaw||0:0,
       bedStepWeight:miraBedPose?.bedStepWeight||0,
       bedSitWeight:miraBedPose?.bedSitWeight||0,
       bedReclineWeight:miraBedPose?.bedReclineWeight||0,
       bedSwingWeight:miraBedPose?.bedSwingWeight||0,
       bedSide:miraBedPose?.bedSide||null,bedJoints:miraBedPose?.bedJoints,bedFootYaw:miraBedPose?.bedFootYaw,
-      social:socialUsing&&!pairedTv&&!pairedHobby&&!hugFrame.active&&!kissFrame.active?game.socialAction.kind:null,
+      social:socialUsing&&!miraPairedTv&&!pairedHobby&&!hugFrame.active&&!kissFrame.active?game.socialAction.kind:null,
       eveningWeight:eveningFrame.gestureWeight,
       hugWeight:hugFrame.weight,
       kissWeight:kissFrame.weight,
@@ -10624,7 +10627,7 @@ function boot() {
         (game.otherSim.action.id!=='hobby'||Boolean(readingRouteId(game.otherSim.action))))||
         socialWalkingFor('mira'))&&
         !miraSeating&&!miraBedding&&!miraShower,
-      social:socialUsing&&!pairedTv&&!pairedHobby?game.socialAction.kind:null,
+      social:socialUsing&&!miraPairedTv&&!pairedHobby?game.socialAction.kind:null,
       hugFrame,kissFrame:kissMiraFrame,
       actionId:(miraUseId==='seat'||miraUseId==='bench'||miraDining)?'sofa':miraUseId,
       outdoorFrame:miraWater||miraSwimFrame,
