@@ -107,5 +107,15 @@ test('CAS LP09 chooses stocked recipe using existing kitchen policy, never spend
  assert.ok(startAdditionalResidentAutonomy(r,id,residentMealSequence));assert.equal(a.action?.id,'cook');assert.equal(a.action.automatic,true);
  assert.deepEqual(r.kitchen.pantry,before);
  r=loadHousehold(clone(r));a=getActor(r,id);assert.equal(a.action?.automatic,true);assert.equal(a.action?.recipeId,intent.recipeId);
- assert.ok(cancelAdditionalResidentAction(r,id));assert.deepEqual(r.kitchen.pantry,before);
+ // Real stage arrivals and time credit; no automatic purchase or settlement on admission.
+ stage(r,a,'cook',furnitureActionApproach(r.world,'fridge'),'taking');tickHousehold(r,5);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'prep',a.action.prepInstanceId),'preparing');tickHousehold(r,8);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'cook',a.action.targetInstanceId),'cooking');
+ tickHousehold(r,kitchenRecipe(intent.recipeId).cookMinutes);
+ assert.equal(a.action?.cookStage,'toFridgeStore');assert.deepEqual(r.kitchen.pantry,before);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'fridge'),'storing');tickHousehold(r,6);
+ assert.equal(a.action,null);
+ for(const [key,amount] of Object.entries(kitchenRecipe(intent.recipeId).requires))assert.equal(r.kitchen.pantry[key],before[key]-amount);
+ assert.equal(preparedKitchenMeals(r.kitchen).find(x=>x.recipeId===intent.recipeId)?.portions,kitchenRecipe(intent.recipeId).portions);
+ const after=clone(r.kitchen.pantry);tickHousehold(r,1);assert.deepEqual(r.kitchen.pantry,after);
 });
