@@ -197,7 +197,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   root.financialHistory=restoreFinancialHistory(raw.financialHistory);
   root.homeMarket=restoreHomeMarket(raw.homeMarket);
   root.gardenRewards=restoreGardenRewards(raw.gardenRewards);
-  root.gardenRoutine=restoreGardenRoutine(raw.gardenRoutine,root.minutes);
+  root.gardenRoutine=restoreGardenRoutine(raw.gardenRoutine,root.minutes,residentIdsForSimulation(root));
   root.gardenMilestones=restoreGardenMilestones(raw.gardenMilestones,root.minutes);
   root.householdBills=restoreHouseholdBills(raw.householdBills,root.minutes);
   root.careerSystem=restoreCareerSystem(raw.careerSystem,Object.keys(population?.residentsById||{}));
@@ -1423,7 +1423,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   }
   // Both clocks remain identical (including when paused).
   other.minutes=root.minutes;
-  tickAdditionalResidents(root,minutes,residentMealSequence);
+  tickAdditionalResidents(root,minutes,residentMealSequence,residentOptionalDomainOrder);
   dispatchAddressedSocial(root);
   tickAddressedSocial(root,minutes);
   for(const id of HOUSEHOLD_IDS)if(residentAwayAtWork(root,id))

@@ -19,6 +19,7 @@ import {chooseDiningSeat,diningSeatApproach} from './dining.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions.js';
 import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_ACTIONS,settleGardenAction} from './gardening.js';
+import {considerAutonomousGarden,noteAutonomousGardenStart} from './garden-autonomy.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {completeGardenExperience} from './garden-psychology.js';
 import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
@@ -373,7 +374,7 @@ export function validAdditionalAction(action){
     action.phase==='walking'&&
     Number.isFinite(action.goal?.x)&&Number.isFinite(action.goal?.z);
   if(action.id==='bench')return !action.automatic&&typeof action.targetInstanceId==='string'&&action.elapsed<ACTIONS.bench.duration;
-  if(action.id==='garden')return !action.automatic&&typeof action.targetInstanceId==='string'&&
+  if(action.id==='garden')return (!action.automatic||action.gardenActionId==='water')&&typeof action.targetInstanceId==='string'&&
     GARDEN_ACTIONS.includes(action.gardenActionId)&&action.elapsed<GARDEN_DURATION[action.gardenActionId]&&
     Number.isFinite(action.gardenGoal?.x)&&Number.isFinite(action.gardenGoal?.z)&&Number.isFinite(action.gardenPlantedAt)&&action.gardenPlantedAt>=0;
   if(action.id==='dining'){
@@ -610,7 +611,7 @@ function prepareCommand(root,id,command,{automatic=false}={}){
   }
   if(command.type==='garden'){
     const approach=gardenApproach(root.world,command.instanceId,actor.position);
-    return !automatic&&approach&&gardenActionAllowed(root,id,command.instanceId,command.actionId,{ignoreReservation:true})
+    return (!automatic||command.actionId==='water')&&approach&&gardenActionAllowed(root,id,command.instanceId,command.actionId,{ignoreReservation:!automatic})
       ?{id:'garden',targetInstanceId:command.instanceId,gardenActionId:command.actionId,
         gardenGoal:approach.goal,gardenPlantedAt:root.world.outdoors.gardens[command.instanceId].plantedAt}:null;
   }
@@ -654,7 +655,7 @@ function startPlannedObject(root,id,plan,automatic){
   if(!actor||actor.action||!furnitureFree(root,id,plan.id,
     plan.targetInstanceId,plan.bedSlot||null))return false;
   if(['bench','garden'].includes(plan.id)){
-    if(automatic||!chooseAction(actor,plan.id,false))return false;
+    if(automatic&&(plan.id!=='garden'||plan.gardenActionId!=='water'||!residentCollisionFree(root,id,plan.gardenGoal))||!chooseAction(actor,plan.id,automatic))return false;
     Object.assign(actor.action,plan);return true;
   }
   if(plan.id==='dining'){
@@ -1062,7 +1063,7 @@ function additionalMusicOpportunity(root,id,actor){
   }
   return null;
 }
-export function startAdditionalResidentAutonomy(root,id,mealSequence=null){
+export function startAdditionalResidentAutonomy(root,id,mealSequence=null,optionalOrder=null){
   const explanation=explainAdditionalResidentAutonomy(root,id);
   if(explanation.blocked)return false;
   const actor=savedAdditionalActor(root,id);
@@ -1089,6 +1090,16 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null){
   if(explanation.attempts.length===0){
     const lanes=[{tag:'books',plan:additionalReadingOpportunity},
       {tag:'music',plan:additionalMusicOpportunity},{tag:'drawing',plan:additionalPracticeOpportunity}];
+    const garden=()=>{
+      const intent=considerAutonomousGarden(root,id);
+      if(!intent)return false;
+      const plan=prepareCommand(root,id,{type:'garden',...intent},{automatic:true});
+      if(!plan||!startPlannedObject(root,id,plan,true))return false;
+      if(!noteAutonomousGardenStart(root,id,intent.instanceId)){actor.action=null;return false;}
+      rememberAutonomyReason(root,id,actor.action,'garden');return true;
+    };
+    const order=typeof optionalOrder==='function'?optionalOrder(actor.personality):['garden','hobby'];
+    if(order.indexOf('garden')<order.indexOf('hobby')&&garden())return true;
     for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
       residentHobbyAffinity(actor,id,l.tag,root.minutes)>0),root.minutes,aspirationHobbyMotive(root,id))){
       const hobby=lane.plan(root,id,actor);
@@ -1098,7 +1109,7 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null){
         return started;
       }
     }
-    return false;
+    return order.indexOf('garden')>order.indexOf('hobby')&&garden();
   }
   // A bounded failure cooldown prevents tight frame retries if nothing
   // eligible is physically reachable, with no queue/money/need mutation.
@@ -1108,7 +1119,7 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null){
 /** Additional people share the canonical clock and core need tick. They
  * neither own nor settle household career, social, finance or inventory.
  */
-export function tickAdditionalResidents(root,minutes,mealSequence=null){
+export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null){
   if(!root?.population||root.paused||!Number.isFinite(minutes)||minutes<=0)return;
   if(!preparedRoots.has(root)){
     prepareAdditionalResidents(root);
@@ -1320,5 +1331,5 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null){
   // Both paths recheck reservation/physical A* access at actual start.
   dispatchAdditionalResidentQueues(root);
   for(const id of residentIdsForSimulation(root).slice(2))
-    startAdditionalResidentAutonomy(root,id,mealSequence);
+    startAdditionalResidentAutonomy(root,id,mealSequence,optionalOrder);
 }
