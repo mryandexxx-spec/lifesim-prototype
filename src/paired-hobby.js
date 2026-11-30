@@ -7,7 +7,9 @@ const IDS=Object.freeze(['alex','mira']);
 const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const actionFor=choiceId=>choiceId==='music'?'music':choiceId==='books'?'hobby':null;
-const positions=root=>({alex:root?.position,mira:root?.otherSim?.position});
+const person=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
+const positions=(root,ids=IDS)=>Object.fromEntries(ids.map(id=>[id,person(root,id)?.position]));
+const pairIds=(initiator,partner)=>[initiator,partner??(initiator==='alex'?'mira':'alex')];
 const bookOffsets=Object.freeze([{x:0,z:.91},{x:0,z:-.91},{x:1.08,z:0},{x:-1.08,z:0}]);
 
 export function pairedHobbySpots(world,choiceId,instanceId){
@@ -28,15 +30,16 @@ function routeCost(world,from,to){
   return cost;
 }
 /** No teleport and no implicit new station when a saved target is removed. */
-export function planPairedHobby(root,initiator,choiceId,instanceId=null){
-  if(!IDS.includes(initiator)||!root?.otherSim||!actionFor(choiceId))return null;
+export function planPairedHobby(root,initiator,choiceId,instanceId=null,{partner=null,spotAvailable=()=>true}={}){
+  const ids=pairIds(initiator,partner);
+  if((partner===null&&!IDS.includes(initiator))||ids[0]===ids[1]||!ids.every(id=>finite(person(root,id)?.position))||!actionFor(choiceId))return null;
   const station=resolveActionFurniture(root.world,actionFor(choiceId),instanceId);
   if(!station)return null;
   const spots=pairedHobbySpots(root.world,choiceId,station.instanceId);
-  const start=positions(root),other=initiator==='alex'?'mira':'alex';
+  const start=positions(root,ids),other=ids[1];
   let best=null,bestScore=Infinity;
   for(let i=0;i<spots.length;i++)for(let j=0;j<spots.length;j++){
-    if(i===j||distance(spots[i],spots[j])<.82)continue;
+    if(i===j||distance(spots[i],spots[j])<.82||!spotAvailable(initiator,spots[i])||!spotAvailable(other,spots[j]))continue;
     const a=routeCost(root.world,start[initiator],spots[i]);
     const b=routeCost(root.world,start[other],spots[j]);
     if(!Number.isFinite(a)||!Number.isFinite(b))continue;
@@ -48,15 +51,17 @@ export function planPairedHobby(root,initiator,choiceId,instanceId=null){
     [other]:{x:best.b.x,z:best.b.z}
   }};
 }
-export function validPairedHobbyPlan(root,plan,initiator,{requireRoutes=true}={}){
-  if(!IDS.includes(initiator)||!plan||typeof plan!=='object'||Array.isArray(plan)||
+export function validPairedHobbyPlan(root,plan,initiator,{requireRoutes=true,partner=null}={}){
+  const ids=pairIds(initiator,partner);
+  if((partner===null&&!IDS.includes(initiator))||ids[0]===ids[1]||!ids.every(id=>finite(person(root,id)?.position))||!plan||typeof plan!=='object'||Array.isArray(plan)||
     !actionFor(plan.choiceId)||typeof plan.instanceId!=='string')return false;
   const spots=pairedHobbySpots(root?.world,plan.choiceId,plan.instanceId);
   if(spots.length<2)return false;
-  const a=plan.places?.alex,b=plan.places?.mira;
+  if(Object.keys(plan.places||{}).length!==2)return false;
+  const a=plan.places?.[ids[0]],b=plan.places?.[ids[1]];
   if(!finite(a)||!finite(b)||distance(a,b)<.82)return false;
-  const starts=positions(root);
-  return IDS.every(id=>{
+  const starts=positions(root,ids);
+  return ids.every(id=>{
     const p=plan.places[id];
     return spots.some(spot=>distance(spot,p)<.025)&&
       (!requireRoutes||Number.isFinite(routeCost(root.world,starts[id],p)));
@@ -72,4 +77,12 @@ export function livePairedHobby(root){
   const current=positions(root);
   return IDS.every(id=>distance(current[id],shared.pairPlan.places[id])<.35)
     ?shared.pairPlan:null;
+}
+
+/** The addressed session uses exactly the same physical station and two-place plan. */
+export function liveAddressedPairedHobby(root){
+ const s=root?.additionalSocial,p=s?.pairPlan;
+ if(s?.phase!=='using'||!p||s.shared?.mode!=='leisure'||p.choiceId!==s.shared.choiceId||
+   p.instanceId!==s.shared.targetInstanceId||!validPairedHobbyPlan(root,p,s.initiator,{partner:s.partner,requireRoutes:false}))return null;
+ return [s.initiator,s.partner].every(id=>distance(person(root,id).position,p.places[id])<.35)?p:null;
 }
