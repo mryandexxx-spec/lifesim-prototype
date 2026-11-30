@@ -136,8 +136,23 @@ async def main():
     await page.locator('#pause-btn').tap()
     await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.special?.kind===x.kind&&r.special.applied&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'kind':kind,'pose':again['pose']},timeout=15000)
     await ctx.close()
+   # Native care saves: skinned sleep and fail-closed private bodies.
+   for kind in ['bed','shower','toilet']:
+    ctx,page=await fresh(m['care'][kind])
+    stat=lambda:page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    await page.wait_for_function("(id)=>window.__A5World?.stats().some(r=>r.id===id&&r.status==='ready')",arg=m['speaker'],timeout=150000)
+    if kind=='bed':
+     await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.special?.kind==='bed'&&r.special.finite&&r.special.applied&&!r.specialError)",arg=m['dancer'],timeout=30000)
+     first=await stat();await page.wait_for_timeout(250);second=await stat()
+     assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'bed pause'
+    else:
+     await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id),p=__A5World.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=30000)
+     await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+     await page.wait_for_function("(x)=>{const r=window.__A5World?.stats().find(r=>r.id===x.id),p=window.__A5World?.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=150000)
+    await page.screenshot(path=str(out/('world-motion-care-'+kind+'.png')))
+    await ctx.close()
    assert not errors,errors
-   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill']}
+   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True,'nativeKitchenOverlays':['fridge','prep','cook','wash','meal','grill'],'nativeCare':['bed','shower','toilet']}
    (out/'a5f1-world.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
    await ctx.close()
   finally:await browser.close();server.shutdown()
