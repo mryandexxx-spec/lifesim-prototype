@@ -243,7 +243,7 @@ def editor_runtime(stage,files):
    n='models/'+profile['name']+'-'+mode+'.glb'
    if n in derived and isinstance(profile.get(mode),dict):
     profile[mode]={**profile[mode],**{k:derived[n][k] for k in ('bytes','sha256')}}
-  for variant,receipt in profile.get('facial',{}).items():
+  for variant,receipt in (profile.get('facial') or {}).items():
    n='models/facial-'+variant+'.glb'
    if n in derived:profile['facial'][variant]={**receipt,**{k:derived[n][k] for k in ('bytes','sha256')}}
  mobile_report={'files':len(mobile_audit),'selectedFiles':sum(x['selected'] for x in mobile_audit),'decodedBefore':sum(x['previousDecoded'] for x in mobile_audit),'decodedAfter':sum(x['selectedDecoded'] for x in mobile_audit),'wireBefore':sum(x['previousWire'] for x in mobile_audit),'wireAfter':sum(x['selectedWire'] for x in mobile_audit),'pixelReduction':sum(t['pixelsBefore']-t['pixelsAfter'] for x in mobile_audit if x['selected'] for t in x['detail']['textures']),'assets':mobile_audit}
