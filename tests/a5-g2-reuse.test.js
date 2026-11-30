@@ -5,7 +5,7 @@ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('A5 G2 transport reuses native action, actual furniture and existing shared controller',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs'\)/);
- assert.match(s,/action\?\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)\?action\.targetInstanceId:null/);
+ assert.match(s,/action\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)\?action\.targetInstanceId:null/);
  assert.match(s,/diningStage==='eating'\?action\.diningSeatInstanceId:null/);
  assert.match(s,/makeSofaSeat\(seatId\)/);
  assert.match(s,/a5World\.update\(id,node,pose,getActor\(game,id\)/);
@@ -48,5 +48,5 @@ test('G2 marker transfer and QA framing use actual configured geometry without r
  assert.match(s,/transferSeatMarker\(referenceBytes,bytes,bank,m.contact\)/);
  assert.match(s,/configureBody\(p.sex,p.sex==='female'\?\[1,-1,0\]:\[-1,1,0\],p.outfit\)/);
  assert.match(s,/candidate.seatSetupError=String\(e\)/);
- assert.match(read('src/game.js'),/focusSeat\(id\).*makeSofaSeat/);
+ assert.match(read('src/game.js'),/focusSeat\(id\).*casSeatContact/);
 });

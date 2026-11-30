@@ -15,6 +15,7 @@ import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalo
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
 import {settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
 import {chooseDiningSeat,diningSeatApproach} from './dining.js';
+import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
@@ -307,6 +308,7 @@ function prepareFood(root,id,actor,command){
 }
 function actionGoal(root,action){
   if(action.id==='move')return action.goal;
+  if(action.id==='tv'&&action.watchSeatInstanceId)return furnitureActionApproach(root.world,'sofa',action.watchSeatInstanceId);
   if(action.id==='dining')return diningCollecting(action)?furnitureActionApproach(root.world,'fridge'):
     diningSeatApproach(root.world,action.targetInstanceId,action.diningSeatInstanceId);
   if(action.id==='cook'){
@@ -369,6 +371,7 @@ export function validAdditionalAction(action){
   if(!ADDITIONAL_OBJECT_ACTIONS.includes(action.id)||
     typeof action.targetInstanceId!=='string')return false;
   if(action.id==='bed'&&!validBedSlot(action.bedSlot))return false;
+  if(action.id==='tv'&&action.watchSeatInstanceId!==undefined&&typeof action.watchSeatInstanceId!=='string')return false;
   return true;
 }
 function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
@@ -394,7 +397,7 @@ function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
     if(actionId==='seat'&&action.id==='dining'&&action.diningSeatInstanceId===instanceId)
       return false;
     if(actionId==='tv'&&action.id==='tv'&&action.targetInstanceId===instanceId)
-      return false; // no seat assignment in the headless adapter
+      return false;
     const physical=resolveActionFurniture(root.world,action.id,action.targetInstanceId);
     if(physical?.instanceId===instanceId)return false;
     if(action.targetInstanceId===instanceId)return false;
@@ -565,7 +568,9 @@ function prepareCommand(root,id,command,{automatic=false}={}){
     ?chosenAdditionalBedSlot(root,id,item.instanceId,{avoidOccupiedApproach:automatic}):null;
   if(command.actionId==='bed'&&!slot)return null;
   if(!furnitureFree(root,id,command.actionId,item.instanceId,slot))return null;
+  const watch=command.actionId==='tv'?chooseTvSofa(root,id,item.instanceId):null;
   const candidate={id:command.actionId,targetInstanceId:item.instanceId,
+    ...(watch&&residentCollisionFree(root,id,furnitureActionApproach(root.world,'sofa',watch.sofaId))?{watchSeatInstanceId:watch.sofaId}:{}),
     ...(slot?{bedSlot:slot}:{}),
     ...(command.actionId==='mirror'&&command.mirrorPractice===true?{mirrorPractice:true}:{}),
     ...(command.actionId==='shower'&&command.showerSinging===true?{showerSinging:true}:{})};
@@ -622,6 +627,7 @@ function startPlannedObject(root,id,plan,automatic){
   if(!chooseAction(actor,plan.id,automatic))return false;
   Object.assign(actor.action,{targetInstanceId:plan.targetInstanceId,
     ...(plan.bedSlot?{bedSlot:plan.bedSlot}:{}),
+    ...(plan.watchSeatInstanceId?{watchSeatInstanceId:plan.watchSeatInstanceId}:{}),
     ...(plan.id==='mirror'&&(automatic||plan.mirrorPractice===true)?{mirrorPractice:true}:{}),
     ...(plan.id==='shower'&&!automatic&&plan.showerSinging===true?{showerSinging:true}:{})});
   if(actor.action.showerSinging===true)actor.event='Петь в душе';
@@ -1031,12 +1037,15 @@ export function tickAdditionalResidents(root,minutes){
     }
     if(actor.action&&action.id!=='move'){
       const goal=actionGoal(root,action);
-      if(!goal||!furnitureFree(root,id,action.id,action.targetInstanceId,
+      const lostTvSeat=action.id==='tv'&&action.watchSeatInstanceId&&
+        (!tvSofaView(root.world,action.watchSeatInstanceId,action.targetInstanceId)||
+          !furnitureFree(root,id,'sofa',action.watchSeatInstanceId));
+      if(!goal||lostTvSeat||!furnitureFree(root,id,action.id,action.targetInstanceId,
         action.bedSlot||null)||
         (action.phase==='using'&&distance(actor.position,goal)>.4)){
         if(!interruptAdditionalAction(root,id,actor,'unreachable-route')){
           actor.event='Предмет недоступен: освободи отложенные задания';
-          if(isCookingAction(action)||action.id==='dining'){actor.minutes=root.minutes;continue;}
+          if(isCookingAction(action)||action.id==='dining'||lostTvSeat){actor.minutes=root.minutes;continue;}
         }
       }
     }

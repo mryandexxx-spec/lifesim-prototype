@@ -11,8 +11,10 @@ let admitted=copy(seed.root);for(const id of seed.ids.slice(0,2)){const p=propos
 const ids=['alex','mira',...seed.ids.slice(0,2)];
 const prefix=process.argv.includes('--morph')?'morph-':'';
 const fixtures=[{key:prefix+'female-sofa',id:seed.ids[0],action:'sofa'},{key:prefix+'male-armchair',id:seed.ids[1],action:'seat',sku:'armchair.shell'}];
+// One additional real WebKit case, not a second exhaustive morph matrix.
+if(!prefix)fixtures.push({key:'female-tv',id:seed.ids[0],action:'tv',contactTarget:'home-sofa-1'});
 function preflight(root,f,target){
- const approach=furnitureActionApproach(root.world,f.action,target);
+ const approach=furnitureActionApproach(root.world,f.contactTarget?'sofa':f.action,f.contactTarget||target);
  if(!approach||!residentCollisionFree(root,f.id,approach))return null;
  const starts=[[-.8,.7],[.8,.7],[-.8,-.7],[.8,-.7],[1.2,0],[-1.2,0],[0,1.2],[0,-1.2]];
  for(const [dx,dz] of starts){
@@ -25,7 +27,7 @@ function preflight(root,f,target){
   for(let i=0;i<360;i++){
    tickHousehold(probe,.3);const a=getActor(probe,f.id);
    walked ||= a.action?.id===f.action&&a.action.phase==='walking';
-   if(a.action?.id===f.action&&a.action.phase==='using'){if(a.action.targetInstanceId!==target)throw Error('wrong target');using++;}
+   if(a.action?.id===f.action&&a.action.phase==='using'){if(a.action.targetInstanceId!==target||f.contactTarget&&a.action.watchSeatInstanceId!==f.contactTarget)break;using++;}
    if(using&&!a.action&&!probe.actionQueues.byResident[f.id].length){done=true;event=a.event;break;}
   }
   if(walked&&using>=40&&done)return {root:candidate,event,using,walked,done};
@@ -55,7 +57,7 @@ for(const f of fixtures){
   }
   if(!witness)throw Error(f.key+' no rotated purchase + native route witness '+JSON.stringify(rejected));
  }else{
-  target=resolveActionFurniture(root.world,'sofa').instanceId;
+  target=resolveActionFurniture(root.world,f.action).instanceId;
   witness=preflight(root,f,target);
   if(!witness)throw Error(f.key+' no native route witness');
  }

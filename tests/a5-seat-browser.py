@@ -26,7 +26,7 @@ async def main():
      seated=await row();c=seated['contact'];print('A5 seat contact',f['key'],json.dumps(c),seated['contactError'],flush=True)
      assert await page.evaluate('(id)=>__A5World.focusSeat(id)',f['id']);await page.wait_for_timeout(200)
      await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}');(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
-     if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f['target'] and c['finite']):
+     if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f.get('contactTarget',f['target']) and c['finite']):
       failures.append({'key':f['key'],'error':seated['contactError'],'mode':seated['mode']});await ctx.close();continue
      assert c['clip']=='Toyxyz_Sit_to_Stand_Transition_M' and c['support']['feasible'],c
      assert 0<=c['support']['shift']<=c['support']['limit']<=.12

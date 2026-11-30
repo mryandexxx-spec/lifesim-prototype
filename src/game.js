@@ -4846,10 +4846,21 @@ function boot() {
   const casFigures=new Map(),casMaterials=[mat('#608b90'),mat('#ba8a70')];
   let a5World=null,a5WorldLoading=false;
   const a5WorldEnabled=new URLSearchParams(location.search).get('cas')==='preview';
+  // Bind the existing G2 contact controller to the actual reserved seat, not
+  // the TV, shelf or table. Reading's native non-walking seat phases share it.
+  function casSeatContact(action){
+    if(!action)return null;
+    const diningSeat=action.phase==='using'&&action.id==='dining'&&action.diningStage==='eating'?action.diningSeatInstanceId:null;
+    const readingSeat=readingIsSeated(action)?action.readingSeatInstanceId:null;
+    const tvSeat=action.phase==='using'&&action.id==='tv'?action.watchSeatInstanceId:null;
+    const seatId=diningSeat||readingSeat||tvSeat||(action.phase==='using'&&['sofa','seat'].includes(action.id)?action.targetInstanceId:null);
+    const seat=seatId?(diningSeat?.startsWith('out-')?outdoorBenchSurface(game.world,seatId):makeSofaSeat(seatId)):null;
+    return seat?{seat,targetId:seatId,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null;
+  }
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusSeat(id){const action=getActor(game,id)?.action,seat=action?.targetInstanceId&&makeSofaSeat(action.targetInstanceId);if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusSeat(id){const action=getActor(game,id)?.action,contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -4883,10 +4894,7 @@ function boot() {
       tag.hidden=!node.enabled;
       if(a5World){
         const actor=getActor(game,id),action=actor?.action;
-        const diningSeat=action?.phase==='using'&&action.id==='dining'&&action.diningStage==='eating'?action.diningSeatInstanceId:null;
-        const seatId=diningSeat||(action?.phase==='using'&&['sofa','seat'].includes(action.id)?action.targetInstanceId:null);
-        const seat=seatId?(diningSeat?.startsWith('out-')?outdoorBenchSurface(game.world,seatId):makeSofaSeat(seatId)):null;
-        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,seat?{seat,targetId:seatId,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null);
+        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,casSeatContact(action));
       }
     });
   }
@@ -10865,7 +10873,7 @@ function boot() {
       if(item.prefabId!=='tv'||item.location!=='home')continue;
       const program=decorNodes.get(item.instanceId)?.findByName('tv program');
       if(!program)continue;
-      const frame=tvScreenFrame([game,game.otherSim],item.instanceId,effectTime,
+      const frame=tvScreenFrame(residentIdsForSimulation(game).map(id=>getActor(game,id)),item.instanceId,effectTime,
         game.socialAction);
       meshyFurniture.useProcedural(decorNodes.get(item.instanceId),frame.on);
       program.enabled=frame.on;
