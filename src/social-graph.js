@@ -421,6 +421,33 @@ export function availableSocialActions(graph,a,b,minutes=0){
     return {id,label:def.label,category:def.category,enabled,reason:enabled?'':def.reason};
   });
 }
+/** Contextual wording only after actual branch assessment. Facts are limited
+ * to the receiver's own state and shared canonical pair history. */
+export function branchDialogueReply(graph,a,b,id,response,context={}){
+  if(typeof response?.accepted!=='boolean'||a===b)return null;
+  const pair=getPair(graph,a,b),recipient=context.recipient;
+  if(!response.accepted){
+    if(id.startsWith('romance.')){
+      if(Number.isFinite(recipient?.needs?.energy)&&recipient.needs.energy<42)return 'Мне сейчас нужно отдохнуть. Давай не будем торопиться.';
+      if(Number.isFinite(recipient?.needs?.hunger)&&recipient.needs.hunger<42)return 'Я сейчас хочу поесть. Давай поговорим позже.';
+      return 'Я пока не хочу этого. Пожалуйста, уважай моё решение.';
+    }
+    return 'Мне сейчас не подходит этот разговор. Давай в другой раз.';
+  }
+  if(id==='romance.breakup'||id==='romance.divorce')return 'Я услышал твоё решение.';
+  if(id==='romance.repair'||id==='rival.truce'){
+    const recent=episodeContext(graph,b,a,context.minutes??0);
+    return recent.bias<0?'Мне ещё непросто, но я готов обсудить это спокойно.':'Давай попробуем понять друг друга.';
+  }
+  if(id==='romance.checkin')return pair?.romance?.bond?.status==='married'?'Мне важно, что мы продолжаем интересоваться чувствами друг друга.':'Спасибо, что спрашиваешь о моих чувствах.';
+  if(id==='friend.confide')return pair?.friendship==='close'?'Ценю наше доверие. Спасибо, что делишься.':'Спасибо, что решил поделиться.';
+  if(id==='romance.date')return 'Да, мне хотелось бы попробовать встречаться.';
+  if(id==='romance.propose')return 'Да, я хочу сделать этот шаг вместе с тобой.';
+  if(id==='romance.marry')return 'Да, я согласен на этот шаг.';
+  if(id==='romance.flirt'||id==='romance.confess'||id==='romance.tender')return 'Мне приятно это слышать.';
+  if(id==='romance.hug'||id==='romance.kiss'||id==='romance.intimacy'||id==='romance.evening')return null; // staged physical consent owns its own scene
+  return 'Давай поговорим.';
+}
 export function resolveBranchResponse(graph,a,b,id,context={}){
   const available=availableSocialActions(graph,a,b,context.minutes??0).find(x=>x.id===id);
   if(!available?.enabled)return null;

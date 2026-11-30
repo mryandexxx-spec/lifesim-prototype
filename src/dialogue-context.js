@@ -34,7 +34,23 @@ const authored=[
  rule('family','family.context.home','family.share','shared-home','Обсудить совместный быт','Мы живём в одном доме. Как нам удобнее распределять домашние дела?','Договориться о том, кому что удобно.','Мне сейчас не хочется решать бытовые вопросы.'),
  rule('relationships','relationships.context.friend','relationships.ask','shared-close','Поговорить о нашей дружбе','Мы стали близкими друзьями. Что помогает сохранить дружбу, даже если мнения различаются?','Мне кажется, важно не забывать выслушивать друг друга.','Я не хочу сейчас обсуждать наши отношения.'),
  rule('philosophy','philosophy.context.practical','philosophy.share','own-practical','Обсудить пользу перемен','Мне интересно посмотреть на перемены с практической стороны. Что отличает полезный опыт от простой привычки?','Наверное, то, как он меняет наши решения.','Не хочется сейчас об этом размышлять.'),
- rule('gossip','gossip.context.knownmusic','gossip.share','known-music','Уточнить услышанное о музыке','Мне запомнилось, что тебе нравится музыка. Это по-прежнему так?','Хорошо, что ты решил уточнить.','Не хочется сейчас обсуждать мои вкусы.')
+ rule('gossip','gossip.context.knownmusic','gossip.share','known-music','Уточнить услышанное о музыке','Мне запомнилось, что тебе нравится музыка. Это по-прежнему так?','Хорошо, что ты решил уточнить.','Не хочется сейчас обсуждать мои вкусы.'),
+
+ rule('daily','daily.context.hungry','daily.news','own-hungry','Подумать об обеде','Я уже проголодался. Что можно приготовить без особой спешки?','Можно выбрать что-нибудь простое.','Давай поговорим об этом позже.'),
+ rule('hobbies','hobbies.context.sale','hobbies.extra','own-sale','Поделиться продажей картины','Мне удалось продать свою картину. Как думаешь, творчество стоит превращать в работу?','Наверное, важно сохранить удовольствие от самого занятия.','Мне сейчас не хочется обсуждать заработок.'),
+ rule('humor','humor.context.cooking','humor.story','own-cooking','Пошутить о готовке','Иногда кажется, что рецепт — это инструкция к приключению, а не к ужину.','Главное, чтобы приключение закончилось съедобно!','Сегодня у меня нешуточное настроение.'),
+ rule('support','support.context.company','support.listen','own-lonely','Попросить общения','Мне не хватает общения. Можем немного поговорить?','Конечно, давай побудем вместе.','Мне сейчас хочется тишины.'),
+ rule('plans','plans.context.creative','plans.idea','own-creative-goal','Обсудить творческие планы','Хочу добиться большего в творчестве. Может, начать с небольшого проекта?','Небольшой проект — хороший способ попробовать.','Давай не будем сейчас планировать.'),
+ rule('conflict','conflict.context.boundary','conflict.apologize','previous-refused','Признать отказ','Не хочу давить. Мы можем оставить этот вопрос открытым.','Спасибо, мне так спокойнее.','Мне всё ещё нужно время.'),
+ rule('sports','sports.context.interest','sports.result','own-club','Обсудить ожидания от матча','Болея за команду, замечаешь даже небольшие изменения в её игре. На что ты обращаешь внимание?','Мне интереснее всего, как команда действует вместе.','Я не очень слежу за матчами.'),
+ rule('memories','memories.context.art','memories.share','own-art','Вспомнить создание картины','Недавно мне удалось написать картину. Интересно, какие занятия остаются в памяти надолго?','Наверное, те, в которые вкладываешь что-то своё.','Не хочется сейчас вспоминать прошлое.'),
+ rule('career','career.context.hire','career.share','own-hire','Рассказать о трудоустройстве','Мне недавно удалось устроиться на работу. Хочется привыкнуть к новому ритму.','Перемены требуют времени, не стоит торопиться.','Давай не будем сейчас о работе.'),
+ rule('dreams','dreams.context.company','dreams.share','own-company-goal','Обсудить мечту о близких людях','Мне хотелось бы больше хорошего общения в жизни. Что помогает людям сближаться?','Наверное, нужно уделять друг другу время.','Не хочу сейчас говорить об отношениях.'),
+ rule('money','money.context.art','money.ask','own-sale','Обсудить доход от творчества','У меня недавно был заработок от продажи картины. Стоит ли часть таких доходов откладывать?','Можно заранее решить, какую часть сохранить.','Деньги сейчас обсуждать не хочется.'),
+ rule('family','family.context.improvement','family.ask','shared-improvement','Вспомнить улучшение дома','Мы уже кое-что улучшили в доме. Что ещё может сделать жизнь здесь удобнее?','Лучше всего начать с повседневных мелочей.','Пока меня всё устраивает.'),
+ rule('relationships','relationships.context.bond','relationships.share','shared-bond','Обсудить близость','Мне важно, чтобы в наших отношениях было место и близости, и личному пространству. Что ты об этом думаешь?','Давай будем говорить о том, что нам удобно.','Мне сейчас нужно немного пространства.'),
+ rule('philosophy','philosophy.context.curiosity','philosophy.ask','own-curious','Обсудить любопытство','Мне интересно пробовать новое. Как отличить любопытство от желания всё менять без причины?','Может быть, стоит спросить себя, чему это научит.','Сегодня не хочется размышлять.'),
+ rule('gossip','gossip.context.knownbooks','gossip.share','known-books','Уточнить интерес к книгам','Мне запомнилось, что тебе нравятся книги. Это ещё актуально?','Здорово, что ты решил уточнить, а не додумывать.','Не хочу сейчас говорить о своих вкусах.')
 ];
 const recent=(at,now,days=7)=>Number.isFinite(at)&&at>=0&&at<=now&&now-at<=days*DAY;
 const owns=(o,k)=>Object.hasOwn(o||{},k);
@@ -43,7 +59,7 @@ function sameHome(root,a,b){
  const x=root.population.linksByResident?.[a]?.dwellingId;
  return Boolean(x&&root.population.linksByResident?.[b]?.dwellingId===x);
 }
-function factSet(root,a,b,previous,actor){
+export function dialogueContextFacts(root,a,b,previous,actor){
  const self=actor(root,a),peer=actor(root,b),now=root?.minutes;
  if(!self||!peer||a===b||!Number.isFinite(now)||now<0||!sameHome(root,a,b))return null;
  const pair=getPair(root.socialGraph,a,b),rows=biographyRows(root,a).filter(x=>x.owner===a&&recent(x.at,now));
@@ -55,6 +71,17 @@ function factSet(root,a,b,previous,actor){
   'worked-shift':Boolean(contract?.residentId===a&&shift?.outcome==='worked'&&recent(shift.finishedAt,now,1)&&!['departing','working','waiting','returning'].includes(contract.currentShift?.phase)),
   'own-tired':Number.isFinite(energy)&&energy<40,
   'own-art':rows.some(x=>x.key==='artwork'),
+  'own-sale':rows.some(x=>x.key==='sale'),
+  'own-hire':rows.some(x=>x.key==='hire'),
+  'own-hungry':Number.isFinite(self.needs?.hunger)&&self.needs.hunger<40,
+  'own-lonely':Number.isFinite(self.needs?.social)&&self.needs.social<40,
+  'own-cooking':self.personality?.preferences?.likes?.includes('cooking')===true,
+  'own-curious':traits.includes('novelty.curious'),
+  'own-creative-goal':ownGoal&&goal.definitionId==='creativity',
+  'own-company-goal':ownGoal&&goal.definitionId==='company',
+  'shared-improvement':biographyRows(root,a).some(x=>x.owner==='household'&&x.key==='home'&&recent(x.at,now)),
+  'shared-bond':['dating','engaged','married'].includes(pair?.romance?.bond?.status),
+  'known-books':knownPreferences(pair,a).some(x=>x.tag==='books'&&x.stance==='likes'&&recent(x.at,now,Number.MAX_SAFE_INTEGER)),
   'own-learned':acquiredHobbyInterests(self,a,now).length>0,
   'own-playful':traits.includes('tone.playful')||traits.includes('temperament.cheerful'),
   'previous-refused':previous?.accepted===false,
@@ -84,9 +111,9 @@ const admissible=(r,f,previous)=>Boolean(f?.[r.when]&&
  (!r.branch||r.branch==='any'||(previous&&(r.branch==='accepted')===previous.accepted)));
 export function contextDialogueAllowed(root,a,b,id,previous,actor){
  if(!owns(CONTEXT_DIALOGUE_ACTS,id))return true;
- return admissible(CONTEXT_DIALOGUE_ACTS[id],factSet(root,a,b,previous,actor),previous);
+ return admissible(CONTEXT_DIALOGUE_ACTS[id],dialogueContextFacts(root,a,b,previous,actor),previous);
 }
 export function contextDialogueOptions(root,a,b,topic,previous,used,actor){
- const facts=factSet(root,a,b,previous,actor);
+ const facts=dialogueContextFacts(root,a,b,previous,actor);
  return Object.values(CONTEXT_DIALOGUE_ACTS).filter(r=>r.topic===topic&&!used.has(r.id)&&admissible(r,facts,previous)).map(r=>r.id);
 }

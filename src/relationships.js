@@ -24,7 +24,7 @@ import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSe
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
 import {availableSocialActions,resolveBranchResponse,observePairViews,
-  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES} from './social-graph.js';
+  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply} from './social-graph.js';
 import {romanceAvailability} from './romance.js';
 import {validRomanticEveningStage} from './romantic-evening-stage.js';
 import {validRomanticEveningSofa} from './romantic-sofa-stage.js';
@@ -387,6 +387,7 @@ export function tickSocial(root,minutes){
           compatibilityBias:socialCompatibility(get(root,s.partner)?.personality,
             get(root,s.initiator)?.personality).bias});
     if(!response){root.socialAction=null;return false;}
+    const spokenReply=branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.branchAction.id,response,{recipient:get(root,s.partner),minutes:root.minutes});
     s.branchAction.resultType=response.type;
     if(['romance.date','romance.breakup','romance.tender',
       'romance.propose','romance.marry','romance.divorce',
@@ -423,7 +424,7 @@ export function tickSocial(root,minutes){
         'romance.divorce':'Брак завершён'
       };
       get(root,s.initiator).event=notices[response.type]||'Уважает отказ';
-      get(root,s.partner).event=notices[response.type]||
+      get(root,s.partner).event=spokenReply||notices[response.type]||
         'Предпочёл(ла) сохранить дистанцию';
       for(const id of [s.initiator,s.partner])
         get(root,id).autonomy.nextAt=root.minutes+15;
@@ -443,7 +444,7 @@ export function tickSocial(root,minutes){
       if(!declined)return false;
       root.relationship.nextSocialAt=root.minutes+SOCIAL_COOLDOWN_MINUTES;
       get(root,s.initiator).event='Уважает отказ';
-      get(root,s.partner).event='Обозначил(а) границы';
+      get(root,s.partner).event=spokenReply||'Обозначил(а) границы';
       emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,
         outcome:'refused',eventType:'branch.reply'});
       emitSocialReaction(root,{actorId:s.partner,responderId:s.initiator,
@@ -452,6 +453,7 @@ export function tickSocial(root,minutes){
     }
     s.kind=response.accepted?'talk':'argue';
     if(!completeSocial(root,response.accepted?6:-5))return false;
+    if(spokenReply)get(root,s.partner).event=spokenReply;
     emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,
       outcome:response.outcome,intensity:response.intensity,eventType:'branch.reply'});
     emitSocialReaction(root,{actorId:s.partner,responderId:s.initiator,
