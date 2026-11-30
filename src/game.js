@@ -211,7 +211,7 @@ import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
 import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction} from './resident-activity-runtime.js';
 import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
-import {addressedSocialPeers,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
+import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
   residentAutonomousChoice,residentMealSequence,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
@@ -1874,6 +1874,8 @@ function renderSocialMenu(force=true){
     addBranch('rival.taunt');
     addBranch('rival.truce');
   }
+  const addressedCategory={conversation:'acquaintance',humor:'friendship',friendship:'friendship',romance:'romance',conflict:'conflict'}[category];
+  if(addressedCategory)appendAddressedBranchPicker(options,game.selectedSim,addressedSocialPeers(game,game.selectedSim).filter(p=>!HOUSEHOLD_IDS.includes(p.id)),null,addressedCategory);
   // Preference updates should not throw the player's place in a long list.
   if(sameCategory)panel.scrollTop=previousScroll;
 }
@@ -2577,6 +2579,60 @@ function alignCasDetails(){
  if(host.style.getPropertyValue('--resident-panel-bottom')!==bottom)host.style.setProperty('--resident-panel-bottom',bottom);
 }
 window.addEventListener('resize',alignCasDetails);
+function appendAddressedBranchPicker(host,id,peers,existingPeer=null,category=null){
+ if(!peers.length)return;
+ const peer=existingPeer||document.createElement('select');
+ if(!existingPeer){
+   peer.className='cas-peer-select';peer.setAttribute('aria-label','Персонаж для общения');
+   for(const p of peers){const opt=document.createElement('option');opt.value=p.id;opt.textContent=p.name;peer.append(opt);}
+   host.append(peer);
+ }
+ const panel=document.createElement('div');panel.className='conversation-options';
+ const refresh=()=>{
+   panel.replaceChildren();
+   const target=peer.value;
+   const choices=addressedBranchChoices(game,id,target).filter(x=>!category||x.category===category);
+   if(!choices.length){const note=document.createElement('small');note.textContent='Собеседник сейчас недоступен';panel.append(note);return;}
+   const select=document.createElement('select');select.className='cas-peer-select';
+   select.setAttribute('aria-label','Действие с выбранным персонажем');
+   const note=document.createElement('small');
+   for(const action of choices){
+     const opt=document.createElement('option');opt.value=action.id;opt.textContent=action.label+(action.enabled?'':' · недоступно');
+     opt.disabled=!action.enabled;select.append(opt);
+   }
+   const first=choices.find(x=>x.enabled);if(first)select.value=first.id;
+   const button=conversationButton('В очередь · действие',()=>{
+     if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return false;
+     const action=addressedBranchChoices(game,id,target).find(x=>x.id===select.value&&x.enabled);
+     if(!action){toast('Условия общения изменились');refresh();return false;}
+     if(['romance.date','romance.propose','romance.marry','romance.breakup','romance.divorce'].includes(action.id)&&!window.confirm(action.label+'?'))return false;
+     if(!queueAddressedSocial(game,id,target,action.id)){toast('Действие сейчас недоступно');refresh();return false;}
+     save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');return true;
+   });
+   const sync=()=>{const selected=choices.find(x=>x.id===select.value);button.disabled=!selected?.enabled;
+     note.textContent=selected?.reason||(!first?choices.find(x=>x.reason)?.reason:'')||'';};
+   select.addEventListener('change',sync);sync();panel.append(select,note,button);
+   if(!category||category==='romance'){
+     const prefs=romancePreferenceSummary(game.socialGraph,id,target);
+     if(prefs)for(const [kind,label,values] of [
+       ['boundary','Романтическое общение',['open','closed']],
+       ['touchBoundary','Прикосновения',['open','closed']],
+       ['exclusivity','Ожидание верности',['exclusive','open']]
+     ]){
+       const control=document.createElement('select');control.className='cas-peer-select';control.setAttribute('aria-label',label);
+       for(const value of values){const opt=document.createElement('option');opt.value=value;
+         opt.textContent=label+' · '+({open:kind==='exclusivity'?'открытые ожидания':'открыто',closed:'закрыто',exclusive:'исключительность'}[value]);control.append(opt);}
+       control.value=prefs[kind];
+       control.addEventListener('change',()=>{
+         if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode){refresh();return;}
+         if(setRomancePreference(game.socialGraph,id,target,kind,control.value)){save(true);refresh();}
+       });
+       panel.append(control);
+     }
+   }
+ };
+ peer.addEventListener('change',refresh);host.append(panel);refresh();
+}
 function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
  if(!peers.length)return;
  const peer=existingPeer||document.createElement('select');
@@ -2809,7 +2865,10 @@ function renderCasDetails(force=false){
        toast(row.name+': беседа добавлена в очередь №'+position);
      }else toast('Беседа недоступна: собеседник занят или отсутствует');
    },blocked,unavailableReason);
-   if(!blocked)appendAddressedTopicPicker(actions,id,peers,peer);
+   if(!blocked){appendAddressedTopicPicker(actions,id,peers,peer);appendAddressedBranchPicker(actions,id,peers,peer);}
+ }
+ if(game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(id)&&!game.additionalSocial.conversation){
+   add('Прервать общение',()=>{if(window.confirm('Прервать общение?')&&cancelAddressedSocial(game,id)){save(true);renderCasDetails(true);}});
  }
  if(activeExtra&&!row.away){
    add('Прервать',()=>{
@@ -2828,7 +2887,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
-     ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
+     task.type==='branch'?taskLabel(task):['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
      task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
@@ -2849,7 +2908,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     :task.type==='branch'?taskLabel(task):task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);
