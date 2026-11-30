@@ -1,6 +1,6 @@
 /** LS07: read-only relationship projection. The social graph remains the
  * sole authority for receipts, statuses, consent and effects. No saved data. */
-import {getPair,relationSummary,availableSocialActions,socialKnowledgeNotes,socialCommunicationNotes} from './social-graph.js';
+import {getPair,relationSummary,availableSocialActions,socialKnowledgeNotes,socialCommunicationNotes,communicationSummary} from './social-graph.js';
 import {pairDynamic,pairSocialHabits} from './social-dynamics.js';
 import {latestEpisodes,episodeAppraisal} from './social-episodes.js';
 import {romanceClimate,romanceLoveDescription} from './romance.js';
@@ -35,6 +35,9 @@ export function relationshipContext(graph,a,b,now){
    ownInterest:own?.boundary==='closed'?'closed':own?.attraction>=18?'interested':'unclear',
    climate:facts.committed?romanceClimate(graph,a,b,now):{state:'none',label:''},
    depth:facts.committed?romanceLoveDescription(graph,a,b):''},
+  trust:pair?{label:pair.views[a].trust>=75?'Высокое':pair.views[a].trust>=50?'Укрепляется':pair.views[a].trust>=30?'Осторожное':'Низкое',
+   reason:wound.unresolved?'После пережитой обиды нужно время':pair.communication?.pressureDay?.[a]===Math.floor(now/1440)?'Недавно пришлось повторно обозначать отказ':''}:null,
+  communication:pair?communicationSummary(pair,a,now):null,
   episodes:latestEpisodes(pair,a,now,3),unresolved:wound.unresolved,
   known:facts.met?socialKnowledgeNotes(graph,a,b,4):[],
   cues:facts.met?socialCommunicationNotes(graph,a,b,3):[],
