@@ -61,7 +61,7 @@ test('F2 motion bank selects native activity, route and speaker phases; leaves r
  assert.equal(choose({id:'music',phase:'using',activityId:'hobby.dance.music',targetInstanceId:'radio'}).clip,A5_MOTION_CLIPS.dance);
  assert.equal(choose({id:'music',phase:'using',activityId:'hobby.listen.music',elapsed:2,targetInstanceId:'radio'}).sway.kind,'listen');
  for(const a of ['prep','dresser','wardrobe','mirror','lamp'])assert.equal(choose({id:a,phase:'using',elapsed:3}).clip,A5_MOTION_CLIPS.interact);
- for(const a of ['bed','swim','shower','toilet','paint','fridge','dining','cook','grill','wash','garden'])assert.equal(choose({id:a,phase:'using'}),null,a+' must not silently use generic interaction');
+ for(const a of ['bed','swim','paint','fridge','dining','cook','grill','wash','garden'])assert.equal(choose({id:a,phase:'using'}),null,a+' must not silently use generic interaction');
  for(const a of [{id:'hobby',readingStage:'toSeat',prop:'book'},{id:'hobby',readingStage:'returnShelf',prop:'book'},{id:'dining',diningStage:'toSeat',prop:'meal'},{id:'cook',cookStage:'toFridgeStore',prop:'meal'},{id:'grill',grillStage:'toFridgeStore',prop:'meal'}]){
   const r=choose({...a,phase:'walking'});assert.equal(r.clip,A5_MOTION_CLIPS.carry);assert.equal(r.prop,a.prop);
  }
@@ -106,4 +106,22 @@ test('F2 kitchen visual phases bind to installed targets and never mutate native
  actor.action.targetInstanceId='missing';assert.equal(kitchenMotionFrame(world,actor),null);
  actor.action={id:'cook',phase:'walking',cookStage:'toPrep',elapsed:0};assert.equal(kitchenMotionFrame(world,actor),null);
  const source=read('src/a5-kitchen-motion.mjs');assert.match(source,/solveTwoBoneTargets\(/);assert.match(read('src/game.js'),/alexFridge\|\|miraFridge\|\|extraFridge\?\.frame/);
+});
+
+import {a5CareMotion} from '../src/a5-world-motion-policy.mjs';
+test('CAS care projects actual reserved bed slot and never exposes private hygiene, including invalid geometry',()=>{
+ const world={furniture:{instances:[{instanceId:'bed',prefabId:'bed',location:'home',x:3,z:4,yaw:90},{instanceId:'shower',prefabId:'shower',location:'home',x:2,z:5,yaw:90},{instanceId:'toilet',prefabId:'toilet',location:'home',x:1,z:5,yaw:0}]}};
+ const a={id:'bed',phase:'using',targetInstanceId:'bed',bedSlot:'left',elapsed:10};
+ const before=JSON.stringify({world,a}),left=a5CareMotion(world,a);
+ assert.equal(left.progress,1);assert.equal(left.pose.bedSide,'left');assert.equal(left.pose.yaw,-90);
+ assert.equal(JSON.stringify({world,a}),before);
+ a.bedSlot='right';assert.notDeepEqual(a5CareMotion(world,a).pose,left.pose);
+ for(const id of ['shower','toilet']){
+  const action={id,phase:'using',targetInstanceId:id,elapsed:12};
+  assert.equal(a5CareMotion(world,action).private,true);
+  assert.equal(a5CareMotion(world,{...action,elapsed:0}).private,false);
+  assert.equal(a5CareMotion(world,{...action,targetInstanceId:'missing'}).private,true);
+  assert.equal(a5CareMotion(world,{...action,phase:'walking'}),null);
+ }
+ const game=read('src/game.js');assert.match(game,/!motion\?\.care\?\.private/);assert.match(game,/extraShower\?\.private/);assert.match(game,/extraToilet\?\.private/);
 });
