@@ -156,7 +156,7 @@ function safeEvent(pair,now){
  */
 export function proposeAutonomousSocial({
   graph,actorId,residents,queues,minutes,enabled=true,paused=false,
-  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null,companyMotive=false,onReason=null
+  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null,companyMotive=false,familyOptions=[],onReason=null
 }={}){
   if(!enabled||paused||socialBusy||!validId(actorId)||!finite(minutes)||
     minutes<540||minutes<nextSocialAt||!record(residents)||
@@ -259,6 +259,10 @@ export function proposeAutonomousSocial({
       [self,recipient].every(a=>a.needs.energy>=70&&a.needs.hunger>=55&&
         a.needs.hygiene>=58&&(finite(a.needs.bladder)?a.needs.bladder:75)>=50&&
         !(a.workRecovery?.until>minutes)))score+=4;
+    const family=Array.isArray(familyOptions)&&familyOptions.find(p=>p.targetId===targetId&&['conversation','music','leisure'].includes(p.activity));
+    const familySafe=family&&!repair&&!distressed&&!severe&&mood>=55&&recipientMood>=55&&
+      directed.trust>=55&&targetView.trust>=55&&directed.tension<20&&targetView.tension<20&&!boundary&&!recipientWound.unresolved;
+    if(familySafe)score+=5;
     if(score<26)continue; // Having nothing to say is a valid autonomous choice.
     const candidate={actorId,targetId,
       kind:distressed?'argue':'talk',
@@ -288,6 +292,12 @@ export function proposeAutonomousSocial({
         candidate.action={type:'branch',actionId:'acquaint.chat'};
       }
     }
+    if(familySafe){
+      if(family.activity==='conversation'){delete candidate.action;candidate.familyPlan={id:family.id,revision:family.revision};}
+      else if(family.activity==='music'){
+        if(self.needs.fun<80&&recipient.needs.fun<88&&directed.friendship>=52){candidate.action={type:'shared',mode:'leisure',choiceId:'music'};candidate.familyPlan={id:family.id,revision:family.revision};}
+      }else if(candidate.action?.type==='shared')candidate.familyPlan={id:family.id,revision:family.revision};
+    }
     // Choosing nothing is valid when a recent activity has been overused.
     // Reconciliation and rare serious conflict retain their special pathways.
     const habits=pairSocialHabits(pair,actorId,minutes);
@@ -302,7 +312,7 @@ export function proposeAutonomousSocial({
     if(!chosen||candidate.score>chosen.score||
       (candidate.score===chosen.score&&targetId<chosen.targetId)){
       chosen=candidate;
-      chosenReason=repair?'social-repair':distressed?'social-conflict':
+      chosenReason=candidate.familyPlan?'family-social':repair?'social-repair':distressed?'social-conflict':
         candidate.action?.type==='shared'?'social-shared':socialUrge>0?'social-need':
         self.needs.fun<65?'social-fun':'social-company';
     }

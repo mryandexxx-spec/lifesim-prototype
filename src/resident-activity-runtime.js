@@ -1,3 +1,4 @@
+import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
@@ -1084,13 +1085,13 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
   actor.minutes=root.minutes;
   // LP09 supplies the same conditional meal policy used by Alex/Mira.
   // This adapter rechecks the native route, actual shared stock and reservations.
-  if(explanation.selected==='fridge'&&typeof mealSequence==='function'&&actor.minutes>=actor.autonomy.nextAt){
-    const intent=mealSequence(root,id,'fridge');
+  if((explanation.selected==='fridge'||explanation.selected===null&&explanation.attempts.length===0)&&typeof mealSequence==='function'&&actor.minutes>=actor.autonomy.nextAt){
+    const intent=mealSequence(root,id,explanation.selected);
     if(intent){
       const plan=prepareCommand(root,id,{type:'object',...intent},{automatic:true});
       const goal=plan&&actionGoal(root,plan);
       if(goal&&residentCollisionFree(root,id,goal)&&findPath(actor.position,goal,root.world)&&startPlannedObject(root,id,plan,true)){
-        rememberAutonomyReason(root,id,actor.action,plan.id==='dining'?'ready-meal':'cook-meal');
+        rememberAutonomyReason(root,id,actor.action,intent.reason||(plan.id==='dining'?'ready-meal':'cook-meal'));
         return true;
       }
     }
@@ -1148,7 +1149,7 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
 /** Additional people share the canonical clock and core need tick. They
  * neither own nor settle household career, social, finance or inventory.
  */
-export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null){
+export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null,familyMealSamples=null){
   if(!root?.population||root.paused||!Number.isFinite(minutes)||minutes<=0)return;
   if(!preparedRoots.has(root)){
     prepareAdditionalResidents(root);
@@ -1291,7 +1292,9 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
     const stage=practice?.id==='cook'?practice.cookStage:practice?.grillStage;
     const cookingMinutes=recipe&&practice.phase==='using'&&stage==='cooking'
       ?Math.min(minutes,Math.max(0,recipe.cookMinutes-practice.elapsed)):0;
+    const familyMeal=Array.isArray(familyMealSamples)?captureFamilyMeal(root,id,actor,root.minutes-minutes):null;
     tick(actor,minutes,root.world);
+    collectFamilyMeal(familyMealSamples,familyMeal,minutes);
     if(cookingMinutes>0){
       actor.skills=restoreSkillProgress(actor.skills,HOBBY_SKILLS);
       const cap=HOBBY_SKILLS.skills[COOKING_SKILL_ID].xpThresholds.at(-1);

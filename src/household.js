@@ -1,3 +1,4 @@
+import {restoreFamilyPlans,reconcileFamilySocial,captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,familyMealCandidates} from './family-plans.js';
 import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
@@ -45,7 +46,7 @@ import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
-  dispatchAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
+  dispatchAddressedSocial,startFamilyAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
 import {DEMO_PROFILES,preferenceAffinity} from './trait-catalog.js';
 import {nextCareerShift} from './career-scheduler.js';
@@ -544,6 +545,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   restoreLifeChains(root,raw.lifeChains);
   restoreLifeOpportunities(root,raw.lifeOpportunities);
   restoreRecurringTasks(root,raw.recurringTasks);
+  restoreFamilyPlans(root,raw.familyPlans);
   return root;
 }
 
@@ -931,6 +933,7 @@ export function setHouseholdAutonomy(root,enabled) {
     }
   }
   if(!root.autonomy.enabled&&root.socialAction?.automatic)cancelSocial(root);
+  if(!root.autonomy.enabled&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
   return root.autonomy.enabled;
 }
 
@@ -1239,10 +1242,13 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   // Away residents do not eat, cook, paint, socialize or run household AI.
   // Advance only the single canonical clock (once per resident in their v1
   // representation). The at-home partner still receives the full tick.
+  const familyMealStart=root.minutes,familyMealSamples=[];
+  const alexMeal=captureFamilyMeal(root,'alex',root,familyMealStart),miraMeal=captureFamilyMeal(root,'mira',other,familyMealStart);
   if(residentAwayAtWork(root,'alex'))root.minutes+=minutes;
   else tick(root,minutes,root.world);
   if(residentAwayAtWork(root,'mira'))other.minutes+=minutes;
   else tick(other,minutes,root.world);
+  collectFamilyMeal(familyMealSamples,alexMeal,minutes);collectFamilyMeal(familyMealSamples,miraMeal,minutes);
   if(!residentAwayAtWork(root,'alex'))settleTaskLeisure(root,'alex',root,alexLeisure);
   if(!residentAwayAtWork(root,'mira'))settleTaskLeisure(root,'mira',other,miraLeisure);
   // Pool movement and rewards run exactly once after natural need decay,
@@ -1437,12 +1443,14 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   }
   // Both clocks remain identical (including when paused).
   other.minutes=root.minutes;
-  tickAdditionalResidents(root,minutes,residentMealSequence,residentOptionalDomainOrder);
-  dispatchAddressedSocial(root);
+  tickAdditionalResidents(root,minutes,residentMealSequence,residentOptionalDomainOrder,familyMealSamples);
+  settleFamilyMeals(root,familyMealSamples,familyMealStart,root.minutes);
+  if(!dispatchAddressedSocial(root))startFamilyAddressedSocial(root);
   tickAddressedSocial(root,minutes);
   for(const id of HOUSEHOLD_IDS)if(residentAwayAtWork(root,id))
     refreshMind(getActor(root,id),root.world);
   tickSocial(root,minutes);
+  reconcileFamilySocial(root);
   const phoneEvents=progressPhoneCalls(root,root.minutes);
   // One sports timeline for the whole household; UI and both residents only read it.
   const sportsCompleted=advanceSportsWorld(root);
@@ -1582,8 +1590,52 @@ export function tryResidentOptionalActivity(root,id,admit){
  * executor. A ready meal wins; cooking is a bounded alternative to a snack
  * only when there is time, existing stock and a real kitchen/table.
  * Native scene admission still rechecks the exact action and route. */
+/** LS09: a mutually accepted meal is only a discretionary suggestion to LP09.
+ * Existing food stock, route admission and single refrigerator remain authoritative.
+ * Never enqueue peers or hold seats ahead of their own decisions. */
+function familyMealIntent(root,id,ready){
+  const now=root.minutes,actor=getActor(root,id);
+  const hour=now%1440/60;
+  if(hour<7||hour>=22||actor.needs.hunger<25||actor.needs.hunger>70)return null;
+  const tables=[...(root.world?.furniture?.instances??[]).filter(t=>t.prefabId==='diningtable'&&t.location==='home'),
+    ...(root.world?.outdoors?.features??[]).filter(t=>t.itemId==='garden.table')];
+  for(const plan of familyMealCandidates(root,id)){
+    const peers=plan.participants.map(who=>({id:who,actor:getActor(root,who)}));
+    if(peers.some(({id:who,actor:p})=>{
+      if(!p||residentUnavailableForHome(root,who)||additionalSocialEngaged(root,who)||
+        pendingActions(root.actionQueues,who).length||p.workRecovery?.until>now||pendingWorkIncident(root,who))return true;
+      if(p.action?.id==='dining')return false;
+      if(p.action||now<p.autonomy.nextAt||p.needs.hunger<25||p.needs.hunger>70||
+        ['energy','bladder','hygiene'].some(k=>!Number.isFinite(p.needs[k])||p.needs[k]<55))return true;
+      const contract=root.careerSystem?.byResident?.[who];
+      const shift=contract&&nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
+      return Boolean(shift&&shift.start-now<90||contract?.currentShift&&contract.currentShift.start-now<90);
+    }))continue;
+    const dining=peers.filter(p=>p.actor.action?.id==='dining');
+    const fixed=[...new Set(dining.map(p=>p.actor.action.targetInstanceId))];
+    if(fixed.length>1)continue;
+    // Stock must cover unserved participants; this is a check, not a reservation.
+    const unserved=peers.filter(p=>!p.actor.action?.portionTaken).length;
+    if(ready.reduce((n,x)=>n+x.portions,0)<unserved)continue;
+    let best=null;
+    for(const table of tables){
+      if(fixed.length&&table.instanceId!==fixed[0])continue;
+      if(HOUSEHOLD_IDS.includes(id)?!furnitureAvailable(root,'dining',id,table.instanceId):!additionalDiningPlan(root,id,table.instanceId))continue;
+      const taken=occupiedDiningSeats(root,id),seats=[...taken];
+      let cost=0,valid=true;
+      for(const p of [{id,actor},...peers.filter(p=>p.id!==id&&!p.actor.action)]){
+        const seat=chooseDiningSeat(root.world,p.actor.position,table.instanceId,seats);
+        if(!seat){valid=false;break;}seats.push(seat.instanceId);cost+=seat.cost;
+      }
+      if(valid&&(!best||cost<best.cost||cost===best.cost&&table.instanceId<best.id))best={id:table.instanceId,cost};
+    }
+    if(best)return {actionId:'dining',targetInstanceId:best.id,recipeId:ready[0].recipeId,reason:'family-meal'};
+  }
+  return null;
+}
+
 export function residentMealSequence(root,id,idea){
-  if(idea!=='fridge'||!root?.autonomy?.enabled||!residentIdsForSimulation(root).includes(id)||
+  if((idea!=='fridge'&&idea!==null)||!root?.autonomy?.enabled||!residentIdsForSimulation(root).includes(id)||
     root.paused||root.socialAction||root.phoneCalls?.active||
     additionalSocialEngaged(root,id)||residentUnavailableForHome(root,id)||
     pendingActions(root.actionQueues,id).length)return null;
@@ -1591,6 +1643,9 @@ export function residentMealSequence(root,id,idea){
   if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
     now<actor.autonomy.nextAt)return null;
   const ready=preparedKitchenMeals(root.kitchen);
+  const family=ready.length?familyMealIntent(root,id,ready):null;
+  if(family)return family;
+  if(idea!=='fridge')return null;
   if(ready.length){
     const table=nearestAvailableDiningTable(root,id);
     return table?{actionId:'dining',targetInstanceId:table.instanceId,

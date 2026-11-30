@@ -10,6 +10,7 @@ import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {startConversation,arriveSocial,chooseSocialLine,nextSocialLine} from '../src/relationships.js';
 import {conversationOptions,switchConversationTopic} from '../src/conversation-engine.js';
 import {markAcquainted,applySocialEvent} from '../src/social-graph.js';
+import {proposeFamilyPlan} from '../src/family-plans.js';
 import {queueAddressedConversation} from '../src/resident-social-runtime.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -100,6 +101,7 @@ try{
   setHouseholdAutonomy(seed,false);
   const a=extra?'resident_3':'alex',b=extra?'resident_4':'mira';
   markAcquainted(seed.socialGraph,a,b,seed.minutes);
+  assert.ok(proposeFamilyPlan(seed,{initiator:a,participants:[a,b],activity:'meal',start:Math.ceil(seed.minutes)+60,end:Math.ceil(seed.minutes)+150}));
   assert.ok(applySocialEvent(seed.socialGraph,{actorId:b,targetId:a,type:'boundary.space',at:seed.minutes}));
   assert.ok(applySocialEvent(seed.socialGraph,{actorId:a,targetId:b,type:'expectation.space',at:seed.minutes}));
   const seq=seed.socialGraph.nextSeq;
@@ -124,6 +126,8 @@ try{
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Дружба/);
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Романтика/);
    assert.match(await panel.locator('.ls07-pair-card').textContent(),/Доверие/);
+   assert.match(await panel.locator('.ls07-pair-card').textContent(),/Общие планы и традиции/);
+   assert.match(await panel.locator('.ls07-pair-card').textContent(),/Семейный стол.*ждёт согласия/);
    const limits=panel.locator('details[data-ls07-group="Личные границы и договорённости"]');
    await tap(limits.locator('summary'));
    assert.match(await limits.textContent(),/Собеседник попросил личное пространство/);
@@ -170,5 +174,41 @@ try{
    row.status='PASS';flush();
   }catch(e){row.status='FAIL';row.error=String(e);flush();throw e;}finally{await ctx.close();}
  }
- console.log('LS06/LS07 real WebKit touch PASS: '+JSON.stringify(report));
+ // LS09: same verified WebKit server/engine, actual smartphone touch and v1 persistence.
+ report.family=[];flush();
+ for(const [width,height,extra] of [[390,844,false],[320,568,true]]){
+  const row={width,height,extra,status:'OPEN',steps:[],errors:[]};report.family.push(row);flush();
+  let seed=newHousehold('2026-11-30');seed.calendar.anchorConfirmed=true;
+  const ids=extra?['alex','mira','resident_3','resident_4']:['alex','mira'];
+  if(extra){
+   const make=id=>({id,identity:{firstName:id==='resident_3'?'Вера':'Илья',lastName:'Тест',lifeStage:'adult'},actor:newGame()});
+   seed.population={schema:1,nextResidentSerial:5,residentsById:{resident_3:make('resident_3'),resident_4:make('resident_4')},linksByResident:Object.fromEntries(ids.map((id,i)=>[id,{familyId:'family_'+(i+1),dwellingId:'dwelling_1'}])),kinship:[]};seed=loadHousehold(clone(seed));
+  }
+  setHouseholdAutonomy(seed,false);
+  const a=extra?'resident_3':'alex',peer=extra?'resident_4':'mira';
+  const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
+  try{
+   await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
+   const page=await ctx.newPage();page.on('pageerror',e=>row.errors.push(e.message));page.on('crash',()=>row.errors.push('renderer crash'));
+   const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+   const phone=page.locator('#career-phone-panel'),tap=async(el)=>{await el.scrollIntoViewIfNeeded();await el.tap({timeout:15000});};
+   const open=async(id)=>{await tap(page.locator('#pick-'+id));await tap(page.locator('#career-phone-toggle'));await phone.waitFor({state:'visible'});await tap(phone.locator('[data-phone-app="family"]'));assert.equal(await phone.getAttribute('aria-label'),'Смартфон: семейные планы');};
+   const ready=async()=>page.locator('#loading').waitFor({state:'hidden',timeout:85000});
+   await page.goto('http://127.0.0.1:8765/?furniture=qa&garden-start-paused=1',{waitUntil:'domcontentloaded'});await ready();await open(a);
+   await tap(phone.locator('.family-phone-new'));const editor=phone.locator('.family-phone-editor');
+   assert.equal(await editor.locator('input[type=checkbox]').count(),ids.length-1);
+   await tap(editor.locator('input[value="'+peer+'"]'));await tap(editor.locator('.family-phone-submit'));
+   let saved=await state(),plan=saved.familyPlans.plans[0];assert.equal(plan.initiator,a);assert.deepEqual(plan.accepted,[a]);assert.equal(plan.status,'proposed');assert.equal(saved.socialGraph.nextSeq,seed.socialGraph.nextSeq);
+   await page.screenshot({path:out+'/ls09-'+width+'x'+height+'.png'});
+   await tap(phone.locator('.career-phone-x'));await open(peer);await tap(phone.locator('.family-phone-accept'));
+   saved=await state();plan=saved.familyPlans.plans[0];assert.equal(plan.status,'agreed');assert.equal(plan.accepted.length,2);
+   await tap(phone.locator('.family-phone-revise'));await phone.getByLabel('Время на занятие').selectOption('120');await tap(phone.locator('.family-phone-submit'));
+   saved=await state();plan=saved.familyPlans.plans[0];assert.equal(plan.revision,2);assert.deepEqual(plan.accepted,[peer]);assert.equal(plan.status,'proposed');
+   await page.reload({waitUntil:'domcontentloaded'});await ready();await open(a);assert.equal((await state()).familyPlans.plans[0].revision,2);await tap(phone.locator('.family-phone-decline'));
+   saved=await state();assert.equal(saved.familyPlans.plans.length,0);assert.equal(saved.familyPlans.history[0].status,'cancelled');assert.equal(saved.socialGraph.nextSeq,seed.socialGraph.nextSeq);
+   const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));assert.ok(dims.w<=dims.vw+1&&dims.h<=dims.vh+1,JSON.stringify(dims));
+   assert.deepEqual(row.errors,[]);row.steps.push('real phone proposal, independent consent, revision, reload, decline, bounded viewport');row.status='PASS';flush();
+  }catch(e){row.status='FAIL';row.error=String(e);flush();throw e;}finally{await ctx.close();}
+ }
+ console.log('LS06/LS07/LS08/LS09 real WebKit touch PASS: '+JSON.stringify(report));
 }finally{await browser.close();}

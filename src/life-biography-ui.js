@@ -1,4 +1,5 @@
 import {memoryProfile} from './life-memory.js';
+import {familyBiographyFacts,FAMILY_ACTIVITIES} from './family-plans.js';
 import {calendarAt} from './calendar-core.js';
 import {chainRows,chainArchiveFull} from './life-chains.js';
 import {storyRows,storyArchiveFull} from './life-stories.js';
@@ -10,6 +11,7 @@ import {furnitureProduct} from './furniture-products.js';
 import {formatCalendarDay} from './calendar-core.js';
 const rendered=new WeakMap();
 function context(root,row){
+ if(row.familyTradition)return row.participants.map(id=>({alex:'Алекс',mira:'Мира'})[id]||root.population?.residentsById?.[id]?.identity?.firstName||'Другой персонаж').join(' · ');
  if(row.key.startsWith('story-'))return (row.peer?(({alex:'Алекс',mira:'Мира'})[row.peer]||root.population?.residentsById?.[row.peer]?.identity?.firstName||'Другой персонаж')+' · ':'')+'Начало: '+formatCalendarDay(row.fromDate,{includeYear:true});
  if(['artwork','sale','display'].includes(row.key))return HOBBY_CONTENT.entries[row.context]?.label||'Картина';
  if(row.key==='hire')return careerDefinition(row.context)?.title||'Профессия';
@@ -25,7 +27,8 @@ function context(root,row){
 }
 export function renderBiography(host,root,id){
  if(!host)return;
- const rows=[...biographyRows(root,id),...storyRows(root,id)].sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key)),chains=chainRows(root,id),full=storyArchiveFull(root)||chainArchiveFull(root),memory=memoryProfile(root,id),key=JSON.stringify([id,rows,chains,full,memory]);
+ const traditions=familyBiographyFacts(root,id).map(t=>({...t,key:'family-tradition:'+t.key,familyTradition:true,title:'Сложилась традиция: '+FAMILY_ACTIVITIES[t.activity],date:calendarAt(root.calendar,t.at).iso}));
+ const rows=[...biographyRows(root,id),...storyRows(root,id),...traditions].sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key)),chains=chainRows(root,id),full=storyArchiveFull(root)||chainArchiveFull(root),memory=memoryProfile(root,id),key=JSON.stringify([id,rows,chains,full,memory]);
  if(rendered.get(host)===key)return;rendered.set(host,key);
  const open=new Set([...host.querySelectorAll('details[data-chain-id][open]')].map(e=>e.dataset.chainId));
  const memoryOpen=!!host.querySelector('details[data-memory-profile][open]');
