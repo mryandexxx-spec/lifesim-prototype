@@ -1,14 +1,21 @@
 // Run only after verifying the exact published runtime archive.
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync,mkdirSync,copyFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,copyFileSync,unlinkSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {assembleLattice,neededGridKeys} from './cas-mobile-lattice.mjs';
 const root=resolve(process.argv[2]),dir=resolve(root,'i2/mobile');mkdirSync(dir,{recursive:true});
 const {parseGlb,configure,weights,dense}=await import(pathToFileURL(resolve(root,'configure-avatar.mjs')).href);
+// Use the production implementation with the pinned standalone engine.
+const markerPath=resolve(root,'.seat-marker-build.mjs');
+const source=readFileSync(resolve(dirname(fileURLToPath(import.meta.url)),'../src/a5-g2-marker.mjs'),'utf8').replace("'playcanvas'","'./build/playcanvas.mjs'").replace("'../a5-preview/configure-avatar.mjs'","'./configure-avatar.mjs'");
+writeFileSync(markerPath,source);
+let markerModule;
+try{markerModule=await import(pathToFileURL(markerPath).href)}finally{unlinkSync(markerPath)}
+const {buildSeatReference,transferCompactSeatMarker,transferSeatMarker}=markerModule;
 const get=n=>readFileSync(resolve(root,n)),json=n=>JSON.parse(get(n));
 const profiles=json('profiles.json'),rig=json('i2/rig.json');
-const index={prebuilt:{},lattice:{}},newPaths=[],report={prebuilt:[],lattices:[],parity:0};
+const index={prebuilt:{},lattice:{}},newPaths=[],report={prebuilt:[],lattices:[],parity:0,seatReferences:[],seatParity:0};
 const keyFor=(sex,outfit,axes)=>JSON.stringify([sex,outfit,axes]);
 const outfits={male:['male_casualsuit02','male_worksuit01'],female:['female_sportsuit01','female_casualsuit02']};
 const save=(name,b)=>{writeFileSync(resolve(root,name),b);newPaths.push(name)};
@@ -55,6 +62,21 @@ for(const sex of ['male','female']){
   else{path='i2/mobile/'+outfit+'-standard-'+i+'.glb';save(path,actual)}
   index.prebuilt[keyFor(sex,outfit,axes)]=path;
   report.prebuilt.push({sex,outfit,axes,path,existing:!!exact,bytes:exact?get(path).length:actual.byteLength});
+ }
+ const m=json('runtime/'+sex+'-g2-motion.json'),raw=get('runtime/'+sex+'-g2-motion.bin');
+ const bank={meta:m,tracks:m.tracks.map(t=>({...t,channels:t.channels.map(c=>({...c,outputData:{data:new Float32Array(raw.buffer.slice(raw.byteOffset+c.output.offset,raw.byteOffset+c.output.offset+c.output.count*4))}}))}))};
+ const contact=json('runtime/'+sex+'-g2-seat.json').contact;
+ for(const outfit of outfits[sex]){
+  const referenceBody=index.prebuilt[keyFor(sex,outfit,reference)],r=get(referenceBody);
+  const marker=buildSeatReference(r,bank,contact),path='i2/mobile/'+outfit+'-seat.json';
+  const compact=Buffer.from(JSON.stringify(marker));
+  assert.ok(compact.length<4000,'compact contact data');
+  const roundtrip=JSON.parse(compact);
+  for(const a of [r,...[[.25,0,0],[.5,-.4,.35],[-.65,.3,-.25]].map(axes=>compare(outfit,axes))]){
+   assert.deepEqual(transferCompactSeatMarker(roundtrip,a,bank,contact),transferSeatMarker(r,a,bank,contact),'exact old/new seat marker '+outfit);
+   report.seatParity++;
+  }
+  save(path,compact);report.seatReferences.push({sex,outfit,path,referenceBody,bytes:compact.length});
  }
 }
 writeFileSync(resolve(root,'editor-mobile-body-index.mjs'),'export const bodyIndex='+JSON.stringify(index)+';\n');

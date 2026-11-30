@@ -1,6 +1,8 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
 import gzip, hashlib, json, pathlib, re, stat, struct, subprocess, sys, tempfile, urllib.request, zipfile
-from cas_mobile_optimize import optimize_glb,self_test
+from cas_mobile_optimize import optimize_glb,self_test,parse
+from PIL import Image
+import io
 P=pathlib.Path
 URL='https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip'
 DIGEST='26ac90b30c690e31baf1dcf2b252d19b1527c99fbf9f8a479beb2ae3e8d8c5e8'
@@ -23,19 +25,19 @@ def phase_runtime(stage):
  seat=(stage/'world-g2-seat.mjs').read_text()
  seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {g2SeatSourceTime} from '../src/a5-g2-phase.mjs';")
  seat=replace_exact(seat,"time=(1-weight)*DURATION,layer=model.anim.baseLayer","time=g2SeatSourceTime(weight),layer=model.anim.baseLayer")
- seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferSeatMarker} from '../src/a5-g2-marker.mjs';")
+ seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferCompactSeatMarker} from '../src/a5-g2-marker.mjs?mob=2c';")
  seat=replace_exact(seat,"makeSeatAdapter(a,bytes,receipt){","makeSeatAdapter(a,bytes,receipt,referenceBytes=null,bank=null){")
  seat=replace_exact(seat,"require(qualifiedGrid(p.sex,p.axes),'marker grid unsupported');","require(qualifiedGrid(p.sex,p.axes)||referenceBytes&&bank,'marker reference missing');")
- seat=replace_exact(seat,"const flatRefs=deriveFlatFeet(bytes)","if(referenceBytes)m.contact=transferSeatMarker(referenceBytes,bytes,bank,m.contact);\n const flatRefs=deriveFlatFeet(bytes)")
+ seat=replace_exact(seat,"const flatRefs=deriveFlatFeet(bytes)","if(referenceBytes)m.contact=transferCompactSeatMarker(referenceBytes,bytes,bank,m.contact);\n const flatRefs=deriveFlatFeet(bytes)")
  (stage/'world-g2-seat-phase.mjs').write_text(seat)
  runtime=(stage/'world-g2-runtime.mjs').read_text()
- runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs'")
+ runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs?mob=2c'")
  runtime=replace_exact(runtime,"if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);",'''try{
     if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);
     else{
-     const reference=await configureBody(p.sex,p.sex==='female'?[1,-1,0]:[-1,1,0],p.outfit);
+     const reference=await (await verifiedFetch('./i2/mobile/'+p.outfit+'-seat.json')).json();
      const bank=await bankFor(p.sex,receipt.banks[p.sex]);
-     candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex],reference.bytes,bank);
+     candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex],reference,bank);
     }
    }catch(e){candidate.seatSetupError=String(e);}''')
  runtime=replace_exact(runtime,"}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}","}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}else if(a&&row.contact&&!a.seatAdapter){show=false;row.contactError=a.seatSetupError||'G2 seat adapter unavailable';}else if(!row.contact){row.contactError=null;}")
@@ -280,6 +282,26 @@ def editor_runtime(stage,files):
   item['maxSingleFieldWireBytes']=max(wire_size(n) for n in fields)
   item['originalWireBytes']=wire_size('i2/'+sex+'-c.glb')
   require(item['maxSingleFieldWireBytes']<item['originalWireBytes'],'single field transport')
+ for item in build['seatReferences']:
+  item['wireBytes']=wire_size(item['path'])
+  item['oldWireBytes']=wire_size(item['referenceBody'])
+  require(item['wireBytes']<4000 and item['wireBytes']<item['oldWireBytes']*.01,'compact seat reference budget')
+ textures=[]
+ for path in sorted(stage.glob('textures/**/*.png')):
+  raw=path.read_bytes()
+  with Image.open(io.BytesIO(raw)) as im:
+   im.load();textures.append({'path':path.relative_to(stage).as_posix(),'bytes':len(raw),'width':im.width,'height':im.height,'rgbaBytes':im.width*im.height*4,'opaque':im.convert('RGBA').getchannel('A').getextrema()==(255,255),'sha256':sha(raw)})
+ bodies=[]
+ for item in build['prebuilt']:
+  n=item['path'];raw=(stage/n).read_bytes();j,binary=parse(raw);images=[]
+  for im in j.get('images',[]):
+   if 'bufferView' not in im:continue
+   v=j['bufferViews'][im['bufferView']];off=v.get('byteOffset',0);data=binary[off:off+v['byteLength']]
+   with Image.open(io.BytesIO(data)) as decoded:
+    images.append({'bytes':len(data),'width':decoded.width,'height':decoded.height,'rgbaBytes':decoded.width*decoded.height*4,'sha256':sha(data)})
+  bodies.append({'path':n,'decodedBytes':len(raw),'wireBytes':wire_size(n),'embeddedImages':images})
+ build['initialAssetAudit']={'externalTextures':textures,'prebuiltBodies':bodies}
+ print('CAS_MOB2C_AUDIT',json.dumps({'externalTextures':len(textures),'externalRGBABytes':sum(x['rgbaBytes'] for x in textures),'externalDuplicateBytes':sum(x['bytes'] for i,x in enumerate(textures) if any(y['sha256']==x['sha256'] for y in textures[:i])),'prebuiltBodies':[{**x,'embeddedImages':len(x['embeddedImages'])} for x in bodies],'seatReferences':build['seatReferences'],'seatParity':build['seatParity']}),flush=True)
  build['additionalSiteBytes']=extra
  (stage/'mobile-body-build.json').write_text(json.dumps(build,indent=2))
  print('CAS_MOB2B_BUDGET',json.dumps({k:v for k,v in build.items() if k!='newPaths'}),flush=True)
@@ -395,7 +417,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   w=w.replace(old,new,1)
  world_patch("import {verifiedFetch} from './verified-cache.mjs';","import {verifiedFetch,worldAssetSession} from './editor-verified-cache.mjs';")
  world_patch("'./profiles.json'","'./editor-profiles-mob2.json'")
- world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2b&cas-world-session='+encodeURIComponent(worldAssetSession||''),import.meta.url)")
+ world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2c&cas-world-session='+encodeURIComponent(worldAssetSession||''),import.meta.url)")
  world_patch("if(p.hat){","if(p.hat&&(selected?selected.slots.headwear:color)){")
  world_patch("(r.slots.beard?.model||'viking')","(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
  # A factory-qualified exact default is already the final body GLB.
@@ -410,7 +432,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  worker=stage/mapping['body-worker.mjs'];w=worker.read_text()
  old="import {verifiedFetch} from './editor-verified-cache.mjs';"
  require(w.count(old)==1,'shared worker import')
- w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,cacheDeadline,editorReport} from './editor-verified-cache.mjs';\nimport {bodyIndex} from './editor-mobile-body-index.mjs?mob=2b';\nimport {assembleLattice,neededGridKeys} from './editor-mobile-lattice.mjs?mob=2b';")
+ w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,cacheDeadline,editorReport} from './editor-verified-cache.mjs';\nimport {bodyIndex} from './editor-mobile-body-index.mjs?mob=2c';\nimport {assembleLattice,neededGridKeys} from './editor-mobile-lattice.mjs?mob=2c';")
  # Preserve existing I2 math. Only transport selected grid fields.
  w=w.replace('self.onmessage=async',"""async function mobileLattice(sex,axes){
  const meta=bodyIndex.lattice[sex],keys=neededGridKeys(weights(axes));
@@ -460,9 +482,9 @@ self.onmessage=async""",1)
   source=module.read_text()
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2b'").replace('"./'+target+'"','"./'+target+'?mob=2b"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2c'").replace('"./'+target+'"','"./'+target+'?mob=2c"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2b'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2c'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

@@ -26,3 +26,31 @@ export function transferSeatMarker(referenceBytes,actualBytes,bank,contact){
  check(d.every(Number.isFinite),'finite displacement');
  return {x:contact.x+d[0],y:contact.y+d[1],z:contact.z+d[2]};
 }
+
+export function buildSeatReference(referenceBytes,bank,contact){
+ const ref=heldBody(referenceBytes,bank),nearest=[];
+ for(let p=0;p<ref.length;p++){const r=ref[p];for(let i=0;i<r.length;i+=3){
+  const xyz=[r[i],r[i+1],r[i+2]],d2=(xyz[0]-contact.x)**2+(xyz[1]-contact.y)**2+(xyz[2]-contact.z)**2;
+  if(nearest.length===8&&d2>=nearest[7].d2)continue;
+  nearest.push({p,i,xyz,d2});nearest.sort((a,b)=>a.d2-b.d2);if(nearest.length>8)nearest.pop();
+ }}
+ check(nearest.length===8&&nearest[0].d2<.15**2,'reference surface proximity');
+ return {version:1,contact:{x:contact.x,y:contact.y,z:contact.z},lengths:ref.map(a=>a.length),nearest};
+}
+export function transferCompactSeatMarker(reference,actualBytes,bank,contact){
+ check(reference?.version===1&&['x','y','z'].every(k=>Number.isFinite(contact[k])&&reference.contact?.[k]===contact[k]),'reference contact identity');
+ const actual=heldBody(actualBytes,bank);
+ check(Array.isArray(reference.lengths)&&actual.length===reference.lengths.length&&actual.every((a,p)=>a.length===reference.lengths[p]),'reference topology');
+ check(Array.isArray(reference.nearest)&&reference.nearest.length===8,'reference vertex count');
+ const seen=new Set(),nearest=reference.nearest.map((n,j)=>{
+  const {p,i,xyz,d2}=n,key=p+':'+i;
+  check(Number.isInteger(p)&&p>=0&&p<actual.length&&Number.isInteger(i)&&i>=0&&i%3===0&&i+2<actual[p].length&&!seen.has(key),'reference index');
+  seen.add(key);
+  check(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(d2)&&d2>=0&&d2===(xyz[0]-contact.x)**2+(xyz[1]-contact.y)**2+(xyz[2]-contact.z)**2&&(j===0||d2>=reference.nearest[j-1].d2),'reference distance');
+  return {d2,delta:xyz.map((v,k)=>actual[p][i+k]-v)};
+ });
+ check(nearest[0].d2<.15**2,'reference surface proximity');
+ const w=nearest.map(n=>1/Math.max(n.d2,1e-8)),total=w.reduce((x,y)=>x+y,0),d=[0,1,2].map(k=>nearest.reduce((s,n,i)=>s+w[i]*n.delta[k],0)/total);
+ check(d.every(Number.isFinite),'finite displacement');
+ return {x:contact.x+d[0],y:contact.y+d[1],z:contact.z+d[2]};
+}
