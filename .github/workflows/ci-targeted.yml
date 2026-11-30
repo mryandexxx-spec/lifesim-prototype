@@ -11,7 +11,7 @@ concurrency:
 jobs:
   ls10-calendar:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.ls10_calendar == 'true' }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.ls10_calendar == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
