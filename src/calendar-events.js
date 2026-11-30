@@ -154,11 +154,9 @@ export function expandCalendarEvents(calendar,fromISO,toISO,{limit=600}={}){
           participants:override.participants??e.participants,category:override.category??e.category,
           overridden:true}:{})};
       result.push(item);
-      if(result.length>=limit)break;
     }
-    if(result.length>=limit)break;
   }
-  return result.sort((a,b)=>a.iso.localeCompare(b.iso)||a.start-b.start||a.id.localeCompare(b.id));
+  return result.sort((a,b)=>a.iso.localeCompare(b.iso)||a.start-b.start||a.id.localeCompare(b.id)).slice(0,limit);
 }
 /** Edit/delete one instance of a repeating series; stable key is original occurrence day. */
 export function changeEventOccurrence(calendar,id,iso,changes=null,admitted=EVENT_PARTICIPANTS){
