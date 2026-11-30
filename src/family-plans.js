@@ -105,7 +105,7 @@ export function markFamilyPlanRunning(root,id,revision){
 export function commonFamilyInterval(busy,lo,hi,duration){
  if(!Array.isArray(busy)||busy.length>512||![lo,hi,duration].every(Number.isInteger)||!time(lo)||!time(hi)||duration<=0||hi<=lo||busy.some(x=>!Array.isArray(x)||x.length!==2||!x.every(time)||x[1]<=x[0]))return null;
  let t=lo;for(const [a,b] of [...busy].sort((x,y)=>x[0]-y[0]||x[1]-y[1])){
-  if(b<=t)continue;if(t+duration<=a)break;t=Math.max(t,b);
+  if(b<=t)continue;if(t+duration<=a)break;t=Math.max(t,Math.ceil(b));
  }return t+duration<=hi?t:null;
 }
 function traditionKey(activity,ids,dwelling){return [dwelling,activity,...ids].join('|');}

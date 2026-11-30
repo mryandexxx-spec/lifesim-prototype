@@ -10988,7 +10988,7 @@ function boot() {
       for(const food of grill.foodPieces)food.enabled=Boolean(actor);
       for(let i=0;i<grill.skewers.length;i++)
         grill.skewers[i].setLocalEulerAngles(
-          actor?Math.sin(effectTime*3+i*2)*22:0,0,0);
+          actor?Math.sin(actor.action.elapsed*2*Math.PI/3.8+i*2)*22:0,0,0);
     }
     // V3 compatibility: action-specific authored parts own visible animation.
     // Keep original procedural geometry for the active easel interaction,
@@ -11299,7 +11299,8 @@ function boot() {
         trim.setLocalPosition(bx+2.62,quilt.y+.09,quilt.trimZ+1.425);
       }
     }
-    const activeFridge=alexFridge||miraFridge;
+    const extraFridge=residentIdsForSimulation(game).slice(2).map(id=>a5WorldMotion(game,id,getActor(game,id))?.special).find(s=>s?.kind==='fridge');
+    const activeFridge=alexFridge||miraFridge||extraFridge?.frame;
     fridgeOpen=activeFridge?activeFridge.doorOpen:closeFridgeDoor(fridgeOpen,frameAnimDt);
     meshyFurniture.setFixtureMotion(decorNodes.get('home-fridge-1'),fridgeOpen);
     const shower=alexShower||miraShower;

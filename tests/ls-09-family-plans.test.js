@@ -62,6 +62,7 @@ test('C2 ordinary native social completions create tradition evidence without pl
  const r=realHousehold(2);readyPair(r,'alex','mira');
  for(let i=0;i<3;i++){r.minutes+=1440;r.otherSim.minutes=r.minutes;assert.ok(startSocial(r,'talk','alex',r.position));assert.ok(arriveSocial(r));tickHousehold(r,30);}
  assert.equal(r.familyPlans.traditions.length,1);assert.equal(traditionStatus(r.familyPlans.traditions[0],r.minutes),'active');
+ const fact=familyBiographyFacts(r,'alex')[0];assert.equal(fact.activity,'conversation');assert.deepEqual(fact.participants,['alex','mira']);assert.equal(fact.at,r.familyPlans.traditions[0].formedAt);assert.deepEqual(familyBiographyFacts(loadHousehold(clone(r)),'alex'),[fact]);assert.equal(familyPairFacts(r,'alex','mira').traditions[0].status,'active');
 });
 
 import {diningSeatApproach} from '../src/dining.js';
@@ -148,3 +149,5 @@ test('C4B read-only pair summary and formed biography use actual cohort, not pro
 test('C4B live pair and biography reuse family evidence, not duplicate storage',()=>{
  const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8'),bio=readFileSync(new URL('../src/life-biography-ui.js',import.meta.url),'utf8');assert.match(game,/familyPairFacts\(game,id,target\)/);assert.match(bio,/familyBiographyFacts\(root,id\)/);
 });
+
+test('C4B slot selection returns canonical integer game minutes after fractional busy interval',()=>assert.equal(commonFamilyInterval([[0,15.2]],0,60,15),16));
