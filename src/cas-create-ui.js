@@ -47,41 +47,71 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  const close=el('button','×');close.type='button';close.setAttribute('aria-label','Закрыть редактор');
  const progress=el('p','','cas-note'),stage=el('div','','cas-stage'),error=el('p','','cas-error'),actions=el('div','','cas-actions');
  error.setAttribute('role','status');head.append(title,close);shell.append(head,progress,stage,error,actions);dialog.append(style,shell);doc.body.append(dialog);
- let draft=null,step='library',busy=false,picker=null,previewFrame=null;
+ let draft=null,step='library',busy=false,picker=null,previewFrame=null,previewSession=null;
  function button(label,id,fn,primary=false){const b=el('button',label,primary?'cas-primary':'');b.id=id;b.type='button';b.addEventListener('click',fn);return b}
  function message(s){error.textContent=s}
  function set(next){step=next;render()}
  function field(label,id,initial){const l=el('label',label),n=el('input');n.id=id;n.maxLength=40;n.value=initial;n.autocomplete='off';l.append(n);return [l,n]}
  function select(label,id,entries,selected){const l=el('label',label),n=el('select');n.id=id;for(const [v,t] of entries){const o=el('option',t);o.value=v;n.append(o)}n.value=selected;l.append(n);return [l,n]}
  function reset(){draft={firstName:'',lastName:'',sex:'female',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};set('identity')}
- async function end(){if(busy)return;busy=true;close.disabled=true;try{await releasePreview()}finally{busy=false;close.disabled=false;dialog.close();draft=null;picker?.destroy();picker=null;returnFocus?.focus({preventScroll:true})}}
- async function releasePreview(){
-  const f=previewFrame;if(!f)return;
+ // The editor must never hold the player hostage to a network, worker or GPU promise.
+ function bounded(session,phase,ms,work){
+  return new Promise((resolve,reject)=>{
+   const signal=session.controller.signal;
+   if(signal.aborted){reject(new Error('preview cancelled'));return;}
+   let settled=false,timer;
+   const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',cancel);fn(value)};
+   const cancel=()=>finish(reject,new Error('preview cancelled'));
+   signal.addEventListener('abort',cancel,{once:true});
+   timer=setTimeout(()=>finish(reject,new Error(phase+' timeout')),ms);
+   Promise.resolve().then(()=>{if(signal.aborted)throw Error('preview cancelled');return work()}).then(v=>finish(resolve,v),e=>finish(reject,e));
+  });
+ }
+ function discardPreview(session=previewSession){
+  if(!session)return;
+  session.controller.abort();
+  session.frame.remove();
+  if(previewSession===session){previewSession=null;previewFrame=null;}
+ }
+ async function end(){
+  if(busy&&step!=='appearance')return;
+  discardPreview();busy=false;close.disabled=false;dialog.close();draft=null;
+  picker?.destroy();picker=null;returnFocus?.focus({preventScroll:true});
+ }
+ async function releasePreview(session=previewSession){
+  if(!session)return;
+  const f=session.frame;
   try{
    if(f.contentWindow?.labReady){
-    const s=await f.contentWindow.lab.clear();
+    const s=await bounded(session,'release',3000,()=>f.contentWindow.lab.clear());
     if(s.resources.registryCount!==0||s.distinctBones!==0)throw Error('preview resources remain');
-    dialog.dataset.previewReleased='true';
+    if(previewSession===session)dialog.dataset.previewReleased='true';
    }
-  }finally{previewFrame=null;f.remove()}
+  }finally{discardPreview(session)}
  }
- const waitReady=async f=>{
-  for(let i=0;i<600;i++){
+ const waitReady=async session=>{
+  const f=session.frame,signal=session.controller.signal;
+  while(!signal.aborted){
    if(f.contentWindow?.labReady)return f.contentWindow.lab;
+   if(session.failure)throw session.failure;
    await new Promise(resolve=>setTimeout(resolve,100));
   }
-  throw Error('preview init timeout')
+  throw Error('preview cancelled');
  };
  async function renderAppearance(){
-  const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';f.src='./a5-preview/index.html';
+  const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';f.src='./a5-preview/index.html?cas-editor=2';
   f.style.cssText='width:100%;height:100%;border:0;background:#283744';
-  previewFrame=f;delete dialog.dataset.previewReleased;
+  previewFrame=f;const session={frame:f,controller:new AbortController(),failure:null};previewSession=session;delete dialog.dataset.previewReleased;
+  const live=()=>previewSession===session&&!session.controller.signal.aborted&&dialog.open&&step==='appearance';
+  f.addEventListener('error',()=>{session.failure=Error('preview document load failed')});
+  const phase=(name,ms,fn)=>bounded(session,name,ms,fn);
   const [sl,skin]=select('Тон кожи','cas-skin',['original','fair','light','medium','tan','deep'].map(x=>[x,({original:'Исходный',fair:'Очень светлый',light:'Светлый',medium:'Средний',tan:'Смуглый',deep:'Тёмный'})[x]]),draft.appearance?.slots.skin?.color||'original');
   const [il,iris]=select('Цвет глаз','cas-iris',['brown','hazel','green','blue','grey'].map(x=>[x,({brown:'Карий',hazel:'Ореховый',green:'Зелёный',blue:'Голубой',grey:'Серый'})[x]]),draft.appearance?.slots.iris?.color||(draft.sex==='male'?'green':'blue'));
   const [hl,hair]=select('Цвет волос','cas-hair-color',['original','black','brown','blond','copper','grey'].map(x=>[x,({original:'Исходный',black:'Чёрный',brown:'Каштановый',blond:'Светлый',copper:'Рыжий',grey:'Седой'})[x]]),draft.appearance?.slots.hair?.color||'original');
   const turn=button('Повернуть','cas-turn',()=>void operate(async lab=>{angle+=Math.PI/2;return lab.previewSample(angle)}));
   const next=button('Далее','cas-next',()=>void leave('traits'),true);
   const back=button('Назад','cas-back',()=>void leave('identity'));
+  const retry=button('Повторить загрузку','cas-preview-retry',()=>{discardPreview(session);busy=false;set('appearance')});retry.hidden=true;
   const defaults=draft.appearance?.base??{axes:draft.sex==='male'?[0,0,0]:[.5,-.4,.35],outfitId:draft.sex==='male'?'male_casualsuit02':'female_sportsuit01'};
   const axisLabels=['Ось тела 1','Ось тела 2','Ось тела 3'];
   const axes=defaults.axes.map((v,i)=>{const label=el('label',axisLabels[i]),range=el('input');range.type='range';range.min='-1';range.max='1';range.step='.05';range.value=String(v);range.id='cas-axis-'+i;label.append(range);return [label,range]});
@@ -102,8 +132,10 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   stage.append(f,el('p','Выберите внешность и одежду. Персонажа можно повернуть.','cas-note'),sl,il,hl,...slotControls.map(x=>x[1]),...axes.map(x=>x[0]),ol,turn);actions.append(back,next);
   const panel=el('div','','cas-preview-panel'),controls=el('div','','cas-appearance-controls');
   for(const node of [...stage.children])if(node!==f&&node!==turn)controls.append(node);
-  panel.append(f,turn);stage.replaceChildren(panel,controls);
-  function lock(value){busy=value;close.disabled=value;back.disabled=value;for(const e of inputs)e.disabled=value||!valid||(e===hat&&!male&&draft.appearance?.slots?.hair?.model==='short02');next.disabled=value||!valid}
+  panel.append(f,turn);controls.prepend(retry);stage.replaceChildren(panel,controls);
+  function lock(value){if(!live())return;busy=value;close.disabled=false;back.disabled=false;retry.disabled=value;for(const e of inputs)e.disabled=value||!valid||(e===hat&&!male&&draft.appearance?.slots?.hair?.model==='short02');next.disabled=value||!valid;}
+  function failed(e,code){if(!live())return;valid=false;message('Не удалось загрузить 3D-модель ('+code+'). Повторите загрузку или вернитесь назад.');retry.hidden=false;console.error('A5_PREVIEW_'+code,e);}
+  function checked(s){if(!live())throw Error('preview cancelled');accept(s);}
   function accept(s){
    if(s.rows.length!==1||s.distinctBones!==104||s.scene.boneNodes!==104||!s.rows[0].sharedSkin||!s.rows[0].finite||!s.webgl2||s.gpuError||s.lost||s.errors.length)throw Error('invalid preview receipt');
    draft.appearance=JSON.parse(JSON.stringify(s.rows[0].recipe));valid=true;
@@ -116,14 +148,17 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
 
   }
   async function operate(fn){
-   if(busy||!valid)return;lock(true);
-   try{accept(await fn(lab));message('')}catch(e){valid=false;message('Не удалось обновить внешность. Вернитесь назад и повторите.');console.error('A5_PREVIEW_EDIT',e)}
+   if(!live()||busy||!valid)return;lock(true);message('Обновляем внешность…');
+   try{checked(await phase('edit',45000,()=>fn(lab)));message('')}catch(e){failed(e,'EDIT')}
    finally{lock(false)}
   }
   async function leave(dest){
-   if(busy||(dest==='traits'&&!valid))return;lock(true);
-   try{await releasePreview();set(dest)}catch(e){valid=false;message('Не удалось освободить предпросмотр');console.error('A5_PREVIEW_RELEASE',e)}
-   finally{busy=false;close.disabled=false;if(step==='appearance')lock(false)}
+   if(!live()||(dest==='traits'&&(busy||!valid)))return;
+   if(dest==='identity'){discardPreview(session);busy=false;set(dest);return;}
+   const leavingDraft=draft;lock(true);message('Завершаем предпросмотр…');
+   try{await releasePreview(session)}catch(e){console.error('A5_PREVIEW_RELEASE',e)}
+   // Do not advance a newer draft if the player closed/backed out mid-release.
+   if(dialog.open&&draft===leavingDraft&&step==='appearance'&&!previewSession){busy=false;set(dest)}
   }
   skin.addEventListener('change',()=>void operate(l=>l.previewEdit('skin','reference_skin',skin.value)));
   iris.addEventListener('change',()=>void operate(l=>l.previewEdit('iris','reference_iris',iris.value)));
@@ -132,14 +167,22 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   for(const [,range] of axes)range.addEventListener('change',changeBody);
   outfit.addEventListener('change',changeBody);
   for(const [slot,,el] of slotControls)el.addEventListener('change',()=>void operate(l=>l.previewSlots(slot,el.value,angle)));
-  lock(true);
+  lock(true);message('Загрузка 3D-модели… Можно вернуться назад или закрыть редактор.');
+  let initPhase='READY';
   try{
-   lab=await waitReady(f);accept(await lab.preview(draft.sex));
-   if(savedAppearance)accept(await lab.previewBody(defaults.axes,defaults.outfitId,angle,savedAppearance));
-   accept(await lab.previewEdit('skin','reference_skin',skin.value));accept(await lab.previewEdit('iris','reference_iris',iris.value));accept(await lab.previewEdit('hair',draft.appearance.slots.hair.model,hair.value));
+   lab=await phase('ready',60000,()=>waitReady(session));initPhase='MODEL';
+   checked(await phase('model',60000,()=>lab.preview(draft.sex)));
+   if(savedAppearance){initPhase='BODY';checked(await phase('body',45000,()=>lab.previewBody(defaults.axes,defaults.outfitId,angle,savedAppearance)));}
+   // The default preview already contains most selections; do not rebuild it
+   // just to apply an identical skin, iris or hair color on a cold mobile load.
+   for(const [slot,model,color] of [['skin','reference_skin',skin.value],['iris','reference_iris',iris.value],['hair',draft.appearance.slots.hair.model,hair.value]]){
+    const prior=draft.appearance.slots[slot];if(prior?.model===model&&prior.color===color)continue;
+    initPhase=slot.toUpperCase();checked(await phase(slot,45000,()=>lab.previewEdit(slot,model,color)));
+   }
    message('');
-  }catch(e){valid=false;message('3D-предпросмотр недоступен. Создание не разрешено.');console.error('A5_PREVIEW_INIT',e)}
+  }catch(e){failed(e,initPhase)}
   finally{lock(false)}
+
  }
  function render(){
   picker?.destroy();picker=null;stage.replaceChildren();actions.replaceChildren();message('');stage.dataset.step=step;

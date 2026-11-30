@@ -24,11 +24,28 @@ try{
  await boot('http://127.0.0.1:8765/?cas=off');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'creation disabled without a save mutation');
  await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'ordinary menu entry');
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
- await open();const before=await checkpoint();await fill('Вера');
- const review=await checkpoint();assert.equal(review.minutes,before.minutes,'clock frozen throughout editing');assert.equal(review.paused,before.paused,'manual pause unchanged');assert.deepEqual(review.population,before.population);
+ await open();const before=await checkpoint();
+ const previewRoute='**/a5-preview/index.html?*';
+ const beginAppearance=async name=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
+ const closeEditor=()=>page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap({timeout:5000});
+ // Reproduce a live iframe whose model promise never settles. Navigation
+ // and close must remain usable; no profile can be committed without receipt.
+ await page.route(previewRoute,r=>r.fulfill({contentType:'text/html',body:'<script>window.labReady=true;window.lab={preview:()=>new Promise(()=>{})}</script>'}));
+ await beginAppearance('Зависшая модель');assert.equal(await page.locator('#cas-next').isDisabled(),true);
+ await page.locator('#cas-back').tap({timeout:5000});await page.locator('#cas-first-name').waitFor();assert.equal(await page.locator('#cas-real-preview').count(),0);
+ await tap('cas-next');await page.locator('#cas-real-preview').waitFor();await closeEditor();assert.equal(await page.locator('#cas-real-preview').count(),0);
+ await page.unroute(previewRoute);
+ // A rejected real loading stage must offer retry, not enable creation.
+ await page.route(previewRoute,r=>r.fulfill({contentType:'text/html',body:'<script>window.labReady=true;window.lab={preview:()=>Promise.reject(new Error("test load failure"))}</script>'}));
+ await open();await beginAppearance('Ошибка загрузки');await page.locator('#cas-preview-retry').waitFor({state:'visible',timeout:10000});
+ assert.equal(await page.locator('#cas-next').isDisabled(),true);assert.equal(await page.locator('#cas-back').isEnabled(),true);
+ await page.unroute(previewRoute);await tap('cas-preview-retry');await page.locator('#cas-next').waitFor({state:'visible'});await page.locator('#cas-next').tap({timeout:150000});
+ await closeEditor();assert.deepEqual((await root()).characterLibrary,before.characterLibrary);
+ await open();const normalBefore=await checkpoint();await fill('Вера');
+ const review=await checkpoint();assert.equal(review.minutes,normalBefore.minutes,'clock frozen throughout editing');assert.equal(review.paused,normalBefore.paused,'manual pause unchanged');assert.deepEqual(review.population,normalBefore.population);
  mkdirSync('artifacts/cas-create',{recursive:true});await page.screenshot({path:'artifacts/cas-create/'+engine+'-review.png'});
  await tap('cas-commit');await page.locator('[data-profile="resident_3"]').waitFor();let saved=await root();assert.equal(saved.characterLibrary.schema,2);const p=saved.characterLibrary.profilesById.resident_3;
- assert.equal(p.identity.firstName,'Вера');assert.deepEqual(p.personality.traitIds,['temperament.calm','habits.neat']);assert.deepEqual(p.personality.preferences.likes,['books']);assert.equal(p.aspirationId,'career');assert.equal(saved.characterLibrary.nextResidentSerial,4);assert.deepEqual(saved.population,before.population);assert.deepEqual(saved.personality,before.personality);assert.equal(saved.minutes,before.minutes);
+ assert.equal(p.identity.firstName,'Вера');assert.deepEqual(p.personality.traitIds,['temperament.calm','habits.neat']);assert.deepEqual(p.personality.preferences.likes,['books']);assert.equal(p.aspirationId,'career');assert.equal(saved.characterLibrary.nextResidentSerial,4);assert.deepEqual(saved.population,normalBefore.population);assert.deepEqual(saved.personality,normalBefore.personality);assert.equal(saved.minutes,normalBefore.minutes);
  await fill('Ошибка');await page.evaluate(key=>{const set=Storage.prototype.setItem;window.__casRestoreWrite=()=>{Storage.prototype.setItem=set};Storage.prototype.setItem=function(k,v){if(k===key)throw new DOMException('test quota','QuotaExceededError');return set.call(this,k,v)}},SAVE_KEY);
  await tap('cas-commit');await page.locator('.cas-error').filter({hasText:'Не удалось сохранить'}).waitFor();assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  await page.evaluate(()=>window.__casRestoreWrite());await tap('cas-commit');await page.locator('[data-profile="resident_4"]').waitFor();saved=await root();assert.equal(saved.characterLibrary.nextResidentSerial,5);assert.equal(saved.characterLibrary.profilesById.resident_4.identity.firstName,'Ошибка');
