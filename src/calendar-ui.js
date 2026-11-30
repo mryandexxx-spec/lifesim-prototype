@@ -190,6 +190,7 @@ export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,
   el('lc-selected').textContent=showDate(selected)+(selected===now?' · сегодня':'')+(isCalendarDayOff(c,selected)?' · выходной':'');
   const day=calendarAgendaSummary(root,selected);
   const rows=calendarDaySegments(root,projected,selected);
+  const conflictRows=calendarProjection(root,selected);
   el('lc-legend').replaceChildren();
   for(const [label,count] of [['Событие',rows.filter(x=>x.source==='personal').length],['Семья',rows.filter(x=>x.source==='family-plan').length],['Смена',rows.filter(x=>x.source==='career').length],['Праздник',rows.filter(x=>x.source==='holiday').length],['Матч',rows.filter(x=>x.source==='sports').length],['Биография',rows.filter(x=>x.category==='biography').length]]){
    const item=document.createElement('span');item.textContent=label+' · '+count;el('lc-legend').append(item);
@@ -207,7 +208,7 @@ export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,
    if(x.years)detail+=' · лет: '+x.years;
    if(x.source==='personal'&&rec.repeat!=='none')detail+=' · ↻';
    if(x.source==='family-plan'&&!x.readonly||x.source==='personal'){
-    const conflicts=calendarProjectionConflicts(calendarProjection(root,selected),x);
+    const conflicts=calendarProjectionConflicts(conflictRows,x);
     if(conflicts.length)detail+=' · '+(conflicts.some(y=>y.severity==='confirmed')?'Пересечение':'Возможное пересечение');
    }
    const callback=x.source==='personal'?()=>showEvent(rec):x.source==='holiday'?()=>showHoliday(rec):x.source==='family-plan'&&!x.readonly?()=>showFamily(x.id):null;
