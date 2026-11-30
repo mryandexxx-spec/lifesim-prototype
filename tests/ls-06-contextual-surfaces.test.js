@@ -4,13 +4,13 @@ import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {CONTEXT_DIALOGUE_ACTS,dialogueContextFacts} from '../src/dialogue-context.js';
 import {CONVERSATION_TOPICS,conversationActor} from '../src/conversation-engine.js';
-import {branchDialogueReply,sharedDialogueReply,briefDialogueReply,newSocialGraph,applySocialEvent,learnSocialPreference,getPair} from '../src/social-graph.js';
+import {branchDialogueReply,sharedDialogueReply,briefDialogueReply,newSocialGraph,applySocialEvent,learnSocialPreference,getPair,observePairViews} from '../src/social-graph.js';
 import {INTERVIEW_QUESTIONS_BY_CAREER,interviewDialogueQuestion} from '../src/career-recruitment.js';
 import {hireCareer} from '../src/career-state.js';
 import {recordBiographyCareer} from '../src/life-biography.js';
 import {workIncidentDialogue,workScenario} from '../src/career-incidents.js';
 test('LS06C3 more than one context for every theme, all stable semantic IDs',()=>{
- assert.equal(Object.keys(CONTEXT_DIALOGUE_ACTS).length,34);
+ assert.equal(Object.keys(CONTEXT_DIALOGUE_ACTS).length,46);
  for(const topic of Object.keys(CONVERSATION_TOPICS))assert.ok(Object.values(CONTEXT_DIALOGUE_ACTS).filter(x=>x.topic===topic).length>=2,topic);
 });
 test('LS06C3 factual conditions are owner scoped and read-only; absent proof not invented',()=>{
@@ -101,8 +101,41 @@ test('LS06C3 every declared predicate has positive and negative fixture coverage
  'shared-home':()=>null,
  'shared-close':r=>{const p=getPair(r.socialGraph,'alex','mira');p.friendship='close';p.metAt=r.minutes-1;},
  'own-practical':r=>{r.personality.traitIds=['approach.pragmatic'];},
- 'known-music':r=>learn(r,'music')
+ 'known-music':r=>learn(r,'music'),
+ 'ls07-friend':r=>friends(r),
+ 'ls07-reconnect':r=>friends(r,{old:true}),
+ 'ls07-supportive':r=>friends(r),
+ 'ls07-playful':r=>friends(r,{playful:true}),
+ 'ls07-leisure':r=>friends(r),
+ 'ls07-disagreement':r=>{friends(r);write(r,'argue',r.minutes);},
+ 'ls07-own-achievement':r=>{friends(r);bio(r,'promotion');},
+ 'ls07-steady':r=>couple(r,r.minutes-100),
+ 'ls07-romance-distant':r=>{r.minutes+=4*1440;r.otherSim.minutes=r.minutes;couple(r,r.minutes-6*1440);},
+ 'ls07-romance-strained':r=>{couple(r,r.minutes-500);write(r,'argue',r.minutes-100);},
+ 'ls07-romance-recovering':r=>{couple(r,r.minutes-500);write(r,'argue',r.minutes-100);write(r,'romance.repair',r.minutes-50);},
+ 'ls07-former':r=>{couple(r,r.minutes-500);write(r,'romance.breakup',r.minutes-100);}
  };
+ function write(r,type,at,actorId='alex',targetId='mira',observedViews=null){
+  const receipt=applySocialEvent(r.socialGraph,{actorId,targetId,type,at},{observedViews});
+  assert.ok(receipt,type);
+ }
+ const friendlyViews=()=>Object.fromEntries(['alex','mira'].map(id=>[id,{friendship:88,trust:90,tension:0}]));
+ function friends(r,{old=false,playful=false}={}){
+  const end=r.minutes-(old?6*1440:100),views=friendlyViews();
+  for(const [type,at] of [['talk',end-2*1440],[playful?'friend.tease':'gift.accepted',end-1440],['leisure.accepted',end]])
+   write(r,type,at,'alex','mira',views);
+  assert.notEqual(getPair(r.socialGraph,'alex','mira').friendship,'none');
+ }
+ function couple(r,end){
+  const views=friendlyViews();
+  observePairViews(r.socialGraph,'alex','mira',views);
+  // Courtship is completed through canonical receipts. For an older bond,
+  // use the same known-valid spacing within the available simulation time.
+  const start=Math.max(0,end-3600);
+  for(const [a,b,type,at] of [['alex','mira','romance.flirt',start],['mira','alex','romance.flirt',start+1440],['alex','mira','romance.flirt',start+2880],['alex','mira','romance.confess',start+3180],['alex','mira','romance.date',end]])
+   write(r,type,at,a,b);
+  assert.equal(getPair(r.socialGraph,'alex','mira').romance.bond.status,'dating');
+ }
  function bio(r,key){const fact={at:r.minutes,date:'2026-11-30',proof:'fixture-'+key,context:'fixture',detail:null};restoreLifeBiography(r,{schema:1,byResident:key==='home'?{}:{alex:{[key]:fact}},household:key==='home'?{home:fact}:{}});}
  function learn(r,tag){r.otherSim.personality.preferences={likes:[tag],dislikes:[]};const receipt=applySocialEvent(r.socialGraph,{actorId:'alex',targetId:'mira',type:'conversation.talk',at:r.minutes});assert.ok(learnSocialPreference(r.socialGraph,receipt,'alex','mira',r.otherSim.personality,tag));}
  const declared=[...new Set(Object.values(CONTEXT_DIALOGUE_ACTS).map(r=>r.when))].sort();
