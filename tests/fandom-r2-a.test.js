@@ -72,7 +72,7 @@ test('R2-A mobile feed renders current offline match without a TV, a fake action
   assert.equal(sportsPhoneView(root,'alex')?.broadcast,null);
 });
 
-test('PF-02 current household residents can read the same feed without expanding personal fan or paired TV contracts',()=>{
+test('PF-02 current household residents share the feed and personal fan controls, without unqualified paired TV receipts',()=>{
   const root=newHousehold('2026-11-22'),m=sportsFixtures(root.sportsWorld)[0];
   const make=(id,firstName)=>({id,identity:{firstName,lastName:'Тест',lifeStage:'adult'},actor:newGame()});
   root.population={schema:1,nextResidentSerial:5,
@@ -86,14 +86,18 @@ test('PF-02 current household residents can read the same feed without expanding
   const extra=sportsPhoneView(root,'resident_3');
   assert.equal(extra?.residentName,'Вера');
   assert.deepEqual(extra.broadcast,legacy.broadcast);
-  assert.equal(extra.personalSupported,false);
-  assert.equal(extra.canChangeClub,false);
-  assert.equal(extra.watch,null);
+  assert.equal(extra.personalSupported,true);
+  assert.equal(extra.pairedSupported,false);
+  assert.equal(extra.canChangeClub,true);
+  assert.deepEqual(extra.watch,legacy.watch);
+  assert.equal(extra.watch?.matchId,m.id);
+  assert.deepEqual(extra.sharedMemories,[]);
   assert.equal(extra.favoriteTeamId,null);
   assert.deepEqual(extra.unread,[]);
   assert.equal(sportsPhoneView(root,'resident_4'),null,'non-household resident is not a live actor');
   assert.equal(sportsPhoneView(root,'__proto__'),null);
   assert.equal(legacy.personalSupported,true);
+  assert.equal(legacy.pairedSupported,true);
   assert.equal(JSON.stringify(root),before);
   root.population.linksByResident.resident_4.dwellingId='dwelling_1';
   assert.equal(sportsPhoneView(root,'resident_4')?.broadcast?.matchId,m.id);
