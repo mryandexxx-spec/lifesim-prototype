@@ -184,6 +184,11 @@ export function communicationSummary(pair,id,now=1e7){
 }
 function recordCommunication(pair,receipt){
   const {type,actorId,targetId,at,seq}=receipt;
+  // Accepted invitations break a refusal streak; they do not revoke a standing boundary.
+  if(['gift.accepted','leisure.accepted','acquaint.chat','friend.confide'].includes(type)){
+    if(pair.communication?.refusals)delete pair.communication.refusals[targetId];
+    return;
+  }
   if(!communicationEvents.has(type)&&!spaceRefusals.has(type))return;
   const state=pair.communication??{space:{},agreement:null,refusals:{}};
   if(type==='boundary.space'){state.space[actorId]={at,seq};delete state.refusals[actorId];}
