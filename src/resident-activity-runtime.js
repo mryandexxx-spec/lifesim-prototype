@@ -20,6 +20,7 @@ import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions
 import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_ACTIONS,settleGardenAction} from './gardening.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {completeGardenExperience} from './garden-psychology.js';
+import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
@@ -115,6 +116,7 @@ export function cancelAdditionalResidentAction(root,id){
   if(!residentIdsForSimulation(root).slice(2).includes(id))return false;
   const actor=savedAdditionalActor(root,id);
   if(!actor?.action)return false;
+  if(actor.action.id==='swim')return requestPoolExit(root,id,'player');
   actor.action=null;actor.activitySession=null;
   actor.event='Действие прервано по команде игрока';
   resetWalkGuard(residentGuards(root,id).walk);
@@ -141,6 +143,7 @@ function additionalHeadBlockReason(root,id,command){
     if(!station)return 'missing-target';
     return furnitureFree(root,id,'music',station.instanceId)?'unreachable-route':'resource-busy';
   }
+  if(command.type==='pool')return !root.world.outdoors?.pools?.some(p=>p.poolId===command.poolId)?'missing-target':'resource-busy';
   if(command.type==='outdoor')return !outdoorBenchApproach(root.world,command.instanceId)?'missing-target':
     outdoorBenchAvailable(root,id,command.instanceId)?'unreachable-route':'resource-busy';
   if(command.type==='garden')return !gardenFeature(root.world,command.instanceId)?'missing-target':
@@ -342,6 +345,8 @@ function actionGoal(root,action){
 }
 export function validAdditionalAction(action){
   if(action===null)return true;
+  if(action?.id==='swim')return Boolean(sanitizeSwimAction(action))&&action.automatic===false&&
+    action.phase===(action.stage==='approaching'?'walking':'using');
   if(!action||typeof action!=='object'||Array.isArray(action)||
     !['walking','using'].includes(action.phase)||typeof action.automatic!=='boolean'||
     !Number.isFinite(action.elapsed)||action.elapsed<0||action.elapsed>1000)return false;
@@ -566,6 +571,7 @@ function advanceMusic(root,id,actor,minutes){
 function prepareCommand(root,id,command,{automatic=false}={}){
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
+  if(command.type==='pool')return !automatic&&canBeginPoolSwim(root,id,command)?{id:'swim',request:command}:null;
   if(command.type==='outdoor'){
     const point=outdoorBenchApproach(root.world,command.instanceId);
     return !automatic&&point&&outdoorBenchAvailable(root,id,command.instanceId)&&findPath(actor.position,point,root.world)
@@ -681,6 +687,9 @@ export function dispatchAdditionalResidentQueues(root){
         invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
         !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
         !(residentId==='alex'?root:residentId==='mira'?root.otherSim:savedAdditionalActor(root,residentId))?.action))return false;
+      if(command.type==='pool'&&Number.isFinite(command.queuedAt)&&root.minutes-command.queuedAt>=SWIM_MAX_WAIT_MINUTES){
+        parkQueuedHead(root.actionQueues,id,command.seq,'resource-busy',root.minutes);return false;
+      }
       const guard=residentGuards(root,id).head;
       // A* must not execute every render tick during deterministic backoff.
       // A busy item can be released at any time: inspect the cheap physical
@@ -703,6 +712,7 @@ export function dispatchAdditionalResidentQueues(root){
       const actor=savedAdditionalActor(root,id),plan=prepared.get(id);
       if(!actor||!plan||!prepareCommand(root,id,command))return false;
       resetWalkGuard(residentGuards(root,id).walk);
+      if(plan.id==='swim')return Boolean(beginPoolSwim(root,id,command));
       if(plan.id==='move'){
         actor.action={id:'move',phase:'walking',elapsed:0,automatic:false,goal:plan.goal};
         actor.event='Идёт в выбранное место';
@@ -795,6 +805,10 @@ export function prepareAdditionalResidents(root){
       actor.action=null;actor.activitySession=null;actor.event='Некорректное сохранённое занятие';
     }
     if(!actor.action)actor.activitySession=null;
+    if(actor.action?.id==='swim'){
+      validateRestoredPoolSwim(root,id);
+      continue;
+    }
     if(actor.action){
       const goal=actionGoal(root,actor.action);
       if(!validAdditionalAction(actor.action)){
@@ -1043,6 +1057,7 @@ export function tickAdditionalResidents(root,minutes){
     // action. Their work needs were advanced by the canonical career sweep.
     if(['departing','waiting','working','returning'].includes(
       root.careerSystem?.byResident?.[id]?.currentShift?.phase)){
+      if(actor.action?.id==='swim')interruptPoolSwimForWork(root,id);
       actor.action=null;actor.activitySession=null;
       actor.minutes=root.minutes;
       continue;
@@ -1057,6 +1072,25 @@ export function tickAdditionalResidents(root,minutes){
     }
     const action=actor.action;
     const walkGuard=residentGuards(root,id).walk;
+    if(action?.id==='swim'){
+      // Reuse the native D2b state machine. Only the approaching stage is
+      // moved by the land walker; all wet routes and benefits belong to D2b.
+      if(action.stage==='approaching'){
+        const goal=action.dryApproach;
+        const mayRetry=walkingRetryAllowed(walkGuard,action,root.minutes);
+        const routeValid=Boolean(goal&&(!mayRetry||advanceExtraPosition(root,id,actor,goal,minutes)));
+        const outcome=inspectWalkingAction(walkGuard,action,actor.position,minutes,root.minutes,{routeValid});
+        if(outcome==='exhausted'||outcome==='invalid-position')requestPoolExit(root,id,'unreachable-route');
+        else if(routeValid&&goal&&distance(actor.position,goal)<.065&&
+          isClearLine(actor.position,goal,root.world)&&residentSegmentClear(root,id,actor.position,goal)){
+          actor.position={x:goal.x,z:goal.z};
+          arrivePoolApproach(root,id);resetWalkGuard(walkGuard);
+        }
+      }
+      tick(actor,minutes,root.world);
+      advancePoolSwim(root,id,minutes);
+      actor.minutes=root.minutes;continue;
+    }
     if(action?.id==='garden'){
       const point=gardenApproach(root.world,action.targetInstanceId,action.gardenGoal)?.goal;
       if(!point||distance(point,action.gardenGoal)>.05||

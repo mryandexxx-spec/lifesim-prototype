@@ -201,11 +201,18 @@ export function planPoolRecovery(world,poolId,fromCell){
 /** Only transient active swimmers occupy slots/anchors; no saved parallel
  * occupancy table is introduced. Queue command sequence retains FIFO order.
  */
+export function poolHouseholdActors(root){
+  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
+  return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
+    .filter(([id,e])=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&e?.id===id&&e.actor&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling)
+    .map(([id,e])=>[id,e.actor])].filter(([,a])=>a?.position);
+}
+export function poolResident(root,id){return poolHouseholdActors(root).find(([key])=>key===id)?.[1];}
 export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=null}={}){
-  if(!root?.world||!['alex','mira'].includes(residentId))return null;
-  const actor=residentId==='alex'?root:root.otherSim;
+  if(!root?.world)return null;
+  const actor=poolResident(root,residentId);
   if(!actor?.position||actor.action)return null;
-  const others=[residentId==='alex'?root.otherSim:root].filter(Boolean);
+  const others=poolHouseholdActors(root).filter(([id])=>id!==residentId).map(([,a])=>a);
   const blockedFixtureIds=[],reservedCells=[];
   for(const other of others){
     const action=other.action;
@@ -216,11 +223,11 @@ export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=n
   }
   // No second actor may overtake an older HEAD command for the same pool.
   const own=root.actionQueues?.byResident?.[residentId]?.[0];
-  const otherId=residentId==='alex'?'mira':'alex';
-  const earlier=root.actionQueues?.byResident?.[otherId]?.[0];
-  if(own?.type==='pool'&&own.poolId===poolId&&
-    earlier?.type==='pool'&&earlier.poolId===poolId&&
-    Number.isSafeInteger(earlier.seq)&&earlier.seq<own.seq)return null;
+  if(own?.type==='pool'&&own.poolId===poolId&&poolHouseholdActors(root).some(([id])=>{
+    if(id===residentId)return false;
+    const earlier=root.actionQueues?.byResident?.[id]?.[0];
+    return earlier?.type==='pool'&&earlier.poolId===poolId&&Number.isSafeInteger(earlier.seq)&&earlier.seq<own.seq;
+  }))return null;
   return planPoolEntry(root.world,actor.position,poolId,{jump,fixtureId,
     blockedFixtureIds,reservedCells});
 }
