@@ -23,9 +23,7 @@ import {requestPoolExit} from './pool-swim-runtime.js';
 import {inventoryFor,projectGiftTransfer,evaluateGift,evaluateLeisure,GIFT_CATALOG,LEISURE_CATALOG,GIFT_DURATION} from './gifts-leisure.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
 import {resolveActionFurniture} from './furniture-catalog.js';
-import {planPairedHobby,validPairedHobbyPlan,liveAddressedPairedHobby} from './paired-hobby.js';
-import {HOBBY_SKILLS,READING_SKILL_ID} from './hobby-reading.js';
-import {restoreSkillProgress,scaleSkillXP} from './skills-engine.js';
+import {planPairedHobby,validPairedHobbyPlan,liveAddressedPairedHobby,creditPairedHobbyMinutes} from './paired-hobby.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 
@@ -345,16 +343,7 @@ export function tickAddressedSocial(root,minutes){
     }
     if(!liveAddressedPairedHobby(root)){cancelAddressedSocial(root);return false;}
     const credited=Math.min(minutes,Math.max(0,duration(s)-s.elapsed));
-    for(const person of [a,b]){
-      const efficiency=voluntaryMoodEfficiency(person,{type:'shared',mode:'leisure'});
-      person.needs.fun=Math.min(100,person.needs.fun+credited*(s.shared.choiceId==='books'?1.05:.94)*efficiency);
-      if(s.shared.choiceId==='books'){
-        person.skills=restoreSkillProgress(person.skills,HOBBY_SKILLS);
-        const max=HOBBY_SKILLS.skills[READING_SKILL_ID].xpThresholds.at(-1);
-        person.skills.xpById[READING_SKILL_ID]=Math.min(max,Math.round(((person.skills.xpById[READING_SKILL_ID]||0)+scaleSkillXP(credited))*1e6)/1e6);
-      }
-      refreshMind(person,root.world);
-    }
+    if(credited>0&&!creditPairedHobbyMinutes(root,[s.initiator,s.partner],s.shared.choiceId,credited)){cancelAddressedSocial(root);return false;}
     s.elapsed+=credited;
     if(s.elapsed<duration(s))return false;
     return settleAddressedSocial(root,s,{type:'leisure.accepted',accepted:true,tag:LEISURE_CATALOG[s.shared.choiceId].tag,
