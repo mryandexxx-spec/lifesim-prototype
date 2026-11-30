@@ -124,7 +124,9 @@ test('H5b: wall geometry and browser/build wiring',()=>{
   assert.equal(PAINT_WALL_SLOTS.length,8);
   assert.ok(PAINT_WALL_SLOTS.every((s,i)=>s.id===i&&s.x>1&&s.x<13&&s.z>-4.25));
   assert.match(game,/artworkDisplayPose\(work,index,origin,game\.world\.construction\)/);
-  assert.match(game,/transactPainting\(game,game.selectedSim,work.id/);
+  assert.match(game,/transactPainting\(game,ownerId,work.id/);
+  assert.match(game,/renderPaintingPortfolio\(\$\('mind-painting-works'\),actor,mindInspectResident/);
+  assert.match(game,/renderPaintingPortfolio\(portfolio,currentActor,id/);
   assert.match(game,/foot.enabled=!position.wall/);
   assert.match(game,/setMindTab\('skills'\)/);
   assert.match(ci,/cp src\/painting-gallery.js site\/src\//);

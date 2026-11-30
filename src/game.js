@@ -960,7 +960,9 @@ function renderSkillsTab(force=false){
     }
     card.append(unlocks);list.append(card);
   }
-  const portfolio=$('mind-painting-works');
+  renderPaintingPortfolio($('mind-painting-works'),actor,mindInspectResident,mindInspectResident===game.selectedSim,()=>renderSkillsTab(true));
+}
+function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
   const works=Array.isArray(actor.createdWorks)?actor.createdWorks:[];
   portfolio.replaceChildren();
   const heading=document.createElement('strong');
@@ -979,19 +981,19 @@ function renderSkillsTab(force=false){
     name.textContent=(PAINT_SUBJECTS[work.contentId]?.label||'Картина')+
       ' · качество '+work.quality+'/100 · '+status;
     item.append(name);
-    if(mindInspectResident!==game.selectedSim){portfolio.append(item);continue;}
+    if(!canControl){portfolio.append(item);continue;}
     const actions=document.createElement('div');actions.className='skill-work-actions';
     const command=(label,operation,slot=null,offer=null)=>{
       const button=document.createElement('button');
       button.type='button';button.textContent=label;
       button.addEventListener('click',()=>{
         if(operation==='sell'&&game.artMarket){
-          const owner=game.selectedSim;
+          const owner=ownerId;
           if(owner!==work.ownerId||!offer?.ok)return;
           if(!window.confirm((offer.kind==='commission'?'Выполнить заказ за ':'Продать картину за ')+
             offer.amount+' кр.?'+(offer.belowMaterialCost?' Цена ниже стоимости материалов.':'')))return;
           const tx=projectArtSale(game,owner,work.id,offer);
-          if(!tx.ok){toast(artReason(tx.reason));renderSkillsTab(true);return;}
+          if(!tx.ok){toast(artReason(tx.reason));refresh();return;}
           const a=getActor(game,owner),old={shop:game.shop,financialHistory:game.financialHistory,artMarket:game.artMarket,works:a.createdWorks,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
           game.shop=tx.shop;game.financialHistory=tx.financialHistory;game.artMarket=tx.artMarket;a.createdWorks=tx.works;
           recordAspirationIncome(game,tx.entry,work);
@@ -1003,39 +1005,39 @@ function renderSkillsTab(force=false){
             if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
             if(old.stories)game.lifeStories=old.stories;else delete game.lifeStories;
             if(old.chains)game.lifeChains=old.chains;else delete game.lifeChains;
-            renderSkillsTab(true);return;
+            refresh();return;
           }
-          updateFamilyBalance();renderSkillsTab(true);toast('Картина продана · +'+tx.amount+' кр.');return;
+          updateFamilyBalance();refresh();toast('Картина продана · +'+tx.amount+' кр.');return;
         }
         if(operation==='sell'&&!window.confirm('Продать картину за '+
           paintingResaleCredits(work)+' пробных кредитов?'))return;
-        const result=transactPainting(game,game.selectedSim,work.id,operation,slot===null
+        const result=transactPainting(game,ownerId,work.id,operation,slot===null
           ?null:Number(slot.value));
         if(!result.ok){toast('Картина: действие недоступно ('+result.reason+')');return;}
         const finance=operation==='sell'
           ?recordFinanceChange(game,result.shop,{kind:'art-sale',
-            sourceId:work.id,actorId:game.selectedSim,
+            sourceId:work.id,actorId:ownerId,
             atGameMinute:Math.floor(game.minutes),
-            receiptId:'art:'+game.selectedSim+':'+work.id})
+            receiptId:'art:'+ownerId+':'+work.id})
           :null;
         if(finance&&!finance.ok){toast('Не удалось записать доход от картины');return;}
-        const person=selectedActor(),old={works:person.createdWorks,shop:game.shop,history:game.financialHistory,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
+        const person=getActor(game,ownerId),old={works:person.createdWorks,shop:game.shop,history:game.financialHistory,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
         person.createdWorks=result.works;
         if(result.shop)game.shop=finance?.shop||result.shop;
         if(finance){
           game.financialHistory=finance.financialHistory;
-          if(finance.recorded){recordAspirationIncome(game,finance.entry,work);recordBiographySale(game,finance.entry,work);recordTaskOutcome(game,game.selectedSim,'sale',finance.entry.id);}
+          if(finance.recorded){recordAspirationIncome(game,finance.entry,work);recordBiographySale(game,finance.entry,work);recordTaskOutcome(game,ownerId,'sale',finance.entry.id);}
         }
-        if(operation==='hang')recordBiographyDisplay(game,game.selectedSim,work);
+        if(operation==='hang')recordBiographyDisplay(game,ownerId,work);
         if(!save(true)){
           person.createdWorks=old.works;game.shop=old.shop;game.financialHistory=old.history;game.recurringTasks=old.tasks;
           if(old.aspirations)game.lifeAspirations=old.aspirations;else delete game.lifeAspirations;
             if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
             if(old.stories)game.lifeStories=old.stories;else delete game.lifeStories;
             if(old.chains)game.lifeChains=old.chains;else delete game.lifeChains;
-          renderSkillsTab(true);return;
+          refresh();return;
         }
-        updateFamilyBalance();renderSkillsTab(true);
+        updateFamilyBalance();refresh();
         toast(operation==='sell'?'Картина продана · +'+result.amount+' кредитов':
           operation==='hang'?'Картина на стене':
           'Картина в личном инвентаре');
@@ -1055,7 +1057,7 @@ function renderSkillsTab(force=false){
       else{const note=document.createElement('small');note.textContent='Свободных мест нет';
         actions.append(note);}
       if(game.artMarket){
-        const q=quoteArtSale(game,game.selectedSim,work.id);
+        const q=quoteArtSale(game,ownerId,work.id);
         const button=command(q.ok?(q.kind==='commission'?'Сдать заказ':'Продать')+' · +'+q.amount+' кр.':artReason(q.reason),'sell',null,q);
         button.disabled=!q.ok;
       }else command('Продать · +'+paintingResaleCredits(work),'sell');
@@ -2617,7 +2619,7 @@ function renderCasDetails(force=false){
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
    pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
-   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
+   game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
@@ -2629,7 +2631,7 @@ function renderCasDetails(force=false){
  const activeExtra=currentActor?.action;
  const extraLabel=activeExtra
    ?(showerActionLabel(activeExtra)||mirrorActionLabel(activeExtra)||CAS_ACTIONS.find(([actionId])=>actionId===activeExtra.id)?.[1]||
-     (activeExtra.id==='move'?'Идти':activeExtra.id==='paint'?'Практика живописи':['music','hobby'].includes(activeExtra.id)?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
+     (activeExtra.id==='move'?'Идти':activeExtra.id==='paint'?(activeExtra.paintMode==='practice'?'Практика живописи':'Работа над картиной'):['music','hobby'].includes(activeExtra.id)?(getActivityDefinition(HOBBY_ACTIVITIES,activeExtra.activityId)?.label||'Музыка'):'Занятие')):null;
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
@@ -2780,6 +2782,17 @@ function renderCasDetails(force=false){
      paintMode:'practice',paintExpectedPrice:0},id))renderCasDetails(true);
  },blocked||!resolveActionFurniture(game.world,'paint')||!practiceQuote.ok,
    blocked?unavailableReason:!practiceQuote.ok?'Практика пока недоступна':'Нужен мольберт');
+ for(const [mode,label] of [['speculative','Написать картину'],['commission','Выполнить заказ']]){
+   const content=()=>mode==='commission'?PAINT_CONTENT_IDS[0]:paintSelect.value;
+   const quote=artAdmissionQuote(game,id,mode,content());
+   add(label+' · 20 кр.',()=>{
+     if(!tryEnableArtMarket())return;
+     const q=artAdmissionQuote(game,id,mode,content());
+     if(!q.ok){toast(artReason(q.reason));return;}
+     if(!window.confirm(label+'? Материалы: '+q.price+' кр. при начале.'))return;
+     if(scheduleCommand({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:content(),paintMode:mode,paintExpectedPrice:q.price},id))renderCasDetails(true);
+   },blocked||!resolveActionFurniture(game.world,'paint')||Boolean(game.artMarket&&!quote.ok),blocked?unavailableReason:!resolveActionFurniture(game.world,'paint')?'Нужен мольберт':artReason(quote.reason));
+ }
  const peers=addressedSocialPeers(game,id);
  if(peers.length){
    const peer=document.createElement('select');peer.className='cas-peer-select';
@@ -2816,7 +2829,7 @@ function renderCasDetails(force=false){
    title.textContent=task.type==='object'?
      (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
      ['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
-     task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.textContent=queuedActionStatus(index+1);
    label.append(title,state);
@@ -2836,7 +2849,7 @@ function renderCasDetails(force=false){
    const title=document.createElement('strong');
    title.textContent=task.type==='object'
      ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?'Практика живописи':task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
+     :task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
    const state=document.createElement('small');state.className='queue-item-status';
    state.dataset.state='blocked';
    state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);
@@ -2861,7 +2874,9 @@ function renderCasDetails(force=false){
    });
    item.append(label,retry,remove);list.append(item);
  }
- casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,extraOpportunities,actions,list);
+ const portfolio=document.createElement('div');portfolio.className='mind-painting-works';
+ renderPaintingPortfolio(portfolio,currentActor,id,!blocked,()=>renderCasDetails(true));
+ casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,extraOpportunities,actions,portfolio,list);
 }
 function updateResidentPicker(){
  const rows=residentRoster(game,hudResidentId);
@@ -3510,7 +3525,7 @@ function boot() {
   // independent from the temporary paint preview and purchased easel node.
   // H5b will transfer these IDs to inventory/walls without recreating art.
   const artworkNodes=new Map();
-  const allArtwork=()=>[...(game.createdWorks||[]),...(game.otherSim.createdWorks||[])]
+  const allArtwork=()=>residentIdsForSimulation(game).flatMap(id=>getActor(game,id)?.createdWorks||[])
     .filter(work=>work.kind==='artwork'&&['studio','wall'].includes(work.location))
     .sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
   const updateArtworkNodes=()=>{

@@ -31,12 +31,22 @@ test('real save transfer: same IDs, exact appearance, personality, aspiration, n
  const saved=clone(root.population.residentsById[id1].appearance);tickHousehold(root,.25);
  assert.deepEqual(root.population.residentsById[id1].appearance,saved);
 });
-test('last expanded profile consumed: library schema falls back safely; failed unsupported aspiration does not remove profile',()=>{
+test('last expanded creative profile transfers exact aspiration; invalid profile and failed persistence cannot consume it',()=>{
  let root=loadHousehold(clone(newHousehold())),id;[root,id]=add(root,1,'creative');
- const before=JSON.stringify(root);assert.equal(proposeResidentAdmission(root,id).reason,'unsupported-aspiration');assert.equal(JSON.stringify(root),before);
- root=loadHousehold(clone(newHousehold()));[root,id]=add(root,1);
- const p=proposeResidentAdmission(root,id);assert.equal(p.ok,true,p.reason);assert.equal(p.root.characterLibrary.schema,1);
- assert.deepEqual(p.root.characterLibrary.profilesById,{});assert.equal(proposeResidentAdmission(p.root,id).reason,'unknown-profile');
+ const before=JSON.stringify(root);
+ const invalid=clone(root);invalid.characterLibrary.profilesById[id].aspirationId='invalid-goal';
+ const invalidBefore=JSON.stringify(invalid);
+ assert.equal(proposeResidentAdmission(invalid,id).ok,false);
+ assert.equal(JSON.stringify(invalid),invalidBefore);
+ const p=proposeResidentAdmission(root,id);assert.equal(p.ok,true,p.reason);
+ assert.equal(JSON.stringify(root),before);
+ assert.equal(commitResidentAdmission(root,p,()=>false).ok,false);
+ assert.equal(JSON.stringify(root),before);
+ assert.equal(p.root.characterLibrary.schema,1);
+ assert.deepEqual(p.root.characterLibrary.profilesById,{});
+ const restored=loadHousehold(JSON.parse(p.serialized));
+ assert.equal(restored.lifeAspirations.byResident[id].definitionId,'creative');
+ assert.equal(proposeResidentAdmission(restored,id).reason,'unknown-profile');
 });
 
 import {readFileSync} from 'node:fs';

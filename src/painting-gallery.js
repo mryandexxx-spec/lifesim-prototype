@@ -9,10 +9,12 @@ export const PAINT_WALL_SLOTS=Object.freeze(
     x:1.8+i*1.4,y:1.72,z:-4.10,yaw:180
   }))
 );
-const owners=Object.freeze(['alex','mira']);
-const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:null;
+const owners=root=>['alex','mira',...Object.keys(root?.population?.residentsById||{}).filter(id=>
+ /^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&root.population.residentsById[id]?.id===id&&
+ root.population.linksByResident?.alex?.dwellingId&&root.population.linksByResident?.[id]?.dwellingId===root.population.linksByResident.alex.dwellingId)];
+const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
 export const availablePaintingWallSlots=root=>{
-  const occupied=new Set(owners.flatMap(id=>
+  const occupied=new Set(owners(root).flatMap(id=>
     (actorFor(root,id)?.createdWorks||[]).filter(w=>
       w.kind==='artwork'&&w.location==='wall'&&Number.isInteger(w.wallSlot))
       .map(w=>w.wallSlot)));
@@ -36,7 +38,7 @@ export function paintingResaleCredits(work){
 }
 /** Pure atomic transaction; callers apply BOTH returned works/shop and save together. */
 export function transactPainting(root,ownerId,workId,operation,wallSlot=null){
-  if(!owners.includes(ownerId)||typeof workId!=='string')
+  if(!owners(root).includes(ownerId)||typeof workId!=='string')
     return {ok:false,reason:'invalid-work'};
   const actor=actorFor(root,ownerId),works=actor?.createdWorks;
   if(!Array.isArray(works))return {ok:false,reason:'invalid-owner'};
