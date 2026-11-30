@@ -3,7 +3,7 @@ import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {pendingActions} from './action-queue.js';
 import {residentWorkPhase} from './career-work.js';
 import {pendingWorkIncident} from './career-incidents.js';
-import {applySocialEvent,briefDialogueReply} from './social-graph.js';
+import {applySocialEvent,briefDialogueReply,getPair} from './social-graph.js';
 import {creditCompletedSocialNeed} from './social-need.js';
 
 export const PHONE_CALLS_SCHEMA=1;
@@ -108,7 +108,7 @@ export function progressPhoneCalls(root,now=root?.minutes){
   const beforeBiography=biographyPairBefore(root,a.from,a.to);
   const receipt=applySocialEvent(root.socialGraph,{
     type:'phone.call',at:now,actorId:a.from,targetId:a.to,token:'phone.call.'+a.id
-  },{observedViews:views});
+  },{observedViews:views,settleTrust:true});
   if(!receipt){cancelPhoneCall(root,'invalid-receipt');return [];}
   recordBiographySocial(root,receipt,beforeBiography);
   creditCompletedSocialNeed({alex:root,mira:root.otherSim},receipt);
@@ -116,6 +116,7 @@ export function progressPhoneCalls(root,now=root?.minutes){
   for(const id of IDS){
     const view=root.relationship.views[id];
     view.friendship=views[id].friendship;
+    view.trust=getPair(root.socialGraph,a.from,a.to).views[id].trust;
     actor(root,id).event=id===a.to?briefDialogueReply('phone.call',actor(root,id)):'Приятный телефонный разговор';
   }
   root.phoneCalls.receipts.push({id:a.id,at:now,from:a.from,to:a.to});

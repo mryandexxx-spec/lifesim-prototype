@@ -1719,6 +1719,7 @@ function renderRelationshipCard(force=false){
  heading('Дружба · '+view.friendship.label,card);
  const tone={forming:'Привычный стиль общения ещё складывается',supportive:'Поддерживающее общение',playful:'Дружеский юмор',strained:'После разногласий нужно время',distant:'Держат дистанцию'};
  note(tone[view.friendship.tone],card);
+ if(view.trust){heading('Доверие · '+view.trust.label,card);if(view.trust.reason)note(view.trust.reason,card);}
  const romance={dating:'Встречаются',engaged:'Помолвлены',married:'Супруги',former:'Бывшие партнёры',none:'Нет отношений'};
  heading('Романтика · '+romance[view.romance.status],card);
  if(view.romance.status==='none'&&view.romance.ownInterest==='interested')note('Есть собственная симпатия; ответ неизвестен',card);
@@ -1756,14 +1757,23 @@ function renderRelationshipCard(force=false){
    if(action||topic)add(s.reason+' · '+(action?.label||topic.label),action?{type:'branch',actionId:action.id}:{type:'conversation',topicId:s.topic});
  }}
  const group=(label)=>{const d=document.createElement('details');d.dataset.ls07Group=label;d.open=opened.has(label);const sum=document.createElement('summary');sum.className='conversation-option';sum.textContent=label;d.append(sum);const body=document.createElement('div');body.className='conversation-options';d.append(body);host.append(d);return body;};
+ const communication=group('Личные границы и договорённости');
+ if(view.communication){
+   note(view.communication.ownSpace?'Я попросил(а) личное пространство':'Я не озвучивал(а) просьбу о личном пространстве',communication);
+   note(view.communication.peerSpace?'Собеседник попросил личное пространство':'Нет озвученной просьбы собеседника; это не согласие на любые действия',communication);
+   note(view.communication.agreement?'Действует взаимная договорённость давать друг другу пространство':'Взаимной договорённости пока нет',communication);
+ }
+ for(const action of view.actions.filter(x=>x.id.startsWith('boundary.')||x.id.startsWith('expectation.'))){if(action.enabled)add(action.label,{type:'branch',actionId:action.id},communication);}
+ note('Просьба и договорённость меняются через общение; ответ на предложение не гарантирован.',communication);
  const talk=group('Беседа');add('Поговорить',{type:'social',actionId:'talk'},talk);
  for(const [topicId,t] of Object.entries(CONVERSATION_TOPICS))add(t.label,{type:'conversation',topicId},talk,topicId==='sports'&&!sportsReady);
  for(const [category,label] of [['acquaintance','Знакомство'],['friendship','Дружба'],['romance','Романтика'],['conflict','Разногласия']]){
-   const actions=view.actions.filter(x=>x.category===category);if(!actions.length)continue;
+   const actions=view.actions.filter(x=>x.category===category&&!x.id.startsWith('boundary.')&&!x.id.startsWith('expectation.'));if(!actions.length)continue;
    const body=group(label);
    for(const action of actions){if(action.enabled)add(action.label,{type:'branch',actionId:action.id},body);else note(action.label+' · '+action.reason,body);}
    if(category==='conflict')add('Поспорить',{type:'social',actionId:'argue'},body);
-   if(category==='romance'&&prefs)for(const [kind,label,values] of [['boundary','Романтическое общение',['open','closed']],['touchBoundary','Прикосновения',['open','closed']],['exclusivity','Ожидание верности',['exclusive','open']]]){
+   if(category==='romance'&&prefs)note('Личные настройки не означают согласие собеседника или взаимную договорённость.',body);
+   if(category==='romance'&&prefs)for(const [kind,label,values] of [['boundary','Романтическое общение',['open','closed']],['touchBoundary','Прикосновения',['open','closed']],['exclusivity','Моё ожидание верности',['exclusive','open']]]){
      const control=document.createElement('select');control.className='cas-peer-select';control.setAttribute('aria-label',label);
      for(const value of values){const o=document.createElement('option');o.value=value;o.textContent=label+' · '+({open:kind==='exclusivity'?'открытые ожидания':'открыто',closed:'закрыто',exclusive:'исключительность'}[value]);control.append(o);}
      control.value=prefs[kind];control.addEventListener('change',()=>{if(activeHudResident()===id&&relationshipPeer===target&&!dialogueNeedsDecision(game)&&!buildMode&&!furnishMode&&!outdoorMode&&setRomancePreference(game.socialGraph,id,target,kind,control.value))save(true);renderRelationshipCard(true);});body.append(control);
@@ -2844,7 +2854,7 @@ function renderCasDetails(force=false){
  const blockedTasks=blockedActions(game.actionQueues,id);
  const currentActor=getActor(game,id);
  const key=JSON.stringify([row,game.paused,buildMode,furnishMode,outdoorMode,
-   pending,blockedTasks,currentActor?.event,currentActor?.action?.id,
+   pending,blockedTasks,currentActor?.event,currentActor?.mind?.wish,currentActor?.action?.id,
    currentActor?.action?.phase,currentActor?.action?.mirrorPractice,
    game.world.furniture.revision,game.world.outdoors?.revision,game.kitchen?.dirtyDishes,game.kitchen?.pantry,game.kitchen?.prepared,game.kitchen?.deliveries?.length,currentActor?.skills?.xpById?.cooking,currentActor?.createdWorks,inventoryFor(game,id),game.additionalSocial?.seq,game.additionalSocial?.phase,game.additionalSocial?.actionId,game.additionalSocial?.shared,game.artMarket?.byResident?.[id],game.shop.credits,Math.floor(game.minutes/15),Object.values(game.world.outdoors?.gardens||{}).map(g=>[g.lastWateredAt,g.harvestedAt,g.plantedAt])]);
  if(!force&&key===lastCasDetailsKey)return;
@@ -2882,6 +2892,17 @@ function renderCasDetails(force=false){
  const blocked=row.away||buildMode||furnishMode||outdoorMode;
  const unavailableReason=row.away?'Житель сейчас на работе':
    'Закрой режим редактирования участка';
+ const gardenWish=currentActor?.mind?.wish;
+ if(gardenWish?.id?.startsWith('garden.')){
+   const command=gardenWishCommand(game,id);
+   add('Хочет: '+(WISHES[gardenWish.id]?.label||'Уход за растением'),()=>{
+     if(activeHudResident()!==id||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
+     const live=gardenWishCommand(game,id);
+     if(!live||live.instanceId!==command?.instanceId||live.actionId!==command?.actionId||
+       getActor(game,id)?.mind?.wish?.plantedAt!==gardenWish.plantedAt){renderCasDetails(true);return;}
+     if(scheduleCommand(live,id))renderCasDetails(true);
+   },blocked||!command,blocked?unavailableReason:'Растение недоступно');
+ }
  for(const [actionId,label] of CAS_ACTIONS){
    const item=resolveActionFurniture(game.world,actionId);
    const noDishes=actionId==='wash'&&!(game.kitchen?.dirtyDishes>0);

@@ -86,9 +86,14 @@ test('R5a interruption, pause or boundary changed while running awards nothing',
   s.paused=true;assert.equal(tickSocial(s,30),false);
   assert.equal(s.socialAction.elapsed,0);s.paused=false;
   assert.ok(setRomancePreference(s.socialGraph,'mira','alex','boundary','closed'));
-  assert.ok(tickSocial(s,30));
-  assert.deepEqual(receipts(s).map(e=>e.type),['romance.evening.refused']);
+  const before=JSON.stringify(pair(s).views),attraction=JSON.stringify(pair(s).romance.views);
+  assert.equal(tickSocial(s,1),false);
+  assert.equal(s.socialAction,null);
+  assert.deepEqual(receipts(s),[]);
+  assert.equal(JSON.stringify(pair(s).views),before);
+  assert.equal(JSON.stringify(pair(s).romance.views),attraction);
   assert.equal(s.needs.fun,40);assert.equal(s.otherSim.needs.fun,40);
+  assert.equal(tickSocial(s,30),false);
 });
 test('R5a v1 session restore resumes at real elapsed time; no duplicate replay',()=>{
   const s=couple();
