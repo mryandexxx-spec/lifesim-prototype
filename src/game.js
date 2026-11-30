@@ -202,7 +202,7 @@ import {sportsTvFrame,paintSportsTv,sportsWatchOpportunity} from './sports-tv.js
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {planSharedTv,liveSharedTv} from './tv-together.js';
-import {planPairedHobby,livePairedHobby} from './paired-hobby.js';
+import {planPairedHobby,livePairedHobby,liveAddressedPairedHobby} from './paired-hobby.js';
 import {createBedTransition,advanceBedTransition,bedTransitionPose,bedBeddingPose} from './bed-transition.js';
 import {FRIDGE_LAYOUT,FRIDGE_FACING_YAW,fridgeActionFrame,carriedFridgePortion,closeFridgeDoor,mealRouteMetersPerSecond} from './fridge-interaction.js';
 import {SHOWER_LAYOUT,createShowerTransition,advanceShowerTransition} from './shower-interaction.js';
@@ -2590,14 +2590,23 @@ function appendAddressedSharedPicker(host,id,peers,existingPeer=null){
  }
  const panel=document.createElement('div');panel.className='conversation-options';
  const label=document.createElement('strong');label.textContent='Подарки и совместный досуг';panel.append(label);
- const queue=(mode,choiceId)=>{
+ const queue=(mode,choiceId,targetInstanceId=null)=>{
    if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return;
-   if(!queueAddressedShared(game,id,peer.value,mode,choiceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
+   if(!queueAddressedShared(game,id,peer.value,mode,choiceId,targetInstanceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
    save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');
  };
  for(const item of inventoryFor(game,id))panel.append(conversationButton('Подарить: '+GIFT_CATALOG[item.type].label,()=>queue('gift',item.id)));
  if(!inventoryFor(game,id).length){const note=document.createElement('small');note.textContent='Инвентарь подарков пуст';panel.append(note);}
  panel.append(conversationButton(LEISURE_CATALOG.games.label,()=>queue('leisure','games')));
+ for(const choiceId of ['books','music']){
+   const target=resolveActionFurniture(game.world,choiceId==='books'?'hobby':'music');
+   const button=conversationButton(LEISURE_CATALOG[choiceId].label,()=>{
+     if(choiceId==='music'&&!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
+       void musicAudio.enable().then(()=>refreshMusicAudioButton());
+     if(target)queue('leisure',choiceId,target.instanceId);
+   });
+   button.disabled=!target;panel.append(button);
+ }
  host.append(panel);
 }
 function appendAddressedBranchPicker(host,id,peers,existingPeer=null,category=null){
@@ -9668,8 +9677,7 @@ function boot() {
     const active=!game.paused&&!casCreation?.isOpen()&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!document.hidden;
     const frameActive=active&&!buildMode&&!outdoorMode;
-    const sharedSound=frameActive&&game.socialAction?.phase==='using'&&
-      livePairedHobby(game)?.choiceId==='music'?'music.calm':null;
+    const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;
     musicAudio.update(audibleMusicStyle(residentIdsForSimulation(game).map(id=>getActor(game,id)),{
       paused:!frameActive,hidden:document.hidden,editing:furnishMode||buildMode||outdoorMode})||sharedSound);
     const animDt=active?dt:0;
