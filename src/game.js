@@ -5189,6 +5189,9 @@ function boot() {
     prop.food.setPosition(anchor.x,anchor.y+.065,anchor.z);
   }
   let a5World=null,a5WorldLoading=false;
+  // QA only: remember the authoritative input of the exact render update.
+  const casFrameInputs=new URLSearchParams(location.search).get('furniture')==='qa'?new Map():null;
+  let casFrameSequence=0;
   const a5WorldEnabled=true;
   // Bind the existing G2 contact controller to the actual reserved seat, not
   // the TV, shelf or table. Reading's native non-walking seat phases share it.
@@ -5218,11 +5221,11 @@ function boot() {
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
-      a5World?.remove(id);casCarePresentation.delete(id);casCareFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
+      a5World?.remove(id);casFrameInputs?.delete(id);casCarePresentation.delete(id);casCareFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
       const props=casCarryProps.get(id);if(props)for(const part of Object.values(props))part.destroy();casCarryProps.delete(id);
     }
     ids.forEach((id,index)=>{
@@ -5265,6 +5268,12 @@ function boot() {
         const action=actor?.action||addressedTvVisualAction(id);
         a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,casSeatContact(action),motion);
         syncCasCarry(id,node.enabled?a5World.carryAnchor(id):null);
+        if(casFrameInputs){
+          const actual=node.getPosition();
+          casFrameInputs.set(id,{sequence:++casFrameSequence,position:dryPose?{x:dryPose.x,z:dryPose.z}:null,
+            projected:pose?{x:pose.x,z:pose.z}:null,node:{x:actual.x,z:actual.z},
+            action:actor?.action?.id??null,care:care?{kind:care.kind,exiting:!!care.exiting,private:!!care.private,targetId:care.targetId??null}:null});
+        }
       }
     });
   }

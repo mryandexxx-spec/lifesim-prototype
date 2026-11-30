@@ -171,18 +171,30 @@ async def main():
     # actor's approach in view before requiring its post-exit visible label.
     assert await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
     await page.locator('#pause-btn').tap()
-    # Native exit is 77 capped render steps. Software WebKit may need more
-    # than 15 wall-clock seconds; retain the exact final-state assertions.
+    # The privacy mask can clear before the transient exit finishes. Require
+    # the actual controller to release its frame, independently of camera/rig.
     try:
-     await page.wait_for_function("(id)=>{const r=__A5World.stats().find(r=>r.id===id),p=__A5World.carePrivacy(id);return r.visible&&!r.fallback&&!p.shower&&!p.toilet&&p.node&&!p.tagHidden&&r.mode!=='special:bed'}",arg=m['dancer'],timeout=60000)
+     await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id);return f&&f.input.care===null&&f.rig.visible&&!f.rig.fallback&&!f.privacy.shower&&!f.privacy.toilet&&f.privacy.node&&!f.privacy.tagHidden&&f.rig.mode!=='special:bed'}",arg=m['dancer'],timeout=60000)
+     # Capture the source pose actually consumed by the renderer, not a
+     # separate simulation snapshot that could belong to the next tick.
+     # Do not poll until the coordinates happen to agree: mismatch must fail.
+     await page.wait_for_timeout(350)
+     await page.locator('#pause-btn').tap()
+     frame=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+     await page.wait_for_function("(x)=>{const f=__A5World.careFrame(x.id);return f&&f.input.sequence>x.sequence&&f.paused}",arg={'id':m['dancer'],'sequence':frame['input']['sequence']},timeout=15000)
+     restored=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+     print('CARE_EXIT_SAMPLE '+json.dumps({'kind':kind,**restored}),flush=True)
+     source=restored['input'];rig=restored['rig'];expected=source['position']
+     assert restored['paused'] and source['care'] is None and source['action'] is None and restored['currentAction'] is None,restored
+     assert rig['visible'] and not rig['fallback'] and not rig.get('specialError') and not rig.get('special'),restored
+     assert restored['privacy']['node'] and not restored['privacy']['tagHidden'] and not restored['privacy']['shower'] and not restored['privacy']['toilet'],restored
+     assert expected==restored['currentPosition']==source['projected'],('authoritative frame',restored)
+     assert abs(source['node']['x']-expected['x'])<.02 and abs(source['node']['z']-expected['z'])<.02,('scene root',restored)
+     assert abs(rig['position'][0]-expected['x'])<.02 and abs(rig['position'][2]-expected['z'])<.02,('exit returns to authoritative position',restored)
     except Exception:
-     debug=await page.evaluate("(id)=>{const root=__A5World.snapshot(),r=__A5World.stats().find(r=>r.id===id);return {paused:root.paused,actor:root.population.residentsById[id].actor.action,privacy:__A5World.carePrivacy(id),rig:{visible:r.visible,fallback:r.fallback,mode:r.mode,position:r.position,special:r.special,specialError:r.specialError}}}",m['dancer'])
-     print('CARE_EXIT_FAILURE '+json.dumps({'kind':kind,**debug}),flush=True)
+     debug=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+     print('CARE_EXIT_FAILURE '+json.dumps({'kind':kind,'frame':debug}),flush=True)
      raise
-    await page.wait_for_timeout(350)
-    restored=await stat();root=await page.evaluate("()=>__A5World.snapshot()")
-    expected=root['population']['residentsById'][m['dancer']]['actor']['position']
-    assert abs(restored['position'][0]-expected['x'])<.02 and abs(restored['position'][2]-expected['z'])<.02,'exit returns to authoritative position'
     await page.screenshot(path=str(out/('world-motion-care-exit-'+kind+'.png')))
     await ctx.close()
    # Remaining native actions: actual configured rigs, native phase clocks,
