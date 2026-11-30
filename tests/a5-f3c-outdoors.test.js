@@ -36,6 +36,7 @@ test('CAS garden settles native water exactly once; real shared crop and own ski
  assert.equal(gardenActionAllowed(r,'alex',target,'water',{ignoreReservation:true}),false);
  tickHousehold(r,.1);assert.equal(a.action?.phase,'using');
  r=loadHousehold(structuredClone(r));a=getActor(r,id);
+ assert.equal(a.action?.id,'garden','restored physical action remains active');
  tickHousehold(r,GARDEN_DURATION.water);
  assert.equal(a.action,null);assert.equal(a.skills.xpById.gardening,7.5);
  assert.equal(r.skills.xpById.gardening,undefined);

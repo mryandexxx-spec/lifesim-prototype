@@ -1165,7 +1165,7 @@ export function tickAdditionalResidents(root,minutes){
       distance(actor.position,practice.gardenGoal)<=.4&&
       settleGardenAction(root,id,practice.targetInstanceId,practice.gardenActionId)){
       completeGardenExperience(root,id,practice.targetInstanceId,practice.gardenActionId);
-      const award=creditGardenPractice(actor.skills,HOBBY_SKILLS,practice.gardenActionId,{automatic:practice.automatic});
+      const award=creditGardenPractice(restoreSkillProgress(actor.skills,HOBBY_SKILLS),HOBBY_SKILLS,practice.gardenActionId,{automatic:practice.automatic});
       if(award){actor.skills=award.progress;if(award.gained>0)actor.event+=' · садоводство +'+award.gained+' XP';}
     }
     if(practice?.id==='wash')settlePhysicalDishWash(root,actor,practice,ACTIONS.wash);

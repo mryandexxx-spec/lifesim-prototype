@@ -54,7 +54,7 @@ test('LP08B critical care, pause, disabled autonomy and manual FIFO block option
 
 test('LP08B scene dispatch calls the shared arbiter and preserves native admissions and receipts',()=>{
   const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
-  const start=source.indexOf('tryResidentOptionalActivity(game,residentId,(domain,opportunity)=>{');
+  const start=source.indexOf('tryResidentOptionalActivity(game,residentId,(domain,opportunity,memoryReason)=>{');
   assert.ok(start>=0,'real frame dispatch must use the shared arbiter');
   const end=source.indexOf('\n            });',start);
   assert.ok(end>start);
