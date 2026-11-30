@@ -16,7 +16,7 @@ import {creditCompletedSocialNeed} from './social-need.js';
 import {recordSocialTaskOutcome} from './recurring-tasks.js';
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
-import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports} from './conversation-engine.js';
+import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports,conversationCreditOutcome} from './conversation-engine.js';
 import {learnSocialPreference,learnSocialCue} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
 import {cueFromAnswer} from './social-boundaries.js';
@@ -289,18 +289,19 @@ export function tickAddressedSocial(root,minutes){
   }
   return settleAddressedSocial(root,s,outcome);
 }
-function settleAddressedSocial(root,s,outcome){
+function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
   const a=actor(root,s.initiator),b=actor(root,s.partner);
   const beforeBiography=biographyPairBefore(root,s.initiator,s.partner);
   const receipt=outcome&&applySocialEvent(root.socialGraph,{
     actorId:s.initiator,targetId:s.partner,type:outcome.type,at:root.minutes,
-    token:'cas-social:'+s.seq
+    token:'cas-social:'+s.seq,
+    ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
   });
   if(receipt){
     recordBiographySocial(root,receipt,beforeBiography);
     recordSocialTaskOutcome(root,receipt);
     creditCompletedSocialNeed(allActors(root),receipt);
-    if(s.conversation)for(const turn of conversationSemanticTurns(s.conversation)){
+    if(s.conversation)for(const turn of dialogueTurns??conversationSemanticTurns(s.conversation)){
       const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,tag);
       if(cueFromAnswer(semantic,turn.accepted))learnSocialCue(root.socialGraph,receipt,s.initiator,s.partner,semantic,turn.accepted);
@@ -331,7 +332,8 @@ export function finishAddressedConversation(root){
   if(a.action||b.action||root.socialAction||!isWalkable(a.position.x,a.position.z,root.world)||
     !isWalkable(b.position.x,b.position.z,root.world)||dist(a.position,b.position)<.76||
     dist(a.position,b.position)>1.55||!isClearLine(a.position,b.position,root.world))return null;
-  const outcome=conversationOutcome(s.conversation);
-  if(!outcome)return null;
-  return settleAddressedSocial(root,s,{type:'conversation.'+outcome.kind,accepted:true})?outcome:null;
+  if(!s.conversation.turns.length)return null;
+  const {turns,outcome}=conversationCreditOutcome(root,s);
+  if(outcome.repeated){root.additionalSocial=null;return outcome;}
+  return settleAddressedSocial(root,s,{type:'conversation.'+outcome.kind,accepted:true},turns)?outcome:null;
 }

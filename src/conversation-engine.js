@@ -3,7 +3,7 @@ import {getPerspective} from './social-perspective.js';
 import {charismaSocialBonus,HOBBY_SKILLS,CHARISMA_SKILL_ID} from './hobby-reading.js';
 import {currentSkillLevel} from './skills-engine.js';
 import {isWalkable,isClearLine} from './navigation.js';
-import {episodeContext,getPair,getDirectedView} from './social-graph.js';
+import {episodeContext,getPair,getDirectedView,dialogueRecentlyCredited} from './social-graph.js';
 import {boundaryDisposition,cueConversationBias} from './social-boundaries.js';
 import {socialCompatibility,CONVERSATION_DISCOVERY_TAGS,knownPreferences} from './social-compatibility.js';
 import {evaluateSocialReaction} from './social-reactions.js';
@@ -80,6 +80,19 @@ export function conversationSemanticTurns(c){
   return out;
 }
 const semanticScore=c=>conversationSemanticTurns(c).reduce((sum,t)=>sum+contribution(t.id,t.accepted),0);
+/** A conversation remains playable even with no new credit. Only genuinely
+ * new semantic acts enter the existing native settlement. Symmetric pair
+ * ownership prevents reversing speaker/partner to bypass the same interval. */
+export function conversationCreditTurns(root,s){
+  const pair=getPair(root.socialGraph,s.initiator,s.partner);
+  return conversationSemanticTurns(s.conversation).filter(t=>!dialogueRecentlyCredited(pair,dialogueSemanticId(t.id),root.minutes));
+}
+export function conversationCreditOutcome(root,s){
+  const turns=conversationCreditTurns(root,s);
+  if(!turns.length)return {turns,outcome:{kind:'talk',score:0,label:'Просто продолжили общение',repeated:true}};
+  return {turns,outcome:conversationOutcome({turns,score:semanticScore({turns})})};
+}
+
 export const conversationHasSports=c=>Boolean(c?.turns?.some(t=>turnTopic(t.id)==='sports'));
 export const conversationIsSportsOnly=c=>Boolean(c?.turns?.length&&c.turns.every(t=>turnTopic(t.id)==='sports'));
 export function restoreConversation(raw){

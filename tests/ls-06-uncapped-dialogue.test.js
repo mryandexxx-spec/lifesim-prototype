@@ -6,7 +6,7 @@ import {startConversation,arriveSocial,chooseSocialLine,nextSocialLine,finishSoc
 import {conversationOptions,conversationTranscript,restoreConversation,conversationSemanticTurns,conversationTopicChoices,switchConversationTopic,conversationClosureReason,conversationOutcome} from '../src/conversation-engine.js';
 import {queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from '../src/resident-social-runtime.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
-import {getPair} from '../src/social-graph.js';
+import {getPair,applySocialEvent,SOCIAL_DIALOGUE_REPEAT_MINUTES} from '../src/social-graph.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const begin=(r,t='daily')=>{setHouseholdAutonomy(r,false);assert.ok(startConversation(r,'alex',{x:-.2,z:1.85},t));assert.ok(arriveSocial(r));};
 function four(){
@@ -70,4 +70,41 @@ test('LS06C2 natural closure requires actual critical need and refused response,
  assert.equal(chooseSocialLine(r,'conflict.blame').accepted,false);
  assert.match(conversationClosureReason(r),/отдохнуть/);assert.equal(nextSocialLine(r),false);assert.equal(switchConversationTopic(r,'daily'),false);
  assert.ok(finishSocialConversation(r));
+});
+
+const snapshot=(r,a='alex',b='mira')=>{
+ const aa=getActor(r,a),bb=getActor(r,b);
+ return clone({seq:r.socialGraph.nextSeq,rel:r.relationship,pair:getPair(r.socialGraph,a,b),
+ needs:[aa.needs,bb.needs],skills:[aa.skills,bb.skills],mind:[aa.mind,bb.mind]});
+};
+test('LS06C2 repeated cross-session semantic acts remain playable but yield no reward, even after reload and reversing roles',()=>{
+ let r=newHousehold();begin(r);speak(r,'daily','daily.listen');assert.ok(finishSocialConversation(r));
+ const initial=snapshot(r);
+ for(let i=0;i<8;i++){
+   if(i===3)r=loadHousehold(clone(r));
+   assert.ok(startConversation(r,i%2?'mira':'alex',{x:-.2,z:1.85},'daily'));assert.ok(arriveSocial(r));
+   speak(r,'daily','daily.listen');
+   const before=snapshot(r);const result=finishSocialConversation(r);assert.equal(result?.repeated,true);assert.deepEqual(snapshot(r),before);
+ }
+ assert.equal(r.socialGraph.nextSeq,initial.seq);
+ // A different meaningful act is not blocked by the same pair interval.
+ begin(r);speak(r,'daily','daily.news');assert.ok(!finishSocialConversation(r).repeated);
+ assert.equal(r.socialGraph.nextSeq,initial.seq+1);
+ // Existing 32-event receipt ring cannot erase the bounded semantic watermark.
+ for(let i=0;i<40;i++)assert.ok(applySocialEvent(r.socialGraph,{actorId:'alex',targetId:'mira',type:'talk',at:r.minutes}));
+ r=loadHousehold(clone(r));begin(r);speak(r,'daily','daily.listen');const before=snapshot(r);assert.equal(finishSocialConversation(r).repeated,true);assert.deepEqual(snapshot(r),before);
+ r.minutes+=SOCIAL_DIALOGUE_REPEAT_MINUTES;r.otherSim.minutes=r.minutes;
+ begin(r);speak(r,'daily','daily.listen');assert.ok(!finishSocialConversation(r).repeated);
+});
+test('LS06C2 addressed same semantic repeat does not change needs, skills, memories or graph after reload',()=>{
+ let r=four();
+ const start=()=>{assert.ok(queueAddressedConversation(r,'resident_3','resident_4','support'));tickHousehold(r,.1);assert.equal(r.additionalSocial?.phase,'using');speak(r,'support','support.listen');};
+ start();assert.ok(finishAddressedConversation(r));r=loadHousehold(clone(r));start();
+ const before=snapshot(r,'resident_3','resident_4');assert.equal(finishAddressedConversation(r).repeated,true);
+ assert.deepEqual(snapshot(r,'resident_3','resident_4'),before);
+});
+test('LS06C2 contextual alias and underlying generic share the same credit',()=>{
+ let r=newHousehold();r.needs.energy=15;begin(r);speak(r,'daily','daily.context.tired');
+ assert.ok(finishSocialConversation(r));begin(r);speak(r,'daily','daily.listen');
+ const before=snapshot(r);assert.equal(finishSocialConversation(r).repeated,true);assert.deepEqual(snapshot(r),before);
 });

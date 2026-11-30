@@ -2,6 +2,7 @@ import {initialPairEpisodes,rememberPairReceipt,restorePairEpisodes,episodeAppra
 import {newSocialKnowledge,discoverPreference,restoreSocialKnowledge,discoveryNotes} from './social-compatibility.js';
 import {newSocialCues,observeSocialCue,restoreSocialCues,socialCueNotes,cueConversationBias} from './social-boundaries.js';
 import {evaluateSocialReaction} from './social-reactions.js';
+import {CONVERSATION_ACTS} from './dialogue-catalog.js';
 import {ROMANCE_ACTION_IDS,newRomanceState,restoreRomanceState,romanceClimate,setLifeStage,
   addFamilyLink,romanceSafety,romanceAvailability,recordRomanceReceipt,
   currentDatingPartner} from './romance.js';
@@ -14,6 +15,8 @@ export const MAX_PEOPLE=512;
 export const MAX_PAIRS=8192;
 export const EVENT_LIMIT=32;
 const DAY=1440;
+// Reuse the existing social cooldown; never gates actual speech.
+export const SOCIAL_DIALOGUE_REPEAT_MINUTES=180;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 export const validPersonId=id=>typeof id==='string'&&/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(id);
@@ -250,12 +253,36 @@ function recordWitnessedJealousy(graph,source,partnerId,witnessId){
   pair.revision++;
   return receipt;
 }
+/** Pair-owned bounded projection of completed dialogue receipts. The receipt
+ * ring can evict unrelated events, so the latest credited semantic IDs survive
+ * that eviction. No per-turn state, no independent relationship history. */
+const dialogueType=t=>['conversation.talk','conversation.argue','sports.discuss','sports.disagree'].includes(t);
+const validDialogueAct=id=>typeof id==='string'&&Object.hasOwn(CONVERSATION_ACTS,id);
+const validDialogueActs=ids=>Array.isArray(ids)&&ids.length>0&&ids.length<=Object.keys(CONVERSATION_ACTS).length&&
+  ids.every(validDialogueAct)&&new Set(ids).size===ids.length;
+export function dialogueRecentlyCredited(pair,id,now){
+  if(!validDialogueAct(id)||!safeAt(now)||!Object.hasOwn(pair?.dialogueRecent||{},id))return false;
+  const item=pair.dialogueRecent[id];
+  return safeAt(item?.at)&&item.at<=now&&now-item.at<SOCIAL_DIALOGUE_REPEAT_MINUTES;
+}
+function restoreDialogueRecent(raw,lastAt,maxSeq){
+  const out={};
+  if(!record(raw)||!safeAt(lastAt))return out;
+  for(const id of Object.keys(CONVERSATION_ACTS)){
+    const item=raw[id];
+    if(!record(item)||!safeAt(item.at)||item.at>lastAt||lastAt-item.at>=SOCIAL_DIALOGUE_REPEAT_MINUTES||
+       !Number.isSafeInteger(item.seq)||item.seq<1||item.seq>=maxSeq)continue;
+    out[id]={at:item.at,seq:item.seq};
+  }
+  return out;
+}
 export function applySocialEvent(graph,event,{observedViews=null}={}){
   // Jealousy is derived, never directly issued or queue-spawned.
   if(event?.type==='romance.jealousy')return null;
   if(!record(event)||!TYPES.has(event.type)||!safeAt(event.at)||
     !validPersonId(event.actorId)||!validPersonId(event.targetId)||
     event.actorId===event.targetId||!Number.isSafeInteger(graph?.nextSeq))return null;
+  if(event.dialogueActs!==undefined&&(!dialogueType(event.type)||!validDialogueActs(event.dialogueActs)))return null;
   const romanceEvent=ROMANCE_ACTION_IDS.some(id=>
     event.type===id||event.type===id+'.refused');
   if(romanceEvent&&!['romance.breakup','romance.divorce'].includes(event.type)&&
@@ -278,6 +305,7 @@ export function applySocialEvent(graph,event,{observedViews=null}={}){
     return null;
   const pair=getOrCreatePair(graph,event.actorId,event.targetId);
   if(!pair)return null;
+  if(event.dialogueActs?.some(id=>dialogueRecentlyCredited(pair,id,event.at)))return null;
   if(pair.metAt===null)pair.metAt=event.at;
   if(typeof event.token==='string'&&pair.events.some(e=>e.token===event.token))
     return null;
@@ -311,6 +339,11 @@ export function applySocialEvent(graph,event,{observedViews=null}={}){
     ...(typeof event.token==='string'&&event.token.length<=80?{token:event.token}:{})};
   pair.events.push(receipt);
   pair.events=pair.events.slice(-EVENT_LIMIT);
+  if(event.dialogueActs){
+    const recent=restoreDialogueRecent(pair.dialogueRecent,event.at,graph.nextSeq);
+    for(const id of event.dialogueActs)recent[id]={at:event.at,seq:receipt.seq};
+    pair.dialogueRecent=recent;
+  }
   rememberPairReceipt(pair,receipt);
   if(romanceEvent)recordRomanceReceipt(graph,pair,receipt);
   pair.lastAt=event.at;
@@ -497,6 +530,8 @@ export function restoreSocialGraph(raw,personIds=[],legacyPair=null){
             e.causeSeq>0&&e.causeSeq<graph.nextSeq?{causeSeq:e.causeSeq}:{}),
           ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{})})):[];
       p.lastAt=safeAt(entry.lastAt)?entry.lastAt:null;
+      const dialogueRecent=restoreDialogueRecent(entry.dialogueRecent,p.lastAt,graph.nextSeq);
+      if(Object.keys(dialogueRecent).length)p.dialogueRecent=dialogueRecent;
       p.episodes=restorePairEpisodes(entry.episodes,pairIds,graph.nextSeq,
         p.lastAt===null?1e7:p.lastAt);
       p.knowledge=restoreSocialKnowledge(entry.knowledge,pairIds,graph.nextSeq,
