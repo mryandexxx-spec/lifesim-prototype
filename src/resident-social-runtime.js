@@ -29,6 +29,8 @@ import {NEED_DECAY_PER_MINUTE} from './need-balance.js';
 import {planPairedHobby,validPairedHobbyPlan,liveAddressedPairedHobby,creditPairedHobbyMinutes} from './paired-hobby.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
+import {observeAddressedSportsWatch} from './sports-shared-watch.js';
+import {sportsWatchOpportunity} from './sports-tv.js';
 import {sportsConversationReady,recordSportsDiscussion} from './sports-fandom.js';
 
 export const ADDRESSED_SOCIAL_SCHEMA=1;
@@ -51,11 +53,12 @@ const validAction=actionId=>['talk','argue',...ADDRESSED_BRANCHES].includes(acti
 const validTopic=topic=>typeof topic==='string'&&Object.hasOwn(CONVERSATION_TOPICS,topic);
 const paired=s=>s?.mode==='leisure'&&['books','music','tv'].includes(s.choiceId);
 const stationAction=s=>s.choiceId==='books'?'hobby':s.choiceId==='tv'?'tv':'music';
-const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId','targetInstanceId'].includes(k))&&
+const validShared=s=>Boolean(s&&Object.keys(s).every(k=>['mode','choiceId','targetInstanceId','sportsMatchId'].includes(k))&&
+ (s.sportsMatchId===undefined||s.mode==='leisure'&&s.choiceId==='tv'&&typeof s.sportsMatchId==='string'&&/^\d+-\d+-[0-2]$/.test(s.sportsMatchId))&&
  (s.mode==='gift'&&typeof s.choiceId==='string'&&/^[am][0-9]{1,8}$/.test(s.choiceId)&&s.targetInstanceId===undefined||
   s.mode==='leisure'&&s.choiceId==='games'&&s.targetInstanceId===undefined||
   paired(s)&&typeof s.targetInstanceId==='string'));
-const sharedIntent=command=>({mode:command.mode,choiceId:command.choiceId,...(command.targetInstanceId?{targetInstanceId:command.targetInstanceId}:{})});
+const sharedIntent=command=>({mode:command.mode,choiceId:command.choiceId,...(command.targetInstanceId?{targetInstanceId:command.targetInstanceId}:{}),...(command.sportsMatchId?{sportsMatchId:command.sportsMatchId}:{})});
 const duration=s=>s.shared?(s.shared.mode==='gift'?GIFT_DURATION:LEISURE_CATALOG[s.shared.choiceId].duration):ADDRESSED_SOCIAL_DURATION;
 const validCommand=command=>command?.type==='conversation'?validTopic(command.topicId):
  command?.type==='shared'?validShared(sharedIntent(command)):validAction(command?.actionId);
@@ -173,6 +176,7 @@ const actionAllowed=(root,a,b,id)=>!ADDRESSED_BRANCHES.includes(id)||
   allowedBranch(root,a,b,id);
 const canBegin=(root,id,command)=>{
   const peer=command?.targetId;
+  if(command?.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==command.sportsMatchId)return false;
   if(!canMeet(root,id,peer)||root.paused||root.socialAction||
     root.additionalSocial||!validCommand(command)||!available(root,id)||
     !available(root,peer)||!actionAllowed(root,id,peer,command.actionId)||
@@ -266,6 +270,7 @@ export function dispatchAddressedSocial(root){
 export function cancelAddressedSocial(root,id=null){
   const session=root?.additionalSocial;
   if(!session||(id!==null&&!participating(session,id)))return false;
+  if(root.sportsSharedWatch?.active?.pairIds)root.sportsSharedWatch.active=null;
   root.additionalSocial=null;
   return true;
 }
@@ -347,6 +352,7 @@ export function tickAddressedSocial(root,minutes){
   if(paired(s.shared)){
     if(!validAddressedHobby(root,s)){cancelAddressedSocial(root);return false;}
     if(s.phase==='walking'){
+      if(s.shared.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==s.shared.sportsMatchId){cancelAddressedSocial(root);return false;}
       if(root.minutes-s.createdAt>=RESOURCE_WAIT_MINUTES)return deferStalledAddressedSocial(root,s);
       const ids=[s.initiator,s.partner];
       if(ids.every(id=>dist(actor(root,id).position,s.pairPlan.places[id])<.25)){
@@ -362,6 +368,7 @@ export function tickAddressedSocial(root,minutes){
     if(!(tv?liveAddressedTv(root):liveAddressedPairedHobby(root))){cancelAddressedSocial(root);return false;}
     const credited=Math.min(minutes,Math.max(0,duration(s)-s.elapsed));
     if(tv){
+      if(credited>0)observeAddressedSportsWatch(root,credited,Math.max(0,root.minutes-minutes));
       for(const id of [s.initiator,s.partner]){
         const person=actor(root,id),efficiency=voluntaryMoodEfficiency(person,{type:'shared',mode:'leisure'});
         person.needs.fun=Math.min(100,person.needs.fun+ACTIONS.tv.benefitPerMinute*efficiency*credited);

@@ -3239,9 +3239,9 @@ const careerPhone=createCareerPhoneUI({
     const queued=scheduleCommand({type:'object',actionId:'tv',targetInstanceId:tvId},who);
     return {ok:queued,reason:queued?null:'queue-unavailable'};
   },
-  onInviteSportsMatch:(who,tvId,matchId)=>{
-    const opportunity=sportsWatchOpportunity(game),other=who==='alex'?'mira':'alex';
-    if(game.selectedSim!==who||game.paused||!opportunity||
+  onInviteSportsMatch:(who,tvId,matchId,other)=>{
+    const opportunity=sportsWatchOpportunity(game);
+    if(activeHudResident()!==who||who===other||!residentIdsForSimulation(game).includes(other)||game.paused||!opportunity||
       opportunity.tvId!==tvId||opportunity.matchId!==matchId||
       residentUnavailableForHome(game,who)||residentUnavailableForHome(game,other)||
       game.phoneCalls?.active||dialogueNeedsDecision(game))
