@@ -324,9 +324,11 @@ const needTrendTracker=createNeedTrendTracker();
 // The old actor selection remains unchanged for two-rig animation/gameplay.
 // Extra selection is a view/explicit-ID queue, never an alias for Alex/Mira.
 let hudResidentId=game.selectedSim;
+let casDetailsOpenId=null;
 const activeHudResident=()=>effectiveHudSelection(game,hudResidentId);
 const hudName=()=>residentDisplayName(game,activeHudResident());
 const selectedActor = () => getActor(game,game.selectedSim);
+const contextActor=()=>getActor(game,activeHudResident());
 const selectedName = () => getActorName(game.selectedSim);
 const visualQuery = new URLSearchParams(window.location.search).get('model') || '';
 // The photographed 0.7c contact solver moved Alex outside the couch by
@@ -620,12 +622,13 @@ $('calendar-anchor-apply').addEventListener('click',()=>{
   }catch{toast('Дату нельзя менять после планирования событий.');}
 });
 const taskLabel=task=>labelQueuedTask(game,task);
-function scheduleCommand(command,residentId=game.selectedSim){
+function scheduleCommand(command,residentId=activeHudResident()){
+  if(!residentIdsForSimulation(game).includes(residentId)||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return false;
   if(['social','conversation','branch'].includes(command.type)&&socialCommandBlockedByWork(game,residentId,command)){
     toast('Общение недоступно: участник на работе или в дороге');return false;
   }
   if(!HOUSEHOLD_IDS.includes(activeHudResident())&&residentId!==activeHudResident()){
-    toast('Для выбранного жителя используй личную панель действий');
+    toast('Выбран другой житель — выбери действие заново');
     return false;
   }
   if(command.type==='grill'){
@@ -1147,7 +1150,7 @@ for(const tab of ['overview','skills','biography','opportunities'])
 /** Keep existing option nodes stable while Safari's native picker is open. */
 function updateReadingContentChoice(){
   const select=$('reading-content-select');
-  const progress=selectedActor().skills;
+  const progress=contextActor().skills;
   for(const book of READING_BOOKS){
     let option=[...select.options].find(item=>item.value===book.id);
     if(!option){
@@ -1167,12 +1170,16 @@ function updateReadingContentChoice(){
 updateReadingContentChoice();
 function closeMindPanel() {
   $('mind-panel').hidden = true;
+  casDetailsOpenId=null;
+  const extra=$('cas-resident-details');if(extra)extra.hidden=true;
   $('mind-toggle').setAttribute('aria-expanded', 'false');
 }
 $('mind-toggle').addEventListener('click', () => {
   if(!HOUSEHOLD_IDS.includes(activeHudResident())){
     if(dialogueNeedsDecision(game))return;
-    casDetailsClosedId=casDetails.hidden?null:activeHudResident();renderCasDetails(true);return;
+    const open=casDetails.hidden;
+    closeMindPanel();if(open){setHomeOpen(false);closeInsightPanel();setViewOpen(false);closeSocialContext();queueVisible=false;renderQueuePanel(true);select(null);casDetailsOpenId=activeHudResident();}
+    renderCasDetails(true);return;
   }
   if(dialogueNeedsDecision(game))return;
   const open = $('mind-panel').hidden;
@@ -1199,8 +1206,8 @@ $('wish-do-btn').addEventListener('click', () => {
 const fridgeR2UI=createFridgeR2UI({
   document,
   readModel:()=>fridgeViewModel(game,currentSkillLevel(
-    selectedActor().skills,HOBBY_SKILLS,COOKING_SKILL_ID)),
-  readName:()=>getActorName(game.selectedSim),
+    contextActor().skills,HOBBY_SKILLS,COOKING_SKILL_ID)),
+  readName:()=>hudName(),
   onAction:(kind,id)=>{
     if(selected!=='fridge')return;
     // Preserve the existing authoritative queue and financial handlers.
@@ -1226,10 +1233,7 @@ const fridgeR2UI=createFridgeR2UI({
 });
 const renderFridgeR2=()=>fridgeR2UI.render();
 function select(id,instanceId=null) {
-  if(id&&!HOUSEHOLD_IDS.includes(activeHudResident())){
-    toast('Для выбранного жителя используй личную панель действий');
-    return;
-  }
+  if(id&&residentUnavailableForHome(game,activeHudResident())){toast('Персонаж сейчас не на участке');return;}
   if (id){
     closeInsightPanel();closeMindPanel();closeSocialContext();setViewOpen(false);
     queueVisible=false;renderQueuePanel(true);
@@ -1237,15 +1241,14 @@ function select(id,instanceId=null) {
   const wasFridge=selected==='fridge';
   selected = id;
   fridgeR2UI.show(id==='fridge',{reset:!wasFridge});
-  selectedFurnitureInstanceId=['sofa','seat','dining','cook','prep','wash','bed','tv','hobby','music','paint',...UTILITY_ACTION_IDS].includes(id)&&typeof instanceId==='string'
-    ?instanceId:null;
+  selectedFurnitureInstanceId=id&&typeof instanceId==='string'?instanceId:null;
   for(const button of markers.values())updateMarkerSelection(button);
   $('action-sheet').hidden = !id;
   $('hint').hidden = Boolean(id);
   if (!id) return;
   $('action-category').textContent = META[id].category;
   $('action-title').textContent = META[id].title;
-  $('action-recipient').textContent=offerForName(getActorName(game.selectedSim));
+  $('action-recipient').textContent=offerForName(hudName());
   $('action-description').textContent = selectedFurnitureInstanceId
     ?(id==='bed'?'Сон в выбранной кровати · две независимые стороны и свой маршрут':
       id==='tv'?'Просмотр этого телевизора · с дивана, если он свободен и экран виден':
@@ -1290,7 +1293,7 @@ function select(id,instanceId=null) {
   $('cooking-recipe-field').hidden=!['cook','fridge'].includes(id);
   if(id==='cook'||id==='fridge'){
     const select=$('cooking-recipe-select');
-    const level=currentSkillLevel(selectedActor().skills,HOBBY_SKILLS,COOKING_SKILL_ID);
+    const level=currentSkillLevel(contextActor().skills,HOBBY_SKILLS,COOKING_SKILL_ID);
     for(const option of select.options){
       const recipe=kitchenRecipe(option.value);
       option.disabled=!recipe||!canCookRecipe(game.kitchen,recipe.id,level);
@@ -1311,7 +1314,7 @@ function select(id,instanceId=null) {
     const menu=$('painting-theme-select');menu.replaceChildren();
     for(const contentId of PAINT_CONTENT_IDS){
       const theme=PAINT_SUBJECTS[contentId],allowed=canPaintContent(
-        selectedActor().skills,HOBBY_SKILLS,contentId);
+        contextActor().skills,HOBBY_SKILLS,contentId);
       const option=document.createElement('option');option.value=contentId;
       option.disabled=!allowed;
       option.textContent=theme.label+(allowed?' · доступно':
@@ -1351,7 +1354,7 @@ function renderCookRecipeQuote(){
   const node=$('cook-recipe-quote'),id=$('cooking-recipe-select').value;
   const quote=quoteCookingRecipe(id);
   if(!quote){node.textContent='Нет доступного рецепта';return;}
-  const level=currentSkillLevel(selectedActor().skills,HOBBY_SKILLS,COOKING_SKILL_ID);
+  const level=currentSkillLevel(contextActor().skills,HOBBY_SKILLS,COOKING_SKILL_ID);
   const quality=cookingQuality(level);
   node.textContent='Расход при завершении: '+
     quote.items.map(item=>item.label+' ×'+item.quantity).join(', ')+
@@ -1388,7 +1391,7 @@ $('fridge-buy-button').addEventListener('click',()=>{
   const quote=quoteKitchenRestock(game,itemId);
   if(!quote.ok){renderKitchenRestock();toast('Покупка недоступна');return;}
   if(!window.confirm('Купить «'+quote.label+'» · +'+quote.units+' за '+quote.price+' кредитов?'))return;
-  const transaction=proposeKitchenRestock(game,itemId,game.selectedSim);
+  const transaction=proposeKitchenRestock(game,itemId,activeHudResident());
   if(!transaction.ok){renderKitchenRestock();toast('Баланс или запас изменились');return;}
   const oldKitchen=game.kitchen,oldShop=game.shop,oldHistory=game.financialHistory;
   game.kitchen=transaction.kitchen;game.shop=transaction.shop;
@@ -1429,7 +1432,7 @@ $('fridge-ready-buy-button').addEventListener('click',()=>{
   if(!q.ok){renderReadyPurchase();toast('Покупка недоступна');return;}
   if(!window.confirm('Купить порцию «'+q.meal.label+'» за '+q.price+
     ' кредитов?'))return;
-  const result=buyReadyMeal(id,'fridge');
+  const result=buyReadyMeal(id,'fridge',activeHudResident());
   if(!result.ok){renderReadyPurchase();toast(result.reason==='save-failed'?
     'Не удалось сохранить покупку · списания нет':'Баланс или запас изменились');return;}
   select('fridge');
@@ -1513,7 +1516,7 @@ function renderArtMode(){
   const mode=menu.value;
   if(mode==='commission')theme.value=PAINT_CONTENT_IDS[0];
   theme.disabled=mode==='commission';
-  const q=artAdmissionQuote(game,game.selectedSim,mode,theme.value);
+  const q=artAdmissionQuote(game,activeHudResident(),mode,theme.value);
   $('painting-mode-note').textContent=q.ok?(mode==='practice'?'Без расходов · навык и досуг, без товара':
     mode==='commission'?'Материалы '+q.price+' кр. · заказ на выбранную тему · выплата после сдачи':
     'Материалы '+q.price+' кр. · цена продажи зависит от спроса') :artReason(q.reason);
@@ -1524,16 +1527,16 @@ $('painting-mode-select').addEventListener('change',renderArtMode);
 $('painting-theme-select').addEventListener('change',renderArtMode);
 $('action-button').addEventListener('click', () => {
   if (!selected) return;
-  if(selected==='paint'&&!canPaintContent(selectedActor().skills,HOBBY_SKILLS,
+  if(selected==='paint'&&!canPaintContent(contextActor().skills,HOBBY_SKILLS,
     $('painting-theme-select').value)){
     toast('Тема картины ещё не открыта · практикуй живопись');return;
   }
   const artMode=selected==='paint'&&game.artMarket?$('painting-mode-select').value:null;
-  const artQuote=artMode?artAdmissionQuote(game,game.selectedSim,artMode,$('painting-theme-select').value):null;
+  const artQuote=artMode?artAdmissionQuote(game,activeHudResident(),artMode,$('painting-theme-select').value):null;
   if(artQuote&&!artQuote.ok){toast(artReason(artQuote.reason));renderArtMode();return;}
   const command=selected==='hobby'
     ?{type:'activity',activityId:READING_ACTIVITY_ID,
-      contentId:canReadHobbyContent(selectedActor().skills,$('reading-content-select').value)
+      contentId:canReadHobbyContent(contextActor().skills,$('reading-content-select').value)
         ?$('reading-content-select').value:READING_CONTENT_ID,
       ...(selectedFurnitureInstanceId?{targetInstanceId:selectedFurnitureInstanceId}:{})}
     :selected==='music'
@@ -1578,10 +1581,10 @@ $('fridge-lunch-button').addEventListener('click',()=>{
 // The fridge can start a full recipe too: walk fridge → prep → selected real stove.
 $('fridge-cook-button').addEventListener('click',()=>{
   if(selected!=='fridge')return;
-  const resident=selectedActor(),recipeId=$('cooking-recipe-select').value;
+  const resident=contextActor(),recipeId=$('cooking-recipe-select').value;
   const stove=game.world.furniture.instances
     .filter(item=>item.prefabId==='stove'&&item.location==='home'&&
-      furnitureAvailable(game,'cook',game.selectedSim,item.instanceId)&&
+      furnitureAvailable(game,'cook',activeHudResident(),item.instanceId)&&
       chooseKitchenPlan(game.world,resident.position,item.instanceId))
     .sort((a,b)=>Math.hypot(a.x-resident.position.x,a.z-resident.position.z)-
       Math.hypot(b.x-resident.position.x,b.z-resident.position.z)||
@@ -1686,9 +1689,10 @@ function closeSocialPickers(){
   renderSocialContext();
 }
 let relationshipPeer=null,relationshipOwner=null,relationshipDisplayKey='';
-function openRelationshipCard(){
+function openRelationshipCard(targetId=null){
  if(dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
  closeSocialPickers();select(null);closeMindPanel();setHomeOpen(false);closeInsightPanel();
+ if(typeof targetId==='string'&&targetId!==activeHudResident()){relationshipOwner=activeHudResident();relationshipPeer=targetId;}
  socialMenuCategory='relationships';relationshipDisplayKey='';
  renderSocialMenu(true);renderSocialContext();
 }
@@ -2071,7 +2075,7 @@ function renderPlanPeek(){
 $('plan-peek').addEventListener('click',()=>{
   if(dialogueNeedsDecision(game))return;
   setHomeOpen(false);closeInsightPanel();setViewOpen(false);closeSocialContext();select(null);closeMindPanel();
-  queueInspectResident=game.selectedSim;
+  queueInspectResident=activeHudResident();
   queueVisible=!queueVisible;
   renderQueuePanel(true);
 });
@@ -2099,24 +2103,24 @@ function renderPersonalTaskCards(host,id){
 }
 function renderQueuePanel(force=true){
   renderPlanPeek();
-  const residentId=queueViewerResident(game.selectedSim,queueInspectResident);
+  const residentId=queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game));
   const pending=pendingActions(game.actionQueues,residentId);
   const blocked=blockedActions(game.actionQueues,residentId);
   const active=activeTaskLabel(residentId);
   const headWait=inspectQueueWait(residentId);
   const actor=getActor(game,residentId);
-  const social=game.socialAction;
+  const social=game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(residentId)?game.additionalSocial:game.socialAction;
   const socialInvolved=social&&(social.initiator===residentId||social.partner===residentId);
   const phase=socialInvolved?social.phase:actor.action?.phase;
-  const key=JSON.stringify([queueVisible,residentId,game.selectedSim,pending,blocked,active,headWait,
-    actor.event,game.paused,HOUSEHOLD_IDS.map(id=>pendingActions(game.actionQueues,id).length),
+  const key=JSON.stringify([queueVisible,residentId,activeHudResident(),pending,blocked,active,headWait,
+    actor.event,game.paused,residentIdsForSimulation(game).map(id=>[id,pendingActions(game.actionQueues,id).length]),
     game.socialAction?.phase,
     getActor(game,residentId).action?.phase,
     (game.socialAction?.eveningStage||game.socialAction?.eveningSofa)&&
       game.socialAction.phase==='using'
       ?Math.floor(game.socialAction.elapsed/3):null]);
-  $('queue-toggle').textContent=planButtonLabel(pendingActions(game.actionQueues,game.selectedSim).length)+
-    (blockedActions(game.actionQueues,game.selectedSim).length?' · ⚠':'');
+  $('queue-toggle').textContent=planButtonLabel(pendingActions(game.actionQueues,activeHudResident()).length)+
+    (blockedActions(game.actionQueues,activeHudResident()).length?' · ⚠':'');
   if(queueVisible){
     // Anchor above the measured HUD, including the extra resident row.
     const hud=$('dashboard').getBoundingClientRect();
@@ -2132,16 +2136,20 @@ function renderQueuePanel(force=true){
   $('queue-toggle').setAttribute('aria-expanded',String(queueVisible));
   $('plan-peek').setAttribute('aria-expanded',String(queueVisible));
   if(!queueVisible)return;
-  $('queue-title').textContent='План · '+getActorName(residentId)+
+  $('queue-title').textContent='План · '+residentDisplayName(game,residentId)+
     (blocked.length?' · отложено: '+blocked.length:'');
-  for(const id of HOUSEHOLD_IDS){
-    $('queue-'+id).textContent=getActorName(id)+' · '+pendingActions(game.actionQueues,id).length;
-    $('queue-'+id).setAttribute('aria-pressed',String(id===residentId));
+  const tabs=document.querySelector('.queue-resident-tabs'),ids=residentIdsForSimulation(game);
+  for(const button of [...tabs.querySelectorAll('button')])if(!ids.includes(button.id.slice(6)))button.remove();
+  for(const id of ids){
+    let button=$('queue-'+id);
+    if(!button){button=document.createElement('button');button.type='button';button.id='queue-'+id;button.addEventListener('click',()=>{if(dialogueNeedsDecision(game))return;queueInspectResident=id;renderQueuePanel(true);button.focus({preventScroll:true});});tabs.append(button);}
+    button.textContent=residentDisplayName(game,id)+' · '+pendingActions(game.actionQueues,id).length;
+    button.setAttribute('aria-pressed',String(id===residentId));
   }
-  $('queue-person-note').textContent=residentId===game.selectedSim
-    ?'Сейчас управляешь: '+getActorName(game.selectedSim)+'.'
-    :'Просмотр плана '+getActorName(residentId)+'. Сейчас управляешь: '+
-       getActorName(game.selectedSim)+'. Просмотр не переключает управление.';
+  $('queue-person-note').textContent=residentId===activeHudResident()
+    ?'Сейчас управляешь: '+hudName()+'.'
+    :'Просмотр плана '+residentDisplayName(game,residentId)+'. Сейчас управляешь: '+
+       hudName()+'. Просмотр не переключает управление.';
   const activeEl=$('queue-active');activeEl.replaceChildren();
   const actionState=visibleActionPhase(active,phase,{paused:game.paused});
   activeEl.dataset.state=actionState.code;
@@ -2179,16 +2187,21 @@ function renderQueuePanel(force=true){
     stop.textContent='Прервать текущее действие';
     stop.setAttribute('aria-label','Прервать текущее действие: '+active);
     stop.addEventListener('click',()=>{
-      const social=game.socialAction;
+      const addressed=game.additionalSocial;
+      const social=addressed&&[addressed.initiator,addressed.partner].includes(residentId)?addressed:game.socialAction;
       const shared=Boolean(social&&(social.initiator===residentId||social.partner===residentId));
-      if(!window.confirm(interruptionQuestion(getActorName(residentId),active,{shared})))return;
-      if(social&&(social.initiator===residentId||social.partner===residentId))
-        cancelSocial(game);
+      if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active,{shared})))return;
+      if(social&&(social.initiator===residentId||social.partner===residentId)){
+        if(social===addressed){if(!cancelAddressedSocial(game,residentId))return;}
+        else cancelSocial(game);
+      }
       else if(getActor(game,residentId).action?.id==='swim'){
         requestPoolExit(game,residentId,'cancelled');
         renderQueuePanel(true);save(true);
         toast('Запрошен безопасный выход из бассейна');
         return;
+      }else if(!HOUSEHOLD_IDS.includes(residentId)){
+        if(!cancelAdditionalResidentAction(game,residentId))return;
       }else {
         getActor(game,residentId).action=null;
         getActor(game,residentId).activitySession=null;
@@ -2214,7 +2227,7 @@ function renderQueuePanel(force=true){
     remove.setAttribute('aria-label','Удалить из очереди: '+taskLabel({...task,residentId}));
     remove.addEventListener('click',()=>{
       if(removeQueuedAction(game.actionQueues,residentId,task.seq)){
-        $('queue-feedback').textContent=getActorName(residentId)+
+        $('queue-feedback').textContent=residentDisplayName(game,residentId)+
           ': убрано будущее действие — '+taskLabel({...task,residentId});
         renderQueuePanel(true);save(true);
         $('queue-'+residentId).focus({preventScroll:true});
@@ -2260,7 +2273,7 @@ function renderQueuePanel(force=true){
 $('queue-toggle').addEventListener('click',()=>{
   if(dialogueNeedsDecision(game))return;
   closeInsightPanel();setViewOpen(false);closeSocialContext();select(null);closeMindPanel();
-  queueInspectResident=game.selectedSim;
+  queueInspectResident=activeHudResident();
   queueVisible=!queueVisible;renderQueuePanel();
 });
 for(const id of HOUSEHOLD_IDS)$('queue-'+id).addEventListener('click',()=>{
@@ -2737,7 +2750,7 @@ const casSceneTags=document.createElement('div');
 casSceneTags.className='cas-scene-tags';casSceneTags.id='cas-scene-tags';
 document.querySelector('.app-shell').append(casSceneTags);
 const casTags=new Map(),casButtons=new Map();
-let lastCasDetailsKey='',casDetailsClosedId=null;
+let lastCasDetailsKey='';
 // Actual compact HUD grows by one row with 3–4 people. Anchor the extra
 // panel ABOVE its current bounding box, never over another resident's button.
 function alignCasDetails(){
@@ -2857,7 +2870,8 @@ function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
 function renderCasDetails(force=false){
  alignCasDetails();
  const id=activeHudResident(),row=residentRoster(game,id).find(x=>x.id===id);
- casDetails.hidden=!row||row.legacy||casDetailsClosedId===id;
+ casDetails.hidden=!row||row.legacy||casDetailsOpenId!==id;
+ if(!row?.legacy)$('mind-toggle').setAttribute('aria-expanded',String(!casDetails.hidden));
  if(casDetails.hidden){lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
  const reason=currentAutonomyReason(game,id,getActor(game,id));
@@ -2889,7 +2903,7 @@ function renderCasDetails(force=false){
  const currentStatus=visibleActionPhase(extraLabel,activeExtra?.phase,{paused:game.paused});
  status.textContent=row.workLabel||(row.away?'На работе':
    activeExtra?currentStatus.text:currentActor?.event||'Дома');
- const close=document.createElement('button');close.type='button';close.id='cas-details-close';close.textContent='×';close.setAttribute('aria-label','Закрыть панель жителя');close.addEventListener('click',()=>{casDetailsClosedId=id;renderCasDetails(true);$('mind-toggle').focus({preventScroll:true});});
+ const close=document.createElement('button');close.type='button';close.id='cas-details-close';close.textContent='×';close.setAttribute('aria-label','Закрыть панель жителя');close.addEventListener('click',()=>{casDetailsOpenId=null;renderCasDetails(true);$('mind-toggle').focus({preventScroll:true});});
  heading.append(name,status,close);
  const job=document.createElement('p');job.className='cas-detail-job';
  job.textContent=(row.career?row.career+(row.rank?' · '+row.rank:''):'Без работы')+
@@ -2930,167 +2944,10 @@ function renderCasDetails(force=false){
      if(scheduleCommand(live,id))renderCasDetails(true);
    },blocked||!command,blocked?unavailableReason:'Бассейн недоступен');
  }
- for(const [actionId,label] of CAS_ACTIONS){
-   const item=resolveActionFurniture(game.world,actionId);
-   const noDishes=actionId==='wash'&&!(game.kitchen?.dirtyDishes>0);
-   add(label,()=>{
-     if(scheduleCommand({type:'object',actionId,targetInstanceId:item?.instanceId},id))renderCasDetails(true);
-   },blocked||!item||noDishes,blocked?unavailableReason:!item?'Нужен подходящий предмет':noDishes?'Нет грязной посуды':'');
- }
- const stove=resolveActionFurniture(game.world,'cook');
- const cookingLevel=currentSkillLevel(currentActor.skills,HOBBY_SKILLS,COOKING_SKILL_ID);
- function recipePicker(label,recipes,available,submit,enabled){
-   const picker=document.createElement('select');picker.className='cas-peer-select';picker.setAttribute('aria-label',label);
-   for(const recipe of Object.values(recipes)){
-     const option=document.createElement('option');option.value=recipe.id;option.textContent=recipe.label;
-     option.disabled=!available(recipe.id);picker.append(option);
-   }
-   const first=Array.from(picker.options).find(option=>!option.disabled);
-   if(first)picker.value=first.value;
-   actions.append(picker);
-   add(label,()=>{if(available(picker.value)&&submit(picker.value))renderCasDetails(true);},
-     blocked||!enabled||!first,blocked?unavailableReason:!enabled?'Нужно оборудование':'Нет доступных рецептов');
- }
- recipePicker('Приготовить блюдо',KITCHEN_RECIPES,
-   recipeId=>canCookRecipe(game.kitchen,recipeId,cookingLevel),
-   recipeId=>scheduleCommand({type:'object',actionId:'cook',targetInstanceId:stove?.instanceId,recipeId},id),
-   Boolean(stove));
- const grill=(game.world.outdoors?.features||[]).find(item=>item.itemId==='garden.grill');
- recipePicker('Готовить на гриле',GRILL_RECIPES,
-   recipeId=>canGrillRecipe(game.kitchen,recipeId,cookingLevel),
-   recipeId=>scheduleCommand({type:'grill',instanceId:grill?.instanceId,recipeId},id),Boolean(grill));
- const poolPicker=document.createElement('select');poolPicker.className='cas-peer-select';poolPicker.setAttribute('aria-label','Выбор бассейна');
- for(const item of game.world.outdoors?.pools||[]){
-   const opt=document.createElement('option');opt.value=item.poolId;opt.textContent='Бассейн '+(poolPicker.options.length+1);poolPicker.append(opt);
- }
- actions.append(poolPicker);
- add('Плавать в бассейне',()=>{if(scheduleCommand({type:'pool',poolId:poolPicker.value,actionId:'swim'},id))renderCasDetails(true);},
-   blocked||!poolPicker.options.length,blocked?unavailableReason:'Нужен бассейн с выходом');
- const boardPicker=document.createElement('select');boardPicker.className='cas-peer-select';boardPicker.setAttribute('aria-label','Выбор трамплина');
- for(const item of (game.world.outdoors?.poolFixtures||[]).filter(f=>f.kind==='board')){
-   const opt=document.createElement('option');opt.value=item.fixtureId;opt.textContent='Трамплин '+(boardPicker.options.length+1);boardPicker.append(opt);
- }
- actions.append(boardPicker);
- add('Прыгнуть в бассейн',()=>{
-   const board=game.world.outdoors.poolFixtures.find(f=>f.fixtureId===boardPicker.value);
-   if(board&&scheduleCommand({type:'pool',poolId:board.poolId,actionId:'jump',fixtureId:board.fixtureId},id))renderCasDetails(true);
- },blocked||!boardPicker.options.length,blocked?unavailableReason:'Нужен трамплин');
- const benchPicker=document.createElement('select');benchPicker.className='cas-peer-select';benchPicker.setAttribute('aria-label','Выбор садовой скамейки');
- for(const item of (game.world.outdoors?.features||[]).filter(f=>f.itemId==='garden.bench')){
-   const opt=document.createElement('option');opt.value=item.instanceId;opt.textContent='Скамейка '+(benchPicker.options.length+1);benchPicker.append(opt);
- }
- actions.append(benchPicker);
- add('Отдохнуть в саду',()=>{if(scheduleCommand({type:'outdoor',instanceId:benchPicker.value},id))renderCasDetails(true);},
-   blocked||!benchPicker.options.length,blocked?unavailableReason:'Нужна садовая скамейка');
- const plotPicker=document.createElement('select');plotPicker.className='cas-peer-select';plotPicker.setAttribute('aria-label','Выбор садового растения');
- const gardenPicker=document.createElement('select');gardenPicker.className='cas-peer-select';gardenPicker.setAttribute('aria-label','Действие с растением');
- for(const item of (game.world.outdoors?.features||[]).filter(f=>isGardenItem(f.itemId))){
-   const opt=document.createElement('option');opt.value=item.instanceId;opt.textContent=(OUTDOOR_CATALOG[item.itemId]?.name||'Грядка')+' '+(plotPicker.options.length+1);plotPicker.append(opt);
- }
- const updateGardenOptions=()=>{
-   gardenPicker.replaceChildren();
-   for(const action of gardenActionSheet(game,id,plotPicker.value)?.actions||[]){
-     if(action.command.type!=='garden')continue;
-     const opt=document.createElement('option');opt.value=action.actionId;opt.textContent=action.label;opt.disabled=!action.available;gardenPicker.append(opt);
-   }
-   const first=Array.from(gardenPicker.options).find(opt=>!opt.disabled);if(first)gardenPicker.value=first.value;
- };
- plotPicker.addEventListener('change',updateGardenOptions);updateGardenOptions();
- actions.append(plotPicker,gardenPicker);
- add('Ухаживать за растением',()=>{
-   if(scheduleCommand({type:'garden',instanceId:plotPicker.value,actionId:gardenPicker.value},id))renderCasDetails(true);
- },blocked||!plotPicker.options.length,blocked?unavailableReason:'Нужно растение');
- const mealPicker=document.createElement('select');mealPicker.className='cas-peer-select';mealPicker.setAttribute('aria-label','Выбор блюда для обеда');
- for(const meal of [{recipeId:'',label:'Любое доступное блюдо'},...preparedKitchenMeals(game.kitchen)]){
-   const opt=document.createElement('option');opt.value=meal.recipeId;opt.textContent=meal.label;mealPicker.append(opt);
- }
- actions.append(mealPicker);
- add('Поесть за столом',()=>{if(scheduleCommand({type:'object',actionId:'dining',autoTable:true,
-   ...(mealPicker.value?{recipeId:mealPicker.value}:{})},id))renderCasDetails(true);},
-   blocked||!nearestAvailableDiningTable(game,id),blocked?unavailableReason:'Нужен доступный стол и стул');
- for(const [label,speech] of [['Причесаться у зеркала',false],['Репетировать речь',true]])
-   add(label,()=>{
-     if(scheduleCommand({type:'object',actionId:'mirror',...(speech?{mirrorPractice:true}:{})},id))
-       renderCasDetails(true);
-   },blocked,unavailableReason);
- add('♪ Петь в душе',()=>{
-   if(!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
-     void musicAudio.enable().then(()=>refreshMusicAudioButton());
-   if(scheduleCommand({type:'object',actionId:'shower',showerSinging:true},id))renderCasDetails(true);
- },blocked,unavailableReason);
- const musicSelect=document.createElement('select');musicSelect.className='cas-peer-select';
- musicSelect.setAttribute('aria-label','Стиль музыки');
- for(const contentId of MUSIC_CONTENT_IDS){
-   const opt=document.createElement('option');opt.value=contentId;
-   opt.textContent=HOBBY_CONTENT.entries[contentId].label;musicSelect.append(opt);
- }
- actions.append(musicSelect);
- for(const [activityId,label] of [[MUSIC_ACTIVITY_ID,'Слушать музыку'],[MUSIC_DANCE_ACTIVITY_ID,'Танцевать']])
-   add(label,()=>{
-     if(!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
-       void musicAudio.enable().then(()=>refreshMusicAudioButton());
-     if(scheduleCommand({type:'activity',activityId,contentId:musicSelect.value},id))
-       renderCasDetails(true);
-   },blocked||!resolveActionFurniture(game.world,'music'),
-     blocked?unavailableReason:'Нужен музыкальный центр');
- const bookSelect=document.createElement('select');bookSelect.className='cas-peer-select';
- bookSelect.setAttribute('aria-label','Выбор книги');
- for(const book of READING_BOOKS){
-   const opt=document.createElement('option');opt.value=book.id;
-   opt.disabled=!canReadHobbyContent(currentActor.skills,book.id);opt.textContent=book.label;
-   bookSelect.append(opt);
- }
- actions.append(bookSelect);
- add('Читать книгу',()=>{
-   if(scheduleCommand({type:'activity',activityId:READING_ACTIVITY_ID,contentId:bookSelect.value},id))renderCasDetails(true);
- },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
  for(const item of inventoryFor(game,id).filter(item=>item.type==='book')){
    add('Читать свою книгу · подарок сохраняется',()=>{
-     if(scheduleCommand({type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,inventoryItemId:item.id},id))renderCasDetails(true);
+     if(scheduleCommand({type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,inventoryItemId:item.id},id))closeMindPanel();
    },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
- }
- const paintSelect=document.createElement('select');paintSelect.className='cas-peer-select';
- paintSelect.setAttribute('aria-label','Тема рисунка');
- for(const contentId of PAINT_CONTENT_IDS){
-   const opt=document.createElement('option');opt.value=contentId;
-   opt.disabled=!canPaintContent(currentActor.skills,HOBBY_SKILLS,contentId);
-   opt.textContent=PAINT_SUBJECTS[contentId].label;paintSelect.append(opt);
- }
- actions.append(paintSelect);
- const practiceQuote=artAdmissionQuote(game,id,'practice',PAINT_CONTENT_IDS[0]);
- add('Практиковаться в рисовании',()=>{
-   if(scheduleCommand({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:paintSelect.value,
-     paintMode:'practice',paintExpectedPrice:0},id))renderCasDetails(true);
- },blocked||!resolveActionFurniture(game.world,'paint')||!practiceQuote.ok,
-   blocked?unavailableReason:!practiceQuote.ok?'Практика пока недоступна':'Нужен мольберт');
- for(const [mode,label] of [['speculative','Написать картину'],['commission','Выполнить заказ']]){
-   const content=()=>mode==='commission'?PAINT_CONTENT_IDS[0]:paintSelect.value;
-   const quote=artAdmissionQuote(game,id,mode,content());
-   add(label+' · 20 кр.',()=>{
-     if(!tryEnableArtMarket())return;
-     const q=artAdmissionQuote(game,id,mode,content());
-     if(!q.ok){toast(artReason(q.reason));return;}
-     if(!window.confirm(label+'? Материалы: '+q.price+' кр. при начале.'))return;
-     if(scheduleCommand({type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:content(),paintMode:mode,paintExpectedPrice:q.price},id))renderCasDetails(true);
-   },blocked||!resolveActionFurniture(game.world,'paint')||Boolean(game.artMarket&&!quote.ok),blocked?unavailableReason:!resolveActionFurniture(game.world,'paint')?'Нужен мольберт':artReason(quote.reason));
- }
- const peers=addressedSocialPeers(game,id);
- if(peers.length){
-   const peer=document.createElement('select');peer.className='cas-peer-select';
-   peer.setAttribute('aria-label','Собеседник');
-   for(const item of peers){
-     const opt=document.createElement('option');opt.value=item.id;opt.textContent=item.name;peer.append(opt);
-   }
-   actions.append(peer);
-   add('Поговорить',()=>{
-     const task=queueAddressedSocial(game,id,peer.value,'talk');
-     if(task){
-       save(true);renderCasDetails(true);
-       const position=pendingActions(game.actionQueues,id).findIndex(x=>x.seq===task.seq)+1;
-       toast(row.name+': беседа добавлена в очередь №'+position);
-     }else toast('Беседа недоступна: собеседник занят или отсутствует');
-   },blocked,unavailableReason);
-   if(!blocked){appendAddressedTopicPicker(actions,id,peers,peer);appendAddressedBranchPicker(actions,id,peers,peer);appendAddressedSharedPicker(actions,id,peers,peer);}
  }
  if(game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(id)&&!game.additionalSocial.conversation){
    add('Прервать общение',()=>{if(window.confirm('Прервать общение?')&&cancelAddressedSocial(game,id)){save(true);renderCasDetails(true);}});
@@ -3104,63 +2961,9 @@ function renderCasDetails(force=false){
      }
    });
  }
- const list=document.createElement('div');list.className='cas-personal-queue';
- for(const [index,task] of pending.entries()){
-   const item=document.createElement('div');item.className='cas-queue-item';
-   item.dataset.state='queued';
-   const label=document.createElement('span');label.className='queue-item-text';
-   const title=document.createElement('strong');
-   title.textContent=task.type==='object'?
-     (task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Действие'):
-     ['branch','shared'].includes(task.type)?taskLabel(task):['social','conversation'].includes(task.type)?'Беседа':task.type==='move'?'Маршрут':
-     task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
-   const state=document.createElement('small');state.className='queue-item-status';
-   state.textContent=queuedActionStatus(index+1);
-   label.append(title,state);
-   const remove=document.createElement('button');remove.type='button';
-   remove.textContent='Убрать';
-   remove.setAttribute('aria-label','Удалить из очереди: '+title.textContent);
-   remove.addEventListener('click',()=>{
-     if(removeQueuedAction(game.actionQueues,id,task.seq)){
-       save(true);renderCasDetails(true);
-     }
-   });item.append(label,remove);list.append(item);
- }
- for(const task of blockedTasks){
-   const item=document.createElement('div');item.className='cas-queue-item';
-   item.dataset.state='blocked';
-   const label=document.createElement('span');label.className='queue-item-text';
-   const title=document.createElement('strong');
-   title.textContent=task.type==='object'
-     ?(task.actionId==='mirror'?taskLabel(task):CAS_ACTIONS.find(([k])=>k===task.actionId)?.[1]||'Задание')
-     :['branch','shared'].includes(task.type)?taskLabel(task):task.type==='move'?'Маршрут':task.activityId===PAINT_ACTIVITY_ID?taskLabel(task):task.activityId===READING_ACTIVITY_ID?'Читать книгу':task.activityId===MUSIC_DANCE_ACTIVITY_ID?'Танцевать':task.activityId===MUSIC_ACTIVITY_ID?'Слушать музыку':'Задание';
-   const state=document.createElement('small');state.className='queue-item-status';
-   state.dataset.state='blocked';
-   state.textContent='Отложено · '+blockedActionMessage(task.blockedReason);
-   label.append(title,state);
-   const retry=document.createElement('button');retry.type='button';retry.textContent='Повторить';
-   retry.setAttribute('aria-label','Повторить отложенное: '+title.textContent);
-   retry.addEventListener('click',()=>{
-     if(['social','conversation','branch'].includes(task.type)&&socialCommandBlockedByWork(game,id,task)){
-       toast('Общение недоступно: участник на работе или в дороге');return;
-     }
-     const result=retryBlockedAction(game.actionQueues,id,task.seq,game.minutes);
-     if(!result){toast('Очередь заполнена; убери ненужное задание');return;}
-     save(true);renderCasDetails(true);toast(row.name+': задание снова в очереди');
-   });
-   const remove=document.createElement('button');remove.type='button';
-   remove.textContent='Убрать';
-   remove.setAttribute('aria-label','Убрать отложенное: '+title.textContent);
-   remove.addEventListener('click',()=>{
-     if(removeBlockedAction(game.actionQueues,id,task.seq)){
-       save(true);renderCasDetails(true);
-     }
-   });
-   item.append(label,retry,remove);list.append(item);
- }
  const portfolio=document.createElement('div');portfolio.className='mind-painting-works';
  renderPaintingPortfolio(portfolio,currentActor,id,!blocked,()=>renderCasDetails(true));
- casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,extraOpportunities,actions,portfolio,list);
+ casDetails.replaceChildren(heading,job,extraLearnedReason,extraLearnedInterests,extraAspirationCards,extraTaskDetails,extraBiography,extraOpportunities,actions,portfolio);
 }
 function updateResidentPicker(){
  const rows=residentRoster(game,hudResidentId);
@@ -3192,13 +2995,13 @@ function chooseHudResident(id,{focus=true}={}){
  if(!residentIdsForSimulation(game).includes(id)||dialogueNeedsDecision(game))return false;
  careerPhone.close({focus:false});setHomeOpen(false);setViewOpen(false);
  if(HOUSEHOLD_IDS.includes(id))selectResident(game,id);
- hudResidentId=id;casDetailsClosedId=null;
+ hudResidentId=id;casDetailsOpenId=null;queueVisible=false;
  mindInspectResident=game.selectedSim;
  if(focus){residentDoubleTap.clear();focusSelectedCamera(id);}
  closeInsightPanel();
  conversationTopicPicker=false;sharedPicker=false;branchPicker=false;
  socialMenuCategory=null;socialContextVisible=false;socialAnchor=null;
- select(null);closeMindPanel();queueInspectResident=game.selectedSim;
+ select(null);closeMindPanel();queueInspectResident=activeHudResident();
  updateResidentPicker();
  renderSocialContext();renderConversationPanel();renderSharedPanel();
  renderBranchPanel();renderSocialMenu();renderQueuePanel();
@@ -5256,8 +5059,8 @@ function boot() {
         casFigures.set(id,node);
         const tag=document.createElement('button');tag.type='button';tag.className='cas-scene-tag';
         tag.textContent=residentDisplayName(game,id);
-        tag.setAttribute('aria-label','Выбрать '+tag.textContent+' в 3D-сцене');
-        tag.addEventListener('click',()=>chooseHudResident(id));
+        tag.setAttribute('aria-label','Взаимодействовать с '+tag.textContent+' в 3D-сцене');
+        tag.addEventListener('click',()=>{if(activeHudResident()===id)return;openRelationshipCard(id);});
         casSceneTags.append(tag);casTags.set(id,tag);
       }
       const actor=getActor(game,id);
@@ -5505,9 +5308,9 @@ function boot() {
     if(residentUnavailableForHome(game,residentId))return 'персонаж на работе или возвращается';
     const actor=getActor(game,residentId);
     if(actor?.action)return 'завершается текущее действие';
-    if(sofaStates[residentId].progress>0||bedStates[residentId].progress>0||
+    if(HOUSEHOLD_IDS.includes(residentId)&&(sofaStates[residentId].progress>0||bedStates[residentId].progress>0||
        showerStates[residentId].active||toiletStates[residentId].active||
-       fridgeLeaving[residentId])return 'завершается анимация выхода из предмета';
+       fridgeLeaving[residentId]))return 'завершается анимация выхода из предмета';
     if(task.targetId){
       if(residentUnavailableForHome(game,task.targetId))
         return 'собеседник на работе или возвращается';
@@ -9538,7 +9341,7 @@ function boot() {
     const far=camera.camera.screenToWorld(x,y,camera.camera.farClip);
     const residents=[];
     for(const id of HOUSEHOLD_IDS){
-      if(id===game.selectedSim||!reactionRigs[id]||showerStates[id]?.active||
+      if(id===activeHudResident()||!reactionRigs[id]||showerStates[id]?.active||
         toiletStates[id]?.active||!workPresenceView(residentWorkPhase(game,id)).hitTestable)continue;
       const p=reactionRigs[id].avatar?.getPosition();
       if(!p)continue;
@@ -9547,6 +9350,11 @@ function boot() {
         min:{x:p.x-half,y:p.y-.06,z:p.z-half},
         max:{x:p.x+half,y:p.y+2.26,z:p.z+half}
       }});
+    }
+    for(const [id,node] of casFigures){
+      if(id===activeHudResident()||!node.enabled||!workPresenceView(residentWorkPhase(game,id)).hitTestable)continue;
+      const p=node.getPosition(),half=.43;
+      residents.push({kind:'resident',id,bounds:{min:{x:p.x-half,y:p.y-.06,z:p.z-half},max:{x:p.x+half,y:p.y+2.26,z:p.z+half}}});
     }
     // The movable coffee table must block object rays at its *new* position.
     const blockers=game.world.furniture.instances
@@ -9766,7 +9574,10 @@ function boot() {
     // Never run this on pointerdown/swipe or while a required modal is open.
     if(hadOptionalMenu){closeSocialContext();select(null);}
     if(target)confirmWorldTap(pos);
-    if(target?.kind==='resident')openSocialContext(pos);
+    if(target?.kind==='resident'){
+      if(HOUSEHOLD_IDS.includes(activeHudResident())&&HOUSEHOLD_IDS.includes(target.id))openSocialContext(pos);
+      else openRelationshipCard(target.id);
+    }
     else if(target?.kind==='artwork'){
       closeSocialContext();select(null);
       mindInspectResident=target.work.ownerId;renderMindIdentity();

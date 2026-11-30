@@ -2708,17 +2708,12 @@ button.time-card:active {transform:translateY(1px);}
 .cas-scene-tag[hidden]{display:none!important}
 .cas-scene-tag:focus-visible,.cas-detail-actions button:focus-visible{outline:3px solid #2b745a;outline-offset:2px}
 .app-shell[data-build-mode="true"] .cas-resident-details,.app-shell[data-furnish-mode="true"] .cas-resident-details{display:none!important}
-.app-shell[data-cas-extra-selected="true"] .social-bar,.app-shell[data-cas-extra-selected="true"] .social-context,.app-shell[data-cas-extra-selected="true"] .social-menu{display:none!important}
+.app-shell[data-cas-extra-selected="true"] .social-bar,.app-shell[data-cas-extra-selected="true"] .social-context{display:none!important}
 @media(max-width:370px){.cas-resident-details{bottom:calc(203px + env(safe-area-inset-bottom));max-height:32dvh}#dashboard[data-residents="4"] .resident-switch button{font-size:10px}}
 @media(max-height:560px){.cas-resident-details{left:max(8px,env(safe-area-inset-left));right:auto;bottom:calc(108px + env(safe-area-inset-bottom));width:min(315px,50vw);max-height:50dvh}}
 
 /* A third/fourth resident must never silently inherit the old two-rig action panels. */
-.app-shell[data-cas-extra-selected="true"] #action-sheet,
-.app-shell[data-cas-extra-selected="true"] #queue-toggle,
-.app-shell[data-cas-extra-selected="true"] #plan-peek,
-.app-shell[data-cas-extra-selected="true"] .social-bar,
-.app-shell[data-cas-extra-selected="true"] .social-context,
-.app-shell[data-cas-extra-selected="true"] .social-menu{display:none!important}
+.app-shell[data-cas-extra-selected="true"] .social-menu:not([data-social-category="relationships"]){display:none!important}
 
 /* QSK-08: fingertip-friendly, compact queue feedback above the real HUD.
  * The world stays visible; only the inside of this opt-in panel scrolls. */
@@ -2961,3 +2956,6 @@ button.time-card:active {transform:translateY(1px);}
 .cas-startup-recovery p{font-size:12px;line-height:1.35;overflow-wrap:anywhere;max-height:76px;overflow-y:auto;margin:0;color:#815333}
 .loading .cas-startup-recovery .startup-retry{box-sizing:border-box;width:100%;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-height:500px){.loading.cas-startup-failed{justify-content:flex-start}.loading.cas-startup-failed .loading-mark{display:none}}
+
+.queue-resident-tabs{flex-wrap:wrap}
+.queue-resident-tabs button{min-width:0;flex:1 1 40%}

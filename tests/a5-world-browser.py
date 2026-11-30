@@ -51,7 +51,24 @@ async def main():
     assert next(r for r in actual if r['id']==id)['recipe']==profile['appearance']
     await budget(page,str(i+3)+'-residents-admitted')
     await page.locator('#pick-'+id).tap();await page.screenshot(path=str(out/('admitted-'+id+'.png')))
-    await page.locator('#cas-details-close').tap();await page.locator('#cas-resident-details').wait_for(state='hidden');await page.wait_for_timeout(500);assert await page.locator('#cas-resident-details').is_hidden();await page.locator('#mind-toggle').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
+    assert await page.locator('#cas-resident-details').is_hidden()
+    await page.locator('#mind-toggle').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
+    await page.locator('#cas-details-close').tap();await page.locator('#cas-resident-details').wait_for(state='hidden');await page.wait_for_timeout(500);assert await page.locator('#cas-resident-details').is_hidden()
+    await page.locator('#plan-peek').tap();await page.locator('#queue-panel').wait_for(state='visible')
+    assert await page.locator('#queue-'+id).get_attribute('aria-pressed')=='true'
+    await page.locator('#queue-close').tap()
+    if not await page.locator('#hotspots').is_visible(): await page.locator('#item-labels-btn').evaluate("e=>e.click()")
+    marker=page.locator('#hotspots button[data-action-id="bed"]').first
+    await marker.evaluate("e=>e.click()")
+    await page.locator('#action-sheet').wait_for(state='visible')
+    assert profile['identity']['firstName'] in await page.locator('#action-recipient').inner_text()
+    before=await page.evaluate("()=>__A5World.snapshot().actionQueues.byResident")
+    await page.locator('#action-button').tap()
+    after=await page.evaluate("()=>__A5World.snapshot().actionQueues.byResident")
+    assert len(after[id])==len(before[id])+1 and after[id][-1]['actionId']=='bed'
+    assert all(before[k]==after[k] for k in before if k!=id)
+    await page.locator('#plan-peek').tap();await page.locator('#queue-items button').first.tap();await page.locator('#queue-close').tap()
+    assert await page.locator('#cas-resident-details').is_hidden()
     assert await page.locator('#dashboard .resident-switch button').count()==i+3
    await editor(page);assert await page.locator('#cas-admit-'+seed['ids'][2]).is_disabled()
    snapshot=await page.evaluate("()=>__A5World.snapshot()")
@@ -188,7 +205,9 @@ async def main():
      await page.wait_for_function("(x)=>{const r=window.__A5World?.stats().find(r=>r.id===x.id),p=window.__A5World?.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=150000)
     await page.screenshot(path=str(out/('world-motion-care-'+kind+'.png')))
     await page.locator('#pick-'+m['dancer']).tap()
-    await page.locator('#cas-resident-details').get_by_role('button',name='Прервать · доступно',exact=True).tap()
+    await page.locator('#plan-peek').tap()
+    await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
+    await page.locator('#queue-close').tap()
     await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
     if kind!='bed':
      assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
