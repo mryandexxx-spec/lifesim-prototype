@@ -8,7 +8,6 @@ import {refreshMind} from './psychology.js';
 const LIMIT=32,CHANGE_COOLDOWN=7*1440,TALK_COOLDOWN=60,MAX_TIME=10000000;
 const validTime=n=>Number.isFinite(n)&&n>=0&&n<=MAX_TIME;
 const record=x=>x&&typeof x==='object'&&!Array.isArray(x);
-const ids=['alex','mira'];
 const actor=(root,id)=>{
  if(id==='mira')return root?.otherSim;if(id==='alex')return root;
  const p=root?.population,home=p?.linksByResident?.alex?.dwellingId;

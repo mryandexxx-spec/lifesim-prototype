@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {newHousehold} from '../src/household.js';
 import {CONTEXT_DIALOGUE_ACTS,dialogueContextFacts} from '../src/dialogue-context.js';
 import {CONVERSATION_TOPICS,conversationActor} from '../src/conversation-engine.js';
@@ -57,4 +58,12 @@ test('LS06C3 shared reply follows actual outcome, not assumed liking or successf
  assert.match(sharedDialogueReply('gift.refused',null),/не хочу/);
  assert.match(sharedDialogueReply('leisure.refused',{needs:{energy:10}}),/отдохнуть/);
  assert.equal(sharedDialogueReply('introduced',null),null);
+});
+
+test('LS06C3 CAS picker uses the complete topic catalogue and native queue admission',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const picker=source.slice(source.indexOf('function appendAddressedTopicPicker('),source.indexOf('function renderCasDetails('));
+ assert.match(picker,/Object\.entries\(CONVERSATION_TOPICS\)/);
+ assert.match(picker,/queueAddressedConversation\(game,id,peer\.value,topic\.value\)/);
+ assert.doesNotMatch(picker,/if\(key==='sports'\)continue/);
 });

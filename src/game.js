@@ -2688,7 +2688,6 @@ function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
  const topic=document.createElement('select');topic.className='cas-peer-select';
  topic.setAttribute('aria-label','Тема беседы');
  for(const [key,value] of Object.entries(CONVERSATION_TOPICS)){
-   if(key==='sports')continue;
    const opt=document.createElement('option');opt.value=key;opt.textContent=value.label;topic.append(opt);
  }
  const button=conversationButton('В очередь · беседа',()=>{
