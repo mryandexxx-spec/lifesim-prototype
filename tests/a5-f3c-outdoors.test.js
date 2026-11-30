@@ -82,3 +82,17 @@ test('CAS garden autonomous water shares bounded opportunity and survives v1 wit
  assert.equal(a.skills.xpById.gardening,undefined);
  assert.equal(r.gardenRoutine.householdCount,1);
 });
+
+import {preemptAutomaticForManual} from '../src/household.js';
+test('CAS manual plot claim preempts an additional automatic gardener only after accepted FIFO',()=>{
+ const {r,target}=place('garden.herb.mint'),a=getActor(r,id);
+ const goal=gardenApproach(r.world,target,a.position).goal;
+ a.position={...goal};a.action={id:'garden',phase:'using',automatic:true,elapsed:1,targetInstanceId:target,
+   gardenActionId:'water',gardenGoal:{...goal},gardenPlantedAt:r.world.outdoors.gardens[target].plantedAt};
+ assert.equal(playerMayClaimGarden(r,'alex',target,'water'),true);
+ assert.ok(enqueueAction(r.actionQueues,'alex',{type:'garden',instanceId:target,actionId:'water'}));
+ const receipt=preemptAutomaticForManual(r,id);
+ assert.equal(receipt.objectId,'garden');assert.equal(a.action,null);
+ assert.equal(r.world.outdoors.gardens[target].lastWateredAt,null);
+ assert.equal(r.actionQueues.byResident.alex.length,1);
+});
