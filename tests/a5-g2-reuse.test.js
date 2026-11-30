@@ -93,3 +93,17 @@ test('F2 special motions reuse legacy controllers with explicit semantic joints,
  const before=JSON.stringify(root);assert.equal(a5WorldMotion(root,id,actor).special.kind,'reading');assert.equal(JSON.stringify(root),before);
  actor.action={id:'swim',stage:'swimming',poolId:'missing'};assert.equal(a5WorldMotion(root,id,actor),null);
 });
+
+
+import {kitchenMotionFrame} from '../src/a5-kitchen-motion.mjs';
+test('F2 kitchen visual phases bind to installed targets and never mutate native state',()=>{
+ const world={furniture:{instances:[{instanceId:'shop-prep-901',prefabId:'prep',x:9.2,z:1.5,yaw:90,location:'home'},{instanceId:'shop-stove-902',prefabId:'stove',x:11.3,z:1.5,yaw:0,location:'home'},{instanceId:'shop-sink-903',prefabId:'sink',x:13,z:1.5,yaw:0,location:'home'}]},outdoors:{features:[{instanceId:'out-1',itemId:'garden.grill',x:19,z:8,yaw:0}]}};
+ const actor={position:{x:8.2,z:1.5},action:{id:'cook',phase:'using',elapsed:2,cookStage:'preparing',prepInstanceId:'shop-prep-901',targetInstanceId:'shop-stove-902'}};
+ const before=JSON.stringify({world,actor}),prep=kitchenMotionFrame(world,actor);assert.equal(prep.kind,'prep');assert.equal(prep.frame.targetId,'shop-prep-901');assert.equal(JSON.stringify({world,actor}),before);
+ actor.action.cookStage='cooking';assert.equal(kitchenMotionFrame(world,actor).kind,'cook');
+ actor.action={id:'wash',phase:'using',elapsed:2,targetInstanceId:'shop-sink-903'};assert.equal(kitchenMotionFrame(world,actor).kind,'wash');
+ actor.action={id:'grill',phase:'using',elapsed:2,grillStage:'cooking',targetInstanceId:'out-1'};assert.equal(kitchenMotionFrame(world,actor).kind,'grill');
+ actor.action.targetInstanceId='missing';assert.equal(kitchenMotionFrame(world,actor),null);
+ actor.action={id:'cook',phase:'walking',cookStage:'toPrep',elapsed:0};assert.equal(kitchenMotionFrame(world,actor),null);
+ const source=read('src/a5-kitchen-motion.mjs');assert.match(source,/solveTwoBoneTargets\(/);assert.match(read('src/game.js'),/alexFridge\|\|miraFridge\|\|extraFridge\?\.frame/);
+});
