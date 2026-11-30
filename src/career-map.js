@@ -1,4 +1,4 @@
-/** Q5: read-only canonical career graph for both household residents.
+/** Q5: read-only canonical career graph for all current household residents.
  * Rank indices are 0..4 (shared) and 5..7 per track. Never persist map state.
  */
 import {careerDefinition} from './career-catalog.js';
@@ -10,11 +10,13 @@ import {currentSkillLevel} from './skills-engine.js';
 import {HOBBY_SKILLS} from './hobby-reading.js';
 import {workScenario} from './career-incidents.js';
 
-const IDS=['alex','mira'];
+import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+
+const NAMES={alex:'Алекс',mira:'Мира'};
 const STATUS=Object.freeze({passed:'Пройдено',current:'Текущая должность',
   available:'Доступно',locked:'Закрыто'});
 const whole=n=>Number.isFinite(n)?Math.max(0,Math.round(n)):0;
-const actorFor=(root,id)=>id==='mira'?root?.otherSim:root;
+const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:savedAdditionalActor(root,id);
 
 function ruleOf(careerId,rank,track){
   if(rank.index===0)return null;
@@ -83,7 +85,9 @@ function buildNode(root,id,career,contract,branch,readiness,rank,track=null){
       'Условия должности. Текущие показатели справочно; смены и доказательства засчитываются только на соответствующей ступени.'};
 }
 export function careerMapView(root,residentId){
-  if(!IDS.includes(residentId))return null;
+  if(!root||!residentIdsForSimulation(root).includes(residentId)||!actorFor(root,residentId))return null;
+  const residentName=Object.hasOwn(NAMES,residentId)?NAMES[residentId]:root.population?.residentsById?.[residentId]?.identity?.firstName;
+  if(typeof residentName!=='string'||!residentName.trim())return null;
   const contract=root?.careerSystem?.byResident?.[residentId];
   const career=careerDefinition(contract?.careerId);
   if(!contract||!career||!Number.isInteger(contract.level)||
@@ -101,7 +105,7 @@ export function careerMapView(root,residentId){
       nodes:ranks.map(rank=>buildNode(root,residentId,career,contract,
         branch,readiness,rank,track))};
   }).filter(Boolean);
-  return {residentId,careerId:career.id,careerTitle:career.title,
+  return {residentId,residentName,careerId:career.id,careerTitle:career.title,
     currentLevel:contract.level+1,selectedTrackId:branch?.selected?.id||null,
     common,tracks,all:[...common,...tracks.flatMap(t=>t.nodes)],
     goals:professionalGoalsView(root,residentId)?.goals||[]};
