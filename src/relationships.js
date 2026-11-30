@@ -19,7 +19,7 @@ import {proposeAutonomousSocial,AUTONOMOUS_FRIEND_BRANCHES,autonomousLeisureToke
 import {moodActionPolicy} from './mood-action-policy.js';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,evaluateLeisure} from './gifts-leisure.js';
 import {newPerspective,restorePerspective,applySocialPerspective,getPerspective} from './social-perspective.js';
-import {createConversation,restoreConversation,chooseConversationTurn,continueConversation,conversationOutcome} from './conversation-engine.js';
+import {createConversation,restoreConversation,chooseConversationTurn,continueConversation,conversationOutcome,dialogueSemanticId} from './conversation-engine.js';
 import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSession} from './gifts-leisure.js';
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
@@ -323,11 +323,11 @@ function completeSocial(root,conversationScore=null){
   if(completed&&s.conversation){
     // No premature discovery from a started, abandoned or merely queued talk.
     for(const turn of s.conversation.turns||[]){
-      const tag=CONVERSATION_DISCOVERY_TAGS[turn.id];
+      const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,completed,
         s.initiator,s.partner,get(root,s.partner).personality,tag);
-      if(cueFromAnswer(turn.id,turn.accepted))learnSocialCue(root.socialGraph,completed,
-        s.initiator,s.partner,turn.id,turn.accepted);
+      if(cueFromAnswer(semantic,turn.accepted))learnSocialCue(root.socialGraph,completed,
+        s.initiator,s.partner,semantic,turn.accepted);
     }
   }
   // Legacy one-button actions only show a response after their effects finish.

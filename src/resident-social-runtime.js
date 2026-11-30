@@ -16,7 +16,7 @@ import {creditCompletedSocialNeed} from './social-need.js';
 import {recordSocialTaskOutcome} from './recurring-tasks.js';
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
-import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS} from './conversation-engine.js';
+import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId} from './conversation-engine.js';
 import {learnSocialPreference,learnSocialCue} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
 import {cueFromAnswer} from './social-boundaries.js';
@@ -301,9 +301,9 @@ function settleAddressedSocial(root,s,outcome){
     recordSocialTaskOutcome(root,receipt);
     creditCompletedSocialNeed(allActors(root),receipt);
     if(s.conversation)for(const turn of s.conversation.turns){
-      const tag=CONVERSATION_DISCOVERY_TAGS[turn.id];
+      const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,tag);
-      if(cueFromAnswer(turn.id,turn.accepted))learnSocialCue(root.socialGraph,receipt,s.initiator,s.partner,turn.id,turn.accepted);
+      if(cueFromAnswer(semantic,turn.accepted))learnSocialCue(root.socialGraph,receipt,s.initiator,s.partner,semantic,turn.accepted);
     }
     for(const [id,person] of [[s.initiator,a],[s.partner,b]]){
       const memory={id:outcome.accepted?
