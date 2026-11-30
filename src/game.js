@@ -743,7 +743,7 @@ function scheduleCommand(command,residentId=game.selectedSim){
   onManualCommandQueued(preemptAutomaticForManual(game,residentId));
   // If the player claims a plot currently used autonomously by the OTHER
   // resident, the automatic task yields after (never before) successful enqueue.
-  if(command.type==='garden')for(const otherId of HOUSEHOLD_IDS){
+  if(command.type==='garden')for(const otherId of residentIdsForSimulation(game)){
     const other=getActor(game,otherId);
     if(other?.action?.id==='garden'&&other.action.automatic===true&&
       other.action.targetInstanceId===command.instanceId)

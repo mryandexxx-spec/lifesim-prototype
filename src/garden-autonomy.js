@@ -3,7 +3,7 @@
  * Never uses wall-clock time, DOM, PlayCanvas or Math.random.
  */
 import {deriveAxes,preferenceAffinity} from './trait-catalog.js';
-import {gardenView,gardenApproach,gardenActionAllowed,gardenRequestStillValid,GARDEN_DURATION} from './gardening.js';
+import {gardenResident,gardenHouseholdActors,gardenView,gardenApproach,gardenActionAllowed,gardenRequestStillValid,GARDEN_DURATION} from './gardening.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
 import {residentUnavailableForHome} from './career-work.js';
@@ -20,20 +20,21 @@ const IDS=['alex','mira'];
 const MAX_MINUTES=10000000;
 const validTime=(x,now)=>Number.isFinite(x)&&x>=0&&x<=now&&x<=MAX_MINUTES;
 const integer=(x,min,max)=>Number.isInteger(x)&&x>=min&&x<=max?x:null;
-const actor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:null;
+const actor=gardenResident;
+const residentIds=root=>[...new Set([...IDS,...gardenHouseholdActors(root).map(([id])=>id)])];
 const day=minutes=>Math.floor(minutes/1440);
 const validAt=(x,now)=>validTime(x,now)?x:null;
 const blankResident=now=>({lastSlot:-1,nextAt:now,lastAutoAt:null,count:0});
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 
 /** Optional root-v1 field. Unknown/malicious history is discarded, not trusted. */
-export function restoreGardenRoutine(raw,now=480){
+export function restoreGardenRoutine(raw,now=480,ids=IDS){
   const time=validTime(now,MAX_MINUTES)?now:480;
   const dayIndex=day(time),slot=Math.floor(time/GARDEN_AUTO_POLICY.considerMinutes);
   const safe=raw?.schema===1&&typeof raw==='object'&&!Array.isArray(raw);
   const sameDay=safe&&raw.dayIndex===dayIndex;
   const byResident={};
-  for(const id of IDS){
+  for(const id of [...new Set([...IDS,...ids.filter(id=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id))])]){
     const r=safe?raw.byResident?.[id]:null;
     const item=blankResident(time);
     if(r&&typeof r==='object'&&!Array.isArray(r)){
@@ -53,8 +54,9 @@ export function restoreGardenRoutine(raw,now=480){
 
 function routineFor(root){
   const current=root.gardenRoutine;
-  if(!current||current.schema!==1||current.dayIndex!==day(root.minutes))
-    root.gardenRoutine=restoreGardenRoutine(current,root.minutes);
+  const ids=residentIds(root);
+  if(!current||current.schema!==1||current.dayIndex!==day(root.minutes)||ids.some(id=>!current.byResident?.[id])||Object.keys(current.byResident||{}).some(id=>!ids.includes(id)))
+    root.gardenRoutine=restoreGardenRoutine(current,root.minutes,ids);
   return root.gardenRoutine;
 }
 
@@ -63,7 +65,7 @@ export function autonomousGardenEligible(root,id){
   const a=actor(root,id),now=root?.minutes;
   if(!a||!Number.isFinite(now)||now<0||now>MAX_MINUTES||
     root.paused||!root.autonomy?.enabled||a.autonomy?.nextAt>now||
-    a.action||root.socialAction||
+    a.action||root.socialAction||root.phoneCalls?.active||[root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id)||
     residentUnavailableForHome(root,id)||
     (root.actionQueues?.byResident?.[id]||[]).length)return false;
   if(a.workRecovery?.until>now)return false;
@@ -118,7 +120,7 @@ export function autonomousGardenQuota(root,id){
  */
 export function considerAutonomousGarden(root,id){
   const now=root?.minutes;
-  if(!IDS.includes(id)||!Number.isFinite(now)||now<0||now>MAX_MINUTES||
+  if(!actor(root,id)||!Number.isFinite(now)||now<0||now>MAX_MINUTES||
     !root?.gardenRoutine)return null;
   const r=routineFor(root),entry=r.byResident[id],P=GARDEN_AUTO_POLICY;
   const slot=Math.floor(now/P.considerMinutes);
@@ -161,7 +163,7 @@ export function considerAutonomousGarden(root,id){
 
 /** Commit exactly when the existing executor accepted a genuine automatic action. */
 export function noteAutonomousGardenStart(root,id,instanceId){
-  if(!IDS.includes(id)||!root||!instanceId)return false;
+  if(!root||!actor(root,id)||!instanceId)return false;
   const r=routineFor(root),entry=r.byResident[id];
   if(!entry||!autonomousGardenQuota(root,id))return false;
   const a=actor(root,id);
@@ -185,7 +187,7 @@ export function playerMayClaimGarden(root,residentId,instanceId,actionId){
   if(Object.values(root?.actionQueues?.byResident||{}).some(queue=>
     Array.isArray(queue)&&queue.some(cmd=>
       cmd.type==='garden'&&cmd.instanceId===instanceId)))return false;
-  const sessions=[root,root?.otherSim].filter(a=>
+  const sessions=gardenHouseholdActors(root).map(([,a])=>a).filter(a=>
     a?.action?.id==='garden'&&a.action.targetInstanceId===instanceId);
   return sessions.length>0&&sessions.every(a=>a.action.automatic===true);
 }
