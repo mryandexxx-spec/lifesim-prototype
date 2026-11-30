@@ -3223,7 +3223,7 @@ const careerPhone=createCareerPhoneUI({
   },
   onWatchSportsMatch:(who,tvId)=>{
     const opportunity=sportsWatchOpportunity(game);
-    if(game.selectedSim!==who||!opportunity||opportunity.tvId!==tvId||
+    if(activeHudResident()!==who||!opportunity||opportunity.tvId!==tvId||
       residentUnavailableForHome(game,who)||dialogueNeedsDecision(game))
       return {ok:false,reason:'unavailable'};
     const queued=scheduleCommand({type:'object',actionId:'tv',targetInstanceId:tvId},who);
