@@ -176,7 +176,7 @@ test('F3c: Safari wires both independently routed citizens and protected two res
   assert.match(g,/pairedPlan\?\.places\?\.\[residentId\]/);
   assert.match(g,/if\(ready\)arriveSocial\(game\)/);
   assert.match(g,/const pairedTv=liveSharedTv\(game\),pairedHobby=livePairedHobby\(game\)/);
-  assert.match(g,/frame=tvScreenFrame\(\[game,game.otherSim\],item.instanceId,effectTime,/);
+  assert.match(g,/frame=tvScreenFrame\(residentIdsForSimulation\(game\)\.map\(id=>getActor\(game,id\)\),item.instanceId,effectTime,/);
   assert.match(g,/if\(jointTv\)/);
   assert.match(pages,/node --check src\/tv-together\.js/);
   assert.match(pages,/cp src\/tv-together\.js site\/src\//);
