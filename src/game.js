@@ -103,6 +103,7 @@ import {recordFinanceChange} from './finance-ledger.js';
 import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_CONTENT_ID,READING_BOOKS,READING_SKILL_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,canReadHobbyContent} from './hobby-reading.js';
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
+import {a5WorldMotion} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
   paintingSeedFromSession} from './painting.js';
@@ -5166,6 +5167,23 @@ function boot() {
   const reactionRigs={alex:alexRig,mira:miraRig};
   // CAS-01.7: two original low-cost scene stand-ins (not new rigs or actors).
   const casFigures=new Map(),casMaterials=[mat('#608b90'),mat('#ba8a70')];
+  const casCarryProps=new Map();
+  function syncCasCarry(id,anchor){
+    let prop=casCarryProps.get(id);
+    if(!prop&&!anchor)return;
+    if(!prop){
+      prop={book:box('CAS carried book '+id,0,0,0,.27,.055,.20,M.blue),
+        tray:cylinder('CAS carried plate '+id,0,0,0,.37,.025,.32,M.white),
+        food:ball('CAS carried food '+id,0,0,0,.23,.075,.18,M.yellow)};
+      casCarryProps.set(id,prop);
+    }
+    prop.book.enabled=anchor?.kind==='book';prop.tray.enabled=prop.food.enabled=anchor?.kind==='meal';
+    if(!anchor)return;
+    const width=Math.max(.18,Math.min(.46,anchor.span+.065));
+    prop.book.setPosition(anchor.x,anchor.y,anchor.z);prop.book.setLocalEulerAngles(0,anchor.yaw,0);prop.book.setLocalScale(width,.055,.20);
+    prop.tray.setPosition(anchor.x,anchor.y,anchor.z);prop.tray.setLocalEulerAngles(0,anchor.yaw,0);prop.tray.setLocalScale(width,.025,.32);
+    prop.food.setPosition(anchor.x,anchor.y+.065,anchor.z);
+  }
   let a5World=null,a5WorldLoading=false;
   const a5WorldEnabled=new URLSearchParams(location.search).get('cas')==='preview';
   // Bind the existing G2 contact controller to the actual reserved seat, not
@@ -5193,6 +5211,7 @@ function boot() {
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
       a5World?.remove(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
+      const props=casCarryProps.get(id);if(props)for(const part of Object.values(props))part.destroy();casCarryProps.delete(id);
     }
     ids.forEach((id,index)=>{
       let node=casFigures.get(id);
@@ -5208,6 +5227,7 @@ function boot() {
         tag.addEventListener('click',()=>chooseHudResident(id));
         casSceneTags.append(tag);casTags.set(id,tag);
       }
+      const actor=getActor(game,id),motion=a5WorldMotion(game,id,actor);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
       const pose=swimFrame||dryPose;
@@ -5217,14 +5237,15 @@ function boot() {
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
         const action=getActor(game,id)?.action;
-        const frame=action?.id==='music'?musicMovementFrame(action):null;
+        const frame=motion?.sway||(!a5World&&action?.id==='music'?musicMovementFrame(action):null);
         node.setLocalEulerAngles(swimFrame?.pitch||0,swimFrame?.yaw||frame?.spineTwist||0,frame?.torsoRoll||0);
       }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;
       if(a5World){
-        const actor=getActor(game,id),action=actor?.action||addressedTvVisualAction(id);
-        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,casSeatContact(action));
+        const action=actor?.action||addressedTvVisualAction(id);
+        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,casSeatContact(action),motion);
+        syncCasCarry(id,node.enabled?a5World.carryAnchor(id):null);
       }
     });
   }
