@@ -90,7 +90,7 @@ export function reconcileAdditionalSocialGraph(root){
   for(const id of ids.slice(2))setLifeStage(root.socialGraph,id,'adult');
   for(const edge of root.population.kinship||[])
     addFamilyLink(root.socialGraph,edge.fromId,edge.toId,edge.type);
-  root.socialGraph=restoreSocialGraph(root.socialGraph,ids);
+  root.socialGraph=restoreSocialGraph(root.socialGraph,ids,null,{now:root.minutes,allowed:ids});
 }
 
 /** ID-based peer picker for the later CAS-01.7 HUD.
