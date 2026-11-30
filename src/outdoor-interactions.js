@@ -31,8 +31,14 @@ export function outdoorBenchApproach(world,instanceId){
   return {x:Math.round((bench.x-Math.sin(angle)*front)*1000)/1000,
     z:Math.round((bench.z+Math.cos(angle)*front)*1000)/1000};
 }
+function presentBenchActors(root){
+  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
+  return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{}).
+    filter(([id,e])=>e?.id===id&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling).
+    map(([id,e])=>[id,e.actor])];
+}
 export function outdoorBenchBusy(root,instanceId){
-  return [root,root?.otherSim].some(actor=>
+  return presentBenchActors(root).some(([,actor])=>
     (actor?.action?.id==='bench'&&actor.action.targetInstanceId===instanceId)||
     (actor?.action?.id==='dining'&&actor.action.diningSeatInstanceId===instanceId))||
     Object.values(root?.actionQueues?.byResident||{}).some(tasks=>
@@ -41,9 +47,9 @@ export function outdoorBenchBusy(root,instanceId){
 }
 export function outdoorBenchAvailable(root,residentId,instanceId){
   if(!outdoorBench(root?.world,instanceId))return false;
-  const other=residentId==='alex'?root?.otherSim:root;
-  return !(other?.action?.id==='bench'&&other.action.targetInstanceId===instanceId) &&
-    !(other?.action?.id==='dining'&&other.action.diningSeatInstanceId===instanceId);
+  return presentBenchActors(root).every(([id,a])=>id===residentId||
+    !(a?.action?.id==='bench'&&a.action.targetInstanceId===instanceId)&&
+    !(a?.action?.id==='dining'&&a.action.diningSeatInstanceId===instanceId));
 }
 const ease=x=>{const p=Math.max(0,Math.min(1,x));return p*p*(3-2*p);};
 export function outdoorBenchPose(world,instanceId,progress){

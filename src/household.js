@@ -43,7 +43,7 @@ import {restorePopulation} from './resident-population.js';
 import {restoreCharacterLibrary} from './character-library.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
-  tickAdditionalResidents,optionalResidentHobbyEligible} from './resident-activity-runtime.js';
+  tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
   dispatchAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
@@ -658,8 +658,7 @@ export function furnitureAvailable(root,itemId,residentId='alex',targetInstanceI
       ['toFridge','taking'].includes(other.action.diningStage))||
       (other?.action?.id==='cook'&&
         ['toFridge','taking','toFridgeStore','storing'].includes(other.action.cookStage)))return false;
-    const occupied=[other?.action?.id==='seat'?other.action.targetInstanceId:null,
-      other?.action?.id==='dining'?other.action.diningSeatInstanceId:null].filter(Boolean);
+    const occupied=occupiedDiningSeats(root,residentId);
     return Boolean(chooseDiningSeat(root.world,getActor(root,residentId)?.position,
       item.instanceId,occupied));
   }
@@ -675,11 +674,10 @@ export function furnitureAvailable(root,itemId,residentId='alex',targetInstanceI
  * Explicit table commands still keep their exact target ID.
  */
 export function nearestAvailableDiningTable(root,residentId='alex'){
+  if(!HOUSEHOLD_IDS.includes(residentId))return additionalDiningPlan(root,residentId);
   const actor=getActor(root,residentId);
   if(!actor||!resolveActionFurniture(root?.world,'fridge'))return null;
-  const other=getActor(root,residentId==='alex'?'mira':'alex');
-  const taken=[other?.action?.id==='dining'?other.action.diningSeatInstanceId:null,
-    ['seat','bench'].includes(other?.action?.id)?other.action.targetInstanceId:null].filter(Boolean);
+  const taken=occupiedDiningSeats(root,residentId);
   const candidates=[
     ...(root.world?.furniture?.instances??[]).filter(t=>t.prefabId==='diningtable'&&t.location==='home'),
     ...(root.world?.outdoors?.features??[]).filter(t=>t.itemId==='garden.table')
@@ -746,10 +744,7 @@ export function chooseResidentAction(root,itemId,automatic=false,residentId='ale
   }
   if(itemId==='dining'){
     if(recipeId!==null&&!hasKitchenServing(root.kitchen,recipeId))return false;
-    const other=getActor(root,residentId==='alex'?'mira':'alex');
-    const taken=[other?.action?.id==='seat'?other.action.targetInstanceId:null,
-      other?.action?.id==='dining'?other.action.diningSeatInstanceId:null,
-      other?.action?.id==='bench'?other.action.targetInstanceId:null].filter(Boolean);
+    const taken=occupiedDiningSeats(root,residentId);
     diningSeat=chooseDiningSeat(root.world,resident.position,item.instanceId,taken);
     if(!diningSeat)return false;
   }

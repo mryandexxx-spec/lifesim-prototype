@@ -5,9 +5,11 @@ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('A5 G2 transport reuses native action, actual furniture and existing shared controller',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs'\)/);
- assert.match(s,/action\?\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)&&action\.targetInstanceId\?makeSofaSeat\(action\.targetInstanceId\):null/);
+ assert.match(s,/action\?\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)\?action\.targetInstanceId:null/);
+ assert.match(s,/diningStage==='eating'\?action\.diningSeatInstanceId:null/);
+ assert.match(s,/makeSofaSeat\(seatId\)/);
  assert.match(s,/a5World\.update\(id,node,pose,getActor\(game,id\)/);
- assert.match(s,/targetId:action\.targetInstanceId,elapsed:action\.elapsed,duration:ACTIONS\[action\.id\]\?\.duration/);
+ assert.match(s,/targetId:seatId,elapsed:action\.elapsed,duration:ACTIONS\[action\.id\]\?\.duration/);
  const controller=read('src/meshy-seat-runtime.js');
  assert.match(controller,/footIK=true,footPlant=false,groundedTargets=null/);
  assert.match(controller,/groundedTargets\?groundedTargets\(\{seat,scale\}\):seatGroundedAnkleTargets/);

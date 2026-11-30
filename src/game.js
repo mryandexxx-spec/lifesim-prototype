@@ -2681,6 +2681,14 @@ function renderCasDetails(force=false){
  recipePicker('Готовить на гриле',GRILL_RECIPES,
    recipeId=>canGrillRecipe(game.kitchen,recipeId,cookingLevel),
    recipeId=>scheduleCommand({type:'grill',instanceId:grill?.instanceId,recipeId},id),Boolean(grill));
+ const mealPicker=document.createElement('select');mealPicker.className='cas-peer-select';mealPicker.setAttribute('aria-label','Выбор блюда для обеда');
+ for(const meal of [{recipeId:'',label:'Любое доступное блюдо'},...preparedKitchenMeals(game.kitchen)]){
+   const opt=document.createElement('option');opt.value=meal.recipeId;opt.textContent=meal.label;mealPicker.append(opt);
+ }
+ actions.append(mealPicker);
+ add('Поесть за столом',()=>{if(scheduleCommand({type:'object',actionId:'dining',autoTable:true,
+   ...(mealPicker.value?{recipeId:mealPicker.value}:{})},id))renderCasDetails(true);},
+   blocked||!nearestAvailableDiningTable(game,id),blocked?unavailableReason:'Нужен доступный стол и стул');
  for(const [label,speech] of [['Причесаться у зеркала',false],['Репетировать речь',true]])
    add(label,()=>{
      if(scheduleCommand({type:'object',actionId:'mirror',...(speech?{mirrorPractice:true}:{})},id))
@@ -4816,12 +4824,15 @@ function boot() {
     legPivot:miraLegPivot,armPivot:miraArmPivot,snack:miraSnack,book:miraBook,
     selected:miraSelected}=miraRig;
   // F4F: simple original tableware, visible only for a verified seated meal.
-  const diningDishes=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
-    const plate=cylinder('F4F plate '+id,0,.79,0,.34,.024,.34,M.white);
-    const food=ball('F4F meal '+id,0,.84,0,.23,.075,.18,M.yellow);
-    plate.enabled=false;food.enabled=false;
-    return [id,{plate,food}];
-  }));
+  const diningDishes=Object.create(null);
+  function diningDish(id){
+    if(!diningDishes[id]){
+      const plate=cylinder('F4F plate '+id,0,.79,0,.34,.024,.34,M.white);
+      const food=ball('F4F meal '+id,0,.84,0,.23,.075,.18,M.yellow);
+      plate.enabled=false;food.enabled=false;diningDishes[id]={plate,food};
+    }
+    return diningDishes[id];
+  }
   // Shared world-space carry presentation works with both character skins.
   const cookedCarry=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
     const tray=cylinder('F4G.2 tray '+id,0,0,0,.37,.045,.30,M.white);
@@ -4872,8 +4883,10 @@ function boot() {
       tag.hidden=!node.enabled;
       if(a5World){
         const actor=getActor(game,id),action=actor?.action;
-        const seat=action?.phase==='using'&&['sofa','seat'].includes(action.id)&&action.targetInstanceId?makeSofaSeat(action.targetInstanceId):null;
-        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,seat?{seat,targetId:action.targetInstanceId,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null);
+        const diningSeat=action?.phase==='using'&&action.id==='dining'&&action.diningStage==='eating'?action.diningSeatInstanceId:null;
+        const seatId=diningSeat||(action?.phase==='using'&&['sofa','seat'].includes(action.id)?action.targetInstanceId:null);
+        const seat=seatId?(diningSeat?.startsWith('out-')?outdoorBenchSurface(game.world,seatId):makeSofaSeat(seatId)):null;
+        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,seat?{seat,targetId:seatId,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null);
       }
     });
   }
@@ -10567,11 +10580,15 @@ function boot() {
     }
     // Plates and their portions track the chosen purchased table and real seat.
     // Cancellation, completion, storage or removal hides them immediately.
-    for(const id of HOUSEHOLD_IDS){
+    for(const id of Object.keys(diningDishes))if(!residentIdsForSimulation(game).includes(id)){
+      diningDishes[id].plate.destroy();diningDishes[id].food.destroy();delete diningDishes[id];
+    }
+    for(const id of residentIdsForSimulation(game)){
       const a=getActor(game,id)?.action;
       const pos=a?.id==='dining'&&a.phase==='using'&&a.diningStage==='eating'
         ?diningPlatePosition(game.world,a.targetInstanceId,a.diningSeatInstanceId):null;
-      const dish=diningDishes[id];
+      if(!pos&&!diningDishes[id])continue;
+      const dish=diningDish(id);
       dish.plate.enabled=Boolean(pos);dish.food.enabled=Boolean(pos);
       if(pos){
         const table=game.world.furniture.instances.find(i=>i.instanceId===a.targetInstanceId);
