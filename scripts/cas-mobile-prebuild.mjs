@@ -63,8 +63,8 @@ for(const sex of ['male','female']){
   index.prebuilt[keyFor(sex,outfit,axes)]=path;
   report.prebuilt.push({sex,outfit,axes,path,existing:!!exact,bytes:exact?get(path).length:actual.byteLength});
  }
- const m=json('runtime/'+sex+'-g2-motion.json'),raw=get('runtime/'+sex+'-g2-motion.bin');
- const bank={meta:m,tracks:m.tracks.map(t=>({...t,channels:t.channels.map(c=>({...c,outputData:{data:new Float32Array(raw.buffer.slice(raw.byteOffset+c.output.offset,raw.byteOffset+c.output.offset+c.output.count*4))}}))}))};
+ const motionMeta=json('runtime/'+sex+'-g2-motion.json'),raw=get('runtime/'+sex+'-g2-motion.bin');
+ const bank={meta:motionMeta,tracks:motionMeta.tracks.map(t=>({...t,channels:t.channels.map(c=>({...c,outputData:{data:new Float32Array(raw.buffer.slice(raw.byteOffset+c.output.offset,raw.byteOffset+c.output.offset+c.output.count*4))}}))}))};
  const contact=json('runtime/'+sex+'-g2-seat.json').contact;
  for(const outfit of outfits[sex]){
   const referenceBody=index.prebuilt[keyFor(sex,outfit,reference)],r=get(referenceBody);
