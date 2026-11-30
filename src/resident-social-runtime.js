@@ -29,6 +29,8 @@ import {NEED_DECAY_PER_MINUTE} from './need-balance.js';
 import {planPairedHobby,validPairedHobbyPlan,liveAddressedPairedHobby,creditPairedHobbyMinutes} from './paired-hobby.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
+import {observeAddressedSportsWatch} from './sports-shared-watch.js';
+import {sportsWatchOpportunity} from './sports-tv.js';
 import {sportsConversationReady,recordSportsDiscussion} from './sports-fandom.js';
 
 export const ADDRESSED_SOCIAL_SCHEMA=1;
@@ -171,6 +173,7 @@ const actionAllowed=(root,a,b,id)=>!ADDRESSED_BRANCHES.includes(id)||
   allowedBranch(root,a,b,id);
 const canBegin=(root,id,command)=>{
   const peer=command?.targetId;
+  if(command?.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==command.sportsMatchId)return false;
   if(!canMeet(root,id,peer)||root.paused||root.socialAction||
     root.additionalSocial||!validCommand(command)||!available(root,id)||
     !available(root,peer)||!actionAllowed(root,id,peer,command.actionId)||
@@ -360,6 +363,7 @@ export function tickAddressedSocial(root,minutes){
     if(!(tv?liveAddressedTv(root):liveAddressedPairedHobby(root))){cancelAddressedSocial(root);return false;}
     const credited=Math.min(minutes,Math.max(0,duration(s)-s.elapsed));
     if(tv){
+      if(credited>0)observeAddressedSportsWatch(root,credited,Math.max(0,root.minutes-minutes));
       for(const id of [s.initiator,s.partner]){
         const person=actor(root,id),efficiency=voluntaryMoodEfficiency(person,{type:'shared',mode:'leisure'});
         person.needs.fun=Math.min(100,person.needs.fun+ACTIONS.tv.benefitPerMinute*efficiency*credited);
