@@ -58,3 +58,22 @@ test('CAS dining cancel before arrival does not spend portion',()=>{
  assert.ok(s.includes("add('Поесть за столом'"));
  assert.ok(s.includes('targetId:target,elapsed:action.elapsed'));
 });
+
+import {residentMealSequence,setHouseholdAutonomy} from '../src/household.js';
+import {startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+test('CAS LP09 autonomous prepared meal uses real serving, survives v1 and settles once',()=>{
+ let r=fixture(),a=getActor(r,id);setHouseholdAutonomy(r,true);
+ for(const who of ['alex','mira','resident_4']){const p=getActor(r,who);p.autonomy.nextAt=r.minutes+999;Object.assign(p.needs,{hunger:90,energy:90,bladder:90,hygiene:90,fun:90,social:90});}
+ Object.assign(a.needs,{hunger:18,energy:90,bladder:90,hygiene:90,fun:90,social:90});
+ a.autonomy.nextAt=0;a.mind.wish=null;position(r,a,furnitureActionApproach(r.world,'fridge'));
+ assert.equal(residentMealSequence(r,id,'fridge')?.actionId,'dining');
+ assert.ok(startAdditionalResidentAutonomy(r,id,residentMealSequence));
+ assert.equal(a.action?.id,'dining');assert.equal(a.action.automatic,true);
+ assert.equal(kitchenSummary(r.kitchen).prepared,3);
+ tickHousehold(r,.1);tickHousehold(r,10);
+ position(r,a,diningSeatApproach(r.world,table,chair));tickHousehold(r,.1);
+ assert.equal(a.action?.portionTaken,true);assert.equal(kitchenSummary(r.kitchen).prepared,2);
+ r=loadHousehold(structuredClone(r));a=getActor(r,id);
+ assert.equal(a.action?.automatic,true);assert.equal(a.action?.portionTaken,true);
+ tickHousehold(r,31);assert.equal(r.kitchen.dirtyDishes,1);assert.equal(kitchenSummary(r.kitchen).prepared,2);
+});

@@ -1423,7 +1423,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   }
   // Both clocks remain identical (including when paused).
   other.minutes=root.minutes;
-  tickAdditionalResidents(root,minutes);
+  tickAdditionalResidents(root,minutes,residentMealSequence);
   dispatchAddressedSocial(root);
   tickAddressedSocial(root,minutes);
   for(const id of HOUSEHOLD_IDS)if(residentAwayAtWork(root,id))
@@ -1569,7 +1569,7 @@ export function tryResidentOptionalActivity(root,id,admit){
  * only when there is time, existing stock and a real kitchen/table.
  * Native scene admission still rechecks the exact action and route. */
 export function residentMealSequence(root,id,idea){
-  if(idea!=='fridge'||!HOUSEHOLD_IDS.includes(id)||!root?.autonomy?.enabled||
+  if(idea!=='fridge'||!root?.autonomy?.enabled||!residentIdsForSimulation(root).includes(id)||
     root.paused||root.socialAction||root.phoneCalls?.active||
     additionalSocialEngaged(root,id)||residentUnavailableForHome(root,id)||
     pendingActions(root.actionQueues,id).length)return null;

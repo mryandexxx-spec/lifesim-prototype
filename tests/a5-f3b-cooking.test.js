@@ -90,3 +90,32 @@ test('F3B cooking stages reject forged phase/recipe and use live game UI',()=>{
  assert.ok(s.includes("recipePicker('Готовить на гриле',GRILL_RECIPES"));
  assert.ok(s.includes("type:'grill',instanceId:grill?.instanceId,recipeId},id"));
 });
+
+import {residentMealSequence,setHouseholdAutonomy} from '../src/household.js';
+import {startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+test('CAS LP09 chooses stocked recipe using existing kitchen policy, never spends on admission',()=>{
+ let r=home(),a=getActor(r,id);setHouseholdAutonomy(r,true);
+ r.world.furniture.instances.push(
+ {instanceId:'shop-diningtable-904',prefabId:'diningtable',itemDefinitionId:'diningtable.farm',x:6.8,z:-1.5,yaw:0,location:'home'},
+ {instanceId:'shop-chair-905',prefabId:'chair',itemDefinitionId:'chair.loft',x:6.8,z:.75,yaw:0,location:'home'});
+ r.minutes=10*60;
+ for(const who of ['alex','mira','resident_4'])getActor(r,who).autonomy.nextAt=r.minutes+999;
+ Object.assign(a.needs,{hunger:42,energy:90,bladder:90,hygiene:90,fun:90,social:90});
+ a.mind.wish=null;a.autonomy.nextAt=0;a.position=furnitureActionApproach(r.world,'fridge');
+ const before=clone(r.kitchen.pantry),intent=residentMealSequence(r,id,'fridge');
+ assert.equal(intent?.actionId,'cook');
+ assert.ok(startAdditionalResidentAutonomy(r,id,residentMealSequence));assert.equal(a.action?.id,'cook');assert.equal(a.action.automatic,true);
+ assert.deepEqual(r.kitchen.pantry,before);
+ r=loadHousehold(clone(r));a=getActor(r,id);assert.equal(a.action?.automatic,true);assert.equal(a.action?.recipeId,intent.recipeId);
+ // Real stage arrivals and time credit; no automatic purchase or settlement on admission.
+ stage(r,a,'cook',furnitureActionApproach(r.world,'fridge'),'taking');tickHousehold(r,5);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'prep',a.action.prepInstanceId),'preparing');tickHousehold(r,8);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'cook',a.action.targetInstanceId),'cooking');
+ tickHousehold(r,kitchenRecipe(intent.recipeId).cookMinutes);
+ assert.equal(a.action?.cookStage,'toFridgeStore');assert.deepEqual(r.kitchen.pantry,before);
+ stage(r,a,'cook',furnitureActionApproach(r.world,'fridge'),'storing');tickHousehold(r,6);
+ assert.equal(a.action,null);
+ for(const [key,amount] of Object.entries(kitchenRecipe(intent.recipeId).requires))assert.equal(r.kitchen.pantry[key],before[key]-amount);
+ assert.equal(preparedKitchenMeals(r.kitchen).find(x=>x.recipeId===intent.recipeId)?.portions,kitchenRecipe(intent.recipeId).portions);
+ const after=clone(r.kitchen.pantry);tickHousehold(r,1);assert.deepEqual(r.kitchen.pantry,after);
+});
