@@ -137,3 +137,41 @@ test('CAS mixed pair calls respect queue, other dwelling and cancellation',()=>{
  r.minutes+=CALL_DURATION;assert.deepEqual(progressPhoneCalls(r),[]);
  assert.equal(r.phoneCalls.active,null);assert.equal(r.phoneCalls.receipts.length,0);
 });
+
+
+import {canStartSocial,startSocial} from '../src/relationships.js';
+import {queueAddressedSocial,dispatchAddressedSocial} from '../src/resident-social-runtime.js';
+import {pendingActions} from '../src/action-queue.js';
+test('F3F overlapping incoming social invitation waits for an active call, preserving native FIFO and reward',()=>{
+ let r=withPopulation();
+ assert.ok(startPhoneCall(r,'alex','resident_3').ok);
+ assert.equal(canStartSocial(r,'talk','alex'),false);
+ assert.ok(queueAddressedSocial(r,'mira','resident_3','talk'));
+ assert.equal(dispatchAddressedSocial(r),false);assert.equal(r.additionalSocial,null);
+ const queue=structuredClone(pendingActions(r.actionQueues,'mira'));
+ r=loadHousehold(structuredClone(r));assert.equal(dispatchAddressedSocial(r),false);
+ assert.deepEqual(pendingActions(r.actionQueues,'mira'),queue);
+ assert.ok(tickHousehold(r,CALL_DURATION).some(e=>e.type==='phone-call'));
+ assert.equal(r.phoneCalls.receipts.length,1);assert.equal(r.additionalSocial,null);
+ assert.deepEqual(pendingActions(r.actionQueues,'mira'),queue);
+});
+test('F3F disjoint legacy social and extra phone call share clock without interrupting either pair',()=>{
+ for(const phoneFirst of [true,false]){
+  let r=withPopulation();const ids=['resident_3','resident_4'];
+  const startTalk=()=>startSocial(r,'talk','alex',r.position);
+  if(phoneFirst){assert.ok(startPhoneCall(r,...ids).ok);assert.ok(startTalk());}
+  else{assert.ok(startTalk());assert.ok(startPhoneCall(r,...ids).ok);}
+  assert.ok(r.socialAction);assert.ok(r.phoneCalls.active);
+  r=loadHousehold(structuredClone(r));assert.ok(r.socialAction);assert.ok(r.phoneCalls.active);
+  const legacy=structuredClone(r.relationship),session=structuredClone(r.socialAction);
+  r.minutes+=CALL_DURATION;assert.equal(progressPhoneCalls(r).length,1);
+  assert.deepEqual(r.relationship,legacy);assert.deepEqual(r.socialAction,session);
+  assert.equal(r.phoneCalls.receipts.length,1);
+ }
+});
+test('F3F contradictory legacy overlap in saved session is dropped without double rewards',()=>{
+ const r=withPopulation();assert.ok(startPhoneCall(r,'alex','resident_3').ok);
+ const raw=structuredClone(r);raw.socialAction={kind:'talk',initiator:'alex',partner:'mira',target:{...r.position},phase:'walking',elapsed:0,automatic:false};
+ const restored=loadHousehold(raw);assert.equal(restored.socialAction,null);assert.ok(restored.phoneCalls.active);
+ assert.equal(restored.phoneCalls.receipts.length,0);
+});

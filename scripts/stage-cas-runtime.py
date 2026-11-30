@@ -38,6 +38,50 @@ def phase_runtime(stage):
     }
    }catch(e){candidate.seatSetupError=String(e);}''')
  runtime=replace_exact(runtime,"}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}","}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}else if(a&&row.contact&&!a.seatAdapter){show=false;row.contactError=a.seatSetupError||'G2 seat adapter unavailable';}else if(!row.contact){row.contactError=null;}")
+ # Connect the existing verified motion bank to native phases; no new
+ # clips or change to the G2 seat controller/release hashes.
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';")
+ runtime=replace_exact(runtime,"const clips=['Toyxyz_Idle_relaxed','Toyxyz_Walk_forwards',CLIP];","const clips=[...Object.values(A5_MOTION_CLIPS),CLIP];")
+ runtime=replace_exact(runtime,"const mode=row.moving?'Toyxyz_Walk_forwards':'Toyxyz_Idle_relaxed';","const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);\n  if(Number.isFinite(row.motion?.yaw))a.wrapper.setLocalEulerAngles(0,row.motion.yaw,0);\n  if(row.motion?.locomotion&&!row.moving)a.model.anim.speed=0;")
+ runtime=replace_exact(runtime,"update(id,node,pose,actor,appearance,paused,dt,contact){","update(id,node,pose,actor,appearance,paused,dt,contact,motion=null){")
+ runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;")
+ runtime=replace_exact(runtime,"row.supported=!!actor&&(!actor.action||actor.action.phase==='walking');","row.supported=!!actor&&(!actor.action||actor.action.phase==='walking'||Boolean(motion?.clip));")
+ runtime=replace_exact(runtime,"const rows=new Map();let queue=Promise.resolve();",'''const rows=new Map();let queue=Promise.resolve();
+ function carryAnchor(id){
+  const row=rows.get(id),a=row?.current;
+  if(!a?.wrapper.enabled||!row.motion?.prop||a.worldMode!==A5_MOTION_CLIPS.carry)return null;
+  const left=a.bones.find(b=>b.name==='wrist.L'),right=a.bones.find(b=>b.name==='wrist.R');
+  if(!left||!right)return null;
+  const forward=a.wrapper.getWorldTransform().transformVector(new pc.Vec3(0,0,1));
+  const anchor=a5CarryAnchor(left.getPosition(),right.getPosition(),forward);
+  return anchor?{...anchor,kind:row.motion.prop}:null;
+ }''')
+ runtime=replace_exact(runtime,"  remove,\n  distinctBones()","  remove,carryAnchor,\n  distinctBones()")
+ runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,animationTime:","mode:row.current?.worldMode||null,carry:carryAnchor(row.id),animationTime:")
+ # Apply existing original game controllers to the verified CAS joints.
+ runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
+ runtime=replace_exact(runtime,"function dispose(a){\n a.wrapper.destroy();","function dispose(a){\n a.specialAdapter?.destroy();a.wrapper.destroy();")
+ runtime=replace_exact(runtime,"  const a=row.current;let show=!!(a&&row.present&&row.supported);","  const a=row.current;let show=!!(a&&row.present&&row.supported);\n  const special=row.motion?.special;\n  if(a?.specialClock&&(!special||row.contact)){if(!row.contact){a.model.anim.baseLayer.playing=true;a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);a.worldMode=A5_MOTION_CLIPS.idle;}a.specialClock=false;}")
+ runtime=replace_exact(runtime,"  if(!show||row.contact&&a.seatAdapter)return;",'''  row.specialError=null;
+  if(!show||!special)a.specialAdapter?.clear();
+  function applySpecial(){
+   try{
+    if(!a.specialAdapter)a.specialAdapter=createA5SpecialMotion(pc,a);
+    a.specialAdapter.apply(special);
+   }catch(e){row.specialError=String(e);a.specialAdapter?.clear();a.wrapper.enabled=false;for(const n of row.fallback)n.enabled=true;}
+  }
+  if(!show)return;
+  if(row.contact&&a.seatAdapter){if(special?.kind==='reading')applySpecial();return;}''')
+ runtime=replace_exact(runtime,"  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}",'''  if(special){
+   const layer=a.model.anim.baseLayer;
+   if(!a.specialClock||layer.activeState!==A5_MOTION_CLIPS.idle){layer.play(A5_MOTION_CLIPS.idle);a.specialClock=true;}
+   // A deterministic fresh authored base for every simulation sample.
+   // Paused frames sample the same pose instead of accumulating offsets.
+   layer.playing=false;layer.activeStateCurrentTime=0;a.model.anim.speed=0;
+   a.worldMode='special:'+special.kind;applySpecial();return;
+  }
+  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}''')
+ runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

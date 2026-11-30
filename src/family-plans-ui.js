@@ -107,7 +107,7 @@ export function renderFamilyPhone({body,root,who,getCurrent,save,notify,refresh}
   const respond=decision=>apply({type:'respond',id:p.id,revision:p.revision,decision});
   if(p.canAccept)card.append(button('Согласиться',()=>respond('accept'),'career-phone-primary family-phone-accept'),button('Отказаться',()=>respond('decline'),'career-phone-secondary family-phone-decline'));
   else card.append(button('Отменить своё участие',()=>respond('withdraw'),'career-phone-secondary family-phone-withdraw'));
-  if(p.canRevise)card.append(button('Перенести',()=>{const form=editor(p);card.append(form);form.scrollIntoView({block:'nearest'});},'career-phone-secondary family-phone-revise'));
+  if(p.canRevise)card.append(button('Перенести',()=>{card.querySelector('.family-phone-editor')?.remove();const form=editor(p);card.append(form);form.scrollIntoView({block:'nearest'});},'career-phone-secondary family-phone-revise'));
   body.append(card);
  }
  body.append(element('h2','career-phone-section-title','Наши традиции'));

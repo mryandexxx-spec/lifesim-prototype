@@ -103,6 +103,7 @@ import {recordFinanceChange} from './finance-ledger.js';
 import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_CONTENT_ID,READING_BOOKS,READING_SKILL_ID,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,canReadHobbyContent} from './hobby-reading.js';
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
+import {a5WorldMotion} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
   paintingSeedFromSession} from './painting.js';
@@ -2903,6 +2904,15 @@ function renderCasDetails(force=false){
      if(scheduleCommand(live,id))renderCasDetails(true);
    },blocked||!command,blocked?unavailableReason:'Растение недоступно');
  }
+ if(currentActor?.mind?.wish?.id==='pool.swim'){
+   const command=poolWishCommand(game,id);
+   add('Хочет: '+WISHES['pool.swim'].label,()=>{
+     if(activeHudResident()!==id||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
+     const live=poolWishCommand(game,id);
+     if(!live||live.poolId!==command?.poolId){renderCasDetails(true);return;}
+     if(scheduleCommand(live,id))renderCasDetails(true);
+   },blocked||!command,blocked?unavailableReason:'Бассейн недоступен');
+ }
  for(const [actionId,label] of CAS_ACTIONS){
    const item=resolveActionFurniture(game.world,actionId);
    const noDishes=actionId==='wash'&&!(game.kitchen?.dirtyDishes>0);
@@ -5157,6 +5167,23 @@ function boot() {
   const reactionRigs={alex:alexRig,mira:miraRig};
   // CAS-01.7: two original low-cost scene stand-ins (not new rigs or actors).
   const casFigures=new Map(),casMaterials=[mat('#608b90'),mat('#ba8a70')];
+  const casCarryProps=new Map();
+  function syncCasCarry(id,anchor){
+    let prop=casCarryProps.get(id);
+    if(!prop&&!anchor)return;
+    if(!prop){
+      prop={book:box('CAS carried book '+id,0,0,0,.27,.055,.20,M.blue),
+        tray:cylinder('CAS carried plate '+id,0,0,0,.37,.025,.32,M.white),
+        food:ball('CAS carried food '+id,0,0,0,.23,.075,.18,M.yellow)};
+      casCarryProps.set(id,prop);
+    }
+    prop.book.enabled=anchor?.kind==='book';prop.tray.enabled=prop.food.enabled=anchor?.kind==='meal';
+    if(!anchor)return;
+    const width=Math.max(.18,Math.min(.46,anchor.span+.065));
+    prop.book.setPosition(anchor.x,anchor.y,anchor.z);prop.book.setLocalEulerAngles(0,anchor.yaw,0);prop.book.setLocalScale(width,.055,.20);
+    prop.tray.setPosition(anchor.x,anchor.y,anchor.z);prop.tray.setLocalEulerAngles(0,anchor.yaw,0);prop.tray.setLocalScale(width,.025,.32);
+    prop.food.setPosition(anchor.x,anchor.y+.065,anchor.z);
+  }
   let a5World=null,a5WorldLoading=false;
   const a5WorldEnabled=new URLSearchParams(location.search).get('cas')==='preview';
   // Bind the existing G2 contact controller to the actual reserved seat, not
@@ -5168,22 +5195,31 @@ function boot() {
   function casSeatContact(action){
     if(!action)return null;
     const diningSeat=action.phase==='using'&&action.id==='dining'&&action.diningStage==='eating'?action.diningSeatInstanceId:null;
-    const readingSeat=readingIsSeated(action)?action.readingSeatInstanceId:null;
+    const readingSeat=readingIsSeated(action)?action.readingSeatInstanceId:readingStage(action)==='standing'?action.readingSeatInstanceId:null;
     const tvSeat=action.phase==='using'&&action.id==='tv'?action.watchSeatInstanceId:null;
     const seatId=diningSeat||readingSeat||tvSeat||(action.phase==='using'&&['sofa','seat'].includes(action.id)?action.targetInstanceId:null);
     const benchSeat=action.phase==='using'&&action.id==='bench'?action.targetInstanceId:null;
     const target=benchSeat||seatId;
     const seat=target?(target.startsWith('out-')?outdoorBenchSurface(game.world,target):makeSofaSeat(target)):null;
-    return seat?{seat,targetId:target,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null;
+    const contact=seat?{seat,targetId:target,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null;
+    if(contact&&readingSeat){
+      const stage=readingStage(action),step=action.readingStepElapsed??0;
+      // Use the canonical reading substage rather than the benefit-only elapsed.
+      // Same G2 contact envelope: enter 0→1, hold, exit 1→0.
+      return {...contact,elapsed:stage==='sitting'?Math.min(3,step*.5):
+        stage==='standing'?6+Math.min(3,step/5.4*3):3,duration:9};
+    }
+    return contact;
   }
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
       a5World?.remove(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
+      const props=casCarryProps.get(id);if(props)for(const part of Object.values(props))part.destroy();casCarryProps.delete(id);
     }
     ids.forEach((id,index)=>{
       let node=casFigures.get(id);
@@ -5199,6 +5235,7 @@ function boot() {
         tag.addEventListener('click',()=>chooseHudResident(id));
         casSceneTags.append(tag);casTags.set(id,tag);
       }
+      const actor=getActor(game,id),motion=a5WorldMotion(game,id,actor);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
       const pose=swimFrame||dryPose;
@@ -5208,14 +5245,15 @@ function boot() {
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
         const action=getActor(game,id)?.action;
-        const frame=action?.id==='music'?musicMovementFrame(action):null;
+        const frame=motion?.sway||(!a5World&&action?.id==='music'?musicMovementFrame(action):null);
         node.setLocalEulerAngles(swimFrame?.pitch||0,swimFrame?.yaw||frame?.spineTwist||0,frame?.torsoRoll||0);
       }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;
       if(a5World){
-        const actor=getActor(game,id),action=actor?.action||addressedTvVisualAction(id);
-        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,casSeatContact(action));
+        const action=actor?.action||addressedTvVisualAction(id);
+        a5World.update(id,node,pose,getActor(game,id),game.population?.residentsById[id]?.appearance,game.paused,dt,casSeatContact(action),motion);
+        syncCasCarry(id,node.enabled?a5World.carryAnchor(id):null);
       }
     });
   }

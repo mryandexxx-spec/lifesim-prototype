@@ -66,8 +66,60 @@ async def main():
     await page.wait_for_timeout(150)
    assert moved and walking and animated,(moved,walking,animated)
    await page.screenshot(path=str(out/'world-walking.png'))
+   await ctx.close()
+   # Actual native dance and verbal session in two independent configured rigs.
+   m=seed['motions'];ctx,page=await fresh(m['standing']);initial=await rows(page,2)
+   await page.wait_for_function("(m)=>__A5World.stats().some(r=>r.id===m.dancer&&r.mode==='Toyxyz_Action_dance')&&__A5World.stats().some(r=>r.id===m.speaker&&r.mode==='Toyxyz_Idle_talking')",arg=m,timeout=30000)
+   await page.locator('#pause-btn').tap()
+   danced=gestured=False
+   for i in range(50):
+    actual=await page.evaluate("()=>__A5World.stats()")
+    for r in actual:
+     old=next(q for q in initial if q['id']==r['id'])
+     if r['id']==m['dancer']:danced |= r['mode']=='Toyxyz_Action_dance' and r['visible'] and not r['fallback'] and r['pose']!=old['pose']
+     if r['id']==m['speaker']:gestured |= r['mode']=='Toyxyz_Idle_talking' and r['visible'] and not r['fallback'] and r['pose']!=old['pose']
+    if danced and gestured:break
+    await page.wait_for_timeout(120)
+   assert danced and gestured,(danced,gestured)
+   await page.locator('#pause-btn').tap()
+   await page.wait_for_timeout(250)
+   paused=await page.evaluate("()=>__A5World.stats()")
+   await page.wait_for_timeout(250)
+   after=await page.evaluate("()=>__A5World.stats()")
+   assert all(r['pose']==next(q for q in after if q['id']==r['id'])['pose'] for r in paused),'pause freezes both skinned poses'
+   await page.screenshot(path=str(out/'world-motion-pair.png'));await ctx.close()
+   # The native book journey, not a synthetic renderer-only pose.
+   ctx,page=await fresh(m['carry'])
+   await rows(page,2)
+   await page.locator('#pause-btn').tap()
+   await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.mode==='Toyxyz_Walk_carrying'&&r.visible&&!r.fallback&&r.carry?.kind==='book'&&Number.isFinite(r.carry.span))",arg=m['dancer'],timeout=30000)
+   carried=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+   assert .06<=carried['carry']['span']<=.72,carried['carry']
+   await page.screenshot(path=str(out/'world-motion-carry.png'))
+   await ctx.close()
+   # Actual saved, admitted CAS rigs at native reading, water and swim phases.
+   for name,kind,has_prop in [('reading','reading',True),('watering','water',True),('swimming','swim',False)]:
+    ctx,page=await fresh(m[name])
+    await rows(page,2)
+    await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.visible&&!r.fallback&&r.special?.kind===x.kind&&r.special.finite&&r.special.applied&&!r.specialError)",arg={'id':m['dancer'],'kind':kind},timeout=30000)
+    if kind=='reading':await page.evaluate("(id)=>__A5World.focusSeat(id)",m['dancer'])
+    else:await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
+    stat=lambda:page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    first=await stat()
+    assert first['special']['propVisible']==has_prop,first['special']
+    if kind=='reading':
+     assert first['special']['spreadVisible'] and first['contact']['weight']>.99,first
+     assert first['special']['wristDistance']<.45,first['special']
+    if kind=='water':assert first['special']['wristDistance']<.02,first['special']
+    await page.wait_for_timeout(300)
+    again=await stat()
+    assert max(abs(a-b) for a,b in zip(first['pose'],again['pose']))<.0001,'special pose accumulates at pause '+kind
+    await page.screenshot(path=str(out/('world-motion-'+name+'.png')))
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.special?.kind===x.kind&&r.special.applied&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'kind':kind,'pose':again['pose']},timeout=15000)
+    await ctx.close()
    assert not errors,errors
-   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True}
+   result={'status':'PASS','engine':engine,'ids':seed['ids'][:2],'distinctBones':208,'admissionReloadExact':True,'fullHouseBlocked':True,'notices':lic,'nativeMove':True,'nativeDance':True,'nativeVerbalGesture':True,'nativeBookCarry':True,'pauseFreezesMotion':True,'nativeReadingOverlay':True,'nativeWateringOverlay':True,'nativeSwimOverlay':True}
    (out/'a5f1-world.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
    await ctx.close()
   finally:await browser.close();server.shutdown()

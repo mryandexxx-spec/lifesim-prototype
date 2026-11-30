@@ -228,12 +228,12 @@ export function settleFamilyMeals(root,samples,from,to){
  if(!samples.length&&!s?.mealTracks?.length)return;
  const tables=new Map();
  for(const x of samples){
-  if(x.at!==from||!time(x.end)||x.end<=from||x.end>to+EPS||!person(x.id)||!tableToken(x.table)||!tableToken(x.seat))continue;
+  if(!time(x.at)||Math.abs(x.at-from)>EPS||!time(x.end)||x.end<=from||x.end>to+EPS||!person(x.id)||!tableToken(x.table)||!tableToken(x.seat))continue;
   const rows=tables.get(x.table)||[];rows.push(x);tables.set(x.table,rows);
  }
  if(!s&&!Array.from(tables.values()).some(rows=>rows.length>=2))return;
  s=state(root);root.familyPlans=s;
- const old=s.mealTracks,remaining=[];
+ const old=s.mealTracks??[],remaining=[];
  for(const table of new Set([...old.map(t=>t.table),...tables.keys()])){
   const rows=tables.get(table)||[];
   // A duplicated seat/actor is not a valid shared meal.

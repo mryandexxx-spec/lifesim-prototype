@@ -134,3 +134,6 @@ test('C2C LP10 explanation is attached only to admitted action; live scene forwa
  const r=realHousehold(2),action={id:'dining',automatic:true};r.action=action;assert.equal(currentAutonomyReason(r,'alex',r),null);assert.ok(rememberAutonomyReason(r,'alex',action,'family-meal'));assert.match(currentAutonomyReason(r,'alex',r),/семейный план/);r.action={...action};assert.equal(currentAutonomyReason(r,'alex',r),null);
  assert.match(readFileSync(new URL('../src/game.js',import.meta.url),'utf8'),/remember\(meal\.reason\|\|/);
 });
+
+// Shared fractional clock: CAS reconstructs the previous tick from the root clock.
+test('C4 fractional native clock samples retain exact cohort',()=>{const {r,all}=diningHome(2);const start=r.minutes;for(let i=0;i<100;i++)tickHousehold(r,.3);tickHousehold(r,2);assert.equal(r.familyPlans.traditions[0].participants.length,2);assert.equal(r.familyPlans.nextMealSeq,2);});

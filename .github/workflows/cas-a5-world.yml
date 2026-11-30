@@ -48,6 +48,7 @@ jobs:
             evidence/a5f1-world.json
             evidence/admitted-*.png
             evidence/world-walking.png
+            evidence/world-motion-*.png
             evidence/*-seated.png
             evidence/*-contact.json
             evidence/a5f2-seat.json

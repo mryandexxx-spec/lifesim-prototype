@@ -33,6 +33,7 @@ import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {observeAddressedSportsWatch} from './sports-shared-watch.js';
 import {sportsWatchOpportunity} from './sports-tv.js';
 import {sportsConversationReady,recordSportsDiscussion} from './sports-fandom.js';
+import {phoneCallEngaged} from './phone-calls.js';
 
 export const ADDRESSED_SOCIAL_SCHEMA=1;
 export const ADDRESSED_SOCIAL_DURATION=18;
@@ -98,7 +99,8 @@ export function addressedSocialPeers(root,initiator){
     return {id,name:legacy(id)?id==='alex'?'Алекс':'Мира':
       root.population.residentsById[id].identity.firstName,
       ready:canMeet(root,initiator,id)&&!root.socialAction&&
-        !root.additionalSocial&&!person.action&&!actor(root,initiator).action&&
+        !root.additionalSocial&&!phoneCallEngaged(root,initiator)&&!phoneCallEngaged(root,id)&&
+        !person.action&&!actor(root,initiator).action&&
         !pendingActions(root.actionQueues,id).length&&
         !pendingActions(root.actionQueues,initiator).length,
       relationship:relationSummary(root.socialGraph,initiator,id)};
@@ -179,7 +181,8 @@ const canBegin=(root,id,command)=>{
   const peer=command?.targetId;
   if(command?.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==command.sportsMatchId)return false;
   if(!canMeet(root,id,peer)||root.paused||root.socialAction||
-    root.additionalSocial||!validCommand(command)||!available(root,id)||
+    root.additionalSocial||phoneCallEngaged(root,id)||phoneCallEngaged(root,peer)||
+    !validCommand(command)||!available(root,id)||
     !available(root,peer)||!actionAllowed(root,id,peer,command.actionId)||
     (command.type==='shared'&&!sharedAvailable(root,id,peer,sharedIntent(command)))||
     (command.type==='conversation'&&command.topicId==='sports'&&!sportsConversationReady(root,id,peer)))return false;
@@ -292,6 +295,7 @@ export function restoreAddressedSocial(raw,root){
     !Number.isFinite(raw.createdAt)||raw.createdAt<0||
     raw.createdAt>root.minutes||raw.elapsed>root.minutes-raw.createdAt+1e-6||
     !validAction(raw.actionId)||!canMeet(root,raw.initiator,raw.partner)||
+    phoneCallEngaged(root,raw.initiator)||phoneCallEngaged(root,raw.partner)||
     root.socialAction||actor(root,raw.initiator).action||
     actor(root,raw.partner).action)return null;
   if(paired(raw.shared)?!validAddressedHobby(root,raw):raw.pairPlan!==undefined)return null;
@@ -343,6 +347,7 @@ export function tickAddressedSocial(root,minutes){
   const s=root?.additionalSocial;
   if(!s||root.paused||!Number.isFinite(minutes)||minutes<=0)return false;
   if(!hasTime(root,s)||!canMeet(root,s.initiator,s.partner)||
+    phoneCallEngaged(root,s.initiator)||phoneCallEngaged(root,s.partner)||
     root.socialAction||actor(root,s.initiator).action||actor(root,s.partner).action||
     (!s.conversation&&(pendingActions(root.actionQueues,s.initiator).length||
       pendingActions(root.actionQueues,s.partner).length))||

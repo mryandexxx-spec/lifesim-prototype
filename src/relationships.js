@@ -89,9 +89,12 @@ export function loadRelationship(data,minutes,legacyMemories={}){
 export function relationshipLabel(value) {
   return value<30?'Напряжённо':value<66?'Нейтрально':'Дружески';
 }
+import {phoneCallEngaged} from './phone-calls.js';
+
 export function canStartSocial(root,kind,initiator,automatic=false) {
   if(!Object.hasOwn(SOCIAL_ACTIONS,kind)||!validId(initiator)||!root.otherSim||
-    root.socialAction||root.additionalSocial)return false;
+    root.socialAction||root.additionalSocial||
+    phoneCallEngaged(root,initiator)||phoneCallEngaged(root,otherId(initiator)))return false;
   const self=get(root,initiator),partner=get(root,otherId(initiator));
   if(!self||!partner)return false;
   // No social invitation interrupts furniture work, another talk or sleep.
@@ -540,7 +543,8 @@ export function loadSocialAction(data,root) {
     Math.abs(data.target.x)>4.65||Math.abs(data.target.z)>4.01||
     !Number.isFinite(data.elapsed)||data.elapsed<0||data.elapsed>=duration||
     (!root.autonomy.enabled&&data.automatic===true))return null;
-  if(get(root,data.initiator).action||get(root,data.partner).action)return null;
+  if(phoneCallEngaged(root,data.initiator)||phoneCallEngaged(root,data.partner)||
+    get(root,data.initiator).action||get(root,data.partner).action)return null;
   const session=data.conversation===undefined?null:restoreConversation(data.conversation);
   if(data.conversation!==undefined&&(!session||data.kind!=='talk'||data.automatic===true))
     return null;

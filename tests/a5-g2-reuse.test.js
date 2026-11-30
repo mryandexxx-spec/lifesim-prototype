@@ -51,3 +51,45 @@ test('G2 marker transfer and QA framing use actual configured geometry without r
  assert.match(s,/candidate.seatSetupError=String\(e\)/);
  assert.match(read('src/game.js'),/focusSeat\(id\).*casSeatContact/);
 });
+
+
+import {a5WorldMotion,A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';
+test('F2 motion bank selects native activity, route and speaker phases; leaves real gaps explicit',()=>{
+ const id='resident_3',actor={position:{x:1,z:1},action:null};
+ const root={position:{x:1,z:2},population:{residentsById:{[id]:{actor}}},world:{furniture:{instances:[{instanceId:'radio',location:'home',x:2,z:1}]}}};
+ const choose=action=>{actor.action=action;const before=JSON.stringify(root);const result=a5WorldMotion(root,id,actor);assert.equal(JSON.stringify(root),before);return result;};
+ assert.equal(choose({id:'music',phase:'using',activityId:'hobby.dance.music',targetInstanceId:'radio'}).clip,A5_MOTION_CLIPS.dance);
+ assert.equal(choose({id:'music',phase:'using',activityId:'hobby.listen.music',elapsed:2,targetInstanceId:'radio'}).sway.kind,'listen');
+ for(const a of ['prep','dresser','wardrobe','mirror','lamp'])assert.equal(choose({id:a,phase:'using',elapsed:3}).clip,A5_MOTION_CLIPS.interact);
+ for(const a of ['bed','swim','shower','toilet','paint','fridge','dining','cook','grill','wash','garden'])assert.equal(choose({id:a,phase:'using'}),null,a+' must not silently use generic interaction');
+ for(const a of [{id:'hobby',readingStage:'toSeat',prop:'book'},{id:'hobby',readingStage:'returnShelf',prop:'book'},{id:'dining',diningStage:'toSeat',prop:'meal'},{id:'cook',cookStage:'toFridgeStore',prop:'meal'},{id:'grill',grillStage:'toFridgeStore',prop:'meal'}]){
+  const r=choose({...a,phase:'walking'});assert.equal(r.clip,A5_MOTION_CLIPS.carry);assert.equal(r.prop,a.prop);
+ }
+ assert.equal(choose({id:'hobby',phase:'walking',readingStage:'toShelf'}),null);
+ actor.action=null;root.additionalSocial={phase:'using',initiator:id,partner:'alex',actionId:'talk',elapsed:0};
+ assert.equal(a5WorldMotion(root,id,actor).clip,A5_MOTION_CLIPS.talk);
+ root.additionalSocial.elapsed=3;assert.equal(a5WorldMotion(root,id,actor).clip,A5_MOTION_CLIPS.idle);
+ root.additionalSocial.phase='walking';assert.equal(a5WorldMotion(root,id,actor),null);
+});
+test('F2 carry prop uses both actual wrist points; rejects invalid and degenerate contacts',()=>{
+ const l={x:1,y:1,z:2},r={x:1.3,y:1,z:2},f={x:0,y:0,z:1};
+ const a=a5CarryAnchor(l,r,f);assert.ok(Math.abs(a.x-1.15)<1e-9);assert.equal(a.y,1.035);assert.equal(a.z,2.025);assert.ok(Math.abs(a.span-.3)<1e-9);
+ assert.equal(a5CarryAnchor(l,l,f),null);assert.equal(a5CarryAnchor(l,{...r,x:4},f),null);assert.equal(a5CarryAnchor(l,r,{x:0,y:0,z:0}),null);
+ const s=read('scripts/stage-cas-runtime.py');assert.match(s,/Object.values\(A5_MOTION_CLIPS\)/);assert.match(s,/wrist.L/);assert.match(s,/wrist.R/);
+ assert.match(read('src/game.js'),/casSeatContact\(action\),motion/);
+});
+
+
+import {A5_SPECIAL_BONES} from '../src/a5-world-special-motion.mjs';
+test('F2 special motions reuse legacy controllers with explicit semantic joints, actual phases and fresh base',()=>{
+ const s=read('scripts/stage-cas-runtime.py'),game=read('src/game.js'),adapter=read('src/a5-world-special-motion.mjs');
+ assert.equal(A5_SPECIAL_BONES['mixamorig:RightArm'],'upperarm01.R');
+ assert.equal(A5_SPECIAL_BONES['mixamorig:LeftFoot'],'foot.L');assert.equal(A5_SPECIAL_BONES['mixamorig:Hips'],'root');
+ assert.match(adapter,/createOutdoorMotion\(\{pc,model,avatar:a.wrapper\}\)/);
+ assert.match(adapter,/createMeshyReadingController\(/);assert.match(s,/layer.playing=false;layer.activeStateCurrentTime=0/);
+ assert.match(game,/stage==='standing'\?6\+Math.min\(3,step\/5.4\*3\):3,duration:9/);
+ const id='resident_3',actor={position:{x:0,z:0},action:{id:'hobby',phase:'using',readingStage:'reading',readingSeatInstanceId:'home-sofa-1',elapsed:4,readingStepElapsed:0}};
+ const root={world:{},population:{residentsById:{[id]:{actor}}}};
+ const before=JSON.stringify(root);assert.equal(a5WorldMotion(root,id,actor).special.kind,'reading');assert.equal(JSON.stringify(root),before);
+ actor.action={id:'swim',stage:'swimming',poolId:'missing'};assert.equal(a5WorldMotion(root,id,actor),null);
+});
