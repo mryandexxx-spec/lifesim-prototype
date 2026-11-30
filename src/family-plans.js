@@ -190,8 +190,10 @@ export function collectFamilyMeal(samples,sample,minutes){
 }
 const getMealPlan=(s,t)=>s.plans.find(p=>p.id===t.planId&&p.revision===t.revision&&p.status==='running'&&p.activity==='meal');
 function finishMeal(root,s,t){
+ if(t.settled)return;
+ t.settled=true;
  const p=getMealPlan(s,t);
- if(!t.bestIds.length){if(p)archive(s,p,'cancelled',root.minutes);return;}
+ if(!t.bestIds.length){if(p)archive(s,p,root.minutes>=p.end?'expired':'cancelled',root.minutes);return;}
  const seq=s.nextMealSeq;if(!serial(seq)||!serial(seq+1)){if(p)archive(s,p,'cancelled',root.minutes);return;}
  s.nextMealSeq++;
  const dwelling=scope(root,t.bestIds);
@@ -206,12 +208,13 @@ function finishMeal(root,s,t){
 // episode. A short overlapping subset is never credited to missing diners.
 function mealSegment(root,s,t,ids,from,to){
  if(!same(t.ids,ids)){t.ids=ids;t.duration=0;}
- t.duration+=to-from;t.lastAt=to;
+ t.duration=Math.min(DINING_EAT_MINUTES,t.duration+to-from);t.lastAt=to;
+ if(t.settled)return;
  if(t.duration+EPS>=MEAL_OVERLAP&&ids.length>=t.bestIds.length){t.bestIds=ids;t.bestAt=to;}
  const p=getMealPlan(s,t);
- if(p&&subset(ids,p.participants)&&from>=p.start&&to<=p.end&&t.duration+EPS>=MEAL_OVERLAP&&
-    to-MEAL_OVERLAP>=p.start-EPS&&ids.length>=t.planBestIds.length){
-  t.planBestIds=ids;t.planBestAt=to;
+ const qualifiedEnd=p?Math.min(to,p.end):0;
+ if(p&&subset(ids,p.participants)&&qualifiedEnd-Math.max(to-t.duration,p.start)+EPS>=MEAL_OVERLAP&&ids.length>=t.planBestIds.length){
+  t.planBestIds=ids;t.planBestAt=qualifiedEnd;
  }
 }
 export function settleFamilyMeals(root,samples,from,to){
@@ -249,8 +252,8 @@ export function settleFamilyMeals(root,samples,from,to){
   if(t){
    // At the last real bite, or expiry, settle once. A one-diner tail
    // cannot add attendance, even across a large speed jump.
-   if(at<to-EPS||usable.filter(x=>x.end>=to-EPS&&x.actionContinues).length<2||getMealPlan(s,t)?.end<=to)finishMeal(root,s,t);
-   else remaining.push(t);
+   if(at<to-EPS||usable.filter(x=>x.end>=to-EPS&&x.actionContinues).length<2)finishMeal(root,s,t);
+   else {if(getMealPlan(s,t)?.end<=to)finishMeal(root,s,t);remaining.push(t);}
   }
  }
  s.mealTracks=remaining.slice(0,2);
@@ -260,8 +263,8 @@ function restoreMealTracks(root,s,raw){
  if(!Array.isArray(raw)||raw.length>2)throw Error('Invalid family meal tracking');
  const seen=new Set(),planIds=new Set();
  for(const t of raw){
-  if(!record(t)||!tableToken(t.table)||seen.has(t.table)||!group(t.ids)||!scope(root,t.ids)||
-    !time(t.lastAt)||Math.abs(t.lastAt-root.minutes)>EPS||!Number.isFinite(t.duration)||t.duration<=0||t.duration>DINING_EAT_MINUTES+EPS||
+  if(!record(t)||!tableToken(t.table)||seen.has(t.table)||!group(t.ids)||
+    (t.settled!==undefined&&typeof t.settled!=='boolean')||!time(t.lastAt)||Math.abs(t.lastAt-root.minutes)>EPS||!Number.isFinite(t.duration)||t.duration<=0||t.duration>DINING_EAT_MINUTES+EPS||
     !Array.isArray(t.bestIds)||!(t.bestIds.length===0&&t.bestAt===null||group(t.bestIds)&&time(t.bestAt)&&t.bestAt<=t.lastAt)||
     !(t.planId===null&&t.revision===null||serial(t.planId)&&serial(t.revision))||
     !Array.isArray(t.planBestIds)||!(t.planBestIds.length===0&&t.planBestAt===null||group(t.planBestIds)&&time(t.planBestAt)&&t.planBestAt<=t.lastAt))throw Error('Invalid family meal track');
@@ -271,8 +274,8 @@ function restoreMealTracks(root,s,raw){
   if(p)planIds.add(p.id);
   // Resume only from actually restored dining actions at this table.
   const live=t.ids.filter(id=>{const actor=id==='alex'?root:id==='mira'?root.otherSim:root.population?.residentsById?.[id]?.actor;return captureFamilyMeal(root,id,actor,root.minutes)?.table===t.table;});
-  if(live.length<2){if(p)archive(s,p,'cancelled',root.minutes);continue;}
-  s.mealTracks.push({table:t.table,ids:[...t.ids].sort(),duration:t.duration,lastAt:t.lastAt,bestIds:[...t.bestIds].sort(),bestAt:t.bestAt,planId:p?.id??null,revision:p?.revision??null,planBestIds:p?[...t.planBestIds].sort():[],planBestAt:p?t.planBestAt:null});
+  if(live.length<2||!scope(root,t.ids)){if(p)archive(s,p,'cancelled',root.minutes);continue;}
+  s.mealTracks.push({...(t.settled?{settled:true}:{}),table:t.table,ids:[...t.ids].sort(),duration:t.duration,lastAt:t.lastAt,bestIds:[...t.bestIds].sort(),bestAt:t.bestAt,planId:p?.id??null,revision:p?.revision??null,planBestIds:p?[...t.planBestIds].sort():[],planBestAt:p?t.planBestAt:null});
  }
 }
 

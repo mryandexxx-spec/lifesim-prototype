@@ -65,9 +65,10 @@ test('C2 ordinary native social completions create tradition evidence without pl
 });
 
 import {diningSeatApproach} from '../src/dining.js';
+import {residentIdsForSimulation,tickAdditionalResidents} from '../src/resident-activity-runtime.js';
 const mealTable='shop-dining-ls09';
 function diningHome(n){
- const r=realHousehold(n),all=['alex','mira','resident_3','resident_4'].slice(0,n);
+ const r=realHousehold(n),all=residentIdsForSimulation(r);assert.equal(all.length,n);
  r.world.furniture.instances.push({instanceId:mealTable,prefabId:'diningtable',itemDefinitionId:'diningtable.farm',x:8,z:0,yaw:0,location:'home'});
  const points=[[-.95,2.25,0],[.95,-2.25,180],[.95,2.25,0],[-.95,-2.25,180]];
  for(let i=0;i<n;i++){const [x,z,yaw]=points[i],seat='shop-chair-ls09-'+i;r.world.furniture.instances.push({instanceId:seat,prefabId:'chair',itemDefinitionId:'chair.loft',x:8+x,z,yaw,location:'home'});}
@@ -94,4 +95,14 @@ test('C2B four-person plan with only three real diners records partial, not abse
 test('C2B short overlap and invalidated chair never qualify',()=>{
  const {r,all}=diningHome(3);tickHousehold(r,3);for(const id of all.slice(1))getActor(r,id).action=null;
  tickHousehold(r,30);assert.equal(r.familyPlans?.traditions.length??0,0);
+});
+
+test('C2B additional native adapter emits only actual elapsed eating intervals',()=>{
+ const {r,all}=diningHome(3);const samples=[];r.minutes+=4;tickAdditionalResidents(r,4,null,null,samples);assert.equal(samples.length,1);assert.equal(samples[0].id,all[2]);assert.equal(samples[0].end-samples[0].at,4);
+});
+test('C2B deadline crossed in long tick settles once within window',()=>{
+ const {r,all}=diningHome(2);const now=Math.ceil(r.minutes)+1,p=proposeFamilyPlan(r,{initiator:'alex',participants:all,activity:'meal',start:now,end:now+12});assert.ok(p);respondFamilyPlan(r,p.id,1,'mira','accept');r.minutes=now;r.otherSim.minutes=now;tickHousehold(r,15);assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.equal(r.familyPlans.history[0].closedAt,p.end);const seq=r.familyPlans.nextMealSeq;tickHousehold(r,30);assert.equal(r.familyPlans.nextMealSeq,seq);
+});
+test('C2B shared eating survives paused save and reload',()=>{
+ let {r,all}=diningHome(2);const now=Math.ceil(r.minutes)+1,p=proposeFamilyPlan(r,{initiator:'alex',participants:all,activity:'meal',start:now,end:now+90});respondFamilyPlan(r,p.id,1,'mira','accept');r.minutes=now;r.otherSim.minutes=now;tickHousehold(r,5);const saved=clone(r.familyPlans);r.paused=true;tickHousehold(r,15);assert.deepEqual(r.familyPlans,saved);r=loadHousehold(clone(r));r.paused=false;assert.equal(r.familyPlans.mealTracks[0].duration,5);tickHousehold(r,30);assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.equal(r.familyPlans.nextMealSeq,2);
 });
