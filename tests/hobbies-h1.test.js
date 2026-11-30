@@ -297,7 +297,7 @@ test('H1 Safari integration exposes real touch, store, session, personal XP and 
   assert.match(html,/id="mind-reading-skill"/);
   assert.match(game,/currentSkillLevel\((?:current|readingActor)\.skills,HOBBY_SKILLS,READING_SKILL_ID\)/);
   assert.match(workflow,/node --check src\/hobby-reading\.js/);
-  assert.match(workflow,/cp src\/hobby-reading\.js site\/src\//);
+  assert.match(workflow,/^\s*cp (?:src\/[^\s]+ )*src\/hobby-reading\.js (?:src\/[^\s]+ )*site\/src\/\s*$/m);
   assert.match(html,/src\/game\.js\?v=1\.2u/);
   assert.match(html,/styles\.css\?v=1\.2u/);
   const pkg=JSON.parse(source('../package.json'));
