@@ -1,3 +1,4 @@
+import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
@@ -1144,7 +1145,7 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
 /** Additional people share the canonical clock and core need tick. They
  * neither own nor settle household career, social, finance or inventory.
  */
-export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null){
+export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null,familyMealSamples=null){
   if(!root?.population||root.paused||!Number.isFinite(minutes)||minutes<=0)return;
   if(!preparedRoots.has(root)){
     prepareAdditionalResidents(root);
@@ -1280,7 +1281,9 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
     const stage=practice?.id==='cook'?practice.cookStage:practice?.grillStage;
     const cookingMinutes=recipe&&practice.phase==='using'&&stage==='cooking'
       ?Math.min(minutes,Math.max(0,recipe.cookMinutes-practice.elapsed)):0;
+    const familyMeal=Array.isArray(familyMealSamples)?captureFamilyMeal(root,id,actor,root.minutes-minutes):null;
     tick(actor,minutes,root.world);
+    collectFamilyMeal(familyMealSamples,familyMeal,minutes);
     if(cookingMinutes>0){
       actor.skills=restoreSkillProgress(actor.skills,HOBBY_SKILLS);
       const cap=HOBBY_SKILLS.skills[COOKING_SKILL_ID].xpThresholds.at(-1);

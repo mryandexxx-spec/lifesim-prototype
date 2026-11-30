@@ -63,3 +63,35 @@ test('C2 ordinary native social completions create tradition evidence without pl
  for(let i=0;i<3;i++){r.minutes+=1440;r.otherSim.minutes=r.minutes;assert.ok(startSocial(r,'talk','alex',r.position));assert.ok(arriveSocial(r));tickHousehold(r,30);}
  assert.equal(r.familyPlans.traditions.length,1);assert.equal(traditionStatus(r.familyPlans.traditions[0],r.minutes),'active');
 });
+
+import {diningSeatApproach} from '../src/dining.js';
+const mealTable='shop-dining-ls09';
+function diningHome(n){
+ const r=realHousehold(n),all=['alex','mira','resident_3','resident_4'].slice(0,n);
+ r.world.furniture.instances.push({instanceId:mealTable,prefabId:'diningtable',itemDefinitionId:'diningtable.farm',x:8,z:0,yaw:0,location:'home'});
+ const points=[[-.95,2.25,0],[.95,-2.25,180],[.95,2.25,0],[-.95,-2.25,180]];
+ for(let i=0;i<n;i++){const [x,z,yaw]=points[i],seat='shop-chair-ls09-'+i;r.world.furniture.instances.push({instanceId:seat,prefabId:'chair',itemDefinitionId:'chair.loft',x:8+x,z,yaw,location:'home'});}
+ for(let i=0;i<n;i++){const actor=getActor(r,all[i]),seat='shop-chair-ls09-'+i,point=diningSeatApproach(r.world,mealTable,seat);assert.ok(point,'physical seat '+seat);actor.position={x:point.x,z:point.z};actor.action={id:'dining',phase:'using',elapsed:0,automatic:false,targetInstanceId:mealTable,diningSeatInstanceId:seat,diningStage:'eating',portionTaken:false};}
+ return {r,all};
+}
+for(const n of [2,3,4])test('C2B real overlapping dining ticks '+n+' residents, full plan proof',()=>{
+ let {r,all}=diningHome(n);
+ const now=Math.ceil(r.minutes)+1,p=proposeFamilyPlan(r,{initiator:'alex',participants:all,activity:'meal',start:now,end:now+90});
+ for(const id of all.slice(1))assert.ok(respondFamilyPlan(r,p.id,1,id,'accept'));
+ r.minutes=now;r.otherSim.minutes=now;
+ tickHousehold(r,4);assert.equal(r.familyPlans.plans[0].status,'running');assert.equal(r.familyPlans.history.length,0);
+ tickHousehold(r,5);assert.equal(r.familyPlans.mealTracks[0].bestIds.length,n);
+ tickHousehold(r,30);assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.deepEqual(r.familyPlans.history[0].attended,all.slice().sort());
+ assert.equal(r.familyPlans.traditions[0].activity,'meal');assert.deepEqual(r.familyPlans.traditions[0].participants,all.slice().sort());assert.equal(r.familyPlans.mealTracks.length,0);
+ const proof=r.familyPlans.history[0].proof;tickHousehold(r,30);assert.equal(r.familyPlans.history.length,1);assert.equal(r.familyPlans.history[0].proof,proof);
+});
+test('C2B four-person plan with only three real diners records partial, not absent resident',()=>{
+ const {r,all}=diningHome(4);getActor(r,all[3]).action=null;
+ const now=Math.ceil(r.minutes)+1,p=proposeFamilyPlan(r,{initiator:'alex',participants:all,activity:'meal',start:now,end:now+90});for(const id of all.slice(1))respondFamilyPlan(r,p.id,1,id,'accept');
+ r.minutes=now;r.otherSim.minutes=now;tickHousehold(r,10);tickHousehold(r,30);
+ assert.equal(r.familyPlans.history[0].status,'partial');assert.deepEqual(r.familyPlans.history[0].attended,all.slice(0,3).sort());
+});
+test('C2B short overlap and invalidated chair never qualify',()=>{
+ const {r,all}=diningHome(3);tickHousehold(r,3);for(const id of all.slice(1))getActor(r,id).action=null;
+ tickHousehold(r,30);assert.equal(r.familyPlans?.traditions.length??0,0);
+});

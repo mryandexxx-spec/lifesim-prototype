@@ -1,4 +1,4 @@
-import {restoreFamilyPlans,reconcileFamilySocial} from './family-plans.js';
+import {restoreFamilyPlans,reconcileFamilySocial,captureFamilyMeal,collectFamilyMeal,settleFamilyMeals} from './family-plans.js';
 import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
@@ -1231,10 +1231,13 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   // Away residents do not eat, cook, paint, socialize or run household AI.
   // Advance only the single canonical clock (once per resident in their v1
   // representation). The at-home partner still receives the full tick.
+  const familyMealStart=root.minutes,familyMealSamples=[];
+  const alexMeal=captureFamilyMeal(root,'alex',root,familyMealStart),miraMeal=captureFamilyMeal(root,'mira',other,familyMealStart);
   if(residentAwayAtWork(root,'alex'))root.minutes+=minutes;
   else tick(root,minutes,root.world);
   if(residentAwayAtWork(root,'mira'))other.minutes+=minutes;
   else tick(other,minutes,root.world);
+  collectFamilyMeal(familyMealSamples,alexMeal,minutes);collectFamilyMeal(familyMealSamples,miraMeal,minutes);
   if(!residentAwayAtWork(root,'alex'))settleTaskLeisure(root,'alex',root,alexLeisure);
   if(!residentAwayAtWork(root,'mira'))settleTaskLeisure(root,'mira',other,miraLeisure);
   // Pool movement and rewards run exactly once after natural need decay,
@@ -1429,7 +1432,8 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   }
   // Both clocks remain identical (including when paused).
   other.minutes=root.minutes;
-  tickAdditionalResidents(root,minutes,residentMealSequence,residentOptionalDomainOrder);
+  tickAdditionalResidents(root,minutes,residentMealSequence,residentOptionalDomainOrder,familyMealSamples);
+  settleFamilyMeals(root,familyMealSamples,familyMealStart,root.minutes);
   dispatchAddressedSocial(root);
   tickAddressedSocial(root,minutes);
   for(const id of HOUSEHOLD_IDS)if(residentAwayAtWork(root,id))

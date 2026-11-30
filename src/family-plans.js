@@ -4,6 +4,7 @@
  * never infer group attendance by combining pairs. */
 import {createResidentMembership} from './resident-membership.js';
 import {getPair} from './social-graph.js';
+import {diningSeatApproach,DINING_EAT_MINUTES} from './dining.js';
 export const FAMILY_PLAN_SCHEMA=1;
 export const FAMILY_PLAN_LIMIT=16;
 export const FAMILY_HISTORY_LIMIT=24;
@@ -22,7 +23,7 @@ const person=x=>typeof x==='string'&&/^(alex|mira|resident_[1-9][0-9]{0,8})$/.te
 const group=x=>Array.isArray(x)&&x.length>=2&&x.length<=4&&x.every(person)&&new Set(x).size===x.length;
 const same=(a,b)=>a.length===b.length&&a.every(id=>b.includes(id));
 const subset=(a,b)=>Array.isArray(a)&&a.length<=b.length&&new Set(a).size===a.length&&a.every(id=>b.includes(id));
-const blank=()=>({schema:1,nextId:1,lastSocialSeq:0,plans:[],history:[],traditions:[]});
+const blank=()=>({schema:1,nextId:1,lastSocialSeq:0,nextMealSeq:1,mealTracks:[],plans:[],history:[],traditions:[]});
 function membership(root){
  const pop=root.population;
  return createResidentMembership(['alex','mira',...Object.keys(pop?.residentsById??{})],pop?.linksByResident??{},pop?.kinship??[]);
@@ -89,7 +90,7 @@ export function commonFamilyInterval(busy,lo,hi,duration){
  }return t+duration<=hi?t:null;
 }
 function traditionKey(activity,ids,dwelling){return [dwelling,activity,...ids].join('|');}
-function addTradition(s,activity,ids,dwelling,at,seq){
+function addTradition(s,activity,ids,dwelling,at,seq,source='social'){
  const key=traditionKey(activity,ids,dwelling),day=Math.floor(at/DAY);
  let t=s.traditions.find(x=>x.key===key);
  if(!t){
@@ -103,6 +104,7 @@ function addTradition(s,activity,ids,dwelling,at,seq){
   s.traditions.push(t);
  }
  t.lastAt=at;t.lastSeq=seq;
+ if(source==='meal')t.source='meal';else delete t.source;
  if(!t.days.includes(day))t.days=[...t.days,day].slice(-3);
  if(t.days.length>=3&&t.formedAt===null)t.formedAt=at;
 }
@@ -142,7 +144,7 @@ export function reconcileFamilySocial(root){
  if(!root.familyPlans)return false;
  let changed=advanceFamilyPlans(root);
  for(const p of [...root.familyPlans.plans]){
-  if(p.status==='running'&&p.participants.length===2&&!matchingSession(root,p,root.socialAction)&&!matchingSession(root,p,root.additionalSocial)){
+  if(p.status==='running'&&p.activity!=='meal'&&p.participants.length===2&&!matchingSession(root,p,root.socialAction)&&!matchingSession(root,p,root.additionalSocial)){
    archive(root.familyPlans,p,'cancelled',root.minutes);changed=true;
   }
  }
@@ -165,6 +167,115 @@ export function observeFamilySocialReceipt(root,receipt,planId=null,revision=nul
  }
  root.familyPlans=s;return true;
 }
+
+/** C2B: sample only the native eating interval. An action reference is
+ * transient; the simulation must actually advance its elapsed minutes.
+ * No presence-only credit or artificial food/relationship effects. */
+const MEAL_OVERLAP=8,EPS=1e-6;
+const tableToken=x=>typeof x==='string'&&/^[a-zA-Z0-9._:-]{1,100}$/.test(x);
+export function captureFamilyMeal(root,id,actor,at){
+ const a=actor?.action;
+ if(!a||a.id!=='dining'||a.phase!=='using'||a.diningStage!=='eating'||a.portionTaken!==true||
+    !time(at)||!Number.isFinite(a.elapsed)||a.elapsed<0||a.elapsed>=DINING_EAT_MINUTES||
+    !tableToken(a.targetInstanceId)||!tableToken(a.diningSeatInstanceId)||
+    ['departing','working','waiting','returning'].includes(root.careerSystem?.byResident?.[id]?.currentShift?.phase))return null;
+ const goal=diningSeatApproach(root.world,a.targetInstanceId,a.diningSeatInstanceId);
+ if(!goal||Math.hypot(actor.position.x-goal.x,actor.position.z-goal.z)>.36)return null;
+ return {id,table:a.targetInstanceId,seat:a.diningSeatInstanceId,at,elapsed:a.elapsed,action:a};
+}
+export function collectFamilyMeal(samples,sample,minutes){
+ if(!sample||!Array.isArray(samples))return;
+ const duration=Math.min(minutes,DINING_EAT_MINUTES-sample.elapsed,sample.action.elapsed-sample.elapsed);
+ if(duration>EPS)samples.push({id:sample.id,table:sample.table,seat:sample.seat,at:sample.at,end:sample.at+duration,actionContinues:sample.action.elapsed<DINING_EAT_MINUTES-EPS});
+}
+const getMealPlan=(s,t)=>s.plans.find(p=>p.id===t.planId&&p.revision===t.revision&&p.status==='running'&&p.activity==='meal');
+function finishMeal(root,s,t){
+ const p=getMealPlan(s,t);
+ if(!t.bestIds.length){if(p)archive(s,p,'cancelled',root.minutes);return;}
+ const seq=s.nextMealSeq;if(!serial(seq)||!serial(seq+1)){if(p)archive(s,p,'cancelled',root.minutes);return;}
+ s.nextMealSeq++;
+ const dwelling=scope(root,t.bestIds);
+ if(dwelling)addTradition(s,'meal',t.bestIds,dwelling,t.bestAt,seq,'meal');
+ if(p){
+  const valid=current(root,p)&&t.planBestIds.length>=2&&subset(t.planBestIds,p.participants)&&t.planBestAt>=p.start&&t.planBestAt<=p.end;
+  if(valid)archive(s,p,same(t.planBestIds,p.participants)?'fulfilled':'partial',t.planBestAt,'meal:'+seq,t.planBestIds);
+  else archive(s,p,root.minutes>=p.end?'expired':'cancelled',root.minutes);
+ }
+}
+// Exact contiguous cohort, greatest qualified cohort per continuous table
+// episode. A short overlapping subset is never credited to missing diners.
+function mealSegment(root,s,t,ids,from,to){
+ if(!same(t.ids,ids)){t.ids=ids;t.duration=0;}
+ t.duration+=to-from;t.lastAt=to;
+ if(t.duration+EPS>=MEAL_OVERLAP&&ids.length>=t.bestIds.length){t.bestIds=ids;t.bestAt=to;}
+ const p=getMealPlan(s,t);
+ if(p&&subset(ids,p.participants)&&from>=p.start&&to<=p.end&&t.duration+EPS>=MEAL_OVERLAP&&
+    to-MEAL_OVERLAP>=p.start-EPS&&ids.length>=t.planBestIds.length){
+  t.planBestIds=ids;t.planBestAt=to;
+ }
+}
+export function settleFamilyMeals(root,samples,from,to){
+ if(!time(from)||!time(to)||to<=from)return;
+ let s=root.familyPlans;
+ if(!samples.length&&!s?.mealTracks?.length)return;
+ const tables=new Map();
+ for(const x of samples){
+  if(x.at!==from||!time(x.end)||x.end<=from||x.end>to+EPS||!person(x.id)||!tableToken(x.table)||!tableToken(x.seat))continue;
+  const rows=tables.get(x.table)||[];rows.push(x);tables.set(x.table,rows);
+ }
+ if(!s&&!Array.from(tables.values()).some(rows=>rows.length>=2))return;
+ s=state(root);root.familyPlans=s;
+ const old=s.mealTracks,remaining=[];
+ for(const table of new Set([...old.map(t=>t.table),...tables.keys()])){
+  const rows=tables.get(table)||[];
+  // A duplicated seat/actor is not a valid shared meal.
+  const usable=rows.filter(x=>rows.filter(y=>x.id===y.id||x.seat===y.seat).length===1);
+  let t=old.find(x=>x.table===table);
+  if(t&&Math.abs(t.lastAt-from)>EPS){finishMeal(root,s,t);t=null;}
+  const ends=[...new Set(usable.map(x=>Math.min(to,x.end)))].sort((a,b)=>a-b);
+  let at=from;
+  for(const end of ends){
+   const ids=usable.filter(x=>x.end>=end-EPS).map(x=>x.id).sort();
+   if(end-at<=EPS)continue;
+   if(!scope(root,ids)){if(t){finishMeal(root,s,t);t=null;}break;}
+   if(!t){
+    const p=s.plans.filter(p=>p.status==='agreed'&&p.activity==='meal'&&current(root,p)&&subset(ids,p.participants)&&at>=p.start&&p.end-at>=MEAL_OVERLAP)
+      .sort((a,b)=>a.end-b.end||a.id-b.id)[0];
+    if(p){p.status='running';p.changedAt=at;}
+    t={table,ids:[],duration:0,lastAt:at,bestIds:[],bestAt:null,planId:p?.id??null,revision:p?.revision??null,planBestIds:[],planBestAt:null};
+   }
+   mealSegment(root,s,t,ids,at,end);at=end;
+  }
+  if(t){
+   // At the last real bite, or expiry, settle once. A one-diner tail
+   // cannot add attendance, even across a large speed jump.
+   if(at<to-EPS||usable.filter(x=>x.end>=to-EPS&&x.actionContinues).length<2||getMealPlan(s,t)?.end<=to)finishMeal(root,s,t);
+   else remaining.push(t);
+  }
+ }
+ s.mealTracks=remaining.slice(0,2);
+}
+function restoreMealTracks(root,s,raw){
+ if(raw===undefined)return;
+ if(!Array.isArray(raw)||raw.length>2)throw Error('Invalid family meal tracking');
+ const seen=new Set(),planIds=new Set();
+ for(const t of raw){
+  if(!record(t)||!tableToken(t.table)||seen.has(t.table)||!group(t.ids)||!scope(root,t.ids)||
+    !time(t.lastAt)||Math.abs(t.lastAt-root.minutes)>EPS||!Number.isFinite(t.duration)||t.duration<=0||t.duration>DINING_EAT_MINUTES+EPS||
+    !Array.isArray(t.bestIds)||!(t.bestIds.length===0&&t.bestAt===null||group(t.bestIds)&&time(t.bestAt)&&t.bestAt<=t.lastAt)||
+    !(t.planId===null&&t.revision===null||serial(t.planId)&&serial(t.revision))||
+    !Array.isArray(t.planBestIds)||!(t.planBestIds.length===0&&t.planBestAt===null||group(t.planBestIds)&&time(t.planBestAt)&&t.planBestAt<=t.lastAt))throw Error('Invalid family meal track');
+  seen.add(t.table);
+  const p=getMealPlan(s,t);
+  if(p&&(planIds.has(p.id)||!subset(t.planBestIds,p.participants)||t.planBestAt!==null&&(t.planBestAt<p.start||t.planBestAt>p.end)))throw Error('Invalid family meal binding');
+  if(p)planIds.add(p.id);
+  // Resume only from actually restored dining actions at this table.
+  const live=t.ids.filter(id=>{const actor=id==='alex'?root:id==='mira'?root.otherSim:root.population?.residentsById?.[id]?.actor;return captureFamilyMeal(root,id,actor,root.minutes)?.table===t.table;});
+  if(live.length<2){if(p)archive(s,p,'cancelled',root.minutes);continue;}
+  s.mealTracks.push({table:t.table,ids:[...t.ids].sort(),duration:t.duration,lastAt:t.lastAt,bestIds:[...t.bestIds].sort(),bestAt:t.bestAt,planId:p?.id??null,revision:p?.revision??null,planBestIds:p?[...t.planBestIds].sort():[],planBestAt:p?t.planBestAt:null});
+ }
+}
+
 function parsePlan(root,p,closed,next){
  if(!record(p)||!serial(p.id)||p.id>=next||!serial(p.revision)||!kind(p.activity)||!group(p.participants)||!p.participants.includes(p.initiator)||!subset(p.accepted,p.participants)||!p.accepted.length||typeof p.dwellingId!=='string'||!time(p.createdAt)||!time(p.changedAt)||p.createdAt>p.changedAt||p.changedAt>root.minutes||!Number.isInteger(p.start)||!Number.isInteger(p.end)||!time(p.start)||!time(p.end)||p.end<=p.start||p.end>p.changedAt+HORIZON)return null;
  if(!(closed?terminal:active).includes(p.status))return null;
@@ -173,7 +284,7 @@ function parsePlan(root,p,closed,next){
  if(!closed)return clean;
  if(!time(p.closedAt)||p.closedAt<p.changedAt||p.closedAt>root.minutes||!subset(p.attended,p.accepted))return null;
  if(['fulfilled','partial'].includes(p.status)){
-  if(typeof p.proof!=='string'||!/^social:[1-9][0-9]{0,8}$/.test(p.proof)||p.attended.length<2||p.closedAt>p.end||p.closedAt<p.start||(p.status==='fulfilled')!==(p.attended.length===p.participants.length))return null;
+  if(typeof p.proof!=='string'||!/^(social|meal):[1-9][0-9]{0,8}$/.test(p.proof)||((p.activity==='meal')!==p.proof.startsWith('meal:'))||p.attended.length<2||p.closedAt>p.end||p.closedAt<p.start||(p.status==='fulfilled')!==(p.attended.length===p.participants.length))return null;
  }else if(p.proof!==null||p.attended.length)return null;
  return {...clean,closedAt:p.closedAt,proof:p.proof,attended:[...p.attended].sort()};
 }
@@ -181,25 +292,25 @@ export function restoreFamilyPlans(root,raw){
  delete root.familyPlans;
  if(raw===undefined)return;
  if(!record(raw)||raw.schema!==1||!serial(raw.nextId)||!Number.isSafeInteger(raw.lastSocialSeq)||raw.lastSocialSeq<0||raw.lastSocialSeq>=(root.socialGraph?.nextSeq??1)||!Array.isArray(raw.plans)||raw.plans.length>FAMILY_PLAN_LIMIT||!Array.isArray(raw.history)||raw.history.length>FAMILY_HISTORY_LIMIT||!Array.isArray(raw.traditions)||raw.traditions.length>FAMILY_TRADITION_LIMIT)throw new Error('Invalid family plans save');
- const s={...blank(),nextId:raw.nextId,lastSocialSeq:raw.lastSocialSeq},seen=new Set(),proofs=new Set();
+ const nextMealSeq=raw.nextMealSeq??1;
+ if(!serial(nextMealSeq))throw Error('Invalid family meal sequence');
+ const s={...blank(),nextId:raw.nextId,lastSocialSeq:raw.lastSocialSeq,nextMealSeq},seen=new Set(),proofs=new Set();
  for(const [rows,closed,dest] of [[raw.plans,false,s.plans],[raw.history,true,s.history]]){
   for(const p of rows){
    const safe=parsePlan(root,p,closed,s.nextId);
    if(!safe||seen.has(safe.id))throw new Error('Invalid family plan record');
-   if(safe.proof){const seq=Number(safe.proof.slice(7));if(seq>s.lastSocialSeq||proofs.has(seq))throw new Error('Invalid family plan proof');proofs.add(seq);}
+   if(safe.proof){const [source,number]=safe.proof.split(':');const seq=Number(number);if((source==='meal'?seq>=s.nextMealSeq:seq>s.lastSocialSeq)||proofs.has(safe.proof))throw new Error('Invalid family plan proof');proofs.add(safe.proof);}
    seen.add(safe.id);dest.push(safe);
   }
  }
  const keys=new Set();
  for(const t of raw.traditions){
-  if(!record(t)||!kind(t.activity)||!group(t.participants)||typeof t.dwellingId!=='string'||!time(t.firstAt)||!time(t.lastAt)||t.firstAt>t.lastAt||t.lastAt>root.minutes||!serial(t.lastSeq)||t.lastSeq>s.lastSocialSeq||!Array.isArray(t.days)||!t.days.length||t.days.length>3||new Set(t.days).size!==t.days.length||!t.days.every((d,i)=>Number.isInteger(d)&&d>=Math.floor(t.firstAt/DAY)&&d<=Math.floor(t.lastAt/DAY)&&(!i||d>t.days[i-1]))||t.days.at(-1)!==Math.floor(t.lastAt/DAY)||!(t.formedAt===null&&t.days.length<3||time(t.formedAt)&&t.days.length===3&&t.formedAt>=t.firstAt&&t.formedAt<=t.lastAt))throw new Error('Invalid family tradition record');
+  if(!record(t)||!kind(t.activity)||!group(t.participants)||typeof t.dwellingId!=='string'||!time(t.firstAt)||!time(t.lastAt)||t.firstAt>t.lastAt||t.lastAt>root.minutes||!serial(t.lastSeq)||(t.source==='meal'?t.activity!=='meal'||t.lastSeq>=s.nextMealSeq:t.lastSeq>s.lastSocialSeq)||!Array.isArray(t.days)||!t.days.length||t.days.length>3||new Set(t.days).size!==t.days.length||!t.days.every((d,i)=>Number.isInteger(d)&&d>=Math.floor(t.firstAt/DAY)&&d<=Math.floor(t.lastAt/DAY)&&(!i||d>t.days[i-1]))||t.days.at(-1)!==Math.floor(t.lastAt/DAY)||!(t.formedAt===null&&t.days.length<3||time(t.formedAt)&&t.days.length===3&&t.formedAt>=t.firstAt&&t.formedAt<=t.lastAt))throw new Error('Invalid family tradition record');
   const ids=[...t.participants].sort(),key=traditionKey(t.activity,ids,t.dwellingId);
   if(t.key!==key||keys.has(key))throw new Error('Invalid family tradition key');
-  keys.add(key);s.traditions.push({key,activity:t.activity,participants:ids,dwellingId:t.dwellingId,days:[...t.days],firstAt:t.firstAt,lastAt:t.lastAt,lastSeq:t.lastSeq,formedAt:t.formedAt});
+  keys.add(key);s.traditions.push({key,activity:t.activity,participants:ids,dwellingId:t.dwellingId,days:[...t.days],firstAt:t.firstAt,lastAt:t.lastAt,lastSeq:t.lastSeq,formedAt:t.formedAt,...(t.source==='meal'?{source:'meal'}:{})});
  }
- root.familyPlans=s;advanceFamilyPlans(root);
- // Reconcile pair bindings with already restored native sessions. Other group
- // lanes are not admitted yet; unbound running plans fail closed on restore.
+ root.familyPlans=s;restoreMealTracks(root,s,raw.mealTracks);advanceFamilyPlans(root);
  reconcileFamilySocial(root);
- for(const p of s.plans.filter(x=>x.status==='running'&&x.participants.length>2))archive(s,p,'cancelled',root.minutes);
+ for(const p of s.plans.filter(x=>x.status==='running'&&(x.activity==='meal'?!s.mealTracks.some(t=>getMealPlan(s,t)===x):x.participants.length>2)))archive(s,p,'cancelled',root.minutes);
 }
