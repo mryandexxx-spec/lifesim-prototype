@@ -10,7 +10,7 @@ import {hireCareer} from '../src/career-state.js';
 import {recordBiographyCareer} from '../src/life-biography.js';
 import {workIncidentDialogue,workScenario} from '../src/career-incidents.js';
 test('LS06C3 more than one context for every theme, all stable semantic IDs',()=>{
- assert.equal(Object.keys(CONTEXT_DIALOGUE_ACTS).length,49);
+ assert.equal(Object.keys(CONTEXT_DIALOGUE_ACTS).length,52);
  for(const topic of Object.keys(CONVERSATION_TOPICS))assert.ok(Object.values(CONTEXT_DIALOGUE_ACTS).filter(x=>x.topic===topic).length>=2,topic);
 });
 test('LS06C3 factual conditions are owner scoped and read-only; absent proof not invented',()=>{
@@ -74,6 +74,7 @@ import {newSportsFan,hasCompletedSportsResult} from '../src/sports-fandom.js';
 import {sportsFixtures,advanceSportsWorld} from '../src/sports-league.js';
 import {progressPhoneCalls,startPhoneCall} from '../src/phone-calls.js';
 import {contextDialogueOptions} from '../src/dialogue-context.js';
+import {proposeFamilyPlan,respondFamilyPlan,observeFamilySocialReceipt} from '../src/family-plans.js';
 const fresh=()=>{const r=newHousehold('2026-11-30');r.minutes=8*1440+480;r.otherSim.minutes=r.minutes;return r;};
 const facts=(r,prev=null)=>dialogueContextFacts(r,'alex','mira',prev,conversationActor);
 test('LS06C3 every declared predicate has positive and negative fixture coverage without selector writes',()=>{
@@ -116,8 +117,12 @@ test('LS06C3 every declared predicate has positive and negative fixture coverage
  'ls07-former':r=>{couple(r,r.minutes-500);write(r,'romance.breakup',r.minutes-100);},
  'ls08-peer-space':r=>{write(r,'boundary.space',r.minutes,'mira','alex');},
  'ls08-own-space':r=>{write(r,'boundary.space',r.minutes,'alex','mira');},
- 'ls08-agreement':r=>{write(r,'expectation.space',r.minutes,'alex','mira');}
+ 'ls08-agreement':r=>{write(r,'expectation.space',r.minutes,'alex','mira');},
+ 'ls09-proposal':r=>{assert.ok(familyProposal(r));},
+ 'ls09-agreed':r=>{const p=familyProposal(r);assert.ok(p);assert.ok(respondFamilyPlan(r,p.id,1,'mira','accept'));},
+ 'ls09-tradition':r=>{for(let i=0;i<3;i++){r.minutes+=1440;r.otherSim.minutes=r.minutes;const e=applySocialEvent(r.socialGraph,{actorId:'alex',targetId:'mira',type:'leisure.accepted',at:r.minutes});assert.ok(e);assert.ok(observeFamilySocialReceipt(r,e));}}
  };
+ function familyProposal(r){return proposeFamilyPlan(r,{initiator:'alex',participants:['alex','mira'],activity:'meal',start:Math.ceil(r.minutes)+30,end:Math.ceil(r.minutes)+120});}
  function write(r,type,at,actorId='alex',targetId='mira',observedViews=null){
   const receipt=applySocialEvent(r.socialGraph,{actorId,targetId,type,at},{observedViews});
   assert.ok(receipt,type);

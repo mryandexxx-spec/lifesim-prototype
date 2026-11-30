@@ -63,3 +63,11 @@ test('LS06C1 current own conditions and explicit goal; no partner profile knowle
  assert.ok(select(r,'alex','mira','family').includes('family.context.home'));
  assert.equal(evaluateResponse(r,'alex','career','daily.context.tired'),null);
 });
+
+import {proposeFamilyPlan,respondFamilyPlan} from '../src/family-plans.js';
+test('LS09 dialogue references only current actual shared proposal and does not consent or enqueue',()=>{
+ const r=four(),a='resident_3',b='resident_4';const p=proposeFamilyPlan(r,{initiator:a,participants:[a,b],activity:'meal',start:Math.ceil(r.minutes)+30,end:Math.ceil(r.minutes)+120});assert.ok(p);
+ const snapshot=clone(r);assert.ok(select(r,a,b,'plans').includes('plans.context.ls09proposal'));assert.ok(!select(r,a,'alex','plans').includes('plans.context.ls09proposal'));assert.ok(!select(r,a,b,'plans',{accepted:false}).includes('plans.context.ls09proposal'));assert.deepEqual(clone(r),snapshot);
+ assert.ok(respondFamilyPlan(r,p.id,1,b,'accept'));assert.ok(select(r,a,b,'plans').includes('plans.context.ls09agreed'));assert.ok(!select(r,a,b,'plans').includes('plans.context.ls09proposal'));
+ assert.ok(respondFamilyPlan(r,p.id,1,b,'withdraw'));assert.ok(!select(r,a,b,'plans').includes('plans.context.ls09agreed'));
+});

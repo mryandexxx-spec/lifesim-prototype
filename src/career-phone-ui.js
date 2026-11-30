@@ -1,4 +1,5 @@
 import {recordChainTermination} from './life-chains.js';
+import {renderFamilyPhone} from './family-plans-ui.js';
 /** W1-B.2a — accessible touch-first in-game smartphone and authentic job feed.
  * It is presentation only: game state changes solely through explicit contract actions.
  */
@@ -145,7 +146,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     if(event.key==='Escape'){event.preventDefault();close();}
     if(event.key==='Tab'){
       // Keep keyboard focus inside the small modal until it is dismissed.
-      const items=[...frame.querySelectorAll('button:not([disabled])')];
+      const items=[...frame.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), summary')].filter(el=>el.getClientRects().length);
       if(!items.length)return;
       const first=items[0],last=items.at(-1);
       if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
@@ -1609,16 +1610,18 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     title.textContent=app==='home'?'Главный экран':
       app==='notifications'?'Уведомления':
       app==='calls'?'Звонки · '+NAMES[who]:
+      app==='family'?'Семейные планы':
       app==='finance'?'Финансы · Семья':
       app==='food'?'Доставка · Блин’С':
       app==='sports'?'Блин’С Спорт':'Работа · '+NAMES[who];
     overlay.setAttribute('aria-label',app==='home'?'Смартфон: главный экран':
       app==='notifications'?'Смартфон: уведомления':
       app==='calls'?'Смартфон: звонки':
+      app==='family'?'Смартфон: семейные планы':
       app==='finance'?'Смартфон: финансы семьи':
       app==='food'?'Смартфон: доставка готовой еды':
       app==='sports'?'Смартфон: Блин’С Спорт':'Смартфон: работа Блин’С');
-    appTabs.hidden=app==='home'||app==='calls'||app==='sports'||app==='notifications';
+    appTabs.hidden=app==='home'||app==='calls'||app==='sports'||app==='notifications'||app==='family';
     routeBar.hidden=app==='home';
     for(const b of appTabs.querySelectorAll('button')){
       const selected=b.dataset.app===app;
@@ -1635,6 +1638,10 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     }
     if(app==='calls'){
       renderPhoneCalls(root);body.scrollTop=preserveScroll?oldScroll:0;return;
+    }
+    if(app==='family'){
+      renderFamilyPhone({body,root,who,getCurrent:personRoot,save,notify,refresh:()=>render({preserveScroll:true})});
+      body.scrollTop=preserveScroll?oldScroll:0;return;
     }
     if(app==='sports'){
       const model=renderPhoneSports(root);body.scrollTop=preserveScroll?oldScroll:0;

@@ -2941,3 +2941,10 @@ button.time-card:active {transform:translateY(1px);}
 #social-menu-panel[data-social-category="relationships"] details{min-width:0;}
 #social-menu-panel[data-social-category="relationships"] summary{cursor:pointer;min-height:44px;display:flex;align-items:center;}
 #mind-relationship-card-btn{width:100%;min-height:44px;}
+
+/* LS09 family app: existing phone body owns the scroll. Native inputs remain touch targets. */
+.family-phone-field{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;min-width:0;min-height:44px;justify-content:center}
+.family-phone-field:has(input[type=checkbox]){flex-direction:row;align-items:center;justify-content:space-between}
+.family-phone-field input[type=checkbox]{width:24px;height:24px;accent-color:#377e69;margin:8px}
+.family-phone-input{font:inherit;font-size:16px;min-height:44px;min-width:0;max-width:100%;width:100%;box-sizing:border-box;padding:8px;border:1px solid #b9d2c4;border-radius:10px;background:#fff;color:#274b3e}
+.family-phone-editor-slot:empty{display:none}.family-phone-plan p,.family-phone-tradition p,.family-phone-history p{overflow-wrap:anywhere;margin:2px 0}.family-phone-history summary{min-height:44px;padding:12px 0;cursor:pointer}

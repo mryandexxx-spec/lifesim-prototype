@@ -1,4 +1,8 @@
+import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions,familyAutoIntentLive} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
+import {proposeAutonomousSocial} from './social-dynamics.js';
+import {rememberAutonomyReason} from './autonomy-reason.js';
+import {moodActionPolicy} from './mood-action-policy.js';
 /**
  * CAS-01.5-social — headless N-resident social rendezvous.
  * One existing household clock/queue/graph. No visual actors, new wallets,
@@ -271,6 +275,42 @@ export function dispatchAddressedSocial(root){
   }
   return false;
 }
+/** Native addressed admission for an agreed optional family plan, after
+ * manual FIFO has been offered first. The sequence comes from the same
+ * command allocator, then is consumed synchronously, never left queued. */
+export function startFamilyAddressedSocial(root){
+ if(!root?.population||root.additionalSocial||root.socialAction||root.paused||!root.autonomy?.enabled||!root.familyPlans?.plans.length)return false;
+ const residents=allActors(root);
+ for(const id of residentIdsForSimulation(root)){
+  const options=familySocialOptions(root,id).filter(p=>isExtra(id)||isExtra(p.targetId));
+  if(!options.length)continue;
+  const choice=proposeAutonomousSocial({graph:root.socialGraph,actorId:id,residents,queues:root.actionQueues,minutes:root.minutes,enabled:true,familyOptions:options});
+  if(!choice?.familyPlan||choice.kind!=='talk')continue;
+  const peer=choice.targetId;
+  let command={type:'social',actionId:'talk',targetId:peer};
+  if(choice.action?.type==='shared'){
+    const c=choice.action.choiceId;
+    if(evaluateLeisure(root,id,c,peer)?.accepted!==true)continue;
+    const target=paired(choice.action)?resolveActionFurniture(root.world,stationAction(choice.action)):null;
+    if(paired(choice.action)&&!target)continue;
+    command={type:'shared',targetId:peer,mode:'leisure',choiceId:c,...(target?{targetInstanceId:target.instanceId}:{})};
+  }
+  if(!moodActionPolicy(residents[id],command,{automatic:true}).willing||!canBegin(root,id,command))continue;
+  const plan=paired(command)?addressedHobbyPlan(root,id,peer,command):null;
+  if(paired(command)&&!plan)continue;
+  const task=enqueueAction(root.actionQueues,id,command);
+  if(!task)continue;
+  const head=pendingActions(root.actionQueues,id);
+  if(head[0]?.seq!==task.seq)continue;
+  head.shift();
+  root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:task.seq,initiator:id,partner:peer,actionId:'talk',phase:'walking',elapsed:0,createdAt:root.minutes,automatic:true,familyIntent:choice.familyPlan,
+    ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
+  rememberAutonomyReason(root,id,root.additionalSocial,'family-social');
+  residents[id].event='Идёт к собеседнику';residents[peer].event='Ожидает разговора';
+  return true;
+ }
+ return false;
+}
 export function cancelAddressedSocial(root,id=null){
   const session=root?.additionalSocial;
   if(!session||(id!==null&&!participating(session,id)))return false;
@@ -282,7 +322,10 @@ export function restoreAddressedSocial(raw,root){
   if(raw==null)return null;
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!['schema','seq','initiator','partner','actionId',
-      'phase','elapsed','createdAt','conversation','shared','pairPlan','consent','physicalPlan'].includes(k))||
+      'phase','elapsed','createdAt','conversation','shared','pairPlan','consent','physicalPlan','familyPlan','automatic','familyIntent'].includes(k))||
+    (raw.automatic!==undefined&&(raw.automatic!==true||!restoreFamilySocialRef(raw.familyIntent)))||
+    (raw.familyIntent!==undefined&&raw.automatic!==true)||
+    (raw.familyPlan!==undefined&&!restoreFamilySocialRef(raw.familyPlan))||
     raw.schema!==ADDRESSED_SOCIAL_SCHEMA||
     !Number.isSafeInteger(raw.seq)||raw.seq<1||
     raw.seq>=root.actionQueues?.nextSeq||
@@ -325,6 +368,7 @@ function stepTowards(root,id,goal,minutes){
  * rewards or automatic retry; the existing review tray owns manual recovery.
  */
 function deferStalledAddressedSocial(root,s){
+  if(s.automatic){cancelAddressedSocial(root);return false;}
   const request=s.shared?{type:'shared',targetId:s.partner,...s.shared}:s.conversation?{type:'conversation',targetId:s.partner,topicId:s.conversation.topic}:
     {type:ADDRESSED_BRANCHES.includes(s.actionId)?'branch':'social',targetId:s.partner,actionId:s.actionId};
   const parked=parkInterruptedAction(root.actionQueues,s.initiator,request,'unreachable-route',root.minutes);
@@ -344,6 +388,7 @@ const hasTime=(root,s)=>root.minutes>=s.createdAt&&
 export function tickAddressedSocial(root,minutes){
   const s=root?.additionalSocial;
   if(!s||root.paused||!Number.isFinite(minutes)||minutes<=0)return false;
+  if(s.automatic&&!familyAutoIntentLive(root,s.familyIntent,s.initiator,s.partner)){cancelAddressedSocial(root);return false;}
   if(!hasTime(root,s)||!canMeet(root,s.initiator,s.partner)||
     phoneCallEngaged(root,s.initiator)||phoneCallEngaged(root,s.partner)||
     root.socialAction||actor(root,s.initiator).action||actor(root,s.partner).action||
@@ -364,7 +409,7 @@ export function tickAddressedSocial(root,minutes){
         if(evaluateLeisure(root,s.initiator,s.shared.choiceId,s.partner)?.accepted!==true){
           a.event='Совместный досуг не состоялся';b.event='Предложение не принято';cancelAddressedSocial(root);return false;
         }
-        s.phase='using';s.elapsed=0;a.event=b.event=LEISURE_CATALOG[s.shared.choiceId].label;return false;
+        s.phase='using';s.elapsed=0;bindFamilySocialSession(root,s);a.event=b.event=LEISURE_CATALOG[s.shared.choiceId].label;return false;
       }
       for(const id of ids)if(dist(actor(root,id).position,s.pairPlan.places[id])>=.25)stepTowards(root,id,s.pairPlan.places[id],minutes);
       return false;
@@ -413,7 +458,7 @@ export function tickAddressedSocial(root,minutes){
           s.physicalPlan=plan;s.createdAt=root.minutes;return false;
         }
       }
-      s.phase='using';s.elapsed=0;
+      s.phase='using';s.elapsed=0;bindFamilySocialSession(root,s);
       a.event='Общается';b.event='Слушает собеседника';
       return false; // no benefit in the arrival tick
     }
@@ -472,6 +517,7 @@ function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
     token:'cas-social:'+s.seq,
     ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
   });
+  settleFamilySocialSession(root,s,receipt);
   if(receipt){
     if(outcome.inventory)root.inventory=outcome.inventory;
     if(outcome.accepted&&outcome.tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,outcome.tag);
