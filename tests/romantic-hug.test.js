@@ -82,8 +82,13 @@ test('R1a consent cannot be converted to a forged positive after revoked boundar
   assert.equal(arriveSocial(s),true);
   assert.equal(s.socialAction.branchAction.hugConsent,true);
   assert.equal(setRomanceBoundary(s.socialGraph,'mira','alex','closed'),true);
-  assert.equal(tickSocial(s,18),true);
-  assert.deepEqual(hugs(s).map(e=>e.type),['romance.hug.refused']);
+  const p=getPair(s.socialGraph,'alex','mira'),before=JSON.stringify(p.views),romance=JSON.stringify(p.romance.views);
+  assert.equal(tickSocial(s,1),false);
+  assert.equal(s.socialAction,null);
+  assert.deepEqual(hugs(s),[]);
+  assert.equal(JSON.stringify(p.views),before);
+  assert.equal(JSON.stringify(p.romance.views),romance);
+  assert.equal(tickSocial(s,18),false);
 });
 test('R1a cancellation and paused actions never commit an embrace',()=>{
   const s=couple();
