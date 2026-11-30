@@ -6,7 +6,7 @@ import {dialogueNeedsDecision,applyDialogueDecision} from '../src/dialogue-decis
 import {newHousehold,loadHousehold} from '../src/household.js';
 import {startConversation,arriveSocial,chooseSocialLine,nextSocialLine,
   finishSocialConversation,cancelSocial} from '../src/relationships.js';
-import {conversationOptions,CONVERSATION_MAX_TURNS} from '../src/conversation-engine.js';
+import {conversationOptions} from '../src/conversation-engine.js';
 
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const gameSource=read('../src/game.js'),html=read('../index.html'),
@@ -141,16 +141,14 @@ test('1.0q: exception in decision restores manual pause and session',()=>{
   assert.equal(applyDialogueDecision(newHousehold(),()=>{called=true;}),null);
   assert.equal(called,false);
 });
-test('1.0q: three-turn limit remains completable, not infinite',()=>{
+test('LS06C2: long conversation keeps mandatory choice and can end',()=>{
   const root=started();
-  for(let n=0;n<CONVERSATION_MAX_TURNS;n++){
-    assert.ok(choose(root));
-    assert.ok(dialogueNeedsDecision(root));
-    if(n<CONVERSATION_MAX_TURNS-1)assert.equal(proceed(root),true);
-    else assert.equal(proceed(root),false);
+  for(let n=0;n<40;n++){
+    const available=conversationOptions(root.socialAction.conversation,root).find(o=>!o.locked);
+    assert.ok(available);assert.ok(applyDialogueDecision(root,r=>chooseSocialLine(r,available.id)));
+    assert.ok(dialogueNeedsDecision(root));assert.equal(proceed(root),true);
   }
-  assert.ok(end(root));
-  assert.equal(root.socialAction,null);
+  assert.ok(end(root));assert.equal(root.socialAction,null);
 });
 test('1.0s: actual browser panel is compact, modal, unclosable and has end action',()=>{
   const $=fakeDom();
@@ -168,7 +166,7 @@ test('1.0s: actual browser panel is compact, modal, unclosable and has end actio
     document:{createElement:()=>({textContent:'',className:'',children:[],
       replaceChildren(){this.children=[];},append(...items){this.children.push(...items);},
       querySelector(){return this.children.find(x=>!x.disabled)||null;}})},
-    endPlayerConversation:()=>{},CONVERSATION_MAX_TURNS:3,
+    endPlayerConversation:()=>{},conversationTopicChoices:()=>[],conversationClosureReason:()=>null,
     requiredChoiceFocus:{activate:required=>{if(required)$('conversation-panel').focus();},focusChoice:()=>{}},
     setViewOpen:()=>{},setHomeOpen:()=>{},closeTour:()=>{},closeInsightPanel:()=>{},
     renderSocialContext:()=>{},renderSocialMenu:()=>{},

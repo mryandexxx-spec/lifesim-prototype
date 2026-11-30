@@ -3,7 +3,7 @@ import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {pendingActions} from './action-queue.js';
 import {residentWorkPhase} from './career-work.js';
 import {pendingWorkIncident} from './career-incidents.js';
-import {applySocialEvent} from './social-graph.js';
+import {applySocialEvent,briefDialogueReply} from './social-graph.js';
 import {creditCompletedSocialNeed} from './social-need.js';
 
 export const PHONE_CALLS_SCHEMA=1;
@@ -116,7 +116,7 @@ export function progressPhoneCalls(root,now=root?.minutes){
   for(const id of IDS){
     const view=root.relationship.views[id];
     view.friendship=views[id].friendship;
-    actor(root,id).event='Приятный телефонный разговор';
+    actor(root,id).event=id===a.to?briefDialogueReply('phone.call',actor(root,id)):'Приятный телефонный разговор';
   }
   root.phoneCalls.receipts.push({id:a.id,at:now,from:a.from,to:a.to});
   root.phoneCalls.receipts=root.phoneCalls.receipts.slice(-LIMIT);

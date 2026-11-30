@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {CONVERSATION_TOPICS,CONVERSATION_ACTS,CONVERSATION_MAX_TURNS,
+import {CONVERSATION_TOPICS,CONVERSATION_ACTS,
   createConversation,restoreConversation,conversationOptions,evaluateResponse,
   conversationTranscript,conversationOutcome} from '../src/conversation-engine.js';
 import {startConversation,chooseSocialLine,nextSocialLine,finishSocialConversation,
@@ -16,7 +16,6 @@ const begin=(root,topic='support',id='alex')=>{
 test('legacy topics survive and expanded catalogue contains at least 90 meaningful choices',()=>{
   assert.equal(Object.keys(CONVERSATION_TOPICS).length,15);
   assert.equal(Object.keys(CONVERSATION_ACTS).length,105);
-  assert.equal(CONVERSATION_MAX_TURNS,3);
   const ids=Object.values(CONVERSATION_TOPICS).flatMap(t=>t.lines);
   assert.equal(new Set(ids).size,102);
   for(const id of ids){
@@ -85,17 +84,16 @@ test('same line is accepted or refused according to directed trust and tension',
   assert.equal(bad.accepted,false);
   assert.ok(good.confidence>bad.confidence);
 });
-test('choices cannot be double-tapped; exactly three turns maximum',()=>{
+test('choices cannot be double-tapped; conversation continues after three turns',()=>{
   const s=newHousehold();begin(s,'daily');
   assert.ok(chooseSocialLine(s,'daily.listen'));
   assert.equal(chooseSocialLine(s,'daily.listen'),null);
-  assert.equal(nextSocialLine(s),true);
-  assert.ok(chooseSocialLine(s,'daily.news'));
-  assert.equal(nextSocialLine(s),true);
-  assert.ok(chooseSocialLine(s,'daily.critic'));
-  assert.equal(nextSocialLine(s),false);
+  for(const id of ['daily.news','daily.critic']){
+    assert.equal(nextSocialLine(s),true);assert.ok(chooseSocialLine(s,id));
+  }
   assert.equal(conversationTranscript(s.socialAction.conversation).length,7);
-  assert.deepEqual(conversationOptions(s.socialAction.conversation),[]);
+  assert.equal(nextSocialLine(s),true);
+  assert.ok(conversationOptions(s.socialAction.conversation,s).some(o=>!o.locked));
   assert.ok(finishSocialConversation(s));
 });
 test('ending with no actual line does not trigger free rewards',()=>{

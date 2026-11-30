@@ -32,14 +32,14 @@ import {homeMarketListing,quoteHomeDelivery} from './marketplace-home.js';
 import {upcomingCareerTimeOff,bookCareerTimeOff,cancelCareerTimeOff,
   claimPortableCareerLeave} from './career-timeoff.js';
 import {payHouseholdBill} from './household-bills.js';
-import {workScenario,decideWorkIncident,workIncidentChoiceDescription,pendingWorkIncident,workStoryFollowUp} from './career-incidents.js';
+import {workScenario,decideWorkIncident,workIncidentChoiceDescription,pendingWorkIncident,workStoryFollowUp,workIncidentDialogue} from './career-incidents.js';
 import {jobSatisfaction,workLoadLabel,workLifeConflict} from './career-worklife.js';
 import {resolveWorkLifeConflict} from './career-worklife-conflict.js';
 import {MEMORY_TEXT} from './psychology.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {RECRUITMENT_CAREERS,INTERVIEW_QUESTIONS_BY_CAREER,CAREER_SKILL_LABELS,submitCareerApplication,
   startCareerInterview,answerCareerInterview,markRecruitmentRead,
-  finishRecruitmentApplication,interviewScore,recruitmentRetry} from './career-recruitment.js';
+  finishRecruitmentApplication,interviewScore,recruitmentRetry,interviewDialogueQuestion} from './career-recruitment.js';
 
 const LEGACY_NAMES={alex:'Алекс',mira:'Мира'};
 function element(tag,className,text){
@@ -480,7 +480,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
           (scenario.minRank>=5?'История старшей должности':'История начала карьеры')+
           ' · ступени '+(scenario.minRank+1)+'–'+(scenario.maxRank+1)));
       }
-      body.append(element('p','career-phone-notice',scenario.title+' · '+scenario.text));
+      body.append(element('p','career-phone-notice',scenario.title+' · '+(workIncidentDialogue(root,who,scenario)??scenario.text)));
       if(incident.choiceId===null){
         body.append(element('p','career-phone-muted',
           'Можно закрыть смартфон и вернуться. Если смена закончится, персонаж решит сам.'));
@@ -799,7 +799,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         ?.answers.find(a=>a.id===app.interview.answers[index-1])?.feedback:null;
       if(lastInterviewFeedback||preceding)
         body.append(element('p','career-phone-notice',lastInterviewFeedback||preceding));
-      body.append(element('h3','career-phone-section-title',question.text));
+      body.append(element('h3','career-phone-section-title',interviewDialogueQuestion(app)??question.text));
       for(const option of question.answers){
         body.append(action(option.text,()=>{
           const live=personRoot();if(!live)return;
