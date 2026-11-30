@@ -24,7 +24,7 @@ import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSe
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
 import {availableSocialActions,resolveBranchResponse,observePairViews,
-  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
+  COMMUNICATION_ACTIONS,applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {romanceAvailability} from './romance.js';
 import {validRomanticEveningStage} from './romantic-evening-stage.js';
 import {validRomanticEveningSofa} from './romantic-sofa-stage.js';
@@ -174,13 +174,15 @@ function recordPairCompletion(root,session,type,token=null,dialogueTurns=null){
   const graph=root.socialGraph,a=session.initiator,b=session.partner;
   if(!graph||!root.relationship?.views?.[a]||!root.relationship.views[b])return false;
   const views={[a]:root.relationship.views[a],[b]:root.relationship.views[b]};
-  observePairViews(graph,a,b,views);
   const beforeBiography=biographyPairBefore(root,a,b);
   const committed=applySocialEvent(graph,{
     actorId:a,targetId:b,type,at:root.minutes,
     ...(typeof token==='string'?{token}:{}),
     ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
-  },{observedViews:views})||null;
+  },{observedViews:views,settleTrust:true})||null;
+  // Canonical trust is settled once, legacy views only mirror it.
+  const pair=getPair(graph,a,b);
+  if(pair)for(const id of [a,b])views[id].trust=pair.views[id].trust;
   // Only NEW canonical positive receipts can refill the fifth need:
   // never queued, walked-to, refused, cancelled, reloaded or replayed.
   // Household is only a two-resident adapter; the need function itself
@@ -374,6 +376,9 @@ export function tickSocial(root,minutes){
       // No phantom completed intimacy when the bed disappears mid-scene.
       root.socialAction=null;return false;
     }
+    // Revoked consent interrupts the scene at the next simulation tick,
+    // even before its scheduled completion; no refusal receipt or reward.
+    if(agreedBeforeUsing&&consent===true&&!romanceAvailability(root.socialGraph,s.initiator,s.partner,s.branchAction.id,root.minutes).enabled){root.socialAction=null;return false;}
     if(s.elapsed<length)return false;
     const physicalAccepted=agreedBeforeUsing&&consent===true&&
       romanceAvailability(root.socialGraph,s.initiator,s.partner,
@@ -390,6 +395,12 @@ export function tickSocial(root,minutes){
     if(!response){root.socialAction=null;return false;}
     const spokenReply=branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.branchAction.id,response,{recipient:get(root,s.partner),minutes:root.minutes});
     s.branchAction.resultType=response.type;
+    if(COMMUNICATION_ACTIONS.includes(s.branchAction.id)){
+      const completed=recordPairCompletion(root,s,response.type);
+      root.socialAction=null;if(!completed)return false;
+      get(root,s.initiator).event=response.label;get(root,s.partner).event=spokenReply||response.label;
+      return true;
+    }
     if(['romance.date','romance.breakup','romance.tender',
       'romance.propose','romance.marry','romance.divorce',
       'romance.checkin','romance.repair','romance.hug','romance.kiss',

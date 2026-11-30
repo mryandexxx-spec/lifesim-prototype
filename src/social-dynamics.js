@@ -181,7 +181,7 @@ export function proposeAutonomousSocial({
   const recovery=self.workRecovery?.until>minutes&&socialLevel<35?5:0;
   const urge=clamp(65-self.needs.fun,0,65)*.8+socialUrge+recovery+axes.sociability*11-
     axes.independence*5+(mood>60?3:0);
-  let chosen=null,chosenReason=null;
+  let chosen=null,chosenReason=null,respectedSpace=false;
   for(const targetId of graph.persons){
     if(targetId===actorId||!validId(targetId)||
       !Object.hasOwn(queues.byResident,targetId))continue;
@@ -194,6 +194,7 @@ export function proposeAutonomousSocial({
     if(Math.min(recipient.needs.energy,recipient.needs.hunger,
       recipient.needs.hygiene,
       finite(recipient.needs.bladder)?recipient.needs.bladder:75)<48)continue;
+    if(pair.communication?.space?.[targetId]||pair.communication?.space?.[actorId]||pair.communication?.agreement){respectedSpace=true;continue;}
     const latest=safeEvent(pair,minutes);
     const severe=latest&&(conflict.has(latest.type)||refusals.has(latest.type));
     // A remorseful initiator may make one gentle repair approach after the
@@ -306,6 +307,6 @@ export function proposeAutonomousSocial({
         self.needs.fun<65?'social-fun':'social-company';
     }
   }
-  if(chosen)onReason?.(chosenReason);
+  if(chosen)onReason?.(respectedSpace&&!['social-repair','social-conflict'].includes(chosenReason)?'social-respect-space':chosenReason);
   return chosen;
 }

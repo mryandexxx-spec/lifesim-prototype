@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {newSocialGraph,markAcquainted,getPair,applySocialEvent,observePairViews,restoreSocialGraph} from '../src/social-graph.js';
+import {relationshipContext,relationshipPanelModel} from '../src/relationship-context.js';
+import {contextDialogueOptions,dialogueSemanticId} from '../src/dialogue-context.js';
+import {newHousehold} from '../src/household.js';
+import {conversationActor} from '../src/conversation-engine.js';
+import {newActionQueues} from '../src/action-queue.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {proposeAutonomousSocial} from '../src/social-dynamics.js';
+import {rememberAutonomyReason,currentAutonomyReason} from '../src/autonomy-reason.js';
+const ids=['alex','mira','resident_3','resident_4'],[A,B,C,D]=ids;
+const clone=x=>JSON.parse(JSON.stringify(x));
+const ev=(g,type,actorId,targetId,at)=>applySocialEvent(g,{type,actorId,targetId,at});
+test('LS08C3 common card shows only own trust and communicated pair facts, no hidden partner feelings',()=>{
+ const g=newSocialGraph(ids);markAcquainted(g,C,D,480);
+ const p=getPair(g,C,D);p.views[C].trust=80;p.views[D].trust=20;p.romance.views[D].boundary='closed';
+ assert.ok(ev(g,'boundary.space',D,C,500));
+ const before=JSON.stringify(g),c=relationshipContext(g,C,D,500),d=relationshipContext(g,D,C,500);
+ assert.deepEqual(c.trust,{label:'Высокое',reason:''});assert.equal(d.trust.label,'Низкое');
+ assert.deepEqual(c.communication,{ownSpace:false,peerSpace:true,agreement:false});
+ assert.equal(d.communication.ownSpace,true);assert.equal(relationshipContext(g,C,A,500).communication,null);
+ assert.equal(relationshipContext(g,C,D,499).communication.peerSpace,false);
+ assert.equal(Object.hasOwn(c.romance,'partnerInterest'),false);
+ assert.deepEqual(relationshipPanelModel(g,C,D,500,[]).actions,[]);
+ assert.equal(JSON.stringify(g),before);
+ assert.deepEqual(relationshipContext(restoreSocialGraph(clone(g),ids),C,D,500),c);
+});
+test('LS08C3 contextual lines are available only for live communicated facts, no invented agreement',()=>{
+ const root=newHousehold();const g=root.socialGraph;
+ const opts=(a,b)=>contextDialogueOptions(root,a,b,'relationships',null,new Set(),conversationActor);
+ assert.ok(!opts(A,B).includes('relationships.context.ls08space'));
+ assert.ok(ev(g,'boundary.space',B,A,root.minutes));
+ assert.ok(opts(A,B).includes('relationships.context.ls08space'));assert.ok(opts(B,A).includes('relationships.context.ls08own'));
+ assert.ok(!opts(A,B).includes('relationships.context.ls08agreement'));
+ assert.ok(ev(g,'expectation.space',A,B,root.minutes));assert.ok(opts(A,B).includes('relationships.context.ls08agreement'));
+ assert.ok(ev(g,'expectation.release',B,A,root.minutes));assert.ok(!opts(A,B).includes('relationships.context.ls08agreement'));
+ assert.ok(ev(g,'boundary.open',B,A,root.minutes));assert.ok(!opts(A,B).includes('relationships.context.ls08space'));
+ assert.equal(dialogueSemanticId('relationships.context.ls08space'),'relationships.share');
+});
+test('LS08C3 autonomous proposal respects communicated space, LP10 explanation is only for admitted choice',()=>{
+ const graph=newSocialGraph(ids);for(const target of [B,C]){markAcquainted(graph,A,target,480);observePairViews(graph,A,target,{[A]:{friendship:70,trust:72,tension:3},[target]:{friendship:71,trust:70,tension:5}});}
+ assert.ok(ev(graph,'boundary.space',B,A,500));
+ const actor=()=>({needs:{energy:88,hunger:88,hygiene:87,fun:22,social:25},personality:createProfile(['temperament.cheerful','social.outgoing'],{likes:['music'],dislikes:[]}),mind:{mood:{value:72}},paused:false,autonomy:{enabled:true},action:null});
+ let code=null;const args={graph,residents:{[A]:actor(),[B]:actor(),[C]:actor()},queues:newActionQueues(ids),actorId:A,minutes:1000,nextSocialAt:0,onReason:x=>{code=x;}};
+ const chosen=proposeAutonomousSocial(args);assert.equal(chosen?.targetId,C);assert.equal(code,'social-respect-space');
+ const root={},action={automatic:true,initiator:A};assert.equal(currentAutonomyReason(root,A,{action}),null);
+ assert.ok(rememberAutonomyReason(root,A,action,code));root.socialAction=action;
+ assert.match(currentAutonomyReason(root,A,{}),/личном пространстве/);assert.equal(currentAutonomyReason(root,B,{}),null);
+ assert.ok(ev(graph,'boundary.space',C,A,1001));code=null;
+ assert.equal(proposeAutonomousSocial({...args,minutes:1500}),null);assert.equal(code,null);
+});

@@ -5,7 +5,7 @@
  */
 import {biographyRows} from './life-biography.js';
 import {recallContext} from './life-memory.js';
-import {getPair} from './social-graph.js';
+import {getPair,communicationSummary} from './social-graph.js';
 import {relationshipFacts,relationshipSituations} from './relationship-context.js';
 import {knownPreferences} from './social-compatibility.js';
 import {acquiredHobbyInterests} from './hobby-habits.js';
@@ -18,6 +18,10 @@ import {CONVERSATION_TOPICS,CONVERSATION_ACTS} from './dialogue-catalog.js';
 const DAY=1440;
 const rule=(topic,id,semantic,when,label,line,yes,no)=>({topic,id,semantic,when,label,line,yes,no});
 const authored=[
+ rule('relationships','relationships.context.ls08space','relationships.share','ls08-peer-space','Уважить просьбу о пространстве','Ты просил немного пространства. Не буду настаивать на совместных делах.','Спасибо, мне важно, что ты это помнишь.','Мне пока нужно побыть наедине.'),
+ rule('relationships','relationships.context.ls08own','relationships.share','ls08-own-space','Напомнить о своей просьбе','Мне по-прежнему важно иметь время на себя.','Понимаю, не будем торопиться.','Давай поговорим об этом позже.'),
+ rule('relationships','relationships.context.ls08agreement','relationships.ask','ls08-agreement','Обсудить действующую договорённость','Мы договорились оставлять друг другу личное пространство. Тебе всё ещё удобно так общаться?','Да, важно учитывать желания друг друга.','Я пока не хочу обсуждать нашу договорённость.'),
+
  rule('daily','daily.context.shift','daily.news','worked-shift','Рассказать о рабочем дне','Рабочий день уже позади. Можно немного отвлечься от рабочих дел?','Давай поговорим о чём-нибудь приятном.','Мне сейчас не до разговора.'),
  rule('daily','daily.context.tired','daily.listen','own-tired','Рассказать об усталости','Сегодня у меня мало сил. Хочется немного передохнуть.','Понимаю. Можно никуда не спешить.','Мне сейчас тоже нужна передышка.'),
  rule('hobbies','hobbies.context.art','hobbies.extra','own-art','Рассказать о картине','У меня есть недавняя работа — картина. Хочешь поговорить о том, как её можно придумать?','Да, интересно, с чего начинается такая работа.','Мне сейчас не хочется обсуждать искусство.'),
@@ -83,7 +87,11 @@ export function dialogueContextFacts(root,a,b,previous,actor){
  const goal=root.lifeAspirations?.schema===1?root.lifeAspirations.byResident?.[a]:null;
  const ownGoal=Boolean(goal&&owns(ASPIRATIONS,goal.definitionId)&&recent(goal.selectedAt,now,Number.MAX_SAFE_INTEGER));
  const traits=self.personality?.traitIds||[],energy=self.needs?.energy;
+ const communication=relationship?.met?communicationSummary(pair,a,now):null;
  const facts={
+  'ls08-peer-space':communication?.peerSpace===true,
+  'ls08-own-space':communication?.ownSpace===true,
+  'ls08-agreement':communication?.agreement===true,
   'worked-shift':Boolean(contract?.residentId===a&&shift?.outcome==='worked'&&recent(shift.finishedAt,now,1)&&!['departing','working','waiting','returning'].includes(contract.currentShift?.phase)),
   'own-tired':Number.isFinite(energy)&&energy<40,
   'own-art':rows.some(x=>x.key==='artwork'),
