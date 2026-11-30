@@ -67,3 +67,19 @@ test('CAS sports phone has personal fan controls but no legacy-only paired recei
  assert.equal(view.favoriteTeamId,m.home);assert.deepEqual(view.sharedMemories,[]);
  assert.equal(sportsPhoneView(root,'resident_99'),null);assert.equal(sportsPhoneView(root,'alex').favoriteTeamId,null);
 });
+
+import {readFileSync} from 'node:fs';
+test('CAS personal sports phone uses active HUD resident and typed physical watch command, not legacy selection',()=>{
+ const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const start=game.indexOf('onWatchSportsMatch:(who,tvId)=>{');
+ const end=game.indexOf('onInviteSportsMatch:',start);
+ assert.ok(start>=0&&end>start);
+ const handler=game.slice(start,end);
+ assert.ok(handler.includes('activeHudResident()!==who'));
+ assert.ok(handler.includes("scheduleCommand({type:'object',actionId:'tv',targetInstanceId:tvId},who)"));
+ assert.ok(handler.includes('residentUnavailableForHome(game,who)'));
+ assert.ok(handler.includes('dialogueNeedsDecision(game)'));
+ const phone=readFileSync(new URL('../src/career-phone-ui.js',import.meta.url),'utf8');
+ assert.ok(phone.includes('onWatchSportsMatch(who,current.watch.tvId)'));
+ assert.ok(phone.includes('if(model.pairedSupported){'));
+});
