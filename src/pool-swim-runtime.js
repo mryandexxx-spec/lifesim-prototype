@@ -4,7 +4,7 @@
  * No separate scheduler, renderer, wallet or save schema.
  */
 import {planPoolAdmission,planPoolEntry,planPoolExit,planPoolRecovery,
-  poolAccessPoints,poolLaneCircuit,poolEntryMinutes} from './pool-navigation.js';
+  poolAccessPoints,poolLaneCircuit,poolEntryMinutes,poolHouseholdActors,poolResident} from './pool-navigation.js';
 import {validPoolId} from './pool-topology.js';
 import {isWalkable,nearestWalkable,findPath} from './navigation.js';
 
@@ -13,21 +13,19 @@ export const SWIM_EFFECTS=Object.freeze({fun:16,energy:-6,hygiene:-1.5});
 export const SWIM_START=Object.freeze({energy:30,bladder:25});
 export const SWIM_EMERGENCY=Object.freeze({energy:12,bladder:10});
 export const SWIM_MAX_WAIT_MINUTES=60;
-const RESIDENTS=['alex','mira'];
 const STAGES=['approaching','waiting','entering','swimming','exiting','recovering'];
 const validCell=n=>Number.isSafeInteger(n)&&n>=0&&n<3072;
 const validPoint=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z);
 const clamp=n=>Math.max(0,Math.min(100,n));
-const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root.otherSim:null;
-const otherFor=(root,id)=>actorFor(root,id==='alex'?'mira':'alex');
+const actorFor=poolResident;
+const peers=(root,id)=>poolHouseholdActors(root).filter(([key])=>key!==id).map(([,a])=>a.action);
 const active=a=>a?.id==='swim';
 const pool=(root,id)=>root?.world?.outdoors?.pools?.find(p=>p.poolId===id);
 const fixtures=root=>root?.world?.outdoors?.poolFixtures||[];
 const inPool=(root,a)=>Boolean(pool(root,a.poolId)?.cells?.includes(a.waterCell));
 const otherFixture=(root,id,fixtureId)=>{
-  const a=otherFor(root,id)?.action;
-  return active(a)&&a.fixtureId===fixtureId&&
-    (a.stage==='entering'||(a.stage==='exiting'&&Array.isArray(a.exitWetPath)));
+  return peers(root,id).some(a=>active(a)&&a.fixtureId===fixtureId&&
+    (a.stage==='entering'||(a.stage==='exiting'&&Array.isArray(a.exitWetPath))));
 };
 // A springboard is a legal *entry*, never an exit. The D2a planner
 // deliberately excludes boards from ordinary access points, so keep the
@@ -49,19 +47,16 @@ const cleanup=(root,id,message,point=null)=>{
   actor.autonomy.nextAt=Math.max(actor.autonomy.nextAt||0,root.minutes+7);
 };
 const occupiedCells=(root,id)=>{
-  const a=otherFor(root,id)?.action;
-  return active(a)?a.slotCells||[]:[];
+  return peers(root,id).flatMap(a=>active(a)?a.slotCells||[]:[]);
 };
 const otherBusyFixtures=(root,id)=>{
-  const a=otherFor(root,id)?.action;
-  return active(a)&&(a.stage==='entering'||
-    (a.stage==='exiting'&&Array.isArray(a.exitWetPath)))&&a.fixtureId
-    ?[a.fixtureId]:[];
+  return peers(root,id).flatMap(a=>active(a)&&(a.stage==='entering'||
+    (a.stage==='exiting'&&Array.isArray(a.exitWetPath)))&&a.fixtureId?[a.fixtureId]:[]);
 };
 
 export function canBeginPoolSwim(root,id,request){
   const actor=actorFor(root,id);
-  return Boolean(RESIDENTS.includes(id)&&actor&&!actor.action&&
+  return Boolean(actor&&!actor.action&&
     !root.paused&&root.world&&!root.socialAction&&
     actor.needs.energy>=SWIM_START.energy&&
     actor.needs.bladder>=SWIM_START.bladder&&
@@ -135,11 +130,11 @@ export function validateRestoredPoolSwim(root,id){
   const actor=actorFor(root,id),a=actor?.action;
   if(!active(a))return true;
   const p=pool(root,a.poolId);
-  const other=otherFor(root,id)?.action;
+  const others=peers(root,id);
   const valid=validSwimShape(a)&&p&&a.slotCells.every(c=>p.cells.includes(c))&&
     p.cells.includes(a.waterCell)&&
     a.entryWetPath.every(c=>p.cells.includes(c))&&
-    !a.slotCells.some(c=>active(other)&&other.slotCells?.includes(c))&&
+    !a.slotCells.some(c=>others.some(other=>active(other)&&other.slotCells?.includes(c)))&&
     validPoint(a.dryApproach)&&isWalkable(a.dryApproach.x,a.dryApproach.z,root.world)&&
     (a.stage==='recovering'||entryOpen(root,a)||
       Boolean(planPoolExit(root.world,a.poolId,a.waterCell)));

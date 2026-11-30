@@ -2681,6 +2681,22 @@ function renderCasDetails(force=false){
  recipePicker('Готовить на гриле',GRILL_RECIPES,
    recipeId=>canGrillRecipe(game.kitchen,recipeId,cookingLevel),
    recipeId=>scheduleCommand({type:'grill',instanceId:grill?.instanceId,recipeId},id),Boolean(grill));
+ const poolPicker=document.createElement('select');poolPicker.className='cas-peer-select';poolPicker.setAttribute('aria-label','Выбор бассейна');
+ for(const item of game.world.outdoors?.pools||[]){
+   const opt=document.createElement('option');opt.value=item.poolId;opt.textContent='Бассейн '+(poolPicker.options.length+1);poolPicker.append(opt);
+ }
+ actions.append(poolPicker);
+ add('Плавать в бассейне',()=>{if(scheduleCommand({type:'pool',poolId:poolPicker.value,actionId:'swim'},id))renderCasDetails(true);},
+   blocked||!poolPicker.options.length,blocked?unavailableReason:'Нужен бассейн с выходом');
+ const boardPicker=document.createElement('select');boardPicker.className='cas-peer-select';boardPicker.setAttribute('aria-label','Выбор трамплина');
+ for(const item of (game.world.outdoors?.poolFixtures||[]).filter(f=>f.kind==='board')){
+   const opt=document.createElement('option');opt.value=item.fixtureId;opt.textContent='Трамплин '+(boardPicker.options.length+1);boardPicker.append(opt);
+ }
+ actions.append(boardPicker);
+ add('Прыгнуть в бассейн',()=>{
+   const board=game.world.outdoors.poolFixtures.find(f=>f.fixtureId===boardPicker.value);
+   if(board&&scheduleCommand({type:'pool',poolId:board.poolId,actionId:'jump',fixtureId:board.fixtureId},id))renderCasDetails(true);
+ },blocked||!boardPicker.options.length,blocked?unavailableReason:'Нужен трамплин');
  const benchPicker=document.createElement('select');benchPicker.className='cas-peer-select';benchPicker.setAttribute('aria-label','Выбор садовой скамейки');
  for(const item of (game.world.outdoors?.features||[]).filter(f=>f.itemId==='garden.bench')){
    const opt=document.createElement('option');opt.value=item.instanceId;opt.textContent='Скамейка '+(benchPicker.options.length+1);benchPicker.append(opt);
@@ -4907,15 +4923,17 @@ function boot() {
         tag.addEventListener('click',()=>chooseHudResident(id));
         casSceneTags.append(tag);casTags.set(id,tag);
       }
-      const pose=residentScenePose(game,id);
+      const dryPose=residentScenePose(game,id);
+      const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
+      const pose=swimFrame||dryPose;
       node.enabled=Boolean(pose)&&!buildMode&&!furnishMode&&!outdoorMode;
       if(pose){
-        node.setPosition(pose.x,0,pose.z);
+        node.setPosition(pose.x,swimFrame?.y??lotActorHeight(game.world,pose),pose.z);
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
         const action=getActor(game,id)?.action;
         const frame=action?.id==='music'?musicMovementFrame(action):null;
-        node.setLocalEulerAngles(0,frame?.spineTwist||0,frame?.torsoRoll||0);
+        node.setLocalEulerAngles(swimFrame?.pitch||0,swimFrame?.yaw||frame?.spineTwist||0,frame?.torsoRoll||0);
       }
       const tag=casTags.get(id);
       tag.hidden=!node.enabled;

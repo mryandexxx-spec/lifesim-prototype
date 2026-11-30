@@ -15,6 +15,7 @@ import {furnitureObstacles} from './furniture-catalog.js';
 import {findPath,isWalkable,ACTOR_RADIUS} from './navigation.js';
 import {recordFinanceChange} from './finance-ledger.js';
 import {keepsExistingRoutes} from './outdoor-proposals.js';
+import {poolHouseholdActors} from './pool-navigation.js';
 
 const fail=reason=>({ok:false,reason});
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
@@ -30,9 +31,9 @@ function context(root){
   return restoreOutdoorsWorld(root.world.outdoors,root.world.construction);
 }
 function busy(root){
-  if([root,root?.otherSim].some(p=>['pool','swim'].includes(p?.action?.id)))
+  if(poolHouseholdActors(root).some(([,p])=>['pool','swim'].includes(p?.action?.id)))
     return true;
-  return ['alex','mira'].some(id=>
+  return poolHouseholdActors(root).some(([id])=>
     (root?.actionQueues?.byResident?.[id]||[]).some(q=>q.type==='pool'));
 }
 function numberSuffix(s,prefix){return Number(s.slice(prefix.length));}
