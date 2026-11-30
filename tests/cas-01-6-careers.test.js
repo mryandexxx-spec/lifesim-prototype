@@ -216,3 +216,22 @@ test('CAS dismissal view identifies a present resident without a live contract a
   assert.equal(shiftSummaryForEvent(root,{...event,residentId:'resident_99'}),null);
   assert.equal(JSON.stringify(root),snapshot);
 });
+
+
+test('CAS canonical career events use personal display names, including simultaneous pay and reminder',()=>{
+  const root=household();
+  employ(root,'resident_3','business-center');employ(root,'resident_4','business-center');
+  const shift=nextShift(root,'resident_3');
+  root.minutes=shift.start-61;root.otherSim.minutes=root.minutes;
+  const notices=tickHousehold(root,2).filter(e=>e.type==='reminder');
+  for(const [id,name] of [['resident_3','Вера'],['resident_4','Игорь']]){
+    const notice=notices.find(e=>e.residentId===id);assert.ok(notice);assert.ok(notice.text.startsWith(name+': '));
+  }
+  root.minutes=shift.start-5;root.otherSim.minutes=root.minutes;
+  const before=root.shop.credits,events=tickHousehold(root,shift.end-root.minutes).filter(e=>e.type==='salary');
+  assert.equal(events.length,2);
+  for(const [id,name] of [['resident_3','Вера'],['resident_4','Игорь']]){
+    const event=events.find(e=>e.residentId===id);assert.ok(event);assert.ok(event.text.startsWith(name+': '));
+  }
+  assert.equal(root.shop.credits,before+root.careerSystem.byResident.resident_3.lastShift.salary+root.careerSystem.byResident.resident_4.lastShift.salary);
+});

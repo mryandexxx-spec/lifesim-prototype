@@ -22,6 +22,8 @@ import {nearestWalkable,findPath} from './navigation.js';
 import {enqueueAction,pendingActions,removeQueuedAction} from './action-queue.js';
 
 const NAMES={alex:'Алекс',mira:'Мира'};
+const noticeName=(root,id)=>Object.hasOwn(NAMES,id)?NAMES[id]:
+  root?.population?.residentsById?.[id]?.identity?.firstName||id;
 const ACTIVE=new Set(['departing','waiting','working','returning']);
 const CASH_LIMIT=SHOP_MAX_CREDITS;
 const validMinute=n=>Number.isFinite(n)&&n>=0;
@@ -55,7 +57,7 @@ export function cancelUnavailableSocialCommands(root){
         !root.socialAction&&![root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))
         actor.event=message;
       messages.push({type:'social-canceled',residentId:id,count,
-        text:(NAMES[id]||root.population?.residentsById?.[id]?.identity?.firstName||id)+': '+message});
+        text:noticeName(root,id)+': '+message});
     }
   }
   return messages;
@@ -122,15 +124,15 @@ function shiftSnapshot(shift,mode='normal'){
     phase:'pending',warn60:false,warn15:false,departedAt:null,readiness:null,
     workMode:cleanWorkMode(mode)};
 }
-function emit(messages,id,type,text){
-  messages.push({residentId:id,type,text:(NAMES[id]||id)+': '+text});
+function emit(root,messages,id,type,text){
+  messages.push({residentId:id,type,text:noticeName(root,id)+': '+text});
 }
-function disciplineNotices(messages,id,outcome){
+function disciplineNotices(root,messages,id,outcome){
   if(outcome?.transition==='warning')
-    emit(messages,id,'discipline','письменное предупреждение · риск '+outcome.risk+
+    emit(root,messages,id,'discipline','письменное предупреждение · риск '+outcome.risk+
       '/8. Две хорошие смены снижают риск на 1');
   if(outcome?.transition==='final')
-    emit(messages,id,'discipline','последнее предупреждение · риск '+outcome.risk+
+    emit(root,messages,id,'discipline','последнее предупреждение · риск '+outcome.risk+
       '/12. Следующее серьёзное нарушение грозит увольнением');
 }
 function finalizeMissed(root,contract,id,at){
@@ -213,13 +215,13 @@ export function progressCareerWork(root,before,after){
         const retryAt=archived.at+DISCIPLINE_REHIRE_MINUTES;
         messages.push({type:'dismissed',residentId:id,
           termination:{...archived,role,retryAt},
-          text:(NAMES[id]||id)+': трудовой договор расторгнут из-за повторяющихся нарушений. '+
+          text:noticeName(root,id)+': трудовой договор расторгнут из-за повторяющихся нарушений. '+
             'Повторный отклик в эту профессию через 3 игровых дня'});
       }
       continue;
     }
     for(const leave of settleCareerTimeOff(root,id,after))
-      emit(messages,id,leave.type,leave.text);
+      emit(root,messages,id,leave.type,leave.text);
     let shift=contract.currentShift;
     if(!shift){
       const planned=nextCareerShift(root.calendar,contract,Math.max(0,before-.001));
@@ -248,7 +250,7 @@ export function progressCareerWork(root,before,after){
     if(shift.phase==='waiting'){
       if(after<shift.start)continue;
       enterWorkingPhase(root,id,shift);
-      emit(messages,id,'work-start','начал смену вовремя после раннего прибытия');
+      emit(root,messages,id,'work-start','начал смену вовремя после раннего прибытия');
     }
     if(shift.phase==='returning'){
       // The extra actor has no rendered return path; retain one completed
@@ -259,7 +261,7 @@ export function progressCareerWork(root,before,after){
     if(shift.phase==='working'){
       if(isExtra(id))progressWorkNeeds(root,before,after);
       if(advanceWorkIncident(root,id,after))
-        emit(messages,id,'incident','новая ситуация на работе · открой смартфон, чтобы выбрать решение');
+        emit(root,messages,id,'incident','новая ситуация на работе · открой смартфон, чтобы выбрать решение');
       if(after>=shift.end){
         automaticWorkIncident(root,id);
         const {salary,result,badges,failed,discipline}=settle(root,contract,id,shift.end);
@@ -267,30 +269,30 @@ export function progressCareerWork(root,before,after){
         const growth=result?' · '+result.grade+' · результативность '+contract.performance+'/100':'';
         const ready=promotionReadiness(root,id);
         actor.event='Смена завершена · заработано '+salary+' кр.'+growth;
-        emit(messages,id,'salary','смена окончена, начислено '+salary+' кр.'+growth+
+        emit(root,messages,id,'salary','смена окончена, начислено '+salary+' кр.'+growth+
           (ready?.ready?' · условия повышения выполнены':'')+
           (badges.length?' · достижение: '+badges.join(', '):'')+'. Возвращается домой');
-        disciplineNotices(messages,id,discipline);
+        disciplineNotices(root,messages,id,discipline);
       }
       continue;
     }
     if(shift.phase==='pending'){
       if(!shift.warn60&&after>=shift.start-60&&after<shift.start){
         shift.warn60=true;
-        emit(messages,id,'reminder','до смены около часа');
+        emit(root,messages,id,'reminder','до смены около часа');
       }
       if(!shift.warn15&&after>=shift.start-15&&after<shift.start){
         shift.warn15=true;
         if(noteWorkLifeConflict(root,id,after))
-          emit(messages,id,'worklife','работа скоро начнётся, а личное занятие ещё идёт · выбор в смартфоне');
-        else emit(messages,id,'reminder',
+          emit(root,messages,id,'worklife','работа скоро начнётся, а личное занятие ещё идёт · выбор в смартфоне');
+        else emit(root,messages,id,'reminder',
           'через 15 минут работа · можно отправиться раньше или пропустить');
       }
     }
     if(after>=shift.end){
       const discipline=finalizeMissed(root,contract,id,shift.end);
-      emit(messages,id,'missed','смена пропущена, зарплата 0 кр.');
-      disciplineNotices(messages,id,discipline);
+      emit(root,messages,id,'missed','смена пропущена, зарплата 0 кр.');
+      disciplineNotices(root,messages,id,discipline);
       continue;
     }
     // Approved 1A: leave ahead of time and safely defer ordinary personal
@@ -305,12 +307,12 @@ export function progressCareerWork(root,before,after){
       if(!actor.action&&!root.socialAction){
         shift.phase='departing';
         actor.event='Идёт к выходу на работу';
-        emit(messages,id,'depart',after<shift.start
+        emit(root,messages,id,'depart',after<shift.start
           ?'выходит заранее, чтобы успеть к началу смены':'выходит на работу');
       }else if(after>=shift.start&&before<shift.start){
         if(noteWorkLifeConflict(root,id,after))
-          emit(messages,id,'worklife','смена началась во время важного действия · выбор в смартфоне');
-        else emit(messages,id,'late','смена началась, важное действие ещё выполняется');
+          emit(root,messages,id,'worklife','смена началась во время важного действия · выбор в смартфоне');
+        else emit(root,messages,id,'late','смена началась, важное действие ещё выполняется');
       }
     }
   }
