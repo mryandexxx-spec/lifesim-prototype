@@ -2,6 +2,10 @@
 import {resolveActionFurniture,rotateLocal} from './furniture-catalog.js';
 import {musicListeningSpots} from './music-listening.js';
 import {findPath,isWalkable} from './navigation.js';
+import {voluntaryMoodEfficiency} from './mood-action-policy.js';
+import {HOBBY_SKILLS,READING_SKILL_ID} from './hobby-reading.js';
+import {restoreSkillProgress,scaleSkillXP} from './skills-engine.js';
+import {refreshMind} from './psychology.js';
 
 const IDS=Object.freeze(['alex','mira']);
 const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
@@ -85,4 +89,22 @@ export function liveAddressedPairedHobby(root){
  if(s?.phase!=='using'||!p||s.shared?.mode!=='leisure'||p.choiceId!==s.shared.choiceId||
    p.instanceId!==s.shared.targetInstanceId||!validPairedHobbyPlan(root,p,s.initiator,{partner:s.partner,requireRoutes:false}))return null;
  return [s.initiator,s.partner].every(id=>distance(person(root,id).position,p.places[id])<.35)?p:null;
+}
+
+/** Shared credit kernel for both legacy and addressed physical hobby sessions.
+ * Callers cap minutes to their own live session's remaining duration. */
+export function creditPairedHobbyMinutes(root,ids,choiceId,minutes){
+ if(!['books','music'].includes(choiceId)||!Number.isFinite(minutes)||minutes<=0)return false;
+ const actors=ids.map(id=>person(root,id));if(actors.some(a=>!a))return false;
+ for(const actor of actors){
+   const efficiency=voluntaryMoodEfficiency(actor,{type:'shared',mode:'leisure'});
+   actor.needs.fun=Math.min(100,actor.needs.fun+minutes*(choiceId==='books'?1.05:.94)*efficiency);
+   if(choiceId==='books'){
+     actor.skills=restoreSkillProgress(actor.skills,HOBBY_SKILLS);
+     const max=HOBBY_SKILLS.skills[READING_SKILL_ID].xpThresholds.at(-1);
+     actor.skills.xpById[READING_SKILL_ID]=Math.min(max,Math.round(((actor.skills.xpById[READING_SKILL_ID]||0)+scaleSkillXP(minutes))*1e6)/1e6);
+   }
+   refreshMind(actor,root.world);
+ }
+ return true;
 }
