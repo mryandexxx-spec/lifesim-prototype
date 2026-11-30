@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {newHousehold,loadHousehold} from '../src/household.js';
-import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from '../src/character-library.js';
+import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from '../src/character-library.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 import {casCreationEnabled} from '../src/cas-release.mjs';
@@ -21,14 +21,14 @@ function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0;
- const ctx={game,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ const ctx={game,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
   canWriteGameSave:()=>flags.write,dialogueNeedsDecision:()=>flags.dialogue,
   careerPhone:{interviewNeedsDecision:()=>flags.interview},shiftSummary:{isOpen:()=>flags.shift},
   setViewOpen:v=>{assert.equal(v,false);closedMenu++},residentDoubleTap:{clear(){}},
   mountCharacterCreation:o=>{options=o;return {isOpen:()=>flags.open}},
-  characterDirectory,proposeCharacterCreation,commitCharacterCreation,loadHousehold,writeV1Save,
+  characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion,loadHousehold,writeV1Save,
   localStorage:{getItem:k=>{assert.equal(k,SAVE_KEY);return stored},setItem:(k,v)=>{assert.equal(k,SAVE_KEY);if(flags.fail)throw new Error('quota');writes++;stored=v}}
  };
  runInNewContext(block,ctx);
@@ -69,9 +69,14 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=iphone-recovery-3'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=iphone-recovery-4'/);
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
  assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('cacheDeadline(cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));
  assert.ok(staged.includes('compact_editor_donor')&&staged.includes('cross-sex resource blocked')&&ui.includes('preview sex mismatch')&&ui.includes('idle timeout'));
 });
+
+test('dormant deletion is atomic and never reuses IDs',()=>{
+ const h=harness();h.options.onCreate(draft());h.options.onCreate(draft());const before=h.stored();h.flags.fail=true;assert.equal(h.options.onDelete('resident_3').ok,false);assert.equal(h.stored(),before);h.flags.fail=false;assert.equal(h.options.onDelete('alex').ok,false);assert.equal(h.options.onDelete('resident_3').ok,true);assert.equal(h.options.directory().getUnassignedProfile('resident_3'),null);assert.ok(h.options.directory().getUnassignedProfile('resident_4'));assert.equal(h.options.onCreate(draft()).id,'resident_5');
+});
+test('startup keeps simulation paused for CAS without changing manual pause',()=>{const h=harness();h.game.paused=false;h.ctx.casStartupPending=true;assert.equal(h.active(),false);h.ctx.casStartupPending=false;assert.equal(h.active(),true);assert.ok(source.includes('await awaitCasStartup()')&&source.includes("r.status==='ready'&&r.bones===104"))});
