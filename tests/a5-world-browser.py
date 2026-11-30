@@ -171,8 +171,10 @@ async def main():
     # actor's approach in view before requiring its post-exit visible label.
     assert await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
     await page.locator('#pause-btn').tap()
+    # Native exit is 77 capped render steps. Software WebKit may need more
+    # than 15 wall-clock seconds; retain the exact final-state assertions.
     try:
-     await page.wait_for_function("(id)=>{const r=__A5World.stats().find(r=>r.id===id),p=__A5World.carePrivacy(id);return r.visible&&!r.fallback&&!p.shower&&!p.toilet&&p.node&&!p.tagHidden&&r.mode!=='special:bed'}",arg=m['dancer'],timeout=15000)
+     await page.wait_for_function("(id)=>{const r=__A5World.stats().find(r=>r.id===id),p=__A5World.carePrivacy(id);return r.visible&&!r.fallback&&!p.shower&&!p.toilet&&p.node&&!p.tagHidden&&r.mode!=='special:bed'}",arg=m['dancer'],timeout=60000)
     except Exception:
      debug=await page.evaluate("(id)=>{const root=__A5World.snapshot(),r=__A5World.stats().find(r=>r.id===id);return {paused:root.paused,actor:root.population.residentsById[id].actor.action,privacy:__A5World.carePrivacy(id),rig:{visible:r.visible,fallback:r.fallback,mode:r.mode,position:r.position,special:r.special,specialError:r.specialError}}}",m['dancer'])
      print('CARE_EXIT_FAILURE '+json.dumps({'kind':kind,**debug}),flush=True)
