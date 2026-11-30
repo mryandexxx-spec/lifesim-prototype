@@ -54,7 +54,10 @@ test('UX08: reachable controls, no duplicate listeners or save schema change',()
  assert.match(cal,/lc-jump-date/);
  assert.match(cal,/visualViewport\?\.addEventListener\('resize',syncViewport\)/);
  assert.match(cal,/id="lc-event-done">Готово/);
- assert.match(cal,/changeEventOccurrence\(calendar,editing.id,editing.iso,data\)/);
+ assert.match(cal,/const admitted=residentIdsForSimulation\(getRoot\(\)\);/);
+ assert.match(cal,/changeEventOccurrence\(calendar,editing.id,editing.iso,data,admitted\)/);
+ assert.match(cal,/editCalendarEvent\(calendar,editing.id,data,admitted\)/);
+ assert.match(cal,/addCalendarEvent\(calendar,data,admitted\)/);
  assert.match(css,/\.lc-form-toolbar\{position:sticky/);
  assert.match(css,/minmax\(44px,1fr\)/);
  for(const name of ['Вид и управление','Игра и сохранение','Помощь','Начать заново']){
