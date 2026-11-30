@@ -226,6 +226,7 @@ export function residentSegmentClear(root,id,from,to,{additionalOnly=false}={}){
 }
 /** A legacy action cannot steal an additional resident's occupied resource. */
 export function extraReservesFurniture(root,itemId,instanceId){
+  if(root.additionalSocial?.pairPlan?.instanceId===instanceId)return true;
   for(const id of residentIdsForSimulation(root).slice(2)){
     const a=savedAdditionalActor(root,id)?.action;
     if(!a)continue;
@@ -411,6 +412,7 @@ export function validAdditionalAction(action){
   return true;
 }
 function furnitureFree(root,id,actionId,instanceId,bedSlot=null){
+  if(root.additionalSocial?.pairPlan?.instanceId===instanceId)return false;
   if(actionId==='bench')return outdoorBenchAvailable(root,id,instanceId);
   if(actionId==='garden')return others(root,id).every(([,a])=>a.action?.id!=='garden'||a.action.targetInstanceId!==instanceId);
   if(actionId==='dining')return true; // explicit chair/phase validation below
