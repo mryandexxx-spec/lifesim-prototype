@@ -1,4 +1,4 @@
-import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef} from './family-plans.js';
+import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {aspirationCompanyMotive} from './life-aspirations.js';
 import {autonomousChoice,createCareContext} from './simulation.js';
@@ -650,7 +650,7 @@ export function autonomousSocialChoice(root,id='alex',onReason=null) {
     socialBusy:Boolean(root.socialAction),
     nextSocialAt:root.relationship?.nextSocialAt??Infinity,
     viewOverrides:root.relationship?.views??null,
-    companyMotive:companyMotiveAvailable(root,id),onReason,
+    companyMotive:companyMotiveAvailable(root,id),familyOptions:familySocialOptions(root,id).filter(p=>p.targetId===otherId(id)),onReason,
     // Existing player-accepted behaviour: a genuinely remorseful actor may
     // initiate peace, but the wounded resident never has to propose it.
     reconcileTargetId:canReconcile(root)&&lastSocialMemory(get(root,id))?.id==='regret'

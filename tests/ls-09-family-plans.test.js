@@ -170,3 +170,10 @@ test('C4C actual live match versus ordinary TV: only native sports memory fulfil
 });
 
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
+
+import {familySocialOptions} from '../src/family-plans.js';
+import {autonomousSocialChoice} from '../src/relationships.js';
+import {startFamilyAddressedSocial} from '../src/resident-social-runtime.js';
+function plannedTalkHome(n){const r=realHousehold(n),a=n===2?'alex':'resident_3',b=n===2?'mira':'resident_4';readyPair(r,a,b);setHouseholdAutonomy(r,true);r.minutes=2*1440+12*60;r.otherSim.minutes=r.minutes;for(const id of [a,b]){const p=getActor(r,id);p.autonomy.nextAt=0;p.mind.mood.value=80;p.needs.social=25;p.needs.fun=45;}const p=proposeFamilyPlan(r,{initiator:a,participants:[a,b],activity:'conversation',start:r.minutes,end:r.minutes+90});assert.ok(p);return {r,a,b,p};}
+for(const n of [2,4])test('C4D family social motive requires fresh consent and respects work/care/manual gates '+n,()=>{const {r,a,b,p}=plannedTalkHome(n);assert.deepEqual(familySocialOptions(r,a),[]);assert.ok(respondFamilyPlan(r,p.id,1,b,'accept'));assert.equal(familySocialOptions(r,a)[0].id,p.id);getActor(r,b).needs.energy=20;assert.deepEqual(familySocialOptions(r,a),[]);getActor(r,b).needs.energy=90;assert.ok(enqueueAction(r.actionQueues,b,{type:'object',actionId:'fridge'}));assert.deepEqual(familySocialOptions(r,a),[]);});
+test('C4D addressed native voluntary talk admits exact pair without persistent queue and withdraw cancels',()=>{const {r,a,b,p}=plannedTalkHome(4);assert.ok(respondFamilyPlan(r,p.id,1,b,'accept'));assert.ok(startFamilyAddressedSocial(r));assert.equal(r.additionalSocial.automatic,true);assert.deepEqual([r.additionalSocial.initiator,r.additionalSocial.partner],[a,b]);assert.equal(r.actionQueues.byResident[a].length,0);assert.ok(respondFamilyPlan(r,p.id,1,b,'withdraw'));tickHousehold(r,.3);assert.equal(r.additionalSocial,null);assert.equal(r.actionQueues.byResident[a].length,0);assert.equal(r.familyPlans.history[0].status,'cancelled');});

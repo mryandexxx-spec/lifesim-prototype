@@ -3,6 +3,8 @@
  * Only canonical completed social receipts can currently establish evidence;
  * never infer group attendance by combining pairs. */
 import {createResidentMembership} from './resident-membership.js';
+import {nextCareerShift} from './career-scheduler.js';
+import {pendingWorkIncident} from './career-incidents.js';
 import {getPair} from './social-graph.js';
 import {diningSeatApproach,DINING_EAT_MINUTES} from './dining.js';
 export const FAMILY_PLAN_SCHEMA=1;
@@ -37,6 +39,28 @@ const current=(r,p)=>scope(r,p.participants)===p.dwellingId;
 const state=r=>r.familyPlans?.schema===1?r.familyPlans:blank();
 const copy=x=>JSON.parse(JSON.stringify(x));
 export function familyPlanView(root){return copy(state(root));}
+// Optional motive, not a reservation or consent substitute. No scheduled
+// automatic match viewing: the native sports witness is explicit/manual.
+export function familySocialOptions(root,id){
+ if(!root?.familyPlans||!root.autonomy?.enabled||root.paused||root.phoneCalls?.active||root.socialAction||root.additionalSocial)return [];
+ const now=root.minutes,hour=now%DAY/60;
+ if(hour<9||hour>=21)return [];
+ const actor=id=>id==='alex'?root:id==='mira'?root.otherSim:root.population?.residentsById?.[id]?.actor;
+ const free=id=>{
+  const a=actor(id),contract=root.careerSystem?.byResident?.[id],shift=contract&&nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
+  return a&&!a.action&&a.autonomy?.enabled!==false&&a.autonomy?.nextAt<=now&&
+   !root.actionQueues?.byResident?.[id]?.length&&!a.paused&&
+   ['energy','hunger','hygiene','bladder'].every(k=>Number.isFinite(a.needs?.[k])&&a.needs[k]>=65)&&
+   !(a.workRecovery?.until>now)&&!pendingWorkIncident(root,id)&&
+   !['departing','working','waiting','returning'].includes(contract?.currentShift?.phase)&&!(shift&&shift.start-now<90);
+ };
+ return root.familyPlans.plans.filter(p=>p.status==='agreed'&&['conversation','music','leisure'].includes(p.activity)&&p.participants.length===2&&p.participants.includes(id)&&p.accepted.length===2&&current(root,p)&&p.start<=now&&p.end-now>=45&&p.participants.every(free))
+  .sort((a,b)=>a.end-b.end||a.id-b.id).map(p=>({id:p.id,revision:p.revision,targetId:p.participants.find(x=>x!==id),activity:p.activity}));
+}
+export function familyAutoIntentLive(root,ref,id,peer){
+ const p=root.familyPlans?.plans.find(p=>p.id===ref?.id&&p.revision===ref.revision);
+ return Boolean(root.autonomy?.enabled&&p&&['agreed','running'].includes(p.status)&&p.end>root.minutes&&p.accepted.length===2&&same(p.participants,[id,peer])&&current(root,p));
+}
 // Read-only facts for the existing relationship card and biography. No
 // separate biography receipt, notification or new relationship effect.
 export function familyPairFacts(root,a,b){

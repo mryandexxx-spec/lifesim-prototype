@@ -16,6 +16,7 @@ const copy=Object.freeze({
   'neat-dishes':'Хочется поддерживать порядок.',
   'sports':'Хочется посмотреть интересный матч.',
   'ready-meal':'Хочется есть, а в холодильнике есть готовая еда.',
+  'family-social':'Хочется провести время вместе: есть согласованный семейный план.',
   'family-meal':'Хочется поесть вместе: есть согласованный семейный план.',
   'cook-meal':'Хочется есть; есть продукты и время приготовить еду.',
   'liked-books':'Хочется почитать любимые книги.',
@@ -51,7 +52,7 @@ export function rememberAutonomyReason(root,id,action,code){
   receipts.set(action,{root,id,code});return true;
 }
 export function currentAutonomyReason(root,id,actor){
-  const social=root?.socialAction;
+  const social=root?.socialAction||root?.additionalSocial;
   const action=social?.initiator===id?social:actor?.action;
   if(action?.automatic!==true)return null;
   const receipt=receipts.get(action);

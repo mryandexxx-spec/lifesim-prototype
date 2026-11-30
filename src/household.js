@@ -46,7 +46,7 @@ import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
-  dispatchAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
+  dispatchAddressedSocial,startFamilyAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
 import {DEMO_PROFILES,preferenceAffinity} from './trait-catalog.js';
 import {nextCareerShift} from './career-scheduler.js';
@@ -932,6 +932,7 @@ export function setHouseholdAutonomy(root,enabled) {
     }
   }
   if(!root.autonomy.enabled&&root.socialAction?.automatic)cancelSocial(root);
+  if(!root.autonomy.enabled&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
   return root.autonomy.enabled;
 }
 
@@ -1443,7 +1444,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   other.minutes=root.minutes;
   tickAdditionalResidents(root,minutes,residentMealSequence,residentOptionalDomainOrder,familyMealSamples);
   settleFamilyMeals(root,familyMealSamples,familyMealStart,root.minutes);
-  dispatchAddressedSocial(root);
+  if(!dispatchAddressedSocial(root))startFamilyAddressedSocial(root);
   tickAddressedSocial(root,minutes);
   for(const id of HOUSEHOLD_IDS)if(residentAwayAtWork(root,id))
     refreshMind(getActor(root,id),root.world);
