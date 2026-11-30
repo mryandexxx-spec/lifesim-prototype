@@ -879,7 +879,7 @@ export function chooseResidentAction(root,itemId,automatic=false,residentId='ale
  * Call only after enqueueAction succeeded.
  */
 export function preemptAutomaticForManual(root,residentId){
-  if(!HOUSEHOLD_IDS.includes(residentId)||!root?.actionQueues)return null;
+  if(!root?.actionQueues||!residentIdsForSimulation(root).includes(residentId))return null;
   cancelAddressedSocial(root,residentId);
   const resident=getActor(root,residentId);
   const removed={residentId,objectId:null,objectPhase:null,socialInitiator:null};
