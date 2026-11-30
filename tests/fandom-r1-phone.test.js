@@ -60,10 +60,11 @@ test('R1-D proposed match-watch action does not become a false reward while paus
 });
 
 import {withPopulation} from './lp-03-d2-fixture.mjs';
-test('CAS sports phone has personal fan controls but no legacy-only paired receipt for extras',()=>{
+test('CAS sports phone has personal fan controls and explicit co-resident partner selection',()=>{
  const root=withPopulation(),id='resident_3',m=sportsFixtures(root.sportsWorld)[0];
  assert.ok(selectSportsClub(root,id,m.home).ok);
- const view=sportsPhoneView(root,id);assert.equal(view.personalSupported,true);assert.equal(view.pairedSupported,false);
+ const view=sportsPhoneView(root,id);assert.equal(view.personalSupported,true);assert.equal(view.pairedSupported,true);
+ assert.deepEqual(view.invitePartners.map(p=>p.id),['alex','mira','resident_4']);
  assert.equal(view.favoriteTeamId,m.home);assert.deepEqual(view.sharedMemories,[]);
  assert.equal(sportsPhoneView(root,'resident_99'),null);assert.equal(sportsPhoneView(root,'alex').favoriteTeamId,null);
 });
@@ -82,4 +83,10 @@ test('CAS personal sports phone uses active HUD resident and typed physical watc
  const phone=readFileSync(new URL('../src/career-phone-ui.js',import.meta.url),'utf8');
  assert.ok(phone.includes('onWatchSportsMatch(who,current.watch.tvId)'));
  assert.ok(phone.includes('if(model.pairedSupported){'));
+ assert.ok(phone.includes('sports-invite-partner'));
+ const invitation=game.slice(end,game.indexOf('onOpenChange:',end));
+ assert.ok(invitation.includes('activeHudResident()!==who'));
+ assert.ok(invitation.includes('!residentIdsForSimulation(game).includes(other)'));
+ assert.ok(invitation.includes("targetId:other,mode:'leisure'"));
+ assert.ok(invitation.includes('sportsMatchId:matchId'));
 });

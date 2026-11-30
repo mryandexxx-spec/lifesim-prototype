@@ -123,6 +123,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     return payment;
   }});
   let app='home',sportsTab='club',streamInterval=null,sportsSignature=null;
+  const sportsPartners=Object.create(null);
   let who=null,view='list',chosen=null,lastFocus=null,lastInterviewFeedback='';
   let section='vacancies',historyId=null;
   const contexts={alex:null,mira:null};
@@ -1444,16 +1445,29 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       watch.disabled=!model.watch;
       card.append(watch);
       if(model.pairedSupported){
+      const ids=model.invitePartners.map(p=>p.id);
+      if(!ids.includes(sportsPartners[who]))sportsPartners[who]=ids.length===1?ids[0]:'';
+      if(ids.length>1){
+        const picker=element('select','sports-invite-partner');
+        picker.setAttribute('aria-label','С кем смотреть матч');
+        const placeholder=element('option',null,'Выбрать собеседника');placeholder.value='';picker.append(placeholder);
+        for(const peer of model.invitePartners){const option=element('option',null,peer.name);option.value=peer.id;picker.append(option);}
+        picker.value=sportsPartners[who];
+        picker.addEventListener('change',()=>{sportsPartners[who]=picker.value;invite.disabled=!model.watch||!picker.value;});
+        card.append(picker);
+      }
       const invite=action('👥 Пригласить смотреть матч вместе',()=>{
         const live=personRoot();if(!live)return;
         const current=sportsPhoneView(live,who);
         if(!current?.watch){notify('Матч или телевизор недоступны');render();return;}
-        const result=onInviteSportsMatch(who,current.watch.tvId,current.watch.matchId);
+        const partner=sportsPartners[who];
+        if(!current.invitePartners.some(p=>p.id===partner)){notify('Выбери собеседника');return;}
+        const result=onInviteSportsMatch(who,current.watch.tvId,current.watch.matchId,partner);
         notify(result.ok?'👥 Совместный просмотр добавлен в очередь':
           'Нельзя пригласить сейчас: проверь работу, действия и телевизор');
         if(result.ok)close({focus:false});else render();
       },'career-phone-secondary sports-watch-together');
-      invite.disabled=!model.watch;
+      invite.disabled=!model.watch||!sportsPartners[who];
       card.append(invite);
       }
       }else card.append(element('small',null,'Доступен просмотр общего игрового эфира.'));
@@ -1529,7 +1543,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         past.append(element('strong',null,'👥 Совместные просмотры'));
         for(const memory of model.sharedMemories.slice(0,3))
           past.append(element('small',null,'⚽ '+memory.matchTitle+
-            ' · вместе '+memory.watchedMinutes+' игровых мин.'));
+            ' · '+(memory.partnerName||'вместе')+' · '+memory.watchedMinutes+' игровых мин.'));
         card.append(past);
       }
       if(model.nextFavorite){
