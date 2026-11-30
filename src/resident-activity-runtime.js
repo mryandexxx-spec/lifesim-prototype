@@ -22,6 +22,7 @@ import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_
 import {considerAutonomousGarden,noteAutonomousGardenStart} from './garden-autonomy.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {completeGardenExperience} from './garden-psychology.js';
+import {considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
 import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
@@ -365,7 +366,7 @@ function actionGoal(root,action){
 }
 export function validAdditionalAction(action){
   if(action===null)return true;
-  if(action?.id==='swim')return Boolean(sanitizeSwimAction(action))&&action.automatic===false&&
+  if(action?.id==='swim')return Boolean(sanitizeSwimAction(action))&&(!action.automatic||action.entryKind!=='board')&&
     action.phase===(action.stage==='approaching'?'walking':'using');
   if(!action||typeof action!=='object'||Array.isArray(action)||
     !['walking','using'].includes(action.phase)||typeof action.automatic!=='boolean'||
@@ -815,8 +816,8 @@ export function prepareAdditionalResidents(root){
     if(!Number.isFinite(actor.autonomy.nextAt))
       actor.autonomy.nextAt=root.minutes;
     if(!root.autonomy.enabled&&actor.action?.automatic){
-      actor.action=null;
-      actor.event='Ждёт указаний';
+      if(actor.action.id==='swim'){if(!actor.action.exitRequested)requestPoolExit(root,id,'autonomy-disabled');}
+      else {actor.action=null;actor.event='Ждёт указаний';}
     }
     if(!isWalkable(actor.position.x,actor.position.z,root.world)||
       !residentCollisionFree(root,id,actor.position)){
@@ -1098,8 +1099,16 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
       if(!noteAutonomousGardenStart(root,id,intent.instanceId)){actor.action=null;return false;}
       rememberAutonomyReason(root,id,actor.action,'garden');return true;
     };
-    const order=typeof optionalOrder==='function'?optionalOrder(actor.personality):['garden','hobby'];
-    if(order.indexOf('garden')<order.indexOf('hobby')&&garden())return true;
+    const pool=()=>{
+      const intent=considerAutonomousPool(root,id);
+      if(!intent)return false;
+      const result=beginPoolSwim(root,id,intent);
+      if(!result)return false;
+      result.action.automatic=true;
+      if(!recordAutonomousPoolStart(root,id)){requestPoolExit(root,id,'admission-failed');return false;}
+      rememberAutonomyReason(root,id,result.action,'pool');return true;
+    };
+    const hobby=()=>{
     for(const lane of rankResidentHobbies(actor,id,lanes.filter(l=>
       residentHobbyAffinity(actor,id,l.tag,root.minutes)>0),root.minutes,aspirationHobbyMotive(root,id))){
       const hobby=lane.plan(root,id,actor);
@@ -1109,7 +1118,12 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
         return started;
       }
     }
-    return order.indexOf('garden')>order.indexOf('hobby')&&garden();
+    return false;
+    };
+    const order=typeof optionalOrder==='function'?optionalOrder(actor.personality):['garden','pool','hobby'];
+    const domains={garden,pool,hobby};
+    for(const domain of order)if(domains[domain]?.())return true;
+    return false;
   }
   // A bounded failure cooldown prevents tight frame retries if nothing
   // eligible is physically reachable, with no queue/money/need mutation.
@@ -1144,8 +1158,8 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
     // routine. Blocked FIFO heads still suppress autonomous replacements.
     if(actor.action?.automatic&&
       (!root.autonomy.enabled||pendingActions(root.actionQueues,id).length)){
-      actor.action=null;actor.activitySession=null;
-      actor.event='Ждёт следующего действия';
+      if(actor.action.id==='swim'){if(!actor.action.exitRequested)requestPoolExit(root,id,root.autonomy.enabled?'manual-command':'autonomy-disabled');}
+      else {actor.action=null;actor.activitySession=null;actor.event='Ждёт следующего действия';}
       actor.autonomy.nextAt=Math.max(root.minutes+7,actor.autonomy.nextAt||0);
     }
     const action=actor.action;

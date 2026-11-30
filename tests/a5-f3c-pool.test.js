@@ -49,3 +49,31 @@ test('pool UI uses actual native requests and visual frame',()=>{
  assert.ok(s.includes("scheduleCommand({type:'pool',poolId:poolPicker.value,actionId:'swim'},id)"));
  assert.ok(s.includes('poolSwimVisualFrame(game.world,getActor(game,id)?.action)'));
 });
+
+import {poolAutoDraw,poolAutoChance} from '../src/pool-autonomy.js';
+import {setHouseholdAutonomy} from '../src/household.js';
+import {startAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+for(const mode of ['disable','manual'])test('CAS autonomous swim: '+mode+' requests safe wet exit, survives reload and consumes one daily slot',()=>{
+ let r=home(),a=getActor(r,id);setHouseholdAutonomy(r,true);
+ let now=null;
+ for(let d=0;d<40&&now===null;d++)for(let hour=9;hour<19;hour+=3){
+   const t=d*1440+hour*60;
+   if(poolAutoDraw(id,Math.floor(t/180),'pool-1')<poolAutoChance(a.personality)){now=t;break;}
+ }
+ assert.notEqual(now,null);r.minutes=now;
+ for(const who of ['alex','mira','resident_4'])getActor(r,who).autonomy.nextAt=now+999;
+ Object.assign(a.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:95,social:95});
+ a.mind.wish=null;a.mind.mood.value=90;a.autonomy.nextAt=0;
+ assert.ok(startAdditionalResidentAutonomy(r,id));assert.equal(a.action?.id,'swim');assert.equal(a.action.automatic,true);
+ assert.equal(r.poolAutoRoutine.byResident[id].count,1);
+ a.position={...a.action.dryApproach};reach(r,id,'swimming');tickHousehold(r,2);
+ r=loadHousehold(structuredClone(r));a=getActor(r,id);
+ assert.equal(a.action?.automatic,true);assert.equal(r.poolAutoRoutine.byResident[id].count,1);
+ if(mode==='disable')setHouseholdAutonomy(r,false);
+ else assert.ok(enqueueAction(r.actionQueues,id,{type:'move',x:a.position.x,z:a.position.z}));
+ tickHousehold(r,.1);assert.ok(['exiting','recovering'].includes(a.action?.stage));assert.ok(a.action.exitRequested);
+ r=loadHousehold(structuredClone(r));a=getActor(r,id);assert.ok(a.action?.exitRequested);
+ for(let i=0;i<160&&a.action?.id==='swim';i++)tickHousehold(r,1);
+ assert.notEqual(a.action?.id,'swim');assert.ok(isWalkable(a.position.x,a.position.z,r.world));
+ assert.equal(r.poolAutoRoutine.byResident[id].count,1);
+});
