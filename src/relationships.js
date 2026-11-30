@@ -19,12 +19,12 @@ import {proposeAutonomousSocial,AUTONOMOUS_FRIEND_BRANCHES,autonomousLeisureToke
 import {moodActionPolicy} from './mood-action-policy.js';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,evaluateLeisure} from './gifts-leisure.js';
 import {newPerspective,restorePerspective,applySocialPerspective,getPerspective} from './social-perspective.js';
-import {createConversation,restoreConversation,chooseConversationTurn,continueConversation,conversationOutcome} from './conversation-engine.js';
+import {createConversation,restoreConversation,chooseConversationTurn,continueConversation,conversationOutcome,dialogueSemanticId,conversationSemanticTurns,conversationIsSportsOnly,conversationHasSports,conversationCreditOutcome} from './conversation-engine.js';
 import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSession} from './gifts-leisure.js';
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
 import {availableSocialActions,resolveBranchResponse,observePairViews,
-  applySocialEvent,learnSocialPreference,learnSocialCue,getPair} from './social-graph.js';
+  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {romanceAvailability} from './romance.js';
 import {validRomanticEveningStage} from './romantic-evening-stage.js';
 import {validRomanticEveningSofa} from './romantic-sofa-stage.js';
@@ -35,7 +35,7 @@ export const SOCIAL_ACTIONS=Object.freeze({
   talk:{label:'Поговорить',duration:18,affinity:8,fun:6},
   argue:{label:'Поспорить',duration:16,affinity:-12,fun:-5}
 });
-export const SOCIAL_COOLDOWN_MINUTES=180;
+export const SOCIAL_COOLDOWN_MINUTES=SOCIAL_DIALOGUE_REPEAT_MINUTES;
 export const ROMANTIC_EVENING_DURATION_MINUTES=30;
 export const ROMANTIC_EVENING_REFUSAL_MINUTES=3;
 export const RECONCILIATION_WINDOW_MINUTES=480;
@@ -129,10 +129,11 @@ export const nextSocialLine=root=>continueConversation(root);
 export function finishSocialConversation(root){
   const social=root?.socialAction,session=social?.conversation;
   if(root?.paused||social?.phase!=='using'||!session)return null;
-  const outcome=conversationOutcome(session);
-  if(!outcome)return null;
+  if(!session.turns.length)return null;
+  const {turns,outcome}=conversationCreditOutcome(root,social);
+  if(outcome.repeated){root.socialAction=null;return outcome;}
   social.kind=outcome.kind;
-  if(!completeSocial(root,outcome.score))return null;
+  if(!completeSocial(root,outcome.score,turns))return null;
   // Each completed conversation can leave its initiator with a different feeling.
   emitSocialReaction(root,{
     actorId:social.partner,responderId:social.initiator,
@@ -169,7 +170,7 @@ export function startBranchSocial(root,initiator,target,actionId,automatic=false
   root.socialAction.branchAction={id:actionId};
   return true;
 }
-function recordPairCompletion(root,session,type,token=null){
+function recordPairCompletion(root,session,type,token=null,dialogueTurns=null){
   const graph=root.socialGraph,a=session.initiator,b=session.partner;
   if(!graph||!root.relationship?.views?.[a]||!root.relationship.views[b])return false;
   const views={[a]:root.relationship.views[a],[b]:root.relationship.views[b]};
@@ -177,7 +178,8 @@ function recordPairCompletion(root,session,type,token=null){
   const beforeBiography=biographyPairBefore(root,a,b);
   const committed=applySocialEvent(graph,{
     actorId:a,targetId:b,type,at:root.minutes,
-    ...(typeof token==='string'?{token}:{})
+    ...(typeof token==='string'?{token}:{}),
+    ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
   },{observedViews:views})||null;
   // Only NEW canonical positive receipts can refill the fifth need:
   // never queued, walked-to, refused, cancelled, reloaded or replayed.
@@ -260,7 +262,7 @@ export function cancelSocial(root) {
   if(!root.socialAction)return false;
   root.socialAction=null;return true;
 }
-function completeSocial(root,conversationScore=null){
+function completeSocial(root,conversationScore=null,dialogueTurns=null){
   const s=root.socialAction,def=SOCIAL_ACTIONS[s?.kind];
   if(!def||!root.otherSim){root.socialAction=null;return false;}
   // One-button talk/argue is never refused, preserving legacy semantics.
@@ -269,7 +271,7 @@ function completeSocial(root,conversationScore=null){
     kind:'direct',actionId:s.kind,recipient:get(root,s.partner),
     view:getPerspective(root,s.partner),minutes:root.minutes
   });
-  const sportsTalk=s.conversation?.topic==='sports';
+  const sportsTalk=conversationIsSportsOnly(dialogueTurns?{turns:dialogueTurns}:s.conversation);
   const reconciled=!sportsTalk&&s.kind==='talk'&&canReconcile(root);
   // Old one-click talk/argue keep exact +8 / -12 / reconciliation +12.
   // A multi-turn talk has a single context-dependent signed result.
@@ -309,7 +311,7 @@ function completeSocial(root,conversationScore=null){
   }
   const completed=recordPairCompletion(root,s,sportsTalk
     ?(s.kind==='talk'?'sports.discuss':'sports.disagree')
-    :s.branchAction?.resultType||(s.conversation?'conversation.'+s.kind:s.kind));
+    :s.branchAction?.resultType||(s.conversation?'conversation.'+s.kind:s.kind),null,dialogueTurns);
   for(const {resident,mind} of impressions){
     // The existing graph receipt is authoritative; a rejected graph write
     // must not be interpreted as a remembered personal event.
@@ -319,19 +321,20 @@ function completeSocial(root,conversationScore=null){
     }
     refreshMind(resident);
   }
-  if(completed&&sportsTalk)recordSportsDiscussion(root);
+  if(completed&&conversationHasSports(dialogueTurns?{turns:dialogueTurns}:s.conversation))recordSportsDiscussion(root);
   if(completed&&s.conversation){
     // No premature discovery from a started, abandoned or merely queued talk.
-    for(const turn of s.conversation.turns||[]){
-      const tag=CONVERSATION_DISCOVERY_TAGS[turn.id];
+    for(const turn of dialogueTurns??conversationSemanticTurns(s.conversation)){
+      const semantic=dialogueSemanticId(turn.id),tag=CONVERSATION_DISCOVERY_TAGS[semantic];
       if(turn.accepted&&tag)learnSocialPreference(root.socialGraph,completed,
         s.initiator,s.partner,get(root,s.partner).personality,tag);
-      if(cueFromAnswer(turn.id,turn.accepted))learnSocialCue(root.socialGraph,completed,
-        s.initiator,s.partner,turn.id,turn.accepted);
+      if(cueFromAnswer(semantic,turn.accepted))learnSocialCue(root.socialGraph,completed,
+        s.initiator,s.partner,semantic,turn.accepted);
     }
   }
   // Legacy one-button actions only show a response after their effects finish.
   if(directReaction){
+    if(completed){const spoken=briefDialogueReply(s.kind,get(root,s.partner),directReaction);if(spoken)get(root,s.partner).event=spoken;}
     emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,
       outcome:directReaction.outcome,intensity:directReaction.intensity,
       eventType:'direct.reply'});
@@ -385,6 +388,7 @@ export function tickSocial(root,minutes){
           compatibilityBias:socialCompatibility(get(root,s.partner)?.personality,
             get(root,s.initiator)?.personality).bias});
     if(!response){root.socialAction=null;return false;}
+    const spokenReply=branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.branchAction.id,response,{recipient:get(root,s.partner),minutes:root.minutes});
     s.branchAction.resultType=response.type;
     if(['romance.date','romance.breakup','romance.tender',
       'romance.propose','romance.marry','romance.divorce',
@@ -421,7 +425,7 @@ export function tickSocial(root,minutes){
         'romance.divorce':'Брак завершён'
       };
       get(root,s.initiator).event=notices[response.type]||'Уважает отказ';
-      get(root,s.partner).event=notices[response.type]||
+      get(root,s.partner).event=spokenReply||notices[response.type]||
         'Предпочёл(ла) сохранить дистанцию';
       for(const id of [s.initiator,s.partner])
         get(root,id).autonomy.nextAt=root.minutes+15;
@@ -441,7 +445,7 @@ export function tickSocial(root,minutes){
       if(!declined)return false;
       root.relationship.nextSocialAt=root.minutes+SOCIAL_COOLDOWN_MINUTES;
       get(root,s.initiator).event='Уважает отказ';
-      get(root,s.partner).event='Обозначил(а) границы';
+      get(root,s.partner).event=spokenReply||'Обозначил(а) границы';
       emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,
         outcome:'refused',eventType:'branch.reply'});
       emitSocialReaction(root,{actorId:s.partner,responderId:s.initiator,
@@ -450,6 +454,7 @@ export function tickSocial(root,minutes){
     }
     s.kind=response.accepted?'talk':'argue';
     if(!completeSocial(root,response.accepted?6:-5))return false;
+    if(spokenReply)get(root,s.partner).event=spokenReply;
     emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,
       outcome:response.outcome,intensity:response.intensity,eventType:'branch.reply'});
     emitSocialReaction(root,{actorId:s.partner,responderId:s.initiator,
@@ -489,6 +494,7 @@ export function tickSocial(root,minutes){
       if(tag)learnSocialPreference(root.socialGraph,completed,
         s.initiator,s.partner,get(root,s.partner).personality,tag);
     }
+    if(completed){const spoken=sharedDialogueReply(completed.type,get(root,s.partner),{liked:receipt.kind==='liked'});if(spoken)get(root,s.partner).event=spoken;}
     const recipientOutcome=!accepted?'refused':
       receipt.kind==='liked'||s.shared.mode==='leisure'?'warm':'neutral';
     emitSocialReaction(root,{actorId:s.initiator,responderId:s.partner,

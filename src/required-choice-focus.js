@@ -5,9 +5,9 @@ export function createRequiredChoiceFocus({root,panel,backdrop,doc,restoreFallba
   let active=false,previousFocus=null;
   const priorInert=new Map();
   const focusable=()=>Array.from(panel.querySelectorAll(
-    'button:not([disabled]):not([hidden]),a[href],[tabindex]:not([tabindex="-1"])'
+    'button:not([disabled]):not([hidden]),summary,a[href],[tabindex]:not([tabindex="-1"])'
   )).filter(el=>!el.hidden&&el.getAttribute?.('aria-hidden')!=='true'&&
-    !el.closest?.('[hidden]'));
+    !el.closest?.('[hidden]')&&(!el.closest?.('details:not([open])')||el.tagName==='SUMMARY'));
   const focus=(el)=>{try{el?.focus?.({preventScroll:true});}catch{el?.focus?.();}};
   function activate(required){
     if(Boolean(required)===active)return;

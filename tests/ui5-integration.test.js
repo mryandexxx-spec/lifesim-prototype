@@ -7,6 +7,7 @@ import {refreshMind} from '../src/psychology.js';
 import {getPerspective} from '../src/social-perspective.js';
 import {relationSummary} from '../src/social-graph.js';
 import {residentMoodInsight} from '../src/insight-presentation.js';
+import {currentAutonomyReason} from '../src/autonomy-reason.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const html=read('../index.html'),css=read('../styles.css'),src=read('../src/game.js');
 const workflow=read('../.github/workflows/pages.yml');
@@ -55,7 +56,7 @@ test('UI5 inspector genuinely renders current resident only, textContent prevent
     HOUSEHOLD_IDS:['alex','mira'],selectedActor:()=>getActor(game,game.selectedSim),
     selectedName:()=>game.selectedSim==='alex'?'Алекс':'Мира',
     getActorName:id=>id==='alex'?'Алекс':'Мира',
-    relationSummary,getPerspective,residentMoodInsight};
+    relationSummary,getPerspective,residentMoodInsight,currentAutonomyReason};
   const a=src.indexOf('function renderInsightPanel(force=true){');
   const z=src.indexOf("$('insight-toggle').addEventListener",a);
   assert.ok(a>=0&&z>a);
