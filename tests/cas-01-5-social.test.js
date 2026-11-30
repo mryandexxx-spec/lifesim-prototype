@@ -349,10 +349,9 @@ test('A5F3E gift cancellation cannot transfer; duplicate saved item is never clo
  const restored=restoreInventory({...root.inventory,resident_3:[gift]},['resident_3']);
  assert.deepEqual(restored.resident_3,[]);
 });
-test('A5F3E shared games run full native leisure duration and do not fabricate paired-TV receipt',()=>{
+test('A5F3E shared games run full native leisure duration and one receipt',()=>{
  let root=household();const a='resident_3',b='resident_4';placePair(root,a,b);
  for(const id of [a,b]){const p=getActor(root,id);Object.assign(p.needs,{energy:95,hunger:95,hygiene:95,fun:50,social:30,bladder:95});p.mind.mood.value=90;}
- assert.equal(queueAddressedShared(root,a,b,'leisure','tv'),null);
  assert.ok(queueAddressedShared(root,a,b,'leisure','games'));tickHousehold(root,.1);
  tickHousehold(root,20);root=loadHousehold(clone(root));assert.equal(root.additionalSocial?.elapsed,20);
  assert.equal(getPair(root.socialGraph,a,b),null);
@@ -401,4 +400,37 @@ for(const choice of ['books','music'])test('CAS addressed '+choice+' uses actual
  if(choice==='books')assert.ok(after>before);
  tickHousehold(root,1);assert.equal(getPair(root.socialGraph,a,b).events.length,1);
  assert.equal(getActor(root,a).skills?.xpById?.[READING_SKILL_ID]||0,after);
+});
+
+import {liveAddressedTv} from '../src/tv-together.js';
+import {tvScreenFrame} from '../src/tv-interaction.js';
+test('CAS shared TV reserves actual screen and unique seats, resumes and grants one receipt',()=>{
+ let root=household(),a='resident_3',b='resident_4';
+ const tv=resolveActionFurniture(root.world,'tv').instanceId;
+ for(const id of [a,b]){
+   const p=getActor(root,id);Object.assign(p.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:50,social:95});
+   p.mind.mood.value=90;
+ }
+ assert.ok(queueAddressedShared(root,a,b,'leisure','tv',tv));
+ assert.ok(dispatchAddressedSocial(root));
+ const plan=root.additionalSocial.pairPlan;
+ assert.equal(plan.instanceId,tv);
+ assert.equal(liveAddressedTv(root),null);
+ assert.ok(extraReservesFurniture(root,'tv',tv));
+ const seats=Object.values(plan.places).map(p=>p.seatId).filter(Boolean);
+ assert.equal(new Set(seats).size,seats.length);
+ for(const seat of seats)assert.ok(extraReservesFurniture(root,'sofa',seat));
+ // Isolate actual arrival/settlement at verified geometry, not a continuous route witness.
+ for(const id of [a,b])getActor(root,id).position={x:plan.places[id].x,z:plan.places[id].z};
+ tickHousehold(root,.1);assert.equal(root.additionalSocial?.phase,'using');
+ const live=liveAddressedTv(root);assert.equal(live?.tvId,tv);
+ assert.equal(tvScreenFrame([],tv,0,{phase:'using',shared:{mode:'leisure',choiceId:'tv',tvConsent:true,tvPlan:live}}).on,true);
+ tickHousehold(root,5);root=loadHousehold(clone(root));assert.equal(root.additionalSocial?.elapsed,5);
+ assert.equal(getPair(root.socialGraph,a,b),null);
+ tickHousehold(root,27);
+ assert.equal(root.additionalSocial,null);assert.equal(liveAddressedTv(root),null);
+ assert.equal(extraReservesFurniture(root,'tv',tv),false);
+ for(const seat of seats)assert.equal(extraReservesFurniture(root,'sofa',seat),false);
+ assert.equal(getPair(root.socialGraph,a,b).events.at(-1).type,'leisure.accepted');
+ tickHousehold(root,1);assert.equal(getPair(root.socialGraph,a,b).events.length,1);
 });
