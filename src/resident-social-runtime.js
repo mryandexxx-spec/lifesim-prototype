@@ -19,6 +19,7 @@ import {refreshMind} from './psychology.js';
 import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS} from './conversation-engine.js';
 import {learnSocialPreference,learnSocialCue} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
+import {requestPoolExit} from './pool-swim-runtime.js';
 import {cueFromAnswer} from './social-boundaries.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 
@@ -28,7 +29,9 @@ export const ADDRESSED_SOCIAL_DURATION=18;
 // remain with the existing fully staged renderer until CAS-01.7/02.
 export const ADDRESSED_BRANCHES=Object.freeze([
   'acquaint.introduce','acquaint.chat','friend.tease','friend.confide',
-  'rival.taunt','rival.truce','romance.flirt','romance.confess'
+  'rival.taunt','rival.truce','romance.flirt','romance.confess',
+  'romance.date','romance.breakup','romance.tender','romance.propose',
+  'romance.marry','romance.divorce','romance.checkin','romance.repair'
 ]);
 const legacy=id=>id==='alex'||id==='mira';
 const actor=(root,id)=>id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
@@ -98,7 +101,8 @@ export function queueAddressedSocial(root,initiator,partner,actionId='talk'){
   if(receipt)for(const id of [initiator,partner]){
     const person=actor(root,id);
     if(person?.action?.automatic){
-      person.action=null;person.event='Ожидает социального действия';
+      if(person.action.id==='swim')requestPoolExit(root,id,'social-invitation');
+      else {person.action=null;person.event='Ожидает социального действия';}
     }
   }
   return receipt;
@@ -108,9 +112,19 @@ export function queueAddressedConversation(root,initiator,partner,topicId){
   const receipt=enqueueAction(root.actionQueues,initiator,{type:'conversation',targetId:partner,topicId});
   if(receipt)for(const id of [initiator,partner]){
     const person=actor(root,id);
-    if(person?.action?.automatic){person.action=null;person.event='Ожидает социального действия';}
+    if(person?.action?.automatic){
+      if(person.action.id==='swim')requestPoolExit(root,id,'social-invitation');
+      else {person.action=null;person.event='Ожидает социального действия';}
+    }
   }
   return receipt;
+}
+/** Shared picker: use canonical graph availability, never enable a physical
+ * branch whose paired scene has not been integrated into the CAS renderer. */
+export function addressedBranchChoices(root,a,b){
+  if(!canMeet(root,a,b))return [];
+  return availableSocialActions(root.socialGraph,a,b,root.minutes)
+    .filter(x=>ADDRESSED_BRANCHES.includes(x.id));
 }
 const allowedBranch=(root,a,b,id)=>availableSocialActions(
   root.socialGraph,a,b,root.minutes).some(x=>x.id===id&&x.enabled);
