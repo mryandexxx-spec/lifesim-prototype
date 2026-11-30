@@ -110,7 +110,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';
   const token=String(Date.now())+'-'+Math.random().toString(36).slice(2);
   const requestedSex=draft.sex;
-  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=3';
+  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=5';
   f.style.cssText='width:100%;height:100%;border:0;background:#283744';
   previewFrame=f;const session={frame:f,controller:new AbortController(),failure:null};previewSession=session;delete dialog.dataset.previewReleased;
   const live=()=>previewSession===session&&!session.controller.signal.aborted&&dialog.open&&step==='appearance';
@@ -165,7 +165,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    const now=performance.now(),loaded=Number.isFinite(data.loaded)?data.loaded:row.loaded||0;
    if(data.state==='network'&&row.state==='network'&&loaded>row.loaded&&now>row.sampleAt){const rate=(loaded-row.loaded)*1000/(now-row.sampleAt);row.rate=row.rate?row.rate*.65+rate*.35:rate}else if(data.state!=='network'||loaded<(row.loaded||0))row.rate=0;
    row.sampleAt=now;row.state=data.state;row.source=data.source||row.source||'';row.loaded=loaded;row.total=Number.isFinite(data.total)?data.total:row.total||0;
-   row.node.dataset.status=row.state;row.node.dataset.source=row.source;
+   row.node.dataset.status=row.state;row.node.dataset.source=row.source;row.node.dataset.loaded=String(row.loaded);row.node.dataset.total=String(row.total);
    row.info.textContent=(names[row.state]||row.state)+(row.source==='cache'?' · устройство':row.source==='network'?' · сеть':row.source==='device'?' · собрано на устройстве':'')+(row.total?' · '+mb(row.loaded)+' / '+mb(row.total):'');
    if(row.total>0&&row.state!=='checking'){row.bar.max=row.total;row.bar.value=Math.min(row.loaded,row.total)}else row.bar.removeAttribute('value');
    refreshStatus();

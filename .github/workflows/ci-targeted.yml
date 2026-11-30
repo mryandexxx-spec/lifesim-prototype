@@ -40,7 +40,9 @@ jobs:
           test -s vendor/playcanvas.mjs
       - name: Stage released CAS runtime and notices
         if: ${{ hashFiles('scripts/stage-cas-runtime.py') != '' }}
-        run: python3 scripts/stage-cas-runtime.py a5-preview
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
       - name: Real game menu, creation, save rollback and reload
         run: |
           set -euo pipefail
@@ -52,7 +54,9 @@ jobs:
         if: always()
         with:
           name: cas-create-${{ matrix.engine }}
-          path: artifacts/cas-create/
+          path: |
+            artifacts/cas-create/
+            a5-preview/mobile-asset-budget.json
           if-no-files-found: warn
   lp02c-trait-picker:
     needs: targeted

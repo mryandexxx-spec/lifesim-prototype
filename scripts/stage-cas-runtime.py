@@ -1,5 +1,6 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
 import gzip, hashlib, json, pathlib, re, stat, struct, sys, tempfile, urllib.request, zipfile
+from cas_mobile_optimize import optimize_glb,self_test
 P=pathlib.Path
 URL='https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip'
 DIGEST='26ac90b30c690e31baf1dcf2b252d19b1527c99fbf9f8a479beb2ae3e8d8c5e8'
@@ -186,7 +187,7 @@ def editor_runtime(stage,files):
    old="(r.slots.beard?.model||'viking')"
    require(source.count(old)==1,'lazy facial anchor')
    source=source.replace(old,"(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
-   source=source.replace("fetch('./profiles.json')","fetch('./editor-profiles.json')")
+   source=source.replace("fetch('./profiles.json')","fetch('./editor-profiles-mob2.json')")
    source=source.replace("},45000);","},240000);")
    source,count=re.subn(r"(new Worker\(['\"]\./editor-body-worker\.mjs['\"])",r"\1+location.search",source)
    require(count==1,'editor worker session wiring')
@@ -216,7 +217,42 @@ def editor_runtime(stage,files):
   profile['base']={**profile['base'],**receipt}
   packed=gzip.compress(optimized,compresslevel=6,mtime=0);wire=name+'.casgz';(stage/wire).write_bytes(packed)
   transport[n]={'path':wire,'bytes':len(packed),'sha256':sha(packed)}
- (stage/'editor-profiles.json').write_text(json.dumps(profiles,separators=(',',':')))
+ # Compare actual pinned and previously compacted GLBs. Only adopt smaller
+ # decoded + network candidates; texture quality and exact geometry are gated
+ # by the optimizer. Profile hashes follow the selected bytes, not old donors.
+ mobile_audit=[]
+ for n in sorted(k for k in files if k.endswith('.glb')):
+  old=derived.get(n);prior=(stage/(old['path'] if old else n)).read_bytes()
+  candidate,detail=optimize_glb(prior)
+  previous_wire=transport.get(n,{}).get('bytes',len(prior))
+  selected=False
+  if len(candidate)<len(prior):
+   packed=gzip.compress(candidate,compresslevel=6,mtime=0)
+   if len(packed)<previous_wire*.99:
+    name=n.replace('.glb','.mob2.glb');(stage/name).write_bytes(candidate)
+    wire=name+'.casgz';(stage/wire).write_bytes(packed)
+    derived[n]={'path':name,'bytes':len(candidate),'sha256':sha(candidate),'removedMeshes':old.get('removedMeshes',0) if old else 0}
+    transport[n]={'path':wire,'bytes':len(packed),'sha256':sha(packed)};selected=True
+    # The previously generated derivative is not part of the pinned archive.
+    # It is no longer referenced; avoid publishing duplicate optimized files.
+    if old:
+     old_path=stage/old['path'];old_path.unlink();P(str(old_path)+'.casgz').unlink()
+  mobile_audit.append({'asset':n,'selected':selected,'previousDecoded':len(prior),'selectedDecoded':len(candidate) if selected else len(prior),'previousWire':previous_wire,'selectedWire':transport.get(n,{}).get('bytes',len(prior)),'detail':detail})
+ for profile in profiles:
+  for mode in ('base','body','hat'):
+   n='models/'+profile['name']+'-'+mode+'.glb'
+   if n in derived and isinstance(profile.get(mode),dict):
+    profile[mode]={**profile[mode],**{k:derived[n][k] for k in ('bytes','sha256')}}
+  for variant,receipt in profile.get('facial',{}).items():
+   n='models/facial-'+variant+'.glb'
+   if n in derived:profile['facial'][variant]={**receipt,**{k:derived[n][k] for k in ('bytes','sha256')}}
+ mobile_report={'files':len(mobile_audit),'selectedFiles':sum(x['selected'] for x in mobile_audit),'decodedBefore':sum(x['previousDecoded'] for x in mobile_audit),'decodedAfter':sum(x['selectedDecoded'] for x in mobile_audit),'wireBefore':sum(x['previousWire'] for x in mobile_audit),'wireAfter':sum(x['selectedWire'] for x in mobile_audit),'pixelReduction':sum(t['pixelsBefore']-t['pixelsAfter'] for x in mobile_audit if x['selected'] for t in x['detail']['textures']),'assets':mobile_audit}
+ (stage/'mobile-asset-budget.json').write_text(json.dumps(mobile_report,indent=2))
+ print('CAS_MOBILE_ASSET_BUDGET',json.dumps({k:v for k,v in mobile_report.items() if k!='assets'}),flush=True)
+ for x in mobile_audit:
+  if x['selected']:print('CAS_MOBILE_ASSET',json.dumps({'asset':x['asset'],'decoded':[x['previousDecoded'],x['selectedDecoded']],'wire':[x['previousWire'],x['selectedWire']],'views':x['detail']['geometryViewsChecked'],'duplicates':x['detail']['duplicateViewBytes'],'resized':[t for t in x['detail']['textures'] if t['method']=='opaque-color-resize']}),flush=True)
+ require(mobile_report['selectedFiles']>0 and mobile_report['wireAfter']<mobile_report['wireBefore'],'no measured mobile asset improvement')
+ (stage/'editor-profiles-mob2.json').write_text(json.dumps(profiles,separators=(',',':')))
  require(derived,'no donor geometry reduction')
  assets_match=re.search(r'const assets=(\{[^\n]*\});',s)
  require(assets_match is not None,'asset map');asset_map=json.loads(assets_match.group(1))
@@ -329,7 +365,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   require(w.count(old)==1,'world shared-cache anchor '+old)
   w=w.replace(old,new,1)
  world_patch("import {verifiedFetch} from './verified-cache.mjs';","import {verifiedFetch,worldAssetSession} from './editor-verified-cache.mjs';")
- world_patch("'./profiles.json'","'./editor-profiles.json'")
+ world_patch("'./profiles.json'","'./editor-profiles-mob2.json'")
  world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?cas-world-session='+encodeURIComponent(worldAssetSession||''),import.meta.url)")
  world_patch("if(p.hat){","if(p.hat&&(selected?selected.slots.headwear:color)){")
  world_patch("(r.slots.beard?.model||'viking')","(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
@@ -349,7 +385,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  old="  const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),input(sex+'-c.glb'),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);\n  const bytes=configure({body,lattice,garment,coverage,rig,sex,axes}),g=parseGlb(bytes),j=g.j,gm=j.meshes[1];"
  require(w.count(old)==1,'shared worker composition anchor')
  w=w.replace(old,"""  const ref=sex==='female'?[1,-1,0]:[-1,1,0],isRef=axes.every((v,i)=>v===ref[i]);
-  const key='composed-v1-'+sex+'-'+outfit+'-'+(isRef?'reference':'latest'),label='generated/'+outfit+'.glb',axisKey=JSON.stringify(axes);
+  const key='composed-mob2-'+sex+'-'+outfit+'-'+(isRef?'reference':'latest'),label='generated/'+outfit+'.glb',axisKey=JSON.stringify(axes);
   const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
   let bytes=null,hit=null;
   editorReport(label,'checking');
@@ -370,6 +406,17 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   }
   self.postMessage({id,bytes,bodyPaths,garmentWeights},[bytes.buffer])""")
  worker.write_text(w)
+ # Bump the generated import URLs as a unit: Safari may retain a previous
+ # deployment's JS even after fetching a new entry HTML. The actual asset
+ # keys remain stable and SHA-versioned in IndexedDB.
+ modules=[stage/x for x in mapping.values()]+[world]
+ for module in modules:
+  source=module.read_text()
+  for target in mapping.values():
+   if target.endswith('body-worker.mjs'):continue
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2'").replace('"./'+target+'"','"./'+target+'?mob=2"')
+  module.write_text(source)
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
@@ -396,6 +443,7 @@ def restore(archive,dest,notices):
    stage.rename(dest)
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':
+ self_test()
  dest=P(sys.argv[1]);notices=P(__file__).resolve().parents[1]/'licenses/cas-a5'
  if len(sys.argv)>2:restore(P(sys.argv[2]),dest,notices)
  else:
