@@ -24,7 +24,7 @@ import {createSharedSession,restoreSharedSession,sharedDuration,completeSharedSe
 import {validSharedTvPlan} from './tv-together.js';
 import {validPairedHobbyPlan,livePairedHobby} from './paired-hobby.js';
 import {availableSocialActions,resolveBranchResponse,observePairViews,
-  applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
+  COMMUNICATION_ACTIONS,applySocialEvent,learnSocialPreference,learnSocialCue,getPair,SOCIAL_DIALOGUE_REPEAT_MINUTES,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {romanceAvailability} from './romance.js';
 import {validRomanticEveningStage} from './romantic-evening-stage.js';
 import {validRomanticEveningSofa} from './romantic-sofa-stage.js';
@@ -377,6 +377,7 @@ export function tickSocial(root,minutes){
       root.socialAction=null;return false;
     }
     if(s.elapsed<length)return false;
+    if(agreedBeforeUsing&&consent===true&&!romanceAvailability(root.socialGraph,s.initiator,s.partner,s.branchAction.id,root.minutes).enabled){root.socialAction=null;return false;}
     const physicalAccepted=agreedBeforeUsing&&consent===true&&
       romanceAvailability(root.socialGraph,s.initiator,s.partner,
         s.branchAction.id,root.minutes).enabled&&
@@ -392,6 +393,12 @@ export function tickSocial(root,minutes){
     if(!response){root.socialAction=null;return false;}
     const spokenReply=branchDialogueReply(root.socialGraph,s.initiator,s.partner,s.branchAction.id,response,{recipient:get(root,s.partner),minutes:root.minutes});
     s.branchAction.resultType=response.type;
+    if(COMMUNICATION_ACTIONS.includes(s.branchAction.id)){
+      const completed=recordPairCompletion(root,s,response.type);
+      root.socialAction=null;if(!completed)return false;
+      get(root,s.initiator).event=response.label;get(root,s.partner).event=spokenReply||response.label;
+      return true;
+    }
     if(['romance.date','romance.breakup','romance.tender',
       'romance.propose','romance.marry','romance.divorce',
       'romance.checkin','romance.repair','romance.hug','romance.kiss',
