@@ -78,3 +78,18 @@ test('F2 carry prop uses both actual wrist points; rejects invalid and degenerat
  const s=read('scripts/stage-cas-runtime.py');assert.match(s,/Object.values\(A5_MOTION_CLIPS\)/);assert.match(s,/wrist.L/);assert.match(s,/wrist.R/);
  assert.match(read('src/game.js'),/casSeatContact\(action\),motion/);
 });
+
+
+import {A5_SPECIAL_BONES} from '../src/a5-world-special-motion.mjs';
+test('F2 special motions reuse legacy controllers with explicit semantic joints, actual phases and fresh base',()=>{
+ const s=read('scripts/stage-cas-runtime.py'),game=read('src/game.js'),adapter=read('src/a5-world-special-motion.mjs');
+ assert.equal(A5_SPECIAL_BONES['mixamorig:RightArm'],'upperarm01.R');
+ assert.equal(A5_SPECIAL_BONES['mixamorig:LeftFoot'],'foot.L');assert.equal(A5_SPECIAL_BONES['mixamorig:Hips'],'root');
+ assert.match(adapter,/createOutdoorMotion\(\{pc,model,avatar:a.wrapper\}\)/);
+ assert.match(adapter,/createMeshyReadingController\(/);assert.match(s,/layer.playing=false;layer.activeStateCurrentTime=0/);
+ assert.match(game,/stage==='standing'\?6\+Math.min\(3,step\/5.4\*3\):3,duration:9/);
+ const id='resident_3',actor={position:{x:0,z:0},action:{id:'hobby',phase:'using',readingStage:'reading',readingSeatInstanceId:'home-sofa-1',elapsed:4,readingStepElapsed:0}};
+ const root={world:{},population:{residentsById:{[id]:{actor}}}};
+ const before=JSON.stringify(root);assert.equal(a5WorldMotion(root,id,actor).special.kind,'reading');assert.equal(JSON.stringify(root),before);
+ actor.action={id:'swim',stage:'swimming',poolId:'missing'};assert.equal(a5WorldMotion(root,id,actor),null);
+});

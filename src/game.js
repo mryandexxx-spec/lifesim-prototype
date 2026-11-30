@@ -5195,18 +5195,26 @@ function boot() {
   function casSeatContact(action){
     if(!action)return null;
     const diningSeat=action.phase==='using'&&action.id==='dining'&&action.diningStage==='eating'?action.diningSeatInstanceId:null;
-    const readingSeat=readingIsSeated(action)?action.readingSeatInstanceId:null;
+    const readingSeat=readingIsSeated(action)?action.readingSeatInstanceId:readingStage(action)==='standing'?action.readingSeatInstanceId:null;
     const tvSeat=action.phase==='using'&&action.id==='tv'?action.watchSeatInstanceId:null;
     const seatId=diningSeat||readingSeat||tvSeat||(action.phase==='using'&&['sofa','seat'].includes(action.id)?action.targetInstanceId:null);
     const benchSeat=action.phase==='using'&&action.id==='bench'?action.targetInstanceId:null;
     const target=benchSeat||seatId;
     const seat=target?(target.startsWith('out-')?outdoorBenchSurface(game.world,target):makeSofaSeat(target)):null;
-    return seat?{seat,targetId:target,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null;
+    const contact=seat?{seat,targetId:target,elapsed:action.elapsed,duration:ACTIONS[action.id]?.duration}:null;
+    if(contact&&readingSeat){
+      const stage=readingStage(action),step=action.readingStepElapsed??0;
+      // Use the canonical reading substage rather than the benefit-only elapsed.
+      // Same G2 contact envelope: enter 0→1, hold, exit 1→0.
+      return {...contact,elapsed:stage==='sitting'?Math.min(3,step*.5):
+        stage==='standing'?6+Math.min(3,step/5.4*3):3,duration:9};
+    }
+    return contact;
   }
   function syncCasFigures(dt){
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
+      import('../a5-preview/world-g2-runtime-phase.mjs').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>console.warn('A5_WORLD_INIT',String(e)));
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
