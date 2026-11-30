@@ -376,8 +376,10 @@ export function tickSocial(root,minutes){
       // No phantom completed intimacy when the bed disappears mid-scene.
       root.socialAction=null;return false;
     }
-    if(s.elapsed<length)return false;
+    // Revoked consent interrupts the scene at the next simulation tick,
+    // even before its scheduled completion; no refusal receipt or reward.
     if(agreedBeforeUsing&&consent===true&&!romanceAvailability(root.socialGraph,s.initiator,s.partner,s.branchAction.id,root.minutes).enabled){root.socialAction=null;return false;}
+    if(s.elapsed<length)return false;
     const physicalAccepted=agreedBeforeUsing&&consent===true&&
       romanceAvailability(root.socialGraph,s.initiator,s.partner,
         s.branchAction.id,root.minutes).enabled&&
