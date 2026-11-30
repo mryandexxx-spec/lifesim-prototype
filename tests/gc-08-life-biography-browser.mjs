@@ -167,8 +167,13 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
   if(extra)await step('extra-resident',async()=>{await tap('#pick-resident_3');await page.locator('#cas-resident-details').waitFor({state:'visible'});
    await tap('#cas-resident-details details:has(> #extra-biography) summary');assert.match(await page.locator('#extra-biography').innerText(),/Профессиональный путь/);const chain='#extra-biography details[data-chain-id]';assert.equal(await page.locator(chain).getAttribute('open'),null);const beforeChain=await state();await tap(chain+' summary');assert.match(await page.locator(chain).innerText(),/Получено повышение/);assert.equal(await page.locator(chain+' li').count(),2);assert.deepEqual((await state()).lifeChains,beforeChain.lifeChains);await tap(chain+' summary');await biographyLayout('#cas-resident-details',chain+' summary');row.steps.at(-1).openBiographyImage=await screenshot('open-extra-biography');
    const profile='#extra-aspiration-card';assert.match(await page.locator(profile).innerText(),/не выбрано/);
-   await tap(profile+' .gc-aspiration-picker summary');assert.equal(await page.locator(profile+' [data-aspiration="creative"]').isDisabled(),true);
-   await tap(profile+' [data-aspiration="career"]');
+   await tap(profile+' .gc-aspiration-picker summary');assert.equal(await page.locator(profile+' [data-aspiration="creative"]').isDisabled(),false,'CAS painting is supported by the published resident runtime');
+   await tap(profile+' [data-aspiration="creative"]');
+   await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeAspirations?.byResident.resident_3?.definitionId==='creative',SAVE_KEY);
+   assert.equal((await state()).lifeAspirations.byResident.alex.definitionId,'wealth');
+   assert.equal((await state()).lifeAspirations.byResident.mira.definitionId,'relationships');
+   if(await page.locator(profile+' .gc-aspiration-picker').getAttribute('open')===null)await tap(profile+' .gc-aspiration-picker summary');
+   page.once('dialog',d=>d.accept());await tap(profile+' [data-aspiration="career"]');
    await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeAspirations?.byResident.resident_3?.definitionId==='career',SAVE_KEY);
    await tap('#cas-resident-details .gc-task-details summary');
    const target='#extra-recurring-cards [data-period="day"] [data-task-operation="replace"]';const before=await state();await tap(target);
