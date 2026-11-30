@@ -51,6 +51,7 @@ export function readingHouseholdActors(root){
 }
 export const occupiedReadingSeats=(root,residentId)=>{
   const blocked=new Set();
+  for(const p of Object.values(root?.additionalSocial?.pairPlan?.places||{}))if(p.seatId)blocked.add(p.seatId);
   if(root?.socialAction?.eveningSofa?.instanceId)
     blocked.add(root.socialAction.eveningSofa.instanceId);
   for(const [otherId,other] of readingHouseholdActors(root)){

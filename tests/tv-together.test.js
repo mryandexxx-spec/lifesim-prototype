@@ -175,7 +175,10 @@ test('F3c: Safari wires independently routed citizens, all-resident screen and p
   assert.match(g,/\(session\.shared\.tvPlan\|\|session\.shared\.pairPlan\)\?\.places\?\.\[residentId\]/);
   assert.match(g,/pairedPlan\?\.places\?\.\[residentId\]/);
   assert.match(g,/if\(ready\)arriveSocial\(game\)/);
-  assert.match(g,/const pairedTv=liveSharedTv\(game\),pairedHobby=livePairedHobby\(game\)/);
+  assert.match(g,/const legacyPairedTv=liveSharedTv\(game\),addressedPairedTv=liveAddressedTv\(game\)/);
+  assert.match(g,/const pairedTv=legacyPairedTv\|\|\(addressedPairedTv\?\.places\?\.alex\?addressedPairedTv:null\)/);
+  assert.match(g,/const miraPairedTv=legacyPairedTv\|\|\(addressedPairedTv\?\.places\?\.mira\?addressedPairedTv:null\)/);
+  assert.match(g,/const pairedHobby=livePairedHobby\(game\)/);
   assert.match(g,/frame=tvScreenFrame\(residentIdsForSimulation\(game\)\.map\(id=>getActor\(game,id\)\),item.instanceId,effectTime,/);
   assert.match(g,/if\(jointTv\)/);
   assert.match(pages,/node --check src\/tv-together\.js/);
