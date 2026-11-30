@@ -160,7 +160,7 @@ test('R2 UI fades only on consent, keeps ordinary save and game controls intact'
   assert.ok(save.includes('storage.setItem(key,bytes)'));
   assert.ok(game.includes("beginSocial('talk',false"));
   assert.ok(game.includes("intimacyVeil.classList.toggle('visible',privateFrame.active)"));
-  assert.ok(game.includes("if(intimacyFrame(game.socialAction).active)"));
+  assert.ok(game.includes("if(intimacyFrame(physicalSocialView(game)).active)"));
   assert.ok(html.includes('id="intimacy-veil"'));
   assert.ok(html.includes('id="intimacy-progress"'));
   assert.ok(css.includes('.intimacy-veil.visible'));

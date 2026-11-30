@@ -21,8 +21,8 @@ try{
  const tap=id=>page.locator('#'+id).tap();
  const open=async()=>{await tap('view-toggle');await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor()};
  const fill=async name=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await tap('cas-next');await page.locator('#cas-next').tap({timeout:150000});await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
- await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'normal entry unchanged');
- await boot('http://127.0.0.1:8765/?cas=preview');
+ await boot('http://127.0.0.1:8765/?cas=off');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'creation disabled without a save mutation');
+ await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'ordinary menu entry');
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
  await open();const before=await checkpoint();await fill('Вера');
  const review=await checkpoint();assert.equal(review.minutes,before.minutes,'clock frozen throughout editing');assert.equal(review.paused,before.paused,'manual pause unchanged');assert.deepEqual(review.population,before.population);
@@ -39,5 +39,8 @@ try{
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});await open();assert.equal(await page.locator('[data-profile]').count(),2);assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  const bounds=await page.locator('#cas-create-dialog').evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,innerWidth,innerHeight}));assert.ok(bounds.width<=bounds.innerWidth&&bounds.height<=bounds.innerHeight);
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-library.png'});assert.deepEqual(errors,[]);
- console.log('G3A_CREATE_QA',JSON.stringify({engine,normalEntryHidden:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
+ await page.setViewportSize({width:320,height:568});await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await open();await fill('Малый экран');
+ const small=await page.locator('#cas-create-dialog').evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1});assert.ok(small,'320x568 creation stays within viewport');
+ await page.screenshot({path:'artifacts/cas-create/'+engine+'-320-review.png'});await tap('cas-commit');await page.locator('[data-profile="resident_5"]').waitFor();assert.equal((await root()).characterLibrary.nextResidentSerial,6);assert.deepEqual(errors,[]);
+ console.log('G3A_CREATE_QA',JSON.stringify({engine,ordinaryMenu:true,safeFeatureDisable:true,smallViewportCreate:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
 }finally{await browser.close()}

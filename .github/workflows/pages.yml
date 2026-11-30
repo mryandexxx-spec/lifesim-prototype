@@ -347,7 +347,7 @@ jobs:
           cp src/qsk-07-fairness.js src/legacy-care-walk.js site/src/
           cp src/qsk-08-touch-ux.js site/src/
           cp src/resident-population.js src/character-library.js src/cas-create-ui.js src/trait-picker.js src/resident-membership.js src/resident-registry.js src/resident-activity-runtime.js src/resident-social-runtime.js src/resident-hud.js site/src
-          cp src/appearance-recipe.mjs src/a5-admission.mjs src/a5-world-motion-policy.mjs src/a5-world-special-motion.mjs src/a5-kitchen-motion.mjs site/src/
+          cp src/appearance-recipe.mjs src/a5-admission.mjs src/cas-runtime-catalog.mjs src/cas-release.mjs src/a5-care-presentation.mjs src/a5-physical-social.mjs src/a5-world-motion-policy.mjs src/a5-world-special-motion.mjs src/a5-kitchen-motion.mjs site/src/
           cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt site/vendor/PlayCanvas-LICENSE.txt
           python3 scripts/stage-cas-runtime.py site/a5-preview/
           cp src/phone-app-registry.js src/phone-calls.js site/src/

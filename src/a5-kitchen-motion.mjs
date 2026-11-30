@@ -101,3 +101,15 @@ export function createKitchenOverlay(pc,a,names){
  function destroy(){clear();for(const root of tools.values())root.destroy();tools.clear();mat.destroy();metal.destroy();ceramic.destroy();}
  return {apply,clear,destroy};
 }
+
+/** The same choreography on the immutable Alex/Mira Mixamo skins. */
+export function createNativeKitchenMotion(pc,model,avatar){
+ const names=new Map();
+ for(const [side,suffix] of [['Left','L'],['Right','R']])for(const [part,key] of [['Arm','upperarm01'],['ForeArm','lowerarm01'],['Hand','wrist']])
+  names.set(key+'.'+suffix,model.findByName('mixamorig:'+side+part));
+ names.set('head',model.findByName('mixamorig:Head'));names.set('root',model.findByName('mixamorig:Hips'));
+ if([...names.values()].some(b=>!b))return {ready:false,setFrame(){},apply(){}};
+ const overlay=createKitchenOverlay(pc,{wrapper:avatar},names);let frame=null,paused=false;
+ return {ready:true,setFrame(s,freeze=false){frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;if(!frame)overlay.clear();},
+ apply(){if(frame&&!paused)overlay.apply(frame);},destroy(){overlay.destroy();}};
+}

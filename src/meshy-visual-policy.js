@@ -124,7 +124,7 @@ export function alexGreetingClipTime({social=null,initiator=false,elapsed=null,d
 export function canShowMeshy({
   preferred = false, ready = false, actionId = null,
   sofaBusy = false, bedBusy = false, showerBusy = false,
-  fridgeBusy = false, fridgeReady = false, readingReady = false, musicBusy = false, musicReady = false, outdoorReady = false, paintingReady = false, bedReady = false,
+  fridgeBusy = false, fridgeReady = false, readingReady = false, musicBusy = false, musicReady = false, outdoorReady = false, kitchenReady = false, paintingReady = false, bedReady = false,
   showerReady = false, toiletBusy = false, toiletReady = false
 } = {}) {
   const eligible=actionId===null||actionId==='sofa'||
@@ -132,7 +132,7 @@ export function canShowMeshy({
     (actionId==='music'&&(!musicBusy||musicReady))||
     (actionId==='hobby'&&readingReady)||
     (['swim','garden'].includes(actionId)&&outdoorReady)||
-    (actionId==='paint'&&paintingReady)||
+    (actionId==='paint'&&paintingReady)||(actionId==='grill'&&kitchenReady)||
     (actionId==='fridge'&&fridgeReady)||(actionId==='bed'&&bedReady)||
     (actionId==='shower'&&showerReady)||(actionId==='toilet'&&toiletReady);
   return Boolean(preferred&&ready&&eligible&&

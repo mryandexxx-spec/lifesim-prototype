@@ -11,6 +11,17 @@ export function wateringFrame(world,actor){
     yaw:Math.atan2(bed.x-actor.position.x,bed.z-actor.position.z)*180/Math.PI};
 }
 
+/** Existing native garden stages share one render-only pose clock. */
+export function gardenMotionFrame(world,actor){
+ const water=wateringFrame(world,actor);if(water)return water;
+ const a=actor?.action;
+ if(a?.phase!=='using'||a.id!=='garden'||!Object.hasOwn(GARDEN_DURATION,a.gardenActionId)||!Number.isFinite(a.elapsed)||a.elapsed<0)return null;
+ const bed=gardenFeature(world,a.targetInstanceId);if(!bed||!actor.position)return null;
+ const progress=Math.max(0,Math.min(1,a.elapsed/1.2,(GARDEN_DURATION[a.gardenActionId]-a.elapsed)/1.2));
+ return {kind:'garden',actionId:a.gardenActionId,weight:progress*progress*(3-2*progress),phase:a.elapsed*1.8,
+  yaw:Math.atan2(bed.x-actor.position.x,bed.z-actor.position.z)*180/Math.PI};
+}
+
 export function createOutdoorMotion({pc,model,avatar}){
   const joints=['Left','Right'].map(side=>['Arm','ForeArm','Hand','UpLeg','Leg','Foot']
     .map(part=>model.findByName('mixamorig:'+side+part)));
@@ -61,6 +72,18 @@ export function createOutdoorMotion({pc,model,avatar}){
           stream.setPosition(tip.x,tip.y-length/2,tip.z);
           stream.setEulerAngles(0,0,0);
           stream.setLocalScale(.018*w,length,.018*w);
+        }
+        return;
+      }
+      if(frame.kind==='garden'){
+        const w=frame.weight,p=frame.phase;
+        const work=['replant','harvest'].includes(frame.actionId);
+        for(let i=0;i<2;i++){
+          const sign=i===0?1:-1,[arm,elbow,hand,thigh,knee,foot]=joints[i];
+          const pulse=Math.sin(p+i*Math.PI)*w;
+          aim(arm,elbow,sign*.24,-.85+(work?.12:.32)*w,.16+(.32+.06*pulse)*w);
+          aim(elbow,hand,sign*.08,work?-.65+.14*pulse:-.12+.18*pulse,.42+.26*w);
+          if(work){aim(thigh,knee,sign*.10,-1,.42*w);aim(knee,foot,0,-1,-.65*w);}
         }
         return;
       }

@@ -6,10 +6,11 @@ import {newHousehold,loadHousehold} from '../src/household.js';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation} from '../src/character-library.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
+import {casCreationEnabled} from '../src/cas-release.mjs';
 import {SAVE_KEY} from '../src/simulation.js';
 // Execute the actual live integration block, not a separately recreated adapter.
 const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
-const start=source.indexOf("  if(new URLSearchParams(location.search).get('cas')==='preview'){");
+const start=source.indexOf("  if(casCreationEnabled(location.search)){");
 const end=source.indexOf("  $('menu-find-resident-btn').addEventListener",start);
 assert.ok(start>=0&&end>start,'live CAS integration block');
 const block=source.slice(start,end);
@@ -20,7 +21,7 @@ function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0;
- const ctx={game,URLSearchParams,location:{search},casCreation:null,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ const ctx={game,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
   canWriteGameSave:()=>flags.write,dialogueNeedsDecision:()=>flags.dialogue,
@@ -34,7 +35,8 @@ function harness(search='?cas=preview'){
  return {ctx,game,flags,options,trigger,stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
 test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
- const normal=harness('');assert.equal(normal.trigger,undefined);assert.equal(normal.ctx.casCreation,null);
+ const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');
+ const off=harness('?cas=off');assert.equal(off.trigger,undefined);assert.equal(off.ctx.casCreation,null);assert.equal(off.game.characterLibrary,undefined);
  const h=harness();assert.equal(h.trigger.id,'menu-cas-create-btn');assert.ok(h.options.mayOpen());
  for(const key of ['dialogue','interview','shift','parcel']){h.flags[key]=true;assert.equal(h.options.mayOpen(),false,key);h.flags[key]=false}
  for(const key of ['buildMode','furnishMode','outdoorMode']){h.ctx[key]=true;assert.equal(h.options.mayOpen(),false,key);h.ctx[key]=false}

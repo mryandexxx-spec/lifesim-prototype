@@ -1,3 +1,4 @@
+import {createNativeKitchenMotion} from './a5-kitchen-motion.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {canShowMeshy, meshClipFor, availableMeshClips,
   MESHY_ASSET_URL, meshPlacement,MESHY_SEAT_RIG_PROFILE,
@@ -34,7 +35,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
   const state={status:'loading',ready:false,root:null,model:null,clip:null,visible:false,error:null,
     scale:1,base:{x:0,y:0,z:0},sofaOffset:{x:0,y:0,z:0},sofaRelease:null,
     seatRuntime:null,seatWarning:false,greetingDuration:0,fridgeRuntime:null,
-    bedRuntime:null,showerRuntime:null,hugRuntime:null,readingRuntime:null,musicRuntime:null,paintingRuntime:null,walkDuration:0,toiletReady:false,
+    bedRuntime:null,showerRuntime:null,hugRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,walkDuration:0,toiletReady:false,
     alternateIdleAvailable:false};
   let requested=false;
 
@@ -208,6 +209,17 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
           state.musicRuntime=music;
         }
       }catch(error){console.warn('Alex music pose unavailable',error);}
+      try{
+        const kitchen=createNativeKitchenMotion(pc,model,rig.avatar);
+        if(kitchen.ready&&pc.Script){
+          if(!model.script)model.addComponent('script');
+          class KitchenPostUpdate extends pc.Script{
+            static scriptName='blinsAlexKitchenPostUpdate';
+            postUpdate(){kitchen.apply();}
+          }
+          model.script.create(KitchenPostUpdate);state.kitchenRuntime=kitchen;
+        }
+      }catch(error){console.warn('Native kitchen motion unavailable',error);}
       // H5a: use the same post-Anim mechanism as reading/dining, but with
       // a dedicated right-wrist paintbrush and a physical canvas target.
       try{
@@ -261,7 +273,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       toiletBusy=false,toiletFrame=null,fridgeBusy=false,
       socialInitiator=false,socialElapsed=null,hugFrame=null,kissFrame=null,fridgeFrame=null,
       worldMinutes=null,mood=null,energy=null,readingElapsed=null,
-      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null}={}){
+      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null}={}){
       requested=preferred;
       const useMeshy=canShowMeshy({
         preferred:requested&&(!hugFrame?.active||Boolean(state.hugRuntime?.ready))&&
@@ -269,8 +281,8 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         fridgeBusy,fridgeReady:Boolean(state.fridgeRuntime?.ready),
         readingReady:Boolean(state.readingRuntime?.ready),
          musicBusy:musicFrame?.phase==='using',musicReady:Boolean(state.musicRuntime?.ready),
-        paintingReady:Boolean(state.paintingRuntime?.ready),
-        outdoorReady:Boolean(state.outdoorRuntime)&&(actionId==='swim'||outdoorFrame?.kind==='water'),
+        paintingReady:Boolean(state.paintingRuntime?.ready),kitchenReady:Boolean(state.kitchenRuntime?.ready&&kitchenFrame),
+        outdoorReady:Boolean(state.outdoorRuntime)&&(actionId==='swim'||['water','garden'].includes(outdoorFrame?.kind)),
         bedReady:Boolean(state.bedRuntime?.ready),
         showerReady:Boolean(state.showerRuntime?.ready),
         toiletBusy,toiletReady:state.toiletReady
@@ -289,7 +301,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.readingRuntime?.setFrame(null);
         state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
-        state.paintingRuntime?.setFrame(null);
+        state.paintingRuntime?.setFrame(null);state.kitchenRuntime?.setFrame(null);
         state.fridgeRuntime?.setFrame(null);
         state.hugRuntime?.setFrame(null);
         state.kissRuntime?.setFrame(null);
@@ -306,6 +318,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       state.outdoorRuntime?.setFrame(outdoorFrame);
       state.musicRuntime?.setFrame(actionId==='music'?musicFrame:diningFrame,paused);
       state.paintingRuntime?.setFrame(actionId==='paint'?paintingFrame:null,paused);
+      state.kitchenRuntime?.setFrame(kitchenFrame,paused);
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       // Game updates the pose; postUpdate applies joint rotations after Anim.
@@ -537,7 +550,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.fridgeRuntime?.setFrame(null);
         state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
-        state.paintingRuntime?.setFrame(null);
+        state.paintingRuntime?.setFrame(null);state.kitchenRuntime?.setFrame(null);
         state.bedRuntime?.setFrame(null);
         state.showerRuntime?.setFrame(null);
         state.hugRuntime?.setFrame(null);
