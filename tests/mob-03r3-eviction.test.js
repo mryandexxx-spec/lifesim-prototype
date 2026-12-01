@@ -1421,7 +1421,7 @@ test('R4 inactive garden and pool routine counters survive local day rollover wi
 
 
 import {prepareIndependentCheckpointMigration,prepareIndependentCheckpointWrite,commitIndependentCheckpoint,readIndependentCheckpoint,restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
-import {setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
+import {setIndependentHouseholdControls,validateIndependentCheckpointActions} from '../src/resident-activity-runtime.js';
 import {advanceHouseholdRuntime} from '../src/household.js';
 function canonicalCheckpointFixture(){
  const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
@@ -1571,4 +1571,22 @@ test('R4 actual independent original resident moves out and returns with same id
  assert.equal(getActor(result.root,'alex').minutes,result.root.minutes);
  assert.equal(result.root.shop.credits,root.shop.credits);assert.equal(data.get('v1'),raw);
  assert.equal(readIndependentCheckpoint(storage,'v1','candidate',raw).status,'valid');
+});
+
+
+test('R4 native checkpoint admits a real garden/bench or kitchen plan only with its current reservation',()=>{
+ const {source,ids}=independentFoodFixture(1),root=createIndependentSoloHousehold(source),id=ids[0];
+ for(const who of ids)registerPerson(root.socialGraph,who);
+ assert.ok(enableIndependentIntegratedRuntime(root));
+ const a=getActor(root,id),fridge=furnitureActionApproach(root.world,'fridge');
+ independentPosition(root,id,fridge);
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.cookStage,'toFridge');
+ assert.ok(validateIndependentCheckpointActions(root));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.cookStage,'taking');
+ assert.ok(validateIndependentCheckpointActions(root));
+ const good=clone(a.action),stock=clone(root.kitchen);
+ a.action.elapsed=6;assert.equal(validateIndependentCheckpointActions(root),false);
+ a.action=good;a.action.prepInstanceId='missing-prep';assert.equal(validateIndependentCheckpointActions(root),false);
+ assert.deepEqual(root.kitchen,stock);
 });

@@ -15,7 +15,7 @@ import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentS
 import {captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,reconcileFamilySocial} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
-import {mealRouteMetersPerSecond} from './fridge-interaction.js';
+import {mealRouteMetersPerSecond,DINING_TAKE_MINUTES} from './fridge-interaction.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
 import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
 /**
@@ -31,7 +31,7 @@ import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure,syncRecurringTask
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
-import {DISH_AUTO_WASH_THRESHOLD,settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
+import {DISH_AUTO_WASH_THRESHOLD,settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,kitchenQualityId,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
 import {chooseDiningSeat,diningSeatApproach} from './dining.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions.js';
@@ -1569,9 +1569,31 @@ function checkpointHobby(root,id,actor,a){
  }
  return true;
 }
+function checkpointKitchen(root,id,actor,a){
+ const fields=['id','phase','elapsed','automatic','targetInstanceId'];
+ if(a.id==='dining'){
+  fields.push('diningSeatInstanceId','diningStage','selectedRecipeId','portionTaken','cookedRecipeId','cookedQuality');
+  if(!diningSourceValid(root,id,a))return false;
+  const eating=a.diningStage==='eating';
+  if(a.portionTaken===true){
+   if(!eating||!Object.hasOwn(a,'cookedRecipeId')||
+      a.selectedRecipeId&&a.cookedRecipeId!==a.selectedRecipeId||
+      a.cookedRecipeId!==null&&!kitchenRecipe(a.cookedRecipeId)||
+      Object.hasOwn(a,'cookedQuality')&&(!a.cookedRecipeId||a.cookedQuality==='normal'||kitchenQualityId(a.cookedRecipeId,a.cookedQuality)!==a.cookedQuality))return false;
+  }else if(Object.hasOwn(a,'portionTaken')||Object.hasOwn(a,'cookedRecipeId')||Object.hasOwn(a,'cookedQuality')||eating&&a.elapsed>0)return false;
+  const budget=a.diningStage==='taking'?DINING_TAKE_MINUTES:ACTIONS.dining.duration;
+  return Object.keys(a).every(k=>fields.includes(k))&&(a.phase==='walking'?a.elapsed===0:a.elapsed<budget);
+ }
+ fields.push('recipeId',...(a.id==='cook'?['prepInstanceId','cookStage']:['grillStage']));
+ if(!foodSourceValid(root,id,actor,a)||Object.keys(a).some(k=>!fields.includes(k)))return false;
+ const stage=a.id==='cook'?a.cookStage:a.grillStage;
+ const recipe=a.id==='cook'?kitchenRecipe(a.recipeId):grillRecipe(a.recipeId);
+ const budget=stage==='taking'?5:stage==='preparing'?8:stage==='cooking'?recipe?.cookMinutes:stage==='storing'?6:0;
+ return a.phase==='walking'?a.elapsed===0:budget>0&&a.elapsed<budget;
+}
 /** Native independent checkpoint, not legacy action conversion. All identities
- * already use this executor. Preserve actual hobby phase and credited-minute
- * watermark; never start a second purchase or generate a completion receipt. */
+ * already use this executor. Preserve actual hobby phase, credited-minute and
+ * kitchen portion watermarks; never start a second purchase or grant food. */
 export function validateIndependentCheckpointActions(root){
  if(!isIndependentIntegratedHousehold(root))return false;
  for(const id of nativeSoloIds(root)){
@@ -1587,6 +1609,23 @@ export function validateIndependentCheckpointActions(root){
    continue;
   }
   if(actor.activitySession!=null)return false;
+  if(['dining','cook','grill'].includes(a.id)){
+   if(!checkpointKitchen(root,id,actor,a)||a.phase==='using'&&distance(actor.position,goal)>.4)return false;
+   continue;
+  }
+  if(a.id==='garden'||a.id==='bench'){
+   const fields=['id','phase','elapsed','automatic','targetInstanceId',...(a.id==='garden'?['gardenActionId','gardenGoal','gardenPlantedAt']:[])];
+   if(Object.keys(a).some(k=>!fields.includes(k))||
+     !furnitureFree(root,id,a.id,a.targetInstanceId)||
+     a.phase==='walking'&&a.elapsed!==0||a.phase==='using'&&distance(actor.position,goal)>.4)return false;
+   if(a.id==='garden'){
+    const target=gardenApproach(root.world,a.targetInstanceId,a.gardenGoal)?.goal;
+    if(!target||Object.keys(a.gardenGoal).length!==2||distance(target,a.gardenGoal)>.05||
+       root.world.outdoors.gardens[a.targetInstanceId]?.plantedAt!==a.gardenPlantedAt||
+       !gardenActionAllowed(root,id,a.targetInstanceId,a.gardenActionId,{ignoreReservation:true}))return false;
+   }
+   continue;
+  }
   const fields=['id','phase','elapsed','automatic'];
   if(a.id==='move'){
    if(a.elapsed!==0||Object.keys(a).some(k=>![...fields,'goal'].includes(k))||
