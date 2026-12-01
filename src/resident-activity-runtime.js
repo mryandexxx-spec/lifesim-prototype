@@ -42,7 +42,7 @@ import {completeGardenExperience,refreshGardenWishes} from './garden-psychology.
 import {completePoolSwimMind,refreshMind} from './psychology.js';
 import {recordManualPoolRecall} from './life-memory.js';
 import {considerAutonomousPool,recordAutonomousPoolStart,restorePoolRoutineForHousehold} from './pool-autonomy.js';
-import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
+import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,validateCheckpointPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
@@ -1598,8 +1598,13 @@ export function validateIndependentCheckpointActions(root){
  if(!isIndependentIntegratedHousehold(root))return false;
  for(const id of nativeSoloIds(root)){
   const actor=savedAdditionalActor(root,id),a=actor?.action;
-  if(!actor||!isWalkable(actor.position.x,actor.position.z,root.world)||
-     !residentCollisionFree(root,id,actor.position))return false;
+  if(!actor||!isWalkable(actor.position.x,actor.position.z,root.world))return false;
+  if(a?.id==='swim'){
+   if(!validAdditionalAction(a)||a.automatic&&!root.autonomy.enabled&&!a.exitRequested||
+     !validateCheckpointPoolSwim(root,id))return false;
+   continue;
+  }
+  if(!residentCollisionFree(root,id,actor.position))return false;
   if(!a){if(actor.activitySession!=null)return false;continue;}
   if(!validAdditionalAction(a)||a.automatic&&!root.autonomy.enabled)return false;
   const goal=actionGoal(root,a);

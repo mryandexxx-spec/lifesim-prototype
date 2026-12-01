@@ -1679,3 +1679,42 @@ test('R4 bound storage never changes actor ownership through a detached editor w
  assert.deepEqual(openIndependentStorageSession(storage,'v1','bound').root.people,root.people);
  assert.equal(data.get('v1'),raw);
 });
+
+
+import {validateCheckpointPoolSwim,requestPoolExit} from '../src/pool-swim-runtime.js';
+import {holidayDefinitions,saveHoliday,removeHoliday} from '../src/calendar-holidays.js';
+import {addCalendarEvent} from '../src/calendar-events.js';
+test('R4 native swimming checkpoint never rewinds the water-credit or wet-route cursor',()=>{
+ const {root,id}=canonicalCheckpointFixture(),cell=outdoorCellAt(18.25,8.25);
+ root.world.outdoors={...root.world.outdoors,revision:root.world.outdoors.revision+1,
+  pools:[{poolId:'pool-1',cells:Array.from({length:16},(_,i)=>cell+Math.floor(i/4)*64+i%4)}],
+  poolFixtures:[{fixtureId:'fixture-1',poolId:'pool-1',kind:'ladder',edgeCell:cell,side:'west',purchasePriceCredits:120}]};
+ const actor=getActor(root,id);Object.assign(actor.needs,{energy:95,bladder:95,hunger:95,fun:50});
+ const admitted=beginPoolSwim(root,id,{type:'pool',poolId:'pool-1',actionId:'swim'});assert.ok(admitted);
+ actor.position={...admitted.action.dryApproach};assert.ok(arrivePoolApproach(root,id));
+ for(let i=0;i<100&&actor.action?.stage!=='swimming';i++)advanceHouseholdRuntime(root,1);
+ assert.equal(actor.action?.stage,'swimming');advanceHouseholdRuntime(root,7);
+ const before=clone(actor.action);assert.equal(before.waterElapsed,7);assert.ok(validateCheckpointPoolSwim(root,id));assert.deepEqual(actor.action,before);
+ assert.ok(validateIndependentCheckpointActions(root));
+ actor.action.runId='another:1:0';assert.equal(validateCheckpointPoolSwim(root,id),false);actor.action=before;
+ assert.ok(requestPoolExit(root,id,'cancelled'));advanceHouseholdRuntime(root,.1);
+ assert.ok(validateCheckpointPoolSwim(root,id));assert.equal(actor.action.waterElapsed,7);
+ const exit=clone(actor.action);
+ if(exit.exitWetPath?.length>1){actor.action.exitWetPath[1]=3071;assert.equal(validateCheckpointPoolSwim(root,id),false);actor.action=exit;}
+ assert.deepEqual(actor.action,exit);
+});
+test('R4 calendar new event and holiday scope follows actual participants with no legacy slots',()=>{
+ const {source,ids}=independentSoloFixture(2),root=createIndependentSoloHousehold(source);
+ const date=calendarAt(root.calendar,root.minutes).iso;
+ const c=addCalendarEvent(root.calendar,{title:'Встреча',date,start:600,end:660},ids);
+ assert.deepEqual(c.events.at(-1).participants,[...ids].sort());
+ const h=saveHoliday(c,{title:'Наш день',month:5,day:15},ids);
+ assert.deepEqual(h.holidays.at(-1).participants,[...ids].sort());
+ const original=h.holidays.at(-1);
+ assert.deepEqual(holidayDefinitions(h).find(x=>x.id===original.id),original);
+ const renamed=saveHoliday(h,{...original,title:'Памятный день'},[ids[0]]);
+ assert.deepEqual(renamed.holidays.at(-1).participants,original.participants);
+ const removed=removeHoliday(c,'h-family',ids);
+ assert.deepEqual(removed.holidays.at(-1).participants,[...ids].sort());
+ assert.equal(removed.holidays.at(-1).enabled,false);
+});
