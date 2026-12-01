@@ -39,7 +39,7 @@ import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
 import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
-import {savedResidentActor,DETACHED_HOUSEHOLD_KIND,INDEPENDENT_SOLO_KIND ,isIndependentSoloHousehold} from './resident-registry.js';
+import {savedResidentActor,DETACHED_HOUSEHOLD_KIND,INDEPENDENT_SOLO_KIND,isIndependentSoloHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
@@ -1651,7 +1651,7 @@ export function residentMealSequence(root,id,idea){
   if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
     now<actor.autonomy.nextAt)return null;
   const ready=preparedKitchenMeals(root.kitchen);
-  const family=ready.length&&!isIndependentSoloHousehold(root)?familyMealIntent(root,id,ready):null;
+  const family=ready.length&&(!isIndependentSoloHousehold(root)||isIndependentIntegratedHousehold(root))?familyMealIntent(root,id,ready):null;
   if(family)return family;
   if(idea!=='fridge')return null;
   if(ready.length){

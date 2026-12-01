@@ -1,4 +1,9 @@
-import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial} from './resident-social-runtime.js';
+import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
+import {advanceSportsWorld,sportsFixtures} from './sports-league.js';
+import {readSportsNews} from './sports-fandom.js';
+import {gameDayIndex} from './calendar-core.js';
+import {dialogueNeedsDecision} from './dialogue-decision.js';
+import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
@@ -6,8 +11,8 @@ import {progressCareerWork} from './career-work.js';
 import {progressWorkNeeds} from './career-work-needs.js';
 import {applyWorkMoodContext} from './career-worklife.js';
 import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
-import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold} from './resident-registry.js';
-import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
+import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
+import {captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,reconcileFamilySocial} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
 import {mealRouteMetersPerSecond} from './fridge-interaction.js';
@@ -22,7 +27,7 @@ import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
 import {rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity,residentHobbyReason} from './hobby-habits.js';
 import {aspirationHobbyMotive} from './life-aspirations.js';
 import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,rankEligibleCare,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
-import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure} from './recurring-tasks.js';
+import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure,syncRecurringTasks} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
@@ -33,7 +38,7 @@ import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions
 import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_ACTIONS,settleGardenAction} from './gardening.js';
 import {considerAutonomousGarden,noteAutonomousGardenStart} from './garden-autonomy.js';
 import {creditGardenPractice} from './garden-skill.js';
-import {completeGardenExperience} from './garden-psychology.js';
+import {completeGardenExperience,refreshGardenWishes} from './garden-psychology.js';
 import {completePoolSwimMind,refreshMind} from './psychology.js';
 import {recordManualPoolRecall} from './life-memory.js';
 import {considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
@@ -49,7 +54,7 @@ import {musicListeningSpots,validMusicListeningSpot} from './music-listening.js'
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,canPaintContent} from './painting.js';
 import {artAdmissionQuote,projectArtAdmission,projectArtCompletion,projectArtCancellation,ART_MARKET_PILOT} from './art-market.js';
 import {recordAspirationArtwork} from './life-aspirations.js';
-import {recordBiographyArtwork} from './life-biography.js';
+import {recordBiographyArtwork,biographySkillBefore,recordBiographySkills} from './life-biography.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
 import {newSkillProgress,restoreSkillProgress,scaleSkillXP,creditActivityPractice,currentSkillLevel} from './skills-engine.js';
@@ -731,7 +736,7 @@ export function dispatchAdditionalResidentQueues(root){
   const prepared=new Map();
   return dispatchActionQueues(root.actionQueues,{
     canStart(id,command){
-      if(!ids.has(id)||['departing','waiting','working','returning'].includes(
+      if(!ids.has(id)||isIndependentIntegratedHousehold(root)&&phoneCallEngaged(root,id)||['departing','waiting','working','returning'].includes(
         root.careerSystem?.byResident?.[id]?.currentShift?.phase)||root.socialAction||
         [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))return false;
       if(queueHeads(root.actionQueues).some(({residentId,command:invite})=>
@@ -899,7 +904,7 @@ function additionalAutonomyBlock(root,id){
     [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))
     return 'social-or-phone-busy';
   if(queueHeads(root.actionQueues).some(({command})=>
-    ['social','branch','conversation'].includes(command.type)&&command.targetId===id))
+    ['social','branch','conversation',...(isIndependentIntegratedHousehold(root)?['shared']:[])].includes(command.type)&&command.targetId===id))
     return 'incoming-social-command';
   if(!nativeSoloIds(root).includes(id))return 'outside-household';
   if(['departing','waiting','working','returning'].includes(
@@ -965,7 +970,7 @@ export function explainAdditionalResidentAutonomy(root,id){
   if(standardWash&&(!untidy||dishes>=DISH_AUTO_WASH_THRESHOLD+3)){
     const result=wash('dirty-dishes');if(result)return result;
   }
-  if(!isIndependentSoloHousehold(root)&&!standardWash&&!urgent){
+  if((!isIndependentSoloHousehold(root)||isIndependentIntegratedHousehold(root))&&!standardWash&&!urgent){
     const intent=sportsAutoIntent(root,id);
     if(intent){
       const plan=probeAdditionalCare(root,id,'tv',intent.tvId).plan;
@@ -1121,7 +1126,7 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
   // because this resident is presently healthy and content.
   if(explanation.attempts.length===0){
     // Optional hobbies, pool and garden have distinct owner settlements.
-    if(isIndependentSoloHousehold(root))return false;
+    if(isIndependentSoloHousehold(root)&&!isIndependentIntegratedHousehold(root))return false;
     const lanes=[{tag:'books',plan:additionalReadingOpportunity},
       {tag:'music',plan:additionalMusicOpportunity},{tag:'drawing',plan:additionalPracticeOpportunity}];
     const garden=()=>{
@@ -1398,12 +1403,13 @@ const INDEPENDENT_SOLO_ACTIONS=new Set(['bed','fridge','shower','toilet','prep',
 const INDEPENDENT_CARE_ACTIONS=new Set([...INDEPENDENT_SOLO_ACTIONS,'sofa','mirror']);
 const independentAutonomyRoots=new WeakSet();
 function independentSoloCommand(root,command){
+ if(isIndependentIntegratedHousehold(root))return ['move','object','activity','pool','garden','outdoor','grill'].includes(command?.type);
  return command?.type==='move'||command?.type==='object'&&
   (independentAutonomyRoots.has(root)?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(command.actionId)&&command.showerSinging!==true&&command.mirrorPractice!==true;
 }
 export function setIndependentCareAutonomy(root,enabled){
  if(!isIndependentSoloHousehold(root)||typeof enabled!=='boolean')throw new TypeError('Expected independent care qualification');
- if(root.familyPlans?.plans?.length)throw new TypeError('Independent care requires quiescent family plans');
+ if(!isIndependentIntegratedHousehold(root)&&root.familyPlans?.plans?.length)throw new TypeError('Independent care requires quiescent family plans');
  independentAutonomyRoots.add(root);root.autonomy.enabled=enabled;return true;
 }
 const independentCareerRoots=new WeakSet();
@@ -1418,14 +1424,24 @@ export function enableIndependentCareerRuntime(root){
  independentCareerRoots.add(root);
  return true;
 }
+/** Integrate native subsystems on a branded, already validated owner layout.
+ * This is still an isolated candidate: not a saved-game migration or browser activation. */
+export function enableIndependentIntegratedRuntime(root,{autonomy=false}={}){
+ if(!isIndependentSoloHousehold(root)||typeof autonomy!=='boolean'||root.socialAction||root.additionalSocial||root.phoneCalls?.active||!nativeSoloIds(root).every(id=>root.socialGraph?.persons?.includes(id)))throw new TypeError('Independent integration requires canonical local graph and quiescent sessions');
+ enableIndependentCareerRuntime(root);
+ markIndependentIntegratedHousehold(root);
+ enableIndependentAddressedSocial(root);
+ setIndependentCareAutonomy(root,autonomy);
+ return true;
+}
 export function tickIndependentSoloHousehold(root,minutes){
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
- if(root.paused||!Number.isFinite(minutes)||minutes<=0)return false;
+ if(root.paused||dialogueNeedsDecision(root)||!Number.isFinite(minutes)||minutes<=0)return false;
  const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root);
  if(career&&!independentCareerScopeMatches(root))throw new Error('Unsupported independent career scope');
- const social=independentSocialEnabled(root),autonomy=independentAutonomyRoots.has(root);
- if(root.autonomy.enabled&&!autonomy||root.socialAction||!independentSocialStateSupported(root)||root.phoneCalls?.active||
-    (social||autonomy)&&root.familyPlans?.plans?.length||
+ const social=independentSocialEnabled(root),autonomy=independentAutonomyRoots.has(root),integrated=isIndependentIntegratedHousehold(root);
+ if(root.autonomy.enabled&&!autonomy||root.socialAction||!independentSocialStateSupported(root)||!integrated&&root.phoneCalls?.active||
+    !integrated&&(social||autonomy)&&root.familyPlans?.plans?.length||
     !ids.length||ids.length>4||!ids.includes(root.selectedSim)||
     !Number.isFinite(root.minutes)||root.minutes+minutes>10000000||
     !q||Object.keys(q.byResident||{}).length!==ids.length||
@@ -1433,14 +1449,20 @@ export function tickIndependentSoloHousehold(root,minutes){
     ids.some(id=>{
      const a=savedAdditionalActor(root,id),action=a?.action;
      return !a||!Array.isArray(q.byResident[id])||!Array.isArray(q.blockedByResident[id])||
-       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(root,cmd)&&!(social&&independentSocialCommand(cmd)&&ids.includes(cmd.targetId)&&cmd.targetId!==id))||
+       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(root,cmd)&&!(social&&independentSocialCommand(cmd,root)&&ids.includes(cmd.targetId)&&cmd.targetId!==id))||
        (!career&&root.careerSystem?.byResident?.[id]?.currentShift)||
-       (action&&(action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
+       (action&&(integrated?!validAdditionalAction(action):action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
  // The same native shared clock phases used by v1; they run once for
  // the dwelling, never once per resident. Legacy production phase order
  // around the additional-resident executor is unchanged.
  const before=root.minutes;
+ const biography=integrated?biographySkillBefore(root,HOBBY_SKILLS,currentSkillLevel):null;
+ const meals=integrated?[]:null;
+ const watching=integrated?Object.fromEntries(ids.map(id=>{
+   const a=savedAdditionalActor(root,id),act=a?.action,goal=act?.id==='tv'&&furnitureActionApproach(root.world,act.watchSeatInstanceId?'sofa':'tv',act.watchSeatInstanceId||act.targetInstanceId);
+   return [id,goal&&act.phase==='using'&&!act.tvTalk&&peerPresent(root,id)&&distance(a.position,goal)<=.4?Math.max(0,ACTIONS.tv.duration-act.elapsed):0];
+ })):null;
  if(career){
   progressWorkNeeds(root,before,before+minutes);
   progressCareerWork(root,before,before+minutes);
@@ -1450,8 +1472,23 @@ export function tickIndependentSoloHousehold(root,minutes){
  root.minutes+=minutes;
  settleHouseholdStockTime(root);
  settleHouseholdGardenTime(root);
- tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null);
+ tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null,null,meals);
  if(social){dispatchAddressedSocial(root);tickAddressedSocial(root,minutes);}
+ if(integrated){
+   settleFamilyMeals(root,meals,before,root.minutes);
+   reconcileFamilySocial(root);
+   progressPhoneCalls(root,root.minutes);
+   const completed=advanceSportsWorld(root);
+   if(completed.length){const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
+    for(const matchId of completed){const match=fixtures.get(matchId);if(!match)continue;
+     for(const id of ids)if(watching[id]>0&&match.end>before&&match.end<=before+Math.min(minutes,watching[id]))readSportsNews(root,id,matchId);
+    }
+   }
+   refreshGardenWishes(root);
+   if(gameDayIndex(before)!==gameDayIndex(root.minutes))syncRecurringTasks(root);
+   recordBiographySkills(root,biography,HOBBY_SKILLS,currentSkillLevel);
+   if(root.autonomy.enabled&&!root.additionalSocial&&!startFamilyAddressedSocial(root))startDiscretionaryAddressedSocial(root);
+ }
  if(career)applyWorkMoodContext(root,{additional:true});
  settleHouseholdBillTime(root,before);
  return true;

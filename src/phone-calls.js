@@ -6,7 +6,7 @@ import {pendingWorkIncident} from './career-incidents.js';
 import {applySocialEvent,briefDialogueReply,getPair} from './social-graph.js';
 import {creditCompletedSocialNeed} from './social-need.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
-import {savedResidentActor} from './resident-registry.js';
+import {savedResidentActor,isIndependentSoloHousehold} from './resident-registry.js';
 
 export const PHONE_CALLS_SCHEMA=1;
 export const CALL_DURATION=8;
@@ -102,7 +102,7 @@ export function progressPhoneCalls(root,now=root?.minutes){
   if(statuses.some(s=>!s.ok)){cancelPhoneCall(root,'interrupted');return [];}
   if(now<a.endAt)return [];
   const ids=[a.from,a.to],people=Object.fromEntries(ids.map(id=>[id,actor(root,id)]));
-  const legacy=ids.every(id=>IDS.includes(id));
+  const legacy=!isIndependentSoloHousehold(root)&&ids.every(id=>IDS.includes(id));
   if(!root.socialGraph||ids.some(id=>!record(people[id]?.needs))||
     (legacy&&IDS.some(id=>!root.relationship?.views?.[id]))){
     cancelPhoneCall(root,'invalid-social');return [];

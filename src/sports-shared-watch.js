@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,savedResidentActor} from './resident-registry.js';
 import {residentHistoryIds} from './resident-history-ids.js';
 /** FANDOM-R2-C: verified, bounded shared match memories.
  * This module never updates Fun, Social, relationship, money or mind/emotions.
@@ -18,7 +19,7 @@ const fixtureId=s=>typeof s==='string'&&/^\d+-\d+-[0-2]$/.test(s);
 const MAX_WATCH=32;
 const close=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)<.36;
 const LEGACY_PAIR=['alex','mira'];
-const known=(root,id)=>LEGACY_PAIR.includes(id)||(/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&root.population?.residentsById?.[id]?.id===id);
+const known=(root,id)=>isIndependentSoloHousehold(root)?Boolean(savedResidentActor(root,id)):LEGACY_PAIR.includes(id)||(/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&root.population?.residentsById?.[id]?.id===id);
 const pairOf=(root,ids,history=false)=>Array.isArray(ids)&&ids.length===2&&ids[0]!==ids[1]&&ids.every(id=>typeof id==='string'&&(known(root,id)||(history&&residentHistoryIds(root).includes(id))))?[...ids].sort():null;
 const pairKey=ids=>ids.join('|');
 const idsOf=r=>r.pairIds||LEGACY_PAIR;

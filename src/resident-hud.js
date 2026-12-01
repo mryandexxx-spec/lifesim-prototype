@@ -1,6 +1,6 @@
 /** CAS-01.7: read-only same-dwelling N-person presentation; no new save schema. */
 import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
-import {savedResidentActor,residentStorageIdentity} from './resident-registry.js';
+import {savedResidentActor,residentStorageIdentity,isIndependentSoloHousehold} from './resident-registry.js';
 import {pendingActions} from './action-queue.js';
 import {residentWorkPhase,residentWorkStatus,residentAwayAtWork} from './career-work.js';
 import {careerDefinition} from './career-catalog.js';
@@ -16,7 +16,7 @@ export function residentDisplayName(root,id){
  return residentStorageIdentity(root,id)?.firstName??null;
 }
 export function residentScenePose(root,id){
- if(!validHudSelection(root,id)||Object.hasOwn(LEGACY,id)||residentAwayAtWork(root,id))return null;
+ if(!validHudSelection(root,id)||!isIndependentSoloHousehold(root)&&Object.hasOwn(LEGACY,id)||residentAwayAtWork(root,id))return null;
  const p=savedAdditionalActor(root,id)?.position;
  return finite(p?.x)&&finite(p?.z)?{x:p.x,z:p.z}:null;
 }
