@@ -9,6 +9,38 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  ls14-reputation:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.ls14_reputation == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: WebKit real reputation touch and production persistence
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps webkit
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls14-http.log 2>&1 &
+          sleep 3
+          node tests/ls-14-reputation-browser.mjs
+        env:
+          LS14_EXPECTED_SHA: ${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ls14-reputation-webkit
+          path: artifacts/ls14-reputation/
+          if-no-files-found: warn
   ls10-calendar:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.ls10_calendar == 'true' }}
@@ -928,6 +960,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       ls10_calendar: ${{ steps.ls10_plan.outputs.required }}
+      ls14_reputation: ${{ steps.ls14_plan.outputs.required }}
       lean_iteration: ${{ steps.phase.outputs.mode }}
       domain_phase: ${{ steps.phase.outputs.domain_phase }}
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
@@ -1005,6 +1038,20 @@ jobs:
           else
             node scripts/ci-target.mjs
           fi
+      - name: Resolve affected LS14 reputation browser qualification
+        id: ls14_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}
+          CI_BRANCH: ${{ github.head_ref }}
+        run: |
+          required=false
+          if test -f tests/ls-14-reputation-browser.mjs; then
+            if [ "$CI_BRANCH" = feat/ls-14-reputation ] || [ "$CI_DOMAIN_PHASE" = true ]; then
+              if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/reputation.js tests/ls-14-reputation-browser.mjs; then required=true; fi
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
       - name: Resolve affected LS10 calendar browser qualification
         id: ls10_plan
         env:

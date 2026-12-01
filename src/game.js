@@ -1739,6 +1739,9 @@ function renderRelationshipCard(force=false){
  if(view.romance.status==='none'&&view.romance.ownInterest==='interested')note('Есть собственная симпатия; ответ неизвестен',card);
  if(view.romance.climate.label)note(view.romance.climate.label,card);
  if(view.romance.depth)note(view.romance.depth,card);
+ heading('Репутация',card);
+ if(!view.reputation.length)note('Пока мало известно о поступках',card);
+ for(const item of view.reputation){const source=item.selfDisclosed?'Рассказал(а) о себе':item.direct?'Личное впечатление':'Слышал от '+(residentDisplayName(game,item.source)||'знакомого');note(source+' · '+item.text+' · '+readableTime(item.at).day,card);}
  if(view.episodes.length){heading('Общие события',card);for(const e of view.episodes)note(e.label+' · '+readableTime(e.at).day,card);}
  if(family?.plans.length||family?.traditions.length){
   heading('Общие планы и традиции',card);
@@ -2875,7 +2878,7 @@ function renderCasDetails(force=false){
  if(casDetails.hidden){lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
  const reason=currentAutonomyReason(game,id,getActor(game,id));
- extraLearnedReason.hidden=!reason||!reason.endsWith('новым увлечением.');
+ extraLearnedReason.hidden=!reason;
  extraLearnedReason.textContent=extraLearnedReason.hidden?'':reason;
  renderPersonalAspiration(extraAspirationCards,id);
  renderBiography(extraBiographyBody,game,id);

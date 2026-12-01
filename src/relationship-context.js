@@ -1,3 +1,4 @@
+import {reputationNotes} from './reputation.js';
 /** LS07: read-only relationship projection. The social graph remains the
  * sole authority for receipts, statuses, consent and effects. No saved data. */
 import {getPair,relationSummary,availableSocialActions,socialKnowledgeNotes,socialCommunicationNotes,communicationSummary} from './social-graph.js';
@@ -41,6 +42,7 @@ export function relationshipContext(graph,a,b,now){
   episodes:latestEpisodes(pair,a,now,3),unresolved:wound.unresolved,
   known:facts.met?socialKnowledgeNotes(graph,a,b,4):[],
   cues:facts.met?socialCommunicationNotes(graph,a,b,3):[],
+  reputation:facts.met?reputationNotes(graph,a,b,now):[],
   habits:pairSocialHabits(pair,a,now),
   // Eligibility remains native and must be rechecked at execution.
   actions:availableSocialActions(graph,a,b,now).map(x=>({...x}))};

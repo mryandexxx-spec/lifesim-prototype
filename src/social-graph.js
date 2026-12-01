@@ -1,3 +1,4 @@
+import {recordReputationReceipt,restoreReputation,restoreReputationProof} from './reputation.js';
 import {initialPairEpisodes,rememberPairReceipt,restorePairEpisodes,episodeAppraisal} from './social-episodes.js';
 import {newSocialKnowledge,discoverPreference,restoreSocialKnowledge,discoveryNotes} from './social-compatibility.js';
 import {newSocialCues,observeSocialCue,restoreSocialCues,socialCueNotes,cueConversationBias} from './social-boundaries.js';
@@ -453,6 +454,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
         recordWitnessedJealousy(graph,receipt,involvedId,partnerId);
     }
   }
+  recordReputationReceipt(graph,receipt);
   return receipt;
 }
 export function relationSummary(graph,sourceId,targetId){
@@ -631,7 +633,7 @@ export function resolveBranchResponse(graph,a,b,id,context={}){
     id==='rival.taunt'?'Снова разгорелся конфликт':'Собеседнику сейчас не подошло'};
 }
 /** Restoration validates IDs, pair keys, limits and counter shape; no events replay. */
-export function restoreSocialGraph(raw,personIds=[],legacyPair=null){
+export function restoreSocialGraph(raw,personIds=[],legacyPair=null,reputationScope=null){
   const good=record(raw)&&raw.schema===GRAPH_SCHEMA;
   const saved=good&&Array.isArray(raw.persons)?raw.persons.filter(validPersonId):[];
   const ids=[...new Set([...saved,...personIds.filter(validPersonId)])].slice(0,MAX_PEOPLE);
@@ -681,7 +683,8 @@ export function restoreSocialGraph(raw,personIds=[],legacyPair=null){
           targetId:e.targetId,
           ...(e.type==='romance.jealousy'&&Number.isSafeInteger(e.causeSeq)&&
             e.causeSeq>0&&e.causeSeq<graph.nextSeq?{causeSeq:e.causeSeq}:{}),
-          ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{})})):[];
+          ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{}),
+          ...(restoreReputationProof(e.reputationProof).length?{reputationProof:restoreReputationProof(e.reputationProof)}:{})})):[];
       p.lastAt=safeAt(entry.lastAt)?entry.lastAt:null;
       if(record(entry.communication))p.communication=restoreCommunication(entry.communication,pairIds,p.lastAt,graph.nextSeq);
       const trustCredit=restoreTrustCredit(entry.trustCredit,p.lastAt);
@@ -722,5 +725,7 @@ export function restoreSocialGraph(raw,personIds=[],legacyPair=null){
       observePairViews(graph,pairIds[0],pairIds[1],views);
     }
   }
+  const reputation=good?restoreReputation(graph,raw.reputation,reputationScope?.now??legacyPair?.at??null,reputationScope?.allowed??null):null;
+  if(reputation)graph.reputation=reputation;
   return graph;
 }

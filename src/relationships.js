@@ -1,3 +1,4 @@
+import {settleReputationReports,recordAchievementDisclosures} from './reputation.js';
 import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {aspirationCompanyMotive} from './life-aspirations.js';
@@ -192,6 +193,7 @@ function recordPairCompletion(root,session,type,token=null,dialogueTurns=null){
   // Household is only a two-resident adapter; the need function itself
   // accepts arbitrary person IDs without referring to Alex or Mira.
   settleFamilySocialSession(root,session,committed);
+  if(committed&&dialogueTurns){settleReputationReports(graph,committed,dialogueTurns);recordAchievementDisclosures(root,committed,dialogueTurns);}
   if(committed)recordBiographySocial(root,committed,beforeBiography);
   if(committed)recordSocialTaskOutcome(root,committed);
   if(committed&&creditCompletedSocialNeed({[a]:get(root,a),[b]:get(root,b)},committed)){

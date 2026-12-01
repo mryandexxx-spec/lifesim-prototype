@@ -35,6 +35,7 @@ const copy=Object.freeze({
   'social-need':'Не хватает общения.',
   'social-fun':'Хочется развлечься в компании.',
   'social-company':'Хочется провести время вместе.',
+  'social-reputation':'При выборе компании учтены известные поступки знакомых.',
   'social-respect-space':'Хочется общения, но важно учитывать просьбу о личном пространстве; выбран другой собеседник.'
 });
 export function careReason(candidate){
