@@ -14,7 +14,7 @@ test('A5 G2 transport reuses native action, actual furniture and existing shared
  assert.match(s,/const free=pose===dryPose&&pose&&!contact&&!motion\?\.care&&!motion\?\.special&&\(!motion\?\.clip\|\|motion\.locomotion\);/);
  assert.match(s,/const travel=free\?travelState\.sample\(dryPose,walking,dt,paused,rawDt\):null;/);
  assert.match(s,/const rendered=travel\|\|pose;/);
- assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\),game\.population\?\.residentsById\[id\]\?\.appearance,paused,dt,casSeatContact\(action\),motion,travel\);/);
+ assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\),residentCasAppearance\(game,id\),paused,dt,casSeatContact\(action\),motion,travel\);/);
  assert.match(s,/targetId:target,elapsed:action\.elapsed,duration:ACTIONS\[action\.id\]\?\.duration/);
  const controller=read('src/meshy-seat-runtime.js');
  assert.match(controller,/footIK=true,footPlant=false,groundedTargets=null/);

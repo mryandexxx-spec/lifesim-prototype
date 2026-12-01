@@ -293,7 +293,9 @@ test('H1 Safari integration exposes real touch, store, session, personal XP and 
   assert.match(game,/item\.prefabId==='bookcase'/);
   assert.match(game,/type:'activity',activityId:READING_ACTIVITY_ID/);
   assert.match(game,/beginAction\(actionId,false,residentId,true,command\.targetInstanceId/);
-  assert.match(game,/readingHasBook\(game\.action\)/);
+  assert.match(game,/const alexAction=alexActor\?\.action\?\?null,miraAction=miraActor\?\.action\?\?null;/);
+  assert.match(game,/readingHasBook\(alexAction\)/);
+  assert.match(game,/readingHasBook\(miraAction\)/);
   assert.match(html,/id="mind-reading-skill"/);
   assert.match(game,/currentSkillLevel\((?:current|readingActor)\.skills,HOBBY_SKILLS,READING_SKILL_ID\)/);
   assert.match(workflow,/node --check src\/hobby-reading\.js/);

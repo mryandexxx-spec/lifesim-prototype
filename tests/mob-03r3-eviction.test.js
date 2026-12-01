@@ -1593,6 +1593,7 @@ test('R4 native checkpoint admits a real garden/bench or kitchen plan only with 
 
 
 import {residentSceneOccupants} from '../src/resident-hud.js';
+import {residentIdsForSimulation} from '../src/resident-registry.js';
 import {householdIdleEpisode,createHouseholdSpeedController} from '../src/sleep-acceleration.js';
 test('R4 actual independent scene and speed ignore remote actors and retain the original resident identity',()=>{
  const {source,ids}=independentSoloFixture(2,true),root=createIndependentSoloHousehold(source),[id,peer]=ids;

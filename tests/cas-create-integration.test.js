@@ -14,14 +14,14 @@ const start=source.indexOf("  if(casCreationEnabled(location.search)){");
 const end=source.indexOf("  $('menu-find-resident-btn').addEventListener",start);
 assert.ok(start>=0&&end>start,'live CAS integration block');
 const block=source.slice(start,end);
-const active=source.match(/const active=(!game\.paused&&!casCreation\?\.isOpen\(\)[\s\S]*?&&!document\.hidden);/)?.[1];
+const active=source.match(/const active=(\(!mobR4QA\|\|bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending\)&&!game\.paused&&!casCreation\?\.isOpen\(\)[\s\S]*?&&!document\.hidden);/)?.[1];
 assert.ok(active,'live simulation gate');
 const draft=()=>({identity:{firstName:'Вера',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}});
 function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0;
- const ctx={game,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ const ctx={game,mobR4QA:false,bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
   canWriteGameSave:()=>flags.write,dialogueNeedsDecision:()=>flags.dialogue,
@@ -31,6 +31,9 @@ function harness(search='?cas=preview'){
   characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion,loadHousehold,writeV1Save,
   localStorage:{getItem:k=>{assert.equal(k,SAVE_KEY);return stored},setItem:(k,v)=>{assert.equal(k,SAVE_KEY);if(flags.fail)throw new Error('quota');writes++;stored=v}}
  };
+ const writerStart=source.indexOf('function writeGameCandidate('),writerEnd=source.indexOf('function verifyIndependentStorage(',writerStart);
+ assert.ok(writerStart>=0&&writerEnd>writerStart);
+ runInNewContext(source.slice(writerStart,writerEnd),ctx);
  runInNewContext(block,ctx);
  return {ctx,game,flags,options,trigger,stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
