@@ -3,8 +3,8 @@
  */
 import {loadHousehold} from './household.js';
 import {captureDormantLife,dormantOwnerPaths,dormantOwnerEntries,restoreDormantLife,restorePopulation,residenceKinshipEdges,partitionResidenceKinship,commitPopulationSave} from './resident-population.js';
-import {normalizeLibrarySchema,restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
-import {findResidentAdmissionPoint} from './a5-admission.mjs';
+import {normalizeLibrarySchema,restoreCharacterLibrary,restoreDeletedCharacters,proposeCharacterCreation} from './character-library.js';
+import {findResidentAdmissionPoint,proposeResidentAdmission} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {isWalkable} from './navigation.js';
@@ -16,7 +16,7 @@ import {taskPeriod} from './recurring-tasks.js';
 import {reconcileDormantCareerLeave} from './career-timeoff.js';
 import {cancelPhoneCall} from './phone-calls.js';
 import {cancelAddressedSocial} from './resident-social-runtime.js';
-import {cancelFamilyPlansForResidence} from './family-plans.js';
+import {cancelFamilyPlansForResidence,FAMILY_HISTORY_LIMIT} from './family-plans.js';
 import {removeQueuedAction,removeBlockedAction} from './action-queue.js';
 import {cancelAdditionalResidentAction,residentIdsForSimulation,residentCollisionFree} from './resident-activity-runtime.js';
 import {createPopulationDirectory} from './population-directory.js';
@@ -81,6 +81,43 @@ function cancelEvictionIntents(root,id){
  if(busy(root,id,actor))return fail('resident-busy');
  return {ok:true,cancelled};
 }
+/** Validate the entire detached cancellation delta. Only the addressed
+ * actor's action/session/event, its paid art order, exact addressed queues,
+ * calls, conversation, matching TV witness and native plan closure may differ.
+ */
+function cancellationScopePreserved(before,after,id,summary){
+ if(!summary)return eq(before,after);
+ const expected=clone(before),actual=clone(after);
+ const actor=expected.population.residentsById[id].actor;
+ if(summary.action){
+  actor.action=null;actor.activitySession=null;
+  actor.event='Действие прервано по команде игрока';
+  const art=expected.artMarket?.byResident?.[id];
+  if(art?.active){
+   if(art.active.mode==='commission')art.order={...art.order,status:'cancelled'};
+   art.active=null;
+  }
+ }
+ if(summary.social){
+  const pair=[expected.additionalSocial.initiator,expected.additionalSocial.partner];
+  const tv=expected.sportsSharedWatch?.active?.pairIds;
+  if(Array.isArray(tv)&&tv.length===2&&tv.every(x=>pair.includes(x)))expected.sportsSharedWatch.active=null;
+  expected.additionalSocial=null;
+ }
+ if(summary.phone)expected.phoneCalls.active=null;
+ for(const field of ['byResident','blockedByResident']){
+  for(const [owner,items] of Object.entries(expected.actionQueues?.[field]||{}))
+   expected.actionQueues[field][owner]=items.filter(task=>owner!==id&&task.targetId!==id);
+ }
+ if(expected.familyPlans){
+  const affected=expected.familyPlans.plans.filter(p=>p.participants.includes(id));
+  expected.familyPlans.plans=expected.familyPlans.plans.filter(p=>!p.participants.includes(id));
+  expected.familyPlans.history=[...expected.familyPlans.history,...affected.map(p=>({...p,status:'cancelled',closedAt:expected.minutes,proof:null,attended:[]}))].slice(-FAMILY_HISTORY_LIMIT);
+ }
+ // Native cancellation may create a previously absent optional session key.
+ // expected.action/session/event explicitly mirror the owning transition.
+ return eq(expected,actual);
+}
 function removePersonal(root,id,paths){
  for(const path of paths){const map=mapAt(root,path);if(own(map,id))delete map[id];}
 }
@@ -104,14 +141,10 @@ export function proposeResidentEviction(root,id,{cancelPending=false}={}){
   const next=JSON.parse(base);
   const cancellation=cancelPending?cancelEvictionIntents(next,id):{ok:true,cancelled:null};
   if(!cancellation.ok)return cancellation;
-  // Check no wallet, shared history or unrelated actors changed during
-  // explicit cancellation, before constructing the transfer baseline.
-  const before=JSON.parse(base);
-  for(const key of ['shop','financialHistory','socialGraph','careerSystem','inventory','world','kitchen','lifeBiography','lifeStories','lifeChains','lifeAspirations','recurringTasks','gardenRewards','gardenMilestones'])
-   if(!eq(before[key],next[key]))return fail('cancellation-side-effect');
-  if(!eq(before.otherSim,next.otherSim))return fail('cancellation-side-effect');
-  for(const [peer,entry] of Object.entries(before.population.residentsById))
-   if(peer!==id&&!eq(entry,next.population.residentsById[peer]))return fail('cancellation-side-effect');
+  // A positive allowlist of native changes, not a partial list of unrelated
+  // stores: future root owners are protected automatically.
+  if(!cancellationScopePreserved(JSON.parse(base),next,id,cancellation.cancelled))
+   return fail('cancellation-side-effect');
   const profile=captureDormantLife(next,id);
   const old=loadHousehold(clone(next)),edges=residenceKinshipEdges(old);
   const paths=[...dormantOwnerPaths(profile.lifeArchive.schema),['actionQueues','byResident'],['actionQueues','blockedByResident']];
@@ -280,6 +313,7 @@ export function proposeRegistryDeletion(root,id,{confirmed=false}={}){
   const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population);
   if(!own(lib.profilesById,id))return fail('unknown-profile');
   const p=lib.profilesById[id],archive=p.lifeArchive;
+  if(!archive&&next.socialGraph?.persons?.includes(id))return fail('identity-history-collision');
   const paths=[...dormantOwnerPaths(2),['actionQueues','byResident'],['actionQueues','blockedByResident']];
   if(paths.some(path=>own(mapAt(next,path),id)))return fail('duplicate-owner');
   if(busy(next,id,{}))return fail('resident-busy');
@@ -307,3 +341,40 @@ export function proposeRegistryDeletion(root,id,{confirmed=false}={}){
  }catch{return fail('preflight-failed');}
 }
 export const commitRegistryDeletion=(root,proposal,write)=>commitPopulationSave(root,proposal,write);
+
+
+/** Single headless command boundary for the future registry UI. Return an
+ * atomic proposal, an explicit native wait condition, or rejection. No hidden
+ * clock changes, retries, auto-confirmation or writing inside this function.
+ * A wait is not a transaction. The caller must re-evaluate the live root and
+ * the user's outstanding intent after real ticks; stale commits are rejected.
+ */
+export function prepareRegistryCommand(root,command){
+ if(root?.version!==1||!command||typeof command!=='object')return fail('invalid-command');
+ const {type,id,confirmed=false,draft}=command;
+ let p;
+ if(type==='create')p=proposeCharacterCreation(root,draft,loadHousehold);
+ else if(type==='admit'){
+  if(typeof id!=='string')return fail('invalid-command');
+  p=own(root.characterLibrary?.profilesById?.[id],'lifeArchive')
+   ?proposeResidentReadmission(root,id):proposeResidentAdmission(root,id);
+ }else if(type==='delete')p=proposeRegistryDeletion(root,id,{confirmed});
+ else if(type==='move-out'){
+  if(confirmed!==true)return fail('confirmation-required');
+  p=proposeResidentEviction(root,id,{cancelPending:true});
+  if(!p.ok&&p.reason==='swim-exit-required'){
+   const exit=proposeEvictionPoolExit(root,id,{confirmed:true});
+   if(exit.ok)return {ok:true,stage:'prepare',reason:'swim-exit-required',id,proposal:exit};
+   if(exit.reason==='pool-exit-in-progress')return {ok:true,stage:'waiting',reason:exit.reason,id};
+   return exit;
+  }
+  if(!p.ok&&['career-settlement-required','family-meal-settlement-required'].includes(p.reason))
+   return {ok:true,stage:'waiting',reason:p.reason,id};
+ }else return fail('invalid-command');
+ return p.ok?{ok:true,stage:'commit',id:p.id,proposal:p}:p;
+}
+export function commitRegistryCommand(root,prepared,write){
+ if(!prepared?.ok||!['commit','prepare'].includes(prepared.stage)||!prepared.proposal?.ok)
+  return fail('no-committable-command');
+ return commitPopulationSave(root,prepared.proposal,write);
+}

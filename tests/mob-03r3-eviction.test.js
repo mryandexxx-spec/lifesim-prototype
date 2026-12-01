@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import {newHousehold,loadHousehold,getActor,tickHousehold} from '../src/household.js';
 import {proposeCharacterCreation,proposeCharacterDeletion,restoreCharacterLibrary} from '../src/character-library.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
-import {proposeResidentEviction,commitResidentEviction,proposeResidentReadmission,commitResidentReadmission,proposeRegistryDeletion,commitRegistryDeletion,proposeEvictionPoolExit,commitEvictionPoolExit} from '../src/resident-eviction.mjs';
+import {proposeResidentEviction,commitResidentEviction,proposeResidentReadmission,commitResidentReadmission,proposeRegistryDeletion,commitRegistryDeletion,proposeEvictionPoolExit,commitEvictionPoolExit,prepareRegistryCommand,commitRegistryCommand} from '../src/resident-eviction.mjs';
 import {createPopulationDirectory} from '../src/population-directory.js';
 import {captureDormantLife,restoreDormantLife,dormantOwnerPaths} from '../src/resident-population.js';
 import {createProfile} from '../src/trait-catalog.js';
-import {applySocialEvent,romanceSafety,markAcquainted,observePairViews,getPair} from '../src/social-graph.js';
+import {applySocialEvent,romanceSafety,markAcquainted,observePairViews,getPair,registerPerson,MAX_PEOPLE,availableSocialActions} from '../src/social-graph.js';
 import {reputationContext} from '../src/reputation.js';
 import {hireCareer} from '../src/career-state.js';
-import {currentDatingPartner,romanceAvailability,romanceStatus} from '../src/romance.js';
+import {currentDatingPartner,romanceAvailability,romanceStatus,setRomancePreference} from '../src/romance.js';
 import {calendarAt} from '../src/calendar-core.js';
 import {nextCareerShift,plannedCareerShift} from '../src/career-scheduler.js';
 import {progressCareerWork} from '../src/career-work.js';
@@ -460,4 +460,96 @@ test('paid CAS painting cancellation during move-out retains original materials 
  const back=proposeResidentReadmission(loadHousehold(JSON.parse(p.serialized)),id);assert.ok(back.ok,back.reason);
  const live=loadHousehold(JSON.parse(back.serialized));assert.equal(live.artMarket.byResident[id].order.status,'cancelled');assert.equal(live.artMarket.byResident[id].active,null);
  assert.equal(live.shop.credits,cash-q.price);assert.deepEqual(live.financialHistory,finance);assert.equal(furnitureAvailable(live,'paint','alex',bought.instanceId),true);
+});
+
+
+const finalDraft=(firstName='Сосед')=>({identity:{firstName,lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}});
+function runCommand(root,command){
+ const p=prepareRegistryCommand(root,command);assert.ok(p.ok,p.reason);assert.equal(p.stage,'commit');
+ let writes=0,bytes;const result=commitRegistryCommand(root,p,x=>{writes++;bytes=x;return true;});
+ assert.ok(result.ok,result.reason);assert.equal(writes,1);
+ return {root:loadHousehold(JSON.parse(bytes)),id:p.id};
+}
+test('complete command contract: create, admit, move out, readmit, delete; exact writer, explicit confirmations and stale guard',()=>{
+ let r=loadHousehold(clone(newHousehold()));
+ const made=runCommand(r,{type:'create',draft:finalDraft('Команда')});r=made.root;const id=made.id;
+ assert.equal(createPopulationDirectory(r).get(id).status,'unassigned');
+ r=runCommand(r,{type:'admit',id}).root;assert.equal(createPopulationDirectory(r).get(id).status,'resident');
+ assert.equal(prepareRegistryCommand(r,{type:'move-out',id}).reason,'confirmation-required');
+ assert.equal(prepareRegistryCommand(r,{type:'delete',id,confirmed:true}).reason,'resident-must-move-out');
+ const out=prepareRegistryCommand(r,{type:'move-out',id,confirmed:true});assert.ok(out.ok,out.reason);
+ let count=0;assert.equal(commitRegistryCommand(r,out,()=>{count++;return false;}).reason,'storage-failed');assert.equal(count,1);
+ const stale=clone(r);stale.minutes+=.25;assert.equal(commitRegistryCommand(stale,out,()=>{count++;}).reason,'stale-state');assert.equal(count,1);
+ r=runCommand(r,{type:'move-out',id,confirmed:true}).root;assert.equal(createPopulationDirectory(r).get(id).status,'unhoused');
+ r=runCommand(r,{type:'admit',id}).root;assert.equal(createPopulationDirectory(r).get(id).status,'resident');
+ r=runCommand(r,{type:'move-out',id,confirmed:true}).root;
+ assert.equal(prepareRegistryCommand(r,{type:'delete',id}).reason,'confirmation-required');
+ r=runCommand(r,{type:'delete',id,confirmed:true}).root;assert.equal(createPopulationDirectory(r).get(id).status,'deleted');
+ assert.equal(prepareRegistryCommand(r,{type:'admit',id}).reason,'unknown-profile');
+ assert.equal(prepareRegistryCommand(r,{type:'fake',id}).reason,'invalid-command');
+});
+test('command wait is not a save transaction and neither payroll nor time is advanced',()=>{
+ const [r,id]=fixture();r.careerSystem.byResident[id]={currentShift:{phase:'working'}};
+ const before=JSON.stringify(r),wait=prepareRegistryCommand(r,{type:'move-out',id,confirmed:true});
+ assert.deepEqual(wait,{ok:true,stage:'waiting',reason:'career-settlement-required',id});
+ assert.equal(commitRegistryCommand(r,wait,()=>{assert.fail('must not write');}).reason,'no-committable-command');
+ assert.equal(JSON.stringify(r),before);
+});
+test('technical graph saturation refuses a new admission without deleting any existing person; library still creates',()=>{
+ let r=loadHousehold(clone(newHousehold()));
+ while(r.socialGraph.persons.length<MAX_PEOPLE)assert.ok(registerPerson(r.socialGraph,'historical_'+r.socialGraph.persons.length));
+ r=loadHousehold(clone(r));const history=clone(r.socialGraph),made=runCommand(r,{type:'create',draft:finalDraft('Не заселён')});
+ r=made.root;assert.deepEqual(r.socialGraph,history);const before=JSON.stringify(r);
+ assert.equal(prepareRegistryCommand(r,{type:'admit',id:made.id}).reason,'history-capacity');
+ assert.equal(JSON.stringify(r),before);
+ const another=runCommand(r,{type:'create',draft:finalDraft('Ещё один')});
+ assert.equal(another.root.socialGraph.persons.length,MAX_PEOPLE);
+ assert.ok(another.root.characterLibrary.profilesById[made.id]);
+ const collision=fixture()[0];const draft=runCommand(collision,{type:'create',draft:finalDraft()});
+ assert.ok(registerPerson(draft.root.socialGraph,draft.id));
+ assert.equal(proposeResidentAdmission(draft.root,draft.id).reason,'identity-history-collision');
+ assert.equal(proposeRegistryDeletion(draft.root,draft.id,{confirmed:true}).reason,'identity-history-collision');
+});
+test('historical-only social identity is readable, cannot receive new direct events or edits, and returns to active on readmission',()=>{
+ let [r,id]=fixture();assert.ok(applySocialEvent(r.socialGraph,{actorId:id,targetId:'alex',type:'gift.accepted',at:r.minutes}));
+ const original=clone(getPair(r.socialGraph,id,'alex'));
+ r=runCommand(r,{type:'move-out',id,confirmed:true}).root;
+ assert.deepEqual(getPair(r.socialGraph,id,'alex'),original);
+ const before=JSON.stringify(r.socialGraph);
+ assert.equal(applySocialEvent(r.socialGraph,{actorId:'mira',targetId:id,type:'talk',at:r.minutes}),null);
+ assert.equal(markAcquainted(r.socialGraph,'mira',id,r.minutes),false);
+ assert.equal(setRomancePreference(r.socialGraph,'alex',id,'boundary','closed'),false);
+ assert.deepEqual(availableSocialActions(r.socialGraph,'alex',id,r.minutes),[]);
+ assert.equal(JSON.stringify(r.socialGraph),before);
+ r=runCommand(r,{type:'admit',id}).root;
+ assert.ok(applySocialEvent(r.socialGraph,{actorId:'mira',targetId:id,type:'talk',at:r.minutes}));
+ r=runCommand(r,{type:'move-out',id,confirmed:true}).root;
+ r=runCommand(r,{type:'delete',id,confirmed:true}).root;
+ const deletedGraph=JSON.stringify(r.socialGraph);
+ assert.equal(applySocialEvent(r.socialGraph,{actorId:'mira',targetId:id,type:'talk',at:r.minutes}),null);
+ assert.equal(registerPerson(r.socialGraph,id),false);
+ assert.equal(JSON.stringify(r.socialGraph),deletedGraph);
+});
+test('three native game days while absent: immutable dormant archive, no wages, no actions, stable employment and reload/readmission',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);
+ r.careerSystem=hireCareer(r.careerSystem,id,'city-services',r.minutes);
+ r=loadHousehold(clone(r));const contract=clone(r.careerSystem.byResident[id]);
+ const future=nextCareerShift(r.calendar,contract,r.minutes);assert.ok(future);
+ r=runCommand(r,{type:'move-out',id,confirmed:true}).root;
+ const archive=JSON.stringify(r.characterLibrary.profilesById[id]),at=r.minutes;
+ for(let i=0;i<432;i++){
+  tickHousehold(r,10);
+  if(i===143||i===287)r=loadHousehold(clone(r));
+  assert.equal(getActor(r,id),null);assert.equal(Object.hasOwn(r.careerSystem.byResident,id),false);
+ }
+ assert.equal(r.minutes,at+4320);assert.equal(JSON.stringify(r.characterLibrary.profilesById[id]),archive);
+ assert.ok(!r.financialHistory.entries.some(e=>e.actorId===id&&['salary','paid-leave'].includes(e.kind)));
+ const finance=clone(r.financialHistory),credits=r.shop.credits;
+ r=runCommand(r,{type:'admit',id}).root;
+ assert.equal(r.careerSystem.byResident[id].employmentId,contract.employmentId);
+ assert.equal(r.careerSystem.byResident[id].workedShifts,contract.workedShifts);
+ assert.equal(r.careerSystem.byResident[id].missedShifts,contract.missedShifts);
+ assert.equal(r.careerSystem.byResident[id].residenceResumedAt,r.minutes);
+ assert.deepEqual(r.financialHistory,finance);assert.equal(r.shop.credits,credits);
+ assert.ok(nextCareerShift(r.calendar,r.careerSystem.byResident[id],r.minutes).start>=r.minutes);
 });

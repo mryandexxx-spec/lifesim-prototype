@@ -3,6 +3,7 @@ import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {restoreCharacterLibrary,normalizeLibrarySchema} from './character-library.js';
 import {restorePopulation,commitPopulationSave} from './resident-population.js';
 import {newGame} from './simulation.js';
+import {MAX_PEOPLE,MAX_PAIRS} from './social-graph.js';
 import {loadHousehold} from './household.js';
 import {prepareNewResidentAspiration} from './life-aspirations.js';
 import {nearestWalkable,isWalkable,findPath} from './navigation.js';
@@ -32,6 +33,12 @@ export function proposeResidentAdmission(root,id){
   if(!Object.hasOwn(lib.profilesById,id)||!profile)return {ok:false,reason:'unknown-profile'};
   // Until the inverse transfer is wired, never reset an archived actor via newGame.
   if(Object.hasOwn(profile,'lifeArchive'))return {ok:false,reason:'archived-life-requires-lifecycle'};
+  // Never bind a new life to an existing historical person; never evict a
+  // historical graph entry to make room. Capacity is a technical save limit,
+  // not a character-library or world gameplay quota.
+  if(root.socialGraph?.persons?.includes(id))return {ok:false,reason:'identity-history-collision'};
+  if((root.socialGraph?.persons?.length??0)>=MAX_PEOPLE||Object.keys(root.socialGraph?.pairs||{}).length>=MAX_PAIRS)
+   return {ok:false,reason:'history-capacity'};
   if(!qualifiedRuntimeAppearance(profile.appearance))return {ok:false,reason:'unsupported-appearance'};
   if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return {ok:false,reason:'house-full'};
   const point=findResidentAdmissionPoint(root,id);if(!point)return {ok:false,reason:'no-safe-start'};

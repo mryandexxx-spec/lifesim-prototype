@@ -32,7 +32,7 @@ import {settleReadyMealDeliveries} from './ready-food.js';
 import {settlePantryDeliveries} from './kitchen-market.js';
 import {newHomeMarket,restoreHomeMarket,settleHomeDeliveries} from './marketplace-home.js';
 import {newNotificationHistory,restoreNotificationHistory} from './notification-history.js';
-import {residentHistoryIds} from './resident-history-ids.js';
+import {residentHistoryIds,archivedResidentIds} from './resident-history-ids.js';
 import {newPhoneCalls,restorePhoneCalls,progressPhoneCalls} from './phone-calls.js';
 import {newSportsWorld,restoreSportsWorld,advanceSportsWorld,sportsFixtures} from './sports-league.js';
 import {newSportsFan,restoreSportsFan,readSportsNews} from './sports-fandom.js';
@@ -43,7 +43,7 @@ import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart}
 import {strictLegacyActor} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
-import {validateRetiredRomance} from './romance.js';
+import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
@@ -453,6 +453,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   });
   reconcileAdditionalSocialGraph(root);
   validateRetiredRomance(root.socialGraph,root.deletedCharacters);
+  setHistoryOnlyPeople(root.socialGraph,[...archivedResidentIds(root),...Object.keys(root.deletedCharacters?.byId||{})]);
   // Legacy 1.0j and earlier saves had no life-stage registry at all.
   // Only the two known demo adults receive a migration default; an explicit
   // new registry missing/invalid age does not gain unearned adult eligibility.

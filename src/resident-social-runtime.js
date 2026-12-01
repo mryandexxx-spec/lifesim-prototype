@@ -412,7 +412,8 @@ function companyIntentLive(root,s){
 export function cancelAddressedSocial(root,id=null){
   const session=root?.additionalSocial;
   if(!session||(id!==null&&!participating(session,id)))return false;
-  if(root.sportsSharedWatch?.active?.pairIds)root.sportsSharedWatch.active=null;
+  const watching=root.sportsSharedWatch?.active?.pairIds;
+  if(Array.isArray(watching)&&watching.length===2&&watching.every(who=>participating(session,who)))root.sportsSharedWatch.active=null;
   root.additionalSocial=null;
   return true;
 }

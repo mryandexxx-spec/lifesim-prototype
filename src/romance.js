@@ -33,6 +33,14 @@ const careCount=(bond,id)=>Array.isArray(bond?.careDays?.[id])
   ?bond.careDays[id].length:0;
 const mutualCare=(bond,ids)=>ids.every(id=>careCount(bond,id)>=2);
 const bondActive=bond=>COMMITTED.has(bond?.status);
+/** Derived from validated residence/library/deletion data, not a second
+ * persisted owner. Historical graph records remain readable. */
+export function setHistoryOnlyPeople(graph,ids){
+ if(!graph||!Array.isArray(ids))return;
+ Object.defineProperty(graph,'_historyOnly',{value:new Set(ids),configurable:true,enumerable:false});
+}
+export const historyOnlyPerson=(graph,id)=>graph?._historyOnly?.has(id)===true;
+const historicalPair=(graph,a,b)=>historyOnlyPerson(graph,a)||historyOnlyPerson(graph,b);
 /** Derived from canonical completed receipts + one bounded timestamp, never
  * from UI clock callbacks; reading this function never changes a save.
  */
@@ -235,7 +243,7 @@ export function romanceAvailability(graph,a,b,actionId,now=0){
   if(!ROMANCE_ACTION_IDS.includes(actionId)||!time(now))
     return {enabled:false,reason:'Недоступное действие'};
   const pair=pairFor(graph,a,b);
-  if(pair?.romance?.retiredBond)return {enabled:false,reason:'Персонаж удалён из мира'};
+  if(pair?.romance?.retiredBond||historicalPair(graph,a,b))return {enabled:false,reason:'Персонаж сейчас вне активной жизни'};
   // Ending an existing commitment is one person's choice. Never block it
   // for lack of mood, aging, changed kinship data or a closed boundary.
   if(actionId==='romance.breakup')return ['dating','engaged'].includes(pair?.romance?.bond?.status)
@@ -352,6 +360,7 @@ export function romanceAvailability(graph,a,b,actionId,now=0){
   return {enabled:true,reason:''};
 }
 export function setRomanceBoundary(graph,viewerId,otherId,boundary){
+  if(historicalPair(graph,viewerId,otherId))return false;
   const pair=pairFor(graph,viewerId,otherId);
   if(!pair||!['open','closed'].includes(boundary)||
     !record(pair.romance?.views?.[viewerId]))return false;
@@ -362,6 +371,7 @@ export function setRomanceBoundary(graph,viewerId,otherId,boundary){
  * A settings click creates no consent, love, or history receipt.
  */
 export function setRomancePreference(graph,personId,otherId,kind,value){
+  if(historicalPair(graph,personId,otherId))return false;
   const pair=pairFor(graph,personId,otherId),v=pair?.romance?.views?.[personId];
   if(!record(v)||!graph?.persons?.includes(personId)||personId===otherId)return false;
   const permitted=kind==='boundary'||kind==='touchBoundary'
@@ -380,6 +390,7 @@ export function romancePreferenceSummary(graph,personId,otherId){
   };
 }
 export function recordRomanceReceipt(graph,pair,receipt){
+  if(historicalPair(graph,receipt?.actorId,receipt?.targetId))return false;
   if(!ROMANCE_ACTION_IDS.some(id=>receipt?.type===id||
     receipt?.type===id+'.refused')||
     (!['romance.breakup','romance.divorce'].includes(receipt.type)&&

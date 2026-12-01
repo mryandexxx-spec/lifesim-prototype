@@ -6,7 +6,7 @@ import {evaluateSocialReaction} from './social-reactions.js';
 import {CONVERSATION_ACTS} from './dialogue-catalog.js';
 import {ROMANCE_ACTION_IDS,newRomanceState,restoreRomanceState,romanceClimate,setLifeStage,
   addFamilyLink,romanceSafety,romanceAvailability,recordRomanceReceipt,
-  currentDatingPartner} from './romance.js';
+  currentDatingPartner,historyOnlyPerson} from './romance.js';
 export {setLifeStage,addFamilyLink,romanceSafety,romanceAvailability} from './romance.js';
 /** Блин’С social graph V1: N residents, N sparse links. No renderer/household imports.
  * Legacy two-resident values are observational inputs from an external adapter.
@@ -67,6 +67,7 @@ export function newSocialGraph(personIds=[]){
   return {schema:GRAPH_SCHEMA,persons,nextSeq:1,pairs:{},lifeStages:{},familyLinks:[]};
 }
 export function registerPerson(graph,id){
+  if(historyOnlyPerson(graph,id))return false;
   if(!record(graph)||!validPersonId(id)||!Array.isArray(graph.persons))return false;
   if(graph.persons.includes(id))return true;
   if(graph.persons.length>=MAX_PEOPLE)return false;
@@ -82,6 +83,7 @@ export function getOrCreatePair(graph,idA,idB){
   const key=pairKey(idA,idB);
   if(!key||!graph?.persons?.includes(idA)||!graph.persons.includes(idB))return null;
   if(Object.hasOwn(graph.pairs,key))return graph.pairs[key];
+  if(historyOnlyPerson(graph,idA)||historyOnlyPerson(graph,idB))return null;
   if(Object.keys(graph.pairs).length>=MAX_PAIRS)return null;
   const [a,b]=names(key),pair=makePair(a,b);
   graph.pairs[key]=pair;
@@ -96,6 +98,7 @@ export function episodeContext(graph,personId,otherId,minutes){
 }
 /** Only a confirmed canonical event can disclose a real interest. */
 export function learnSocialPreference(graph,receipt,viewerId,targetId,targetProfile,tag){
+  if(historyOnlyPerson(graph,viewerId)||historyOnlyPerson(graph,targetId))return null;
   const pair=getPair(graph,viewerId,targetId);
   return pair?discoverPreference(pair,receipt,viewerId,targetId,targetProfile,tag):null;
 }
@@ -105,6 +108,7 @@ export function socialKnowledgeNotes(graph,viewerId,targetId,limit=4){
 }
 /** A one-sided communication observation, only after a committed conversation. */
 export function learnSocialCue(graph,receipt,viewerId,targetId,actionId,accepted){
+  if(historyOnlyPerson(graph,viewerId)||historyOnlyPerson(graph,targetId))return null;
   const pair=getPair(graph,viewerId,targetId);
   return pair?observeSocialCue(pair,receipt,viewerId,targetId,actionId,accepted):null;
 }
@@ -125,7 +129,7 @@ export function listRelationsFor(graph,personId){
   return [...keys].map(k=>graph.pairs[k]).filter(Boolean);
 }
 export function markAcquainted(graph,a,b,at){
-  if(!safeAt(at))return false;
+  if(historyOnlyPerson(graph,a)||historyOnlyPerson(graph,b)||!safeAt(at))return false;
   const pair=getOrCreatePair(graph,a,b);
   if(!pair)return false;
   if(pair.metAt!==null)return true;
@@ -134,6 +138,7 @@ export function markAcquainted(graph,a,b,at){
 }
 /** Pure two-perspective snapshot bridge; don't replay score effects from old saves. */
 export function observePairViews(graph,idA,idB,views){
+  if(historyOnlyPerson(graph,idA)||historyOnlyPerson(graph,idB))return false;
   const pair=getOrCreatePair(graph,idA,idB);
   if(!pair||!record(views))return false;
   if(!record(views[idA])||!record(views[idB]))return false;
@@ -372,7 +377,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
   if(!record(event)||!TYPES.has(event.type)||!safeAt(event.at)||
     !validPersonId(event.actorId)||!validPersonId(event.targetId)||
     event.actorId===event.targetId||!Number.isSafeInteger(graph?.nextSeq))return null;
-  if(getPair(graph,event.actorId,event.targetId)?.romance?.retiredBond)return null;
+  if(historyOnlyPerson(graph,event.actorId)||historyOnlyPerson(graph,event.targetId)||getPair(graph,event.actorId,event.targetId)?.romance?.retiredBond)return null;
   if(event.dialogueActs!==undefined&&(!dialogueType(event.type)||!validDialogueActs(event.dialogueActs)))return null;
   const romanceEvent=ROMANCE_ACTION_IDS.some(id=>
     event.type===id||event.type===id+'.refused');
@@ -501,6 +506,7 @@ export const BRANCH_ACTIONS=Object.freeze({
   'romance.evening':action('Провести романтический вечер','romance','Нужна взрослая пара и время вдвоём')
 });
 export function availableSocialActions(graph,a,b,minutes=0){
+  if(historyOnlyPerson(graph,a)||historyOnlyPerson(graph,b))return [];
   if(!validPersonId(a)||!validPersonId(b)||a===b||
     !graph?.persons?.includes(a)||!graph.persons.includes(b))return [];
   const pair=getPair(graph,a,b),status=relationSummary(graph,a,b);
