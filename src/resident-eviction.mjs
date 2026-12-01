@@ -136,6 +136,7 @@ export function proposeResidentEviction(root,id,{cancelPending=false}={}){
  try{
   const actor=root.population?.residentsById?.[id]?.actor;
   if(!actor||!residentIdsForSimulation(root).includes(id))return fail('not-active-resident');
+  if(root.recruitmentSystem?.byResident?.[id]?.phase==='interview_active')return fail('interview-decision-required');
   if(busy(root,id,actor)&&!cancelPending)return fail('resident-busy');
   const base=JSON.stringify(root);if(!base||base.length>8_000_000)return fail('snapshot-too-large');
   const next=JSON.parse(base);
@@ -216,10 +217,13 @@ export function proposeResidentReadmission(root,id){
   const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population);
   if(!own(lib.profilesById,id)||!own(lib.profilesById[id],'lifeArchive'))return fail('not-archived-resident');
   const profile=lib.profilesById[id],archive=restoreDormantLife(profile.lifeArchive,profile);
-  if(archive.schema!==2)return fail('archive-upgrade-required');
+  if(![2,3].includes(archive.schema))return fail('archive-upgrade-required');
   if(root.minutes<archive.evictedAt)return fail('invalid-archive-clock');
   const gap=root.minutes>archive.evictedAt,oldDay=Math.floor(archive.evictedAt/1440),newDay=Math.floor(root.minutes/1440);
   const expectedRows=clone(archive.rows);
+  // Before R4 CAS recruitment was impossible. v2 archives therefore have
+  // no earlier applications; migrate to empty native rows, never invent history.
+  if(archive.schema===2)Object.assign(expectedRows,{recruitmentApplication:null,recruitmentHistory:[],recruitmentCooldowns:{}});
   if(gap&&expectedRows.careerContract){
    const resumed=reconcileDormantCareerLeave(expectedRows.careerContract,expectedRows.careerLeave,root.minutes,root.financialHistory);
    if(!resumed.ok)return fail(resumed.reason);
@@ -237,7 +241,7 @@ export function proposeResidentReadmission(root,id){
   if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return fail('house-full');
   const point=findResidentAdmissionPoint(root,id);if(!point)return fail('no-safe-start');
   const old=loadHousehold(JSON.parse(base)),edges=residenceKinshipEdges(old);
-  const rows=dormantOwnerEntries(archive.schema),paths=[...dormantOwnerPaths(archive.schema),['actionQueues','byResident'],['actionQueues','blockedByResident']];
+  const rows=dormantOwnerEntries(3),paths=[...dormantOwnerPaths(3),['actionQueues','byResident'],['actionQueues','blockedByResident']];
   // Do not overwrite duplicate owner records, even if the native loader would
   // silently discard them. Archive must remain the sole personal owner.
   if(paths.some(path=>own(mapAt(next,path),id)))return fail('duplicate-owner');
@@ -314,7 +318,7 @@ export function proposeRegistryDeletion(root,id,{confirmed=false}={}){
   if(!own(lib.profilesById,id))return fail('unknown-profile');
   const p=lib.profilesById[id],archive=p.lifeArchive;
   if(!archive&&next.socialGraph?.persons?.includes(id))return fail('identity-history-collision');
-  const paths=[...dormantOwnerPaths(2),['actionQueues','byResident'],['actionQueues','blockedByResident']];
+  const paths=[...dormantOwnerPaths(3),['actionQueues','byResident'],['actionQueues','blockedByResident']];
   if(paths.some(path=>own(mapAt(next,path),id)))return fail('duplicate-owner');
   if(busy(next,id,{}))return fail('resident-busy');
   const old=loadHousehold(JSON.parse(base));

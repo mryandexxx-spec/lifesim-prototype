@@ -1,3 +1,4 @@
+import {savedResidentActor,activeResidenceIds,activeAdditionalIds} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
@@ -132,7 +133,7 @@ function interruptAdditionalAction(root,id,actor,reason){
  * and other residents, the single wallet and save-v1 remain untouched.
  */
 export function cancelAdditionalResidentAction(root,id){
-  if(!residentIdsForSimulation(root).slice(2).includes(id))return false;
+  if(!activeAdditionalIds(root).includes(id))return false;
   const actor=savedAdditionalActor(root,id);
   if(!actor?.action)return false;
   if(actor.action.id==='swim')return requestPoolExit(root,id,'player');
@@ -188,21 +189,10 @@ function additionalHeadBlockReason(root,id,command){
   return 'unreachable-route';
 }
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-const extraEntries=root=>Object.entries(root?.population?.residentsById||{})
-  .filter(([id,entry])=>extraPattern.test(id)&&entry?.id===id&&entry?.actor?.version===1)
-  .sort(([a],[b])=>Number(a.slice(9))-Number(b.slice(9)));
-
-export function residentIdsForSimulation(root){
-  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
-  return ['alex','mira',...extraEntries(root).filter(([id])=>
-    root.population.linksByResident?.[id]?.dwellingId===dwelling).map(([id])=>id)];
-}
-export function savedAdditionalActor(root,id){
-  return extraPattern.test(id)&&owned(root?.population?.residentsById,id)
-    ?root.population.residentsById[id]?.actor??null:null;
-}
+export function residentIdsForSimulation(root){return activeResidenceIds(root);}
+export function savedAdditionalActor(root,id){return extraPattern.test(id)?savedResidentActor(root,id):null;}
 const actors=root=>residentIdsForSimulation(root).map(id=>[
-  id,id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id)
+  id,savedResidentActor(root,id)
 ]).filter(([,actor])=>actor?.position);
 const others=(root,id)=>actors(root).filter(([other])=>other!==id);
 const segmentDistance=(p,a,b)=>{
@@ -238,7 +228,7 @@ export function addressedReservesFurniture(root,instanceId){
 }
 export function extraReservesFurniture(root,itemId,instanceId){
   if(addressedReservesFurniture(root,instanceId))return true;
-  for(const id of residentIdsForSimulation(root).slice(2)){
+  for(const id of activeAdditionalIds(root)){
     const a=savedAdditionalActor(root,id)?.action;
     if(!a)continue;
     if(['fridge','cook','dining'].includes(itemId)&&a.id==='fridge')return true;
@@ -724,7 +714,7 @@ function startPlannedObject(root,id,plan,automatic){
 }
 export function dispatchAdditionalResidentQueues(root){
   if(!root?.population||root.paused||!root.actionQueues)return [];
-  const ids=new Set(residentIdsForSimulation(root).slice(2));
+  const ids=new Set(activeAdditionalIds(root));
   const prepared=new Map();
   return dispatchActionQueues(root.actionQueues,{
     canStart(id,command){
@@ -735,7 +725,7 @@ export function dispatchAdditionalResidentQueues(root){
         residentId!==id&&invite.type==='conversation'&&invite.targetId===id&&
         invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
         !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
-        !(residentId==='alex'?root:residentId==='mira'?root.otherSim:savedAdditionalActor(root,residentId))?.action))return false;
+        !(savedResidentActor(root,residentId))?.action))return false;
       if(command.type==='pool'&&Number.isFinite(command.queuedAt)&&root.minutes-command.queuedAt>=SWIM_MAX_WAIT_MINUTES){
         parkQueuedHead(root.actionQueues,id,command.seq,'resource-busy',root.minutes);return false;
       }
@@ -823,7 +813,7 @@ export function advanceExtraPosition(root,id,actor,goal,minutes){
  */
 export function prepareAdditionalResidents(root){
   if(!root?.population)return;
-  const ids=residentIdsForSimulation(root).slice(2);
+  const ids=activeAdditionalIds(root);
   for(const id of ids){
     const actor=savedAdditionalActor(root,id);
     actor.minutes=root.minutes;
@@ -897,7 +887,7 @@ function additionalAutonomyBlock(root,id){
   if(queueHeads(root.actionQueues).some(({command})=>
     ['social','branch','conversation'].includes(command.type)&&command.targetId===id))
     return 'incoming-social-command';
-  if(!residentIdsForSimulation(root).slice(2).includes(id))return 'outside-household';
+  if(!activeAdditionalIds(root).includes(id))return 'outside-household';
   if(['departing','waiting','working','returning'].includes(
     root.careerSystem?.byResident?.[id]?.currentShift?.phase))return 'working';
   if(pendingActions(root.actionQueues,id).length)return 'manual-fifo';
@@ -1166,7 +1156,7 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
     prepareAdditionalResidents(root);
     preparedRoots.add(root);
   }
-  for(const id of residentIdsForSimulation(root).slice(2)){
+  for(const id of activeAdditionalIds(root)){
     const actor=savedAdditionalActor(root,id);
     actor.minutes=root.minutes-minutes;
     actor.paused=false;actor.speed=root.speed;
@@ -1380,6 +1370,6 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
   // Dispatch manual heads before considering a new autonomous action.
   // Both paths recheck reservation/physical A* access at actual start.
   dispatchAdditionalResidentQueues(root);
-  for(const id of residentIdsForSimulation(root).slice(2))
+  for(const id of activeAdditionalIds(root))
     startAdditionalResidentAutonomy(root,id,mealSequence,optionalOrder);
 }

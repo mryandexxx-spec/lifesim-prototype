@@ -4,6 +4,7 @@
  * Invalid/future data fails closed: never substitute an empty population.
  */
 import {createResidentMembership,createPopulationMembership} from './resident-membership.js';
+import {validArchivedRecruitment} from './career-recruitment.js';
 import {validAdditionalAction} from './resident-activity-runtime.js';
 import {PROFILE_RULES,validateSelection,validatePreferences} from './trait-catalog.js';
 
@@ -176,9 +177,14 @@ const ARCHIVE_ROWS=Object.freeze({
   recurringTasks:['recurringTasks','byResident']
 });
 const ARCHIVE_ROWS_V2=Object.freeze({...ARCHIVE_ROWS,poolRoutine:['poolAutoRoutine','byResident']});
-export const dormantOwnerPaths=schema=>Object.freeze(Object.values(schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS).map(p=>Object.freeze([...p])));
+const ARCHIVE_ROWS_V3=Object.freeze({...ARCHIVE_ROWS_V2,
+  recruitmentApplication:['recruitmentSystem','byResident'],
+  recruitmentHistory:['recruitmentSystem','history'],
+  recruitmentCooldowns:['recruitmentSystem','cooldowns']});
+const archiveRows=schema=>schema===3?ARCHIVE_ROWS_V3:schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS;
+export const dormantOwnerPaths=schema=>Object.freeze(Object.values(archiveRows(schema)).map(p=>Object.freeze([...p])));
 /** The archive row map is canonical for both directions of transfer. */
-export const dormantOwnerEntries=schema=>Object.freeze(Object.entries(schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS).map(([key,path])=>Object.freeze([key,Object.freeze([...path])])));
+export const dormantOwnerEntries=schema=>Object.freeze(Object.entries(archiveRows(schema)).map(([key,path])=>Object.freeze([key,Object.freeze([...path])])));
 const exactKeys=(v,ks)=>isRecord(v)&&Object.keys(v).length===ks.length&&ks.every(k=>own(v,k));
 const copyJson=v=>JSON.parse(JSON.stringify(v));
 function ownerRow(root,path,id){
@@ -186,9 +192,9 @@ function ownerRow(root,path,id){
   return map&&own(map,id)?copyJson(map[id]):null;
 }
 export function restoreDormantLife(raw,profile){
-  if(!exactKeys(raw,['schema','evictedAt','actor','membership','rows'])||![1,2].includes(raw.schema)||
+  if(!exactKeys(raw,['schema','evictedAt','actor','membership','rows'])||![1,2,3].includes(raw.schema)||
     !Number.isFinite(raw.evictedAt)||raw.evictedAt<0||raw.evictedAt>10000000||
-    !profile||!EXTRA_ID.test(profile.id)||!exactKeys(raw.rows,Object.keys(raw.schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS)))
+    !profile||!EXTRA_ID.test(profile.id)||!exactKeys(raw.rows,Object.keys(archiveRows(raw.schema))))
     invalid('dormant life schema');
   assertJson(raw);
   validateResident(profile.id,{id:profile.id,identity:profile.identity,appearance:profile.appearance,actor:raw.actor});
@@ -197,7 +203,7 @@ export function restoreDormantLife(raw,profile){
     invalid('dormant actor identity or live action');
   try{createResidentMembership(['alex','mira',profile.id],{alex:raw.membership,mira:raw.membership,[profile.id]:raw.membership},[]);}catch{invalid('dormant membership');}
   const rows=raw.rows;
-  if(raw.schema===2&&rows.poolRoutine!==null){
+  if(raw.schema>=2&&rows.poolRoutine!==null){
     const p=rows.poolRoutine;
     if(!exactKeys(p,['lastSlot','lastStart','count'])||!Number.isSafeInteger(p.lastSlot)||p.lastSlot< -1||
       p.lastSlot>Math.floor(raw.evictedAt/180)||(p.lastStart!==null&&(!Number.isFinite(p.lastStart)||p.lastStart<0||p.lastStart>raw.evictedAt))||
@@ -211,6 +217,7 @@ export function restoreDormantLife(raw,profile){
     ['careerGoals','biography','gardenRoutine','gardenMilestones','artMarket','recurringTasks'].some(k=>rows[k]!==null&&!isRecord(rows[k]))||
     rows.artMarket?.active!=null)
     invalid('dormant owner records');
+  if(raw.schema===3&&!validArchivedRecruitment(rows,profile.id,raw.evictedAt))invalid('dormant recruitment records');
   return copyJson(raw);
 }
 /** Capture a quiescent resident without mutating any root field. Runtime
@@ -220,10 +227,10 @@ export function captureDormantLife(root,id){
   if(root?.version!==1||!EXTRA_ID.test(id)||!own(root.population?.residentsById||{},id))
     invalid('dormant source resident');
   const entry=root.population.residentsById[id],actor=entry.actor,rows=Object.fromEntries(
-    Object.entries(ARCHIVE_ROWS_V2).map(([k,path])=>[k,ownerRow(root,path,id)]));
+    Object.entries(ARCHIVE_ROWS_V3).map(([k,path])=>[k,ownerRow(root,path,id)]));
   const profile={id,identity:copyJson(entry.identity),personality:copyJson(actor.personality),
     appearance:copyJson(entry.appearance),aspirationId:rows.aspiration?.definitionId};
-  return {...profile,lifeArchive:restoreDormantLife({schema:2,evictedAt:root.minutes,
+  return {...profile,lifeArchive:restoreDormantLife({schema:3,evictedAt:root.minutes,
     actor:copyJson(actor),membership:copyJson(root.population.linksByResident[id]),rows},profile)};
 }
 

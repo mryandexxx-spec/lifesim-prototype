@@ -45,10 +45,10 @@ test('quiescent actual move-out preserves exact archived actor, personal rows, s
  assert.equal(reputationContext(r.socialGraph,'alex',id,r.minutes).known,true);
  const before=JSON.stringify(r),arch=captureDormantLife(r,id),p=proposeResidentEviction(r,id);
  assert.ok(p.ok,p.reason);assert.equal(JSON.stringify(r),before);
- assert.deepEqual(p.root.characterLibrary.profilesById[id],arch);assert.equal(arch.lifeArchive.schema,2);assert.equal(arch.lifeArchive.rows.poolRoutine.count,1);
+ assert.deepEqual(p.root.characterLibrary.profilesById[id],arch);assert.equal(arch.lifeArchive.schema,3);assert.equal(arch.lifeArchive.rows.poolRoutine.count,1);
  assert.equal(getActor(p.root,id),null);assert.equal(createPopulationDirectory(p.root).get(id).status,'unhoused');
  assert.deepEqual(p.root.phoneCalls,r.phoneCalls);assert.equal(reputationContext(p.root.socialGraph,'alex',id,r.minutes).known,true);
- for(const path of dormantOwnerPaths(2)){const row=path.reduce((v,k)=>v?.[k],p.root);assert.ok(!Object.hasOwn(row||{},id),path.join('.'));}
+ for(const path of dormantOwnerPaths(3)){const row=path.reduce((v,k)=>v?.[k],p.root);assert.ok(!Object.hasOwn(row||{},id),path.join('.'));}
  assert.equal(proposeResidentAdmission(p.root,id).reason,'archived-life-requires-lifecycle');assert.equal(proposeCharacterDeletion(p.root,id,loadHousehold).reason,'archived-life-requires-lifecycle');
  let writes=0,bytes=before;assert.equal(commitResidentEviction(r,p,()=>{writes++;throw Error('quota');}).reason,'storage-failed');assert.equal(writes,1);assert.equal(bytes,before);assert.equal(JSON.stringify(r),before);
  r.minutes+=1;assert.equal(commitResidentEviction(r,p,()=>{writes++;}).reason,'stale-state');assert.equal(writes,1);r.minutes-=1;
@@ -110,6 +110,7 @@ test('inverse transfer fails closed on full house, duplicate owner and unsupport
  const bad=clone(dormant);bad.inventory[id]=[];assert.equal(proposeResidentReadmission(bad,id).reason,'duplicate-owner');
  const futureArchive=clone(dormant);futureArchive.characterLibrary.profilesById[id].lifeArchive.evictedAt+=1440;assert.equal(proposeResidentReadmission(futureArchive,id).reason,'invalid-archive-clock');
  const old=clone(dormant);old.characterLibrary.profilesById[id].lifeArchive.schema=1;delete old.characterLibrary.profilesById[id].lifeArchive.rows.poolRoutine;
+ for(const key of ['recruitmentApplication','recruitmentHistory','recruitmentCooldowns'])delete old.characterLibrary.profilesById[id].lifeArchive.rows[key];
  assert.equal(proposeResidentReadmission(old,id).reason,'archive-upgrade-required');
  let full=dormant;for(let i=0;i<2;i++){const p=proposeCharacterCreation(full,{identity:{firstName:'Другой '+i,lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);assert.ok(p.ok,p.reason);const a=proposeResidentAdmission(p.root,p.id);assert.ok(a.ok,a.reason);full=a.root;}
  const before=JSON.stringify(full);assert.equal(proposeResidentReadmission(full,id).reason,'house-full');assert.equal(JSON.stringify(full),before);
@@ -552,4 +553,83 @@ test('three native game days while absent: immutable dormant archive, no wages, 
  assert.equal(r.careerSystem.byResident[id].residenceResumedAt,r.minutes);
  assert.deepEqual(r.financialHistory,finance);assert.equal(r.shop.credits,credits);
  assert.ok(nextCareerShift(r.calendar,r.careerSystem.byResident[id],r.minutes).start>=r.minutes);
+});
+
+
+// R4: qualification of the native recruitment owner across the full
+// existing active household, including actual archive/return and v2 migration.
+import {submitCareerApplication,progressCareerRecruitment,startCareerInterview,answerCareerInterview,finishRecruitmentApplication,EDITORIAL_QUESTIONS} from '../src/career-recruitment.js';
+import {savedResidentActor,activeResidenceIds,currentResidenceId,residentStorageIdentity} from '../src/resident-registry.js';
+test('R4 recruitment: two CAS residents, distinct native inboxes, offer, interview, decision, hire and reload',()=>{
+ let [r,a]=fixture();setHouseholdAutonomy(r,false);
+ const made=runCommand(r,{type:'create',draft:finalDraft('Игорь')});const b=made.id;
+ r=runCommand(made.root,{type:'admit',id:b}).root;
+ assert.deepEqual(activeResidenceIds(r),['alex','mira',a,b]);
+ assert.equal(savedResidentActor(r,a),getActor(r,a));assert.equal(savedResidentActor(r,'missing'),null);
+ assert.equal(currentResidenceId(r),'dwelling_1');assert.equal(residentStorageIdentity(r,b).firstName,'Игорь');
+ assert.ok(submitCareerApplication(r,a,'city-services').ok);
+ assert.ok(submitCareerApplication(r,b,'editorial').ok);
+ assert.equal(r.recruitmentSystem.byResident.alex,null);assert.equal(r.recruitmentSystem.byResident.mira,null);
+ const fast=r.recruitmentSystem.byResident[a].id,interview=r.recruitmentSystem.byResident[b].id;
+ assert.notEqual(fast,interview);
+ r=loadHousehold(clone(r));tickHousehold(r,180);
+ assert.equal(r.recruitmentSystem.byResident[a].phase,'offer_ready');
+ assert.equal(r.recruitmentSystem.byResident[b].phase,'waiting_reply');
+ assert.ok(finishRecruitmentApplication(r,a,'accept').ok);
+ assert.equal(r.careerSystem.byResident[a].residentId,a);assert.equal(r.recruitmentSystem.history[a][0].id,fast);
+ tickHousehold(r,180);assert.equal(r.recruitmentSystem.byResident[b].phase,'interview_invited');
+ assert.ok(startCareerInterview(r,b).ok);
+ assert.equal(proposeResidentEviction(r,b,{cancelPending:true}).reason,'interview-decision-required');
+ assert.ok(answerCareerInterview(r,b,EDITORIAL_QUESTIONS[0].answers[0].id).ok);
+ r=loadHousehold(clone(r));
+ assert.equal(r.recruitmentSystem.byResident[b].id,interview);
+ assert.deepEqual(r.recruitmentSystem.byResident[b].interview.answers,['verify']);
+ for(const q of EDITORIAL_QUESTIONS.slice(1))assert.ok(answerCareerInterview(r,b,q.answers[0].id).ok);
+ tickHousehold(r,120);
+ const phase=r.recruitmentSystem.byResident[b].phase;
+ assert.ok(['offer_ready','rejected'].includes(phase));
+ assert.ok(finishRecruitmentApplication(r,b,phase==='offer_ready'?'accept':'dismiss').ok);
+ r=loadHousehold(clone(r));assert.equal(r.recruitmentSystem.history[b][0].id,interview);
+ assert.equal(r.recruitmentSystem.history[a][0].id,fast);
+ assert.equal(r.recruitmentSystem.nextApplicationId,3);
+ assert.equal(submitCareerApplication(r,'resident_999','editorial').ok,false);
+});
+test('R4 recruitment: pending application and completed history follow resident, do not advance away, no duplicate ID on return',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);
+ assert.ok(submitCareerApplication(r,id,'city-services').ok);
+ tickHousehold(r,180);assert.equal(r.recruitmentSystem.byResident[id].phase,'offer_ready');
+ assert.ok(finishRecruitmentApplication(r,id,'dismiss').ok);
+ assert.ok(submitCareerApplication(r,id,'editorial').ok);
+ const app=clone(r.recruitmentSystem.byResident[id]),history=clone(r.recruitmentSystem.history[id]);
+ const out=proposeResidentEviction(r,id,{cancelPending:true});assert.ok(out.ok,out.reason);
+ let away=loadHousehold(JSON.parse(out.serialized));const profile=away.characterLibrary.profilesById[id],frozen=JSON.stringify(profile);
+ assert.equal(profile.lifeArchive.schema,3);assert.deepEqual(profile.lifeArchive.rows.recruitmentApplication,app);
+ assert.deepEqual(profile.lifeArchive.rows.recruitmentHistory,history);
+ assert.equal(Object.hasOwn(away.recruitmentSystem.byResident,id),false);
+ assert.equal(submitCareerApplication(away,id,'editorial').ok,false);
+ tickHousehold(away,400);away=loadHousehold(clone(away));
+ assert.equal(JSON.stringify(away.characterLibrary.profilesById[id]),frozen);
+ assert.ok(submitCareerApplication(away,'alex','city-services').ok);
+ assert.notEqual(away.recruitmentSystem.byResident.alex.id,app.id);
+ const back=proposeResidentReadmission(away,id);assert.ok(back.ok,[back.reason,back.owner].filter(Boolean).join(':'));
+ r=loadHousehold(JSON.parse(back.serialized));assert.deepEqual(r.recruitmentSystem.byResident[id],app);
+ assert.deepEqual(r.recruitmentSystem.history[id],history);
+ tickHousehold(r,1);assert.equal(r.recruitmentSystem.byResident[id].phase,'interview_invited');
+ assert.equal(r.recruitmentSystem.nextApplicationId,4);
+});
+test('R4 recruitment: prior v2 archive readmits to empty native inbox; malformed archive and cross-owner ID collision reject',()=>{
+ let [r,id]=fixture();const p=proposeResidentEviction(r,id);assert.ok(p.ok,p.reason);
+ const old=clone(p.root),a=old.characterLibrary.profilesById[id].lifeArchive;
+ a.schema=2;for(const k of ['recruitmentApplication','recruitmentHistory','recruitmentCooldowns'])delete a.rows[k];
+ const restored=loadHousehold(old),back=proposeResidentReadmission(restored,id);assert.ok(back.ok,back.reason);
+ assert.equal(back.root.recruitmentSystem.byResident[id],null);
+ assert.deepEqual(back.root.recruitmentSystem.history[id],[]);
+ assert.deepEqual(back.root.recruitmentSystem.cooldowns[id],{});
+ assert.ok(submitCareerApplication(r,id,'city-services').ok);
+ const gone=proposeResidentEviction(r,id,{cancelPending:true});assert.ok(gone.ok,gone.reason);
+ const bad=clone(gone.root);bad.characterLibrary.profilesById[id].lifeArchive.rows.recruitmentApplication.residentId='alex';
+ assert.throws(()=>loadHousehold(bad),/dormant life archive/i);
+ const collision=clone(gone.root);const app=clone(collision.characterLibrary.profilesById[id].lifeArchive.rows.recruitmentApplication);
+ collision.recruitmentSystem.byResident.alex={...app,residentId:'alex'};
+ assert.throws(()=>loadHousehold(collision),/archived recruitment identity/i);
 });

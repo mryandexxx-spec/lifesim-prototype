@@ -18,7 +18,7 @@ import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
 import {newCareerSystem,restoreCareerSystem} from './career-state.js';
 import {migrateLegacyCareerSchedules} from './career-rank-schedules.js';
-import {newRecruitmentSystem,restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
+import {newRecruitmentSystem,restoreRecruitmentSystem,assertRecruitmentArchiveOwnership,progressCareerRecruitment} from './career-recruitment.js';
 import {progressCareerWork,residentUnavailableForHome,residentAwayAtWork,cancelUnavailableSocialCommands} from './career-work.js';
 import {progressWorkNeeds} from './career-work-needs.js';
 import {applyWorkMoodContext} from './career-worklife.js';
@@ -40,7 +40,7 @@ import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
 import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
-import {strictLegacyActor} from './resident-registry.js';
+import {strictLegacyActor,savedResidentActor} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
@@ -552,6 +552,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   restoreLifeOpportunities(root,raw.lifeOpportunities);
   restoreRecurringTasks(root,raw.recurringTasks);
   restoreFamilyPlans(root,raw.familyPlans);
+  assertRecruitmentArchiveOwnership(root);
   return root;
 }
 
@@ -580,7 +581,7 @@ export function reconcileArtMarket(root){
   }
 }
 export function getActor(root,id='alex') {
-  return strictLegacyActor(root,id)??savedAdditionalActor(root,id);
+  return savedResidentActor(root,id);
 }
 export function getActorName(id='alex') {
   return RESIDENT_NAMES[id] || RESIDENT_NAMES.alex;
