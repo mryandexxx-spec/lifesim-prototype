@@ -5,7 +5,11 @@
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime} from './resident-activity-runtime.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions} from './resident-activity-runtime.js';
+import {newActionQueues,restoreActionQueues} from './action-queue.js';
+import {restoreIndependentOrdinarySocial} from './resident-social-runtime.js';
+import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
+import {residentHistoryIds} from './resident-history-ids.js';
 const KIND='mob-independent-migration-stage',LIMIT=8_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -85,4 +89,60 @@ export function prepareIndependentRuntimeFromV1(raw){
   enableIndependentIntegratedRuntime(root,{autonomy});
   return {ok:true,root,layout};
  }catch{return fail('migration-not-quiescent-or-unqualified');}
+}
+
+/** Isolated live candidate from native v1 bytes. Pending FIFO and review tray
+ * are preserved exactly, not replayed. The old quiescent entry remains strict.
+ * This is NOT a generic persisted-save loader; it requires the original v1
+ * source and intentionally refuses every unqualified session/owner shape. */
+export function prepareIndependentLiveRuntimeFromV1(raw){
+ try{
+  const layout=validatedLayout(raw),source=JSON.parse(raw),candidate=copy(layout);
+  const index=createDetachedHouseholdIndex(layout),ids=index.activeIds;
+  const legacy=reassembleLoadedV1Household(layout);
+  // A native sanitizer may remove malformed or stale intent. That is not
+  // permission for this migration to discard it or replace it with a default.
+  if(source.actionQueues&&!equal(source.actionQueues,layout.shared.actionQueues))return fail('queue-normalization-required');
+  for(const id of index.ids){
+   const input=id==='alex'?source:id==='mira'?source.otherSim:source.population?.residentsById?.[id]?.actor;
+   if(!input||!equal(input.action??null,layout.people[id].actor.action??null)||
+      !equal(input.activitySession??null,layout.people[id].actor.activitySession??null))return fail('action-normalization-required');
+  }
+  for(const key of ['socialAction','additionalSocial','phoneCalls']){
+   if(!equal(source[key]??null,legacy[key]??null))return fail('session-normalization-required');
+  }
+  if(layout.shared.socialAction||layout.shared.additionalSocial&&layout.shared.phoneCalls?.active||
+     ids.some(id=>layout.people[id].actor.activitySession||layout.shared.careerSystem?.byResident?.[id]?.currentShift))
+   return fail('unsupported-live-session');
+  const queues=layout.shared.actionQueues;
+  if(!equal(restoreActionQueues(queues,ids),queues))return fail('invalid-live-queue');
+  const social=layout.shared.additionalSocial,phone=layout.shared.phoneCalls;
+  const autonomy=candidate.autonomyEnabled;
+  candidate.runtimeClockByResident=Object.fromEntries(index.ids.map(id=>{
+   const actor=savedResidentActor(legacy,id);
+   return [id,Object.fromEntries(['version','minutes','speed','paused'].map(key=>[key,actor[key]]))];
+  }));
+  candidate.autonomyEnabled=false;
+  candidate.shared.actionQueues=newActionQueues(ids);
+  candidate.shared.additionalSocial=null;
+  if(candidate.shared.phoneCalls)candidate.shared.phoneCalls.active=null;
+  for(const id of ids)candidate.people[id].actor.action=null;
+  const root=createIndependentSoloHousehold(candidate);
+  enableIndependentIntegratedRuntime(root,{autonomy});
+  // Scope binding must not alter any meaningful career or recruitment data.
+  if(!equal(root.careerSystem,layout.shared.careerSystem)||
+     !equal(root.recruitmentSystem,layout.shared.recruitmentSystem))return fail('career-owner-normalization-required');
+  root.actionQueues=copy(queues);
+  for(const id of ids)savedResidentActor(root,id).action=copy(layout.people[id].actor.action);
+  if(!validateIndependentLiveActions(root))return fail('unsupported-live-action');
+  if(social&&(!restoreIndependentOrdinarySocial(root,copy(social))||!equal(root.additionalSocial,social)))
+   return fail('unsupported-addressed-session');
+  if(phone?.active){
+   const restored=restorePhoneCalls(phone,root.minutes,residentHistoryIds(root),ids);
+   if(!equal(restored,phone)||![phone.active.from,phone.active.to].every(id=>phoneContactStatus(root,id).ok))
+    return fail('unsupported-phone-session');
+   root.phoneCalls=restored;
+  }
+  return {ok:true,root,layout};
+ }catch{return fail('live-migration-not-qualified');}
 }

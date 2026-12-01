@@ -1229,3 +1229,58 @@ test('R4 detached clock ownership preserves inactive clocks through a quiescent 
  const bad=clone(checkpoint);bad.runtimeClockByResident[remote].minutes=-1;
  assert.throws(()=>createIndependentSoloHousehold(bad),/invalid independent personal clock/);
 });
+
+// Live migration is a distinct, explicit gate; the earlier quiescent API
+// still refuses pending work. Both consume an actual native v1 save.
+import {prepareIndependentLiveRuntimeFromV1} from '../src/independent-migration-stage.js';
+test('R4 live migration preserves active native movement, queued and blocked intents, and the original bytes',()=>{
+ const [r,id]=fixture();setHouseholdAutonomy(r,false);r.paused=false;
+ const a=getActor(r,id),start={...a.position};
+ const goal=[.4,-.4,.8,-.8,1,-1].flatMap(d=>[{x:start.x+d,z:start.z},{x:start.x,z:start.z+d}]).find(p=>
+   isWalkable(p.x,p.z,r.world)&&isClearLine(start,p,r.world)&&findPath(start,p,r.world)&&residentCollisionFree(r,id,p));
+ assert.ok(goal);
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'move',...goal}));
+ tickHousehold(r,.1);assert.equal(a.action?.id,'move');
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'move',...goal}));
+ assert.ok(enqueueAction(r.actionQueues,'mira',{type:'move',...goal}));
+ const head=r.actionQueues.byResident.mira[0];assert.ok(parkQueuedHead(r.actionQueues,'mira',head.seq,'unreachable-route',r.minutes));
+ const normalized=loadHousehold(clone(r)),raw=JSON.stringify(normalized);
+ assert.equal(prepareIndependentRuntimeFromV1(raw).ok,false);
+ const migrated=prepareIndependentLiveRuntimeFromV1(raw);assert.ok(migrated.ok,migrated.reason);
+ assert.deepEqual(migrated.root.actionQueues,normalized.actionQueues);
+ assert.deepEqual(getActor(migrated.root,id).action,getActor(normalized,id).action);
+ assert.deepEqual(getActor(migrated.root,id).position,getActor(normalized,id).position);
+ assert.equal(migrated.root.shop.credits,normalized.shop.credits);
+ const startMinutes=migrated.root.minutes;
+ for(let i=0;i<60&&(getActor(migrated.root,id).action||migrated.root.actionQueues.byResident[id].length);i++)tickIndependentSoloHousehold(migrated.root,1);
+ assert.ok(migrated.root.minutes>startMinutes);
+ assert.equal(getActor(migrated.root,id).action,null);
+ assert.equal(migrated.root.actionQueues.byResident[id].length,0);
+ assert.deepEqual(migrated.root.actionQueues.blockedByResident.mira,normalized.actionQueues.blockedByResident.mira);
+ assert.equal(JSON.stringify(normalized),raw);
+});
+test('R4 live migration resumes an actual native phone call once with no replay on admission',()=>{
+ const [r,id]=fixture();setHouseholdAutonomy(r,false);r.paused=false;
+ assert.ok(startPhoneCall(r,id,'alex').ok);
+ tickHousehold(r,2);assert.ok(r.phoneCalls.active);
+ const saved=loadHousehold(clone(r)),raw=JSON.stringify(saved),seq=saved.socialGraph.nextSeq,call=saved.phoneCalls.active.id;
+ const migrated=prepareIndependentLiveRuntimeFromV1(raw);assert.ok(migrated.ok,migrated.reason);
+ assert.deepEqual(migrated.root.phoneCalls,saved.phoneCalls);
+ assert.equal(migrated.root.socialGraph.nextSeq,seq);
+ for(let i=0;i<10;i++)tickIndependentSoloHousehold(migrated.root,1);
+ assert.equal(migrated.root.phoneCalls.active,null);
+ assert.equal(migrated.root.phoneCalls.receipts.filter(row=>row.id===call).length,1);
+ assert.equal(migrated.root.socialGraph.nextSeq,seq+1);
+ assert.equal(JSON.stringify(saved),raw);
+});
+test('R4 live migration rejects damaged FIFO and unsupported active actions instead of dropping intent',()=>{
+ const [r,id]=fixture();setHouseholdAutonomy(r,false);r.paused=false;
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'move',x:15,z:8}));
+ const broken=clone(r);broken.actionQueues.byResident[id][0].x=10000;
+ const raw=JSON.stringify(broken);
+ assert.equal(prepareIndependentLiveRuntimeFromV1(raw).ok,false);
+ assert.equal(JSON.stringify(broken),raw);
+ const busy=clone(r);busy.action={id:'shower',phase:'walking',elapsed:0,automatic:false,targetInstanceId:'home-shower-1'};
+ const input=JSON.stringify(busy);assert.equal(prepareIndependentLiveRuntimeFromV1(input).ok,false);
+ assert.equal(JSON.stringify(busy),input);
+});

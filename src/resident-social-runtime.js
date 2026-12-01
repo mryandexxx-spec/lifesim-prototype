@@ -694,3 +694,22 @@ export function finishAddressedConversation(root){
   const type=conversationIsSportsOnly({turns})?(outcome.kind==='talk'?'sports.discuss':'sports.disagree'):'conversation.'+outcome.kind;
   return settleAddressedSocial(root,s,{type,accepted:true},turns)?outcome:null;
 }
+
+/** Rebind only an ordinary, already saved native addressed rendezvous.
+ * Never infer consent, reconstruct a complex family/hobby session or grant
+ * a graph receipt during restoration. The caller checks exact readback. */
+export function restoreIndependentOrdinarySocial(root,raw){
+ if(!isIndependentIntegratedHousehold(root)||!independentSocialEnabled(root)||
+    root.additionalSocial||raw?.automatic||raw?.shared||raw?.conversation||
+    raw?.familyPlan||raw?.familyIntent||raw?.physicalPlan||
+    !['talk','argue'].includes(raw?.actionId))return false;
+ const queues=root.actionQueues;
+ if([...Object.values(queues.byResident),...Object.values(queues.blockedByResident)]
+    .some(rows=>rows.some(row=>row.seq===raw.seq)))return false;
+ const session=restoreAddressedSocial(raw,root);
+ if(!session)return false;
+ independentSessionOwners.set(session,root);
+ root.additionalSocial=session;
+ if(independentSocialStateSupported(root))return true;
+ root.additionalSocial=null;return false;
+}

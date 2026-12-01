@@ -1493,3 +1493,25 @@ export function tickIndependentSoloHousehold(root,minutes){
  settleHouseholdBillTime(root,before);
  return true;
 }
+
+/** Narrow live migration admission: validate actual native movement and basic
+ * care reservations without restarting progress or manufacturing an actor.
+ * The detached bootstrap has already bound the integrated runtime. Complex
+ * activities, work, swimming and legacy object timelines are separate gates. */
+export function validateIndependentLiveActions(root){
+ if(!isIndependentIntegratedHousehold(root))return false;
+ const ids=nativeSoloIds(root);
+ for(const id of ids){
+  const actor=savedAdditionalActor(root,id),action=actor?.action;
+  if(!actor||actor.activitySession||!isWalkable(actor.position.x,actor.position.z,root.world)||
+     !residentCollisionFree(root,id,actor.position))return false;
+  if(!action)continue;
+  if(!validAdditionalAction(action)||action.automatic||
+     (action.id!=='move'&&(!extraPattern.test(id)||!['bed','fridge','shower','toilet','sofa'].includes(action.id))))return false;
+  const goal=actionGoal(root,action);
+  if(!goal||!findPath(actor.position,goal,root.world))return false;
+  if(action.id!=='move'&&(!furnitureFree(root,id,action.id,action.targetInstanceId,action.bedSlot||null)||
+      action.phase==='using'&&distance(actor.position,goal)>.15))return false;
+ }
+ return true;
+}
