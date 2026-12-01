@@ -51,10 +51,13 @@ function seedFor(mode){
  return root;
 }
 const dir='artifacts/pf-15';mkdirSync(dir,{recursive:true});const report=[];
-for(const [engineName,engine] of [['chromium',chromium],['webkit',webkit]]){
+const selectedEngine=process.argv[2];
+assert.ok(selectedEngine===undefined||['chromium','webkit'].includes(selectedEngine),'unknown browser lane');
+for(const [engineName,engine] of [['chromium',chromium],['webkit',webkit]].filter(([name])=>!selectedEngine||name===selectedEngine)){
  const browser=await engine.launch(engineName==='chromium'?{headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{headless:true});
  try{for(const [width,height] of [[390,844],[320,568]])for(const mode of ['sleep','work',...(engineName==='webkit'&&width===390?['mixed']:[])]){
   const label=engineName+'-'+width+'-'+mode,seed=seedFor(mode),result={label};report.push(result);
+  console.log('PF15_CASE_START',label);
   const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:'block'});
   try{
    await context.addInitScript(({seed,key,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done');},{seed,key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY});
@@ -80,6 +83,7 @@ for(const [engineName,engine] of [['chromium',chromium],['webkit',webkit]]){
    }
    await page.screenshot({path:dir+'/'+label+'-exit.png'});assert.deepEqual(errors,[]);
    Object.assign(result,{initial,boosted,end,passed:true});
+   console.log('PF15_CASE_PASS',label);
   }catch(e){result.error=String(e.stack||e);throw e;}finally{writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));await context.close();}
  }}finally{await browser.close();}
 }
