@@ -1,3 +1,5 @@
+import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial} from './resident-social-runtime.js';
+import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
 import {progressCareerWork} from './career-work.js';
@@ -611,7 +613,7 @@ function advanceMusic(root,id,actor,minutes){
     {authorized:true,resourceAvailable:true,paused:root.paused}).session;
 }
 function prepareCommand(root,id,command,{automatic=false}={}){
-  if(isIndependentSoloHousehold(root)&&(automatic||!independentSoloCommand(command)))return null;
+  if(isIndependentSoloHousehold(root)&&(!independentSoloCommand(root,command)||automatic&&!independentAutonomyRoots.has(root)))return null;
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
   if(command.type==='pool')return !automatic&&canBeginPoolSwim(root,id,command)?{id:'swim',request:command}:null;
@@ -889,6 +891,7 @@ export function prepareAdditionalResidents(root){
  * loops cannot spin on a missing item.
  */
 function additionalAutonomyBlock(root,id){
+  if(isIndependentSoloHousehold(root)&&!independentAutonomyRoots.has(root))return 'disabled';
   if(!root?.autonomy?.enabled)return 'disabled';
   if(root.paused)return 'paused';
   if(!root.actionQueues||!hasSoloRuntime(root))return 'missing-household';
@@ -962,7 +965,7 @@ export function explainAdditionalResidentAutonomy(root,id){
   if(standardWash&&(!untidy||dishes>=DISH_AUTO_WASH_THRESHOLD+3)){
     const result=wash('dirty-dishes');if(result)return result;
   }
-  if(!standardWash&&!urgent){
+  if(!isIndependentSoloHousehold(root)&&!standardWash&&!urgent){
     const intent=sportsAutoIntent(root,id);
     if(intent){
       const plan=probeAdditionalCare(root,id,'tv',intent.tvId).plan;
@@ -1117,6 +1120,8 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
   // No eligible need: do not repeatedly postpone a future need merely
   // because this resident is presently healthy and content.
   if(explanation.attempts.length===0){
+    // Optional hobbies, pool and garden have distinct owner settlements.
+    if(isIndependentSoloHousehold(root))return false;
     const lanes=[{tag:'books',plan:additionalReadingOpportunity},
       {tag:'music',plan:additionalMusicOpportunity},{tag:'drawing',plan:additionalPracticeOpportunity}];
     const garden=()=>{
@@ -1387,12 +1392,19 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
 
 /** Independent-household qualification now covers native manual cooking,
  * dining and washing in addition to movement and ordinary self-care.
- * Career runs only after explicit native owner-scope qualification. Social,
- * optional autonomy and other settlement remain excluded. */
+ * Career, basic care autonomy and ordinary addressed talk/argue require
+ * explicit opt-in. Optional leisure, complex dialogue and other settlement remain excluded. */
 const INDEPENDENT_SOLO_ACTIONS=new Set(['bed','fridge','shower','toilet','prep','wash','cook','dining']);
-function independentSoloCommand(command){
+const INDEPENDENT_CARE_ACTIONS=new Set([...INDEPENDENT_SOLO_ACTIONS,'sofa','mirror']);
+const independentAutonomyRoots=new WeakSet();
+function independentSoloCommand(root,command){
  return command?.type==='move'||command?.type==='object'&&
-  INDEPENDENT_SOLO_ACTIONS.has(command.actionId)&&command.showerSinging!==true;
+  (independentAutonomyRoots.has(root)?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(command.actionId)&&command.showerSinging!==true&&command.mirrorPractice!==true;
+}
+export function setIndependentCareAutonomy(root,enabled){
+ if(!isIndependentSoloHousehold(root)||typeof enabled!=='boolean')throw new TypeError('Expected independent care qualification');
+ if(root.familyPlans?.plans?.length)throw new TypeError('Independent care requires quiescent family plans');
+ independentAutonomyRoots.add(root);root.autonomy.enabled=enabled;return true;
 }
 const independentCareerRoots=new WeakSet();
 /** Explicit opt-in; untouched independent manual fixtures keep their original
@@ -1411,7 +1423,9 @@ export function tickIndependentSoloHousehold(root,minutes){
  if(root.paused||!Number.isFinite(minutes)||minutes<=0)return false;
  const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root);
  if(career&&!independentCareerScopeMatches(root))throw new Error('Unsupported independent career scope');
- if(root.autonomy.enabled||root.socialAction||root.additionalSocial||root.phoneCalls?.active||
+ const social=independentSocialEnabled(root),autonomy=independentAutonomyRoots.has(root);
+ if(root.autonomy.enabled&&!autonomy||root.socialAction||!independentSocialStateSupported(root)||root.phoneCalls?.active||
+    (social||autonomy)&&root.familyPlans?.plans?.length||
     !ids.length||ids.length>4||!ids.includes(root.selectedSim)||
     !Number.isFinite(root.minutes)||root.minutes+minutes>10000000||
     !q||Object.keys(q.byResident||{}).length!==ids.length||
@@ -1419,9 +1433,9 @@ export function tickIndependentSoloHousehold(root,minutes){
     ids.some(id=>{
      const a=savedAdditionalActor(root,id),action=a?.action;
      return !a||!Array.isArray(q.byResident[id])||!Array.isArray(q.blockedByResident[id])||
-       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(cmd))||
+       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(root,cmd)&&!(social&&independentSocialCommand(cmd)&&ids.includes(cmd.targetId)&&cmd.targetId!==id))||
        (!career&&root.careerSystem?.byResident?.[id]?.currentShift)||
-       (action&&(action.automatic||action.id!=='move'&&!INDEPENDENT_SOLO_ACTIONS.has(action.id)));
+       (action&&(action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
  // The same native shared clock phases used by v1; they run once for
  // the dwelling, never once per resident. Legacy production phase order
@@ -1436,7 +1450,8 @@ export function tickIndependentSoloHousehold(root,minutes){
  root.minutes+=minutes;
  settleHouseholdStockTime(root);
  settleHouseholdGardenTime(root);
- tickAdditionalResidents(root,minutes);
+ tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null);
+ if(social){dispatchAddressedSocial(root);tickAddressedSocial(root,minutes);}
  if(career)applyWorkMoodContext(root,{additional:true});
  settleHouseholdBillTime(root,before);
  return true;

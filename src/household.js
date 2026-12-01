@@ -39,7 +39,7 @@ import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
 import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
-import {savedResidentActor,DETACHED_HOUSEHOLD_KIND,INDEPENDENT_SOLO_KIND} from './resident-registry.js';
+import {savedResidentActor,DETACHED_HOUSEHOLD_KIND,INDEPENDENT_SOLO_KIND ,isIndependentSoloHousehold} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
@@ -701,7 +701,7 @@ export function furnitureAvailable(root,itemId,residentId='alex',targetInstanceI
  * Explicit table commands still keep their exact target ID.
  */
 export function nearestAvailableDiningTable(root,residentId='alex'){
-  if(!HOUSEHOLD_IDS.includes(residentId))return additionalDiningPlan(root,residentId);
+  if(isIndependentSoloHousehold(root)||!HOUSEHOLD_IDS.includes(residentId))return additionalDiningPlan(root,residentId);
   const actor=getActor(root,residentId);
   if(!actor||!resolveActionFurniture(root?.world,'fridge'))return null;
   const taken=occupiedDiningSeats(root,residentId);
@@ -1651,7 +1651,7 @@ export function residentMealSequence(root,id,idea){
   if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
     now<actor.autonomy.nextAt)return null;
   const ready=preparedKitchenMeals(root.kitchen);
-  const family=ready.length?familyMealIntent(root,id,ready):null;
+  const family=ready.length&&!isIndependentSoloHousehold(root)?familyMealIntent(root,id,ready):null;
   if(family)return family;
   if(idea!=='fridge')return null;
   if(ready.length){

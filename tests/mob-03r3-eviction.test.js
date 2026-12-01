@@ -1050,3 +1050,80 @@ test('R4 independent career binding refuses nonempty unmatched history and unbra
  assert.equal(JSON.stringify(root),before);
  assert.throws(()=>enableIndependentCareerRuntime(clone(root)),/Expected independent career/);
 });
+
+
+import {setIndependentCareAutonomy,explainAdditionalResidentAutonomy} from '../src/resident-activity-runtime.js';
+import {enableIndependentAddressedSocial,addressedSocialPeers,cancelAddressedSocial,queueAddressedConversation} from '../src/resident-social-runtime.js';
+test('R4 independent native care autonomy: one to four local actors, urgent care and manual FIFO priority',()=>{
+ for(const n of [1,4]){
+  const {source,ids}=independentSoloFixture(n),root=createIndependentSoloHousehold(source),id=ids.at(-1),a=getActor(root,id),remote=JSON.stringify(getActor(root,'resident_90'));
+  for(const who of ids){const actor=getActor(root,who);Object.assign(actor.needs,{hunger:95,energy:95,hygiene:95,fun:95,social:95,bladder:95});actor.autonomy.nextAt=root.minutes+1000;}
+  a.autonomy.nextAt=0;a.needs.hygiene=8;a.mind.wish=null;
+  independentPosition(root,id,furnitureActionApproach(root.world,'shower'));
+  assert.ok(setIndependentCareAutonomy(root,true));
+  assert.equal(explainAdditionalResidentAutonomy(root,id).selected,'shower');
+  tickIndependentSoloHousehold(root,1);assert.equal(a.action?.id,'shower');assert.equal(a.action?.automatic,true);
+  for(let i=0;i<100&&a.action;i++)tickIndependentSoloHousehold(root,1);
+  assert.ok(a.needs.hygiene>40);
+  assert.ok(ids.filter(who=>who!==id).every(who=>!getActor(root,who).action));
+  a.action=null;a.autonomy.nextAt=0;a.needs.hygiene=5;
+  assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'toilet'}));
+  tickIndependentSoloHousehold(root,1);assert.equal(a.action?.id,'toilet');assert.equal(a.action?.automatic,false);
+  assert.ok(setIndependentCareAutonomy(root,false));
+  assert.equal(JSON.stringify(getActor(root,'resident_90')),remote);
+ }
+});
+test('R4 independent LP09 uses real prepared food rather than a snack for urgent hunger',()=>{
+ const {source,ids}=independentFoodFixture(1),root=createIndependentSoloHousehold(source),id=ids[0],a=getActor(root,id);
+ root.kitchen.prepared=[{recipeId:'cook.soup',portions:3}];
+ Object.assign(a.needs,{hunger:18,energy:95,hygiene:95,fun:95,social:95,bladder:95});
+ a.mind.wish=null;a.autonomy.nextAt=0;
+ independentPosition(root,id,furnitureActionApproach(root.world,'fridge'));
+ assert.ok(setIndependentCareAutonomy(root,true));tickIndependentSoloHousehold(root,.1);
+ assert.equal(a.action?.id,'dining');assert.equal(a.action?.automatic,true);assert.equal(kitchenSummary(root.kitchen).prepared,3);
+ tickIndependentSoloHousehold(root,.1);tickIndependentSoloHousehold(root,10);
+ assert.equal(a.action?.diningStage,'toSeat');
+ independentPosition(root,id,diningSeatApproach(root.world,a.action.targetInstanceId,a.action.diningSeatInstanceId));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.portionTaken,true);assert.equal(kitchenSummary(root.kitchen).prepared,2);
+ tickIndependentSoloHousehold(root,31);
+ assert.equal(root.kitchen.dirtyDishes,1);assert.equal(kitchenSummary(root.kitchen).prepared,2);
+});
+test('R4 independent addressed talk: physical admission, local identities, one pair receipt and no remote side effects',()=>{
+ const {source,ids}=independentSoloFixture(4),root=createIndependentSoloHousehold(source),[id,peer]=ids;
+ for(const who of [...ids,'resident_90'])assert.ok(registerPerson(root.socialGraph,who));
+ assert.ok(markAcquainted(root.socialGraph,id,peer,root.minutes));
+ assert.ok(observePairViews(root.socialGraph,id,peer,{[id]:{trust:80,friendship:70,tension:0},[peer]:{trust:80,friendship:70,tension:0}}));
+ assert.ok(enableIndependentAddressedSocial(root));
+ assert.deepEqual(addressedSocialPeers(root,id).map(p=>p.id),ids.slice(1));
+ assert.equal(queueAddressedSocial(root,id,'resident_90','talk'),null);
+ assert.equal(queueAddressedSocial(root,id,'alex','talk'),null);
+ assert.equal(queueAddressedConversation(root,id,peer,'sports'),null);
+ const a=getActor(root,id),b=getActor(root,peer),origin={...a.position};
+ const goal=[1,-1,1.2,-1.2].flatMap(d=>[{x:origin.x+d,z:origin.z},{x:origin.x,z:origin.z+d}]).find(p=>isWalkable(p.x,p.z,root.world)&&isClearLine(origin,p,root.world)&&residentCollisionFree(root,peer,p));
+ assert.ok(goal);b.position={...goal};
+ Object.assign(a.needs,{social:45,energy:90,hunger:90,hygiene:90,bladder:90,fun:90});Object.assign(b.needs,a.needs);
+ const remote=JSON.stringify(getActor(root,'resident_90')),seq=root.socialGraph.nextSeq;
+ assert.ok(queueAddressedSocial(root,id,peer,'talk'));
+ assert.equal(root.socialGraph.nextSeq,seq);
+ tickIndependentSoloHousehold(root,1);assert.equal(root.additionalSocial?.phase,'using');assert.equal(root.socialGraph.nextSeq,seq);
+ root.paused=true;const snapshot=JSON.stringify(root);assert.equal(tickIndependentSoloHousehold(root,10),false);assert.equal(JSON.stringify(root),snapshot);root.paused=false;
+ for(let i=0;i<25&&root.additionalSocial;i++)tickIndependentSoloHousehold(root,1);
+ assert.equal(root.additionalSocial,null);assert.equal(root.socialGraph.nextSeq,seq+1);
+ assert.equal(getPair(root.socialGraph,id,peer).events.filter(e=>e.seq===seq&&e.type==='talk'&&e.actorId===id&&e.targetId===peer).length,1);
+ assert.ok(a.needs.social>45&&b.needs.social>45);
+ tickIndependentSoloHousehold(root,1);assert.equal(root.socialGraph.nextSeq,seq+1);
+ assert.equal(JSON.stringify(getActor(root,'resident_90')),remote);
+ assert.ok(queueAddressedSocial(root,id,peer,'talk'));tickIndependentSoloHousehold(root,1);
+ assert.ok(cancelAddressedSocial(root,id));tickIndependentSoloHousehold(root,25);assert.equal(root.socialGraph.nextSeq,seq+1);
+});
+test('R4 independent addressed social accepts former legacy identities without root alias and refuses forged session',()=>{
+ const {source,ids}=independentSoloFixture(2,true),root=createIndependentSoloHousehold(source),[id,peer]=ids;
+ for(const who of ids)assert.ok(registerPerson(root.socialGraph,who));
+ assert.ok(enableIndependentAddressedSocial(root));assert.equal(id,'mira');
+ assert.equal(addressedSocialPeers(root,id)[0].id,peer);
+ assert.equal(queueAddressedSocial(root,id,peer,'romance.kiss'),null);
+ assert.equal(queueAddressedSocial(root,id,'alex','talk'),null);
+ const forged={schema:1,seq:1,initiator:id,partner:peer,actionId:'talk',phase:'using',elapsed:0,createdAt:root.minutes};
+ root.additionalSocial=forged;const before=JSON.stringify(root);
+ assert.throws(()=>tickIndependentSoloHousehold(root,1),/Unsupported independent/);assert.equal(JSON.stringify(root),before);
+});
