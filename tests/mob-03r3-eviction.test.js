@@ -1718,3 +1718,37 @@ test('R4 calendar new event and holiday scope follows actual participants with n
  assert.deepEqual(removed.holidays.at(-1).participants,[...ids].sort());
  assert.equal(removed.holidays.at(-1).enabled,false);
 });
+
+
+test('R4 bound CAS library creation, first admission and capacity use independent identities, not two original slots',()=>{
+ const {raw}=canonicalCheckpointFixture(),data=new Map([['v1',raw]]);
+ let failWrite=false;
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(failWrite){const e=new Error('quota');e.name='QuotaExceededError';throw e;}data.set(k,v);}};
+ const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);
+ assert.ok(session.write().ok);
+ const draft={identity:{firstName:'Новый',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
+ const original=data.get('bound'),originalRoot=session.root;
+ failWrite=true;assert.equal(session.profile({type:'create',draft}).ok,false);
+ assert.equal(data.get('bound'),original);assert.equal(session.root,originalRoot);
+ failWrite=false;
+ const created=session.profile({type:'create',draft});assert.ok(created.ok,created.reason);
+ const id=created.id;assert.equal(createPopulationDirectory(session.root).get(id).status,'unassigned');
+ assert.equal(getActor(session.root,id),null);assert.ok(!residentIdsForSimulation(session.root).includes(id));
+ const active=residentIdsForSimulation(session.root);
+ const admitted=session.profile({type:'admit',id});assert.ok(admitted.ok,admitted.reason);
+ assert.equal(createPopulationDirectory(session.root).get(id).status,'resident');
+ assert.deepEqual(residentIdsForSimulation(session.root),[...active,id]);
+ assert.deepEqual(session.root.people[id].identity,draft.identity);
+ assert.equal(session.root.lifeAspirations.byResident[id].definitionId,'career');
+ assert.equal(session.root.careerSystem.byResident[id],null);
+ assert.deepEqual(session.root.actionQueues.byResident[id],[]);
+ assert.ok(session.root.recurringTasks.byResident[id]);
+ assert.equal(session.root.characterLibrary.profilesById[id],undefined);
+ const extra=session.profile({type:'create',draft});assert.ok(extra.ok,extra.reason);
+ assert.equal(session.profile({type:'admit',id:extra.id}).reason,'house-full');
+ assert.equal(session.profile({type:'delete-draft',id:extra.id}).reason,'confirmation-required');
+ assert.ok(session.profile({type:'delete-draft',id:extra.id,confirmed:true}).ok);
+ assert.equal(createPopulationDirectory(session.root).get(extra.id),null);
+ assert.equal(data.get('v1'),raw);
+ assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),snapshotIndependentHousehold(session.root));
+});

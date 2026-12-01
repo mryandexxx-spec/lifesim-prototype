@@ -6038,7 +6038,7 @@ function boot() {
     // Camera reset must not teleport a pending shop object.
     toast('Камера сброшена');
   });
-  if(!mobR4QA&&casCreationEnabled(location.search)){
+  if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
     trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent='Семья · Персонажи';
     $('menu-find-resident-btn').after(trigger);
@@ -6052,6 +6052,7 @@ function boot() {
       canAdmit:()=>canWriteGameSave()&&residentIdsForSimulation(game).length<4,
       onDelete:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        if(mobR4QA){const result=independentStorageSession.profile({type:'delete-draft',id,confirmed:true});if(result.ok)game=result.root;else verifyIndependentStorage();return result;}
         const proposal=proposeCharacterDeletion(game,id,loadHousehold);
         const result=commitCharacterCreation(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
         if(result.ok)game.characterLibrary=result.root.characterLibrary;
@@ -6059,6 +6060,7 @@ function boot() {
       },
       onAdmit:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        if(mobR4QA){const result=independentStorageSession.profile({type:'admit',id});if(result.ok){restoreReloadPending=true;window.location.reload();}else verifyIndependentStorage();return result;}
         const proposal=proposeResidentAdmission(game,id);
         const result=commitResidentAdmission(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
         if(result.ok){restoreReloadPending=true;window.location.reload()}
@@ -6066,6 +6068,7 @@ function boot() {
       },
       onCreate:draft=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        if(mobR4QA){const result=independentStorageSession.profile({type:'create',draft});if(result.ok)game=result.root;else verifyIndependentStorage();return result;}
         const proposal=proposeCharacterCreation(game,draft,loadHousehold);
         const result=commitCharacterCreation(game,proposal,bytes=>{
           if(!canWriteGameSave())return false;

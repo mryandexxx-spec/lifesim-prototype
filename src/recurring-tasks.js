@@ -45,7 +45,7 @@ function saleAvailable(root,id){
 }
 function eligible(root,id,kind,at,window,period,remaining=null){
   if(!actorFor(root,id)||!own(DEFINITIONS,kind))return false;
-  if((kind==='paint'||kind==='sale')&&!['alex','mira'].includes(id))return false;
+  if((kind==='paint'||kind==='sale')&&!isIndependentSoloHousehold(root)&&!['alex','mira'].includes(id))return false;
   if(kind==='sale')return saleAvailable(root,id);
   if(kind==='social')return residentIdsForSimulation(root).some(other=>other!==id&&actorFor(root,other)&&root.socialGraph?.persons?.includes(other));
   if(kind==='work'){
@@ -117,7 +117,7 @@ export function syncRecurringTasks(root,at=root.minutes,{restore=false}={}){
     if(!record(row)||!validTime(remoteAt)||remoteAt>at)continue;
     const remoteWindows=periodsAt(root,remoteAt);
     if(PERIODS.every(period=>validSlot(row[period],remoteWindows[period],remoteAt,period)&&
-      !(!['alex','mira'].includes(id)&&['paint','sale'].includes(row[period].kind))))
+      !(!isIndependentSoloHousehold(root)&&!['alex','mira'].includes(id)&&['paint','sale'].includes(row[period].kind))))
       byResident[id]=Object.fromEntries(PERIODS.map(period=>[period,cleanSlot(row[period])]));
   }
   for(const id of ids){
@@ -126,7 +126,7 @@ export function syncRecurringTasks(root,at=root.minutes,{restore=false}={}){
       const slot=row?.[period],window=windows[period];
       // On the steady path avoid repeated eligibility scans and retain identity.
       const good=validSlot(slot,window,at,period)&&
-        !(!['alex','mira'].includes(id)&&['paint','sale'].includes(slot.kind));
+        !(!isIndependentSoloHousehold(root)&&!['alex','mira'].includes(id)&&['paint','sale'].includes(slot.kind));
       if(good)next[period]=restore?cleanSlot(slot):slot;
       else{
         const exclude=next.day?.kind??row?.day?.kind??null;

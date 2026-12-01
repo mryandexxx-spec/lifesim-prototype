@@ -8,6 +8,7 @@ import {createProfile,PROFILE_RULES} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
 import {commitPopulationSave,restoreDormantLife} from './resident-population.js';
 import {restoreRecipe,project,SCHEMA as APPEARANCE_SCHEMA} from './appearance-recipe.mjs';
+import {isIndependentSoloHousehold,independentResidentSerial,admittedResidentIds} from './resident-registry.js';
 export const CHARACTER_LIBRARY_SCHEMA=1;
 export const EXTENDED_CHARACTER_LIBRARY_SCHEMA=2;
 export const DORMANT_LIFE_LIBRARY_SCHEMA=3;
@@ -94,10 +95,32 @@ export function restoreCharacterLibrary(raw,population=null){
 }
 /** Read-only projection of independent IDs. Does not fabricate actors. */
 export function characterDirectory(root){
- const pop=root?.population,lib=own(root,'characterLibrary')?restoreCharacterLibrary(root.characterLibrary,pop):null;
- const ids=['alex','mira',...Object.keys(pop?.residentsById||{}),...Object.keys(lib?.profilesById||{})];
+ const independent=isIndependentSoloHousehold(root);
+ const pop=independent?{nextResidentSerial:independentResidentSerial(root),residentsById:root.people}:root?.population;
+ const lib=own(root,'characterLibrary')?restoreCharacterLibrary(root.characterLibrary,pop):null;
+ const ids=[...admittedResidentIds(root),...Object.keys(lib?.profilesById||{})];
  return Object.freeze({ids:Object.freeze(ids),getUnassignedProfile:id=>
    own(lib?.profilesById,id)?clone(lib.profilesById[id]):null});
+}
+/** Shared profile allocation on a detached independent owner layout.
+ * No active actor is created here. The runtime transaction owns validation,
+ * serial publication and storage commit. The same strict draft validator
+ * used by the original CAS flow remains the only source of new profiles. */
+export function allocateIndependentProfile(layout,draft){
+ try{
+  const ownerView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
+  const lib=own(layout.shared,'characterLibrary')?restoreCharacterLibrary(layout.shared.characterLibrary,ownerView):
+   {schema:CHARACTER_LIBRARY_SCHEMA,nextResidentSerial:populationNext(ownerView),profilesById:{}};
+  if(own(layout.shared,'deletedCharacters'))restoreDeletedCharacters(layout.shared.deletedCharacters,ownerView,lib,layout.clock.minutes);
+  const profile=validateDraft(draft,{allowV2:true,creation:true}),n=lib.nextResidentSerial;
+  if(n>=maxSerial)return {ok:false,reason:'id-space-exhausted'};
+  const id='resident_'+n;
+  if(own(layout.people,id)||own(lib.profilesById,id)||layout.shared.socialGraph?.persons?.includes(id)||
+     own(layout.shared.deletedCharacters?.byId,id))return {ok:false,reason:'identity-history-collision'};
+  lib.profilesById[id]={id,...profile};lib.nextResidentSerial=n+1;
+  normalizeLibrarySchema(lib);
+  return {ok:true,id,library:lib,nextResidentSerial:n+1};
+ }catch(e){return {ok:false,reason:e instanceof CharacterLibraryError?'invalid-profile':'preflight-failed'};}
 }
 /** Build a detached full root-v1 candidate using the existing restore boundary.
  * New profiles never enter population or active subsystems. Failed persistence
