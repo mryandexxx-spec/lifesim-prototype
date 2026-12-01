@@ -9,6 +9,10 @@ import {findResidentAdmissionPoint} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {isWalkable} from './navigation.js';
+import {restoreGardenRoutine} from './garden-autonomy.js';
+import {restorePoolAutoRoutine} from './pool-autonomy.js';
+import {taskPeriod} from './recurring-tasks.js';
+import {reconcileDormantCareerLeave} from './career-timeoff.js';
 import {residentIdsForSimulation,residentCollisionFree} from './resident-activity-runtime.js';
 import {createPopulationDirectory} from './population-directory.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -75,9 +79,9 @@ export function proposeResidentEviction(root,id){
 }
 export const commitResidentEviction=(root,proposal,write)=>commitPopulationSave(root,proposal,write);
 
-/** First inverse-transfer slice: same game day and no unqualified career
- * time-gap policy. Archived schema1 lacks pool cooldown evidence; refuse it
- * rather than silently fabricate a fresh routine. No UI wiring yet.
+/** Inverse transfer uses the existing clock and owner-specific rollover rules.
+ * Archived schema1 lacks pool cooldown evidence; refuse it rather than silently
+ * fabricate a fresh routine. No UI wiring yet.
  */
 export function proposeResidentReadmission(root,id){
  if(root?.version!==1||typeof id!=='string')return fail('invalid-root');
@@ -88,8 +92,21 @@ export function proposeResidentReadmission(root,id){
   const profile=lib.profilesById[id],archive=restoreDormantLife(profile.lifeArchive,profile);
   if(archive.schema!==2)return fail('archive-upgrade-required');
   if(root.minutes<archive.evictedAt)return fail('invalid-archive-clock');
-  if(Math.floor(root.minutes/1440)!==Math.floor(archive.evictedAt/1440))return fail('elapsed-day-reconciliation-required');
-  if(archive.rows.careerContract&&root.minutes!==archive.evictedAt)return fail('career-gap-reconciliation-required');
+  const gap=root.minutes>archive.evictedAt,oldDay=Math.floor(archive.evictedAt/1440),newDay=Math.floor(root.minutes/1440);
+  const expectedRows=clone(archive.rows);
+  if(gap&&expectedRows.careerContract){
+   const resumed=reconcileDormantCareerLeave(expectedRows.careerContract,expectedRows.careerLeave,root.minutes,root.financialHistory);
+   if(!resumed.ok)return fail(resumed.reason);
+   expectedRows.careerContract=resumed.contract;expectedRows.careerLeave=resumed.portableLeave;
+  }
+  // Project only this person's routine through native day rollover; never
+  // replace the shared household counters with the old archived day's state.
+  if(oldDay!==newDay){
+   for(const [key,restore] of [['gardenRoutine',restoreGardenRoutine],['poolRoutine',restorePoolAutoRoutine]]){
+    if(expectedRows[key]===null)return fail('incomplete-archive');
+    expectedRows[key]=restore({schema:1,dayIndex:oldDay,byResident:{[id]:expectedRows[key]}},root.minutes,[id]).byResident[id];
+   }
+  }
   if(!qualifiedRuntimeAppearance(profile.appearance))return fail('unsupported-appearance');
   if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return fail('house-full');
   const point=findResidentAdmissionPoint(root,id);if(!point)return fail('no-safe-start');
@@ -112,7 +129,7 @@ export function proposeResidentReadmission(root,id){
   delete lib.profilesById[id];normalizeLibrarySchema(lib);
   next.population=restorePopulation(population);next.characterLibrary=restoreCharacterLibrary(lib,next.population);
   for(const [key,path] of rows){
-   const value=archive.rows[key];if(value===null)continue;
+   const value=expectedRows[key];if(value===null)continue;
    // Native loaders omit empty optional personal stores. Recreate only the
    // canonical container, never a new goal/fact or an unknown owner store.
    if(path[0]==='lifeBiography'&&!own(next,'lifeBiography'))next.lifeBiography={schema:1,byResident:{},household:{}};
@@ -130,7 +147,17 @@ export function proposeResidentReadmission(root,id){
     !residentCollisionFree(restored,id,entry.actor.position)||!isWalkable(entry.actor.position.x,entry.actor.position.z,restored.world))
     return fail('preflight-mismatch');
   for(const [key,path] of rows){
-   const value=archive.rows[key],actual=mapAt(restored,path)?.[id];
+   const value=expectedRows[key],actual=mapAt(restored,path)?.[id];
+   if(key==='recurringTasks'&&value!==null&&gap){
+    // Preserve current-window proofs exactly. An expired window is generated
+    // by the native task owner at the return time, with no imported proof.
+    for(const period of ['day','week']){
+     const window=taskPeriod(restored.calendar,restored.minutes,period),prior=value[period],slot=actual?.[period];
+     if(prior?.key===window.key){if(!eq(prior,slot))return {...fail('owner-restore-mismatch'),owner:key+':'+period};}
+     else if(!slot||slot.key!==window.key||slot.startedAt!==restored.minutes||slot.proofs.length||slot.dismissed)return {...fail('owner-restore-mismatch'),owner:key+':'+period};
+    }
+    continue;
+   }
    // Missing optional rows may receive only native empty defaults. Required
    // daily/weekly rows must be captured, not recreated in this slice.
    if(value===null){

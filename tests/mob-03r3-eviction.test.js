@@ -11,6 +11,10 @@ import {applySocialEvent} from '../src/social-graph.js';
 import {reputationContext} from '../src/reputation.js';
 import {hireCareer} from '../src/career-state.js';
 import {calendarAt} from '../src/calendar-core.js';
+import {nextCareerShift,plannedCareerShift} from '../src/career-scheduler.js';
+import {progressCareerWork} from '../src/career-work.js';
+import {bookCareerTimeOff} from '../src/career-timeoff.js';
+import {taskPeriod} from '../src/recurring-tasks.js';
 import {enqueueAction} from '../src/action-queue.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 function fixture(){
@@ -87,12 +91,59 @@ test('native inverse transfer: same ID, actor and owner history, separate family
   assert.ok(!Object.hasOwn(r.characterLibrary.profilesById,id));assert.equal(proposeResidentReadmission(r,id).reason,'not-archived-resident');
  }
 });
-test('inverse transfer fails closed on full house, duplicate owner and unqualified elapsed time',()=>{
+test('inverse transfer fails closed on full house, duplicate owner and unsupported old archive',()=>{
  const [r,id]=fixture(),out=proposeResidentEviction(r,id);assert.ok(out.ok,out.reason);const dormant=out.root;
  const bad=clone(dormant);bad.inventory[id]=[];assert.equal(proposeResidentReadmission(bad,id).reason,'duplicate-owner');
- const nextDay=clone(dormant);nextDay.minutes+=1440;assert.equal(proposeResidentReadmission(nextDay,id).reason,'elapsed-day-reconciliation-required');
+ const futureArchive=clone(dormant);futureArchive.characterLibrary.profilesById[id].lifeArchive.evictedAt+=1440;assert.equal(proposeResidentReadmission(futureArchive,id).reason,'invalid-archive-clock');
  const old=clone(dormant);old.characterLibrary.profilesById[id].lifeArchive.schema=1;delete old.characterLibrary.profilesById[id].lifeArchive.rows.poolRoutine;
  assert.equal(proposeResidentReadmission(old,id).reason,'archive-upgrade-required');
  let full=dormant;for(let i=0;i<2;i++){const p=proposeCharacterCreation(full,{identity:{firstName:'Другой '+i,lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);assert.ok(p.ok,p.reason);const a=proposeResidentAdmission(p.root,p.id);assert.ok(a.ok,a.reason);full=a.root;}
  const before=JSON.stringify(full);assert.equal(proposeResidentReadmission(full,id).reason,'house-full');assert.equal(JSON.stringify(full),before);
+});
+
+test('native elapsed residence gap: no back-pay or missed shift, reserved leave returned, native periods and original career preserved',()=>{
+ let [r,id]=fixture();getActor(r,id).needs.fun=41;getActor(r,id).autonomy.enabled=false;
+ r.careerSystem=hireCareer(r.careerSystem,id,'city-services',r.minutes);
+ const original=r.careerSystem.byResident[id];original.performance=79;original.timeOff.balance=3;
+ const first=nextCareerShift(r.calendar,original,r.minutes);
+ assert.ok(first&&first.start>r.minutes);
+ assert.ok(bookCareerTimeOff(r,id,first.id,'paid').ok);
+ const second=nextCareerShift(r.calendar,original,first.end);
+ assert.ok(second&&second.start>first.end);
+ const third=nextCareerShift(r.calendar,original,second.end);
+ assert.ok(third&&third.start>second.end);
+ assert.ok(bookCareerTimeOff(r,id,third.id,'paid').ok);
+ r.poolAutoRoutine.byResident[id]={lastSlot:Math.floor(r.minutes/180),lastStart:r.minutes,count:1};
+ r.gardenRoutine.byResident[id]={lastSlot:Math.floor(r.minutes/180),lastAutoAt:r.minutes,nextAt:r.minutes+180,count:2};
+ r=loadHousehold(clone(r));const archived=captureDormantLife(r,id),out=proposeResidentEviction(r,id);assert.ok(out.ok,out.reason);
+ // Model game time advanced by the other residents, with native rollover
+ // restored from persisted bytes. No synthetic salary or shift completion.
+ let away=clone(out.root);away.minutes=second.start+30;away=loadHousehold(away);
+ const before=JSON.stringify(away),money=away.shop.credits,receipts=clone(away.financialHistory),sequence=away.careerSystem.nextEmploymentId;
+ const back=proposeResidentReadmission(away,id);assert.ok(back.ok,[back.reason,back.owner].filter(Boolean).join(': '));
+ assert.equal(JSON.stringify(away),before);
+ let live=loadHousehold(JSON.parse(back.serialized)),contract=live.careerSystem.byResident[id];
+ assert.equal(contract.employmentId,original.employmentId);assert.equal(contract.hiredAt,original.hiredAt);assert.equal(contract.performance,79);
+ assert.equal(contract.residenceResumedAt,away.minutes);assert.equal(contract.timeOff.balance,2);
+ assert.deepEqual(contract.timeOff.bookings.map(b=>b.id),[third.id]);assert.equal(contract.missedShifts,original.missedShifts);
+ assert.equal(contract.workedShifts,original.workedShifts);assert.equal(live.careerSystem.nextEmploymentId,sequence);
+ assert.equal(live.shop.credits,money);assert.deepEqual(live.financialHistory,receipts);
+ assert.equal(nextCareerShift(live.calendar,contract,live.minutes).id,third.id);
+ assert.equal(live.poolAutoRoutine.byResident[id].count,0);assert.equal(live.poolAutoRoutine.byResident[id].lastStart,archived.lifeArchive.rows.poolRoutine.lastStart);
+ assert.equal(live.gardenRoutine.byResident[id].count,0);assert.equal(live.gardenRoutine.byResident[id].lastAutoAt,archived.lifeArchive.rows.gardenRoutine.lastAutoAt);
+ assert.equal(getActor(live,id).needs.fun,41);assert.equal(getActor(live,id).autonomy.enabled,false);
+ for(const period of ['day','week']){
+  const old=archived.lifeArchive.rows.recurringTasks[period],slot=live.recurringTasks.byResident[id][period];
+  if(old.key===taskPeriod(live.calendar,live.minutes,period).key)assert.deepEqual(slot,old);
+  else{assert.equal(slot.startedAt,live.minutes);assert.deepEqual(slot.proofs,[]);}
+ }
+ live.paused=false;progressCareerWork(live,live.minutes,live.minutes+1);
+ assert.equal(live.careerSystem.byResident[id].currentShift,null);assert.equal(live.shop.credits,money);assert.equal(live.careerSystem.byResident[id].missedShifts,original.missedShifts);
+});
+test('long elapsed gap across week: no task proof replay, durable actor and identity stay the same',()=>{
+ const [r,id]=fixture();const archive=captureDormantLife(r,id),out=proposeResidentEviction(r,id);assert.ok(out.ok,out.reason);
+ let away=clone(out.root);away.minutes+=14*1440;away=loadHousehold(away);
+ const back=proposeResidentReadmission(away,id);assert.ok(back.ok,[back.reason,back.owner].filter(Boolean).join(': '));
+ const live=loadHousehold(JSON.parse(back.serialized));assert.deepEqual(live.population.residentsById[id].identity,archive.identity);
+ for(const period of ['day','week']){const slot=live.recurringTasks.byResident[id][period];assert.equal(slot.startedAt,away.minutes);assert.deepEqual(slot.proofs,[]);assert.notEqual(slot.key,archive.lifeArchive.rows.recurringTasks[period].key);}
 });

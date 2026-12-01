@@ -29,7 +29,7 @@ function cleanWorkShift(raw,contract){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
   const {id,start,end,phase,departedAt,hourlyCredits}=raw;
   const expectedRate=careerRankForContract(contract)?.hourlyCredits;
-  if(!Number.isSafeInteger(start)||start<contract.hiredAt||start<0||
+  if(!Number.isSafeInteger(start)||start<contract.hiredAt||start<(contract.residenceResumedAt??0)||start<0||
     !Number.isSafeInteger(end)||end-start<60||end-start>720||
     id!==contract.employmentId+'@'+Math.floor(start/1440)+'@'+start||
     !['pending','departing','waiting','working','returning'].includes(phase)||
@@ -97,6 +97,10 @@ function cleanContract(raw,id){
     hiredAt:raw.hiredAt,status:'employed',performance:Number.isFinite(raw.performance)?
       Math.max(0,Math.min(100,Math.round(raw.performance))):50,
     currentShift:null,workMode:cleanWorkMode(raw.workMode)};
+  // A residency gap is not a new job. Keep original hiring date and all
+  // earned receipts, but the scheduler must not reopen an elapsed shift.
+  if(Object.hasOwn(raw,'residenceResumedAt')&&validTime(raw.residenceResumedAt)&&raw.residenceResumedAt>=raw.hiredAt)
+    contract.residenceResumedAt=raw.residenceResumedAt;
   if(specialization)contract.specialization=specialization;
   const shiftSchedule=restoreShiftSchedule(raw.shiftSchedule);
   if(shiftSchedule)contract.shiftSchedule=shiftSchedule;
