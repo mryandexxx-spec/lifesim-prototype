@@ -3,7 +3,7 @@ on:
   push:
     branches: [diagnostic/ux3-01-02-b-20261201]
     paths:
-      - 'tests/ux3-live-audit.mjs'
+      - 'tests/ux3-live-audit-r3.mjs'
       - '.github/workflows/ux3-live-audit.yml'
 permissions:
   contents: read
@@ -17,12 +17,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        engine: [webkit]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Verify pinned baseline before browser install
         run: |
           git cat-file -e 7694efee306b8d26ed2e8821a57d5ba3e98fbd01^{commit}
@@ -40,20 +40,12 @@ jobs:
       - name: Audit live site with isolated synthetic saves
         env:
           AUDIT_BASELINE: 7694efee306b8d26ed2e8821a57d5ba3e98fbd01
-        run: node tests/ux3-live-audit.mjs ${{ matrix.engine }}
+        run: node tests/ux3-live-audit-r3.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ux3-audit-${{ matrix.engine }}
           path: |
-            artifacts/ux3-audit/report.json
-            artifacts/ux3-audit/frames/
-          retention-days: 7
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ux3-video-${{ matrix.engine }}
-          path: artifacts/ux3-audit/video/
+            artifacts/ux3-audit-r3/
           retention-days: 7
           if-no-files-found: warn
