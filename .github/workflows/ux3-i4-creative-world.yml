@@ -1,0 +1,50 @@
+name: UX3 I4 creative world feasibility (diagnostic only)
+on:
+  push:
+    branches: [diagnostic/ux3-i4-creative-world]
+    paths:
+      - 'tests/ux3-creative-world-browser.mjs'
+      - '.github/workflows/ux3-i4-creative-world.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Exact source and touched domain checks only
+        run: |
+          echo "CHECKED_SHA=$(git rev-parse HEAD)"
+          echo "CHECKED_TREE=$(git rev-parse HEAD^{tree})"
+          node --check src/game.js
+          node --check tests/ux3-creative-world-browser.mjs
+          node --test tests/ux3-creative-world.test.js tests/gc-04-09-art-market.test.js tests/gc-04-09-art-market-household.test.js tests/gc-04-09-art-market-ui.test.js
+      - name: Run actual game, same fixture with flag off and on
+        run: |
+          npm ci --ignore-scripts
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-i4-http.log 2>&1 &
+          sleep 3
+          node tests/ux3-creative-world-browser.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ux3-i4-${{ matrix.engine }}
+          path: artifacts/ux3-i4/
+          if-no-files-found: warn
+          retention-days: 7
