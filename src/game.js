@@ -333,7 +333,7 @@ const contextActor=()=>getActor(game,activeHudResident());
 const independentRuntime=()=>isIndependentIntegratedHousehold(game);
 const sceneActor=id=>activeResidentActor(game,id);
 const refreshLocalMoods=()=>{for(const [,actor] of activeResidentEntries(game))refreshMind(actor,game.world);};
-const selectedName = () => getActorName(game.selectedSim);
+const selectedName = () => residentDisplayName(game,game.selectedSim)||getActorName(game.selectedSim);
 const visualQuery = new URLSearchParams(window.location.search).get('model') || '';
 // The photographed 0.7c contact solver moved Alex outside the couch by
 // treating a game-owned animated X/Z root as an independent world root.
@@ -786,6 +786,7 @@ function scheduleCommand(command,residentId=activeHudResident()){
   return true;
 }
 function queuedSocial(kind,extra={}){
+  if(independentRuntime()){openRelationshipCard();return false;}
   const targetId=game.selectedSim==='alex'?'mira':'alex';
   return scheduleCommand({type:kind==='talk'||kind==='argue'?'social':kind,
     targetId,...extra,...(kind==='talk'||kind==='argue'?{actionId:kind}:{})});
@@ -798,13 +799,13 @@ function closeInsightPanel(){
 }
 function renderInsightPanel(force=true){
   if(!insightOpen)return;
-  const partnerId=HOUSEHOLD_IDS.find(id=>id!==game.selectedSim);
+  const partnerId=independentRuntime()?residentIdsForSimulation(game).find(id=>id!==game.selectedSim):HOUSEHOLD_IDS.find(id=>id!==game.selectedSim);
   const info=residentMoodInsight(selectedActor(),{
     residentName:selectedName(),world:game.world,
-    partnerName:partnerId?getActorName(partnerId):null,
+    partnerName:partnerId?(residentDisplayName(game,partnerId)||getActorName(partnerId)):null,
     relationLabel:partnerId
       ?relationSummary(game.socialGraph,game.selectedSim,partnerId)?.label:null,
-    perspective:getPerspective(game,game.selectedSim)
+    perspective:independentRuntime()?(partnerId?getPair(game.socialGraph,game.selectedSim,partnerId)?.views?.[game.selectedSim]:null):getPerspective(game,game.selectedSim)
   });
   const reason=currentAutonomyReason(game,game.selectedSim,selectedActor());
   const key=JSON.stringify([game.selectedSim,info,reason]);
@@ -1179,7 +1180,7 @@ function closeMindPanel() {
   $('mind-toggle').setAttribute('aria-expanded', 'false');
 }
 $('mind-toggle').addEventListener('click', () => {
-  if(!HOUSEHOLD_IDS.includes(activeHudResident())){
+  if(independentRuntime()||!HOUSEHOLD_IDS.includes(activeHudResident())){
     if(dialogueNeedsDecision(game))return;
     const open=casDetails.hidden;
     closeMindPanel();if(open){setHomeOpen(false);closeInsightPanel();setViewOpen(false);closeSocialContext();queueVisible=false;renderQueuePanel(true);select(null);casDetailsOpenId=activeHudResident();}
@@ -1675,6 +1676,7 @@ function closeSocialContext(){
   renderSocialContext();
 }
 function openSocialContext(pos){
+  if(independentRuntime()){openRelationshipCard();return;}
   if(dialogueNeedsDecision(game))return;
   setHomeOpen(false);closeInsightPanel();queueVisible=false;renderQueuePanel(true);
   select(null);closeMindPanel();closeSocialPickers();setViewOpen(false);
@@ -1877,7 +1879,8 @@ if(new URLSearchParams(window.location.search).get('debug')==='relations')
   branchPicker=true;
 function renderSocialMenu(force=true){
   const category=socialMenuCategory;
-  if(category==='relationships'){renderRelationshipCard(force);return;}
+  if(category==='relationships'||independentRuntime()&&category){renderRelationshipCard(force);return;}
+  if(independentRuntime()&&!category){$('social-menu-panel').hidden=true;return;}
   relationshipDisplayKey='';
   const targetId=game.selectedSim==='alex'?'mira':'alex';
   const status=relationSummary(game.socialGraph,game.selectedSim,targetId);
@@ -2207,7 +2210,7 @@ function renderQueuePanel(force=true){
         renderQueuePanel(true);save(true);
         toast('Запрошен безопасный выход из бассейна');
         return;
-      }else if(!HOUSEHOLD_IDS.includes(residentId)){
+      }else if(independentRuntime()||!HOUSEHOLD_IDS.includes(residentId)){
         if(!cancelAdditionalResidentAction(game,residentId))return;
       }else {
         getActor(game,residentId).action=null;
@@ -2878,8 +2881,8 @@ function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
 function renderCasDetails(force=false){
  alignCasDetails();
  const id=activeHudResident(),row=residentRoster(game,id).find(x=>x.id===id);
- casDetails.hidden=!row||row.legacy||casDetailsOpenId!==id;
- if(!row?.legacy)$('mind-toggle').setAttribute('aria-expanded',String(!casDetails.hidden));
+ casDetails.hidden=!row||!independentRuntime()&&row.legacy||casDetailsOpenId!==id;
+ if(independentRuntime()||!row?.legacy)$('mind-toggle').setAttribute('aria-expanded',String(!casDetails.hidden));
  if(casDetails.hidden){lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
  const reason=currentAutonomyReason(game,id,getActor(game,id));
@@ -2978,7 +2981,7 @@ function updateResidentPicker(){
  hudResidentId=activeHudResident();
  $('dashboard').dataset.residents=String(rows.length);
  for(const id of HOUSEHOLD_IDS){const button=$('pick-'+id);if(button)button.hidden=!rows.some(row=>row.id===id);}
- document.querySelector('.app-shell').dataset.casExtraSelected=String(!HOUSEHOLD_IDS.includes(hudResidentId));
+ document.querySelector('.app-shell').dataset.casExtraSelected=String(independentRuntime()||!HOUSEHOLD_IDS.includes(hudResidentId));
  for(const row of rows){
    let button=$('pick-'+row.id);
    if(!button){
@@ -2997,7 +3000,7 @@ function updateResidentPicker(){
  $('mind-toggle').setAttribute('aria-label',(HOUSEHOLD_IDS.includes(hudResidentId)?'Профиль: ':'Панель жителя: ')+hudName());
  $('avatar-symbol').textContent=hudResidentId==='alex'?'☺':hudResidentId==='mira'?'✿':'●';
  updateCareerHud();updateFamilyBalance();refreshIncidentNotifications();
- if(HOUSEHOLD_IDS.includes(hudResidentId))renderMindIdentity();
+ if(!independentRuntime()&&HOUSEHOLD_IDS.includes(hudResidentId))renderMindIdentity();
  renderCasDetails(true);
 }
 function chooseHudResident(id,{focus=true}={}){
@@ -9630,11 +9633,16 @@ function boot() {
     if(hadOptionalMenu){closeSocialContext();select(null);}
     if(target)confirmWorldTap(pos);
     if(target?.kind==='resident'){
-      if(HOUSEHOLD_IDS.includes(activeHudResident())&&HOUSEHOLD_IDS.includes(target.id))openSocialContext(pos);
+      if(!independentRuntime()&&HOUSEHOLD_IDS.includes(activeHudResident())&&HOUSEHOLD_IDS.includes(target.id))openSocialContext(pos);
       else openRelationshipCard(target.id);
     }
     else if(target?.kind==='artwork'){
       closeSocialContext();select(null);
+      if(independentRuntime()){
+        if(sceneActor(target.work.ownerId)){chooseHudResident(target.work.ownerId,{focus:false});casDetailsOpenId=target.work.ownerId;renderCasDetails(true);}
+        else toast('Владелец картины не проживает в этом доме');
+        return;
+      }
       mindInspectResident=target.work.ownerId;renderMindIdentity();
       $('mind-panel').hidden=false;
       $('mind-toggle').setAttribute('aria-expanded','true');
@@ -11363,9 +11371,10 @@ function boot() {
       $('light-phase-label').textContent=daylight.phaseLabel;
       const current=getActor(game,activeHudResident());
       $('resident-name').textContent=hudName();
-      if(!HOUSEHOLD_IDS.includes(activeHudResident()))renderCasDetails();
+      if(independentRuntime()||!HOUSEHOLD_IDS.includes(activeHudResident()))renderCasDetails();
       updateFamilyBalance();
       updateCareerHud(); // Live earned wages while shift is progressing.
+      if(independentRuntime()&&!sceneActor(mindInspectResident))mindInspectResident=activeHudResident();
       const skill=getSkillDefinition(HOBBY_SKILLS,READING_SKILL_ID);
       const readingActor=getActor(game,mindInspectResident);
       const currentXP=readingActor.skills?.xpById?.[READING_SKILL_ID]||0;
@@ -11383,6 +11392,7 @@ function boot() {
       refreshOpportunityMark();
        if(!$('mind-panel').hidden&&mindTab==='opportunities')refreshOpportunities($('mind-opportunities-tab'),mindInspectResident);
        if(!$('mind-panel').hidden&&mindTab==='biography')renderBiography($('mind-biography-tab'),game,mindInspectResident);
+      if(!independentRuntime()){
       const relation=game.relationship;
       $('relationship-value').textContent=Math.round(relation.affinity)+'/100';
       $('relationship-label').textContent=relationshipLabel(relation.affinity);
@@ -11411,6 +11421,7 @@ function boot() {
         game.selectedSim,game.selectedSim==='alex'?'mira':'alex');
       $('romance-climate').textContent=romanceClimate(game.socialGraph,
         game.selectedSim,game.selectedSim==='alex'?'mira':'alex',game.minutes).label;
+      }
       if(socialMenuCategory)renderSocialMenu(false);
       renderPauseButton();
       renderQueuePanel(false);
@@ -11467,6 +11478,7 @@ function boot() {
       const wishPlot=wishFeature&&OUTDOOR_CATALOG[wishFeature.itemId];
       const wishName=wish?wish.label+(wishPlot?' · '+wishPlot.name:''):null;
       $('wish-label').textContent=wish ? wish.symbol+' Хочет: '+wishName : 'Думает о будущем';
+      if(!independentRuntime()){
       const mindCurrent=getActor(game,mindInspectResident);
       const card=characterCardSnapshot(mindCurrent,{name:getActorName(mindInspectResident),world:game.world});
       const moodCard=moodPresentation(mindCurrent,game.world);
@@ -11549,6 +11561,7 @@ function boot() {
           const li=document.createElement('li');li.textContent='Пока всё впереди';list.appendChild(li);
         }
       }
+      } // Legacy two-person card; independent identities use the shared resident panel.
       renderPauseButton(); // Includes the mandatory dialogue hold, not just manual pause.
       timeUI.renderSpeed(householdSpeed.read(game,{blocked:!frameActive}));
       // Live plan is now the single source of HUD status, not a second stale label.

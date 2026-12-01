@@ -1611,3 +1611,36 @@ test('R4 actual independent scene and speed ignore remote actors and retain the 
  assert.equal(JSON.stringify(remote),initial);
  assert.ok(!residentSceneOccupants(root).some(row=>row.id==='alex'||row.id==='resident_90'));
 });
+
+
+import {createNeedTrendTracker} from '../src/need-trends.js';
+test('R4 needs arrows follow each real active ID, not an original slot or a remote owner',()=>{
+ const {source,ids}=independentSoloFixture(2,true),root=createIndependentSoloHousehold(source),[id,peer]=ids;
+ const tracker=createNeedTrendTracker();let result=tracker.observe(root,{nowMs:1});
+ assert.deepEqual(Object.keys(result),ids);
+ assert.equal(result[id].hunger.visible,false);
+ getActor(root,id).needs.hunger=Math.max(0,getActor(root,id).needs.hunger-5);
+ getActor(root,peer).needs.fun=Math.max(0,getActor(root,peer).needs.fun-5);
+ root.minutes++;
+ result=tracker.observe(root,{nowMs:100});
+ assert.equal(result[id].hunger.direction,'down');assert.equal(result[peer].fun.direction,'down');
+ assert.equal(result.alex,undefined);assert.equal(result.resident_90,undefined);
+});
+test('R4 native working checkpoint binds current shift to actual scheduled contract and rejects a paid replay',()=>{
+ const {root,id}=canonicalCheckpointFixture();
+ root.careerSystem=hireCareer(root.careerSystem,id,'city-services',Math.floor(root.minutes));
+ const shift=nextCareerShift(root.calendar,root.careerSystem.byResident[id],root.minutes);assert.ok(shift);
+ for(let i=0;i<2000&&residentWorkPhase(root,id)!=='working';i++)advanceHouseholdRuntime(root,1);
+ assert.equal(residentWorkPhase(root,id),'working');
+ advanceHouseholdRuntime(root,1);
+ const saved=prepareIndependentCheckpointWrite(root);assert.ok(saved.ok,saved.reason);
+ const loaded=restoreIndependentCheckpointBytes(saved.bytes);assert.ok(loaded.ok,loaded.reason);
+ const s=root.careerSystem.byResident[id].currentShift;
+ assert.deepEqual(loaded.root.careerSystem.byResident[id].currentShift,s);
+ const invalid=JSON.parse(saved.bytes);invalid.layout.shared.careerSystem.settlementIds.push(s.id);
+ assert.equal(restoreIndependentCheckpointBytes(JSON.stringify(invalid)).ok,false);
+ for(let i=0;i<800&&loaded.root.careerSystem.byResident[id].currentShift;i++)advanceHouseholdRuntime(loaded.root,1);
+ assert.equal(loaded.root.careerSystem.byResident[id].lastShift.id,s.id);
+ assert.equal(loaded.root.careerSystem.settlementIds.filter(x=>x===s.id).length,1);
+ assert.equal(loaded.root.financialHistory.entries.filter(e=>e.id==='salary:'+s.id).length,1);
+});

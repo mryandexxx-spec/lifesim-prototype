@@ -59,7 +59,8 @@ import {restoreFamilyPlans} from './family-plans.js';
 import {findResidentAdmissionPoint} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {cancelIndependentResidenceIntents} from './resident-eviction.mjs';
-import {reconcileDormantCareerLeave} from './career-timeoff.js';
+import {reconcileDormantCareerLeave,careerTimeOffForShift} from './career-timeoff.js';
+import {plannedCareerShift} from './career-scheduler.js';
 const KIND='mob-independent-migration-stage',LIMIT=8_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -301,13 +302,40 @@ function validateSharedOwners(root,layout,index){
  }
  // Career/recruitment scopes are rebound by integrated runtime below.
 }
+/** Validate restored active work against the existing calendar and durable
+ * settlement/needs receipts. No shift is started, paid or auto-resolved
+ * by restoration. An inactive person cannot own a live shift. */
+function validateCheckpointWork(root,index){
+ const state=root.careerSystem,at=root.minutes;
+ for(const id of index.ids){
+  const c=state.byResident[id],s=c?.currentShift;
+  if(!s)continue;
+  const planned=plannedCareerShift(root.calendar,c,Math.floor(s.start/1440));
+  assert(index.activeIds.includes(id)&&planned&&['id','employmentId','careerId','start','end','hourlyCredits'].every(k=>planned[k]===s[k])&&
+   !careerTimeOffForShift(c,s.id),'checkpoint-work-schedule');
+  const settled=state.settlementIds.includes(s.id),salary=root.financialHistory?.entries?.find(e=>e.id==='salary:'+s.id);
+  if(s.phase==='returning'){
+   assert(settled&&c.lastShift?.id===s.id&&c.lastShift.outcome==='worked'&&s.end<=at&&
+    c.lastShift.finishedAt===s.end&&(!c.lastShift.salary||salary?.actorId===id&&salary.delta===c.lastShift.salary&&salary.kind==='salary'),'checkpoint-work-settled');
+  }else assert(!settled&&!salary&&c.lastShift?.id!==s.id&&at<s.end,'checkpoint-work-replayed');
+  if(['waiting','working','returning'].includes(s.phase))
+   assert(Number.isFinite(s.departedAt)&&s.departedAt<=at,'checkpoint-work-arrival');
+  if(s.phase==='waiting')assert(at<s.start,'checkpoint-work-waiting');
+  if(['working','returning'].includes(s.phase)){
+   assert(at>=s.start&&s.workNeeds&&s.workNeeds.appliedThrough<=Math.floor(Math.min(at,s.end))&&
+     s.workNeeds.appliedThrough>=Math.floor(s.departedAt),'checkpoint-work-watermark');
+  }
+  if(s.phase!=='pending')assert(!savedResidentActor(root,id).action&&!savedResidentActor(root,id).activitySession,'checkpoint-work-home-action');
+  if(s.incident)assert(s.incident.createdAt<=at&&(s.incident.resolvedAt===null||s.incident.resolvedAt<=at),'checkpoint-work-incident');
+ }
+}
 function restoreNativeCheckpoint(layout,returningId=null){
  assertJsonTree(layout);
  assert(exact(layout,['kind','schema','clock','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','people','shared','runtimeClockByResident']),'checkpoint-layout');
  const index=createDetachedHouseholdIndex(layout),ids=index.activeIds,s=layout.shared;
  assert(exact(layout.runtimeClockByResident,index.ids),'checkpoint-clocks');
  assert(!s.socialAction&&!(s.additionalSocial&&s.phoneCalls?.active)&&
-   index.ids.every(id=>!s.careerSystem?.byResident?.[id]?.currentShift)&&
+   index.ids.every(id=>ids.includes(id)||!s.careerSystem?.byResident?.[id]?.currentShift)&&
    index.ids.every(id=>ids.includes(id)||
      (layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession)),'checkpoint-unsupported-session');
  nativeEqual(s.actionQueues,restoreActionQueues(s.actionQueues,ids),'queues');
@@ -318,6 +346,7 @@ function restoreNativeCheckpoint(layout,returningId=null){
  if(detached.shared.phoneCalls)detached.shared.phoneCalls.active=null;
  for(const id of ids){
   detached.people[id].actor.action=null;
+  if(detached.shared.careerSystem?.byResident?.[id])detached.shared.careerSystem.byResident[id].currentShift=null;
   if(own(detached.people[id].actor,'activitySession'))detached.people[id].actor.activitySession=null;
  }
  const root=createIndependentSoloHousehold(detached);
@@ -327,6 +356,9 @@ function restoreNativeCheckpoint(layout,returningId=null){
   validatePersonalOwner(root,id,layout.people[id],c);
  }
  validateSharedOwners(root,layout,index);
+ // Restore the original career owner map BEFORE the native scope binding;
+ // only the detached bootstrap copy was stripped of current shift state.
+ root.careerSystem=copy(s.careerSystem);
  enableIndependentIntegratedRuntime(root,{autonomy:layout.autonomyEnabled});
  nativeEqual(s.careerSystem,root.careerSystem,'career');
  nativeEqual(s.recruitmentSystem,root.recruitmentSystem,'recruitment');
@@ -341,6 +373,7 @@ function restoreNativeCheckpoint(layout,returningId=null){
   assert(restoreIndependentManualSocial(root,copy(s.additionalSocial)),'checkpoint-unsupported-social');
   nativeEqual(s.additionalSocial,root.additionalSocial,'social-session');
  }
+ validateCheckpointWork(root,index);
  assert(validateIndependentCheckpointActions(root),'checkpoint-unsupported-action');
  if(s.artMarket)for(const [id,row] of Object.entries(s.artMarket.byResident)){
   if(!row.active)continue;

@@ -230,6 +230,7 @@ export function progressCareerWork(root,before,after){
         after<planned.start-60||contract.lastShift?.id===planned.id||
         root.careerSystem.settlementIds.includes(planned.id))continue;
       shift=contract.currentShift=shiftSnapshot(planned,contract.workMode);
+      if(isIndependentSoloHousehold(root))shift.incident=null;
     }
     // Extra adults do not yet have 3D portal animations. Their attendance
     // uses the SAME contract, shift ID, payroll and root clock. Recheck manual
@@ -349,6 +350,7 @@ export function arriveCareerPortal(root,id,at=root?.minutes){
     enterWorkingPhase(root,id,shift);
     // Late arrival is the only condition that reduces paid shift minutes.
     shift.departedAt=at;
+    shift.workNeeds=newWorkNeeds(at);
   }
   return true;
 }
