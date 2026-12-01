@@ -2878,7 +2878,7 @@ function renderCasDetails(force=false){
  if(casDetails.hidden){lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
  const reason=currentAutonomyReason(game,id,getActor(game,id));
- extraLearnedReason.hidden=!reason||!reason.endsWith('новым увлечением.');
+ extraLearnedReason.hidden=!reason;
  extraLearnedReason.textContent=extraLearnedReason.hidden?'':reason;
  renderPersonalAspiration(extraAspirationCards,id);
  renderBiography(extraBiographyBody,game,id);

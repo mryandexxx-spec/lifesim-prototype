@@ -157,7 +157,7 @@ function safeEvent(pair,now){
  */
 export function proposeAutonomousSocial({
   graph,actorId,residents,queues,minutes,enabled=true,paused=false,
-  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null,companyMotive=false,familyOptions=[],onReason=null
+  socialBusy=false,nextSocialAt=0,reconcileTargetId=null,viewOverrides=null,companyMotive=false,familyOptions=[],onReason=null,optionalCandidate=null
 }={}){
   if(!enabled||paused||socialBusy||!validId(actorId)||!finite(minutes)||
     minutes<540||minutes<nextSocialAt||!record(residents)||
@@ -313,6 +313,9 @@ export function proposeAutonomousSocial({
     // Do not change eligibility, urgency, repair, family plans or conflict.
     // Rank only already eligible discretionary candidates, not a single candidate's threshold.
     const optional=!repair&&!distressed&&!severe&&!familySafe&&!boundary&&!recipientWound.unresolved&&socialLevel>=45;
+    // Optional addressed adapter may restrict candidates to actual executable
+    // commands; filter before BOTH baseline and evidence ranking.
+    if(typeof optionalCandidate==='function'&&(!optional||!optionalCandidate(candidate)))continue;
     if(optional){
       const adjusted=candidate.score+reputationCompanyBias(graph,actorId,targetId,minutes,axes);
       if(!ranked||adjusted>rankedScore||(adjusted===rankedScore&&targetId<ranked.targetId)){ranked=candidate;rankedScore=adjusted;}
