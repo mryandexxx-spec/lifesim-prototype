@@ -116,7 +116,48 @@ export function restoreRomanceState(raw,ids,lastAt=null){
       }
     }else fresh.bond={status:'none',since:null,ex:former,lastEndedAt:ended};
   }
+  // Permanent registry removal is administrative, not a fictional breakup.
+  if(Object.hasOwn(raw||{},'retiredBond')){
+    const retired=raw.retiredBond;
+    if(!record(retired)||Object.keys(retired).length!==3||
+      !ids.includes(retired.deletedId)||!time(retired.at)||!time(lastAt)||retired.at<lastAt||
+      !record(retired.bond)||!bondActive(retired.bond)||fresh.bond.status!=='none')
+      throw new TypeError('Invalid retired romance bond');
+    const historical=restoreRomanceState({bond:retired.bond},ids,lastAt).bond;
+    if(historical.status!==retired.bond.status||!bondActive(historical))
+      throw new TypeError('Invalid retired romance milestone');
+    fresh.retiredBond={deletedId:retired.deletedId,at:retired.at,bond:historical};
+  }
   return fresh;
+}
+/** Administrative termination on confirmed permanent deletion only.
+ * No event, feeling, score, receipt, sequence, cooldown or made-up divorce.
+ * All verified milestones survive, but the partner slot becomes free.
+ */
+export function retireRomanceForDeletion(graph,id,at){
+  if(!valid(id)||!time(at)||!record(graph?.pairs))return {ok:false,reason:'invalid-deletion-bond'};
+  const pairs=Object.values(graph.pairs).filter(p=>p.ids?.includes(id)&&bondActive(p.romance?.bond));
+  if(pairs.length>1)return {ok:false,reason:'conflicting-deletion-bonds'};
+  if(!pairs.length)return {ok:true,retired:false};
+  const p=pairs[0],bond=p.romance.bond;
+  if(!time(p.lastAt)||p.lastAt>at||p.romance.retiredBond)return {ok:false,reason:'invalid-deletion-bond'};
+  p.romance.retiredBond={deletedId:id,at,bond:JSON.parse(JSON.stringify(bond))};
+  p.romance.bond={...emptyBond(),ex:bond.ex===true,lastEndedAt:bond.lastEndedAt??null};
+  return {ok:true,retired:true};
+}
+/** A retired bond is valid only with the matching lived historical identity. */
+export function validateRetiredRomance(graph,deleted){
+  for(const p of Object.values(graph?.pairs||{})){
+    const retirement=p.romance?.retiredBond;
+    if(retirement){
+      const tombstone=deleted?.byId?.[retirement.deletedId];
+      if(tombstone?.hasLived!==true||tombstone.deletedAt!==retirement.at||
+        !p.ids.includes(retirement.deletedId)||bondActive(p.romance.bond))
+        throw new TypeError('Retired romance without matching deletion');
+    }
+    if(bondActive(p.romance?.bond)&&p.ids.some(id=>deleted?.byId?.[id]?.hasLived===true))
+      throw new TypeError('Deleted character has active romance bond');
+  }
 }
 export function setLifeStage(graph,id,stage){
   if(!graph?.persons?.includes(id)||!LIFE_STAGES.includes(stage)||
@@ -194,6 +235,7 @@ export function romanceAvailability(graph,a,b,actionId,now=0){
   if(!ROMANCE_ACTION_IDS.includes(actionId)||!time(now))
     return {enabled:false,reason:'Недоступное действие'};
   const pair=pairFor(graph,a,b);
+  if(pair?.romance?.retiredBond)return {enabled:false,reason:'Персонаж удалён из мира'};
   // Ending an existing commitment is one person's choice. Never block it
   // for lack of mood, aging, changed kinship data or a closed boundary.
   if(actionId==='romance.breakup')return ['dating','engaged'].includes(pair?.romance?.bond?.status)

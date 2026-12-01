@@ -8,7 +8,7 @@ import {findResidentAdmissionPoint} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {isWalkable} from './navigation.js';
-import {currentDatingPartner} from './romance.js';
+import {retireRomanceForDeletion} from './romance.js';
 import {restoreGardenRoutine} from './garden-autonomy.js';
 import {restorePoolAutoRoutine} from './pool-autonomy.js';
 import {taskPeriod} from './recurring-tasks.js';
@@ -232,8 +232,8 @@ export const commitResidentReadmission=(root,proposal,write)=>commitPopulationSa
 
 /** Explicit irreversible registry deletion of an unassigned or former CAS
  * character. Historical identity survives, but personal life is discarded.
- * No synthetic divorce, no financial or relationship replay. Until a
- * dedicated relationship termination policy is qualified, live bonds block.
+ * No synthetic divorce, no financial or relationship replay. Historical
+ * commitments move to the native relationship archive without fake events.
  */
 export function proposeRegistryDeletion(root,id,{confirmed=false}={}){
  if(root?.version!==1||typeof id!=='string')return fail('invalid-root');
@@ -244,11 +244,14 @@ export function proposeRegistryDeletion(root,id,{confirmed=false}={}){
   const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population);
   if(!own(lib.profilesById,id))return fail('unknown-profile');
   const p=lib.profilesById[id],archive=p.lifeArchive;
-  if(currentDatingPartner(next.socialGraph,id))return fail('relationship-settlement-required');
   const paths=[...dormantOwnerPaths(2),['actionQueues','byResident'],['actionQueues','blockedByResident']];
   if(paths.some(path=>own(mapAt(next,path),id)))return fail('duplicate-owner');
   if(busy(next,id,{}))return fail('resident-busy');
   const old=loadHousehold(JSON.parse(base));
+  const retired=retireRomanceForDeletion(next.socialGraph,id,next.minutes);
+  if(!retired.ok)return retired;
+  const expectedGraph=clone(old.socialGraph),expectedRetirement=retireRomanceForDeletion(expectedGraph,id,next.minutes);
+  if(!expectedRetirement.ok||!eq(expectedGraph,next.socialGraph))return fail('relationship-settlement-mismatch');
   const deleted=own(next,'deletedCharacters')?restoreDeletedCharacters(next.deletedCharacters,next.population,lib,next.minutes):{schema:1,byId:{}};
   deleted.byId[id]={id,identity:clone(p.identity),familyId:archive?.membership.familyId??null,hasLived:Boolean(archive),deletedAt:next.minutes};
   delete lib.profilesById[id];normalizeLibrarySchema(lib);
@@ -261,6 +264,7 @@ export function proposeRegistryDeletion(root,id,{confirmed=false}={}){
     !sameKinship(old,restored))return fail('preflight-mismatch');
   // No hidden cleanup of shared histories or other actors on deletion.
   const before=clone(old),after=clone(restored);
+  before.socialGraph=expectedGraph;
   for(const x of [before,after]){delete x.characterLibrary;delete x.deletedCharacters;}
   if(!eq(before,after))return fail('shared-state-changed');
   return Object.freeze({ok:true,id,base,serialized,root:restored});

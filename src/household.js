@@ -43,6 +43,7 @@ import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart}
 import {strictLegacyActor} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
+import {validateRetiredRomance} from './romance.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
@@ -451,6 +452,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
     ids:HOUSEHOLD_IDS,at:root.minutes,views:root.relationship.views
   });
   reconcileAdditionalSocialGraph(root);
+  validateRetiredRomance(root.socialGraph,root.deletedCharacters);
   // Legacy 1.0j and earlier saves had no life-stage registry at all.
   // Only the two known demo adults receive a migration default; an explicit
   // new registry missing/invalid age does not gain unearned adult eligibility.

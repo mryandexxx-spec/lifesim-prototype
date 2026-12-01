@@ -372,6 +372,7 @@ export function applySocialEvent(graph,event,{observedViews=null,settleTrust=fal
   if(!record(event)||!TYPES.has(event.type)||!safeAt(event.at)||
     !validPersonId(event.actorId)||!validPersonId(event.targetId)||
     event.actorId===event.targetId||!Number.isSafeInteger(graph?.nextSeq))return null;
+  if(getPair(graph,event.actorId,event.targetId)?.romance?.retiredBond)return null;
   if(event.dialogueActs!==undefined&&(!dialogueType(event.type)||!validDialogueActs(event.dialogueActs)))return null;
   const romanceEvent=ROMANCE_ACTION_IDS.some(id=>
     event.type===id||event.type===id+'.refused');

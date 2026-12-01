@@ -7,9 +7,10 @@ import {proposeResidentEviction,commitResidentEviction,proposeResidentReadmissio
 import {createPopulationDirectory} from '../src/population-directory.js';
 import {captureDormantLife,restoreDormantLife,dormantOwnerPaths} from '../src/resident-population.js';
 import {createProfile} from '../src/trait-catalog.js';
-import {applySocialEvent,romanceSafety,markAcquainted} from '../src/social-graph.js';
+import {applySocialEvent,romanceSafety,markAcquainted,observePairViews,getPair} from '../src/social-graph.js';
 import {reputationContext} from '../src/reputation.js';
 import {hireCareer} from '../src/career-state.js';
+import {currentDatingPartner,romanceAvailability} from '../src/romance.js';
 import {calendarAt} from '../src/calendar-core.js';
 import {nextCareerShift,plannedCareerShift} from '../src/career-scheduler.js';
 import {progressCareerWork} from '../src/career-work.js';
@@ -302,4 +303,31 @@ test('explicit registry deletion of never-admitted profile keeps only minimal id
  const live=loadHousehold(JSON.parse(gone.serialized));assert.equal(createPopulationDirectory(live).get(made.id).status,'deleted');assert.equal(live.deletedCharacters.byId[made.id].hasLived,false);
  assert.equal(live.deletedCharacters.byId[made.id].familyId,null);assert.ok(!live.socialGraph.persons.includes(made.id));
  assert.deepEqual(live.socialGraph,made.root.socialGraph);
+});
+
+test('deleting a committed former resident releases surviving partner without synthetic breakup or lost relationship history',()=>{
+ let [r,id]=fixture();r.minutes=4500;r=loadHousehold(clone(r));
+ const a=id,b='alex',g=r.socialGraph;
+ assert.ok(applySocialEvent(g,{type:'introduced',actorId:a,targetId:b,at:480}));
+ assert.ok(observePairViews(g,a,b,{[a]:{friendship:85,trust:86,tension:0},[b]:{friendship:86,trust:87,tension:0}}));
+ for(const [actorId,targetId,type,at] of [[a,b,'romance.flirt',900],[b,a,'romance.flirt',2400],[a,b,'romance.flirt',3900],[a,b,'romance.confess',4200],[a,b,'romance.date',4500]])
+  assert.ok(applySocialEvent(g,{actorId,targetId,type,at}),type);
+ r=loadHousehold(clone(r));assert.equal(currentDatingPartner(r.socialGraph,b),a);
+ const out=proposeResidentEviction(r,a);assert.ok(out.ok,out.reason);
+ const away=loadHousehold(JSON.parse(out.serialized)),before=JSON.stringify(away);
+ assert.equal(currentDatingPartner(away.socialGraph,b),a,'eviction alone never ends commitment');
+ const prior=clone(getPair(away.socialGraph,a,b)),seq=away.socialGraph.nextSeq;
+ const gone=proposeRegistryDeletion(away,a,{confirmed:true});assert.ok(gone.ok,gone.reason);
+ assert.equal(JSON.stringify(away),before);
+ const live=loadHousehold(JSON.parse(gone.serialized)),pair=getPair(live.socialGraph,a,b);
+ assert.equal(currentDatingPartner(live.socialGraph,b),null);assert.equal(currentDatingPartner(live.socialGraph,a),null);
+ assert.equal(pair.romance.bond.status,'none');assert.equal(pair.romance.bond.ex,prior.romance.bond.ex);
+ assert.deepEqual(pair.romance.retiredBond,{deletedId:a,at:away.minutes,bond:prior.romance.bond});
+ assert.deepEqual(pair.events,prior.events);assert.deepEqual(pair.views,prior.views);assert.deepEqual(pair.romance.views,prior.romance.views);
+ assert.equal(live.socialGraph.nextSeq,seq);
+ assert.equal(romanceAvailability(live.socialGraph,b,a,'romance.date',live.minutes).enabled,false);
+ assert.equal(applySocialEvent(live.socialGraph,{type:'romance.flirt',actorId:b,targetId:a,at:live.minutes}),null);
+ assert.deepEqual(loadHousehold(clone(live)).socialGraph,live.socialGraph);
+ const corrupt=clone(live);delete corrupt.deletedCharacters;assert.throws(()=>loadHousehold(corrupt),/retired romance/i);
+ assert.equal(commitRegistryDeletion(away,gone,()=>false).reason,'storage-failed');assert.equal(JSON.stringify(away),before);
 });
