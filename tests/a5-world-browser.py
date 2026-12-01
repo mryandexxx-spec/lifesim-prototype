@@ -153,10 +153,13 @@ async def main():
    id=seed['movement']['id']
    source=(game/'a5-preview/world-g2-runtime-phase.mjs').read_text().splitlines()
    print('CAS_LOCOMOTION_SOURCE '+json.dumps([s for s in source if any(k in s for k in ['row.moving','anim.speed','row.last','setLocalEulerAngles','transition(mode'])]),flush=True)
-   for speed in [1,3]:
+   for movement,speed in [(seed['movement'],1),(seed['movement'],3),(seed['maleMovement'],1)]:
+    id=movement['id']
     walking_root=copy.deepcopy(snapshot)
     walking_root['speed']=1
-    walking_root['actionQueues']['byResident'][id]=seed['movement']['queue']
+    for other in seed['ids'][:2]:
+     walking_root['actionQueues']['byResident'][other]=[]
+    walking_root['actionQueues']['byResident'][id]=movement['queue']
     ctx,page=await fresh(walking_root);await rows(page,2)
     assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
     assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
@@ -176,17 +179,17 @@ async def main():
     }""",id)
     await page.locator('#pause-btn').tap()
     await page.wait_for_function("(id)=>{const t=__A5World.locomotionTrace(id);return t?.rig.mode==='Toyxyz_Walk_forwards'&&t.rig.visible}",arg=id,timeout=30000)
-    if speed==1:
+    if speed==1 and id==seed['movement']['id']:
      await page.locator('#pause-btn').tap()
      await page.wait_for_timeout(350)
      await page.locator('#pause-btn').tap()
     await page.wait_for_function("""(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;
       return !a.action&&Math.hypot(a.position.x-x.goal.x,a.position.z-x.goal.z)<.11;
-    }""",arg={'id':id,'goal':seed['movement']['goal']},timeout=30000)
+    }""",arg={'id':id,'goal':movement['goal']},timeout=30000)
     await page.wait_for_timeout(350)
     samples=await page.evaluate("()=>{window.__walkTraceOn=false;return __walkSamples}")
     assert len(samples)>4 and any(s['rig']['mode']=='Toyxyz_Walk_forwards' for s in samples),samples[:2]
-    traces.append({'speed':speed,'id':id,'goal':seed['movement']['goal'],'samples':samples})
+    traces.append({'speed':speed,'id':id,'goal':movement['goal'],'samples':samples})
     (out/'world-motion-locomotion-baseline.json').write_text(json.dumps(traces))
     assert all(s['speed']==speed for s in samples),('unexpected household speed',speed,sorted(set(s['speed'] for s in samples)))
     land=[s for s in samples if s['input']['travel']]
@@ -201,8 +204,8 @@ async def main():
      assert ((rig['root'][0]-tr['x'])**2+(rig['root'][2]-tr['z'])**2)**.5<.002,('display root mismatch',speed,s)
     final=land[-1]
     assert final['rig']['mode']=='Toyxyz_Idle_relaxed' and final['input']['travel']['remaining']==0,('did not settle',speed,final)
-    assert ((final['rig']['root'][0]-seed['movement']['goal']['x'])**2+(final['rig']['root'][2]-seed['movement']['goal']['z'])**2)**.5<.11,('not at destination',speed,final)
-    print('CAS_LOCOMOTION_BASELINE '+json.dumps({'speed':speed,'frames':len(samples),'moving':sum(s['rig']['moving'] for s in samples),'modes':sorted(set(s['rig']['mode'] for s in samples if s['rig']['mode'])),'feet':sorted(set(f['name'] for s in samples for f in s['rig']['feet']))}),flush=True)
+    assert ((final['rig']['root'][0]-movement['goal']['x'])**2+(final['rig']['root'][2]-movement['goal']['z'])**2)**.5<.11,('not at destination',speed,final)
+    print('CAS_LOCOMOTION_QUALIFIED '+json.dumps({'id':id,'speed':speed,'frames':len(samples),'moving':sum(s['rig']['moving'] for s in samples),'modes':sorted(set(s['rig']['mode'] for s in samples if s['rig']['mode'])),'feet':sorted(set(f['name'] for s in samples for f in s['rig']['feet']))}),flush=True)
     # Full foot-bone trace lives in the artifact; keep enough exact samples
     # in the log for independent analysis without megabyte-sized single lines.
     for i in range(0,len(samples),10):
@@ -210,7 +213,7 @@ async def main():
      for s in samples[i:i+10]:
       rig={**s['rig'],'feet':[f for f in s['rig']['feet'] if f['name'] in ['foot.L','foot.R','toe2-3.L','toe2-3.R']]}
       batch.append({**s,'rig':rig})
-     print('CAS_LOCOMOTION_TRACE '+json.dumps({'speed':speed,'samples':batch},separators=(',',':')),flush=True)
+     print('CAS_LOCOMOTION_TRACE '+json.dumps({'id':id,'speed':speed,'samples':batch},separators=(',',':')),flush=True)
     await ctx.close()
    # Actual native dance and verbal session in two independent configured rigs.
    m=seed['motions'];ctx,page=await fresh(m['standing']);initial=await rows(page,2)
@@ -240,6 +243,12 @@ async def main():
    await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.mode==='Toyxyz_Walk_carrying'&&r.visible&&!r.fallback&&r.carry?.kind==='book'&&Number.isFinite(r.carry.span))",arg=m['dancer'],timeout=30000)
    carried=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
    assert .06<=carried['carry']['span']<=.72,carried['carry']
+   # Sample the actual carrying clip on a moving frame, not just its name.
+   carry=await page.wait_for_function("(id)=>{const t=__A5World.locomotionTrace(id);return t?.rig.mode==='Toyxyz_Walk_carrying'&&t.input.travel?.distance>0.001?t:null}",arg=m['dancer'],timeout=15000)
+   trace=await carry.json_value()
+   tr=trace['input']['travel']
+   assert abs(trace['rig']['speed']-tr['distance']/(tr['elapsed']*1.28))<.001,trace
+   print('CAS_CARRY_RATE '+json.dumps({'id':m['dancer'],'distance':tr['distance'],'elapsed':tr['elapsed'],'rate':trace['rig']['speed']}),flush=True)
    await page.screenshot(path=str(out/'world-motion-carry.png'))
    await ctx.close()
    # Actual saved, admitted CAS rigs at native reading, water and swim phases.

@@ -66,7 +66,7 @@ test('CAS locomotion diagnostic is QA-scoped and samples the actual render input
  const reader=stage.slice(start,end);
  for(const field of ['a.wrapper.getPosition()','a.wrapper.getEulerAngles()','layer.activeStateCurrentTime','a.model.anim.speed','b.getPosition()'])assert.ok(reader.includes(field),field);
  assert.doesNotMatch(reader,/\.(?:setPosition|setLocalPosition|setEulerAngles|transition|play|pause)\s*\(|\.speed\s*=|\.activeStateCurrentTime\s*=/);
- assert.ok(browser.includes('for speed in [1,3]:'));
+ assert.ok(browser.includes("for movement,speed in [(seed['movement'],1),(seed['movement'],3),(seed['maleMovement'],1)]:"));
  assert.ok(browser.includes('last.input.sequence!==x.input.sequence'));
  assert.ok(browser.includes('CAS_LOCOMOTION_TRACE'));
 });
