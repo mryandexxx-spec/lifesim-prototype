@@ -10,7 +10,7 @@ import {createProfile} from '../src/trait-catalog.js';
 import {applySocialEvent,romanceSafety,markAcquainted,observePairViews,getPair} from '../src/social-graph.js';
 import {reputationContext} from '../src/reputation.js';
 import {hireCareer} from '../src/career-state.js';
-import {currentDatingPartner,romanceAvailability} from '../src/romance.js';
+import {currentDatingPartner,romanceAvailability,romanceStatus} from '../src/romance.js';
 import {calendarAt} from '../src/calendar-core.js';
 import {nextCareerShift,plannedCareerShift} from '../src/career-scheduler.js';
 import {progressCareerWork} from '../src/career-work.js';
@@ -330,4 +330,44 @@ test('deleting a committed former resident releases surviving partner without sy
  assert.deepEqual(loadHousehold(clone(live)).socialGraph,live.socialGraph);
  const corrupt=clone(live);delete corrupt.deletedCharacters;assert.throws(()=>loadHousehold(corrupt),/retired romance/i);
  assert.equal(commitRegistryDeletion(away,gone,()=>false).reason,'storage-failed');assert.equal(JSON.stringify(away),before);
+});
+
+/** Use the established romance-marriage native receipt sequence, never a
+ * hand-edited bond. Full marriage milestones and a new partner must remain
+ * independently valid after the former spouse is permanently removed. */
+for(const status of ['engaged','married'])test('registry deletion retires '+status+' milestones; another genuine commitment survives reload',()=>{
+ let [r,a]=fixture();r.minutes=12000;r=loadHousehold(clone(r));
+ const b='alex',g=r.socialGraph;
+ function meet(graph,x,y,at){
+  assert.ok(markAcquainted(graph,x,y,at));
+  assert.ok(observePairViews(graph,x,y,{[x]:{friendship:88,trust:90,tension:0},[y]:{friendship:88,trust:90,tension:0}}));
+ }
+ function date(graph,x,y,offset=0){
+  for(const [actorId,targetId,type,at] of [[x,y,'romance.flirt',900],[y,x,'romance.flirt',2400],[x,y,'romance.flirt',3900],[x,y,'romance.confess',4200],[x,y,'romance.date',4500]])
+   assert.ok(applySocialEvent(graph,{actorId,targetId,type,at:offset+at}),type);
+ }
+ meet(g,a,b,480);date(g,a,b);
+ for(const [actorId,targetId,at] of [[a,b,6000],[b,a,6050],[a,b,7500],[b,a,7550]])
+  assert.ok(applySocialEvent(g,{actorId,targetId,type:'romance.tender',at}));
+ assert.ok(applySocialEvent(g,{actorId:a,targetId:b,type:'romance.propose',at:9000}));
+ if(status==='married')assert.ok(applySocialEvent(g,{actorId:b,targetId:a,type:'romance.marry',at:10500}));
+ r=loadHousehold(clone(r));assert.equal(getPair(r.socialGraph,a,b).romance.bond.status,status);
+ const out=proposeResidentEviction(r,a);assert.ok(out.ok,out.reason);
+ const away=loadHousehold(JSON.parse(out.serialized)),prior=clone(getPair(away.socialGraph,a,b));
+ assert.equal(currentDatingPartner(away.socialGraph,b),a);
+ const gone=proposeRegistryDeletion(away,a,{confirmed:true});assert.ok(gone.ok,gone.reason);
+ let live=loadHousehold(JSON.parse(gone.serialized));const retired=getPair(live.socialGraph,a,b);
+ assert.deepEqual(retired.romance.retiredBond,{deletedId:a,at:12000,bond:prior.romance.bond});
+ assert.deepEqual(retired.events,prior.events);assert.deepEqual(retired.romance.views,prior.romance.views);
+ assert.match(romanceStatus(live.socialGraph,b,a),status==='married'?/Брак в истории/:/Помолвка в истории/);
+ assert.equal(currentDatingPartner(live.socialGraph,b),null);
+ const made=proposeCharacterCreation(live,{identity:{firstName:'Новый партнёр',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
+ assert.ok(made.ok,made.reason);const c=made.id,added=proposeResidentAdmission(made.root,c);assert.ok(added.ok,added.reason);
+ live=added.root;live.minutes=18000;live=loadHousehold(clone(live));
+ meet(live.socialGraph,b,c,12480);date(live.socialGraph,b,c,12000);
+ live=loadHousehold(clone(live));assert.equal(currentDatingPartner(live.socialGraph,b),c);
+ assert.equal(currentDatingPartner(live.socialGraph,c),b);assert.equal(currentDatingPartner(live.socialGraph,a),null);
+ assert.deepEqual(getPair(live.socialGraph,a,b),retired);
+ const tampered=clone(live),oldPair=getPair(tampered.socialGraph,a,b);
+ oldPair.romance.retiredBond.at+=1;assert.throws(()=>loadHousehold(tampered),/retired romance/i);
 });

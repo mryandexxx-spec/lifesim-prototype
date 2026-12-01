@@ -464,6 +464,9 @@ export function romanceStatus(graph,viewerId,otherId){
   if(!pair||!record(pair.romance?.views?.[viewerId])||
     !record(pair.romance?.views?.[otherId]))return 'Пока нет романтической истории';
   const me=pair.romance.views[viewerId],them=pair.romance.views[otherId];
+  const retired=pair.romance.retiredBond;
+  if(retired)return retired.bond.status==='married'?'Брак в истории · персонаж удалён':
+    retired.bond.status==='engaged'?'Помолвка в истории · персонаж удалён':'Отношения в истории · персонаж удалён';
   if(pair.romance.bond?.status==='married')return 'Супруги';
   if(pair.romance.bond?.status==='engaged')return 'Помолвлены';
   if(pair.romance.bond?.status==='dating')return 'Встречаются';
