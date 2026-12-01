@@ -592,3 +592,129 @@ export function commitIndependentResidenceCommand(root,prepared,storage,sourceKe
  checkpointLineage.delete(root);residenceProposals.delete(prepared);
  return {ok:true,root:meta.next,bytes:result.bytes,id:prepared.id};
 }
+
+
+/** One durable candidate record binds the exact original v1 bytes to the
+ * actual native checkpoint. No independent marker/key can get ahead of the
+ * checkpoint, and a fresh page never guesses the source from current v1.
+ * Keep the original key byte-for-byte; quota failure cannot switch format.
+ * The browser must hold an exclusive Web Lock during the writable session;
+ * the injected storage contract itself cannot guarantee multi-tab CAS. */
+const STORAGE_KIND='mob-independent-bound-save';
+const boundBytes=(source,checkpoint)=>JSON.stringify({kind:STORAGE_KIND,schema:1,source,checkpoint});
+function decodeBoundSave(bytes){
+ if(typeof bytes!=='string'||bytes.length>LIMIT*2+1024)return null;
+ try{
+  const x=JSON.parse(bytes);
+  if(!exact(x,['kind','schema','source','checkpoint'])||x.kind!==STORAGE_KIND||x.schema!==1||
+    typeof x.source!=='string'||x.source.length>LIMIT||typeof x.checkpoint!=='string'||x.checkpoint.length>LIMIT||
+    boundBytes(x.source,x.checkpoint)!==bytes)return null;
+  return x;
+ }catch{return null;}
+}
+export function openIndependentStorageSession(storage,sourceKey,key){
+ if(!validKeys(sourceKey,key))return {status:'locked',reason:'invalid-keys'};
+ try{
+  const source=storage.getItem(sourceKey);
+  let outer=storage.getItem(key),previous=null,root,locked=false;
+  if(typeof source!=='string'||source.length>LIMIT)return {status:'locked',reason:'missing-or-invalid-v1-source'};
+  if(outer!==null){
+   const bound=decodeBoundSave(outer);
+   if(!bound||bound.source!==source)return {status:'locked',reason:'bound-source-mismatch'};
+   previous=bound.checkpoint;
+  }
+  // Adapt ONLY the dedicated candidate key; never give checkpoint code
+  // a general storage writer or a way to mutate the original source.
+  const adapter={
+   getItem(k){
+    if(k===sourceKey)return storage.getItem(sourceKey);
+    if(k!==key)throw new Error('invalid storage key');
+    const bytes=storage.getItem(key);
+    if(bytes===null)return null;
+    const bound=decodeBoundSave(bytes);
+    if(!bound||bound.source!==source)throw new Error('bound source mismatch');
+    return bound.checkpoint;
+   },
+   setItem(k,checkpoint){
+    if(k!==key||storage.getItem(sourceKey)!==source||storage.getItem(key)!==outer)
+     throw new Error('stale bound save');
+    const bytes=boundBytes(source,checkpoint);
+    if(bytes.length>LIMIT*2+1024)throw new Error('bound save too large');
+    storage.setItem(key,bytes);
+   }
+  };
+  if(outer===null){
+   const prepared=prepareIndependentCheckpointMigration(source);
+   if(!prepared.ok)return {status:'locked',reason:prepared.reason};
+   root=prepared.root;
+  }else{
+   const loaded=readIndependentCheckpoint(adapter,sourceKey,key,source);
+   if(loaded.status!=='valid')return {status:'locked',reason:loaded.reason??'missing-checkpoint'};
+   root=loaded.root;
+  }
+  const verify=()=>{
+   if(locked)return false;
+   try{if(storage.getItem(sourceKey)===source&&storage.getItem(key)===outer)return true;}catch{}
+   locked=true;return false;
+  };
+  const failed=result=>{verify();return result;};
+  const accept=(bytes)=>{
+   const expected=boundBytes(source,bytes);
+   try{
+    if(storage.getItem(sourceKey)!==source||storage.getItem(key)!==expected){locked=true;return false;}
+   }catch{locked=true;return false;}
+   outer=expected;previous=bytes;return true;
+  };
+  if(!verify())return {status:'locked',reason:'stale-bound-save'};
+  const session={
+   status:'ready',get root(){return root;},get initial(){return previous===null;},verify,
+   lock(){locked=true;},
+   write(expectedRoot=root){
+    if(expectedRoot!==root||!verify())return fail('stale-bound-save');
+    const proposal=prepareIndependentCheckpointWrite(root);
+    if(!proposal.ok)return proposal;
+    const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+    if(!saved.ok)return failed(saved);
+    return accept(saved.bytes)?saved:fail('bound-readback');
+   },
+   residence(command){
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    const prepared=prepareIndependentResidenceCommand(root,command);
+    if(!prepared.ok)return prepared;
+    const saved=commitIndependentResidenceCommand(root,prepared,adapter,sourceKey,key);
+    if(!saved.ok)return failed(saved);
+    if(!accept(saved.bytes))return fail('bound-readback');
+    root=saved.root;return saved;
+   },
+   // Editors already return a detached whole-root preview. Accept only the
+   // exact world/wallet/ledger edit; do not make a shallow clone a branded
+   // actor or allow a legacy transport to discard independent identities.
+   writeSharedEdit(expectedRoot,next){
+    if(expectedRoot!==root||!verify()||!record(next)||previous===null)return fail('stale-bound-save');
+    try{
+     const allowed=['world','shop','financialHistory'];
+     assert(exact(next,Object.keys(root)),'checkpoint-edit-root-shape');
+     for(const k of Object.keys(root))if(!allowed.includes(k))nativeEqual(root[k],next[k],'edit-'+k);
+     const layout=snapshotIndependentHousehold(root);
+     for(const k of allowed)layout.shared[k]=copy(next[k]);
+     const candidate=restoreNativeCheckpoint(layout);
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return fail('bound-readback');
+     for(const k of allowed)root[k]=next[k];
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return saved;
+    }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-edit-unqualified');}
+   },
+   exportBound(){
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    return {ok:true,text:outer};
+   }
+  };
+  return Object.freeze(session);
+ }catch{return {status:'locked',reason:'unreadable-bound-save'};}
+}

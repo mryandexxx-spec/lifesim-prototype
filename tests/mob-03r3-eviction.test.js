@@ -1644,3 +1644,38 @@ test('R4 native working checkpoint binds current shift to actual scheduled contr
  assert.equal(loaded.root.careerSystem.settlementIds.filter(x=>x===s.id).length,1);
  assert.equal(loaded.root.financialHistory.entries.filter(e=>e.id==='salary:'+s.id).length,1);
 });
+
+
+import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+test('R4 bound storage fresh restart remembers the exact source, and stale sessions cannot write',()=>{
+ const {raw}=canonicalCheckpointFixture(),data=new Map([['v1',raw]]);
+ let writes=0,quota=false;
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{writes++;if(quota){const e=new Error('quota');e.name='QuotaExceededError';throw e;}data.set(k,v);}};
+ const first=openIndependentStorageSession(storage,'v1','bound');
+ assert.equal(first.status,'ready',first.reason);assert.equal(first.initial,true);assert.equal(writes,0);
+ quota=true;assert.equal(first.write().reason,'quota');assert.equal(data.has('bound'),false);
+ quota=false;assert.ok(first.write().ok);assert.equal(first.initial,false);assert.equal(data.get('v1'),raw);
+ const original=data.get('bound');
+ assert.equal(JSON.parse(original).source,raw);assert.equal(first.exportBound().text,original);
+ const other=openIndependentStorageSession(storage,'v1','bound');
+ assert.equal(other.status,'ready',other.reason);
+ assert.deepEqual(snapshotIndependentHousehold(other.root),snapshotIndependentHousehold(first.root));
+ assert.ok(setIndependentHouseholdControls(first.root,{paused:true}));
+ assert.ok(first.write().ok);assert.equal(other.verify(),false);
+ const before=writes;assert.equal(other.write().ok,false);assert.equal(writes,before);
+ data.set('v1',raw+' ');
+ assert.equal(openIndependentStorageSession(storage,'v1','bound').reason,'bound-source-mismatch');
+ assert.equal(first.verify(),false);assert.equal(data.get('v1'),raw+' ');
+});
+test('R4 bound storage never changes actor ownership through a detached editor write',()=>{
+ const {raw}=canonicalCheckpointFixture(),data=new Map([['v1',raw]]);
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const session=openIndependentStorageSession(storage,'v1','bound');
+ assert.equal(session.status,'ready',session.reason);assert.ok(session.write().ok);
+ const previous=data.get('bound'),root=session.root;
+ assert.equal(session.writeSharedEdit(root,{...root,people:{}}).ok,false);
+ assert.equal(data.get('bound'),previous);
+ assert.ok(session.writeSharedEdit(root,{...root}).ok);
+ assert.deepEqual(openIndependentStorageSession(storage,'v1','bound').root.people,root.people);
+ assert.equal(data.get('v1'),raw);
+});
