@@ -52,3 +52,20 @@ test('CAS stand/watch, shelf book stages and shared leisure retain the real conf
   r.additionalSocial.shared=shared;assert.ok(a5WorldMotion(r,'resident_3',a)?.clip);
  }
 });
+
+test('CAS locomotion diagnostic is QA-scoped and samples the actual render input and read-only playback state',()=>{
+ const game=read('src/game.js'),stage=read('scripts/stage-cas-runtime.py');
+ const browser=read('tests/a5-world-browser.py');
+ assert.ok(game.includes("const casFrameInputs=new URLSearchParams(location.search).get('furniture')==='qa'?new Map():null"));
+ assert.ok(game.includes("if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World="));
+ assert.ok(game.includes("locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);"));
+ assert.ok(game.includes('casFrameInputs.set(id,{sequence:++casFrameSequence,dt,position:dryPose?'));
+ const start=stage.indexOf('  locomotionTrace(id){'),end=stage.indexOf('  distinctBones()',start);
+ assert.ok(start>=0&&end>start);
+ const reader=stage.slice(start,end);
+ for(const field of ['a.wrapper.getPosition()','a.wrapper.getEulerAngles()','layer.activeStateCurrentTime','a.model.anim.speed','b.getPosition()'])assert.ok(reader.includes(field),field);
+ assert.doesNotMatch(reader,/\.(?:setPosition|setLocalPosition|setEulerAngles|transition|play|pause)\s*\(|\.speed\s*=|\.activeStateCurrentTime\s*=/);
+ assert.ok(browser.includes('for speed in [1,3]:'));
+ assert.ok(browser.includes('last.input.sequence!==x.input.sequence'));
+ assert.ok(browser.includes('CAS_LOCOMOTION_TRACE'));
+});
