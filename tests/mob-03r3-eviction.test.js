@@ -65,9 +65,20 @@ test('busy, peer queue and legacy move-out fail without mutation',()=>{
  ]){const [r,id]=fixture();mutate(r,id);const before=JSON.stringify(r);assert.equal(proposeResidentEviction(r,id).reason,reason);assert.equal(JSON.stringify(r),before);}
  const [r]=fixture();assert.equal(proposeResidentEviction(r,'alex').reason,'legacy-migration-required');assert.equal(proposeResidentEviction(r,'unknown').reason,'not-active-resident');
 });
-test('archive v1 compatibility and strict v2 pool row',()=>{
- const [r,id]=fixture(),p=captureDormantLife(r,id),legacy=clone(p.lifeArchive);legacy.schema=1;delete legacy.rows.poolRoutine;assert.deepEqual(restoreDormantLife(legacy,p),legacy);
- const broken=clone(p.lifeArchive);broken.rows.poolRoutine={lastSlot:0,lastStart:0,count:2};assert.throws(()=>restoreDormantLife(broken,p));
+test('archive v1 and v2 compatibility, strict version-specific row sets and pool validation',()=>{
+ const [r,id]=fixture(),p=captureDormantLife(r,id),v2=clone(p.lifeArchive);v2.schema=2;
+ for(const key of ['recruitmentApplication','recruitmentHistory','recruitmentCooldowns'])delete v2.rows[key];
+ assert.deepEqual(restoreDormantLife(v2,p),v2);
+ const v1=clone(v2);v1.schema=1;delete v1.rows.poolRoutine;
+ assert.deepEqual(restoreDormantLife(v1,p),v1);
+ assert.deepEqual(restoreDormantLife(p.lifeArchive,p),p.lifeArchive);
+ for(const archive of [v2,p.lifeArchive]){
+  const broken=clone(archive);broken.rows.poolRoutine={lastSlot:0,lastStart:0,count:2};assert.throws(()=>restoreDormantLife(broken,p),/dormant pool routine/);
+ }
+ const mislabeled=clone(p.lifeArchive);mislabeled.schema=1;delete mislabeled.rows.poolRoutine;
+ assert.throws(()=>restoreDormantLife(mislabeled,p),/dormant life schema/);
+ mislabeled.schema=2;mislabeled.rows.poolRoutine=clone(v2.rows.poolRoutine);
+ assert.throws(()=>restoreDormantLife(mislabeled,p),/dormant life schema/);
 });
 
 test('native inverse transfer: same ID, actor and owner history, separate family, safe spawn, repeat and writer rollback',()=>{
