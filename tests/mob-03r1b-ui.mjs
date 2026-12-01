@@ -45,12 +45,29 @@ window.mobSelected=()=>selected;
 window.mobExpected=n=>data[n-1].id;
 window.mobStorage=async()=>{
  const key='mob03r1b-legacy',payload=JSON.stringify({version:1,profile:{id:'resident_3',history:['a','b']}});
- localStorage.setItem(key,payload);
- const db=await new Promise((ok,no)=>{const r=indexedDB.open('mob03r1b-migration',1);r.onupgradeneeded=()=>r.result.createObjectStore('state');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
- const write=(value,abort=false)=>new Promise((ok,no)=>{const t=db.transaction('state','readwrite');t.objectStore('state').put(value,'candidate');t.oncomplete=()=>ok('committed');t.onabort=()=>ok('aborted');t.onerror=()=>no(t.error);if(abort)t.abort();});
- const read=()=>new Promise((ok,no)=>{const r=db.transaction('state').objectStore('state').get('candidate');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
- assert(await write(payload,true)==='aborted','abort');assert(await read()===undefined,'partial migration');assert(localStorage.getItem(key)===payload,'legacy lost after abort');
- assert(await write(payload)==='committed','commit');assert(await read()===payload,'candidate readback');assert(localStorage.getItem(key)===payload,'legacy lost before switch');
- await write('corrupt');assert(await read()!==payload&&localStorage.getItem(key)===payload,'fallback candidate mismatch');
- db.close();localStorage.removeItem(key);return {abortRetainedLegacy:true,verifiedCommit:true,corruptCandidateFallback:true,scope:'prototype two-store migration; no production migration'};
+ let phase='legacy-write',db;
+ const describe=e=>e?String(e.name||'Error')+': '+String(e.message||e):'no DOMException';
+ try{
+  localStorage.setItem(key,payload);
+  phase='open';
+  db=await new Promise((ok,no)=>{const r=indexedDB.open('mob03r1b-migration',1);r.onupgradeneeded=()=>r.result.createObjectStore('state');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(Error('open: '+describe(r.error)));r.onblocked=()=>no(Error('open blocked'));});
+  const write=(value,abort=false)=>new Promise((ok,no)=>{
+   const t=db.transaction('state','readwrite'),request=t.objectStore('state').put(value,'candidate');
+   let requestError=null;
+   // Request AbortError can bubble before transaction.onabort, when t.error is null.
+   // Observe it; only the terminal transaction event decides success or failure.
+   request.onerror=()=>{requestError=describe(request.error);};
+   t.onerror=()=>{};
+   t.oncomplete=()=>abort?no(Error('unexpected commit after requested abort')):ok('committed');
+   t.onabort=()=>abort?ok('aborted'):no(Error('unexpected abort: '+describe(t.error)+'; request: '+requestError));
+   if(abort)t.abort();
+  });
+  const read=()=>new Promise((ok,no)=>{const t=db.transaction('state'),r=t.objectStore('state').get('candidate');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(Error('read: '+describe(r.error)));t.onabort=()=>no(Error('read aborted: '+describe(t.error)));});
+  phase='intentional-abort';assert(await write(payload,true)==='aborted','abort');
+  phase='verify-no-partial-write';assert(await read()===undefined,'partial migration');assert(localStorage.getItem(key)===payload,'legacy lost after abort');
+  phase='commit';assert(await write(payload)==='committed','commit');
+  phase='verify-commit';assert(await read()===payload,'candidate readback');assert(localStorage.getItem(key)===payload,'legacy lost before switch');
+  phase='corrupt-candidate';await write('corrupt');assert(await read()!==payload&&localStorage.getItem(key)===payload,'fallback candidate mismatch');
+  localStorage.removeItem(key);return {abortRetainedLegacy:true,verifiedCommit:true,corruptCandidateFallback:true,scope:'prototype two-store migration; no production migration'};
+ }catch(e){throw Error('migration phase '+phase+': '+describe(e));}finally{db?.close();}
 };
