@@ -232,7 +232,7 @@ export function captureDormantLife(root,id){
  * former residents (not drafts or graph-only IDs) may be dormant endpoints.
  * Residence remains absent; the historical family ID is not occupancy.
  */
-export function restoreDormantKinship(raw,population,library){
+export function restoreDormantKinship(raw,population,library,deleted=null){
  if(!isRecord(raw)||!exactKeys(raw,['schema','edges'])||raw.schema!==1||
    !Array.isArray(raw.edges)||!raw.edges.length||raw.edges.length>2048)
    invalid('dormant kinship schema');
@@ -241,6 +241,9 @@ export function restoreDormantKinship(raw,population,library){
  const dormant=new Set();
  for(const [id,p] of Object.entries(library?.profilesById||{}))if(p.lifeArchive){
   dormant.add(id);links[id]={familyId:p.lifeArchive.membership.familyId,dwellingId:null};
+ }
+ for(const [id,p] of Object.entries(deleted?.byId||{}))if(p.hasLived){
+  dormant.add(id);links[id]={familyId:p.familyId,dwellingId:null};
  }
  for(const edge of raw.edges){
   if(!exactKeys(edge,['fromId','toId','type'])||

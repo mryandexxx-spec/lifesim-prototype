@@ -111,6 +111,7 @@ export function proposeCharacterCreation(root,draft,restoreSnapshot){
   const next=JSON.parse(base),pop=next.population;
   const lib=own(next,'characterLibrary')?restoreCharacterLibrary(next.characterLibrary,pop):
    {schema:CHARACTER_LIBRARY_SCHEMA,nextResidentSerial:populationNext(pop),profilesById:{}};
+  if(own(next,'deletedCharacters'))restoreDeletedCharacters(next.deletedCharacters,pop,lib,next.minutes);
   const n=lib.nextResidentSerial;
   if(n>=maxSerial)return {ok:false,reason:'id-space-exhausted'};
   const id='resident_'+n;
@@ -144,4 +145,24 @@ export function proposeCharacterDeletion(root,id,restoreSnapshot){
   if(!restored||JSON.stringify(restored.characterLibrary)!==JSON.stringify(lib)||JSON.stringify(restored.population)!==JSON.stringify(next.population))return {ok:false,reason:'preflight-mismatch'};
   return Object.freeze({ok:true,id,base,serialized,root:restored});
  }catch{return {ok:false,reason:'preflight-failed'}}
+}
+
+/** Minimal historical identity only. No recipe, actor, goals or owner rows.
+ * Strictly below the canonical allocation watermark; never resurrectable.
+ * The existing draft-only deletion API is retained until registry UI wiring.
+ */
+export function restoreDeletedCharacters(raw,population,library,now){
+ if(!exact(raw,['schema','byId'])||raw.schema!==1||!record(raw.byId)||!Object.keys(raw.byId).length||
+   !Number.isFinite(now)||!library)invalid('deleted character schema');
+ const watermark=Math.max(populationNext(population),library.nextResidentSerial);
+ const entries=[];
+ for(const [id,p] of Object.entries(raw.byId)){
+  if(!idPattern.test(id)||serial(id)>=watermark||own(population?.residentsById,id)||own(library.profilesById,id)||
+    !exact(p,['id','identity','familyId','hasLived','deletedAt'])||p.id!==id||
+    !exact(p.identity,['firstName','lastName','lifeStage'])||!name(p.identity.firstName)||!name(p.identity.lastName,true)||p.identity.lifeStage!=='adult'||
+    typeof p.hasLived!=='boolean'||(p.hasLived?!/^[a-z][a-z0-9_-]{0,47}$/.test(p.familyId)||typeof p.familyId!=='string':p.familyId!==null)||
+    !Number.isFinite(p.deletedAt)||p.deletedAt<0||p.deletedAt>now)invalid('deleted character identity');
+  entries.push([id,{id,identity:{...p.identity},familyId:p.familyId,hasLived:p.hasLived,deletedAt:p.deletedAt}]);
+ }
+ return {schema:1,byId:Object.fromEntries(entries)};
 }

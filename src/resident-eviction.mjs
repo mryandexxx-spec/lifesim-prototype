@@ -3,11 +3,12 @@
  */
 import {loadHousehold} from './household.js';
 import {captureDormantLife,dormantOwnerPaths,dormantOwnerEntries,restoreDormantLife,restorePopulation,residenceKinshipEdges,partitionResidenceKinship,commitPopulationSave} from './resident-population.js';
-import {normalizeLibrarySchema,restoreCharacterLibrary} from './character-library.js';
+import {normalizeLibrarySchema,restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {findResidentAdmissionPoint} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {isWalkable} from './navigation.js';
+import {currentDatingPartner} from './romance.js';
 import {restoreGardenRoutine} from './garden-autonomy.js';
 import {restorePoolAutoRoutine} from './pool-autonomy.js';
 import {taskPeriod} from './recurring-tasks.js';
@@ -228,3 +229,41 @@ export function proposeResidentReadmission(root,id){
  }catch(e){return fail('preflight-failed');}
 }
 export const commitResidentReadmission=(root,proposal,write)=>commitPopulationSave(root,proposal,write);
+
+/** Explicit irreversible registry deletion of an unassigned or former CAS
+ * character. Historical identity survives, but personal life is discarded.
+ * No synthetic divorce, no financial or relationship replay. Until a
+ * dedicated relationship termination policy is qualified, live bonds block.
+ */
+export function proposeRegistryDeletion(root,id,{confirmed=false}={}){
+ if(root?.version!==1||typeof id!=='string')return fail('invalid-root');
+ if(confirmed!==true)return fail('confirmation-required');
+ if(id==='alex'||id==='mira'||own(root.population?.residentsById,id))return fail('resident-must-move-out');
+ try{
+  const base=JSON.stringify(root);if(!base||base.length>8_000_000)return fail('snapshot-too-large');
+  const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population);
+  if(!own(lib.profilesById,id))return fail('unknown-profile');
+  const p=lib.profilesById[id],archive=p.lifeArchive;
+  if(currentDatingPartner(next.socialGraph,id))return fail('relationship-settlement-required');
+  const paths=[...dormantOwnerPaths(2),['actionQueues','byResident'],['actionQueues','blockedByResident']];
+  if(paths.some(path=>own(mapAt(next,path),id)))return fail('duplicate-owner');
+  if(busy(next,id,{}))return fail('resident-busy');
+  const old=loadHousehold(JSON.parse(base));
+  const deleted=own(next,'deletedCharacters')?restoreDeletedCharacters(next.deletedCharacters,next.population,lib,next.minutes):{schema:1,byId:{}};
+  deleted.byId[id]={id,identity:clone(p.identity),familyId:archive?.membership.familyId??null,hasLived:Boolean(archive),deletedAt:next.minutes};
+  delete lib.profilesById[id];normalizeLibrarySchema(lib);
+  next.characterLibrary=restoreCharacterLibrary(lib,next.population);
+  next.deletedCharacters=restoreDeletedCharacters(deleted,next.population,next.characterLibrary,next.minutes);
+  const serialized=JSON.stringify(next);if(serialized.length>8_000_000)return fail('snapshot-too-large');
+  const restored=loadHousehold(JSON.parse(serialized)),d=createPopulationDirectory(restored);
+  if(d.get(id)?.status!=='deleted'||residentIdsForSimulation(restored).includes(id)||own(restored.characterLibrary.profilesById,id)||
+    !eq(restored.deletedCharacters,deleted)||!eq(restored.characterLibrary,lib)||!eq(restored.population,old.population)||
+    !sameKinship(old,restored))return fail('preflight-mismatch');
+  // No hidden cleanup of shared histories or other actors on deletion.
+  const before=clone(old),after=clone(restored);
+  for(const x of [before,after]){delete x.characterLibrary;delete x.deletedCharacters;}
+  if(!eq(before,after))return fail('shared-state-changed');
+  return Object.freeze({ok:true,id,base,serialized,root:restored});
+ }catch{return fail('preflight-failed');}
+}
+export const commitRegistryDeletion=(root,proposal,write)=>commitPopulationSave(root,proposal,write);

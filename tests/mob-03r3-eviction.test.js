@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {newHousehold,loadHousehold,getActor,tickHousehold} from '../src/household.js';
 import {proposeCharacterCreation,proposeCharacterDeletion,restoreCharacterLibrary} from '../src/character-library.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
-import {proposeResidentEviction,commitResidentEviction,proposeResidentReadmission,commitResidentReadmission} from '../src/resident-eviction.mjs';
+import {proposeResidentEviction,commitResidentEviction,proposeResidentReadmission,commitResidentReadmission,proposeRegistryDeletion,commitRegistryDeletion} from '../src/resident-eviction.mjs';
 import {createPopulationDirectory} from '../src/population-directory.js';
 import {captureDormantLife,restoreDormantLife,dormantOwnerPaths} from '../src/resident-population.js';
 import {createProfile} from '../src/trait-catalog.js';
@@ -266,4 +266,40 @@ test('dormant kinship strict load rejects duplicates, active-only edges, graph-o
  ]){const bad=clone(away);mutate(bad);assert.throws(()=>loadHousehold(bad),/dormant kinship/);}
  const made=proposeCharacterCreation(away,{identity:{firstName:'Новый',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);assert.ok(made.ok,made.reason);
  const bad=clone(made.root);bad.dormantKinship.edges.push({fromId:a,toId:made.id,type:'parent'});assert.throws(()=>loadHousehold(bad),/endpoint/);
+});
+
+test('explicit former-character deletion preserves minimal identity, kinship and historical receipts, no resurrection or ID reuse',()=>{
+ let [r,id]=fixture();r.population.kinship=[{fromId:'alex',toId:id,type:'parent'}];
+ r.phoneCalls={schema:1,nextId:2,active:null,lastCompletedAt:r.minutes,receipts:[{id:1,at:r.minutes,from:id,to:'alex'}]};
+ assert.ok(applySocialEvent(r.socialGraph,{actorId:id,targetId:'alex',type:'gift.accepted',at:r.minutes}));
+ r=loadHousehold(clone(r));
+ assert.equal(proposeRegistryDeletion(r,id,{confirmed:true}).reason,'resident-must-move-out');
+ const out=proposeResidentEviction(r,id);assert.ok(out.ok,out.reason);
+ const away=loadHousehold(JSON.parse(out.serialized)),before=JSON.stringify(away),graph=clone(away.socialGraph);
+ assert.equal(proposeRegistryDeletion(away,id).reason,'confirmation-required');
+ const gone=proposeRegistryDeletion(away,id,{confirmed:true});assert.ok(gone.ok,gone.reason);
+ assert.equal(JSON.stringify(away),before);
+ assert.equal(commitRegistryDeletion(away,gone,()=>false).reason,'storage-failed');
+ let bytes;assert.ok(commitRegistryDeletion(away,gone,x=>{bytes=x;return true;}).ok);
+ let live=loadHousehold(JSON.parse(bytes));const d=createPopulationDirectory(live),record=live.deletedCharacters.byId[id];
+ assert.equal(d.get(id).status,'deleted');assert.equal(d.get(id).displayName,'Вера Тест');assert.equal(d.kinshipBetween(id,'alex'),'child');
+ assert.deepEqual(Object.keys(record).sort(),['deletedAt','familyId','hasLived','id','identity']);
+ assert.equal(record.deletedAt,away.minutes);assert.equal(getActor(live,id),null);assert.equal(Object.hasOwn(live.characterLibrary.profilesById,id),false);
+ assert.deepEqual(live.phoneCalls,away.phoneCalls);assert.deepEqual(live.socialGraph,graph);assert.deepEqual(live.dormantKinship,away.dormantKinship);
+ assert.equal(reputationContext(live.socialGraph,'alex',id,live.minutes).known,true);
+ assert.equal(proposeResidentAdmission(live,id).reason,'unknown-profile');assert.equal(proposeResidentReadmission(live,id).reason,'not-archived-resident');
+ assert.equal(proposeRegistryDeletion(live,id,{confirmed:true}).reason,'unknown-profile');
+ const draft={identity:{firstName:'Новый',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
+ const made=proposeCharacterCreation(live,draft,loadHousehold);assert.ok(made.ok,made.reason);assert.notEqual(made.id,id);assert.ok(Number(made.id.slice(9))>Number(id.slice(9)));
+ const bad=clone(made.root);bad.deletedCharacters.byId[made.id]={...clone(record),id:made.id};assert.throws(()=>loadHousehold(bad),/deleted character/);
+ const corrupted=clone(live);corrupted.deletedCharacters.byId[id].deletedAt=live.minutes+1;assert.throws(()=>loadHousehold(corrupted),/deleted character/);
+ const frozen=JSON.stringify(live.deletedCharacters);tickHousehold(live,.25);assert.equal(JSON.stringify(live.deletedCharacters),frozen);
+});
+test('explicit registry deletion of never-admitted profile keeps only minimal identity, not a graph person',()=>{
+ let [r]=fixture();
+ const made=proposeCharacterCreation(r,{identity:{firstName:'Черновик',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
+ assert.ok(made.ok,made.reason);const gone=proposeRegistryDeletion(made.root,made.id,{confirmed:true});assert.ok(gone.ok,gone.reason);
+ const live=loadHousehold(JSON.parse(gone.serialized));assert.equal(createPopulationDirectory(live).get(made.id).status,'deleted');assert.equal(live.deletedCharacters.byId[made.id].hasLived,false);
+ assert.equal(live.deletedCharacters.byId[made.id].familyId,null);assert.ok(!live.socialGraph.persons.includes(made.id));
+ assert.deepEqual(live.socialGraph,made.root.socialGraph);
 });

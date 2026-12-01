@@ -42,7 +42,7 @@ import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychol
 import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
 import {strictLegacyActor} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
-import {restoreCharacterLibrary} from './character-library.js';
+import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
@@ -180,7 +180,8 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   const root=loadGame(raw,DEMO_PROFILES.first);
   if(population)root.population=population;
   if(Object.hasOwn(raw,'characterLibrary'))root.characterLibrary=restoreCharacterLibrary(raw.characterLibrary,population);
-  if(Object.hasOwn(raw,'dormantKinship'))root.dormantKinship=restoreDormantKinship(raw.dormantKinship,population,root.characterLibrary);
+  if(Object.hasOwn(raw,'deletedCharacters'))root.deletedCharacters=restoreDeletedCharacters(raw.deletedCharacters,population,root.characterLibrary,root.minutes);
+  if(Object.hasOwn(raw,'dormantKinship'))root.dormantKinship=restoreDormantKinship(raw.dormantKinship,population,root.characterLibrary,root.deletedCharacters);
   // Missing old v1 calendar: align the SUGGESTED date to the current game day.
   // This adds one optional field without touching minutes, money, people or possessions.
   root.calendar={...restoreCalendar(raw.calendar,root.minutes,suggestedDate),

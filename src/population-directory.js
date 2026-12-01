@@ -4,7 +4,7 @@
 import {validPersonId} from './social-graph.js';
 import {createPopulationMembership} from './resident-membership.js';
 import {savedPopulationMembership,restoreDormantKinship} from './resident-population.js';
-import {characterDirectory} from './character-library.js';
+import {characterDirectory,restoreDeletedCharacters} from './character-library.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {RESIDENT_NAMES} from './household.js';
 
@@ -12,7 +12,7 @@ const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const link=v=>v===null||(typeof v==='string'&&/^[a-z][a-z0-9_-]{0,47}$/.test(v));
 const name=(v,empty=false)=>typeof v==='string'&&(empty||v.length>0)&&v.length<=40&&v===v.trim()&&!/[\u0000-\u001f\u007f<>]/.test(v);
 const origins=new Set(['legacy','created','world','unknown']);
-const sources=new Set(['legacy','population','library','world']);
+const sources=new Set(['legacy','population','library','world','deleted']);
 const invalid=reason=>{throw new TypeError('Population directory: '+reason);};
 
 /** Accept ONLY explicit canonical identity descriptors, not social graph records.
@@ -26,10 +26,11 @@ export function indexPopulationIdentities(rows,{activeDwellingId,referenceIds=[]
   if(!record(r)||!validPersonId(r.id)||index.has(r.id)||!name(r.firstName)||!name(r.lastName,true)||
     !origins.has(r.origin)||!sources.has(r.source)||!link(r.familyId)||!link(r.dwellingId)||typeof r.hasLived!=='boolean')invalid('identity or duplicate owner');
   if(r.dwellingId!==null&&!r.hasLived)invalid('residence without admission');
-  const status=r.dwellingId!==null?(r.dwellingId===activeDwellingId?'resident':'neighbor'):(r.hasLived?'unhoused':'unassigned');
+  if(r.source==='deleted'&&(r.dwellingId!==null||!Number.isFinite(r.deletedAt)||r.deletedAt<0))invalid('deleted identity');
+  const status=r.source==='deleted'?'deleted':r.dwellingId!==null?(r.dwellingId===activeDwellingId?'resident':'neighbor'):(r.hasLived?'unhoused':'unassigned');
   const item=Object.freeze({id:r.id,firstName:r.firstName,lastName:r.lastName,
     displayName:[r.firstName,r.lastName].filter(Boolean).join(' '),
-    origin:r.origin,source:r.source,familyId:r.familyId,dwellingId:r.dwellingId,hasLived:r.hasLived,status});
+    origin:r.origin,source:r.source,familyId:r.familyId,dwellingId:r.dwellingId,hasLived:r.hasLived,status,...(status==='deleted'?{deletedAt:r.deletedAt}:{})});
   index.set(item.id,item);
  }
  const membership=createPopulationMembership([...index.keys()],Object.fromEntries([...index.values()].map(item=>[item.id,{familyId:item.familyId,dwellingId:item.dwellingId}])),kinship);
@@ -69,7 +70,9 @@ export function createPopulationDirectory(root){
   rows.push({id,firstName:p.identity.firstName,lastName:p.identity.lastName,
    origin:former?'unknown':'created',source:'library',familyId:former?.familyId??null,dwellingId:null,hasLived:Boolean(former)});
  }
- const dormant=Object.hasOwn(root,'dormantKinship')?restoreDormantKinship(root.dormantKinship,root.population,root.characterLibrary).edges:[];
+ const deleted=Object.hasOwn(root,'deletedCharacters')?restoreDeletedCharacters(root.deletedCharacters,root.population,root.characterLibrary,root.minutes):null;
+ for(const p of Object.values(deleted?.byId||{}))rows.push({id:p.id,firstName:p.identity.firstName,lastName:p.identity.lastName,origin:p.hasLived?'unknown':'created',source:'deleted',familyId:p.familyId,dwellingId:null,hasLived:p.hasLived,deletedAt:p.deletedAt});
+ const dormant=Object.hasOwn(root,'dormantKinship')?restoreDormantKinship(root.dormantKinship,root.population,root.characterLibrary,deleted).edges:[];
  const result=indexPopulationIdentities(rows,{activeDwellingId,referenceIds:root.socialGraph?.persons??[],kinship:[...membership.kinship,...dormant]});
  const active=result.getDwellingResidents(activeDwellingId);
  const simulated=residentIdsForSimulation(root);
