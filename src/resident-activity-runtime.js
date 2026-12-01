@@ -26,7 +26,7 @@ import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
  */
 import {rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity,residentHobbyReason} from './hobby-habits.js';
 import {aspirationHobbyMotive} from './life-aspirations.js';
-import {ACTIONS,chooseAction,arrive,tick,evaluateAutonomy,rankEligibleCare,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
+import {ACTIONS,actionDuration,chooseAction,arrive,tick,evaluateAutonomy,rankEligibleCare,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure,syncRecurringTasks} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
@@ -1512,6 +1512,41 @@ export function validateIndependentLiveActions(root){
   if(!goal||!findPath(actor.position,goal,root.world))return false;
   if(action.id!=='move'&&(!furnitureFree(root,id,action.id,action.targetInstanceId,action.bedSlot||null)||
       action.phase==='using'&&distance(actor.position,goal)>.15))return false;
+ }
+ return true;
+}
+
+/** Native independent checkpoint, not legacy action conversion. All identities
+ * already use this executor. Admit only the basic, unambiguous timed subset;
+ * other in-flight domains must receive their own exact resume validation. */
+export function validateIndependentCheckpointActions(root){
+ if(!isIndependentIntegratedHousehold(root))return false;
+ for(const id of nativeSoloIds(root)){
+  const actor=savedAdditionalActor(root,id),a=actor?.action;
+  if(!actor||actor.activitySession!=null||!isWalkable(actor.position.x,actor.position.z,root.world)||
+     !residentCollisionFree(root,id,actor.position))return false;
+  if(!a)continue;
+  if(!validAdditionalAction(a)||a.automatic&&!root.autonomy.enabled)return false;
+  const goal=actionGoal(root,a);
+  if(!goal||!findPath(actor.position,goal,root.world))return false;
+  const fields=['id','phase','elapsed','automatic'];
+  if(a.id==='move'){
+   if(a.elapsed!==0||Object.keys(a).some(k=>![...fields,'goal'].includes(k))||
+      Object.keys(a.goal).length!==2)return false;
+   continue;
+  }
+  if(!['bed','fridge','shower','toilet','sofa','seat','prep','dresser','wardrobe','wash'].includes(a.id))return false;
+  fields.push('targetInstanceId');
+  if(a.id==='bed')fields.push('bedSlot','manualSleepMinimum');
+  if(a.id==='shower'||a.id==='toilet')fields.push('shortSelfCare');
+  if(a.id==='sofa')fields.push('manualFullLeisure');
+  if(Object.keys(a).some(k=>!fields.includes(k))||
+    ['manualSleepMinimum','shortSelfCare','manualFullLeisure'].some(k=>Object.hasOwn(a,k)&&(a[k]!==true||a.automatic||a.phase!=='using'))||
+    a.phase==='walking'&&a.elapsed!==0||a.phase==='using'&&a.elapsed>=actionDuration(a)||
+    !resolveActionFurniture(root.world,a.id,a.targetInstanceId)||
+    !furnitureFree(root,id,a.id,a.targetInstanceId,a.bedSlot||null)||
+    a.phase==='using'&&distance(actor.position,goal)>.4||
+    a.id==='wash'&&!(root.kitchen.dirtyDishes>0))return false;
  }
  return true;
 }

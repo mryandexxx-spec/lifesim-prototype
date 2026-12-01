@@ -4,12 +4,58 @@
  * A normalized native v1 source and the detached inverse must agree exactly. */
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold} from './household.js';
-import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions} from './resident-activity-runtime.js';
+import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues} from './action-queue.js';
 import {restoreIndependentOrdinarySocial} from './resident-social-runtime.js';
 import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
-import {residentHistoryIds} from './resident-history-ids.js';
+import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
+import {createPopulationDirectory} from './population-directory.js';
+import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
+import {restoreDormantKinship} from './resident-population.js';
+import {restoreRecipe,migrateLegacy,SCHEMA as APPEARANCE_SCHEMA} from './appearance-recipe.mjs';
+import {restoreProfile} from './trait-catalog.js';
+import {restoreMind,restorePoolFirstSwimAt} from './psychology.js';
+import {restorePoolRecall} from './life-memory.js';
+import {restoreHobbyHabits} from './hobby-habits.js';
+import {restoreSkillProgress} from './skills-engine.js';
+import {HOBBY_SKILLS} from './hobby-reading.js';
+import {restoreCreatedWorks} from './painting.js';
+import {restoreObjectOnceLedger} from './object-once-ledger.js';
+import {restoreSportsFan} from './sports-fandom.js';
+import {restoreCalendar} from './calendar-core.js';
+import {restoreEventRecords} from './calendar-events.js';
+import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
+import {restoreReminderReceipts} from './calendar-reminders.js';
+import {restoreConstructionWorld} from './construction.js';
+import {restoreFurnitureWorld} from './furniture-catalog.js';
+import {migrateWindowMounts} from './window-mount.js';
+import {restoreOutdoorsWorld} from './lot-surface.js';
+import {restoreKitchen} from './kitchen.js';
+import {restoreFurnitureShop} from './furniture-shop.js';
+import {restoreFinancialHistory} from './finance-ledger.js';
+import {restoreHomeMarket} from './marketplace-home.js';
+import {restoreGardenRewards} from './gardening.js';
+import {restoreGardenRoutineForHousehold} from './garden-autonomy.js';
+import {restoreGardenMilestones} from './garden-psychology.js';
+import {restorePoolRoutineForHousehold} from './pool-autonomy.js';
+import {restoreHouseholdBills} from './household-bills.js';
+import {restoreNotificationHistory} from './notification-history.js';
+import {restoreSportsWorld} from './sports-league.js';
+import {restoreSportsSharedWatch} from './sports-shared-watch.js';
+import {restoreInventory} from './gifts-leisure.js';
+import {restoreArtMarket} from './art-market.js';
+import {restoreSocialGraph} from './social-graph.js';
+import {loadRelationship} from './relationships.js';
+import {setHistoryOnlyPeople,validateRetiredRomance} from './romance.js';
+import {assertRecruitmentArchiveOwnership} from './career-recruitment.js';
+import {restoreLifeAspirations} from './life-aspirations.js';
+import {restoreLifeBiography} from './life-biography.js';
+import {restoreLifeStories} from './life-stories.js';
+import {restoreLifeChains} from './life-chains.js';
+import {restoreLifeOpportunities} from './life-opportunities.js';
+import {restoreRecurringTasks} from './recurring-tasks.js';
+import {restoreFamilyPlans} from './family-plans.js';
 const KIND='mob-independent-migration-stage',LIMIT=8_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -145,4 +191,205 @@ export function prepareIndependentLiveRuntimeFromV1(raw){
   }
   return {ok:true,root,layout};
  }catch{return fail('live-migration-not-qualified');}
+}
+
+
+/** Independent storage candidate: deliberately separate from both the original
+ * v1 key and the v1 migration staging envelope. A read never silently repairs
+ * data, generates a household, replays a transaction or activates the browser.
+ * The current bounded live-action/session gate remains explicit. */
+const CHECKPOINT_KIND='mob-independent-checkpoint',CHECKPOINT_SCHEMA=1;
+const checkpointProposals=new WeakSet();
+const exact=(value,keys)=>record(value)&&Object.keys(value).length===keys.length&&keys.every(k=>own(value,k));
+const assert=(condition,reason)=>{if(!condition)throw new TypeError(reason);};
+function assertJsonTree(value,depth=0,budget={nodes:0},stack=new Set()){
+ assert(++budget.nodes<=500000&&depth<=40,'checkpoint-json-bounds');
+ if(value===null||typeof value==='boolean')return;
+ if(typeof value==='number'){assert(Number.isFinite(value),'checkpoint-nonfinite');return;}
+ if(typeof value==='string'){assert(value.length<=100000,'checkpoint-string-bounds');return;}
+ assert(typeof value==='object'&&!stack.has(value),'checkpoint-non-json');
+ assert(Array.isArray(value)?Object.getPrototypeOf(value)===Array.prototype:[Object.prototype,null].includes(Object.getPrototypeOf(value)),'checkpoint-nonplain');
+ stack.add(value);
+ if(Array.isArray(value))assert(Object.keys(value).length===value.length,'checkpoint-array');
+ for(const [key,item] of Object.entries(value)){
+  assert(!['__proto__','constructor','prototype'].includes(key)&&key.length<=300,'checkpoint-property');
+  assertJsonTree(item,depth+1,budget,stack);
+ }
+ stack.delete(value);
+}
+function nativeEqual(value,safe,label){assert(equal(value,safe),'checkpoint-invalid-'+label);}
+const timeAt=(at,max)=>Number.isFinite(at)&&at>=0&&at<=max;
+function validatePersonalOwner(root,id,row,clock){
+ const a=savedResidentActor(root,id),raw=row.actor;
+ assert(exact(raw.needs,['hunger','energy','hygiene','fun','social','bladder'])&&
+   exact(raw.position,['x','z'])&&exact(raw.autonomy,['nextAt','enabled'])&&
+   timeAt(raw.autonomy.nextAt,1e7)&&typeof raw.event==='string'&&raw.event.length<=600,'checkpoint-personal-shape');
+ nativeEqual(raw.personality,restoreProfile(raw.personality),'personality');
+ if(row.visual.kind==='cas'){
+  const appearance=row.visual.appearance;
+  if(appearance.schema===APPEARANCE_SCHEMA)nativeEqual(appearance,restoreRecipe(appearance),'appearance');
+  else migrateLegacy(appearance); // strict legacy input, no visual conversion
+ }
+ const mind=raw.mind;
+ assert(Object.keys(mind).every(k=>['memories','emotions','wish','mood','poolRecallAt'].includes(k))&&
+   exact(mind.mood,['value','label'])&&Number.isFinite(mind.mood.value)&&mind.mood.value>=0&&mind.mood.value<=100&&
+   typeof mind.mood.label==='string'&&mind.mood.label.length<=100,'checkpoint-mind');
+ // Mood is derived from environment/work and may legitimately differ in a
+ // saved frame. Validate memory, wish, emotion and recall through native
+ // restorers on a copy; do not overwrite the actual saved mood or history.
+ const shadow=copy(a);
+ restoreMind(mind,shadow);
+ for(const key of ['memories','emotions','wish'])nativeEqual(mind[key],shadow.mind[key],'mind-'+key);
+ if(own(raw,'poolFirstSwimAt'))nativeEqual(raw.poolFirstSwimAt,restorePoolFirstSwimAt(raw,shadow),'pool-first');
+ restorePoolRecall(shadow,raw,clock.minutes);
+ nativeEqual(mind.poolRecallAt,shadow.mind.poolRecallAt,'pool-recall');
+ if(own(raw,'skills'))nativeEqual(raw.skills,restoreSkillProgress(raw.skills,HOBBY_SKILLS),'skills');
+ if(own(raw,'createdWorks'))nativeEqual(raw.createdWorks,restoreCreatedWorks(raw.createdWorks,id),'works');
+ if(own(raw,'objectOnceLedger'))nativeEqual(raw.objectOnceLedger,restoreObjectOnceLedger(raw.objectOnceLedger),'object-receipts');
+ if(own(raw,'sportsFan'))nativeEqual(raw.sportsFan,restoreSportsFan(raw.sportsFan,clock.minutes),'sports-fan');
+ if(own(raw,'hobbyHabits'))nativeEqual(raw.hobbyHabits,restoreHobbyHabits(raw.hobbyHabits,id,clock.minutes),'hobby-habits');
+ if(own(raw,'workMoodContext'))assert(Number.isInteger(raw.workMoodContext)&&Math.abs(raw.workMoodContext)<=5,'checkpoint-work-mood');
+ if(raw.workRecovery!=null)assert(exact(raw.workRecovery,['until','strain'])&&timeAt(raw.workRecovery.until,clock.minutes+180)&&
+   Number.isFinite(raw.workRecovery.strain)&&raw.workRecovery.strain>=0,'checkpoint-work-recovery');
+}
+function validateSharedOwners(root,layout,index){
+ const s=layout.shared,at=root.minutes,ids=index.ids;
+ const compare=(key,safe)=>nativeEqual(s[key],safe,key);
+ const ownerView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
+ if(own(s,'characterLibrary'))compare('characterLibrary',restoreCharacterLibrary(s.characterLibrary,ownerView));
+ if(own(s,'deletedCharacters'))compare('deletedCharacters',restoreDeletedCharacters(s.deletedCharacters,ownerView,s.characterLibrary,at));
+ if(own(s,'dormantKinship'))compare('dormantKinship',restoreDormantKinship(s.dormantKinship,null,s.characterLibrary,s.deletedCharacters,index.membership));
+ createPopulationDirectory(root);
+ const known=residentHistoryIds(root);
+ const graph=restoreSocialGraph(s.socialGraph,ids,null,{now:at,allowed:known});
+ compare('socialGraph',graph);
+ validateRetiredRomance(graph,root.deletedCharacters);
+ setHistoryOnlyPeople(graph,[...archivedResidentIds(root),...deletedResidentIds(root)]);
+ root.socialGraph=graph;
+ // Legacy relationship is retained only as historical transport. It does
+ // not create a resident or own active social progress.
+ if(own(s,'relationship'))compare('relationship',loadRelationship(s.relationship,at));
+ const c=s.calendar;
+ compare('calendar',{...restoreCalendar(c,at),...restoreEventRecords(c),
+  holidays:Array.isArray(c?.holidays)?holidayDefinitions({holidays:c.holidays}).filter(h=>c.holidays.some(saved=>saved?.id===h.id)):[],
+  reminderReceipts:restoreReminderReceipts(c?.reminderReceipts),weekendDays:restoreWeekendDays(c?.weekendDays)});
+ const construction=restoreConstructionWorld(s.world?.construction);
+ compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture)),
+  outdoors:restoreOutdoorsWorld(s.world?.outdoors,construction,at)});
+ compare('shop',restoreFurnitureShop(s.shop));
+ compare('financialHistory',restoreFinancialHistory(s.financialHistory));
+ compare('homeMarket',restoreHomeMarket(s.homeMarket));
+ compare('kitchen',restoreKitchen(s.kitchen));
+ compare('gardenRewards',restoreGardenRewards(s.gardenRewards));
+ compare('gardenRoutine',restoreGardenRoutineForHousehold(root,s.gardenRoutine));
+ const milestoneIds=Object.keys(s.gardenMilestones?.byResident||{});
+ assert(milestoneIds.every(id=>ids.includes(id)),'checkpoint-garden-owner');
+ compare('gardenMilestones',restoreGardenMilestones(s.gardenMilestones,at,milestoneIds));
+ compare('poolAutoRoutine',restorePoolRoutineForHousehold(root,s.poolAutoRoutine));
+ compare('householdBills',restoreHouseholdBills(s.householdBills,at));
+ compare('inventory',restoreInventory(s.inventory,[],ids));
+ compare('notificationHistory',restoreNotificationHistory(s.notificationHistory,at));
+ compare('sportsWorld',restoreSportsWorld(s.sportsWorld,root));
+ if(own(s,'artMarket')){
+  compare('artMarket',restoreArtMarket(s.artMarket,at,ids));
+  assert(Object.values(s.artMarket.byResident).every(r=>!r.active),'checkpoint-active-art');
+ }
+ // Career/recruitment scopes are rebound by integrated runtime below.
+}
+function restoreNativeCheckpoint(layout){
+ assertJsonTree(layout);
+ assert(exact(layout,['kind','schema','clock','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','people','shared','runtimeClockByResident']),'checkpoint-layout');
+ const index=createDetachedHouseholdIndex(layout),ids=index.activeIds,s=layout.shared;
+ assert(exact(layout.runtimeClockByResident,index.ids),'checkpoint-clocks');
+ assert(!s.socialAction&&!(s.additionalSocial&&s.phoneCalls?.active)&&
+   index.ids.every(id=>!s.careerSystem?.byResident?.[id]?.currentShift)&&
+   index.ids.every(id=>!layout.people[id].actor.activitySession&&
+     (ids.includes(id)||layout.people[id].actor.action===null)),'checkpoint-unsupported-session');
+ nativeEqual(s.actionQueues,restoreActionQueues(s.actionQueues,ids),'queues');
+ const detached=copy(layout);
+ detached.autonomyEnabled=false;
+ detached.shared.actionQueues=newActionQueues(ids);
+ detached.shared.additionalSocial=null;
+ if(detached.shared.phoneCalls)detached.shared.phoneCalls.active=null;
+ for(const id of ids)detached.people[id].actor.action=null;
+ const root=createIndependentSoloHousehold(detached);
+ for(const id of index.ids){
+  const c=layout.runtimeClockByResident[id];
+  assert(c.minutes<=root.minutes&&(!ids.includes(id)||equal(c,layout.clock)),'checkpoint-clock-scope');
+  validatePersonalOwner(root,id,layout.people[id],c);
+ }
+ validateSharedOwners(root,layout,index);
+ enableIndependentIntegratedRuntime(root,{autonomy:layout.autonomyEnabled});
+ nativeEqual(s.careerSystem,root.careerSystem,'career');
+ nativeEqual(s.recruitmentSystem,root.recruitmentSystem,'recruitment');
+ assertRecruitmentArchiveOwnership(root);
+ root.actionQueues=copy(s.actionQueues);
+ for(const id of ids)savedResidentActor(root,id).action=copy(layout.people[id].actor.action);
+ assert(validateIndependentCheckpointActions(root),'checkpoint-unsupported-action');
+ if(s.additionalSocial){
+  assert(restoreIndependentOrdinarySocial(root,copy(s.additionalSocial)),'checkpoint-unsupported-social');
+  nativeEqual(s.additionalSocial,root.additionalSocial,'social-session');
+ }
+ const phone=restorePhoneCalls(s.phoneCalls,root.minutes,residentHistoryIds(root),ids);
+ nativeEqual(s.phoneCalls,phone,'phone');
+ if(phone.active)assert([phone.active.from,phone.active.to].every(id=>phoneContactStatus(root,id).ok),'checkpoint-phone-endpoints');
+ root.phoneCalls=phone;
+ nativeEqual(s.sportsSharedWatch,restoreSportsSharedWatch(s.sportsSharedWatch,root),'sports-watch');
+ // Reuse the canonical LS/GC restore functions. Expired, unsupported or
+ // unrecognized rows lock this checkpoint rather than dropping evidence.
+ for(const [key,restore] of [['lifeAspirations',restoreLifeAspirations],['lifeBiography',restoreLifeBiography],
+  ['lifeStories',restoreLifeStories],['lifeChains',restoreLifeChains],['lifeOpportunities',restoreLifeOpportunities],
+  ['recurringTasks',restoreRecurringTasks],['familyPlans',restoreFamilyPlans]]){
+  restore(root,own(s,key)?copy(s[key]):undefined);
+  // family plans' missing field is a supported old optional state.
+  nativeEqual(s[key],root[key],key);
+ }
+ nativeEqual(layout,snapshotIndependentHousehold(root),'roundtrip');
+ return root;
+}
+/** Strict native checkpoint reader; valid means reconstructable in this
+ * isolated runtime, not that the production browser supports the format. */
+export function restoreIndependentCheckpointBytes(raw){
+ try{
+  assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
+  const envelope=JSON.parse(raw);
+  assert(exact(envelope,['kind','schema','layout'])&&envelope.kind===CHECKPOINT_KIND&&envelope.schema===CHECKPOINT_SCHEMA,'checkpoint-envelope');
+  return {ok:true,root:restoreNativeCheckpoint(envelope.layout)};
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
+}
+export function prepareIndependentCheckpointWrite(root){
+ try{
+  assert(isIndependentIntegratedHousehold(root),'checkpoint-unbranded');
+  assertJsonTree(root);
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:snapshotIndependentHousehold(root)});
+  const checked=restoreIndependentCheckpointBytes(bytes);
+  if(!checked.ok)return checked;
+  const proposal=Object.freeze({ok:true,bytes});checkpointProposals.add(proposal);
+  return proposal;
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
+}
+/** Write only the separate candidate key. Original v1 bytes and a prior valid
+ * candidate are never removed. On quota, stale source or readback failure the
+ * caller must keep its old live root. Single-key localStorage atomicity is not
+ * a cross-tab compare-and-swap; do not activate in multiple tabs. */
+export function commitIndependentCheckpoint(storage,sourceKey,key,expectedV1,expectedPrevious,proposal){
+ if(!validKeys(sourceKey,key)||typeof expectedV1!=='string'||
+   !(expectedPrevious===null||typeof expectedPrevious==='string')||!checkpointProposals.has(proposal))return fail('invalid-checkpoint-proposal');
+ try{
+  if(storage.getItem(sourceKey)!==expectedV1)return fail('stale-source');
+  if(storage.getItem(key)!==expectedPrevious)return fail('stale-checkpoint');
+  if(expectedPrevious!==null&&!restoreIndependentCheckpointBytes(expectedPrevious).ok)return fail('checkpoint-locked');
+  if(expectedPrevious!==proposal.bytes)storage.setItem(key,proposal.bytes);
+  if(storage.getItem(key)!==proposal.bytes)return fail('checkpoint-readback');
+  if(storage.getItem(sourceKey)!==expectedV1)return fail('stale-source');
+  return {ok:true,bytes:proposal.bytes};
+ }catch(e){return fail(e?.name==='QuotaExceededError'||e?.code===22||e?.code===1014?'quota':'storage-failed');}
+}
+export function readIndependentCheckpoint(storage,key){
+ try{
+  const raw=storage.getItem(key);
+  if(raw===null)return {status:'missing'};
+  const checked=restoreIndependentCheckpointBytes(raw);
+  return checked.ok?{status:'valid',root:checked.root,bytes:raw}:{status:'locked',reason:checked.reason};
+ }catch{return {status:'locked',reason:'unreadable-checkpoint'};}
 }
