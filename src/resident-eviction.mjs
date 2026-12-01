@@ -8,6 +8,7 @@ import {findResidentAdmissionPoint} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {isWalkable} from './navigation.js';
+import {requestPoolExit} from './pool-swim-runtime.js';
 import {retireRomanceForDeletion} from './romance.js';
 import {restoreGardenRoutine} from './garden-autonomy.js';
 import {restorePoolAutoRoutine} from './pool-autonomy.js';
@@ -135,6 +136,41 @@ export function proposeResidentEviction(root,id,{cancelPending=false}={}){
  }catch(e){return fail('preflight-failed');}
 }
 export const commitResidentEviction=(root,proposal,write)=>commitPopulationSave(root,proposal,write);
+
+/** First phase of an explicitly confirmed wet move-out. Only the canonical
+ * pool cancellation is requested and persisted; time is NOT advanced.
+ * The resident stays admitted until a real tick reaches dry land. Caller
+ * re-proposes eviction afterwards, never commits an outdated snapshot.
+ * Repeated requests must not reset an already planned exit route.
+ */
+export function proposeEvictionPoolExit(root,id,{confirmed=false}={}){
+ if(root?.version!==1||typeof id!=='string')return fail('invalid-root');
+ if(confirmed!==true)return fail('confirmation-required');
+ if(id==='alex'||id==='mira')return fail('legacy-migration-required');
+ try{
+  const actor=root.population?.residentsById?.[id]?.actor;
+  if(!actor||!residentIdsForSimulation(root).includes(id))return fail('not-active-resident');
+  if(actor.action?.id!=='swim')return fail('no-swim');
+  if(['exiting','recovering'].includes(actor.action.stage))return fail('pool-exit-in-progress');
+  const base=JSON.stringify(root);if(!base||base.length>8_000_000)return fail('snapshot-too-large');
+  const next=JSON.parse(base),old=loadHousehold(JSON.parse(base));
+  if(!requestPoolExit(next,id,'player'))return fail('pool-exit-failed');
+  const serialized=JSON.stringify(next),restored=loadHousehold(JSON.parse(serialized));
+  const result=restored.population?.residentsById?.[id]?.actor;
+  if(!result||!eq(result.needs,actor.needs)||!eq(result.position,actor.position)||
+    (result.action!==null&&(result.action.id!=='swim'||result.action.stage!=='exiting'||result.action.exitRequested!=='player'||
+      result.action.waterElapsed!==actor.action.waterElapsed||result.action.runId!==actor.action.runId)))
+    return fail('pool-exit-mismatch');
+  // No hidden advancement, payments, rewards or other actors' changes.
+  const before=clone(old),after=clone(restored);
+  delete before.population.residentsById[id].actor;
+  delete after.population.residentsById[id].actor;
+  if(!eq(before,after))return fail('shared-state-changed');
+  return Object.freeze({ok:true,id,base,serialized,root:restored,stage:result.action?'waiting-for-dry-exit':'ready'});
+ }catch{return fail('preflight-failed');}
+}
+export const commitEvictionPoolExit=(root,proposal,write)=>commitPopulationSave(root,proposal,write);
+
 
 /** Inverse transfer uses the existing clock and owner-specific rollover rules.
  * Archived schema1 lacks pool cooldown evidence; refuse it rather than silently
