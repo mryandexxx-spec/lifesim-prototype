@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {NEED_LABELS,needPresentation,moodTone,moodReasons,
-  moodPresentation,moodOrbitPoint} from '../src/mood-presentation.js';
+  moodPresentation,moodOrbitPoint,moodHeadOrbitPoint} from '../src/mood-presentation.js';
 import {newGame,loadGame,SAVE_KEY,NEEDS,tick} from '../src/simulation.js';
 import {newHousehold,loadHousehold,getActor} from '../src/household.js';
 import {refreshMind} from '../src/psychology.js';
@@ -93,9 +93,21 @@ test('M1 browser contracts are mobile-safe and reaction layer independent',()=>{
   assert.match(css,/prefers-reduced-motion:reduce/);
   assert.match(css,/pointer-events:none/);
   assert.match(game,/reactionBadges\.count\(\)>0/);
-  assert.match(game,/showerStates\[game\.selectedSim\]\?\.active/);
-  assert.match(game,/moodOrbitPoint\(camera\.camera\.worldToScreen/);
+  assert.match(game,/showerStates\[active\]\?\.active/);
+  assert.match(game,/moodHeadOrbitPoint\(projected,crown,camera\.camera\.viewMatrix\.transformPoint\(centre\)/);
+  assert.match(game,/app\.on\('prerender'/);
   assert.match(game,/moodView=moodPresentation\(current,game\.world\)/);
   assert.match(workflow,/npm test/);
   assert.doesNotMatch(workflow,/deploy-pages|upload-pages|pages: write/);
+});
+
+test('CAS-FIX-02 fixed pixel clearance after projection at near/far zoom',()=>{
+ for(const delta of [3,20,90]){
+  const head={x:170,y:240},crown={x:180,y:240-delta};
+  const p=moodHeadOrbitPoint(head,crown,{z:-3},390,844);
+  assert.equal(p.x,head.x);assert.ok(p.y+22<=crown.y-6);
+ }
+ assert.equal(moodHeadOrbitPoint({x:10,y:240},{y:220},{z:-3},390,844),null);
+ assert.equal(moodHeadOrbitPoint({x:170,y:240},{y:220},{z:3},390,844),null);
+ assert.equal(moodHeadOrbitPoint({x:170,y:100},{y:70},{z:-3},390,844),null);
 });
