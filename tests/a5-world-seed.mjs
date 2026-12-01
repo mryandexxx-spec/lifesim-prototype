@@ -195,4 +195,4 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   }
   motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
  }
- writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,ids,profiles,movement,maleMovement,motions}));
+ writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,admittedRoot:world,ids,profiles,movement,maleMovement,motions}));
