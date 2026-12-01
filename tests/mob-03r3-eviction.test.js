@@ -881,6 +881,7 @@ function independentFoodFixture(n){
  source.shared.world.furniture.instances.push(
   {instanceId:'shop-prep-901',prefabId:'prep',itemDefinitionId:'prep.oak',x:9.2,z:1.5,yaw:0,location:'home'},
   {instanceId:'shop-stove-902',prefabId:'stove',itemDefinitionId:'stove.copper',x:11.3,z:1.5,yaw:0,location:'home'},
+  {instanceId:'shop-sink-903',prefabId:'sink',itemDefinitionId:'sink.farm',x:13,z:1.5,yaw:0,location:'home'},
   {instanceId:'shop-diningtable-904',prefabId:'diningtable',itemDefinitionId:'diningtable.farm',x:6.8,z:-1.5,yaw:0,location:'home'},
   {instanceId:'shop-chair-905',prefabId:'chair',itemDefinitionId:'chair.loft',x:6.8,z:.75,yaw:0,location:'home'});
  return {source,ids};
@@ -927,9 +928,9 @@ test('R4 independent native cook, dine and wash: shared batch, exact portion and
  assert.equal(kitchenSummary(root.kitchen).prepared,2);
  tickIndependentSoloHousehold(root,60);assert.equal(a.action,null);assert.equal(root.kitchen.dirtyDishes,1);
  tickIndependentSoloHousehold(root,1);assert.equal(root.kitchen.dirtyDishes,1);
- const sink=furnitureActionApproach(root.world,'wash');assert.ok(sink);
+ const sink=furnitureActionApproach(root.world,'wash','shop-sink-903');assert.ok(sink);
  independentPosition(root,id,sink);
- assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'wash'}));
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'wash',targetInstanceId:'shop-sink-903'}));
  tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.id,'wash');
  for(let i=0;i<60&&a.action;i++)tickIndependentSoloHousehold(root,1);
  assert.equal(a.action,null);assert.equal(root.kitchen.dirtyDishes,0);
