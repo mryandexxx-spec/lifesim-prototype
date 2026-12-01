@@ -48,8 +48,18 @@ test('CAS garden settles native water exactly once; real shared crop and own ski
 });
 test('CAS outdoor controls use native typed commands and G2 physical bench surface',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(s.includes("scheduleCommand({type:'outdoor',instanceId:benchPicker.value},id)"));
- assert.ok(s.includes("scheduleCommand({type:'garden',instanceId:plotPicker.value,actionId:gardenPicker.value},id)"));
+ // CAS uses the same scene-targeted world offer as the original residents.
+ const menu=s.slice(s.indexOf('const openOutdoorActionMenu='),s.indexOf("$('ground-walk-action').addEventListener"));
+ const confirm=s.slice(s.indexOf('const confirmWorldOffer='),s.indexOf('const offerWorldAction='));
+ const offer=s.slice(s.indexOf('const offerWorldAction='),s.indexOf('const openPoolActionMenu='));
+ for(const fragment of ["item=>item.instanceId===target.instanceId","const id=activeHudResident(),actor=getActor(game,id)","{type:'outdoor',instanceId:feature.instanceId},feature.instanceId","gardenActionSheet(game,id,feature.instanceId)","offerWorldAction(point,sheet.name,first.label,first.command,feature.instanceId,{","choices:sheet.actions.slice(1)","plantedAt:sheet.plantedAt"])assert.ok(menu.includes(fragment),fragment);
+ const garden=readFileSync(new URL('../src/garden-presentation.js',import.meta.url),'utf8');
+ assert.ok(garden.includes("command:{type:'garden',instanceId,actionId}"));
+ for(const fragment of ["if(offer.residentId!==activeHudResident())","item=>item.instanceId===offer.instanceId","gardenView(game.world.outdoors,offer.instanceId,game.minutes)?.plantedAt!==offer.plantedAt","scheduleCommand(command,offer.residentId)"])assert.ok(confirm.includes(fragment),fragment);
+ assert.ok(offer.includes("groundWalkOffer={residentId:activeHudResident(),command,instanceId,"));
+ assert.ok(offer.includes("confirmWorldOffer(groundWalkOffer,choice.command)"));
+ assert.ok(s.includes("confirmWorldOffer(groundWalkOffer,groundWalkOffer?.command)"));
+ assert.ok(s.includes("openOutdoorActionMenu(pos,target)"));
  assert.ok(s.includes('outdoorBenchSurface(game.world,target)'));
 });
 
