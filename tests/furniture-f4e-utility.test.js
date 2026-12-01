@@ -169,7 +169,9 @@ test('F4E: Safari UI, both Meshy policies, real light and Pages bundle wired',()
   assert.match(src,/lampIsOn\(game\.world,item\.instanceId\)/);
   assert.match(src,/furnitureUseWeight\(getActor\(game,id\)\?\.action,item\.instanceId\)/);
   assert.match(src,/new pc\.Entity\('F4E mirror highlight'\)/);
-  assert.match(src,/\['sofa','seat','dining','cook','prep','wash','bed','tv','hobby','music','paint',\.\.\.UTILITY_ACTION_IDS\]/);
+  assert.match(src,/selectedFurnitureInstanceId=id&&typeof instanceId==='string'\?instanceId:null;/);
+  assert.match(src,/UTILITY_ACTION_IDS\.includes\(id\)\?META\[id\]\.description/);
+  assert.match(src,/resolveActionFurniture\(game.world,actionId,command.targetInstanceId\)/);
   assert.match(src,/item\.prefabId==='wardrobe'\?2\.52/);
   assert.match(html,/1\.2u\.17 · F4G\.2 \/ H5c \/ H5b \/ F4F\.2/);
   assert.match(html,/furniture-interactions\.js\?v=1\.2u-f4e/);

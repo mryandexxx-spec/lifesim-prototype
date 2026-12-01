@@ -3,7 +3,7 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium,webkit} from 'playwright';
 import {newHousehold,chooseResidentAction,bedDestinationFor} from '../src/household.js';
 import {arrive,SAVE_KEY} from '../src/simulation.js';
-import {hireCareer} from '../src/career-state.js';
+import {hireCareer,newCareerSystem} from '../src/career-state.js';
 import {progressCareerWork,arriveCareerPortal} from '../src/career-work.js';
 import {startWorkIncident,pendingWorkIncident} from '../src/career-incidents.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
@@ -16,6 +16,7 @@ function seedFor(mode){
  root.autonomy.enabled=false;root.otherSim.autonomy.enabled=false;
  if(mode==='mixed'){
   root.population=withPopulation({fourthAtHome:false}).population;
+  root.careerSystem=newCareerSystem(['resident_3']);
   root.careerSystem=hireCareer(root.careerSystem,'resident_3','city-services',400);
   root.careerSystem=hireCareer(root.careerSystem,'alex','editorial',400);
   root.minutes=480;root.otherSim.minutes=480;

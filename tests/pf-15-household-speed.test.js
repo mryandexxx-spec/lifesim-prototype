@@ -67,7 +67,7 @@ test('pause and mandatory modal suspend boost; optional work incident does not s
 
 import {newHousehold,chooseResidentAction,bedDestinationFor,tickHousehold,loadHousehold} from '../src/household.js';
 import {arrive} from '../src/simulation.js';
-import {hireCareer} from '../src/career-state.js';
+import {hireCareer,newCareerSystem} from '../src/career-state.js';
 import {progressCareerWork,arriveCareerPortal} from '../src/career-work.js';
 
 test('actual household clock: first natural wake exits auto speed, remaining sleeper stays asleep',()=>{
@@ -129,6 +129,7 @@ import {nextCareerShift} from '../src/career-scheduler.js';
 test('GC-FIX-01: actual two sleepers and CAS worker; leave is not a work warning',()=>{
  const root=newHousehold('2026-11-16');
  root.population=withPopulation({fourthAtHome:false}).population;
+ root.careerSystem=newCareerSystem(['resident_3']);
  root.autonomy.enabled=false;root.otherSim.autonomy.enabled=false;
  root.calendar.anchorConfirmed=true;
  root.careerSystem=hireCareer(root.careerSystem,'resident_3','city-services',400);
@@ -169,4 +170,13 @@ test('GC-FIX-01: already settled ongoing scheduled shift cannot suppress boost',
  delete contract.lastShift;
  root.careerSystem.settlementIds.push(planned.id);
  assert.equal(c.read(root),3,'settlement receipt no longer blocks');
+});
+
+test('GC-FIX-01: Safari bare and explicit PF15 imports share new module identity',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const imports=JSON.parse(html.match(/<script type="importmap">\s*([\s\S]*?)\s*<\/script>/)[1]).imports;
+ assert.equal(imports['./src/sleep-acceleration.js'],imports['./src/sleep-acceleration.js?v=pf-15']);
+ for(const path of ['sleep-acceleration','navigation','pool-topology'])
+  assert.match(imports['./src/'+path+'.js'],/cas-fix-01$/);
 });

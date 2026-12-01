@@ -46,7 +46,10 @@ test('CAS pool reserves shared lane and ladder against legacy and other new resi
 });
 test('pool UI uses actual native requests and visual frame',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(s.includes("scheduleCommand({type:'pool',poolId:poolPicker.value,actionId:'swim'},id)"));
+ assert.ok(s.includes("const command={type:'pool',poolId,actionId,...(fixtureId?{fixtureId}:{})}"));
+ assert.ok(s.includes("const residentId=activeHudResident(),actionId=kind==='board'?'jump':'swim'"));
+ assert.ok(s.includes('scheduleCommand(command,offer.residentId)'));
+ assert.ok(s.includes('poolActionStatus(game,residentId,command.poolId,'));
  assert.ok(s.includes('poolSwimVisualFrame(game.world,getActor(game,id)?.action)'));
 });
 

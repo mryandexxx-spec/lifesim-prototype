@@ -48,8 +48,11 @@ test('CAS garden settles native water exactly once; real shared crop and own ski
 });
 test('CAS outdoor controls use native typed commands and G2 physical bench surface',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(s.includes("scheduleCommand({type:'outdoor',instanceId:benchPicker.value},id)"));
- assert.ok(s.includes("scheduleCommand({type:'garden',instanceId:plotPicker.value,actionId:gardenPicker.value},id)"));
+ assert.ok(s.includes("{type:'outdoor',instanceId:feature.instanceId},feature.instanceId)"));
+ assert.ok(s.includes('gardenActionSheet(game,id,feature.instanceId)'));
+ assert.ok(s.includes('offerWorldAction(point,sheet.name,first.label,first.command,feature.instanceId'));
+ assert.ok(s.includes('scheduleCommand(command,offer.residentId)'));
+ assert.ok(s.includes('playerMayClaimGarden(game,residentId,command.instanceId,command.actionId)'));
  assert.ok(s.includes('outdoorBenchSurface(game.world,target)'));
 });
 

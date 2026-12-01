@@ -43,7 +43,8 @@ test('G2 routes native reading and TV to reserved seat, not bookcase or TV',()=>
  assert.match(s,/readingIsSeated\(action\)\?action\.readingSeatInstanceId/);
  assert.match(s,/action\.id==='tv'\?action\.watchSeatInstanceId/);
  assert.match(s,/tvScreenFrame\(residentIdsForSimulation\(game\)\.map\(id=>getActor\(game,id\)\)/);
- assert.match(s,/a5World\.update\(id,node,pose,getActor\(game,id\).*casSeatContact\(action\)/);
+ assert.match(s,/const rendered=travel\|\|pose;/);
+ assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\).*casSeatContact\(action\)/);
 });
 
 import {inventoryFor,projectGiftTransfer} from '../src/gifts-leisure.js';
