@@ -7,7 +7,7 @@ import {newHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 const engine=process.argv[2];assert.ok(['webkit','chromium'].includes(engine));
-const base='7694efee306b8d26ed2e8821a57d5ba3e98fbd01',url='http://127.0.0.1:8765/',dir='artifacts/parcel-layout-release';
+const base='7694efee306b8d26ed2e8821a57d5ba3e98fbd01',url='http://127.0.0.1:8765/',dir='artifacts/parcel-layout-release/'+engine;
 mkdirSync(dir,{recursive:true});
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const candidate=execFileSync('git',['show','HEAD:styles.css']);

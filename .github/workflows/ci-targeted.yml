@@ -1455,6 +1455,20 @@ jobs:
       - name: Parcel editor real scene and transaction checks
         if: ${{ needs.targeted.outputs.parcel_editor == 'true' }}
         run: node tests/parcel-editor-browser.mjs
+      - name: Parcel list reachability on Chromium and WebKit
+        if: ${{ needs.targeted.outputs.parcel_editor == 'true' }}
+        run: |
+          node --test tests/parcel-editor.test.js tests/parcel-journal.test.js
+          npx playwright install --with-deps webkit
+          node tests/parcel-editor-landscape-browser.mjs chromium
+          node tests/parcel-editor-landscape-browser.mjs webkit
+      - name: Archive parcel list reachability evidence
+        if: ${{ always() && needs.targeted.outputs.parcel_editor == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: parcel-list-reachability
+          path: artifacts/parcel-layout-release/
+          if-no-files-found: warn
       - name: BUILD-UX real PlayCanvas mobile screenshots
         if: ${{ always() && needs.targeted.outputs.parcel_editor == 'true' }}
         uses: actions/upload-artifact@v4
