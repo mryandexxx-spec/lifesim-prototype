@@ -24,6 +24,8 @@ import {setHouseholdAutonomy,furnitureAvailable,enableArtMarketPilot} from '../s
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS} from '../src/painting.js';
 import {artAdmissionQuote} from '../src/art-market.js';
+import {READING_ACTIVITY_ID,READING_CONTENT_ID} from '../src/hobby-reading.js';
+import {readingStage} from '../src/reading-journey.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 function fixture(){
  const initial=loadHousehold(clone(newHousehold()));
@@ -194,6 +196,7 @@ test('explicit move-out cancels real free painting practice, frees easel, preser
  assert.ok(enableArtMarketPilot(r));
  assert.ok(enqueueAction(r.actionQueues,id,{type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0],targetInstanceId:bought.instanceId,paintMode:'practice',paintExpectedPrice:0}));
  tickHousehold(r,.1);const actor=getActor(r,id);assert.equal(actor.action?.id,'paint');assert.equal(furnitureAvailable(r,'paint','alex',bought.instanceId),false);
+ assert.equal(actor.skills,undefined,'native fresh CAS actor has not yet initialized skills');
  // Admission/walking does not allocate skill progress. Reach the real easel
  // and accrue a verified partial practice interval before testing retention.
  for(let i=0;i<200&&actor.action?.phase==='walking';i++)tickHousehold(r,.25);
@@ -211,4 +214,18 @@ test('explicit cancellation refuses unresolved swim/work/meal evidence without t
   [(r,id)=>{r.careerSystem.byResident[id]={currentShift:{phase:'working'}};},'career-settlement-required'],
   [(r,id)=>{r.familyPlans={mealTracks:[{ids:[id,'alex']}]};},'family-meal-settlement-required']
  ]){const [r,id]=fixture();mutate(r,id);const before=JSON.stringify(r);assert.equal(proposeResidentEviction(r,id,{cancelPending:true}).reason,reason);assert.equal(JSON.stringify(r),before);}
+});
+
+test('native fresh CAS reader earns initial skill progress without a seeded skills object',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);const actor=getActor(r,id);
+ assert.equal(actor.skills,undefined);
+ const pose=findMarketPlacement(r.world.furniture,r.shop,'bookcase.starter');assert.ok(pose);
+ const bought=buyMarketItem(r.world.furniture,r.shop,'bookcase.starter',pose);assert.ok(bought.ok);r.world.furniture=bought.world;r.shop=bought.shop;
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,targetInstanceId:bought.instanceId}));
+ tickHousehold(r,.1);assert.equal(readingStage(actor.action),'toShelf');
+ for(let i=0;i<2000&&actor.action&&!actor.skills?.xpById?.literature;i++)tickHousehold(r,.25);
+ assert.ok(actor.skills?.xpById?.literature>0,'verified native reading initializes skill progress');
+ const skills=clone(actor.skills),session=clone(actor.activitySession);
+ assert.ok(session.awardedMinutes>0);r=loadHousehold(clone(r));
+ assert.deepEqual(getActor(r,id).skills,skills);assert.deepEqual(getActor(r,id).activitySession,session);
 });

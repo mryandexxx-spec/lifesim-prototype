@@ -43,7 +43,7 @@ import {recordAspirationArtwork} from './life-aspirations.js';
 import {recordBiographyArtwork} from './life-biography.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
-import {restoreSkillProgress,scaleSkillXP,creditActivityPractice,currentSkillLevel} from './skills-engine.js';
+import {newSkillProgress,restoreSkillProgress,scaleSkillXP,creditActivityPractice,currentSkillLevel} from './skills-engine.js';
 import {chooseReadingSeat,readingSeatId,readingStage,readingRouteId,beginReadingJourney,
   arriveReadingJourney,advanceReadingJourney,validReadingJourneyAction} from './reading-journey.js';
 import {BED_SLOT_IDS,BED_SLOTS,validBedSlot} from './bed-layout.js';
@@ -504,7 +504,9 @@ function advanceExtraPractice(root,id,actor,minutes){
   if(session.phase==='walking')session=arriveActivitySession(session,{authorized:true,resourceAvailable:true});
   if(!session)return false;
   session=advanceActivitySession(HOBBY_ACTIVITIES,session,minutes,{authorized:true,resourceAvailable:true,paused:root.paused}).session;
-  const xp=creditActivityPractice(actor.skills,HOBBY_SKILLS,HOBBY_ACTIVITIES,session,
+  // Old or newly admitted extra actors may not yet own skill progress.
+  // Initialize only for verified actual use, with the native XP watermark.
+  const xp=creditActivityPractice(actor.skills??newSkillProgress(),HOBBY_SKILLS,HOBBY_ACTIVITIES,session,
     {authorized:true,resourceAvailable:true,content:HOBBY_CONTENT});
   if(xp){actor.skills=xp.progress;session=xp.session;}
   actor.activitySession=session;return true;
@@ -559,7 +561,9 @@ function advanceExtraReading(root,id,actor,minutes){
   if(session.phase==='walking')session=arriveActivitySession(session,{authorized:true,resourceAvailable:true});
   if(!session)return;
   session=advanceActivitySession(HOBBY_ACTIVITIES,session,minutes,{authorized:true,resourceAvailable:true,paused:root.paused}).session;
-  const xp=creditActivityPractice(actor.skills,HOBBY_SKILLS,HOBBY_ACTIVITIES,session,
+  // Old or newly admitted extra actors may not yet own skill progress.
+  // Initialize only for verified actual use, with the native XP watermark.
+  const xp=creditActivityPractice(actor.skills??newSkillProgress(),HOBBY_SKILLS,HOBBY_ACTIVITIES,session,
     {authorized:true,resourceAvailable:true,content:HOBBY_CONTENT});
   if(xp){actor.skills=xp.progress;session=xp.session;}
   actor.activitySession=session;return true;
