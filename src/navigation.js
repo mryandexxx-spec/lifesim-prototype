@@ -2,7 +2,7 @@
 import {FRIDGE_LAYOUT} from './fridge-interaction.js';
 import {BUILD_LOT,constructionContains,constructionWallAt} from './construction.js';
 import {insideLot,legacyLotWallAt,OUTDOORS_SCHEMA} from './lot-surface.js';
-import {poolWaterNear} from './pool-topology.js';
+import {poolWaterNear,poolWaterAlongSegment} from './pool-topology.js';
 import {outdoorFeatureObstacles} from './outdoor-catalog.js';
 import {newFurnitureWorld,furnitureObstacles} from './furniture-catalog.js';
 // F4D: eastward extension exactly doubles navigable floor area; old positions stay fixed.
@@ -79,7 +79,8 @@ export function isClearLine(from,to,layout=null){
   if (!isWalkable(from.x, from.z,layout) || !isWalkable(to.x, to.z,layout)) return false;
   if(obstaclesFor(layout).some(rect=>segmentHitsObstacle(from,to,rect)))return false;
   if(layout?.outdoors?.schema===OUTDOORS_SCHEMA&&layout?.construction?.schema===1&&
-    outdoorFeatureObstacles(layout).some(rect=>segmentHitsObstacle(from,to,rect)))return false;
+    (poolWaterAlongSegment(layout.outdoors,from,to,ACTOR_RADIUS)||
+      outdoorFeatureObstacles(layout).some(rect=>segmentHitsObstacle(from,to,rect))))return false;
   const dist = Math.hypot(to.x-from.x, to.z-from.z);
   const samples = Math.max(1, Math.ceil(dist / 0.075));
   for (let s = 1; s < samples; s++) {
