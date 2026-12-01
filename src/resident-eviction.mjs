@@ -113,9 +113,11 @@ export function proposeResidentReadmission(root,id){
   next.population=restorePopulation(population);next.characterLibrary=restoreCharacterLibrary(lib,next.population);
   for(const [key,path] of rows){
    const value=archive.rows[key];if(value===null)continue;
-   // Optional biography can be absent while the person is away.
-   if(path[0]==='lifeBiography'&&!next.lifeBiography)next.lifeBiography={schema:1,byResident:{},household:{}};
-   const map=mapAt(next,path);if(!map)return fail('missing-owner-store');
+   // Native loaders omit empty optional personal stores. Recreate only the
+   // canonical container, never a new goal/fact or an unknown owner store.
+   if(path[0]==='lifeBiography'&&!own(next,'lifeBiography'))next.lifeBiography={schema:1,byResident:{},household:{}};
+   if(path[0]==='lifeAspirations'&&!own(next,'lifeAspirations'))next.lifeAspirations={schema:1,byResident:{}};
+   const map=mapAt(next,path);if(!map)return {...fail('missing-owner-store'),owner:key};
    map[id]=clone(value);
   }
   // Employment ID and receipts must not alias another person's contract.
@@ -134,7 +136,7 @@ export function proposeResidentReadmission(root,id){
    if(value===null){
     if(['gardenRoutine','poolRoutine','recurringTasks','aspiration'].includes(key))return fail('incomplete-archive');
     if(actual!==undefined&&actual!==null&&!eq(actual,[])&&!eq(actual,{})&&actual!==0)return fail('owner-restore-mismatch');
-   }else if(!eq(actual,value))return fail('owner-restore-mismatch');
+   }else if(!eq(actual,value))return {...fail('owner-restore-mismatch'),owner:key};
   }
   if(restored.actionQueues?.byResident?.[id]?.length!==0||restored.actionQueues?.blockedByResident?.[id]?.length!==0)return fail('queue-restore-mismatch');
   if(!eq(withoutTarget(old,id,paths),withoutTarget(restored,id,paths)))return fail('shared-state-changed');

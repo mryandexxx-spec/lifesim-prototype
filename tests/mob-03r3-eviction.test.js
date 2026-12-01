@@ -10,6 +10,7 @@ import {createProfile} from '../src/trait-catalog.js';
 import {applySocialEvent} from '../src/social-graph.js';
 import {reputationContext} from '../src/reputation.js';
 import {hireCareer} from '../src/career-state.js';
+import {calendarAt} from '../src/calendar-core.js';
 import {enqueueAction} from '../src/action-queue.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 function fixture(){
@@ -59,6 +60,7 @@ test('native inverse transfer: same ID, actor and owner history, separate family
  r.careerSystem=hireCareer(r.careerSystem,id,'city-services',r.minutes);
  r.careerSystem.byResident[id].performance=73;
  r.careerSystem.portableLeave[id]=2;
+ r.lifeBiography={schema:1,byResident:{[id]:{hire:{at:r.minutes,date:calendarAt(r.calendar,r.minutes).iso,proof:'hire:'+r.careerSystem.byResident[id].employmentId,context:'city-services',detail:null}}},household:{}};
  r.phoneCalls={schema:1,nextId:2,active:null,lastCompletedAt:r.minutes,receipts:[{id:1,at:r.minutes,from:id,to:'alex'}]};
  assert.ok(applySocialEvent(r.socialGraph,{actorId:id,targetId:'alex',type:'gift.accepted',at:r.minutes}));
  // Normalize all native owners once so the evidence is the same shape as persisted saves.
@@ -67,7 +69,9 @@ test('native inverse transfer: same ID, actor and owner history, separate family
  for(let i=0;i<2;i++){
   const out=proposeResidentEviction(r,id);assert.ok(out.ok,out.reason);
   const dormant=loadHousehold(JSON.parse(out.serialized)),bytes=JSON.stringify(dormant);
-  const back=proposeResidentReadmission(dormant,id);assert.ok(back.ok,back.reason);
+  assert.equal(Object.hasOwn(dormant,'lifeAspirations'),false,'native loader omits the last archived aspiration');
+  assert.equal(Object.hasOwn(dormant,'lifeBiography'),false,'native loader omits the last archived biography');
+  const back=proposeResidentReadmission(dormant,id);assert.ok(back.ok,[back.reason,back.owner].filter(Boolean).join(': '));
   assert.equal(JSON.stringify(dormant),bytes);
   let writes=0;assert.equal(commitResidentReadmission(dormant,back,()=>{writes++;return false;}).reason,'storage-failed');
   assert.equal(writes,1);assert.equal(JSON.stringify(dormant),bytes);
