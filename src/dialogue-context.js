@@ -1,3 +1,4 @@
+import {parseReputationAct} from './reputation.js';
 /** LS06C1: declarative original utterances; no state writes, network or new rewards.
  * Rules are selected on the actual live pair, not when a command is queued.
  * Static IDs preserve what was said even if the source event later expires.
@@ -149,7 +150,7 @@ export const CONTEXT_DIALOGUE_ACTS=Object.freeze(Object.fromEntries(authored.map
     !r.semantic.startsWith(r.topic+'.'))throw Error('Invalid contextual dialogue rule: '+r.id);
  return [r.id,Object.freeze({...base,...r})];
 })));
-export function dialogueSemanticId(id){return owns(CONTEXT_DIALOGUE_ACTS,id)?CONTEXT_DIALOGUE_ACTS[id].semantic:id;}
+export function dialogueSemanticId(id){return parseReputationAct(id)?'gossip.share':owns(CONTEXT_DIALOGUE_ACTS,id)?CONTEXT_DIALOGUE_ACTS[id].semantic:id;}
 const admissible=(r,f,previous)=>Boolean(f?.[r.when]&&
  (r.when==='previous-refused'||previous?.accepted!==false)&&
  (!r.branch||r.branch==='any'||(previous&&(r.branch==='accepted')===previous.accepted)));

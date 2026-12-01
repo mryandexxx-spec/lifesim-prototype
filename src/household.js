@@ -32,6 +32,7 @@ import {settleReadyMealDeliveries} from './ready-food.js';
 import {settlePantryDeliveries} from './kitchen-market.js';
 import {newHomeMarket,restoreHomeMarket,settleHomeDeliveries} from './marketplace-home.js';
 import {newNotificationHistory,restoreNotificationHistory} from './notification-history.js';
+import {residentHistoryIds} from './resident-history-ids.js';
 import {newPhoneCalls,restorePhoneCalls,progressPhoneCalls} from './phone-calls.js';
 import {newSportsWorld,restoreSportsWorld,advanceSportsWorld,sportsFixtures} from './sports-league.js';
 import {newSportsFan,restoreSportsFan,readSportsNews} from './sports-fandom.js';
@@ -46,7 +47,7 @@ import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
   tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
-  dispatchAddressedSocial,startFamilyAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
+  dispatchAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
 import {DEMO_PROFILES,preferenceAffinity} from './trait-catalog.js';
 import {nextCareerShift} from './career-scheduler.js';
@@ -438,7 +439,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
     });
   }
   root.phoneCalls=restorePhoneCalls(raw.phoneCalls,root.minutes,
-    ['alex','mira',...Object.keys(root.population?.residentsById||{})],residentIdsForSimulation(root));
+    residentHistoryIds(root),residentIdsForSimulation(root));
   root.notificationHistory=restoreNotificationHistory(raw.notificationHistory,root.minutes);
   root.relationship=loadRelationship(raw.relationship,root.minutes,{
     alex:root.mind.memories,mira:mira.mind.memories
@@ -1445,7 +1446,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   other.minutes=root.minutes;
   tickAdditionalResidents(root,minutes,residentMealSequence,residentOptionalDomainOrder,familyMealSamples);
   settleFamilyMeals(root,familyMealSamples,familyMealStart,root.minutes);
-  if(!dispatchAddressedSocial(root))startFamilyAddressedSocial(root);
+  if(!dispatchAddressedSocial(root)&&!startFamilyAddressedSocial(root))startDiscretionaryAddressedSocial(root);
   tickAddressedSocial(root,minutes);
   for(const id of HOUSEHOLD_IDS)if(residentAwayAtWork(root,id))
     refreshMind(getActor(root,id),root.world);

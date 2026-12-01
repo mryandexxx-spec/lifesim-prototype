@@ -175,6 +175,8 @@ const ARCHIVE_ROWS=Object.freeze({
   artMarket:['artMarket','byResident'],
   recurringTasks:['recurringTasks','byResident']
 });
+const ARCHIVE_ROWS_V2=Object.freeze({...ARCHIVE_ROWS,poolRoutine:['poolAutoRoutine','byResident']});
+export const dormantOwnerPaths=schema=>Object.freeze(Object.values(schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS).map(p=>Object.freeze([...p])));
 const exactKeys=(v,ks)=>isRecord(v)&&Object.keys(v).length===ks.length&&ks.every(k=>own(v,k));
 const copyJson=v=>JSON.parse(JSON.stringify(v));
 function ownerRow(root,path,id){
@@ -182,9 +184,9 @@ function ownerRow(root,path,id){
   return map&&own(map,id)?copyJson(map[id]):null;
 }
 export function restoreDormantLife(raw,profile){
-  if(!exactKeys(raw,['schema','evictedAt','actor','membership','rows'])||raw.schema!==1||
+  if(!exactKeys(raw,['schema','evictedAt','actor','membership','rows'])||![1,2].includes(raw.schema)||
     !Number.isFinite(raw.evictedAt)||raw.evictedAt<0||raw.evictedAt>10000000||
-    !profile||!EXTRA_ID.test(profile.id)||!exactKeys(raw.rows,Object.keys(ARCHIVE_ROWS)))
+    !profile||!EXTRA_ID.test(profile.id)||!exactKeys(raw.rows,Object.keys(raw.schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS)))
     invalid('dormant life schema');
   assertJson(raw);
   validateResident(profile.id,{id:profile.id,identity:profile.identity,appearance:profile.appearance,actor:raw.actor});
@@ -193,6 +195,12 @@ export function restoreDormantLife(raw,profile){
     invalid('dormant actor identity or live action');
   try{createResidentMembership(['alex','mira',profile.id],{alex:raw.membership,mira:raw.membership,[profile.id]:raw.membership},[]);}catch{invalid('dormant membership');}
   const rows=raw.rows;
+  if(raw.schema===2&&rows.poolRoutine!==null){
+    const p=rows.poolRoutine;
+    if(!exactKeys(p,['lastSlot','lastStart','count'])||!Number.isSafeInteger(p.lastSlot)||p.lastSlot< -1||
+      p.lastSlot>Math.floor(raw.evictedAt/180)||(p.lastStart!==null&&(!Number.isFinite(p.lastStart)||p.lastStart<0||p.lastStart>raw.evictedAt))||
+      !Number.isSafeInteger(p.count)||p.count<0||p.count>1)invalid('dormant pool routine');
+  }
   if(!exactKeys(raw.membership,['familyId','dwellingId'])||!isRecord(rows.aspiration)||rows.aspiration.definitionId!==profile.aspirationId||
     (rows.careerContract!==null&&(!isRecord(rows.careerContract)||rows.careerContract.residentId!==profile.id||
      rows.careerContract.currentShift!=null))||
@@ -210,9 +218,9 @@ export function captureDormantLife(root,id){
   if(root?.version!==1||!EXTRA_ID.test(id)||!own(root.population?.residentsById||{},id))
     invalid('dormant source resident');
   const entry=root.population.residentsById[id],actor=entry.actor,rows=Object.fromEntries(
-    Object.entries(ARCHIVE_ROWS).map(([k,path])=>[k,ownerRow(root,path,id)]));
+    Object.entries(ARCHIVE_ROWS_V2).map(([k,path])=>[k,ownerRow(root,path,id)]));
   const profile={id,identity:copyJson(entry.identity),personality:copyJson(actor.personality),
     appearance:copyJson(entry.appearance),aspirationId:rows.aspiration?.definitionId};
-  return {...profile,lifeArchive:restoreDormantLife({schema:1,evictedAt:root.minutes,
+  return {...profile,lifeArchive:restoreDormantLife({schema:2,evictedAt:root.minutes,
     actor:copyJson(actor),membership:copyJson(root.population.linksByResident[id]),rows},profile)};
 }

@@ -85,7 +85,7 @@ test('MOB03 archive rejects live actions, malformed versions, mismatched persona
  let root=loadHousehold(clone(newHousehold())),id;[root,id]=add(root,1);
  root=proposeResidentAdmission(root,id).root;
  const profile=captureDormantLife(root,id);
- for(const edit of [v=>v.schema=2,v=>v.actor.minutes=v.evictedAt+1,v=>v.actor.needs.energy=101,
+ for(const edit of [v=>v.schema=99,v=>v.actor.minutes=v.evictedAt+1,v=>v.actor.needs.energy=101,
   v=>v.actor.personality.traitIds=[],v=>v.rows.aspiration.definitionId='creative',
   v=>v.rows.careerContract={residentId:'resident_99'},v=>delete v.rows.biography,
   v=>v.actor.action={id:'bed',phase:'using',elapsed:0,automatic:false},v=>v.rows.artMarket={active:{sessionId:'a'}}]){

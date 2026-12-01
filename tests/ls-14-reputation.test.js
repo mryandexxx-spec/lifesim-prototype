@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {newSocialGraph,applySocialEvent,getPair,restoreSocialGraph} from '../src/social-graph.js';
+import {recordReputationReceipt,reputationContext,reputationEvidence,REPUTATION_TTL,REPUTATION_HALF_LIFE,REPUTATION_GLOBAL_LIMIT,REPUTATION_VIEWER_LIMIT} from '../src/reputation.js';
+import {newHousehold,loadHousehold} from '../src/household.js';
+import {reconcileAdditionalSocialGraph} from '../src/resident-social-runtime.js';
+import {newGame,SAVE_KEY} from '../src/simulation.js';
+const ids=['alex','mira','resident_3','resident_4'],clone=x=>JSON.parse(JSON.stringify(x));
+const issue=(g,a,b,type,at)=>{const r=applySocialEvent(g,{actorId:a,targetId:b,type,at});assert.ok(r,type);return r;};
+test('LS14C1 only real completed allowlisted receipts, directional/private, unknown not negative',()=>{
+ const g=newSocialGraph(ids),a='alex',b='mira',now=480;
+ assert.equal(reputationContext(g,b,a,now).known,false);
+ const r=issue(g,a,b,'gift.accepted',now);
+ assert.equal(reputationEvidence(g,b,a,now).length,1);assert.equal(reputationEvidence(g,b,a,now)[0].origin,r.seq);
+ assert.equal(reputationEvidence(g,a,b,now).length,0);assert.equal(reputationEvidence(g,ids[2],a,now).length,0);
+ assert.equal(recordReputationReceipt(g,r),false);assert.equal(recordReputationReceipt(g,{...r,seq:9999}),false);
+ for(const type of ['gift.refused','leisure.refused','conversation.argue','friend.confide','friend.confide.refused','talk'])issue(g,a,b,type,now);
+ assert.equal(reputationEvidence(g,b,a,now).length,1);
+ issue(g,a,b,'gift.accepted',now+10);assert.equal(reputationEvidence(g,b,a,now+10).length,1);
+ issue(g,a,b,'argue',now+20);
+ assert.equal(reputationContext(g,b,a,now+20).dimensions.conduct.weight,-1);
+ const before=JSON.stringify(g);reputationContext(g,b,a,now+20);assert.equal(JSON.stringify(g),before);
+});
+test('LS14C1 bounded native ring eviction, old v1, expiry and malformed restore',()=>{
+ const g=newSocialGraph(ids),a=ids[0],b=ids[1],at=480;
+ const r=issue(g,a,b,'gift.accepted',at);
+ for(let i=0;i<40;i++)issue(g,a,b,'talk',at+i+1);
+ assert.ok(!getPair(g,a,b).events.some(e=>e.seq===r.seq));
+ const saved=clone(g),restored=restoreSocialGraph(saved,ids,null,{now:at+40});
+ assert.deepEqual(reputationEvidence(restored,b,a,at+40),reputationEvidence(g,b,a,at+40));
+ assert.equal(reputationContext(restored,b,a,at+REPUTATION_HALF_LIFE).dimensions.consideration.weight,.5);
+ assert.equal(reputationContext(restored,b,a,at+REPUTATION_TTL).known,false);
+ const old=clone(saved);delete old.reputation;assert.equal(restoreSocialGraph(old,ids).reputation,undefined);
+ const bad=clone(saved),k=JSON.stringify([b,a]);bad.reputation.byPair[k]=[[g.nextSeq,at,'gift.accepted'],[r.seq,at+999,'gift.accepted'],[r.seq,at,'gift.refused']];
+ assert.equal(restoreSocialGraph(bad,ids,null,{now:at+40}).reputation,undefined);
+ const filtered=restoreSocialGraph(saved,ids,null,{now:at+40,allowed:['alex','resident_3']});assert.equal(filtered.reputation,undefined);
+});
+test('LS14C1 real household v1 save and population reconciliation preserve admitted and dormant identities, remove absent identity',()=>{
+ let root=newHousehold();const extra=id=>({id,identity:{firstName:id,lastName:'Test',lifeStage:'adult'},actor:newGame()});
+ root.population={schema:1,nextResidentSerial:5,residentsById:{resident_3:extra('resident_3'),resident_4:extra('resident_4')},linksByResident:Object.fromEntries(ids.map((id,i)=>[id,{familyId:'family_'+(i+1),dwellingId:'dwelling_1'}])),kinship:[]};
+ root=loadHousehold(clone(root));issue(root.socialGraph,'resident_3','resident_4','gift.accepted',root.minutes);
+ root=loadHousehold(clone(root));assert.equal(root.version,1);assert.equal(SAVE_KEY,'lifesim.room01.v1');
+ assert.equal(reputationContext(root.socialGraph,'resident_4','resident_3',root.minutes).known,true);
+ delete root.population.residentsById.resident_3;delete root.population.linksByResident.resident_3;
+ reconcileAdditionalSocialGraph(root);assert.equal(root.socialGraph.reputation,undefined);
+});
+test('LS14C1 stress 512 identities and sparse bounded per-viewer storage',()=>{
+ const people=Array.from({length:512},(_,i)=>'person_'+i),g=newSocialGraph(people);
+ for(let i=1;i<512;i++)issue(g,people[i],people[0],'gift.accepted',480);
+ let count=Object.values(g.reputation.byPair).reduce((n,r)=>n+r.length,0);
+ assert.ok(count<=REPUTATION_VIEWER_LIMIT);assert.ok(count<=REPUTATION_GLOBAL_LIMIT);
+ assert.equal(reputationEvidence(g,people[1],people[2],480).length,0);
+});

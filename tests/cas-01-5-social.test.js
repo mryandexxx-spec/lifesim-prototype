@@ -316,7 +316,13 @@ test('A5F3E canonical picker blocks closed boundaries and invalid targets; both 
  assert.equal(queueAddressedSocial(root,a,b,'romance.date'),null);
  assert.deepEqual(addressedBranchChoices(root,a,'ghost'),[]);
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(source.includes('appendAddressedBranchPicker(actions,id,peers,peer)'));
+ // CAS no longer owns a duplicate always-open action picker. The common
+ // relationship card rechecks the exact selected target before dispatch.
+ const card=source.slice(source.indexOf('function renderRelationshipCard('),source.indexOf('function showSocialCategory('));
+ assert.match(card,/const target=relationshipPeer,legacy=HOUSEHOLD_IDS.includes\(id\)&&HOUSEHOLD_IDS.includes\(target\)/);
+ assert.ok(card.includes('addressedBranchChoices(game,id,target)'));
+ assert.ok(card.includes('if(!live.some(x=>x.id===request.actionId&&x.enabled))return false;'));
+ assert.ok(card.includes('queueAddressedSocial(game,id,target,request.actionId)'));
  assert.ok(source.includes('appendAddressedBranchPicker(options,game.selectedSim,addressedSocialPeers'));
 });
 
@@ -361,7 +367,12 @@ test('A5F3E shared games run full native leisure duration and one receipt',()=>{
 });
 test('A5F3E legacy and CAS shared UI use actual addressed recipient',()=>{
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(source.includes('appendAddressedSharedPicker(actions,id,peers,peer)'));
+ const card=source.slice(source.indexOf('function renderRelationshipCard('),source.indexOf('function showSocialCategory('));
+ assert.ok(card.includes('relationshipPeer!==target'));
+ assert.ok(card.includes('queueAddressedShared(game,id,target,request.mode,request.choiceId,request.targetInstanceId)'));
+ assert.ok(card.includes('if(legacy)return scheduleCommand({targetId:target,...request},id)'));
+ assert.ok(card.includes('for(const item of gifts)add('));
+ assert.ok(card.includes('for(const targetInstanceId of stations[choiceId])add('));
  assert.ok(source.includes('appendAddressedSharedPicker(options,game.selectedSim,addressedSocialPeers'));
 });
 
