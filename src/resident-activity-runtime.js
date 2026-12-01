@@ -3,7 +3,7 @@ import {advanceSportsWorld,sportsFixtures} from './sports-league.js';
 import {readSportsNews} from './sports-fandom.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
-import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial} from './resident-social-runtime.js';
+import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
@@ -1434,8 +1434,32 @@ export function enableIndependentIntegratedRuntime(root,{autonomy=false}={}){
  setIndependentCareAutonomy(root,autonomy);
  return true;
 }
-export function tickIndependentSoloHousehold(root,minutes){
+/** Shared game controls, never a personal root alias. Active actors mirror
+ * the control flags immediately (including a paused save before the next
+ * frame); inactive clocks, intentions and needs are not rewritten. */
+export function setIndependentHouseholdControls(root,controls){
+ if(!isIndependentIntegratedHousehold(root)||!controls||typeof controls!=='object'||
+   Object.keys(controls).some(k=>!['paused','speed','autonomy'].includes(k))||
+   (Object.hasOwn(controls,'paused')&&typeof controls.paused!=='boolean')||
+   (Object.hasOwn(controls,'speed')&&(!Number.isFinite(controls.speed)||controls.speed<=0))||
+   (Object.hasOwn(controls,'autonomy')&&typeof controls.autonomy!=='boolean'))return false;
+ if(Object.hasOwn(controls,'paused'))root.paused=controls.paused;
+ if(Object.hasOwn(controls,'speed'))root.speed=controls.speed;
+ if(Object.hasOwn(controls,'autonomy'))setIndependentCareAutonomy(root,controls.autonomy);
+ for(const id of nativeSoloIds(root)){
+  const a=savedAdditionalActor(root,id);
+  a.paused=root.paused;a.speed=root.speed;a.autonomy.enabled=root.autonomy.enabled;
+  if(controls.autonomy===false&&a.action?.automatic){
+   if(a.action.id==='swim'){if(!a.action.exitRequested)requestPoolExit(root,id,'autonomy-disabled');}
+   else cancelAdditionalResidentAction(root,id);
+  }
+ }
+ if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
+ return true;
+}
+export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
+ if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
  if(root.paused||dialogueNeedsDecision(root)||!Number.isFinite(minutes)||minutes<=0)return false;
  const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root);
  if(career&&!independentCareerScopeMatches(root))throw new Error('Unsupported independent career scope');
@@ -1463,10 +1487,10 @@ export function tickIndependentSoloHousehold(root,minutes){
    const a=savedAdditionalActor(root,id),act=a?.action,goal=act?.id==='tv'&&furnitureActionApproach(root.world,act.watchSeatInstanceId?'sofa':'tv',act.watchSeatInstanceId||act.targetInstanceId);
    return [id,goal&&act.phase==='using'&&!act.tvTalk&&peerPresent(root,id)&&distance(a.position,goal)<=.4?Math.max(0,ACTIONS.tv.duration-act.elapsed):0];
  })):null;
+ const events=[];
  if(career){
   progressWorkNeeds(root,before,before+minutes);
-  progressCareerWork(root,before,before+minutes);
-  progressCareerRecruitment(root,before,before+minutes);
+  events.push(...progressCareerWork(root,before,before+minutes),...progressCareerRecruitment(root,before,before+minutes));
  }
  beginHouseholdStockTime(root);
  root.minutes+=minutes;
@@ -1477,7 +1501,7 @@ export function tickIndependentSoloHousehold(root,minutes){
  if(integrated){
    settleFamilyMeals(root,meals,before,root.minutes);
    reconcileFamilySocial(root);
-   progressPhoneCalls(root,root.minutes);
+   events.push(...progressPhoneCalls(root,root.minutes));
    const completed=advanceSportsWorld(root);
    if(completed.length){const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
     for(const matchId of completed){const match=fixtures.get(matchId);if(!match)continue;
@@ -1490,7 +1514,8 @@ export function tickIndependentSoloHousehold(root,minutes){
    if(root.autonomy.enabled&&!root.additionalSocial&&!startFamilyAddressedSocial(root))startDiscretionaryAddressedSocial(root);
  }
  if(career)applyWorkMoodContext(root,{additional:true});
- settleHouseholdBillTime(root,before);
+ events.push(...settleHouseholdBillTime(root,before));
+ if(eventSink)eventSink.push(...events);
  return true;
 }
 

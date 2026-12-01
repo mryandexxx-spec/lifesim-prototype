@@ -45,7 +45,7 @@ import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-libr
 import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {residentIdsForSimulation,savedAdditionalActor,extraReservesFurniture,
-  tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan} from './resident-activity-runtime.js';
+  tickAdditionalResidents,optionalResidentHobbyEligible,occupiedDiningSeats,additionalDiningPlan,tickIndependentSoloHousehold,setIndependentHouseholdControls} from './resident-activity-runtime.js';
 import {reconcileAdditionalSocialGraph,restoreAddressedSocial,
   dispatchAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,tickAddressedSocial,additionalSocialEngaged,
   cancelAddressedSocial} from './resident-social-runtime.js';
@@ -930,6 +930,9 @@ export function preemptAutomaticForManual(root,residentId){
 }
 
 export function setHouseholdAutonomy(root,enabled) {
+  if(isIndependentIntegratedHousehold(root)){
+    setIndependentHouseholdControls(root,{autonomy:enabled===true});return root.autonomy.enabled;
+  }
   setAutonomyEnabled(root,enabled);
   if (root.otherSim) setAutonomyEnabled(root.otherSim,enabled);
   for(const id of residentIdsForSimulation(root).slice(2)){
@@ -1044,6 +1047,15 @@ function advancePainting(root,id,minutes){
     {authorized:true,resourceAvailable:true,content:HOBBY_CONTENT});
   if(xp){actor.skills=xp.progress;session=xp.session;}
   actor.activitySession=session;
+}
+/** Runtime-facing common clock/event seam. Legacy remains the production
+ * executor. The independent executor requires an explicitly integrated root;
+ * a plain parsed layout or an incomplete candidate cannot enter this path. */
+export function advanceHouseholdRuntime(root,minutes,automaticMealReceipts=null){
+ if(isIndependentIntegratedHousehold(root)){
+  const events=[];tickIndependentSoloHousehold(root,minutes,events);return events;
+ }
+ return tickHousehold(root,minutes,automaticMealReceipts);
 }
 /** A single time step, applied to both actors without doubling the household clock. */
 // Optional ephemeral receipt sink for the scene; never serialized or used to admit an action.

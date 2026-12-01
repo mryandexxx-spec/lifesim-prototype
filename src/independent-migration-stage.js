@@ -199,7 +199,7 @@ export function prepareIndependentLiveRuntimeFromV1(raw){
  * data, generates a household, replays a transaction or activates the browser.
  * The current bounded live-action/session gate remains explicit. */
 const CHECKPOINT_KIND='mob-independent-checkpoint',CHECKPOINT_SCHEMA=1;
-const checkpointProposals=new WeakSet();
+const checkpointProposals=new WeakMap(),checkpointLineage=new WeakMap();
 const exact=(value,keys)=>record(value)&&Object.keys(value).length===keys.length&&keys.every(k=>own(value,k));
 const assert=(condition,reason)=>{if(!condition)throw new TypeError(reason);};
 function assertJsonTree(value,depth=0,budget={nodes:0},stack=new Set()){
@@ -364,32 +364,62 @@ export function prepareIndependentCheckpointWrite(root){
   const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:snapshotIndependentHousehold(root)});
   const checked=restoreIndependentCheckpointBytes(bytes);
   if(!checked.ok)return checked;
-  const proposal=Object.freeze({ok:true,bytes});checkpointProposals.add(proposal);
+  const proposal=Object.freeze({ok:true,bytes});
+  checkpointProposals.set(proposal,{root,lineage:checkpointLineage.get(root)??null});
   return proposal;
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
+}
+/** First stage must derive from the actual original v1 bytes, not an
+ * arbitrary independent test root. This initial strict gate accepts only
+ * canonical v1 source: legacy normalization and broader live sessions are
+ * separate migration qualifications, never implicit repairs. */
+export function prepareIndependentCheckpointMigration(raw){
+ try{
+  const layout=validatedLayout(raw);
+  if(!equal(JSON.parse(raw),reassembleLoadedV1Household(layout)))return fail('checkpoint-v1-normalization-required');
+  const prepared=prepareIndependentLiveRuntimeFromV1(raw);
+  if(!prepared.ok)return prepared;
+  checkpointLineage.set(prepared.root,{source:raw,previous:null});
+  const proposal=prepareIndependentCheckpointWrite(prepared.root);
+  return proposal.ok?{ok:true,root:prepared.root,proposal}:proposal;
+ }catch{return fail('checkpoint-v1-unqualified');}
 }
 /** Write only the separate candidate key. Original v1 bytes and a prior valid
  * candidate are never removed. On quota, stale source or readback failure the
  * caller must keep its old live root. Single-key localStorage atomicity is not
  * a cross-tab compare-and-swap; do not activate in multiple tabs. */
 export function commitIndependentCheckpoint(storage,sourceKey,key,expectedV1,expectedPrevious,proposal){
+ const meta=checkpointProposals.get(proposal);
  if(!validKeys(sourceKey,key)||typeof expectedV1!=='string'||
-   !(expectedPrevious===null||typeof expectedPrevious==='string')||!checkpointProposals.has(proposal))return fail('invalid-checkpoint-proposal');
+   !(expectedPrevious===null||typeof expectedPrevious==='string')||!meta?.lineage||
+   meta.lineage.source!==expectedV1||meta.lineage.previous!==expectedPrevious||
+   checkpointLineage.get(meta.root)!==meta.lineage)return fail('invalid-checkpoint-proposal');
  try{
+  assertJsonTree(meta.root);
+  const current=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:snapshotIndependentHousehold(meta.root)});
+  if(current!==proposal.bytes)return fail('stale-runtime');
   if(storage.getItem(sourceKey)!==expectedV1)return fail('stale-source');
   if(storage.getItem(key)!==expectedPrevious)return fail('stale-checkpoint');
   if(expectedPrevious!==null&&!restoreIndependentCheckpointBytes(expectedPrevious).ok)return fail('checkpoint-locked');
   if(expectedPrevious!==proposal.bytes)storage.setItem(key,proposal.bytes);
   if(storage.getItem(key)!==proposal.bytes)return fail('checkpoint-readback');
   if(storage.getItem(sourceKey)!==expectedV1)return fail('stale-source');
+  checkpointLineage.set(meta.root,{source:expectedV1,previous:proposal.bytes});
   return {ok:true,bytes:proposal.bytes};
  }catch(e){return fail(e?.name==='QuotaExceededError'||e?.code===22||e?.code===1014?'quota':'storage-failed');}
 }
-export function readIndependentCheckpoint(storage,key){
+/** Continuation requires the independently retained original v1 bytes.
+ * This is not a startup selector or an automatic fallback to an old save. */
+export function readIndependentCheckpoint(storage,sourceKey,key,expectedV1){
+ if(!validKeys(sourceKey,key)||typeof expectedV1!=='string')return {status:'locked',reason:'invalid-source'};
  try{
+  if(!inspectV1Save(JSON.parse(expectedV1)).ok||storage.getItem(sourceKey)!==expectedV1)return {status:'locked',reason:'stale-source'};
   const raw=storage.getItem(key);
   if(raw===null)return {status:'missing'};
   const checked=restoreIndependentCheckpointBytes(raw);
-  return checked.ok?{status:'valid',root:checked.root,bytes:raw}:{status:'locked',reason:checked.reason};
+  if(!checked.ok)return {status:'locked',reason:checked.reason};
+  if(storage.getItem(sourceKey)!==expectedV1||storage.getItem(key)!==raw)return {status:'locked',reason:'stale-checkpoint'};
+  checkpointLineage.set(checked.root,{source:expectedV1,previous:raw});
+  return {status:'valid',root:checked.root,bytes:raw};
  }catch{return {status:'locked',reason:'unreadable-checkpoint'};}
 }

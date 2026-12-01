@@ -1418,3 +1418,94 @@ test('R4 inactive garden and pool routine counters survive local day rollover wi
  assert.equal(autonomousGardenQuota(root,remote),false);
  assert.equal(considerAutonomousPool(root,remote),null);
 });
+
+
+import {prepareIndependentCheckpointMigration,prepareIndependentCheckpointWrite,commitIndependentCheckpoint,readIndependentCheckpoint,restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
+import {setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
+import {advanceHouseholdRuntime} from '../src/household.js';
+function canonicalCheckpointFixture(){
+ const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
+ const normalized=loadHousehold(clone(initial)),raw=JSON.stringify(normalized);
+ const prepared=prepareIndependentCheckpointMigration(raw);
+ assert.ok(prepared.ok,prepared.reason);
+ return {raw,id,...prepared};
+}
+test('R4 independent native checkpoint writes exact candidate separately, restores active FIFO and rejects stale source, runtime and quota',()=>{
+ const {raw,id,root,proposal}=canonicalCheckpointFixture();
+ const data=new Map([['v1',raw]]);let writes=0,quota=false;
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{writes++;if(quota){const e=new Error('quota');e.name='QuotaExceededError';throw e;}data.set(k,v);}};
+ assert.equal(readIndependentCheckpoint(storage,'v1','candidate',raw).status,'missing');
+ assert.equal(commitIndependentCheckpoint(storage,'v1','v1',raw,null,proposal).ok,false);
+ assert.equal(writes,0);
+ quota=true;assert.equal(commitIndependentCheckpoint(storage,'v1','candidate',raw,null,proposal).reason,'quota');
+ assert.equal(data.get('v1'),raw);assert.equal(data.has('candidate'),false);
+ quota=false;assert.ok(commitIndependentCheckpoint(storage,'v1','candidate',raw,null,proposal).ok);
+ assert.equal(data.get('v1'),raw);
+ const first=data.get('candidate'),loaded=readIndependentCheckpoint(storage,'v1','candidate',raw);
+ assert.equal(loaded.status,'valid',loaded.reason);
+ assert.deepEqual(snapshotIndependentHousehold(loaded.root),snapshotIndependentHousehold(root));
+ const a=getActor(loaded.root,id),start={...a.position};
+ const goal=[.4,-.4,.8,-.8,1,-1].flatMap(d=>[{x:start.x+d,z:start.z},{x:start.x,z:start.z+d}]).find(p=>isWalkable(p.x,p.z,loaded.root.world)&&findPath(start,p,loaded.root.world)&&residentCollisionFree(loaded.root,id,p));
+ assert.ok(goal);
+ assert.ok(enqueueAction(loaded.root.actionQueues,id,{type:'move',...goal}));
+ advanceHouseholdRuntime(loaded.root,.1);assert.equal(a.action?.id,'move');
+ assert.ok(enqueueAction(loaded.root.actionQueues,id,{type:'move',...goal}));
+ assert.ok(setIndependentHouseholdControls(loaded.root,{paused:true,speed:3}));
+ const next=prepareIndependentCheckpointWrite(loaded.root);assert.ok(next.ok,next.reason);
+ assert.ok(setIndependentHouseholdControls(loaded.root,{paused:false}));
+ assert.equal(commitIndependentCheckpoint(storage,'v1','candidate',raw,first,next).reason,'stale-runtime');
+ assert.equal(data.get('candidate'),first);
+ assert.ok(setIndependentHouseholdControls(loaded.root,{paused:true}));
+ const ready=prepareIndependentCheckpointWrite(loaded.root);assert.ok(ready.ok,ready.reason);
+ data.set('v1',raw+' ');assert.equal(commitIndependentCheckpoint(storage,'v1','candidate',raw,first,ready).reason,'stale-source');
+ data.set('v1',raw);quota=true;assert.equal(commitIndependentCheckpoint(storage,'v1','candidate',raw,first,ready).reason,'quota');
+ assert.equal(data.get('candidate'),first);quota=false;
+ assert.ok(commitIndependentCheckpoint(storage,'v1','candidate',raw,first,ready).ok);
+ const restored=readIndependentCheckpoint(storage,'v1','candidate',raw);
+ assert.equal(restored.status,'valid',restored.reason);
+ assert.deepEqual(snapshotIndependentHousehold(restored.root),snapshotIndependentHousehold(loaded.root));
+ assert.equal(restored.root.paused,true);assert.equal(getActor(restored.root,id).speed,3);
+ assert.deepEqual(getActor(restored.root,id).action,a.action);
+ assert.deepEqual(restored.root.actionQueues,loaded.root.actionQueues);
+ assert.deepEqual(advanceHouseholdRuntime(restored.root,10),[]);
+ assert.ok(setIndependentHouseholdControls(restored.root,{paused:false}));
+ for(let i=0;i<60&&(getActor(restored.root,id).action||restored.root.actionQueues.byResident[id].length);i++)advanceHouseholdRuntime(restored.root,1);
+ assert.equal(getActor(restored.root,id).action,null);
+ assert.equal(restored.root.actionQueues.byResident[id].length,0);
+ assert.equal(data.get('v1'),raw);
+});
+test('R4 independent checkpoint locks corrupt native owner fields instead of granting defaults or resetting the source',()=>{
+ const {raw,id,root,proposal}=canonicalCheckpointFixture();
+ for(const corrupt of [
+  x=>{x.layout.shared.shop.credits=-1;},
+  x=>{x.layout.shared.actionQueues.nextSeq=0;},
+  x=>{x.layout.people[id].actor.personality.traitIds=['forged'];},
+  x=>{x.layout.people[id].actor.needs.hunger=101;},
+  x=>{x.layout.people[id].actor.mind.memories.push({id:'invalid',at:1,fulfilled:true});},
+  x=>{x.layout.shared.inventory.unknown=[{id:'m1',type:'book'}];},
+  x=>{x.layout.runtimeClockByResident[id].minutes+=1;},
+  x=>{x.layout.shared.unknownOwner={};},
+  x=>{x.layout.people[id].actor.action={id:'paint',phase:'using'};}
+ ]){
+  const payload=JSON.parse(proposal.bytes);corrupt(payload);
+  const bytes=JSON.stringify(payload);assert.equal(restoreIndependentCheckpointBytes(bytes).ok,false);
+  const storage={getItem:k=>k==='v1'?raw:bytes,setItem:()=>assert.fail('read must not write')};
+  assert.equal(readIndependentCheckpoint(storage,'v1','candidate',raw).status,'locked');
+ }
+ assert.ok(restoreIndependentCheckpointBytes(proposal.bytes).ok);
+ const unbranded=restoreIndependentCheckpointBytes(proposal.bytes);assert.ok(unbranded.ok);
+ const unbound=prepareIndependentCheckpointWrite(unbranded.root);assert.ok(unbound.ok,unbound.reason);
+ assert.equal(commitIndependentCheckpoint({getItem:()=>null,setItem:()=>assert.fail('unbound write')},'v1','candidate',raw,null,unbound).ok,false);
+ assert.equal(JSON.stringify(loadHousehold(JSON.parse(raw))),raw);
+ assert.equal(root.shop.credits,JSON.parse(raw).shop.credits);
+});
+test('R4 common runtime step delivers native phone completion notification once and keeps old tick rejection intact',()=>{
+ const {root,id}=canonicalCheckpointFixture();
+ assert.ok(startPhoneCall(root,id,'alex').ok);
+ const events=[];
+ for(let i=0;i<10;i++)events.push(...advanceHouseholdRuntime(root,1));
+ assert.equal(events.filter(x=>x.type==='phone-call').length,1);
+ assert.equal(root.phoneCalls.receipts.length,1);
+ assert.equal(advanceHouseholdRuntime(root,1).filter(x=>x.type==='phone-call').length,0);
+ assert.throws(()=>tickHousehold(root,1),/Unsupported detached/);
+});
