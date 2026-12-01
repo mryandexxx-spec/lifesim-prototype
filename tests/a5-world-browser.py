@@ -189,6 +189,19 @@ async def main():
     traces.append({'speed':speed,'id':id,'goal':seed['movement']['goal'],'samples':samples})
     (out/'world-motion-locomotion-baseline.json').write_text(json.dumps(traces))
     assert all(s['speed']==speed for s in samples),('unexpected household speed',speed,sorted(set(s['speed'] for s in samples)))
+    land=[s for s in samples if s['input']['travel']]
+    assert land and any(s['input']['travel']['distance']>.001 for s in land),('no displayed travel',speed)
+    for s in land:
+     tr=s['input']['travel'];rig=s['rig']
+     if s['paused']:
+      assert tr['distance']==0 and rig['speed']==0,('pause advanced',speed,s)
+     elif rig['mode']=='Toyxyz_Walk_forwards':
+      expected=tr['distance']/(tr['elapsed']*1.28) if tr['elapsed']>0 else 0
+      assert abs(rig['speed']-expected)<.001,('gait rate',speed,tr,rig['speed'])
+     assert ((rig['root'][0]-tr['x'])**2+(rig['root'][2]-tr['z'])**2)**.5<.002,('display root mismatch',speed,s)
+    final=land[-1]
+    assert final['rig']['mode']=='Toyxyz_Idle_relaxed' and final['input']['travel']['remaining']==0,('did not settle',speed,final)
+    assert ((final['rig']['root'][0]-seed['movement']['goal']['x'])**2+(final['rig']['root'][2]-seed['movement']['goal']['z'])**2)**.5<.11,('not at destination',speed,final)
     print('CAS_LOCOMOTION_BASELINE '+json.dumps({'speed':speed,'frames':len(samples),'moving':sum(s['rig']['moving'] for s in samples),'modes':sorted(set(s['rig']['mode'] for s in samples if s['rig']['mode'])),'feet':sorted(set(f['name'] for s in samples for f in s['rig']['feet']))}),flush=True)
     # Full foot-bone trace lives in the artifact; keep enough exact samples
     # in the log for independent analysis without megabyte-sized single lines.

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {withPopulation} from './lp-03-d2-fixture.mjs';
 import {createA5CarePresentation} from '../src/a5-care-presentation.mjs';
-import {a5WorldMotion} from '../src/a5-world-motion-policy.mjs';
+import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS} from '../src/a5-world-motion-policy.mjs';
+import {extraRouteTravelBudget} from '../src/resident-activity-runtime.js';
 import {gardenMotionFrame} from '../src/outdoor-character-motion.js';
 import {GARDEN_ACTIONS} from '../src/gardening.js';
 import {getActor} from '../src/household.js';
@@ -59,7 +60,7 @@ test('CAS locomotion diagnostic is QA-scoped and samples the actual render input
  assert.ok(game.includes("const casFrameInputs=new URLSearchParams(location.search).get('furniture')==='qa'?new Map():null"));
  assert.ok(game.includes("if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World="));
  assert.ok(game.includes("locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);"));
- assert.ok(game.includes('casFrameInputs.set(id,{sequence:++casFrameSequence,dt,position:dryPose?'));
+ assert.ok(game.includes('casFrameInputs.set(id,{sequence:++casFrameSequence,dt,travel,position:dryPose?'));
  const start=stage.indexOf('  locomotionTrace(id){'),end=stage.indexOf('  distinctBones()',start);
  assert.ok(start>=0&&end>start);
  const reader=stage.slice(start,end);
@@ -68,4 +69,32 @@ test('CAS locomotion diagnostic is QA-scoped and samples the actual render input
  assert.ok(browser.includes('for speed in [1,3]:'));
  assert.ok(browser.includes('last.input.sequence!==x.input.sequence'));
  assert.ok(browser.includes('CAS_LOCOMOTION_TRACE'));
+});
+
+test('CAS route speed uses the same normal/brisk pace as legacy at the native quantum',()=>{
+ assert.ok(Math.abs(extraRouteTravelBudget({id:'move',phase:'walking'},.30)-.165)<1e-9);
+ assert.ok(Math.abs(extraRouteTravelBudget({id:'dining',phase:'walking',diningStage:'toSeat'},.30)-.22)<1e-9);
+ assert.equal(extraRouteTravelBudget(null,0),0);
+ const src=read('src/resident-activity-runtime.js');
+ assert.ok(src.includes('const budget=extraRouteTravelBudget(actor.action,minutes)'));
+});
+test('CAS displayed travel follows native segments, never cuts corners, freezes during pause and settles exactly',()=>{
+ const tr=createA5DryTravel(),start={x:0,z:0},corner={x:.165,z:0},end={x:.165,z:.165};
+ tr.reset(start,true);tr.record(corner,true,.1);tr.record(end,false,.1);
+ const first=tr.sample(end,true,.05,false);assert.ok(Math.abs(first.x-.0825)<1e-9);assert.equal(first.z,0);
+ const pause=tr.sample(end,false,.05,true);assert.equal(pause.x,first.x);assert.equal(pause.z,first.z);assert.equal(pause.distance,0);
+ const atCorner=tr.sample(end,false,.05,false);assert.equal(atCorner.x,corner.x);assert.equal(atCorner.z,0);
+ const last=tr.sample(end,false,.06,false);assert.equal(last.x,end.x);assert.ok(last.z>0&&last.z<end.z);
+ const arrived=tr.sample(end,false,.04,false);assert.equal(arrived.x,end.x);assert.equal(arrived.z,end.z);
+ const stop=tr.sample(end,false,.016,false);assert.equal(stop.distance,0);assert.equal(stop.moving,false);
+ tr.record({x:10,z:10},true,.1);const jump=tr.sample({x:10,z:10},true,.02,false);assert.equal(jump.distance,0);assert.equal(jump.x,10);
+});
+test('CAS playback rate follows actual displayed travel at x1/x3 and zero when still',()=>{
+ for(const seconds of [.1,.1/3]){
+  const tr=createA5DryTravel(),a={x:0,z:0},b={x:.165,z:0};tr.reset(a,true);tr.record(b,true,seconds);
+  const x=tr.sample(b,true,seconds/2,false,seconds/2);
+  assert.ok(Math.abs(a5TravelPlaybackRate(x.distance,x.elapsed)-.165/(seconds*A5_WALK_REFERENCE_MPS))<1e-8);
+  assert.equal(a5TravelPlaybackRate(0,seconds),0);
+ }
+ assert.equal(a5TravelPlaybackRate(1,0),0);
 });
