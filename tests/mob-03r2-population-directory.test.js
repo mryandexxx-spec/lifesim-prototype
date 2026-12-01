@@ -5,6 +5,7 @@ import {newHousehold,loadHousehold} from '../src/household.js';
 import {proposeCharacterCreation} from '../src/character-library.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
 import {createProfile} from '../src/trait-catalog.js';
+import {createPopulationMembership,createResidentMembership} from '../src/resident-membership.js';
 import {registerPerson} from '../src/social-graph.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -46,4 +47,36 @@ test('native v1: actual creation and admission preserve identity, immutable snap
 });
 test('does not fabricate missing legacy actor or pretend unknown identities are Alex',()=>{
  const root=newHousehold();delete root.otherSim;assert.throws(()=>createPopulationDirectory(root),/loaded household/);
+});
+
+test('world membership: explicit nullable links, same family across dwellings, no inferred kinship',()=>{
+ const rows=[row('a','home_a',{familyId:'family_x'}),row('b','home_b',{familyId:'family_x'}),row('c',null,{familyId:'family_x',hasLived:true}),row('d')];
+ const kinship=[{fromId:'a',toId:'c',type:'parent'},{fromId:'c',toId:'b',type:'sibling'}];
+ const d=indexPopulationIdentities(rows,{...options,kinship,referenceIds:['historic']});
+ assert.deepEqual(d.getFamilyResidents('family_x'),['a','b','c']);assert.deepEqual(d.getDwellingResidents('home_a'),['a']);
+ assert.equal(d.kinshipBetween('a','c'),'parent');assert.equal(d.kinshipBetween('c','a'),'child');assert.equal(d.kinshipBetween('b','c'),'sibling');assert.equal(d.kinshipBetween('a','b'),null);
+ assert.deepEqual(d.getFamilyResidents(null),[]);assert.deepEqual(d.getDwellingResidents(null),[]);assert.equal(d.get('d').dwellingId,null);
+ assert.throws(()=>{d.kinship[0].type='sibling';});kinship[0].type='sibling';assert.equal(d.kinshipBetween('a','c'),'parent');
+ assert.throws(()=>indexPopulationIdentities(rows,{...options,referenceIds:['historic'],kinship:[{fromId:'a',toId:'historic',type:'parent'}]}),/kinship/);
+ assert.throws(()=>indexPopulationIdentities(rows,{...options,kinship:[{fromId:'a',toId:'b',type:'parent'},{fromId:'b',toId:'c',type:'parent'},{fromId:'c',toId:'a',type:'parent'}]}),/Cyclic/);
+ assert.throws(()=>createPopulationMembership(['a'],{}),/explicit/);
+ assert.throws(()=>createPopulationMembership(['a'],{a:{familyId:null,dwellingId:null},ghost:{familyId:null,dwellingId:null}}),/Unknown/);
+ // Legacy behavior remains strict and defaulted; only new API supports nullable links and more than four identities.
+ assert.equal(createResidentMembership(['alex']).getDwellingId('alex'),'dwelling_1');
+ assert.throws(()=>createResidentMembership(['a','b','c','d','e']),/Invalid/);
+ assert.throws(()=>createResidentMembership(['a'],{a:{familyId:null,dwellingId:null}}),/family or dwelling/);
+});
+test('kinship validation scales without recursion; reject a long indirect cycle',()=>{
+ const ids=Array.from({length:2000},(_,i)=>'p'+i),links=Object.fromEntries(ids.map(id=>[id,{familyId:null,dwellingId:null}]));
+ const edges=ids.slice(1).map((id,i)=>({fromId:ids[i],toId:id,type:'parent'}));
+ const m=createPopulationMembership(ids,links,edges);
+ assert.equal(m.kinship.length,1999);assert.equal(m.kinshipBetween('p1999','p1998'),'child');
+ assert.throws(()=>createPopulationMembership(ids,links,[...edges,{fromId:'p1999',toId:'p0',type:'parent'}]),/Cyclic/);
+});
+test('real loaded native kinship preserved across split dwellings, no graph-only promotion',()=>{
+ let root=loadHousehold(clone(newHousehold()));const p=add(root,1);const q=proposeResidentAdmission(p.root,p.id);assert.ok(q.ok,q.reason);root=q.root;
+ root.population.linksByResident[p.id].dwellingId='dwelling_other';
+ root.population.kinship=[{fromId:'alex',toId:p.id,type:'parent'}];
+ const before=JSON.stringify(root),d=createPopulationDirectory(root);
+ assert.equal(d.kinshipBetween('alex',p.id),'parent');assert.equal(d.get(p.id).status,'neighbor');assert.equal(JSON.stringify(root),before);
 });

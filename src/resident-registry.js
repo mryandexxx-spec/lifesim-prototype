@@ -5,10 +5,10 @@
  * to later CAS-01 stages with explicit migration and resource reservations.
  */
 import {validPersonId} from './social-graph.js';
-import {createResidentMembership} from './resident-membership.js';
+import {createResidentMembership,MAX_HOUSE_RESIDENTS} from './resident-membership.js';
 
 export const LEGACY_RESIDENT_IDS=Object.freeze(['alex','mira']);
-export const MAX_HOUSE_RESIDENTS=4;
+export {MAX_HOUSE_RESIDENTS};
 const isRecord=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 
 /** No fallback: unrecognized IDs are not aliases for Alex. */
