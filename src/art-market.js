@@ -1,4 +1,4 @@
-import {activeResidentActor} from './resident-registry.js';
+import {activeResidentActor,isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 /** GC-04/09 C1 candidate: pure art-market projections. No runtime wiring yet.
  * Prices are experimental defaults, not a released economy. The caller must
  * atomically commit the returned market, wallet, journal, works and session
@@ -25,11 +25,12 @@ const validId=s=>typeof s==='string'&&/^[a-z][a-z0-9._:-]{1,95}$/.test(s);
 const reject=reason=>({ok:false,reason});
 const windowAt=(m,at)=>Math.floor((at-m.activatedAt)/(ART_MARKET_PILOT.orderDays*UNIT));
 const newPerson=()=>({lastStartedAt:-1,active:null,order:null});
-export function newArtMarket(minutes){
+const validOwnerIds=ids=>Array.isArray(ids)&&new Set(ids).size===ids.length&&ids.every(id=>IDS.includes(id)||extraId(id));
+export function newArtMarket(minutes,ownerIds=IDS){
  const at=clock(minutes);
- if(at===null)return null;
+ if(at===null||!validOwnerIds(ownerIds))return null;
  return {schema:ART_MARKET_SCHEMA,activatedAt:at,demandAt:at,demandUnits:ART_MARKET_PILOT.initialDemand*UNIT,
-  byResident:Object.fromEntries(IDS.map(id=>[id,newPerson()]))};
+  byResident:Object.fromEntries(ownerIds.map(id=>[id,newPerson()]))};
 }
 function validPerson(row,id,m,now){
  if(!row||!integer(row.lastStartedAt,-1,now))return false;
@@ -48,19 +49,22 @@ function validPerson(row,id,m,now){
 /** Missing legacy state can be initialized explicitly by the future loader.
  * Invalid existing state fails closed, rather than resetting buyer money/orders.
  */
-export function restoreArtMarket(raw,minutes){
- const now=clock(minutes);
+export function restoreArtMarket(raw,minutes,ownerIds=null){
+ const now=clock(minutes),scoped=ownerIds!==null;
  if(now===null||raw?.schema!==ART_MARKET_SCHEMA||
   !integer(raw.activatedAt,0,now)||!integer(raw.demandAt,raw.activatedAt,now)||
   !integer(raw.demandUnits,0,ART_MARKET_PILOT.capacity*UNIT)||
-  !IDS.every(id=>validPerson(raw.byResident?.[id],id,raw,now)))return null;
- const extras=Object.keys(raw.byResident||{}).filter(extraId);
- if(extras.length>64||!extras.every(id=>validPerson(raw.byResident[id],id,raw,now)))return null;
+  !raw.byResident||typeof raw.byResident!=='object'||Array.isArray(raw.byResident)||
+  (scoped?!validOwnerIds(ownerIds):!IDS.every(id=>validPerson(raw.byResident[id],id,raw,now))))return null;
+ const extras=Object.keys(raw.byResident).filter(extraId);
+ const keys=scoped?Object.keys(raw.byResident):[...IDS,...extras];
+ if(scoped?keys.some(id=>!ownerIds.includes(id)):extras.length>64)return null;
+ if(!keys.every(id=>validPerson(raw.byResident[id],id,raw,now)))return null;
  return {schema:ART_MARKET_SCHEMA,activatedAt:raw.activatedAt,demandAt:raw.demandAt,demandUnits:raw.demandUnits,
-  byResident:Object.fromEntries([...IDS,...extras].map(id=>{const r=raw.byResident[id];return [id,{lastStartedAt:r.lastStartedAt,active:r.active?{sessionId:r.active.sessionId,mode:r.active.mode,contentId:r.active.contentId,startedAt:r.active.startedAt}:null,order:r.order?{window:r.order.window,subject:r.order.subject,sessionId:r.order.sessionId,acceptedAt:r.order.acceptedAt,status:r.order.status,workId:r.order.workId}:null}];}))};
+  byResident:Object.fromEntries(keys.map(id=>{const r=raw.byResident[id];return [id,{lastStartedAt:r.lastStartedAt,active:r.active?{sessionId:r.active.sessionId,mode:r.active.mode,contentId:r.active.contentId,startedAt:r.active.startedAt}:null,order:r.order?{window:r.order.window,subject:r.order.subject,sessionId:r.order.sessionId,acceptedAt:r.order.acceptedAt,status:r.order.status,workId:r.order.workId}:null}];}))};
 }
 function state(root,id){
- const now=clock(root?.minutes),m=restoreArtMarket(root?.artMarket,root?.minutes);
+ const now=clock(root?.minutes),m=restoreArtMarket(root?.artMarket,root?.minutes,isIndependentSoloHousehold(root)?admittedResidentIds(root):null);
  const person=actor(root,id);
  if(!m||!person)return null;
  const row=m.byResident[id]??(m.byResident[id]=newPerson());

@@ -39,7 +39,7 @@ import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
 import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
-import {savedResidentActor,DETACHED_HOUSEHOLD_KIND,INDEPENDENT_SOLO_KIND,isIndependentSoloHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
+import {savedResidentActor,DETACHED_HOUSEHOLD_KIND,INDEPENDENT_SOLO_KIND,isIndependentSoloHousehold,isIndependentIntegratedHousehold,admittedResidentIds} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
@@ -561,10 +561,10 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
 /** Candidate is opt-in until the user-facing migration and queue UI are ready.
  * Existing unfinished/queued painting stays on the legacy route, not billed retroactively. */
 export function enableArtMarketPilot(root){
-  if(Object.hasOwn(root,'artMarket'))return Boolean(restoreArtMarket(root.artMarket,root.minutes));
+  if(Object.hasOwn(root,'artMarket'))return Boolean(restoreArtMarket(root.artMarket,root.minutes,isIndependentSoloHousehold(root)?admittedResidentIds(root):null));
   if(residentIdsForSimulation(root).some(id=>getActor(root,id)?.action?.id==='paint'||
     [...pendingActions(root.actionQueues,id),...blockedActions(root.actionQueues,id)].some(c=>c.activityId===PAINT_ACTIVITY_ID||c.actionId==='paint')))return false;
-  const market=newArtMarket(root.minutes);if(!market)return false;
+  const market=isIndependentSoloHousehold(root)?newArtMarket(root.minutes,residentIdsForSimulation(root)):newArtMarket(root.minutes);if(!market)return false;
   root.artMarket=market;return true;
 }
 export function reconcileArtMarket(root){
@@ -589,7 +589,7 @@ export function getActorName(id='alex') {
   return RESIDENT_NAMES[id] || RESIDENT_NAMES.alex;
 }
 export function selectResident(root,id) {
-  if (!HOUSEHOLD_IDS.includes(id)) return false;
+  if (!(isIndependentSoloHousehold(root)?residentIdsForSimulation(root):HOUSEHOLD_IDS).includes(id)) return false;
   root.selectedSim=id;
   return true;
 }

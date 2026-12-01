@@ -335,6 +335,10 @@ export function createIndependentSoloHousehold(candidate){
 }
 
 /** Common residence and visual projections, separate from actor storage slots. */
+export function independentResidentSerial(root){
+ if(!isIndependentSoloHousehold(root))invalidOwner('requires independent household');
+ return independentMetadata.get(root).nextResidentSerial;
+}
 export function residentMembership(root){
  if(isIndependentSoloHousehold(root))return createPopulationMembership(admittedResidentIds(root),root.linksByResident,independentMetadata.get(root).kinship);
  return createResidentMembership(admittedResidentIds(root),root?.population?.linksByResident??{},root?.population?.kinship??[]);

@@ -4,7 +4,8 @@
 import {validPersonId} from './social-graph.js';
 import {createPopulationMembership} from './resident-membership.js';
 import {savedPopulationMembership,restoreDormantKinship} from './resident-population.js';
-import {characterDirectory,restoreDeletedCharacters} from './character-library.js';
+import {characterDirectory,restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
+import {isIndependentSoloHousehold,residentMembership,residentStorageIdentity,independentResidentSerial,currentResidenceId} from './resident-registry.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {RESIDENT_NAMES} from './household.js';
 
@@ -49,6 +50,7 @@ export function indexPopulationIdentities(rows,{activeDwellingId,referenceIds=[]
  * restore boundary; universal households are a separate migration.
  */
 export function createPopulationDirectory(root){
+ if(isIndependentSoloHousehold(root))return independentDirectory(root);
  if(!record(root)||root.version!==1||!record(root.otherSim)||root.otherSim.version!==1)invalid('requires loaded household');
  const membership=savedPopulationMembership(root),directory=characterDirectory(root);
  const activeDwellingId=membership.getDwellingId('alex'),rows=[];
@@ -77,5 +79,34 @@ export function createPopulationDirectory(root){
  const active=result.getDwellingResidents(activeDwellingId);
  const simulated=residentIdsForSimulation(root);
  if(active.length!==simulated.length||simulated.some(id=>!active.includes(id)))invalid('legacy active membership mismatch');
+ return result;
+}
+
+/** Same directory contract over actual independent owners. The old library
+ * validators receive only their collision/serial view, never fabricated
+ * actor slots. Remote and unhoused actors remain known but not simulated. */
+function independentDirectory(root){
+ const membership=residentMembership(root),activeDwellingId=currentResidenceId(root),rows=[];
+ const ownerView={nextResidentSerial:independentResidentSerial(root),residentsById:root.people};
+ const library=Object.hasOwn(root,'characterLibrary')?restoreCharacterLibrary(root.characterLibrary,ownerView):null;
+ if(library&&library.nextResidentSerial!==ownerView.nextResidentSerial)invalid('independent serial mismatch');
+ for(const id of membership.ids){
+  const identity=residentStorageIdentity(root,id),legacy=id==='alex'||id==='mira';
+  if(!identity)invalid('missing independent owner');
+  rows.push({id,firstName:identity.firstName,lastName:identity.lastName,
+   origin:legacy?'legacy':'unknown',source:legacy?'legacy':'population',
+   familyId:membership.getFamilyId(id),dwellingId:membership.getDwellingId(id),hasLived:true});
+ }
+ for(const p of Object.values(library?.profilesById||{})){
+  const former=p.lifeArchive?.membership;
+  rows.push({id:p.id,firstName:p.identity.firstName,lastName:p.identity.lastName,
+   origin:former?'unknown':'created',source:'library',familyId:former?.familyId??null,dwellingId:null,hasLived:Boolean(former)});
+ }
+ const deleted=Object.hasOwn(root,'deletedCharacters')?restoreDeletedCharacters(root.deletedCharacters,ownerView,library,root.minutes):null;
+ for(const p of Object.values(deleted?.byId||{}))rows.push({id:p.id,firstName:p.identity.firstName,lastName:p.identity.lastName,origin:p.hasLived?'unknown':'created',source:'deleted',familyId:p.familyId,dwellingId:null,hasLived:p.hasLived,deletedAt:p.deletedAt});
+ const dormant=Object.hasOwn(root,'dormantKinship')?restoreDormantKinship(root.dormantKinship,null,library,deleted,membership).edges:[];
+ const result=indexPopulationIdentities(rows,{activeDwellingId,referenceIds:root.socialGraph?.persons??[],kinship:[...membership.kinship,...dormant]});
+ const local=result.getDwellingResidents(activeDwellingId),simulated=residentIdsForSimulation(root);
+ if(local.length!==simulated.length||simulated.some(id=>!local.includes(id)))invalid('independent active membership mismatch');
  return result;
 }

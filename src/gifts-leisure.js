@@ -42,13 +42,18 @@ export function starterInventory(){
 /** Missing inventory is an OLD v1 save; a present empty inventory stays empty.
  * Strict whitelist, de-duplication across both owners and bounded arrays.
  */
-export function restoreInventory(raw,additionalIds=[]){
-  if(raw===undefined)return starterInventory();
-  const inventory={alex:[],mira:[]},seen=new Set();
+export function restoreInventory(raw,additionalIds=[],ownerIds=null){
+  // The explicit independent scope has no implicit starter gift owners.
+  // The original two-argument v1 contract remains byte-compatible.
+  const scoped=ownerIds!==null;
+  if(scoped&&(!Array.isArray(ownerIds)||ownerIds.some(id=>!resident(id)&&!extraId(id))||
+    new Set(ownerIds).size!==ownerIds.length))throw new TypeError('Invalid inventory owner scope');
+  if(raw===undefined&&!scoped)return starterInventory();
+  const inventory=scoped?{}:{alex:[],mira:[]},seen=new Set();
   if(!isRecord(raw))return inventory;
-  for(const id of ['alex','mira',...new Set(additionalIds.filter(extraId))]){
+  for(const id of scoped?ownerIds:['alex','mira',...new Set(additionalIds.filter(extraId))]){
     const entries=Array.isArray(raw[id])?raw[id]:[];
-    if(extraId(id)&&!Object.hasOwn(raw,id))continue;
+    if((scoped||extraId(id))&&!Object.hasOwn(raw,id))continue;
     inventory[id]=[];
     for(const item of entries){
       if(!isRecord(item)||!validId(item.id)||!has(GIFT_CATALOG,item.type)||

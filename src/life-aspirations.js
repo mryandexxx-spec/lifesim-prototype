@@ -3,7 +3,7 @@
  * may advance bounded earned-income and completed-art counters.
  */
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
-import {savedResidentActor} from './resident-registry.js';
+import {savedResidentActor,isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 import {careerRankForContract,specializationReadiness} from './career-specializations.js';
 import {careerPromotionRule} from './career-progression.js';
 import {seniorPromotionReadiness} from './career-seniority.js';
@@ -58,9 +58,9 @@ export function chooseAspiration(root,id,key){
 /** Old save or unknown optional row -> no chosen aspiration. No ledger replay. */
 export function restoreLifeAspirations(root,raw){
  const next={};
- if(raw?.schema===1&&record(raw.byResident))for(const id of residentIdsForSimulation(root)){
+ if(raw?.schema===1&&record(raw.byResident))for(const id of isIndependentSoloHousehold(root)?admittedResidentIds(root):residentIdsForSimulation(root)){
   const r=own(raw.byResident,id)?raw.byResident[id]:null;
-  if(!active(root,id)||!record(r)||!own(ASPIRATIONS,r.definitionId)||
+  if(!actor(root,id)||!record(r)||!own(ASPIRATIONS,r.definitionId)||
    (r.definitionId==='creative'&&!paintingSupported(id))||!time(r.selectedAt)||r.selectedAt>root.minutes||
    !int(r.earned,EARNED_TARGET)||!int(r.created,ART_TARGET)||typeof r.sold!=='boolean'||
    !int(r.lastFinanceSeq,financeSeq(root))||!time(r.lastArtworkAt)||

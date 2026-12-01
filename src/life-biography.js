@@ -1,4 +1,4 @@
-import {savedResidentActor,activeResidentEntries} from './resident-registry.js';
+import {savedResidentActor,activeResidentEntries,isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 import {recordChainArtwork,recordChainSale,recordChainCareer,recordChainSocial} from './life-chains.js';
 import {recordStoryArtwork,recordStorySale,recordStoryCareer,recordStorySocial} from './life-stories.js';
 /** GC-08: bounded factual biography; never grants gameplay rewards. */
@@ -27,7 +27,7 @@ const cleanFact=f=>({at:f.at,date:f.date,proof:f.proof,context:f.context,detail:
 export function restoreLifeBiography(root,raw){
  const byResident={},household={};
  if(raw?.schema===1){
-  for(const id of residents(root)){
+  for(const id of isIndependentSoloHousehold(root)?admittedResidentIds(root):residents(root)){
    const row=raw.byResident?.[id],next={};
    if(record(row))for(const k of personal)if(own(row,k)&&validFact(row[k],root))next[k]=cleanFact(row[k]);
    if(Object.keys(next).length)byResident[id]=next;
