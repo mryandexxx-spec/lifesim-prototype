@@ -5156,6 +5156,7 @@ function boot() {
   };
   // Garden sessions already have validated saved physical approach positions.
   // Never apply legacy indoor stand migration to an active garden session.
+  if(!independentRuntime()){
   if(game.action?.phase==='using'&&game.action.id!=='garden') {
     const dest=game.action.id==='bed'
       ?bedDestinationFor(game,'alex',game.action.targetInstanceId):
@@ -5208,19 +5209,20 @@ function boot() {
     game.otherSim.position={x,z};
   }
   game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
+  }
   // A saved swim may be restored while the simulation is paused. Seed the
   // real render roots from the pure authoritative wet pose immediately: when
   // frameAnimDt=0 the display spring intentionally cannot move at all.
-  const restoredAlexSwim=poolSwimVisualFrame(game.world,game.action);
-  const restoredMiraSwim=poolSwimVisualFrame(game.world,game.otherSim.action);
-  const display=restoredAlexSwim
-    ?{...restoredAlexSwim,roll:0}
-    :{x:game.position.x,y:lotActorHeight(game.world,game.position),
-      z:game.position.z,yaw:0,pitch:0,roll:0};
-  const miraDisplay=restoredMiraSwim
-    ?{...restoredMiraSwim,roll:0}
-    :{x:game.otherSim.position.x,y:lotActorHeight(game.world,game.otherSim.position),
-      z:game.otherSim.position.z,yaw:0,pitch:0,roll:0};
+  // An absent original rig has only an invisible render transform. Never
+  // synthesize a resident/needs/queue or use a different person's position.
+  const legacyRigPose=id=>{
+    const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
+    if(swim)return {...swim,roll:0};
+    const p=actor?.position;
+    return {x:p?.x??0,y:p?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
+  };
+  const display=legacyRigPose('alex'),miraDisplay=legacyRigPose('mira');
+  const legacyScenePresence={alex:Boolean(sceneActor('alex')),mira:Boolean(sceneActor('mira'))};
   if(new URLSearchParams(location.search).get('pool')==='qa'){
     // Read-only WebGL QA: assert physical avatar roots against canonical poses.
     const snapshot=(id,rig)=>{
@@ -5285,14 +5287,12 @@ function boot() {
     };
   }
   const fridgeLeaving={alex:false,mira:false};
-  const fridgeWasUsing={
-    alex:game.action?.phase==='using'&&(game.action.id==='fridge'||
-      (game.action.id==='cook'&&['taking','storing'].includes(game.action.cookStage))||
-      (game.action.id==='grill'&&game.action.grillStage==='storing')),
-    mira:game.otherSim.action?.phase==='using'&&(game.otherSim.action.id==='fridge'||
-      (game.otherSim.action.id==='cook'&&['taking','storing'].includes(game.otherSim.action.cookStage))||
-      (game.otherSim.action.id==='grill'&&game.otherSim.action.grillStage==='storing'))
-  };
+  const fridgeWasUsing=Object.fromEntries(HOUSEHOLD_IDS.map(id=>{
+    const a=sceneActor(id)?.action;
+    return [id,Boolean(a?.phase==='using'&&(a.id==='fridge'||
+      a.id==='cook'&&['taking','storing'].includes(a.cookStage)||
+      a.id==='grill'&&a.grillStage==='storing'))];
+  }));
   const paths={
     alex:{points:null,index:0,id:null},
     mira:{points:null,index:0,id:null}
@@ -5916,19 +5916,23 @@ function boot() {
     }
     meshyAlex.reset();
     meshyMira.reset();
-    game.position=nearestWalkable(game.position,game.world);
-    game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
+    if(!independentRuntime()){
+      game.position=nearestWalkable(game.position,game.world);
+      game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
+    }
     alexSeatInstanceId=null;
     drawnDiningChairs.clear(); // reset returns every visual-only chair to its saved position
     updateDecorNodes();poolVisual.sync(game.world?.outdoors);renderOutdoorGround();renderOutdoorFeatures();
-    Object.assign(display,{...game.position,y:0,yaw:0,pitch:0,roll:0});
-    Object.assign(miraDisplay,{...game.otherSim.position,y:0,yaw:0,pitch:0,roll:0});
+    Object.assign(display,legacyRigPose('alex'));
+    Object.assign(miraDisplay,legacyRigPose('mira'));
     showerPrivacy.enabled=false;
     toiletPrivacy.enabled=false;
     for(const drop of showerDrops)drop.enabled=false;
   };
   avatar.setPosition(display.x,display.y,display.z);
   miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
+  avatar.enabled=legacyScenePresence.alex&&!residentAwayAtWork(game,'alex');
+  miraAvatar.enabled=legacyScenePresence.mira&&!residentAwayAtWork(game,'mira');
 
   // Lighting and orbital camera.
   const sun = new pc.Entity('Sun'); sun.addComponent('light',{
@@ -10312,13 +10316,35 @@ function boot() {
       }
       } // Legacy-only physical walk, dispatch and autonomy.
     }
+    // Read the actual active owners of the original visual assets. A remote
+    // person keeps their saved state but owns no on-lot render/interaction.
+    const alexActor=sceneActor('alex'),miraActor=sceneActor('mira');
+    const alexPresent=Boolean(alexActor)&&!residentAwayAtWork(game,'alex');
+    const miraPresent=Boolean(miraActor)&&!residentAwayAtWork(game,'mira');
+    for(const [id,actor,rig,visual,transform] of [
+      ['alex',alexActor,alexRig,meshyAlex,display],['mira',miraActor,miraRig,meshyMira,miraDisplay]]){
+      const present=Boolean(actor);
+      if(legacyScenePresence[id]!==present){
+        sofaStates[id]=createSofaTransition();bedStates[id]=createBedTransition();
+        showerStates[id]=createShowerTransition();toiletStates[id]=createToiletTransition();
+        animationStates[id]=createAnimationState();sofaVisualTargets[id]=null;bedVisualTargets[id]=null;
+        benchVisualTargets[id]=null;romanticSofaSlots[id]=null;diningVisual[id]=null;
+        fridgeLeaving[id]=false;fridgeWasUsing[id]=false;
+        applyShowerAppearance(rig,false,false);visual.reset();
+        if(present)Object.assign(transform,legacyRigPose(id));
+        else{phoneMeshes[id].enabled=false;cookedCarry[id].tray.enabled=false;cookedCarry[id].food.enabled=false;}
+        legacyScenePresence[id]=present;
+      }
+    }
+    const alexAction=alexActor?.action??null,miraAction=miraActor?.action??null;
+    const alexPosition=alexActor?.position??display,miraPosition=miraActor?.position??miraDisplay;
     const socialUsing=game.socialAction?.phase==='using';
     const dateSocial=game.socialAction;
     const dateAllowed=dateSocial?.branchAction?.id==='romance.evening'&&
       romanceAvailability(game.socialGraph,dateSocial.initiator,
         dateSocial.partner,'romance.evening',game.minutes).enabled;
     const eveningFrame=romanticEveningVignette(furnishMode?null:game.socialAction,
-      game.world,{alex:game.position,mira:game.otherSim.position},effectTime,
+      game.world,{alex:alexPosition,mira:miraPosition},effectTime,
       {eligible:Boolean(dateAllowed)});
     const romanticSofa=romanticEveningSofaFrame(game.socialAction,game.world,
       {eligible:!furnishMode&&Boolean(dateAllowed)});
@@ -10329,11 +10355,11 @@ function boot() {
     // Simulation coordinates stay authoritative for movement and saves.
     const hugCandidate=hugMotion(game.socialAction);
     const hugTargets=hugCandidate.active
-      ?hugPairTarget(game.position,game.otherSim.position,hugCandidate.weight):null;
+      ?hugPairTarget(alexPosition,miraPosition,hugCandidate.weight):null;
     const hugFrame=hugTargets?hugCandidate:{weight:0,progress:0,active:false};
     const kissCandidate=kissMotion(game.socialAction);
     const kissTargets=kissCandidate.active
-      ?kissPairTarget(game.position,game.otherSim.position,kissCandidate.weight):null;
+      ?kissPairTarget(alexPosition,miraPosition,kissCandidate.weight):null;
     const kissFrame=kissTargets?kissCandidate:{weight:0,progress:0,active:false};
     // Only the consented adult R2 action can activate this opaque
     // fade-to-black. No explicit characters or anatomy are displayed.
@@ -10358,44 +10384,44 @@ function boot() {
     const pairedHobby=livePairedHobby(game);
     const pairedBooks=pairedHobby?.choiceId==='books';
     const pairedMusic=pairedHobby?.choiceId==='music';
-    const using=game.action?.phase==='using',
-      useId=using?(game.action.id==='dining'&&game.action.diningStage==='taking'
-        ?'fridge':game.action.id==='cook'&&['taking','storing'].includes(game.action.cookStage)
-          ?'fridge':game.action.id==='cook'&&game.action.cookStage==='preparing'
-            ?'prep':game.action.id==='grill'&&game.action.grillStage==='storing'
-              ?'fridge':game.action.id):pairedTv?'tv':pairedBooks?'hobby':pairedMusic?'music':null;
-    const alexDining=useId==='dining'&&game.action?.diningStage==='eating';
-    const alexDiningVisual=alexDining?diningVisualFor('alex',game.action):diningVisual.alex;
-    const alexFridge=useId==='fridge'?fridgeActionFrame(game.action,ACTIONS.fridge.duration):null;
+    const using=alexAction?.phase==='using',
+      useId=using?(alexAction.id==='dining'&&alexAction.diningStage==='taking'
+        ?'fridge':alexAction.id==='cook'&&['taking','storing'].includes(alexAction.cookStage)
+          ?'fridge':alexAction.id==='cook'&&alexAction.cookStage==='preparing'
+            ?'prep':alexAction.id==='grill'&&alexAction.grillStage==='storing'
+              ?'fridge':alexAction.id):pairedTv?'tv':pairedBooks?'hobby':pairedMusic?'music':null;
+    const alexDining=useId==='dining'&&alexAction?.diningStage==='eating';
+    const alexDiningVisual=alexDining?diningVisualFor('alex',alexAction):diningVisual.alex;
+    const alexFridge=useId==='fridge'?fridgeActionFrame(alexAction,ACTIONS.fridge.duration):null;
     showerStates.alex=advanceShowerTransition(showerStates.alex,useId==='shower',
-      game.action?.elapsed||0,actionDuration(game.action)||ACTIONS.shower.duration,frameAnimDt,
+      alexAction?.elapsed||0,actionDuration(alexAction)||ACTIONS.shower.duration,frameAnimDt,
       inverseFurniturePose(game.world,'shower',display).yaw);
     const alexShower=showerStates.alex.frame?{...showerStates.alex.frame,
       pose:furniturePose(game.world,'shower',showerStates.alex.frame.pose)}:null;
     toiletStates.alex=advanceToiletTransition(toiletStates.alex,useId==='toilet',
-      game.action?.elapsed||0,actionDuration(game.action)||ACTIONS.toilet.duration,frameAnimDt,
+      alexAction?.elapsed||0,actionDuration(alexAction)||ACTIONS.toilet.duration,frameAnimDt,
       inverseFurniturePose(game.world,'toilet',display).yaw);
     const alexToilet=toiletStates.alex.frame?{...toiletStates.alex.frame,
       pose:furniturePose(game.world,'toilet',toiletStates.alex.frame.pose)}:null;
-    const alexReadingStage=readingStage(game.action);
-    const alexReadingSeated=readingIsSeated(game.action);
-    const walking=frameActive&&((game.action?.phase==='walking'&&
-      (game.action.id!=='hobby'||Boolean(readingRouteId(game.action))))||
+    const alexReadingStage=readingStage(alexAction);
+    const alexReadingSeated=readingIsSeated(alexAction);
+    const walking=frameActive&&((alexAction?.phase==='walking'&&
+      (alexAction.id!=='hobby'||Boolean(readingRouteId(alexAction))))||
       socialWalkingFor('alex')||residentWorkPhase(game,'alex')==='departing');
     const alexWatchSeat=useId==='tv'
-      ?(pairedTv?.places?.alex?.seatId||game.action?.watchSeatInstanceId):null;
+      ?(pairedTv?.places?.alex?.seatId||alexAction?.watchSeatInstanceId):null;
     const alexDateSofa=romanticSofa.active;
     if(alexDateSofa){
       sofaVisualTargets.alex=romanticSofa.sofaId;
       romanticSofaSlots.alex=sofaDateFor('alex');
     }else if(useId==='sofa'||useId==='seat'||alexWatchSeat||alexReadingSeated||alexDining)
-      sofaVisualTargets.alex=alexDining?game.action.diningSeatInstanceId:
-        alexReadingSeated?game.action.readingSeatInstanceId:
-        (alexWatchSeat||game.action?.targetInstanceId)||null;
-    if(useId==='bench'&&game.action?.phase==='using')
-      benchVisualTargets.alex=game.action.targetInstanceId;
-    if(alexDining&&game.action?.targetInstanceId?.startsWith('out-'))
-      benchVisualTargets.alex=game.action.diningSeatInstanceId;
+      sofaVisualTargets.alex=alexDining?alexAction.diningSeatInstanceId:
+        alexReadingSeated?alexAction.readingSeatInstanceId:
+        (alexWatchSeat||alexAction?.targetInstanceId)||null;
+    if(useId==='bench'&&alexAction?.phase==='using')
+      benchVisualTargets.alex=alexAction.targetInstanceId;
+    if(alexDining&&alexAction?.targetInstanceId?.startsWith('out-'))
+      benchVisualTargets.alex=alexAction.diningSeatInstanceId;
     sofaStates.alex=advanceSofaTransition(sofaStates.alex,
       (useId==='sofa'||useId==='seat'||useId==='bench'||Boolean(alexWatchSeat)||alexDateSofa||alexReadingSeated||alexDining)&&
         bedStates.alex.progress===0&&!showerStates.alex.active,
@@ -10404,7 +10430,7 @@ function boot() {
     const gardenSeatPose=benchVisualTargets.alex&&sofaStates.alex.progress>0
       ?outdoorBenchPose(game.world,benchVisualTargets.alex,sofaStates.alex.progress):null;
     if(!gardenSeatPose&&useId!=='bench'&&
-      !(alexDining&&game.action?.targetInstanceId?.startsWith('out-')))
+      !(alexDining&&alexAction?.targetInstanceId?.startsWith('out-')))
       benchVisualTargets.alex=null;
     const seatPose=gardenSeatPose||(purchasedSeatPrefab(game.world,sofaVisualTargets.alex)
       ?(alexDiningVisual&&alexDiningVisual.chairId===sofaVisualTargets.alex
@@ -10425,10 +10451,10 @@ function boot() {
       alexSeatSlot=romanticSofaSlots.alex;
       refreshSofaSeat();
     }
-    if(useId==='bed')bedVisualTargets.alex=game.action?.targetInstanceId??'home-bed-1';
+    if(useId==='bed')bedVisualTargets.alex=alexAction?.targetInstanceId??'home-bed-1';
     bedStates.alex=advanceBedTransition(bedStates.alex,
       useId==='bed'&&sofaStates.alex.progress===0&&!showerStates.alex.active,
-      game.action?.bedSlot,frameAnimDt,
+      alexAction?.bedSlot,frameAnimDt,
       inverseFurniturePose(game.world,'bed',display,bedVisualTargets.alex));
     const bedPose=bedStates.alex.progress>0
       ?furniturePose(game.world,'bed',bedTransitionPose(bedStates.alex),bedVisualTargets.alex):null;
@@ -10437,32 +10463,32 @@ function boot() {
     const pairedTvStand=pairedTv&&!alexWatchSeat
       ?{...pairedTv.places.alex,y:0,pitch:0,
         yaw:furniturePose(game.world,'tv',TV_WATCH_POSE,pairedTv.tvId)?.yaw||0}:null;
-    const alexSwimFrame=poolSwimVisualFrame(game.world,game.action);
-    const alexWater=gardenMotionFrame(game.world,game);
+    const alexSwimFrame=poolSwimVisualFrame(game.world,alexAction);
+    const alexWater=gardenMotionFrame(game.world,alexActor);
     const pose=pairedTvStand||(useId&&!pairedHobby&&!seating&&useId!=='sofa'&&useId!=='bed'&&useId!=='shower'&&useId!=='toilet'&&useId!=='swim'
       ?(useId==='grill'
-        ?{x:game.position.x,z:game.position.z,
-          y:lotActorHeight(game.world,game.position),pitch:0,
+        ?{x:alexPosition.x,z:alexPosition.z,
+          y:lotActorHeight(game.world,alexPosition),pitch:0,
           yaw:game.world.outdoors.features.find(f=>
-            f.instanceId===game.action?.targetInstanceId)?.yaw||0}
+            f.instanceId===alexAction?.targetInstanceId)?.yaw||0}
         :useId==='paint'
-        ?easelPaintingPose(game.world,game.action?.targetInstanceId,game.position)
+        ?easelPaintingPose(game.world,alexAction?.targetInstanceId,alexPosition)
         :furniturePose(game.world,['taking','returning'].includes(alexReadingStage)?'bookcase':useId==='lamp'?'floorlamp':
           useId==='cook'?'stove':useId==='wash'?'sink':useId,
-          ACTOR_POSES[useId],game.action?.id==='dining'||
-            (game.action?.id==='cook'&&useId==='fridge')||
-            (game.action?.id==='grill'&&useId==='fridge')?null:
-            (game.action?.id==='cook'&&useId==='prep')
-              ?game.action.prepInstanceId:game.action?.targetInstanceId)):null);
+          ACTOR_POSES[useId],alexAction?.id==='dining'||
+            (alexAction?.id==='cook'&&useId==='fridge')||
+            (alexAction?.id==='grill'&&useId==='fridge')?null:
+            (alexAction?.id==='cook'&&useId==='prep')
+              ?alexAction.prepInstanceId:alexAction?.targetInstanceId)):null);
     const previousAlexXZ={x:display.x,z:display.z};
     const desired=alexToilet?alexToilet.pose:alexShower?alexShower.pose:bedding?bedPose:seating?seatPose:alexSwimFrame||{
-      x:pose?pose.x:legacyPhysicalPosition('alex')?.x??pairTargets?.a.x??game.position.x,
-      y:pose?pose.y:animationStates.alex.walkBob+lotActorHeight(game.world,game.position),
-      z:pose?pose.z:legacyPhysicalPosition('alex')?.z??pairTargets?.a.z??game.position.z,
+      x:pose?pose.x:legacyPhysicalPosition('alex')?.x??pairTargets?.a.x??alexPosition.x,
+      y:pose?pose.y:animationStates.alex.walkBob+lotActorHeight(game.world,alexPosition),
+      z:pose?pose.z:legacyPhysicalPosition('alex')?.z??pairTargets?.a.z??alexPosition.z,
       pitch:pose?pose.pitch:0,
       yaw:alexWater?alexWater.yaw:pose?pose.yaw:socialUsing
-        ? Math.atan2(game.otherSim.position.x-game.position.x,
-          game.otherSim.position.z-game.position.z)*180/Math.PI:facing
+        ? Math.atan2(miraPosition.x-alexPosition.x,
+          miraPosition.z-alexPosition.z)*180/Math.PI:facing
     };
     if(alexToilet){
       Object.assign(display,alexToilet.pose);facing=alexToilet.pose.yaw;
@@ -10492,18 +10518,18 @@ function boot() {
     animationStates.alex=stepAnimation(animationStates.alex,{
       id:'alex',walking:(walking||Boolean(alexShower?.stepWeight>.015))&&!seating&&!bedding,
       using:alexToilet?'toilet':alexShower?'shower':useId,
-      tvTalk:game.action?.id==='tv'&&game.action.phase==='using'&&
-        game.action.tvTalk===true,
+      tvTalk:alexAction?.id==='tv'&&alexAction.phase==='using'&&
+        alexAction.tvTalk===true,
       watering:alexWater,
       swimJump:alexSwimFrame?.jump,
-      swimStage:alexSwimFrame?.stage||game.action?.stage,
+      swimStage:alexSwimFrame?.stage||alexAction?.stage,
       swimStroke:alexSwimFrame?.stroke||0,
       musicActivityId:pairedMusic?MUSIC_ACTIVITY_ID:
-        game.action?.id==='music'?game.action.activityId:null,
+        alexAction?.id==='music'?alexAction.activityId:null,
       musicStyleId:pairedMusic?'music.calm':
-        game.action?.id==='music'?game.action.contentId:null,
+        alexAction?.id==='music'?alexAction.contentId:null,
       musicElapsed:pairedMusic?game.socialAction.elapsed:
-        game.action?.id==='music'?game.action.elapsed:null,
+        alexAction?.id==='music'?alexAction.elapsed:null,
       showerStep:alexShower?.stepWeight||0,showerWater:Boolean(alexShower?.water),
       showerExiting:Boolean(alexShower&&useId!=='shower'),
       toiletSitWeight:alexToilet?.seated||0,
@@ -10512,7 +10538,7 @@ function boot() {
       romanticSeatTurn:alexDateSofa
         ?(romanticSofaSlots.alex===0?-12:12)*eveningFrame.weight:0,
       tvGazeYaw:alexWatchSeat?tvSofaView(game.world,alexWatchSeat,
-        pairedTv?.tvId||game.action?.targetInstanceId)?.torsoYaw||0:0,
+        pairedTv?.tvId||alexAction?.targetInstanceId)?.torsoYaw||0:0,
       bedStepWeight:bedPose?.bedStepWeight||0,
       bedSitWeight:bedPose?.bedSitWeight||0,
       bedReclineWeight:bedPose?.bedReclineWeight||0,
@@ -10525,69 +10551,69 @@ function boot() {
       fridgeReach:alexFridge?.reach||0,fridgeEat:alexFridge?.eat||0,
       fridgeChew:alexFridge?.chew||0,
       gait:alexShower?alexShower.gaitMeters*WALK_PHASE_PER_METER:gait,
-      mood:game.mind?.mood?.value,energy:game.needs.energy
+      mood:alexActor?.mind?.mood?.value,energy:alexActor?.needs?.energy
     },frameAnimDt);
     // Contact gait is phase-accurate only when the root dip is applied in
     // the SAME frame as its ankle joints; the old display spring lagged one.
     // Never override the directly controlled bed/sofa/shower interaction root.
     if(!alexShower&&!alexToilet&&!bedding&&!seating&&!pose&&!socialUsing&&!alexSwimFrame){
       display.y=approach(display.y,animationStates.alex.walkBob+
-        lotActorHeight(game.world,game.position),10,frameAnimDt);
+        lotActorHeight(game.world,alexPosition),10,frameAnimDt);
       avatar.setPosition(display.x,display.y,display.z);
     }
     applyCharacterAnimation(alexRig,animationStates.alex);
     applyShowerAppearance(alexRig,Boolean(alexShower?.privacy||alexToilet?.privacy),Boolean(alexShower?.bathing));
-    const alexCarryMeal=game.action?.id==='dining'&&
-      ['toSeat','eating'].includes(game.action.diningStage);
+    const alexCarryMeal=alexAction?.id==='dining'&&
+      ['toSeat','eating'].includes(alexAction.diningStage);
     snack.enabled=Boolean((alexFridge&&alexFridge.handFood>.012)||alexCarryMeal);
     if(snack.enabled){
-      const size=alexCarryMeal?(alexDining?Math.max(.20,1-game.action.elapsed/ACTIONS.dining.duration):.85):alexFridge.handFood;
+      const size=alexCarryMeal?(alexDining?Math.max(.20,1-alexAction.elapsed/ACTIONS.dining.duration):.85):alexFridge.handFood;
       snack.setLocalScale(.20*size,.17*size,.20*size);
     }
     book.enabled=pairedBooks||(using&&useId==='sofa')||
-      (game.action?.id==='hobby'&&
-       (readingHasBook(game.action)||alexReadingStage==='taking'));
+      (alexAction?.id==='hobby'&&
+       (readingHasBook(alexAction)||alexReadingStage==='taking'));
     // Mira uses the same pose definitions, but maintains her own position and gait.
-    const miraUsing=game.otherSim.action?.phase==='using';
-    const miraUseId=miraUsing?(game.otherSim.action.id==='dining'&&
-      game.otherSim.action.diningStage==='taking'?'fridge':
-      game.otherSim.action.id==='cook'&&['taking','storing'].includes(game.otherSim.action.cookStage)?'fridge':
-      game.otherSim.action.id==='cook'&&game.otherSim.action.cookStage==='preparing'?'prep':
-      game.otherSim.action.id==='grill'&&game.otherSim.action.grillStage==='storing'?'fridge':
-      game.otherSim.action.id):
+    const miraUsing=miraAction?.phase==='using';
+    const miraUseId=miraUsing?(miraAction.id==='dining'&&
+      miraAction.diningStage==='taking'?'fridge':
+      miraAction.id==='cook'&&['taking','storing'].includes(miraAction.cookStage)?'fridge':
+      miraAction.id==='cook'&&miraAction.cookStage==='preparing'?'prep':
+      miraAction.id==='grill'&&miraAction.grillStage==='storing'?'fridge':
+      miraAction.id):
       miraPairedTv?'tv':pairedBooks?'hobby':pairedMusic?'music':null;
-    const miraDining=miraUseId==='dining'&&game.otherSim.action?.diningStage==='eating';
-    const miraDiningVisual=miraDining?diningVisualFor('mira',game.otherSim):diningVisual.mira;
-    const miraFridge=miraUseId==='fridge'?fridgeActionFrame(game.otherSim.action,ACTIONS.fridge.duration):null;
+    const miraDining=miraUseId==='dining'&&miraAction?.diningStage==='eating';
+    const miraDiningVisual=miraDining?diningVisualFor('mira',miraAction):diningVisual.mira;
+    const miraFridge=miraUseId==='fridge'?fridgeActionFrame(miraAction,ACTIONS.fridge.duration):null;
     showerStates.mira=advanceShowerTransition(showerStates.mira,miraUseId==='shower',
-      game.otherSim.action?.elapsed||0,actionDuration(game.otherSim.action)||ACTIONS.shower.duration,frameAnimDt,
+      miraAction?.elapsed||0,actionDuration(miraAction)||ACTIONS.shower.duration,frameAnimDt,
       inverseFurniturePose(game.world,'shower',miraDisplay).yaw);
     const miraShower=showerStates.mira.frame?{...showerStates.mira.frame,
       pose:furniturePose(game.world,'shower',showerStates.mira.frame.pose)}:null;
     toiletStates.mira=advanceToiletTransition(toiletStates.mira,miraUseId==='toilet',
-      game.otherSim.action?.elapsed||0,actionDuration(game.otherSim.action)||ACTIONS.toilet.duration,frameAnimDt,
+      miraAction?.elapsed||0,actionDuration(miraAction)||ACTIONS.toilet.duration,frameAnimDt,
       inverseFurniturePose(game.world,'toilet',miraDisplay).yaw);
     const miraToilet=toiletStates.mira.frame?{...toiletStates.mira.frame,
       pose:furniturePose(game.world,'toilet',toiletStates.mira.frame.pose)}:null;
-    const miraReadingStage=readingStage(game.otherSim.action);
-    const miraReadingSeated=readingIsSeated(game.otherSim.action);
-    const miraWalking=frameActive&&((game.otherSim.action?.phase==='walking'&&
-      (game.otherSim.action.id!=='hobby'||Boolean(readingRouteId(game.otherSim.action))))||
+    const miraReadingStage=readingStage(miraAction);
+    const miraReadingSeated=readingIsSeated(miraAction);
+    const miraWalking=frameActive&&((miraAction?.phase==='walking'&&
+      (miraAction.id!=='hobby'||Boolean(readingRouteId(miraAction))))||
       socialWalkingFor('mira')||residentWorkPhase(game,'mira')==='departing');
     const miraWatchSeat=miraUseId==='tv'
-      ?(miraPairedTv?.places?.mira?.seatId||game.otherSim.action?.watchSeatInstanceId):null;
+      ?(miraPairedTv?.places?.mira?.seatId||miraAction?.watchSeatInstanceId):null;
     const miraDateSofa=romanticSofa.active;
     if(miraDateSofa){
       sofaVisualTargets.mira=romanticSofa.sofaId;
       romanticSofaSlots.mira=sofaDateFor('mira');
     }else if(miraUseId==='sofa'||miraUseId==='seat'||miraWatchSeat||miraReadingSeated||miraDining)
-      sofaVisualTargets.mira=miraDining?game.otherSim.action.diningSeatInstanceId:
-        miraReadingSeated?game.otherSim.action.readingSeatInstanceId:
-        (miraWatchSeat||game.otherSim.action?.targetInstanceId)||null;
-    if(miraUseId==='bench'&&game.otherSim.action?.phase==='using')
-      benchVisualTargets.mira=game.otherSim.action.targetInstanceId;
-    if(miraDining&&game.otherSim.action?.targetInstanceId?.startsWith('out-'))
-      benchVisualTargets.mira=game.otherSim.action.diningSeatInstanceId;
+      sofaVisualTargets.mira=miraDining?miraAction.diningSeatInstanceId:
+        miraReadingSeated?miraAction.readingSeatInstanceId:
+        (miraWatchSeat||miraAction?.targetInstanceId)||null;
+    if(miraUseId==='bench'&&miraAction?.phase==='using')
+      benchVisualTargets.mira=miraAction.targetInstanceId;
+    if(miraDining&&miraAction?.targetInstanceId?.startsWith('out-'))
+      benchVisualTargets.mira=miraAction.diningSeatInstanceId;
     sofaStates.mira=advanceSofaTransition(sofaStates.mira,
       (miraUseId==='sofa'||miraUseId==='seat'||miraUseId==='bench'||Boolean(miraWatchSeat)||miraDateSofa||miraReadingSeated||miraDining)&&
         bedStates.mira.progress===0&&!showerStates.mira.active,
@@ -10596,7 +10622,7 @@ function boot() {
     const gardenMiraPose=benchVisualTargets.mira&&sofaStates.mira.progress>0
       ?outdoorBenchPose(game.world,benchVisualTargets.mira,sofaStates.mira.progress):null;
     if(!gardenMiraPose&&miraUseId!=='bench'&&
-      !(miraDining&&game.otherSim.action?.targetInstanceId?.startsWith('out-')))
+      !(miraDining&&miraAction?.targetInstanceId?.startsWith('out-')))
       benchVisualTargets.mira=null;
     const miraSeatPose=gardenMiraPose||(purchasedSeatPrefab(game.world,sofaVisualTargets.mira)
       ?(miraDiningVisual&&miraDiningVisual.chairId===sofaVisualTargets.mira
@@ -10620,10 +10646,10 @@ function boot() {
     }
     // Both residents' chair roots share the same reversible animation curve.
     renderDiningChairOffsets();
-    if(miraUseId==='bed')bedVisualTargets.mira=game.otherSim.action?.targetInstanceId??'home-bed-1';
+    if(miraUseId==='bed')bedVisualTargets.mira=miraAction?.targetInstanceId??'home-bed-1';
     bedStates.mira=advanceBedTransition(bedStates.mira,
       miraUseId==='bed'&&sofaStates.mira.progress===0&&!showerStates.mira.active,
-      game.otherSim.action?.bedSlot,frameAnimDt,
+      miraAction?.bedSlot,frameAnimDt,
       inverseFurniturePose(game.world,'bed',miraDisplay,bedVisualTargets.mira));
     const miraBedPose=bedStates.mira.progress>0
       ?furniturePose(game.world,'bed',bedTransitionPose(bedStates.mira),bedVisualTargets.mira):null;
@@ -10634,30 +10660,30 @@ function boot() {
         yaw:furniturePose(game.world,'tv',TV_WATCH_POSE,miraPairedTv.tvId)?.yaw||0}:null;
     const miraPose=pairedTvMiraStand||(miraUseId&&!pairedHobby&&!miraSeating&&miraUseId!=='sofa'&&miraUseId!=='bed'&&miraUseId!=='shower'&&miraUseId!=='toilet'&&miraUseId!=='swim'
       ?(miraUseId==='grill'
-        ?{x:game.otherSim.position.x,z:game.otherSim.position.z,
-          y:lotActorHeight(game.world,game.otherSim.position),pitch:0,
+        ?{x:miraPosition.x,z:miraPosition.z,
+          y:lotActorHeight(game.world,miraPosition),pitch:0,
           yaw:game.world.outdoors.features.find(f=>
-            f.instanceId===game.otherSim.action?.targetInstanceId)?.yaw||0}
+            f.instanceId===miraAction?.targetInstanceId)?.yaw||0}
         :miraUseId==='paint'
-        ?easelPaintingPose(game.world,game.otherSim.action?.targetInstanceId,game.otherSim.position)
+        ?easelPaintingPose(game.world,miraAction?.targetInstanceId,miraPosition)
         :furniturePose(game.world,['taking','returning'].includes(miraReadingStage)?'bookcase':miraUseId==='lamp'?'floorlamp':
           miraUseId==='cook'?'stove':miraUseId==='wash'?'sink':miraUseId,
-          ACTOR_POSES[miraUseId],game.otherSim.action?.id==='dining'||
-            (game.otherSim.action?.id==='cook'&&miraUseId==='fridge')||
-            (game.otherSim.action?.id==='grill'&&miraUseId==='fridge')?null:
-            (game.otherSim.action?.id==='cook'&&miraUseId==='prep')
-              ?game.otherSim.action.prepInstanceId:game.otherSim.action?.targetInstanceId)):null);
+          ACTOR_POSES[miraUseId],miraAction?.id==='dining'||
+            (miraAction?.id==='cook'&&miraUseId==='fridge')||
+            (miraAction?.id==='grill'&&miraUseId==='fridge')?null:
+            (miraAction?.id==='cook'&&miraUseId==='prep')
+              ?miraAction.prepInstanceId:miraAction?.targetInstanceId)):null);
     const previousMiraXZ={x:miraDisplay.x,z:miraDisplay.z};
-    const miraSwimFrame=poolSwimVisualFrame(game.world,game.otherSim.action);
-    const miraWater=gardenMotionFrame(game.world,game.otherSim);
+    const miraSwimFrame=poolSwimVisualFrame(game.world,miraAction);
+    const miraWater=gardenMotionFrame(game.world,miraActor);
     const miraDesired=miraToilet?miraToilet.pose:miraShower?miraShower.pose:miraBedding?miraBedPose:miraSeating?miraSeatPose:miraSwimFrame||{
-      x:miraPose?miraPose.x:legacyPhysicalPosition('mira')?.x??pairTargets?.b.x??game.otherSim.position.x,
-      y:miraPose?miraPose.y:animationStates.mira.walkBob+lotActorHeight(game.world,game.otherSim.position),
-      z:miraPose?miraPose.z:legacyPhysicalPosition('mira')?.z??pairTargets?.b.z??game.otherSim.position.z,
+      x:miraPose?miraPose.x:legacyPhysicalPosition('mira')?.x??pairTargets?.b.x??miraPosition.x,
+      y:miraPose?miraPose.y:animationStates.mira.walkBob+lotActorHeight(game.world,miraPosition),
+      z:miraPose?miraPose.z:legacyPhysicalPosition('mira')?.z??pairTargets?.b.z??miraPosition.z,
       pitch:miraPose?miraPose.pitch:0,
       yaw:miraWater?miraWater.yaw:miraPose?miraPose.yaw:socialUsing
-        ? Math.atan2(game.position.x-game.otherSim.position.x,
-          game.position.z-game.otherSim.position.z)*180/Math.PI:miraFacing
+        ? Math.atan2(alexPosition.x-miraPosition.x,
+          alexPosition.z-miraPosition.z)*180/Math.PI:miraFacing
     };
     if(miraToilet){
       Object.assign(miraDisplay,miraToilet.pose);miraFacing=miraToilet.pose.yaw;
@@ -10683,18 +10709,18 @@ function boot() {
     animationStates.mira=stepAnimation(animationStates.mira,{
       id:'mira',walking:(miraWalking||Boolean(miraShower?.stepWeight>.015))&&!miraSeating&&!miraBedding,
       using:miraToilet?'toilet':miraShower?'shower':miraUseId,
-      tvTalk:game.otherSim.action?.id==='tv'&&game.otherSim.action.phase==='using'&&
-        game.otherSim.action.tvTalk===true,
+      tvTalk:miraAction?.id==='tv'&&miraAction.phase==='using'&&
+        miraAction.tvTalk===true,
       watering:miraWater,
       swimJump:miraSwimFrame?.jump,
-      swimStage:miraSwimFrame?.stage||game.otherSim.action?.stage,
+      swimStage:miraSwimFrame?.stage||miraAction?.stage,
       swimStroke:miraSwimFrame?.stroke||0,
       musicActivityId:pairedMusic?MUSIC_ACTIVITY_ID:
-        game.otherSim.action?.id==='music'?game.otherSim.action.activityId:null,
+        miraAction?.id==='music'?miraAction.activityId:null,
       musicStyleId:pairedMusic?'music.calm':
-        game.otherSim.action?.id==='music'?game.otherSim.action.contentId:null,
+        miraAction?.id==='music'?miraAction.contentId:null,
       musicElapsed:pairedMusic?game.socialAction.elapsed:
-        game.otherSim.action?.id==='music'?game.otherSim.action.elapsed:null,
+        miraAction?.id==='music'?miraAction.elapsed:null,
       showerStep:miraShower?.stepWeight||0,showerWater:Boolean(miraShower?.water),
       showerExiting:Boolean(miraShower&&miraUseId!=='shower'),
       toiletSitWeight:miraToilet?.seated||0,
@@ -10703,7 +10729,7 @@ function boot() {
       romanticSeatTurn:miraDateSofa
         ?(romanticSofaSlots.mira===0?-12:12)*eveningFrame.weight:0,
       tvGazeYaw:miraWatchSeat?tvSofaView(game.world,miraWatchSeat,
-        miraPairedTv?.tvId||game.otherSim.action?.targetInstanceId)?.torsoYaw||0:0,
+        miraPairedTv?.tvId||miraAction?.targetInstanceId)?.torsoYaw||0:0,
       bedStepWeight:miraBedPose?.bedStepWeight||0,
       bedSitWeight:miraBedPose?.bedSitWeight||0,
       bedReclineWeight:miraBedPose?.bedReclineWeight||0,
@@ -10716,33 +10742,33 @@ function boot() {
       fridgeReach:miraFridge?.reach||0,fridgeEat:miraFridge?.eat||0,
       fridgeChew:miraFridge?.chew||0,
       gait:miraShower?miraShower.gaitMeters*WALK_PHASE_PER_METER:miraGait,
-      mood:game.otherSim.mind?.mood?.value,energy:game.otherSim.needs.energy
+      mood:miraActor?.mind?.mood?.value,energy:miraActor?.needs?.energy
     },frameAnimDt);
     if(!miraShower&&!miraToilet&&!miraBedding&&!miraSeating&&!miraPose&&!socialUsing&&!miraSwimFrame){
       miraDisplay.y=approach(miraDisplay.y,animationStates.mira.walkBob+
-        lotActorHeight(game.world,game.otherSim.position),10,frameAnimDt);
+        lotActorHeight(game.world,miraPosition),10,frameAnimDt);
       miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     }
     applyCharacterAnimation(miraRig,animationStates.mira);
     applyShowerAppearance(miraRig,Boolean(miraShower?.privacy||miraToilet?.privacy),Boolean(miraShower?.bathing));
-    const miraCarryMeal=game.otherSim.action?.id==='dining'&&
-      ['toSeat','eating'].includes(game.otherSim.action.diningStage);
+    const miraCarryMeal=miraAction?.id==='dining'&&
+      ['toSeat','eating'].includes(miraAction.diningStage);
     miraSnack.enabled=Boolean((miraFridge&&miraFridge.handFood>.012)||miraCarryMeal);
     if(miraSnack.enabled){
-      const size=miraCarryMeal?(miraDining?Math.max(.20,1-game.otherSim.action.elapsed/ACTIONS.dining.duration):.85):miraFridge.handFood;
+      const size=miraCarryMeal?(miraDining?Math.max(.20,1-miraAction.elapsed/ACTIONS.dining.duration):.85):miraFridge.handFood;
       miraSnack.setLocalScale(.20*size,.17*size,.20*size);
     }
     miraBook.enabled=pairedBooks||(miraUsing&&miraUseId==='sofa')||
-      (game.otherSim.action?.id==='hobby'&&
-        (readingHasBook(game.otherSim.action)||miraReadingStage==='taking'));
+      (miraAction?.id==='hobby'&&
+        (readingHasBook(miraAction)||miraReadingStage==='taking'));
     // Mira retains one 3D skin for sofa, bed, fridge and clothed shower
     // entry/exit. The original game owns shower water, cover, full avatar
     // privacy and all simulation/save state; no private body is visible.
     const miraMeshShown=meshyMira.update({
-      preferred:meshyPreferred&&!residentAwayAtWork(game,'mira'),
+      preferred:meshyPreferred&&miraPresent,
       paused:!frameActive,dt:frameAnimDt,
-      walking:((game.otherSim.action?.phase==='walking'&&
-        (game.otherSim.action.id!=='hobby'||Boolean(readingRouteId(game.otherSim.action))))||
+      walking:((miraAction?.phase==='walking'&&
+        (miraAction.id!=='hobby'||Boolean(readingRouteId(miraAction))))||
         socialWalkingFor('mira'))&&
         !miraSeating&&!miraBedding&&!miraShower,
       social:socialUsing&&!miraPairedTv&&!pairedHobby?game.socialAction.kind:null,
@@ -10750,18 +10776,18 @@ function boot() {
       actionId:(miraUseId==='seat'||miraUseId==='bench'||miraDining)?'sofa':miraUseId,
       outdoorFrame:miraWater||miraSwimFrame,
       readingStage:pairedBooks?'reading':miraReadingStage,
-      readingStepElapsed:game.otherSim.action?.readingStepElapsed??0,
-      readingElapsed:pairedBooks?game.socialAction.elapsed:game.otherSim.action?.id==='hobby'?game.otherSim.action.elapsed:null,
-      musicFrame:game.otherSim.action?.id==='music'?{
-        phase:game.otherSim.action.phase,
-        activityId:game.otherSim.action.activityId,
-        contentId:game.otherSim.action.contentId,
-        elapsed:game.otherSim.action.elapsed
+      readingStepElapsed:miraAction?.readingStepElapsed??0,
+      readingElapsed:pairedBooks?game.socialAction.elapsed:miraAction?.id==='hobby'?miraAction.elapsed:null,
+      musicFrame:miraAction?.id==='music'?{
+        phase:miraAction.phase,
+        activityId:miraAction.activityId,
+        contentId:miraAction.contentId,
+        elapsed:miraAction.elapsed
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
-      diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:game.otherSim.action.elapsed}:null,
-      kitchenFrame:kitchenMotionFrame(game.world,game.otherSim),
-      paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:game.otherSim.action?.elapsed||0}:null,
+      diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:miraAction.elapsed}:null,
+      kitchenFrame:kitchenMotionFrame(game.world,miraActor),
+      paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:miraAction?.elapsed||0}:null,
       sofaBusy:sofaStates.mira.progress>0,
       sofaWeight:miraSeatPose.sofaWeight,
       seat:gardenMiraPose&&seatContactEnabled?outdoorBenchSurface(game.world,benchVisualTargets.mira):
@@ -10775,10 +10801,10 @@ function boot() {
       toiletBusy:toiletStates.mira.active,
       toiletFrame:miraToilet,
       fridgeBusy:fridgeLeaving.mira,
-      fridgeFrame:miraFridge||carriedFridgePortion(game.otherSim.action)
+      fridgeFrame:miraFridge||carriedFridgePortion(miraAction)
     });
     // The procedural book belongs to a hidden elbow; never show it floating.
-    if(miraMeshShown&&(miraUseId==='sofa'||game.otherSim.action?.id==='hobby'))
+    if(miraMeshShown&&(miraUseId==='sofa'||miraAction?.id==='hobby'))
       miraBook.enabled=false;
     if(miraMeshShown&&pairedBooks)miraBook.enabled=false;
     // The old snack is on the hidden procedural elbow, not the Meshy hand.
@@ -10788,17 +10814,17 @@ function boot() {
     // skeleton controllers exist. The original simulation/root still owns
     // mattress placement, both bed slots, shower movement and opaque privacy.
     const meshyShown=meshyAlex.update({
-      preferred:meshyPreferred&&!residentAwayAtWork(game,'alex'),
+      preferred:meshyPreferred&&alexPresent,
       paused:!frameActive,dt:frameAnimDt,
       // Preserve the Walking clip on pause: playback freezes but the
       // resident has not arrived at the destination.
-      walking:((game.action?.phase==='walking'&&
-        (game.action.id!=='hobby'||Boolean(readingRouteId(game.action))))||
+      walking:((alexAction?.phase==='walking'&&
+        (alexAction.id!=='hobby'||Boolean(readingRouteId(alexAction))))||
         socialWalkingFor('alex'))&&
         !seating&&!bedding&&!alexShower,
       worldMinutes:game.minutes,
-      mood:game.mind?.mood?.value,
-      energy:game.needs.energy,
+      mood:alexActor?.mind?.mood?.value,
+      energy:alexActor?.needs?.energy,
       social:socialUsing&&!pairedTv&&!pairedHobby?game.socialAction.kind:null,
       socialInitiator:socialUsing&&game.socialAction.initiator==='alex',
       socialElapsed:socialUsing?game.socialAction.elapsed:null,
@@ -10806,16 +10832,16 @@ function boot() {
       actionId:(useId==='seat'||useId==='bench'||alexDining)?'sofa':useId,
       outdoorFrame:alexWater||alexSwimFrame,
       readingStage:pairedBooks?'reading':alexReadingStage,
-      readingStepElapsed:game.action?.readingStepElapsed??0,
-      readingElapsed:pairedBooks?game.socialAction.elapsed:game.action?.id==='hobby'?game.action.elapsed:null,
-      musicFrame:game.action?.id==='music'?{
-        phase:game.action.phase,activityId:game.action.activityId,
-        contentId:game.action.contentId,elapsed:game.action.elapsed
+      readingStepElapsed:alexAction?.readingStepElapsed??0,
+      readingElapsed:pairedBooks?game.socialAction.elapsed:alexAction?.id==='hobby'?alexAction.elapsed:null,
+      musicFrame:alexAction?.id==='music'?{
+        phase:alexAction.phase,activityId:alexAction.activityId,
+        contentId:alexAction.contentId,elapsed:alexAction.elapsed
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
-      diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:game.action.elapsed}:null,
-      kitchenFrame:kitchenMotionFrame(game.world,game),
-      paintingFrame:useId==='paint'?{phase:'using',elapsed:game.action?.elapsed||0}:null,
+      diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:alexAction.elapsed}:null,
+      kitchenFrame:kitchenMotionFrame(game.world,alexActor),
+      paintingFrame:useId==='paint'?{phase:'using',elapsed:alexAction?.elapsed||0}:null,
       sofaBusy:sofaStates.alex.progress>0,
       sofaWeight:seatPose.sofaWeight,
       seat:seatContactEnabled?(gardenSeatPose?outdoorBenchSurface(game.world,benchVisualTargets.alex):alexDiningVisual&&
@@ -10832,7 +10858,7 @@ function boot() {
       toiletBusy:toiletStates.alex.active,
       toiletFrame:alexToilet,
       fridgeBusy:fridgeLeaving.alex,
-      fridgeFrame:alexFridge||carriedFridgePortion(game.action)
+      fridgeFrame:alexFridge||carriedFridgePortion(alexAction)
     });
     // The old snack is attached to the hidden procedural elbow; use the
     // new Meshy hand-bone prop instead, never show both at once.
@@ -10840,12 +10866,12 @@ function boot() {
     alexRig.paintbrush.enabled=Boolean(useId==='paint'&&!meshyShown);
     // The existing procedural book is attached to the old right elbow.
     // Never let it float beside the Meshy hand until a real socket exists.
-    if(meshyShown&&(useId==='sofa'||game.action?.id==='hobby'))
+    if(meshyShown&&(useId==='sofa'||alexAction?.id==='hobby'))
       book.enabled=false;
     if(meshyShown&&pairedBooks)book.enabled=false;
     // F4G.2: visible cooked tray travels from stove to fridge, stage-only.
     for(const id of HOUSEHOLD_IDS){
-      const action=getActor(game,id)?.action;
+      const action=sceneActor(id)?.action;
       const carrying=((action?.id==='cook'&&
         ['toFridgeStore','storing'].includes(action.cookStage))||
         (action?.id==='grill'&&['toFridgeStore','storing'].includes(action.grillStage)))&&
@@ -10919,11 +10945,11 @@ function boot() {
     }
     // Imported GLB roots are outside the legacy avatar hierarchy, hence
     // BOTH the skin preference and the procedural rig must hide off-lot sims.
-    avatar.enabled=!residentAwayAtWork(game,'alex');
-    miraAvatar.enabled=!residentAwayAtWork(game,'mira');
-    alexSelected.enabled=game.selectedSim==='alex' && !using &&
+    avatar.enabled=alexPresent;
+    miraAvatar.enabled=miraPresent;
+    alexSelected.enabled=alexPresent&&game.selectedSim==='alex' && !using &&
       !residentAwayAtWork(game,'alex');
-    miraSelected.enabled=game.selectedSim==='mira' && !miraUsing &&
+    miraSelected.enabled=miraPresent&&game.selectedSim==='mira' && !miraUsing &&
       !residentAwayAtWork(game,'mira');
     // F4G appliance animation is visual-only; only the domain mints meals and XP.
     for(const item of game.world.furniture.instances){
@@ -11269,9 +11295,9 @@ function boot() {
     $('social-result').hidden=!layers.showFeedback;
     reactionBadges.update({dt,paused:game.paused||furnishMode,pc,camera,canvas,
       rigs:reactionRigs,
-      visible:{alex:!showerStates.alex.active&&!toiletStates.alex.active&&
+      visible:{alex:alexPresent&&!showerStates.alex.active&&!toiletStates.alex.active&&
           workPresenceView(residentWorkPhase(game,'alex')).overlayVisible,
-        mira:!showerStates.mira.active&&!toiletStates.mira.active&&
+        mira:miraPresent&&!showerStates.mira.active&&!toiletStates.mira.active&&
           workPresenceView(residentWorkPhase(game,'mira')).overlayVisible}});
     // A persistent ORIGINAL orbit belongs only to the selected resident;
     // social response icons take priority, and privacy must not leak position.
