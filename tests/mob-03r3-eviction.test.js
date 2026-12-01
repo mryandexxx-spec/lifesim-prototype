@@ -1284,3 +1284,46 @@ test('R4 live migration rejects damaged FIFO and unsupported active actions inst
  const input=JSON.stringify(busy);assert.equal(prepareIndependentLiveRuntimeFromV1(input).ok,false);
  assert.equal(JSON.stringify(busy),input);
 });
+
+test('R4 live migration restores actual addressed rendezvous progress and credits only one completed pair event',()=>{
+ const [r,id]=fixture();setHouseholdAutonomy(r,false);r.paused=false;
+ let spot=null;
+ for(let z=6;z<=12&&!spot;z++)for(let x=14;x<=20&&!spot;x++){
+  const p={x,z},q={x:x+1,z};
+  if(isWalkable(p.x,p.z,r.world)&&isWalkable(q.x,q.z,r.world)&&isClearLine(p,q,r.world)&&findPath(p,q,r.world)&&[p,q].every(v=>Math.hypot(v.x-r.otherSim.position.x,v.z-r.otherSim.position.z)>1.2))spot=[p,q];
+ }
+ assert.ok(spot);r.position=spot[0];getActor(r,id).position=spot[1];
+ assert.ok(markAcquainted(r.socialGraph,id,'alex',r.minutes));
+ assert.ok(queueAddressedSocial(r,id,'alex','talk'));tickHousehold(r,.1);
+ assert.equal(r.additionalSocial?.phase,'using');tickHousehold(r,2);
+ const saved=loadHousehold(clone(r)),raw=JSON.stringify(saved),seq=saved.socialGraph.nextSeq;
+ assert.ok(saved.additionalSocial?.elapsed>0);
+ const migrated=prepareIndependentLiveRuntimeFromV1(raw);assert.ok(migrated.ok,migrated.reason);
+ assert.deepEqual(migrated.root.additionalSocial,saved.additionalSocial);
+ assert.equal(migrated.root.socialGraph.nextSeq,seq);
+ for(let i=0;i<30&&migrated.root.additionalSocial;i++)tickIndependentSoloHousehold(migrated.root,1);
+ assert.equal(migrated.root.additionalSocial,null);
+ assert.equal(migrated.root.socialGraph.nextSeq,seq+1);
+ assert.equal(getPair(migrated.root.socialGraph,id,'alex').events.filter(e=>e.seq===seq&&e.type==='talk').length,1);
+ tickIndependentSoloHousehold(migrated.root,1);
+ assert.equal(migrated.root.socialGraph.nextSeq,seq+1);
+ assert.equal(JSON.stringify(saved),raw);
+});
+test('R4 live migration resumes a native CAS shower without resetting elapsed care',()=>{
+ const [r,id]=fixture();setHouseholdAutonomy(r,false);r.paused=false;
+ const a=getActor(r,id),point=furnitureActionApproach(r.world,'shower');
+ assert.ok(point);assert.ok(residentCollisionFree(r,id,point));a.position={...point};a.needs.hygiene=20;
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'object',actionId:'shower'}));
+ tickHousehold(r,.1);assert.equal(a.action?.id,'shower');
+ for(let i=0;i<5&&a.action?.phase!=='using';i++)tickHousehold(r,.5);
+ assert.equal(a.action?.phase,'using');tickHousehold(r,2);
+ const saved=loadHousehold(clone(r)),raw=JSON.stringify(saved);
+ assert.ok(getActor(saved,id).action?.elapsed>0);
+ const migrated=prepareIndependentLiveRuntimeFromV1(raw);assert.ok(migrated.ok,migrated.reason);
+ assert.deepEqual(getActor(migrated.root,id).action,getActor(saved,id).action);
+ assert.equal(getActor(migrated.root,id).needs.hygiene,getActor(saved,id).needs.hygiene);
+ for(let i=0;i<100&&getActor(migrated.root,id).action;i++)tickIndependentSoloHousehold(migrated.root,1);
+ assert.equal(getActor(migrated.root,id).action,null);
+ assert.ok(getActor(migrated.root,id).needs.hygiene>40);
+ assert.equal(JSON.stringify(saved),raw);
+});
