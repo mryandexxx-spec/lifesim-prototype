@@ -1590,3 +1590,24 @@ test('R4 native checkpoint admits a real garden/bench or kitchen plan only with 
  a.action=good;a.action.prepInstanceId='missing-prep';assert.equal(validateIndependentCheckpointActions(root),false);
  assert.deepEqual(root.kitchen,stock);
 });
+
+
+import {residentSceneOccupants} from '../src/resident-hud.js';
+import {householdIdleEpisode,createHouseholdSpeedController} from '../src/sleep-acceleration.js';
+test('R4 actual independent scene and speed ignore remote actors and retain the original resident identity',()=>{
+ const {source,ids}=independentSoloFixture(2,true),root=createIndependentSoloHousehold(source),[id,peer]=ids;
+ for(const who of ids)registerPerson(root.socialGraph,who);
+ assert.ok(enableIndependentIntegratedRuntime(root));
+ const speed=createHouseholdSpeedController(),remote=getActor(root,'resident_90');
+ const initial=JSON.stringify(remote);
+ assert.deepEqual(residentSceneOccupants(root).map(row=>row.id),ids);
+ assert.equal(id,'mira');assert.equal(getActor(root,'alex'),null);
+ getActor(root,id).action={id:'bed',phase:'using'};
+ getActor(root,peer).action={id:'bed',phase:'using'};
+ assert.equal(householdIdleEpisode(root),'sleep');assert.equal(speed.read(root),3);
+ assert.equal(speed.toggle(root),1);assert.equal(root.speed,1);
+ assert.equal(speed.toggle(root),3);
+ assert.ok(ids.every(who=>getActor(root,who).speed===3));
+ assert.equal(JSON.stringify(remote),initial);
+ assert.ok(!residentSceneOccupants(root).some(row=>row.id==='alex'||row.id==='resident_90'));
+});

@@ -1,4 +1,4 @@
-import {residentCasSceneIds,residentCasAppearance} from './resident-registry.js';
+import {residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {sportsConversationReady} from './sports-fandom.js';
 import {rememberAutonomyReason,currentAutonomyReason} from './autonomy-reason.js';
 import {residentHobbyReason,acquiredHobbyInterests,removeAcquiredHobby} from './hobby-habits.js';
@@ -218,11 +218,11 @@ import {SHOWER_LAYOUT,createShowerTransition,advanceShowerTransition} from './sh
 import {TOILET_LAYOUT,createToiletTransition,advanceToiletTransition} from './toilet-interaction.js';
 import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
-import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction} from './resident-activity-runtime.js';
-import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
+import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls} from './resident-activity-runtime.js';
+import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
 import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
-  selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, tickHousehold,
+  selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, advanceHouseholdRuntime,
   residentAutonomousChoice,residentMealSequence,tryResidentOptionalActivity,preferredSoloHobbyBeforeTalk,recordResidentGardenStart,
   recordResidentPoolStart,
   bedDestinationFor,preemptAutomaticForManual,
@@ -330,6 +330,9 @@ const activeHudResident=()=>effectiveHudSelection(game,hudResidentId);
 const hudName=()=>residentDisplayName(game,activeHudResident());
 const selectedActor = () => getActor(game,game.selectedSim);
 const contextActor=()=>getActor(game,activeHudResident());
+const independentRuntime=()=>isIndependentIntegratedHousehold(game);
+const sceneActor=id=>activeResidentActor(game,id);
+const refreshLocalMoods=()=>{for(const [,actor] of activeResidentEntries(game))refreshMind(actor,game.world);};
 const selectedName = () => getActorName(game.selectedSim);
 const visualQuery = new URLSearchParams(window.location.search).get('model') || '';
 // The photographed 0.7c contact solver moved Alex outside the couch by
@@ -1701,10 +1704,10 @@ $('relationship-card-btn').addEventListener('click',openRelationshipCard);
 $('mind-relationship-card-btn').addEventListener('click',()=>{if(mindInspectResident!==activeHudResident()){toast('Для управления отношениями выбери этого жителя');return;}openRelationshipCard();});
 function renderRelationshipCard(force=false){
  const panel=$('social-menu-panel'),host=$('social-menu-options'),id=activeHudResident();
- const peers=(game.population?addressedSocialPeers(game,id):HOUSEHOLD_IDS.filter(x=>x!==id).map(x=>({id:x}))).map(x=>({...x,name:residentDisplayName(game,x.id)||getActorName(x.id)}));
+ const peers=(game.population||independentRuntime()?addressedSocialPeers(game,id):HOUSEHOLD_IDS.filter(x=>x!==id).map(x=>({id:x}))).map(x=>({...x,name:residentDisplayName(game,x.id)||getActorName(x.id)}));
  if(relationshipOwner!==id){relationshipOwner=id;relationshipPeer=null;}
  if(!peers.some(x=>x.id===relationshipPeer))relationshipPeer=peers[0]?.id||null;
- const target=relationshipPeer,legacy=HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(target);
+ const target=relationshipPeer,legacy=!independentRuntime()&&HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(target);
  const branchChoices=target?(legacy?availableSocialActions(game.socialGraph,id,target,game.minutes):addressedBranchChoices(game,id,target)):[];
  const choices=branchChoices.map(x=>legacy&&x.id==='romance.intimacy'&&!intimacyBedPlan(game,id)?{...x,enabled:false,reason:'Нужна свободная двуспальная кровать'}:x);
  const view=target?relationshipPanelModel(game.socialGraph,id,target,game.minutes,choices):null;
@@ -2654,7 +2657,8 @@ function renderPauseButton(){
 function togglePause(){
   if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||furnishMode)return;
   if(buildMode||outdoorMode)return;
-  game.paused = !game.paused;
+  if(independentRuntime())setIndependentHouseholdControls(game,{paused:!game.paused});
+  else game.paused = !game.paused;
   renderPauseButton();
   toast(game.paused ? 'Симуляция на паузе' : 'Время снова идёт');
   // The toast records a household notification. Persist AFTER that mutation,
@@ -2674,11 +2678,11 @@ function toggleAutonomy(){
   if(furnishMode||buildMode||outdoorMode)return;
   const enabled = setHouseholdAutonomy(game, !game.autonomy.enabled);
   restartAutonomyWait();
-  if (enabled) game.event = 'Свободное время';
+  if(enabled){const actor=contextActor();if(actor&&!actor.action)actor.event='Свободное время';}
   updateAutoButton();
   save(true);
   toast(enabled ? 'Автономность включена. Жители скоро решат, чем заняться.'
-    : 'Автономность выключена. Оба жителя ждут твоих команд.');
+    : 'Автономность выключена. Жители ждут твоих команд.');
 }
 updateAutoButton();
 // W4-B: no second wallet, only a presentation of the single family credits balance.
@@ -2973,6 +2977,7 @@ function updateResidentPicker(){
  const rows=residentRoster(game,hudResidentId);
  hudResidentId=activeHudResident();
  $('dashboard').dataset.residents=String(rows.length);
+ for(const id of HOUSEHOLD_IDS){const button=$('pick-'+id);if(button)button.hidden=!rows.some(row=>row.id===id);}
  document.querySelector('.app-shell').dataset.casExtraSelected=String(!HOUSEHOLD_IDS.includes(hudResidentId));
  for(const row of rows){
    let button=$('pick-'+row.id);
@@ -2998,7 +3003,7 @@ function updateResidentPicker(){
 function chooseHudResident(id,{focus=true}={}){
  if(!residentIdsForSimulation(game).includes(id)||dialogueNeedsDecision(game))return false;
  careerPhone.close({focus:false});setHomeOpen(false);setViewOpen(false);
- if(HOUSEHOLD_IDS.includes(id))selectResident(game,id);
+ if(independentRuntime()||HOUSEHOLD_IDS.includes(id))selectResident(game,id);
  hudResidentId=id;casDetailsOpenId=null;queueVisible=false;
  mindInspectResident=game.selectedSim;
  if(focus){residentDoubleTap.clear();focusSelectedCamera(id);}
@@ -5644,7 +5649,7 @@ function boot() {
     return null;
   };
   dispatchPlannedActions=()=>{
-    if(game.paused||dialogueNeedsDecision(game))return [];
+    if(independentRuntime()||game.paused||dialogueNeedsDecision(game))return [];
     // Only proven-impossible commands move to a visible, saved review tray.
     // Busy furniture, another person's plan and temporary work never qualify.
     let parked=0;
@@ -6143,7 +6148,7 @@ function boot() {
         if(seat)busy.add(seat);
       }
     }
-    for(const id of HOUSEHOLD_IDS){
+    for(const id of residentIdsForSimulation(game)){
       const actor=getActor(game,id);
       if(actor?.action?.targetInstanceId)busy.add(actor.action.targetInstanceId);
       else if(actor?.action?.id){
@@ -6178,7 +6183,7 @@ function boot() {
     lockedInstanceIds:lockedFurnitureIds(!allowQueuedReposition),
     construction:game.world.construction,
     outdoors:game.world.outdoors,
-    residents:HOUSEHOLD_IDS.map(id=>getActor(game,id).position)
+    residents:residentSceneOccupants(game).map(({x,z})=>({x,z}))
   });
   const editorLabel=instanceId=>{
     const item=game.world.furniture.instances.find(i=>i.instanceId===instanceId);
@@ -6813,7 +6818,7 @@ function boot() {
     game.financialHistory=finance.financialHistory;
     if(finance.recorded&&transaction.amount<0){const item=result.world.instances.find(i=>i.instanceId===result.instanceId);
       if(item)recordBiographyHome(game,item,compatibleFurnitureProduct(item.prefabId,item.itemDefinitionId),finance.entry);}
-    updateFamilyBalance();refreshMind(game,game.world);refreshMind(game.otherSim,game.world);
+    updateFamilyBalance();refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
     updateDecorNodes();renderWarehouse();
     editSelectedId=result.world.instances.some(i=>i.instanceId===result.instanceId)
@@ -6932,8 +6937,7 @@ function boot() {
     game.world.furniture=result.world;
     if(result.shop)game.shop=result.shop;
     // M5 is causal: moving an instance recalculates both residents' live mood.
-    refreshMind(game,game.world);
-    refreshMind(game.otherSim,game.world);
+    refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
     updateDecorNodes();
     renderFurnitureSelection();
@@ -6960,8 +6964,7 @@ function boot() {
     game.financialHistory=finance.financialHistory;
     updateFamilyBalance();renderWarehouse();
     // M5 is causal: moving an instance recalculates both residents' live mood.
-    refreshMind(game,game.world);
-    refreshMind(game.otherSim,game.world);
+    refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
     updateDecorNodes();
     renderFurnitureSelection();
@@ -7129,7 +7132,7 @@ function boot() {
     $('build-redo').disabled=!state?.canRedo;
   };
   const buildSnap=pt=>({x:Math.round(pt.x*2)/2,z:Math.round(pt.z*2)/2});
-  const buildContext=()=>({residents:HOUSEHOLD_IDS.map(id=>getActor(game,id).position),
+  const buildContext=()=>({residents:residentSceneOccupants(game).map(({x,z})=>({x,z})),
     furniture:game.world.furniture.instances,
     furnitureBoxes:game.world.furniture.instances.filter(item=>item.location==='home'&&
       !FURNITURE_CATALOG[item.prefabId].walkThrough)
@@ -7188,7 +7191,7 @@ function boot() {
     if(result.furniture){
       game.world.furniture=result.furniture;
       updateDecorNodes();
-      refreshMind(game,game.world);refreshMind(game.otherSim,game.world);
+      refreshLocalMoods();
     }
     // IDs of moved wall segments change, so never leave an obsolete selection.
     selectedBuildWall=null;
@@ -9014,7 +9017,7 @@ function boot() {
       renderOutdoorFeatures();syncOutdoorOwned();syncPoolOwned();
     }
     if(step.changed.includes('furniture')){
-      updateDecorNodes();refreshMind(game,game.world);refreshMind(game.otherSim,game.world);
+      updateDecorNodes();refreshLocalMoods();
       renderWarehouse();renderMarket();
     }
     if(step.changed.includes('construction')){syncConstructionRender(true);updateDecorNodes();}
@@ -9367,7 +9370,7 @@ function boot() {
     const far=camera.camera.screenToWorld(x,y,camera.camera.farClip);
     const residents=[];
     for(const id of HOUSEHOLD_IDS){
-      if(id===activeHudResident()||!reactionRigs[id]||showerStates[id]?.active||
+      if(id===activeHudResident()||!sceneActor(id)||!reactionRigs[id]||showerStates[id]?.active||
         toiletStates[id]?.active||!workPresenceView(residentWorkPhase(game,id)).hitTestable)continue;
       const p=reactionRigs[id].avatar?.getPosition();
       if(!p)continue;
@@ -9776,12 +9779,9 @@ function boot() {
     syncConstructionRender();
     // Visual auto-opening is deliberately non-physical: doorway clearance is
     // controlled only by ConstructionWorld, so pause/reload cannot trap a sim.
+    const sceneOccupants=residentSceneOccupants(game);
     for(const door of automaticDoors){
-      const nearby=!buildMode&&HOUSEHOLD_IDS.some(id=>{
-        if(residentAwayAtWork(game,id))return false;
-        const pos=getActor(game,id).position;
-        return Math.hypot(pos.x-door.x,pos.z-door.z)<1.72;
-      });
+      const nearby=!buildMode&&sceneOccupants.some(pos=>Math.hypot(pos.x-door.x,pos.z-door.z)<1.72);
       door.rotation+=(Number(nearby)-door.rotation)*Math.min(1,dt*5.5);
       door.pivot.setLocalEulerAngles(0,door.sign*76*door.rotation,0);
     }
@@ -9810,14 +9810,12 @@ function boot() {
         const speed=householdSpeed.read(game);
         const quantumSeconds=.10/speed;
         if(accumulator<quantumSeconds)break;
-        const prevAlex=game.action?.id,prevMira=game.otherSim.action?.id;
-        const prevAlexGardenEvent=game.event,prevMiraGardenEvent=game.otherSim.event;
-        const mirrorCompletion=['alex','mira'].map(id=>[id,getActor(game,id).action])
-          .filter(([,action])=>action?.id==='mirror'&&action.phase==='using');
-        const prevAlexLabel=showerActionLabel(game.action)||(game.action?.activityId
-          ?getActivityDefinition(HOBBY_ACTIVITIES,game.action.activityId)?.label:null);
-        const prevMiraLabel=showerActionLabel(game.otherSim.action)||(game.otherSim.action?.activityId
-          ?getActivityDefinition(HOBBY_ACTIVITIES,game.otherSim.action.activityId)?.label:null);
+        const beforeActors=activeResidentEntries(game).filter(([id])=>independentRuntime()||HOUSEHOLD_IDS.includes(id))
+          .map(([id,actor])=>({id,action:actor.action,previous:actor.action?.id,event:actor.event,
+            label:showerActionLabel(actor.action)||(actor.action?.activityId
+              ?getActivityDefinition(HOBBY_ACTIVITIES,actor.action.activityId)?.label:null)}));
+        const mirrorCompletion=beforeActors.filter(row=>row.action?.id==='mirror'&&row.action.phase==='using')
+          .map(row=>[row.id,row.action]);
         const sharedBefore=game.socialAction?.shared?game.socialAction.initiator:null;
         const branchBefore=game.socialAction?.branchAction?.id||null;
         const socialBefore=game.socialAction?.conversation||
@@ -9829,7 +9827,7 @@ function boot() {
         const priorDeliveries=game.kitchen?.deliveries?.length||0;
         const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography,priorStories=game.lifeStories,priorChains=game.lifeChains;
         automaticMealReceipts.length=0;
-        const careerEvents=tickHousehold(game,.30,automaticMealReceipts)||[];
+        const careerEvents=advanceHouseholdRuntime(game,.30,automaticMealReceipts)||[];
         for(const id of automaticMealReceipts){
           // Successful storage is already a completed step, not a new idle
           // episode. Skip only the repeated real-time wait, not Utility or FIFO.
@@ -9847,7 +9845,7 @@ function boot() {
         // Crop + replant wallet, plot watermark and pantry must persist together
         // immediately after actual physical completion (same rule as salary).
         if(priorHerbStock!==(game.kitchen?.pantry?.herbs??0)||
-          ((prevAlex==='garden'||prevMira==='garden')&&
+          (beforeActors.some(row=>row.previous==='garden')&&
             priorGardenCredits!==game.shop.credits)){
           save(true);updateFamilyBalance();
         }
@@ -9880,9 +9878,8 @@ function boot() {
               (due.length>2?' · ещё '+(due.length-2):''));
         }
         // Garden completion feedback uses canonical settlement receipt, never a tap or cancellation.
-        for(const [id,previous,oldEvent] of [
-          ['alex',prevAlex,prevAlexGardenEvent],['mira',prevMira,prevMiraGardenEvent]]){
-          const actor=getActor(game,id);
+        for(const {id,previous,event:oldEvent} of beforeActors){
+          const actor=sceneActor(id);if(!actor)continue;
           if(previous==='garden'&&actor.action?.id!=='garden'&&actor.event!==oldEvent&&
             /^(Полил|Осмотрел|Полюбовался|Поговорил)/.test(actor.event))
             toast(getActorName(id)+': '+actor.event);
@@ -9897,8 +9894,11 @@ function boot() {
             toast(getActorName(id)+': '+actor.event);
         }
         dispatchPlannedActions();
-        if(prevAlex && !['garden','mirror'].includes(prevAlex) && !game.action) toast('Алекс закончил: '+(prevAlexLabel||ACTIONS[prevAlex]?.label||'прогулку').toLowerCase());
-        if(prevMira && !['garden','mirror'].includes(prevMira) && !game.otherSim.action) toast('Мира закончила: '+(prevMiraLabel||ACTIONS[prevMira]?.label||'прогулку').toLowerCase());
+        for(const {id,previous,label} of beforeActors){
+          const actor=sceneActor(id);
+          if(actor&&previous&&!['garden','mirror'].includes(previous)&&!actor.action)
+            toast((residentDisplayName(game,id)||getActorName(id))+': завершено · '+(label||ACTIONS[previous]?.label||'прогулку').toLowerCase());
+        }
         if(socialBefore && !game.socialAction)toast(socialBefore==='talk'?'Жители поговорили ♡':'Жители поспорили ⚡');
       if(sharedBefore&&!game.socialAction)
         toast(getActor(game,sharedBefore).event);
@@ -9909,6 +9909,7 @@ function boot() {
         householdSpeed.read(game);
         if(shiftSummary.isOpen()){accumulator=0;break;}
       }
+      if(!independentRuntime()){
       // On cancellation, finish closing before the former fridge user departs.
       for(const residentId of HOUSEHOLD_IDS){
         const a=getActor(game,residentId);
@@ -10309,6 +10310,7 @@ function boot() {
           }
         }
       }
+      } // Legacy-only physical walk, dispatch and autonomy.
     }
     const socialUsing=game.socialAction?.phase==='using';
     const dateSocial=game.socialAction;
@@ -11011,9 +11013,7 @@ function boot() {
     // F4E: interaction visuals depend only on the real targeted action.
     // Lights persist in v1, while drawers, doors and mirror highlights close
     // automatically after completion, interruption or save reload.
-    const c3Residents=HOUSEHOLD_IDS.map(id=>({
-      ...getActor(game,id).position,
-      away:residentUnavailableForHome(game,id)}));
+    const c3Residents=residentSceneOccupants(game).map(pos=>({...pos,away:residentUnavailableForHome(game,pos.id)}));
     const lightingStates=new Map();
     for(const item of game.world.furniture.instances){
       if(item.location!=='home')continue;
@@ -11068,7 +11068,7 @@ function boot() {
         }
       }
       if(item.prefabId==='easel'){
-        const painter=[game,game.otherSim].find(actor=>
+        const painter=activeResidentEntries(game).map(([,actor])=>actor).find(actor=>
           actor.action?.id==='paint'&&actor.action.targetInstanceId===item.instanceId);
         const activeAction=painter?.action;
         // Finished paintings live in independent H5a artwork entities.
@@ -11279,7 +11279,7 @@ function boot() {
     for(const id of HOUSEHOLD_IDS){
       const el=sleepZzz[id],actor=getActor(game,id);
       const rig=reactionRigs[id],head=rig?.head||rig?.avatar;
-      const shown=sleepZzzVisible(actor,residentAwayAtWork(game,id)||
+      const shown=Boolean(sceneActor(id))&&sleepZzzVisible(actor,residentAwayAtWork(game,id)||
         furnishMode||buildMode||outdoorMode||showerStates[id]?.active||
         toiletStates[id]?.active);
       if(!shown||!head?.getPosition){el.hidden=true;continue;}
@@ -11295,7 +11295,7 @@ function boot() {
     }
     const orbitRig=reactionRigs[activeHudResident()];
     const orbitHead=orbitRig?.head||orbitRig?.avatar;
-    if(!orbitHead?.getPosition||showerStates[game.selectedSim]?.active||
+    if(!sceneActor(activeHudResident())||!orbitHead?.getPosition||showerStates[game.selectedSim]?.active||
        toiletStates[game.selectedSim]?.active||
        !workPresenceView(residentWorkPhase(game,game.selectedSim)).overlayVisible||
        reactionBadges.count()>0){

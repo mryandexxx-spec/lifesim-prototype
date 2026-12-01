@@ -1,6 +1,6 @@
 /** CAS-01.7: read-only same-dwelling N-person presentation; no new save schema. */
 import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
-import {savedResidentActor,residentStorageIdentity,isIndependentSoloHousehold} from './resident-registry.js';
+import {savedResidentActor,residentStorageIdentity,isIndependentSoloHousehold,activeResidentEntries} from './resident-registry.js';
 import {pendingActions} from './action-queue.js';
 import {residentWorkPhase,residentWorkStatus,residentAwayAtWork} from './career-work.js';
 import {careerDefinition} from './career-catalog.js';
@@ -53,4 +53,13 @@ export function syncResidentPickerWorkStatus(root,buttonFor){
   if(button.dataset.away!==value)button.dataset.away=value;
   if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
  }
+}
+
+
+/** Read-only actual scene occupants. A saved but unhoused or neighboring
+ * person is never an editor collider, door trigger or light sensor. Away
+ * workers retain a HUD row, not a physical scene occupant. */
+export function residentSceneOccupants(root){
+ return activeResidentEntries(root).filter(([id,a])=>!residentAwayAtWork(root,id)&&
+   finite(a.position?.x)&&finite(a.position?.z)).map(([id,a])=>({id,x:a.position.x,z:a.position.z}));
 }
