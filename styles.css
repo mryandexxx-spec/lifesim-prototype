@@ -2672,6 +2672,19 @@ button.time-card:active {transform:translateY(1px);}
 .parcel-editor .parcel-native{overflow-y:auto;overscroll-behavior:contain;
   -webkit-overflow-scrolling:touch;min-height:0;flex:1}
 .parcel-editor .parcel-actions button{min-height:48px}
+
+/* UX3: use the reserved landscape column for lists, not the portrait height cap.
+   Only the list body scrolls; the existing command dock stays reachable. */
+@media(orientation:landscape) and (min-width:540px){
+ .app-shell[data-parcel] .parcel-editor[data-stage="list"]{
+  top:max(6px,env(safe-area-inset-top));bottom:max(6px,env(safe-area-inset-bottom));
+  max-height:none;width:min(38%,420px);border-radius:14px;overflow:hidden;
+ }
+ .app-shell[data-parcel] .parcel-editor[data-stage="list"] > :is(header,output,.parcel-actions,nav){flex-shrink:0}
+ .app-shell[data-parcel] .parcel-editor[data-stage="list"] > :is(.parcel-choices,.parcel-native){min-height:0;flex:1 1 auto;overflow:auto}
+ .app-shell[data-parcel] .parcel-editor[data-stage="list"] .parcel-native > :is(.furnish-shop,.furnish-warehouse){min-height:0;max-height:none;overflow:visible}
+}
+
 /* PF-07: furniture placement must keep the auto-place touch target reachable.
    The draft has a status, choices and fixed footer; 30dvh clips the choices on small phones. */
 .app-shell[data-parcel="furniture"] .parcel-editor[data-stage="draft"]{max-height:46dvh;overflow-y:auto}

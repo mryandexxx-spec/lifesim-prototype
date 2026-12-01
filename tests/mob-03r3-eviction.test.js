@@ -868,3 +868,110 @@ test('R4 independent runtime fails closed on unsupported state and cannot silent
  assert.throws(()=>tickIndependentSoloHousehold(clone(root),1),/Expected independent/);
  assert.equal(getActor(clone(root),'alex'),null);
 });
+
+
+import {kitchenRecipe,preparedKitchenMeals,kitchenSummary} from '../src/kitchen.js';
+import {proposeReadyMealPurchase} from '../src/ready-food.js';
+import {proposePantryDelivery} from '../src/kitchen-market.js';
+import {proposeHomeDelivery,homeMarketListing} from '../src/marketplace-home.js';
+import {householdBillView,payHouseholdBill,BILL_AMOUNT} from '../src/household-bills.js';
+import {recordFinanceChange} from '../src/finance-ledger.js';
+function independentFoodFixture(n){
+ const {source,ids}=independentSoloFixture(n);
+ source.shared.world.furniture.instances.push(
+  {instanceId:'shop-prep-901',prefabId:'prep',itemDefinitionId:'prep.oak',x:9.2,z:1.5,yaw:0,location:'home'},
+  {instanceId:'shop-stove-902',prefabId:'stove',itemDefinitionId:'stove.copper',x:11.3,z:1.5,yaw:0,location:'home'},
+  {instanceId:'shop-diningtable-904',prefabId:'diningtable',itemDefinitionId:'diningtable.farm',x:6.8,z:-1.5,yaw:0,location:'home'},
+  {instanceId:'shop-chair-905',prefabId:'chair',itemDefinitionId:'chair.loft',x:6.8,z:.75,yaw:0,location:'home'});
+ return {source,ids};
+}
+function independentPosition(root,id,point){
+ assert.ok(point);assert.ok(residentCollisionFree(root,id,point));
+ getActor(root,id).position={...point};
+}
+test('R4 independent native cook, dine and wash: shared batch, exact portion and no duplicate dirty dish',()=>{
+ const {source,ids}=independentFoodFixture(2),root=createIndependentSoloHousehold(source),[id,peer]=ids;
+ const a=getActor(root,id),fridge=furnitureActionApproach(root.world,'fridge'),stove='shop-stove-902',recipe='cook.soup';
+ a.needs.hunger=100;
+ const stock=root.kitchen.pantry.vegetables,remote=JSON.stringify(getActor(root,'resident_90'));
+ independentPosition(root,id,fridge);
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'cook',targetInstanceId:stove,recipeId:recipe}));
+ // Explicit follow-on meal prevents the native optional immediate tasting
+ // from starting a second action before the batch assertions.
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'dining',autoTable:true,recipeId:recipe}));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.cookStage,'toFridge');
+ assert.ok(enqueueAction(root.actionQueues,peer,{type:'object',actionId:'fridge'}));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.cookStage,'taking');
+ assert.equal(getActor(root,peer).action,null);assert.equal(root.actionQueues.byResident[peer].length,1);
+ // Remove the test's competing manual command after confirming reservation.
+ root.actionQueues.byResident[peer]=[];
+ tickIndependentSoloHousehold(root,5);assert.equal(a.action?.cookStage,'toPrep');
+ independentPosition(root,id,furnitureActionApproach(root.world,'prep',a.action.prepInstanceId));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.cookStage,'preparing');
+ tickIndependentSoloHousehold(root,8);assert.equal(a.action?.cookStage,'toStove');
+ independentPosition(root,id,furnitureActionApproach(root.world,'cook',stove));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.cookStage,'cooking');
+ tickIndependentSoloHousehold(root,kitchenRecipe(recipe).cookMinutes);
+ assert.ok(a.skills.xpById.cooking>0);assert.equal(a.action?.cookStage,'toFridgeStore');
+ assert.equal(root.kitchen.pantry.vegetables,stock);
+ independentPosition(root,id,fridge);tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.cookStage,'storing');
+ tickIndependentSoloHousehold(root,6);
+ assert.equal(root.kitchen.pantry.vegetables,stock-2);
+ assert.equal(preparedKitchenMeals(root.kitchen).find(x=>x.recipeId===recipe)?.portions,3);
+ assert.equal(a.action?.diningStage,'toFridge');
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.diningStage,'taking');
+ tickIndependentSoloHousehold(root,10);assert.equal(a.action?.diningStage,'toSeat');
+ assert.equal(kitchenSummary(root.kitchen).prepared,3);
+ independentPosition(root,id,diningSeatApproach(root.world,a.action.targetInstanceId,a.action.diningSeatInstanceId));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.portionTaken,true);
+ assert.equal(kitchenSummary(root.kitchen).prepared,2);
+ tickIndependentSoloHousehold(root,60);assert.equal(a.action,null);assert.equal(root.kitchen.dirtyDishes,1);
+ tickIndependentSoloHousehold(root,1);assert.equal(root.kitchen.dirtyDishes,1);
+ const sink=furnitureActionApproach(root.world,'wash');assert.ok(sink);
+ independentPosition(root,id,sink);
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'wash'}));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.id,'wash');
+ for(let i=0;i<60&&a.action;i++)tickIndependentSoloHousehold(root,1);
+ assert.equal(a.action,null);assert.equal(root.kitchen.dirtyDishes,0);
+ assert.equal(root.kitchen.pantry.vegetables,stock-2);
+ assert.equal(kitchenSummary(root.kitchen).prepared,2);
+ assert.equal(JSON.stringify(getActor(root,'resident_90')),remote);
+ assert.equal(getActor(root,peer).minutes,root.minutes);
+});
+test('R4 one independent household clock settles paid orders and bills once for 1–4 residents',()=>{
+ for(const n of [1,4]){
+  const {source,ids}=independentSoloFixture(n);
+  source.clock.minutes=7*1440-10;
+  const root=createIndependentSoloHousehold(source),id=ids[0],remote=JSON.stringify(getActor(root,'resident_90'));
+  const originalCredits=root.shop.credits,originalVeg=root.kitchen.pantry.vegetables;
+  const commit=tx=>{assert.ok(tx.ok,tx.reason);for(const key of ['shop','financialHistory','kitchen','homeMarket'])if(tx[key])root[key]=tx[key];};
+  const meal=proposeReadyMealPurchase(root,'ready.sunny-grains','phone',id);commit(meal);
+  const pantry=proposePantryDelivery(root,'vegetables',id);commit(pantry);
+  const offer=homeMarketListing().find(x=>x.price<=root.shop.credits);
+  assert.ok(offer);const home=proposeHomeDelivery(root,offer.itemId,id);commit(home);
+  assert.equal(root.financialHistory.entries.slice(-3).every(e=>e.actorId===id),true);
+  const paid=root.shop.credits,history=JSON.stringify(root.financialHistory);
+  assert.ok(paid<originalCredits);
+  for(const absent of ['alex','mira','resident_90','resident_999']){
+   const denied=recordFinanceChange(root,{...root.shop,credits:paid-1},{kind:'purchase',sourceId:'test-denial',actorId:absent,atGameMinute:root.minutes});
+   assert.equal(denied.ok,false);
+  }
+  tickIndependentSoloHousehold(root,9);assert.equal(root.kitchen.deliveries.length,1);assert.equal(householdBillView(root).unpaidCount,0);
+  root.paused=true;const paused=JSON.stringify(root);
+  assert.equal(tickIndependentSoloHousehold(root,100),false);assert.equal(JSON.stringify(root),paused);root.paused=false;
+  const due=Math.max(meal.dueAt,pantry.order.dueAt,home.order.dueAt,7*1440);
+  for(let i=0;root.minutes<due&&i<200;i++)tickIndependentSoloHousehold(root,Math.min(1,due-root.minutes));
+  assert.equal(root.minutes,due);assert.equal(root.kitchen.deliveries.length,0);assert.equal(root.kitchen.pantryDeliveries.length,0);assert.equal(root.homeMarket.orders.length,0);
+  assert.equal(root.kitchen.pantry.vegetables,originalVeg+pantry.order.units);
+  assert.equal(root.kitchen.prepared.find(x=>x.recipeId==='ready.sunny-grains')?.portions,1);
+  assert.equal(root.world.furniture.instances.filter(x=>x.instanceId===home.order.instanceId&&x.location==='storage').length,1);
+  assert.equal(root.shop.credits,paid);assert.equal(JSON.stringify(root.financialHistory),history);
+  assert.equal(householdBillView(root).unpaidCount,1);assert.equal(root.householdBills.lastIssuedCycle,1);
+  const payment=payHouseholdBill(root);assert.ok(payment.ok,payment.reason);Object.assign(root,{shop:payment.shop,financialHistory:payment.financialHistory,householdBills:payment.householdBills});
+  assert.equal(root.shop.credits,paid-BILL_AMOUNT);assert.equal(householdBillView(root).unpaidCount,0);
+  tickIndependentSoloHousehold(root,1);assert.equal(root.shop.credits,paid-BILL_AMOUNT);assert.equal(root.householdBills.lastIssuedCycle,1);
+  assert.equal(root.kitchen.prepared.find(x=>x.recipeId==='ready.sunny-grains')?.portions,1);
+  assert.equal(JSON.stringify(getActor(root,'resident_90')),remote);
+  assert.ok(ids.every(who=>getActor(root,who).minutes===root.minutes));
+ }
+});

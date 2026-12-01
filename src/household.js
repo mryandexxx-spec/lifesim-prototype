@@ -22,15 +22,14 @@ import {newRecruitmentSystem,restoreRecruitmentSystem,assertRecruitmentArchiveOw
 import {progressCareerWork,residentUnavailableForHome,residentAwayAtWork,cancelUnavailableSocialCommands} from './career-work.js';
 import {progressWorkNeeds} from './career-work-needs.js';
 import {applyWorkMoodContext} from './career-worklife.js';
-import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,restoreKitchen,replenishKitchen,
+import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,restoreKitchen,
   KITCHEN_RECIPES,preparedKitchenMeals,canCookRecipe,chooseKitchenPlan,cookingSourceValid,finishKitchenRecipe,
   takeKitchenServingDetails,hasKitchenServing,shouldEatFreshKitchenMeal,
   recordDirtyDish,settlePhysicalDishWash} from './kitchen.js';
 import {currentSkillLevel,scaleSkillXP} from './skills-engine.js';
 import {creditGardenPractice} from './garden-skill.js';
-import {settleReadyMealDeliveries} from './ready-food.js';
-import {settlePantryDeliveries} from './kitchen-market.js';
-import {newHomeMarket,restoreHomeMarket,settleHomeDeliveries} from './marketplace-home.js';
+import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
+import {newHomeMarket,restoreHomeMarket} from './marketplace-home.js';
 import {newNotificationHistory,restoreNotificationHistory} from './notification-history.js';
 import {residentHistoryIds,archivedResidentIds} from './resident-history-ids.js';
 import {newPhoneCalls,restorePhoneCalls,progressPhoneCalls} from './phone-calls.js';
@@ -63,7 +62,7 @@ import {validateRestoredPoolSwim,advancePoolSwim,requestPoolExit,
 import {poolHasExit} from './pool-equipment.js';
 import {outdoorBench,outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions.js';
 import {gardenFeature,gardenApproach,gardenActionAllowed,restoreGardenRewards,
-  advanceGardens,settleGardenAction,GARDEN_DURATION,
+  settleGardenAction,GARDEN_DURATION,
   gardenRequestStillValid,gardenView} from './gardening.js';
 import {restoreGardenRoutine,considerAutonomousGarden,noteAutonomousGardenStart} from './garden-autonomy.js';
 import {restoreGardenMilestones,completeGardenExperience,refreshGardenWishes} from './garden-psychology.js';
@@ -75,7 +74,7 @@ import {migrateWindowMounts} from './window-mount.js';
 import {newFurnitureWorld,restoreFurnitureWorld,resolveActionFurniture} from './furniture-catalog.js';
 import {newFurnitureShop,restoreFurnitureShop} from './furniture-shop.js';
 import {newFinancialHistory,restoreFinancialHistory} from './finance-ledger.js';
-import {newHouseholdBills,restoreHouseholdBills,progressHouseholdBills} from './household-bills.js';
+import {newHouseholdBills,restoreHouseholdBills} from './household-bills.js';
 import {furniturePoint} from './furniture-transform.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {chooseReadingSeat,readingSeatId,readingStage,readingRouteId,
@@ -1075,7 +1074,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   other.paused=root.paused;
   other.speed=root.speed;
   other.autonomy.enabled=root.autonomy.enabled;
-  replenishKitchen(root.kitchen,root.minutes);
+  beginHouseholdStockTime(root);
   for(const id of HOUSEHOLD_IDS){
     const actor=getActor(root,id),a=actor?.action;
     if(a?.id!=='mirror'||a.mirrorPractice!==true)continue;
@@ -1350,12 +1349,9 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
       before.stage==='eating'&&!actor.action)recordDirtyDish(root.kitchen);
     if(before.id==='wash')settlePhysicalDishWash(root,actor,before.action,ACTIONS.wash);
   }
-  replenishKitchen(root.kitchen,root.minutes);
   // FOOD-R1: only elapsed game time can fulfill a paid delivery, once.
-  // This changes canonical stock, not an actor's A* or manual FIFO action.
-  settleReadyMealDeliveries(root);
-  settlePantryDeliveries(root);
-  settleHomeDeliveries(root);
+  // The shared phase does not depend on how many residents occupy the home.
+  settleHouseholdStockTime(root);
   for(const id of HOUSEHOLD_IDS){
     const actor=getActor(root,id),completed=readyPaint[id],music=readyMusic[id];
     if(music&&!residentAwayAtWork(root,id)&&!actor.action)
@@ -1430,7 +1426,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
     }
   }
   // Use the ONE shared household clock for growth. Never credit dry or offline hours.
-  advanceGardens(root.world.outdoors,root.minutes);
+  settleHouseholdGardenTime(root);
   for(const id of HOUSEHOLD_IDS){
     const before=gardenBefore[id],actor=getActor(root,id);
     const currentGarden=gardenView(root.world.outdoors,before?.instanceId,root.minutes);
@@ -1482,7 +1478,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   applyWorkMoodContext(root,{additional:true});
   refreshGardenWishes(root);
   // One family calendar, one weekly bill cycle, never one charge per resident.
-  const billEvents=progressHouseholdBills(root,root.minutes-minutes,root.minutes);
+  const billEvents=settleHouseholdBillTime(root,root.minutes-minutes);
   if(gameDayIndex(previousSportMinute)!==gameDayIndex(root.minutes))syncRecurringTasks(root);
   recordBiographySkills(root,biographySkills,HOBBY_SKILLS,currentSkillLevel);
   return [...careerEvents,...phoneEvents,...billEvents];

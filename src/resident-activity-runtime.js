@@ -1,3 +1,4 @@
+import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
 import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
@@ -1379,10 +1380,10 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
     startAdditionalResidentAutonomy(root,id,mealSequence,optionalOrder);
 }
 
-/** The first native independent-household execution slice is deliberately
- * limited to manual movement and ordinary physical self-care. The remaining
- * household-wide settlement passes are not yet qualified on this format. */
-const INDEPENDENT_SOLO_ACTIONS=new Set(['bed','fridge','shower','toilet']);
+/** Independent-household qualification now covers native manual cooking,
+ * dining and washing in addition to movement and ordinary self-care.
+ * Social, career, optional autonomous and other settlement remain excluded. */
+const INDEPENDENT_SOLO_ACTIONS=new Set(['bed','fridge','shower','toilet','prep','wash','cook','dining']);
 function independentSoloCommand(command){
  return command?.type==='move'||command?.type==='object'&&
   INDEPENDENT_SOLO_ACTIONS.has(command.actionId)&&command.showerSinging!==true;
@@ -1403,9 +1404,15 @@ export function tickIndependentSoloHousehold(root,minutes){
        root.careerSystem?.byResident?.[id]?.currentShift||
        (action&&(action.automatic||action.id!=='move'&&!INDEPENDENT_SOLO_ACTIONS.has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
- // Shared clock is not a resident's personal state. The original native
- // executor advances each local actor once from this interval's start.
+ // The same native shared clock phases used by v1; they run once for
+ // the dwelling, never once per resident. Legacy production phase order
+ // around the additional-resident executor is unchanged.
+ const before=root.minutes;
+ beginHouseholdStockTime(root);
  root.minutes+=minutes;
+ settleHouseholdStockTime(root);
+ settleHouseholdGardenTime(root);
  tickAdditionalResidents(root,minutes);
+ settleHouseholdBillTime(root,before);
  return true;
 }
