@@ -451,6 +451,8 @@ let furnishMode=false; // F1 is an independent, unsaved UI mode; manual pause is
 let buildMode=false; // F5-A separate pause-on-editor; house geometry persists, UI mode does not.
 let outdoorMode=false; // LOT-B1 transient outdoor editor: world and credits still persist in root-v1.
 let selected = null;
+const ux3CreativePilot=new URLSearchParams(location.search).get('ux3')==='creative';
+let ux3ArtworkRef=null,ux3ArtworkKey='';
 let selectedFurnitureInstanceId=null; // action-specific target, never in household save
 let beginAction = () => false;
 let beginSocial = () => false;
@@ -975,11 +977,12 @@ function renderSkillsTab(force=false){
   }
   renderPaintingPortfolio($('mind-painting-works'),actor,mindInspectResident,mindInspectResident===game.selectedSim,()=>renderSkillsTab(true));
 }
-function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
-  const works=Array.isArray(actor.createdWorks)?actor.createdWorks:[];
+function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh,onlyWorkId=null,contextGuard=null){
+  const allWorks=Array.isArray(actor.createdWorks)?actor.createdWorks:[];
+  const works=onlyWorkId===null?allWorks:allWorks.filter(w=>w.id===onlyWorkId&&w.ownerId===ownerId);
   portfolio.replaceChildren();
   const heading=document.createElement('strong');
-  heading.textContent='Картины · '+works.length+'/24';
+  heading.textContent=onlyWorkId===null?'Картины · '+works.length+'/24':'Произведение';
   portfolio.append(heading);
   if(!works.length){const empty=document.createElement('p');
     empty.textContent='Пока пусто. Купи мольберт и закончи рисунок.';
@@ -1000,6 +1003,7 @@ function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
       const button=document.createElement('button');
       button.type='button';button.textContent=label;
       button.addEventListener('click',()=>{
+        if(contextGuard&&!contextGuard())return;
         if(operation==='sell'&&game.artMarket){
           const owner=ownerId;
           if(owner!==work.ownerId||!offer?.ok)return;
@@ -1234,6 +1238,10 @@ const fridgeR2UI=createFridgeR2UI({
 const renderFridgeR2=()=>fridgeR2UI.render();
 function select(id,instanceId=null) {
   if(id&&residentUnavailableForHome(game,activeHudResident())){toast('Персонаж сейчас не на участке');return;}
+  ux3ArtworkRef=null;ux3ArtworkKey='';
+  $('action-sheet').removeAttribute('data-ux3-work');
+  $('action-sheet').removeAttribute('data-ux3-paint');
+  $('ux3-work-context').hidden=true;$('ux3-creative-choices').hidden=true;
   if (id){
     closeInsightPanel();closeMindPanel();closeSocialContext();setViewOpen(false);
     queueVisible=false;renderQueuePanel(true);
@@ -1505,13 +1513,123 @@ $('tv-talk-button').addEventListener('click',()=>{
     ...(selectedFurnitureInstanceId?{targetInstanceId:selectedFurnitureInstanceId}:{})}))
     select(null);
 });
+// Experimental world-linked creative interaction: uses the canonical native
+// fields as the single source of the chosen parameters and existing admission.
+function ux3SubjectMotif(contentId){
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 100 126');svg.setAttribute('aria-hidden','true');
+ svg.setAttribute('focusable','false');svg.classList.add('ux3-subject-motif');
+ const subject=PAINT_SUBJECTS[contentId];
+ for(const [kind,x,y,w,h,paletteIndex] of PAINT_COMPOSITION_SHAPES[contentId]||[]){
+  const el=document.createElementNS(ns,kind==='sphere'?'ellipse':'rect');
+  const cx=(x+.38)/.76*100,cy=(1.855-y)/.96*126,ww=w/.76*100,hh=h/.96*126;
+  const attrs=kind==='sphere'?{cx,cy,rx:ww/2,ry:hh/2}:{x:cx-ww/2,y:cy-hh/2,width:ww,height:hh};
+  for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));
+  el.setAttribute('fill',subject.palette[paletteIndex]);svg.append(el);
+ }
+ return svg;
+}
+function renderUx3CreativeChoices(){
+ const host=$('ux3-creative-choices'),active=ux3CreativePilot&&selected==='paint'&&Boolean(game.artMarket);
+ host.hidden=!active;$('action-sheet').dataset.ux3Paint=String(active);
+ if(!active)return;
+ const mode=$('painting-mode-select'),theme=$('painting-theme-select');
+ const wasOpen=Boolean(host.querySelector('details[open]'));
+ host.replaceChildren();
+ const text=(tag,label)=>{const n=document.createElement(tag);n.textContent=label;return n;};
+ const purpose=text('h3','Что хочется сделать?');host.append(purpose);
+ const modes=document.createElement('div');modes.className='ux3-creative-modes';
+ for(const [id,title,sub] of [
+  ['practice','Практиковаться','Без затрат · навык и досуг'],
+  ['speculative','Создать картину','Для дома или продажи'],
+  ['commission','Выполнить заказ','Условия покупателя']]){
+  const b=document.createElement('button');b.type='button';b.dataset.ux3Mode=id;
+  b.setAttribute('aria-pressed',String(mode.value===id));b.append(text('strong',title),text('small',sub));
+  modes.append(b);
+ }
+ host.append(modes);
+ host.append(text('h3',mode.value==='commission'?'Тема заказа':'Выбрать сюжет'));
+ const unlocked=document.createElement('div');unlocked.className='ux3-creative-themes';
+ const locked=document.createElement('div');locked.className='ux3-creative-themes';
+ for(const id of PAINT_CONTENT_IDS){
+  if(mode.value==='commission'&&id!==PAINT_CONTENT_IDS[0])continue;
+  const def=PAINT_SUBJECTS[id],allowed=canPaintContent(contextActor().skills,HOBBY_SKILLS,id);
+  const b=document.createElement('button');b.type='button';b.dataset.ux3Theme=id;
+  b.disabled=!allowed||mode.value==='commission';b.setAttribute('aria-pressed',String(theme.value===id));
+  b.setAttribute('aria-label',def.label+(allowed?'':' · требуется уровень '+def.minLevel));
+  b.append(ux3SubjectMotif(id),text('strong',def.label));
+  if(!allowed)b.append(text('small','Уровень '+def.minLevel));
+  (allowed?unlocked:locked).append(b);
+ }
+ host.append(unlocked);
+ if(locked.childElementCount){
+  const more=document.createElement('details');more.open=wasOpen;
+  more.append(text('summary','Другие сюжеты · '+locked.childElementCount+' ещё не открыто'),locked);host.append(more);
+ }
+ host.append(text('small','Эскизы сюжетов, не предсказание результата.'));
+ const note=text('p',$('painting-mode-note').textContent);note.id='ux3-creative-quote';note.setAttribute('role','status');host.append(note);
+}
+$('ux3-creative-choices').addEventListener('click',event=>{
+ event.stopPropagation();
+ if(!ux3CreativePilot||selected!=='paint'||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return;
+ const b=event.target.closest('button');
+ if(!b||b.disabled)return;
+ if(b.dataset.ux3Mode)$('painting-mode-select').value=b.dataset.ux3Mode;
+ else if(b.dataset.ux3Theme)$('painting-theme-select').value=b.dataset.ux3Theme;
+ else return;
+ renderArtMode();
+ // Restore focus to the logical choice, never the removed DOM node.
+ const attr=b.dataset.ux3Mode?'ux3-mode':'ux3-theme',value=b.dataset.ux3Mode||b.dataset.ux3Theme;
+ [...$('ux3-creative-choices').querySelectorAll('button')].find(x=>x.getAttribute('data-'+attr)===value)?.focus({preventScroll:true});
+});
+// Exact picked work, not a jump to the full character profile. No separate
+// art transaction path: the existing portfolio operation is scoped to one ID.
+function resolveUx3Artwork(ref){
+ if(!ref||!residentIdsForSimulation(game).includes(ref.ownerId))return null;
+ const actor=getActor(game,ref.ownerId);
+ const work=actor?.createdWorks?.find(w=>w.id===ref.workId&&w.ownerId===ref.ownerId);
+ return work?{actor,work}:null;
+}
+function openUx3Artwork(work){
+ if(!ux3CreativePilot||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return false;
+ const ref={ownerId:work.ownerId,workId:work.id};
+ if(!resolveUx3Artwork(ref))return false;
+ setHomeOpen(false);closeInsightPanel();setViewOpen(false);closeSocialContext();closeMindPanel();
+ queueVisible=false;renderQueuePanel(true);select(null);
+ selected='artwork';ux3ArtworkRef=ref;ux3ArtworkKey='';
+ const sheet=$('action-sheet');sheet.hidden=false;sheet.dataset.ux3Work='true';
+ $('ux3-work-context').hidden=false;$('hint').hidden=true;
+ sheet.scrollTop=0;renderUx3Artwork(true);
+ return true;
+}
+function renderUx3Artwork(force=false){
+ if(selected!=='artwork'||!ux3ArtworkRef)return;
+ if(dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode){select(null);return;}
+ const ref=ux3ArtworkRef,live=resolveUx3Artwork(ref);
+ if(!live){select(null);return;}
+ const {actor,work}=live,host=$('ux3-work-context'),canControl=activeHudResident()===ref.ownerId;
+ const quote=game.artMarket?quoteArtSale(game,ref.ownerId,ref.workId):null;
+ const key=JSON.stringify([ref,work,canControl,quote,availablePaintingWallSlots(game).map(s=>s.id)]);
+ if(!force&&key===ux3ArtworkKey)return;
+ if(!force&&host.contains(document.activeElement)&&document.activeElement?.tagName==='SELECT')return;
+ ux3ArtworkKey=key;
+ $('action-category').textContent='Созданное произведение';
+ $('action-title').textContent=PAINT_SUBJECTS[work.contentId]?.label||'Картина';
+ $('action-description').textContent='Автор: '+residentDisplayName(game,ref.ownerId);
+ $('action-recipient').textContent=canControl?'Управление произведением':'Только просмотр · управляешь: '+hudName();
+ host.dataset.workId=ref.workId;host.dataset.ownerId=ref.ownerId;
+ const guard=()=>selected==='artwork'&&ux3ArtworkRef===ref&&Boolean(resolveUx3Artwork(ref))&&
+   activeHudResident()===ref.ownerId&&!dialogueNeedsDecision(game)&&!buildMode&&!furnishMode&&!outdoorMode;
+ renderPaintingPortfolio(host,actor,ref.ownerId,canControl,()=>renderUx3Artwork(true),ref.workId,guard);
+}
+$('ux3-work-context').addEventListener('click',event=>event.stopPropagation());
 function renderArtMode(){
   if(selected!=='paint')return;
   const menu=$('painting-mode-select'),theme=$('painting-theme-select');
   menu.hidden=!game.artMarket;
   if(!game.artMarket){
     $('painting-mode-note').textContent='Рынок включится после завершения или удаления прежних заданий живописи.';
-    return;
+    renderUx3CreativeChoices();return;
   }
   const mode=menu.value;
   if(mode==='commission')theme.value=PAINT_CONTENT_IDS[0];
@@ -1522,11 +1640,12 @@ function renderArtMode(){
     'Материалы '+q.price+' кр. · цена продажи зависит от спроса') :artReason(q.reason);
   $('action-button').disabled=!q.ok;
   $('action-button').textContent=mode==='practice'?'Практиковаться':mode==='commission'?'Взять заказ':'Написать картину';
+  renderUx3CreativeChoices();
 }
 $('painting-mode-select').addEventListener('change',renderArtMode);
 $('painting-theme-select').addEventListener('change',renderArtMode);
 $('action-button').addEventListener('click', () => {
-  if (!selected) return;
+  if (!selected||selected==='artwork') return;
   if(selected==='paint'&&!canPaintContent(contextActor().skills,HOBBY_SKILLS,
     $('painting-theme-select').value)){
     toast('Тема картины ещё не открыта · практикуй живопись');return;
@@ -9558,6 +9677,25 @@ function boot() {
     cameraFocus=null;setView({centerX:item.x,centerY:.6,centerZ:item.z,yaw,pitch:36,distance:6.5});
     return true;
   };
+  // QA: camera and coordinate probe only. No direct selection or commands.
+  if(furnitureVisualMode==='qa')window.__LifeSimArtworkTapQA=(workId,yaw)=>{
+    const rows=allArtwork(),index=rows.findIndex(w=>w.id===workId);
+    if(index<0)return null;
+    const work=rows[index],source=game.world.furniture.instances.find(i=>i.instanceId===work.easelInstanceId);
+    const origin=work.origin||(source?{x:source.x,z:source.z,yaw:source.yaw}:null);
+    const pose=artworkDisplayPose(work,index,origin,game.world.construction);
+    if(!pose)return null;
+    cameraFocus=null;setView({centerX:pose.x,centerY:pose.wall?pose.y:.7,centerZ:pose.z,yaw,pitch:36,distance:5.5});
+    const rect=canvas.getBoundingClientRect();
+    for(const dy of [0,.15,-.15,.3,-.3])for(const dx of [0,.1,-.1,.2,-.2])for(const dz of [0,.1,-.1]){
+      const p=camera.camera.worldToScreen(new pc.Vec3(pose.x+dx,(pose.wall?pose.y:.75)+dy,pose.z+dz));
+      const x=Math.round(rect.left+p.x),y=Math.round(rect.top+p.y);
+      if(document.elementFromPoint(x,y)!==canvas)continue;
+      const hit=worldTargetAt({x,y});
+      if(hit?.kind==='artwork'&&hit.id===workId)return {x,y};
+    }
+    return null;
+  };
   let tapCueTimeout=null;
   const confirmWorldTap=pos=>{
     const cue=$('world-tap-cue');
@@ -9626,6 +9764,7 @@ function boot() {
       else openRelationshipCard(target.id);
     }
     else if(target?.kind==='artwork'){
+      if(ux3CreativePilot&&openUx3Artwork(target.work))return;
       closeSocialContext();select(null);
       mindInspectResident=target.work.ownerId;renderMindIdentity();
       $('mind-panel').hidden=false;
@@ -11348,7 +11487,7 @@ function boot() {
         '/'+skill.maxLevel+' · '+Math.floor(currentXP)+' / '+nextXP+' опыта'+
         (readingActor.action?.id==='hobby'&&readingActor.action.phase==='using'?' · 📖 читает':'');
       if(!$('reading-content-field').hidden)updateReadingContentChoice();
-      renderSkillsTab(false);
+      renderSkillsTab(false);renderUx3Artwork(false);
       if(!$('mind-panel').hidden&&mindTab==='overview'){
          renderLearnedInterests($('mind-learned-interests'),mindInspectResident);
          renderPersonalAspiration($('mind-aspiration-card'),mindInspectResident);

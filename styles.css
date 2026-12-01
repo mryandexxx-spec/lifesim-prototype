@@ -2972,3 +2972,22 @@ button.time-card:active {transform:translateY(1px);}
 
 .queue-resident-tabs{flex-wrap:wrap}
 .queue-resident-tabs button{min-width:0;flex:1 1 40%}
+
+/* Isolated creative-world interaction experiment; inactive without query flag. */
+#ux3-creative-choices[hidden],#ux3-work-context[hidden]{display:none!important}
+#action-sheet[data-ux3-paint="true"] :is(#painting-theme-field,#painting-mode-field){display:none!important}
+#action-sheet[data-ux3-work="true"] > :not(.action-header,#action-description,#action-recipient,#ux3-work-context){display:none!important}
+#ux3-creative-choices h3{margin:8px 0 5px;font-size:14px}
+.ux3-creative-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.ux3-creative-modes button,.ux3-creative-themes button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:44px;min-width:0;padding:7px;border:1px solid #b9d9c5;border-radius:10px;background:#fff;color:#294d3b;text-align:left;font:inherit;overflow-wrap:anywhere;gap:4px}
+.ux3-creative-modes button strong,.ux3-creative-themes button strong{font-size:12px}
+.ux3-creative-modes button small,.ux3-creative-themes button small{font-size:11px;line-height:1.2}
+.ux3-creative-modes button[aria-pressed="true"],.ux3-creative-themes button[aria-pressed="true"]{border:2px solid #398c72;background:#e6f0e5}
+.ux3-creative-themes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ux3-creative-themes button:disabled{opacity:.7}
+.ux3-subject-motif{width:100%;height:70px;display:block;border-radius:5px;flex-shrink:0}
+#ux3-creative-choices summary{min-height:44px;display:flex;align-items:center;font-size:12px;cursor:pointer}
+#ux3-creative-choices > small{display:block;font-size:11px;color:#42594b;margin-top:6px}
+#action-sheet[data-ux3-paint="true"] #ux3-creative-quote{font-size:13px;color:#294d3b;margin:8px 0}
+#action-sheet[data-ux3-work="true"] .skill-work{overflow-wrap:anywhere}
+#action-sheet[data-ux3-work="true"] #close-action,#action-sheet[data-ux3-paint="true"] #close-action{min-width:44px;min-height:44px}
