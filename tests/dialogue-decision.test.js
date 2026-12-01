@@ -220,7 +220,8 @@ test('1.0s: Safari safe-area, compact modal, Pages copy, mood M1 still present',
   assert.match(workflow,/node --check src\/world-interactions\.js/);
   assert.match(workflow,/src\/conversation-engine\.js src\/dialogue-decision\.js src\/world-interactions\.js/);
   assert.ok(gameSource.includes("options.append(conversationButton('Завершить разговор',endPlayerConversation,true));"));
-  assert.ok(gameSource.includes("import {needPresentation,moodPresentation,moodOrbitPoint}"));
+  assert.ok(gameSource.includes("import {needPresentation,moodPresentation,moodTone,moodOrbitPoint}"));
+  assert.ok(gameSource.includes("moodTone(actor?.mind?.mood?.value)"),'each resident uses own mood');
   assert.match(html,/id="mood-overview"/);
   assert.match(css,/\.mood-orbit/);
   assert.ok(gameSource.includes("stop.textContent='Прервать текущее действие'"));
