@@ -310,11 +310,18 @@ export function createIndependentSoloHousehold(candidate){
     index.activeIds.some(id=>index.getActor(id).action||index.getActor(id).activitySession||
       shared.careerSystem?.byResident?.[id]?.currentShift))
   invalidOwner('solo qualification requires quiescent actors, disabled autonomy and exact empty local queues');
+ // A runtime checkpoint may explicitly retain clocks of inactive people.
+ // Local actors use the shared clock, while inactive owners must not age.
+ const runtimeClocks=candidate.runtimeClockByResident;
+ if(runtimeClocks!==undefined&&(!exactKeys(runtimeClocks,index.ids)||
+   Object.values(runtimeClocks).some(c=>!validClock(c))))
+  invalidOwner('invalid independent personal clock ownership');
  const detached=copy(candidate),{minutes,speed,paused}=detached.clock;
  const people=Object.fromEntries(index.ids.map(id=>{
   const row=detached.people[id];
+  const actorClock=!index.isActive(id)&&runtimeClocks?detached.runtimeClockByResident[id]:detached.clock;
   return [id,Object.freeze({...row,identity:Object.freeze(row.identity),
-   actor:{...detached.clock,...row.actor}})];
+   actor:{...actorClock,...row.actor}})];
  }));
  // Membership is fixed for this qualification; no lifecycle mutation in a
  // runtime witness. The real queue and personal actors remain mutable.

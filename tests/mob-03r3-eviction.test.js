@@ -1211,3 +1211,21 @@ test('R4 native v1 migration candidate retains real resident identity and refuse
  const busy=JSON.stringify(r);assert.equal(prepareIndependentRuntimeFromV1(busy).ok,false);
  assert.equal(JSON.stringify(r),busy);
 });
+
+
+test('R4 detached clock ownership preserves inactive clocks through a quiescent runtime checkpoint',()=>{
+ const {source,ids}=independentSoloFixture(2),remote='resident_90';
+ source.runtimeClockByResident=Object.fromEntries(Object.keys(source.people).map(id=>[id,{...source.clock}]));
+ source.runtimeClockByResident[remote].minutes=Math.max(0,source.clock.minutes-10);
+ source.runtimeClockByResident[remote].paused=true;
+ const root=createIndependentSoloHousehold(source),before=JSON.stringify(getActor(root,remote));
+ assert.equal(getActor(root,remote).minutes,source.runtimeClockByResident[remote].minutes);
+ tickIndependentSoloHousehold(root,1);
+ assert.equal(JSON.stringify(getActor(root,remote)),before);
+ const checkpoint=snapshotIndependentHousehold(root);
+ const resumed=createIndependentSoloHousehold(checkpoint);
+ assert.equal(JSON.stringify(getActor(resumed,remote)),before);
+ assert.equal(getActor(resumed,ids[0]).minutes,root.minutes);
+ const bad=clone(checkpoint);bad.runtimeClockByResident[remote].minutes=-1;
+ assert.throws(()=>createIndependentSoloHousehold(bad),/invalid independent personal clock/);
+});

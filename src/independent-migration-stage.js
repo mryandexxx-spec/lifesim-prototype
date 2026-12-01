@@ -4,7 +4,7 @@
  * A normalized native v1 source and the detached inverse must agree exactly. */
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold} from './household.js';
-import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex} from './resident-registry.js';
+import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor} from './resident-registry.js';
 import {enableIndependentIntegratedRuntime} from './resident-activity-runtime.js';
 const KIND='mob-independent-migration-stage',LIMIT=8_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
@@ -75,6 +75,11 @@ export function readIndependentMigrationStage(storage,sourceKey,stageKey){
 export function prepareIndependentRuntimeFromV1(raw){
  try{
   const layout=validatedLayout(raw),candidate=copy(layout),autonomy=candidate.autonomyEnabled;
+  const legacy=reassembleLoadedV1Household(layout);
+  candidate.runtimeClockByResident=Object.fromEntries(Object.keys(candidate.people).map(id=>{
+   const actor=savedResidentActor(legacy,id);
+   return [id,Object.fromEntries(['version','minutes','speed','paused'].map(key=>[key,actor[key]]))];
+  }));
   candidate.autonomyEnabled=false;
   const root=createIndependentSoloHousehold(candidate);
   enableIndependentIntegratedRuntime(root,{autonomy});
