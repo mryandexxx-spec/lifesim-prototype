@@ -39,6 +39,8 @@ import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
+import {openIndependentStorageSession} from './independent-migration-stage.js';
+import {createPopulationDirectory} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
 import {mountCharacterCreation} from './cas-create-ui.js?v=iphone-recovery-8';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
@@ -277,7 +279,17 @@ let billsNeedsPersistence=false;
 // If loading any existing save fails (including future/invalid population),
 // never let the fallback session overwrite the original on-device bytes.
 let saveStorageLocked=false;
+// R4 is an explicit isolated browser qualification, never a production
+// format switch. Existing v1 is read-only in this mode and remains intact.
+const mobR4QA=new URLSearchParams(location.search).get('mob')==='qa';
+const mobR4Key=SAVE_KEY+'.mob-r4-qa';
+let independentStorageSession=null,mobStartupError=null,mobWriteLock=false;
 try {
+  if(mobR4QA){
+    const opened=openIndependentStorageSession(localStorage,SAVE_KEY,mobR4Key);
+    if(opened.status!=='ready'){mobStartupError=opened.reason;throw new Error(opened.reason);}
+    independentStorageSession=opened;game=opened.root;
+  }else{
   const storedSnapshot=readV1Save(localStorage,SAVE_KEY);
   if(storedSnapshot.status==='locked')
     throw new Error('Unsupported or damaged saved game');
@@ -286,7 +298,9 @@ try {
   calendarNeedsPersistence=stored?.calendar?.schema!==1||
     !parseCivilDate(stored.calendar.startCivilDate);
   game=loadHousehold(stored,calendarSuggestion);
-} catch {
+  }
+} catch (error) {
+  if(mobR4QA)mobStartupError=mobStartupError||error?.message||'storage-failed';
   saveStorageLocked=true;
   game=newHousehold(calendarSuggestion);
   calendarNeedsPersistence=true;
@@ -296,7 +310,8 @@ try {
  // Only an explicit QA URL starts paused; production save semantics are unchanged.
  if(new URLSearchParams(location.search).get('furniture')==='qa'&&
     new URLSearchParams(location.search).get('garden-start-paused')==='1'){
-   game.paused=true;game.otherSim.paused=true;
+   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
+   else{game.paused=true;game.otherSim.paused=true;}
  }
 const musicAudio=createMusicAudio();
 let savedBiographyKeys=new Set(biographyFactKeys(game));
@@ -499,7 +514,42 @@ let bootReadyToSave=false;
 let casStartupPending=false;
 // After confirmed backup import, pagehide/visibility/timer must NEVER write the old live family.
 let restoreReloadPending=false;
-const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending;
+const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock);
+function lockIndependentStorage(){
+  saveStorageLocked=true;independentStorageSession?.lock();
+  if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
+}
+// All normal autosaves and detached editor transactions share this boundary.
+// A QA root cannot enter the v1 serializer even on an accidental old caller.
+function writeGameCandidate(next=game){
+ if(!canWriteGameSave())return {ok:false,reason:'storage-locked'};
+ if(!mobR4QA)return writeV1Save(localStorage,SAVE_KEY,next);
+ if(!independentStorageSession||!isIndependentIntegratedHousehold(game))return {ok:false,reason:'storage-locked'};
+ const result=next===game?independentStorageSession.write(game):independentStorageSession.writeSharedEdit(game,next);
+ if(!result.ok&&!independentStorageSession.verify())lockIndependentStorage();
+ return result;
+}
+function verifyIndependentStorage(){
+ if(mobR4QA&&independentStorageSession&&!independentStorageSession.verify())lockIndependentStorage();
+}
+window.addEventListener('storage',event=>{
+ if(mobR4QA&&(event.key===null||event.key===SAVE_KEY||event.key===mobR4Key))verifyIndependentStorage();
+});
+window.addEventListener('pageshow',verifyIndependentStorage);
+// An exclusive browser lock serializes cooperating QA tabs. Older v1 tabs
+// cannot be locked retroactively; exact source rechecks fail closed if one
+// changes it. Missing Web Locks support never silently permits QA writes.
+async function acquireMobR4Lock(){
+ if(!mobR4QA)return true;
+ if(!navigator.locks?.request||mobStartupError||!independentStorageSession)return false;
+ return new Promise(resolve=>{
+  navigator.locks.request('lifesim:'+mobR4Key,{mode:'exclusive',ifAvailable:true},lock=>{
+   if(!lock||!independentStorageSession.verify()){resolve(false);return;}
+   mobWriteLock=true;resolve(true);
+   return new Promise(()=>{}); // held until this browser document is discarded
+  }).catch(()=>resolve(false));
+ });
+}
 let saveFailureNotified=false;
 function save(silent = false) {
   if(!canWriteGameSave()){
@@ -507,7 +557,7 @@ function save(silent = false) {
     return false;
   }
   let result;
-  try {result=writeV1Save(localStorage,SAVE_KEY,game);}
+  try {result=writeGameCandidate(game);}
   catch {result={ok:false,reason:'unavailable'};}
   if(result.ok){
     saveFailureNotified=false;
@@ -745,6 +795,7 @@ function scheduleCommand(command,residentId=activeHudResident()){
     toast('Этот подарок уже ожидает передачи');return false;
   }
   const queued=command.type==='pool'?{...command,queuedAt:game.minutes}:command;
+  if(mobR4QA&&!canWriteGameSave())return false;
   const task=enqueueAction(game.actionQueues,residentId,queued);
   if(!task){
     toast(pendingActions(game.actionQueues,residentId).length>=MAX_ACTION_QUEUE
@@ -3155,23 +3206,25 @@ const closeBackup=()=>{
 };
 $('backup-export-btn').addEventListener('click',()=>{
   if(!save(true)){toast('Копия не создана: сначала требуется успешное сохранение');return;}
-  const backup=exportV1BackupText(localStorage,SAVE_KEY);
-  if(!backup.ok){toast('Невозможно создать копию: сейв недоступен');return;}
+  const backup=mobR4QA?independentStorageSession?.exportBound():exportV1BackupText(localStorage,SAVE_KEY);
+  if(!backup?.ok){toast('Невозможно создать копию: сейв недоступен');return;}
   const blob=new Blob([backup.text],{type:'application/json;charset=utf-8'});
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
   link.href=url;
-  link.download='blins-lifesim-v1-'+new Date().toISOString().slice(0,10)+'.json';
+  link.download=(mobR4QA?'blins-lifesim-mob-r4-':'blins-lifesim-v1-')+new Date().toISOString().slice(0,10)+'.json';
   document.body.append(link);
   link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
   toast('Копия подготовлена · сохрани файл в «Файлы»');
 });
 $('backup-import-btn').addEventListener('click',()=>{
+  if(mobR4QA){toast('Импорт пока не допущен в режиме проверки MOB. Исходный сейв защищён.');return;}
   $('backup-file').value='';
   $('backup-file').click();
 });
 $('backup-file').addEventListener('change',async event=>{
+  if(mobR4QA)return;
   closeBackup();
   const file=event.target.files?.[0];
   if(!file)return;
@@ -3191,7 +3244,7 @@ $('backup-file').addEventListener('change',async event=>{
 $('backup-cancel').addEventListener('click',closeBackup);
 backupDialog.addEventListener('close',()=>{pendingBackup=null;});
 $('backup-apply').addEventListener('click',()=>{
-  if(!pendingBackup)return;
+  if(mobR4QA||!pendingBackup)return;
   if(!bootReadyToSave){toast('Дождись готовности игры');return;}
   const result=commitV1Backup(localStorage,SAVE_KEY,pendingBackup);
   if(!result.ok){
@@ -3204,6 +3257,7 @@ $('backup-apply').addEventListener('click',()=>{
   window.location.reload();
 });
 $('reset-btn').addEventListener('click', () => {
+  if(mobR4QA){toast('Новая игра пока не допущена в режиме проверки MOB');return;}
   if (!window.confirm('Начать новую жизнь? Текущее сохранение будет заменено.')) return;
   // Never replace a running family when Safari cannot persist the new one.
   const previous=game,enabled=game.autonomy.enabled;
@@ -5984,7 +6038,7 @@ function boot() {
     // Camera reset must not teleport a pending shop object.
     toast('Камера сброшена');
   });
-  if(casCreationEnabled(location.search)){
+  if(!mobR4QA&&casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
     trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent='Семья · Персонажи';
     $('menu-find-resident-btn').after(trigger);
@@ -5999,14 +6053,14 @@ function boot() {
       onDelete:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
         const proposal=proposeCharacterDeletion(game,id,loadHousehold);
-        const result=commitCharacterCreation(game,proposal,bytes=>canWriteGameSave()&&writeV1Save(localStorage,SAVE_KEY,JSON.parse(bytes)).ok);
+        const result=commitCharacterCreation(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
         if(result.ok)game.characterLibrary=result.root.characterLibrary;
         return result;
       },
       onAdmit:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
         const proposal=proposeResidentAdmission(game,id);
-        const result=commitResidentAdmission(game,proposal,bytes=>canWriteGameSave()&&writeV1Save(localStorage,SAVE_KEY,JSON.parse(bytes)).ok);
+        const result=commitResidentAdmission(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
         if(result.ok){restoreReloadPending=true;window.location.reload()}
         return result;
       },
@@ -6015,7 +6069,7 @@ function boot() {
         const proposal=proposeCharacterCreation(game,draft,loadHousehold);
         const result=commitCharacterCreation(game,proposal,bytes=>{
           if(!canWriteGameSave())return false;
-          return writeV1Save(localStorage,SAVE_KEY,JSON.parse(bytes)).ok;
+          return writeGameCandidate(JSON.parse(bytes)).ok;
         });
         if(!result.ok)return result;
         // The live household reference and every active subsystem remain unchanged.
@@ -6024,6 +6078,19 @@ function boot() {
       }
     });
   }
+  if(mobR4QA)window.__LifeSimMOBR4QA=Object.freeze({
+    status:()=>({ready:canWriteGameSave(),locked:saveStorageLocked,initial:independentStorageSession?.initial??null,
+      residents:residentIdsForSimulation(game),selected:activeHudResident(),directory:createPopulationDirectory(game).list(),
+      scene:residentSceneOccupants(game),minutes:game.minutes}),
+    save:()=>save(true),
+    residence:command=>{
+      if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen())
+        return {ok:false,reason:'storage-or-modal-locked'};
+      const result=independentStorageSession.residence(command);
+      if(!result.ok){verifyIndependentStorage();return result;}
+      restoreReloadPending=true;window.location.reload();return {ok:true,id:result.id};
+    }
+  });
   $('menu-find-resident-btn').addEventListener('click',()=>{
     if(dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode||
       document.querySelector('.app-shell').dataset.parcel)return;
@@ -8221,7 +8288,7 @@ function boot() {
     // THEN attempts ONE localStorage write before any in-memory mutation.
     const result=commitPoolPreviewPersisted(game,draft,next=>{
       if(!canWriteGameSave())return false;
-      try{return writeV1Save(localStorage,SAVE_KEY,next).ok;}
+      try{return writeGameCandidate(next).ok;}
       catch{return false;}
     });
     if(!result.ok){
@@ -8404,7 +8471,7 @@ function boot() {
     // A failed write leaves the preview, credits, IDs and ledger unchanged.
     if(quote){
       let persisted=false;
-      try{persisted=canWriteGameSave()&&writeV1Save(localStorage,SAVE_KEY,result.root).ok;}catch{}
+      try{persisted=canWriteGameSave()&&writeGameCandidate(result.root).ok;}catch{}
       if(!persisted){outdoorFeedback(outdoorReason['save-failed'],true);return;}
     }
     game.world.outdoors=result.root.world.outdoors;
@@ -8995,7 +9062,7 @@ function boot() {
       }
       const result=commitPoolPreviewPersisted(game,proposal,next=>{
         if(!canWriteGameSave())return false;
-        try{return writeV1Save(localStorage,SAVE_KEY,next).ok;}
+        try{return writeGameCandidate(next).ok;}
         catch{return false;}
       });
       if(!result.ok){fail(result.reason);return;}
@@ -9013,7 +9080,7 @@ function boot() {
       const next={...game,world:{...game.world,...step.world},
         shop:receipt.shop,financialHistory:receipt.financialHistory};
       if(!canWriteGameSave()){fail('save-failed');return;}
-      try{if(!writeV1Save(localStorage,SAVE_KEY,next).ok){fail('save-failed');return;}}
+      try{if(!writeGameCandidate(next).ok){fail('save-failed');return;}}
       catch{fail('save-failed');return;}
       game.world=next.world;game.shop=next.shop;
       game.financialHistory=next.financialHistory;
@@ -9800,7 +9867,7 @@ function boot() {
     // Mandatory dialogue decisions freeze clock/needs/autonomy/animation
     // without altering the player's saved manual pause preference.
     shiftSummary.flush();
-    const active=!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
+    const active=(!mobR4QA||bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!document.hidden;
     const frameActive=active&&!buildMode&&!outdoorMode;
     const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;
@@ -11657,6 +11724,11 @@ function boot() {
     const casReady=await awaitCasStartup();casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
     if(casReady&&new URLSearchParams(location.search).has('cas-recovery')){const url=new URL(location.href);url.searchParams.delete('cas-recovery');history.replaceState(null,'',url.href);}
     bootReadyToSave=true;
+    if(mobR4QA){
+      if(!casReady||!independentStorageSession.verify()||!save(true)){
+        lockIndependentStorage();toast('MOB QA: запись не допущена, исходное сохранение не изменено');
+      }
+    }
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');
     else tryEnableArtMarket();
     if(calendarNeedsPersistence||billsNeedsPersistence)save(true);
@@ -11675,6 +11747,7 @@ function boot() {
 
 let loadingAborted=false;
 void (async()=>{
+  if(mobR4QA&&!(await acquireMobR4Lock()))throw new Error('MOB QA: '+(mobStartupError||'exclusive storage lock unavailable'));
   // Cache registration can return false: plain HTTP requests remain valid.
   const cacheReady=await Promise.race([
     registerModelCache().then(Boolean).catch(()=>false),
