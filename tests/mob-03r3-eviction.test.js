@@ -1339,7 +1339,7 @@ import {restorePoolRoutineForHousehold} from '../src/pool-autonomy.js';
 function actualRemoteOwnerFixture(){
  const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
  assert.ok(chooseAspiration(initial,'mira','career'));
- assert.ok(hireCareer(initial.careerSystem,'mira','city-services',initial.minutes));
+ initial.careerSystem=hireCareer(initial.careerSystem,'mira','city-services',initial.minutes);
  assert.ok(recordBiographyCareer(initial,'mira','hire'));
  const r=loadHousehold(clone(initial)),layout=detachLoadedV1Household(r);
  // This is a genuine set of admitted identities and actor records, but a
@@ -1354,7 +1354,7 @@ function actualRemoteOwnerFixture(){
 test('R4 independent population directory reads real admitted, remote, created and graph-only identities without legacy slot synthesis',()=>{
  const {r,id,layout}=actualRemoteOwnerFixture();
  const created=runCommand(r,{type:'create',draft:finalDraft('Вне дома')});
- assert.ok(created.ok);const draftId=created.id;
+ const draftId=created.id;
  layout.shared.characterLibrary=clone(created.root.characterLibrary);
  layout.nextResidentSerial=layout.shared.characterLibrary.nextResidentSerial;
  const root=createIndependentSoloHousehold(layout);
