@@ -1,13 +1,30 @@
 name: CAS world integration (WebKit)
 on:
   workflow_call:
+    inputs:
+      scopes:
+        description: JSON list of independent affected CAS browser lanes
+        type: string
+        required: true
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   world:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    # Match the existing Python Playwright version. The official image includes
+    # browsers and system libraries, eliminating per-job apt mirror downloads.
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: ${{ fromJSON(inputs.scopes || '["admission","locomotion","overlays","kitchen","care","final","seat"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,38 +36,69 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Restore exact published runtime and mandatory licenses
+      - name: Verify pinned preinstalled WebKit environment
+        timeout-minutes: 3
         run: |
           set -euo pipefail
           mkdir -p evidence
-          python -m pip install Pillow==11.3.0
-          python game/scripts/stage-cas-runtime.py game/a5-preview
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u - <<'PY'
+          import importlib.metadata, pathlib
+          from playwright.sync_api import sync_playwright
+          assert importlib.metadata.version('playwright') == '1.57.0'
+          with sync_playwright() as p:
+              assert pathlib.Path(p.webkit.executable_path).is_file(), p.webkit.executable_path
+              b = p.webkit.launch(timeout=30000)
+              print('CAS_WEBKIT_READY', b.version, p.webkit.executable_path, flush=True)
+              b.close()
+          PY
+      - name: Restore exact published runtime and mandatory licenses
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
           (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
           for f in game/src/a5-admission.mjs game/src/resident-population.js game/src/cas-create-ui.js game/src/game.js game/a5-preview/world-runtime.mjs game/a5-preview/world-motion.mjs game/a5-preview/world-g2-runtime.mjs game/a5-preview/world-g2-motion.mjs game/a5-preview/world-g2-seat.mjs game/a5-preview/world-g2-seat-phase.mjs game/a5-preview/world-g2-runtime-phase.mjs game/src/a5-g2-phase.mjs game/src/a5-g2-marker.mjs; do node --check "$f"; done
       - name: Affected native save and admission tests
+        if: matrix.scope == 'admission'
+        run: (cd game && node --test tests/cf04-g3-character-library.test.js tests/a5-appearance-library.test.js tests/a5-admission.test.js tests/a5-g2-reuse.test.js)
+      - name: Generate native fixtures for selected lane
+        timeout-minutes: 2
+        env:
+          SCOPE: ${{ matrix.scope }}
         run: |
           set -euo pipefail
-          (cd game && node --test tests/cf04-g3-character-library.test.js tests/a5-appearance-library.test.js tests/a5-admission.test.js tests/a5-g2-reuse.test.js)
-          (cd game && node tests/a5-world-seed.mjs ../seed.json && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph)
+          (cd game && node tests/a5-world-seed.mjs ../seed.json)
+          if [ "$SCOPE" = seat ]; then
+            (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph)
+          fi
+          (cd game && python -u scripts/cas-pages-layout.py --qa site)
       - name: Real configured-body marker correspondence
+        if: matrix.scope == 'admission' || matrix.scope == 'seat'
         run: (cd game && node tests/a5-g2-marker-probe.mjs)
-      - name: Real WebKit world admission and movement
+      - name: Execute isolated WebKit lane
+        timeout-minutes: 8
+        env:
+          SCOPE: ${{ matrix.scope }}
         run: |
           set -euo pipefail
-          python -m pip install playwright==1.57.0
-          python -m playwright install --with-deps webkit
-          (cd game && python scripts/cas-pages-layout.py --qa site)
-          python game/tests/a5-world-browser.py webkit
-          python game/tests/a5-seat-browser.py
+          echo "CAS_LANE_START $SCOPE $(date -u +%FT%TZ)"
+          if [ "$SCOPE" = seat ]; then
+            timeout --kill-after=15s 450s python -u game/tests/a5-seat-browser.py
+          else
+            timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit "$SCOPE"
+          fi
+          echo "CAS_LANE_PASS $SCOPE $(date -u +%FT%TZ)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-a5-world-webkit
+          name: cas-a5-world-webkit-${{ matrix.scope }}
           path: |
-            evidence/a5f1-world.json
+            evidence/a5f1-world*.json
             evidence/admitted-*.png
             evidence/world-walking.png
             evidence/world-motion-*.png
+            evidence/world-motion-*.json
             evidence/*-seated.png
             evidence/*-contact.json
             evidence/a5f2-seat.json

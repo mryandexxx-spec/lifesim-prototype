@@ -12,6 +12,7 @@ async def main():
    browser=await pw.webkit.launch()
    try:
     for f in seed['fixtures']:
+     print('CAS_SEAT_START',f['key'],flush=True)
      errors=[];ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
      await ctx.add_init_script(script="const s="+json.dumps({'root':f['root'],'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
      page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
@@ -53,4 +54,4 @@ async def main():
     if failures:raise AssertionError(json.dumps(failures))
    finally:await browser.close()
  finally:server.shutdown()
-asyncio.run(asyncio.wait_for(main(),timeout=650))
+asyncio.run(asyncio.wait_for(main(),timeout=420))

@@ -30,7 +30,23 @@ test('R3 smoke contains only one bounded browser scenario; all extended jobs sha
  assert.ok(!quick.includes('lp-03')&&!quick.includes('cas-01.8'));
  assert.ok(deep.includes("needs.targeted.outputs.domain_phase == 'true'"));
  for(const name of ['lp-03-b3-browser.mjs','qsk-02-startup-faults-browser.mjs','cas-01-7-browser-smoke.mjs','cas-01-8-browser-smoke.mjs','fandom-r2-b-browser-smoke.mjs','fandom-r2-c-browser-smoke.mjs'])assert.ok(deep.includes(name),name);
- for(const [name,body] of Object.entries(jobs))if(!['pull_request','workflow_dispatch','targeted','mobile-webgl-smoke','full-release-regression'].includes(name)&&body.includes('runs-on:'))assert.ok(body.includes("needs.targeted.outputs.domain_phase == 'true'"),name);
+ for(const [name,body] of Object.entries(jobs))if(!['pull_request','workflow_dispatch','targeted','mobile-webgl-smoke','full-release-regression','ls14-reputation'].includes(name)&&body.includes('runs-on:'))assert.ok(body.includes("needs.targeted.outputs.domain_phase == 'true'"),name);
+ // LS14 C4 has an explicit, path-scoped feature-branch qualification in
+ // addition to milestones. Validate the equivalent gate at its actual owner.
+ const ls14=jobs['ls14-reputation'];
+ assert.ok(ls14,'LS14 browser gate missing');
+ const ls14If=ls14.match(/^    if: (.+)$/m)?.[1];
+ assert.equal(ls14If, "${{ needs.targeted.result == 'success' && needs.targeted.outputs.ls14_reputation == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}");
+ assert.ok(jobs.targeted.includes('ls14_reputation: ${{ steps.ls14_plan.outputs.required }}'));
+ const planner=jobs.targeted.slice(jobs.targeted.indexOf('      - name: Resolve affected LS14 reputation browser qualification'),jobs.targeted.indexOf('      - name: Resolve affected LS10 calendar browser qualification'));
+ assert.ok(planner.includes('CI_DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}'));
+ assert.ok(planner.includes('CI_BRANCH: ${{ github.head_ref }}'));
+ assert.ok(planner.includes('CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}'));
+ assert.ok(planner.includes('required=false'));
+ assert.ok(planner.includes('if test -f tests/ls-14-reputation-browser.mjs; then'));
+ assert.ok(planner.includes('if [ "$CI_BRANCH" = feat/ls-14-reputation ] || [ "$CI_DOMAIN_PHASE" = true ]; then'));
+ assert.ok(planner.includes('! git diff --quiet "$CI_BASE_SHA" HEAD -- src/reputation.js tests/ls-14-reputation-browser.mjs; then required=true; fi'));
+ assert.ok(planner.includes('echo "required=$required" >> "$GITHUB_OUTPUT"'));
  assert.ok(!wf.includes('feat/lp-03-preferences'));
 });
 test('R3 milestone request is fresh and generic; full approval remains separate',()=>{
