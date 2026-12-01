@@ -1,0 +1,39 @@
+name: Parcel layout comparison (diagnostic only)
+on:
+  push:
+    branches: [diagnostic/ux3-03-04-a1-parcel-20261201]
+    paths:
+      - 'tests/ux3-parcel-layout-poc.mjs'
+      - '.github/workflows/ux3-parcel-layout-poc.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git diff --exit-code 7694efee306b8d26ed2e8821a57d5ba3e98fbd01 HEAD -- index.html styles.css src assets
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+      - run: node tests/ux3-parcel-layout-poc.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parcel-layout-${{ matrix.engine }}
+          path: artifacts/parcel-layout/
+          retention-days: 7
+          if-no-files-found: warn
