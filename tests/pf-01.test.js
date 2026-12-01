@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {syncResidentPickerWorkStatus} from '../src/resident-hud.js';
+import {newHousehold} from '../src/household.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const game=read('src/game.js');
 test('PF-01: pool preview keeps exact cell bounds, fixed four strips, resets for ground and invalid input',()=>{
@@ -31,7 +32,8 @@ test('PF-01: pool preview keeps exact cell bounds, fixed four strips, resets for
 });
 test('PF-01: career HUD keeps canonical label and selected resident, hides absent contract',()=>{
  const workHud={hidden:true,textContent:''};let id='alex';
- const gameState={careerSystem:{byResident:{alex:{},mira:{}}}};
+ const gameState=newHousehold();
+ gameState.careerSystem={byResident:{alex:{},mira:{}}};
  const labels={alex:{label:'Ожидает: 2026-11-25 22:00–06:00'},mira:{label:'На работе · до 18:00'}};
  const source=game.slice(game.indexOf('function updateCareerHud(){'),game.indexOf('const residentSwitch='));
  // Execute the real PF-08 picker synchronizer, not a no-op mock.
