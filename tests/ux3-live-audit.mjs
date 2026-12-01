@@ -23,7 +23,7 @@ async function fingerprint(phase){
  for(const file of ['index.html','styles.css','src/game.js']){
   const expected=sha(git('show',base+':'+file));
   const r=await fetch(url+file+'?ux3audit='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(25000)});
-  const actual=sha(Buffer.from(await r.arrayBuffer()));row.files.push({file,http:r.status,expected,actual,match:r.ok&&actual===expected});flush();
+  const actual=sha(Buffer.from(await r.arrayBuffer()));row.files.push({file,http:r.status,expected,actual,match:r.ok&&actual===expected});flush();console.log('UX3_FINGERPRINT '+JSON.stringify({phase,...row.files.at(-1)}));
  }
  assert.ok(row.files.every(x=>x.match),'live source fingerprint differs; do not attribute results to baseline');
 }
@@ -129,5 +129,5 @@ try{
   }catch(e){cell.status='HARNESS_UNRESOLVED';cell.error=String(e.stack||e)}finally{await ctx.close();flush()}
  }
  await fingerprint('after');report.status='SURVEY_RECORDED';
-}catch(e){report.status='BLOCKED';report.error=String(e.stack||e);process.exitCode=1}
+}catch(e){report.status='BLOCKED';report.error=String(e.stack||e);console.error('UX3_BLOCKED '+report.error);process.exitCode=1}
 finally{if(browser)await browser.close();report.finished=new Date().toISOString();flush();console.log('UX3_SUMMARY '+JSON.stringify({status:report.status,cells:report.cells.map(c=>({size:c.width+'x'+c.height,n:c.n,status:c.status,cases:c.cases.map(x=>[x.id,x.status]),errors:c.errors.length}))}));}
