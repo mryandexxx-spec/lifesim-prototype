@@ -1563,3 +1563,34 @@ jobs:
           name: cas-c4-female-source-evidence
           path: artifacts/cas-02-1-f2-c4/source-audit.json
           if-no-files-found: warn
+
+  mob-03r1-diagnostic:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'diagnostic/mob-03r1-population' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated comparison tools
+        run: |
+          npm ci
+          npm install --no-save --ignore-scripts @reduxjs/toolkit@2.9.0 xstate@5.24.0 fast-check@4.3.0 esbuild@0.25.11 playwright@1.56.1
+          npx playwright install --with-deps webkit
+          npm ls @reduxjs/toolkit xstate fast-check esbuild playwright
+      - name: Native and alternative population probes (Node and WebKit)
+        run: |
+          mkdir -p artifacts/mob-03r1
+          npx --no-install esbuild tests/mob-03r1-browser.mjs --bundle --platform=browser --outfile=artifacts/mob-03r1/probe.js
+          printf '<!doctype html><meta charset="utf-8"><script src="probe.js"></script>' > artifacts/mob-03r1/index.html
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/mob-03r1-http.log 2>&1 &
+          node tests/mob-03r1-runner.mjs
+      - name: Archive comparison and lexical inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mob-03r1-diagnostic
+          path: artifacts/mob-03r1/*.json
+          if-no-files-found: warn
