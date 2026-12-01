@@ -64,9 +64,10 @@ export function createPopulationDirectory(root){
    continue;
   }
   const p=directory.getUnassignedProfile(id);if(!p)invalid('missing source');
-  // Schema1/2 have no former-residence state; archive restoration is R3.
+  // Archived membership is historical: retain family, never restore old occupancy by reading.
+  const former=p.lifeArchive?.membership;
   rows.push({id,firstName:p.identity.firstName,lastName:p.identity.lastName,
-   origin:'created',source:'library',familyId:null,dwellingId:null,hasLived:false});
+   origin:former?'unknown':'created',source:'library',familyId:former?.familyId??null,dwellingId:null,hasLived:Boolean(former)});
  }
  const result=indexPopulationIdentities(rows,{activeDwellingId,referenceIds:root.socialGraph?.persons??[],kinship:membership.kinship});
  const active=result.getDwellingResidents(activeDwellingId);

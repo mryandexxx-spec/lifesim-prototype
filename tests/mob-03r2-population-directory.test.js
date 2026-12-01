@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPopulationDirectory,indexPopulationIdentities} from '../src/population-directory.js';
 import {newHousehold,loadHousehold} from '../src/household.js';
-import {proposeCharacterCreation} from '../src/character-library.js';
+import {proposeCharacterCreation,normalizeLibrarySchema,proposeCharacterDeletion} from '../src/character-library.js';
+import {captureDormantLife} from '../src/resident-population.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
 import {createProfile} from '../src/trait-catalog.js';
 import {createPopulationMembership,createResidentMembership} from '../src/resident-membership.js';
@@ -79,4 +80,19 @@ test('real loaded native kinship preserved across split dwellings, no graph-only
  root.population.kinship=[{fromId:'alex',toId:p.id,type:'parent'}];
  const before=JSON.stringify(root),d=createPopulationDirectory(root);
  assert.equal(d.kinshipBetween('alex',p.id),'parent');assert.equal(d.get(p.id).status,'neighbor');assert.equal(JSON.stringify(root),before);
+});
+
+test('native archived profile projects as unhoused, keeps family but no old dwelling, remains blocked from fresh admission',()=>{
+ let root=loadHousehold(clone(newHousehold()));const p=add(root,1);const admitted=proposeResidentAdmission(p.root,p.id);assert.ok(admitted.ok,admitted.reason);root=admitted.root;
+ const profile=captureDormantLife(root,p.id);const active=createPopulationDirectory(root);const family=active.get(p.id).familyId;
+ // Loader fixture only, not a production move-out transaction.
+ const next=clone(root);delete next.population.residentsById[p.id];delete next.population.linksByResident[p.id];
+ next.characterLibrary.profilesById[p.id]=profile;normalizeLibrarySchema(next.characterLibrary);
+ const loaded=loadHousehold(next),before=JSON.stringify(loaded),d=createPopulationDirectory(loaded);
+ assert.equal(loaded.characterLibrary.schema,3);assert.equal(d.get(p.id).status,'unhoused');assert.equal(d.get(p.id).familyId,family);assert.equal(d.get(p.id).dwellingId,null);assert.equal(d.get(p.id).hasLived,true);
+ assert.equal(d.get(p.id).origin,'unknown');assert.ok(d.getFamilyResidents(family).includes(p.id));assert.ok(!d.getDwellingResidents(d.activeDwellingId).includes(p.id));assert.ok(!residentIdsForSimulation(loaded).includes(p.id));assert.ok(!d.referenceOnlyIds.includes(p.id));
+ assert.equal(proposeResidentAdmission(loaded,p.id).reason,'archived-life-requires-lifecycle');assert.equal(proposeCharacterDeletion(loaded,p.id,loadHousehold).reason,'archived-life-requires-lifecycle');
+ assert.equal(JSON.stringify(loaded),before);assert.equal(active.get(p.id).status,'resident');
+ const other=add(loaded,2);assert.equal(other.root.characterLibrary.schema,3);assert.equal(createPopulationDirectory(other.root).get(other.id).status,'unassigned');
+ assert.equal(createPopulationDirectory(other.root).get(p.id).status,'unhoused');
 });
