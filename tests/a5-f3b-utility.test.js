@@ -70,7 +70,7 @@ test('F2/F3 UI surfaces existing G2 chair and native utility commands',()=>{
  const button=source.slice(source.indexOf("$('action-button').addEventListener('click'"),source.indexOf('// F4G.2: fridge pop-up'));
  assert.match(button,/\{type:'object',actionId:selected,\s*\.\.\.\(selectedFurnitureInstanceId\?\{targetInstanceId:selectedFurnitureInstanceId\}:\{\}\)\}/);
  assert.match(button,/if \(scheduleCommand\(command\)\) \{\s*select\(null\)/);
- const dispatch=source.slice(source.indexOf('function scheduleCommand('),source.indexOf('const task=enqueueAction(game.actionQueues,residentId,queued)')+60);
+ const dispatch=source.slice(source.indexOf('function scheduleCommand('),source.indexOf('// A manual task has authority over the addressed person'));
  assert.match(dispatch,/residentId=activeHudResident\(\)/);
  assert.match(dispatch,/resolveActionFurniture\(game.world,actionId,command.targetInstanceId\)/);
  assert.match(dispatch,/if\(!target\)\{toast/);
