@@ -71,9 +71,11 @@ try{
     throw Error('PRECONDITION: actual artwork point unavailable '+id);
    }
    try{
-    await page.goto(url+'?furniture=qa'+(candidate?'&ux3=creative':''),{waitUntil:'domcontentloaded'});
+    await page.goto(url+'?furniture=qa&garden-start-paused=1'+(candidate?'&ux3=creative':''),{waitUntil:'domcontentloaded'});
     await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
-    const initial=await state(page);assert.ok(initial.artMarket);assert.equal(initial.shop.credits,seed.shop.credits);
+    const initial=await state(page);
+    if(initial.paused!==true||initial.minutes!==seed.minutes)throw Error('PRECONDITION: persisted QA pause/time mismatch '+JSON.stringify({paused:initial.paused,minutes:initial.minutes,expected:seed.minutes}));
+    record('matched-start-paused',{paused:initial.paused,minutes:initial.minutes});assert.ok(initial.artMarket);assert.equal(initial.shop.credits,seed.shop.credits);
     assert.ok(initial.createdWorks.find(w=>w.id===ownId));assert.ok(initial.createdWorks.find(w=>w.id===otherOwn));assert.ok(initial.otherSim.createdWorks.find(w=>w.id===peerId));
     await focusObject();await page.locator('#action-sheet').waitFor({state:'visible'});
     if(candidate){
@@ -99,7 +101,7 @@ try{
     if(candidate)await tap('[data-ux3-theme="painting.garden"]');
     else{await page.locator('#painting-theme-select').selectOption('painting.garden');record('native-picker-emulated',{theme:'painting.garden'})}
     await tap('#action-button');await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).actionQueues.byResident.alex.some(x=>x.contentId==='painting.garden'),SAVE_KEY);
-    const queued=await state(page);const cmd=queued.actionQueues.byResident.alex.find(x=>x.contentId==='painting.garden');
+    const queued=await state(page);assert.equal(queued.paused,true);assert.equal(queued.minutes,initial.minutes);const cmd=queued.actionQueues.byResident.alex.find(x=>x.contentId==='painting.garden');
     assert.equal(cmd.paintMode,'practice');assert.equal(cmd.paintExpectedPrice,0);assert.equal(cmd.targetInstanceId,bought.instanceId);
     assert.equal(queued.shop.credits,initial.shop.credits);assert.equal(queued.actionQueues.byResident.mira.length,0);
     record('queued-exact-actor-target-no-debit',{cmd});await snap('queued');
