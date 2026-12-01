@@ -72,6 +72,13 @@ jobs:
     uses: ./.github/workflows/cas-a5-world.yml
     with:
       scopes: ${{ needs.targeted.outputs.cas_world_scopes }}
+  mob-r4-qa:
+    # Dedicated experimental runtime gate; no unrelated PR or full regression.
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'feat/mob-03r2-population-directory' && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: ./.github/workflows/cas-a5-world.yml
+    with:
+      scopes: '["mob-r4"]'
   cas-create-qa:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.cas_create_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}

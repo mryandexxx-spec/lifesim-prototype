@@ -6116,7 +6116,8 @@ function boot() {
   if(mobR4QA)window.__LifeSimMOBR4QA=Object.freeze({
     status:()=>({ready:canWriteGameSave(),locked:saveStorageLocked,initial:independentStorageSession?.initial??null,
       residents:residentIdsForSimulation(game),selected:activeHudResident(),directory:createPopulationDirectory(game).list(),
-      scene:residentSceneOccupants(game),minutes:game.minutes}),
+      scene:residentSceneOccupants(game),minutes:game.minutes,paused:game.paused,
+      legacyVisuals:{alex:avatar.enabled,mira:miraAvatar.enabled}}),
     save:()=>save(true),
     residence:command=>{
       if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen())

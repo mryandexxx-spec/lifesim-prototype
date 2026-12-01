@@ -68,7 +68,11 @@ jobs:
           SCOPE: ${{ matrix.scope }}
         run: |
           set -euo pipefail
-          (cd game && node tests/a5-world-seed.mjs ../seed.json)
+          if [ "$SCOPE" = mob-r4 ]; then
+            (cd game && node tests/mob-r4-browser-seed.mjs ../seed.json)
+          else
+            (cd game && node tests/a5-world-seed.mjs ../seed.json)
+          fi
           if [ "$SCOPE" = seat ]; then
             (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph)
           fi
@@ -85,6 +89,8 @@ jobs:
           echo "CAS_LANE_START $SCOPE $(date -u +%FT%TZ)"
           if [ "$SCOPE" = seat ]; then
             timeout --kill-after=15s 450s python -u game/tests/a5-seat-browser.py
+          elif [ "$SCOPE" = mob-r4 ]; then
+            timeout --kill-after=15s 450s python -u game/tests/mob-r4-browser.py
           else
             timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit "$SCOPE"
           fi
@@ -102,6 +108,8 @@ jobs:
             evidence/*-seated.png
             evidence/*-contact.json
             evidence/a5f2-seat.json
+            evidence/mob-r4-*.json
+            evidence/mob-r4-*.png
             game/a5-preview/mobile-asset-budget.json
           retention-days: 7
           if-no-files-found: warn

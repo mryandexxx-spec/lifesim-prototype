@@ -59,7 +59,7 @@ test('F actual game callbacks keep editor/decision guards and original mutations
   const els=new Map(),calls=[];
   const $=id=>{if(!els.has(id))els.set(id,{textContent:'',attrs:{},click(){this.fn();},setAttribute(k,v){this.attrs[k]=v;},addEventListener(type,fn){this.fn=fn;}});return els.get(id);};
   const state={paused:false,speed:1,autonomy:{enabled:false}};
-  const ctx={independentRuntime:()=>false,createTimeUI,householdSpeed:createHouseholdSpeedController(),$,game:state,furnishMode:false,buildMode:false,outdoorMode:false,blocked:false,interview:false,
+  const ctx={independentRuntime:()=>false,contextActor:()=>state,createTimeUI,householdSpeed:createHouseholdSpeedController(),$,game:state,furnishMode:false,buildMode:false,outdoorMode:false,blocked:false,interview:false,
     dialogueNeedsDecision:()=>ctx.blocked,careerPhone:{interviewNeedsDecision:()=>ctx.interview},
     setHouseholdAutonomy:(g,v)=>{g.autonomy.enabled=v;calls.push('set');return v;},
     restartAutonomyWait:()=>calls.push('restart'),save:v=>calls.push(['save',v]),toast:v=>calls.push(v)};
