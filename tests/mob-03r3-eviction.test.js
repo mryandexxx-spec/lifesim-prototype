@@ -1176,3 +1176,38 @@ test('R4 integrated native phone call advances once, preserves historical owners
  assert.equal(snap.runtimeClockByResident[id].minutes,root.minutes);
  assert.ok(snap.runtimeClockByResident.resident_90.minutes<root.minutes);
 });
+
+import {prepareIndependentMigration,commitIndependentMigrationStage,readIndependentMigrationStage,prepareIndependentRuntimeFromV1} from '../src/independent-migration-stage.js';
+test('R4 migration stage uses a genuine v1 save, preserves original bytes and refuses stale/corrupt or occupied storage',()=>{
+ const [root]=fixture(),raw=JSON.stringify(root),proposal=prepareIndependentMigration(raw);
+ assert.ok(proposal.ok,proposal.reason);
+ const data=new Map([['v1',raw]]);let writes=0,quota=false;
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{writes++;if(quota){const e=new Error('quota');e.name='QuotaExceededError';throw e;}data.set(k,v);}};
+ assert.equal(commitIndependentMigrationStage(storage,'v1','v1',proposal).ok,false);
+ assert.equal(writes,0);
+ quota=true;assert.equal(commitIndependentMigrationStage(storage,'v1','stage',proposal).reason,'quota');assert.equal(data.get('v1'),raw);
+ quota=false;assert.ok(commitIndependentMigrationStage(storage,'v1','stage',proposal).ok);
+ assert.equal(data.get('v1'),raw);const valid=readIndependentMigrationStage(storage,'v1','stage');assert.ok(valid.ok,valid.reason);
+ assert.deepEqual(reassembleLoadedV1Household(valid.layout),loadHousehold(JSON.parse(raw)));
+ const before=writes;assert.ok(commitIndependentMigrationStage(storage,'v1','stage',proposal).ok);assert.equal(writes,before);
+ const changed=clone(root);changed.shop.credits++;data.set('v1',JSON.stringify(changed));
+ assert.equal(commitIndependentMigrationStage(storage,'v1','stage',proposal).reason,'stale-source');
+ assert.equal(readIndependentMigrationStage(storage,'v1','stage').ok,false);
+ assert.equal(writes,before);
+ data.set('v1',raw);const bad=JSON.parse(data.get('stage'));bad.layout.shared.shop.credits++;
+ data.set('stage',JSON.stringify(bad));
+ assert.equal(readIndependentMigrationStage(storage,'v1','stage').ok,false);
+ assert.equal(commitIndependentMigrationStage(storage,'v1','stage',proposal).reason,'stage-occupied');
+ assert.equal(data.get('v1'),raw);assert.equal(writes,before);
+});
+test('R4 native v1 migration candidate retains real resident identity and refuses to discard pending work',()=>{
+ const [r,id]=fixture();setHouseholdAutonomy(r,false);const raw=JSON.stringify(r);
+ const candidate=prepareIndependentRuntimeFromV1(raw);assert.ok(candidate.ok,candidate.reason);
+ assert.deepEqual(activeResidenceIds(candidate.root),['alex','mira',id]);
+ assert.equal(candidate.root.shop.credits,r.shop.credits);
+ assert.equal(getActor(candidate.root,id).needs.hunger,getActor(r,id).needs.hunger);
+ assert.ok(!Object.hasOwn(candidate.root,'otherSim')&&!Object.hasOwn(candidate.root,'needs'));
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'move',x:15,z:8}));
+ const busy=JSON.stringify(r);assert.equal(prepareIndependentRuntimeFromV1(busy).ok,false);
+ assert.equal(JSON.stringify(r),busy);
+});
