@@ -100,3 +100,56 @@ export function a5CarryAnchor(left,right,forward){
   y:(left.y+right.y)/2+.035,z:(left.z+right.z)/2+forward.z/length*.025,
   yaw:Math.atan2(forward.x,forward.z)*180/Math.PI,span};
 }
+
+// CAS mobile locomotion: presentation only. Queue the native, verified
+// tick segments, not a straight shortcut between two ends of a bent path.
+// No saved position, navigation, collision or activity is owned here.
+const dryPoint=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)?{x:p.x,z:p.z}:null;
+const dryDistance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+export const A5_WALK_REFERENCE_MPS=1.28; // measured low-toe stance, D1 female walk; provisional common rate
+export function a5TravelPlaybackRate(distance,elapsed){
+ return Number.isFinite(distance)&&distance>0&&Number.isFinite(elapsed)&&elapsed>0?distance/(elapsed*A5_WALK_REFERENCE_MPS):0;
+}
+export function createA5DryTravel(){
+ let latest=null,display=null,segments=[],wasWalking=false,moving=false,still=0,heading=null;
+ function reset(p,walking=false){
+  latest=dryPoint(p);display=latest&&{...latest};segments=[];wasWalking=walking;moving=false;still=0;
+ }
+ function record(p,walking,seconds){
+  const next=dryPoint(p);
+  if(!next||!latest){reset(next,walking);return;}
+  const length=dryDistance(latest,next);
+  if(length>1e-6){
+   // .22 m brisk dining + .065 m legal native arrival tolerance.
+   // Larger corrections/returns are discontinuities, not strides.
+   if(!(walking||wasWalking)||length>.30||segments.length>=8||!Number.isFinite(seconds)||seconds<=0){reset(next,walking);return;}
+   segments.push({from:latest,to:next,length,duration:seconds,elapsed:0});
+   latest=next;
+  }
+  wasWalking=walking;
+ }
+ function sample(p,walking,dt,paused,rawDt=dt){
+  const next=dryPoint(p);
+  if(!next||!latest||dryDistance(latest,next)>1e-6)reset(next,walking);
+  if(!display)return null;
+  let distance=0;
+  if(!paused){
+   let remaining=Math.max(0,Math.min(.06,Number.isFinite(dt)?dt:0));
+   while(remaining>1e-8&&segments.length){
+    const s=segments[0],step=Math.min(remaining,s.duration-s.elapsed);
+    if(step<=0){segments.shift();continue;}
+    s.elapsed+=step;remaining-=step;
+    const q=Math.min(1,s.elapsed/s.duration),p={x:s.from.x+(s.to.x-s.from.x)*q,z:s.from.z+(s.to.z-s.from.z)*q};
+    distance+=dryDistance(display,p);display=p;
+    const target=Math.atan2(s.to.x-s.from.x,s.to.z-s.from.z)*180/Math.PI;
+    heading=heading===null?target:heading+((((target-heading+540)%360)+360)%360-180)*(1-Math.exp(-18*step));
+    if(q>=1-1e-8){display={...s.to};segments.shift();}
+   }
+   still=distance>1e-6?0:still+Math.max(0,dt);
+   // A momentary blocked/native tick gap freezes the step, then settles idle.
+   moving=distance>1e-6||Boolean(walking&&moving&&still<.15);
+  }
+  return {...display,distance,moving,yaw:heading,elapsed:rawDt,remaining:segments.length};
+ }
+ return {reset,record,sample};
+}

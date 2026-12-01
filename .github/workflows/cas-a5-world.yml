@@ -39,6 +39,7 @@ jobs:
           set -euo pipefail
           python -m pip install playwright==1.57.0
           python -m playwright install --with-deps webkit
+          (cd game && python scripts/cas-pages-layout.py --qa site)
           python game/tests/a5-world-browser.py webkit
           python game/tests/a5-seat-browser.py
       - uses: actions/upload-artifact@v4

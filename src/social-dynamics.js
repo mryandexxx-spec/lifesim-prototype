@@ -1,3 +1,4 @@
+import {reputationCompanyBias} from './reputation.js';
 /** Блин’С 1.0h: headless pair dynamics and respectful social autonomy.
  * Both are derived from canonical completed graph events, not UI events.
  * No hardcoded residents, persistent shadow relationship score or randomness.
@@ -181,7 +182,7 @@ export function proposeAutonomousSocial({
   const recovery=self.workRecovery?.until>minutes&&socialLevel<35?5:0;
   const urge=clamp(65-self.needs.fun,0,65)*.8+socialUrge+recovery+axes.sociability*11-
     axes.independence*5+(mood>60?3:0);
-  let chosen=null,chosenReason=null,respectedSpace=false;
+  let chosen=null,chosenReason=null,respectedSpace=false,chosenOptional=false,ranked=null,rankedScore=-Infinity;
   for(const targetId of graph.persons){
     if(targetId===actorId||!validId(targetId)||
       !Object.hasOwn(queues.byResident,targetId))continue;
@@ -309,14 +310,22 @@ export function proposeAutonomousSocial({
       habits.recent.filter(key=>key===proposedActivity).length>=2&&
       finite(pair.lastAt)&&minutes-pair.lastAt<AUTONOMOUS_PAIR_COOLDOWN*2)
       continue;
+    // Do not change eligibility, urgency, repair, family plans or conflict.
+    // Rank only already eligible discretionary candidates, not a single candidate's threshold.
+    const optional=!repair&&!distressed&&!severe&&!familySafe&&!boundary&&!recipientWound.unresolved&&socialLevel>=45;
+    if(optional){
+      const adjusted=candidate.score+reputationCompanyBias(graph,actorId,targetId,minutes,axes);
+      if(!ranked||adjusted>rankedScore||(adjusted===rankedScore&&targetId<ranked.targetId)){ranked=candidate;rankedScore=adjusted;}
+    }
     if(!chosen||candidate.score>chosen.score||
       (candidate.score===chosen.score&&targetId<chosen.targetId)){
-      chosen=candidate;
+      chosen=candidate;chosenOptional=optional;
       chosenReason=candidate.familyPlan?'family-social':repair?'social-repair':distressed?'social-conflict':
         candidate.action?.type==='shared'?'social-shared':socialUrge>0?'social-need':
         self.needs.fun<65?'social-fun':'social-company';
     }
   }
+  if(chosenOptional&&ranked&&ranked.targetId!==chosen?.targetId){chosen=ranked;chosenReason='social-reputation';}
   if(chosen)onReason?.(respectedSpace&&!['social-repair','social-conflict'].includes(chosenReason)?'social-respect-space':chosenReason);
   return chosen;
 }

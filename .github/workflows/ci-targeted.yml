@@ -11,7 +11,7 @@ concurrency:
 jobs:
   ls10-calendar:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.ls10_calendar == 'true' }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.ls10_calendar == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -71,7 +71,8 @@ jobs:
       - name: Real game menu, creation, save rollback and reload
         run: |
           set -euo pipefail
-          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/cas-http.log 2>&1 &
+          python3 scripts/cas-pages-layout.py --qa site
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/cas-http.log 2>&1 &
           sleep 2
           curl --fail --silent --output /dev/null http://127.0.0.1:8765/vendor/playcanvas.mjs
           node tests/cas-create-browser.mjs ${{ matrix.engine }}
@@ -1021,7 +1022,7 @@ jobs:
         run: |
           required=false
           if test -f tests/cas-create-browser.mjs && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
-            if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js; then
+            if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js scripts/stage-cas-runtime.py scripts/cas-pages-layout.py; then
               required=true
             fi
           fi

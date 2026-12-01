@@ -69,10 +69,10 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=iphone-recovery-6'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=iphone-recovery-8'/);
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
- assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('cacheDeadline(cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));
+ assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));
  assert.ok(staged.includes('compact_editor_donor')&&staged.includes('cross-sex resource blocked')&&ui.includes('preview sex mismatch')&&ui.includes('idle timeout'));
 });
 
@@ -86,7 +86,7 @@ test('mobile GLB derivation retains shared verified source identities and versio
  const optimizer=readFileSync(new URL('../scripts/cas_mobile_optimize.py',import.meta.url),'utf8');
  assert.ok(s.includes('mobile-asset-budget.json')&&s.includes('editor-profiles-mob2.json')&&s.includes('composed-mob2-'));
  assert.ok(optimizer.includes('retained view changed')&&optimizer.includes('psnr>=38')&&optimizer.includes('p99<=24')&&optimizer.includes('getchannel(\'A\')'));
- assert.ok(source.includes('world-g2-runtime-phase.mjs?mob=2c'));
+ assert.ok(source.includes('world-g2-runtime-phase.mjs?mob=2e'));
 });
 
 test('MOB-02B prebuild and split lattice share the verified composer pipeline',()=>{
@@ -96,4 +96,11 @@ test('MOB-02B prebuild and split lattice share the verified composer pipeline',(
  assert.ok(s.includes('cas-mobile-prebuild.mjs')&&s.includes('mobileLattice(sex,axes)')&&s.includes('prebuiltPath')&&s.includes('mobile-body-build.json'));
  assert.ok(prebuild.includes('Buffer.compare')&&prebuild.includes('all nonneutral grid fields')&&prebuild.includes('j.skins[0].joints.length,104'));
  assert.ok(lattice.includes('grid_111')&&lattice.includes('componentType:5126')&&lattice.includes('bufferView'));
+});
+
+test('CAS startup recovery separates accessible controls and never treats cache failure as asset failure',()=>{
+ const s=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
+ assert.ok(source.includes("panel.id='cas-startup-recovery'")&&source.includes("list.hidden=true")&&source.includes("url.searchParams.set('cas-recovery','network')"));
+ assert.ok(s.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&s.includes('optionalCache(()=>cacheDelete(cacheKey),2500)')&&s.includes("cache:bypassCache?'reload':'default'"));
+ assert.ok(s.includes("if(!await valid(b,m))throw Error('immutable asset integrity '+key)"));
 });

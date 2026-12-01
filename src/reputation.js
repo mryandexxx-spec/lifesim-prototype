@@ -154,3 +154,20 @@ export function settleReputationReports(graph,receipt,turns){
  }
  return changed;
 }
+
+/** Stable, factual card rows; no numeric reputation bar or live score in UI. */
+export function reputationNotes(graph,viewer,subject,now){
+ const rows=reputationEvidence(graph,viewer,subject,now).sort((a,b)=>b.at-a.at||b.origin-a.origin);
+ return [rows.find(e=>e.direct),rows.find(e=>!e.direct)].filter(Boolean).map(e=>({
+  direct:e.direct,source:e.source,at:e.at,
+  text:({'gift.accepted':'Подарок был принят','rival.truce':'Состоялось примирение','rival.taunt':'Была насмешка','argue':'Был спор'})[e.kind]
+ }));
+}
+/** Only ranks already eligible discretionary company. Personal experience
+ * dominates hearsay per dimension; personality changes weight, not facts. */
+export function reputationCompanyBias(graph,viewer,subject,now,axes){
+ const {dimensions}=reputationContext(graph,viewer,subject,now);
+ const conduct=dimensions.conduct?.weight??0,care=dimensions.consideration?.weight??0;
+ const empathy=Number.isFinite(axes?.empathy)?axes.empathy:.5;
+ return Math.max(-2,Math.min(2,(conduct+care*.65)*(.6+empathy)));
+}

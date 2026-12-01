@@ -1,7 +1,7 @@
 """Native FIFO -> adaptive skin contact -> completion on published runtime."""
 import asyncio,json,pathlib,threading,functools,http.server,math
 from playwright.async_api import async_playwright
-P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seat-seed.json').read_text());morph=json.loads(P('seat-morph-seed.json').read_text());assert seed['key']==morph['key'] and seed['tour']==morph['tour'];seed['fixtures']+=morph['fixtures']
+P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');seed=json.loads(P('seat-seed.json').read_text());morph=json.loads(P('seat-morph-seed.json').read_text());assert seed['key']==morph['key'] and seed['tour']==morph['tour'];seed['fixtures']+=morph['fixtures']
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()

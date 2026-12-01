@@ -10,6 +10,7 @@ import {CONVERSATION_TOPICS} from './conversation-engine.js';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor} from './gifts-leisure.js';
 import {getActor,getActorName} from './household.js';
 import {poolActivityLabel} from './pool-touch-policy.js';
+import {residentDisplayName} from './resident-hud.js';
 
 export function labelQueuedTask(game,task){
   if(!task)return 'Неизвестное действие';
@@ -41,9 +42,9 @@ export function labelQueuedTask(game,task){
 }
 
 export function labelActiveTask(game,id){
-  const s=game.socialAction;
+  const s=game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(id)?game.additionalSocial:game.socialAction;
   if(s&&(s.initiator===id||s.partner===id)){
-    if(s.conversation)return 'Беседа с '+getActorName(s.partner===id?s.initiator:s.partner);
+    if(s.conversation)return 'Беседа с '+(residentDisplayName(game,s.partner===id?s.initiator:s.partner)||getActorName(s.partner===id?s.initiator:s.partner));
     if(s.branchAction)return BRANCH_ACTIONS[s.branchAction.id]?.label||'Общение';
     if(s.shared)return s.shared.choiceId==='tv'?'Смотрит телевизор вместе':
       s.shared.mode==='gift'?'Вручает или принимает подарок':'Проводит время вместе';

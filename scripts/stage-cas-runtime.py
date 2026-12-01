@@ -1,6 +1,7 @@
 """Fetch only the pinned public runtime package; verify before extracting."""
 import gzip, hashlib, json, pathlib, re, stat, struct, subprocess, sys, tempfile, urllib.request, zipfile
 from cas_mobile_optimize import optimize_glb,self_test,parse
+from cas_html_modules import insert_before_module,test_html_modules
 from PIL import Image
 import io
 P=pathlib.Path
@@ -25,13 +26,13 @@ def phase_runtime(stage):
  seat=(stage/'world-g2-seat.mjs').read_text()
  seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {g2SeatSourceTime} from '../src/a5-g2-phase.mjs';")
  seat=replace_exact(seat,"time=(1-weight)*DURATION,layer=model.anim.baseLayer","time=g2SeatSourceTime(weight),layer=model.anim.baseLayer")
- seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferCompactSeatMarker} from '../src/a5-g2-marker.mjs?mob=2c';")
+ seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {transferCompactSeatMarker} from '../src/a5-g2-marker.mjs?mob=2e';")
  seat=replace_exact(seat,"makeSeatAdapter(a,bytes,receipt){","makeSeatAdapter(a,bytes,receipt,referenceBytes=null,bank=null){")
  seat=replace_exact(seat,"require(qualifiedGrid(p.sex,p.axes),'marker grid unsupported');","require(qualifiedGrid(p.sex,p.axes)||referenceBytes&&bank,'marker reference missing');")
  seat=replace_exact(seat,"const flatRefs=deriveFlatFeet(bytes)","if(referenceBytes)m.contact=transferCompactSeatMarker(referenceBytes,bytes,bank,m.contact);\n const flatRefs=deriveFlatFeet(bytes)")
  (stage/'world-g2-seat-phase.mjs').write_text(seat)
  runtime=(stage/'world-g2-runtime.mjs').read_text()
- runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs?mob=2c'")
+ runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs?mob=2e'")
  runtime=replace_exact(runtime,"if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);",'''try{
     if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);
     else{
@@ -43,11 +44,11 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}","}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}else if(a&&row.contact&&!a.seatAdapter){show=false;row.contactError=a.seatSetupError||'G2 seat adapter unavailable';}else if(!row.contact){row.contactError=null;}")
  # Connect the existing verified motion bank to native phases; no new
  # clips or change to the G2 seat controller/release hashes.
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';")
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';")
  runtime=replace_exact(runtime,"const clips=['Toyxyz_Idle_relaxed','Toyxyz_Walk_forwards',CLIP];","const clips=[...Object.values(A5_MOTION_CLIPS),CLIP];")
  runtime=replace_exact(runtime,"const mode=row.moving?'Toyxyz_Walk_forwards':'Toyxyz_Idle_relaxed';","const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);\n  if(row.motion?.care?.pose){const p=row.motion.care.pose;a.wrapper.setPosition(p.x,p.y,p.z);a.wrapper.setEulerAngles(p.pitch||0,p.yaw||0,p.roll||0);}else {a.wrapper.setLocalPosition(0,0,0);if(Number.isFinite(row.motion?.yaw))a.wrapper.setLocalEulerAngles(0,row.motion.yaw,0);}\n  if(row.motion?.locomotion&&!row.moving)a.model.anim.speed=0;")
- runtime=replace_exact(runtime,"update(id,node,pose,actor,appearance,paused,dt,contact){","update(id,node,pose,actor,appearance,paused,dt,contact,motion=null){")
- runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;")
+ runtime=replace_exact(runtime,"update(id,node,pose,actor,appearance,paused,dt,contact){","update(id,node,pose,actor,appearance,paused,dt,contact,motion=null,travel=null){")
+ runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;row.travel=travel;")
  runtime=replace_exact(runtime,"row.supported=!!actor&&(!actor.action||actor.action.phase==='walking');","row.supported=!!actor&&(!actor.action||actor.action.phase==='walking'||Boolean(motion?.clip));")
  runtime=replace_exact(runtime,"const rows=new Map();let queue=Promise.resolve();",'''const rows=new Map();let queue=Promise.resolve();
  function carryAnchor(id){
@@ -62,7 +63,7 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"  remove,\n  distinctBones()","  remove,carryAnchor,\n  distinctBones()")
  runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,animationTime:","mode:row.current?.worldMode||null,carry:carryAnchor(row.id),animationTime:")
  # Apply existing original game controllers to the verified CAS joints.
- runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
+ runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
  runtime=replace_exact(runtime,"function dispose(a){\n a.wrapper.destroy();","function dispose(a){\n a.specialAdapter?.destroy();a.wrapper.destroy();")
  runtime=replace_exact(runtime,"  const a=row.current;let show=!!(a&&row.present&&row.supported);","  const a=row.current;let show=!!(a&&row.present&&row.supported);\n  const special=row.motion?.special;\n  if(a?.specialClock&&(!special||row.contact)){if(!row.contact){a.model.anim.baseLayer.playing=true;a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);a.worldMode=A5_MOTION_CLIPS.idle;}a.specialClock=false;}")
  runtime=replace_exact(runtime,"  if(!show||row.contact&&a.seatAdapter)return;",'''  row.specialError=null;
@@ -83,8 +84,23 @@ def phase_runtime(stage):
    layer.playing=false;layer.activeStateCurrentTime=0;a.model.anim.speed=0;
    a.worldMode='special:'+special.kind;applySpecial();return;
   }
-  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}''')
+  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}
+  if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))
+   a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);''')
+ runtime=replace_exact(runtime,"row.moving=row.supported&&row.hold>0;applyRow(row);","row.moving=row.supported&&(travel?travel.moving:row.hold>0);if(travel&&Number.isFinite(travel.yaw))row.yaw=travel.yaw;applyRow(row);")
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
+ # Diagnostic reader only: no mutation of the actual playback controller.
+ runtime=replace_exact(runtime,"  remove,carryAnchor,\n  distinctBones()",'''  remove,carryAnchor,
+  locomotionTrace(id){
+   const row=rows.get(id),a=row?.current;
+   if(!a)return null;
+   const xyz=p=>[p.x,p.y,p.z],layer=a.model.anim.baseLayer;
+   return {moving:!!row.moving,mode:a.worldMode,visible:a.wrapper.enabled,
+    root:xyz(a.wrapper.getPosition()),rotation:xyz(a.wrapper.getEulerAngles()),
+    speed:a.model.anim.speed,time:layer.activeStateCurrentTime,playing:layer.playing,
+    feet:a.bones.filter(b=>/ankle|foot|toe/i.test(b.name)).map(b=>({name:b.name,world:xyz(b.getPosition())}))};
+  },
+  distinctBones()''')
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):
@@ -196,6 +212,16 @@ def editor_runtime(stage,files):
   (stage/mapping[n]).write_text(source)
  html=(stage/'index.html').read_text()
  require('browser_lab.mjs' in html,'editor entry anchor')
+ # Capture the failing module URL in the parent, including browsers that
+ # only emit a script-element error when a transitive import fails.
+ diagnostic=r"""<script>
+ (()=>{const session=new URL(location.href).searchParams.get('cas-session');
+ const send=message=>{if(session)parent.postMessage({type:'cas-editor-module-error',session,message:String(message).slice(0,240)},location.origin)};
+ addEventListener('error',e=>{if(e.target instanceof HTMLScriptElement)send('Module load failed: '+e.target.src);else if(e.message)send(e.message+(e.filename?' · '+e.filename:''))},true);
+ addEventListener('unhandledrejection',e=>send(e.reason?.message||e.reason));
+ })();
+ </script>"""
+ html=insert_before_module(html,'browser_lab.mjs',diagnostic)
  (stage/'editor.html').write_text(html.replace('browser_lab.mjs',mapping['browser_lab.mjs']))
  p=stage/mapping['verified-cache.mjs'];s=p.read_text()
  def patch(old,new):
@@ -328,6 +354,7 @@ def editor_runtime(stage,files):
  helpers=r"""
 const editorSession=new URL(location.href).searchParams.get('cas-session');
 const editorSex=editorSession?new URL(location.href).searchParams.get('sex'):null;
+const bypassCache=new URL(location.href).searchParams.get('cas-recovery')==='network';
 export const worldAssetSession=editorSession?null:(new URL(location.href).searchParams.get('cas-world-session')||(typeof window!=='undefined'?String(Date.now())+'-'+Math.random().toString(36).slice(2):null));
 let editorChannel=null,worldChannel=null;
 try{
@@ -342,6 +369,11 @@ export function editorReport(key,state,source='',loaded=0,total=0){
   if(editorSession){if(typeof window!=='undefined')window.parent.postMessage(data,location.origin);else editorChannel?.postMessage(data)}
   else if(worldAssetSession){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('cas-world-asset-progress',{detail:data}));else worldChannel?.postMessage(data)}
  }catch{}
+}
+let cacheUnavailable=bypassCache;
+export async function optionalCache(operation,ms){
+ if(cacheUnavailable)return null;
+ try{return await cacheDeadline(Promise.resolve().then(operation),ms)}catch(e){cacheUnavailable=true;console.warn('CAS_CACHE_UNAVAILABLE',String(e));return null}
 }
 export async function cacheDeadline(promise,ms){
  let timer;
@@ -371,7 +403,7 @@ async function editorDownload(url,meta,key){
  for(let attempt=0;attempt<2;attempt++){
   const controller=new AbortController();let timer;
   const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>controller.abort(),30000)};
-  try{arm();const r=await fetch(url,{signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status+' '+key);const bytes=await editorRead(r,meta,key,controller,arm);return {bytes,type:r.headers.get('Content-Type')}}
+  try{arm();const r=await fetch(url,{signal:controller.signal,cache:bypassCache?'reload':'default'});if(!r.ok)throw Error('HTTP '+r.status+' '+key);const bytes=await editorRead(r,meta,key,controller,arm);return {bytes,type:r.headers.get('Content-Type')}}
   catch(e){last=e;if(attempt===0)editorReport(key,'retrying','network',0,meta.bytes)}finally{clearTimeout(timer)}
  }
  throw last;
@@ -400,12 +432,12 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  return {bytes:b,type,wireBytes:m.bytes};
 }
 """+s[end:]
- patch("const hit=await cacheRead(key);","editorReport(key,'checking','',0,m.bytes);\n  const hit=await cacheDeadline(cacheRead(cacheKey),2500);")
+ patch("const hit=await cacheRead(key);","editorReport(key,'checking','',0,m.bytes);\n  const hit=await optionalCache(()=>cacheRead(cacheKey),2500);")
  patch("const url=new URL(key,import.meta.url).href;","const url=new URL(key,import.meta.url).href;\n const sex=key.match(/(?:^|\\/)(female|male)(?=[_-])/i)?.[1];\n if(editorSex&&sex&&sex!==editorSex)throw Error('cross-sex resource blocked '+key);\n const cacheKey=editorDerived[key]?key+'@'+m.sha256:key;")
  patch("counts.hits++;return response(hit.bytes,hit.type)","counts.hits++;editorReport(key,'cached','cache',m.bytes,m.bytes);return response(hit.bytes,hit.type)")
- patch("await cacheDelete(key);","await cacheDeadline(cacheDelete(cacheKey),2500);")
+ patch("await cacheDelete(key);","await optionalCache(()=>cacheDelete(cacheKey),2500);")
  patch("const {bytes:b,type}=await fetchOriginal(key,m,url);","let result;try{result=await fetchOriginal(key,m,url)}catch(e){editorReport(key,'error','network');throw e}\n const {bytes:b,type,wireBytes=m.bytes}=result;")
- patch("try{await cacheWrite(key,{bytes:b,type})}","editorReport(key,'saving','network',wireBytes,wireBytes);\n try{await cacheDeadline(cacheWrite(cacheKey,{bytes:b,type}),3000)}")
+ patch("try{await cacheWrite(key,{bytes:b,type})}","editorReport(key,'saving','network',wireBytes,wireBytes);\n try{await optionalCache(()=>cacheWrite(cacheKey,{bytes:b,type}),3000)}")
  patch("return response(b,type)\n}","editorReport(key,'done','network',wireBytes,wireBytes);\n return response(b,type)\n}")
  p.write_text(s)
  # Use one verified asset namespace and compact donor receipt in editor/world.
@@ -417,7 +449,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   w=w.replace(old,new,1)
  world_patch("import {verifiedFetch} from './verified-cache.mjs';","import {verifiedFetch,worldAssetSession} from './editor-verified-cache.mjs';")
  world_patch("'./profiles.json'","'./editor-profiles-mob2.json'")
- world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2c&cas-world-session='+encodeURIComponent(worldAssetSession||''),import.meta.url)")
+ world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2e&cas-world-session='+encodeURIComponent(worldAssetSession||'')+(new URL(location.href).searchParams.get('cas-recovery')==='network'?'&cas-recovery=network':''),import.meta.url)")
  world_patch("if(p.hat){","if(p.hat&&(selected?selected.slots.headwear:color)){")
  world_patch("(r.slots.beard?.model||'viking')","(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
  # A factory-qualified exact default is already the final body GLB.
@@ -432,7 +464,7 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  worker=stage/mapping['body-worker.mjs'];w=worker.read_text()
  old="import {verifiedFetch} from './editor-verified-cache.mjs';"
  require(w.count(old)==1,'shared worker import')
- w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,cacheDeadline,editorReport} from './editor-verified-cache.mjs';\nimport {bodyIndex} from './editor-mobile-body-index.mjs?mob=2c';\nimport {assembleLattice,neededGridKeys} from './editor-mobile-lattice.mjs?mob=2c';")
+ w=w.replace(old,"import {verifiedFetch,cacheRead,cacheWrite,optionalCache,editorReport} from './editor-verified-cache.mjs';\nimport {bodyIndex} from './editor-mobile-body-index.mjs?mob=2e';\nimport {assembleLattice,neededGridKeys} from './editor-mobile-lattice.mjs?mob=2e';")
  # Preserve existing I2 math. Only transport selected grid fields.
  w=w.replace('self.onmessage=async',"""async function mobileLattice(sex,axes){
  const meta=bodyIndex.lattice[sex],keys=neededGridKeys(weights(axes));
@@ -450,7 +482,7 @@ self.onmessage=async""",1)
   const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
   let bytes=null,hit=null;
   editorReport(label,'checking');
-  try{hit=await cacheDeadline(cacheRead(key),2500);if(hit?.axes===axisKey&&hit.bytes instanceof ArrayBuffer&&await digest(hit.bytes)===hit.sha256){bytes=new Uint8Array(hit.bytes);editorReport(label,'cached','cache',bytes.byteLength,bytes.byteLength)}}catch{}
+  try{hit=await optionalCache(()=>cacheRead(key),2500);if(hit?.axes===axisKey&&hit.bytes instanceof ArrayBuffer&&await digest(hit.bytes)===hit.sha256){bytes=new Uint8Array(hit.bytes);editorReport(label,'cached','cache',bytes.byteLength,bytes.byteLength)}}catch{}
   const reused=!!bytes,prebuiltPath=bodyIndex.prebuilt[JSON.stringify([sex,outfit,axes])];
   let prebuilt=false;
   if(!bytes&&prebuiltPath){
@@ -469,7 +501,7 @@ self.onmessage=async""",1)
  require(w.count(old)==1,'shared worker output anchor')
  w=w.replace(old,"""  if(!reused&&!prebuilt){
    const data=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
-   try{await cacheDeadline(cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data)}),3000)}catch{}
+   try{await optionalCache(async()=>cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data)}),3000)}catch{}
    editorReport(label,'done','device',bytes.byteLength,bytes.byteLength);
   }
   self.postMessage({id,bytes,bodyPaths,garmentWeights},[bytes.buffer])""")
@@ -482,9 +514,9 @@ self.onmessage=async""",1)
   source=module.read_text()
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2c'").replace('"./'+target+'"','"./'+target+'?mob=2c"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e'").replace('"./'+target+'"','"./'+target+'?mob=2e"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2c'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
@@ -512,6 +544,7 @@ def restore(archive,dest,notices):
  print('CAS_RUNTIME_VERIFIED',DIGEST,len(f))
 if __name__=='__main__':
  self_test()
+ test_html_modules()
  dest=P(sys.argv[1]);notices=P(__file__).resolve().parents[1]/'licenses/cas-a5'
  if len(sys.argv)>2:restore(P(sys.argv[2]),dest,notices)
  else:

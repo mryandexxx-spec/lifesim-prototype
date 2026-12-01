@@ -37,11 +37,13 @@ function elements(){
   return $;
 }
 test('1.0o: successful enqueue is acknowledged in queue counter and never makes a large toast',()=>{
-  const $=elements(),queues=newActionQueues(['alex','mira']);
+  const $=elements(),queues=newActionQueues(['alex','mira','resident_3']);
   const calls={queue:0,saves:0,toasts:[],priority:0};
   const scope={
     $,ACTIONS:{bed:{label:'Спать'}},labelQueuedTask,getActorName:()=> 'Алекс',
     HOUSEHOLD_IDS,activeHudResident:()=>scope.game.selectedSim,
+    residentIdsForSimulation:()=>['alex','mira','resident_3'],dialogueNeedsDecision:()=>false,
+    buildMode:false,furnishMode:false,outdoorMode:false,
     residentDisplayName:()=> 'Алекс',
     game:{selectedSim:'alex',actionQueues:queues},enqueueAction,pendingActions,
     preemptAutomaticForManual:()=>{calls.priority++;return null;},
@@ -60,11 +62,20 @@ test('1.0o: successful enqueue is acknowledged in queue counter and never makes 
   assert.equal(calls.priority,1,'manual priority is triggered after successful enqueue');
   assert.deepEqual(calls.toasts,[],'success does not create a toast over social controls');
   assert.match($('queue-feedback').textContent,/Алекс.*Поспать/);
-  // An extra HUD selection never sends the legacy default command to Alex.
+  // The exact same common handler queues to an addressed extra resident.
   scope.activeHudResident=()=> 'resident_3';
-  assert.equal(scope.scheduleCommand({type:'object',actionId:'bed'}),false);
+  assert.equal(scope.scheduleCommand({type:'object',actionId:'bed'}),true);
+  assert.equal(pendingActions(queues,'resident_3').length,1);
   assert.equal(pendingActions(queues,'alex').length,1);
-  assert.match(calls.toasts.at(-1),/личную панель/);
+  assert.equal(pendingActions(queues,'mira').length,0);
+  assert.equal(scope.scheduleCommand({type:'object',actionId:'bed'},'alex'),false);
+  assert.equal(pendingActions(queues,'alex').length,1);
+  assert.match(calls.toasts.at(-1),/другой житель/);
+  scope.activeHudResident=()=> 'resident_999';
+  assert.equal(scope.scheduleCommand({type:'object',actionId:'bed'}),false);
+  scope.activeHudResident=()=> 'resident_3';scope.buildMode=true;
+  assert.equal(scope.scheduleCommand({type:'object',actionId:'bed'}),false);
+  assert.equal(pendingActions(queues,'resident_3').length,1);
 });
 test('1.0o: active relationship diagnostics are not displayed without explicit debug action',()=>{
   const $=elements();

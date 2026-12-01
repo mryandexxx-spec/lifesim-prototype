@@ -49,7 +49,8 @@ for(const [sex,axes,outfitId,hair,iris] of [
 let world=copy(root);
 for(const id of ids.slice(0,2)){const p=proposeResidentAdmission(world,id);check(p.ok,p.reason);world=p.root;}
 check(proposeResidentAdmission(world,ids[2]).reason==='house-full','capacity');
-const id=ids[0],start=getActor(world,id).position;
+function movementFor(id){
+const start=getActor(world,id).position;
 let movement=null;
 for(const radius of [1.1,1.7,2.2,2.8])for(let k=0;k<16&&!movement;k++){
  const angle=k*Math.PI/8,goal={x:start.x+radius*Math.cos(angle),z:start.z+radius*Math.sin(angle)};
@@ -59,7 +60,10 @@ for(const radius of [1.1,1.7,2.2,2.8])for(let k=0;k<16&&!movement;k++){
  for(let j=0;j<180;j++){tickHousehold(test,.3);const a=getActor(test,id);walked ||= a.action?.phase==='walking';moved ||= Math.hypot(a.position.x-start.x,a.position.z-start.z)>.1;arrived ||= !a.action&&!test.actionQueues.byResident[id].length&&Math.hypot(a.position.x-goal.x,a.position.z-goal.z)<.1;if(walked&&moved&&arrived)break}
  if(walked&&moved&&arrived)movement={id,queue,goal};
 }
-check(movement,'no native reachable move fixture');
+check(movement,'no native reachable move fixture '+id);
+return movement;
+}
+const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
 // Start from the existing qualified four-resident three-hobby layout.
  // Carry the actual admitted appearances, identity and save into that layout.
  let motions=null;
@@ -191,4 +195,4 @@ check(movement,'no native reachable move fixture');
   }
   motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
  }
- writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,ids,profiles,movement,motions}));
+ writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,ids,profiles,movement,maleMovement,motions}));

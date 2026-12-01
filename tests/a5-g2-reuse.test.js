@@ -4,12 +4,17 @@ import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('A5 G2 transport reuses native action, actual furniture and existing shared controller',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs\?mob=2c'\)/);
+ assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs\?mob=2e'\)/);
  assert.match(s,/action\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)\?action\.targetInstanceId:null/);
  assert.match(s,/diningStage==='eating'\?action\.diningSeatInstanceId:null/);
  assert.match(s,/makeSofaSeat\(target\)/);
  assert.match(s,/outdoorBenchSurface\(game\.world,target\)/);
- assert.match(s,/a5World\.update\(id,node,pose,getActor\(game,id\)/);
+ // Only free dry travel may supply an interpolated position. Authored
+ // furniture/contact, wet and special poses must retain the native pose.
+ assert.match(s,/const free=pose===dryPose&&pose&&!contact&&!motion\?\.care&&!motion\?\.special&&\(!motion\?\.clip\|\|motion\.locomotion\);/);
+ assert.match(s,/const travel=free\?travelState\.sample\(dryPose,walking,dt,paused,rawDt\):null;/);
+ assert.match(s,/const rendered=travel\|\|pose;/);
+ assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\),game\.population\?\.residentsById\[id\]\?\.appearance,paused,dt,casSeatContact\(action\),motion,travel\);/);
  assert.match(s,/targetId:target,elapsed:action\.elapsed,duration:ACTIONS\[action\.id\]\?\.duration/);
  const controller=read('src/meshy-seat-runtime.js');
  assert.match(controller,/footIK=true,footPlant=false,groundedTargets=null/);

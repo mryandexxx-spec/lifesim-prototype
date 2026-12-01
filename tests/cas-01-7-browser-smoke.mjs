@@ -163,7 +163,7 @@ try{
   await page.locator('#pick-alex').tap();
   await page.locator('#pick-resident_3').tap();
   assert.equal(await page.locator('#resident-name').innerText(),'Вера');
-  await page.locator('#cas-resident-details').waitFor({state:'visible'});
+  assert.equal(await page.locator('#cas-resident-details').isHidden(),true);
   // PF-01: actual four-person HUD at 320/390, selected resident's full schedule.
   const careerLine=page.locator('#career-work-hud');
   await careerLine.waitFor({state:'visible'});
@@ -289,11 +289,15 @@ try{
   const stored=async()=>JSON.parse(await page.evaluate(key=>localStorage.getItem(key),SAVE_KEY));
   if(extra){
    await page.locator('#pick-resident_3').tap();
-   const details=page.locator('#cas-resident-details');
-   await details.waitFor({state:'visible'});
-   await details.locator('select[aria-label="Собеседник"]').selectOption('resident_4');
-   await details.locator('select[aria-label="Тема беседы"]').selectOption(topicId);
-   await details.getByRole('button',{name:'В очередь · беседа',exact:true}).tap();
+   await page.locator('#mind-toggle').tap();
+   await page.locator('#cas-resident-details').getByRole('button',{name:'Отношения · доступно',exact:true}).tap();
+   const panel=page.locator('#social-menu-panel');
+   await panel.locator('select[aria-label="С кем отношения"]').selectOption('resident_4');
+   const group=panel.locator('details').filter({has:page.locator('summary',{hasText:/^Беседа$/})});
+   await group.locator('summary').tap();
+   const topicLabel=await page.evaluate(async topic=>(await import('./src/conversation-engine.js')).CONVERSATION_TOPICS[topic].label,topicId);
+   await group.getByRole('button',{name:topicLabel,exact:true}).tap();
+   await panel.locator('[data-ux05-confirm]').getByRole('button',{name:'В очередь',exact:true}).tap();
   }
   const panel=page.locator('#conversation-panel');
   await panel.waitFor({state:'visible',timeout:30000});

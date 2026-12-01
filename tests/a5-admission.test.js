@@ -50,4 +50,4 @@ test('last expanded creative profile transfers exact aspiration; invalid profile
 });
 
 import {readFileSync} from 'node:fs';
-test('game integrates the native admission boundary and guarded renderer',()=>{const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');assert.match(s,/proposeResidentAdmission\(game,id\)/);assert.match(s,/commitResidentAdmission\(game,proposal,/);assert.match(s,/restoreReloadPending=true;window.location.reload\(\)/);assert.match(s,/a5World\.update\(id,node,pose,getActor\(game,id\)/);});
+test('game integrates the native admission boundary and guarded renderer',()=>{const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');assert.match(s,/proposeResidentAdmission\(game,id\)/);assert.match(s,/commitResidentAdmission\(game,proposal,/);assert.match(s,/restoreReloadPending=true;window.location.reload\(\)/);assert.match(s,/const rendered=travel\|\|pose;/);assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\)/);});

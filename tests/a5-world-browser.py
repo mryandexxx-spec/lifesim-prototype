@@ -3,7 +3,7 @@ No asset regeneration or full regression. WebKit is primary.
 """
 import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys, time
 from playwright.async_api import async_playwright
-P=pathlib.Path;game=P('game').resolve();out=P('evidence');seed=json.loads(P('seed.json').read_text());engine=sys.argv[1]
+P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');seed=json.loads(P('seed.json').read_text());engine=sys.argv[1]
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -50,8 +50,51 @@ async def main():
     assert id in root['socialGraph']['persons'] and id in root['careerSystem']['byResident'] and id in root['actionQueues']['byResident']
     assert next(r for r in actual if r['id']==id)['recipe']==profile['appearance']
     await budget(page,str(i+3)+'-residents-admitted')
-    await page.locator('#pick-'+id).tap();await page.screenshot(path=str(out/('admitted-'+id+'.png')))
-    await page.locator('#cas-details-close').tap();await page.locator('#cas-resident-details').wait_for(state='hidden');await page.wait_for_timeout(500);assert await page.locator('#cas-resident-details').is_hidden();await page.locator('#mind-toggle').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
+    await page.locator('#pick-'+id).tap()
+    # Real per-resident DOM: no visible name, same original SVG, own mood
+    # rather than the selected HUD actor's tone, even after selection changes.
+    await page.wait_for_function("""async (ids)=>{
+      const {moodTone}=await import('/src/mood-presentation.js');
+      const root=__A5World.snapshot(),original=document.querySelector('#mood-orbit svg');
+      const tags=[...document.querySelectorAll('.cas-scene-tag')];
+      return tags.length===ids.length&&ids.every(id=>{
+        const tag=tags.find(t=>t.dataset.residentId===id),actor=root.population.residentsById[id].actor;
+        const tone=moodTone(actor.mind.mood.value);
+        return tag?.classList.contains('mood-orbit')&&tag.textContent.trim()===''&&
+          tag.querySelector('svg')?.isEqualNode(original)&&tag.dataset.mood===tone.id&&
+          tag.style.getPropertyValue('--mood-tone')===tone.color&&
+          tag.getAttribute('aria-label').includes(root.population.residentsById[id].identity.firstName);
+      });
+    }""",arg=seed['ids'][:i+1])
+    await page.screenshot(path=str(out/('admitted-'+id+'.png')))
+    assert await page.locator('#cas-resident-details').is_hidden()
+    await page.locator('#mind-toggle').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
+    await page.locator('#cas-details-close').tap();await page.locator('#cas-resident-details').wait_for(state='hidden');await page.wait_for_timeout(500);assert await page.locator('#cas-resident-details').is_hidden()
+    await page.locator('#plan-peek').tap();await page.locator('#queue-panel').wait_for(state='visible')
+    assert await page.locator('#queue-'+id).get_attribute('aria-pressed')=='true'
+    await page.locator('#queue-close').tap()
+    # The physical 3D route must work with optional object labels disabled.
+    # Choose a ray-confirmed unobstructed pixel before sending one trusted tap.
+    if await page.locator('#hotspots').is_visible(): await page.locator('#item-labels-btn').evaluate("e=>e.click()")
+    assert await page.locator('#hotspots').is_hidden()
+    bed=next(x['instanceId'] for x in root['world']['furniture']['instances'] if x['prefabId']=='bed' and x['location']=='home')
+    point=None
+    for yaw in [30,120,210,300]:
+     assert await page.evaluate("(x)=>__LifeSimFocusObjectQA(x.id,x.yaw)",{'id':bed,'yaw':yaw})
+     await page.evaluate("()=>new Promise(requestAnimationFrame)")
+     point=await page.evaluate("(id)=>__LifeSimObjectTapQA(id)",bed)
+     if point:break
+    assert point,('no unobstructed bed canvas pixel',bed)
+    await page.touchscreen.tap(point['x'],point['y'])
+    await page.locator('#action-sheet').wait_for(state='visible')
+    assert profile['identity']['firstName'] in await page.locator('#action-recipient').inner_text()
+    before=await page.evaluate("()=>__A5World.snapshot().actionQueues.byResident")
+    await page.locator('#action-button').tap()
+    after=await page.evaluate("()=>__A5World.snapshot().actionQueues.byResident")
+    assert len(after[id])==len(before[id])+1 and after[id][-1]['actionId']=='bed' and after[id][-1]['targetInstanceId']==bed
+    assert all(before[k]==after[k] for k in before if k!=id)
+    await page.locator('#plan-peek').tap();await page.locator('#queue-items button').first.tap();await page.locator('#queue-close').tap()
+    assert await page.locator('#cas-resident-details').is_hidden()
     assert await page.locator('#dashboard .resident-switch button').count()==i+3
    await editor(page);assert await page.locator('#cas-admit-'+seed['ids'][2]).is_disabled()
    snapshot=await page.evaluate("()=>__A5World.snapshot()")
@@ -65,6 +108,29 @@ async def main():
     res=await page.request.get(url.split('/?')[0]+'/a5-preview/'+name);raw=await res.body()
     assert res.ok and hashlib.sha256(raw).hexdigest()==manifest[name]['sha256'],name
    await ctx.close()
+   # Physical-device recovery regression: block the real runtime module,
+   # keep the original save unchanged and both controls reachable at 320px.
+   faultctx=await browser.new_context(viewport={'width':320,'height':568},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+   await faultctx.add_init_script(script="const s="+json.dumps({'root':snapshot,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
+   fault=await faultctx.new_page()
+   route='**/a5-preview/world-g2-runtime-phase.mjs*'
+   await fault.route(route,lambda r:r.abort())
+   await fault.goto(url,wait_until='domcontentloaded',timeout=60000)
+   await fault.locator('#cas-startup-recovery').wait_for(state='visible',timeout=90000)
+   assert await fault.locator('#cas-startup-diagnostic').inner_text()
+   for selector in ['#cas-startup-retry','#cas-startup-reserve']:
+    rect=await fault.locator(selector).bounding_box()
+    assert rect and rect['x']>=0 and rect['x']+rect['width']<=321 and rect['y']>=0 and rect['y']+rect['height']<=569,rect
+   actual=await fault.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",seed['key'])
+   assert actual==snapshot,'failed 3D startup must not write save'
+   await fault.screenshot(path=str(out/'world-motion-startup-recovery.png'))
+   await fault.unroute(route)
+   async with fault.expect_navigation(wait_until='domcontentloaded',timeout=120000):
+    await fault.locator('#cas-startup-retry').tap()
+   await fault.locator('#loading').wait_for(state='hidden',timeout=150000)
+   await rows(fault,2)
+   assert 'cas-recovery' not in fault.url
+   await faultctx.close()
    # Isolated fresh browser context with the actual saved admissions and exact native move queue.
    id=seed['movement']['id'];snapshot['actionQueues']['byResident'][id]=seed['movement']['queue']
    ctx,page=await fresh(snapshot);initial=await rows(page,2);start=next(r for r in initial if r['id']==id)
@@ -81,6 +147,74 @@ async def main():
    await budget(page,'4-residents-active')
    await page.screenshot(path=str(out/'world-walking.png'))
    await ctx.close()
+   # Baseline locomotion trace of the shipped controller, not a contact qualification.
+   import copy
+   traces=[]
+   id=seed['movement']['id']
+   source=(game/'a5-preview/world-g2-runtime-phase.mjs').read_text().splitlines()
+   print('CAS_LOCOMOTION_SOURCE '+json.dumps([s for s in source if any(k in s for k in ['row.moving','anim.speed','row.last','setLocalEulerAngles','transition(mode'])]),flush=True)
+   for movement,speed in [(seed['movement'],1),(seed['movement'],3),(seed['maleMovement'],1)]:
+    id=movement['id']
+    walking_root=copy.deepcopy(snapshot)
+    walking_root['speed']=1
+    for other in seed['ids'][:2]:
+     walking_root['actionQueues']['byResident'][other]=[]
+    walking_root['actionQueues']['byResident'][id]=movement['queue']
+    ctx,page=await fresh(walking_root);await rows(page,2)
+    assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
+    assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
+    # Loading a v1 save initializes runtime speed; exercise the actual player control.
+    assert await page.evaluate("(id)=>__A5World.locomotionTrace(id).paused",id)
+    if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",id)!=speed:
+     await page.locator('#speed-btn').tap()
+    await page.wait_for_function("(x)=>__A5World.locomotionTrace(x.id).speed===x.speed",arg={'id':id,'speed':speed},timeout=10000)
+    await page.evaluate("""(id)=>{
+      window.__walkSamples=[];window.__walkTraceOn=true;
+      const sample=()=>{if(!window.__walkTraceOn)return;
+        const x=__A5World.locomotionTrace(id),last=__walkSamples.at(-1);
+        if(x&&(!last||last.input.sequence!==x.input.sequence))
+          __walkSamples.push({...x,wall:performance.now()});
+        requestAnimationFrame(sample);
+      };requestAnimationFrame(sample);
+    }""",id)
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(id)=>{const t=__A5World.locomotionTrace(id);return t?.rig.mode==='Toyxyz_Walk_forwards'&&t.rig.visible}",arg=id,timeout=30000)
+    if speed==1 and id==seed['movement']['id']:
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_timeout(350)
+     await page.locator('#pause-btn').tap()
+    await page.wait_for_function("""(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;
+      return !a.action&&Math.hypot(a.position.x-x.goal.x,a.position.z-x.goal.z)<.11;
+    }""",arg={'id':id,'goal':movement['goal']},timeout=30000)
+    await page.wait_for_timeout(350)
+    samples=await page.evaluate("()=>{window.__walkTraceOn=false;return __walkSamples}")
+    assert len(samples)>4 and any(s['rig']['mode']=='Toyxyz_Walk_forwards' for s in samples),samples[:2]
+    traces.append({'speed':speed,'id':id,'goal':movement['goal'],'samples':samples})
+    (out/'world-motion-locomotion-baseline.json').write_text(json.dumps(traces))
+    assert all(s['speed']==speed for s in samples),('unexpected household speed',speed,sorted(set(s['speed'] for s in samples)))
+    land=[s for s in samples if s['input']['travel']]
+    assert land and any(s['input']['travel']['distance']>.001 for s in land),('no displayed travel',speed)
+    for s in land:
+     tr=s['input']['travel'];rig=s['rig']
+     if s['paused']:
+      assert tr['distance']==0 and rig['speed']==0,('pause advanced',speed,s)
+     elif rig['mode']=='Toyxyz_Walk_forwards':
+      expected=tr['distance']/(tr['elapsed']*1.28) if tr['elapsed']>0 else 0
+      assert abs(rig['speed']-expected)<.001,('gait rate',speed,tr,rig['speed'])
+     assert ((rig['root'][0]-tr['x'])**2+(rig['root'][2]-tr['z'])**2)**.5<.002,('display root mismatch',speed,s)
+    final=land[-1]
+    assert final['rig']['mode']=='Toyxyz_Idle_relaxed' and final['input']['travel']['remaining']==0,('did not settle',speed,final)
+    assert ((final['rig']['root'][0]-movement['goal']['x'])**2+(final['rig']['root'][2]-movement['goal']['z'])**2)**.5<.11,('not at destination',speed,final)
+    print('CAS_LOCOMOTION_QUALIFIED '+json.dumps({'id':id,'speed':speed,'frames':len(samples),'moving':sum(s['rig']['moving'] for s in samples),'modes':sorted(set(s['rig']['mode'] for s in samples if s['rig']['mode'])),'feet':sorted(set(f['name'] for s in samples for f in s['rig']['feet']))}),flush=True)
+    # Full foot-bone trace lives in the artifact; keep enough exact samples
+    # in the log for independent analysis without megabyte-sized single lines.
+    for i in range(0,len(samples),10):
+     batch=[]
+     for s in samples[i:i+10]:
+      rig={**s['rig'],'feet':[f for f in s['rig']['feet'] if f['name'] in ['foot.L','foot.R','toe2-3.L','toe2-3.R']]}
+      batch.append({**s,'rig':rig})
+     print('CAS_LOCOMOTION_TRACE '+json.dumps({'id':id,'speed':speed,'samples':batch},separators=(',',':')),flush=True)
+    await ctx.close()
    # Actual native dance and verbal session in two independent configured rigs.
    m=seed['motions'];ctx,page=await fresh(m['standing']);initial=await rows(page,2)
    await page.wait_for_function("(m)=>__A5World.stats().some(r=>r.id===m.dancer&&r.mode==='Toyxyz_Action_dance')&&__A5World.stats().some(r=>r.id===m.speaker&&r.mode==='Toyxyz_Idle_talking')",arg=m,timeout=30000)
@@ -109,6 +243,12 @@ async def main():
    await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.mode==='Toyxyz_Walk_carrying'&&r.visible&&!r.fallback&&r.carry?.kind==='book'&&Number.isFinite(r.carry.span))",arg=m['dancer'],timeout=30000)
    carried=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
    assert .06<=carried['carry']['span']<=.72,carried['carry']
+   # Sample the actual carrying clip on a moving frame, not just its name.
+   carry=await page.wait_for_function("(id)=>{const t=__A5World.locomotionTrace(id);return t?.rig.mode==='Toyxyz_Walk_carrying'&&t.input.travel?.distance>0.001?t:null}",arg=m['dancer'],timeout=15000)
+   trace=await carry.json_value()
+   tr=trace['input']['travel']
+   assert abs(trace['rig']['speed']-tr['distance']/(tr['elapsed']*1.28))<.001,trace
+   print('CAS_CARRY_RATE '+json.dumps({'id':m['dancer'],'distance':tr['distance'],'elapsed':tr['elapsed'],'rate':trace['rig']['speed']}),flush=True)
    await page.screenshot(path=str(out/'world-motion-carry.png'))
    await ctx.close()
    # Actual saved, admitted CAS rigs at native reading, water and swim phases.
@@ -165,11 +305,13 @@ async def main():
      await page.wait_for_function("(x)=>{const r=window.__A5World?.stats().find(r=>r.id===x.id),p=window.__A5World?.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=150000)
     await page.screenshot(path=str(out/('world-motion-care-'+kind+'.png')))
     await page.locator('#pick-'+m['dancer']).tap()
-    await page.locator('#cas-resident-details').get_by_role('button',name='Прервать · доступно',exact=True).tap()
+    await page.locator('#plan-peek').tap()
+    await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
+    await page.locator('#queue-close').tap()
     await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
     if kind!='bed':
      assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
-    # Name labels are camera-clipped independently of privacy. Put the real
+    # Mood markers are camera-clipped independently of privacy. Put the real
     # actor's approach in view before requiring its post-exit visible label.
     assert await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
     await page.locator('#pause-btn').tap()
