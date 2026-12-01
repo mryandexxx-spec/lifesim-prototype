@@ -1,6 +1,5 @@
-/** First quiescent move-out slice. No UI, no forced interruption.
- * All unsupported live references block the whole proposal before any mutation.
- * Later lifecycle stages settle them through their canonical owners.
+/** Atomic move-out. Busy-state cancellation requires explicit consent.
+ * All unsupported live references block the detached proposal. No UI yet.
  */
 import {loadHousehold} from './household.js';
 import {captureDormantLife,dormantOwnerPaths,dormantOwnerEntries,restoreDormantLife,restorePopulation,commitPopulationSave} from './resident-population.js';
@@ -13,7 +12,11 @@ import {restoreGardenRoutine} from './garden-autonomy.js';
 import {restorePoolAutoRoutine} from './pool-autonomy.js';
 import {taskPeriod} from './recurring-tasks.js';
 import {reconcileDormantCareerLeave} from './career-timeoff.js';
-import {residentIdsForSimulation,residentCollisionFree} from './resident-activity-runtime.js';
+import {cancelPhoneCall} from './phone-calls.js';
+import {cancelAddressedSocial} from './resident-social-runtime.js';
+import {cancelFamilyPlansForResidence} from './family-plans.js';
+import {removeQueuedAction,removeBlockedAction} from './action-queue.js';
+import {cancelAdditionalResidentAction,residentIdsForSimulation,residentCollisionFree} from './resident-activity-runtime.js';
 import {createPopulationDirectory} from './population-directory.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const own=(o,k)=>Object.hasOwn(o||{},k);
@@ -32,6 +35,48 @@ function busy(root,id,actor){
  }
  return false;
 }
+/** Only native cancellation transitions, never completion, replay or payroll.
+ * Swim requires an actual exit; work and a tracked shared meal require their
+ * normal settlement boundaries. Do not silently drop earned partial evidence.
+ */
+function cancelEvictionIntents(root,id){
+ const actor=root.population?.residentsById?.[id]?.actor;
+ if(!actor)return fail('not-active-resident');
+ if(actor.action?.id==='swim')return fail('swim-exit-required');
+ if(root.careerSystem?.byResident?.[id]?.currentShift)return fail('career-settlement-required');
+ if(contains(root.familyPlans?.mealTracks,id))return fail('family-meal-settlement-required');
+ if(contains(root.socialAction,id))return fail('legacy-session-required');
+ const affectedPlans=(root.familyPlans?.plans||[]).filter(p=>p.participants.includes(id));
+ if(root.familyPlans?.mealTracks?.some(t=>affectedPlans.some(p=>p.id===t.planId&&p.revision===t.revision)))
+  return fail('family-meal-settlement-required');
+ const cancelled={action:null,queued:[],phone:false,social:false,plans:[]};
+ if(actor.action){
+  cancelled.action=actor.action.id;
+  if(!cancelAdditionalResidentAction(root,id)||actor.action||actor.activitySession)return fail('action-cancel-failed');
+ }
+ if(root.artMarket?.byResident?.[id]?.active||actor.activitySession)return fail('activity-cancel-failed');
+ if(contains(root.additionalSocial,id)){
+  if(!cancelAddressedSocial(root,id))return fail('social-cancel-failed');
+  cancelled.social=true;
+ }
+ if(contains(root.phoneCalls?.active,id)){
+  if(!cancelPhoneCall(root,'residence-change').ok)return fail('phone-cancel-failed');
+  cancelled.phone=true;
+ }
+ for(const [field,remove] of [['byResident',removeQueuedAction],['blockedByResident',removeBlockedAction]]){
+  for(const [owner,items] of Object.entries(root.actionQueues?.[field]||{})){
+   for(const task of [...items])if(owner===id||task.targetId===id){
+    if(!remove(root.actionQueues,owner,task.seq))return fail('queue-cancel-failed');
+    cancelled.queued.push({owner,seq:task.seq,blocked:field==='blockedByResident'});
+   }
+  }
+ }
+ const plans=cancelFamilyPlansForResidence(root,id);
+ if(!plans.ok)return fail(plans.reason);
+ cancelled.plans=plans.ids;
+ if(busy(root,id,actor))return fail('resident-busy');
+ return {ok:true,cancelled};
+}
 function removePersonal(root,id,paths){
  for(const path of paths){const map=mapAt(root,path);if(own(map,id))delete map[id];}
 }
@@ -44,19 +89,30 @@ function withoutTarget(root,id,paths){
  for(const k of ['lifeBiography','lifeAspirations'])if(copy[k]&&Object.keys(copy[k].byResident||{}).length===0&&Object.keys(copy[k].household||{}).length===0)delete copy[k];
  return copy;
 }
-export function proposeResidentEviction(root,id){
+export function proposeResidentEviction(root,id,{cancelPending=false}={}){
  if(root?.version!==1||typeof id!=='string')return fail('invalid-root');
  if(id==='alex'||id==='mira')return fail('legacy-migration-required');
  try{
   const actor=root.population?.residentsById?.[id]?.actor;
   if(!actor||!residentIdsForSimulation(root).includes(id))return fail('not-active-resident');
-  if(busy(root,id,actor))return fail('resident-busy');
+  if(busy(root,id,actor)&&!cancelPending)return fail('resident-busy');
   // Explicit kinship is currently owned by bounded active population.
   // Never delete it or silently collapse it into a former address.
   if(root.population.kinship.some(e=>e.fromId===id||e.toId===id))return fail('kinship-migration-required');
   const base=JSON.stringify(root);if(!base||base.length>8_000_000)return fail('snapshot-too-large');
-  const next=JSON.parse(base),profile=captureDormantLife(next,id);
-  const old=loadHousehold(JSON.parse(base));
+  const next=JSON.parse(base);
+  const cancellation=cancelPending?cancelEvictionIntents(next,id):{ok:true,cancelled:null};
+  if(!cancellation.ok)return cancellation;
+  // Check no wallet, shared history or unrelated actors changed during
+  // explicit cancellation, before constructing the transfer baseline.
+  const before=JSON.parse(base);
+  for(const key of ['shop','financialHistory','socialGraph','careerSystem','inventory','world','kitchen','lifeBiography','lifeStories','lifeChains','lifeAspirations','recurringTasks','gardenRewards','gardenMilestones'])
+   if(!eq(before[key],next[key]))return fail('cancellation-side-effect');
+  if(!eq(before.otherSim,next.otherSim))return fail('cancellation-side-effect');
+  for(const [peer,entry] of Object.entries(before.population.residentsById))
+   if(peer!==id&&!eq(entry,next.population.residentsById[peer]))return fail('cancellation-side-effect');
+  const profile=captureDormantLife(next,id);
+  const old=loadHousehold(clone(next));
   const paths=[...dormantOwnerPaths(profile.lifeArchive.schema),['actionQueues','byResident'],['actionQueues','blockedByResident']];
   const lib=own(next,'characterLibrary')?restoreCharacterLibrary(next.characterLibrary,next.population):{schema:1,nextResidentSerial:next.population.nextResidentSerial,profilesById:{}};
   if(own(lib.profilesById,id))return fail('duplicate-owner');
@@ -74,7 +130,7 @@ export function proposeResidentEviction(root,id){
   // Reject any unclassified change, including loss of shared receipts, unrelated
   // actors, global time/money/sequence or still-live peer sessions.
   if(!eq(withoutTarget(old,id,paths),withoutTarget(restored,id,paths)))return fail('shared-state-changed');
-  return Object.freeze({ok:true,id,base,serialized,root:restored});
+  return Object.freeze({ok:true,id,base,serialized,root:restored,cancelled:cancellation.cancelled});
  }catch(e){return fail('preflight-failed');}
 }
 export const commitResidentEviction=(root,proposal,write)=>commitPopulationSave(root,proposal,write);

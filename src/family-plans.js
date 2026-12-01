@@ -95,6 +95,18 @@ export function advanceFamilyPlans(root){
  }
  return changed;
 }
+/** Residence transition closes only plans involving the departing person.
+ * A running meal tracker must first settle through its real dining evidence.
+ * Closed history/traditions and unrelated plans are retained by native policy.
+ */
+export function cancelFamilyPlansForResidence(root,id){
+ const s=root.familyPlans;if(!s)return {ok:true,ids:[]};
+ if(!person(id)||!time(root.minutes))return {ok:false,reason:'invalid-family-residence'};
+ const plans=s.plans.filter(p=>p.participants.includes(id));
+ if(s.mealTracks?.some(t=>t.ids.includes(id)||t.bestIds.includes(id)||t.planBestIds.includes(id)||plans.some(p=>p.id===t.planId&&p.revision===t.revision)))return {ok:false,reason:'family-meal-settlement-required'};
+ for(const p of plans)archive(s,p,'cancelled',root.minutes);
+ return {ok:true,ids:plans.map(p=>p.id)};
+}
 export function proposeFamilyPlan(root,{initiator,participants,activity,start,end}={}){
  if(!time(root.minutes)||!kind(activity)||!group(participants)||!participants.includes(initiator)||!window(start,end,root.minutes))return null;
  const dwellingId=scope(root,participants);if(!dwellingId)return null;

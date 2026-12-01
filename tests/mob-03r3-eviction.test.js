@@ -15,7 +15,15 @@ import {nextCareerShift,plannedCareerShift} from '../src/career-scheduler.js';
 import {progressCareerWork} from '../src/career-work.js';
 import {bookCareerTimeOff} from '../src/career-timeoff.js';
 import {taskPeriod} from '../src/recurring-tasks.js';
-import {enqueueAction} from '../src/action-queue.js';
+import {enqueueAction,parkQueuedHead} from '../src/action-queue.js';
+import {startPhoneCall} from '../src/phone-calls.js';
+import {queueAddressedSocial} from '../src/resident-social-runtime.js';
+import {proposeFamilyPlan,respondFamilyPlan} from '../src/family-plans.js';
+import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
+import {setHouseholdAutonomy,furnitureAvailable,enableArtMarketPilot} from '../src/household.js';
+import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
+import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS} from '../src/painting.js';
+import {artAdmissionQuote} from '../src/art-market.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 function fixture(){
  const initial=loadHousehold(clone(newHousehold()));
@@ -146,4 +154,56 @@ test('long elapsed gap across week: no task proof replay, durable actor and iden
  const back=proposeResidentReadmission(away,id);assert.ok(back.ok,[back.reason,back.owner].filter(Boolean).join(': '));
  const live=loadHousehold(JSON.parse(back.serialized));assert.deepEqual(live.population.residentsById[id].identity,archive.identity);
  for(const period of ['day','week']){const slot=live.recurringTasks.byResident[id][period];assert.equal(slot.startedAt,away.minutes);assert.deepEqual(slot.proofs,[]);assert.notEqual(slot.key,archive.lifeArchive.rows.recurringTasks[period].key);}
+});
+
+test('explicit move-out cancels only target phone, FIFO and parked commands, and family plans atomically',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);
+ assert.ok(startPhoneCall(r,'alex',id).ok);
+ const pending=enqueueAction(r.actionQueues,id,{type:'move',x:0,z:0});assert.ok(pending);
+ const parked=enqueueAction(r.actionQueues,'mira',{type:'social',actionId:'talk',targetId:id});assert.ok(parked);
+ assert.ok(parkQueuedHead(r.actionQueues,'mira',parked.seq,'unreachable-route',r.minutes));
+ const target=enqueueAction(r.actionQueues,'alex',{type:'social',actionId:'talk',targetId:id});assert.ok(target);
+ const unrelated=enqueueAction(r.actionQueues,'mira',{type:'move',x:0,z:0});assert.ok(unrelated);
+ const plan=proposeFamilyPlan(r,{initiator:id,participants:['mira',id],activity:'conversation',start:Math.ceil(r.minutes)+20,end:Math.ceil(r.minutes)+100});assert.ok(plan);
+ assert.ok(respondFamilyPlan(r,plan.id,plan.revision,'mira','accept'));
+ const other=proposeFamilyPlan(r,{initiator:'alex',participants:['alex','mira'],activity:'leisure',start:Math.ceil(r.minutes)+20,end:Math.ceil(r.minutes)+100});assert.ok(other);
+ const before=JSON.stringify(r),graph=clone(r.socialGraph),wallet=r.shop.credits,seq=r.actionQueues.nextSeq;
+ assert.equal(proposeResidentEviction(r,id).reason,'resident-busy');
+ const out=proposeResidentEviction(r,id,{cancelPending:true});assert.ok(out.ok,out.reason);
+ assert.equal(JSON.stringify(r),before);assert.equal(out.cancelled.phone,true);assert.equal(out.cancelled.queued.length,3);assert.deepEqual(out.cancelled.plans,[plan.id]);
+ const live=loadHousehold(JSON.parse(out.serialized));assert.equal(live.phoneCalls.active,null);assert.deepEqual(live.phoneCalls.receipts,[]);
+ assert.deepEqual(live.actionQueues.byResident.mira,[unrelated]);assert.deepEqual(live.actionQueues.byResident.alex,[]);assert.deepEqual(live.actionQueues.blockedByResident.mira,[]);
+ assert.equal(live.actionQueues.nextSeq,seq);assert.deepEqual(live.familyPlans.plans,[other]);assert.equal(live.familyPlans.history.at(-1).status,'cancelled');assert.equal(live.familyPlans.history.at(-1).proof,null);
+ assert.deepEqual(live.socialGraph,graph);assert.equal(live.shop.credits,wallet);
+ assert.equal(commitResidentEviction(r,out,()=>false).reason,'storage-failed');assert.equal(JSON.stringify(r),before);
+});
+test('explicit move-out cancels a real addressed social session without social receipt',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);let spot=null;
+ for(let x=-4;x<=3&&!spot;x+=.5)for(let z=-3;z<=3&&!spot;z+=.5){const p={x,z},q={x:x+1.05,z};
+  if(isWalkable(p.x,p.z,r.world)&&isWalkable(q.x,q.z,r.world)&&isClearLine(p,q,r.world)&&findPath(p,q,r.world)&&[p,q].every(v=>Math.hypot(v.x-r.otherSim.position.x,v.z-r.otherSim.position.z)>1.2))spot=[p,q];
+ }
+ assert.ok(spot);r.position=spot[0];getActor(r,id).position=spot[1];
+ assert.ok(queueAddressedSocial(r,id,'alex','talk'));tickHousehold(r,.1);assert.equal(r.additionalSocial?.phase,'using');
+ const graph=clone(r.socialGraph),before=JSON.stringify(r),p=proposeResidentEviction(r,id,{cancelPending:true});assert.ok(p.ok,p.reason);
+ assert.equal(p.cancelled.social,true);assert.equal(p.root.additionalSocial,null);assert.deepEqual(p.root.socialGraph,graph);assert.equal(JSON.stringify(r),before);
+});
+test('explicit move-out cancels real free painting practice, frees easel, preserves earned skill and no new work',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);
+ const pose=findMarketPlacement(r.world.furniture,r.shop,'easel.starter');assert.ok(pose);
+ const bought=buyMarketItem(r.world.furniture,r.shop,'easel.starter',pose);assert.ok(bought.ok);r.world.furniture=bought.world;r.shop=bought.shop;
+ assert.ok(enableArtMarketPilot(r));
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0],targetInstanceId:bought.instanceId,paintMode:'practice',paintExpectedPrice:0}));
+ tickHousehold(r,.1);const actor=getActor(r,id);assert.equal(actor.action?.id,'paint');assert.equal(furnitureAvailable(r,'paint','alex',bought.instanceId),false);
+ const before=JSON.stringify(r),skills=clone(actor.skills),works=clone(actor.createdWorks??[]),money=r.shop.credits,finance=clone(r.financialHistory);
+ const p=proposeResidentEviction(r,id,{cancelPending:true});assert.ok(p.ok,p.reason);assert.equal(JSON.stringify(r),before);
+ assert.equal(p.cancelled.action,'paint');const archived=p.root.characterLibrary.profilesById[id].lifeArchive.actor;
+ assert.equal(archived.action,null);assert.equal(archived.activitySession,null);assert.deepEqual(archived.skills,skills);assert.deepEqual(archived.createdWorks??[],works);
+ assert.equal(p.root.shop.credits,money);assert.deepEqual(p.root.financialHistory,finance);assert.equal(furnitureAvailable(p.root,'paint','alex',bought.instanceId),true);
+});
+test('explicit cancellation refuses unresolved swim/work/meal evidence without touching live state',()=>{
+ for(const [mutate,reason] of [
+  [(r,id)=>{getActor(r,id).action={id:'swim'};},'swim-exit-required'],
+  [(r,id)=>{r.careerSystem.byResident[id]={currentShift:{phase:'working'}};},'career-settlement-required'],
+  [(r,id)=>{r.familyPlans={mealTracks:[{ids:[id,'alex']}]};},'family-meal-settlement-required']
+ ]){const [r,id]=fixture();mutate(r,id);const before=JSON.stringify(r);assert.equal(proposeResidentEviction(r,id,{cancelPending:true}).reason,reason);assert.equal(JSON.stringify(r),before);}
 });
