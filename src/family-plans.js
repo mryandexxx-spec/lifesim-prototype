@@ -4,6 +4,7 @@ import {recordFulfilledPlanReputation} from './reputation.js';
  * Only canonical completed social receipts can currently establish evidence;
  * never infer group attendance by combining pairs. */
 import {createResidentMembership} from './resident-membership.js';
+import {admittedResidentIds,currentResidenceId,savedResidentActor} from './resident-registry.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
 import {getPair} from './social-graph.js';
@@ -29,11 +30,11 @@ const subset=(a,b)=>Array.isArray(a)&&a.length<=b.length&&new Set(a).size===a.le
 const blank=()=>({schema:1,nextId:1,lastSocialSeq:0,nextMealSeq:1,mealTracks:[],plans:[],history:[],traditions:[]});
 function membership(root){
  const pop=root.population;
- return createResidentMembership(['alex','mira',...Object.keys(pop?.residentsById??{})],pop?.linksByResident??{},pop?.kinship??[]);
+ return createResidentMembership(admittedResidentIds(root),pop?.linksByResident??{},pop?.kinship??[]);
 }
 function scope(root,ids){
  if(!group(ids))return null;
- const m=membership(root),dwelling=m.getDwellingId('alex');
+ const m=membership(root),dwelling=currentResidenceId(root);
  return ids.every(id=>m.getDwellingId(id)===dwelling)?dwelling:null;
 }
 const current=(r,p)=>scope(r,p.participants)===p.dwellingId;
@@ -46,7 +47,7 @@ export function familySocialOptions(root,id){
  if(!root?.familyPlans||!root.autonomy?.enabled||root.paused||root.phoneCalls?.active||root.socialAction||root.additionalSocial)return [];
  const now=root.minutes,hour=now%DAY/60;
  if(hour<9||hour>=21)return [];
- const actor=id=>id==='alex'?root:id==='mira'?root.otherSim:root.population?.residentsById?.[id]?.actor;
+ const actor=id=>savedResidentActor(root,id);
  const free=id=>{
   const a=actor(id),contract=root.careerSystem?.byResident?.[id],shift=contract&&nextCareerShift(root.calendar,contract,Math.max(0,now-.001));
   return a&&!a.action&&a.autonomy?.enabled!==false&&a.autonomy?.nextAt<=now&&
@@ -346,7 +347,7 @@ function restoreMealTracks(root,s,raw){
   if(p&&(planIds.has(p.id)||!subset(t.planBestIds,p.participants)||t.planBestAt!==null&&(t.planBestAt<p.start||t.planBestAt>p.end)))throw Error('Invalid family meal binding');
   if(p)planIds.add(p.id);
   // Resume only from actually restored dining actions at this table.
-  const live=t.ids.filter(id=>{const actor=id==='alex'?root:id==='mira'?root.otherSim:root.population?.residentsById?.[id]?.actor;return captureFamilyMeal(root,id,actor,root.minutes)?.table===t.table;});
+  const live=t.ids.filter(id=>{const actor=savedResidentActor(root,id);return captureFamilyMeal(root,id,actor,root.minutes)?.table===t.table;});
   if(live.length<2||!scope(root,t.ids)){if(p)archive(s,p,'cancelled',root.minutes);continue;}
   s.mealTracks.push({...(t.settled?{settled:true}:{}),table:t.table,ids:[...t.ids].sort(),duration:t.duration,lastAt:t.lastAt,bestIds:[...t.bestIds].sort(),bestAt:t.bestAt,planId:p?.id??null,revision:p?.revision??null,planBestIds:p?[...t.planBestIds].sort():[],planBestAt:p?t.planBestAt:null});
  }

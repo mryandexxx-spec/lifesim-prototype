@@ -40,7 +40,7 @@ import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
 import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
-import {strictLegacyActor,savedResidentActor} from './resident-registry.js';
+import {savedResidentActor,DETACHED_HOUSEHOLD_KIND} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
@@ -173,6 +173,9 @@ export function newHousehold(suggestedDate=DEFAULT_CIVIL_DATE) {
 
 /** Do not change save key or version: parse and sanitize each resident using v1 loader. */
 export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
+  // The detached R4 format is not yet a production save. Never fall through
+  // to a new household and accidentally overwrite an unsupported migration.
+  if(raw?.kind===DETACHED_HOUSEHOLD_KIND)throw new Error('Unsupported detached household runtime');
   if (!raw || raw.version!==1) return newHousehold(suggestedDate);
   // Validate optional population BEFORE any legacy restoration. A damaged
   // extension is an error, never a silently truncated two-person save.

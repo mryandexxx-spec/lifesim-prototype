@@ -7,7 +7,8 @@ import {nextCareerShift} from './career-scheduler.js';
 import {recordTaskOutcome} from './recurring-tasks.js';
 import {recordAspirationIncome} from './life-aspirations.js';
 import {CAREER_RESIDENT_IDS,separateCareer} from './career-state.js';
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor} from './resident-registry.js';
 import {recordCareerDiscipline,DISCIPLINE_REHIRE_MINUTES} from './career-discipline.js';
 import {recordWorkLifeShift,recordWorkFeeling,applyWorkMoodContext,noteWorkLifeConflict} from './career-worklife.js';
 import {careerRankForContract} from './career-specializations.js';
@@ -27,7 +28,7 @@ const noticeName=(root,id)=>Object.hasOwn(NAMES,id)?NAMES[id]:
 const ACTIVE=new Set(['departing','waiting','working','returning']);
 const CASH_LIMIT=SHOP_MAX_CREDITS;
 const validMinute=n=>Number.isFinite(n)&&n>=0;
-const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:savedAdditionalActor(root,id);
+const actorFor=(root,id)=>savedResidentActor(root,id);
 const isExtra=id=>!CAREER_RESIDENT_IDS.includes(id);
 
 export function residentWorkPhase(root,id){

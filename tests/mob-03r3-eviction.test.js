@@ -644,3 +644,77 @@ test('R4 recruitment: prior v2 archive readmits to empty native inbox; malformed
  collision.recruitmentSystem.byResident.alex={...app,residentId:'alex'};
  assert.throws(()=>loadHousehold(collision),/archived recruitment identity/i);
 });
+
+
+import {detachLoadedV1Household,reassembleLoadedV1Household,createDetachedHouseholdIndex,activeResidentActor,activeResidentEntries} from '../src/resident-registry.js';
+test('R4 detached ownership roundtrip: genuine 2/3/4-resident v1 saves, one shared wallet and clock, no alias or lost fields',()=>{
+ let r=loadHousehold(clone(newHousehold()));
+ for(let n=2;n<=4;n++){
+  if(n>2){const made=runCommand(r,{type:'create',draft:finalDraft('Житель '+n)});r=runCommand(made.root,{type:'admit',id:made.id}).root;}
+  setHouseholdAutonomy(r,false);tickHousehold(r,2);
+  const before=clone(r),bytes=JSON.stringify(r),candidate=detachLoadedV1Household(r),idx=createDetachedHouseholdIndex(candidate);
+  assert.equal(idx.activeIds.length,n);assert.equal(idx.getActor('missing'),null);
+  assert.equal(candidate.clock.minutes,r.minutes);assert.equal(candidate.shared.shop.credits,r.shop.credits);
+  assert.ok(!Object.hasOwn(candidate.people.alex.actor,'shop'));assert.ok(!Object.hasOwn(candidate.people.alex.actor,'world'));
+  assert.ok(!Object.hasOwn(candidate.people.alex.actor,'minutes'));assert.ok(!Object.hasOwn(candidate.shared,'needs'));
+  assert.deepEqual(reassembleLoadedV1Household(candidate),before);
+  assert.equal(JSON.stringify(r),bytes);
+  candidate.people.alex.actor.needs.fun=11;candidate.shared.shop.credits=0;
+  assert.equal(r.needs.fun,before.needs.fun);assert.equal(r.shop.credits,before.shop.credits);
+  assert.throws(()=>loadHousehold(candidate),/Unsupported detached household runtime/);
+ }
+});
+test('R4 owner layout preserves an actual archived character, employment, history and independent old clock snapshots',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);
+ assert.ok(submitCareerApplication(r,id,'city-services').ok);
+ tickHousehold(r,180);assert.ok(finishRecruitmentApplication(r,id,'accept').ok);
+ r=loadHousehold(clone(r));
+ const actor=getActor(r,id);actor.minutes=r.minutes-1;actor.needs.energy=37;
+ const active=detachLoadedV1Household(r);
+ assert.deepEqual(reassembleLoadedV1Household(active),clone(r));
+ assert.equal(active.v1Transport.clockOverrides[id].values.minutes,r.minutes-1);
+ assert.equal(active.shared.careerSystem.byResident[id].residentId,id);
+ assert.equal(active.shared.recruitmentSystem.history[id].length,1);
+ const out=proposeResidentEviction(r,id,{cancelPending:true});assert.ok(out.ok,out.reason);
+ const away=loadHousehold(JSON.parse(out.serialized)),split=detachLoadedV1Household(away);
+ assert.equal(createDetachedHouseholdIndex(split).getActor(id),null);
+ assert.deepEqual(split.shared.characterLibrary.profilesById[id],away.characterLibrary.profilesById[id]);
+ assert.deepEqual(reassembleLoadedV1Household(split),clone(away));
+ const gone=runCommand(away,{type:'delete',id,confirmed:true}).root;
+ assert.deepEqual(reassembleLoadedV1Household(detachLoadedV1Household(gone)),clone(gone));
+});
+test('R4 independent membership index accepts 1–4 arbitrary CAS owners and rejects fifth, duplicate actor, bad selection and v1 coercion',()=>{
+ const [r,id]=fixture(),original=detachLoadedV1Household(r),template=original.people[id];
+ for(let n=1;n<=4;n++){
+  const c=clone(original);c.people={};c.linksByResident={};c.kinship=[];c.nextResidentSerial=100;
+  for(let i=0;i<n;i++){const who='resident_'+(10+i);c.people[who]={...clone(template),id:who};c.linksByResident[who]={familyId:'family_'+i,dwellingId:'dwelling_other'};}
+  c.activeDwellingId='dwelling_other';c.selectedId='resident_10';
+  const idx=createDetachedHouseholdIndex(c);assert.equal(idx.activeIds.length,n);assert.equal(idx.getActor('alex'),null);assert.equal(idx.getActor('mira'),null);
+  assert.ok(idx.isActive(c.selectedId));assert.throws(()=>reassembleLoadedV1Household(c),/not representable in v1/);
+  const bad=clone(c);bad.selectedId='alex';assert.throws(()=>createDetachedHouseholdIndex(bad),/active selection/);
+  if(n===4){
+   const full=clone(c);full.people.resident_14={...clone(template),id:'resident_14'};full.linksByResident.resident_14={familyId:'family_5',dwellingId:'dwelling_other'};
+   assert.throws(()=>createDetachedHouseholdIndex(full),/capacity/);
+   full.linksByResident.resident_14.dwellingId='dwelling_remote';const withNeighbor=createDetachedHouseholdIndex(full);
+   assert.equal(withNeighbor.ids.length,5);assert.equal(withNeighbor.activeIds.length,4);assert.equal(withNeighbor.isActive('resident_14'),false);
+   const duplicate=clone(c);duplicate.people.resident_11.actor=duplicate.people.resident_10.actor;
+   assert.throws(()=>createDetachedHouseholdIndex(duplicate),/duplicate actor/);
+  }
+ }
+});
+test('R4 migration refuses unclassified owners, leaked shared data and unqualified transport without mutating source',()=>{
+ const [r,id]=fixture(),before=JSON.stringify(r);
+ const bad=clone(r);bad.futureOwner={x:1};assert.throws(()=>detachLoadedV1Household(bad),/unclassified root field/);
+ const personal=clone(r);personal.population.residentsById[id].actor.futurePersonal={x:1};
+ assert.throws(()=>detachLoadedV1Household(personal),/unclassified personal field/);
+ const candidate=detachLoadedV1Household(r),leak=clone(candidate);leak.people[id].actor.shop={credits:1};
+ assert.throws(()=>createDetachedHouseholdIndex(leak),/invalid personal owner/);
+ const shared=clone(candidate);shared.shared.needs={};assert.throws(()=>createDetachedHouseholdIndex(shared),/shared owner/);
+ const renamed=clone(candidate);renamed.people.alex.identity.firstName='Другой';assert.throws(()=>reassembleLoadedV1Household(renamed),/legacy identity not representable/);
+ const implicit=detachLoadedV1Household(loadHousehold(clone(newHousehold())));implicit.linksByResident.mira.familyId='family_other';assert.throws(()=>reassembleLoadedV1Household(implicit),/implicit legacy membership not representable/);
+ assert.equal(JSON.stringify(r),before);
+ assert.equal(activeResidentActor(r,id),getActor(r,id));assert.equal(activeResidentActor(r,'missing'),null);
+ r.population.linksByResident[id].dwellingId='dwelling_remote';
+ assert.equal(activeResidentActor(r,id),null);assert.ok(!activeResidentEntries(r).some(([who])=>who===id));
+ assert.equal(savedResidentActor(r,id),getActor(r,id));
+});

@@ -5,7 +5,8 @@ import {residentWorkPhase} from './career-work.js';
 import {pendingWorkIncident} from './career-incidents.js';
 import {applySocialEvent,briefDialogueReply,getPair} from './social-graph.js';
 import {creditCompletedSocialNeed} from './social-need.js';
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor} from './resident-registry.js';
 
 export const PHONE_CALLS_SCHEMA=1;
 export const CALL_DURATION=8;
@@ -14,7 +15,7 @@ const LIMIT=32,IDS=['alex','mira'];
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const validTime=x=>Number.isFinite(x)&&x>=0&&x<=1e7;
 const validId=x=>Number.isSafeInteger(x)&&x>0&&x<Number.MAX_SAFE_INTEGER;
-const actor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:savedAdditionalActor(root,id);
+const actor=(root,id)=>savedResidentActor(root,id);
 const pairAllowed=(ids,from,to)=>from!==to&&ids.includes(from)&&ids.includes(to);
 const currentPair=(root,from,to)=>pairAllowed(residentIdsForSimulation(root),from,to);
 /** The one call occupies its actual endpoints, not all four household actors. */

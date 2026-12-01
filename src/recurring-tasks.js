@@ -7,7 +7,8 @@ import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalo
 import {careerShiftsInWindow} from './career-scheduler.js';
 import {careerTimeOffForShift} from './career-timeoff.js';
 import {quoteArtSale} from './art-market.js';
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor} from './resident-registry.js';
 import {ACTIONS} from './simulation.js';
 import {aspirationTaskPreferences} from './life-aspirations.js';
 import {getPair} from './social-graph.js';
@@ -28,7 +29,7 @@ const own=(o,k)=>Object.hasOwn(o||{},k);
 const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const validTime=n=>Number.isFinite(n)&&n>=0;
 const validProofId=x=>typeof x==='string'&&x.length>0&&x.length<=180&&!/[\u0000-\u001f]/.test(x);
-const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+const actorFor=(root,id)=>savedResidentActor(root,id);
 export function taskPeriod(calendar,at,period){
   if(!PERIODS.includes(period))throw new RangeError('unknown task period');
   const view=calendarAt(calendar,at),offset=period==='week'?view.weekday:0;

@@ -2,7 +2,8 @@
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
 import {disciplineStatus} from './career-discipline.js';
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor} from './resident-registry.js';
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const validTime=n=>Number.isFinite(n)&&n>=0&&n<=5256000000;
 const scores=Object.freeze({'worklife.success':12,'worklife.exhaustedPride':12,
@@ -76,7 +77,7 @@ export function applyWorkMoodContext(root,{additional=false}={}){
   // Restore/preflight must not rewrite population.actor snapshots. Legacy
   // actors keep historical restoration; extras derive mood only on live ticks.
   for(const id of additional?residentIdsForSimulation(root):['alex','mira']){
-    const actor=id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+    const actor=savedResidentActor(root,id);
     if(!actor)continue;
     actor.workMoodContext=workMoodContext(root.careerSystem.byResident?.[id],root.minutes);
     const contract=root.careerSystem.byResident?.[id];
@@ -91,7 +92,7 @@ export function applyWorkMoodContext(root,{additional=false}={}){
 /** Impressions use the original emotion engine and whitelist. `at` may
  * be the settlement boundary inside a large tick; actor clock stays intact. */
 export function recordWorkFeeling(root,residentId,source,at=root?.minutes){
-  const actor=residentId==='alex'?root:residentId==='mira'?root?.otherSim:savedAdditionalActor(root,residentId);
+  const actor=savedResidentActor(root,residentId);
   if(!actor?.mind||!Object.hasOwn(feelings,source)||!validTime(at))return false;
   const memory={id:source,at,fulfilled:false};
   actor.mind.memories=[...(actor.mind.memories||[]),memory].slice(-12);
@@ -144,7 +145,7 @@ export function workLoadLabel(strain){
 export function workLifeConflict(root,id,at=root?.minutes){
   const contract=root?.careerSystem?.byResident?.[id];
   const shift=contract?.currentShift;
-  const person=id==='alex'?root:id==='mira'?root?.otherSim:savedAdditionalActor(root,id);
+  const person=savedResidentActor(root,id);
   if(contract?.workLife?.choiceShiftId===shift?.id)return null;
   if(!person||!shift||shift.phase!=='pending'||!validTime(at)||
     at<shift.start-15||at>=shift.end)return null;

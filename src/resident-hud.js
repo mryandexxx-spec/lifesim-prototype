@@ -1,5 +1,6 @@
 /** CAS-01.7: read-only same-dwelling N-person presentation; no new save schema. */
 import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {savedResidentActor,residentStorageIdentity} from './resident-registry.js';
 import {pendingActions} from './action-queue.js';
 import {residentWorkPhase,residentWorkStatus,residentAwayAtWork} from './career-work.js';
 import {careerDefinition} from './career-catalog.js';
@@ -9,11 +10,10 @@ const NEEDS=['hunger','energy','hygiene','fun','social','bladder'];
 const finite=n=>Number.isFinite(n);
 export const CAS_ACTIONS=Object.freeze([['fridge','Поесть'],['bed','Спать'],['shower','Душ'],['toilet','Туалет'],['sofa','Отдых'],['tv','ТВ'],['seat','Посидеть на стуле'],['lamp','Переключить свет'],['prep','Осмотреть рабочую поверхность'],['wash','Вымыть посуду'],['dresser','Осмотреть комод'],['wardrobe','Разобрать гардероб']]);
 export function validHudSelection(root,id){return residentIdsForSimulation(root).includes(id);}
-export function effectiveHudSelection(root,id){return validHudSelection(root,id)?id:validHudSelection(root,root?.selectedSim)?root.selectedSim:'alex';}
+export function effectiveHudSelection(root,id){return validHudSelection(root,id)?id:validHudSelection(root,root?.selectedSim)?root.selectedSim:residentIdsForSimulation(root)[0]??null;}
 export function residentDisplayName(root,id){
- if(Object.hasOwn(LEGACY,id))return LEGACY[id];
  if(!validHudSelection(root,id))return null;
- return root.population?.residentsById?.[id]?.identity?.firstName||null;
+ return residentStorageIdentity(root,id)?.firstName??null;
 }
 export function residentScenePose(root,id){
  if(!validHudSelection(root,id)||Object.hasOwn(LEGACY,id)||residentAwayAtWork(root,id))return null;
@@ -23,7 +23,7 @@ export function residentScenePose(root,id){
 export function residentRoster(root,selectedId){
  const selected=effectiveHudSelection(root,selectedId);
  return residentIdsForSimulation(root).map(id=>{
-  const actor=id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+  const actor=savedResidentActor(root,id);
   const contract=root.careerSystem?.byResident?.[id]||null;
   const career=contract?careerDefinition(contract.careerId):null;
   const work=residentWorkStatus(root,id);
