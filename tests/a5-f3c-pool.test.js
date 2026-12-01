@@ -58,6 +58,7 @@ test('pool UI uses actual native requests and visual frame',()=>{
  assert.ok(s.includes("confirmWorldOffer(groundWalkOffer,groundWalkOffer?.command)"));
  assert.ok(s.includes("openPoolActionMenu(point,poolId)"));
  assert.ok(s.includes("openPoolActionMenu(pos,target.poolId,{"));
+ assert.ok(s.includes("poolActionStatus(game,residentId,command.poolId,"));
  assert.ok(s.includes('poolSwimVisualFrame(game.world,getActor(game,id)?.action)'));
 });
 

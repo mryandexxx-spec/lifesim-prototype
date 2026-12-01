@@ -60,6 +60,7 @@ test('CAS outdoor controls use native typed commands and G2 physical bench surfa
  assert.ok(offer.includes("confirmWorldOffer(groundWalkOffer,choice.command)"));
  assert.ok(s.includes("confirmWorldOffer(groundWalkOffer,groundWalkOffer?.command)"));
  assert.ok(s.includes("openOutdoorActionMenu(pos,target)"));
+ assert.ok(s.includes("playerMayClaimGarden(game,residentId,command.instanceId,command.actionId)"));
  assert.ok(s.includes('outdoorBenchSurface(game.world,target)'));
 });
 

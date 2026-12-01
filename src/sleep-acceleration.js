@@ -3,6 +3,7 @@
  * multiplier before EACH fixed simulation tick. PlayCanvas-independent.
  */
 import {nextCareerShift} from './career-scheduler.js';
+import {careerTimeOffForShift} from './career-timeoff.js';
 import {pendingActions} from './action-queue.js';
 
 export const SLEEP_FAST_FORWARD_SPEED=3;
@@ -42,8 +43,16 @@ function sleepBoostBlocked(root){
     if(root.actionQueues&&pendingActions(root.actionQueues,id).length>0)return true;
     const contract=root.careerSystem?.byResident?.[id];
     if(!contract||!root.calendar||!Number.isFinite(root.minutes))return false;
-    const upcoming=nextCareerShift(root.calendar,contract,root.minutes);
-    return Boolean(upcoming&&upcoming.start-root.minutes<=SLEEP_WORK_WARNING_MINUTES);
+    // Match the native work sweep: a waived or settled shift is not
+    // an obligation, even while the calendar still returns its interval.
+    let upcoming=nextCareerShift(root.calendar,contract,root.minutes);
+    while(upcoming&&upcoming.start-root.minutes<=SLEEP_WORK_WARNING_MINUTES){
+      if(!careerTimeOffForShift(contract,upcoming.id)&&
+        contract.lastShift?.id!==upcoming.id&&
+        !root.careerSystem?.settlementIds?.includes(upcoming.id))return true;
+      upcoming=nextCareerShift(root.calendar,contract,upcoming.end);
+    }
+    return false;
   });
 }
 

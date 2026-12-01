@@ -7,28 +7,63 @@ permissions:
 jobs:
   real-speed:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Match the Node Playwright version; no apt/browser downloads on the runner.
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci
-      - run: node --test tests/pf-15-household-speed.test.js tests/q3b-life-balance.test.js tests/qsk-11-time-ui.test.js
-      - name: Mobile touch and live sleep/work transitions
+      - name: Native speed contracts
+        if: matrix.engine == 'chromium'
+        run: node --test tests/pf-15-household-speed.test.js tests/q3b-life-balance.test.js tests/qsk-11-time-ui.test.js
+      - name: Verify pinned preinstalled browser
+        timeout-minutes: 3
+        env:
+          PF_ENGINE: ${{ matrix.engine }}
         run: |
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          set -euo pipefail
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {existsSync} from 'node:fs';
+          import {createRequire} from 'node:module';
+          import {chromium,webkit} from 'playwright';
+          const require=createRequire(import.meta.url);
+          assert.equal(require('playwright/package.json').version,'1.56.1');
+          const engine={chromium,webkit}[process.env.PF_ENGINE];
+          assert.ok(engine&&existsSync(engine.executablePath()),engine?.executablePath());
+          console.log('PF15_BROWSER_READY',process.env.PF_ENGINE,engine.executablePath());
+          JS
+      - name: Mobile touch and live sleep/work transitions
+        timeout-minutes: 10
+        env:
+          PF_ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pf-15-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
           sleep 3
-          node tests/pf-15-browser-smoke.mjs
+          node tests/pf-15-browser-smoke.mjs "$PF_ENGINE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pf-15-speed-evidence
+          name: pf-15-speed-evidence-${{ matrix.engine }}
           path: artifacts/pf-15/
           if-no-files-found: warn

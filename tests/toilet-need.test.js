@@ -324,7 +324,7 @@ test('M4: UI3 ray picking and real toilet 3D/opaque timeline are integrated on b
   assert.match(game,/createToiletTransition\(\)/);
   assert.match(game,/advanceToiletTransition\(toiletStates.alex/);
   assert.match(game,/advanceToiletTransition\(toiletStates.mira/);
-  assert.match(game,/toiletPrivacy.enabled=Boolean\(alexToilet\?\.privacy\|\|miraToilet\?\.privacy\)/);
+  assert.match(game,/toiletPrivacy.enabled=Boolean\(alexToilet\?\.privacy\|\|miraToilet\?\.privacy\|\|extraToilet\?\.private\)/);
   assert.match(game,/applyShowerAppearance\(alexRig,Boolean\(alexShower\?\.privacy\|\|alexToilet\?\.privacy\)/);
   assert.match(game,/applyShowerAppearance\(miraRig,Boolean\(miraShower\?\.privacy\|\|miraToilet\?\.privacy\)/);
   assert.match(game,/showerStates\[partnerId\]\.active\|\|toiletStates\[partnerId\]\.active/);

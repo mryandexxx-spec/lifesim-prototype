@@ -86,9 +86,15 @@ test('F3B cooking stages reject forged phase/recipe and use live game UI',()=>{
  assert.equal(validAdditionalAction({id:'cook',phase:'using',elapsed:0,automatic:false,targetInstanceId:'x',prepInstanceId:'y',recipeId:'cook.soup',cookStage:'toFridge'}),false);
  assert.equal(validAdditionalAction({id:'grill',phase:'using',elapsed:0,automatic:false,targetInstanceId:'out-1',recipeId:'cook.soup',grillStage:'cooking'}),false);
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(s.includes("recipePicker('Приготовить блюдо',KITCHEN_RECIPES"));
- assert.ok(s.includes("recipePicker('Готовить на гриле',GRILL_RECIPES"));
- assert.ok(s.includes("type:'grill',instanceId:grill?.instanceId,recipeId},id"));
+ // The common object sheet now handles every resident, with native stock,
+ // skill, fixture and recipient checks rather than the removed CAS picker.
+ assert.ok(s.includes("actionId:'cook',recipeId:$('cooking-recipe-select').value"));
+ assert.ok(s.includes("const recipes=Object.values(GRILL_RECIPES).map(recipe=>"));
+ assert.ok(s.includes("command:{type:'grill',instanceId:feature.instanceId,"));
+ assert.ok(s.includes("recipeId:recipe.id}"));
+ assert.ok(s.includes("canGrillRecipe(game.kitchen,command.recipeId,level)"));
+ assert.ok(s.includes("scheduleCommand(command,offer.residentId)"));
+ assert.ok(s.includes("function scheduleCommand(command,residentId=activeHudResident())"));
 });
 
 import {residentMealSequence,setHouseholdAutonomy} from '../src/household.js';
