@@ -713,3 +713,22 @@ export function restoreIndependentOrdinarySocial(root,raw){
  if(independentSocialStateSupported(root))return true;
  root.additionalSocial=null;return false;
 }
+
+
+/** Restore already admitted native manual addressed sessions. Never replay
+ * an invitation or infer consent. Automatic/family sessions need their own
+ * saved-intent binding; legacy root.socialAction remains a distinct gate. */
+export function restoreIndependentManualSocial(root,raw){
+ if(!isIndependentIntegratedHousehold(root)||!independentSocialEnabled(root)||
+    root.additionalSocial||raw?.automatic||raw?.familyIntent||raw?.familyPlan||raw?.companyIntent)return false;
+ const queues=root.actionQueues;
+ if([...Object.values(queues.byResident),...Object.values(queues.blockedByResident)]
+    .some(rows=>rows.some(row=>row.seq===raw?.seq)))return false;
+ if(Object.values(root.socialGraph?.pairs||{}).some(p=>p.events?.some(e=>e.token==='cas-social:'+raw?.seq)))return false;
+ const session=restoreAddressedSocial(raw,root);
+ if(!session)return false;
+ independentSessionOwners.set(session,root);
+ root.additionalSocial=session;
+ if(independentSocialStateSupported(root))return true;
+ root.additionalSocial=null;return false;
+}

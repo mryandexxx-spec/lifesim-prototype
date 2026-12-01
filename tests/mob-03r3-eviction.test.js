@@ -1509,3 +1509,36 @@ test('R4 common runtime step delivers native phone completion notification once 
  assert.equal(advanceHouseholdRuntime(root,1).filter(x=>x.type==='phone-call').length,0);
  assert.throws(()=>tickHousehold(root,1),/Unsupported detached/);
 });
+
+
+test('R4 native checkpoint restores an actual manual addressed shared game without reissuing invitation or receipt',()=>{
+ const {root,id}=canonicalCheckpointFixture(),peer='alex';
+ const a=getActor(root,id),b=getActor(root,peer),origin={...a.position};
+ const goal=[1,-1,1.2,-1.2].flatMap(d=>[{x:origin.x+d,z:origin.z},{x:origin.x,z:origin.z+d}]).find(p=>isWalkable(p.x,p.z,root.world)&&isClearLine(origin,p,root.world)&&residentCollisionFree(root,peer,p));
+ assert.ok(goal);b.position={...goal};
+ markAcquainted(root.socialGraph,id,peer,root.minutes);
+ observePairViews(root.socialGraph,id,peer,{[id]:{trust:80,friendship:80,tension:0},[peer]:{trust:80,friendship:80,tension:0}});
+ assert.ok(queueAddressedShared(root,id,peer,'leisure','games'));
+ for(let i=0;i<5&&root.additionalSocial?.phase!=='using';i++)advanceHouseholdRuntime(root,1);
+ assert.equal(root.additionalSocial?.phase,'using');
+ const seq=root.socialGraph.nextSeq,proposal=prepareIndependentCheckpointWrite(root);
+ assert.ok(proposal.ok,proposal.reason);
+ const restored=restoreIndependentCheckpointBytes(proposal.bytes);assert.ok(restored.ok,restored.reason);
+ assert.deepEqual(restored.root.additionalSocial,root.additionalSocial);
+ assert.equal(restored.root.socialGraph.nextSeq,seq);
+ for(let i=0;i<100&&restored.root.additionalSocial;i++)advanceHouseholdRuntime(restored.root,1);
+ assert.equal(restored.root.additionalSocial,null);
+ assert.equal(restored.root.socialGraph.nextSeq,seq+1);
+ advanceHouseholdRuntime(restored.root,1);assert.equal(restored.root.socialGraph.nextSeq,seq+1);
+});
+test('R4 native checkpoint rejects an orphan paid painting row and never silently restarts a hobby',()=>{
+ const {root,id}=canonicalCheckpointFixture();
+ assert.ok(enableArtMarketPilot(root));
+ const proposal=prepareIndependentCheckpointWrite(root);assert.ok(proposal.ok,proposal.reason);
+ const bad=JSON.parse(proposal.bytes);
+ bad.layout.shared.artMarket.byResident[id]={lastStartedAt:root.minutes,active:{sessionId:'painting:'+id+':1:480000',mode:'speculative',contentId:'painting.hills',startedAt:root.minutes},order:null};
+ assert.equal(restoreIndependentCheckpointBytes(JSON.stringify(bad)).ok,false);
+ const broken=JSON.parse(proposal.bytes);
+ broken.layout.people[id].actor.activitySession={schema:1,sessionId:'orphan'};
+ assert.equal(restoreIndependentCheckpointBytes(JSON.stringify(broken)).ok,false);
+});

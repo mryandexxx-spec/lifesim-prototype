@@ -7,7 +7,7 @@ import {loadHousehold} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues} from './action-queue.js';
-import {restoreIndependentOrdinarySocial} from './resident-social-runtime.js';
+import {restoreIndependentOrdinarySocial,restoreIndependentManualSocial} from './resident-social-runtime.js';
 import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
 import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
 import {createPopulationDirectory} from './population-directory.js';
@@ -292,7 +292,8 @@ function validateSharedOwners(root,layout,index){
  compare('sportsWorld',restoreSportsWorld(s.sportsWorld,root));
  if(own(s,'artMarket')){
   compare('artMarket',restoreArtMarket(s.artMarket,at,ids));
-  assert(Object.values(s.artMarket.byResident).every(r=>!r.active),'checkpoint-active-art');
+  // Active paid rows are checked against the exact actor/session/material
+  // receipt after the native actions have been rebound.
  }
  // Career/recruitment scopes are rebound by integrated runtime below.
 }
@@ -303,15 +304,18 @@ function restoreNativeCheckpoint(layout){
  assert(exact(layout.runtimeClockByResident,index.ids),'checkpoint-clocks');
  assert(!s.socialAction&&!(s.additionalSocial&&s.phoneCalls?.active)&&
    index.ids.every(id=>!s.careerSystem?.byResident?.[id]?.currentShift)&&
-   index.ids.every(id=>!layout.people[id].actor.activitySession&&
-     (ids.includes(id)||layout.people[id].actor.action===null)),'checkpoint-unsupported-session');
+   index.ids.every(id=>ids.includes(id)||
+     (layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession)),'checkpoint-unsupported-session');
  nativeEqual(s.actionQueues,restoreActionQueues(s.actionQueues,ids),'queues');
  const detached=copy(layout);
  detached.autonomyEnabled=false;
  detached.shared.actionQueues=newActionQueues(ids);
  detached.shared.additionalSocial=null;
  if(detached.shared.phoneCalls)detached.shared.phoneCalls.active=null;
- for(const id of ids)detached.people[id].actor.action=null;
+ for(const id of ids){
+  detached.people[id].actor.action=null;
+  if(own(detached.people[id].actor,'activitySession'))detached.people[id].actor.activitySession=null;
+ }
  const root=createIndependentSoloHousehold(detached);
  for(const id of index.ids){
   const c=layout.runtimeClockByResident[id];
@@ -324,11 +328,21 @@ function restoreNativeCheckpoint(layout){
  nativeEqual(s.recruitmentSystem,root.recruitmentSystem,'recruitment');
  assertRecruitmentArchiveOwnership(root);
  root.actionQueues=copy(s.actionQueues);
- for(const id of ids)savedResidentActor(root,id).action=copy(layout.people[id].actor.action);
- assert(validateIndependentCheckpointActions(root),'checkpoint-unsupported-action');
+ for(const id of ids){
+  const actor=savedResidentActor(root,id),saved=layout.people[id].actor;
+  actor.action=copy(saved.action);
+  if(own(saved,'activitySession'))actor.activitySession=copy(saved.activitySession);
+ }
  if(s.additionalSocial){
-  assert(restoreIndependentOrdinarySocial(root,copy(s.additionalSocial)),'checkpoint-unsupported-social');
+  assert(restoreIndependentManualSocial(root,copy(s.additionalSocial)),'checkpoint-unsupported-social');
   nativeEqual(s.additionalSocial,root.additionalSocial,'social-session');
+ }
+ assert(validateIndependentCheckpointActions(root),'checkpoint-unsupported-action');
+ if(s.artMarket)for(const [id,row] of Object.entries(s.artMarket.byResident)){
+  if(!row.active)continue;
+  const actor=savedResidentActor(root,id);
+  assert(ids.includes(id)&&actor?.action?.id==='paint'&&actor.action.paintMode!=='practice'&&
+   actor.activitySession?.sessionId===row.active.sessionId,'checkpoint-orphan-art');
  }
  const phone=restorePhoneCalls(s.phoneCalls,root.minutes,residentHistoryIds(root),ids);
  nativeEqual(s.phoneCalls,phone,'phone');

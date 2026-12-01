@@ -1541,30 +1541,68 @@ export function validateIndependentLiveActions(root){
  return true;
 }
 
+// Exact JSON comparison of native normalized activity sessions, ignoring
+// object insertion order but never dropping unknown fields or XP watermarks.
+const checkpointEqual=(a,b)=>a===b||Boolean(a&&b&&typeof a==='object'&&typeof b==='object'&&
+ Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
+ Object.keys(a).every(k=>Object.hasOwn(b,k)&&checkpointEqual(a[k],b[k])));
+function checkpointHobby(root,id,actor,a){
+ const fields=['id','phase','elapsed','automatic','activityId','contentId','targetInstanceId'];
+ const byKind={hobby:['inventoryItemId','readingSeatInstanceId','readingStage','readingStepElapsed'],
+  music:['musicSpot'],paint:['paintMode','paintExpectedPrice']};
+ if(!byKind[a.id]||Object.keys(a).some(k=>![...fields,...byKind[a.id]].includes(k)))return false;
+ const s=a.id==='hobby'?readingSession(root,id,actor):a.id==='music'?musicSession(root,id,actor):practiceSession(root,id,actor);
+ if(!s||!checkpointEqual(s,actor.activitySession)||!furnitureFree(root,id,a.id,a.targetInstanceId))return false;
+ if(a.id==='music'&&(Object.keys(a.musicSpot).length!==2||s.awardedMinutes!==0))return false;
+ if(a.id==='paint'&&a.paintMode!=='practice'){
+  const paid=root.artMarket?.byResident?.[id]?.active;
+  const receipt=root.financialHistory?.entries?.find(e=>e.id==='materials:'+s.sessionId);
+  if(!paid||paid.sessionId!==s.sessionId||paid.mode!==a.paintMode||paid.contentId!==a.contentId||
+     !receipt||receipt.kind!=='purchase'||receipt.sourceId!=='painting.materials'||
+     receipt.actorId!==id||receipt.atGameMinute!==paid.startedAt||
+     receipt.delta!==-ART_MARKET_PILOT.materials||
+     actor.createdWorks?.some(w=>w.id==='work:'+s.sessionId))return false;
+ }
+ return true;
+}
 /** Native independent checkpoint, not legacy action conversion. All identities
- * already use this executor. Admit only the basic, unambiguous timed subset;
- * other in-flight domains must receive their own exact resume validation. */
+ * already use this executor. Preserve actual hobby phase and credited-minute
+ * watermark; never start a second purchase or generate a completion receipt. */
 export function validateIndependentCheckpointActions(root){
  if(!isIndependentIntegratedHousehold(root))return false;
  for(const id of nativeSoloIds(root)){
   const actor=savedAdditionalActor(root,id),a=actor?.action;
-  if(!actor||actor.activitySession!=null||!isWalkable(actor.position.x,actor.position.z,root.world)||
+  if(!actor||!isWalkable(actor.position.x,actor.position.z,root.world)||
      !residentCollisionFree(root,id,actor.position))return false;
-  if(!a)continue;
+  if(!a){if(actor.activitySession!=null)return false;continue;}
   if(!validAdditionalAction(a)||a.automatic&&!root.autonomy.enabled)return false;
   const goal=actionGoal(root,a);
   if(!goal||!findPath(actor.position,goal,root.world))return false;
+  if(['hobby','music','paint'].includes(a.id)){
+   if(!checkpointHobby(root,id,actor,a))return false;
+   continue;
+  }
+  if(actor.activitySession!=null)return false;
   const fields=['id','phase','elapsed','automatic'];
   if(a.id==='move'){
    if(a.elapsed!==0||Object.keys(a).some(k=>![...fields,'goal'].includes(k))||
       Object.keys(a.goal).length!==2)return false;
    continue;
   }
-  if(!['bed','fridge','shower','toilet','sofa','seat','prep','dresser','wardrobe','wash'].includes(a.id))return false;
+  if(!['bed','fridge','shower','toilet','sofa','seat','prep','dresser','wardrobe','wash','lamp','mirror','tv'].includes(a.id))return false;
   fields.push('targetInstanceId');
   if(a.id==='bed')fields.push('bedSlot','manualSleepMinimum');
   if(a.id==='shower'||a.id==='toilet')fields.push('shortSelfCare');
-  if(a.id==='sofa')fields.push('manualFullLeisure');
+  if(a.id==='shower')fields.push('showerSinging');
+  if(a.id==='mirror')fields.push('mirrorPractice');
+  if(a.id==='sofa'||a.id==='tv')fields.push('manualFullLeisure');
+  if(a.id==='tv'){
+   fields.push('watchSeatInstanceId');
+   if(a.watchSeatInstanceId&&(!tvSofaView(root.world,a.watchSeatInstanceId,a.targetInstanceId)||
+     !furnitureFree(root,id,'sofa',a.watchSeatInstanceId)))return false;
+  }
+  if((Object.hasOwn(a,'showerSinging')&&(a.showerSinging!==true||a.automatic))||
+    (Object.hasOwn(a,'mirrorPractice')&&a.mirrorPractice!==true))return false;
   if(Object.keys(a).some(k=>!fields.includes(k))||
     ['manualSleepMinimum','shortSelfCare','manualFullLeisure'].some(k=>Object.hasOwn(a,k)&&(a[k]!==true||a.automatic||a.phase!=='using'))||
     a.phase==='walking'&&a.elapsed!==0||a.phase==='using'&&a.elapsed>=actionDuration(a)||
