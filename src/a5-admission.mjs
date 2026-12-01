@@ -14,7 +14,7 @@ const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function restoreResidentAppearance(a){
  return a?.schema===SCHEMA?restoreRecipe(a):migrateLegacy(a).base;
 }
-function spawn(root,id){
+export function findResidentAdmissionPoint(root,id){
  const start=nearestWalkable(root.position,root.world);
  if(!start||!isWalkable(start.x,start.z,root.world))return null;
  const choices=[start];
@@ -34,7 +34,7 @@ export function proposeResidentAdmission(root,id){
   if(Object.hasOwn(profile,'lifeArchive'))return {ok:false,reason:'archived-life-requires-lifecycle'};
   if(!qualifiedRuntimeAppearance(profile.appearance))return {ok:false,reason:'unsupported-appearance'};
   if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return {ok:false,reason:'house-full'};
-  const point=spawn(root,id);if(!point)return {ok:false,reason:'no-safe-start'};
+  const point=findResidentAdmissionPoint(root,id);if(!point)return {ok:false,reason:'no-safe-start'};
   const pop=next.population||{schema:1,nextResidentSerial:3,residentsById:{},linksByResident:{},kinship:[]};
   const link=pop.linksByResident.alex||{familyId:DEFAULT_FAMILY_ID,dwellingId:DEFAULT_DWELLING_ID};
   for(const key of ['alex','mira'])if(!Object.hasOwn(pop.linksByResident,key))pop.linksByResident[key]={...link};

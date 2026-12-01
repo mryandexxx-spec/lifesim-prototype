@@ -3,9 +3,13 @@
  * Later lifecycle stages settle them through their canonical owners.
  */
 import {loadHousehold} from './household.js';
-import {captureDormantLife,dormantOwnerPaths,restorePopulation,commitPopulationSave} from './resident-population.js';
+import {captureDormantLife,dormantOwnerPaths,dormantOwnerEntries,restoreDormantLife,restorePopulation,commitPopulationSave} from './resident-population.js';
 import {normalizeLibrarySchema,restoreCharacterLibrary} from './character-library.js';
-import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {findResidentAdmissionPoint} from './a5-admission.mjs';
+import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
+import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
+import {isWalkable} from './navigation.js';
+import {residentIdsForSimulation,residentCollisionFree} from './resident-activity-runtime.js';
 import {createPopulationDirectory} from './population-directory.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const own=(o,k)=>Object.hasOwn(o||{},k);
@@ -70,3 +74,71 @@ export function proposeResidentEviction(root,id){
  }catch(e){return fail('preflight-failed');}
 }
 export const commitResidentEviction=(root,proposal,write)=>commitPopulationSave(root,proposal,write);
+
+/** First inverse-transfer slice: same game day and no unqualified career
+ * time-gap policy. Archived schema1 lacks pool cooldown evidence; refuse it
+ * rather than silently fabricate a fresh routine. No UI wiring yet.
+ */
+export function proposeResidentReadmission(root,id){
+ if(root?.version!==1||typeof id!=='string')return fail('invalid-root');
+ try{
+  const base=JSON.stringify(root);if(!base||base.length>8_000_000)return fail('snapshot-too-large');
+  const next=JSON.parse(base),lib=restoreCharacterLibrary(next.characterLibrary,next.population);
+  if(!own(lib.profilesById,id)||!own(lib.profilesById[id],'lifeArchive'))return fail('not-archived-resident');
+  const profile=lib.profilesById[id],archive=restoreDormantLife(profile.lifeArchive,profile);
+  if(archive.schema!==2)return fail('archive-upgrade-required');
+  if(root.minutes<archive.evictedAt)return fail('invalid-archive-clock');
+  if(Math.floor(root.minutes/1440)!==Math.floor(archive.evictedAt/1440))return fail('elapsed-day-reconciliation-required');
+  if(archive.rows.careerContract&&root.minutes!==archive.evictedAt)return fail('career-gap-reconciliation-required');
+  if(!qualifiedRuntimeAppearance(profile.appearance))return fail('unsupported-appearance');
+  if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return fail('house-full');
+  const point=findResidentAdmissionPoint(root,id);if(!point)return fail('no-safe-start');
+  const old=loadHousehold(JSON.parse(base));
+  const rows=dormantOwnerEntries(archive.schema),paths=[...dormantOwnerPaths(archive.schema),['actionQueues','byResident'],['actionQueues','blockedByResident']];
+  // Do not overwrite duplicate owner records, even if the native loader would
+  // silently discard them. Archive must remain the sole personal owner.
+  if(paths.some(path=>own(mapAt(next,path),id)))return fail('duplicate-owner');
+  const population=next.population||{schema:1,nextResidentSerial:3,residentsById:{},linksByResident:{},kinship:[]};
+  const link=population.linksByResident.alex||{familyId:DEFAULT_FAMILY_ID,dwellingId:DEFAULT_DWELLING_ID};
+  for(const key of ['alex','mira'])if(!own(population.linksByResident,key))population.linksByResident[key]={...link};
+  population.linksByResident[id]={familyId:archive.membership.familyId,dwellingId:link.dwellingId};
+  const actor=clone(archive.actor);
+  actor.minutes=root.minutes;actor.paused=root.paused;actor.speed=root.speed;
+  actor.position={x:point.x,z:point.z};
+  // Keep the resident's autonomy choice, and do not resurrect an expired retry.
+  actor.autonomy.nextAt=Math.max(root.minutes,actor.autonomy.nextAt);
+  population.residentsById[id]={id,identity:clone(profile.identity),appearance:clone(profile.appearance),actor};
+  population.nextResidentSerial=Math.max(population.nextResidentSerial,lib.nextResidentSerial);
+  delete lib.profilesById[id];normalizeLibrarySchema(lib);
+  next.population=restorePopulation(population);next.characterLibrary=restoreCharacterLibrary(lib,next.population);
+  for(const [key,path] of rows){
+   const value=archive.rows[key];if(value===null)continue;
+   // Optional biography can be absent while the person is away.
+   if(path[0]==='lifeBiography'&&!next.lifeBiography)next.lifeBiography={schema:1,byResident:{},household:{}};
+   const map=mapAt(next,path);if(!map)return fail('missing-owner-store');
+   map[id]=clone(value);
+  }
+  // Employment ID and receipts must not alias another person's contract.
+  const employment=archive.rows.careerContract?.employmentId;
+  if(employment&&Object.entries(next.careerSystem?.byResident||{}).some(([owner,c])=>owner!==id&&c?.employmentId===employment))return fail('employment-collision');
+  const serialized=JSON.stringify(next);if(serialized.length>8_000_000)return fail('snapshot-too-large');
+  const restored=loadHousehold(JSON.parse(serialized)),entry=restored.population?.residentsById?.[id],directory=createPopulationDirectory(restored);
+  if(!entry||!eq(entry.identity,profile.identity)||!eq(entry.appearance,profile.appearance)||!eq(entry.actor,actor)||
+    !eq(restored.population,next.population)||!eq(restored.characterLibrary,lib)||directory.get(id)?.status!=='resident'||
+    !residentCollisionFree(restored,id,entry.actor.position)||!isWalkable(entry.actor.position.x,entry.actor.position.z,restored.world))
+    return fail('preflight-mismatch');
+  for(const [key,path] of rows){
+   const value=archive.rows[key],actual=mapAt(restored,path)?.[id];
+   // Missing optional rows may receive only native empty defaults. Required
+   // daily/weekly rows must be captured, not recreated in this slice.
+   if(value===null){
+    if(['gardenRoutine','poolRoutine','recurringTasks','aspiration'].includes(key))return fail('incomplete-archive');
+    if(actual!==undefined&&actual!==null&&!eq(actual,[])&&!eq(actual,{})&&actual!==0)return fail('owner-restore-mismatch');
+   }else if(!eq(actual,value))return fail('owner-restore-mismatch');
+  }
+  if(restored.actionQueues?.byResident?.[id]?.length!==0||restored.actionQueues?.blockedByResident?.[id]?.length!==0)return fail('queue-restore-mismatch');
+  if(!eq(withoutTarget(old,id,paths),withoutTarget(restored,id,paths)))return fail('shared-state-changed');
+  return Object.freeze({ok:true,id,base,serialized,root:restored});
+ }catch(e){return fail('preflight-failed');}
+}
+export const commitResidentReadmission=(root,proposal,write)=>commitPopulationSave(root,proposal,write);

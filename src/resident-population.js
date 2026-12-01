@@ -177,6 +177,8 @@ const ARCHIVE_ROWS=Object.freeze({
 });
 const ARCHIVE_ROWS_V2=Object.freeze({...ARCHIVE_ROWS,poolRoutine:['poolAutoRoutine','byResident']});
 export const dormantOwnerPaths=schema=>Object.freeze(Object.values(schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS).map(p=>Object.freeze([...p])));
+/** The archive row map is canonical for both directions of transfer. */
+export const dormantOwnerEntries=schema=>Object.freeze(Object.entries(schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS).map(([key,path])=>Object.freeze([key,Object.freeze([...path])])));
 const exactKeys=(v,ks)=>isRecord(v)&&Object.keys(v).length===ks.length&&ks.every(k=>own(v,k));
 const copyJson=v=>JSON.parse(JSON.stringify(v));
 function ownerRow(root,path,id){
