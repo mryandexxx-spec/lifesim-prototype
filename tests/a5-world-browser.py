@@ -155,11 +155,16 @@ async def main():
    print('CAS_LOCOMOTION_SOURCE '+json.dumps([s for s in source if any(k in s for k in ['row.moving','anim.speed','row.last','setLocalEulerAngles','transition(mode'])]),flush=True)
    for speed in [1,3]:
     walking_root=copy.deepcopy(snapshot)
-    walking_root['speed']=speed
+    walking_root['speed']=1
     walking_root['actionQueues']['byResident'][id]=seed['movement']['queue']
     ctx,page=await fresh(walking_root);await rows(page,2)
     assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
     assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
+    # Loading a v1 save initializes runtime speed; exercise the actual player control.
+    assert await page.evaluate("(id)=>__A5World.locomotionTrace(id).paused",id)
+    if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",id)!=speed:
+     await page.locator('#speed-btn').tap()
+    await page.wait_for_function("(x)=>__A5World.locomotionTrace(x.id).speed===x.speed",arg={'id':id,'speed':speed},timeout=10000)
     await page.evaluate("""(id)=>{
       window.__walkSamples=[];window.__walkTraceOn=true;
       const sample=()=>{if(!window.__walkTraceOn)return;
@@ -181,11 +186,18 @@ async def main():
     await page.wait_for_timeout(350)
     samples=await page.evaluate("()=>{window.__walkTraceOn=false;return __walkSamples}")
     assert len(samples)>4 and any(s['rig']['mode']=='Toyxyz_Walk_forwards' for s in samples),samples[:2]
-    assert all(s['speed']==speed for s in samples),('unexpected household speed',speed)
     traces.append({'speed':speed,'id':id,'goal':seed['movement']['goal'],'samples':samples})
     (out/'world-motion-locomotion-baseline.json').write_text(json.dumps(traces))
+    assert all(s['speed']==speed for s in samples),('unexpected household speed',speed,sorted(set(s['speed'] for s in samples)))
     print('CAS_LOCOMOTION_BASELINE '+json.dumps({'speed':speed,'frames':len(samples),'moving':sum(s['rig']['moving'] for s in samples),'modes':sorted(set(s['rig']['mode'] for s in samples if s['rig']['mode'])),'feet':sorted(set(f['name'] for s in samples for f in s['rig']['feet']))}),flush=True)
-    print('CAS_LOCOMOTION_TRACE '+json.dumps({'speed':speed,'samples':samples},separators=(',',':')),flush=True)
+    # Full foot-bone trace lives in the artifact; keep enough exact samples
+    # in the log for independent analysis without megabyte-sized single lines.
+    for i in range(0,len(samples),10):
+     batch=[]
+     for s in samples[i:i+10]:
+      rig={**s['rig'],'feet':[f for f in s['rig']['feet'] if f['name'] in ['foot.L','foot.R','toe2-3.L','toe2-3.R']]}
+      batch.append({**s,'rig':rig})
+     print('CAS_LOCOMOTION_TRACE '+json.dumps({'speed':speed,'samples':batch},separators=(',',':')),flush=True)
     await ctx.close()
    # Actual native dance and verbal session in two independent configured rigs.
    m=seed['motions'];ctx,page=await fresh(m['standing']);initial=await rows(page,2)
