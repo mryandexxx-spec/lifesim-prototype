@@ -36,9 +36,9 @@ import {restoreFurnitureShop} from './furniture-shop.js';
 import {restoreFinancialHistory} from './finance-ledger.js';
 import {restoreHomeMarket} from './marketplace-home.js';
 import {restoreGardenRewards} from './gardening.js';
-import {restoreGardenRoutineForHousehold} from './garden-autonomy.js';
+import {restoreGardenRoutineForHousehold,restoreGardenRoutine} from './garden-autonomy.js';
 import {restoreGardenMilestones} from './garden-psychology.js';
-import {restorePoolRoutineForHousehold} from './pool-autonomy.js';
+import {restorePoolRoutineForHousehold,restorePoolAutoRoutine} from './pool-autonomy.js';
 import {restoreHouseholdBills} from './household-bills.js';
 import {restoreNotificationHistory} from './notification-history.js';
 import {restoreSportsWorld} from './sports-league.js';
@@ -56,6 +56,10 @@ import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
 import {restoreRecurringTasks} from './recurring-tasks.js';
 import {restoreFamilyPlans} from './family-plans.js';
+import {findResidentAdmissionPoint} from './a5-admission.mjs';
+import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
+import {cancelIndependentResidenceIntents} from './resident-eviction.mjs';
+import {reconcileDormantCareerLeave} from './career-timeoff.js';
 const KIND='mob-independent-migration-stage',LIMIT=8_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -264,7 +268,7 @@ function validateSharedOwners(root,layout,index){
  const graph=restoreSocialGraph(s.socialGraph,ids,null,{now:at,allowed:known});
  compare('socialGraph',graph);
  validateRetiredRomance(graph,root.deletedCharacters);
- setHistoryOnlyPeople(graph,[...archivedResidentIds(root),...deletedResidentIds(root)]);
+ setHistoryOnlyPeople(graph,[...archivedResidentIds(root),...deletedResidentIds(root),...ids.filter(id=>index.membership.getDwellingId(id)===null)]);
  root.socialGraph=graph;
  // Legacy relationship is retained only as historical transport. It does
  // not create a resident or own active social progress.
@@ -297,7 +301,7 @@ function validateSharedOwners(root,layout,index){
  }
  // Career/recruitment scopes are rebound by integrated runtime below.
 }
-function restoreNativeCheckpoint(layout){
+function restoreNativeCheckpoint(layout,returningId=null){
  assertJsonTree(layout);
  assert(exact(layout,['kind','schema','clock','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','people','shared','runtimeClockByResident']),'checkpoint-layout');
  const index=createDetachedHouseholdIndex(layout),ids=index.activeIds,s=layout.shared;
@@ -355,8 +359,15 @@ function restoreNativeCheckpoint(layout){
   ['lifeStories',restoreLifeStories],['lifeChains',restoreLifeChains],['lifeOpportunities',restoreLifeOpportunities],
   ['recurringTasks',restoreRecurringTasks],['familyPlans',restoreFamilyPlans]]){
   restore(root,own(s,key)?copy(s[key]):undefined);
-  // family plans' missing field is a supported old optional state.
-  nativeEqual(s[key],root[key],key);
+  // A return is an explicit lifecycle transition, not a save repair.
+  // Native recurring periods may advance for the returning resident ONLY.
+  if(key==='recurringTasks'&&returningId!==null){
+   const before=copy(s[key]),after=copy(root[key]);
+   assert(record(before?.byResident)&&record(after?.byResident)&&own(after.byResident,returningId),'checkpoint-return-tasks');
+   delete before.byResident[returningId];delete after.byResident[returningId];
+   nativeEqual(before,after,'other-resident-tasks');
+   s[key]=copy(root[key]);
+  }else nativeEqual(s[key],root[key],key);
  }
  nativeEqual(layout,snapshotIndependentHousehold(root),'roundtrip');
  return root;
@@ -436,4 +447,115 @@ export function readIndependentCheckpoint(storage,sourceKey,key,expectedV1){
   checkpointLineage.set(checked.root,{source:expectedV1,previous:raw});
   return {status:'valid',root:checked.root,bytes:raw};
  }catch{return {status:'locked',reason:'unreadable-checkpoint'};}
+}
+
+
+/** Residence transactions retain the same saved actor/identity/history owner.
+ * An unhoused owner is not a runtime participant and is NOT a second library
+ * profile. No global limit, no actor recreation, no default legacy resident.
+ * Only the active dwelling is supported here; zero residents and switching
+ * to another lot are deliberately separate release gates. */
+const residenceProposals=new WeakMap();
+function resumeSavedPerson(layout,id,point){
+ const actor=layout.people[id].actor,at=layout.clock.minutes,old=layout.runtimeClockByResident[id].minutes;
+ assert(old<=at,'checkpoint-return-clock');
+ if(old<at){
+  const career=layout.shared.careerSystem,contract=career.byResident[id];
+  if(contract){
+   const resumed=reconcileDormantCareerLeave(contract,career.portableLeave[id],at,layout.shared.financialHistory);
+   assert(resumed.ok,'checkpoint-return-career-'+resumed.reason);
+   career.byResident[id]=resumed.contract;career.portableLeave[id]=resumed.portableLeave;
+  }
+  // Existing native expiry policy applies on return, never while absent.
+  // Needs, durable memories, skills, created works, employment identity and
+  // completed receipts are not simulated/replayed during this gap.
+  const projected={...copy(actor),...layout.clock},previous=copy(actor);
+  restoreMind(previous.mind,projected);
+  if(own(previous,'poolFirstSwimAt'))restorePoolFirstSwimAt(previous,projected);
+  restorePoolRecall(projected,previous,at);
+  actor.mind=projected.mind;
+  if(own(actor,'hobbyHabits')){
+   const habits=restoreHobbyHabits(actor.hobbyHabits,id,at);
+   if(habits)actor.hobbyHabits=habits;else delete actor.hobbyHabits;
+  }
+  if(own(actor,'sportsFan'))actor.sportsFan=restoreSportsFan(actor.sportsFan,at);
+  if(actor.workRecovery?.until<at)actor.workRecovery=null;
+ }
+ for(const [key,restore] of [['gardenRoutine',restoreGardenRoutine],['poolAutoRoutine',restorePoolAutoRoutine]]){
+  const routine=layout.shared[key];
+  assert(record(routine?.byResident)&&own(routine.byResident,id),'checkpoint-return-routine');
+  routine.byResident[id]=restore({...routine,dayIndex:Math.floor(old/1440)},at,[id]).byResident[id];
+ }
+ actor.position={x:point.x,z:point.z};
+ actor.autonomy.enabled=layout.autonomyEnabled;
+ actor.autonomy.nextAt=Math.max(at,actor.autonomy.nextAt);
+ layout.runtimeClockByResident[id]=copy(layout.clock);
+ layout.linksByResident[id].dwellingId=layout.activeDwellingId;
+ layout.shared.actionQueues.byResident[id]=[];
+ layout.shared.actionQueues.blockedByResident[id]=[];
+}
+export function prepareIndependentResidenceCommand(root,command){
+ if(!isIndependentIntegratedHousehold(root)||!record(command)||!['move-out','readmit'].includes(command.type)||
+   typeof command.id!=='string')return fail('invalid-residence-command');
+ const {id,type}=command;
+ if(type==='move-out'&&command.confirmed!==true)return fail('confirmation-required');
+ try{
+  const base=prepareIndependentCheckpointWrite(root);
+  if(!base.ok)return base;
+  const restored=restoreIndependentCheckpointBytes(base.bytes);
+  if(!restored.ok)return restored;
+  const candidate=restored.root,directory=createPopulationDirectory(candidate),entry=directory.get(id);
+  const local=directory.getDwellingResidents(candidate.activeDwellingId);
+  let layout,returningId=null,cancelled=null;
+  if(type==='move-out'){
+   if(entry?.status!=='resident'||!own(candidate.people,id))return fail('not-active-resident');
+   if(local.length===1)return fail('last-resident');
+   const result=cancelIndependentResidenceIntents(candidate,id);
+   if(!result.ok)return result;
+   cancelled=result.cancelled;
+   layout=snapshotIndependentHousehold(candidate);
+   layout.linksByResident[id].dwellingId=null;
+   delete layout.shared.actionQueues.byResident[id];delete layout.shared.actionQueues.blockedByResident[id];
+   if(layout.selectedId===id)layout.selectedId=local.find(who=>who!==id);
+  }else{
+   if(entry?.status!=='unhoused'||!own(candidate.people,id))return fail('not-independent-former-resident');
+   if(local.length>=4)return fail('house-full');
+   const visual=candidate.people[id].visual;
+   if(visual.kind!=='legacy'&&(visual.kind!=='cas'||!qualifiedRuntimeAppearance(visual.appearance)))return fail('unsupported-appearance');
+   const point=findResidentAdmissionPoint(candidate,id);
+   if(!point)return fail('no-safe-start');
+   layout=snapshotIndependentHousehold(candidate);
+   resumeSavedPerson(layout,id,point);returningId=id;
+  }
+  const next=restoreNativeCheckpoint(layout,returningId);
+  const nextDir=createPopulationDirectory(next);
+  assert(nextDir.get(id)?.status===(type==='move-out'?'unhoused':'resident'),'checkpoint-residence-status');
+  // The target stays the same actual person, and the unrelated shared world,
+  // wallet, journal, roster identities and clocks are invariant.
+  for(const key of ['shop','financialHistory','world','kitchen','socialGraph'])nativeEqual(root[key],next[key],'residence-'+key);
+  for(const who of Object.keys(root.people)){
+   nativeEqual(root.people[who].identity,next.people[who].identity,'residence-identity');
+   nativeEqual(root.people[who].visual,next.people[who].visual,'residence-visual');
+   if(who!==id)nativeEqual(root.people[who].actor,next.people[who].actor,'residence-other-actor');
+  }
+  const lineage=checkpointLineage.get(root);
+  if(lineage)checkpointLineage.set(next,lineage);
+  const proposal=prepareIndependentCheckpointWrite(next);
+  if(!proposal.ok)return proposal;
+  const prepared=Object.freeze({ok:true,id,type,cancelled,proposal});
+  residenceProposals.set(prepared,{root,base:base.bytes,next,lineage});
+  return prepared;
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'residence-unqualified');}
+}
+/** A stale live snapshot or failed storage write does not replace the game.
+ * The caller adopts the returned root only after exact candidate readback. */
+export function commitIndependentResidenceCommand(root,prepared,storage,sourceKey,key){
+ const meta=residenceProposals.get(prepared);
+ if(!meta||meta.root!==root||!meta.lineage||checkpointLineage.get(root)!==meta.lineage)return fail('invalid-residence-proposal');
+ const actual=prepareIndependentCheckpointWrite(root);
+ if(!actual.ok||actual.bytes!==meta.base)return fail('stale-residence-state');
+ const result=commitIndependentCheckpoint(storage,sourceKey,key,meta.lineage.source,meta.lineage.previous,prepared.proposal);
+ if(!result.ok)return result;
+ checkpointLineage.delete(root);residenceProposals.delete(prepared);
+ return {ok:true,root:meta.next,bytes:result.bytes,id:prepared.id};
 }

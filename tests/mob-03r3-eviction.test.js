@@ -1542,3 +1542,33 @@ test('R4 native checkpoint rejects an orphan paid painting row and never silentl
  broken.layout.people[id].actor.activitySession={schema:1,sessionId:'orphan'};
  assert.equal(restoreIndependentCheckpointBytes(JSON.stringify(broken)).ok,false);
 });
+
+
+import {prepareIndependentResidenceCommand,commitIndependentResidenceCommand} from '../src/independent-migration-stage.js';
+test('R4 actual independent original resident moves out and returns with same identity and life, no empty house or new actor',()=>{
+ const {root,raw,proposal}=canonicalCheckpointFixture();
+ const data=new Map([['v1',raw]]),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ assert.ok(commitIndependentCheckpoint(storage,'v1','candidate',raw,null,proposal).ok);
+ const old=getActor(root,'alex'),needs=clone(old.needs),identity=clone(root.people.alex.identity);
+ const before=snapshotIndependentHousehold(root);
+ assert.equal(prepareIndependentResidenceCommand(root,{type:'move-out',id:'alex'}).reason,'confirmation-required');
+ const out=prepareIndependentResidenceCommand(root,{type:'move-out',id:'alex',confirmed:true});
+ assert.ok(out.ok,out.reason);
+ assert.deepEqual(snapshotIndependentHousehold(root),before);
+ const committed=commitIndependentResidenceCommand(root,out,storage,'v1','candidate');assert.ok(committed.ok,committed.reason);
+ const next=committed.root;
+ assert.equal(createPopulationDirectory(next).get('alex').status,'unhoused');
+ assert.ok(!activeResidenceIds(next).includes('alex'));assert.deepEqual(getActor(next,'alex').needs,needs);
+ assert.deepEqual(next.people.alex.identity,identity);
+ assert.equal(data.get('v1'),raw);
+ const frozen=JSON.stringify(getActor(next,'alex'));advanceHouseholdRuntime(next,1);
+ assert.equal(JSON.stringify(getActor(next,'alex')),frozen);
+ const ret=prepareIndependentResidenceCommand(next,{type:'readmit',id:'alex'});assert.ok(ret.ok,ret.reason);
+ const result=commitIndependentResidenceCommand(next,ret,storage,'v1','candidate');assert.ok(result.ok,result.reason);
+ assert.equal(createPopulationDirectory(result.root).get('alex').status,'resident');
+ assert.deepEqual(result.root.people.alex.identity,identity);
+ assert.deepEqual(getActor(result.root,'alex').needs,needs);
+ assert.equal(getActor(result.root,'alex').minutes,result.root.minutes);
+ assert.equal(result.root.shop.credits,root.shop.credits);assert.equal(data.get('v1'),raw);
+ assert.equal(readIndependentCheckpoint(storage,'v1','candidate',raw).status,'valid');
+});

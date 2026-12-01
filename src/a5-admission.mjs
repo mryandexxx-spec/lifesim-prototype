@@ -10,13 +10,18 @@ import {nearestWalkable,isWalkable,findPath} from './navigation.js';
 import {residentCollisionFree,residentIdsForSimulation} from './resident-activity-runtime.js';
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {restoreRecipe,migrateLegacy,SCHEMA} from './appearance-recipe.mjs';
+import {isIndependentSoloHousehold,activeResidentEntries} from './resident-registry.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function restoreResidentAppearance(a){
  return a?.schema===SCHEMA?restoreRecipe(a):migrateLegacy(a).base;
 }
 export function findResidentAdmissionPoint(root,id){
- const start=nearestWalkable(root.position,root.world);
+ const anchor=isIndependentSoloHousehold(root)
+   ?activeResidentEntries(root).find(([who])=>who===root.selectedSim)?.[1]?.position
+   :root.position;
+ if(!anchor)return null;
+ const start=nearestWalkable(anchor,root.world);
  if(!start||!isWalkable(start.x,start.z,root.world))return null;
  const choices=[start];
  for(let rad=.55;rad<=4.4;rad+=.55)for(let k=0;k<16;k++){

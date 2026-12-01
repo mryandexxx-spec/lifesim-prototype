@@ -36,12 +36,12 @@ import {chooseDiningSeat,diningSeatApproach} from './dining.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions.js';
 import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_ACTIONS,settleGardenAction} from './gardening.js';
-import {considerAutonomousGarden,noteAutonomousGardenStart} from './garden-autonomy.js';
+import {considerAutonomousGarden,noteAutonomousGardenStart,restoreGardenRoutineForHousehold} from './garden-autonomy.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {completeGardenExperience,refreshGardenWishes} from './garden-psychology.js';
 import {completePoolSwimMind,refreshMind} from './psychology.js';
 import {recordManualPoolRecall} from './life-memory.js';
-import {considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
+import {considerAutonomousPool,recordAutonomousPoolStart,restorePoolRoutineForHousehold} from './pool-autonomy.js';
 import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
@@ -1509,7 +1509,11 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
     }
    }
    refreshGardenWishes(root);
-   if(gameDayIndex(before)!==gameDayIndex(root.minutes))syncRecurringTasks(root);
+   if(gameDayIndex(before)!==gameDayIndex(root.minutes)){
+    syncRecurringTasks(root);
+    root.gardenRoutine=restoreGardenRoutineForHousehold(root,root.gardenRoutine);
+    root.poolAutoRoutine=restorePoolRoutineForHousehold(root,root.poolAutoRoutine);
+   }
    recordBiographySkills(root,biography,HOBBY_SKILLS,currentSkillLevel);
    if(root.autonomy.enabled&&!root.additionalSocial&&!startFamilyAddressedSocial(root))startDiscretionaryAddressedSocial(root);
  }

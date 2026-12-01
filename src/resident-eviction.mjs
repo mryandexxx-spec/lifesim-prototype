@@ -20,6 +20,7 @@ import {cancelFamilyPlansForResidence,FAMILY_HISTORY_LIMIT} from './family-plans
 import {removeQueuedAction,removeBlockedAction} from './action-queue.js';
 import {cancelAdditionalResidentAction,residentIdsForSimulation,residentCollisionFree} from './resident-activity-runtime.js';
 import {createPopulationDirectory} from './population-directory.js';
+import {isIndependentIntegratedHousehold,savedResidentActor} from './resident-registry.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const own=(o,k)=>Object.hasOwn(o||{},k);
 const fail=reason=>({ok:false,reason});
@@ -44,7 +45,7 @@ function busy(root,id,actor){
  * normal settlement boundaries. Do not silently drop earned partial evidence.
  */
 function cancelEvictionIntents(root,id){
- const actor=root.population?.residentsById?.[id]?.actor;
+ const actor=isIndependentIntegratedHousehold(root)?savedResidentActor(root,id):root.population?.residentsById?.[id]?.actor;
  if(!actor)return fail('not-active-resident');
  if(actor.action?.id==='swim')return fail('swim-exit-required');
  if(root.careerSystem?.byResident?.[id]?.currentShift)return fail('career-settlement-required');
@@ -88,7 +89,7 @@ function cancelEvictionIntents(root,id){
 function cancellationScopePreserved(before,after,id,summary){
  if(!summary)return eq(before,after);
  const expected=clone(before),actual=clone(after);
- const actor=expected.population.residentsById[id].actor;
+ const actor=expected.people?.[id]?.actor??expected.population.residentsById[id].actor;
  if(summary.action){
   actor.action=null;actor.activitySession=null;
   actor.event='Действие прервано по команде игрока';
@@ -117,6 +118,16 @@ function cancellationScopePreserved(before,after,id,summary){
  // Native cancellation may create a previously absent optional session key.
  // expected.action/session/event explicitly mirror the owning transition.
  return eq(expected,actual);
+}
+/** Candidate only: run the very same native R3 cancellation and whole-root
+ * delta check on a detached, branded independent owner. This is not a storage
+ * commit and never mutates the caller's live root in a residence proposal. */
+export function cancelIndependentResidenceIntents(root,id){
+ if(!isIndependentIntegratedHousehold(root)||!residentIdsForSimulation(root).includes(id))return fail('not-active-resident');
+ if(root.recruitmentSystem?.byResident?.[id]?.phase==='interview_active')return fail('interview-decision-required');
+ const before=clone(root),result=cancelEvictionIntents(root,id);
+ if(!result.ok)return result;
+ return cancellationScopePreserved(before,root,id,result.cancelled)?result:fail('cancellation-side-effect');
 }
 function removePersonal(root,id,paths){
  for(const path of paths){const map=mapAt(root,path);if(own(map,id))delete map[id];}
