@@ -34,6 +34,18 @@ async def main():
     assert not value['bodyScroll'],value
     assert all(isinstance(value[k],(int,float)) and value[k]>=0 for k in ['frameMedianMs','frameP95Ms','drawCalls','gpuBytes']),value
     budgets.append({'label':label,'bootMs':page.boot_ms,**value})
+   async def visible_mood(page,id,yaw=30,distance=7):
+    assert await page.evaluate("(x)=>__A5World.focusMood(x.id,x.yaw,x.distance)",{'id':id,'yaw':yaw,'distance':distance})
+    try:
+     await page.wait_for_function("(id)=>{const f=__A5World.moodFrame(id);return f?.point&&!f.hidden}",arg=id,timeout=10000)
+     marker=await page.evaluate("""(id)=>{const f=__A5World.moodFrame(id),t=document.querySelector('.cas-scene-tag[data-resident-id="'+id+'"]');return {...f,dom:{hidden:t.hidden,x:parseFloat(t.style.left),y:parseFloat(t.style.top)}}}""",id)
+     assert not marker['dom']['hidden'] and marker['dom']['x']==marker['point']['x'] and marker['dom']['y']==marker['point']['y'],marker
+     assert abs(marker['point']['x']-marker['screen']['x'])<=1 and marker['point']['y']+22<=marker['crown']['y']-5,marker
+     assert marker['viewZ']<0,marker
+     return marker
+    except Exception:
+     print('CAS_HEAD_MARKER_FAILURE '+json.dumps({'id':id,'yaw':yaw,'distance':distance,'marker':await page.evaluate("(id)=>__A5World.moodFrame(id)",id)}),flush=True)
+     raise
    m=seed['motions'];snapshot=seed['admittedRoot'];lic=[];completed=[]
    if scope in ('all','admission'):
     stage_started=time.monotonic();print('CAS_PHASE_START admission',flush=True)
@@ -175,6 +187,12 @@ async def main():
      ctx,page=await fresh(walking_root);await rows(page,2)
      assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
      assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
+     for yaw,distance in [(30,7),(120,5.5),(210,12)]:
+      marker=await visible_mood(page,id,yaw,distance)
+      root_pos=(await page.evaluate("(id)=>__A5World.locomotionTrace(id).rig.root",id))
+      assert ((marker['head']['x']-root_pos[0])**2+(marker['head']['z']-root_pos[2])**2)**.5<.7,('head not attached to body',marker,root_pos)
+      assert .9<=marker['head']['y']-root_pos[1]<=2.6,('head height',marker,root_pos)
+      print('CAS_HEAD_MARKER '+json.dumps({'id':id,'speed':speed,'yaw':yaw,'distance':distance,**marker}),flush=True)
      # Loading a v1 save initializes runtime speed; exercise the actual player control.
      assert await page.evaluate("(id)=>__A5World.locomotionTrace(id).paused",id)
      if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",id)!=speed:
@@ -241,6 +259,8 @@ async def main():
      if danced and gestured:break
      await page.wait_for_timeout(120)
     assert danced and gestured,(danced,gestured)
+    await page.wait_for_function("""(id)=>['alex',id].every(who=>{const f=__A5World.facingFrame(who);return Number.isFinite(f.yaw)&&Number.isFinite(f.target)&&Math.abs(((f.yaw-f.target+540)%360+360)%360-180)<12})""",arg=m['speaker'],timeout=15000)
+    print('CAS_SOCIAL_FACING '+json.dumps(await page.evaluate("(id)=>['alex',id].map(who=>({who,...__A5World.facingFrame(who)}))",m['speaker'])),flush=True)
     await page.locator('#pause-btn').tap()
     await page.wait_for_timeout(250)
     paused=await page.evaluate("()=>__A5World.stats()")
@@ -320,6 +340,10 @@ async def main():
       await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.special?.kind==='bed'&&r.special.finite&&r.special.applied&&!r.specialError)",arg=m['dancer'],timeout=30000)
       first=await stat();await page.wait_for_timeout(250);second=await stat()
       assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'bed pause'
+      eyes=second['special']['eyes']
+      assert isinstance(eyes['available'],bool) and isinstance(eyes['morphNames'],list),eyes
+      if eyes['available']:assert eyes['closed'] and eyes['targets'],eyes
+      print('CAS_SLEEP_EYE_CAPABILITY '+json.dumps(eyes),flush=True)
      else:
       await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id),p=__A5World.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=30000)
       await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)
@@ -339,7 +363,7 @@ async def main():
      # The privacy mask can clear before the transient exit finishes. Require
      # the actual controller to release its frame, independently of camera/rig.
      try:
-      await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id);return f&&f.input.care===null&&f.rig.visible&&!f.rig.fallback&&!f.privacy.shower&&!f.privacy.toilet&&f.privacy.node&&!f.privacy.tagHidden&&f.rig.mode!=='special:bed'}",arg=m['dancer'],timeout=60000)
+      await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id);return f&&f.input.care===null&&f.rig.visible&&!f.rig.fallback&&!f.privacy.shower&&!f.privacy.toilet&&f.privacy.node&&f.rig.mode!=='special:bed'}",arg=m['dancer'],timeout=60000)
       # Capture the source pose actually consumed by the renderer, not a
       # separate simulation snapshot that could belong to the next tick.
       # Do not poll until the coordinates happen to agree: mismatch must fail.
@@ -352,13 +376,18 @@ async def main():
       source=restored['input'];rig=restored['rig'];expected=source['position']
       assert restored['paused'] and source['care'] is None and source['action'] is None and restored['currentAction'] is None,restored
       assert rig['visible'] and not rig['fallback'] and not rig.get('specialError') and not rig.get('special'),restored
-      assert restored['privacy']['node'] and not restored['privacy']['tagHidden'] and not restored['privacy']['shower'] and not restored['privacy']['toilet'],restored
+      assert restored['privacy']['node'] and not restored['privacy']['shower'] and not restored['privacy']['toilet'],restored
+      # Real restored body, with the head-centered camera inside the HUD
+      # safe area. Require the actual DOM to become visible after exit.
+      marker=await visible_mood(page,m['dancer'])
+      assert not (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))['tagHidden'],marker
+      print('CAS_CARE_EXIT_MARKER '+json.dumps({'kind':kind,**marker}),flush=True)
       assert expected==restored['currentPosition']==source['projected'],('authoritative frame',restored)
       assert abs(source['node']['x']-expected['x'])<.02 and abs(source['node']['z']-expected['z'])<.02,('scene root',restored)
       assert abs(rig['position'][0]-expected['x'])<.02 and abs(rig['position'][2]-expected['z'])<.02,('exit returns to authoritative position',restored)
      except Exception:
       debug=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
-      print('CARE_EXIT_FAILURE '+json.dumps({'kind':kind,'frame':debug}),flush=True)
+      print('CARE_EXIT_FAILURE '+json.dumps({'kind':kind,'frame':debug,'marker':await page.evaluate("(id)=>__A5World.moodFrame(id)",m['dancer'])}),flush=True)
       raise
      await page.screenshot(path=str(out/('world-motion-care-exit-'+kind+'.png')))
      await ctx.close()

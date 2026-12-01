@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {withPopulation} from './lp-03-d2-fixture.mjs';
 import {createA5CarePresentation} from '../src/a5-care-presentation.mjs';
-import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS} from '../src/a5-world-motion-policy.mjs';
+import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS,standingSocialYaw,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';
+import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
 import {extraRouteTravelBudget} from '../src/resident-activity-runtime.js';
 import {gardenMotionFrame} from '../src/outdoor-character-motion.js';
 import {GARDEN_ACTIONS} from '../src/gardening.js';
@@ -97,4 +98,35 @@ test('CAS playback rate follows actual displayed travel at x1/x3 and zero when s
   assert.equal(a5TravelPlaybackRate(0,seconds),0);
  }
  assert.equal(a5TravelPlaybackRate(1,0),0);
+});
+
+test('CAS-FIX-03 native addressed session turns both participants from all sides without save changes',()=>{
+ const r=withPopulation();const ids=['alex','mira','resident_3','resident_4'];
+ for(const [a,b] of [['alex','mira'],['alex','resident_3'],['resident_4','mira'],['resident_3','resident_4']]){
+  const left=getActor(r,a),right=getActor(r,b);
+  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   left.position={x:0,z:0};right.position={x:dx,z:dz};
+   r.additionalSocial={initiator:a,partner:b,phase:'using',actionId:'talk',elapsed:0};
+   const snapshot=JSON.stringify(r),y=standingSocialYaw(r,a),z=standingSocialYaw(r,b);
+   assert.ok(Number.isFinite(y)&&Number.isFinite(z));assert.ok(Math.abs(Math.cos((y-z)*Math.PI/180)+1)<1e-8);
+   assert.equal(standingSocialYaw(r,ids.find(id=>id!==a&&id!==b)),null);
+   assert.equal(JSON.stringify(r),snapshot);
+   r.additionalSocial.phase='walking';assert.equal(standingSocialYaw(r,b),null);
+   r.additionalSocial.phase='using';r.additionalSocial.pairPlan={};assert.equal(standingSocialYaw(r,a),null);
+  }
+ }
+ const next=easeStandingYaw(179,-179,.05);
+ assert.ok(next>179&&next<181);assert.equal(easeStandingYaw(next,-179,.05,true),next);
+});
+test('CAS-FIX-04 uses only actual complete eyelid morphs; restores the original weights on wake/cancel',()=>{
+ const morph=(names,weights)=>({morph:{targets:names.map(name=>({name}))},getWeight:i=>weights[i],setWeight:(i,value)=>{weights[i]=value}});
+ const weights=[.23,.7],full=morph(['blink','smile'],weights),eye=createA5SleepEyes([full]);
+ assert.equal(eye.sample(true).closed,true);assert.deepEqual(weights,[1,.7]);eye.sample(true);
+ assert.equal(eye.sample(false).closed,false);assert.deepEqual(weights,[.23,.7]);
+ const w=[.2,.3],pair=createA5SleepEyes([morph(['eyeBlinkLeft','eyeBlinkRight'],w)]);
+ assert.equal(pair.sample(true).closed,true);assert.deepEqual(w,[1,1]);pair.sample(false);assert.deepEqual(w,[.2,.3]);
+ const missing=[.4];assert.equal(createA5SleepEyes([morph(['blinkLeft'],missing)]).sample(true).available,false);assert.equal(missing[0],.4);
+ const r=withPopulation(),present=createA5CarePresentation();
+ const start=present.sample(r.world,{id:'bed',phase:'using',elapsed:12,bedSlot:'right',targetInstanceId:'home-bed-1'});
+ assert.equal(start.sleeping,true);assert.equal(present.sample(r.world,null,.06,true).sleeping,false);
 });

@@ -44,11 +44,11 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}","}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}else if(a&&row.contact&&!a.seatAdapter){show=false;row.contactError=a.seatSetupError||'G2 seat adapter unavailable';}else if(!row.contact){row.contactError=null;}")
  # Connect the existing verified motion bank to native phases; no new
  # clips or change to the G2 seat controller/release hashes.
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';")
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';")
  runtime=replace_exact(runtime,"const clips=['Toyxyz_Idle_relaxed','Toyxyz_Walk_forwards',CLIP];","const clips=[...Object.values(A5_MOTION_CLIPS),CLIP];")
- runtime=replace_exact(runtime,"const mode=row.moving?'Toyxyz_Walk_forwards':'Toyxyz_Idle_relaxed';","const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);\n  if(row.motion?.care?.pose){const p=row.motion.care.pose;a.wrapper.setPosition(p.x,p.y,p.z);a.wrapper.setEulerAngles(p.pitch||0,p.yaw||0,p.roll||0);}else {a.wrapper.setLocalPosition(0,0,0);if(Number.isFinite(row.motion?.yaw))a.wrapper.setLocalEulerAngles(0,row.motion.yaw,0);}\n  if(row.motion?.locomotion&&!row.moving)a.model.anim.speed=0;")
+ runtime=replace_exact(runtime,"const mode=row.moving?'Toyxyz_Walk_forwards':'Toyxyz_Idle_relaxed';","const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);\n  if(row.motion?.care?.pose){const p=row.motion.care.pose;a.wrapper.setPosition(p.x,p.y,p.z);a.wrapper.setEulerAngles(p.pitch||0,p.yaw||0,p.roll||0);}else {a.wrapper.setLocalPosition(0,0,0);if(Number.isFinite(row.motion?.yaw))a.wrapper.setLocalEulerAngles(0,row.motion.yaw,0);if(row.motion?.socialFacing){a.socialHeading=easeStandingYaw(a.socialHeading??(row.paused?null:row.yaw),row.motion.yaw,row.frameDt,row.paused);if(Number.isFinite(a.socialHeading))a.wrapper.setLocalEulerAngles(0,a.socialHeading,0);}else a.socialHeading=null;}\n  if(row.motion?.locomotion&&!row.moving)a.model.anim.speed=0;")
  runtime=replace_exact(runtime,"update(id,node,pose,actor,appearance,paused,dt,contact){","update(id,node,pose,actor,appearance,paused,dt,contact,motion=null,travel=null){")
- runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;row.travel=travel;")
+ runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;row.travel=travel;row.frameDt=dt;")
  runtime=replace_exact(runtime,"row.supported=!!actor&&(!actor.action||actor.action.phase==='walking');","row.supported=!!actor&&(!actor.action||actor.action.phase==='walking'||Boolean(motion?.clip));")
  runtime=replace_exact(runtime,"const rows=new Map();let queue=Promise.resolve();",'''const rows=new Map();let queue=Promise.resolve();
  function carryAnchor(id){
@@ -63,7 +63,7 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"  remove,\n  distinctBones()","  remove,carryAnchor,\n  distinctBones()")
  runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,animationTime:","mode:row.current?.worldMode||null,carry:carryAnchor(row.id),animationTime:")
  # Apply existing original game controllers to the verified CAS joints.
- runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
+ runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
  runtime=replace_exact(runtime,"function dispose(a){\n a.wrapper.destroy();","function dispose(a){\n a.specialAdapter?.destroy();a.wrapper.destroy();")
  runtime=replace_exact(runtime,"  const a=row.current;let show=!!(a&&row.present&&row.supported);","  const a=row.current;let show=!!(a&&row.present&&row.supported);\n  const special=row.motion?.special;\n  if(a?.specialClock&&(!special||row.contact)){if(!row.contact){a.model.anim.baseLayer.playing=true;a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);a.worldMode=A5_MOTION_CLIPS.idle;}a.specialClock=false;}")
  runtime=replace_exact(runtime,"  if(!show||row.contact&&a.seatAdapter)return;",'''  row.specialError=null;
@@ -91,6 +91,12 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
  # Diagnostic reader only: no mutation of the actual playback controller.
  runtime=replace_exact(runtime,"  remove,carryAnchor,\n  distinctBones()",'''  remove,carryAnchor,
+  headPosition(id){
+   const row=rows.get(id),a=row?.current,visible=!!(a?.wrapper.enabled&&row.present);
+   const p=visible?a.bones.find(b=>b.name==='head')?.getPosition():null;
+   return {visible,position:p?{x:p.x,y:p.y,z:p.z}:null};
+  },
+  facingYaw(id){const a=rows.get(id)?.current;if(!a?.wrapper.enabled)return null;const f=a.wrapper.getRotation().transformVector(new pc.Vec3(0,0,1));return Math.atan2(f.x,f.z)*180/Math.PI;},
   locomotionTrace(id){
    const row=rows.get(id),a=row?.current;
    if(!a)return null;

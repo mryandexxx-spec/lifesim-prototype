@@ -18,7 +18,7 @@ export function createA5CarePresentation(){
    if(!progress){last=null;return null;}
    const frame=furniturePose(world,'bed',bedTransitionPose({slot:last.slot,progress}),last.targetId);
    if(!frame){last=null;return null;}
-   last={...last,progress,pose:frame,frame,exiting:true};return last;
+   last={...last,progress,pose:frame,frame,sleeping:false,exiting:true};return last;
   }
   // Reconstruct the original local frame, then retain its existing opaque
   // exit policy through cancellation or successful native completion.

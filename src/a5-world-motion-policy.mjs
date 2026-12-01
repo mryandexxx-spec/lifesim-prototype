@@ -19,6 +19,21 @@ const point=(root,id)=>id==='alex'?root?.position:id==='mira'?root?.otherSim?.po
 const yaw=(from,to)=>from&&to&&[from.x,from.z,to.x,to.z].every(Number.isFinite)&&Math.hypot(to.x-from.x,to.z-from.z)>.001
  ?Math.atan2(to.x-from.x,to.z-from.z)*180/Math.PI:null;
 const facing=(root,actor,target)=>yaw(actor?.position,root?.world?.furniture?.instances?.find(i=>i.instanceId===target&&i.location==='home'));
+// Standing sessions only; paired furniture and authored contact own their yaw.
+export function standingSocialYaw(root,id){
+ const s=[root?.socialAction,root?.additionalSocial].find(s=>s?.phase==='using'&&[s.initiator,s.partner].includes(id));
+ if(!s||s.physicalPlan||s.branchAction?.id?.startsWith('romance.')||
+   s.actionId?.startsWith('romance.')||s.pairPlan||
+   (s.shared?.mode==='leisure'&&['music','books','tv'].includes(s.shared.choiceId)))return null;
+ return yaw(point(root,id),point(root,id===s.initiator?s.partner:s.initiator));
+}
+export function easeStandingYaw(previous,target,dt,paused=false){
+ if(!Number.isFinite(target))return Number.isFinite(previous)?previous:null;
+ if(!Number.isFinite(previous))return target;
+ if(paused)return previous;
+ const delta=((((target-previous+540)%360)+360)%360)-180;
+ return Math.abs(delta)<.05?target:previous+delta*(1-Math.exp(-12*Math.max(0,Math.min(.06,Number.isFinite(dt)?dt:0))));
+}
 const carryKind=a=>a?.phase==='walking'?
  a.id==='hobby'&&['toSeat','returnShelf'].includes(readingStage(a))?'book':
  a.id==='dining'&&a.diningStage==='toSeat'?'meal':
@@ -39,7 +54,7 @@ export function a5CareMotion(world,a){
   if(!validBedSlot(a.bedSlot))return null;
   const progress=Math.min(1,a.elapsed/BED_ENTER_SECONDS);
   const frame=furniturePose(world,'bed',bedTransitionPose({slot:a.bedSlot,progress}),a.targetInstanceId);
-  return frame?{kind:'bed',pose:frame,frame,progress,targetId:a.targetInstanceId}:null;
+  return frame?{kind:'bed',pose:frame,frame,progress,sleeping:progress===1,targetId:a.targetInstanceId}:null;
  }
  const duration=actionDuration(a);
  const frame=(a.id==='shower'?showerSequence:toiletSequence)(a.elapsed,duration);
@@ -49,7 +64,7 @@ export function a5CareMotion(world,a){
 export function a5WorldMotion(root,id,actor){
  if(!actor)return null;
  const a=actor.action,carry=carryKind(a),care=a5CareMotion(root?.world,a);
- if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame}}:{})};
+ if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping}}:{})};
  const swim=poolSwimVisualFrame(root?.world,a);
  if(swim)return {clip:A5_MOTION_CLIPS.idle,yaw:0,special:{kind:'swim',frame:swim}};
  const water=a?.id==='garden'&&root?.world?.outdoors?gardenMotionFrame(root.world,actor):null;
@@ -87,7 +102,7 @@ export function a5WorldMotion(root,id,actor){
  // Explicit-choice dialogue waits at a facing idle; timed verbal actions
  // alternate speaker and listener using the one existing session clock.
  const speaker=s.conversation?null:Math.floor(s.elapsed/3)%2===0?s.initiator:s.partner;
- return {clip:id===speaker?A5_MOTION_CLIPS.talk:A5_MOTION_CLIPS.idle,yaw:heading};
+ return {clip:id===speaker?A5_MOTION_CLIPS.talk:A5_MOTION_CLIPS.idle,yaw:heading,socialFacing:Number.isFinite(standingSocialYaw(root,id))};
 }
 /** A held prop is anchored in world space to BOTH actual skinned wrists.
  * Refuse degenerate/over-wide positions; no floating proxy on fallback bodies.

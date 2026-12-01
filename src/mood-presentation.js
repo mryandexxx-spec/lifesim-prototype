@@ -74,3 +74,9 @@ export function moodPresentation(resident,world=resident?.world??null){
 export function moodOrbitPoint(screen,viewPoint,width,height){
   return reactionBadgePoint(screen,viewPoint,width,height,{top:112,bottom:152});
 }
+
+/** Conservative projected crown and fixed CSS clearance. */
+export function moodHeadOrbitPoint(head,crown,view,width,height,{top=112,bottom=152}={}){
+ if(![head?.x,head?.y,crown?.y].every(Number.isFinite))return null;
+ return reactionBadgePoint({x:head.x,y:Math.min(head.y,crown.y)-29},view,width,height,{top,bottom});
+}

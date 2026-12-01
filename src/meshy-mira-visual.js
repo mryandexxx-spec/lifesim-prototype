@@ -286,6 +286,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
     get kissStatus(){return {modelReady:state.ready,visible:state.visible,
       controllerReady:Boolean(state.kissRuntime?.ready),
       ...(state.kissRuntime?.status?.()||{})};},
+    get moodHead(){return state.visible?state.model?.findByName('mixamorig:Head')??null:null;},
     get ready(){return state.ready;},
     get status(){return state.status;},
     get error(){return state.error;},
