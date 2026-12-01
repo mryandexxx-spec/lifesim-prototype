@@ -1,0 +1,44 @@
+name: UX3 parcel landscape qualification
+on:
+  push:
+    branches: [fix/ux3-parcel-landscape-list]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/ux3-parcel-landscape-browser.mjs'
+      - '.github/workflows/ux3-parcel-landscape.yml'
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: |
+          npm ci
+          node --test tests/parcel-editor.test.js tests/parcel-journal.test.js
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/parcel-http.log 2>&1 &
+          sleep 3
+          node tests/ux3-parcel-landscape-browser.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parcel-landscape-${{ matrix.engine }}
+          path: artifacts/parcel-layout-release/
+          retention-days: 7
+          if-no-files-found: warn
