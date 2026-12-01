@@ -1,4 +1,4 @@
-import {residentStorageIdentity} from './resident-registry.js';
+import {residentStorageIdentity,isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 /** History visibility is not simulation eligibility. Only explicit canonical
  * admitted or archived IDs qualify; graph-only references and never-admitted
  * drafts are not evidence of prior life. Called after the strict save loader.
@@ -12,7 +12,7 @@ export function deletedResidentIds(root){
    /^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&p?.id===id&&p.hasLived===true).map(([id])=>id);
 }
 export function residentHistoryIds(root){
- return [...new Set(['alex','mira',...Object.keys(root?.population?.residentsById||{}),...archivedResidentIds(root),...deletedResidentIds(root)])];
+ return [...new Set([...(isIndependentSoloHousehold(root)?admittedResidentIds(root):['alex','mira',...Object.keys(root?.population?.residentsById||{})]),...archivedResidentIds(root),...deletedResidentIds(root)])];
 }
 
 /** Names of actual past residents survive move-out and permanent deletion.

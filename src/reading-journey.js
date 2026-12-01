@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentEntries} from './resident-registry.js';
 /** H1n: headless, resumable book journey. Geometry and reservations live here;
  * the renderer only animates the real seat and the temporary carried book.
  * No PlayCanvas, UI, currency or saved version changes.
@@ -44,6 +45,7 @@ export const readingRouteId=action=>
     ?'hobby:'+action.readingStage:null;
 // The same present-resident seat reservations apply to all household IDs.
 export function readingHouseholdActors(root){
+  if(isIndependentSoloHousehold(root))return activeResidentEntries(root);
   const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
   return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
     .filter(([id,entry])=>entry?.id===id&&entry?.actor&&root.population.linksByResident?.[id]?.dwellingId===dwelling)

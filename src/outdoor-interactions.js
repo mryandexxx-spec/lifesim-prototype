@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentEntries} from './resident-registry.js';
 /** LOT-B3: bench position, exclusive occupancy and deterministic night lighting.
  * Pure gameplay geometry; no PlayCanvas, DOM or duplicate simulation clock.
  */
@@ -32,6 +33,7 @@ export function outdoorBenchApproach(world,instanceId){
     z:Math.round((bench.z+Math.cos(angle)*front)*1000)/1000};
 }
 function presentBenchActors(root){
+  if(isIndependentSoloHousehold(root))return activeResidentEntries(root);
   const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
   return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{}).
     filter(([id,e])=>e?.id===id&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling).

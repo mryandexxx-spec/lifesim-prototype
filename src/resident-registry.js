@@ -13,6 +13,12 @@ const isRecord=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 /** In-memory qualification format; never a persisted household. */
 export const INDEPENDENT_SOLO_KIND='independent-solo-household-candidate';
 const independentRoots=new WeakSet();
+const independentMetadata=new WeakMap(),integratedRoots=new WeakSet();
+export const isIndependentIntegratedHousehold=root=>isIndependentSoloHousehold(root)&&integratedRoots.has(root);
+export function markIndependentIntegratedHousehold(root){
+ if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent household');
+ integratedRoots.add(root);
+}
 export const isIndependentSoloHousehold=root=>isRecord(root)&&independentRoots.has(root);
 const isCandidateFormat=root=>root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND;
 
@@ -317,5 +323,49 @@ export function createIndependentSoloHousehold(candidate){
   autonomy:{enabled:false},selectedSim:index.selectedId,activeDwellingId:index.activeDwellingId,
   people:Object.freeze(people),linksByResident:links};
  independentRoots.add(root);
+ independentMetadata.set(root,{nextResidentSerial:detached.nextResidentSerial,kinship:detached.kinship});
  return root;
+}
+
+/** Common residence and visual projections, separate from actor storage slots. */
+export function residentMembership(root){
+ if(isIndependentSoloHousehold(root))return createPopulationMembership(admittedResidentIds(root),root.linksByResident,independentMetadata.get(root).kinship);
+ return createResidentMembership(admittedResidentIds(root),root?.population?.linksByResident??{},root?.population?.kinship??[]);
+}
+export function residentVisualOwner(root,id){
+ if(!savedResidentActor(root,id))return null;
+ if(isIndependentSoloHousehold(root))return copy(root.people[id].visual);
+ if(LEGACY_RESIDENT_IDS.includes(id))return {kind:'legacy',assetId:id};
+ const appearance=root.population?.residentsById?.[id]?.appearance;
+ return appearance?{kind:'cas',appearance:copy(appearance)}:{kind:'unqualified'};
+}
+export function residentCasSceneIds(root){
+ return activeResidenceIds(root).filter(id=>!LEGACY_RESIDENT_IDS.includes(id));
+}
+export function residentCasAppearance(root,id){
+ if(isIndependentSoloHousehold(root))return root.people[id]?.visual?.kind==='cas'?root.people[id].visual.appearance:null;
+ return root?.population?.residentsById?.[id]?.appearance??null;
+}
+/** Detached checkpoint only; no storage key change or loader activation.
+ * Personal clock discrepancies are preserved explicitly for remote owners.
+ * Reject unclassified top-level or personal owner data rather than losing it. */
+export function snapshotIndependentHousehold(root){
+ if(!isIndependentSoloHousehold(root))invalidOwner('requires independent household');
+ const meta=independentMetadata.get(root);
+ const clock={version:1,minutes:root.minutes,speed:root.speed,paused:root.paused};
+ const people={},clockByResident={},shared={};
+ for(const [k,v] of Object.entries(root)){
+  if(SHARED_FIELDS.has(k))shared[k]=copy(v);
+  else if(!['kind','minutes','speed','paused','autonomy','selectedSim','activeDwellingId','people','linksByResident'].includes(k))
+   invalidOwner('unclassified independent root field '+k);
+ }
+ for(const id of admittedResidentIds(root)){
+  const row=root.people[id],actor=row.actor;
+  people[id]={id,identity:copy(row.identity),visual:copy(row.visual),actor:copy(actorPart(actor,id))};
+  clockByResident[id]=Object.fromEntries(CLOCK_FIELDS.filter(k=>own(actor,k)).map(k=>[k,actor[k]]));
+ }
+ const checkpoint={kind:DETACHED_HOUSEHOLD_KIND,schema:1,clock,autonomyEnabled:root.autonomy.enabled,
+  selectedId:root.selectedSim,activeDwellingId:root.activeDwellingId,nextResidentSerial:meta.nextResidentSerial,
+  linksByResident:copy(root.linksByResident),kinship:copy(meta.kinship),people,shared,runtimeClockByResident:clockByResident};
+ createDetachedHouseholdIndex(checkpoint);return checkpoint;
 }

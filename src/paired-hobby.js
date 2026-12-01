@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentActor} from './resident-registry.js';
 /** H3 — physical, two-person book/music leisure. Pure A* planner; no PlayCanvas. */
 import {resolveActionFurniture,rotateLocal} from './furniture-catalog.js';
 import {musicListeningSpots} from './music-listening.js';
@@ -11,7 +12,7 @@ const IDS=Object.freeze(['alex','mira']);
 const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const actionFor=choiceId=>choiceId==='music'?'music':choiceId==='books'?'hobby':null;
-const person=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
+const person=(root,id)=>isIndependentSoloHousehold(root)?activeResidentActor(root,id):id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
 const positions=(root,ids=IDS)=>Object.fromEntries(ids.map(id=>[id,person(root,id)?.position]));
 const pairIds=(initiator,partner)=>[initiator,partner??(initiator==='alex'?'mira':'alex')];
 const bookOffsets=Object.freeze([{x:0,z:.91},{x:0,z:-.91},{x:1.08,z:0},{x:-1.08,z:0}]);

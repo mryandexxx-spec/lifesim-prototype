@@ -4,7 +4,7 @@ import {recordFulfilledPlanReputation} from './reputation.js';
  * Only canonical completed social receipts can currently establish evidence;
  * never infer group attendance by combining pairs. */
 import {createResidentMembership} from './resident-membership.js';
-import {admittedResidentIds,currentResidenceId,savedResidentActor} from './resident-registry.js';
+import {admittedResidentIds,currentResidenceId,savedResidentActor,isIndependentSoloHousehold,residentMembership} from './resident-registry.js';
 import {nextCareerShift} from './career-scheduler.js';
 import {pendingWorkIncident} from './career-incidents.js';
 import {getPair} from './social-graph.js';
@@ -29,6 +29,7 @@ const same=(a,b)=>a.length===b.length&&a.every(id=>b.includes(id));
 const subset=(a,b)=>Array.isArray(a)&&a.length<=b.length&&new Set(a).size===a.length&&a.every(id=>b.includes(id));
 const blank=()=>({schema:1,nextId:1,lastSocialSeq:0,nextMealSeq:1,mealTracks:[],plans:[],history:[],traditions:[]});
 function membership(root){
+ if(isIndependentSoloHousehold(root))return residentMembership(root);
  const pop=root.population;
  return createResidentMembership(admittedResidentIds(root),pop?.linksByResident??{},pop?.kinship??[]);
 }

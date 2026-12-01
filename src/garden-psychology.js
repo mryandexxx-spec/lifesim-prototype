@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 /** LOT-C2b — headless garden wishes and once-only emotional milestones.
  * Every event is emitted only after a real physical garden completion.
  */
@@ -17,10 +18,10 @@ const validPlot=(x,now)=>x&&validOutdoorId(x.instanceId)&&validAt(x.plantedAt,no
   Number.isInteger(x.lastObservedStage)&&x.lastObservedStage>=-1&&x.lastObservedStage<=3&&
   typeof x.firstCare==='boolean'&&typeof x.firstBloomSeen==='boolean';
 
-export function restoreGardenMilestones(raw,now=480){
+export function restoreGardenMilestones(raw,now=480,ownerIds=null){
   const time=validAt(now,TIME_MAX)?now:480,result={schema:1,byResident:{}};
   const extra=Object.keys(raw?.byResident||{}).filter(id=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)).slice(-32);
-  for(const id of [...PEOPLE,...extra]){
+  for(const id of ownerIds??[...PEOPLE,...extra]){
     const saved=raw?.schema===1?raw.byResident?.[id]:null;
     const data=blank(),seen=new Set();
     if(saved&&typeof saved==='object'&&!Array.isArray(saved)){
@@ -49,6 +50,10 @@ export function restoreGardenMilestones(raw,now=480){
   return result;
 }
 function ledger(root,id){
+  if(isIndependentSoloHousehold(root)){
+    if(!root.gardenMilestones||root.gardenMilestones.schema!==1)root.gardenMilestones=restoreGardenMilestones(root.gardenMilestones,root.minutes,admittedResidentIds(root));
+    return root.gardenMilestones.byResident[id]??(root.gardenMilestones.byResident[id]=blank());
+  }
   if(!root?.gardenMilestones||root.gardenMilestones.schema!==1||
     !root.gardenMilestones.byResident?.alex||!root.gardenMilestones.byResident?.mira)
     root.gardenMilestones=restoreGardenMilestones(root?.gardenMilestones,root?.minutes);
