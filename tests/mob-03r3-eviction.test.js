@@ -1752,3 +1752,25 @@ test('R4 bound CAS library creation, first admission and capacity use independen
  assert.equal(data.get('v1'),raw);
  assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),snapshotIndependentHousehold(session.root));
 });
+
+
+test('R4 bound archive readmission preserves the genuine prior actor and aspiration',()=>{
+ const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
+ const removed=proposeResidentEviction(initial,id,{cancelPending:true});assert.ok(removed.ok,removed.reason);
+ const source=loadHousehold(clone(removed.root)),archive=source.characterLibrary.profilesById[id].lifeArchive;
+ const raw=JSON.stringify(source),data=new Map([['v1',raw]]),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);
+ assert.ok(session.write().ok);
+ const prior=clone(archive.actor.needs),receipt=clone(session.root.financialHistory);
+ assert.equal(createPopulationDirectory(session.root).get(id).status,'unhoused');
+ assert.equal(session.profile({type:'delete-draft',id,confirmed:true}).reason,'archived-life-requires-lifecycle');
+ const returned=session.residence({type:'readmit',id});assert.ok(returned.ok,returned.reason);
+ assert.equal(createPopulationDirectory(session.root).get(id).status,'resident');
+ assert.deepEqual(getActor(session.root,id).needs,prior);
+ assert.deepEqual(session.root.lifeAspirations.byResident[id],archive.rows.aspiration);
+ assert.deepEqual(session.root.financialHistory,receipt);
+ assert.equal(session.root.linksByResident[id].familyId,archive.membership.familyId);
+ assert.equal(session.root.characterLibrary.profilesById[id],undefined);
+ assert.equal(data.get('v1'),raw);
+ assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),snapshotIndependentHousehold(session.root));
+});

@@ -12,7 +12,7 @@ import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
 import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
 import {createPopulationDirectory} from './population-directory.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters,allocateIndependentProfile,normalizeLibrarySchema} from './character-library.js';
-import {restoreDormantKinship} from './resident-population.js';
+import {restoreDormantKinship,restoreDormantLife,dormantOwnerEntries} from './resident-population.js';
 import {restoreRecipe,migrateLegacy,SCHEMA as APPEARANCE_SCHEMA} from './appearance-recipe.mjs';
 import {restoreProfile} from './trait-catalog.js';
 import {restoreMind,restorePoolFirstSwimAt,createMind,refreshMind} from './psychology.js';
@@ -631,6 +631,49 @@ function initializeNewOwner(layout,id,profile,point,familyId){
   s.artMarket.byResident[id]=blank.byResident[id];
  }
 }
+/** Readmit a genuine v2/v3 dormant transport without re-creating its life.
+ * Transfer the canonical archive owner map and repartition existing kinship;
+ * never duplicate rows, replay employment, grant a new aspiration or erase
+ * the former family. Schema 1 needs its separate explicit upgrade. */
+function transferArchivedOwner(layout,id,profile,point){
+ const s=layout.shared,archive=restoreDormantLife(profile.lifeArchive,profile),at=layout.clock.minutes;
+ assert([2,3].includes(archive.schema),'checkpoint-archive-upgrade-required');
+ assert(archive.actor.minutes<=archive.evictedAt&&archive.evictedAt<=at&&
+   Math.floor(archive.actor.minutes/1440)===Math.floor(archive.evictedAt/1440),'checkpoint-archive-clock');
+ assert(s.socialGraph.persons.includes(id)&&!own(layout.people,id)&&!own(s.deletedCharacters?.byId,id),'checkpoint-archive-identity');
+ const old=archive.actor;
+ layout.people[id]={id,identity:copy(profile.identity),visual:{kind:'cas',appearance:copy(profile.appearance)},
+  actor:Object.fromEntries(Object.entries(old).filter(([k])=>!['version','minutes','speed','paused'].includes(k)))};
+ layout.runtimeClockByResident[id]=Object.fromEntries(['version','minutes','speed','paused'].map(k=>[k,old[k]]));
+ layout.linksByResident[id]={familyId:archive.membership.familyId,dwellingId:null};
+ const rows=copy(archive.rows);
+ if(archive.schema===2)Object.assign(rows,{recruitmentApplication:null,recruitmentHistory:[],recruitmentCooldowns:{}});
+ for(const key of ['gardenRoutine','poolRoutine','recurringTasks','aspiration'])assert(rows[key]!=null,'checkpoint-archive-missing-'+key);
+ const required={careerContract:null,careerHistory:[],careerLeave:0,careerIncidents:[],careerGoals:{},
+  recruitmentApplication:null,recruitmentHistory:[],recruitmentCooldowns:{}};
+ for(const [key,path] of dormantOwnerEntries(3)){
+  if(key==='biography'&&rows[key]!=null&&!own(s,'lifeBiography'))s.lifeBiography={schema:1,byResident:{},household:{}};
+  if(key==='aspiration'&&!own(s,'lifeAspirations'))s.lifeAspirations={schema:1,byResident:{}};
+  const map=path.reduce((v,k)=>v?.[k],s);
+  assert(!own(map,id),'checkpoint-archive-duplicate-'+key);
+  const value=rows[key]??(own(required,key)?required[key]:null);
+  if(value!==null||own(required,key)){
+   assert(record(map),'checkpoint-archive-missing-store-'+key);
+   map[id]=copy(value);
+  }else if(key==='artMarket'&&s.artMarket){
+   const blank=newArtMarket(at,[id]);assert(blank,'checkpoint-archive-art');
+   s.artMarket.byResident[id]=blank.byResident[id];
+  }
+ }
+ // The same edge may not be stored in both owner partitions. Move only
+ // newly canonical edges; all other historical endpoints remain intact.
+ const edges=[...layout.kinship,...(s.dormantKinship?.edges??[])];
+ layout.kinship=edges.filter(e=>own(layout.people,e.fromId)&&own(layout.people,e.toId));
+ const dormant=edges.filter(e=>!own(layout.people,e.fromId)||!own(layout.people,e.toId));
+ if(dormant.length)s.dormantKinship={schema:1,edges:dormant};
+ else delete s.dormantKinship;
+ resumeSavedPerson(layout,id,point);
+}
 export function prepareIndependentProfileCommand(root,command){
  if(!isIndependentIntegratedHousehold(root)||!record(command)||!['create','admit','delete-draft'].includes(command.type))return fail('invalid-profile-command');
  try{
@@ -646,8 +689,9 @@ export function prepareIndependentProfileCommand(root,command){
   }else{
    const lib=restoreCharacterLibrary(s.characterLibrary,ownerView),profile=lib.profilesById[id];
    if(!own(lib.profilesById,id))return fail('unknown-profile');
-   if(own(profile,'lifeArchive'))return fail('archived-life-requires-lifecycle');
+   const archived=own(profile,'lifeArchive');
    if(command.type==='delete-draft'){
+    if(archived)return fail('archived-life-requires-lifecycle');
     if(command.confirmed!==true)return fail('confirmation-required');
     if(s.socialGraph.persons.includes(id))return fail('identity-history-collision');
     delete lib.profilesById[id];normalizeLibrarySchema(lib);
@@ -655,16 +699,16 @@ export function prepareIndependentProfileCommand(root,command){
    }else{
     const index=createDetachedHouseholdIndex(layout);
     if(index.activeIds.length>=4)return fail('house-full');
-    if(s.socialGraph.persons.includes(id)||own(s.deletedCharacters?.byId,id))return fail('identity-history-collision');
-    if(s.socialGraph.persons.length>=MAX_PEOPLE||Object.keys(s.socialGraph.pairs).length>=MAX_PAIRS)return fail('history-capacity');
+    if(own(s.deletedCharacters?.byId,id)||(!archived&&s.socialGraph.persons.includes(id)))return fail('identity-history-collision');
+    if(!archived&&(s.socialGraph.persons.length>=MAX_PEOPLE||Object.keys(s.socialGraph.pairs).length>=MAX_PAIRS))return fail('history-capacity');
     if(!qualifiedRuntimeAppearance(profile.appearance))return fail('unsupported-appearance');
     const point=findResidentAdmissionPoint(root,id);
     if(!point)return fail('no-safe-start');
     // Keep the existing admission policy (join selected resident's family),
     // not the historical Alex slot.
     const familyId=layout.linksByResident[layout.selectedId].familyId;
-    initializeNewOwner(layout,id,profile,point,familyId);
-    choice=profile.aspirationId;
+    if(archived)transferArchivedOwner(layout,id,profile,point);
+    else{initializeNewOwner(layout,id,profile,point,familyId);choice=profile.aspirationId;}
     delete lib.profilesById[id];normalizeLibrarySchema(lib);s.characterLibrary=lib;
     next=restoreNativeCheckpoint(layout,id,choice);
    }
@@ -771,7 +815,8 @@ export function openIndependentStorageSession(storage,sourceKey,key){
    },
    residence(command){
     if(!verify()||previous===null)return fail('stale-bound-save');
-    const prepared=prepareIndependentResidenceCommand(root,command);
+    const archived=command?.type==='readmit'&&root.characterLibrary?.profilesById?.[command.id]?.lifeArchive;
+    const prepared=archived?prepareIndependentProfileCommand(root,{type:'admit',id:command.id}):prepareIndependentResidenceCommand(root,command);
     if(!prepared.ok)return prepared;
     const saved=commitIndependentResidenceCommand(root,prepared,adapter,sourceKey,key);
     if(!saved.ok)return failed(saved);
