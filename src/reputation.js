@@ -11,7 +11,11 @@ const kinds=Object.freeze({
  'gift.accepted':Object.freeze({dimension:'consideration',sign:1}),
  'rival.truce':Object.freeze({dimension:'conduct',sign:1}),
  'rival.taunt':Object.freeze({dimension:'conduct',sign:-1}),
- 'argue':Object.freeze({dimension:'conduct',sign:-1})
+ 'argue':Object.freeze({dimension:'conduct',sign:-1}),
+ 'family.fulfilled':Object.freeze({dimension:'reliability',sign:1}),
+ 'achievement.promotion':Object.freeze({dimension:'competence',sign:1}),
+ 'achievement.artwork':Object.freeze({dimension:'competence',sign:1}),
+ 'achievement.sale':Object.freeze({dimension:'competence',sign:1})
 });
 const own=(o,k)=>Object.hasOwn(o??{},k);
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -19,7 +23,21 @@ const key=(a,b)=>JSON.stringify([a,b]);
 const pair=(g,a,b)=>g?.pairs?.[key(...[a,b].sort())];
 const time=x=>Number.isFinite(x)&&x>=0&&x<=1e7;
 const active=(r,now)=>time(now)&&time(r[1])&&r[1]<=now&&now-r[1]<REPUTATION_TTL;
-const same=(e,r,a,b)=>e.seq===r[0]&&e.at===r[1]&&e.type===r[2]&&e.actorId===b&&e.targetId===a;
+const achievement=k=>typeof k==='string'&&k.startsWith('achievement.')&&own(kinds,k);
+const conversation=e=>['conversation.talk','conversation.argue'].includes(e?.type);
+const planReceipt=e=>['talk','conversation.talk','leisure.accepted'].includes(e?.type);
+const directKind=k=>own(kinds,k)&&k!=='family.fulfilled'&&!achievement(k);
+const same=(e,r,a,b)=>e.seq===r[0]&&e.at===r[1]&&(
+ r[2]==='family.fulfilled'?planReceipt(e)&&e.reputationProof?.includes(r[2])&&
+   ((e.actorId===b&&e.targetId===a)||(e.actorId===a&&e.targetId===b)):
+ achievement(r[2])?conversation(e)&&e.actorId===b&&e.targetId===a&&e.reputationProof?.includes(r[2]):
+ e.type===r[2]&&e.actorId===b&&e.targetId===a);
+const canonical=(g,receipt)=>pair(g,receipt?.actorId,receipt?.targetId)?.events?.find(e=>e.seq===receipt?.seq&&e.at===receipt?.at&&e.type===receipt?.type&&e.actorId===receipt?.actorId&&e.targetId===receipt?.targetId);
+export function restoreReputationProof(raw){
+ return Array.isArray(raw)?[...new Set(raw.filter(x=>x==='family.fulfilled'||achievement(x)||Boolean(parseReputationAct(x))))].slice(0,8):[];
+}
+const annotate=(receipt,proof)=>{receipt.reputationProof=restoreReputationProof([...(receipt.reputationProof??[]),proof]);return receipt.reputationProof.includes(proof);};
+const sameOrigin=(a,b)=>a[0]===b[0]&&a[2]===b[2];
 const compare=(a,b)=>a[1]-b[1]||a[0]-b[0];
 function decode(k){
  try{const a=JSON.parse(k);return Array.isArray(a)&&a.length===2&&a.every(x=>typeof x==='string')&&a[0]!==a[1]&&key(...a)===k?a:null;}catch{return null;}
@@ -38,20 +56,53 @@ function trim(store,now){
 }
 function insert(store,viewer,subject,row){
  const k=key(viewer,subject),rows=store.byPair[k]??[];
- const previous=rows.find(r=>r[0]===row[0]);
+ const previous=rows.find(r=>sameOrigin(r,row));
  if(previous&&!(previous.length>3&&row.length===3))return false;
  // Repeated same behavior on a single game day is evidence, not a way to farm reputation.
- if(rows.some(r=>r[0]!==row[0]&&r.length===row.length&&r[2]===row[2]&&Math.floor(r[1]/1440)===Math.floor(row[1]/1440)))return false;
- store.byPair[k]=[...rows.filter(r=>r[0]!==row[0]),row].sort(compare).slice(-REPUTATION_PAIR_LIMIT);return true;
+ if(rows.some(r=>!sameOrigin(r,row)&&r[2]===row[2]&&
+   (achievement(row[2])||r.length===row.length&&Math.floor(r[1]/1440)===Math.floor(row[1]/1440))))return false;
+ store.byPair[k]=[...rows.filter(r=>!sameOrigin(r,row)),row].sort(compare).slice(-REPUTATION_PAIR_LIMIT);return true;
 }
 export function recordReputationReceipt(graph,receipt){
- if(!receipt||!own(kinds,receipt.type)||!time(receipt.at)||!Number.isSafeInteger(receipt.seq)||receipt.seq<1||receipt.seq>=graph?.nextSeq)return false;
+ if(!receipt||!directKind(receipt.type)||!time(receipt.at)||!Number.isSafeInteger(receipt.seq)||receipt.seq<1||receipt.seq>=graph?.nextSeq)return false;
  const a=receipt.targetId,b=receipt.actorId,origin=[receipt.seq,receipt.at,receipt.type];
  const p=pair(graph,a,b);
  if(a===b||!graph.persons.includes(a)||!graph.persons.includes(b)||!p?.events?.some(e=>same(e,origin,a,b)))return false;
  const store=graph.reputation??{schema:1,byPair:{}};
  if(!insert(store,a,b,origin))return false;
  trim(store,receipt.at);if(Object.keys(store.byPair).length)graph.reputation=store;return true;
+}
+/** Observe an actually archived LS09 pair plan, never proposals, cancellations
+ * or unattributed absence. Exact native receipt + accepted attendance required.
+ */
+export function recordFulfilledPlanReputation(root,receipt,planId,revision){
+ const g=root?.socialGraph,e=canonical(g,receipt);
+ if(!e||!planReceipt(e)||e.at>root.minutes||root.minutes-e.at>1)return false;
+ const ids=[e.actorId,e.targetId].sort(),p=root.familyPlans?.history?.find(p=>p.id===planId&&p.revision===revision&&p.status==='fulfilled'&&p.proof==='social:'+e.seq&&p.closedAt===e.at);
+ if(!p||JSON.stringify(p.participants)!==JSON.stringify(ids)||JSON.stringify(p.attended)!==JSON.stringify(ids)||!ids.every(id=>p.accepted.includes(id)))return false;
+ const store=g.reputation??{schema:1,byPair:{}};
+ if(!annotate(e,'family.fulfilled'))return false;
+ let changed=false;
+ for(const [a,b] of [ids,[...ids].reverse()])changed=insert(store,a,b,[e.seq,e.at,'family.fulfilled'])||changed;
+ if(changed){trim(store,e.at);g.reputation=store;}return changed;
+}
+const disclosures=Object.freeze({'career.context.promotion':'promotion','hobbies.context.art':'artwork','hobbies.context.sale':'sale'});
+/** Actual voluntary self-disclosure of an existing first biography milestone.
+ * The underlying fact is not publicly visible. A refusal/cancel/preview writes
+ * nothing. Distinct tellers of the same first milestone never stack credit.
+ */
+export function recordAchievementDisclosures(root,receipt,turns){
+ const g=root?.socialGraph,e=canonical(g,receipt);
+ if(!e||!conversation(e)||e.at!==root.minutes)return false;
+ const store=g.reputation??{schema:1,byPair:{}};let changed=false;
+ for(const t of turns??[]){
+  if(t?.accepted!==true||!own(disclosures,t.id))continue;
+  const k=disclosures[t.id],fact=root.lifeBiography?.byResident?.[e.actorId]?.[k],kind='achievement.'+k;
+  if(!fact||!time(fact.at)||fact.at>e.at||e.at-fact.at>7*1440||typeof fact.proof!=='string'||!fact.proof)continue;
+  if(!annotate(e,kind))continue;
+  changed=insert(store,e.targetId,e.actorId,[e.seq,e.at,kind])||changed;
+ }
+ if(changed){trim(store,e.at);g.reputation=store;}return changed;
 }
 /** Old saves have no field. Never reconstruct impressions from prior events.
  * For an evicted origin, enforce pair ownership and sequence/time bounds.
@@ -90,7 +141,7 @@ export function restoreReputation(graph,raw,now=null,allowed=null){
    if(!people.has(witness)||!people.has(source)||witness===b||witness===a||source===b||source===a||!Number.isSafeInteger(via)||via<=origin||via>=graph.nextSeq||!time(reportedAt)||reportedAt<at||reportedAt>actualNow)continue;
    const op=pair(graph,witness,b),dp=pair(graph,a,source);
    const proof=(p,seq,when,match)=>{if(!p||!time(p.metAt)||!time(p.lastAt)||when<p.metAt||when>p.lastAt)return false;const live=retained.get(seq);return live?match(live):p.events.length===32&&seq<p.events[0].seq&&when<=p.events[0].at;};
-   if(!proof(op,origin,at,e=>same(e,row,witness,b))||!proof(dp,via,reportedAt,e=>e.actorId===source&&e.targetId===a&&e.at===reportedAt&&['conversation.talk','conversation.argue'].includes(e.type)))continue;
+   if(!proof(op,origin,at,e=>same(e,row,witness,b))||!proof(dp,via,reportedAt,e=>e.actorId===source&&e.targetId===a&&e.at===reportedAt&&conversation(e)&&e.reputationProof?.includes('gossip.rep.'+b+'.'+origin+'.'+kind)))continue;
    insert(store,a,b,[...row]);
   }
  }
@@ -98,7 +149,7 @@ export function restoreReputation(graph,raw,now=null,allowed=null){
 }
 export function reputationEvidence(graph,viewer,subject,now){
  if(viewer===subject||!graph?.persons?.includes(viewer)||!graph.persons.includes(subject)||!time(now))return [];
- return (graph.reputation?.byPair?.[key(viewer,subject)]??[]).filter(r=>active(r,now)).map(r=>({origin:r[0],at:r[1],kind:r[2],dimension:kinds[r[2]].dimension,sign:kinds[r[2]].sign,source:r.length===3?subject:r[4],witness:r.length===3?viewer:r[3],direct:r.length===3,reportedAt:r.length===3?r[1]:r[6]}));
+ return (graph.reputation?.byPair?.[key(viewer,subject)]??[]).filter(r=>active(r,now)).map(r=>({origin:r[0],at:r[1],kind:r[2],dimension:kinds[r[2]].dimension,sign:kinds[r[2]].sign,source:r.length===3?subject:r[4],witness:r.length===3?viewer:r[3],direct:r.length===3&&!achievement(r[2]),...(r.length===3&&achievement(r[2])?{selfDisclosed:true}:{}),reportedAt:r.length===3?r[1]:r[6]}));
 }
 export function reputationContext(graph,viewer,subject,now){
  const evidence=reputationEvidence(graph,viewer,subject,now),dimensions={};
@@ -109,7 +160,7 @@ export function reputationContext(graph,viewer,subject,now){
 
 const reportId=(subject,e)=>'gossip.rep.'+subject+'.'+e.origin+'.'+e.kind;
 export function parseReputationAct(id){
- const m=typeof id==='string'&&/^gossip\.rep\.([a-zA-Z][a-zA-Z0-9_-]{0,47})\.([1-9][0-9]{0,8})\.(gift\.accepted|rival\.truce|rival\.taunt|argue)$/.exec(id);
+ const m=typeof id==='string'&&/^gossip\.rep\.([a-zA-Z][a-zA-Z0-9_-]{0,47})\.([1-9][0-9]{0,8})\.(gift\.accepted|rival\.truce|rival\.taunt|argue|family\.fulfilled|achievement\.(?:promotion|artwork|sale))$/.exec(id);
  return m?{subject:m[1],origin:Number(m[2]),kind:m[3]}:null;
 }
 export function reputationReportEvidence(graph,speaker,listener,id,now){
@@ -117,7 +168,7 @@ export function reputationReportEvidence(graph,speaker,listener,id,now){
  const familiar=pair(graph,listener,p.subject);
  if(!time(familiar?.metAt)||familiar.metAt>now)return null;
  const e=reputationEvidence(graph,speaker,p.subject,now).find(e=>e.origin===p.origin&&e.kind===p.kind);
- if(!e||e.witness===listener||reputationEvidence(graph,listener,p.subject,now).some(x=>x.origin===e.origin))return null;
+ if(!e||e.witness===listener||reputationEvidence(graph,listener,p.subject,now).some(x=>x.origin===e.origin&&x.kind===e.kind||achievement(e.kind)&&x.kind===e.kind))return null;
  return {...e,subject:p.subject};
 }
 export function reputationReportChoices(graph,speaker,listener,now){
@@ -135,7 +186,11 @@ const phrases=Object.freeze({
  'gift.accepted':'подарил подарок, который был принят',
  'rival.truce':'предложил примирение, и оно состоялось',
  'rival.taunt':'насмехался над собеседником',
- 'argue':'вступил в спор'
+ 'argue':'вступил в спор',
+ 'family.fulfilled':'выполнил согласованный совместный план',
+ 'achievement.promotion':'рассказал о повышении на работе',
+ 'achievement.artwork':'рассказал о своей картине',
+ 'achievement.sale':'рассказал о продаже своей картины'
 });
 export function reputationAct(id,name='Этот знакомый',indirect=false){
  const p=parseReputationAct(id);if(!p)return null;
@@ -150,6 +205,7 @@ export function settleReputationReports(graph,receipt,turns){
   if(t?.accepted!==true)continue;
   const e=reputationReportEvidence(graph,receipt.actorId,receipt.targetId,t.id,receipt.at);if(!e)continue;
   const store=graph.reputation, row=[e.origin,e.at,e.kind,e.witness,receipt.actorId,receipt.seq,receipt.at];
+  if(!annotate(canonical(graph,receipt),t.id))continue;
   if(insert(store,receipt.targetId,e.subject,row)){trim(store,receipt.at);changed=true;}
  }
  return changed;
@@ -158,9 +214,11 @@ export function settleReputationReports(graph,receipt,turns){
 /** Stable, factual card rows; no numeric reputation bar or live score in UI. */
 export function reputationNotes(graph,viewer,subject,now){
  const rows=reputationEvidence(graph,viewer,subject,now).sort((a,b)=>b.at-a.at||b.origin-a.origin);
- return [rows.find(e=>e.direct),rows.find(e=>!e.direct)].filter(Boolean).map(e=>({
-  direct:e.direct,source:e.source,at:e.at,
-  text:({'gift.accepted':'Подарок был принят','rival.truce':'Состоялось примирение','rival.taunt':'Была насмешка','argue':'Был спор'})[e.kind]
+ const selected=[];
+ for(const e of rows)if(!selected.some(x=>x.dimension===e.dimension&&x.direct===e.direct))selected.push(e);
+ return selected.slice(0,4).map(e=>({
+  direct:e.direct,source:e.source,at:e.at,...(e.selfDisclosed?{selfDisclosed:true}:{}),
+  text:({'gift.accepted':'Подарок был принят','rival.truce':'Состоялось примирение','rival.taunt':'Была насмешка','argue':'Был спор','family.fulfilled':'Выполнен согласованный план','achievement.promotion':'Повышение на работе','achievement.artwork':'Создание картины','achievement.sale':'Продажа картины'})[e.kind]
  }));
 }
 /** Only ranks already eligible discretionary company. Personal experience
@@ -169,5 +227,5 @@ export function reputationCompanyBias(graph,viewer,subject,now,axes){
  const {dimensions}=reputationContext(graph,viewer,subject,now);
  const conduct=dimensions.conduct?.weight??0,care=dimensions.consideration?.weight??0;
  const empathy=Number.isFinite(axes?.empathy)?axes.empathy:.5;
- return Math.max(-2,Math.min(2,(conduct+care*.65)*(.6+empathy)));
+ return Math.max(-2,Math.min(2,(conduct+care*.65+(dimensions.reliability?.weight??0)*.5+(dimensions.competence?.weight??0)*.2)*(.6+empathy)));
 }

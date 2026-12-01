@@ -1,4 +1,4 @@
-import {recordReputationReceipt,restoreReputation} from './reputation.js';
+import {recordReputationReceipt,restoreReputation,restoreReputationProof} from './reputation.js';
 import {initialPairEpisodes,rememberPairReceipt,restorePairEpisodes,episodeAppraisal} from './social-episodes.js';
 import {newSocialKnowledge,discoverPreference,restoreSocialKnowledge,discoveryNotes} from './social-compatibility.js';
 import {newSocialCues,observeSocialCue,restoreSocialCues,socialCueNotes,cueConversationBias} from './social-boundaries.js';
@@ -683,7 +683,8 @@ export function restoreSocialGraph(raw,personIds=[],legacyPair=null,reputationSc
           targetId:e.targetId,
           ...(e.type==='romance.jealousy'&&Number.isSafeInteger(e.causeSeq)&&
             e.causeSeq>0&&e.causeSeq<graph.nextSeq?{causeSeq:e.causeSeq}:{}),
-          ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{})})):[];
+          ...(typeof e.token==='string'&&e.token.length<=80?{token:e.token}:{}),
+          ...(restoreReputationProof(e.reputationProof).length?{reputationProof:restoreReputationProof(e.reputationProof)}:{})})):[];
       p.lastAt=safeAt(entry.lastAt)?entry.lastAt:null;
       if(record(entry.communication))p.communication=restoreCommunication(entry.communication,pairIds,p.lastAt,graph.nextSeq);
       const trustCredit=restoreTrustCredit(entry.trustCredit,p.lastAt);

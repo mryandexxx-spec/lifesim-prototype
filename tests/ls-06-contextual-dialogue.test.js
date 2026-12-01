@@ -1,3 +1,4 @@
+import {reputationContext} from '../src/reputation.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newHousehold,loadHousehold,setHouseholdAutonomy,getActor} from '../src/household.js';
@@ -70,4 +71,21 @@ test('LS09 dialogue references only current actual shared proposal and does not 
  const snapshot=clone(r);assert.ok(select(r,a,b,'plans').includes('plans.context.ls09proposal'));assert.ok(!select(r,a,'alex','plans').includes('plans.context.ls09proposal'));assert.ok(!select(r,a,b,'plans',{accepted:false}).includes('plans.context.ls09proposal'));assert.deepEqual(clone(r),snapshot);
  assert.ok(respondFamilyPlan(r,p.id,1,b,'accept'));assert.ok(select(r,a,b,'plans').includes('plans.context.ls09agreed'));assert.ok(!select(r,a,b,'plans').includes('plans.context.ls09proposal'));
  assert.ok(respondFamilyPlan(r,p.id,1,b,'withdraw'));assert.ok(!select(r,a,b,'plans').includes('plans.context.ls09agreed'));
+});
+
+test('LS14C3b actual promotion disclosure is voluntary, private, accepted and reload-safe',()=>{
+ for(const cancel of [true,false]){
+ let r=promotion(newHousehold(),'alex');setHouseholdAutonomy(r,false);r.paused=false;
+ r.relationship.views.mira.trust=90;r.relationship.views.mira.tension=0;r.otherSim.mind.mood.value=90;
+ assert.equal(reputationContext(r.socialGraph,'mira','alex',r.minutes).known,false);
+ begin(r,'career');
+ assert.ok(conversationOptions(r.socialAction.conversation,r).some(o=>o.id==='career.context.promotion'&&!o.locked));
+ assert.ok(chooseSocialLine(r,'career.context.promotion')?.accepted);
+ assert.equal(reputationContext(r.socialGraph,'mira','alex',r.minutes).known,false);
+ if(cancel){assert.ok(cancelSocial(r));assert.equal(reputationContext(r.socialGraph,'mira','alex',r.minutes).known,false);continue;}
+ assert.ok(finishSocialConversation(r));
+ let context=reputationContext(r.socialGraph,'mira','alex',r.minutes);
+ assert.equal(context.evidence.length,1);assert.equal(context.evidence[0].kind,'achievement.promotion');assert.equal(context.evidence[0].selfDisclosed,true);assert.equal(context.dimensions.competence.directCount,0);
+ r=loadHousehold(clone(r));assert.deepEqual(reputationContext(r.socialGraph,'mira','alex',r.minutes),context);
+ }
 });

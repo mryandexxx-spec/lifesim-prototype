@@ -1,4 +1,4 @@
-import {settleReputationReports} from './reputation.js';
+import {settleReputationReports,recordAchievementDisclosures} from './reputation.js';
 import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions,familyAutoIntentLive} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {proposeAutonomousSocial} from './social-dynamics.js';
@@ -523,7 +523,7 @@ function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
     if(outcome.inventory)root.inventory=outcome.inventory;
     if(outcome.accepted&&outcome.tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,outcome.tag);
     if(outcome.fun)for(const person of [a,b])person.needs.fun=Math.min(100,person.needs.fun+outcome.fun*voluntaryMoodEfficiency(person,{type:'shared',mode:'leisure'}));
-    if(dialogueTurns)settleReputationReports(root.socialGraph,receipt,dialogueTurns);
+    if(dialogueTurns){settleReputationReports(root.socialGraph,receipt,dialogueTurns);recordAchievementDisclosures(root,receipt,dialogueTurns);}
     recordBiographySocial(root,receipt,beforeBiography);
     recordSocialTaskOutcome(root,receipt);
     creditCompletedSocialNeed(allActors(root),receipt);

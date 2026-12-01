@@ -1,3 +1,4 @@
+import {recordFulfilledPlanReputation} from './reputation.js';
 /** LS09C1: optional root-v1 family plan lifecycle. No clock, queue, AI,
  * calendar, social score or resource ownership. Native execution is C2.
  * Only canonical completed social receipts can currently establish evidence;
@@ -223,6 +224,7 @@ export function observeFamilySocialReceipt(root,receipt,planId=null,revision=nul
  const p=s.plans.find(x=>x.id===planId&&x.revision===revision);
  if(p&&p.status==='running'&&(p.activity===activity||p.activity==='leisure'&&['music','sports'].includes(activity))&&p.dwellingId===dwelling&&same(p.participants,ids)&&receipt.at>=p.changedAt&&receipt.at<=p.end){
   archive(s,p,'fulfilled',receipt.at,'social:'+receipt.seq,ids);
+  root.familyPlans=s;recordFulfilledPlanReputation(root,receipt,p.id,p.revision);
  }
  root.familyPlans=s;return true;
 }

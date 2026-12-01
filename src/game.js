@@ -1741,7 +1741,7 @@ function renderRelationshipCard(force=false){
  if(view.romance.depth)note(view.romance.depth,card);
  heading('Репутация',card);
  if(!view.reputation.length)note('Пока мало известно о поступках',card);
- for(const item of view.reputation){const source=item.direct?'Личное впечатление':'Слышал от '+(residentDisplayName(game,item.source)||'знакомого');note(source+' · '+item.text+' · '+readableTime(item.at).day,card);}
+ for(const item of view.reputation){const source=item.selfDisclosed?'Рассказал(а) о себе':item.direct?'Личное впечатление':'Слышал от '+(residentDisplayName(game,item.source)||'знакомого');note(source+' · '+item.text+' · '+readableTime(item.at).day,card);}
  if(view.episodes.length){heading('Общие события',card);for(const e of view.episodes)note(e.label+' · '+readableTime(e.at).day,card);}
  if(family?.plans.length||family?.traditions.length){
   heading('Общие планы и традиции',card);

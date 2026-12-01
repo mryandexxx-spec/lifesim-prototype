@@ -1,3 +1,4 @@
+import {reputationContext} from '../src/reputation.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newHousehold,loadHousehold,getActor,setHouseholdAutonomy,tickHousehold,residentMealSequence} from '../src/household.js';
@@ -51,6 +52,10 @@ for(const n of [2,3,4])test('C2 native pair session binds exact plan, survives r
  tickHousehold(r,4);r=loadHousehold(clone(r));r.paused=false;
  assert.equal(r.familyPlans.plans[0].status,'running');tickHousehold(r,30);
  assert.equal(r.familyPlans.history[0].status,'fulfilled');assert.deepEqual(r.familyPlans.history[0].attended,[a,b].sort());assert.equal(r.socialGraph.nextSeq,seq+1);
+ assert.equal(reputationContext(r.socialGraph,a,b,r.minutes).dimensions.reliability?.directCount,1);
+ assert.equal(reputationContext(r.socialGraph,b,a,r.minutes).dimensions.reliability?.directCount,1);
+ for(const c of r.socialGraph.persons.filter(id=>id!==a&&id!==b))assert.equal(reputationContext(r.socialGraph,c,a,r.minutes).known,false);
+ r=loadHousehold(clone(r));assert.equal(reputationContext(r.socialGraph,a,b,r.minutes).dimensions.reliability?.directCount,1);
  assert.equal(r.familyPlans.traditions.length,1);const saved=clone(r.familyPlans);tickHousehold(r,10);assert.deepEqual(r.familyPlans,saved);
 });
 test('C2 actual cancelled legacy action cannot complete plan; unrelated talk does not bind expired plan',()=>{
