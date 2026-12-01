@@ -175,6 +175,10 @@ async def main():
      ctx,page=await fresh(walking_root);await rows(page,2)
      assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
      assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
+     await page.wait_for_function("(id)=>{const f=__A5World.moodFrame(id);return f?.point&&!f.hidden}",arg=id,timeout=10000)
+     marker=await page.evaluate("(id)=>__A5World.moodFrame(id)",id)
+     assert abs(marker['point']['x']-marker['screen']['x'])<=1 and marker['point']['y']+22<=marker['crown']['y']-5,marker
+     print('CAS_HEAD_MARKER '+json.dumps({'id':id,'speed':speed,**marker}),flush=True)
      # Loading a v1 save initializes runtime speed; exercise the actual player control.
      assert await page.evaluate("(id)=>__A5World.locomotionTrace(id).paused",id)
      if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",id)!=speed:
@@ -241,6 +245,8 @@ async def main():
      if danced and gestured:break
      await page.wait_for_timeout(120)
     assert danced and gestured,(danced,gestured)
+    await page.wait_for_function("""(id)=>['alex',id].every(who=>{const f=__A5World.facingFrame(who);return Number.isFinite(f.yaw)&&Number.isFinite(f.target)&&Math.abs(((f.yaw-f.target+540)%360+360)%360-180)<12})""",arg=m['speaker'],timeout=15000)
+    print('CAS_SOCIAL_FACING '+json.dumps(await page.evaluate("(id)=>['alex',id].map(who=>({who,...__A5World.facingFrame(who)}))",m['speaker'])),flush=True)
     await page.locator('#pause-btn').tap()
     await page.wait_for_timeout(250)
     paused=await page.evaluate("()=>__A5World.stats()")
@@ -320,6 +326,10 @@ async def main():
       await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.special?.kind==='bed'&&r.special.finite&&r.special.applied&&!r.specialError)",arg=m['dancer'],timeout=30000)
       first=await stat();await page.wait_for_timeout(250);second=await stat()
       assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'bed pause'
+      eyes=second['special']['eyes']
+      assert isinstance(eyes['available'],bool) and isinstance(eyes['morphNames'],list),eyes
+      if eyes['available']:assert eyes['closed'] and eyes['targets'],eyes
+      print('CAS_SLEEP_EYE_CAPABILITY '+json.dumps(eyes),flush=True)
      else:
       await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id),p=__A5World.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=30000)
       await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)

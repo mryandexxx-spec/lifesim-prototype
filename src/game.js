@@ -107,7 +107,7 @@ import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
 import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
-import {A5_MOTION_CLIPS,a5WorldMotion,createA5DryTravel} from './a5-world-motion-policy.mjs';
+import {A5_MOTION_CLIPS,a5WorldMotion,createA5DryTravel,standingSocialYaw} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
   paintingSeedFromSession} from './painting.js';
@@ -177,7 +177,7 @@ import {getPerspective,latestSentiments} from './social-perspective.js';
 import {visibleEmotions} from './emotion-engine.js';
 import {consumeSocialReactions,clearSocialReactions} from './social-feedback.js';
 import {createReactionBadges} from './reaction-badges.js';
-import {needPresentation,moodPresentation,moodTone,moodOrbitPoint} from './mood-presentation.js';
+import {needPresentation,moodPresentation,moodTone,moodHeadOrbitPoint} from './mood-presentation.js';
 import {moodActionPolicy} from './mood-action-policy.js';
 import {traitLabels,interestLabels} from './trait-catalog.js';
 import { createCharacterRig,applyShowerAppearance } from './characters.js';
@@ -5054,11 +5054,11 @@ function boot() {
     const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentIdsForSimulation(game).slice(2).some(id=>game.population?.residentsById[id]?.appearance)){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
+      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),moodFrame:id=>moodFrames.get(id)??null,facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;return {yaw:p?p.getEulerAngles().y:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
     }
     const ids=residentIdsForSimulation(game).slice(2),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
-      a5World?.remove(id);casFrameInputs?.delete(id);casCarePresentation.delete(id);casCareFrames.delete(id);casDryTravel.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
+      a5World?.remove(id);casFrameInputs?.delete(id);casCarePresentation.delete(id);casCareFrames.delete(id);casDryTravel.delete(id);moodFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
       const props=casCarryProps.get(id);if(props)for(const part of Object.values(props))part.destroy();casCarryProps.delete(id);
     }
     ids.forEach((id,index)=>{
@@ -5082,7 +5082,7 @@ function boot() {
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
         casCareFrames.set(id,care);
-        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame}}:{})};
+        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping}}:{})};
       }else casCareFrames.delete(id);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
@@ -5124,6 +5124,38 @@ function boot() {
     });
   }
   const moodOrbit=$('mood-orbit');
+  const moodFrames=new Map();
+  // Project after pose, camera movement and post-update joint controllers.
+  function projectMood(id,tag,head,radius,limits){
+    const p=head?.getPosition?.()??head;
+    if(!p||![p.x,p.y,p.z].every(Number.isFinite)){tag.hidden=true;moodFrames.delete(id);return;}
+    const centre=new pc.Vec3(p.x,p.y,p.z);
+    const top=camera.getRotation().transformVector(new pc.Vec3(0,radius,0)).add(centre);
+    const projected=camera.camera.worldToScreen(centre),crown=camera.camera.worldToScreen(top);
+    const pos=moodHeadOrbitPoint(projected,crown,camera.camera.viewMatrix.transformPoint(centre),canvas.clientWidth,canvas.clientHeight,limits);
+    tag.hidden=!pos;
+    if(pos){tag.style.left=pos.x+'px';tag.style.top=pos.y+'px';}
+    if(casFrameInputs)moodFrames.set(id,{head:{x:p.x,y:p.y,z:p.z},screen:{x:projected.x,y:projected.y},crown:{x:crown.x,y:crown.y},point:pos,hidden:tag.hidden});
+  }
+  app.on('prerender',()=>{
+    const active=activeHudResident(),rig=reactionRigs[active],mesh=active==='alex'?meshyAlex:meshyMira;
+    const blocked=buildMode||furnishMode||outdoorMode;
+    if(!rig||blocked||showerStates[active]?.active||toiletStates[active]?.active||
+      !workPresenceView(residentWorkPhase(game,active)).overlayVisible||reactionBadges.count()>0){
+      moodOrbit.hidden=true;moodFrames.delete(active);
+    }else{
+      const head=mesh.moodHead||rig.head;
+      projectMood(active,moodOrbit,head,mesh.moodHead ? .43 : .34);
+    }
+    for(const [id,tag] of casTags){
+      const node=casFigures.get(id);
+      if(!node?.enabled||blocked||!workPresenceView(residentWorkPhase(game,id)).overlayVisible||casCareFrames.get(id)?.private){tag.hidden=true;moodFrames.delete(id);continue;}
+      const actual=a5World?.headPosition(id);
+      const fallback=node.findByName('CAS head '+id);
+      const head=actual?.position??(actual?.visible?null:fallback);
+      projectMood(id,tag,head,actual?.visible ? .43 : .30,{top:70,bottom:170});
+    }
+  });
   const sleepZzz=Object.fromEntries(HOUSEHOLD_IDS.map(id=>[id,$('sleep-zzz-'+id)]));
   let feedbackRoot=game;
   // Water drops are local to the physical shower, including all quarter turns.
@@ -10457,9 +10489,9 @@ function boot() {
       y:pose?pose.y:animationStates.alex.walkBob+lotActorHeight(game.world,game.position),
       z:pose?pose.z:legacyPhysicalPosition('alex')?.z??pairTargets?.a.z??game.position.z,
       pitch:pose?pose.pitch:0,
-      yaw:alexWater?alexWater.yaw:pose?pose.yaw:socialUsing
+      yaw:alexWater?alexWater.yaw:pose?pose.yaw:legacyPhysicalPosition('alex')?.yaw??standingSocialYaw(game,'alex')??(socialUsing
         ? Math.atan2(game.otherSim.position.x-game.position.x,
-          game.otherSim.position.z-game.position.z)*180/Math.PI:facing
+          game.otherSim.position.z-game.position.z)*180/Math.PI:facing)
     };
     if(alexToilet){
       Object.assign(display,alexToilet.pose);facing=alexToilet.pose.yaw;
@@ -10481,7 +10513,7 @@ function boot() {
     const alexMotion=advanceVisualGait(gait,previousAlexXZ,display,
       walking&&!seating&&!bedding&&!pose&&!alexShower&&!alexToilet);
     gait=alexMotion.phase;
-    if(alexMotion.heading!==null)
+    if(alexMotion.heading!==null&&standingSocialYaw(game,'alex')===null)
       display.yaw=approachAngle(display.yaw,alexMotion.heading,13,frameAnimDt);
     avatar.setPosition(display.x,display.y,display.z);
     avatar.setEulerAngles(display.pitch,display.yaw,display.roll);
@@ -10652,9 +10684,9 @@ function boot() {
       y:miraPose?miraPose.y:animationStates.mira.walkBob+lotActorHeight(game.world,game.otherSim.position),
       z:miraPose?miraPose.z:legacyPhysicalPosition('mira')?.z??pairTargets?.b.z??game.otherSim.position.z,
       pitch:miraPose?miraPose.pitch:0,
-      yaw:miraWater?miraWater.yaw:miraPose?miraPose.yaw:socialUsing
+      yaw:miraWater?miraWater.yaw:miraPose?miraPose.yaw:legacyPhysicalPosition('mira')?.yaw??standingSocialYaw(game,'mira')??(socialUsing
         ? Math.atan2(game.position.x-game.otherSim.position.x,
-          game.position.z-game.otherSim.position.z)*180/Math.PI:miraFacing
+          game.position.z-game.otherSim.position.z)*180/Math.PI:miraFacing)
     };
     if(miraToilet){
       Object.assign(miraDisplay,miraToilet.pose);miraFacing=miraToilet.pose.yaw;
@@ -10673,7 +10705,7 @@ function boot() {
     const miraMotion=advanceVisualGait(miraGait,previousMiraXZ,miraDisplay,
       miraWalking&&!miraSeating&&!miraBedding&&!miraPose&&!miraShower&&!miraToilet);
     miraGait=miraMotion.phase;
-    if(miraMotion.heading!==null)
+    if(miraMotion.heading!==null&&standingSocialYaw(game,'mira')===null)
       miraDisplay.yaw=approachAngle(miraDisplay.yaw,miraMotion.heading,13,frameAnimDt);
     miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     miraAvatar.setEulerAngles(miraDisplay.pitch,miraDisplay.yaw,miraDisplay.roll);
@@ -11291,34 +11323,6 @@ function boot() {
       el.hidden=!visible;
       if(visible){el.style.left=position.x+'px';el.style.top=position.y+'px';}
       el.style.animationPlayState=game.paused?'paused':'running';
-    }
-    const orbitRig=reactionRigs[activeHudResident()];
-    const orbitHead=orbitRig?.head||orbitRig?.avatar;
-    if(!orbitHead?.getPosition||showerStates[game.selectedSim]?.active||
-       toiletStates[game.selectedSim]?.active||
-       !workPresenceView(residentWorkPhase(game,game.selectedSim)).overlayVisible||
-       reactionBadges.count()>0){
-      moodOrbit.hidden=true;
-    }else{
-      const p=orbitHead.getPosition();
-      const lift=orbitRig.head && typeof orbitRig.head.getPosition==='function' ? .91 : 2.43;
-      const point=new pc.Vec3(p.x,p.y+lift,p.z);
-      const pos=moodOrbitPoint(camera.camera.worldToScreen(point),
-        camera.camera.viewMatrix.transformPoint(point),canvas.clientWidth,canvas.clientHeight);
-      moodOrbit.hidden=!pos;
-      if(pos){moodOrbit.style.left=pos.x+'px';moodOrbit.style.top=pos.y+'px';}
-    }
-    for(const [id,tag] of casTags){
-      const node=casFigures.get(id);
-      if(!node?.enabled||!workPresenceView(residentWorkPhase(game,id)).overlayVisible||casCareFrames.get(id)?.private||buildMode||furnishMode||outdoorMode){tag.hidden=true;continue;}
-      const p=node.getPosition();
-      const point=new pc.Vec3(p.x,p.y+2.15,p.z);
-      const pos=camera.camera.worldToScreen(point);
-      const behind=camera.camera.viewMatrix.transformPoint(point).z>=0;
-      const visible=!behind&&pos.x>=25&&pos.x<=canvas.clientWidth-25&&
-        pos.y>=70&&pos.y<=canvas.clientHeight-170;
-      tag.hidden=!visible;
-      if(visible){tag.style.left=pos.x+'px';tag.style.top=pos.y+'px';}
     }
     // Apply scene colors after the authoritative fixed-step clock tick.
     // No visual time advancement while paused, hidden or in Build/Furnish.

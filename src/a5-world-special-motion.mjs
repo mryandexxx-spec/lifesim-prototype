@@ -19,6 +19,32 @@ export const A5_SPECIAL_BONES=Object.freeze({
  })),
  'mixamorig:Neck':'neck01','mixamorig:Hips':'root','mixamorig:Head':'head'
 });
+// Only real complete eyelid morphs; never hide/scale eyeballs or substitute geometry.
+export function createA5SleepEyes(instances){
+ const candidates=[],names=[];
+ for(const m of new Set(instances)){
+  if(typeof m?.setWeight!=='function'||typeof m?.getWeight!=='function')continue;
+  for(const [index,target] of (m.morph?.targets||[]).entries()){
+   const name=String(target.name||''),key=name.toLowerCase().replace(/[^a-z]/g,'');
+   names.push(name);
+   const side=['blink','eyeblink','eyesclosed','closeeyes'].includes(key)?'both':
+    ['blinkl','blinkleft','eyeblinkleft','eyeblinkl','eyeclosedleft'].includes(key)?'left':
+    ['blinkr','blinkright','eyeblinkright','eyeblinkr','eyeclosedright'].includes(key)?'right':null;
+   if(side)candidates.push({m,index,name,side});
+  }
+ }
+ const both=candidates.filter(c=>c.side==='both'),paired=candidates.filter(c=>c.side!=='both');
+ const selected=both.length?both:paired.some(c=>c.side==='left')&&paired.some(c=>c.side==='right')?paired:[];
+ let previous=null;
+ function sample(sleeping){
+  if(sleeping&&selected.length){
+   if(!previous)previous=selected.map(c=>c.m.getWeight(c.index));
+   selected.forEach(c=>c.m.setWeight(c.index,1));
+  }else if(previous){selected.forEach((c,i)=>c.m.setWeight(c.index,previous[i]));previous=null;}
+  return {available:!!selected.length,closed:!!previous&&selected.every(c=>c.m.getWeight(c.index)>.999),targets:selected.map(c=>c.name),morphNames:names};
+ }
+ return {sample};
+}
 export function createA5SpecialMotion(pc,a){
  const names=new Map(a.bones.map(b=>[b.name,b]));
  const model={findByName:name=>names.get(A5_SPECIAL_BONES[name]??name),
@@ -27,7 +53,7 @@ export function createA5SpecialMotion(pc,a){
  const partnerAvatar={getWorldTransform:()=>{const p=partnerPose;partnerQ.setFromEulerAngles(0,p.yaw,0);return partnerMatrix.setTRS(new pc.Vec3(p.x,p.y,p.z),partnerQ,pc.Vec3.ONE);}};
  const selected=Object.values(A5_SPECIAL_BONES).map(n=>names.get(n));
  if(selected.some(b=>!b?.getPosition||!b?.getLocalRotation))throw Error('CAS special semantic bone map');
- let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,bed=null,painting=null,hug=null,kiss=null,partnerPose=null,info=null;
+ let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,bed=null,painting=null,hug=null,kiss=null,partnerPose=null,info=null,sleepEyes=null;
  const pose=()=>selected.flatMap(b=>b.getLocalRotation().toArray());
  const find=name=>a.wrapper.findByName(name);
  const from=new pc.Vec3(),to=new pc.Vec3(),swing=new pc.Quat(),rot=new pc.Quat();
@@ -55,12 +81,13 @@ export function createA5SpecialMotion(pc,a){
   return error;
  }
  function clear(){
-  outdoor?.setFrame(null);reading?.setFrame(null);fridge?.setFrame(null);painting?.setFrame(null);kitchen?.clear();info=null;
+  outdoor?.setFrame(null);reading?.setFrame(null);fridge?.setFrame(null);painting?.setFrame(null);kitchen?.clear();sleepEyes?.sample(false);info=null;
  }
  function apply(s){
   if(!s){clear();return null;}
   const before=pose();
-  let prop=null,kind=s.kind,targetError=null,leftError=null;
+  let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null;
+  if(kind!=='bed')sleepEyes?.sample(false);
   if(kind!=='fridge')fridge?.setFrame(null);
   if(kind!=='paint')painting?.setFrame(null);
   if(!['prep','cook','grill','wash','meal'].includes(kind))kitchen?.clear();
@@ -73,6 +100,8 @@ export function createA5SpecialMotion(pc,a){
    outdoor?.setFrame(null);reading?.setFrame(null);
    if(!bed){bed=createMeshyBedController({pc,model});if(!bed.ready)throw Error('CAS bed adapter unavailable');}
    bed.setFrame(s.frame,false);bed.apply();targetError=bedContacts(s.frame);
+   if(!sleepEyes)sleepEyes=createA5SleepEyes(a.wrapper.findComponents('render').flatMap(r=>(r.meshInstances||[]).map(mi=>mi.morphInstance)).filter(Boolean));
+   eyes=sleepEyes.sample(s.sleeping===true);
   }else if(kind==='paint'){
    outdoor?.setFrame(null);reading?.setFrame(null);
    if(!painting){painting=createMeshyPaintingController({pc,model,avatar:a.wrapper});if(!painting.ready)throw Error('CAS painting adapter unavailable');}
@@ -103,7 +132,7 @@ export function createA5SpecialMotion(pc,a){
   const wristDistance=position?Math.hypot(wrist.x-position.x,wrist.y-position.y,wrist.z-position.z):null;
   info={kind,applied:after.some((v,i)=>Math.abs(v-before[i])>1e-5),finite,
    propVisible:!!prop?.enabled,spreadVisible:!!prop?.findByName('open green cover')?.enabled,
-   wristDistance,targetError,leftError};
+   wristDistance,targetError,leftError,eyes};
   if(!finite||position&&![position.x,position.y,position.z].every(Number.isFinite))throw Error('CAS nonfinite special pose');
   return info;
  }
