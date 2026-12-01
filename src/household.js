@@ -563,7 +563,7 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
  * Existing unfinished/queued painting stays on the legacy route, not billed retroactively. */
 export function enableArtMarketPilot(root){
   if(Object.hasOwn(root,'artMarket'))return Boolean(restoreArtMarket(root.artMarket,root.minutes));
-  if(HOUSEHOLD_IDS.some(id=>getActor(root,id)?.action?.id==='paint'||
+  if(residentIdsForSimulation(root).some(id=>getActor(root,id)?.action?.id==='paint'||
     [...pendingActions(root.actionQueues,id),...blockedActions(root.actionQueues,id)].some(c=>c.activityId===PAINT_ACTIVITY_ID||c.actionId==='paint')))return false;
   const market=newArtMarket(root.minutes);if(!market)return false;
   root.artMarket=market;return true;

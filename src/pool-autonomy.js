@@ -13,14 +13,15 @@ export const POOL_AUTO_POLICY=Object.freeze({
 });
 const IDS=['alex','mira'],MAX=10000000;
 const actor=poolResident;
-const residentIds=root=>[...new Set([...IDS,...poolHouseholdActors(root).map(([id])=>id)])];
+const residentIds=root=>poolHouseholdActors(root).map(([id])=>id);
 const validTime=(v,now)=>Number.isFinite(v)&&v>=0&&v<=now&&v<=MAX;
 const day=n=>Math.floor(n/1440);
 const fresh=()=>({lastSlot:-1,lastStart:null,count:0});
 export function restorePoolAutoRoutine(raw,now=480,ids=IDS){
   if(!validTime(now,MAX))now=480;
   const same=raw?.schema===1&&raw?.dayIndex===day(now),byResident={};
-  for(const id of [...new Set([...IDS,...ids.filter(id=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id))])]){
+  // The omitted argument retains legacy v1 defaults. Explicit scope is authoritative.
+  for(const id of [...new Set(ids.filter(id=>IDS.includes(id)||typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)))]){
     const r=raw?.schema===1?raw.byResident?.[id]:null,s=fresh();
     if(r&&typeof r==='object'&&!Array.isArray(r)){
       if(Number.isSafeInteger(r.lastSlot)&&r.lastSlot>=-1&&

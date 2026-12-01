@@ -1,3 +1,4 @@
+import {activeResidentActor,activeResidentEntries} from './resident-registry.js';
 /** LOT-C1: functional garden domain. Pure game-clock rules; no DOM, timers or rendering. */
 import {OUTDOOR_CATALOG,outdoorFeatureRect} from './outdoor-catalog.js';
 import {findPath,isWalkable} from './navigation.js';
@@ -102,13 +103,8 @@ export function gardenApproach(world,instanceId,from){
   }
   return chosen;
 }
-export function gardenHouseholdActors(root){
-  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
-  return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
-    .filter(([id,e])=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&e?.id===id&&e.actor&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling)
-    .map(([id,e])=>[id,e.actor])];
-}
-export const gardenResident=(root,id)=>gardenHouseholdActors(root).find(([key])=>key===id)?.[1];
+export function gardenHouseholdActors(root){return activeResidentEntries(root);}
+export const gardenResident=(root,id)=>activeResidentActor(root,id)??undefined;
 const rewardKey=(id,verb)=>id+'Last'+verb+'At';
 export function restoreGardenRewards(raw){
   return {schema:1,

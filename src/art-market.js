@@ -1,3 +1,4 @@
+import {activeResidentActor} from './resident-registry.js';
 /** GC-04/09 C1 candidate: pure art-market projections. No runtime wiring yet.
  * Prices are experimental defaults, not a released economy. The caller must
  * atomically commit the returned market, wallet, journal, works and session
@@ -17,11 +18,7 @@ const IDS=['alex','mira'];
 const MODES=['practice','speculative','commission'];
 const SUBJECT='painting.hills';
 const extraId=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
-const actor=(root,id)=>{
- if(id==='alex')return root;if(id==='mira')return root?.otherSim;
- const entry=root?.population?.residentsById?.[id],dwelling=root?.population?.linksByResident?.alex?.dwellingId;
- return extraId(id)&&entry?.id===id&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling?entry.actor:null;
-};
+const actor=activeResidentActor;
 const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const clock=n=>Number.isFinite(n)&&n>=0&&n<=MAX_MINUTE?Math.floor(n):null;
 const validId=s=>typeof s==='string'&&/^[a-z][a-z0-9._:-]{1,95}$/.test(s);

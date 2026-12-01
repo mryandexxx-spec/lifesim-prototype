@@ -718,3 +718,70 @@ test('R4 migration refuses unclassified owners, leaked shared data and unqualifi
  assert.equal(activeResidentActor(r,id),null);assert.ok(!activeResidentEntries(r).some(([who])=>who===id));
  assert.equal(savedResidentActor(r,id),getActor(r,id));
 });
+
+
+import {gardenResident,gardenHouseholdActors} from '../src/gardening.js';
+import {poolResident,poolHouseholdActors} from '../src/pool-navigation.js';
+import {restoreGardenRoutine,autonomousGardenQuota,considerAutonomousGarden} from '../src/garden-autonomy.js';
+import {restorePoolAutoRoutine,considerAutonomousPool} from '../src/pool-autonomy.js';
+import {selectSportsClub,sportsConversationReady} from '../src/sports-fandom.js';
+import {sportsPhoneView} from '../src/sports-phone-model.js';
+import {residentHistoryIdentity} from '../src/resident-history-ids.js';
+test('R4 local domain addressing excludes other dwellings and absent identities without touching their owners',()=>{
+ const [r,id]=fixture();r.paused=false;
+ assert.equal(gardenResident(r,id),getActor(r,id));assert.equal(poolResident(r,id),getActor(r,id));
+ assert.equal(selectSportsClub(r,id,'moon-foxes').ok,true);assert.equal(sportsPhoneView(r,id).residentName,'Вера');
+ assert.ok(enableArtMarketPilot(r));
+ assert.ok(artAdmissionQuote(r,id,'commission','painting.hills').ok);
+ r.population.linksByResident[id].dwellingId='dwelling_other';
+ const before=JSON.stringify(r);
+ for(const absent of [id,'resident_999','historical_person','__proto__']){
+  assert.equal(gardenResident(r,absent),undefined);assert.equal(poolResident(r,absent),undefined);
+  assert.equal(autonomousGardenQuota(r,absent),false);
+  assert.equal(considerAutonomousGarden(r,absent),null);assert.equal(considerAutonomousPool(r,absent),null);
+  assert.equal(selectSportsClub(r,absent,'copper-gulls').ok,false);
+  assert.equal(sportsConversationReady(r,'alex',absent),false);assert.equal(sportsPhoneView(r,absent),null);
+  assert.equal(artAdmissionQuote(r,absent,'commission','painting.hills').ok,false);
+ }
+ assert.deepEqual(gardenHouseholdActors(r).map(([who])=>who),['alex','mira']);
+ assert.deepEqual(poolHouseholdActors(r).map(([who])=>who),['alex','mira']);
+ assert.deepEqual(sportsPhoneView(r,'alex').invitePartners.map(p=>p.id),['mira']);
+ assert.equal(JSON.stringify(r),before);
+ // Remote resident is known historically, but not a local executor.
+ assert.equal(residentHistoryIdentity(r,id).firstName,'Вера');
+ assert.equal(residentHistoryIdentity(r,'historical_person'),null);
+});
+test('R4 garden and pool explicit owner scopes need no original resident slots',()=>{
+ const [r,id]=fixture();
+ for(const restore of [restoreGardenRoutine,restorePoolAutoRoutine]){
+  const old=restore(null,r.minutes);
+  assert.deepEqual(Object.keys(old.byResident),['alex','mira']);
+  const scoped=restore(old,r.minutes,[id,id,'bad','__proto__']);
+  assert.deepEqual(Object.keys(scoped.byResident),[id]);
+  assert.deepEqual(Object.keys(restore(scoped,r.minutes,[]).byResident),[]);
+  assert.deepEqual(Object.keys(old.byResident),['alex','mira']);
+ }
+});
+test('R4 historical name remains readable after real eviction and permanent deletion, never grants local access',()=>{
+ const [r,id]=fixture();const initial=residentHistoryIdentity(r,id);
+ const out=proposeResidentEviction(r,id);assert.ok(out.ok,out.reason);
+ const away=loadHousehold(clone(out.root));
+ assert.deepEqual(residentHistoryIdentity(away,id),initial);
+ assert.equal(sportsPhoneView(away,id),null);assert.equal(gardenResident(away,id),undefined);
+ const gone=proposeRegistryDeletion(away,id,{confirmed:true});assert.ok(gone.ok,gone.reason);
+ const loaded=loadHousehold(clone(gone.root));
+ assert.deepEqual(residentHistoryIdentity(loaded,id),initial);
+ assert.equal(poolResident(loaded,id),undefined);assert.equal(sportsPhoneView(loaded,id),null);
+ assert.equal(residentHistoryIdentity(loaded,'resident_999'),null);
+ const draft=proposeCharacterCreation(loaded,{identity:{firstName:'Новый',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
+ assert.ok(draft.ok,draft.reason);assert.equal(residentHistoryIdentity(draft.root,draft.id),null);
+});
+test('R4 market activation refuses an existing CAS painting command instead of billing it retroactively',()=>{
+ const [r,id]=fixture();assert.equal(r.artMarket,undefined);
+ const spot=findMarketPlacement(r.world.furniture,r.shop,'easel.starter');assert.ok(spot);
+ const buy=buyMarketItem(r.world.furniture,r.shop,'easel.starter',spot);assert.ok(buy.ok);
+ r.world.furniture=buy.world;r.shop=buy.shop;
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:'painting.hills',targetInstanceId:buy.instanceId}));
+ const before=JSON.stringify(r);assert.equal(enableArtMarketPilot(r),false);assert.equal(JSON.stringify(r),before);
+ r.actionQueues.byResident[id]=[];assert.equal(enableArtMarketPilot(r),true);
+});

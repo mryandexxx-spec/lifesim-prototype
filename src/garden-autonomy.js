@@ -21,7 +21,7 @@ const MAX_MINUTES=10000000;
 const validTime=(x,now)=>Number.isFinite(x)&&x>=0&&x<=now&&x<=MAX_MINUTES;
 const integer=(x,min,max)=>Number.isInteger(x)&&x>=min&&x<=max?x:null;
 const actor=gardenResident;
-const residentIds=root=>[...new Set([...IDS,...gardenHouseholdActors(root).map(([id])=>id)])];
+const residentIds=root=>gardenHouseholdActors(root).map(([id])=>id);
 const day=minutes=>Math.floor(minutes/1440);
 const validAt=(x,now)=>validTime(x,now)?x:null;
 const blankResident=now=>({lastSlot:-1,nextAt:now,lastAutoAt:null,count:0});
@@ -34,7 +34,8 @@ export function restoreGardenRoutine(raw,now=480,ids=IDS){
   const safe=raw?.schema===1&&typeof raw==='object'&&!Array.isArray(raw);
   const sameDay=safe&&raw.dayIndex===dayIndex;
   const byResident={};
-  for(const id of [...new Set([...IDS,...ids.filter(id=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id))])]){
+  // The omitted argument retains legacy v1 defaults. Explicit scope is authoritative.
+  for(const id of [...new Set(ids.filter(id=>IDS.includes(id)||typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)))]){
     const r=safe?raw.byResident?.[id]:null;
     const item=blankResident(time);
     if(r&&typeof r==='object'&&!Array.isArray(r)){
@@ -108,6 +109,7 @@ export function gardenAutoDraw(residentId,slot,instanceId){
 }
 
 export function autonomousGardenQuota(root,id){
+  if(!actor(root,id))return false;
   const r=routineFor(root),a=r.byResident[id],now=root.minutes,P=GARDEN_AUTO_POLICY;
   return Boolean(a)&&a.count<P.perResidentDaily&&
     r.householdCount<P.householdDaily&&
