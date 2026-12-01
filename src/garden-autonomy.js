@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,admittedResidentIds,savedResidentActor} from './resident-registry.js';
 /** LOT-C2a: one bounded, deterministic autonomous gardening opportunity policy.
  * The existing household/scene action engine remains the ONLY garden executor.
  * Never uses wall-clock time, DOM, PlayCanvas or Math.random.
@@ -53,11 +54,23 @@ export function restoreGardenRoutine(raw,now=480,ids=IDS){
     lastHouseholdAt:safe?validAt(raw.lastHouseholdAt,time):null,byResident};
 }
 
+/** Preserve frozen off-lot counters at the owner's clock. The local day's
+ * shared quota is still reset by the original native restore function. */
+export function restoreGardenRoutineForHousehold(root,raw){
+  const ids=residentIds(root),result=restoreGardenRoutine(raw,root.minutes,ids);
+  if(isIndependentSoloHousehold(root)&&raw?.schema===1)for(const id of admittedResidentIds(root)){
+    if(ids.includes(id)||!Object.hasOwn(raw.byResident||{},id))continue;
+    const at=savedResidentActor(root,id)?.minutes;
+    if(!validTime(at,root.minutes))throw new TypeError('Invalid inactive garden clock');
+    result.byResident[id]=restoreGardenRoutine({...raw,dayIndex:day(at)},at,[id]).byResident[id];
+  }
+  return result;
+}
 function routineFor(root){
   const current=root.gardenRoutine;
-  const ids=residentIds(root);
-  if(!current||current.schema!==1||current.dayIndex!==day(root.minutes)||ids.some(id=>!current.byResident?.[id])||Object.keys(current.byResident||{}).some(id=>!ids.includes(id)))
-    root.gardenRoutine=restoreGardenRoutine(current,root.minutes,ids);
+  const ids=residentIds(root),known=isIndependentSoloHousehold(root)?admittedResidentIds(root):ids;
+  if(!current||current.schema!==1||current.dayIndex!==day(root.minutes)||ids.some(id=>!current.byResident?.[id])||Object.keys(current.byResident||{}).some(id=>!known.includes(id)))
+    root.gardenRoutine=restoreGardenRoutineForHousehold(root,current);
   return root.gardenRoutine;
 }
 

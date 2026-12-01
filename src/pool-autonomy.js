@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,admittedResidentIds,savedResidentActor} from './resident-registry.js';
 /** LOT-D2d: deterministic, bounded idle swimming in the existing household.
  * One swim action, one clock, one queue, no PlayCanvas or separate rewards.
  */
@@ -34,10 +35,20 @@ export function restorePoolAutoRoutine(raw,now=480,ids=IDS){
   }
   return {schema:1,dayIndex:day(now),byResident};
 }
+export function restorePoolRoutineForHousehold(root,raw){
+  const ids=residentIds(root),result=restorePoolAutoRoutine(raw,root.minutes,ids);
+  if(isIndependentSoloHousehold(root)&&raw?.schema===1)for(const id of admittedResidentIds(root)){
+    if(ids.includes(id)||!Object.hasOwn(raw.byResident||{},id))continue;
+    const at=savedResidentActor(root,id)?.minutes;
+    if(!validTime(at,root.minutes))throw new TypeError('Invalid inactive pool clock');
+    result.byResident[id]=restorePoolAutoRoutine({...raw,dayIndex:day(at)},at,[id]).byResident[id];
+  }
+  return result;
+}
 function routine(root){
-  const ids=residentIds(root),current=root.poolAutoRoutine;
-  if(current?.schema!==1||current.dayIndex!==day(root.minutes)||ids.some(id=>!current.byResident?.[id])||Object.keys(current.byResident||{}).some(id=>!ids.includes(id)))
-    root.poolAutoRoutine=restorePoolAutoRoutine(current,root.minutes,ids);
+  const ids=residentIds(root),current=root.poolAutoRoutine,known=isIndependentSoloHousehold(root)?admittedResidentIds(root):ids;
+  if(current?.schema!==1||current.dayIndex!==day(root.minutes)||ids.some(id=>!current.byResident?.[id])||Object.keys(current.byResident||{}).some(id=>!known.includes(id)))
+    root.poolAutoRoutine=restorePoolRoutineForHousehold(root,current);
   return root.poolAutoRoutine;
 }
 export function poolAutoDraw(id,slot,poolId){

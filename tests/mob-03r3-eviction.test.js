@@ -1327,3 +1327,94 @@ test('R4 live migration resumes a native CAS shower without resetting elapsed ca
  assert.ok(getActor(migrated.root,id).needs.hygiene>40);
  assert.equal(JSON.stringify(saved),raw);
 });
+
+import {restoreLifeAspirations,chooseAspiration} from '../src/life-aspirations.js';
+import {restoreLifeBiography,recordBiographyCareer,biographyRows} from '../src/life-biography.js';
+import {restoreRecurringTasks,syncRecurringTasks} from '../src/recurring-tasks.js';
+import {restoreInventory} from '../src/gifts-leisure.js';
+import {restoreArtMarket} from '../src/art-market.js';
+import {selectResident} from '../src/household.js';
+import {restoreGardenRoutineForHousehold} from '../src/garden-autonomy.js';
+import {restorePoolRoutineForHousehold} from '../src/pool-autonomy.js';
+function actualRemoteOwnerFixture(){
+ const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
+ assert.ok(chooseAspiration(initial,'mira','career'));
+ assert.ok(hireCareer(initial.careerSystem,'mira','city-services',initial.minutes));
+ assert.ok(recordBiographyCareer(initial,'mira','hire'));
+ const r=loadHousehold(clone(initial)),layout=detachLoadedV1Household(r);
+ // This is a genuine set of admitted identities and actor records, but a
+ // structural residence transfer fixture, not the future lifecycle command.
+ layout.linksByResident.alex.dwellingId='dwelling_remote';
+ layout.linksByResident.mira.dwellingId='dwelling_remote';
+ layout.activeDwellingId=layout.linksByResident[id].dwellingId;
+ layout.selectedId=id;layout.shared.actionQueues=newActionQueues([id]);
+ layout.runtimeClockByResident=Object.fromEntries(Object.keys(layout.people).map(who=>[who,{...layout.clock}]));
+ return {r,id,layout,root:createIndependentSoloHousehold(layout)};
+}
+test('R4 independent population directory reads real admitted, remote, created and graph-only identities without legacy slot synthesis',()=>{
+ const {r,id,layout}=actualRemoteOwnerFixture();
+ const created=runCommand(r,{type:'create',draft:finalDraft('Вне дома')});
+ assert.ok(created.ok);const draftId=created.id;
+ layout.shared.characterLibrary=clone(created.root.characterLibrary);
+ layout.nextResidentSerial=layout.shared.characterLibrary.nextResidentSerial;
+ const root=createIndependentSoloHousehold(layout);
+ assert.ok(registerPerson(root.socialGraph,'historical_person'));
+ const before=JSON.stringify(root),dir=createPopulationDirectory(root);
+ assert.deepEqual(dir.getDwellingResidents(root.activeDwellingId),[id]);
+ assert.equal(dir.get('alex').status,'neighbor');assert.equal(dir.get('mira').status,'neighbor');
+ assert.equal(dir.get(id).status,'resident');assert.equal(dir.get(draftId).status,'unassigned');
+ assert.equal(dir.get('historical_person'),null);assert.ok(dir.referenceOnlyIds.includes('historical_person'));
+ assert.equal(selectResident(root,'alex'),false);assert.equal(root.selectedSim,id);
+ assert.equal(JSON.stringify(root),before);
+ // The absent legacy IDs are not synthesized in a truly one-person layout.
+ const single=clone(layout);
+ for(const who of ['alex','mira']){delete single.people[who];delete single.linksByResident[who];delete single.runtimeClockByResident[who];}
+ single.kinship=[];delete single.shared.dormantKinship;
+ const alone=createIndependentSoloHousehold(single),index=createPopulationDirectory(alone);
+ assert.equal(index.get('alex'),null);assert.equal(index.get('mira'),null);
+ assert.deepEqual(index.getDwellingResidents(alone.activeDwellingId),[id]);
+});
+test('R4 independent owner restore retains remote biography, aspiration and calendar proof rows across local midnight',()=>{
+ const {r,id,root}=actualRemoteOwnerFixture(),remote='mira';
+ const asp=clone(r.lifeAspirations),bio=clone(r.lifeBiography),tasks=clone(r.recurringTasks);
+ restoreLifeAspirations(root,asp);restoreLifeBiography(root,bio);restoreRecurringTasks(root,tasks);
+ assert.deepEqual(root.lifeAspirations.byResident[remote],asp.byResident[remote]);
+ assert.deepEqual(root.lifeBiography.byResident[remote],bio.byResident[remote]);
+ assert.deepEqual(root.recurringTasks.byResident[remote],tasks.byResident[remote]);
+ assert.deepEqual(biographyRows(root,remote),[]);
+ assert.equal(chooseAspiration(root,remote,'wealth'),false);
+ const old=clone(root.recurringTasks.byResident[remote]);
+ const next=Math.floor(root.minutes/1440)*1440+1441;root.minutes=next;
+ syncRecurringTasks(root,next);
+ assert.deepEqual(root.recurringTasks.byResident[remote],old);
+ assert.notEqual(root.recurringTasks.byResident[id].day.key,tasks.byResident[id].day.key);
+ restoreRecurringTasks(root,clone(root.recurringTasks));
+ assert.deepEqual(root.recurringTasks.byResident[remote],old);
+});
+test('R4 native scoped inventory and art market restore never create absent original owners or accept remote actions',()=>{
+ const {root,id}=actualRemoteOwnerFixture();
+ assert.deepEqual(restoreInventory({[id]:[{id:'m1',type:'book'}]},[],[id]),{[id]:[{id:'m1',type:'book'}]});
+ assert.deepEqual(restoreInventory(undefined,[],[id]),{});
+ assert.deepEqual(restoreInventory({alex:[{id:'m1',type:'book'}],[id]:[{id:'a1',type:'sketch'}]},[],[id]),{[id]:[{id:'a1',type:'sketch'}]});
+ assert.ok(enableArtMarketPilot(root));
+ assert.deepEqual(Object.keys(root.artMarket.byResident),[id]);
+ assert.deepEqual(restoreArtMarket(root.artMarket,root.minutes,['alex','mira',id]),root.artMarket);
+ assert.equal(restoreArtMarket(root.artMarket,root.minutes,['mira']),null);
+ assert.equal(artAdmissionQuote(root,'mira','commission','painting.hills').ok,false);
+ assert.equal(artAdmissionQuote(root,id,'commission','painting.hills').ok,true);
+});
+test('R4 inactive garden and pool routine counters survive local day rollover without authorizing remote actions',()=>{
+ const {root,id}=actualRemoteOwnerFixture(),remote='mira',at=root.minutes;
+ root.gardenRoutine.byResident[remote]={lastSlot:Math.floor(at/180),nextAt:at+10,lastAutoAt:at,count:1};
+ root.poolAutoRoutine.byResident[remote]={lastSlot:Math.floor(at/180),lastStart:at,count:1};
+ const garden=clone(root.gardenRoutine.byResident[remote]),pool=clone(root.poolAutoRoutine.byResident[remote]);
+ root.minutes=Math.floor(at/1440)*1440+1441;
+ root.gardenRoutine=restoreGardenRoutineForHousehold(root,root.gardenRoutine);
+ root.poolAutoRoutine=restorePoolRoutineForHousehold(root,root.poolAutoRoutine);
+ assert.deepEqual(root.gardenRoutine.byResident[remote],garden);
+ assert.deepEqual(root.poolAutoRoutine.byResident[remote],pool);
+ assert.equal(root.gardenRoutine.byResident[id].count,0);
+ assert.equal(root.poolAutoRoutine.byResident[id].count,0);
+ assert.equal(autonomousGardenQuota(root,remote),false);
+ assert.equal(considerAutonomousPool(root,remote),null);
+});
