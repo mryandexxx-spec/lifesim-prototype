@@ -123,6 +123,7 @@ test('CAS-FIX-04 uses only actual complete eyelid morphs; restores the original 
  const weights=[.23,.7],full=morph(['blink','smile'],weights),eye=createA5SleepEyes([full]);
  assert.equal(eye.sample(true).closed,true);assert.deepEqual(weights,[1,.7]);eye.sample(true);
  assert.equal(eye.sample(false).closed,false);assert.deepEqual(weights,[.23,.7]);
+ assert.deepEqual(eye.inspect().weights,[.23]);assert.deepEqual(eye.inspect().baseline,[.23]);assert.equal(eye.inspect().restored,true);
  const w=[.2,.3],pair=createA5SleepEyes([morph(['eyeBlinkLeft','eyeBlinkRight'],w)]);
  assert.equal(pair.sample(true).closed,true);assert.deepEqual(w,[1,1]);pair.sample(false);assert.deepEqual(w,[.2,.3]);
  const missing=[.4];assert.equal(createA5SleepEyes([morph(['blinkLeft'],missing)]).sample(true).available,false);assert.equal(missing[0],.4);

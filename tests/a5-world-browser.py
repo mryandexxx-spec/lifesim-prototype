@@ -37,7 +37,7 @@ async def main():
    async def visible_mood(page,id,yaw=30,distance=7):
     assert await page.evaluate("(x)=>__A5World.focusMood(x.id,x.yaw,x.distance)",{'id':id,'yaw':yaw,'distance':distance})
     try:
-     await page.wait_for_function("(id)=>{const f=__A5World.moodFrame(id);return f?.point&&!f.hidden}",arg=id,timeout=10000)
+     await page.wait_for_function("(x)=>{const f=__A5World.moodFrame(x.id);return f?.point&&!f.hidden&&f.camera?.yaw===x.yaw&&f.camera?.distance===x.distance&&Math.abs(f.viewZ+x.distance)<.02}",arg={'id':id,'yaw':yaw,'distance':distance},timeout=10000)
      marker=await page.evaluate("""(id)=>{const f=__A5World.moodFrame(id),t=document.querySelector('.cas-scene-tag[data-resident-id="'+id+'"]');return {...f,dom:{hidden:t.hidden,x:parseFloat(t.style.left),y:parseFloat(t.style.top)}}}""",id)
      assert not marker['dom']['hidden'] and marker['dom']['x']==marker['point']['x'] and marker['dom']['y']==marker['point']['y'],marker
      assert abs(marker['point']['x']-marker['screen']['x'])<=1 and marker['point']['y']+22<=marker['crown']['y']-5,marker
@@ -342,7 +342,7 @@ async def main():
       assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'bed pause'
       eyes=second['special']['eyes']
       assert isinstance(eyes['available'],bool) and isinstance(eyes['morphNames'],list),eyes
-      if eyes['available']:assert eyes['closed'] and eyes['targets'],eyes
+      assert eyes['available'] and eyes['closed'] and eyes['targets'] and all(abs(v-1)<1e-6 for v in eyes['weights']),eyes
       print('CAS_SLEEP_EYE_CAPABILITY '+json.dumps(eyes),flush=True)
      else:
       await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id),p=__A5World.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=30000)
@@ -376,6 +376,10 @@ async def main():
       source=restored['input'];rig=restored['rig'];expected=source['position']
       assert restored['paused'] and source['care'] is None and source['action'] is None and restored['currentAction'] is None,restored
       assert rig['visible'] and not rig['fallback'] and not rig.get('specialError') and not rig.get('special'),restored
+      if kind=='bed':
+       opened=await page.evaluate("(id)=>__A5World.sleepEyeStatus(id)",m['dancer'])
+       assert opened['available'] and not opened['closed'] and opened['restored'] and opened['weights']==opened['baseline'],opened
+       print('CAS_SLEEP_EYE_RESTORED '+json.dumps(opened),flush=True)
       assert restored['privacy']['node'] and not restored['privacy']['shower'] and not restored['privacy']['toilet'],restored
       # Real restored body, with the head-centered camera inside the HUD
       # safe area. Require the actual DOM to become visible after exit.
@@ -391,6 +395,26 @@ async def main():
       raise
      await page.screenshot(path=str(out/('world-motion-care-exit-'+kind+'.png')))
      await ctx.close()
+    # Real mixed-sex double-bed reload; both distinct slots and all eyelid
+    # targets closed, then cancel male only and verify female is unaffected.
+    ctx,page=await fresh(m['care']['bedPair'])
+    await rows(page,2)
+    async def both_sleep():
+     await page.wait_for_function("""(ids)=>ids.every(id=>{const r=__A5World.stats().find(v=>v.id===id),e=__A5World.sleepEyeStatus(id);return r?.visible&&!r.fallback&&r.special?.kind==='bed'&&e?.available&&e.closed&&e.weights.every(v=>Math.abs(v-1)<1e-6)})""",arg=[m['dancer'],m['speaker']],timeout=30000)
+     return await page.evaluate("""(ids)=>ids.map(id=>({id,slot:__A5World.snapshot().population.residentsById[id].actor.action.bedSlot,eyes:__A5World.sleepEyeStatus(id)}))""",[m['dancer'],m['speaker']])
+    initial=await both_sleep()
+    assert {q['slot'] for q in initial}=={'left','right'},initial
+    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
+    restored_pair=await both_sleep()
+    assert [q['slot'] for q in restored_pair]==[q['slot'] for q in initial],restored_pair
+    await page.locator('#pick-'+m['speaker']).tap()
+    await page.locator('#plan-peek').tap()
+    await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
+    await page.locator('#queue-close').tap()
+    await page.wait_for_function("""(m)=>{const f=__A5World.sleepEyeStatus(m.speaker),p=__A5World.sleepEyeStatus(m.dancer);return f?.restored&&!f.closed&&p?.closed&&__A5World.snapshot().population.residentsById[m.speaker].actor.action===null}""",arg=m,timeout=15000)
+    print('CAS_SLEEP_PAIR_RELOAD_CANCEL '+json.dumps(await page.evaluate("""(ids)=>ids.map(id=>({id,eyes:__A5World.sleepEyeStatus(id)}))""",[m['dancer'],m['speaker']])),flush=True)
+    await page.screenshot(path=str(out/'world-motion-sleep-pair-cancel.png'))
+    await ctx.close()
     completed.append('care');print('CAS_PHASE_PASS care',round(time.monotonic()-stage_started,2),flush=True)
    if scope in ('all','final'):
     stage_started=time.monotonic();print('CAS_PHASE_START final',flush=True)

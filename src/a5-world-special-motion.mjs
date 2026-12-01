@@ -35,15 +35,21 @@ export function createA5SleepEyes(instances){
  }
  const both=candidates.filter(c=>c.side==='both'),paired=candidates.filter(c=>c.side!=='both');
  const selected=both.length?both:paired.some(c=>c.side==='left')&&paired.some(c=>c.side==='right')?paired:[];
- let previous=null;
+ let previous=null,lastBaseline=null;
+ function inspect(){
+  const weights=selected.map(c=>c.m.getWeight(c.index));
+  return {available:!!selected.length,closed:!!previous&&weights.every(v=>v>.999),
+   targets:selected.map(c=>c.name),morphNames:names,weights,baseline:lastBaseline?.slice()??null,
+   restored:!!lastBaseline&&!previous&&weights.every((v,i)=>Math.abs(v-lastBaseline[i])<1e-6)};
+ }
  function sample(sleeping){
   if(sleeping&&selected.length){
-   if(!previous)previous=selected.map(c=>c.m.getWeight(c.index));
+   if(!previous){previous=selected.map(c=>c.m.getWeight(c.index));lastBaseline=previous.slice();}
    selected.forEach(c=>c.m.setWeight(c.index,1));
   }else if(previous){selected.forEach((c,i)=>c.m.setWeight(c.index,previous[i]));previous=null;}
-  return {available:!!selected.length,closed:!!previous&&selected.every(c=>c.m.getWeight(c.index)>.999),targets:selected.map(c=>c.name),morphNames:names};
+  return inspect();
  }
- return {sample};
+ return {sample,inspect};
 }
 export function createA5SpecialMotion(pc,a){
  const names=new Map(a.bones.map(b=>[b.name,b]));
@@ -145,5 +151,5 @@ export function createA5SpecialMotion(pc,a){
    entity.destroy();for(const mat of mats)mat?.destroy();
   }
  }
- return {apply,clear,destroy,get info(){return info;}};
+ return {apply,clear,destroy,get info(){return info;},sleepEyeStatus:()=>sleepEyes?.inspect()??null};
 }
