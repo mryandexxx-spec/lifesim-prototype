@@ -158,6 +158,46 @@ export function poolWaterNear(worldOrOutdoors,x,z,radius=0){
   }
   return null;
 }
+/** Exact swept-disc collision against the same rounded water-cell clearance
+ * as poolWaterNear. Sampled lines can miss a short chord at a pool corner;
+ * then the accepted A* edge and its movement prefix disagree.
+ * Limit the scan to cells intersecting the swept bounding box. */
+export function poolWaterAlongSegment(worldOrOutdoors,from,to,radius=0){
+  const outdoors=worldOrOutdoors?.outdoors||worldOrOutdoors;
+  if(![from?.x,from?.z,to?.x,to?.z,radius].every(Number.isFinite)||radius<0||radius>1)return null;
+  const map=waterMap(outdoors);
+  if(!map?.size)return null;
+  const r=Math.sqrt(radius*radius+1e-12);
+  const x0=Math.min(from.x,to.x),x1=Math.max(from.x,to.x);
+  const z0=Math.min(from.z,to.z),z1=Math.max(from.z,to.z);
+  const left=Math.max(0,Math.floor((x0-r-BUILD_LOT.minX)/BUILD_STEP));
+  const right=Math.min(POOL_GRID_WIDTH-1,Math.floor((x1+r-BUILD_LOT.minX)/BUILD_STEP));
+  const north=Math.max(0,Math.floor((z0-r-BUILD_LOT.minZ)/BUILD_STEP));
+  const south=Math.min(POOL_GRID_HEIGHT-1,Math.floor((z1+r-BUILD_LOT.minZ)/BUILD_STEP));
+  const dx=to.x-from.x,dz=to.z-from.z,n=dx*dx+dz*dz;
+  const rectangle=(minX,maxX,minZ,maxZ)=>{
+    let enter=0,exit=1;
+    for(const [a,d,lo,hi] of [[from.x,dx,minX,maxX],[from.z,dz,minZ,maxZ]]){
+      if(d===0){if(a<lo||a>hi)return false;continue;}
+      const t0=(lo-a)/d,t1=(hi-a)/d;
+      enter=Math.max(enter,Math.min(t0,t1));exit=Math.min(exit,Math.max(t0,t1));
+      if(enter>exit)return false;
+    }
+    return true;
+  };
+  const circle=(x,z)=>{
+    const t=n?Math.max(0,Math.min(1,((x-from.x)*dx+(z-from.z)*dz)/n)):0;
+    return (from.x+t*dx-x)**2+(from.z+t*dz-z)**2<=r*r;
+  };
+  for(let j=north;j<=south;j++)for(let i=left;i<=right;i++){
+    const cell=j*POOL_GRID_WIDTH+i,id=map.get(cell);
+    if(!id)continue;
+    const {minX,maxX,minZ,maxZ}=poolCellBounds(cell);
+    if(rectangle(minX-r,maxX+r,minZ,maxZ)||rectangle(minX,maxX,minZ-r,maxZ+r)||
+       circle(minX,minZ)||circle(minX,maxZ)||circle(maxX,minZ)||circle(maxX,maxZ))return id;
+  }
+  return null;
+}
 export function poolRectOverlaps(worldOrOutdoors,rect){
   const outdoors=worldOrOutdoors?.outdoors||worldOrOutdoors;
   if(!rect||!Object.values(rect).every(Number.isFinite))return false;

@@ -113,8 +113,9 @@ test('Safari 3D scene wires original and bought TV pickers and only-on-usage fra
   assert.match(game,/touchBox\('tv','tv glass'/);
   assert.match(game,/const tvCopies=game.world.furniture.instances/);
   assert.match(game,/id:'tv',instanceId:item.instanceId/);
-  assert.match(game,/selectedFurnitureInstanceId=\['sofa','seat','dining','cook','prep','wash','bed','tv','hobby','music','paint',\.\.\.UTILITY_ACTION_IDS\]/);
-  assert.match(game,/tvScreenFrame\(\[game,game.otherSim\],item.instanceId,effectTime,/);
+  assert.match(game,/selectedFurnitureInstanceId=id&&typeof instanceId==='string'\?instanceId:null;/);
+  assert.match(game,/id==='tv'\?'Просмотр этого телевизора/);
+  assert.match(game,/tvScreenFrame\(residentIdsForSimulation\(game\)\.map\(id=>getActor\(game,id\)\),item.instanceId,effectTime,/);
   assert.match(game,/program.enabled=frame.on/);
   assert.match(workflow,/node --check src\/tv-interaction.js/);
   assert.match(workflow,/cp src\/tv-interaction.js site\/src\//);

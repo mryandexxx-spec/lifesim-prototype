@@ -2,7 +2,7 @@
 import {FRIDGE_LAYOUT} from './fridge-interaction.js';
 import {BUILD_LOT,constructionContains,constructionWallAt} from './construction.js';
 import {insideLot,legacyLotWallAt,OUTDOORS_SCHEMA} from './lot-surface.js';
-import {poolWaterNear} from './pool-topology.js';
+import {poolWaterNear,poolWaterAlongSegment} from './pool-topology.js';
 import {outdoorFeatureObstacles} from './outdoor-catalog.js';
 import {newFurnitureWorld,furnitureObstacles} from './furniture-catalog.js';
 // F4D: eastward extension exactly doubles navigable floor area; old positions stay fixed.
@@ -79,7 +79,8 @@ export function isClearLine(from,to,layout=null){
   if (!isWalkable(from.x, from.z,layout) || !isWalkable(to.x, to.z,layout)) return false;
   if(obstaclesFor(layout).some(rect=>segmentHitsObstacle(from,to,rect)))return false;
   if(layout?.outdoors?.schema===OUTDOORS_SCHEMA&&layout?.construction?.schema===1&&
-    outdoorFeatureObstacles(layout).some(rect=>segmentHitsObstacle(from,to,rect)))return false;
+    (poolWaterAlongSegment(layout.outdoors,from,to,ACTOR_RADIUS)||
+      outdoorFeatureObstacles(layout).some(rect=>segmentHitsObstacle(from,to,rect))))return false;
   const dist = Math.hypot(to.x-from.x, to.z-from.z);
   const samples = Math.max(1, Math.ceil(dist / 0.075));
   for (let s = 1; s < samples; s++) {
@@ -162,7 +163,14 @@ function simplify(start,points,clear) {
  * resident discs). Never mutate or cache transient occupancy in the static grid.
  */
 export function findPath(from,to,layout=null,canTraverse=null){
-  if(dynamicConstruction(layout))return dynamicFindPath(from,to,layout,canTraverse);
+  if(dynamicConstruction(layout)){
+    const route=dynamicFindPath(from,to,layout,canTraverse);
+    // A precise, dry approach can be separated from its nearest grid node
+    // by a rounded pool corner. Retry the existing A* with visible anchors,
+    // rather than weakening the swept clearance or declaring the exit lost.
+    return route||(!canTraverse&&Number.isFinite(from?.x)&&Number.isFinite(from?.z)&&
+      isWalkable(to?.x,to?.z,layout)?dynamicFindPath(from,to,layout,null,true):null);
+  }
   const clear=(a,b)=>isClearLine(a,b,layout)&&(!canTraverse||canTraverse(a,b));
   const gridWalkable=gridFor(layout);
   if(!isWalkable(to.x,to.z,layout))return null;
@@ -246,14 +254,14 @@ function dynamicNearest(p,g,connect=null){
   }
   return best;
 }
-function dynamicFindPath(from,to,layout,canTraverse){
+function dynamicFindPath(from,to,layout,canTraverse,connected=false){
   const clear=(a,b)=>isClearLine(a,b,layout)&&(!canTraverse||canTraverse(a,b));
   if(!Number.isFinite(from?.x)||!Number.isFinite(from?.z)||
     !isWalkable(to?.x,to?.z,layout))return null;
   const start=nearestWalkable(from,layout);
   if(canTraverse&&(!canTraverse(start,start)||!canTraverse(to,to)))return null;
   if(clear(start,to))return [to];
-  const grid=dynamicGrid(layout),connect=canTraverse?clear:null;
+  const grid=dynamicGrid(layout),connect=(canTraverse||connected)?clear:null;
   const origin=dynamicNearest(start,grid,connect),dest=dynamicNearest(to,grid,connect);
   if(origin<0||dest<0)return null;
   const scores=new Float64Array(grid.walk.length).fill(Infinity);
@@ -276,7 +284,7 @@ function dynamicFindPath(from,to,layout,canTraverse){
       while(cursor!==origin&&cursor!==-1){route.push(grid.point(cursor));cursor=parent[cursor];}
       if(cursor!==origin)return null;
       route.reverse();
-      if(canTraverse&&Math.hypot(grid.point(origin).x-start.x,grid.point(origin).z-start.z)>1e-9)route.unshift(grid.point(origin));
+      if((canTraverse||connected)&&Math.hypot(grid.point(origin).x-start.x,grid.point(origin).z-start.z)>1e-9)route.unshift(grid.point(origin));
       route.push(to);
       return simplify(start,route,clear);
     }

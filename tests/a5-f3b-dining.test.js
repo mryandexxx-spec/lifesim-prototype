@@ -55,7 +55,9 @@ test('CAS dining cancel before arrival does not spend portion',()=>{
  assert.equal(furnitureAvailable(r,'seat','alex',chair),true);
  assert.equal(validAdditionalAction({id:'dining',phase:'walking',automatic:false,elapsed:0,targetInstanceId:table,diningSeatInstanceId:chair,diningStage:'eating'}),false);
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(s.includes("add('Поесть за столом'"));
+ assert.ok(s.includes("scheduleCommand({type:'object',actionId:'dining',autoTable:true,recipeId})"));
+ assert.ok(s.includes('nearestAvailableDiningTable(game,residentId)'));
+ assert.ok(s.includes('function scheduleCommand(command,residentId=activeHudResident())'));
  assert.ok(s.includes('targetId:target,elapsed:action.elapsed'));
 });
 
