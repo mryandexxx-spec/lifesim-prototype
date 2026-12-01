@@ -44,11 +44,11 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}","}else if(a&&a.worldMode==='seat'){a.seatAdapter.reset();a.worldMode='Toyxyz_Idle_relaxed';row.failedContact=null;row.contactError=null;}else if(a&&row.contact&&!a.seatAdapter){show=false;row.contactError=a.seatSetupError||'G2 seat adapter unavailable';}else if(!row.contact){row.contactError=null;}")
  # Connect the existing verified motion bank to native phases; no new
  # clips or change to the G2 seat controller/release hashes.
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';")
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';")
  runtime=replace_exact(runtime,"const clips=['Toyxyz_Idle_relaxed','Toyxyz_Walk_forwards',CLIP];","const clips=[...Object.values(A5_MOTION_CLIPS),CLIP];")
  runtime=replace_exact(runtime,"const mode=row.moving?'Toyxyz_Walk_forwards':'Toyxyz_Idle_relaxed';","const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);\n  if(row.motion?.care?.pose){const p=row.motion.care.pose;a.wrapper.setPosition(p.x,p.y,p.z);a.wrapper.setEulerAngles(p.pitch||0,p.yaw||0,p.roll||0);}else {a.wrapper.setLocalPosition(0,0,0);if(Number.isFinite(row.motion?.yaw))a.wrapper.setLocalEulerAngles(0,row.motion.yaw,0);}\n  if(row.motion?.locomotion&&!row.moving)a.model.anim.speed=0;")
- runtime=replace_exact(runtime,"update(id,node,pose,actor,appearance,paused,dt,contact){","update(id,node,pose,actor,appearance,paused,dt,contact,motion=null){")
- runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;")
+ runtime=replace_exact(runtime,"update(id,node,pose,actor,appearance,paused,dt,contact){","update(id,node,pose,actor,appearance,paused,dt,contact,motion=null,travel=null){")
+ runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;row.travel=travel;")
  runtime=replace_exact(runtime,"row.supported=!!actor&&(!actor.action||actor.action.phase==='walking');","row.supported=!!actor&&(!actor.action||actor.action.phase==='walking'||Boolean(motion?.clip));")
  runtime=replace_exact(runtime,"const rows=new Map();let queue=Promise.resolve();",'''const rows=new Map();let queue=Promise.resolve();
  function carryAnchor(id){
@@ -63,7 +63,7 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"  remove,\n  distinctBones()","  remove,carryAnchor,\n  distinctBones()")
  runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,animationTime:","mode:row.current?.worldMode||null,carry:carryAnchor(row.id),animationTime:")
  # Apply existing original game controllers to the verified CAS joints.
- runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
+ runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
  runtime=replace_exact(runtime,"function dispose(a){\n a.wrapper.destroy();","function dispose(a){\n a.specialAdapter?.destroy();a.wrapper.destroy();")
  runtime=replace_exact(runtime,"  const a=row.current;let show=!!(a&&row.present&&row.supported);","  const a=row.current;let show=!!(a&&row.present&&row.supported);\n  const special=row.motion?.special;\n  if(a?.specialClock&&(!special||row.contact)){if(!row.contact){a.model.anim.baseLayer.playing=true;a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);a.worldMode=A5_MOTION_CLIPS.idle;}a.specialClock=false;}")
  runtime=replace_exact(runtime,"  if(!show||row.contact&&a.seatAdapter)return;",'''  row.specialError=null;
@@ -84,8 +84,23 @@ def phase_runtime(stage):
    layer.playing=false;layer.activeStateCurrentTime=0;a.model.anim.speed=0;
    a.worldMode='special:'+special.kind;applySpecial();return;
   }
-  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}''')
+  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}
+  if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))
+   a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);''')
+ runtime=replace_exact(runtime,"row.moving=row.supported&&row.hold>0;applyRow(row);","row.moving=row.supported&&(travel?travel.moving:row.hold>0);if(travel&&Number.isFinite(travel.yaw))row.yaw=travel.yaw;applyRow(row);")
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
+ # Diagnostic reader only: no mutation of the actual playback controller.
+ runtime=replace_exact(runtime,"  remove,carryAnchor,\n  distinctBones()",'''  remove,carryAnchor,
+  locomotionTrace(id){
+   const row=rows.get(id),a=row?.current;
+   if(!a)return null;
+   const xyz=p=>[p.x,p.y,p.z],layer=a.model.anim.baseLayer;
+   return {moving:!!row.moving,mode:a.worldMode,visible:a.wrapper.enabled,
+    root:xyz(a.wrapper.getPosition()),rotation:xyz(a.wrapper.getEulerAngles()),
+    speed:a.model.anim.speed,time:layer.activeStateCurrentTime,playing:layer.playing,
+    feet:a.bones.filter(b=>/ankle|foot|toe/i.test(b.name)).map(b=>({name:b.name,world:xyz(b.getPosition())}))};
+  },
+  distinctBones()''')
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):

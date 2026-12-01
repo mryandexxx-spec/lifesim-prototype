@@ -1,6 +1,7 @@
 import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
+import {mealRouteMetersPerSecond} from './fridge-interaction.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
 import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
 /**
@@ -770,6 +771,12 @@ export function dispatchAdditionalResidentQueues(root){
 /** Coordinates are shared with legacy scene residents. No intersection with
  * furniture (static A*) or another actor's swept collision disc is accepted.
  */
+// The browser advances .30 game minutes per .10 real seconds at x1.
+// Reuse Alex/Mira's normal/brisk dining route pace, including headless
+// ticks. The old 2.2 metres per game minute was 6.6 m/s at x1.
+export function extraRouteTravelBudget(action,minutes){
+  return Math.min(2,Math.max(0,minutes*mealRouteMetersPerSecond(action)/3));
+}
 export function advanceExtraPosition(root,id,actor,goal,minutes){
   if(!isWalkable(goal?.x,goal?.z,root.world))return false;
   const peerClear=snapshotPeerClear(root,id);
@@ -789,7 +796,7 @@ export function advanceExtraPosition(root,id,actor,goal,minutes){
     const around=findPath(actor.position,goal,root.world,peerClear);
     if(around)path=around;
   }
-  const budget=Math.min(2,Math.max(0,minutes*2.2));
+  const budget=extraRouteTravelBudget(actor.action,minutes);
   for(const next of path){
     if(budget<=.0001)break;
     const d=distance(actor.position,next);
