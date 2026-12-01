@@ -1,3 +1,8 @@
+import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
+import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
+import {progressCareerWork} from './career-work.js';
+import {progressWorkNeeds} from './career-work-needs.js';
+import {applyWorkMoodContext} from './career-worklife.js';
 import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
 import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
@@ -1382,16 +1387,30 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
 
 /** Independent-household qualification now covers native manual cooking,
  * dining and washing in addition to movement and ordinary self-care.
- * Social, career, optional autonomous and other settlement remain excluded. */
+ * Career runs only after explicit native owner-scope qualification. Social,
+ * optional autonomy and other settlement remain excluded. */
 const INDEPENDENT_SOLO_ACTIONS=new Set(['bed','fridge','shower','toilet','prep','wash','cook','dining']);
 function independentSoloCommand(command){
  return command?.type==='move'||command?.type==='object'&&
   INDEPENDENT_SOLO_ACTIONS.has(command.actionId)&&command.showerSinging!==true;
 }
+const independentCareerRoots=new WeakSet();
+/** Explicit opt-in; untouched independent manual fixtures keep their original
+ * bounded behavior. No discarded meaningful owner rows or invented actors. */
+export function enableIndependentCareerRuntime(root){
+ if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent career qualification');
+ if(independentCareerRoots.has(root))return independentCareerScopeMatches(root);
+ const career=bindIndependentCareerScope(root);
+ const recruitment=restoreRecruitmentSystem(root.recruitmentSystem,career,root.minutes);
+ root.careerSystem=career;root.recruitmentSystem=recruitment;
+ independentCareerRoots.add(root);
+ return true;
+}
 export function tickIndependentSoloHousehold(root,minutes){
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(root.paused||!Number.isFinite(minutes)||minutes<=0)return false;
- const ids=nativeSoloIds(root),q=root.actionQueues;
+ const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root);
+ if(career&&!independentCareerScopeMatches(root))throw new Error('Unsupported independent career scope');
  if(root.autonomy.enabled||root.socialAction||root.additionalSocial||root.phoneCalls?.active||
     !ids.length||ids.length>4||!ids.includes(root.selectedSim)||
     !Number.isFinite(root.minutes)||root.minutes+minutes>10000000||
@@ -1401,18 +1420,24 @@ export function tickIndependentSoloHousehold(root,minutes){
      const a=savedAdditionalActor(root,id),action=a?.action;
      return !a||!Array.isArray(q.byResident[id])||!Array.isArray(q.blockedByResident[id])||
        [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(cmd))||
-       root.careerSystem?.byResident?.[id]?.currentShift||
+       (!career&&root.careerSystem?.byResident?.[id]?.currentShift)||
        (action&&(action.automatic||action.id!=='move'&&!INDEPENDENT_SOLO_ACTIONS.has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
  // The same native shared clock phases used by v1; they run once for
  // the dwelling, never once per resident. Legacy production phase order
  // around the additional-resident executor is unchanged.
  const before=root.minutes;
+ if(career){
+  progressWorkNeeds(root,before,before+minutes);
+  progressCareerWork(root,before,before+minutes);
+  progressCareerRecruitment(root,before,before+minutes);
+ }
  beginHouseholdStockTime(root);
  root.minutes+=minutes;
  settleHouseholdStockTime(root);
  settleHouseholdGardenTime(root);
  tickAdditionalResidents(root,minutes);
+ if(career)applyWorkMoodContext(root,{additional:true});
  settleHouseholdBillTime(root,before);
  return true;
 }

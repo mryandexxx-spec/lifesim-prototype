@@ -976,3 +976,77 @@ test('R4 one independent household clock settles paid orders and bills once for 
   assert.ok(ids.every(who=>getActor(root,who).minutes===root.minutes));
  }
 });
+
+
+import {enableIndependentCareerRuntime} from '../src/resident-activity-runtime.js';
+import {careerResidentIds,independentCareerScopeMatches,separateCareer} from '../src/career-state.js';
+import {careerVacancies} from '../src/career-job-board.js';
+import {residentWorkPhase,selectCareerWorkMode} from '../src/career-work.js';
+test('R4 independent career scope retains four local and remote owners through genuine recruitment and native hire',()=>{
+ const {source,ids}=independentSoloFixture(4),root=createIndependentSoloHousehold(source),remote='resident_90';
+ assert.equal(enableIndependentCareerRuntime(root),true);
+ assert.deepEqual(careerResidentIds(root.careerSystem),[...ids,remote]);
+ assert.ok(independentCareerScopeMatches(root));
+ assert.equal(careerVacancies(root,remote).length,0);
+ assert.equal(submitCareerApplication(root,remote,'city-services').ok,false);
+ assert.equal(submitCareerApplication(root,'alex','city-services').ok,false);
+ for(const id of ids)assert.ok(submitCareerApplication(root,id,'city-services').ok);
+ assert.equal(new Set(ids.map(id=>root.recruitmentSystem.byResident[id].id)).size,4);
+ for(let i=0;i<180;i++)tickIndependentSoloHousehold(root,1);
+ for(const id of ids){
+  assert.equal(root.recruitmentSystem.byResident[id]?.phase,'offer_ready');
+  assert.ok(finishRecruitmentApplication(root,id,'accept').ok);
+  assert.ok(independentCareerScopeMatches(root));
+ }
+ assert.equal(new Set(ids.map(id=>root.careerSystem.byResident[id]?.employmentId)).size,4);
+ assert.equal(root.careerSystem.byResident[remote],null);
+ assert.equal(root.careerSystem.byResident.alex,undefined);
+ assert.ok(ids.every(id=>root.recruitmentSystem.history[id].length===1));
+ const departed=separateCareer(root.careerSystem,ids[3],'resigned',root.minutes);
+ assert.ok(departed.ok,departed.reason);root.careerSystem=departed.careerSystem;
+ assert.ok(independentCareerScopeMatches(root));
+ assert.equal(root.careerSystem.endedContracts[ids[3]].length,1);
+ assert.ok(ids.slice(0,3).every(id=>root.careerSystem.byResident[id]));
+ assert.equal(root.careerSystem.byResident[ids[3]],null);
+});
+test('R4 headless former legacy and fourth CAS use one real shift, one salary and no remote work',()=>{
+ // Two independently exercised layouts: a single former legacy identity,
+ // then the fourth of four local CAS owners. The remote contract remains saved.
+ for(const [n,legacy] of [[1,true],[4,false]]){
+  const {source,ids}=independentSoloFixture(n,legacy),root=createIndependentSoloHousehold(source),id=ids.at(-1),remote='resident_90';
+  assert.ok(enableIndependentCareerRuntime(root));
+  root.careerSystem=hireCareer(root.careerSystem,id,'city-services',root.minutes);
+  root.careerSystem=hireCareer(root.careerSystem,remote,'city-services',root.minutes);
+  assert.ok(independentCareerScopeMatches(root));
+  const remoteBytes=JSON.stringify([getActor(root,remote),root.careerSystem.byResident[remote]]),shift=nextCareerShift(root.calendar,root.careerSystem.byResident[id],root.minutes);
+  assert.ok(shift);
+  const a=getActor(root,id),balance=root.shop.credits;
+  assert.equal(selectCareerWorkMode(root,remote,'effort').ok,false);
+  for(let i=0;root.minutes<shift.start&&i<12000;i++)tickIndependentSoloHousehold(root,Math.min(1,shift.start-root.minutes));
+  assert.equal(root.minutes,shift.start);assert.equal(residentWorkPhase(root,id),'working');
+  const applied=root.careerSystem.byResident[id].currentShift.workNeeds.appliedThrough;
+  const beforeEnergy=a.needs.energy;
+  tickIndependentSoloHousehold(root,1);
+  assert.equal(root.careerSystem.byResident[id].currentShift.workNeeds.appliedThrough,applied+1);
+  assert.ok(a.needs.energy<=beforeEnergy);assert.equal(a.minutes,root.minutes);
+  assert.ok(selectCareerWorkMode(root,id,'conserve').ok);
+  root.paused=true;const paused=JSON.stringify(root);assert.equal(tickIndependentSoloHousehold(root,10),false);assert.equal(JSON.stringify(root),paused);root.paused=false;
+  for(let i=0;root.minutes<shift.end&&i<720;i++)tickIndependentSoloHousehold(root,Math.min(1,shift.end-root.minutes));
+  const contract=root.careerSystem.byResident[id],salary=Math.round((shift.end-shift.start)*shift.hourlyCredits/60);
+  assert.equal(contract.lastShift?.outcome,'worked');assert.equal(contract.lastShift.salary,salary);
+  assert.equal(root.shop.credits,balance+salary);
+  assert.equal(root.financialHistory.entries.filter(e=>e.id==='salary:'+shift.id&&e.actorId===id).length,1);
+  assert.equal(root.careerSystem.settlementIds.filter(x=>x===shift.id).length,1);
+  tickIndependentSoloHousehold(root,1);assert.equal(residentWorkPhase(root,id),null);
+  tickIndependentSoloHousehold(root,1);assert.equal(root.shop.credits,balance+salary);
+  assert.equal(JSON.stringify([getActor(root,remote),root.careerSystem.byResident[remote]]),remoteBytes);
+  assert.ok(!Object.hasOwn(root,'otherSim')&&!Object.hasOwn(root,'needs'));
+ }
+});
+test('R4 independent career binding refuses nonempty unmatched history and unbranded clones',()=>{
+ const {source}=independentSoloFixture(1),root=createIndependentSoloHousehold(source);
+ root.careerSystem.portableLeave.alex=2;const before=JSON.stringify(root);
+ assert.throws(()=>enableIndependentCareerRuntime(root),/Untransferred career owner/);
+ assert.equal(JSON.stringify(root),before);
+ assert.throws(()=>enableIndependentCareerRuntime(clone(root)),/Expected independent career/);
+});

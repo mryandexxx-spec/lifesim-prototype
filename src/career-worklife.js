@@ -3,7 +3,7 @@ import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
 import {disciplineStatus} from './career-discipline.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
-import {savedResidentActor} from './resident-registry.js';
+import {savedResidentActor ,isIndependentSoloHousehold} from './resident-registry.js';
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const validTime=n=>Number.isFinite(n)&&n>=0&&n<=5256000000;
 const scores=Object.freeze({'worklife.success':12,'worklife.exhaustedPride':12,
@@ -76,7 +76,7 @@ export function applyWorkMoodContext(root,{additional=false}={}){
   if(!root?.careerSystem)return;
   // Restore/preflight must not rewrite population.actor snapshots. Legacy
   // actors keep historical restoration; extras derive mood only on live ticks.
-  for(const id of additional?residentIdsForSimulation(root):['alex','mira']){
+  for(const id of additional||isIndependentSoloHousehold(root)?residentIdsForSimulation(root):['alex','mira']){
     const actor=savedResidentActor(root,id);
     if(!actor)continue;
     actor.workMoodContext=workMoodContext(root.careerSystem.byResident?.[id],root.minutes);
