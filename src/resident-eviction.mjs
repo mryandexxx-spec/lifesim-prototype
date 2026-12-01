@@ -2,7 +2,7 @@
  * All unsupported live references block the detached proposal. No UI yet.
  */
 import {loadHousehold} from './household.js';
-import {captureDormantLife,dormantOwnerPaths,dormantOwnerEntries,restoreDormantLife,restorePopulation,commitPopulationSave} from './resident-population.js';
+import {captureDormantLife,dormantOwnerPaths,dormantOwnerEntries,restoreDormantLife,restorePopulation,residenceKinshipEdges,partitionResidenceKinship,commitPopulationSave} from './resident-population.js';
 import {normalizeLibrarySchema,restoreCharacterLibrary} from './character-library.js';
 import {findResidentAdmissionPoint} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
@@ -23,6 +23,8 @@ const own=(o,k)=>Object.hasOwn(o||{},k);
 const fail=reason=>({ok:false,reason});
 const canonical=v=>v&&typeof v==='object'?(Array.isArray(v)?v.map(canonical):Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])]))):v;
 const eq=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+const kinshipKey=e=>[e.type,e.fromId,e.toId].join('|');
+const sameKinship=(a,b)=>eq(residenceKinshipEdges(a).map(kinshipKey).sort(),residenceKinshipEdges(b).map(kinshipKey).sort());
 const mapAt=(root,path)=>path.reduce((v,k)=>v?.[k],root);
 const contains=(record,id)=>record!==null&&typeof record==='object'&&(Array.isArray(record)?record.some(v=>contains(v,id)):Object.values(record).some(v=>contains(v,id)))||record===id;
 function busy(root,id,actor){
@@ -84,7 +86,7 @@ function withoutTarget(root,id,paths){
  const copy=clone(root);
  removePersonal(copy,id,paths);
  // Both snapshots retain the shared root; only the identity ownership moves.
- delete copy.population;delete copy.characterLibrary;
+ delete copy.population;delete copy.characterLibrary;delete copy.dormantKinship;
  // Some owner modules omit empty optional stores rather than emitting them.
  for(const k of ['lifeBiography','lifeAspirations'])if(copy[k]&&Object.keys(copy[k].byResident||{}).length===0&&Object.keys(copy[k].household||{}).length===0)delete copy[k];
  return copy;
@@ -96,9 +98,6 @@ export function proposeResidentEviction(root,id,{cancelPending=false}={}){
   const actor=root.population?.residentsById?.[id]?.actor;
   if(!actor||!residentIdsForSimulation(root).includes(id))return fail('not-active-resident');
   if(busy(root,id,actor)&&!cancelPending)return fail('resident-busy');
-  // Explicit kinship is currently owned by bounded active population.
-  // Never delete it or silently collapse it into a former address.
-  if(root.population.kinship.some(e=>e.fromId===id||e.toId===id))return fail('kinship-migration-required');
   const base=JSON.stringify(root);if(!base||base.length>8_000_000)return fail('snapshot-too-large');
   const next=JSON.parse(base);
   const cancellation=cancelPending?cancelEvictionIntents(next,id):{ok:true,cancelled:null};
@@ -112,13 +111,14 @@ export function proposeResidentEviction(root,id,{cancelPending=false}={}){
   for(const [peer,entry] of Object.entries(before.population.residentsById))
    if(peer!==id&&!eq(entry,next.population.residentsById[peer]))return fail('cancellation-side-effect');
   const profile=captureDormantLife(next,id);
-  const old=loadHousehold(clone(next));
+  const old=loadHousehold(clone(next)),edges=residenceKinshipEdges(old);
   const paths=[...dormantOwnerPaths(profile.lifeArchive.schema),['actionQueues','byResident'],['actionQueues','blockedByResident']];
   const lib=own(next,'characterLibrary')?restoreCharacterLibrary(next.characterLibrary,next.population):{schema:1,nextResidentSerial:next.population.nextResidentSerial,profilesById:{}};
   if(own(lib.profilesById,id))return fail('duplicate-owner');
   delete next.population.residentsById[id];delete next.population.linksByResident[id];
   removePersonal(next,id,paths);
   lib.profilesById[id]=profile;normalizeLibrarySchema(lib);
+  partitionResidenceKinship(next,edges);
   next.population=restorePopulation(next.population);next.characterLibrary=restoreCharacterLibrary(lib,next.population);
   // Current selectedSim is legacy-only. Keep valid current selection; no forced actor swap.
   if(next.selectedSim===id)next.selectedSim='alex';
@@ -129,7 +129,7 @@ export function proposeResidentEviction(root,id,{cancelPending=false}={}){
     paths.some(path=>own(mapAt(restored,path),id)))return fail('preflight-mismatch');
   // Reject any unclassified change, including loss of shared receipts, unrelated
   // actors, global time/money/sequence or still-live peer sessions.
-  if(!eq(withoutTarget(old,id,paths),withoutTarget(restored,id,paths)))return fail('shared-state-changed');
+  if(!sameKinship(old,restored)||!eq(withoutTarget(old,id,paths),withoutTarget(restored,id,paths)))return fail('shared-state-changed');
   return Object.freeze({ok:true,id,base,serialized,root:restored,cancelled:cancellation.cancelled});
  }catch(e){return fail('preflight-failed');}
 }
@@ -166,7 +166,7 @@ export function proposeResidentReadmission(root,id){
   if(!qualifiedRuntimeAppearance(profile.appearance))return fail('unsupported-appearance');
   if(residentIdsForSimulation(root).length>=4||Object.keys(next.population?.residentsById||{}).length>=2)return fail('house-full');
   const point=findResidentAdmissionPoint(root,id);if(!point)return fail('no-safe-start');
-  const old=loadHousehold(JSON.parse(base));
+  const old=loadHousehold(JSON.parse(base)),edges=residenceKinshipEdges(old);
   const rows=dormantOwnerEntries(archive.schema),paths=[...dormantOwnerPaths(archive.schema),['actionQueues','byResident'],['actionQueues','blockedByResident']];
   // Do not overwrite duplicate owner records, even if the native loader would
   // silently discard them. Archive must remain the sole personal owner.
@@ -183,7 +183,8 @@ export function proposeResidentReadmission(root,id){
   population.residentsById[id]={id,identity:clone(profile.identity),appearance:clone(profile.appearance),actor};
   population.nextResidentSerial=Math.max(population.nextResidentSerial,lib.nextResidentSerial);
   delete lib.profilesById[id];normalizeLibrarySchema(lib);
-  next.population=restorePopulation(population);next.characterLibrary=restoreCharacterLibrary(lib,next.population);
+  next.population=population;partitionResidenceKinship(next,edges);
+  next.population=restorePopulation(next.population);next.characterLibrary=restoreCharacterLibrary(lib,next.population);
   for(const [key,path] of rows){
    const value=expectedRows[key];if(value===null)continue;
    // Native loaders omit empty optional personal stores. Recreate only the

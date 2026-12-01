@@ -3,7 +3,7 @@
  * future CAS residents, NOT activation in ticks, UI, work or economy.
  * Invalid/future data fails closed: never substitute an empty population.
  */
-import {createResidentMembership} from './resident-membership.js';
+import {createResidentMembership,createPopulationMembership} from './resident-membership.js';
 import {validAdditionalAction} from './resident-activity-runtime.js';
 import {PROFILE_RULES,validateSelection,validatePreferences} from './trait-catalog.js';
 
@@ -225,4 +225,43 @@ export function captureDormantLife(root,id){
     appearance:copyJson(entry.appearance),aspirationId:rows.aspiration?.definitionId};
   return {...profile,lifeArchive:restoreDormantLife({schema:2,evictedAt:root.minutes,
     actor:copyJson(actor),membership:copyJson(root.population.linksByResident[id]),rows},profile)};
+}
+
+/** Optional root-v1 extension: explicit kinship edges not wholly owned by
+ * the admitted population. Edges have exactly one owner; only validated
+ * former residents (not drafts or graph-only IDs) may be dormant endpoints.
+ * Residence remains absent; the historical family ID is not occupancy.
+ */
+export function restoreDormantKinship(raw,population,library){
+ if(!isRecord(raw)||!exactKeys(raw,['schema','edges'])||raw.schema!==1||
+   !Array.isArray(raw.edges)||!raw.edges.length||raw.edges.length>2048)
+   invalid('dormant kinship schema');
+ const active=['alex','mira',...Object.keys(population?.residentsById||{})];
+ const activeSet=new Set(active),links={...createResidentMembership(active,population?.linksByResident??{},population?.kinship??[]).linksByResident};
+ const dormant=new Set();
+ for(const [id,p] of Object.entries(library?.profilesById||{}))if(p.lifeArchive){
+  dormant.add(id);links[id]={familyId:p.lifeArchive.membership.familyId,dwellingId:null};
+ }
+ for(const edge of raw.edges){
+  if(!exactKeys(edge,['fromId','toId','type'])||
+    !(dormant.has(edge.fromId)||dormant.has(edge.toId))||
+    ![edge.fromId,edge.toId].every(id=>activeSet.has(id)||dormant.has(id)))
+    invalid('dormant kinship endpoint');
+ }
+ // Validate the union, including cross-partition ancestor cycles.
+ try{createPopulationMembership([...active,...dormant],links,[...(population?.kinship??[]),...raw.edges]);}
+ catch(e){invalid('dormant kinship: '+e.message);}
+ return {schema:1,edges:raw.edges.map(e=>({fromId:e.fromId,toId:e.toId,type:e.type}))};
+}
+export function residenceKinshipEdges(root){
+ return [...(root.population?.kinship??[]),...(root.dormantKinship?.edges??[])];
+}
+/** Detached lifecycle command only; repartition without creating or removing
+ * a relation. Loader then validates the complete graph against identities. */
+export function partitionResidenceKinship(root,edges){
+ const active=new Set(['alex','mira',...Object.keys(root.population?.residentsById||{})]),live=[],dormant=[];
+ for(const e of edges)(active.has(e.fromId)&&active.has(e.toId)?live:dormant).push(e);
+ root.population.kinship=live;
+ if(dormant.length)root.dormantKinship={schema:1,edges:dormant};
+ else delete root.dormantKinship;
 }

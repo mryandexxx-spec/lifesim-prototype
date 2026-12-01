@@ -3,7 +3,7 @@
  */
 import {validPersonId} from './social-graph.js';
 import {createPopulationMembership} from './resident-membership.js';
-import {savedPopulationMembership} from './resident-population.js';
+import {savedPopulationMembership,restoreDormantKinship} from './resident-population.js';
 import {characterDirectory} from './character-library.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {RESIDENT_NAMES} from './household.js';
@@ -69,7 +69,8 @@ export function createPopulationDirectory(root){
   rows.push({id,firstName:p.identity.firstName,lastName:p.identity.lastName,
    origin:former?'unknown':'created',source:'library',familyId:former?.familyId??null,dwellingId:null,hasLived:Boolean(former)});
  }
- const result=indexPopulationIdentities(rows,{activeDwellingId,referenceIds:root.socialGraph?.persons??[],kinship:membership.kinship});
+ const dormant=Object.hasOwn(root,'dormantKinship')?restoreDormantKinship(root.dormantKinship,root.population,root.characterLibrary).edges:[];
+ const result=indexPopulationIdentities(rows,{activeDwellingId,referenceIds:root.socialGraph?.persons??[],kinship:[...membership.kinship,...dormant]});
  const active=result.getDwellingResidents(activeDwellingId);
  const simulated=residentIdsForSimulation(root);
  if(active.length!==simulated.length||simulated.some(id=>!active.includes(id)))invalid('legacy active membership mismatch');

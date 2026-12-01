@@ -7,7 +7,7 @@ import {proposeResidentEviction,commitResidentEviction,proposeResidentReadmissio
 import {createPopulationDirectory} from '../src/population-directory.js';
 import {captureDormantLife,restoreDormantLife,dormantOwnerPaths} from '../src/resident-population.js';
 import {createProfile} from '../src/trait-catalog.js';
-import {applySocialEvent} from '../src/social-graph.js';
+import {applySocialEvent,romanceSafety,markAcquainted} from '../src/social-graph.js';
 import {reputationContext} from '../src/reputation.js';
 import {hireCareer} from '../src/career-state.js';
 import {calendarAt} from '../src/calendar-core.js';
@@ -51,13 +51,12 @@ test('quiescent actual move-out preserves exact archived actor, personal rows, s
  const restored=loadHousehold(JSON.parse(bytes));assert.deepEqual(restored.characterLibrary.profilesById[id],arch);
  const frozen=JSON.stringify(restored.characterLibrary);tickHousehold(restored,.25);assert.equal(JSON.stringify(restored.characterLibrary),frozen);
 });
-test('busy, peer queue, explicit kinship and legacy move-out fail without mutation',()=>{
+test('busy, peer queue and legacy move-out fail without mutation',()=>{
  for(const [mutate,reason] of [
   [(r,id)=>{getActor(r,id).action={id:'bed'};},'resident-busy'],
   [(r,id)=>{assert.ok(enqueueAction(r.actionQueues,'alex',{type:'social',actionId:'talk',targetId:id}));},'resident-busy'],
   [(r,id)=>{r.phoneCalls.active={from:'alex',to:id};},'resident-busy'],
-  [(r,id)=>{r.familyPlans={plans:[{participants:['alex',id]}]};},'resident-busy'],
-  [(r,id)=>{r.population.kinship=[{fromId:'alex',toId:id,type:'parent'}];},'kinship-migration-required']
+  [(r,id)=>{r.familyPlans={plans:[{participants:['alex',id]}]};},'resident-busy']
  ]){const [r,id]=fixture();mutate(r,id);const before=JSON.stringify(r);assert.equal(proposeResidentEviction(r,id).reason,reason);assert.equal(JSON.stringify(r),before);}
  const [r]=fixture();assert.equal(proposeResidentEviction(r,'alex').reason,'legacy-migration-required');assert.equal(proposeResidentEviction(r,'unknown').reason,'not-active-resident');
 });
@@ -228,4 +227,43 @@ test('native fresh CAS reader earns initial skill progress without a seeded skil
  const skills=clone(actor.skills),session=clone(actor.activitySession);
  assert.ok(session.awardedMinutes>0);r=loadHousehold(clone(r));
  assert.deepEqual(getActor(r,id).skills,skills);assert.deepEqual(getActor(r,id).activitySession,session);
+});
+
+test('native kinship survives two evictions, reloads and reverse admission without copying edges or changing romance safety',()=>{
+ let [r,a]=fixture();
+ const made=proposeCharacterCreation(r,{identity:{firstName:'Борис',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
+ assert.ok(made.ok,made.reason);const b=made.id,added=proposeResidentAdmission(made.root,b);assert.ok(added.ok,added.reason);r=added.root;
+ const edges=[{fromId:'alex',toId:a,type:'parent'},{fromId:a,toId:b,type:'parent'}];
+ r.population.kinship=clone(edges);r=loadHousehold(clone(r));
+ assert.ok(markAcquainted(r.socialGraph,'alex',b,r.minutes));
+ assert.ok(markAcquainted(r.socialGraph,a,b,r.minutes));
+ assert.equal(romanceSafety(r.socialGraph,'alex',b).allowed,false);
+ const graph=clone(r.socialGraph),before=JSON.stringify(r);
+ const out=proposeResidentEviction(r,a);assert.ok(out.ok,out.reason);assert.equal(JSON.stringify(r),before);
+ assert.deepEqual(out.root.population.kinship,[]);assert.deepEqual(out.root.dormantKinship.edges,edges);
+ assert.equal(createPopulationDirectory(out.root).kinshipBetween(a,b),'parent');
+ assert.equal(createPopulationDirectory(out.root).kinshipBetween(a,'alex'),'child');
+ assert.deepEqual(out.root.socialGraph,graph);
+ const out2=proposeResidentEviction(loadHousehold(JSON.parse(out.serialized)),b);assert.ok(out2.ok,out2.reason);
+ const both=loadHousehold(JSON.parse(out2.serialized));assert.equal(createPopulationDirectory(both).get(a).status,'unhoused');assert.equal(createPopulationDirectory(both).get(b).status,'unhoused');
+ assert.deepEqual(both.dormantKinship.edges,edges);assert.deepEqual(both.socialGraph,graph);
+ const backB=proposeResidentReadmission(both,b);assert.ok(backB.ok,backB.reason);
+ assert.deepEqual(backB.root.dormantKinship.edges,edges);assert.deepEqual(backB.root.population.kinship,[]);
+ const backA=proposeResidentReadmission(loadHousehold(JSON.parse(backB.serialized)),a);assert.ok(backA.ok,backA.reason);
+ const final=loadHousehold(JSON.parse(backA.serialized));assert.deepEqual(final.population.kinship,edges);assert.equal(Object.hasOwn(final,'dormantKinship'),false);
+ assert.deepEqual(final.socialGraph,graph);assert.equal(romanceSafety(final.socialGraph,'alex',b).allowed,false);assert.equal(createPopulationDirectory(final).kinshipBetween(b,a),'child');
+ assert.equal(commitResidentEviction(r,out,()=>false).reason,'storage-failed');assert.equal(JSON.stringify(r),before);
+});
+test('dormant kinship strict load rejects duplicates, active-only edges, graph-only endpoints and cross-partition cycles',()=>{
+ let [r,a]=fixture();r.population.kinship=[{fromId:'alex',toId:a,type:'parent'}];r=loadHousehold(clone(r));
+ const out=proposeResidentEviction(r,a);assert.ok(out.ok,out.reason);const away=out.root;
+ for(const mutate of [
+  x=>x.dormantKinship.edges.push(clone(x.dormantKinship.edges[0])),
+  x=>x.dormantKinship.edges.push({fromId:'alex',toId:'mira',type:'sibling'}),
+  x=>x.dormantKinship.edges.push({fromId:a,toId:'historical_person',type:'parent'}),
+  x=>{x.population.kinship=[{fromId:'mira',toId:'alex',type:'parent'}];x.dormantKinship.edges.push({fromId:a,toId:'mira',type:'parent'});},
+  x=>{x.dormantKinship.edges[0].unexpected=true;}
+ ]){const bad=clone(away);mutate(bad);assert.throws(()=>loadHousehold(bad),/dormant kinship/);}
+ const made=proposeCharacterCreation(away,{identity:{firstName:'Новый',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);assert.ok(made.ok,made.reason);
+ const bad=clone(made.root);bad.dormantKinship.edges.push({fromId:a,toId:made.id,type:'parent'});assert.throws(()=>loadHousehold(bad),/endpoint/);
 });

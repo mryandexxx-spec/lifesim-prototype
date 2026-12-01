@@ -95,6 +95,17 @@ export function reconcileAdditionalSocialGraph(root){
   for(const id of ids.slice(2))setLifeStage(root.socialGraph,id,'adult');
   for(const edge of root.population.kinship||[])
     addFamilyLink(root.socialGraph,edge.fromId,edge.toId,edge.type);
+  // Only actual archived kinship endpoints need a historical graph identity.
+  // Never register the entire dormant catalog or create a live participant.
+  for(const edge of root.dormantKinship?.edges||[]){
+    for(const id of [edge.fromId,edge.toId])if(!ids.includes(id)){
+      registerPerson(root.socialGraph,id);setLifeStage(root.socialGraph,id,'adult');
+    }
+    const exists=root.socialGraph.familyLinks.some(e=>e.kind===edge.type&&
+      (e.from===edge.fromId&&e.to===edge.toId||edge.type==='sibling'&&e.from===edge.toId&&e.to===edge.fromId));
+    if(!exists&&!addFamilyLink(root.socialGraph,edge.fromId,edge.toId,edge.type))
+      throw new Error('Cannot preserve dormant kinship in social graph');
+  }
   root.socialGraph=restoreSocialGraph(root.socialGraph,ids,null,{now:root.minutes,allowed:residentHistoryIds(root)});
 }
 
