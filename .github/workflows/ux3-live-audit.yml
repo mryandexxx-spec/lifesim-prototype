@@ -1,0 +1,53 @@
+name: UX3 live interface audit (diagnostic only)
+on:
+  push:
+    branches: [diagnostic/ux3-01-02-b-20261201]
+    paths:
+      - 'tests/ux3-live-audit.mjs'
+      - '.github/workflows/ux3-live-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ux3-live-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install audit browser
+        run: |
+          npm ci
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Audit live site with isolated synthetic saves
+        env:
+          AUDIT_BASELINE: 7694efee306b8d26ed2e8821a57d5ba3e98fbd01
+        run: node tests/ux3-live-audit.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ux3-audit-${{ matrix.engine }}
+          path: |
+            artifacts/ux3-audit/report.json
+            artifacts/ux3-audit/frames/
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ux3-video-${{ matrix.engine }}
+          path: artifacts/ux3-audit/video/
+          retention-days: 7
+          if-no-files-found: warn
