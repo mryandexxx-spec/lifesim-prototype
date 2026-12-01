@@ -194,6 +194,11 @@ test('explicit move-out cancels real free painting practice, frees easel, preser
  assert.ok(enableArtMarketPilot(r));
  assert.ok(enqueueAction(r.actionQueues,id,{type:'activity',activityId:PAINT_ACTIVITY_ID,contentId:PAINT_CONTENT_IDS[0],targetInstanceId:bought.instanceId,paintMode:'practice',paintExpectedPrice:0}));
  tickHousehold(r,.1);const actor=getActor(r,id);assert.equal(actor.action?.id,'paint');assert.equal(furnitureAvailable(r,'paint','alex',bought.instanceId),false);
+ // Admission/walking does not allocate skill progress. Reach the real easel
+ // and accrue a verified partial practice interval before testing retention.
+ for(let i=0;i<200&&actor.action?.phase==='walking';i++)tickHousehold(r,.25);
+ assert.equal(actor.action?.phase,'using');tickHousehold(r,5);
+ assert.equal(actor.action?.id,'paint');assert.ok(actor.skills?.xpById?.painting>0,'real partial practice earned XP');
  const before=JSON.stringify(r),skills=clone(actor.skills),works=clone(actor.createdWorks??[]),money=r.shop.credits,finance=clone(r.financialHistory);
  const p=proposeResidentEviction(r,id,{cancelPending:true});assert.ok(p.ok,p.reason);assert.equal(JSON.stringify(r),before);
  assert.equal(p.cancelled.action,'paint');const archived=p.root.characterLibrary.profilesById[id].lifeArchive.actor;
