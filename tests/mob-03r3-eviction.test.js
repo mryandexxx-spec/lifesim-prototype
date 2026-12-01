@@ -785,3 +785,86 @@ test('R4 market activation refuses an existing CAS painting command instead of b
  const before=JSON.stringify(r);assert.equal(enableArtMarketPilot(r),false);assert.equal(JSON.stringify(r),before);
  r.actionQueues.byResident[id]=[];assert.equal(enableArtMarketPilot(r),true);
 });
+
+
+import {createIndependentSoloHousehold} from '../src/resident-registry.js';
+import {tickIndependentSoloHousehold} from '../src/resident-activity-runtime.js';
+import {newActionQueues} from '../src/action-queue.js';
+import {furnitureActionApproach} from '../src/furniture-catalog.js';
+function independentSoloFixture(n,legacy=false){
+ // Actual admitted actor snapshots, readdressed in an explicit qualification
+ // fixture. This is not a production move-out/admission or save migration.
+ const [r,id]=fixture(),source=detachLoadedV1Household(r),template=source.people[id];
+ source.autonomyEnabled=false;source.clock.paused=false;
+ source.people={};source.linksByResident={};source.kinship=[];source.nextResidentSerial=100;
+ const points=[];
+ for(let z=6;z<=12;z+=1)for(let x=14;x<=20;x+=1){
+  const p={x,z};
+  if(isWalkable(x,z,r.world)&&points.every(q=>Math.hypot(p.x-q.x,p.z-q.z)>1.5))points.push(p);
+ }
+ assert.ok(points.length>=n+1,'physical test start points');
+ const ids=Array.from({length:n},(_,i)=>legacy&&i===0?'mira':'resident_'+(10+i));
+ const legacyTemplate=detachLoadedV1Household(r).people.mira;
+ for(let i=0;i<n;i++){
+  const who=ids[i],row=clone(who==='mira'?legacyTemplate:template);
+  row.id=who;row.actor.action=null;row.actor.activitySession=null;
+  row.actor.position=points[i];row.actor.autonomy.enabled=false;
+  row.actor.needs.hygiene=30;
+  source.people[who]=row;source.linksByResident[who]={familyId:'family_'+i,dwellingId:'dwelling_1'};
+ }
+ const remote=clone(template);remote.id='resident_90';remote.actor.action=null;
+ remote.actor.activitySession=null;remote.actor.position=points[n];
+ source.people[remote.id]=remote;source.linksByResident[remote.id]={familyId:'family_remote',dwellingId:'dwelling_remote'};
+ source.activeDwellingId='dwelling_1';source.selectedId=ids[0];source.shared.actionQueues=newActionQueues(ids);
+ return {source,ids};
+}
+test('R4 executable independent solo household: one to four CAS residents, single clock, native FIFO/A* and no remote ticks',()=>{
+ for(let n=1;n<=4;n++){
+  const {source,ids}=independentSoloFixture(n),original=JSON.stringify(source),root=createIndependentSoloHousehold(source);
+  const remote=JSON.stringify(getActor(root,'resident_90')),at=root.minutes;
+  assert.deepEqual(activeResidenceIds(root),ids);assert.equal(getActor(root,'alex'),null);assert.equal(getActor(root,'mira'),null);
+  assert.ok(!Object.hasOwn(root,'needs')&&!Object.hasOwn(root,'otherSim')&&!Object.hasOwn(root,'population'));
+  const hunger=ids.map(id=>getActor(root,id).needs.hunger),a=getActor(root,ids[0]),start={...a.position};
+  const goal=[.4,-.4,.8,-.8,1,-1].flatMap(d=>[{x:start.x+d,z:start.z},{x:start.x,z:start.z+d}]).find(p=>
+   isWalkable(p.x,p.z,root.world)&&isClearLine(start,p,root.world)&&findPath(start,p,root.world)&&residentCollisionFree(root,ids[0],p));
+  assert.ok(goal,'reachable independent move destination');assert.ok(enqueueAction(root.actionQueues,ids[0],{type:'move',...goal}));
+  assert.equal(tickIndependentSoloHousehold(root,1),true);assert.equal(root.minutes,at+1);
+  assert.equal(a.action?.id,'move');assert.deepEqual(a.position,start);
+  for(let i=0;i<n;i++){
+   const actor=getActor(root,ids[i]);assert.equal(actor.minutes,at+1);
+   assert.ok(actor.needs.hunger<hunger[i]);assert.equal(actor.needs.hunger,getActor(root,ids[0]).needs.hunger);
+  }
+  for(let i=0;i<60&&a.action;i++)tickIndependentSoloHousehold(root,1);
+  assert.equal(a.action,null);assert.ok(Math.hypot(a.position.x-goal.x,a.position.z-goal.z)<.07);
+  assert.equal(JSON.stringify(getActor(root,'resident_90')),remote);assert.equal(JSON.stringify(source),original);
+  assert.throws(()=>loadHousehold(clone(root)),/Unsupported detached/);
+  const before=JSON.stringify(root);assert.throws(()=>tickHousehold(root,1),/Unsupported detached/);assert.equal(JSON.stringify(root),before);
+  root.paused=true;const paused=JSON.stringify(root);assert.equal(tickIndependentSoloHousehold(root,1),false);assert.equal(JSON.stringify(root),paused);
+ }
+});
+test('R4 the same independent executor serves a former legacy identity through real manual care, not root alias',()=>{
+ const {source,ids}=independentSoloFixture(1,true),id=ids[0],root=createIndependentSoloHousehold(source),a=getActor(root,id);
+ assert.equal(id,'mira');assert.equal(getActor(root,'alex'),null);
+ const point=furnitureActionApproach(root.world,'shower');assert.ok(point);
+ // Arrange a physically arrived actor at the real approach; normal queue,
+ // reservation, native arrival and completion remain authoritative.
+ a.position={...point};a.needs.hygiene=20;
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'object',actionId:'shower'}));
+ tickIndependentSoloHousehold(root,.1);assert.equal(a.action?.id,'shower');
+ for(let i=0;i<100&&a.action;i++)tickIndependentSoloHousehold(root,1);
+ assert.equal(a.action,null);assert.ok(a.needs.hygiene>40);
+ assert.equal(a.minutes,root.minutes);assert.ok(!Object.hasOwn(root,'needs'));
+});
+test('R4 independent runtime fails closed on unsupported state and cannot silently become a v1 save',()=>{
+ const {source,ids}=independentSoloFixture(1);
+ const bad=clone(source);bad.autonomyEnabled=true;
+ assert.throws(()=>createIndependentSoloHousehold(bad),/solo qualification/);
+ const nonempty=clone(source);assert.ok(enqueueAction(nonempty.shared.actionQueues,ids[0],{type:'move',x:0,z:0}));
+ assert.throws(()=>createIndependentSoloHousehold(nonempty),/solo qualification/);
+ const root=createIndependentSoloHousehold(source);
+ assert.ok(enqueueAction(root.actionQueues,ids[0],{type:'object',actionId:'tv'}));
+ const before=JSON.stringify(root);assert.throws(()=>tickIndependentSoloHousehold(root,1),/Unsupported independent/);
+ assert.equal(JSON.stringify(root),before);
+ assert.throws(()=>tickIndependentSoloHousehold(clone(root),1),/Expected independent/);
+ assert.equal(getActor(clone(root),'alex'),null);
+});

@@ -10,10 +10,15 @@ import {createResidentMembership,createPopulationMembership,MAX_HOUSE_RESIDENTS,
 export const LEGACY_RESIDENT_IDS=Object.freeze(['alex','mira']);
 export {MAX_HOUSE_RESIDENTS};
 const isRecord=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+/** In-memory qualification format; never a persisted household. */
+export const INDEPENDENT_SOLO_KIND='independent-solo-household-candidate';
+const independentRoots=new WeakSet();
+export const isIndependentSoloHousehold=root=>isRecord(root)&&independentRoots.has(root);
+const isCandidateFormat=root=>root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND;
 
 /** No fallback: unrecognized IDs are not aliases for Alex. */
 export function strictLegacyActor(root,id){
-  if(!isRecord(root))return null;
+  if(!isRecord(root)||isCandidateFormat(root))return null;
   if(id==='alex')return root;
   if(id==='mira')return isRecord(root.otherSim)?root.otherSim:null;
   return null;
@@ -62,26 +67,35 @@ export function createResidentDirectory(root,proposed=[]){
  */
 const EXTRA_ID=/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/;
 export function savedResidentActor(root,id){
+ if(isIndependentSoloHousehold(root))return Object.hasOwn(root.people,id)?root.people[id].actor:null;
+ if(isCandidateFormat(root))return null;
  const legacy=strictLegacyActor(root,id);if(legacy)return legacy;
  if(!EXTRA_ID.test(id)||!Object.hasOwn(root?.population?.residentsById||{},id))return null;
  const entry=root.population.residentsById[id];
  return entry?.id===id&&entry.actor?.version===1?entry.actor:null;
 }
 export function residentStorageIdentity(root,id){
+ if(isIndependentSoloHousehold(root))return Object.hasOwn(root.people,id)?root.people[id].identity:null;
+ if(isCandidateFormat(root))return null;
  if(id==='alex'||id==='mira')return savedResidentActor(root,id)?{firstName:id==='alex'?'Алекс':'Мира',lastName:'',lifeStage:'adult'}:null;
  if(!savedResidentActor(root,id))return null;
  return root.population.residentsById[id].identity??null;
 }
 export function currentResidenceId(root){
+ if(isIndependentSoloHousehold(root))return root.activeDwellingId;
+ if(isCandidateFormat(root))return null;
  return root?.population?.linksByResident?.alex?.dwellingId??DEFAULT_DWELLING_ID;
 }
 export function admittedResidentIds(root){
+ if(isIndependentSoloHousehold(root))return Object.keys(root.people);
+ if(isCandidateFormat(root))return [];
  const extras=Object.keys(root?.population?.residentsById||{}).filter(id=>EXTRA_ID.test(id)&&savedResidentActor(root,id)).sort((a,b)=>Number(a.slice(9))-Number(b.slice(9)));
  // Compatibility transport: these two slots remain active in v1.
  return [...LEGACY_RESIDENT_IDS,...extras];
 }
 export function activeResidenceIds(root){
  const dwelling=currentResidenceId(root);
+ if(isIndependentSoloHousehold(root))return admittedResidentIds(root).filter(id=>root.linksByResident[id].dwellingId===dwelling);
  return admittedResidentIds(root).filter(id=>LEGACY_RESIDENT_IDS.includes(id)||root.population.linksByResident?.[id]?.dwellingId===dwelling);
 }
 export function activeAdditionalIds(root){return activeResidenceIds(root).filter(id=>!LEGACY_RESIDENT_IDS.includes(id));}
@@ -273,5 +287,35 @@ export function reassembleLoadedV1Household(candidate){
   if(extras.some(id=>!own(linksByResident,id)))invalidOwner('v1 extra membership');
   root.population={schema:1,nextResidentSerial:transport.populationNextSerial,residentsById,linksByResident,kinship:copy(candidate.kinship)};
  }
+ return root;
+}
+
+/** First executable R4 seam: independent actors, one shared clock, no
+ * compatibility actor occupying the root. Only a quiescent, explicitly scoped
+ * manual-solo qualification is admitted. No production transport, social,
+ * career, economy-clock or full household migration is implied. */
+export function createIndependentSoloHousehold(candidate){
+ const index=createDetachedHouseholdIndex(candidate),shared=candidate.shared,q=shared.actionQueues;
+ if(candidate.autonomyEnabled||!isRecord(shared.world)||!isRecord(q)||q.schema!==1||
+    !Number.isSafeInteger(q.nextSeq)||q.nextSeq<1||q.nextSeq>1000000000||
+    !exactKeys(q.byResident,index.activeIds)||!exactKeys(q.blockedByResident,index.activeIds)||
+    [...Object.values(q.byResident),...Object.values(q.blockedByResident)].some(row=>!Array.isArray(row)||row.length)||
+    shared.socialAction||shared.additionalSocial||shared.phoneCalls?.active||
+    index.activeIds.some(id=>index.getActor(id).action||index.getActor(id).activitySession||
+      shared.careerSystem?.byResident?.[id]?.currentShift))
+  invalidOwner('solo qualification requires quiescent actors, disabled autonomy and exact empty local queues');
+ const detached=copy(candidate),{minutes,speed,paused}=detached.clock;
+ const people=Object.fromEntries(index.ids.map(id=>{
+  const row=detached.people[id];
+  return [id,Object.freeze({...row,identity:Object.freeze(row.identity),
+   actor:{...detached.clock,...row.actor}})];
+ }));
+ // Membership is fixed for this qualification; no lifecycle mutation in a
+ // runtime witness. The real queue and personal actors remain mutable.
+ const links=Object.freeze(Object.fromEntries(index.ids.map(id=>[id,Object.freeze(detached.linksByResident[id])])));
+ const root={...detached.shared,kind:INDEPENDENT_SOLO_KIND,minutes,speed,paused,
+  autonomy:{enabled:false},selectedSim:index.selectedId,activeDwellingId:index.activeDwellingId,
+  people:Object.freeze(people),linksByResident:links};
+ independentRoots.add(root);
  return root;
 }

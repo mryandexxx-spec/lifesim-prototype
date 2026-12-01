@@ -1,4 +1,4 @@
-import {savedResidentActor,activeResidenceIds,activeAdditionalIds} from './resident-registry.js';
+import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
@@ -133,7 +133,7 @@ function interruptAdditionalAction(root,id,actor,reason){
  * and other residents, the single wallet and save-v1 remain untouched.
  */
 export function cancelAdditionalResidentAction(root,id){
-  if(!activeAdditionalIds(root).includes(id))return false;
+  if(!nativeSoloIds(root).includes(id))return false;
   const actor=savedAdditionalActor(root,id);
   if(!actor?.action)return false;
   if(actor.action.id==='swim')return requestPoolExit(root,id,'player');
@@ -190,7 +190,11 @@ function additionalHeadBlockReason(root,id,command){
 }
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 export function residentIdsForSimulation(root){return activeResidenceIds(root);}
-export function savedAdditionalActor(root,id){return extraPattern.test(id)?savedResidentActor(root,id):null;}
+// v1 still delegates only the additional actors. Independent qualification
+// uses the very same native executor for every admitted local identity.
+const nativeSoloIds=root=>isIndependentSoloHousehold(root)?activeResidenceIds(root):activeAdditionalIds(root);
+const hasSoloRuntime=root=>isIndependentSoloHousehold(root)||Boolean(root?.population);
+export function savedAdditionalActor(root,id){return isIndependentSoloHousehold(root)||extraPattern.test(id)?savedResidentActor(root,id):null;}
 const actors=root=>residentIdsForSimulation(root).map(id=>[
   id,savedResidentActor(root,id)
 ]).filter(([,actor])=>actor?.position);
@@ -217,7 +221,7 @@ export function residentCollisionFree(root,id,point){
 export function residentSegmentClear(root,id,from,to,{additionalOnly=false}={}){
   if(!Number.isFinite(from?.x)||!Number.isFinite(to?.x))return false;
   return others(root,id).every(([other,actor])=>{
-    if(additionalOnly&&!extraPattern.test(other))return true;
+    if(additionalOnly&&!isIndependentSoloHousehold(root)&&!extraPattern.test(other))return true;
     return !peerPresent(root,other)||segmentDistance(actor.position,from,to)>=gap;
   });
 }
@@ -228,7 +232,7 @@ export function addressedReservesFurniture(root,instanceId){
 }
 export function extraReservesFurniture(root,itemId,instanceId){
   if(addressedReservesFurniture(root,instanceId))return true;
-  for(const id of activeAdditionalIds(root)){
+  for(const id of nativeSoloIds(root)){
     const a=savedAdditionalActor(root,id)?.action;
     if(!a)continue;
     if(['fridge','cook','dining'].includes(itemId)&&a.id==='fridge')return true;
@@ -601,6 +605,7 @@ function advanceMusic(root,id,actor,minutes){
     {authorized:true,resourceAvailable:true,paused:root.paused}).session;
 }
 function prepareCommand(root,id,command,{automatic=false}={}){
+  if(isIndependentSoloHousehold(root)&&(automatic||!independentSoloCommand(command)))return null;
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
   if(command.type==='pool')return !automatic&&canBeginPoolSwim(root,id,command)?{id:'swim',request:command}:null;
@@ -713,8 +718,8 @@ function startPlannedObject(root,id,plan,automatic){
   return true;
 }
 export function dispatchAdditionalResidentQueues(root){
-  if(!root?.population||root.paused||!root.actionQueues)return [];
-  const ids=new Set(activeAdditionalIds(root));
+  if(!hasSoloRuntime(root)||root.paused||!root.actionQueues)return [];
+  const ids=new Set(nativeSoloIds(root));
   const prepared=new Map();
   return dispatchActionQueues(root.actionQueues,{
     canStart(id,command){
@@ -812,8 +817,8 @@ export function advanceExtraPosition(root,id,actor,goal,minutes){
  * changing their IDs, identities, budgets or clock. No new resident is created.
  */
 export function prepareAdditionalResidents(root){
-  if(!root?.population)return;
-  const ids=activeAdditionalIds(root);
+  if(!hasSoloRuntime(root))return;
+  const ids=nativeSoloIds(root);
   for(const id of ids){
     const actor=savedAdditionalActor(root,id);
     actor.minutes=root.minutes;
@@ -880,14 +885,14 @@ export function prepareAdditionalResidents(root){
 function additionalAutonomyBlock(root,id){
   if(!root?.autonomy?.enabled)return 'disabled';
   if(root.paused)return 'paused';
-  if(!root.actionQueues||!root.population)return 'missing-household';
+  if(!root.actionQueues||!hasSoloRuntime(root))return 'missing-household';
   if(root.socialAction||root.phoneCalls?.active||
     [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))
     return 'social-or-phone-busy';
   if(queueHeads(root.actionQueues).some(({command})=>
     ['social','branch','conversation'].includes(command.type)&&command.targetId===id))
     return 'incoming-social-command';
-  if(!activeAdditionalIds(root).includes(id))return 'outside-household';
+  if(!nativeSoloIds(root).includes(id))return 'outside-household';
   if(['departing','waiting','working','returning'].includes(
     root.careerSystem?.byResident?.[id]?.currentShift?.phase))return 'working';
   if(pendingActions(root.actionQueues,id).length)return 'manual-fifo';
@@ -1151,12 +1156,12 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
  * neither own nor settle household career, social, finance or inventory.
  */
 export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null,familyMealSamples=null){
-  if(!root?.population||root.paused||!Number.isFinite(minutes)||minutes<=0)return;
+  if(!hasSoloRuntime(root)||root.paused||!Number.isFinite(minutes)||minutes<=0)return;
   if(!preparedRoots.has(root)){
     prepareAdditionalResidents(root);
     preparedRoots.add(root);
   }
-  for(const id of activeAdditionalIds(root)){
+  for(const id of nativeSoloIds(root)){
     const actor=savedAdditionalActor(root,id);
     actor.minutes=root.minutes-minutes;
     actor.paused=false;actor.speed=root.speed;
@@ -1370,6 +1375,37 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
   // Dispatch manual heads before considering a new autonomous action.
   // Both paths recheck reservation/physical A* access at actual start.
   dispatchAdditionalResidentQueues(root);
-  for(const id of activeAdditionalIds(root))
+  for(const id of nativeSoloIds(root))
     startAdditionalResidentAutonomy(root,id,mealSequence,optionalOrder);
+}
+
+/** The first native independent-household execution slice is deliberately
+ * limited to manual movement and ordinary physical self-care. The remaining
+ * household-wide settlement passes are not yet qualified on this format. */
+const INDEPENDENT_SOLO_ACTIONS=new Set(['bed','fridge','shower','toilet']);
+function independentSoloCommand(command){
+ return command?.type==='move'||command?.type==='object'&&
+  INDEPENDENT_SOLO_ACTIONS.has(command.actionId)&&command.showerSinging!==true;
+}
+export function tickIndependentSoloHousehold(root,minutes){
+ if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
+ if(root.paused||!Number.isFinite(minutes)||minutes<=0)return false;
+ const ids=nativeSoloIds(root),q=root.actionQueues;
+ if(root.autonomy.enabled||root.socialAction||root.additionalSocial||root.phoneCalls?.active||
+    !ids.length||ids.length>4||!ids.includes(root.selectedSim)||
+    !Number.isFinite(root.minutes)||root.minutes+minutes>10000000||
+    !q||Object.keys(q.byResident||{}).length!==ids.length||
+    Object.keys(q.blockedByResident||{}).length!==ids.length||
+    ids.some(id=>{
+     const a=savedAdditionalActor(root,id),action=a?.action;
+     return !a||!Array.isArray(q.byResident[id])||!Array.isArray(q.blockedByResident[id])||
+       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(cmd))||
+       root.careerSystem?.byResident?.[id]?.currentShift||
+       (action&&(action.automatic||action.id!=='move'&&!INDEPENDENT_SOLO_ACTIONS.has(action.id)));
+    }))throw new Error('Unsupported independent solo qualification state');
+ // Shared clock is not a resident's personal state. The original native
+ // executor advances each local actor once from this interval's start.
+ root.minutes+=minutes;
+ tickAdditionalResidents(root,minutes);
+ return true;
 }

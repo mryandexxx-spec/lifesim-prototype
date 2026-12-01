@@ -40,7 +40,7 @@ import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
 import {restorePoolAutoRoutine,considerAutonomousPool,recordAutonomousPoolStart} from './pool-autonomy.js';
-import {savedResidentActor,DETACHED_HOUSEHOLD_KIND} from './resident-registry.js';
+import {savedResidentActor,DETACHED_HOUSEHOLD_KIND,INDEPENDENT_SOLO_KIND} from './resident-registry.js';
 import {restorePopulation,restoreDormantKinship} from './resident-population.js';
 import {restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
 import {validateRetiredRomance,setHistoryOnlyPeople} from './romance.js';
@@ -175,7 +175,7 @@ export function newHousehold(suggestedDate=DEFAULT_CIVIL_DATE) {
 export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
   // The detached R4 format is not yet a production save. Never fall through
   // to a new household and accidentally overwrite an unsupported migration.
-  if(raw?.kind===DETACHED_HOUSEHOLD_KIND)throw new Error('Unsupported detached household runtime');
+  if(raw?.kind===DETACHED_HOUSEHOLD_KIND||raw?.kind===INDEPENDENT_SOLO_KIND)throw new Error('Unsupported detached household runtime');
   if (!raw || raw.version!==1) return newHousehold(suggestedDate);
   // Validate optional population BEFORE any legacy restoration. A damaged
   // extension is an error, never a silently truncated two-person save.
@@ -1049,6 +1049,8 @@ function advancePainting(root,id,minutes){
 /** A single time step, applied to both actors without doubling the household clock. */
 // Optional ephemeral receipt sink for the scene; never serialized or used to admit an action.
 export function tickHousehold(root,minutes,automaticMealReceipts=null) {
+  if(root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND)
+    throw new Error('Unsupported detached household runtime');
   // A paused or invalid tick must be completely side-effect free, including Mira's fields.
   if (root.paused || dialogueNeedsDecision(root) || !Number.isFinite(minutes) || minutes<=0) return;
   const biographySkills=biographySkillBefore(root,HOBBY_SKILLS,currentSkillLevel);
