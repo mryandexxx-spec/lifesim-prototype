@@ -61,6 +61,7 @@ import {newSkillProgress,restoreSkillProgress,scaleSkillXP,creditActivityPractic
 import {chooseReadingSeat,readingSeatId,readingStage,readingRouteId,beginReadingJourney,
   arriveReadingJourney,advanceReadingJourney,validReadingJourneyAction} from './reading-journey.js';
 import {BED_SLOT_IDS,BED_SLOTS,validBedSlot} from './bed-layout.js';
+import {BED_ENTER_SECONDS} from './bed-transition.js';
 import {furniturePoint} from './furniture-transform.js';
 import {dispatchActionQueues,pendingActions,queueHeads,parkQueuedHead,
   parkInterruptedAction} from './action-queue.js';
@@ -218,24 +219,36 @@ const segmentDistance=(p,a,b)=>{
     ((p.x-a.x)*dx+(p.z-a.z)*dz)/scale));
   return distance(p,{x:a.x+dx*t,z:a.z+dz*t});
 };
-const peerPresent=(root,id)=>!['working','waiting'].includes(
-  root?.careerSystem?.byResident?.[id]?.currentShift?.phase);
+// A configured resident's native position deliberately remains at the side
+// approach while the renderer places the fully reclined body on the mattress.
+// It must no longer act as a standing collision disc in the corridor. Only a
+// valid, fully entered bed action qualifies; walking/entry and wake still block.
+function casSleeperInsideBed(root,id,actor){
+  const a=actor?.action;
+  if(!extraPattern.test(id)||a?.id!=='bed'||a.phase!=='using'||
+    !Number.isFinite(a.elapsed)||a.elapsed<BED_ENTER_SECONDS||!validBedSlot(a.bedSlot)||
+    typeof a.targetInstanceId!=='string')return false;
+  const goal=furniturePoint(root.world,'bed',BED_SLOTS[a.bedSlot].approach,a.targetInstanceId);
+  return !!goal&&distance(actor.position,goal)<=.4;
+}
+const peerPresent=(root,id,actor=savedResidentActor(root,id))=>!['working','waiting'].includes(
+  root?.careerSystem?.byResident?.[id]?.currentShift?.phase)&&!casSleeperInsideBed(root,id,actor);
 function snapshotPeerClear(root,id){
-  const positions=others(root,id).filter(([other])=>peerPresent(root,other))
+  const positions=others(root,id).filter(([other,actor])=>peerPresent(root,other,actor))
     .map(([,actor])=>({...actor.position}));
   return (from,to)=>positions.every(p=>segmentDistance(p,from,to)>=gap);
 }
 export function residentCollisionFree(root,id,point){
   if(!Number.isFinite(point?.x)||!Number.isFinite(point?.z))return false;
   return others(root,id).every(([other,actor])=>{
-    return !peerPresent(root,other)||distance(actor.position,point)>=gap;
+    return !peerPresent(root,other,actor)||distance(actor.position,point)>=gap;
   });
 }
 export function residentSegmentClear(root,id,from,to,{additionalOnly=false}={}){
   if(!Number.isFinite(from?.x)||!Number.isFinite(to?.x))return false;
   return others(root,id).every(([other,actor])=>{
     if(additionalOnly&&!isIndependentSoloHousehold(root)&&!extraPattern.test(other))return true;
-    return !peerPresent(root,other)||segmentDistance(actor.position,from,to)>=gap;
+    return !peerPresent(root,other,actor)||segmentDistance(actor.position,from,to)>=gap;
   });
 }
 /** A legacy action cannot steal an additional resident's occupied resource. */
@@ -845,7 +858,7 @@ export function prepareAdditionalResidents(root){
       else {actor.action=null;actor.event='Ждёт указаний';}
     }
     if(!isWalkable(actor.position.x,actor.position.z,root.world)||
-      !residentCollisionFree(root,id,actor.position)){
+      (!casSleeperInsideBed(root,id,actor)&&!residentCollisionFree(root,id,actor.position))){
       const start=nearestWalkable(actor.position,root.world);
       const candidates=[start];
       for(let radius=.55;radius<=2.75;radius+=.55){

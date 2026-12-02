@@ -170,12 +170,16 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   x=loadHousehold(copy(care.bed));b=getActor(x,speaker);
   const female=getActor(x,dancer),bedId=female.action.targetInstanceId;
   b.needs.energy=15;
+  care.bedBeforePair=copy(x);
+  const secondStart={...b.position};
   check(enqueueAction(x.actionQueues,speaker,{type:'object',actionId:'bed',targetInstanceId:bedId}),'second bed queue');
   tickHousehold(x,.1);
   check(b.action?.id==='bed'&&b.action.bedSlot!==female.action.bedSlot,'distinct native bed reservations');
   const secondGoal=furniturePoint(x.world,'bed',BED_SLOTS[b.action.bedSlot].approach,bedId);
-  check(secondGoal,'second bed approach');b.position={x:secondGoal.x,z:secondGoal.z};
-  for(let i=0;i<150;i++){tickHousehold(x,.1);if(b.action?.phase==='using'&&b.action.elapsed>=12)break;}
+  check(secondGoal,'second bed approach');
+  let walked=false;
+  for(let i=0;i<360;i++){tickHousehold(x,.3);walked ||= Math.hypot(b.position.x-secondStart.x,b.position.z-secondStart.z)>.1;if(b.action?.phase==='using'&&b.action.elapsed>=12)break;}
+  check(walked&&b.action?.phase==='using'&&Math.hypot(b.position.x-secondGoal.x,b.position.z-secondGoal.z)<.065,'second resident must walk to bed without teleport: '+JSON.stringify({position:b.position,goal:secondGoal,action:b.action,event:b.event}));
   check([dancer,speaker].every(id=>a5WorldMotion(x,id,getActor(x,id))?.care?.sleeping),'both real sleep phases');
   care.bedPair=copy(x);
   // Paused real native mid-recline fixture: both slots already reserved.

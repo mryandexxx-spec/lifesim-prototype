@@ -11423,8 +11423,11 @@ function boot() {
             ?bedStates[id].progress:0),...residentCasSceneIds(game).map(id=>{const care=casCareFrames.get(id);return care?.kind==='bed'&&care.targetId===item.instanceId&&care.slot===slot?care.progress:0;}));
         const quilt=bedBeddingPose(progress),bx=BED_SLOTS[slot].x,unfold=Math.max(0,quilt.depth-.45);
         const casId=unfold>0&&residentCasSceneIds(game).find(id=>{const c=casCareFrames.get(id);return c?.kind==='bed'&&c.targetId===item.instanceId&&c.slot===slot;});
-        const points=casId?a5World?.sleepCoverPoints(casId,node):null;
-        const adaptive=meshyFurniture.setCasBedCover(node,slot,unfold,points);
+        const casCare=casId?casCareFrames.get(casId):null;
+        const quiltSample=casCare?{id:casId,progress:casCare.progress,sleepSeconds:casCare.sleepSeconds,
+          exiting:!!casCare.exiting,paused:game.paused,now:performance.now()}:null;
+        const adaptive=meshyFurniture.setCasBedCover(node,slot,unfold,
+          casId&&a5World?()=>a5World.sleepCoverPoints(casId,node):null,quiltSample);
         const body=item.instanceId==='home-bed-1'
           ?quilts[slot].body:node.findByName('duvet '+slot);
         const trim=item.instanceId==='home-bed-1'
