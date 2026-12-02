@@ -193,6 +193,12 @@ function matchingSession(root,p,s){
   canMatchActivity(p,s)&&same(p.participants,[s.initiator,s.partner])&&current(root,p)&&
   p.changedAt>=p.start&&p.changedAt<=root.minutes);
 }
+/** Saved session references must point to the exact running plan, not just a valid ID. */
+export function savedFamilySocialBindingValid(root,s){
+ if(!s?.familyPlan)return true;
+ const ref=s.familyPlan;
+ return Object.keys(ref).length===2&&Boolean(root.familyPlans?.plans.some(p=>matchingSession(root,p,s)));
+}
 export function bindFamilySocialSession(root,s){
  if(!s||s.phase!=='using'||s.familyPlan||!root.familyPlans)return false;
  const activity=sessionActivity(s),ids=[s.initiator,s.partner];

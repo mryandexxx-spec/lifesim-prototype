@@ -18,7 +18,7 @@ import {bookCareerTimeOff} from '../src/career-timeoff.js';
 import {taskPeriod} from '../src/recurring-tasks.js';
 import {enqueueAction,parkQueuedHead} from '../src/action-queue.js';
 import {startPhoneCall} from '../src/phone-calls.js';
-import {queueAddressedSocial} from '../src/resident-social-runtime.js';
+import {queueAddressedSocial,startFamilyAddressedSocial} from '../src/resident-social-runtime.js';
 import {proposeFamilyPlan,respondFamilyPlan} from '../src/family-plans.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
 import {setHouseholdAutonomy,furnitureAvailable,enableArtMarketPilot} from '../src/household.js';
@@ -1815,4 +1815,125 @@ test('R4 bound backup preview, import and reset use strict same-source transacti
  assert.equal(session.root.autonomy.enabled,beforeRoot.autonomy.enabled);
  assert.equal(data.get('v1'),raw);
  assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),snapshotIndependentHousehold(session.root));
+});
+
+
+test('R4 additive old v1 migration supplies only explicit absent domains, retains source bytes and rejects changed or unknown fields',()=>{
+ const {raw}=canonicalCheckpointFixture(),old=JSON.parse(raw);
+ for(const key of ['notificationHistory','poolAutoRoutine','gardenMilestones','recruitmentSystem'])delete old[key];
+ const legacy=JSON.stringify(old),prepared=prepareIndependentCheckpointMigration(legacy);
+ assert.ok(prepared.ok,prepared.reason);
+ const data=new Map([['v1',legacy]]),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const session=openIndependentStorageSession(storage,'v1','candidate');assert.equal(session.status,'ready',session.reason);
+ assert.ok(session.write().ok);assert.equal(data.get('v1'),legacy);
+ assert.equal(session.root.shop.credits,old.shop.credits);
+ assert.deepEqual(getActor(session.root,'alex').needs,old.needs);
+ assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','candidate').root),snapshotIndependentHousehold(session.root));
+ for(const mutate of [x=>{x.needs.hunger=200},x=>{x.unknownSavedField={important:1}},x=>{delete x.otherSim},x=>{x.poolAutoRoutine={schema:99}}]){
+  const bad=clone(JSON.parse(raw));mutate(bad);
+  assert.equal(prepareIndependentCheckpointMigration(JSON.stringify(bad)).ok,false);
+ }
+});
+test('R4 migration reads an actual legacy active shift with the same employment, settlement watermark and source bytes',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);r.paused=false;
+ r.careerSystem=hireCareer(r.careerSystem,id,'city-services',Math.floor(r.minutes));
+ r=loadHousehold(clone(r));
+ for(let i=0;i<2000&&residentWorkPhase(r,id)!=='working';i++)tickHousehold(r,1);
+ assert.equal(residentWorkPhase(r,id),'working');
+ r=loadHousehold(clone(r));
+ const raw=JSON.stringify(r),shift=clone(r.careerSystem.byResident[id].currentShift);
+ const prepared=prepareIndependentCheckpointMigration(raw);assert.ok(prepared.ok,prepared.reason);
+ assert.deepEqual(prepared.root.careerSystem.byResident[id].currentShift,shift);
+ assert.deepEqual(prepared.root.financialHistory,r.financialHistory);
+ assert.deepEqual(getActor(prepared.root,id).needs,getActor(r,id).needs);
+ for(let i=0;i<800&&prepared.root.careerSystem.byResident[id].currentShift;i++)advanceHouseholdRuntime(prepared.root,1);
+ assert.equal(prepared.root.careerSystem.byResident[id].lastShift.id,shift.id);
+ assert.equal(prepared.root.careerSystem.settlementIds.filter(x=>x===shift.id).length,1);
+ assert.equal(prepared.root.financialHistory.entries.filter(e=>e.id==='salary:'+shift.id).length,1);
+ assert.equal(JSON.stringify(r),raw);
+});
+test('R4 native automatic family social checkpoint retains authorized intent, binds existing plan and rejects forged plan or replay',()=>{
+ const {root,id}=canonicalCheckpointFixture();
+ assert.ok(setIndependentHouseholdControls(root,{paused:false,autonomy:true}));
+ // Advance through the actual shared tick to the family's valid daytime.
+ assert.ok(setIndependentHouseholdControls(root,{autonomy:false}));
+ for(let i=0;i<60;i++)advanceHouseholdRuntime(root,1);
+ assert.ok(setIndependentHouseholdControls(root,{autonomy:true}));
+ for(const who of residentIdsForSimulation(root)){
+  const a=getActor(root,who);a.autonomy.nextAt=root.minutes;
+  for(const k of Object.keys(a.needs))a.needs[k]=90;
+ }
+ const now=Math.ceil(root.minutes),plan=proposeFamilyPlan(root,{initiator:id,participants:['alex',id],activity:'conversation',start:now,end:now+120});
+ assert.ok(plan);assert.ok(respondFamilyPlan(root,plan.id,plan.revision,'alex','accept'));
+ assert.ok(markAcquainted(root.socialGraph,id,'alex',root.minutes));
+ assert.ok(startFamilyAddressedSocial(root));
+ const session=clone(root.additionalSocial);assert.equal(session.automatic,true);
+ assert.deepEqual(session.familyIntent,{id:plan.id,revision:plan.revision});
+ const prepared=prepareIndependentCheckpointWrite(root);assert.ok(prepared.ok,prepared.reason);
+ const loaded=restoreIndependentCheckpointBytes(prepared.bytes);assert.ok(loaded.ok,loaded.reason);
+ assert.deepEqual(loaded.root.additionalSocial,session);
+ for(const mutate of [
+  x=>{x.layout.shared.additionalSocial.familyIntent.revision++},
+  x=>{x.layout.shared.additionalSocial.familyPlan={id:plan.id,revision:plan.revision}},
+  x=>{x.layout.shared.familyPlans.plans=[]}
+ ]){const bad=JSON.parse(prepared.bytes);mutate(bad);assert.equal(restoreIndependentCheckpointBytes(JSON.stringify(bad)).ok,false);}
+ assert.deepEqual(loaded.root.familyPlans,root.familyPlans);
+});
+test('R4 archived schema1 readmission upgrades absent pool and recruitment rows only without contradictory swim evidence',()=>{
+ const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
+ const removed=proposeResidentEviction(initial,id,{cancelPending:true});assert.ok(removed.ok,removed.reason);
+ const old=clone(removed.root),archive=old.characterLibrary.profilesById[id].lifeArchive;
+ archive.schema=1;for(const k of ['poolRoutine','recruitmentApplication','recruitmentHistory','recruitmentCooldowns'])delete archive.rows[k];
+ const normalized=loadHousehold(clone(old)),raw=JSON.stringify(normalized),data=new Map([['v1',raw]]);
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);
+ assert.ok(session.write().ok);
+ const result=session.residence({type:'readmit',id});assert.ok(result.ok,result.reason);
+ assert.deepEqual(getActor(session.root,id).needs,archive.actor.needs);
+ assert.deepEqual(session.root.lifeAspirations.byResident[id],archive.rows.aspiration);
+ assert.deepEqual(session.root.poolAutoRoutine.byResident[id],restorePoolAutoRoutine(null,session.root.minutes,[id]).byResident[id]);
+ assert.equal(session.root.recruitmentSystem.byResident[id],null);
+ assert.equal(data.get('v1'),raw);
+});
+test('R4 permanent former CAS deletion preserves kinship, graph and shared receipts with atomic failure, no ID reuse',()=>{
+ let [initial,id]=fixture();setHouseholdAutonomy(initial,false);
+ initial.population.kinship=[{fromId:'alex',toId:id,type:'parent'}];
+ initial.phoneCalls={schema:1,nextId:2,active:null,lastCompletedAt:initial.minutes,receipts:[{id:1,at:initial.minutes,from:id,to:'alex'}]};
+ assert.ok(applySocialEvent(initial.socialGraph,{actorId:id,targetId:'alex',type:'gift.accepted',at:initial.minutes}));
+ const raw=JSON.stringify(loadHousehold(clone(initial))),data=new Map([['v1',raw]]);let quota=false;
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(quota)throw Object.assign(new Error('quota'),{name:'QuotaExceededError'});data.set(k,v)}};
+ const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);
+ assert.ok(session.write().ok);
+ const command={type:'delete-former',id,confirmed:true};
+ assert.equal(session.profile(command).reason,'resident-must-move-out');
+ assert.equal(session.profile({...command,id:'alex'}).reason,'protected-original');
+ assert.ok(session.residence({type:'move-out',id,confirmed:true}).ok);
+ assert.equal(session.profile({...command,confirmed:false}).reason,'confirmation-required');
+ const previous=session.root,before=data.get('bound');
+ quota=true;assert.equal(session.profile(command).reason,'quota');assert.equal(session.root,previous);assert.equal(data.get('bound'),before);
+ quota=false;const result=session.profile(command);assert.ok(result.ok,result.reason);
+ const root=session.root,d=createPopulationDirectory(root);
+ assert.equal(d.get(id).status,'deleted');assert.equal(d.kinshipBetween(id,'alex'),'child');
+ assert.equal(getActor(root,id),null);assert.equal(residentHistoryIdentity(root,id).firstName,'Вера');
+ assert.deepEqual(Object.keys(root.deletedCharacters.byId[id]).sort(),['deletedAt','familyId','hasLived','id','identity']);
+ assert.deepEqual(root.socialGraph,previous.socialGraph);assert.deepEqual(root.phoneCalls,previous.phoneCalls);
+ assert.deepEqual(root.financialHistory,previous.financialHistory);
+ assert.deepEqual(getActor(root,'alex'),getActor(previous,'alex'));
+ assert.equal(session.residence({type:'readmit',id}).ok,false);
+ const made=session.profile({type:'create',draft:{identity:{firstName:'Другой',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}}});
+ assert.ok(made.ok,made.reason);assert.ok(Number(made.id.slice(9))>Number(id.slice(9)));
+ assert.equal(data.get('v1'),raw);
+ assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),snapshotIndependentHousehold(session.root));
+});
+test('R4 deletion of legacy archived CAS life uses the same minimal historical identity',()=>{
+ const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
+ const removed=proposeResidentEviction(initial,id,{cancelPending:true});assert.ok(removed.ok,removed.reason);
+ const raw=JSON.stringify(loadHousehold(clone(removed.root))),data=new Map([['v1',raw]]);
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);
+ assert.ok(session.write().ok);
+ const result=session.profile({type:'delete-former',id,confirmed:true});assert.ok(result.ok,result.reason);
+ assert.equal(createPopulationDirectory(session.root).get(id).status,'deleted');
+ assert.equal(getActor(session.root,id),null);assert.equal(data.get('v1'),raw);
+ assert.ok(!session.root.characterLibrary.profilesById[id]);
 });

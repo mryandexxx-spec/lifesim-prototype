@@ -1,7 +1,7 @@
 import {isIndependentSoloHousehold,activeResidentActor,residentStorageIdentity,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {residentHistoryIds} from './resident-history-ids.js';
 import {settleReputationReports,recordAchievementDisclosures} from './reputation.js';
-import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions,familyAutoIntentLive} from './family-plans.js';
+import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions,familyAutoIntentLive,savedFamilySocialBindingValid} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {proposeAutonomousSocial} from './social-dynamics.js';
 import {rememberAutonomyReason} from './autonomy-reason.js';
@@ -727,6 +727,29 @@ export function restoreIndependentManualSocial(root,raw){
  if(Object.values(root.socialGraph?.pairs||{}).some(p=>p.events?.some(e=>e.token==='cas-social:'+raw?.seq)))return false;
  const session=restoreAddressedSocial(raw,root);
  if(!session)return false;
+ independentSessionOwners.set(session,root);
+ root.additionalSocial=session;
+ if(independentSocialStateSupported(root))return true;
+ root.additionalSocial=null;return false;
+}
+
+/** Restore a native integrated addressed session without starting a new intent,
+ * consuming another FIFO sequence, synthesizing consent or replaying effects.
+ * The active automatic/family authorization and the saved binding are checked
+ * against their existing owners; strict checkpoint roundtrip follows. */
+export function restoreIndependentSavedSocial(root,raw){
+ if(!isIndependentIntegratedHousehold(root)||!independentSocialEnabled(root)||root.additionalSocial)return false;
+ const queues=root.actionQueues;
+ if([...Object.values(queues.byResident),...Object.values(queues.blockedByResident)]
+    .some(rows=>rows.some(row=>row.seq===raw?.seq)))return false;
+ if(Object.values(root.socialGraph?.pairs||{}).some(p=>p.events?.some(e=>e.token==='cas-social:'+raw?.seq)))return false;
+ const session=restoreAddressedSocial(raw,root);
+ if(!session||!savedFamilySocialBindingValid(root,session))return false;
+ if(session.automatic){
+  if(session.companyIntent===true){if(!companyIntentLive(root,session))return false;}
+  else if(Object.keys(session.familyIntent||{}).length!==2||
+    !familyAutoIntentLive(root,session.familyIntent,session.initiator,session.partner))return false;
+ }
  independentSessionOwners.set(session,root);
  root.additionalSocial=session;
  if(independentSocialStateSupported(root))return true;

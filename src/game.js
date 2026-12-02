@@ -6091,6 +6091,12 @@ function boot() {
       directory:()=>characterDirectory(game),
       population:mobR4QA?()=>createPopulationDirectory(game):null,
       onResidence:mobR4QA?performIndependentResidence:null,
+      onDeleteFormer:mobR4QA?id=>{
+        if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)return {ok:false,reason:'storage-or-modal-locked'};
+        const result=independentStorageSession.profile({type:'delete-former',id,confirmed:true});
+        if(!result.ok){verifyIndependentStorage();return result;}
+        restoreReloadPending=true;window.location.reload();return {ok:true,id:result.id};
+      }:null,
       mayOpen:()=>canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&
         !dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&
         !document.querySelector('.app-shell').dataset.parcel,

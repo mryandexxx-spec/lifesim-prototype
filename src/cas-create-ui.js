@@ -48,7 +48,7 @@ const CSS=`
 #cas-create-dialog .cas-trait-picker{padding:0;background:transparent}
 `;
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -245,7 +245,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const count=el('p','','cas-note');count.id='cas-registry-count';count.setAttribute('role','status');
   controls.append(searchLabel,filterLabel,count);stage.append(controls,list,pages);
   let page=0;const limit=20;
-  const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.'};
+  const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.','resident-busy':'Сначала завершите связанные действия.','protected-original':'Оригинальный персонаж защищён от удаления.','checkpoint-archive-pool-evidence':'Старый архив содержит неоднозначные сведения о плавании.'};
   function transact(label,entry,kind,execute){
    if(busy||!doc.defaultView.confirm(label+' '+entry.displayName+'?'))return;
    busy=true;close.disabled=true;let result;
@@ -267,6 +267,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     if(p.status==='resident'&&onResidence){const b=button('Выселить','cas-evict-'+p.id,()=>transact('Выселить, сохранив жизнь персонажа',p,'residence',()=>onResidence({type:'move-out',id:p.id,confirmed:true})));b.disabled=local.length<=1;row.append(b);}
     if(p.status==='unassigned'&&onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>transact('Заселить',p,'residence',()=>onAdmit(p.id)));b.disabled=!canAdmit();row.append(b);}
     if(p.status==='unhoused'&&onResidence){const b=button('Вернуть в дом','cas-readmit-'+p.id,()=>transact('Вернуть в дом',p,'residence',()=>onResidence({type:'readmit',id:p.id})));b.disabled=!canAdmit();row.append(b);}
+    if(p.status==='unhoused'&&p.origin!=='legacy'&&onDeleteFormer)row.append(button('Удалить навсегда','cas-delete-former-'+p.id,()=>transact('Удалить жизнь персонажа, оставив исторические связи',p,'residence',()=>onDeleteFormer(p.id))));
     if(p.status==='unassigned'&&onDelete)row.append(button('Удалить','cas-delete-'+p.id,()=>transact('Удалить без возможности восстановления',p,'delete',()=>onDelete(p.id))));
     list.append(row);
    }

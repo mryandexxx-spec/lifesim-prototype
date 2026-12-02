@@ -135,12 +135,29 @@ async def main():
     await page.locator('#cas-admit-'+draft_id).tap()
    await ready([cas[0],draft_id],'first-admission')
    assert await page.evaluate('id=>__LifeSimMOBR4QA.status().directory.find(r=>r.id===id).status',draft_id)=='resident'
+   await transfer('move-out',draft_id,[cas[0]],'new-cas-evicted')
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('unhoused')
+   assert await page.locator('#cas-delete-former-alex').count()==0
+   assert await page.locator('#cas-delete-former-mira').count()==0
+   original,before=await storage();cancel_dialog=True
+   await page.locator('#cas-delete-former-'+draft_id).tap();cancel_dialog=False
+   assert await storage()==[original,before]
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#cas-delete-former-'+draft_id).tap()
+   await ready([cas[0]],'former-deleted')
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('deleted')
+   row=page.locator('.cas-registry-list [data-profile="'+draft_id+'"]')
+   assert await row.count()==1 and await row.locator('button').count()==0
+   await page.screenshot(path=str(out/'mob-r4-former-deleted.png'))
+   await close_registry()
    await page.locator('#view-toggle').tap()
    async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
     await page.locator('#reset-btn').tap()
    await ready(['alex','mira'],'reset',reset=True)
    assert not errors,errors
-   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'newGame':True,'cases':evidence}
+   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'newGame':True,'cases':evidence}
    (out/'mob-r4-result.json').write_text(json.dumps(result,indent=2))
    print('MOB_R4_PASS',flush=True)
   except Exception:
