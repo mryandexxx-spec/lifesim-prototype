@@ -2,6 +2,9 @@ name: CAS Studio R1 isolated real-model screen
 on:
   push:
     branches: [diagnostic/cas-studio-r1]
+concurrency:
+  group: cas-studio-r1-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

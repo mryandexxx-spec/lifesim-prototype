@@ -1,4 +1,4 @@
-import * as pc from '../vendor/playcanvas.mjs';
+import * as pc from 'playcanvas';
 import {createWorldRuntime} from '../a5-preview/world-g2-runtime-phase.mjs?mob=2e-mixamo-seat3';
 import {migrateLegacy,restoreRecipe,project,proposeSelection} from '../src/appearance-recipe.mjs';
 import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS} from '../src/cas-runtime-catalog.mjs';
@@ -24,7 +24,7 @@ function initial(sex){
 const sexParam=new URL(location.href).searchParams.get('sex');
 let draft={firstName:'',lastName:'',appearance:initial(sexParam==='male'?'male':'female'),traits:['temperament.calm','habits.neat'],likes:[],dislikes:[],aspiration:'career'};
 let chapter=1,category=3,history=[],busy=true,closed=false,failed=false,revision=0,avatar=null,app=null,world=null,camera=null,backdrop=null,lastBounds=null,loadStart=0,readyMs=null,requested=null;
-let yaw=15,zoom=1,focus='body',dragging=false,frameTimes=[],readyFrame=0;
+let yaw=15,zoom=1,focus='body',frameTimes=[],readyFrame=0;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const setStatus=t=>{$('status').textContent=t};
 const style=(name,rgb)=>{const m=new pc.StandardMaterial();m.name=name;m.diffuse=new pc.Color(...rgb);m.gloss=.25;m.metalness=0;m.update();return m};
@@ -81,7 +81,7 @@ function applyRecipe(recipe){
  try{recipe=restoreRecipe(recipe);if(!qualifiedRuntimeAppearance(recipe)||project(recipe,{mode:'lab'}).issues.length)throw Error('Недоступная комбинация')}catch(e){setStatus(e.message);return false}
  // R1 deliberately removes the old rig before a new asynchronous build. No two rigs
  // are retained. The final editor will qualify an atomic old-to-new swap separately.
- disposeAvatar();id='studio-'+(++revision);requested=recipe;draft.appearance=copy(recipe);avatar=new pc.Entity(id);app.root.addChild(avatar);avatar.setPosition(0,0,0);busy=true;failed=false;readyMs=null;readyFrame=0;loadStart=performance.now();$('retry').hidden=true;setStatus('Готовим персонажа…');render();return true;
+ disposeAvatar();id='studio-'+(++revision);requested=recipe;draft.appearance=copy(recipe);avatar=new pc.Entity(id);app.root.addChild(avatar);avatar.setPosition(0,0,0);busy=true;failed=false;readyMs=null;readyFrame=0;frameTimes=[];loadStart=performance.now();$('retry').hidden=true;setStatus('Готовим персонажа…');render();return true;
 }
 function frame(dt){
  if(closed||!world||!avatar)return;
@@ -141,7 +141,7 @@ const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{canvas.setP
 canvas.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p)return;if(touches.size===1){yaw+=(e.clientX-p.x)*.6;touches.set(e.pointerId,{x:e.clientX,y:e.clientY})}else{touches.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,b]=touches.values(),d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>4)zoom=Math.max(.8,Math.min(1.45,zoom*d/pinch));pinch=d}frameCamera()});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{touches.delete(e.pointerId);pinch=0});
 function jointSample(){const rows={};if(!avatar)return rows;for(const c of avatar.findComponents('render'))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){if(!b)continue;const q=b.getLocalRotation();rows[b.name]=[q.x,q.y,q.z,q.w]}return rows}
-window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id,id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
+window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
 render();
 try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();world=await createWorldRuntime(app);app.on('update',frame);app.start();applyRecipe(draft.appearance)}catch(e){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}
 addEventListener('pagehide',()=>dispose(),{once:true});

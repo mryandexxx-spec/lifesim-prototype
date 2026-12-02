@@ -41,7 +41,7 @@ async def main():
     await page.locator('[data-value="'+hair+'"]').tap()
     await page.wait_for_function("(hair)=>studioEvidence.state().ready&&studioEvidence.state().appearance.slots.hair.model===hair",arg=hair,timeout=150000)
     assert await page.evaluate("()=>studioEvidence.invalid()") is False
-    await page.get_by_role('button',name='Основа',exact=True).tap();await page.locator('#firstName').fill('Леон');await page.locator('#lastName').fill('Смирнов');await page.locator('#lastName').blur()
+    await page.get_by_role('button',name='Основа',exact=True).tap();await page.locator('#firstName').fill('Леон');await page.locator('#lastName').fill('Смирнов');await page.locator('#lastName').evaluate('e=>e.blur()')
     await page.get_by_role('button',name='Характер',exact=True).tap()
     await page.get_by_role('button',name='Обзор',exact=True).tap();await page.locator('#next').tap()
     assert await page.evaluate("()=>localStorage.getItem('lifesim.room01.v1')")=='studio-test-sentinel'
