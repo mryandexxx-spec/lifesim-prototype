@@ -26,8 +26,14 @@ test('mobile lanes preserve browser gates and use pinned preinstalled binaries',
  for(const [name,body] of Object.entries(jobs)){
   if(['ci-cd-r1-d-build','ci-lean-game-replay'].includes(name))continue;
   assert.ok(!body.includes('npx playwright install'),name);
-  if(body.includes('playwright@1.56.1')){assert.ok(body.includes('mcr.microsoft.com/playwright:v1.56.1-noble'),name);assert.ok(body.includes('CI_BROWSER_READY'),name);}
+  if(body.includes('playwright@1.56.1')){assert.ok(body.includes('mcr.microsoft.com/playwright:v1.56.1-noble'),name);assert.ok(body.includes('node scripts/ci-browser-ready.mjs'),name);}
  }
  assert.ok(mobile.includes('node "$probe"'));assert.ok(mobile.includes('matrix.probe'));
  assert.ok(mobile.includes('matrix.budget'));assert.ok(!mobile.includes('timeout-minutes: 38'));
+});
+
+test('setup uses a single version-checked executable witness, not a second installer',()=>{
+ const setup=readFileSync(new URL('../scripts/ci-browser-ready.mjs',import.meta.url),'utf8');
+ assert.ok(setup.includes("'1.56.1'")&&setup.includes('CI_BROWSER_READY')&&setup.includes('existsSync(executable)'));
+ assert.equal((wf.match(/node scripts\/ci-browser-ready\.mjs/g)||[]).length,21);
 });
