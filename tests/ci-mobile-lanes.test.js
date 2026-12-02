@@ -37,3 +37,17 @@ test('setup uses a single version-checked executable witness, not a second insta
  assert.ok(setup.includes("'1.56.1'")&&setup.includes('CI_BROWSER_READY')&&setup.includes('existsSync(executable)'));
  assert.equal((wf.match(/node scripts\/ci-browser-ready\.mjs/g)||[]).length,21);
 });
+
+test('container Git trust is exact-path scoped before all migrated test commands',()=>{
+ const jobs=Object.fromEntries([...wf.matchAll(/^  ([\w-]+):\n([\s\S]*?)(?=^  [\w-]+:\n|(?![\s\S]))/gm)].map(m=>[m[1],m[2]]));
+ const migrated=Object.entries(jobs).filter(([,body])=>body.includes('node scripts/ci-browser-ready.mjs'));
+ assert.equal(migrated.length,21);
+ for(const [name,body] of migrated){
+  const step=body.indexOf("name: Trust only this runner's checked-out repository");
+  assert.ok(step>body.lastIndexOf('uses: actions/checkout@v4')&&step<body.indexOf('uses: actions/setup-node@v4'),name);
+  assert.ok(body.includes('git config --global --add safe.directory "$GITHUB_WORKSPACE"'),name);
+  assert.ok(body.includes('git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD'),name);
+ }
+ assert.ok(jobs['care-runtime-browser'].includes('safe.directory "$GITHUB_WORKSPACE/frozen-care-baseline"'));
+ assert.doesNotMatch(wf,/safe\.directory\s+["']?\*/);
+});
