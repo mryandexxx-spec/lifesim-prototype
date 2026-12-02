@@ -14,10 +14,12 @@ try{
   const c={width,height,engine,steps:[],errors:[]};report.push(c);
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
   try{
-   await ctx.addInitScript(s=>{if(localStorage.getItem(s.key)===null)localStorage.setItem(s.key,s.raw);localStorage.setItem(s.tour,'done');window.r91Touches=0;document.addEventListener('touchstart',()=>window.r91Touches++,true);},seed);
+   await ctx.addInitScript(s=>{if(localStorage.getItem(s.key)===null)localStorage.setItem(s.key,s.raw);localStorage.setItem(s.tour,'done');document.addEventListener('touchstart',e=>{if(e.isTrusted)sessionStorage.setItem('ux3-qa-trusted-touches',String(Number(sessionStorage.getItem('ux3-qa-trusted-touches')||0)+1));},true);},seed);
    const p=await ctx.newPage();p.on('pageerror',e=>c.errors.push(e.message));p.on('crash',()=>c.errors.push('crash'));
    let confirm=true;p.on('dialog',d=>confirm?d.accept():d.dismiss());
-   const tap=async sel=>{const l=p.locator(sel);await l.waitFor({state:'visible',timeout:15000});const b=await l.boundingBox();assert.ok(b&&b.width>=44&&b.height>=44,sel+' target '+JSON.stringify(b));const t=await p.evaluate(()=>({count:r91Touches,origin:performance.timeOrigin}));await l.tap();const after=await p.evaluate(()=>({count:r91Touches,origin:performance.timeOrigin}));assert.ok(after.origin!==t.origin||after.count>t.count,sel+' trusted touch or committed navigation');c.steps.push(sel);};
+   const touches=()=>p.evaluate(()=>Number(sessionStorage.getItem('ux3-qa-trusted-touches')||0));
+   // sessionStorage survives same-tab reload; read it only after expected navigation commits.
+   const tap=async(sel,{reload=false}={})=>{const l=p.locator(sel);await l.waitFor({state:'visible',timeout:15000});const b=await l.boundingBox();assert.ok(b&&b.width>=44&&b.height>=44,sel+' target '+JSON.stringify(b));const t=await touches();if(reload){await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:90000}),l.tap()]);}else await l.tap();assert.ok((await touches())>t,sel+' trusted touch');c.steps.push(sel);};
    const status=()=>p.evaluate(()=>window.__LifeSimMOBR4QA.status());
    const ready=async n=>{await p.locator('#loading').waitFor({state:'hidden',timeout:100000});await p.waitForFunction(n=>window.__LifeSimMOBR4QA?.status().ready&&window.__LifeSimMOBR4QA.status().residents.length===n,n,{timeout:30000});};
    const shot=label=>p.screenshot({path:'artifacts/ux3-r91/'+engine+'-'+width+'-'+label+'.png',timeout:15000});
@@ -51,7 +53,7 @@ try{
    await p.screenshot({path:'artifacts/ux3-r91/'+engine+'-'+width+'.png'});
    // Real native residence transfer and reload; no duplicate actor or waiting portrait.
    await tap('#view-toggle');await tap('#menu-cas-create-btn');await tap('.r91-registry-filters summary');await p.locator('#cas-registry-filter').selectOption('resident');
-   const evicted=seed.ids[0];await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:90000}),tap('#cas-evict-'+evicted)]);await ready(3);
+   const evicted=seed.ids[0];await tap('#cas-evict-'+evicted,{reload:true});await ready(3);
    const moved=await status();assert.ok(!moved.residents.includes(evicted));assert.ok(moved.selected!==evicted);assert.ok(!(await visible()).includes('pick-'+evicted));assert.equal(moved.directory.find(r=>r.id===evicted).status,'unhoused');
    await shot('after-eviction');assert.deepEqual(c.errors,[]);c.pass=true;
    }catch(error){c.failure=String(error?.stack||error);try{c.lastStatus=await status()}catch{}try{await shot('failure')}catch{}console.error('UX3_R91_FAILURE',engine,width,c.failure);}
