@@ -516,6 +516,16 @@ async def main():
     assert all(w['calls']>0 and 0<w['samples']<=w['calls'] and w['rotationWrites']<w['calls']*104 for w in work_delta),work_delta
     print('CAS_SLEEP_PAIR_ACTIVE_BUDGET '+json.dumps({**active_budget,'poseWork':work_delta}),flush=True)
     await budget(page,'sleep-pair-active')
+    # Reproduce the owner's overhead-camera scenario, not just a wide view.
+    assert await page.evaluate("(id)=>__A5World.focusMood(id,30,7,70)",m['dancer'])
+    await page.wait_for_function("(id)=>{const z=document.getElementById('sleep-zzz-'+id),t=document.querySelector('.cas-scene-tag[data-resident-id='+id+']');return z&&!z.hidden&&z.textContent==='Zzz'&&t?.hidden}",arg=m['dancer'],timeout=15000)
+    await budget(page,'sleep-pair-overhead')
+    await page.locator('#view-toggle').tap()
+    await page.locator('#viewport-health-open').tap()
+    report=await page.locator('#viewport-health-details').inner_text()
+    assert 'CAS perf v1' in report and '/near/75/6' in report,report
+    print('CAS_SLEEP_CAMERA_DIAGNOSTIC '+report.replace('\n',' | '),flush=True)
+    await page.locator('#viewport-health-close').tap()
     await page.locator('#pause-btn').tap()
     await page.wait_for_function("(id)=>__A5World.careFrame(id)?.input.paused",arg=m['dancer'],timeout=10000)
     initial=await both_sleep()
@@ -531,6 +541,7 @@ async def main():
     await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
     await page.locator('#queue-close').tap()
     await page.wait_for_function("""(m)=>{const f=__A5World.sleepEyeStatus(m.speaker),p=__A5World.sleepEyeStatus(m.dancer);return f?.restored&&!f.closed&&p?.closed&&__A5World.snapshot().population.residentsById[m.speaker].actor.action===null}""",arg=m,timeout=15000)
+    assert await page.locator('#sleep-zzz-'+m['speaker']).is_hidden()
     print('CAS_SLEEP_PAIR_RELOAD_CANCEL '+json.dumps(await page.evaluate("""(ids)=>ids.map(id=>({id,eyes:__A5World.sleepEyeStatus(id)}))""",[m['dancer'],m['speaker']])),flush=True)
     if await page.evaluate("(id)=>__A5World.careFrame(id).paused",m['dancer']):
      await page.locator('#pause-btn').tap()

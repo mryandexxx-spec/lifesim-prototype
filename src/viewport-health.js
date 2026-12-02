@@ -111,3 +111,54 @@ export function viewportHealthReport(snapshot){
     `События: ${snapshot.events.map(e=>e.type).join(' / ')||'нет'}`
   ].join('\n');
 }
+
+
+/** Bounded, local-only frame history for intermittent CAS sleep slowdown.
+ * Times are CPU wall-clock spans, never claimed to be GPU timings.
+ * No names, save payload, coordinates, storage or network.
+ */
+export function createSleepPerformanceTrace({windowMs=2000,limit=45}={}){
+  const rows=[];let current=null,last=null;
+  const rounded=n=>Math.round(n*10)/10;
+  const fields=['cas','simulation','quilt','update','render'];
+  function discontinuity(){current=null;last=null;}
+  function sample(now,m){
+    if(!m||!Number.isFinite(now)||!Number.isFinite(m.update)||m.hidden){discontinuity();return;}
+    const gap=last===null?null:now-last;last=now;
+    // A very long foreground gap still counts as a stall. Explicit
+    // visibility changes break the chain, so background gaps never count.
+    if(!(gap>0))return;
+    const mode=[m.sleepers,m.paused?'pause':'run',m.speed,m.near?'near':'far',
+      Math.round(m.pitch/15)*15,Math.round(m.distance/3)*3].join('/');
+    if(!current||current.mode!==mode||now-current.start>=windowMs){
+      current={start:now,end:now,mode,frames:0,total:0,worst:0,slow:0,
+        atWorst:null,max:{cas:0,simulation:0,quilt:0,update:0,render:0},
+        drawCalls:0,quiltUpdates:0,quanta:0};
+      rows.push(current);if(rows.length>limit)rows.shift();
+    }
+    current.end=now;current.frames++;current.total+=gap;
+    if(gap>=100)current.slow++;
+    if(gap>=current.worst){
+      current.worst=gap;
+      current.atWorst=Object.fromEntries(fields.map(k=>[k,rounded(Number.isFinite(m[k])?m[k]:0)]));
+    }
+    for(const k of fields)if(Number.isFinite(m[k]))current.max[k]=Math.max(current.max[k],m[k]);
+    if(Number.isFinite(m.drawCalls))current.drawCalls=Math.max(current.drawCalls,m.drawCalls);
+    current.quiltUpdates+=Number.isFinite(m.quiltUpdates)?m.quiltUpdates:0;
+    current.quanta+=Number.isFinite(m.quanta)?m.quanta:0;
+  }
+  function report(now){
+    const recent=rows.filter(r=>now-r.end<=90000);
+    if(!recent.length)return 'CAS perf: нет кадров за последние 90с';
+    // Keep recent context and the worst earlier foreground windows.
+    const chosen=new Set([...recent.slice(-8),...recent.filter(r=>r.mode[0]!=='0').sort((a,b)=>b.worst-a.worst).slice(0,4)]);
+    const lines=recent.filter(r=>chosen.has(r)).map(r=>{
+      const w=r.atWorst;
+      return `-${Math.round((now-r.end)/1000)}s ${r.mode} n=${r.frames} fps=${rounded(1000*r.frames/r.total)} gapMax=${rounded(r.worst)} slow100=${r.slow} worstCPU=${fields.map(k=>w[k]).join('/')} maxCPU=${fields.map(k=>rounded(r.max[k])).join('/')} draws=${r.drawCalls} quilts=${r.quiltUpdates} ticks=${r.quanta}`;
+    });
+    return ['CAS perf v1 (90с, локально):',
+      'mode=спящие/pause-run/x/near-far/наклон/дистанция; CPU ms=CAS/симуляция/одеяла/update/render-submit (не GPU)',
+      ...lines].join('\n');
+  }
+  return {sample,discontinuity,report};
+}

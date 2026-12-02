@@ -33,7 +33,7 @@ import {CAMERA_INITIAL,CAMERA_LOT_BOUNDS,wheelCamera,setCameraBuildBounds,stepCa
 import {createCameraGestureSession} from './camera-gestures.js';
 import {sleepZzzVisible,dismissOnCanvasTap,createResidentDoubleTap} from './micro-ux.js';
 import {installMobileGesturePolicy} from './mobile-gesture-policy.js?v=ux3-06';
-import {createViewportHealth,viewportHealthLabel,viewportHealthReport} from './viewport-health.js';
+import {createViewportHealth,viewportHealthLabel,viewportHealthReport,createSleepPerformanceTrace} from './viewport-health.js';
 import {UI_TOUR_STORAGE_KEY,shouldShowTour} from './ui-onboarding.js';
 import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
@@ -3335,7 +3335,9 @@ function boot() {
   // Q0: game simulation can pause intentionally while PlayCanvas must keep
   // rendering. Observe engine update and real postrender independently, even
   // when game input and ordinary DOM save buttons still work.
-  const viewportHealth=createViewportHealth();
+  const viewportHealth=createViewportHealth(),sleepPerf=createSleepPerformanceTrace();
+  let sleepPerfFrame=null;
+  document.addEventListener('visibilitychange',()=>{sleepPerf.discontinuity();sleepPerfFrame=null;});
   viewportHealth.begin(performance.now());
   const viewportPanel=$('viewport-recovery');
   let viewportManual=false,viewportDismissed=null,viewportIssue=null;
@@ -3370,7 +3372,7 @@ function boot() {
         :status==='update-stall'||status==='render-stall'
           ?'3D перестал отвечать. Можно сохранить прогресс и вручную перезагрузить изображение.'
           :'Проверка продолжается. При сворачивании Safari останавливает кадры — это нормально.';
-    viewportReport=viewportHealthReport(viewportSnapshot());
+    viewportReport=viewportHealthReport(viewportSnapshot())+'\n'+sleepPerf.report(performance.now());
     $('viewport-health-details').textContent=viewportReport;
   };
   $('viewport-health-open').addEventListener('click',()=>{
@@ -3406,7 +3408,14 @@ function boot() {
   canvas.addEventListener('webglcontextrestored',()=>{
     viewportHealth.restoreContext(performance.now());refreshViewportPanel();
   },false);
-  app.on('postrender',()=>viewportHealth.markRender(performance.now()));
+  app.on('postrender',()=>{
+    const now=performance.now();viewportHealth.markRender(now);
+    const f=sleepPerfFrame;sleepPerfFrame=null;
+    if(f&&Number.isFinite(f.end)&&!document.hidden){
+      f.render=now-f.end;f.drawCalls=app.stats?.drawCalls?.total;
+      sleepPerf.sample(now,f);
+    }else if(document.hidden)sleepPerf.discontinuity();
+  });
   // This timer is intentionally outside app.on('update'): a broken game loop
   // cannot silence the watchdog while ordinary HTML controls still function.
   window.setInterval(refreshViewportPanel,2600);
@@ -5074,6 +5083,7 @@ function boot() {
   // CAS-01.7: two original low-cost scene stand-ins (not new rigs or actors).
   const casFigures=new Map(),casMaterials=[mat('#608b90'),mat('#ba8a70')];
   const casCarryProps=new Map(),casCarePresentation=new Map(),casCareFrames=new Map(),casDryTravel=new Map();
+  const casSleepZzz=new Map(),casHeldScenePose=new Map();
   function casLandWalking(id,actor){
     const s=game.additionalSocial,w=game.careerSystem?.byResident?.[id]?.currentShift?.phase;
     return actor?.action?.phase==='walking'||actor?.action?.id==='swim'&&actor.action.stage==='approaching'||
@@ -5137,11 +5147,12 @@ function boot() {
     const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),sleepQuilt(id){const c=casCareFrames.get(id);return c?.kind==='bed'?{targetId:c.targetId,...meshyFurniture.casBedCoverStatus(decorNodes.get(c.targetId),c.slot)}:null;},bedQuilt:(id,slot)=>meshyFurniture.casBedCoverStatus(decorNodes.get(id),slot),bedBeddingFit:id=>meshyFurniture.bedBeddingFitStatus(decorNodes.get(id)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance].every(Number.isFinite)||distance<=0)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch:32,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
+      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),sleepQuilt(id){const c=casCareFrames.get(id);return c?.kind==='bed'?{targetId:c.targetId,...meshyFurniture.casBedCoverStatus(decorNodes.get(c.targetId),c.slot)}:null;},bedQuilt:(id,slot)=>meshyFurniture.casBedCoverStatus(decorNodes.get(id),slot),bedBeddingFit:id=>meshyFurniture.bedBeddingFitStatus(decorNodes.get(id)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7,pitch=32){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance,pitch].every(Number.isFinite)||distance<=0||pitch<6||pitch>85)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
     }
     const ids=residentCasSceneIds(game),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
       a5World?.remove(id);casFrameInputs?.delete(id);casCarePresentation.delete(id);casCareFrames.delete(id);casDryTravel.delete(id);moodFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
+      casSleepZzz.get(id)?.remove();casSleepZzz.delete(id);casHeldScenePose.delete(id);
       const props=casCarryProps.get(id);if(props)for(const part of Object.values(props))part.destroy();casCarryProps.delete(id);
     }
     ids.forEach((id,index)=>{
@@ -5158,6 +5169,11 @@ function boot() {
         tag.setAttribute('aria-label','Взаимодействовать с '+residentDisplayName(game,id)+' в 3D-сцене');
         tag.addEventListener('click',()=>{if(activeHudResident()===id)return;openRelationshipCard(id);});
         casSceneTags.append(tag);casTags.set(id,tag);
+        // Same lightweight, noninteractive glyph and CSS as the originals.
+        const zzz=document.createElement('span');zzz.id='sleep-zzz-'+id;
+        zzz.className='sleep-zzz';zzz.setAttribute('aria-hidden','true');
+        zzz.textContent='Zzz';zzz.hidden=true;
+        $('sleep-zzz-alex').parentElement.append(zzz);casSleepZzz.set(id,zzz);
       }
       const actor=getActor(game,id);
       let motion=a5WorldMotion(game,id,actor);
@@ -5178,7 +5194,14 @@ function boot() {
       if(!free)travelState.reset(dryPose,walking);
       const rendered=travel||pose;
       node.enabled=Boolean(pose)&&!motion?.care?.private&&!buildMode&&!furnishMode&&!outdoorMode;
-      if(pose){
+      const held=care?.kind==='bed'&&care.sleeping===true&&care.progress===1;
+      const previous=casHeldScenePose.get(id);
+      const sameHeld=held&&previous&&previous.x===pose?.x&&previous.y===pose?.y&&
+        previous.z===pose?.z&&previous.yaw===pose?.yaw&&previous.pitch===pose?.pitch&&previous.roll===pose?.roll;
+      if(held&&pose)casHeldScenePose.set(id,pose);else casHeldScenePose.delete(id);
+      // The parent scene node also owns the skinned wrapper. Do not dirty
+      // its identical static bed transform every render during full hold.
+      if(pose&&!sameHeld){
         node.setPosition(rendered.x,motion?.care?.pose?.y??swimFrame?.y??lotActorHeight(game.world,rendered),rendered.z);
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
@@ -5193,7 +5216,8 @@ function boot() {
         tag.dataset.mood=tone.id;
         tag.style.setProperty('--mood-tone',tone.color);
       }
-      tag.hidden=!node.enabled;
+      const hidden=!node.enabled||sleepZzzVisible(actor);
+      if(tag.hidden!==hidden)tag.hidden=hidden;
       if(a5World){
         a5World.update(id,node,rendered,getActor(game,id),residentCasAppearance(game,id),paused,dt,casSeatContact(action),motion,travel);
         syncCasCarry(id,node.enabled?a5World.carryAnchor(id):null);
@@ -5232,14 +5256,43 @@ function boot() {
     }
     for(const [id,tag] of casTags){
       const node=casFigures.get(id);
-      if(!node?.enabled||blocked||!workPresenceView(residentWorkPhase(game,id)).overlayVisible||casCareFrames.get(id)?.private){tag.hidden=true;if(casFrameInputs)moodFrames.set(id,{hidden:true,reason:'not-present-or-private'});continue;}
+      const suppressed=!node?.enabled||blocked||!workPresenceView(residentWorkPhase(game,id)).overlayVisible||casCareFrames.get(id)?.private;
+      const sleeping=sleepZzzVisible(getActor(game,id),suppressed);
+      const zzz=casSleepZzz.get(id);
+      if(suppressed){tag.hidden=true;if(zzz)zzz.hidden=true;if(casFrameInputs)moodFrames.set(id,{hidden:true,reason:'not-present-or-private'});continue;}
       const actual=a5World?.headPosition(id);
       const fallback=node.findByName('CAS head '+id);
       const head=actual?.position??(actual?.visible?null:fallback);
-      projectMood(id,tag,head,actual?.visible ? .43 : .30,{top:70,bottom:170});
+      if(sleeping){
+        tag.hidden=true;
+        if(casFrameInputs)moodFrames.set(id,{hidden:true,reason:'sleep'});
+        if(zzz)projectSleepZzz(zzz,head,.56,true);
+      }else{
+        if(zzz)zzz.hidden=true;
+        projectMood(id,tag,head,actual?.visible ? .43 : .30,{top:70,bottom:170});
+      }
     }
   });
   const sleepZzz=Object.fromEntries(HOUSEHOLD_IDS.map(id=>[id,$('sleep-zzz-'+id)]));
+  function projectSleepZzz(el,head,height,cameraUp=false){
+    const p=head?.getPosition?.()??head;
+    if(!p||![p.x,p.y,p.z].every(Number.isFinite)){el.hidden=true;return;}
+    const point=new pc.Vec3(p.x,p.y,p.z);
+    // CAS uses camera-up rather than a world-Y offset so the label remains
+    // above the actual animated head even when the camera is overhead.
+    if(cameraUp)point.add(camera.getRotation().transformVector(new pc.Vec3(0,height,0)));
+    else point.y+=height;
+    const pos=camera.camera.worldToScreen(point);
+    const shown=camera.camera.viewMatrix.transformPoint(point).z<0&&
+      pos.x>=15&&pos.x<=canvas.clientWidth-15&&pos.y>=45&&pos.y<=canvas.clientHeight-95;
+    if(el.hidden===shown)el.hidden=!shown;
+    if(shown){
+      const x=Math.round(pos.x)+'px',y=Math.round(pos.y)+'px';
+      if(el.style.left!==x)el.style.left=x;if(el.style.top!==y)el.style.top=y;
+    }
+    const play=game.paused?'paused':'running';
+    if(el.style.animationPlayState!==play)el.style.animationPlayState=play;
+  }
   let feedbackRoot=game;
   // Water drops are local to the physical shower, including all quarter turns.
   const showerOrigin=ORIGINAL_FURNITURE.find(i=>i.prefabId==='shower');
@@ -9941,11 +9994,17 @@ function boot() {
   const approachAngle=(a,b,rate,dt)=>a+((((b-a+540)%360)+360)%360-180)*(1-Math.exp(-rate*dt));
   let vegetationTimer=0;
   app.on('update',dt=>{
+    const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
+    const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
+    sleepPerfFrame=perf;
+    if(!trace)sleepPerf.discontinuity();
     vegetationTimer+=dt;if(vegetationTimer>=.25){vegetationTimer=0;vegetation.update(camera.getPosition());}
     viewportHealth.markUpdate(performance.now());
     const rawDt=dt;
     dt=Math.min(dt,.06);
+    const casStart=perf?performance.now():0;
     syncCasFigures(dt,rawDt);
+    if(perf)perf.cas=performance.now()-casStart;
     if(cameraFocus){
       if(buildMode||furnishMode||outdoorMode||parcel||cameraGesture.count()||
         dialogueNeedsDecision(game)||residentAwayAtWork(game,cameraFocus.id))cameraFocus=null;
@@ -10001,6 +10060,7 @@ function boot() {
     const animDt=active?dt:0;
     const frameAnimDt=buildMode||outdoorMode?0:animDt;
     const legacyCareFrameStart=game.minutes;
+    const simStart=perf?performance.now():0;
     if(frameActive){
       accumulator+=dt;
       // Fixed timestep: simulation speed cannot depend on rendering FPS.
@@ -10031,6 +10091,7 @@ function boot() {
         const priorDeliveries=game.kitchen?.deliveries?.length||0;
         const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography,priorStories=game.lifeStories,priorChains=game.lifeChains;
         automaticMealReceipts.length=0;
+        if(perf)perf.quanta++;
         const careerEvents=advanceHouseholdRuntime(game,.30,automaticMealReceipts)||[];
         for(const id of automaticMealReceipts){
           // Successful storage is already a completed step, not a new idle
@@ -10113,6 +10174,7 @@ function boot() {
         householdSpeed.read(game);
         if(shiftSummary.isOpen()){accumulator=0;break;}
       }
+      if(perf)perf.simulation=performance.now()-simStart;
       if(!independentRuntime()){
       // On cancellation, finish closing before the former fridge user departs.
       for(const residentId of HOUSEHOLD_IDS){
@@ -11413,6 +11475,7 @@ function boot() {
       program.render.material=screen.material;
     }
     // Independently animate blankets on the actual sleeping bed, not the original.
+    const quiltStart=perf?performance.now():0;
     for(const item of game.world.furniture.instances){
       if(item.prefabId!=='bed'||item.location!=='home')continue;
       const node=decorNodes.get(item.instanceId);
@@ -11427,7 +11490,10 @@ function boot() {
         const quiltSample=casCare?{id:casId,progress:casCare.progress,sleepSeconds:casCare.sleepSeconds,
           exiting:!!casCare.exiting,paused:game.paused,now:performance.now()}:null;
         const adaptive=meshyFurniture.setCasBedCover(node,slot,unfold,
-          unfold>0&&casId&&a5World?()=>a5World.sleepCoverPoints(casId,node):null,quiltSample);
+          unfold>0&&casId&&a5World?()=>{
+            if(perf)perf.quiltUpdates++;
+            return a5World.sleepCoverPoints(casId,node);
+          }:null,quiltSample);
         const body=item.instanceId==='home-bed-1'
           ?quilts[slot].body:node.findByName('duvet '+slot);
         const trim=item.instanceId==='home-bed-1'
@@ -11451,6 +11517,7 @@ function boot() {
         }
       }
     }
+    if(perf)perf.quilt=performance.now()-quiltStart;
     const extraFridge=residentCasSceneIds(game).map(id=>a5WorldMotion(game,id,getActor(game,id))?.special).find(s=>s?.kind==='fridge');
     const activeFridge=alexFridge||miraFridge||extraFridge?.frame;
     fridgeOpen=activeFridge?activeFridge.doorOpen:closeFridgeDoor(fridgeOpen,frameAnimDt);
@@ -11527,15 +11594,7 @@ function boot() {
         furnishMode||buildMode||outdoorMode||showerStates[id]?.active||
         toiletStates[id]?.active);
       if(!shown||!head?.getPosition){el.hidden=true;continue;}
-      const p=head.getPosition(),hasHead=Boolean(rig?.head?.getPosition);
-      const point=new pc.Vec3(p.x,p.y+(hasHead?.56:2.20),p.z);
-      const position=camera.camera.worldToScreen(point);
-      const behind=camera.camera.viewMatrix.transformPoint(point).z>=0;
-      const visible=!behind&&position.x>=15&&position.x<=canvas.clientWidth-15&&
-        position.y>=45&&position.y<=canvas.clientHeight-95;
-      el.hidden=!visible;
-      if(visible){el.style.left=position.x+'px';el.style.top=position.y+'px';}
-      el.style.animationPlayState=game.paused?'paused':'running';
+      projectSleepZzz(el,head,rig?.head?.getPosition ? .56:2.20);
     }
 
     // Apply scene colors after the authoritative fixed-step clock tick.
@@ -11769,6 +11828,15 @@ function boot() {
       }
     }
     if(autosaveTime>8){autosaveTime=0;if(!casCreation?.isOpen())save(true);}
+    if(perf){
+      perf.sleepers=0;perf.near=false;
+      for(const care of casCareFrames.values())if(care.kind==='bed'&&care.sleeping&&!care.exiting){
+        perf.sleepers++;
+        if(care.pose&&Math.hypot(view.centerX-care.pose.x,view.centerZ-care.pose.z)<3)perf.near=true;
+      }
+      perf.paused=!frameActive;perf.speed=game.speed;perf.pitch=view.pitch;perf.distance=view.distance;
+      perf.end=performance.now();perf.update=perf.end-perf.start;
+    }
   });
   loadingProgress.finish('scene');
   loadingProgress.finish('interface');

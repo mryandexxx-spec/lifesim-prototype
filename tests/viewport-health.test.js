@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createViewportHealth,viewportHealthLabel,viewportHealthReport,
-  VIEWPORT_STALL_MS} from '../src/viewport-health.js';
+  VIEWPORT_STALL_MS,createSleepPerformanceTrace} from '../src/viewport-health.js';
 
 test('fresh viewport is warming up, then reports healthy updates and frames',()=>{
   const h=createViewportHealth({warmupMs:1000,stallMs:500});
@@ -82,4 +82,19 @@ test('source integration keeps diagnostics off simulation save schema',async()=>
   assert.match(html,/id="viewport-recovery"/);
   assert.match(html,/id="viewport-health-open"/);
   assert.match(pages,/cp src\/viewport-health\.js site\/src\//);
+});
+
+test('CAS sleep diagnostic retains intermittent slow foreground windows and excludes background gaps',()=>{
+ const t=createSleepPerformanceTrace({windowMs:2000,limit:12});
+ const m={sleepers:1,paused:false,speed:1,near:true,pitch:70,distance:7,cas:2,simulation:3,quilt:4,update:10,render:7,drawCalls:50,quiltUpdates:1,quanta:1};
+ t.sample(0,m);t.sample(16,m);t.sample(616,{...m,quilt:40,update:60,render:9});
+ t.sample(632,m);t.discontinuity();t.sample(10000,m);t.sample(10016,m);
+ const report=t.report(10016);
+ assert.match(report,/1\/run\/1\/near\/75\/6/);
+ assert.match(report,/gapMax=600 slow100=1 worstCPU=2\/3\/40\/60\/9/);
+ assert.doesNotMatch(report,/gapMax=93[0-9][0-9]/);
+ assert.match(report,/draws=50 quilts=3 ticks=3/);
+ assert.match(t.report(1000000),/нет кадров/);
+ for(let i=0;i<30;i++)t.sample(20000+i*2100,m);
+ assert.ok(t.report(83000).split('\n').length<=14);
 });
