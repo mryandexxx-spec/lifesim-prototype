@@ -95,7 +95,8 @@ export function createA5SpecialMotion(pc,a,bodyWeights){
  }
  function apply(s){
   if(!s){clear();return null;}
-  const before=pose();
+  const heldBed=s.kind==='bed'&&s.sleeping===true&&s.progress===1;
+  const before=heldBed?null:pose();
   let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null,authored=null,transition=null;
   if(kind!=='bed')sleepEyes?.sample(false);
   if(kind!=='fridge')fridge?.setFrame(null);
@@ -154,7 +155,7 @@ export function createA5SpecialMotion(pc,a,bodyWeights){
   const position=prop?.enabled?prop.getPosition():null;
   const wrist=names.get('wrist.R').getPosition();
   const wristDistance=position?Math.hypot(wrist.x-position.x,wrist.y-position.y,wrist.z-position.z):null;
-  info={kind,applied:after.some((v,i)=>Math.abs(v-before[i])>1e-5),finite,
+  info={kind,applied:heldBed?authored?.weight===1:after.some((v,i)=>Math.abs(v-before[i])>1e-5),finite,
    propVisible:!!prop?.enabled,spreadVisible:!!prop?.findByName('open green cover')?.enabled,
    wristDistance,targetError,leftError,eyes,authored,transition};
   if(!finite||position&&![position.x,position.y,position.z].every(Number.isFinite))throw Error('CAS nonfinite special pose');
@@ -169,5 +170,5 @@ export function createA5SpecialMotion(pc,a,bodyWeights){
    entity.destroy();for(const mat of mats)mat?.destroy();
   }
  }
- return {apply,clear,destroy,get info(){return info;},sleepEyeStatus:()=>sleepEyes?.inspect()??null};
+ return {apply,clear,destroy,get info(){return info;},sleepEyeStatus:()=>sleepEyes?.inspect()??null,sleepWork:()=>authoredSleep?.workStatus()??null};
 }

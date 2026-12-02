@@ -196,9 +196,11 @@ function additionalHeadBlockReason(root,id,command){
     command.targetInstanceId||null);
   if(!item)return 'missing-target';
   if(command.actionId==='wash'&&!(root.kitchen?.dirtyDishes>0))return 'resource-busy';
-  const slot=command.actionId==='bed'?chosenAdditionalBedSlot(root,id,item.instanceId):null;
-  if(command.actionId==='bed'&&!slot)return 'resource-busy';
-  if(!furnitureFree(root,id,command.actionId,item.instanceId,slot))
+  // A free but unreachable half is a route failure, never a busy bed.
+  // Busy resources are polled immediately, whereas A* requires backoff.
+  if(command.actionId==='bed')return addressedReservesFurniture(root,item.instanceId)||
+    !freeAdditionalBedSlots(root,id,item.instanceId).length?'resource-busy':'unreachable-route';
+  if(!furnitureFree(root,id,command.actionId,item.instanceId))
     return 'resource-busy';
   return 'unreachable-route';
 }
@@ -275,26 +277,30 @@ export function extraReservesFurniture(root,itemId,instanceId){
   }
   return false;
 }
-/** Lookup is independent of player selection; no assignment by list index. */
-export function chosenAdditionalBedSlot(root,id,instanceId,{avoidOccupiedApproach=false}={}){
-  const actor=savedAdditionalActor(root,id);
-  if(!actor)return null;
+/** Physical reservations alone: no route query. */
+export function freeAdditionalBedSlots(root,id,instanceId){
+  if(!savedAdditionalActor(root,id))return [];
+  const target=resolveActionFurniture(root.world,'bed',instanceId);
+  if(!target)return [];
   const taken=new Set();
   for(const [other,peer] of others(root,id)){
     const action=peer.action;
     if(action?.id!=='bed'||!validBedSlot(action.bedSlot))continue;
     const bed=resolveActionFurniture(root.world,'bed',action.targetInstanceId);
-    if(bed?.instanceId===instanceId)taken.add(action.bedSlot);
+    if(bed?.instanceId===target.instanceId)taken.add(action.bedSlot);
   }
-  const bed=resolveActionFurniture(root.world,'bed',instanceId);
-  if(!bed)return null;
+  return BED_SLOT_IDS.filter(slot=>!taken.has(slot));
+}
+/** Lookup is independent of player selection; no assignment by list index. */
+export function chosenAdditionalBedSlot(root,id,instanceId,{avoidOccupiedApproach=false}={}){
+  const actor=savedAdditionalActor(root,id);
+  if(!actor)return null;
+  const free=freeAdditionalBedSlots(root,id,instanceId);
   if(actor.action?.id==='bed'&&actor.action.targetInstanceId===instanceId&&
-    validBedSlot(actor.action.bedSlot)&&!taken.has(actor.action.bedSlot))
-    return actor.action.bedSlot;
+    free.includes(actor.action.bedSlot))return actor.action.bedSlot;
   let winner=null,cost=Infinity;
-  const origin=nearestWalkable(actor.position,root.world);
-  for(const slot of BED_SLOT_IDS){
-    if(taken.has(slot))continue;
+  const origin=actor.position;
+  for(const slot of free){
     const goal=furniturePoint(root.world,'bed',BED_SLOTS[slot].approach,instanceId);
     if(avoidOccupiedApproach&&goal&&!residentCollisionFree(root,id,goal))continue;
     const path=goal&&findPath(origin,goal,root.world);
@@ -662,6 +668,7 @@ function prepareCommand(root,id,command,{automatic=false}={}){
   const item=resolveActionFurniture(root.world,command.actionId,
     command.targetInstanceId||null);
   if(!item||command.actionId==='wash'&&!(root.kitchen?.dirtyDishes>0))return null;
+  if(command.actionId==='bed'&&addressedReservesFurniture(root,item.instanceId))return null;
   const slot=command.actionId==='bed'
     ?chosenAdditionalBedSlot(root,id,item.instanceId,{avoidOccupiedApproach:automatic}):null;
   if(command.actionId==='bed'&&!slot)return null;
@@ -676,7 +683,8 @@ function prepareCommand(root,id,command,{automatic=false}={}){
   // A physically occupied approach is not a feasible autonomous intent.
   // Manual FIFO still uses its existing wait/park guard; never drop a command.
   if(automatic&&goal&&!residentCollisionFree(root,id,goal))return null;
-  return goal&&findPath(actor.position,goal,root.world)?candidate:null;
+  // The chosen bed half already passed A* from the exact actor position.
+  return goal&&(command.actionId==='bed'||findPath(actor.position,goal,root.world))?candidate:null;
 }
 /** Manual FIFO always has priority. An automatic action never consumes a
  * queue entry or changes another resident's intent.
@@ -780,7 +788,8 @@ export function dispatchAdditionalResidentQueues(root){
     },
     start(id,command){
       const actor=savedAdditionalActor(root,id),plan=prepared.get(id);
-      if(!actor||!plan||!prepareCommand(root,id,command))return false;
+      // Synchronous dispatch; startPlannedObject rechecks live ownership.
+      if(!actor||!plan||(plan.id!=='bed'&&!prepareCommand(root,id,command)))return false;
       resetWalkGuard(residentGuards(root,id).walk);
       if(plan.id==='swim')return Boolean(beginPoolSwim(root,id,command));
       if(plan.id==='move'){

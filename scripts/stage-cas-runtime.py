@@ -46,7 +46,7 @@ def phase_runtime(stage):
  # clips or change to the G2 seat controller/release hashes.
  runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';")
  runtime=replace_exact(runtime,"const clips=['Toyxyz_Idle_relaxed','Toyxyz_Walk_forwards',CLIP];","const clips=[...Object.values(A5_MOTION_CLIPS),CLIP];")
- runtime=replace_exact(runtime,"const mode=row.moving?'Toyxyz_Walk_forwards':'Toyxyz_Idle_relaxed';","const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);\n  if(row.motion?.care?.pose){const p=row.motion.care.pose;a.wrapper.setPosition(p.x,p.y,p.z);a.wrapper.setEulerAngles(p.pitch||0,p.yaw||0,p.roll||0);}else {a.wrapper.setLocalPosition(0,0,0);if(Number.isFinite(row.motion?.yaw))a.wrapper.setLocalEulerAngles(0,row.motion.yaw,0);if(row.motion?.socialFacing){a.socialHeading=easeStandingYaw(a.socialHeading??(row.paused?null:row.yaw),row.motion.yaw,row.frameDt,row.paused);if(Number.isFinite(a.socialHeading))a.wrapper.setLocalEulerAngles(0,a.socialHeading,0);}else a.socialHeading=null;}\n  if(row.motion?.locomotion&&!row.moving)a.model.anim.speed=0;")
+ runtime=replace_exact(runtime,"const mode=row.moving?'Toyxyz_Walk_forwards':'Toyxyz_Idle_relaxed';","const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);\n  if(row.motion?.care?.pose){if(!(special?.kind==='bed'&&special.sleeping===true&&special.progress===1)){const p=row.motion.care.pose;a.wrapper.setPosition(p.x,p.y,p.z);a.wrapper.setEulerAngles(p.pitch||0,p.yaw||0,p.roll||0);}}else {a.wrapper.setLocalPosition(0,0,0);if(Number.isFinite(row.motion?.yaw))a.wrapper.setLocalEulerAngles(0,row.motion.yaw,0);if(row.motion?.socialFacing){a.socialHeading=easeStandingYaw(a.socialHeading??(row.paused?null:row.yaw),row.motion.yaw,row.frameDt,row.paused);if(Number.isFinite(a.socialHeading))a.wrapper.setLocalEulerAngles(0,a.socialHeading,0);}else a.socialHeading=null;}\n  if(row.motion?.locomotion&&!row.moving)a.model.anim.speed=0;")
  runtime=replace_exact(runtime,"update(id,node,pose,actor,appearance,paused,dt,contact){","update(id,node,pose,actor,appearance,paused,dt,contact,motion=null,travel=null){")
  runtime=replace_exact(runtime,"row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;","row.present=!!pose&&node.enabled;row.paused=paused;row.contact=contact;row.motion=motion;row.travel=travel;row.frameDt=dt;")
  runtime=replace_exact(runtime,"row.supported=!!actor&&(!actor.action||actor.action.phase==='walking');","row.supported=!!actor&&(!actor.action||actor.action.phase==='walking'||Boolean(motion?.clip));")
@@ -81,14 +81,18 @@ def phase_runtime(stage):
    if(!a.specialClock||layer.activeState!==A5_MOTION_CLIPS.idle){layer.play(A5_MOTION_CLIPS.idle);a.specialClock=true;}
    // A deterministic fresh authored base for every simulation sample.
    // Paused frames sample the same pose instead of accumulating offsets.
-   layer.playing=false;layer.activeStateCurrentTime=0;a.model.anim.speed=0;
+   // A fully authored sleep hold supplies absolute rotations for all bones.
+   // Blended entry/exit and the other controllers still need the fresh base.
+   layer.playing=false;
+   if(!(special.kind==='bed'&&special.sleeping===true&&special.progress===1))layer.activeStateCurrentTime=0;
+   a.model.anim.speed=0;
    a.worldMode='special:'+special.kind;applySpecial();return;
   }
   if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}
   if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))
    a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);''')
  runtime=replace_exact(runtime,"row.moving=row.supported&&row.hold>0;applyRow(row);","row.moving=row.supported&&(travel?travel.moving:row.hold>0);if(travel&&Number.isFinite(travel.yaw))row.yaw=travel.yaw;applyRow(row);")
- runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,specialError:row.specialError??null,animationTime:")
+ runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,sleepWork:row.current?.specialAdapter?.sleepWork()??null,specialError:row.specialError??null,animationTime:")
  # Diagnostic reader only: no mutation of the actual playback controller.
  runtime=replace_exact(runtime,"  remove,carryAnchor,\n  distinctBones()",'''  remove,carryAnchor,
   headPosition(id){

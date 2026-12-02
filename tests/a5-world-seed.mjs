@@ -154,14 +154,24 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   const care={};
   for(const kind of ['bed','shower','toilet']){
    x=loadHousehold(copy(world));a=getActor(x,dancer);
-   if(kind==='bed')a.needs.energy=15;
+   if(kind==='bed'){
+    a.needs.energy=15;getActor(x,speaker).needs.energy=15;
+    care.bedUnoccupied=copy(x);
+   }
    const target=resolveActionFurniture(x.world,kind);
    check(target,'care target '+kind);
    check(enqueueAction(x.actionQueues,dancer,{type:'object',actionId:kind,targetInstanceId:target.instanceId}),'care queue '+kind);
    tickHousehold(x,.1);check(a.action,'care admission '+kind);
    const goal=kind==='bed'?furniturePoint(x.world,'bed',BED_SLOTS[a.action.bedSlot].approach,target.instanceId):furnitureActionApproach(x.world,kind,target.instanceId);
-   check(goal,'care approach '+kind);a.position={x:goal.x,z:goal.z};
-   for(let i=0;i<150;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>=12)break;}
+   check(goal,'care approach '+kind);
+   if(kind==='bed'){
+    const from={...a.position};let walked=false;
+    for(let i=0;i<360;i++){tickHousehold(x,.3);walked ||= Math.hypot(a.position.x-from.x,a.position.z-from.z)>.1;if(a.action?.phase==='using'&&a.action.elapsed>=12)break;}
+    check(walked&&a.action?.phase==='using'&&Math.hypot(a.position.x-goal.x,a.position.z-goal.z)<.065,'first native bed route '+JSON.stringify({position:a.position,goal,action:a.action,event:a.event}));
+   }else{
+    a.position={x:goal.x,z:goal.z};
+    for(let i=0;i<150;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>=12)break;}
+   }
    const projected=a5WorldMotion(x,dancer,a)?.care;
    check(projected?.kind===kind&& (kind==='bed'?projected.progress===1:projected.private),'native care '+kind);
    care[kind]=copy(x);

@@ -46,6 +46,9 @@ import {showerSequence} from './shower-interaction.js';
 import {toiletSequence} from './toilet-interaction.js';
 import {furniturePose} from './furniture-transform.js';
 // Authoritative native elapsed, no independent visual timer or saved fields.
+// A held bed frame is static: preserve the exact legacy pose without
+// recalculating the ankle IK each time a render consumer reads it.
+const heldBedFrames=Object.fromEntries(['left','right'].map(slot=>[slot,bedTransitionPose({slot,progress:1})]));
 export function a5CareMotion(world,a){
  if(a?.phase!=='using'||!['bed','shower','toilet'].includes(a.id))return null;
  const privateKind=a.id!=='bed';
@@ -54,7 +57,8 @@ export function a5CareMotion(world,a){
  if(a.id==='bed'){
   if(!validBedSlot(a.bedSlot))return null;
   const progress=Math.min(1,a.elapsed/BED_ENTER_SECONDS);
-  const frame=furniturePose(world,'bed',bedTransitionPose({slot:a.bedSlot,progress}),a.targetInstanceId);
+  const local=progress===1?heldBedFrames[a.bedSlot]:bedTransitionPose({slot:a.bedSlot,progress});
+  const frame=furniturePose(world,'bed',local,a.targetInstanceId);
   // The simulation advances .30 game minutes per .10 real second at x1.
   // Read only the native action clock; pause, speed and reload follow it.
   const sleepSeconds=Math.max(0,(a.elapsed-BED_ENTER_SECONDS)/3);

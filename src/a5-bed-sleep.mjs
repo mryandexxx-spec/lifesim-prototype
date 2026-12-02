@@ -78,11 +78,24 @@ export function createA5BedSleep(pc,a){
  const bones=NAMES.map(n=>map.get(n)),root=bones[0];check(bones.every(Boolean)&&map.size===104,'rig');
  const targetQ=new pc.Quat(),outQ=new pc.Quat(),yaw=new pc.Quat();
  const pos=(v)=>new pc.Vec3(v.x,v.y,v.z);
- return {apply(frame,seconds){
+ // The held pose is absolute. Reuse identical native-clock samples and
+ // leave unchanged local transforms alone instead of dirtying the rig.
+ let sampledTime=null,sampled=null,rootSample=null;
+ const work={calls:0,samples:0,rotationWrites:0,positionWrites:0};
+ const sameQ=(q,t)=>Math.abs(q.x-t.x)<1e-6&&Math.abs(q.y-t.y)<1e-6&&Math.abs(q.z-t.z)<1e-6&&Math.abs(q.w-t.w)<1e-6;
+ const sameP=(q,t)=>Math.abs(q.x-t.x)<1e-6&&Math.abs(q.y-t.y)<1e-6&&Math.abs(q.z-t.z)<1e-6;
+ function worldP(b,v){if(!sameP(b.getPosition(),v)){b.setPosition(v);work.positionWrites++;}}
+ function worldQ(b,q){if(!sameQ(b.getRotation(),q)&&!sameQ(b.getRotation(),{x:-q.x,y:-q.y,z:-q.z,w:-q.w})){b.setRotation(q);work.rotationWrites++;}}
+ return {workStatus:()=>({...work}),apply(frame,seconds){
   const w=a5BedSleepWeight(frame.bedReclineWeight);
   if(w<=0)return null;
   check(Number.isFinite(seconds)&&seconds>=0,'clock');
   const t=(seconds*30)%57; // native 51 intervals plus six-sample seam
+  work.calls++;
+  if(t!==sampledTime){
+   sampled=data.tracks.map(track=>sampleTrack(track,t));rootSample=rootAt(data.roots,t);
+   sampledTime=t;work.samples++;
+  }
   const support=rotateBedVector({x:0,y:.72,z:0},frame);
   yaw.setFromEulerAngles(0,frame.yaw,0);
   const target=yaw.transformVector(new pc.Vec3(...offset));
@@ -90,13 +103,12 @@ export function createA5BedSleep(pc,a){
   // Old controller still owns the side entry, recline, reservation and exit.
   // Replace only the supported hold, blending world pelvis transform once,
   // so the already-authored recumbent hips aren't rotated twice.
-  const localRoot=rootAt(data.roots,t);
-  const targetPos=yaw.transformVector(new pc.Vec3(...localRoot).mulScalar(scale)).add(target);
-  targetQ.set(...sampleTrack(data.tracks[0],t));
+  const targetPos=yaw.transformVector(new pc.Vec3(...rootSample).mulScalar(scale)).add(target);
+  targetQ.set(...sampled[0]);
   const targetRot=new pc.Quat().mul2(yaw,targetQ);
   if(w===1){
-   a.wrapper.setPosition(target);a.wrapper.setRotation(yaw);
-   root.setPosition(targetPos);root.setRotation(targetRot);
+   worldP(a.wrapper,target);worldQ(a.wrapper,yaw);
+   worldP(root,targetPos);worldQ(root,targetRot);
   }else{
    const priorPos=pos(root.getPosition()),priorRot=root.getRotation().clone(),oldPos=pos(a.wrapper.getPosition()),oldRot=a.wrapper.getRotation().clone();
    a.wrapper.setPosition(new pc.Vec3().lerp(oldPos,target,w));
@@ -106,8 +118,11 @@ export function createA5BedSleep(pc,a){
   }
   for(let i=1;i<bones.length;i++){
    // Only rotations: body-dependent bone lengths and face morphs untouched.
-   targetQ.set(...sampleTrack(data.tracks[i],t));
-   bones[i].setLocalRotation(w===1?targetQ:outQ.slerp(bones[i].getLocalRotation(),targetQ,w));
+   targetQ.set(...sampled[i]);
+   const q=bones[i].getLocalRotation();
+   if(w===1){
+    if(!sameQ(q,targetQ)){bones[i].setLocalRotation(targetQ);work.rotationWrites++;}
+   }else{bones[i].setLocalRotation(outQ.slerp(q,targetQ,w));work.rotationWrites++;}
   }
   return {clip:'Mixamo_Laying_Sleeping',sourceFrames:52,weight:w,time:t/30,fit:offset.slice(),pelvis:root.getPosition().toArray(),sex:a.p.sex};
  }};
