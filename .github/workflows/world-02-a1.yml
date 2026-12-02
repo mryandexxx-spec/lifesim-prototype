@@ -1,0 +1,27 @@
+name: WORLD-02 A1 native owner seam
+on:
+  push:
+    branches: [diagnostic/world-02-a1]
+    paths:
+      - 'diagnostic/world-02-a1/**'
+      - '.github/workflows/world-02-a1.yml'
+permissions:
+  contents: read
+concurrency:
+  group: world-02-a1
+  cancel-in-progress: false
+jobs:
+  owner-seam:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Native fixture and scoped owner comparison
+        run: |
+          git rev-parse HEAD
+          node diagnostic/world-02-a1/probe.mjs

@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-01",
+  "seed": 2201,
+  "steps": 200,
+  "stepMinutes": 0.3,
+  "cases": [
+    "native-v1",
+    "native-bound-newer",
+    "native-bound-archived"
+  ],
+  "heldOut": "native-bound-cas-only",
+  "lots": [
+    "lot-z",
+    "lot-a"
+  ],
+  "households": [
+    "hh-z",
+    "hh-a"
+  ],
+  "negative": [
+    "unknown-shared-field",
+    "wrong-source-fallback",
+    "duplicate-owner",
+    "unscoped-finance-id",
+    "shared-wallet",
+    "stale-source",
+    "quota"
+  ]
+}
