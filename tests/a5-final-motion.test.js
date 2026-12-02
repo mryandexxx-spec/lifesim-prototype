@@ -369,7 +369,7 @@ import {A5_MIXAMO_STANDING_NAMES,A5_MIXAMO_UPPER_BONES,a5MixamoStandingReceipt,w
 test('Mixamo standing: all fourteen sex-specific tracks decode and preserve stock support',()=>{
  const raw=read('src/a5-mixamo-standing.mjs');
  const records=JSON.parse(raw.match(/^const BAKED=(.+);$/m)[1]);
- const names=read('src/a5-bed-sleep.mjs').match(/const NAMES='([^']+)'\.split/)[1].split(' ');
+ const names=read('src/a5-bed-sleep.mjs').match(/const NAMES='([^']+)'\.split/)[1].split(',');
  assert.equal(names.length,104);assert.equal(A5_MIXAMO_UPPER_BONES.length,61);assert.equal(A5_MIXAMO_STANDING_NAMES.length,7);
  const mask=new Set(A5_MIXAMO_UPPER_BONES);
  for(const sex of ['male','female']){
