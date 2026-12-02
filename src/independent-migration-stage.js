@@ -526,17 +526,14 @@ const residenceProposals=new WeakMap();
 function resumeSavedPerson(layout,id,point){
  const actor=layout.people[id].actor,at=layout.clock.minutes,old=layout.runtimeClockByResident[id].minutes;
  assert(old<=at,'checkpoint-return-clock');
- // The personal clock may have advanced in the offsite tier. Returning
- // still establishes a new local work eligibility boundary, including when
- // the clocks already agree; never settle shifts that were not simulated.
- const career=layout.shared.careerSystem,contract=career.byResident[id];
- if(contract){
-  const resumed=reconcileDormantCareerLeave(contract,career.portableLeave[id],at,layout.shared.financialHistory);
-  assert(resumed.ok,'checkpoint-return-career-'+resumed.reason);
-  career.byResident[id]=resumed.contract;career.portableLeave[id]=resumed.portableLeave;
- }
  if(old<at){
-  // Existing native expiry policy applies to the remaining clock gap.
+  const career=layout.shared.careerSystem,contract=career.byResident[id];
+  if(contract){
+   const resumed=reconcileDormantCareerLeave(contract,career.portableLeave[id],at,layout.shared.financialHistory);
+   assert(resumed.ok,'checkpoint-return-career-'+resumed.reason);
+   career.byResident[id]=resumed.contract;career.portableLeave[id]=resumed.portableLeave;
+  }
+  // Existing native expiry policy applies on return, never while absent.
   // Needs, durable memories, skills, created works, employment identity and
   // completed receipts are not simulated/replayed during this gap.
   const projected={...copy(actor),...layout.clock},previous=copy(actor);
@@ -565,10 +562,10 @@ function resumeSavedPerson(layout,id,point){
  layout.shared.actionQueues.blockedByResident[id]=[];
 }
 export function prepareIndependentResidenceCommand(root,command){
- if(!isIndependentIntegratedHousehold(root)||!record(command)||!['move-out','readmit','separate-household','join-household'].includes(command.type)||
+ if(!isIndependentIntegratedHousehold(root)||!record(command)||!['move-out','readmit'].includes(command.type)||
    typeof command.id!=='string')return fail('invalid-residence-command');
  const {id,type}=command;
- if(type!=='readmit'&&command.confirmed!==true)return fail('confirmation-required');
+ if(type==='move-out'&&command.confirmed!==true)return fail('confirmation-required');
  try{
   const base=prepareIndependentCheckpointWrite(root);
   if(!base.ok)return base;
@@ -576,59 +573,37 @@ export function prepareIndependentResidenceCommand(root,command){
   if(!restored.ok)return restored;
   const candidate=restored.root,directory=createPopulationDirectory(candidate),entry=directory.get(id);
   const local=directory.getDwellingResidents(candidate.activeDwellingId);
-  let layout,returningId=null,cancelled=null,targetStatus;
-  if(type!=='readmit'){
-   if(!own(candidate.people,id)||!['resident','unhoused','neighbor'].includes(entry?.status))return fail('not-independent-owner');
-   if(type==='move-out'&&entry.status==='unhoused')return fail('already-unhoused');
-   let destination=null;
-   if(type==='separate-household'){
-    // An explicit player-created off-site household, NOT a new 3D lot or
-    // generated NPC. Membership is the canonical occupied residence record.
-    // The founder-derived ID is stable; never replace an occupied household.
-    destination='dwelling_offsite_'+id;
-    if(destination===candidate.activeDwellingId||directory.getDwellingResidents(destination).length)return fail('household-exists');
-   }else if(type==='join-household'){
-    destination=command.dwellingId;
-    if(typeof destination!=='string'||destination===candidate.activeDwellingId||!directory.getDwellingResidents(destination).length)
-     return fail('unknown-destination');
-    if(directory.getDwellingResidents(destination).length>=4)return fail('destination-full');
-   }
-   if(destination===entry.dwellingId)return fail('same-dwelling');
-   if(entry.status==='resident'){
-    if(local.length===1)return fail('last-resident');
-    const result=cancelIndependentResidenceIntents(candidate,id);
-    if(!result.ok)return result;
-    cancelled=result.cancelled;
-   }
+  let layout,returningId=null,cancelled=null;
+  if(type==='move-out'){
+   if(entry?.status!=='resident'||!own(candidate.people,id))return fail('not-active-resident');
+   if(local.length===1)return fail('last-resident');
+   const result=cancelIndependentResidenceIntents(candidate,id);
+   if(!result.ok)return result;
+   cancelled=result.cancelled;
    layout=snapshotIndependentHousehold(candidate);
-   layout.linksByResident[id].dwellingId=destination;
-   if(entry.status==='resident'){
-    delete layout.shared.actionQueues.byResident[id];delete layout.shared.actionQueues.blockedByResident[id];
-    if(layout.selectedId===id)layout.selectedId=local.find(who=>who!==id);
-   }
-   targetStatus=destination===null?'unhoused':'neighbor';
+   layout.linksByResident[id].dwellingId=null;
+   delete layout.shared.actionQueues.byResident[id];delete layout.shared.actionQueues.blockedByResident[id];
+   if(layout.selectedId===id)layout.selectedId=local.find(who=>who!==id);
   }else{
-   if(!['unhoused','neighbor'].includes(entry?.status)||!own(candidate.people,id))return fail('not-independent-former-resident');
-   if(entry.status==='neighbor'&&command.confirmed!==true)return fail('confirmation-required');
+   if(entry?.status!=='unhoused'||!own(candidate.people,id))return fail('not-independent-former-resident');
    if(local.length>=4)return fail('house-full');
    const visual=candidate.people[id].visual;
    if(visual.kind!=='legacy'&&(visual.kind!=='cas'||!qualifiedRuntimeAppearance(visual.appearance)))return fail('unsupported-appearance');
    const point=findResidentAdmissionPoint(candidate,id);
    if(!point)return fail('no-safe-start');
    layout=snapshotIndependentHousehold(candidate);
-   resumeSavedPerson(layout,id,point);returningId=id;targetStatus='resident';
+   resumeSavedPerson(layout,id,point);returningId=id;
   }
   const next=restoreNativeCheckpoint(layout,returningId);
   const nextDir=createPopulationDirectory(next);
-  assert(nextDir.get(id)?.status===targetStatus,'checkpoint-residence-status');
-  nativeEqual(nextDir.get(id).familyId,entry.familyId,'residence-family');
+  assert(nextDir.get(id)?.status===(type==='move-out'?'unhoused':'resident'),'checkpoint-residence-status');
   // The target stays the same actual person, and the unrelated shared world,
   // wallet, journal, roster identities and clocks are invariant.
   for(const key of ['shop','financialHistory','world','kitchen','socialGraph'])nativeEqual(root[key],next[key],'residence-'+key);
   for(const who of Object.keys(root.people)){
    nativeEqual(root.people[who].identity,next.people[who].identity,'residence-identity');
    nativeEqual(root.people[who].visual,next.people[who].visual,'residence-visual');
-   if(who!==id){nativeEqual(root.people[who].actor,next.people[who].actor,'residence-other-actor');nativeEqual(root.linksByResident[who],next.linksByResident[who],'residence-other-membership');}
+   if(who!==id)nativeEqual(root.people[who].actor,next.people[who].actor,'residence-other-actor');
   }
   const lineage=checkpointLineage.get(root);
   if(lineage)checkpointLineage.set(next,lineage);

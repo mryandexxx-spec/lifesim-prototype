@@ -1,6 +1,6 @@
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {advanceSportsWorld,sportsFixtures} from './sports-league.js';
-import {readSportsNews,restoreSportsFan} from './sports-fandom.js';
+import {readSportsNews} from './sports-fandom.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
@@ -9,9 +9,9 @@ import {bindIndependentCareerScope,independentCareerScopeMatches} from './career
 import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
 import {progressCareerWork} from './career-work.js';
 import {progressWorkNeeds} from './career-work-needs.js';
-import {applyWorkMoodContext,workMoodContext} from './career-worklife.js';
+import {applyWorkMoodContext} from './career-worklife.js';
 import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
-import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold,qualifiedOffsiteResidence} from './resident-registry.js';
+import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,reconcileFamilySocial} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
 import {inventoryFor} from './gifts-leisure.js';
@@ -24,7 +24,7 @@ import {careReason,rememberAutonomyReason} from './autonomy-reason.js';
  * Alex/Mira keep their established visual/social pipelines; additional actors
  * use the same root clock, typed persistent FIFO and world A* geometry.
  */
-import {rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity,residentHobbyReason,restoreHobbyHabits} from './hobby-habits.js';
+import {rankResidentHobbies,recordCompletedHobby,residentHobbyAffinity,residentHobbyReason} from './hobby-habits.js';
 import {aspirationHobbyMotive} from './life-aspirations.js';
 import {ACTIONS,actionDuration,chooseAction,arrive,tick,evaluateAutonomy,rankEligibleCare,autonomousChoice,createCareContext,mirrorActionLabel} from './simulation.js';
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure,syncRecurringTasks} from './recurring-tasks.js';
@@ -36,12 +36,12 @@ import {chooseDiningSeat,diningSeatApproach} from './dining.js';
 import {chooseTvSofa,tvSofaView} from './tv-seating.js';
 import {outdoorBenchApproach,outdoorBenchAvailable} from './outdoor-interactions.js';
 import {gardenApproach,gardenActionAllowed,gardenFeature,GARDEN_DURATION,GARDEN_ACTIONS,settleGardenAction} from './gardening.js';
-import {considerAutonomousGarden,noteAutonomousGardenStart,restoreGardenRoutineForHousehold,restoreGardenRoutine} from './garden-autonomy.js';
+import {considerAutonomousGarden,noteAutonomousGardenStart,restoreGardenRoutineForHousehold} from './garden-autonomy.js';
 import {creditGardenPractice} from './garden-skill.js';
 import {completeGardenExperience,refreshGardenWishes} from './garden-psychology.js';
 import {completePoolSwimMind,refreshMind} from './psychology.js';
 import {recordManualPoolRecall} from './life-memory.js';
-import {considerAutonomousPool,recordAutonomousPoolStart,restorePoolRoutineForHousehold,restorePoolAutoRoutine} from './pool-autonomy.js';
+import {considerAutonomousPool,recordAutonomousPoolStart,restorePoolRoutineForHousehold} from './pool-autonomy.js';
 import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,validateCheckpointPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
@@ -1457,34 +1457,6 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-/** Offsite time tier: one sweep per crossed game hour, over admitted owners
- * only (never the character library). No simulated geometry, paid shift,
- * completion receipt, resource or social event without a real owner/route.
- * Native psychology and time-limited personal evidence do age. Physical
- * needs remain at their last known values until an offsite care model exists. */
-function advanceOffsiteResidents(root,before){
- const at=Math.floor(root.minutes/60)*60;
- if(at<=Math.floor(before/60)*60)return;
- for(const id of Object.keys(root.people)){
-  if(!qualifiedOffsiteResidence(root,id))continue;
-  const actor=savedResidentActor(root,id),old=actor.minutes;
-  if(old>=at||actor.action||actor.activitySession||root.careerSystem?.byResident?.[id]?.currentShift)continue;
-  actor.minutes=at;
-  if(Object.hasOwn(actor,'workMoodContext'))actor.workMoodContext=workMoodContext(root.careerSystem?.byResident?.[id],at);
-  if(actor.workRecovery?.until<at)actor.workRecovery=null;
-  refreshMind(actor,null);
-  if(Object.hasOwn(actor,'hobbyHabits')){
-   const habits=restoreHobbyHabits(actor.hobbyHabits,id,at);
-   if(habits)actor.hobbyHabits=habits;else delete actor.hobbyHabits;
-  }
-  if(Object.hasOwn(actor,'sportsFan'))actor.sportsFan=restoreSportsFan(actor.sportsFan,at);
-  for(const [key,restore] of [['gardenRoutine',restoreGardenRoutine],['poolAutoRoutine',restorePoolAutoRoutine]]){
-   const routine=root[key];
-   if(routine?.byResident&&Object.hasOwn(routine.byResident,id))
-    routine.byResident[id]=restore({...routine,dayIndex:Math.floor(old/1440)},at,[id]).byResident[id];
-  }
- }
-}
 export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
@@ -1537,7 +1509,6 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
     }
    }
    refreshGardenWishes(root);
-   advanceOffsiteResidents(root,before);
    if(gameDayIndex(before)!==gameDayIndex(root.minutes)){
     syncRecurringTasks(root);
     root.gardenRoutine=restoreGardenRoutineForHousehold(root,root.gardenRoutine);

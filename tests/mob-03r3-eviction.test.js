@@ -1955,66 +1955,6 @@ test('R4 deletion of legacy archived CAS life uses the same minimal historical i
 });
 
 
-test('MOB R5 canonical offsite households move actual owners, enforce independent capacities and survive reload without inventing life',()=>{
- const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
- initial.population.kinship=[{fromId:'alex',toId:id,type:'parent'}];
- initial.careerSystem=hireCareer(initial.careerSystem,id,'city-services',Math.floor(initial.minutes));
- assert.ok(recordBiographyCareer(initial,id,'hire'));
- assert.ok(markAcquainted(initial.socialGraph,id,'alex',initial.minutes));
- assert.ok(observePairViews(initial.socialGraph,id,'alex',{[id]:{friendship:77,trust:72,tension:0},alex:{friendship:78,trust:73,tension:0}}));
- const raw=JSON.stringify(loadHousehold(clone(initial))),data=new Map([['v1',raw]]);let quota=false;
- const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(quota)throw Object.assign(new Error('quota'),{name:'QuotaExceededError'});data.set(k,v)}};
- const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);assert.ok(session.write().ok);
- const profile=readPopulationProfile(session.root,id);
- assert.equal(profile.mode,'active');assert.equal(profile.career,'Курьер');assert.ok(profile.biography.some(f=>f.key==='hire'));
- assert.equal(profile.relations.find(r=>r.id==='alex').kinship,'child');
- assert.equal(profile.relations.find(r=>r.id==='alex').friendship,77);
- const separate={type:'separate-household',id,confirmed:true};
- assert.equal(session.residence({...separate,confirmed:false}).reason,'confirmation-required');
- assert.equal(session.residence({type:'join-household',id,dwellingId:'imaginary_district',confirmed:true}).reason,'unknown-destination');
- const before=data.get('bound'),live=session.root;
- quota=true;assert.equal(session.residence(separate).reason,'quota');assert.equal(session.root,live);assert.equal(data.get('bound'),before);
- quota=false;let changed=session.residence(separate);assert.ok(changed.ok,changed.reason);
- let dir=createPopulationDirectory(session.root),dwelling=dir.get(id).dwellingId;
- assert.equal(dir.get(id).status,'neighbor');assert.notEqual(dwelling,dir.activeDwellingId);
- assert.equal(dir.get(id).familyId,profile.entry.familyId);assert.deepEqual(dir.getDwellingResidents(dwelling),[id]);
- const remote=clone(getActor(session.root,id)),career=clone(session.root.careerSystem.byResident[id]);
- assert.equal(readPopulationProfile(session.root,id).mode,'background');
- assert.deepEqual(readPopulationProfile(session.root,id).biography,profile.biography);
- assert.equal(session.residence({type:'readmit',id}).reason,'confirmation-required');
- const join=who=>session.residence({type:'join-household',id:who,dwellingId:dwelling,confirmed:true});
- changed=join('mira');assert.ok(changed.ok,changed.reason);
- assert.deepEqual(residentIdsForSimulation(session.root),['alex']);
- assert.equal(join('alex').reason,'last-resident');
- function createAndAdmit(name){
-  const created=session.profile({type:'create',draft:finalDraft(name)});assert.ok(created.ok,created.reason);
-  const admit=session.profile({type:'admit',id:created.id});assert.ok(admit.ok,admit.reason);return created.id;
- }
- const one=createAndAdmit('Сосед 1');changed=join(one);assert.ok(changed.ok,changed.reason);
- const two=createAndAdmit('Сосед 2');changed=join(two);assert.ok(changed.ok,changed.reason);
- dir=createPopulationDirectory(session.root);assert.deepEqual(dir.getDwellingResidents(dwelling),['mira',id,one,two]);
- const three=createAndAdmit('Сосед 3'),full=data.get('bound');
- assert.equal(join(three).reason,'destination-full');assert.equal(data.get('bound'),full);
- assert.equal(session.residence({type:'separate-household',id:three,confirmed:true}).ok,true);
- assert.equal(residentIdsForSimulation(session.root).length,1);
- assert.equal(createPopulationDirectory(session.root).list().filter(p=>p.status==='neighbor').length,5);
- assert.equal(readPopulationProfile(session.root,'unverified_npc'),null);
- assert.ok(setIndependentHouseholdControls(session.root,{paused:false,autonomy:false}));
- for(let i=0;i<5;i++)advanceHouseholdRuntime(session.root,1);
- assert.deepEqual(getActor(session.root,id),remote);assert.deepEqual(session.root.careerSystem.byResident[id],career);
- assert.ok(session.write().ok);assert.equal(data.get('v1'),raw);
- const reload=openIndependentStorageSession(storage,'v1','bound');assert.equal(reload.status,'ready',reload.reason);
- assert.deepEqual(snapshotIndependentHousehold(reload.root),snapshotIndependentHousehold(session.root));
- changed=reload.residence({type:'readmit',id,confirmed:true});assert.ok(changed.ok,changed.reason);
- dir=createPopulationDirectory(reload.root);assert.equal(dir.get(id).status,'resident');assert.equal(dir.get(id).familyId,profile.entry.familyId);
- assert.deepEqual(getActor(reload.root,id).needs,remote.needs);
- assert.deepEqual(readPopulationProfile(reload.root,id).biography,profile.biography);
- assert.equal(reload.residence(separate).reason,'household-exists');
- assert.equal(reload.residence({type:'move-out',id:'mira',confirmed:true}).ok,true);
- assert.equal(createPopulationDirectory(reload.root).get('mira').status,'unhoused');
- assert.equal(data.get('v1'),raw);
-});
-
 test('MOB R6 profile projection reads drafts, prior archived lives and deleted history without mutation or synthetic graph-only characters',()=>{
  let [r,id]=fixture();setHouseholdAutonomy(r,false);
  r.population.kinship=[{fromId:'alex',toId:id,type:'parent'}];
@@ -2060,41 +2000,30 @@ test('MOB R5 large real-format catalog persists 500 independent drafts without g
  assert.equal(readPopulationProfile(reloaded.root,'resident_503').entry.displayName,'Профиль 503 Тест');
 });
 
-test('MOB R5 offsite personal time uses native expiry across midnight, keeps dormant actors and real receipts, survives exact save and return',()=>{
+test('MOB registry waiting owners do not live, earn or move to invented homes while local time advances',()=>{
  const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
  initial.careerSystem=hireCareer(initial.careerSystem,id,'city-services',Math.floor(initial.minutes));
  assert.ok(recordBiographyCareer(initial,id,'hire'));
  const raw=JSON.stringify(loadHousehold(clone(initial))),data=new Map([['v1',raw]]);
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
  const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);assert.ok(session.write().ok);
- assert.ok(session.residence({type:'separate-household',id,confirmed:true}).ok);
- assert.ok(session.residence({type:'move-out',id:'mira',confirmed:true}).ok);
- const root=session.root,remote=getActor(root,id),frozen=clone(getActor(root,'mira')),before=clone(remote);
- const career=clone(root.careerSystem.byResident[id]),bio=clone(root.lifeBiography.byResident[id]),
- graph=clone(root.socialGraph),tasks=clone(root.recurringTasks.byResident[id]),ledger=clone(root.financialHistory);
- assert.ok(setIndependentHouseholdControls(root,{paused:true,autonomy:false}));
- advanceHouseholdRuntime(root,120);assert.deepEqual(remote,before);
+ const initialBytes=data.get('bound');
+ for(const type of ['separate-household','join-household'])assert.equal(session.residence({type,id,dwellingId:'imaginary_district',confirmed:true}).reason,'invalid-residence-command');
+ assert.equal(data.get('bound'),initialBytes);
+ const out=session.residence({type:'move-out',id,confirmed:true});assert.ok(out.ok,out.reason);
+ const root=session.root,actor=clone(getActor(root,id)),career=clone(root.careerSystem.byResident[id]),bio=clone(root.lifeBiography.byResident[id]),tasks=clone(root.recurringTasks.byResident[id]);
+ assert.equal(createPopulationDirectory(root).get(id).status,'unhoused');
+ assert.equal(readPopulationProfile(root,id).mode,'suspended');
  assert.ok(setIndependentHouseholdControls(root,{paused:false,autonomy:false}));
- // Real native clock, not a forged remote state. Cross a full local day.
- const until=(Math.floor(root.minutes/1440)+1)*1440+60;
- for(let i=0;root.minutes<until&&i<2000;i++)advanceHouseholdRuntime(root,Math.min(5,until-root.minutes));
- assert.equal(root.minutes,until);assert.equal(remote.minutes,until);
- assert.deepEqual(remote.needs,before.needs);assert.deepEqual(remote.mind.memories,before.mind.memories);
- assert.ok(remote.mind.wish.until>remote.minutes);assert.equal(remote.action,null);
- assert.deepEqual(getActor(root,'mira'),frozen);
- assert.deepEqual(root.careerSystem.byResident[id],career);
+ for(let i=0;i<60;i++)advanceHouseholdRuntime(root,1);
+ assert.deepEqual(getActor(root,id),actor);assert.deepEqual(root.careerSystem.byResident[id],career);
  assert.deepEqual(root.lifeBiography.byResident[id],bio);assert.deepEqual(root.recurringTasks.byResident[id],tasks);
- assert.deepEqual(root.socialGraph,graph);
- // Shared bills may legitimately advance for the active home; no offsite wage.
- assert.ok(root.financialHistory.entries.every(e=>ledger.entries.some(old=>old.id===e.id)||e.actorId!==id));
- assert.equal(readPopulationProfile(root,id).lastPersonalUpdate,until);
- assert.deepEqual(residentIdsForSimulation(root),['alex']);
- const saved=session.write();assert.ok(saved.ok,saved.reason);assert.equal(data.get('v1'),raw);
+ assert.ok(!residentIdsForSimulation(root).includes(id));assert.equal(data.get('v1'),raw);
+ assert.ok(session.write().ok);
  const reload=openIndependentStorageSession(storage,'v1','bound');assert.equal(reload.status,'ready',reload.reason);
- assert.deepEqual(snapshotIndependentHousehold(reload.root),snapshotIndependentHousehold(root));
- const returned=reload.residence({type:'readmit',id,confirmed:true});assert.ok(returned.ok,returned.reason);
- assert.equal(reload.root.careerSystem.byResident[id].residenceResumedAt,until);
- assert.deepEqual(getActor(reload.root,id).needs,before.needs);
+ assert.deepEqual(getActor(reload.root,id),actor);
+ const back=reload.residence({type:'readmit',id,confirmed:true});assert.ok(back.ok,back.reason);
+ assert.deepEqual(getActor(reload.root,id).needs,actor.needs);
  assert.deepEqual(reload.root.lifeBiography.byResident[id],bio);
- assert.equal(data.get('v1'),raw);
+ assert.equal(createPopulationDirectory(reload.root).get(id).status,'resident');
 });
