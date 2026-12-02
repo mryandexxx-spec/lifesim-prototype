@@ -44,7 +44,8 @@ jobs:
           done
           timeout 75s npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           node lock-gate.mjs
-          timeout 75s npm ci --ignore-scripts --no-audit --no-fund
+          timeout 75s npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+          node lock-gate.mjs --installed
           timeout 40s npm audit --audit-level=high
       - name: Native finance property and catalog schema checks
         run: node diagnostic/world-02-a2/model.mjs
