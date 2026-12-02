@@ -111,5 +111,5 @@ jobs:
             evidence/mob-r4-*.json
             evidence/mob-r4-*.png
             game/a5-preview/mobile-asset-budget.json
-          retention-days: 7
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           if-no-files-found: warn
