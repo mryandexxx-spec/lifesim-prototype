@@ -458,7 +458,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     if(entry)appendPopulationActions(commands,entry,local,()=>set('library'));
     if(commands.childElementCount)panel.prepend(commands);
    }
-   stage.append(panel);back('library');return;
+   stage.append(panel);stage.scrollTop=0;back('library');return;
   }
   title.textContent='Создание персонажа';
   const order=['identity','appearance','traits','preferences','review'];progress.textContent='Шаг '+(order.indexOf(step)+1)+' из 5 · '+({identity:'Личность',appearance:'Внешность',traits:'Характер',preferences:'Интересы и цель',review:'Подтверждение'})[step];

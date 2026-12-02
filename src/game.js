@@ -37,7 +37,7 @@ import {createViewportHealth,viewportHealthLabel,viewportHealthReport,createSlee
 import {UI_TOUR_STORAGE_KEY,shouldShowTour} from './ui-onboarding.js';
 import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
-import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js';
+import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js?v=ux3-r92';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
