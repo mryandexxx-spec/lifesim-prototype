@@ -13,21 +13,38 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.ls14_reputation == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - name: WebKit real reputation touch and production persistence
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls14-http.log 2>&1 &
@@ -43,20 +60,37 @@ jobs:
           if-no-files-found: warn
   ls10-calendar:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.ls10_calendar == 'true' }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.ls10_calendar == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - name: Install WebKit and serve actual calendar modules
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls10-http.log 2>&1 &
       - name: Real WebKit calendar touch, canonical family command and v1 reload
         run: node tests/ls-10-calendar-browser.mjs
@@ -81,8 +115,21 @@ jobs:
       scopes: '["mob-r4"]'
   cas-create-qa:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.cas_create_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.cas_create_qa == 'true' || needs.targeted.outputs.infra_qualification == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -92,18 +139,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - name: Install exact game engine and selected browser
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps ${{ matrix.engine }}
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           test -s vendor/playcanvas.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Stage released CAS runtime and notices
         if: ${{ hashFiles('scripts/stage-cas-runtime.py') != '' }}
         run: |
@@ -127,22 +181,39 @@ jobs:
           if-no-files-found: warn
   lp02c-trait-picker:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.lp02_picker == 'true' }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.lp02_picker == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Real mobile touch and canonical admission in both browser engines
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/lp02c-http.log 2>&1 &
           sleep 3
           node tests/lp02c-trait-picker-browser.mjs
@@ -250,6 +321,19 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'care-runtime-browser') && (github.event_name == 'pull_request' && github.head_ref == 'feat/lp-01h-care-seam' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 22
     strategy:
       fail-fast: false
@@ -266,14 +350,20 @@ jobs:
           ref: bbd752a22ae08df6ff2c538891c723eefc244d42
           path: frozen-care-baseline
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/frozen-care-baseline"
+          git -C "$GITHUB_WORKSPACE/frozen-care-baseline" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
           test "$(git -C frozen-care-baseline rev-parse HEAD)" = bbd752a22ae08df6ff2c538891c723eefc244d42
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps "$CARE_ENGINE"
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor frozen-care-baseline/vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           cp vendor/playcanvas.mjs frozen-care-baseline/vendor/playcanvas.mjs
@@ -294,21 +384,38 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'ls06-dialogue') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - name: WebKit real dialogue touch and save qualification
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls06-http.log 2>&1 &
@@ -326,20 +433,37 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-08-life-biography') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          npm ci
+          timeout 120s npm ci
           node --test tests/gc-08-life-biography.test.js
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc08-http.log 2>&1 &
@@ -355,21 +479,38 @@ jobs:
           if-no-files-found: warn
   gc-07-life-aspirations:
     needs: targeted
-    if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-07-life-aspirations') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-07-life-aspirations') || needs.targeted.outputs.infra_qualification == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc07-http.log 2>&1 &
@@ -387,19 +528,36 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-06-recurring-tasks') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc06-http.log 2>&1 &
@@ -521,19 +679,36 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-04-09-c4-ux') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-c4-http.log 2>&1 &
@@ -647,11 +822,28 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'ux3-06-input-ownership') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -659,9 +851,9 @@ jobs:
         run: node --test tests/mobile-gesture-policy.test.js tests/camera-gestures.test.js tests/camera-social-regression.test.js tests/ux3-06-furniture-labels.test.js tests/dialogue-decision.test.js
       - name: Actual social and purchased-object touch regressions
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-06-http.log 2>&1 &
@@ -679,11 +871,28 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'ux3-15-camera-recovery') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -691,9 +900,9 @@ jobs:
         run: node --test tests/mobile-gesture-policy.test.js tests/camera-gestures.test.js tests/camera-social-regression.test.js tests/ux3-15-camera-recovery.test.js tests/micro-ux-r1.test.js tests/camera-controls.test.js tests/ux3-06-furniture-labels.test.js tests/dialogue-decision.test.js
       - name: Actual resident camera recovery touch regressions
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-15-http.log 2>&1 &
@@ -711,11 +920,28 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-04-09-food-ui') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -723,9 +949,9 @@ jobs:
         run: node --test tests/gc-04-09-food-enjoyment.test.js tests/gc-04-09-food-ui.test.js tests/life-food-r1.test.js tests/fridge-ux-r2.test.js
       - name: Real fridge and delivery touch in Chromium and WebKit
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-food-http.log 2>&1 &
@@ -743,13 +969,30 @@ jobs:
     uses: ./.github/workflows/life-qol-r1c-shower.yml
   pf-14-garden-care:
     needs: targeted
-    if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'pf-14-garden-care') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'pf-14-garden-care') || needs.targeted.outputs.infra_qualification == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -757,9 +1000,9 @@ jobs:
         run: node --test tests/pf-14-garden-care.test.js tests/lot-c1.test.js tests/lot-c2c-mobile.test.js tests/lot-c3c.test.js
       - name: Real Chromium and WebKit garden menu, timed action and reload
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pf-14-http.log 2>&1 &
@@ -793,11 +1036,28 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'of-integration-e') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -805,9 +1065,9 @@ jobs:
         run: node --test tests/of-integration-e.test.js tests/lot-d1b.test.js tests/lot-d1c.test.js tests/lot-d2a.test.js tests/lot-d2b.test.js tests/lot-d2c.test.js tests/lot-d2d.test.js tests/lot-d3a.test.js tests/lot-d3b-stress.test.js
       - name: Actual Chromium and WebKit native and legacy pool fixtures
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor artifacts/lot-d2c
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-e-http.log 2>&1 &
@@ -830,11 +1090,28 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'of-integration-d') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -842,9 +1119,9 @@ jobs:
         run: node --test tests/of-integration-d.test.js tests/lot-b3.test.js tests/grill-r1.test.js tests/furniture-shop-integration.test.js
       - name: Actual Chromium and WebKit outdoor day/night and active overlay
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-d-http.log 2>&1 &
@@ -860,11 +1137,28 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'of-integration-c') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -872,9 +1166,9 @@ jobs:
         run: node --test tests/of-integration-c.test.js tests/lot-c1.test.js tests/lot-c3a.test.js tests/garden-r1.test.js
       - name: Actual Chromium and WebKit native garden states
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-c-http.log 2>&1 &
@@ -892,11 +1186,28 @@ jobs:
       contents: read
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'of-integration-b') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -904,9 +1215,9 @@ jobs:
         run: node --test tests/of-integration-b.test.js
       - name: Real game WebGL and comparative 36-feature lot profile
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-b-http.log 2>&1 &
@@ -922,6 +1233,20 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'of-integration-a') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
@@ -929,6 +1254,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -946,9 +1275,9 @@ jobs:
           test -z "$(git ls-files --others --exclude-standard assets/furniture/of-r2/thumbnails/)"
       - name: Real game Chromium and WebKit — 20 SKU, thumbnails and v1 reload
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-a-http.log 2>&1 &
@@ -968,6 +1297,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
+      mobile_matrix: ${{ steps.mobile_plan.outputs.matrix }}
+      mobile_required: ${{ steps.mobile_plan.outputs.required }}
+      infra_qualification: ${{ steps.mobile_plan.outputs.qualification }}
       ls10_calendar: ${{ steps.ls10_plan.outputs.required }}
       ls14_reputation: ${{ steps.ls14_plan.outputs.required }}
       lean_iteration: ${{ steps.phase.outputs.mode }}
@@ -1116,6 +1448,14 @@ jobs:
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/lp03-browser-plan.mjs
+      - name: Plan independent affected mobile browser lanes
+        id: mobile_plan
+        env:
+          CI_IMPACT_OUTPUTS: ${{ toJSON(steps.impact.outputs) }}
+          CI_LP03_PROBES: ${{ steps.lp03_plan.outputs.probes }}
+          CI_DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}
+          CI_INFRA_QUALIFICATION: ${{ github.event_name == 'pull_request' && github.head_ref == 'infra/ci-infra-01-browser-critical-path' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: node scripts/ci-mobile-lanes.mjs
       - name: R4 real archived source-tree routing replay (no game or full regression)
         if: ${{ contains(fromJSON(steps.impact.outputs.r4_domains || '[]'), 'router_replay') }}
         run: node scripts/ci-lean-r4-replay.mjs
@@ -1160,20 +1500,37 @@ jobs:
           if-no-files-found: error
   mobile-webgl-smoke:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.browser == 'true' }}
-    timeout-minutes: 4
+    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
+    timeout-minutes: 7
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     steps:
       - uses: actions/checkout@v4
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - name: Install Chromium and start real PlayCanvas server
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install chromium
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
@@ -1189,28 +1546,49 @@ jobs:
           if-no-files-found: ignore
   mobile-domain-qa:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'mobile') }}
-    timeout-minutes: 38
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'mobile') || needs.targeted.outputs.infra_qualification == 'true') && needs.targeted.outputs.mobile_required == 'true' }}
+    timeout-minutes: ${{ matrix.budget }}
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targeted.outputs.mobile_matrix || '{"include":[]}') }}
     steps:
       - uses: actions/checkout@v4
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-      - name: Install Chromium and start real PlayCanvas server
+      - name: Prepare pinned browser package and game server
+        timeout-minutes: 5
         run: |
-          npm ci
-          npm install --no-save playwright@1.56.1
-          npx playwright install chromium
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
       - name: LP-03 affected hobby browser qualification
-        if: ${{ needs.targeted.outputs.lp03_browser == 'true' }}
+        if: ${{ matrix.lane == 'lp03_browser' }}
         env:
-          LP03_PROBES: ${{ needs.targeted.outputs.lp03_probes }}
+          LP03_PROBES: ${{ matrix.probe }}
         run: |
           set -e
           test -n "$LP03_PROBES"
@@ -1221,37 +1599,37 @@ jobs:
             esac
           done
       - name: Archive LP-03B3 actual browser evidence
-        if: ${{ always() && needs.targeted.outputs.lp03_browser == 'true' }}
+        if: ${{ always() && matrix.lane == 'lp03_browser' }}
         uses: actions/upload-artifact@v4
         with:
-          name: lp-03-b3-browser
+          name: lp-03-b3-browser-${{ matrix.id }}
           path: artifacts/lp-03-b3/
           if-no-files-found: warn
       - name: LP-04 habits actual touch, persistence and learned autonomy
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'lp04_habits') }}
+        if: ${{ matrix.lane == 'lp04_habits' }}
         run: node tests/lp-04-habits-browser.mjs
       - name: Archive LP-04 habit evidence
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'lp04_habits') }}
+        if: ${{ always() && matrix.lane == 'lp04_habits' }}
         uses: actions/upload-artifact@v4
         with:
           name: lp-04-habits-browser
           path: artifacts/lp-04-habits/
           if-no-files-found: warn
       - name: GC-04/09 art market UI touch and v1 persistence
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'art_market') }}
+        if: ${{ matrix.lane == 'art_market' }}
         run: node tests/gc-04-09-art-market-browser.mjs
       - name: Archive GC-04/09 art market UI evidence
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'art_market') }}
+        if: ${{ always() && matrix.lane == 'art_market' }}
         uses: actions/upload-artifact@v4
         with:
           name: gc-04-09-art-market-ui
           path: artifacts/gc-04-09-ui/
           if-no-files-found: warn
       - name: QSK-05 real original rig movement in 390x844 and 320x568 PlayCanvas
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'qsk_05') }}
+        if: ${{ matrix.lane == 'qsk_05' }}
         run: node tests/qsk-05-browser-contacts.mjs
       - name: Archive QSK-05 PlayCanvas clip frames (non-contact-certified)
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'qsk_05') }}
+        if: ${{ always() && matrix.lane == 'qsk_05' }}
         uses: actions/upload-artifact@v4
         with:
           name: qsk-05-original-mobile-webgl-pr
@@ -1260,10 +1638,10 @@ jobs:
             artifacts/qsk-05/*.png
           if-no-files-found: warn
       - name: QSK-04 capture 12 real PlayCanvas Alex/Mira reference frames
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'qsk_04') }}
+        if: ${{ matrix.lane == 'qsk_04' }}
         run: node tests/qsk-04-browser-visual.mjs
       - name: Archive QSK-04 real mobile WebGL reference screenshots
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'qsk_04') }}
+        if: ${{ always() && matrix.lane == 'qsk_04' }}
         uses: actions/upload-artifact@v4
         with:
           name: qsk-04-mobile-playcanvas-reference-pr
@@ -1272,30 +1650,30 @@ jobs:
             artifacts/qsk-04/*.png
           if-no-files-found: warn
       - name: CAS-02.2-A source Alex and Mira real morph targets in four mobile PlayCanvas cases
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_morph') }}
+        if: ${{ matrix.lane == 'cas_morph' }}
         run: |
           node scripts/cas-02-2-morphs.mjs
           node tests/cas-02-2-browser-smoke.mjs
       - name: Archive CAS-02.2-A two-resident geometry screenshot evidence
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_morph') }}
+        if: ${{ always() && matrix.lane == 'cas_morph' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-02-2-a-morphs-mobile-pr
           path: artifacts/cas-02-2-a/
           if-no-files-found: ignore
       - name: Prepare common C3 geometry only when required by affected footwear
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c3_prepare') }}
+        if: ${{ matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c3_prepare')) }}
         run: |
           node scripts/cas-02-1-f0-download-assets.mjs
           node scripts/cas-c3-shoes.mjs
       - name: CAS F2 C3 resident rigs and mobile WebGL
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c3_visual') }}
+        if: ${{ matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c3_visual')) }}
         run: |
           CAS_C3_REQUIRE_ASSETS=1 node --test tests/cas-02-1-f2-c3-*.test.js
           node scripts/cas-c3-probe-fourth.mjs
           node tests/cas-02-1-f2-c3-browser-smoke.mjs
       - name: Restore audited female vendor source GLB cache
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4_sources') }}
+        if: ${{ matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4_sources')) }}
         id: c4-source-cache
         uses: actions/cache/restore@v4
         with:
@@ -1304,7 +1682,7 @@ jobs:
             assets/characters/cas-c3/c4-source-manifest.json
           key: cas-c4b-approved-vendor-glbs-v1-6e7d8d-768ce0-c2e390
       - name: Prepare and SHA-check authentic CC0 female source GLBs
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4_sources') }}
+        if: ${{ matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4_sources')) }}
         run: |
           python3 -m unittest discover -s tests -p 'test_cas_c4_source_audit.py' -v
           if [ "${{ steps.c4-source-cache.outputs.cache-hit }}" != 'true' ]; then
@@ -1312,7 +1690,7 @@ jobs:
           fi
           node scripts/cas-c4-source-verify.mjs
       - name: Save exact SHA-verified female vendor source cache
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4_sources') && steps.c4-source-cache.outputs.cache-hit != 'true' }}
+        if: ${{ matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4_sources') && steps.c4-source-cache.outputs.cache-hit != 'true') }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -1320,19 +1698,19 @@ jobs:
             assets/characters/cas-c3/c4-source-manifest.json
           key: cas-c4b-approved-vendor-glbs-v1-6e7d8d-768ce0-c2e390
       - name: CAS C4B genuine Mira three-style skinned GLB and real mobile WebGL
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4b') }}
+        if: ${{ matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4b')) }}
         run: |
           node scripts/cas-c4-mira-shoes.mjs
           CAS_C4_REQUIRE_ASSETS=1 node --test tests/cas-02-1-f2-c4b.test.js
           node tests/cas-02-1-f2-c4b-browser-smoke.mjs
       - name: CAS C4C Mira heel fit, sampled contact and mobile WebGL
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4c') }}
+        if: ${{ matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4c')) }}
         run: |
           node scripts/cas-c4c-heel-shoes.mjs
           CAS_C4C_REQUIRE_ASSETS=1 node --test tests/cas-02-1-f2-c4c.test.js
           node tests/cas-02-1-f2-c4c-browser-smoke.mjs
       - name: Archive C4C heel stance, movement and fit evidence
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4c') }}
+        if: ${{ always() && matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4c')) }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-f2-c4c-mira-heels
@@ -1341,7 +1719,7 @@ jobs:
             assets/characters/cas-c3/c4c-manifest.json
           if-no-files-found: ignore
       - name: Archive C4B Mira female source / animation screenshots
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4b') }}
+        if: ${{ always() && matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4b')) }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-f2-c4b-mira-shoes
@@ -1351,82 +1729,82 @@ jobs:
             assets/characters/cas-c3/c4-*.source.glb
           if-no-files-found: ignore
       - name: Archive CAS F2 C3 screenshots and probe
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c3_visual') }}
+        if: ${{ always() && matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c3_visual')) }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-f2-c3-visual-evidence
           path: artifacts/cas-02-1-f2-c3/
           if-no-files-found: ignore
       - name: QSK-02 PlayCanvas startup, dual GLB HTTP 404, WebGL loss and save-lock at two phone viewports
-        if: ${{ needs.targeted.outputs.qsk_02 == 'true' }}
+        if: ${{ matrix.lane == 'qsk_02' }}
         run: node tests/qsk-02-startup-faults-browser.mjs
       - name: Archive QSK-02 measured cold/warm boot and fault-injection screenshots
-        if: ${{ always() && needs.targeted.outputs.qsk_02 == 'true' }}
+        if: ${{ always() && matrix.lane == 'qsk_02' }}
         uses: actions/upload-artifact@v4
         with:
           name: qsk-02-startup-faults-pr
           path: artifacts/qsk-02/
           if-no-files-found: error
       - name: QSK-03 read-only 2/4 resident cold-warm PlayCanvas performance baseline
-        if: ${{ contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'qsk_03') }}
+        if: ${{ matrix.lane == 'qsk_03' }}
         run: |
           node --test tests/qsk-03-metrics.test.js
           node tests/qsk-03-browser-baseline.mjs
       - name: Archive QSK-03 mobile WebGL measured baseline and screenshots
-        if: ${{ always() && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'qsk_03') }}
+        if: ${{ always() && matrix.lane == 'qsk_03' }}
         uses: actions/upload-artifact@v4
         with:
           name: qsk-03-measured-browser-pr
           path: artifacts/qsk-03/
           if-no-files-found: warn
       - name: CAS-01.7 actual 4-resident iPhone viewport WebGL/HUD/career
-        if: ${{ needs.targeted.outputs.cas_hud == 'true' }}
+        if: ${{ matrix.lane == 'cas_hud' }}
         run: node tests/cas-01-7-browser-smoke.mjs
       - name: Upload CAS-01.7 mobile screenshots
-        if: ${{ always() && needs.targeted.outputs.cas_hud == 'true' }}
+        if: ${{ always() && matrix.lane == 'cas_hud' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-01-7-mobile-pr
           path: artifacts/cas-01-7/
           if-no-files-found: ignore
       - name: CAS-02.1-B original skinned interchangeable GLB and pose real mobile browser
-        if: ${{ needs.targeted.outputs.cas_modular == 'true' }}
+        if: ${{ matrix.lane == 'cas_modular' }}
         run: |
           node scripts/build-cas-modular-mannequin.mjs
           node tests/cas-02-1-b-browser-smoke.mjs
       - name: Archive CAS-02.1-B real skinned model visual evidence
-        if: ${{ always() && needs.targeted.outputs.cas_modular == 'true' }}
+        if: ${{ always() && matrix.lane == 'cas_modular' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-02-1-b-mobile-pr
           path: artifacts/cas-02-1-b/
           if-no-files-found: error
       - name: CAS-02.1-D genuine Alex shoe skin split and real mobile WebGL
-        if: ${{ needs.targeted.outputs.cas_alex == 'true' }}
+        if: ${{ matrix.lane == 'cas_alex' }}
         run: |
           node scripts/build-cas-alex-wardrobe.mjs
           node tests/cas-02-1-d-browser-smoke.mjs
       - name: Archive CAS-02.1-D Alex and original/alternative footwear screenshots
-        if: ${{ always() && needs.targeted.outputs.cas_alex == 'true' }}
+        if: ${{ always() && matrix.lane == 'cas_alex' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-02-1-d-real-alex-pr
           path: artifacts/cas-02-1-d/
           if-no-files-found: error
       - name: CAS-02.1-E real Alex and Mira independently skinned footwear in four mobile WebGL previews
-        if: ${{ needs.targeted.outputs.cas_styles == 'true' }}
+        if: ${{ matrix.lane == 'cas_styles' }}
         run: |
           node scripts/build-cas-resident-footwear-v2.mjs
           node tests/cas-02-1-e-browser-smoke.mjs
       - name: Archive CAS-02.1-E real resident source-shoe screenshots and measured WebGL
-        if: ${{ always() && needs.targeted.outputs.cas_styles == 'true' }}
+        if: ${{ always() && matrix.lane == 'cas_styles' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-02-1-e-real-resident-footwear-pr
           path: artifacts/cas-02-1-e/
           if-no-files-found: error
       - name: CAS-02.1-F0 retrieve actual 3 CC0 source GLBs and license manifests
-        if: ${{ needs.targeted.outputs.cas_cc0 == 'true' }}
+        if: ${{ matrix.lane == 'cas_cc0' }}
         run: |
           node scripts/build-cas-resident-footwear-v2.mjs
           node scripts/cas-02-1-f0-download-assets.mjs
@@ -1438,7 +1816,7 @@ jobs:
           node tests/cas-02-1-f1-browser-smoke.mjs
           node tests/cas-02-1-f2-c2-browser-smoke.mjs
       - name: Archive CAS-02.1-F0 actual GLB/CC0 license and source verification
-        if: ${{ always() && needs.targeted.outputs.cas_cc0 == 'true' }}
+        if: ${{ always() && matrix.lane == 'cas_cc0' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-02-1-f0-licensed-source-audit
@@ -1455,156 +1833,155 @@ jobs:
             artifacts/cas-02-1-f1/
           if-no-files-found: error
       - name: CAS-01.8 actual 2/4 resident mobile-size WebGL performance and save soak
-        if: ${{ needs.targeted.outputs.cas_soak == 'true' }}
+        if: ${{ matrix.lane == 'cas_soak' }}
         run: node tests/cas-01-8-browser-smoke.mjs
       - name: Upload CAS-01.8 stress reports and mobile WebGL screenshots
-        if: ${{ always() && needs.targeted.outputs.cas_soak == 'true' }}
+        if: ${{ always() && matrix.lane == 'cas_soak' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-01-8-soak-pr
           path: artifacts/cas-01-8/
           if-no-files-found: ignore
       - name: Parcel editor real scene and transaction checks
-        if: ${{ needs.targeted.outputs.parcel_editor == 'true' }}
+        if: ${{ matrix.lane == 'parcel_editor' }}
         run: node tests/parcel-editor-browser.mjs
       - name: Parcel list reachability on Chromium and WebKit
-        if: ${{ needs.targeted.outputs.parcel_editor == 'true' }}
+        if: ${{ matrix.lane == 'parcel_editor' }}
         run: |
           node --test tests/parcel-editor.test.js tests/parcel-journal.test.js
-          npx playwright install --with-deps webkit
           node tests/parcel-editor-landscape-browser.mjs chromium
           node tests/parcel-editor-landscape-browser.mjs webkit
       - name: Archive parcel list reachability evidence
-        if: ${{ always() && needs.targeted.outputs.parcel_editor == 'true' }}
+        if: ${{ always() && matrix.lane == 'parcel_editor' }}
         uses: actions/upload-artifact@v4
         with:
           name: parcel-list-reachability
           path: artifacts/parcel-layout-release/
           if-no-files-found: warn
       - name: BUILD-UX real PlayCanvas mobile screenshots
-        if: ${{ always() && needs.targeted.outputs.parcel_editor == 'true' }}
+        if: ${{ always() && matrix.lane == 'parcel_editor' }}
         uses: actions/upload-artifact@v4
         with:
           name: build-ux-mobile-pr
           path: artifacts/parcel-editor/
           if-no-files-found: ignore
       - name: MICRO-UX-R1 touch/menu and queue smoke at two mobile viewports
-        if: ${{ needs.targeted.outputs.micro_ux == 'true' }}
+        if: ${{ matrix.lane == 'micro_ux' }}
         run: node tests/micro-ux-r1-browser-smoke.mjs
       - name: LOAD-TRUTH-R1 factual stages at two mobile WebGL viewports
-        if: ${{ needs.targeted.outputs.load_truth == 'true' }}
+        if: ${{ matrix.lane == 'load_truth' }}
         run: node tests/load-truth-r1-browser-smoke.mjs
       - name: FRIDGE-UX-R2 approved A actual two-viewport PlayCanvas and HUD smoke
-        if: ${{ needs.targeted.outputs.fridge_ux == 'true' }}
+        if: ${{ matrix.lane == 'fridge_ux' }}
         run: node tests/fridge-ux-r2-browser-smoke.mjs
       - name: GRILL-R1 dual-viewport PlayCanvas, paid meat/chicken and outdoor game smoke
-        if: ${{ needs.targeted.outputs.grill_r1 == 'true' }}
+        if: ${{ matrix.lane == 'grill_r1' }}
         run: node tests/grill-r1-browser-smoke.mjs
       - name: Upload GRILL-R1 mobile gameplay snapshots
-        if: ${{ always() && needs.targeted.outputs.grill_r1 == 'true' }}
+        if: ${{ always() && matrix.lane == 'grill_r1' }}
         uses: actions/upload-artifact@v4
         with:
           name: grill-r1-mobile-pr
           path: artifacts/grill-r1/
           if-no-files-found: ignore
       - name: CAREER-SHIFTS-R1 approved rank schedules, overnight calendar and phone in real two-size WebGL
-        if: ${{ needs.targeted.outputs.career_shifts == 'true' }}
+        if: ${{ matrix.lane == 'career_shifts' }}
         run: node tests/career-shifts-r1-browser-smoke.mjs
       - name: Upload CAREER-SHIFTS-R1 mobile evidence
-        if: ${{ always() && needs.targeted.outputs.career_shifts == 'true' }}
+        if: ${{ always() && matrix.lane == 'career_shifts' }}
         uses: actions/upload-artifact@v4
         with:
           name: career-shifts-r1-mobile-pr
           path: artifacts/career-shifts-r1/
           if-no-files-found: ignore
       - name: PHONE-PLATFORM-R1 real in-game phone home and calls at two mobile WebGL viewports
-        if: ${{ needs.targeted.outputs.phone_platform == 'true' }}
+        if: ${{ matrix.lane == 'phone_platform' }}
         run: node tests/phone-platform-r1-browser-smoke.mjs
       - name: Upload PHONE-PLATFORM-R1 browser screenshots for visual QA
-        if: ${{ always() && needs.targeted.outputs.phone_platform == 'true' }}
+        if: ${{ always() && matrix.lane == 'phone_platform' }}
         uses: actions/upload-artifact@v4
         with:
           name: phone-platform-r1-mobile-pr
           path: artifacts/phone-platform-r1/
           if-no-files-found: ignore
       - name: FANDOM-R1-C real two-viewport football TV and calendar smoke
-        if: ${{ needs.targeted.outputs.fandom_tv == 'true' }}
+        if: ${{ matrix.lane == 'fandom_tv' }}
         run: node tests/fandom-r1-c-browser-smoke.mjs
       - name: Upload FANDOM-R1-C screenshots
-        if: ${{ always() && needs.targeted.outputs.fandom_tv == 'true' }}
+        if: ${{ always() && matrix.lane == 'fandom_tv' }}
         uses: actions/upload-artifact@v4
         with:
           name: fandom-r1-c-mobile-pr
           path: artifacts/fandom-r1-c/
           if-no-files-found: ignore
       - name: FANDOM-R1-D fifth-app real phone, football state and v1 reload
-        if: ${{ needs.targeted.outputs.fandom_phone == 'true' }}
+        if: ${{ matrix.lane == 'fandom_phone' }}
         run: node tests/fandom-r1-d-browser-smoke.mjs
       - name: Upload FANDOM-R1-D mobile phone screenshots
-        if: ${{ always() && needs.targeted.outputs.fandom_phone == 'true' }}
+        if: ${{ always() && matrix.lane == 'fandom_phone' }}
         uses: actions/upload-artifact@v4
         with:
           name: fandom-r1-d-mobile-pr
           path: artifacts/fandom-r1-d/
           if-no-files-found: ignore
       - name: FANDOM-R2-A direct mobile game-clock stream on two real viewports
-        if: ${{ needs.targeted.outputs.fandom_r2a == 'true' }}
+        if: ${{ matrix.lane == 'fandom_r2a' }}
         run: node tests/fandom-r2-a-browser-smoke.mjs
       - name: Upload FANDOM-R2-A actual phone screenshots
-        if: ${{ always() && needs.targeted.outputs.fandom_r2a == 'true' }}
+        if: ${{ always() && matrix.lane == 'fandom_r2a' }}
         uses: actions/upload-artifact@v4
         with:
           name: fandom-r2-a-mobile-pr
           path: artifacts/fandom-r2-a/
           if-no-files-found: ignore
       - name: FANDOM-R2-B real mobile bought fan decor and crests
-        if: ${{ needs.targeted.outputs.fandom_r2b == 'true' }}
+        if: ${{ matrix.lane == 'fandom_r2b' }}
         run: node tests/fandom-r2-b-browser-smoke.mjs
       - name: Upload FANDOM-R2-B screenshots
-        if: ${{ always() && needs.targeted.outputs.fandom_r2b == 'true' }}
+        if: ${{ always() && matrix.lane == 'fandom_r2b' }}
         uses: actions/upload-artifact@v4
         with:
           name: fandom-r2-b-mobile-pr
           path: artifacts/fandom-r2-b/
           if-no-files-found: ignore
       - name: FANDOM-R2-C real mobile joint football viewing and saved receipts
-        if: ${{ needs.targeted.outputs.fandom_r2c == 'true' }}
+        if: ${{ matrix.lane == 'fandom_r2c' }}
         run: node tests/fandom-r2-c-browser-smoke.mjs
       - name: Upload FANDOM-R2-C screenshots
-        if: ${{ always() && needs.targeted.outputs.fandom_r2c == 'true' }}
+        if: ${{ always() && matrix.lane == 'fandom_r2c' }}
         uses: actions/upload-artifact@v4
         with:
           name: fandom-r2-c-mobile-pr
           path: artifacts/fandom-r2-c/
           if-no-files-found: ignore
       - name: Imported fixtures and outdoor character motion at mobile viewport
-        if: ${{ needs.targeted.outputs.fixture_motion == 'true' }}
+        if: ${{ matrix.lane == 'fixture_motion' }}
         run: node tests/fixture-motion-browser-smoke.mjs
       - name: CAS-00 real two-resident WebGL baseline across four mobile viewports and warm reload
-        if: ${{ needs.targeted.outputs.cas_baseline == 'true' }}
+        if: ${{ matrix.lane == 'cas_baseline' }}
         run: node tests/cas-00-browser-baseline.mjs
       - name: Preserve CAS-00 two-resident performance report and real mobile frames
-        if: ${{ always() && needs.targeted.outputs.cas_baseline == 'true' }}
+        if: ${{ always() && matrix.lane == 'cas_baseline' }}
         uses: actions/upload-artifact@v4
         with:
           name: cas-00-mobile-baseline
           path: artifacts/cas-00/
           if-no-files-found: ignore
       - name: LOT-E5 full four-viewport cross-mode release QA (only when E5 changes)
-        if: ${{ needs.targeted.outputs.e5 == 'true' }}
+        if: ${{ matrix.lane == 'e5' }}
         run: node tests/lot-e5-browser-smoke.mjs
       - name: Upload LOT-E5 cross-mode release evidence
-        if: ${{ always() && needs.targeted.outputs.e5 == 'true' }}
+        if: ${{ always() && matrix.lane == 'e5' }}
         uses: actions/upload-artifact@v4
         with:
           name: lot-e5-cross-mode-pr
           path: artifacts/lot-e5/
           if-no-files-found: ignore
       - name: P4 four-viewport life systems integration QA (only when P4 browser changes)
-        if: ${{ needs.targeted.outputs.integration_qa == 'true' }}
+        if: ${{ matrix.lane == 'integration_qa' }}
         run: node tests/life-integration-qa-browser.mjs
       - name: Upload P4 integration evidence
-        if: ${{ always() && needs.targeted.outputs.integration_qa == 'true' }}
+        if: ${{ always() && matrix.lane == 'integration_qa' }}
         uses: actions/upload-artifact@v4
         with:
           name: life-integration-qa-pr
@@ -1614,7 +1991,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-domain-boot-390x844
+          name: ci-domain-boot-${{ matrix.id }}
           path: artifacts/ci-boot/
           if-no-files-found: ignore
 
