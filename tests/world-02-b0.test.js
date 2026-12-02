@@ -96,7 +96,12 @@ test('bounded static scale: 10/50/100 districts, 5 warm samples',()=>{
   const builds=[],lookups=[];let heap=0,bytes=0;
   for(let i=0;i<5;i++){
    globalThis.gc?.();const before=process.memoryUsage().heapUsed,t=performance.now(),c=make(r);builds.push(performance.now()-t);
-   const start=performance.now();for(let j=0;j<1000;j++)assert.equal(getLot(c,'lot-'+(j%(n*4))).id,'lot-'+(j%(n*4));lookups.push(performance.now()-start);
+   const start=performance.now();
+   for(let j=0;j<1000;j++){
+    const id='lot-'+(j%(n*4));
+    assert.equal(getLot(c,id).id,id);
+   }
+   lookups.push(performance.now()-start);
    assert.equal(ok(route(c,'p-0','p-'+(n*4-1))).cost,n*4-1);
    bytes=Buffer.byteLength(JSON.stringify(ok(catalogSnapshot(c)).value));heap=Math.max(heap,process.memoryUsage().heapUsed-before);
   }

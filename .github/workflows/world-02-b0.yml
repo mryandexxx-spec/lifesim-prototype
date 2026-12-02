@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -33,6 +33,7 @@ jobs:
         run: |
           git rev-parse HEAD
           git diff --name-only 22e1c26c022694db4bc62d03d8f42c12be163ef7 HEAD
+          for file in src/city/*.js tests/world-02-b0.test.js diagnostic/world-02-tool-01/*.mjs diagnostic/world-02-tool-01/*.cjs; do node --check "$file"; done
           node --expose-gc --test tests/world-02-b0.test.js
       - name: Install only qualified static tools
         working-directory: diagnostic/world-02-tool-01
