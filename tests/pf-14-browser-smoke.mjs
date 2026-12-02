@@ -1,5 +1,6 @@
 /** PF-14 real touch admission, timed settlement and root-v1 reload on mobile. */
 import assert from 'node:assert/strict';
+import {sceneObjectPoint} from './scene-object-touch.mjs';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium,webkit} from 'playwright';
 import {newHousehold} from '../src/household.js';
@@ -33,27 +34,17 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
    const frameLot=async()=>{await page.locator('#view-toggle').tap();await page.locator('#menu-lot-camera-btn').tap();await page.locator('#view-panel').waitFor({state:'hidden'});};
    await frameLot();
    const menu=page.locator('#ground-walk-menu');
-   const project=()=>page.evaluate(async beds=>{
-    const {Application,Vec3}=await import('playcanvas');const camera=Application.getApplication().root.findByName('Camera').camera;
-    const canvas=document.querySelector('#game-canvas'),rect=canvas.getBoundingClientRect();
-    return beds.flatMap(f=>{
-     const v=camera.worldToScreen(new Vec3(f.x,0,f.z)),x=Math.round(v.x+rect.left),y=Math.round(v.y+rect.top);
-     return document.elementFromPoint(x,y)===canvas?[{x,y,id:f.instanceId}]:[];
-    });
-   },beds);
    const openBed=async()=>{
-    const points=await project();result.projected=points;
-    for(const pt of points){
+    for(const allowFocus of [false,true])for(const bed of beds){
+     const pt=await sceneObjectPoint(page,bed.instanceId,{allowFocus});if(!pt)continue;
      await page.touchscreen.tap(pt.x,pt.y);
-     await menu.waitFor({state:'visible',timeout:1500}).catch(()=>{});
-     if(await menu.isVisible()){
-      const title=await page.locator('#ground-walk-title').textContent();
-      (result.taps??=[]).push({pt,title});
-      if(title.includes('Календула'))return;
-      await page.locator('#ground-walk-close').tap();
-     }
+     await menu.waitFor({state:'visible',timeout:10000});
+     const title=await page.locator('#ground-walk-title').textContent();
+     (result.taps??=[]).push({pt,title,id:bed.instanceId,focusFallback:allowFocus});
+     if(title.includes('Календула'))return;
+     await page.locator('#ground-walk-close').tap();
     }
-    throw Error('No visible garden selected by actual touch: '+JSON.stringify({points,taps:result.taps}));
+    throw Error('No ray-verified garden selected by actual touch: '+JSON.stringify(result.taps||[]));
    };
    await openBed();
    const talk=page.locator('#ground-walk-more [data-garden-action="talk"]');

@@ -1,5 +1,6 @@
 /** LP03 C3: real extra-resident book journey, XP and reload. */
 import assert from 'node:assert/strict';
+import {openSceneObject} from './scene-object-touch.mjs';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {newHousehold,loadHousehold,getActor} from '../src/household.js';
@@ -41,7 +42,7 @@ try{
  const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true});
  await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
  const page=await ctx.newPage();page.on('pageerror',e=>report.errors.push(e.message));page.on('crash',()=>report.errors.push('renderer crashed'));
- await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+ await page.goto('http://127.0.0.1:8765/?furniture=qa',{waitUntil:'domcontentloaded'});
  await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
  assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);
  const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
@@ -53,12 +54,12 @@ try{
  assert.equal(await pause.getAttribute('aria-label'),'Продолжить');
  await page.locator('#pick-resident_3').tap(); // selection persists the paused root
  const before=await state();assert.equal(before.paused,true);
- const panel=page.locator('#cas-resident-details');
+ assert.equal(await page.locator('#cas-resident-details').isVisible(),false);
 
  const id='resident_3';
- await panel.waitFor({state:'visible'});
- await panel.getByLabel('Выбор книги').selectOption(READING_CONTENT_ID);
- await panel.getByRole('button',{name:'Читать книгу · доступно',exact:true}).tap();
+ await openSceneObject(page,target);
+ await page.locator('#reading-content-select').selectOption(READING_CONTENT_ID);
+ await page.locator('#action-button').tap();
  await page.waitForFunction(({key,id,target})=>JSON.parse(localStorage.getItem(key)).actionQueues.byResident[id].some(c=>c.activityId==='hobby.read.fiction'&&c.targetInstanceId===target),{key:SAVE_KEY,id,target},{timeout:10000});
  await page.locator('#pause-btn').tap();
  await page.waitForFunction(({key,id})=>{const a=JSON.parse(localStorage.getItem(key)).population.residentsById[id].actor;return a.action?.readingStage==='reading'&&a.activitySession?.elapsed>0;},{key:SAVE_KEY,id},{timeout:180000});

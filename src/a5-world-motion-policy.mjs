@@ -68,7 +68,7 @@ export function a5CareMotion(world,a){
 export function a5WorldMotion(root,id,actor){
  if(!actor)return null;
  const a=actor.action,carry=carryKind(a),care=a5CareMotion(root?.world,a);
- if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping,sleepSeconds:care.sleepSeconds}}:{})};
+ if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping,sleepSeconds:care.sleepSeconds,progress:care.progress,exitFromSleep:care.exitFromSleep===true}}:{})};
  const swim=poolSwimVisualFrame(root?.world,a);
  if(swim)return {clip:A5_MOTION_CLIPS.idle,yaw:0,special:{kind:'swim',frame:swim}};
  const water=a?.id==='garden'&&root?.world?.outdoors?gardenMotionFrame(root.world,actor):null;

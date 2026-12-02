@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium,webkit} from 'playwright';
+import {restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
 import {newHousehold} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
@@ -15,7 +16,9 @@ try{
  page.on('response',r=>{if(r.status()>=400)console.error('CAS_HTTP',r.status(),r.url())});page.on('requestfailed',r=>console.error('CAS_REQUEST',r.url(),r.failure()?.errorText));page.on('console',m=>{if(m.type()==='error')console.error('CAS_CONSOLE',m.text())});
  mkdirSync('artifacts/cas-create',{recursive:true});
  const boot=async url=>{try{await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);assert.deepEqual(errors,[])}catch(e){console.error('CAS_BOOT',url,await page.locator('#loading').innerText().catch(()=>''),errors);await page.screenshot({path:'artifacts/cas-create/'+engine+'-boot-failure.png'}).catch(()=>{});throw e}};
- const root=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+ const registryKey=SAVE_KEY+'.population-v1';
+ const source=()=>page.evaluate(k=>localStorage.getItem(k),SAVE_KEY);
+ const root=async()=>{const outer=await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),registryKey);assert.ok(outer&&outer.source===await source(),'bound source retained');const restored=restoreIndependentCheckpointBytes(outer.checkpoint);assert.ok(restored.ok,restored.reason);return restored.root;};
  // Invoke the existing synchronous lifecycle save handler while the modal is open.
  // Do not compare against an older pre-open autosave or alter the live clock.
  const checkpoint=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));return root()};
@@ -43,6 +46,8 @@ try{
  await boot('http://127.0.0.1:8765/?cas=off');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'creation disabled without a save mutation');
  await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'ordinary menu entry');
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
+ await tap('view-toggle');await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:90000}),tap('menu-cas-create-btn')]);
+ await page.locator('#loading').waitFor({state:'hidden',timeout:90000});const original=await source();
  await open();const before=await checkpoint();
  const previewRoute='**/a5-preview/editor.html?*';
  const beginAppearance=async (name,sex='female')=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await page.locator('#cas-sex').selectOption(sex);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
@@ -73,18 +78,18 @@ try{
  await page.locator('#cas-next').tap({timeout:150000});
  await closeEditor();assert.deepEqual((await root()).characterLibrary,before.characterLibrary);
  await open();const normalBefore=await checkpoint();await fill('Вера',false,true);
- const review=await checkpoint();assert.equal(review.minutes,normalBefore.minutes,'clock frozen throughout editing');assert.equal(review.paused,normalBefore.paused,'manual pause unchanged');assert.deepEqual(review.population,normalBefore.population);
+ const review=await checkpoint();assert.equal(review.minutes,normalBefore.minutes,'clock frozen throughout editing');assert.equal(review.paused,normalBefore.paused,'manual pause unchanged');assert.deepEqual(review.people,normalBefore.people);assert.deepEqual(review.linksByResident,normalBefore.linksByResident);
  mkdirSync('artifacts/cas-create',{recursive:true});await page.screenshot({path:'artifacts/cas-create/'+engine+'-review.png'});
  await tap('cas-commit');await page.locator('[data-profile="resident_3"]').waitFor();let saved=await root();assert.equal(saved.characterLibrary.schema,2);const p=saved.characterLibrary.profilesById.resident_3;
- assert.equal(p.identity.firstName,'Вера');assert.deepEqual(p.personality.traitIds,['temperament.calm','habits.neat']);assert.deepEqual(p.personality.preferences.likes,['books']);assert.equal(p.aspirationId,'career');assert.equal(saved.characterLibrary.nextResidentSerial,4);assert.deepEqual(saved.population,normalBefore.population);assert.deepEqual(saved.personality,normalBefore.personality);assert.equal(saved.minutes,normalBefore.minutes);
- await fill('Ошибка');await page.evaluate(key=>{const set=Storage.prototype.setItem;window.__casRestoreWrite=()=>{Storage.prototype.setItem=set};Storage.prototype.setItem=function(k,v){if(k===key)throw new DOMException('test quota','QuotaExceededError');return set.call(this,k,v)}},SAVE_KEY);
+ assert.equal(p.identity.firstName,'Вера');assert.deepEqual(p.personality.traitIds,['temperament.calm','habits.neat']);assert.deepEqual(p.personality.preferences.likes,['books']);assert.equal(p.aspirationId,'career');assert.equal(saved.characterLibrary.nextResidentSerial,4);assert.deepEqual(saved.people,normalBefore.people);assert.deepEqual(saved.linksByResident,normalBefore.linksByResident);assert.equal(saved.minutes,normalBefore.minutes);
+ await fill('Ошибка');await page.evaluate(key=>{const set=Storage.prototype.setItem;window.__casRestoreWrite=()=>{Storage.prototype.setItem=set};Storage.prototype.setItem=function(k,v){if(k===key)throw new DOMException('test quota','QuotaExceededError');return set.call(this,k,v)}},registryKey);
  await tap('cas-commit');await page.locator('.cas-error').filter({hasText:'Не удалось сохранить'}).waitFor();assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  await page.evaluate(()=>window.__casRestoreWrite());await tap('cas-commit');await page.locator('[data-profile="resident_4"]').waitFor();saved=await root();assert.equal(saved.characterLibrary.nextResidentSerial,5);assert.equal(saved.characterLibrary.profilesById.resident_4.identity.firstName,'Ошибка');
  await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','manual running state restored');
  let resumed=await checkpoint();for(let i=0;i<20&&resumed.minutes<=saved.minutes;i++){await page.waitForTimeout(250);resumed=await checkpoint()}
  assert.ok(resumed.minutes>saved.minutes,'simulation resumes after closing CAS');
- await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});await open();assert.equal(await page.locator('[data-profile]').count(),2);assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
+ await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});await open();assert.equal(await page.locator('.cas-registry-list [data-profile]').count(),4);assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  const bounds=await page.locator('#cas-create-dialog').evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,innerWidth,innerHeight}));assert.ok(bounds.width<=bounds.innerWidth&&bounds.height<=bounds.innerHeight);
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-library.png'});assert.deepEqual(errors,[]);
  await page.setViewportSize({width:320,height:568});await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await open();await fill('Малый экран',true);
@@ -107,5 +112,6 @@ try{
   console.log('CAS_MOB_ADMISSION',JSON.stringify({ms:Math.round(performance.now()-t),events:world.events.filter(a=>['done','cached','error'].includes(a.state))}));
   assert.deepEqual(errors,[]);
  }
+ assert.equal(await source(),original);
  console.log('G3A_CREATE_QA',JSON.stringify({engine,ordinaryMenu:true,safeFeatureDisable:true,smallViewportCreate:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
 }finally{await browser.close()}

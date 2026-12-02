@@ -226,6 +226,7 @@ async def main():
     await live.locator('#cas-registry-filter').select_option('unassigned')
     quota_id=seed['drafts'][0]
     await live.locator('#cas-admit-'+quota_id).wait_for(state='visible')
+    await live.evaluate("()=>window.dispatchEvent(new Event('pagehide'))")
     before=await live.evaluate('keys=>keys.map(k=>localStorage.getItem(k))',[key,prod_key])
     filled=await live.evaluate("""()=>{
       const k='mob-test-quota-filler',trySize=n=>{try{localStorage.setItem(k,'x'.repeat(n));return true}catch(e){if(e.name!=='QuotaExceededError')throw e;return false}};
@@ -240,7 +241,8 @@ async def main():
      await live.locator('#cas-admit-'+quota_id).tap()
      await live.locator('#cas-create-dialog .cas-error').wait_for(state='visible',timeout=10000)
      await live.wait_for_function("()=>document.querySelector('#cas-create-dialog .cas-error').textContent.includes('не выполнено')",timeout=10000)
-     assert await live.evaluate('keys=>keys.map(k=>localStorage.getItem(k))',[key,prod_key])==before
+     after=await live.evaluate('keys=>keys.map(k=>localStorage.getItem(k))',[key,prod_key])
+     assert after==before, {'sourceUnchanged':after[0]==before[0],'boundUnchanged':after[1]==before[1],'beforeSizes':[len(x or '') for x in before],'afterSizes':[len(x or '') for x in after]}
      assert await live.locator('#cas-admit-'+quota_id).count()==1
     finally:
      await live.evaluate("()=>localStorage.removeItem('mob-test-quota-filler')")

@@ -3302,7 +3302,7 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('pageshow',restoreRequiredDialogue);
 window.addEventListener('pagehide', () => save(true));
 window.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
-setInterval(() => save(true), 8000);
+setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
 
 // Graphics setup. WebGL2 is preferred for predictability on mobile Safari.
 function boot() {
@@ -5165,7 +5165,7 @@ function boot() {
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
         casCareFrames.set(id,care);
-        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping,sleepSeconds:care.sleepSeconds}}:{})};
+        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping,sleepSeconds:care.sleepSeconds,progress:care.progress,exitFromSleep:care.exitFromSleep===true}}:{})};
       }else casCareFrames.delete(id);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
@@ -5201,7 +5201,7 @@ function boot() {
           const actual=node.getPosition();
           casFrameInputs.set(id,{sequence:++casFrameSequence,dt,paused,minutes:game.minutes,travel,position:dryPose?{x:dryPose.x,z:dryPose.z}:null,
             projected:rendered?{x:rendered.x,z:rendered.z}:null,node:{x:actual.x,z:actual.z},
-            action:actor?.action?.id??null,care:care?{kind:care.kind,exiting:!!care.exiting,private:!!care.private,targetId:care.targetId??null,sleepSeconds:care.sleepSeconds??null}:null});
+            action:actor?.action?.id??null,care:care?{kind:care.kind,exiting:!!care.exiting,private:!!care.private,targetId:care.targetId??null,sleepSeconds:care.sleepSeconds??null,progress:care.progress??null,exitFromSleep:care.exitFromSleep===true}:null});
         }
       }
     });
@@ -6171,7 +6171,7 @@ function boot() {
       mayOpen:()=>canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&
         !dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&
         !document.querySelector('.app-shell').dataset.parcel,
-      beforeOpen:()=>{setViewOpen(false);residentDoubleTap.clear();cameraFocus=null;},
+      beforeOpen:()=>{setViewOpen(false);residentDoubleTap.clear();cameraFocus=null;if(mobR4QA)save(true);},
       canAdmit:()=>canWriteGameSave()&&residentIdsForSimulation(game).length<4,
       onDelete:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
@@ -9738,23 +9738,27 @@ function boot() {
   // QA only: locate an unobstructed screen point of an actual installed
   // object. No synthetic selection or command; the test must touch the canvas.
   if(furnitureVisualMode==='qa')window.__LifeSimObjectTapQA=(instanceId)=>{
-    const item=game.world.furniture.instances.find(i=>i.instanceId===instanceId&&i.location==='home');
+    const indoor=game.world.furniture.instances.find(i=>i.instanceId===instanceId&&i.location==='home');
+    const outdoor=!indoor&&(game.world.outdoors?.features||[]).find(i=>i.instanceId===instanceId);
+    const item=indoor||outdoor;
     if(!item)return null;
     const rect=canvas.getBoundingClientRect();
     const candidates=[0,.18,-.18,.36,-.36];
-    for(const y of [.65,.95,.35,1.15])for(const dx of candidates)for(const dz of candidates){
+    for(const y of (outdoor?[-.3,-.15,0,.1,.3,.65]:[.65,.95,.35,1.15]))for(const dx of candidates)for(const dz of candidates){
       const p=camera.camera.worldToScreen(new pc.Vec3(item.x+dx,y,item.z+dz));
       const x=Math.round(rect.left+p.x),yy=Math.round(rect.top+p.y);
       if(document.elementFromPoint(x,yy)!==canvas)continue;
       const hit=worldTargetAt({x,y:yy});
-      if(hit?.kind==='object'&&hit.instanceId===instanceId)return {x,y:yy};
+      if(hit?.kind===(outdoor?'outdoor':'object')&&hit.instanceId===instanceId)return {x,y:yy};
     }
     return null;
   };
   if(furnitureVisualMode==='qa')window.__LifeSimFocusObjectQA=(instanceId,yaw)=>{
-    const item=game.world.furniture.instances.find(i=>i.instanceId===instanceId&&i.location==='home');
+    const indoor=game.world.furniture.instances.find(i=>i.instanceId===instanceId&&i.location==='home');
+    const outdoor=!indoor&&(game.world.outdoors?.features||[]).find(i=>i.instanceId===instanceId);
+    const item=indoor||outdoor;
     if(!item)return false;
-    cameraFocus=null;setView({centerX:item.x,centerY:.6,centerZ:item.z,yaw,pitch:36,distance:6.5});
+    cameraFocus=null;setView({centerX:item.x,centerY:outdoor?0:.6,centerZ:item.z,yaw,pitch:outdoor?50:36,distance:outdoor?8:6.5});
     return true;
   };
   let tapCueTimeout=null;
@@ -11754,7 +11758,7 @@ function boot() {
         }
       }
     }
-    if(autosaveTime>8){autosaveTime=0;save(true);}
+    if(autosaveTime>8){autosaveTime=0;if(!casCreation?.isOpen())save(true);}
   });
   loadingProgress.finish('scene');
   loadingProgress.finish('interface');
