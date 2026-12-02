@@ -494,7 +494,11 @@ jobs:
       npm_config_fetch_retry_mintimeout: '1000'
       npm_config_fetch_retry_maxtimeout: '10000'
       npm_config_fetch_timeout: '30000'
-    timeout-minutes: 18
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [ui-chromium-390, ui-chromium-320, ui-webkit-390, ui-webkit-320, lp06-alex, lp06-resident_3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -507,7 +511,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: |
+      - name: Prepare pinned package and game server
+        timeout-minutes: 5
+        run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
           node scripts/ci-browser-ready.mjs
@@ -515,13 +521,26 @@ jobs:
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc07-http.log 2>&1 &
           sleep 3
-          node tests/gc-07-life-aspirations-browser.mjs
+      - name: Execute independent UI or matched motive pair
+        timeout-minutes: 8
         env:
           GC_EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          GC_SCOPE: ${{ matrix.scope }}
+        run: |
+          set -euo pipefail
+          echo "GC07_LANE_START $GC_SCOPE $(date -u +%FT%TZ)"
+          case "$GC_SCOPE" in
+            ui-chromium-390|ui-chromium-320|ui-webkit-390|ui-webkit-320)
+              GC07_SCOPE="$GC_SCOPE" node tests/gc-07-life-aspirations-browser.mjs ;;
+            lp06-alex|lp06-resident_3)
+              LP06_SCOPE="${GC_SCOPE#lp06-}" node tests/lp-06-motives-browser.mjs ;;
+            *) echo "Invalid GC07 scope $GC_SCOPE"; exit 1 ;;
+          esac
+          echo "GC07_LANE_PASS $GC_SCOPE $(date -u +%FT%TZ)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gc-07-life-aspirations-ui
+          name: gc-07-life-aspirations-${{ matrix.scope }}
           path: artifacts/gc-07-aspirations/
           if-no-files-found: warn
   gc-06-recurring-tasks:

@@ -11,6 +11,9 @@ import {changeRecurringTask} from '../src/recurring-tasks.js';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(process.env.GC_EXPECTED_SHA)assert.equal(sha,process.env.GC_EXPECTED_SHA);
+const scope=process.env.GC07_SCOPE||'all';
+const uiScopes=['ui-chromium-390','ui-chromium-320','ui-webkit-390','ui-webkit-320'];
+assert.ok(scope==='all'||uiScopes.includes(scope),'invalid GC07 UI scope '+scope);
 const out='artifacts/gc-07-aspirations';mkdirSync(out,{recursive:true});
 const report={sha,cases:[],limitations:['emulated mobile touch, not physical iPhone','scripted navigation, no human interest/discovery verdict']};
 const flush=()=>writeFileSync(out+'/report.json',JSON.stringify(report,null,2)+'\n');
@@ -33,6 +36,7 @@ function fixture(extra=false){
 }
 for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
  for(const [width,height] of [[390,844],[320,568]]){
+ if(scope!=='all'&&scope!=='ui-'+engine+'-'+width)continue;
  const row={id:engine+'-'+width,engine,width,height,status:'OPEN',steps:[],errors:[]};report.cases.push(row);flush();
  let b,ctx,page;
  try{
@@ -143,7 +147,8 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
  }
 }
 console.log(JSON.stringify(report.cases.map(x=>({id:x.id,status:x.status,error:x.error,errors:x.errors,steps:x.steps.map(s=>({name:s.name,status:s.status}))}))));
+assert.deepEqual(report.cases.map(c=>'ui-'+c.id),scope==='all'?uiScopes:[scope],'GC07 exact selected case coverage');
 assert.ok(report.cases.every(c=>c.status==='PASS'),'GC-07 browser matrix incomplete');
 
 // LP06 extends the same aspiration domain, not a second UI or full regression.
-await import('./lp-06-motives-browser.mjs');
+if(scope==='all')await import('./lp-06-motives-browser.mjs');

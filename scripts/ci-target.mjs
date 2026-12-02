@@ -201,7 +201,7 @@ const SPECIALTY={
  'care-runtime-browser':/^(?:src\/(?:care-context|care-capability|legacy-care-walk|qsk-06-utility-autonomy)\.js|tests\/care-runtime-browser\.mjs)$/,
  'ls06-dialogue':/^tests\/ls-06-dialogue-browser\.mjs$/,
  'gc-08-life-biography':/^(?:src\/life-biography(?:-ui)?\.js|tests\/gc-08-life-biography(?:-browser\.mjs|\.test\.js))$/,
- 'gc-07-life-aspirations':/^(?:src\/life-aspirations(?:-ui)?\.js|tests\/gc-07-life-aspirations(?:-browser\.mjs|\.test\.js))$/,
+ 'gc-07-life-aspirations':/^(?:src\/life-aspirations(?:-ui)?\.js|tests\/gc-07-life-aspirations(?:-browser\.mjs|\.test\.js)|tests\/lp-06-motives-browser\.mjs)$/,
  'gc-06-recurring-tasks':/^(?:src\/recurring-tasks(?:-ui)?\.js|tests\/gc-06-recurring-tasks(?:-browser\.mjs|\.test\.js))$/,
  'gc-05-skill-pacing':/^(?:src\/(?:skills-engine|skill-registry)\.js|tests\/gc-05-skill-compare\.mjs|tests\/gc-05-skill-pacing\.test\.js)$/,
  'gc-05-career-pacing':/^(?:src\/(?:career-progression|career-seniority)\.js|tests\/gc-05-skill-compare\.mjs|tests\/gc-05-career-pacing\.test\.js)$/,
