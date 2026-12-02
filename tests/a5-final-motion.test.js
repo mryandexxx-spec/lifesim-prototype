@@ -5,6 +5,8 @@ import {withPopulation} from './lp-03-d2-fixture.mjs';
 import {createA5CarePresentation} from '../src/a5-care-presentation.mjs';
 import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS,standingSocialYaw,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';
 import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
+import {a5BedSleepWeight} from '../src/a5-bed-sleep.mjs';
+import {createHash} from 'node:crypto';
 import {extraRouteTravelBudget} from '../src/resident-activity-runtime.js';
 import {gardenMotionFrame} from '../src/outdoor-character-motion.js';
 import {GARDEN_ACTIONS} from '../src/gardening.js';
@@ -130,4 +132,23 @@ test('CAS-FIX-04 uses only actual complete eyelid morphs; restores the original 
  const r=withPopulation(),present=createA5CarePresentation();
  const start=present.sample(r.world,{id:'bed',phase:'using',elapsed:12,bedSlot:'right',targetInstanceId:'home-bed-1'});
  assert.equal(start.sleeping,true);assert.equal(present.sample(r.world,null,.06,true).sleeping,false);
+});
+
+test('CAS-FIX-04 pins the retargeted game-only sleep bytes and uses the native clock and recline',()=>{
+ const source=read('src/a5-bed-sleep.mjs');
+ for(const [sex,sha] of Object.entries({female:'630c14aacb4a0747a19db47a7b148a5354e4b631fa4297c9675b43131e48b38f',male:'88b303c748f8e851801a7affecc4032b70850b2b8eead5f55a13dbec8203403b'})){
+  const match=source.match(new RegExp('^ '+sex+":'([A-Za-z0-9+/=]+)'",'m'));
+  assert.ok(match);const bytes=Buffer.from(match[1],'base64');
+  assert.equal(bytes.length,2324);assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);
+ }
+ assert.equal(a5BedSleepWeight(0),0);assert.equal(a5BedSleepWeight(.6),0);
+ assert.ok(Math.abs(a5BedSleepWeight(.8)-.5)<1e-8);assert.equal(a5BedSleepWeight(1),1);
+ const r=withPopulation(),present=createA5CarePresentation(),actor=getActor(r,'resident_3');
+ const action={id:'bed',phase:'using',elapsed:5.2,bedSlot:'right',targetInstanceId:'home-bed-1'};
+ actor.action=action;const before=JSON.stringify(r);
+ assert.equal(a5WorldMotion(r,'resident_3',actor).special.sleepSeconds,0);
+ const start=present.sample(r.world,action);const sleep=present.sample(r.world,{...action,elapsed:8.2});
+ assert.equal(start.sleepSeconds,0);assert.ok(Math.abs(sleep.sleepSeconds-1)<1e-10);
+ const exit=present.sample(r.world,null,.06,true);assert.equal(exit.sleepSeconds,sleep.sleepSeconds);
+ assert.equal(exit.sleeping,false);assert.equal(JSON.stringify(r),before);
 });

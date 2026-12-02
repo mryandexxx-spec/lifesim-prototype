@@ -343,7 +343,28 @@ async def main():
       eyes=second['special']['eyes']
       assert isinstance(eyes['available'],bool) and isinstance(eyes['morphNames'],list),eyes
       assert eyes['available'] and eyes['closed'] and eyes['targets'] and all(abs(v-1)<1e-6 for v in eyes['weights']),eyes
+      authored=second['special']['authored']
+      assert authored['clip']=='Mixamo_Laying_Sleeping' and authored['weight']==1 and authored['sourceFrames']==52 and authored['sex']=='female',authored
+      assert first['special']['authored']==authored,('paused authored clip',first['special'],second['special'])
       print('CAS_SLEEP_EYE_CAPABILITY '+json.dumps(eyes),flush=True)
+      print('CAS_SLEEP_AUTHORED '+json.dumps(authored),flush=True)
+      # Exercise the actual native sleep clock at x1 and x3; verify sampled
+      # poses change, and the next pause freezes both pose and authored clock.
+      for speed in [1,3]:
+       if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",m['dancer'])!=speed:
+        await page.locator('#speed-btn').tap()
+       await page.wait_for_function("(x)=>__A5World.locomotionTrace(x.id).speed===x.speed",arg={'id':m['dancer'],'speed':speed},timeout=10000)
+       previous=await stat()
+       await page.locator('#pause-btn').tap()
+       await page.wait_for_function("""(x)=>{const r=__A5World.stats().find(v=>v.id===x.id);return r?.special?.authored?.weight===1&&r.special.authored.time!==x.time&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>1e-5)}""",arg={'id':m['dancer'],'time':previous['special']['authored']['time'],'pose':previous['pose']},timeout=15000)
+       await page.locator('#pause-btn').tap()
+       await page.wait_for_function("(id)=>__A5World.careFrame(id).paused",arg=m['dancer'],timeout=10000)
+       held=await stat();await page.wait_for_timeout(250);still=await stat()
+       assert held['special']['authored']==still['special']['authored'] and max(abs(a-b) for a,b in zip(held['pose'],still['pose']))<.0001,('sleep pause',speed,held['special'],still['special'])
+       print('CAS_SLEEP_AUTHORED_SPEED '+json.dumps({'speed':speed,'sample':still['special']['authored']}),flush=True)
+      # Restore x1 before the existing care exit timing check.
+      if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",m['dancer'])!=1:
+       await page.locator('#speed-btn').tap()
      else:
       await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id),p=__A5World.carePrivacy(x.id);return r&&!r.visible&&!p.node&&p.tagHidden&&p[x.kind]}",arg={'id':m['dancer'],'kind':kind},timeout=30000)
       await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000)
@@ -400,10 +421,12 @@ async def main():
     ctx,page=await fresh(m['care']['bedPair'])
     await rows(page,2)
     async def both_sleep():
-     await page.wait_for_function("""(ids)=>ids.every(id=>{const r=__A5World.stats().find(v=>v.id===id),e=__A5World.sleepEyeStatus(id);return r?.visible&&!r.fallback&&r.special?.kind==='bed'&&e?.available&&e.closed&&e.weights.every(v=>Math.abs(v-1)<1e-6)})""",arg=[m['dancer'],m['speaker']],timeout=30000)
-     return await page.evaluate("""(ids)=>ids.map(id=>({id,slot:__A5World.snapshot().population.residentsById[id].actor.action.bedSlot,eyes:__A5World.sleepEyeStatus(id)}))""",[m['dancer'],m['speaker']])
+     await page.wait_for_function("""(ids)=>ids.every(id=>{const r=__A5World.stats().find(v=>v.id===id),e=__A5World.sleepEyeStatus(id);return r?.visible&&!r.fallback&&r.special?.kind==='bed'&&r.special.authored?.clip==='Mixamo_Laying_Sleeping'&&r.special.authored.weight===1&&e?.available&&e.closed&&e.weights.every(v=>Math.abs(v-1)<1e-6)})""",arg=[m['dancer'],m['speaker']],timeout=30000)
+     return await page.evaluate("""(ids)=>ids.map(id=>({id,slot:__A5World.snapshot().population.residentsById[id].actor.action.bedSlot,eyes:__A5World.sleepEyeStatus(id),authored:__A5World.stats().find(v=>v.id===id).special.authored}))""",[m['dancer'],m['speaker']])
     initial=await both_sleep()
-    assert {q['slot'] for q in initial}=={'left','right'},initial
+    assert {q['slot'] for q in initial}=={'left','right'} and {q['authored']['sex'] for q in initial}=={'female','male'},initial
+    assert abs(initial[0]['authored']['pelvis'][0]-initial[1]['authored']['pelvis'][0])>1.0,initial
+    print('CAS_SLEEP_PAIR_AUTHORED '+json.dumps(initial),flush=True)
     await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
     restored_pair=await both_sleep()
     assert [q['slot'] for q in restored_pair]==[q['slot'] for q in initial],restored_pair

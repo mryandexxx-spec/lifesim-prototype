@@ -5082,7 +5082,7 @@ function boot() {
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
         casCareFrames.set(id,care);
-        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping}}:{})};
+        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping,sleepSeconds:care.sleepSeconds}}:{})};
       }else casCareFrames.delete(id);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
