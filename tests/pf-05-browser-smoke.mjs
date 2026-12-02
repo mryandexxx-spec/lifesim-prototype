@@ -1,6 +1,8 @@
 /** Real PlayCanvas mobile QA: same physical mirror, distinct manual intents. */
 import assert from 'node:assert/strict';
 import {openSceneObject} from './scene-object-touch.mjs';
+import {MIRROR_SPEECH_XP} from '../src/furniture-interactions.js';
+import {SKILL_XP_RATE} from '../src/skills-engine.js';
 import {chromium} from 'playwright';
 import {newHousehold} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
@@ -62,7 +64,8 @@ try{
       assert.ok(using.some(x=>x.hud.includes(label)),'live HUD label');
       assert.ok(using.some(x=>x.glint?.enabled&&(speech?x.glint.x>x.glint.y:x.glint.y>x.glint.x)),'distinct actual object effect');
       assert.ok(Math.abs(end.minutes-using[0].minutes-duration)<=3.6,'duration '+JSON.stringify([using[0],end]));
-      assert.equal(end.xp-before.xp,speech?18:0);
+      // GC-05 practice pacing applies to completed speech, not grooming.
+      assert.equal(end.xp-before.xp,speech?MIRROR_SPEECH_XP*SKILL_XP_RATE:0);
       assert.match(end.event,speech?/Речь отрепетирована/:/Причесаться у зеркала — готово/);
       assert.equal(end.social>before.social,speech);
       assert.deepEqual(errors,[]);
