@@ -533,9 +533,16 @@ async def main():
     await page.screenshot(path=str(out/'world-motion-sleep-pair-cancel.png'))
     await ctx.close()
     # Real purchased canopy at 90 degrees, same native slot and care pipeline.
-    canopy=next(i for i in m['care']['canopyEntry']['world']['furniture']['instances'] if i['itemDefinitionId']=='bed.canopy')
-    assert canopy['yaw']==90 and canopy['instanceId'].startswith('shop-bed-'),canopy
-    ctx,page=await fresh(m['care']['canopyEntry']);await rows(page,2)
+    canopy_root=m['care']['canopyEntry']
+    canopy_actions=[canopy_root['population']['residentsById'][id]['actor']['action'] for id in [m['dancer'],m['speaker']]]
+    canopy_id=canopy_actions[0]['targetInstanceId']
+    assert all(a['id']=='bed' and a['targetInstanceId']==canopy_id for a in canopy_actions),canopy_actions
+    assert {a['bedSlot'] for a in canopy_actions}=={'left','right'},canopy_actions
+    # Legacy starter furniture has no mandatory itemDefinitionId. Resolve
+    # the exact native action target first, then verify its purchased SKU.
+    canopy=next(i for i in canopy_root['world']['furniture']['instances'] if i['instanceId']==canopy_id)
+    assert canopy.get('itemDefinitionId')=='bed.canopy' and canopy['yaw']==90 and canopy_id.startswith('shop-bed-'),canopy
+    ctx,page=await fresh(canopy_root);await rows(page,2)
     await page.wait_for_function("(id)=>{const f=__A5World.bedBeddingFit(id);return f?.visible&&f.sku==='bed.canopy'&&f.changed===1027}",arg=canopy['instanceId'],timeout=15000)
     await page.wait_for_function("(ids)=>ids.every(id=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.paused&&t?.clip==='Mixamo_Lying_Down'&&t.weight>0})",arg=[m['dancer'],m['speaker']],timeout=15000)
     print('CAS_BED_BEDDING_CANOPY '+json.dumps(await page.evaluate('(id)=>__A5World.bedBeddingFit(id)',canopy['instanceId'])),flush=True)
