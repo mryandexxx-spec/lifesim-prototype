@@ -3047,12 +3047,12 @@ button.time-card:active {transform:translateY(1px);}
 .app-shell[data-ux3-r91] #view-toggle .r91-mode-icon{pointer-events:none}
 .app-shell[data-ux3-r91] #hint{display:none}
 .app-shell[data-ux3-r91][data-parcel] .r91-activity,.app-shell[data-ux3-r91][data-build-mode="true"] .r91-activity,.app-shell[data-ux3-r91][data-furnish-mode="true"] .r91-activity,.app-shell[data-ux3-r91][data-outdoor-mode="true"] .r91-activity{display:none!important}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-shell{background:#fbfaf4;color:#243930}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-stage[data-step="library"]{background:#fbfaf4}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .r91-registry-filters{width:100%;min-width:0;grid-column:1/-1}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .r91-registry-filters summary{display:flex;align-items:center;min-height:44px;padding:6px 10px;background:#edf1e4;border-radius:10px;font-size:13px;font-weight:650;cursor:pointer}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .r91-registry-filters label{margin-top:5px}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-primary{background:#316551;color:white}
+#cas-create-dialog[data-r91-registry="true"] .cas-shell{background:#fbfaf4;color:#243930}
+#cas-create-dialog[data-r91-registry="true"] .cas-stage[data-step="library"]{background:#fbfaf4}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-filters{width:100%;min-width:0;grid-column:1/-1}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-filters summary{display:flex;align-items:center;min-height:44px;padding:6px 10px;background:#edf1e4;border-radius:10px;font-size:13px;font-weight:650;cursor:pointer}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-filters label{margin-top:5px}
+#cas-create-dialog[data-r91-registry="true"] .cas-primary{background:#316551;color:white}
 }
 @media(orientation:portrait) and (max-width:365px){
 .app-shell[data-ux3-r91] #dashboard.dashboard{grid-template-columns:98px minmax(0,1fr);gap:5px}
@@ -3075,9 +3075,49 @@ body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-primary{background:#3
 @media (orientation:portrait){
 .app-shell[data-ux3-r91] #dashboard.dashboard[data-collapsed="false"]{max-height:64px;overflow:visible}
 .app-shell[data-ux3-r91] #plan-peek>#plan-upcoming{display:none!important}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-head button{min-width:44px;min-height:44px}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog :is(button,input,select){background:#edf1e4;color:#243930;border-color:#c5d1c1}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-note,body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-registry-group{color:#506553}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-primary{background:#316551;color:white}
-body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-error{color:#9c452e}
+#cas-create-dialog[data-r91-registry="true"] .cas-head button{min-width:44px;min-height:44px}
+#cas-create-dialog[data-r91-registry="true"] :is(button,input,select){background:#edf1e4;color:#243930;border-color:#c5d1c1}
+#cas-create-dialog[data-r91-registry="true"] .cas-note,#cas-create-dialog[data-r91-registry="true"] .cas-registry-group{color:#506553}
+#cas-create-dialog[data-r91-registry="true"] .cas-primary{background:#316551;color:white}
+#cas-create-dialog[data-r91-registry="true"] .cas-error{color:#9c452e}
+}
+
+/* R9.1 final visual alignment: compact native registry, original HUD rail. */
+@media (orientation:portrait){
+.app-shell[data-ux3-r91] .r91-mini-header{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+.app-shell[data-ux3-r91] .r91-mini-caption{font-size:11px;line-height:12px}
+.app-shell[data-ux3-r91] .r91-toggle-label{font-size:9px;text-align:right}
+.app-shell[data-ux3-r91] .life-nav button:not([aria-expanded="true"]){background:transparent;color:#315e4d}
+#cas-create-dialog[data-r91-registry="true"]{position:fixed;inset:auto max(10px,env(safe-area-inset-right)) calc(max(10px,env(safe-area-inset-bottom)) + 72px) calc(max(10px,env(safe-area-inset-left)) + 54px);width:auto;height:min(620px,calc(100dvh - 208px));margin:0;border:1px solid #fff9;border-radius:20px;background:#fbfaf4;color:#243930;box-shadow:0 6px 24px #29433124}
+#cas-create-dialog[data-r91-registry="true"]::backdrop{background:transparent}
+#cas-create-dialog[data-r91-registry="true"] .cas-shell{padding:10px;gap:6px}
+#cas-create-dialog[data-r91-registry="true"] .cas-head{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:3px;min-height:44px;text-align:center;padding-bottom:5px;border-bottom:1px solid #e1e3d8}
+#cas-create-dialog[data-r91-registry="true"] .cas-head h2{grid-column:2;font-size:17px;font-weight:650;overflow-wrap:anywhere}
+#cas-create-dialog[data-r91-registry="true"] .cas-head button{grid-column:3;background:#edf1e4;border:0;border-radius:13px;font-size:20px;padding:4px}
+#cas-create-dialog[data-r91-registry="true"] .cas-head .r91-registry-back{grid-column:1;grid-row:1;background:transparent}
+#cas-create-dialog[data-r91-registry="true"] .cas-head + .cas-note{text-align:center;font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:#68776c}
+#cas-create-dialog[data-r91-registry="true"] .cas-stage{gap:7px;scrollbar-width:thin}
+#cas-create-dialog[data-r91-registry="true"] .cas-registry-controls{gap:6px}
+#cas-create-dialog[data-r91-registry="true"] .cas-registry-controls label{font-size:11px;gap:3px;color:#506553}
+#cas-create-dialog[data-r91-registry="true"] #cas-registry-search{background:#fbfaf4;border:1px solid #d5dccf;border-radius:12px}
+#cas-create-dialog[data-r91-registry="true"] select{color-scheme:light!important;background-color:#f1f3eb!important;color:#243930!important;background-image:linear-gradient(45deg,transparent 50%,#506553 50%),linear-gradient(135deg,#506553 50%,transparent 50%)}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-filters{border-bottom:1px solid #e1e3d8}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-filters summary{background:transparent;justify-content:space-between;gap:5px;padding:4px 8px;min-height:44px}
+#cas-create-dialog[data-r91-registry="true"] .r91-filter-summary strong,#cas-create-dialog[data-r91-registry="true"] .r91-filter-summary small{display:block;line-height:16px;text-align:left}
+#cas-create-dialog[data-r91-registry="true"] .r91-filter-summary small{font-size:11px;color:#68776c;font-weight:400}
+#cas-create-dialog[data-r91-registry="true"] details[open] .r91-filter-mark{transform:rotate(45deg)}
+#cas-create-dialog[data-r91-registry="true"] .cas-registry-list{gap:0}
+#cas-create-dialog[data-r91-registry="true"] .cas-registry-list .cas-list-row{border:0;border-bottom:1px solid #e1e3d8;border-radius:0;padding:0;display:block}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-row{width:100%;display:grid;grid-template-columns:48px minmax(0,1fr) 12px;align-items:center;gap:9px;min-height:66px;padding:7px 4px;background:transparent;border:0;text-align:left;box-shadow:none}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-portrait{position:relative;display:grid;place-items:center;width:48px;height:48px;border-radius:10px;background:#edf1e4;font-size:9px;text-align:center;color:#506553}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-portrait img{position:absolute;inset:0;width:48px;height:48px;object-fit:contain;background:transparent;border-radius:10px}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-portrait:has(img:not([hidden]))>span{display:none}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-copy{min-width:0;display:grid;gap:2px}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-copy strong{font-size:15px;line-height:18px}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-copy small{font-size:11px;line-height:14px;color:#68776c;overflow-wrap:anywhere}
+#cas-create-dialog[data-r91-registry="true"] .r91-registry-chevron{color:#68776c;font-size:19px}
+#cas-create-dialog[data-r91-registry="true"] .r91-profile-commands{display:grid;gap:6px}
+#cas-create-dialog[data-r91-registry="true"] .cas-error:empty,#cas-create-dialog[data-r91-registry="true"] .cas-actions:empty,#cas-create-dialog[data-r91-registry="true"] .cas-registry-pages:empty{display:none}
+#cas-create-dialog[data-r91-registry="true"] .cas-actions{border-top:1px solid #e1e3d8;padding-top:7px}
+#cas-create-dialog[data-r91-registry="true"] .cas-primary{min-height:46px;border-radius:13px;font-size:13px}
 }

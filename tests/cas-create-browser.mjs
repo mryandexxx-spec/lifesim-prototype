@@ -99,11 +99,11 @@ try{
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-library.png'});assert.deepEqual(errors,[]);
  await page.setViewportSize({width:320,height:568});await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await open();await fill('Малый экран',true);
  const small=await page.locator('#cas-create-dialog').evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1});assert.ok(small,'320x568 creation stays within viewport');
- await page.screenshot({path:'artifacts/cas-create/'+engine+'-320-review.png'});await tap('cas-commit');await page.locator('[data-profile="resident_5"]').waitFor();assert.equal((await root()).characterLibrary.nextResidentSerial,6);page.once('dialog',d=>d.accept());await tap('cas-delete-resident_5');await page.locator('[data-profile="resident_5"]').waitFor({state:'detached'});assert.equal((await root()).characterLibrary.nextResidentSerial,6);assert.deepEqual(errors,[]);
+ await page.screenshot({path:'artifacts/cas-create/'+engine+'-320-review.png'});await tap('cas-commit');await page.locator('[data-profile="resident_5"]').waitFor();assert.equal((await root()).characterLibrary.nextResidentSerial,6);await tap('cas-profile-resident_5');page.once('dialog',d=>d.accept());await tap('cas-delete-resident_5');await page.locator('[data-profile="resident_5"]').waitFor({state:'detached'});assert.equal((await root()).characterLibrary.nextResidentSerial,6);assert.deepEqual(errors,[]);
  if(engine==='webkit'){
   // Actual editor-created resident, same browser storage, then production admission.
   await page.evaluate(()=>history.replaceState(null,'','?furniture=qa'));
-  page.once('dialog',d=>d.accept());const t=performance.now();await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:120000}),tap('cas-admit-resident_3')]);
+  await tap('cas-profile-resident_3');page.once('dialog',d=>d.accept());const t=performance.now();await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:120000}),tap('cas-admit-resident_3')]);
   await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
   const world=await page.evaluate(()=>({rigs:window.__A5World?.stats()||[],events:window.__casMobWorldAssets||[]}));
   assert.ok(world.rigs.some(r=>r.id==='resident_3'&&r.status==='ready'&&r.bones===104&&!r.fallback),'real model before play');

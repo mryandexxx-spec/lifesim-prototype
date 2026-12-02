@@ -42,7 +42,7 @@ import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r91';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
@@ -233,8 +233,8 @@ import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, g
 // A fully code-authored room: no PlayCanvas Editor or 3D asset pipeline required.
 const $ = id => document.getElementById(id);
 const canvas = $('game-canvas');
-// Opt-in integration gate: do not switch ordinary saves before qualification.
-const r91Candidate=new URLSearchParams(location.search).get('ux3')==='r91';
+// R9.1 portrait presentation; an explicit legacy fallback keeps the old UI available.
+const r91Candidate=new URLSearchParams(location.search).get('ux3')!=='legacy';
 let r91Hud=null;
 // Prevent Safari native selection/callouts on game UI without swallowing taps,
 // camera pointer events, scrollable panels or editable field gestures.
@@ -6170,7 +6170,7 @@ function boot() {
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
     trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent=mobR4QA||!legacyDiagnostic?'Персонажи':'Семья · Персонажи';
-    $('menu-find-resident-btn').after(trigger);
+    if(r91Candidate&&$('r91-profile-entry')?.before)$('r91-profile-entry').before(trigger);else $('menu-find-resident-btn').after(trigger);
     // Keep the existing renderer and autosave path if a legacy save has an
     // unsupported live intent. Opening the registry is the explicit point
     // at which a safe preflight may activate it; never auto-cancel actions.
@@ -6210,6 +6210,8 @@ function boot() {
     },true);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),r91Registry:r91Candidate,
+      onSelectResident:r91Candidate?id=>chooseHudResident(id,{focus:false}):null,
+      registryPortraitFallback:r91Candidate?id=>r91Hud?.originalPortrait(id):null,
       directory:()=>characterDirectory(game),
       population:mobR4QA?()=>createPopulationDirectory(game):null,
       readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,

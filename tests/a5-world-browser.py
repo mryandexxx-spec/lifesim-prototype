@@ -101,7 +101,7 @@ async def main():
      }""",arg=seed['ids'][:i+1])
      await page.screenshot(path=str(out/('admitted-'+id+'.png')))
      assert await page.locator('#cas-resident-details').is_hidden()
-     await page.locator('#mind-toggle').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
+     await page.locator('#view-toggle').tap();await page.locator('#r91-profile-entry').tap();await page.locator('#cas-resident-details').wait_for(state='visible')
      await page.locator('#cas-details-close').tap();await page.locator('#cas-resident-details').wait_for(state='hidden');await page.wait_for_timeout(500);assert await page.locator('#cas-resident-details').is_hidden()
      await page.locator('#plan-peek').tap();await page.locator('#queue-panel').wait_for(state='visible')
      assert await page.locator('#queue-'+id).get_attribute('aria-pressed')=='true'

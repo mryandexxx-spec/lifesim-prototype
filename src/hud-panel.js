@@ -64,7 +64,7 @@ export function mountR91Hud({document:doc,element:$,mayInteract,readPortrait,por
   const cell=make('span',null,'r91-mini-cell');cell.innerHTML=icon(glyph)+'<span class="r91-mini-track"><i></i></span>';
   meters.set(id,cell.querySelector('i'));mini.append(cell);
  }
- toggle.replaceChildren(label,mini);
+ const miniHeader=make('span',null,'r91-mini-header');miniHeader.append(make('strong',null,'r91-only r91-mini-caption','Потребности'),label);toggle.replaceChildren(miniHeader,mini);
  const needs=dashboard.querySelector('.needs'),head=make('div',null,'r91-only r91-needs-head');
  const needsTitle=make('strong','r91-needs-title',null,'Потребности');
  const closeNeeds=button('r91-close-needs',null,'Свернуть потребности',()=>toggle.click());closeNeeds.innerHTML=icon('chevron');
@@ -147,5 +147,5 @@ export function mountR91Hud({document:doc,element:$,mayInteract,readPortrait,por
   for(const [id] of R91_NEEDS){const v=values[id],m=meters.get(id),width=v.value+'%';if(m.style.width!==width)m.style.width=width;if(m.style.backgroundColor!==v.color)m.style.backgroundColor=v.color;}
   toggle.setAttribute('aria-label',(dashboard.dataset.collapsed==='true'?'Все потребности':'Свернуть')+' · '+name+'. '+R91_NEEDS.map(([id,n])=>n+' '+values[id].value).join(', '));
  }
- return {renderResidents,renderLife,renderPlan,moodButton:()=>portrait()?mood:$('insight-toggle')};
+ return {renderResidents,renderLife,renderPlan,originalPortrait:id=>legacyPortraitAllowed(id)?R91_ORIGINAL_PORTRAITS[id]??null:null,moodButton:()=>portrait()?mood:$('insight-toggle')};
 }

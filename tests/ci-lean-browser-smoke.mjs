@@ -30,6 +30,7 @@ try{
   page.on('crash',()=>errors.push('renderer crashed'));
   await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
   await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
+  assert.equal(await page.locator('.app-shell').getAttribute('data-ux3-r91'),'true','default production HUD');
   const canvas=page.locator('#game-canvas');
   await canvas.waitFor({state:'visible',timeout:10000});
   assert.ok((await canvas.screenshot()).length>2000,'3D canvas must render pixels');
