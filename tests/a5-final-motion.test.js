@@ -6,6 +6,7 @@ import {createA5CarePresentation} from '../src/a5-care-presentation.mjs';
 import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS,standingSocialYaw,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';
 import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
 import {a5BedSleepWeight,createA5BedSleep} from '../src/a5-bed-sleep.mjs';
+import {casQuiltGeometry} from '../src/meshy-furniture-visual.js';
 import {bedTransitionPose} from '../src/bed-transition.js';
 import {furniturePose} from '../src/furniture-transform.js';
 import * as pc from 'playcanvas';
@@ -187,4 +188,24 @@ test('CAS authored sleep applies all 104 joints, preserves bone lengths, and rot
    assert.ok(Math.abs(Math.hypot(samples[0][0]-samples[1][0],samples[0][2]-samples[1][2])-1.12)<1e-4);
   }
  }
+});
+
+test('CAS quilt protects proxy centers and triangle interiors without changing the other slot or legacy geometry',()=>{
+ const make=c=>[{x:c+.49,y:.63,z:1.04,r:.065},{x:c-.42,y:.67,z:.62,r:.08},{x:c+.10,y:.75,z:.01,r:.15},{x:c-.01,y:.54,z:1.11,r:.05}];
+ for(const [slot,c] of [['left',-.56],['right',.56]]){
+  const points=make(c),g=casQuiltGeometry(slot,1,points);
+  assert.equal(g.inside,4);assert.ok(g.minClearance>=.024);assert.ok(g.maxHeight<1);
+  assert.ok(g.positions.every(Number.isFinite));assert.ok(g.indices.every(i=>i>=0&&i<g.positions.length/3));
+  assert.ok(g.positions.filter((_,i)=>i%3===0).every(x=>Math.abs(x-c)<=.5575+1e-8));
+  assert.deepEqual(g,casQuiltGeometry(slot,1,points));
+  assert.notDeepEqual(g.positions,casQuiltGeometry(slot,1,points.map(p=>({...p,y:p.y+.07}))).positions);
+  assert.equal(casQuiltGeometry(slot,0,points),null);
+  assert.equal(casQuiltGeometry(slot,1,[{x:c,y:NaN,z:0,r:.1}]),null);
+  const partial=casQuiltGeometry(slot,.4,points);assert.ok(partial.inside>0&&partial.minClearance>=.024);
+ }
+ const game=read('src/game.js'),visual=read('src/meshy-furniture-visual.js'),stage=read('scripts/stage-cas-runtime.py');
+ assert.ok(game.includes('c.targetId===item.instanceId&&c.slot===slot'));
+ assert.ok(game.includes('setBedCover(node,slot,adaptive?0:unfold)'));
+ assert.ok(visual.includes('const casCovers=new WeakMap()'));
+ assert.ok(stage.includes('inverse.transformPoint(b.getPosition())'));
 });
