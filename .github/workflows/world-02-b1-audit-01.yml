@@ -1,0 +1,42 @@
+name: WORLD-02 B1 owner audit
+on:
+  push:
+    branches: [diagnostic/world-02-b1-audit-01]
+    paths:
+      - 'diagnostic/world-02-b1-audit-01/**'
+      - '.github/workflows/world-02-b1-audit-01.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_fetch_retries: '1'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact baseline and isolated paths
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "c3f6084361ce0f24f0cbcd41474dc5025b71a2d4"
+          git diff --name-only HEAD^ HEAD
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^(diagnostic/world-02-b1-audit-01/|\.github/workflows/world-02-b1-audit-01\.yml$)' || true)"
+          node --check diagnostic/world-02-b1-audit-01/audit.mjs
+      - name: Restore qualified isolated tooling
+        working-directory: diagnostic/world-02-b1-audit-01
+        run: |
+          timeout 75s npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          echo '22a06141782b39577fcc5d3a6774264a68a6b3c1551d8c9445c7e930d41a58da  package-lock.json' | sha256sum -c -
+          node lock-gate.mjs
+          timeout 75s npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+          timeout 30s npm audit --audit-level=high
+      - name: Inventory actual owner paths and command call sites
+        run: node diagnostic/world-02-b1-audit-01/audit.mjs
