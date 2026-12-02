@@ -164,6 +164,10 @@ async def main():
    await registry()
    await page.locator('#cas-registry-filter').select_option('neighbor')
    assert await page.locator('.cas-registry-list .cas-list-row').count()==2
+   original,before=await storage();cancel_dialog=True
+   await page.locator('#cas-readmit-'+draft_id).tap();cancel_dialog=False
+   assert await storage()==[original,before],'cancelled neighbor return changed storage'
+   assert await page.evaluate('id=>__LifeSimMOBR4QA.status().directory.find(r=>r.id===id).status',draft_id)=='neighbor'
    async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
     await page.locator('#cas-readmit-'+draft_id).tap()
    await ready([cas[0],draft_id],'neighbor-returned',neighbors=['mira'])
@@ -204,6 +208,7 @@ async def main():
    print('MOB_R4_FAILURE '+json.dumps({'cases':evidence,'pageErrors':errors,'console':notes}),flush=True)
    try:
     print('MOB_R4_DIAGNOSTIC',await page.locator('#loading').inner_text(timeout=3000),flush=True)
+    print('MOB_R4_REGISTRY_DIAGNOSTIC',await page.locator('#cas-create-dialog').inner_text(timeout=3000),flush=True)
     await page.screenshot(path=str(out/'mob-r4-failure.png'),timeout=5000)
    except Exception: pass
    (out/'mob-r4-failure.json').write_text(json.dumps({'cases':evidence,'pageErrors':errors,'console':notes},indent=2))

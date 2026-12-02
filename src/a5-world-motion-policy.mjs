@@ -55,7 +55,10 @@ export function a5CareMotion(world,a){
   if(!validBedSlot(a.bedSlot))return null;
   const progress=Math.min(1,a.elapsed/BED_ENTER_SECONDS);
   const frame=furniturePose(world,'bed',bedTransitionPose({slot:a.bedSlot,progress}),a.targetInstanceId);
-  return frame?{kind:'bed',pose:frame,frame,progress,sleeping:progress===1,targetId:a.targetInstanceId}:null;
+  // The simulation advances .30 game minutes per .10 real second at x1.
+  // Read only the native action clock; pause, speed and reload follow it.
+  const sleepSeconds=Math.max(0,(a.elapsed-BED_ENTER_SECONDS)/3);
+  return frame?{kind:'bed',pose:frame,frame,progress,sleeping:progress===1,sleepSeconds,targetId:a.targetInstanceId}:null;
  }
  const duration=actionDuration(a);
  const frame=(a.id==='shower'?showerSequence:toiletSequence)(a.elapsed,duration);
@@ -65,7 +68,7 @@ export function a5CareMotion(world,a){
 export function a5WorldMotion(root,id,actor){
  if(!actor)return null;
  const a=actor.action,carry=carryKind(a),care=a5CareMotion(root?.world,a);
- if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping}}:{})};
+ if(care)return {clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,yaw:care.pose?.yaw,care,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping,sleepSeconds:care.sleepSeconds}}:{})};
  const swim=poolSwimVisualFrame(root?.world,a);
  if(swim)return {clip:A5_MOTION_CLIPS.idle,yaw:0,special:{kind:'swim',frame:swim}};
  const water=a?.id==='garden'&&root?.world?.outdoors?gardenMotionFrame(root.world,actor):null;

@@ -5,6 +5,11 @@ import {withPopulation} from './lp-03-d2-fixture.mjs';
 import {createA5CarePresentation} from '../src/a5-care-presentation.mjs';
 import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS,standingSocialYaw,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';
 import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
+import {a5BedSleepWeight,createA5BedSleep} from '../src/a5-bed-sleep.mjs';
+import {bedTransitionPose} from '../src/bed-transition.js';
+import {furniturePose} from '../src/furniture-transform.js';
+import * as pc from 'playcanvas';
+import {createHash} from 'node:crypto';
 import {extraRouteTravelBudget} from '../src/resident-activity-runtime.js';
 import {gardenMotionFrame} from '../src/outdoor-character-motion.js';
 import {GARDEN_ACTIONS} from '../src/gardening.js';
@@ -62,7 +67,10 @@ test('CAS locomotion diagnostic is QA-scoped and samples the actual render input
  assert.ok(game.includes("const casFrameInputs=new URLSearchParams(location.search).get('furniture')==='qa'?new Map():null"));
  assert.ok(game.includes("if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World="));
  assert.ok(game.includes("locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);"));
- assert.ok(game.includes('casFrameInputs.set(id,{sequence:++casFrameSequence,dt,travel,position:dryPose?'));
+ assert.ok(game.includes('casFrameInputs.set(id,{sequence:++casFrameSequence,dt,paused,minutes:game.minutes,travel,position:dryPose?'));
+ assert.ok(game.includes('sleepSeconds:care.sleepSeconds??null'));
+ assert.ok(browser.includes('f.input.paused&&f.input.sequence>x.sequence&&f.input.minutes===__A5World.snapshot().minutes'));
+ assert.ok(browser.includes("held['input']['care']['sleepSeconds']==still['input']['care']['sleepSeconds']"));
  const start=stage.indexOf('  locomotionTrace(id){'),end=stage.indexOf('  distinctBones()',start);
  assert.ok(start>=0&&end>start);
  const reader=stage.slice(start,end);
@@ -124,10 +132,60 @@ test('CAS-FIX-04 uses only actual complete eyelid morphs; restores the original 
  const weights=[.23,.7],full=morph(['blink','smile'],weights),eye=createA5SleepEyes([full]);
  assert.equal(eye.sample(true).closed,true);assert.deepEqual(weights,[1,.7]);eye.sample(true);
  assert.equal(eye.sample(false).closed,false);assert.deepEqual(weights,[.23,.7]);
+ assert.deepEqual(eye.inspect().weights,[.23]);assert.deepEqual(eye.inspect().baseline,[.23]);assert.equal(eye.inspect().restored,true);
  const w=[.2,.3],pair=createA5SleepEyes([morph(['eyeBlinkLeft','eyeBlinkRight'],w)]);
  assert.equal(pair.sample(true).closed,true);assert.deepEqual(w,[1,1]);pair.sample(false);assert.deepEqual(w,[.2,.3]);
  const missing=[.4];assert.equal(createA5SleepEyes([morph(['blinkLeft'],missing)]).sample(true).available,false);assert.equal(missing[0],.4);
  const r=withPopulation(),present=createA5CarePresentation();
  const start=present.sample(r.world,{id:'bed',phase:'using',elapsed:12,bedSlot:'right',targetInstanceId:'home-bed-1'});
  assert.equal(start.sleeping,true);assert.equal(present.sample(r.world,null,.06,true).sleeping,false);
+});
+
+test('CAS-FIX-04 pins the retargeted game-only sleep bytes and uses the native clock and recline',()=>{
+ const source=read('src/a5-bed-sleep.mjs');
+ for(const [sex,sha] of Object.entries({female:'630c14aacb4a0747a19db47a7b148a5354e4b631fa4297c9675b43131e48b38f',male:'88b303c748f8e851801a7affecc4032b70850b2b8eead5f55a13dbec8203403b'})){
+  const match=source.match(new RegExp('^ '+sex+":'([A-Za-z0-9+/=]+)'",'m'));
+  assert.ok(match);const bytes=Buffer.from(match[1],'base64');
+  assert.equal(bytes.length,2324);assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);
+ }
+ assert.equal(a5BedSleepWeight(0),0);assert.equal(a5BedSleepWeight(.6),0);
+ assert.ok(Math.abs(a5BedSleepWeight(.8)-.5)<1e-8);assert.equal(a5BedSleepWeight(1),1);
+ const r=withPopulation(),present=createA5CarePresentation(),actor=getActor(r,'resident_3');
+ const action={id:'bed',phase:'using',elapsed:5.2,bedSlot:'right',targetInstanceId:'home-bed-1'};
+ actor.action=action;const before=JSON.stringify(r);
+ assert.equal(a5WorldMotion(r,'resident_3',actor).special.sleepSeconds,0);
+ const start=present.sample(r.world,action);const sleep=present.sample(r.world,{...action,elapsed:8.2});
+ assert.equal(start.sleepSeconds,0);assert.ok(Math.abs(sleep.sleepSeconds-1)<1e-10);
+ const exit=present.sample(r.world,null,.06,true);assert.equal(exit.sleepSeconds,sleep.sleepSeconds);
+ assert.equal(exit.sleeping,false);assert.equal(JSON.stringify(r),before);
+});
+
+test('CAS authored sleep applies all 104 joints, preserves bone lengths, and rotates with both native mattress slots',()=>{
+ const source=read('src/a5-bed-sleep.mjs'),match=source.match(/const NAMES='([^']+)'\.split/);
+ assert.ok(match);const names=match[1].split(',');assert.equal(names.length,104);
+ const r=withPopulation();
+ const bed=r.world.furniture.instances.find(v=>v.instanceId==='home-bed-1');
+ assert.ok(bed);
+ for(const sex of ['female','male']){
+  const wrapper=new pc.GraphNode('wrapper'),model=new pc.GraphNode('model');
+  wrapper.addChild(model);
+  wrapper.setLocalScale(...Array(3).fill(sex==='female'?1.1572899866145425:1.1502169551632238));
+  const bones=names.map((n,i)=>{const b=new pc.GraphNode(n);model.addChild(b);b.setLocalPosition(i?i*.001:0,i?.03:.94,0);return b;});
+  const reference=bones.slice(1).map(b=>b.getLocalPosition().toArray());
+  const a={wrapper,model,bones,p:{sex,axes:[0,0,0],outfit:sex+'_casualsuit02'}},sleep=createA5BedSleep(pc,a);
+  for(const angle of [0,90,180,270]){
+   bed.yaw=angle;
+   const frames=['left','right'].map(slot=>furniturePose(r.world,'bed',bedTransitionPose({slot,progress:1}),bed.instanceId));
+   const samples=frames.map(frame=>{
+    wrapper.setPosition(frame.x,frame.y,frame.z);wrapper.setEulerAngles(frame.pitch,frame.yaw,frame.roll);
+    const info=sleep.apply(frame,.33);assert.equal(info.weight,1);assert.equal(info.clip,'Mixamo_Laying_Sleeping');
+    assert.ok(info.pelvis.every(Number.isFinite));assert.deepEqual(bones.slice(1).map(b=>b.getLocalPosition().toArray()),reference);
+    const first=bones.map(b=>b.getLocalRotation().toArray());
+    sleep.apply(frame,.33);assert.deepEqual(bones.map(b=>b.getLocalRotation().toArray()),first);
+    sleep.apply(frame,.83);assert.ok(bones.some((b,i)=>b.getLocalRotation().toArray().some((v,j)=>Math.abs(v-first[i][j])>1e-5)));
+    return info.pelvis;
+   });
+   assert.ok(Math.abs(Math.hypot(samples[0][0]-samples[1][0],samples[0][2]-samples[1][2])-1.12)<1e-4);
+  }
+ }
 });

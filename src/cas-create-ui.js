@@ -286,7 +286,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     if(readProfile)row.append(button('Профиль','cas-profile-'+p.id,()=>{profileId=p.id;set('profile')}));
     if(p.status==='resident'&&onResidence){const b=button('Выселить','cas-evict-'+p.id,()=>transact('Выселить, сохранив жизнь персонажа',p,'residence',()=>onResidence({type:'move-out',id:p.id,confirmed:true})));b.disabled=local.length<=1;row.append(b);}
     if(p.status==='unassigned'&&onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>transact('Заселить',p,'residence',()=>onAdmit(p.id)));b.disabled=!canAdmit();row.append(b);}
-    if(['unhoused','neighbor'].includes(p.status)&&onResidence){const b=button(p.status==='neighbor'?'Переселить в этот дом':'Вернуть в дом','cas-readmit-'+p.id,()=>transact('Вернуть в дом',p,'residence',()=>onResidence({type:'readmit',id:p.id})));b.disabled=!canAdmit();row.append(b);}
+    if(['unhoused','neighbor'].includes(p.status)&&onResidence){const b=button(p.status==='neighbor'?'Переселить в этот дом':'Вернуть в дом','cas-readmit-'+p.id,()=>transact('Вернуть в дом',p,'residence',()=>onResidence({type:'readmit',id:p.id,confirmed:true})));b.disabled=!canAdmit();row.append(b);}
     if(onResidence&&(p.status==='resident'||p.status==='neighbor'||p.status==='unhoused'&&p.source!=='library')){
      const mayLeave=p.status!=='resident'||local.length>1;
      const separate=button('Отдельное домохозяйство','cas-separate-'+p.id,()=>transact('Переселить вне активного участка, без фоновой симуляции',p,'residence',()=>onResidence({type:'separate-household',id:p.id,confirmed:true})));

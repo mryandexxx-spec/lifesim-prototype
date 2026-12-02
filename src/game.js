@@ -5122,7 +5122,7 @@ function boot() {
     const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance].every(Number.isFinite)||distance<=0)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch:32,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
+      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance].every(Number.isFinite)||distance<=0)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch:32,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
     }
     const ids=residentCasSceneIds(game),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -5150,7 +5150,7 @@ function boot() {
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
         casCareFrames.set(id,care);
-        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping}}:{})};
+        motion={clip:care.walk?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle,care,yaw:care.pose?.yaw,...(care.kind==='bed'?{special:{kind:'bed',frame:care.frame,sleeping:care.sleeping,sleepSeconds:care.sleepSeconds}}:{})};
       }else casCareFrames.delete(id);
       const dryPose=residentScenePose(game,id);
       const swimFrame=dryPose?poolSwimVisualFrame(game.world,getActor(game,id)?.action):null;
@@ -5184,9 +5184,9 @@ function boot() {
         syncCasCarry(id,node.enabled?a5World.carryAnchor(id):null);
         if(casFrameInputs){
           const actual=node.getPosition();
-          casFrameInputs.set(id,{sequence:++casFrameSequence,dt,travel,position:dryPose?{x:dryPose.x,z:dryPose.z}:null,
+          casFrameInputs.set(id,{sequence:++casFrameSequence,dt,paused,minutes:game.minutes,travel,position:dryPose?{x:dryPose.x,z:dryPose.z}:null,
             projected:rendered?{x:rendered.x,z:rendered.z}:null,node:{x:actual.x,z:actual.z},
-            action:actor?.action?.id??null,care:care?{kind:care.kind,exiting:!!care.exiting,private:!!care.private,targetId:care.targetId??null}:null});
+            action:actor?.action?.id??null,care:care?{kind:care.kind,exiting:!!care.exiting,private:!!care.private,targetId:care.targetId??null,sleepSeconds:care.sleepSeconds??null}:null});
         }
       }
     });
@@ -5203,7 +5203,7 @@ function boot() {
     const pos=moodHeadOrbitPoint(projected,crown,camera.camera.viewMatrix.transformPoint(centre),canvas.clientWidth,canvas.clientHeight,limits);
     tag.hidden=!pos;
     if(pos){tag.style.left=pos.x+'px';tag.style.top=pos.y+'px';}
-    if(casFrameInputs)moodFrames.set(id,{head:{x:p.x,y:p.y,z:p.z},screen:{x:projected.x,y:projected.y},crown:{x:crown.x,y:crown.y},point:pos,hidden:tag.hidden,viewport:{width:canvas.clientWidth,height:canvas.clientHeight},viewZ:camera.camera.viewMatrix.transformPoint(centre).z,reason:pos?null:'clipped'});
+    if(casFrameInputs)moodFrames.set(id,{head:{x:p.x,y:p.y,z:p.z},screen:{x:projected.x,y:projected.y},crown:{x:crown.x,y:crown.y},point:pos,hidden:tag.hidden,viewport:{width:canvas.clientWidth,height:canvas.clientHeight},camera:{yaw:view.yaw,distance:view.distance},viewZ:camera.camera.viewMatrix.transformPoint(centre).z,reason:pos?null:'clipped'});
   }
   app.on('prerender',()=>{
     const active=activeHudResident(),rig=reactionRigs[active],mesh=active==='alex'?meshyAlex:meshyMira;

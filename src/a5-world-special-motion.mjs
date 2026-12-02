@@ -11,6 +11,7 @@ import {createKitchenOverlay} from './a5-kitchen-motion.mjs';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 import {createMeshyPaintingController} from './meshy-painting-runtime.js';
 import {createMeshyBedController} from './meshy-bed-runtime.js';
+import {a5BedSleepWeight,createA5BedSleep} from './a5-bed-sleep.mjs';
 export const A5_SPECIAL_BONES=Object.freeze({
  ...Object.fromEntries(['Left','Right'].flatMap((side,i)=>{
   const suffix=i?'R':'L';
@@ -35,15 +36,21 @@ export function createA5SleepEyes(instances){
  }
  const both=candidates.filter(c=>c.side==='both'),paired=candidates.filter(c=>c.side!=='both');
  const selected=both.length?both:paired.some(c=>c.side==='left')&&paired.some(c=>c.side==='right')?paired:[];
- let previous=null;
+ let previous=null,lastBaseline=null;
+ function inspect(){
+  const weights=selected.map(c=>c.m.getWeight(c.index));
+  return {available:!!selected.length,closed:!!previous&&weights.every(v=>v>.999),
+   targets:selected.map(c=>c.name),morphNames:names,weights,baseline:lastBaseline?.slice()??null,
+   restored:!!lastBaseline&&!previous&&weights.every((v,i)=>Math.abs(v-lastBaseline[i])<1e-6)};
+ }
  function sample(sleeping){
   if(sleeping&&selected.length){
-   if(!previous)previous=selected.map(c=>c.m.getWeight(c.index));
+   if(!previous){previous=selected.map(c=>c.m.getWeight(c.index));lastBaseline=previous.slice();}
    selected.forEach(c=>c.m.setWeight(c.index,1));
   }else if(previous){selected.forEach((c,i)=>c.m.setWeight(c.index,previous[i]));previous=null;}
-  return {available:!!selected.length,closed:!!previous&&selected.every(c=>c.m.getWeight(c.index)>.999),targets:selected.map(c=>c.name),morphNames:names};
+  return inspect();
  }
- return {sample};
+ return {sample,inspect};
 }
 export function createA5SpecialMotion(pc,a){
  const names=new Map(a.bones.map(b=>[b.name,b]));
@@ -53,7 +60,7 @@ export function createA5SpecialMotion(pc,a){
  const partnerAvatar={getWorldTransform:()=>{const p=partnerPose;partnerQ.setFromEulerAngles(0,p.yaw,0);return partnerMatrix.setTRS(new pc.Vec3(p.x,p.y,p.z),partnerQ,pc.Vec3.ONE);}};
  const selected=Object.values(A5_SPECIAL_BONES).map(n=>names.get(n));
  if(selected.some(b=>!b?.getPosition||!b?.getLocalRotation))throw Error('CAS special semantic bone map');
- let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,bed=null,painting=null,hug=null,kiss=null,partnerPose=null,info=null,sleepEyes=null;
+ let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,bed=null,painting=null,hug=null,kiss=null,partnerPose=null,info=null,sleepEyes=null,authoredSleep=null;
  const pose=()=>selected.flatMap(b=>b.getLocalRotation().toArray());
  const find=name=>a.wrapper.findByName(name);
  const from=new pc.Vec3(),to=new pc.Vec3(),swing=new pc.Quat(),rot=new pc.Quat();
@@ -86,7 +93,7 @@ export function createA5SpecialMotion(pc,a){
  function apply(s){
   if(!s){clear();return null;}
   const before=pose();
-  let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null;
+  let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null,authored=null;
   if(kind!=='bed')sleepEyes?.sample(false);
   if(kind!=='fridge')fridge?.setFrame(null);
   if(kind!=='paint')painting?.setFrame(null);
@@ -98,8 +105,14 @@ export function createA5SpecialMotion(pc,a){
    if(kind==='kiss'){if(!kiss)kiss=createMeshyKissController({pc,model});kiss.setFrame(s.frame,false);kiss.apply();}
   }else if(kind==='bed'){
    outdoor?.setFrame(null);reading?.setFrame(null);
-   if(!bed){bed=createMeshyBedController({pc,model});if(!bed.ready)throw Error('CAS bed adapter unavailable');}
-   bed.setFrame(s.frame,false);bed.apply();targetError=bedContacts(s.frame);
+   // The original side-entry/exit controller supplies the contact pose
+   // during transitions. Do not solve obsolete ankle targets on the hold.
+   if(a5BedSleepWeight(s.frame.bedReclineWeight)<1){
+    if(!bed){bed=createMeshyBedController({pc,model});if(!bed.ready)throw Error('CAS bed adapter unavailable');}
+    bed.setFrame(s.frame,false);bed.apply();targetError=bedContacts(s.frame);
+   }
+   if(!authoredSleep)authoredSleep=createA5BedSleep(pc,a);
+   authored=authoredSleep.apply(s.frame,s.sleepSeconds??0);
    if(!sleepEyes)sleepEyes=createA5SleepEyes(a.wrapper.findComponents('render').flatMap(r=>(r.meshInstances||[]).map(mi=>mi.morphInstance)).filter(Boolean));
    eyes=sleepEyes.sample(s.sleeping===true);
   }else if(kind==='paint'){
@@ -132,7 +145,7 @@ export function createA5SpecialMotion(pc,a){
   const wristDistance=position?Math.hypot(wrist.x-position.x,wrist.y-position.y,wrist.z-position.z):null;
   info={kind,applied:after.some((v,i)=>Math.abs(v-before[i])>1e-5),finite,
    propVisible:!!prop?.enabled,spreadVisible:!!prop?.findByName('open green cover')?.enabled,
-   wristDistance,targetError,leftError,eyes};
+   wristDistance,targetError,leftError,eyes,authored};
   if(!finite||position&&![position.x,position.y,position.z].every(Number.isFinite))throw Error('CAS nonfinite special pose');
   return info;
  }
@@ -145,5 +158,5 @@ export function createA5SpecialMotion(pc,a){
    entity.destroy();for(const mat of mats)mat?.destroy();
   }
  }
- return {apply,clear,destroy,get info(){return info;}};
+ return {apply,clear,destroy,get info(){return info;},sleepEyeStatus:()=>sleepEyes?.inspect()??null};
 }
