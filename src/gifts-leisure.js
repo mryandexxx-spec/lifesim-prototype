@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentActor} from './resident-registry.js';
 /** Блин’С 0.9b — inventory, accepted gifts and shared leisure.
  * Pure simulation with an optional saved session; no renderer or wall clock.
  */
@@ -31,7 +32,7 @@ const validId=id=>typeof id==='string'&&/^[am][0-9]{1,8}$/.test(id);
 const resident=id=>id==='alex'||id==='mira';
 const other=id=>id==='alex'?'mira':'alex';
 const extraId=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
-const actor=(root,id)=>id==='mira'?root?.otherSim:id==='alex'?root:extraId(id)&&root?.population?.residentsById?.[id]?.id===id?root.population.residentsById[id].actor:null;
+const actor=(root,id)=>isIndependentSoloHousehold(root)?activeResidentActor(root,id):id==='mira'?root?.otherSim:id==='alex'?root:extraId(id)&&root?.population?.residentsById?.[id]?.id===id?root.population.residentsById[id].actor:null;
 const has=(catalog,id)=>typeof id==='string'&&Object.hasOwn(catalog,id);
 export function starterInventory(){
   // Each person starts with a thoughtful gift matching the OTHER's interests.
@@ -41,13 +42,18 @@ export function starterInventory(){
 /** Missing inventory is an OLD v1 save; a present empty inventory stays empty.
  * Strict whitelist, de-duplication across both owners and bounded arrays.
  */
-export function restoreInventory(raw,additionalIds=[]){
-  if(raw===undefined)return starterInventory();
-  const inventory={alex:[],mira:[]},seen=new Set();
+export function restoreInventory(raw,additionalIds=[],ownerIds=null){
+  // The explicit independent scope has no implicit starter gift owners.
+  // The original two-argument v1 contract remains byte-compatible.
+  const scoped=ownerIds!==null;
+  if(scoped&&(!Array.isArray(ownerIds)||ownerIds.some(id=>!resident(id)&&!extraId(id))||
+    new Set(ownerIds).size!==ownerIds.length))throw new TypeError('Invalid inventory owner scope');
+  if(raw===undefined&&!scoped)return starterInventory();
+  const inventory=scoped?{}:{alex:[],mira:[]},seen=new Set();
   if(!isRecord(raw))return inventory;
-  for(const id of ['alex','mira',...new Set(additionalIds.filter(extraId))]){
+  for(const id of scoped?ownerIds:['alex','mira',...new Set(additionalIds.filter(extraId))]){
     const entries=Array.isArray(raw[id])?raw[id]:[];
-    if(extraId(id)&&!Object.hasOwn(raw,id))continue;
+    if((scoped||extraId(id))&&!Object.hasOwn(raw,id))continue;
     inventory[id]=[];
     for(const item of entries){
       if(!isRecord(item)||!validId(item.id)||!has(GIFT_CATALOG,item.type)||
@@ -126,7 +132,7 @@ export function evaluateGift(root,initiator,item,receiverId=other(initiator)){
   const receiver=actor(root,receiverId);
   if(!receiver)return null;
   const reaction=evaluateSocialReaction({
-    kind:'gift',recipient:receiver,view:resident(initiator)&&resident(receiverId)?getPerspective(root,receiverId):getDirectedView(root.socialGraph,receiverId,initiator),
+    kind:'gift',recipient:receiver,view:!isIndependentSoloHousehold(root)&&resident(initiator)&&resident(receiverId)?getPerspective(root,receiverId):getDirectedView(root.socialGraph,receiverId,initiator),
     minutes:root.minutes,tag:GIFT_CATALOG[item.type].tag,
     historyBias:episodeContext(root.socialGraph,receiverId,initiator,root.minutes).bias,
     compatibilityBias:socialCompatibility(receiver.personality,actor(root,initiator)?.personality).bias
@@ -138,7 +144,7 @@ export function evaluateLeisure(root,initiator,id,peerId=other(initiator)){
   const peer=actor(root,peerId);
   if(!peer)return null;
   const reaction=evaluateSocialReaction({
-    kind:'leisure',recipient:peer,view:resident(initiator)&&resident(peerId)?getPerspective(root,peerId):getDirectedView(root.socialGraph,peerId,initiator),
+    kind:'leisure',recipient:peer,view:!isIndependentSoloHousehold(root)&&resident(initiator)&&resident(peerId)?getPerspective(root,peerId):getDirectedView(root.socialGraph,peerId,initiator),
     minutes:root.minutes,tag:LEISURE_CATALOG[id].tag,
     historyBias:episodeContext(root.socialGraph,peerId,initiator,root.minutes).bias,
     compatibilityBias:socialCompatibility(peer.personality,actor(root,initiator)?.personality).bias

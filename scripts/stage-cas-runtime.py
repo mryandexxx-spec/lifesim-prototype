@@ -235,6 +235,11 @@ def editor_runtime(stage,files):
    source=source.replace("},45000);","},240000);")
    source,count=re.subn(r"(new Worker\(['\"]\./editor-body-worker\.mjs['\"])",r"\1+location.search",source)
    require(count==1,'editor worker session wiring')
+   # Capture a real frame synchronously before WebGL discards its buffer.
+   source+="""
+import {Application as PortraitApplication} from 'playcanvas';
+window.captureRegistryFrame=()=>{const app=PortraitApplication.getApplication();if(!app)return null;app.render();return app.graphicsDevice.canvas;};
+"""
   (stage/mapping[n]).write_text(source)
  html=(stage/'index.html').read_text()
  require('browser_lab.mjs' in html,'editor entry anchor')
@@ -538,11 +543,18 @@ self.onmessage=async""",1)
  modules=[stage/x for x in mapping.values()]+[world]
  for module in modules:
   source=module.read_text()
+  # The editor runs in a newly-created iframe on every retry. Use the same
+  # explicit engine URL as the parent game, rather than relying on WebKit's
+  # per-document import-map resolution after iframe recreation. The shared
+  # editor modules imported by world runtime must use that SAME engine URL.
+  if module!=world:
+   source=source.replace("'playcanvas'","'../vendor/playcanvas.mjs'").replace('"playcanvas"','"../vendor/playcanvas.mjs"')
+   require(not re.search(r'''(?:from\s*|import\s*\(\s*)['"]playcanvas['"]''',source),'bare editor engine import '+module.name)
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e'").replace('"./'+target+'"','"./'+target+'?mob=2e"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

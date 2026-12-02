@@ -319,7 +319,7 @@ test('A5F3E canonical picker blocks closed boundaries and invalid targets; both 
  // CAS no longer owns a duplicate always-open action picker. The common
  // relationship card rechecks the exact selected target before dispatch.
  const card=source.slice(source.indexOf('function renderRelationshipCard('),source.indexOf('function showSocialCategory('));
- assert.match(card,/const target=relationshipPeer,legacy=HOUSEHOLD_IDS.includes\(id\)&&HOUSEHOLD_IDS.includes\(target\)/);
+ assert.match(card,/const target=relationshipPeer,legacy=!independentRuntime\(\)&&HOUSEHOLD_IDS.includes\(id\)&&HOUSEHOLD_IDS.includes\(target\)/);
  assert.ok(card.includes('addressedBranchChoices(game,id,target)'));
  assert.ok(card.includes('if(!live.some(x=>x.id===request.actionId&&x.enabled))return false;'));
  assert.ok(card.includes('queueAddressedSocial(game,id,target,request.actionId)'));

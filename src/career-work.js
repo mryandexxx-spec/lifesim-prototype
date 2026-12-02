@@ -7,7 +7,8 @@ import {nextCareerShift} from './career-scheduler.js';
 import {recordTaskOutcome} from './recurring-tasks.js';
 import {recordAspirationIncome} from './life-aspirations.js';
 import {CAREER_RESIDENT_IDS,separateCareer} from './career-state.js';
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor,activeResidentActor,residentStorageIdentity,isIndependentSoloHousehold} from './resident-registry.js';
 import {recordCareerDiscipline,DISCIPLINE_REHIRE_MINUTES} from './career-discipline.js';
 import {recordWorkLifeShift,recordWorkFeeling,applyWorkMoodContext,noteWorkLifeConflict} from './career-worklife.js';
 import {careerRankForContract} from './career-specializations.js';
@@ -22,13 +23,13 @@ import {nearestWalkable,findPath} from './navigation.js';
 import {enqueueAction,pendingActions,removeQueuedAction} from './action-queue.js';
 
 const NAMES={alex:'Алекс',mira:'Мира'};
-const noticeName=(root,id)=>Object.hasOwn(NAMES,id)?NAMES[id]:
-  root?.population?.residentsById?.[id]?.identity?.firstName||id;
+const noticeName=(root,id)=>isIndependentSoloHousehold(root)?residentStorageIdentity(root,id)?.firstName||id:
+  Object.hasOwn(NAMES,id)?NAMES[id]:root?.population?.residentsById?.[id]?.identity?.firstName||id;
 const ACTIVE=new Set(['departing','waiting','working','returning']);
 const CASH_LIMIT=SHOP_MAX_CREDITS;
 const validMinute=n=>Number.isFinite(n)&&n>=0;
-const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:savedAdditionalActor(root,id);
-const isExtra=id=>!CAREER_RESIDENT_IDS.includes(id);
+const actorFor=(root,id)=>isIndependentSoloHousehold(root)?activeResidentActor(root,id):savedResidentActor(root,id);
+const headlessAttendance=(root,id)=>isIndependentSoloHousehold(root)||!CAREER_RESIDENT_IDS.includes(id);
 
 export function residentWorkPhase(root,id){
   return root?.careerSystem?.byResident?.[id]?.currentShift?.phase||null;
@@ -70,7 +71,7 @@ export function residentAwayAtWork(root,id){
  * One screen second = three game minutes; keep 15 min of arrival buffer.
  */
 export function careerDepartureLeadMinutes(root,id){
-  if(!CAREER_RESIDENT_IDS.includes(id))return 60;
+  if(headlessAttendance(root,id))return 60;
   const actor=actorFor(root,id);
   if(!actor?.position||!root?.world)return 60;
   const target=nearestWalkable({x:-.65,z:3.45},root.world);
@@ -229,11 +230,12 @@ export function progressCareerWork(root,before,after){
         after<planned.start-60||contract.lastShift?.id===planned.id||
         root.careerSystem.settlementIds.includes(planned.id))continue;
       shift=contract.currentShift=shiftSnapshot(planned,contract.workMode);
+      if(isIndependentSoloHousehold(root))shift.incident=null;
     }
     // Extra adults do not yet have 3D portal animations. Their attendance
     // uses the SAME contract, shift ID, payroll and root clock. Recheck manual
     // actions and addressed conversations; neither may be teleported away.
-    if(isExtra(id)&&shift.phase==='pending'&&before<shift.end&&
+    if(headlessAttendance(root,id)&&shift.phase==='pending'&&before<shift.end&&
        after>=shift.start-careerDepartureLeadMinutes(root,id)){
       if(actor.action?.automatic){actor.action=null;actor.activitySession=null;}
       else if(actor.action)deferOrdinaryWorkAction(root,id,actor);
@@ -243,7 +245,7 @@ export function progressCareerWork(root,before,after){
         actor.event='Отправляется на работу';
       }
     }
-    if(isExtra(id)&&shift.phase==='departing'){
+    if(headlessAttendance(root,id)&&shift.phase==='departing'){
       const arrival=Math.max(before,Math.min(after,shift.start));
       if(arrival<shift.end)arriveCareerPortal(root,id,arrival);
     }
@@ -255,11 +257,11 @@ export function progressCareerWork(root,before,after){
     if(shift.phase==='returning'){
       // The extra actor has no rendered return path; retain one completed
       // shift snapshot, then release this person's home/FIFO on the next tick.
-      if(isExtra(id))finishCareerReturn(root,id);
+      if(headlessAttendance(root,id))finishCareerReturn(root,id);
       continue;
     }
     if(shift.phase==='working'){
-      if(isExtra(id))progressWorkNeeds(root,before,after);
+      if(headlessAttendance(root,id))progressWorkNeeds(root,before,after);
       if(advanceWorkIncident(root,id,after))
         emit(root,messages,id,'incident','новая ситуация на работе · открой смартфон, чтобы выбрать решение');
       if(after>=shift.end){
@@ -333,6 +335,7 @@ export function requestCareerDeparture(root,id,at=root?.minutes){
   return {ok:true,...(canceled.length?{canceledSocial:canceled.reduce((n,item)=>n+item.count,0)}:{})};
 }
 export function arriveCareerPortal(root,id,at=root?.minutes){
+ if(isIndependentSoloHousehold(root)&&!actorFor(root,id))return false;
   const shift=root?.careerSystem?.byResident?.[id]?.currentShift;
   if(!shift||shift.phase!=='departing'||!validMinute(at))return false;
   if(at>=shift.end)return false;
@@ -347,6 +350,7 @@ export function arriveCareerPortal(root,id,at=root?.minutes){
     enterWorkingPhase(root,id,shift);
     // Late arrival is the only condition that reduces paid shift minutes.
     shift.departedAt=at;
+    shift.workNeeds=newWorkNeeds(at);
   }
   return true;
 }
@@ -354,6 +358,7 @@ export function arriveCareerPortal(root,id,at=root?.minutes){
  * A running shift changes prospectively; its completed minute accounting is immutable.
  */
 export function selectCareerWorkMode(root,id,mode){
+ if(isIndependentSoloHousehold(root)&&!actorFor(root,id))return {ok:false,reason:'Персонаж не проживает здесь'};
   if(!Object.hasOwn(WORK_MODES,mode))return {ok:false,reason:'Неизвестный режим работы'};
   const contract=root?.careerSystem?.byResident?.[id];
   if(!contract)return {ok:false,reason:'Нет трудового договора'};
@@ -372,6 +377,7 @@ export function selectCareerWorkMode(root,id,mode){
   return {ok:true};
 }
 export function finishCareerReturn(root,id){
+ if(isIndependentSoloHousehold(root)&&!actorFor(root,id))return false;
   const contract=root?.careerSystem?.byResident?.[id];
   if(contract?.currentShift?.phase!=='returning')return false;
   cancelUnavailableSocialCommands(root);
@@ -381,6 +387,7 @@ export function finishCareerReturn(root,id){
   return true;
 }
 export function skipCareerShift(root,id){
+ if(isIndependentSoloHousehold(root)&&!actorFor(root,id))return false;
   const contract=root?.careerSystem?.byResident?.[id],shift=contract?.currentShift;
   if(!shift||!['pending','departing'].includes(shift.phase))return false;
   finalizeMissed(root,contract,id,root.minutes);

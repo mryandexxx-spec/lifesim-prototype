@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 /** W1-B.3a: additive root-v1 career save contract and sanitized work receipts. */
 import {careerDefinition} from './career-catalog.js';
 import {restoreWorkIncident,restoreIncidentPlan,restoreIncidentProofWait,workScenario,INCIDENT_HISTORY_LIMIT} from './career-incidents.js';
@@ -14,11 +15,14 @@ import {restoreShiftSchedule,newShiftSchedule} from './career-rank-schedules.js'
 export const CAREER_SCHEMA=1;
 export const CAREER_RESIDENT_IDS=Object.freeze(['alex','mira']);
 const EXTRA_ID=/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/;
+// In-memory qualification only. No raw JSON or arbitrary array confers a new owner scope.
+const independentCareerOwners=new WeakMap();
 /** Only explicitly saved additional resident IDs can join the v1 career map.
  * Loading from disk always passes the population whitelist. In-memory
  * transitions preserve exactly that validated map without extra clocks.
  */
 export function careerResidentIds(system,additionalIds=null){
+  if(additionalIds===null&&independentCareerOwners.has(system))return [...independentCareerOwners.get(system)];
   const entries=additionalIds===null?Object.keys(system?.byResident||{}):additionalIds;
   const extras=[...new Set(entries.filter(id=>EXTRA_ID.test(id)))].slice(0,2);
   return [...CAREER_RESIDENT_IDS,...extras];
@@ -29,7 +33,7 @@ function cleanWorkShift(raw,contract){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
   const {id,start,end,phase,departedAt,hourlyCredits}=raw;
   const expectedRate=careerRankForContract(contract)?.hourlyCredits;
-  if(!Number.isSafeInteger(start)||start<contract.hiredAt||start<0||
+  if(!Number.isSafeInteger(start)||start<contract.hiredAt||start<(contract.residenceResumedAt??0)||start<0||
     !Number.isSafeInteger(end)||end-start<60||end-start>720||
     id!==contract.employmentId+'@'+Math.floor(start/1440)+'@'+start||
     !['pending','departing','waiting','working','returning'].includes(phase)||
@@ -97,6 +101,10 @@ function cleanContract(raw,id){
     hiredAt:raw.hiredAt,status:'employed',performance:Number.isFinite(raw.performance)?
       Math.max(0,Math.min(100,Math.round(raw.performance))):50,
     currentShift:null,workMode:cleanWorkMode(raw.workMode)};
+  // A residency gap is not a new job. Keep original hiring date and all
+  // earned receipts, but the scheduler must not reopen an elapsed shift.
+  if(Object.hasOwn(raw,'residenceResumedAt')&&validTime(raw.residenceResumedAt)&&raw.residenceResumedAt>=raw.hiredAt)
+    contract.residenceResumedAt=raw.residenceResumedAt;
   if(specialization)contract.specialization=specialization;
   const shiftSchedule=restoreShiftSchedule(raw.shiftSchedule);
   if(shiftSchedule)contract.shiftSchedule=shiftSchedule;
@@ -163,7 +171,9 @@ function cleanEndedContracts(raw,id){
   return entries;
 }
 export function newCareerSystem(additionalIds=[]){
-  const ids=careerResidentIds(null,additionalIds);
+  return createCareerState(careerResidentIds(null,additionalIds));
+}
+function createCareerState(ids){
   return {schema:CAREER_SCHEMA,nextEmploymentId:1,
     byResident:Object.fromEntries(ids.map(id=>[id,null])),
     settlementIds:[],incidentIds:[],
@@ -174,7 +184,14 @@ export function newCareerSystem(additionalIds=[]){
 }
 export function restoreCareerSystem(raw,additionalIds=null){
   const residentIds=careerResidentIds(raw,additionalIds);
-  const state=newCareerSystem(residentIds);
+  return restoreCareerState(raw,residentIds,additionalIds===null&&independentCareerOwners.has(raw));
+}
+function restoreCareerState(raw,residentIds,independent){
+  const state=createCareerState(residentIds);
+  if(independent){
+    independentCareerOwners.set(state,Object.freeze([...residentIds]));
+    state.professionalGoals=newProfessionalGoals(residentIds);
+  }
   if(!raw||raw.schema!==CAREER_SCHEMA||typeof raw.byResident!=='object'||!raw.byResident)return state;
   const ids=new Set();
   for(const id of residentIds){
@@ -268,4 +285,31 @@ export function separateCareer(system,residentId,reason,atMinute){
     Math.max(0,leave.balance||0)+booked);
   state.byResident[residentId]=null;
   return {ok:true,careerSystem:state,archived};
+}
+
+/** Bind only the explicitly admitted owners of a branded independent candidate.
+ * Blank legacy rows can be discarded; meaningful unmatched rows must first be
+ * transferred by the future lifecycle migration, never silently normalized away.
+ * Existing native sanitizers and global sequence/receipt watermarks are reused. */
+export function bindIndependentCareerScope(root){
+ if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent career qualification');
+ const ids=admittedResidentIds(root),raw=root.careerSystem;
+ if(raw?.schema!==CAREER_SCHEMA||!raw.byResident)throw new TypeError('Invalid independent career state');
+ const nonempty=v=>v!==null&&v!==undefined&&v!==0&&(typeof v!=='object'||Object.keys(v).length>0);
+ const maps=[raw.byResident,raw.incidentHistory,raw.endedContracts,raw.portableLeave,raw.professionalGoals?.byResident,
+  root.recruitmentSystem?.byResident,root.recruitmentSystem?.history,root.recruitmentSystem?.cooldowns];
+ for(const map of maps){
+  if(!map||typeof map!=='object'||Array.isArray(map))throw new TypeError('Invalid independent career owner map');
+  if(Object.entries(map).some(([id,row])=>!ids.includes(id)&&nonempty(row)))throw new TypeError('Untransferred career owner');
+ }
+ return restoreCareerState(raw,ids,true);
+}
+export function independentCareerScopeMatches(root){
+ if(!isIndependentSoloHousehold(root)||!independentCareerOwners.has(root.careerSystem))return false;
+ const ids=admittedResidentIds(root),scope=independentCareerOwners.get(root.careerSystem);
+ return ids.length===scope.length&&ids.every(id=>scope.includes(id))&&
+ [root.careerSystem.byResident,root.careerSystem.incidentHistory,root.careerSystem.endedContracts,
+  root.careerSystem.portableLeave,root.careerSystem.professionalGoals?.byResident,
+  root.recruitmentSystem?.byResident,root.recruitmentSystem?.history,root.recruitmentSystem?.cooldowns]
+ .every(map=>map&&Object.keys(map).length===ids.length&&ids.every(id=>Object.hasOwn(map,id)));
 }

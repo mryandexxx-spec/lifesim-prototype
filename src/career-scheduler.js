@@ -43,10 +43,11 @@ export function plannedCareerShift(calendar,contract,dayIndex){
 /** The next not-yet-finished scheduled shift, including one spanning midnight. */
 export function nextCareerShift(calendar,contract,afterMinute){
   if(!Number.isFinite(afterMinute)||afterMinute<0)return null;
-  const first=Math.max(0,Math.floor(afterMinute/DAY)-1);
+  const effective=Math.max(afterMinute,contract?.residenceResumedAt??0);
+  const first=Math.max(0,Math.floor(effective/DAY)-1);
   for(let d=first;d<=first+15;d++){
     const shift=plannedCareerShift(calendar,contract,d);
-    if(shift&&shift.end>afterMinute)return shift;
+    if(shift&&shift.end>afterMinute&&shift.start>=(contract.residenceResumedAt??0))return shift;
   }
   return null;
 }
@@ -60,7 +61,8 @@ export function careerShiftsInWindow(calendar,contract,fromMinute,toMinute){
   const result=[];
   for(let d=first;d<=last;d++){
     const shift=plannedCareerShift(calendar,contract,d);
-    if(shift&&shift.start<toMinute&&shift.end>fromMinute)result.push(shift);
+    if(shift&&shift.start<toMinute&&shift.end>fromMinute&&
+      (shift.end<= (contract.residenceResumedAt??0)||shift.start>=(contract.residenceResumedAt??0)))result.push(shift);
   }
   return result;
 }

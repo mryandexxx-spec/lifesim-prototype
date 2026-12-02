@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentActor} from './resident-registry.js';
 /** F3c — two distinct viewing positions for a chosen real television.
  * One person per sofa on this iteration. A second can stand; NEVER pile two
  * people into the same F3b one-seat pose. No PlayCanvas, HUD or clock.
@@ -8,7 +9,7 @@ import {findPath,isWalkable} from './navigation.js';
 import {tvSofaView} from './tv-seating.js';
 import {TV_APPROACH} from './tv-interaction.js';
 const legacyIds=['alex','mira'];
-const actor=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
+const actor=(root,id)=>isIndependentSoloHousehold(root)?activeResidentActor(root,id):id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
 const pairIds=(initiator,partner)=>[initiator,partner??(initiator==='alex'?'mira':'alex')];
 const magnitude=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const validPoint=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&

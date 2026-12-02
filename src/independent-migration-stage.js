@@ -1,0 +1,1026 @@
+/** R4 migration staging. Production still reads/writes ONLY the existing
+ * v1 key. This isolated preflight may write a separate explicit staging key;
+ * no old bytes are removed or overwritten and no browser activation occurs.
+ * A normalized native v1 source and the detached inverse must agree exactly. */
+import {inspectV1Save} from './qsk-09-save-safety.js';
+import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
+import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions} from './resident-activity-runtime.js';
+import {newActionQueues,restoreActionQueues} from './action-queue.js';
+import {restoreIndependentOrdinarySocial,restoreIndependentSavedSocial} from './resident-social-runtime.js';
+import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
+import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
+import {createPopulationDirectory} from './population-directory.js';
+import {restoreCharacterLibrary,restoreDeletedCharacters,allocateIndependentProfile,normalizeLibrarySchema} from './character-library.js';
+import {restoreDormantKinship,restoreDormantLife,dormantOwnerEntries} from './resident-population.js';
+import {restoreRecipe,migrateLegacy,SCHEMA as APPEARANCE_SCHEMA} from './appearance-recipe.mjs';
+import {restoreProfile} from './trait-catalog.js';
+import {restoreMind,restorePoolFirstSwimAt,createMind,refreshMind} from './psychology.js';
+import {newGame} from './simulation.js';
+import {registerPerson,setLifeStage,MAX_PEOPLE,MAX_PAIRS} from './social-graph.js';
+import {restorePoolRecall} from './life-memory.js';
+import {restoreHobbyHabits} from './hobby-habits.js';
+import {restoreSkillProgress} from './skills-engine.js';
+import {HOBBY_SKILLS} from './hobby-reading.js';
+import {restoreCreatedWorks} from './painting.js';
+import {restoreObjectOnceLedger} from './object-once-ledger.js';
+import {restoreSportsFan} from './sports-fandom.js';
+import {restoreCalendar} from './calendar-core.js';
+import {restoreEventRecords} from './calendar-events.js';
+import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
+import {restoreReminderReceipts} from './calendar-reminders.js';
+import {restoreConstructionWorld} from './construction.js';
+import {restoreFurnitureWorld} from './furniture-catalog.js';
+import {migrateWindowMounts} from './window-mount.js';
+import {restoreOutdoorsWorld} from './lot-surface.js';
+import {restoreKitchen} from './kitchen.js';
+import {restoreFurnitureShop} from './furniture-shop.js';
+import {restoreFinancialHistory} from './finance-ledger.js';
+import {restoreHomeMarket} from './marketplace-home.js';
+import {restoreGardenRewards} from './gardening.js';
+import {restoreGardenRoutineForHousehold,restoreGardenRoutine} from './garden-autonomy.js';
+import {restoreGardenMilestones} from './garden-psychology.js';
+import {restorePoolRoutineForHousehold,restorePoolAutoRoutine} from './pool-autonomy.js';
+import {restoreHouseholdBills} from './household-bills.js';
+import {restoreNotificationHistory} from './notification-history.js';
+import {restoreSportsWorld} from './sports-league.js';
+import {restoreSportsSharedWatch} from './sports-shared-watch.js';
+import {restoreInventory} from './gifts-leisure.js';
+import {restoreArtMarket,newArtMarket} from './art-market.js';
+import {restoreSocialGraph} from './social-graph.js';
+import {loadRelationship} from './relationships.js';
+import {setHistoryOnlyPeople,validateRetiredRomance,retireRomanceForDeletion} from './romance.js';
+import {assertRecruitmentArchiveOwnership} from './career-recruitment.js';
+import {restoreLifeAspirations,chooseAspiration} from './life-aspirations.js';
+import {restoreLifeBiography} from './life-biography.js';
+import {restoreLifeStories} from './life-stories.js';
+import {restoreLifeChains} from './life-chains.js';
+import {restoreLifeOpportunities} from './life-opportunities.js';
+import {restoreRecurringTasks} from './recurring-tasks.js';
+import {restoreFamilyPlans} from './family-plans.js';
+import {findResidentAdmissionPoint,restoreResidentAppearance} from './a5-admission.mjs';
+import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
+import {cancelIndependentResidenceIntents} from './resident-eviction.mjs';
+import {reconcileDormantCareerLeave,careerTimeOffForShift} from './career-timeoff.js';
+import {plannedCareerShift} from './career-scheduler.js';
+const KIND='mob-independent-migration-stage',LIMIT=8_000_000;
+const own=(x,k)=>Object.hasOwn(x||{},k);
+const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const copy=x=>JSON.parse(JSON.stringify(x));
+const equal=(a,b)=>{
+ if(a===b)return true;
+ if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>equal(x,b[i]));
+ return record(a)&&record(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>own(b,k)&&equal(a[k],b[k]));
+};
+const proposals=new WeakMap();
+const fail=reason=>({ok:false,reason});
+function validatedLayout(raw){
+ if(typeof raw!=='string'||raw.length>LIMIT)throw new TypeError('Invalid source bytes');
+ const parsed=JSON.parse(raw);
+ if(!inspectV1Save(parsed).ok)throw new TypeError('Invalid legacy save');
+ const loaded=loadHousehold(parsed),layout=detachLoadedV1Household(loaded);
+ if(!equal(reassembleLoadedV1Household(layout),loaded))throw new Error('Legacy inverse mismatch');
+ return layout;
+}
+export function prepareIndependentMigration(raw){
+ try{
+  const layout=validatedLayout(raw),serialized=JSON.stringify({kind:KIND,schema:1,layout});
+  if(serialized.length>LIMIT)return fail('candidate-too-large');
+  const proposal=Object.freeze({ok:true,serialized});
+  proposals.set(proposal,raw);
+  return proposal;
+ }catch{return fail('invalid-or-unrepresentable-source');}
+}
+function validKeys(sourceKey,stageKey){
+ return typeof sourceKey==='string'&&sourceKey.length>0&&typeof stageKey==='string'&&stageKey.length>0&&sourceKey!==stageKey;
+}
+/** Re-read actual source before writing and after readback. A quota error,
+ * stale source, occupied stage or failed readback cannot authorize a switch.
+ * Never remove an existing key, including somebody else's migration stage. */
+export function commitIndependentMigrationStage(storage,sourceKey,stageKey,proposal){
+ if(!validKeys(sourceKey,stageKey)||!proposal?.ok||!proposals.has(proposal))return fail('invalid-proposal');
+ const raw=proposals.get(proposal);
+ try{
+  if(storage.getItem(sourceKey)!==raw)return fail('stale-source');
+  const prior=storage.getItem(stageKey);
+  if(prior!==null&&prior!==proposal.serialized)return fail('stage-occupied');
+  if(prior===null)storage.setItem(stageKey,proposal.serialized);
+  if(storage.getItem(stageKey)!==proposal.serialized)return fail('stage-readback');
+  if(storage.getItem(sourceKey)!==raw)return fail('stale-source');
+  return {ok:true,staged:true};
+ }catch(e){return fail(e?.name==='QuotaExceededError'?'quota':'storage-failed');}
+}
+/** Resume a stage only while it matches the native source. The stored stage
+ * alone is NOT authority to resurrect actors or invent a new save. */
+export function readIndependentMigrationStage(storage,sourceKey,stageKey){
+ if(!validKeys(sourceKey,stageKey))return fail('invalid-keys');
+ try{
+  const original=storage.getItem(sourceKey),raw=storage.getItem(stageKey);
+  if(raw===null)return fail('missing-stage');
+  if(typeof raw!=='string'||raw.length>LIMIT)return fail('invalid-stage');
+  const data=JSON.parse(raw);
+  if(data?.kind!==KIND||data.schema!==1||Object.keys(data).length!==3)return fail('invalid-stage');
+  createDetachedHouseholdIndex(data.layout);
+  if(!equal(data.layout,validatedLayout(original)))return fail('stale-or-corrupt-stage');
+  return {ok:true,layout:data.layout};
+ }catch{return fail('invalid-stage');}
+}
+/** Actual independent simulation from an existing, canonical v1 household.
+ * Active actions/queues and ongoing sessions remain a deliberately blocked
+ * activation case until native live-session migration is completed. This
+ * function neither changes storage nor removes the original residents. */
+export function prepareIndependentRuntimeFromV1(raw){
+ try{
+  const layout=validatedLayout(raw),candidate=copy(layout),autonomy=candidate.autonomyEnabled;
+  const legacy=reassembleLoadedV1Household(layout);
+  candidate.runtimeClockByResident=Object.fromEntries(Object.keys(candidate.people).map(id=>{
+   const actor=savedResidentActor(legacy,id);
+   return [id,Object.fromEntries(['version','minutes','speed','paused'].map(key=>[key,actor[key]]))];
+  }));
+  candidate.autonomyEnabled=false;
+  const root=createIndependentSoloHousehold(candidate);
+  enableIndependentIntegratedRuntime(root,{autonomy});
+  return {ok:true,root,layout};
+ }catch{return fail('migration-not-quiescent-or-unqualified');}
+}
+
+/** Isolated live candidate from native v1 bytes. Pending FIFO and review tray
+ * are preserved exactly, not replayed. The old quiescent entry remains strict.
+ * This is NOT a generic persisted-save loader; it requires the original v1
+ * source and intentionally refuses every unqualified session/owner shape. */
+export function prepareIndependentLiveRuntimeFromV1(raw){
+ try{
+  const layout=validatedLayout(raw),source=JSON.parse(raw),candidate=copy(layout);
+  const index=createDetachedHouseholdIndex(layout),ids=index.activeIds;
+  const legacy=reassembleLoadedV1Household(layout);
+  // A native sanitizer may remove malformed or stale intent. That is not
+  // permission for this migration to discard it or replace it with a default.
+  if(source.actionQueues&&!equal(source.actionQueues,layout.shared.actionQueues))return fail('queue-normalization-required');
+  for(const id of index.ids){
+   const input=id==='alex'?source:id==='mira'?source.otherSim:source.population?.residentsById?.[id]?.actor;
+   if(!input||!equal(input.action??null,layout.people[id].actor.action??null)||
+      !equal(input.activitySession??null,layout.people[id].actor.activitySession??null))return fail('action-normalization-required');
+  }
+  for(const key of ['socialAction','additionalSocial','phoneCalls']){
+   if(!equal(source[key]??null,legacy[key]??null))return fail('session-normalization-required');
+  }
+  if(layout.shared.socialAction||layout.shared.additionalSocial&&layout.shared.phoneCalls?.active||
+     ids.some(id=>layout.people[id].actor.activitySession||layout.shared.careerSystem?.byResident?.[id]?.currentShift))
+   return fail('unsupported-live-session');
+  const queues=layout.shared.actionQueues;
+  if(!equal(restoreActionQueues(queues,ids),queues))return fail('invalid-live-queue');
+  const social=layout.shared.additionalSocial,phone=layout.shared.phoneCalls;
+  const autonomy=candidate.autonomyEnabled;
+  candidate.runtimeClockByResident=Object.fromEntries(index.ids.map(id=>{
+   const actor=savedResidentActor(legacy,id);
+   return [id,Object.fromEntries(['version','minutes','speed','paused'].map(key=>[key,actor[key]]))];
+  }));
+  candidate.autonomyEnabled=false;
+  candidate.shared.actionQueues=newActionQueues(ids);
+  candidate.shared.additionalSocial=null;
+  if(candidate.shared.phoneCalls)candidate.shared.phoneCalls.active=null;
+  for(const id of ids)candidate.people[id].actor.action=null;
+  const root=createIndependentSoloHousehold(candidate);
+  enableIndependentIntegratedRuntime(root,{autonomy});
+  // Scope binding must not alter any meaningful career or recruitment data.
+  if(!equal(root.careerSystem,layout.shared.careerSystem)||
+     !equal(root.recruitmentSystem,layout.shared.recruitmentSystem))return fail('career-owner-normalization-required');
+  root.actionQueues=copy(queues);
+  for(const id of ids)savedResidentActor(root,id).action=copy(layout.people[id].actor.action);
+  if(!validateIndependentLiveActions(root))return fail('unsupported-live-action');
+  if(social&&(!restoreIndependentOrdinarySocial(root,copy(social))||!equal(root.additionalSocial,social)))
+   return fail('unsupported-addressed-session');
+  if(phone?.active){
+   const restored=restorePhoneCalls(phone,root.minutes,residentHistoryIds(root),ids);
+   if(!equal(restored,phone)||![phone.active.from,phone.active.to].every(id=>phoneContactStatus(root,id).ok))
+    return fail('unsupported-phone-session');
+   root.phoneCalls=restored;
+  }
+  return {ok:true,root,layout};
+ }catch{return fail('live-migration-not-qualified');}
+}
+
+
+/** Independent storage candidate: deliberately separate from both the original
+ * v1 key and the v1 migration staging envelope. A read never silently repairs
+ * data, generates a household, replays a transaction or activates the browser.
+ * The current bounded live-action/session gate remains explicit. */
+const CHECKPOINT_KIND='mob-independent-checkpoint',CHECKPOINT_SCHEMA=1;
+const checkpointProposals=new WeakMap(),checkpointLineage=new WeakMap();
+const exact=(value,keys)=>record(value)&&Object.keys(value).length===keys.length&&keys.every(k=>own(value,k));
+const assert=(condition,reason)=>{if(!condition)throw new TypeError(reason);};
+function assertJsonTree(value,depth=0,budget={nodes:0},stack=new Set()){
+ assert(++budget.nodes<=500000&&depth<=40,'checkpoint-json-bounds');
+ if(value===null||typeof value==='boolean')return;
+ if(typeof value==='number'){assert(Number.isFinite(value),'checkpoint-nonfinite');return;}
+ if(typeof value==='string'){assert(value.length<=100000,'checkpoint-string-bounds');return;}
+ assert(typeof value==='object'&&!stack.has(value),'checkpoint-non-json');
+ assert(Array.isArray(value)?Object.getPrototypeOf(value)===Array.prototype:[Object.prototype,null].includes(Object.getPrototypeOf(value)),'checkpoint-nonplain');
+ stack.add(value);
+ if(Array.isArray(value))assert(Object.keys(value).length===value.length,'checkpoint-array');
+ for(const [key,item] of Object.entries(value)){
+  assert(!['__proto__','constructor','prototype'].includes(key)&&key.length<=300,'checkpoint-property');
+  assertJsonTree(item,depth+1,budget,stack);
+ }
+ stack.delete(value);
+}
+function nativeEqual(value,safe,label){assert(equal(value,safe),'checkpoint-invalid-'+label);}
+const timeAt=(at,max)=>Number.isFinite(at)&&at>=0&&at<=max;
+function validatePersonalOwner(root,id,row,clock){
+ const a=savedResidentActor(root,id),raw=row.actor;
+ assert(exact(raw.needs,['hunger','energy','hygiene','fun','social','bladder'])&&
+   exact(raw.position,['x','z'])&&exact(raw.autonomy,['nextAt','enabled'])&&
+   timeAt(raw.autonomy.nextAt,1e7)&&typeof raw.event==='string'&&raw.event.length<=600,'checkpoint-personal-shape');
+ nativeEqual(raw.personality,restoreProfile(raw.personality),'personality');
+ if(row.visual.kind==='cas'){
+  const appearance=row.visual.appearance;
+  if(appearance.schema===APPEARANCE_SCHEMA)nativeEqual(appearance,restoreRecipe(appearance),'appearance');
+  else migrateLegacy(appearance); // strict legacy input, no visual conversion
+ }
+ const mind=raw.mind;
+ assert(Object.keys(mind).every(k=>['memories','emotions','wish','mood','poolRecallAt'].includes(k))&&
+   exact(mind.mood,['value','label'])&&Number.isFinite(mind.mood.value)&&mind.mood.value>=0&&mind.mood.value<=100&&
+   typeof mind.mood.label==='string'&&mind.mood.label.length<=100,'checkpoint-mind');
+ // Mood is derived from environment/work and may legitimately differ in a
+ // saved frame. Validate memory, wish, emotion and recall through native
+ // restorers on a copy; do not overwrite the actual saved mood or history.
+ const shadow=copy(a);
+ restoreMind(mind,shadow);
+ for(const key of ['memories','emotions','wish'])nativeEqual(mind[key],shadow.mind[key],'mind-'+key);
+ if(own(raw,'poolFirstSwimAt'))nativeEqual(raw.poolFirstSwimAt,restorePoolFirstSwimAt(raw,shadow),'pool-first');
+ restorePoolRecall(shadow,raw,clock.minutes);
+ nativeEqual(mind.poolRecallAt,shadow.mind.poolRecallAt,'pool-recall');
+ if(own(raw,'skills'))nativeEqual(raw.skills,restoreSkillProgress(raw.skills,HOBBY_SKILLS),'skills');
+ if(own(raw,'createdWorks'))nativeEqual(raw.createdWorks,restoreCreatedWorks(raw.createdWorks,id),'works');
+ if(own(raw,'objectOnceLedger'))nativeEqual(raw.objectOnceLedger,restoreObjectOnceLedger(raw.objectOnceLedger),'object-receipts');
+ if(own(raw,'sportsFan'))nativeEqual(raw.sportsFan,restoreSportsFan(raw.sportsFan,clock.minutes),'sports-fan');
+ if(own(raw,'hobbyHabits'))nativeEqual(raw.hobbyHabits,restoreHobbyHabits(raw.hobbyHabits,id,clock.minutes),'hobby-habits');
+ if(own(raw,'workMoodContext'))assert(Number.isInteger(raw.workMoodContext)&&Math.abs(raw.workMoodContext)<=5,'checkpoint-work-mood');
+ if(raw.workRecovery!=null)assert(exact(raw.workRecovery,['until','strain'])&&timeAt(raw.workRecovery.until,clock.minutes+180)&&
+   Number.isFinite(raw.workRecovery.strain)&&raw.workRecovery.strain>=0,'checkpoint-work-recovery');
+}
+function validateSharedOwners(root,layout,index){
+ const s=layout.shared,at=root.minutes,ids=index.ids;
+ const compare=(key,safe)=>nativeEqual(s[key],safe,key);
+ const ownerView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
+ if(own(s,'characterLibrary'))compare('characterLibrary',restoreCharacterLibrary(s.characterLibrary,ownerView));
+ if(own(s,'deletedCharacters'))compare('deletedCharacters',restoreDeletedCharacters(s.deletedCharacters,ownerView,s.characterLibrary,at));
+ if(own(s,'dormantKinship'))compare('dormantKinship',restoreDormantKinship(s.dormantKinship,null,s.characterLibrary,s.deletedCharacters,index.membership));
+ createPopulationDirectory(root);
+ const known=residentHistoryIds(root);
+ const graph=restoreSocialGraph(s.socialGraph,ids,null,{now:at,allowed:known});
+ compare('socialGraph',graph);
+ validateRetiredRomance(graph,root.deletedCharacters);
+ setHistoryOnlyPeople(graph,[...archivedResidentIds(root),...deletedResidentIds(root),...ids.filter(id=>index.membership.getDwellingId(id)===null)]);
+ root.socialGraph=graph;
+ // Legacy relationship is retained only as historical transport. It does
+ // not create a resident or own active social progress.
+ if(own(s,'relationship'))compare('relationship',loadRelationship(s.relationship,at));
+ const c=s.calendar;
+ compare('calendar',{...restoreCalendar(c,at),...restoreEventRecords(c),
+  holidays:Array.isArray(c?.holidays)?holidayDefinitions({holidays:c.holidays}).filter(h=>c.holidays.some(saved=>saved?.id===h.id)):[],
+  reminderReceipts:restoreReminderReceipts(c?.reminderReceipts),weekendDays:restoreWeekendDays(c?.weekendDays)});
+ const construction=restoreConstructionWorld(s.world?.construction);
+ compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture)),
+  outdoors:restoreOutdoorsWorld(s.world?.outdoors,construction,at)});
+ compare('shop',restoreFurnitureShop(s.shop));
+ compare('financialHistory',restoreFinancialHistory(s.financialHistory));
+ compare('homeMarket',restoreHomeMarket(s.homeMarket));
+ compare('kitchen',restoreKitchen(s.kitchen));
+ compare('gardenRewards',restoreGardenRewards(s.gardenRewards));
+ compare('gardenRoutine',restoreGardenRoutineForHousehold(root,s.gardenRoutine));
+ const milestoneIds=Object.keys(s.gardenMilestones?.byResident||{});
+ assert(milestoneIds.every(id=>ids.includes(id)),'checkpoint-garden-owner');
+ compare('gardenMilestones',restoreGardenMilestones(s.gardenMilestones,at,milestoneIds));
+ compare('poolAutoRoutine',restorePoolRoutineForHousehold(root,s.poolAutoRoutine));
+ compare('householdBills',restoreHouseholdBills(s.householdBills,at));
+ compare('inventory',restoreInventory(s.inventory,[],ids));
+ compare('notificationHistory',restoreNotificationHistory(s.notificationHistory,at));
+ compare('sportsWorld',restoreSportsWorld(s.sportsWorld,root));
+ if(own(s,'artMarket')){
+  compare('artMarket',restoreArtMarket(s.artMarket,at,ids));
+  // Active paid rows are checked against the exact actor/session/material
+  // receipt after the native actions have been rebound.
+ }
+ // Career/recruitment scopes are rebound by integrated runtime below.
+}
+/** Validate restored active work against the existing calendar and durable
+ * settlement/needs receipts. No shift is started, paid or auto-resolved
+ * by restoration. An inactive person cannot own a live shift. */
+function validateCheckpointWork(root,index){
+ const state=root.careerSystem,at=root.minutes;
+ for(const id of index.ids){
+  const c=state.byResident[id],s=c?.currentShift;
+  if(!s)continue;
+  const planned=plannedCareerShift(root.calendar,c,Math.floor(s.start/1440));
+  assert(index.activeIds.includes(id)&&planned&&['id','employmentId','careerId','start','end','hourlyCredits'].every(k=>planned[k]===s[k])&&
+   !careerTimeOffForShift(c,s.id),'checkpoint-work-schedule');
+  const settled=state.settlementIds.includes(s.id),salary=root.financialHistory?.entries?.find(e=>e.id==='salary:'+s.id);
+  if(s.phase==='returning'){
+   assert(settled&&c.lastShift?.id===s.id&&c.lastShift.outcome==='worked'&&s.end<=at&&
+    c.lastShift.finishedAt===s.end&&(!c.lastShift.salary||salary?.actorId===id&&salary.delta===c.lastShift.salary&&salary.kind==='salary'),'checkpoint-work-settled');
+  }else assert(!settled&&!salary&&c.lastShift?.id!==s.id&&at<s.end,'checkpoint-work-replayed');
+  if(['waiting','working','returning'].includes(s.phase))
+   assert(Number.isFinite(s.departedAt)&&s.departedAt<=at,'checkpoint-work-arrival');
+  if(s.phase==='waiting')assert(at<s.start,'checkpoint-work-waiting');
+  if(['working','returning'].includes(s.phase)){
+   assert(at>=s.start&&s.workNeeds&&s.workNeeds.appliedThrough<=Math.floor(Math.min(at,s.end))&&
+     s.workNeeds.appliedThrough>=Math.floor(s.departedAt),'checkpoint-work-watermark');
+  }
+  if(s.phase!=='pending')assert(!savedResidentActor(root,id).action&&!savedResidentActor(root,id).activitySession,'checkpoint-work-home-action');
+  if(s.incident)assert(s.incident.createdAt<=at&&(s.incident.resolvedAt===null||s.incident.resolvedAt<=at),'checkpoint-work-incident');
+ }
+}
+function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null){
+ assertJsonTree(layout);
+ assert(exact(layout,['kind','schema','clock','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','people','shared','runtimeClockByResident']),'checkpoint-layout');
+ const index=createDetachedHouseholdIndex(layout),ids=index.activeIds,s=layout.shared;
+ assert(exact(layout.runtimeClockByResident,index.ids),'checkpoint-clocks');
+ assert(!s.socialAction&&!(s.additionalSocial&&s.phoneCalls?.active)&&
+   index.ids.every(id=>ids.includes(id)||!s.careerSystem?.byResident?.[id]?.currentShift)&&
+   index.ids.every(id=>ids.includes(id)||
+     (layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession)),'checkpoint-unsupported-session');
+ nativeEqual(s.actionQueues,restoreActionQueues(s.actionQueues,ids),'queues');
+ const detached=copy(layout);
+ detached.autonomyEnabled=false;
+ detached.shared.actionQueues=newActionQueues(ids);
+ detached.shared.additionalSocial=null;
+ if(detached.shared.phoneCalls)detached.shared.phoneCalls.active=null;
+ for(const id of ids){
+  detached.people[id].actor.action=null;
+  if(detached.shared.careerSystem?.byResident?.[id])detached.shared.careerSystem.byResident[id].currentShift=null;
+  if(own(detached.people[id].actor,'activitySession'))detached.people[id].actor.activitySession=null;
+ }
+ const root=createIndependentSoloHousehold(detached);
+ for(const id of index.ids){
+  const c=layout.runtimeClockByResident[id];
+  assert(c.minutes<=root.minutes&&(!ids.includes(id)||equal(c,layout.clock)),'checkpoint-clock-scope');
+  validatePersonalOwner(root,id,layout.people[id],c);
+ }
+ validateSharedOwners(root,layout,index);
+ // Restore the original career owner map BEFORE the native scope binding;
+ // only the detached bootstrap copy was stripped of current shift state.
+ root.careerSystem=copy(s.careerSystem);
+ enableIndependentIntegratedRuntime(root,{autonomy:layout.autonomyEnabled});
+ nativeEqual(s.careerSystem,root.careerSystem,'career');
+ nativeEqual(s.recruitmentSystem,root.recruitmentSystem,'recruitment');
+ assertRecruitmentArchiveOwnership(root);
+ root.actionQueues=copy(s.actionQueues);
+ for(const id of ids){
+  const actor=savedResidentActor(root,id),saved=layout.people[id].actor;
+  actor.action=copy(saved.action);
+  if(own(saved,'activitySession'))actor.activitySession=copy(saved.activitySession);
+ }
+ if(s.additionalSocial){
+  assert(restoreIndependentSavedSocial(root,copy(s.additionalSocial)),'checkpoint-unsupported-social');
+  nativeEqual(s.additionalSocial,root.additionalSocial,'social-session');
+ }
+ validateCheckpointWork(root,index);
+ assert(validateIndependentCheckpointActions(root),'checkpoint-unsupported-action');
+ if(s.artMarket)for(const [id,row] of Object.entries(s.artMarket.byResident)){
+  if(!row.active)continue;
+  const actor=savedResidentActor(root,id);
+  assert(ids.includes(id)&&actor?.action?.id==='paint'&&actor.action.paintMode!=='practice'&&
+   actor.activitySession?.sessionId===row.active.sessionId,'checkpoint-orphan-art');
+ }
+ const phone=restorePhoneCalls(s.phoneCalls,root.minutes,residentHistoryIds(root),ids);
+ nativeEqual(s.phoneCalls,phone,'phone');
+ if(phone.active)assert([phone.active.from,phone.active.to].every(id=>phoneContactStatus(root,id).ok),'checkpoint-phone-endpoints');
+ root.phoneCalls=phone;
+ nativeEqual(s.sportsSharedWatch,restoreSportsSharedWatch(s.sportsSharedWatch,root),'sports-watch');
+ // Reuse the canonical LS/GC restore functions. Expired, unsupported or
+ // unrecognized rows lock this checkpoint rather than dropping evidence.
+ for(const [key,restore] of [['lifeAspirations',restoreLifeAspirations],['lifeBiography',restoreLifeBiography],
+  ['lifeStories',restoreLifeStories],['lifeChains',restoreLifeChains],['lifeOpportunities',restoreLifeOpportunities],
+  ['recurringTasks',restoreRecurringTasks],['familyPlans',restoreFamilyPlans]]){
+  restore(root,own(s,key)?copy(s[key]):undefined);
+  if(key==='lifeAspirations'&&newAspiration!==null){
+   nativeEqual(s[key],root[key],key);
+   assert(chooseAspiration(root,returningId,newAspiration),'checkpoint-new-aspiration');
+   s[key]=copy(root[key]);
+  }
+  // A return is an explicit lifecycle transition, not a save repair.
+  // Native recurring periods may advance for the returning resident ONLY.
+  if(key==='recurringTasks'&&returningId!==null){
+   const before=copy(s[key]),after=copy(root[key]);
+   assert(record(before?.byResident)&&record(after?.byResident)&&own(after.byResident,returningId),'checkpoint-return-tasks');
+   delete before.byResident[returningId];delete after.byResident[returningId];
+   nativeEqual(before,after,'other-resident-tasks');
+   s[key]=copy(root[key]);
+  }else nativeEqual(s[key],root[key],key);
+ }
+ nativeEqual(layout,snapshotIndependentHousehold(root),'roundtrip');
+ return root;
+}
+/** Strict native checkpoint reader; valid means reconstructable in this
+ * isolated runtime, not that the production browser supports the format. */
+export function restoreIndependentCheckpointBytes(raw){
+ try{
+  assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
+  const envelope=JSON.parse(raw);
+  assert(exact(envelope,['kind','schema','layout'])&&envelope.kind===CHECKPOINT_KIND&&envelope.schema===CHECKPOINT_SCHEMA,'checkpoint-envelope');
+  return {ok:true,root:restoreNativeCheckpoint(envelope.layout)};
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
+}
+export function prepareIndependentCheckpointWrite(root){
+ try{
+  assert(isIndependentIntegratedHousehold(root),'checkpoint-unbranded');
+  assertJsonTree(root);
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:snapshotIndependentHousehold(root)});
+  const checked=restoreIndependentCheckpointBytes(bytes);
+  if(!checked.ok)return checked;
+  const proposal=Object.freeze({ok:true,bytes});
+  checkpointProposals.set(proposal,{root,lineage:checkpointLineage.get(root)??null});
+  return proposal;
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
+}
+/** Missing top-level fields from earlier feature generations may be supplied
+ * only by the existing v1 loader. Never accept a change to any saved value,
+ * an unclassified property, an absent actor or a repaired/dropped live intent.
+ * No general load-and-discard migration. Original bytes remain the lineage. */
+const ADDITIVE_V1_FIELDS=Object.freeze(['notificationHistory','poolAutoRoutine','gardenMilestones','recruitmentSystem',
+ 'homeMarket','gardenRewards','sportsSharedWatch','phoneCalls']);
+function qualifiedAdditiveV1(source,normalized){
+ if(!record(source.otherSim))return false;
+ const comparable=copy(normalized);
+ for(const key of ADDITIVE_V1_FIELDS)if(!own(source,key))delete comparable[key];
+ return equal(source,comparable);
+}
+export function prepareIndependentCheckpointMigration(raw){
+ try{
+  const layout=validatedLayout(raw),source=JSON.parse(raw),normalized=reassembleLoadedV1Household(layout);
+  const canonical=equal(source,normalized);
+  if(!canonical&&!qualifiedAdditiveV1(source,normalized))
+   return fail('checkpoint-v1-normalization-required');
+  // The strict native checkpoint reader can already restore more actions
+  // than the earlier live-migration pilot (work, hobby receipts, automatic
+  // care and qualified addressed sessions). Reuse it, not another executor.
+  const native=copy(layout);
+  delete native.v1Transport;
+  native.runtimeClockByResident=Object.fromEntries(Object.keys(native.people).map(id=>{
+   const a=savedResidentActor(normalized,id);
+   return [id,Object.fromEntries(['version','minutes','speed','paused'].map(k=>[k,a[k]]))];
+  }));
+  let root;
+  try{root=restoreNativeCheckpoint(native);}
+  catch(e){
+   // Previously qualified canonical live migration aligns legacy active actor
+   // clocks using the original household clock contract. Preserve that path;
+   // it still refuses every unsupported action/session and must pass the new
+   // exact checkpoint reader before a write is authorized.
+   const prior=canonical?prepareIndependentLiveRuntimeFromV1(raw):null;
+   if(!prior?.ok)return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-v1-unqualified');
+   root=prior.root;
+  }
+  checkpointLineage.set(root,{source:raw,previous:null});
+  const proposal=prepareIndependentCheckpointWrite(root);
+  return proposal.ok?{ok:true,root,proposal}:proposal;
+ }catch{return fail('checkpoint-v1-unqualified');}
+}
+/** Write only the separate candidate key. Original v1 bytes and a prior valid
+ * candidate are never removed. On quota, stale source or readback failure the
+ * caller must keep its old live root. Single-key localStorage atomicity is not
+ * a cross-tab compare-and-swap; do not activate in multiple tabs. */
+export function commitIndependentCheckpoint(storage,sourceKey,key,expectedV1,expectedPrevious,proposal){
+ const meta=checkpointProposals.get(proposal);
+ if(!validKeys(sourceKey,key)||typeof expectedV1!=='string'||
+   !(expectedPrevious===null||typeof expectedPrevious==='string')||!meta?.lineage||
+   meta.lineage.source!==expectedV1||meta.lineage.previous!==expectedPrevious||
+   checkpointLineage.get(meta.root)!==meta.lineage)return fail('invalid-checkpoint-proposal');
+ try{
+  assertJsonTree(meta.root);
+  const current=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:snapshotIndependentHousehold(meta.root)});
+  if(current!==proposal.bytes)return fail('stale-runtime');
+  if(storage.getItem(sourceKey)!==expectedV1)return fail('stale-source');
+  if(storage.getItem(key)!==expectedPrevious)return fail('stale-checkpoint');
+  if(expectedPrevious!==null&&!restoreIndependentCheckpointBytes(expectedPrevious).ok)return fail('checkpoint-locked');
+  if(expectedPrevious!==proposal.bytes)storage.setItem(key,proposal.bytes);
+  if(storage.getItem(key)!==proposal.bytes)return fail('checkpoint-readback');
+  if(storage.getItem(sourceKey)!==expectedV1)return fail('stale-source');
+  checkpointLineage.set(meta.root,{source:expectedV1,previous:proposal.bytes});
+  return {ok:true,bytes:proposal.bytes};
+ }catch(e){return fail(e?.name==='QuotaExceededError'||e?.code===22||e?.code===1014?'quota':'storage-failed');}
+}
+/** Continuation requires the independently retained original v1 bytes.
+ * This is not a startup selector or an automatic fallback to an old save. */
+export function readIndependentCheckpoint(storage,sourceKey,key,expectedV1){
+ if(!validKeys(sourceKey,key)||typeof expectedV1!=='string')return {status:'locked',reason:'invalid-source'};
+ try{
+  if(!inspectV1Save(JSON.parse(expectedV1)).ok||storage.getItem(sourceKey)!==expectedV1)return {status:'locked',reason:'stale-source'};
+  const raw=storage.getItem(key);
+  if(raw===null)return {status:'missing'};
+  const checked=restoreIndependentCheckpointBytes(raw);
+  if(!checked.ok)return {status:'locked',reason:checked.reason};
+  if(storage.getItem(sourceKey)!==expectedV1||storage.getItem(key)!==raw)return {status:'locked',reason:'stale-checkpoint'};
+  checkpointLineage.set(checked.root,{source:expectedV1,previous:raw});
+  return {status:'valid',root:checked.root,bytes:raw};
+ }catch{return {status:'locked',reason:'unreadable-checkpoint'};}
+}
+
+
+/** Residence transactions retain the same saved actor/identity/history owner.
+ * An unhoused owner is not a runtime participant and is NOT a second library
+ * profile. No global limit, no actor recreation, no default legacy resident.
+ * Only the active dwelling is supported here; zero residents and switching
+ * to another lot are deliberately separate release gates. */
+const residenceProposals=new WeakMap();
+function resumeSavedPerson(layout,id,point){
+ const actor=layout.people[id].actor,at=layout.clock.minutes,old=layout.runtimeClockByResident[id].minutes;
+ assert(old<=at,'checkpoint-return-clock');
+ if(old<at){
+  const career=layout.shared.careerSystem,contract=career.byResident[id];
+  if(contract){
+   const resumed=reconcileDormantCareerLeave(contract,career.portableLeave[id],at,layout.shared.financialHistory);
+   assert(resumed.ok,'checkpoint-return-career-'+resumed.reason);
+   career.byResident[id]=resumed.contract;career.portableLeave[id]=resumed.portableLeave;
+  }
+  // Existing native expiry policy applies on return, never while absent.
+  // Needs, durable memories, skills, created works, employment identity and
+  // completed receipts are not simulated/replayed during this gap.
+  const projected={...copy(actor),...layout.clock},previous=copy(actor);
+  restoreMind(previous.mind,projected);
+  if(own(previous,'poolFirstSwimAt'))restorePoolFirstSwimAt(previous,projected);
+  restorePoolRecall(projected,previous,at);
+  actor.mind=projected.mind;
+  if(own(actor,'hobbyHabits')){
+   const habits=restoreHobbyHabits(actor.hobbyHabits,id,at);
+   if(habits)actor.hobbyHabits=habits;else delete actor.hobbyHabits;
+  }
+  if(own(actor,'sportsFan'))actor.sportsFan=restoreSportsFan(actor.sportsFan,at);
+  if(actor.workRecovery?.until<at)actor.workRecovery=null;
+ }
+ for(const [key,restore] of [['gardenRoutine',restoreGardenRoutine],['poolAutoRoutine',restorePoolAutoRoutine]]){
+  const routine=layout.shared[key];
+  assert(record(routine?.byResident)&&own(routine.byResident,id),'checkpoint-return-routine');
+  routine.byResident[id]=restore({...routine,dayIndex:Math.floor(old/1440)},at,[id]).byResident[id];
+ }
+ actor.position={x:point.x,z:point.z};
+ actor.autonomy.enabled=layout.autonomyEnabled;
+ actor.autonomy.nextAt=Math.max(at,actor.autonomy.nextAt);
+ layout.runtimeClockByResident[id]=copy(layout.clock);
+ layout.linksByResident[id].dwellingId=layout.activeDwellingId;
+ layout.shared.actionQueues.byResident[id]=[];
+ layout.shared.actionQueues.blockedByResident[id]=[];
+}
+export function prepareIndependentResidenceCommand(root,command){
+ if(!isIndependentIntegratedHousehold(root)||!record(command)||!['move-out','readmit'].includes(command.type)||
+   typeof command.id!=='string')return fail('invalid-residence-command');
+ const {id,type}=command;
+ if(type==='move-out'&&command.confirmed!==true)return fail('confirmation-required');
+ try{
+  const base=prepareIndependentCheckpointWrite(root);
+  if(!base.ok)return base;
+  const restored=restoreIndependentCheckpointBytes(base.bytes);
+  if(!restored.ok)return restored;
+  const candidate=restored.root,directory=createPopulationDirectory(candidate),entry=directory.get(id);
+  const local=directory.getDwellingResidents(candidate.activeDwellingId);
+  let layout,returningId=null,cancelled=null;
+  if(type==='move-out'){
+   if(entry?.status!=='resident'||!own(candidate.people,id))return fail('not-active-resident');
+   if(local.length===1)return fail('last-resident');
+   const result=cancelIndependentResidenceIntents(candidate,id);
+   if(!result.ok)return result;
+   cancelled=result.cancelled;
+   layout=snapshotIndependentHousehold(candidate);
+   layout.linksByResident[id].dwellingId=null;
+   delete layout.shared.actionQueues.byResident[id];delete layout.shared.actionQueues.blockedByResident[id];
+   if(layout.selectedId===id)layout.selectedId=local.find(who=>who!==id);
+  }else{
+   if(entry?.status!=='unhoused'||!own(candidate.people,id))return fail('not-independent-former-resident');
+   if(local.length>=4)return fail('house-full');
+   const visual=candidate.people[id].visual;
+   if(visual.kind!=='legacy'&&(visual.kind!=='cas'||!qualifiedRuntimeAppearance(visual.appearance)))return fail('unsupported-appearance');
+   const point=findResidentAdmissionPoint(candidate,id);
+   if(!point)return fail('no-safe-start');
+   layout=snapshotIndependentHousehold(candidate);
+   resumeSavedPerson(layout,id,point);returningId=id;
+  }
+  const next=restoreNativeCheckpoint(layout,returningId);
+  const nextDir=createPopulationDirectory(next);
+  assert(nextDir.get(id)?.status===(type==='move-out'?'unhoused':'resident'),'checkpoint-residence-status');
+  // The target stays the same actual person, and the unrelated shared world,
+  // wallet, journal, roster identities and clocks are invariant.
+  for(const key of ['shop','financialHistory','world','kitchen','socialGraph'])nativeEqual(root[key],next[key],'residence-'+key);
+  for(const who of Object.keys(root.people)){
+   nativeEqual(root.people[who].identity,next.people[who].identity,'residence-identity');
+   nativeEqual(root.people[who].visual,next.people[who].visual,'residence-visual');
+   if(who!==id)nativeEqual(root.people[who].actor,next.people[who].actor,'residence-other-actor');
+  }
+  const lineage=checkpointLineage.get(root);
+  if(lineage)checkpointLineage.set(next,lineage);
+  const proposal=prepareIndependentCheckpointWrite(next);
+  if(!proposal.ok)return proposal;
+  const prepared=Object.freeze({ok:true,id,type,cancelled,proposal});
+  residenceProposals.set(prepared,{root,base:base.bytes,next,lineage});
+  return prepared;
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'residence-unqualified');}
+}
+/** A stale live snapshot or failed storage write does not replace the game.
+ * The caller adopts the returned root only after exact candidate readback. */
+export function commitIndependentResidenceCommand(root,prepared,storage,sourceKey,key){
+ const meta=residenceProposals.get(prepared);
+ if(!meta||meta.root!==root||!meta.lineage||checkpointLineage.get(root)!==meta.lineage)return fail('invalid-residence-proposal');
+ const actual=prepareIndependentCheckpointWrite(root);
+ if(!actual.ok||actual.bytes!==meta.base)return fail('stale-residence-state');
+ const result=commitIndependentCheckpoint(storage,sourceKey,key,meta.lineage.source,meta.lineage.previous,prepared.proposal);
+ if(!result.ok)return result;
+ checkpointLineage.delete(root);residenceProposals.delete(prepared);
+ return {ok:true,root:meta.next,bytes:result.bytes,id:prepared.id};
+}
+
+
+
+/** Create or first-admit a profile using the same immutable proposal/commit
+ * discipline as a residence transaction. An archived life is NOT a first
+ * admission: it must use the dedicated archive conversion path. */
+function initializeNewOwner(layout,id,profile,point,familyId){
+ const s=layout.shared,at=layout.clock.minutes;
+ const actor=newGame(profile.personality);
+ Object.assign(actor,layout.clock);
+ actor.position={x:point.x,z:point.z};
+ actor.autonomy={enabled:layout.autonomyEnabled,nextAt:at};
+ actor.mind=createMind(at);refreshMind(actor,layout.shared.world);
+ const personal=Object.fromEntries(Object.entries(actor).filter(([k])=>!['version','minutes','speed','paused'].includes(k)));
+ layout.people[id]={id,identity:copy(profile.identity),visual:{kind:'cas',appearance:restoreResidentAppearance(profile.appearance)},actor:personal};
+ layout.linksByResident[id]={familyId,dwellingId:layout.activeDwellingId};
+ layout.runtimeClockByResident[id]=copy(layout.clock);
+ s.actionQueues.byResident[id]=[];s.actionQueues.blockedByResident[id]=[];
+ for(const [map,value] of [[s.careerSystem.byResident,null],[s.careerSystem.incidentHistory,[]],
+   [s.careerSystem.endedContracts,[]],[s.careerSystem.portableLeave,0],[s.careerSystem.professionalGoals.byResident,{}],
+   [s.recruitmentSystem.byResident,null],[s.recruitmentSystem.history,[]],[s.recruitmentSystem.cooldowns,{}]]){
+  assert(record(map)&&!own(map,id),'checkpoint-new-owner-collision');map[id]=value;
+ }
+ assert(registerPerson(s.socialGraph,id)&&setLifeStage(s.socialGraph,id,'adult'),'checkpoint-new-graph');
+ s.gardenRoutine.byResident[id]=restoreGardenRoutine(null,at,[id]).byResident[id];
+ s.poolAutoRoutine.byResident[id]=restorePoolAutoRoutine(null,at,[id]).byResident[id];
+ if(s.artMarket){
+  const blank=newArtMarket(at,[id]);
+  assert(blank&&!own(s.artMarket.byResident,id),'checkpoint-new-art');
+  s.artMarket.byResident[id]=blank.byResident[id];
+ }
+}
+/** Readmit a genuine v2/v3 dormant transport without re-creating its life.
+ * Transfer the canonical archive owner map and repartition existing kinship;
+ * never duplicate rows, replay employment, grant a new aspiration or erase
+ * the former family. Schema 1 needs its separate explicit upgrade. */
+function transferArchivedOwner(layout,id,profile,point){
+ const s=layout.shared,archive=restoreDormantLife(profile.lifeArchive,profile),at=layout.clock.minutes;
+ assert([1,2,3].includes(archive.schema),'checkpoint-archive-upgrade-required');
+ assert(archive.actor.minutes<=archive.evictedAt&&archive.evictedAt<=at&&
+   Math.floor(archive.actor.minutes/1440)===Math.floor(archive.evictedAt/1440),'checkpoint-archive-clock');
+ assert(s.socialGraph.persons.includes(id)&&!own(layout.people,id)&&!own(s.deletedCharacters?.byId,id),'checkpoint-archive-identity');
+ const old=archive.actor;
+ layout.people[id]={id,identity:copy(profile.identity),visual:{kind:'cas',appearance:copy(profile.appearance)},
+  actor:Object.fromEntries(Object.entries(old).filter(([k])=>!['version','minutes','speed','paused'].includes(k)))};
+ layout.runtimeClockByResident[id]=Object.fromEntries(['version','minutes','speed','paused'].map(k=>[k,old[k]]));
+ layout.linksByResident[id]={familyId:archive.membership.familyId,dwellingId:null};
+ const rows=copy(archive.rows);
+ // Schema 1 predates the archived pool routine row. Restore a native empty
+ // row only if no saved first-swim/recall/memory evidence contradicts it.
+ // An ambiguous prior swim remains locked rather than guessing a quota.
+ if(archive.schema===1){
+  assert(old.poolFirstSwimAt==null&&old.mind?.poolRecallAt==null&&
+    !old.mind?.memories?.some(m=>typeof m.id==='string'&&m.id.startsWith('pool.')),'checkpoint-archive-pool-evidence');
+  rows.poolRoutine=restorePoolAutoRoutine(null,archive.evictedAt,[id]).byResident[id];
+ }
+ if(archive.schema<3)Object.assign(rows,{recruitmentApplication:null,recruitmentHistory:[],recruitmentCooldowns:{}});
+ for(const key of ['gardenRoutine','poolRoutine','recurringTasks','aspiration'])assert(rows[key]!=null,'checkpoint-archive-missing-'+key);
+ const required={careerContract:null,careerHistory:[],careerLeave:0,careerIncidents:[],careerGoals:{},
+  recruitmentApplication:null,recruitmentHistory:[],recruitmentCooldowns:{}};
+ for(const [key,path] of dormantOwnerEntries(3)){
+  if(key==='biography'&&rows[key]!=null&&!own(s,'lifeBiography'))s.lifeBiography={schema:1,byResident:{},household:{}};
+  if(key==='aspiration'&&!own(s,'lifeAspirations'))s.lifeAspirations={schema:1,byResident:{}};
+  const map=path.reduce((v,k)=>v?.[k],s);
+  assert(!own(map,id),'checkpoint-archive-duplicate-'+key);
+  const value=rows[key]??(own(required,key)?required[key]:null);
+  if(value!==null||own(required,key)){
+   assert(record(map),'checkpoint-archive-missing-store-'+key);
+   map[id]=copy(value);
+  }else if(key==='artMarket'&&s.artMarket){
+   const blank=newArtMarket(at,[id]);assert(blank,'checkpoint-archive-art');
+   s.artMarket.byResident[id]=blank.byResident[id];
+  }
+ }
+ // The same edge may not be stored in both owner partitions. Move only
+ // newly canonical edges; all other historical endpoints remain intact.
+ const edges=[...layout.kinship,...(s.dormantKinship?.edges??[])];
+ layout.kinship=edges.filter(e=>own(layout.people,e.fromId)&&own(layout.people,e.toId));
+ const dormant=edges.filter(e=>!own(layout.people,e.fromId)||!own(layout.people,e.toId));
+ if(dormant.length)s.dormantKinship={schema:1,edges:dormant};
+ else delete s.dormantKinship;
+ resumeSavedPerson(layout,id,point);
+}
+export function prepareIndependentProfileCommand(root,command){
+ if(command?.type==='delete-former')return prepareIndependentFormerDeletion(root,command);
+ if(!isIndependentIntegratedHousehold(root)||!record(command)||!['create','admit','delete-draft'].includes(command.type))return fail('invalid-profile-command');
+ try{
+  const base=prepareIndependentCheckpointWrite(root);
+  if(!base.ok)return base;
+  const layout=snapshotIndependentHousehold(root),s=layout.shared,ownerView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
+  let id=command.id,next,choice=null;
+  if(command.type==='create'){
+   const allocated=allocateIndependentProfile(layout,command.draft);
+   if(!allocated.ok)return allocated;
+   id=allocated.id;layout.nextResidentSerial=allocated.nextResidentSerial;s.characterLibrary=allocated.library;
+   next=restoreNativeCheckpoint(layout);
+  }else{
+   const lib=restoreCharacterLibrary(s.characterLibrary,ownerView),profile=lib.profilesById[id];
+   if(!own(lib.profilesById,id))return fail('unknown-profile');
+   const archived=own(profile,'lifeArchive');
+   if(command.type==='delete-draft'){
+    if(archived)return fail('archived-life-requires-lifecycle');
+    if(command.confirmed!==true)return fail('confirmation-required');
+    if(s.socialGraph.persons.includes(id))return fail('identity-history-collision');
+    delete lib.profilesById[id];normalizeLibrarySchema(lib);
+    s.characterLibrary=lib;next=restoreNativeCheckpoint(layout);
+   }else{
+    const index=createDetachedHouseholdIndex(layout);
+    if(index.activeIds.length>=4)return fail('house-full');
+    if(own(s.deletedCharacters?.byId,id)||(!archived&&s.socialGraph.persons.includes(id)))return fail('identity-history-collision');
+    if(!archived&&(s.socialGraph.persons.length>=MAX_PEOPLE||Object.keys(s.socialGraph.pairs).length>=MAX_PAIRS))return fail('history-capacity');
+    if(!qualifiedRuntimeAppearance(profile.appearance))return fail('unsupported-appearance');
+    const point=findResidentAdmissionPoint(root,id);
+    if(!point)return fail('no-safe-start');
+    // Keep the existing admission policy (join selected resident's family),
+    // not the historical Alex slot.
+    const familyId=layout.linksByResident[layout.selectedId].familyId;
+    if(archived)transferArchivedOwner(layout,id,profile,point);
+    else{initializeNewOwner(layout,id,profile,point,familyId);choice=profile.aspirationId;}
+    delete lib.profilesById[id];normalizeLibrarySchema(lib);s.characterLibrary=lib;
+    next=restoreNativeCheckpoint(layout,id,choice);
+   }
+  }
+  for(const who of Object.keys(root.people)){
+   nativeEqual(root.people[who],next.people[who],'profile-existing-owner');
+   nativeEqual(root.linksByResident[who],next.linksByResident[who],'profile-existing-membership');
+  }
+  for(const key of ['world','shop','financialHistory','kitchen'])nativeEqual(root[key],next[key],'profile-'+key);
+  const directory=createPopulationDirectory(next);
+  assert(command.type==='create'?directory.get(id)?.status==='unassigned':command.type==='admit'?directory.get(id)?.status==='resident':!directory.get(id),'checkpoint-profile-result');
+  const lineage=checkpointLineage.get(root);
+  if(lineage)checkpointLineage.set(next,lineage);
+  const proposal=prepareIndependentCheckpointWrite(next);
+  if(!proposal.ok)return proposal;
+  const prepared=Object.freeze({ok:true,id,type:command.type,proposal});
+  residenceProposals.set(prepared,{root,base:base.bytes,next,lineage});
+  return prepared;
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'profile-unqualified');}
+}
+
+/** Irreversible CAS former-owner deletion. No deletion of a resident or of
+ * the protected original identities. Preserve the existing historical
+ * tombstone schema and canonical graph/kinship/shared receipts. */
+function prepareIndependentFormerDeletion(root,command){
+ if(!isIndependentIntegratedHousehold(root)||!record(command)||typeof command.id!=='string')return fail('invalid-profile-command');
+ if(command.confirmed!==true)return fail('confirmation-required');
+ const id=command.id;
+ if(id==='alex'||id==='mira')return fail('protected-original');
+ try{
+  const base=prepareIndependentCheckpointWrite(root);
+  if(!base.ok)return base;
+  const entry=createPopulationDirectory(root).get(id);
+  if(entry?.status==='resident')return fail('resident-must-move-out');
+  if(entry?.status!=='unhoused')return fail('not-archived-resident');
+  const layout=snapshotIndependentHousehold(root),s=layout.shared;
+  const owner=layout.people[id],archived=s.characterLibrary?.profilesById?.[id];
+  assert(Boolean(owner)!==Boolean(archived?.lifeArchive),'checkpoint-deletion-owner');
+  const references=v=>v===id||Boolean(v&&typeof v==='object'&&Object.values(v).some(references));
+  if([s.additionalSocial,s.socialAction,s.phoneCalls?.active,s.sportsSharedWatch?.active,
+    s.familyPlans?.plans,s.familyPlans?.mealTracks,s.actionQueues].some(references))
+   return fail('resident-busy');
+  if(owner&&(owner.actor.action||owner.actor.activitySession||s.careerSystem.byResident[id]?.currentShift||
+    s.artMarket?.byResident?.[id]?.active||s.recruitmentSystem?.byResident?.[id]?.phase==='interview_active'))
+   return fail('resident-busy');
+  const identity=copy(owner?owner.identity:archived.identity);
+  const oldView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
+  const lib=own(s,'characterLibrary')?restoreCharacterLibrary(s.characterLibrary,oldView):
+    {schema:1,nextResidentSerial:layout.nextResidentSerial,profilesById:{}};
+  const deleted=own(s,'deletedCharacters')?restoreDeletedCharacters(s.deletedCharacters,oldView,lib,layout.clock.minutes):{schema:1,byId:{}};
+  assert(!own(deleted.byId,id)&&s.socialGraph.persons.includes(id),'checkpoint-deletion-identity');
+  const retirement=retireRomanceForDeletion(s.socialGraph,id,layout.clock.minutes);
+  if(!retirement.ok)return retirement;
+  deleted.byId[id]={id,identity,familyId:entry.familyId,hasLived:true,deletedAt:layout.clock.minutes};
+  if(owner){
+   for(const [,path] of dormantOwnerEntries(3)){
+    const map=path.reduce((v,k)=>v?.[k],s);
+    if(own(map,id))delete map[id];
+   }
+   delete layout.people[id];delete layout.linksByResident[id];delete layout.runtimeClockByResident[id];
+  }else delete lib.profilesById[id];
+  if(s.lifeAspirations&&!Object.keys(s.lifeAspirations.byResident).length)delete s.lifeAspirations;
+  if(s.lifeBiography&&!Object.keys(s.lifeBiography.byResident).length&&!Object.keys(s.lifeBiography.household).length)delete s.lifeBiography;
+  // Repartition the same kinship edges. Never erase a historical relative.
+  const edges=[...layout.kinship,...(s.dormantKinship?.edges??[])];
+  layout.kinship=edges.filter(e=>own(layout.people,e.fromId)&&own(layout.people,e.toId));
+  const dormant=edges.filter(e=>!own(layout.people,e.fromId)||!own(layout.people,e.toId));
+  if(dormant.length)s.dormantKinship={schema:1,edges:dormant};else delete s.dormantKinship;
+  normalizeLibrarySchema(lib);
+  const view={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
+  s.characterLibrary=restoreCharacterLibrary(lib,view);
+  s.deletedCharacters=restoreDeletedCharacters(deleted,view,s.characterLibrary,layout.clock.minutes);
+  const next=restoreNativeCheckpoint(layout);
+  const dir=createPopulationDirectory(next);
+  assert(dir.get(id)?.status==='deleted'&&!savedResidentActor(next,id)&&!own(next.characterLibrary.profilesById,id),'checkpoint-deletion-result');
+  for(const who of Object.keys(next.people)){
+   nativeEqual(root.people[who],next.people[who],'deletion-other-owner');
+   nativeEqual(root.linksByResident[who],next.linksByResident[who],'deletion-other-membership');
+  }
+  for(const key of ['world','shop','financialHistory','kitchen','phoneCalls'])nativeEqual(root[key],next[key],'deletion-'+key);
+  const lineage=checkpointLineage.get(root);
+  if(lineage)checkpointLineage.set(next,lineage);
+  const proposal=prepareIndependentCheckpointWrite(next);
+  if(!proposal.ok)return proposal;
+  const prepared=Object.freeze({ok:true,id,type:command.type,proposal});
+  residenceProposals.set(prepared,{root,base:base.bytes,next,lineage});
+  return prepared;
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'deletion-unqualified');}
+}
+
+/** One durable candidate record binds the exact original v1 bytes to the
+ * actual native checkpoint. No independent marker/key can get ahead of the
+ * checkpoint, and a fresh page never guesses the source from current v1.
+ * Keep the original key byte-for-byte; quota failure cannot switch format.
+ * The browser must hold an exclusive Web Lock during the writable session;
+ * the injected storage contract itself cannot guarantee multi-tab CAS. */
+const STORAGE_KIND='mob-independent-bound-save';
+const boundBytes=(source,checkpoint)=>JSON.stringify({kind:STORAGE_KIND,schema:1,source,checkpoint});
+function decodeBoundSave(bytes){
+ if(typeof bytes!=='string'||bytes.length>LIMIT*2+1024)return null;
+ try{
+  const x=JSON.parse(bytes);
+  if(!exact(x,['kind','schema','source','checkpoint'])||x.kind!==STORAGE_KIND||x.schema!==1||
+    typeof x.source!=='string'||x.source.length>LIMIT||typeof x.checkpoint!=='string'||x.checkpoint.length>LIMIT||
+    boundBytes(x.source,x.checkpoint)!==bytes)return null;
+  return x;
+ }catch{return null;}
+}
+export function openIndependentStorageSession(storage,sourceKey,key,{allowPortableBackup=false}={}){
+ if(!validKeys(sourceKey,key))return {status:'locked',reason:'invalid-keys'};
+ try{
+  const source=storage.getItem(sourceKey);
+  let outer=storage.getItem(key),previous=null,root,locked=false;
+  if(typeof source!=='string'||source.length>LIMIT)return {status:'locked',reason:'missing-or-invalid-v1-source'};
+  if(outer!==null){
+   const bound=decodeBoundSave(outer);
+   if(!bound||bound.source!==source)return {status:'locked',reason:'bound-source-mismatch'};
+   previous=bound.checkpoint;
+  }
+  // Adapt ONLY the dedicated candidate key; never give checkpoint code
+  // a general storage writer or a way to mutate the original source.
+  const adapter={
+   getItem(k){
+    if(k===sourceKey)return storage.getItem(sourceKey);
+    if(k!==key)throw new Error('invalid storage key');
+    const bytes=storage.getItem(key);
+    if(bytes===null)return null;
+    const bound=decodeBoundSave(bytes);
+    if(!bound||bound.source!==source)throw new Error('bound source mismatch');
+    return bound.checkpoint;
+   },
+   setItem(k,checkpoint){
+    if(k!==key||storage.getItem(sourceKey)!==source||storage.getItem(key)!==outer)
+     throw new Error('stale bound save');
+    const bytes=boundBytes(source,checkpoint);
+    if(bytes.length>LIMIT*2+1024)throw new Error('bound save too large');
+    storage.setItem(key,bytes);
+   }
+  };
+  if(outer===null){
+   const prepared=prepareIndependentCheckpointMigration(source);
+   if(!prepared.ok)return {status:'locked',reason:prepared.reason};
+   root=prepared.root;
+  }else{
+   const loaded=readIndependentCheckpoint(adapter,sourceKey,key,source);
+   if(loaded.status!=='valid')return {status:'locked',reason:loaded.reason??'missing-checkpoint'};
+   root=loaded.root;
+  }
+  const verify=()=>{
+   if(locked)return false;
+   try{if(storage.getItem(sourceKey)===source&&storage.getItem(key)===outer)return true;}catch{}
+   locked=true;return false;
+  };
+  const failed=result=>{verify();return result;};
+  const accept=(bytes)=>{
+   const expected=boundBytes(source,bytes);
+   try{
+    if(storage.getItem(sourceKey)!==source||storage.getItem(key)!==expected){locked=true;return false;}
+   }catch{locked=true;return false;}
+   outer=expected;previous=bytes;return true;
+  };
+  if(!verify())return {status:'locked',reason:'stale-bound-save'};
+  const backupPreviews=new WeakMap();
+  function replaceCheckpoint(candidate){
+   if(!verify()||previous===null)return fail('stale-bound-save');
+   checkpointLineage.set(candidate,checkpointLineage.get(root));
+   const proposal=prepareIndependentCheckpointWrite(candidate);
+   if(!proposal.ok)return proposal;
+   const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+   if(!saved.ok)return failed(saved);
+   if(!accept(saved.bytes))return fail('bound-readback');
+   checkpointLineage.delete(root);root=candidate;
+   return {ok:true};
+  }
+  const session={
+   status:'ready',get root(){return root;},get initial(){return previous===null;},verify,
+   lock(){locked=true;},
+   write(expectedRoot=root){
+    if(expectedRoot!==root||!verify())return fail('stale-bound-save');
+    const proposal=prepareIndependentCheckpointWrite(root);
+    if(!proposal.ok)return proposal;
+    const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+    if(!saved.ok)return failed(saved);
+    return accept(saved.bytes)?saved:fail('bound-readback');
+   },
+   residence(command){
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    const archived=command?.type==='readmit'&&root.characterLibrary?.profilesById?.[command.id]?.lifeArchive;
+    const prepared=archived?prepareIndependentProfileCommand(root,{type:'admit',id:command.id}):prepareIndependentResidenceCommand(root,command);
+    if(!prepared.ok)return prepared;
+    const saved=commitIndependentResidenceCommand(root,prepared,adapter,sourceKey,key);
+    if(!saved.ok)return failed(saved);
+    if(!accept(saved.bytes))return fail('bound-readback');
+    root=saved.root;return saved;
+   },
+   profile(command){
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    const prepared=prepareIndependentProfileCommand(root,command);
+    if(!prepared.ok)return prepared;
+    const saved=commitIndependentResidenceCommand(root,prepared,adapter,sourceKey,key);
+    if(!saved.ok)return failed(saved);
+    if(!accept(saved.bytes))return fail('bound-readback');
+    root=saved.root;return saved;
+   },
+   // Editors already return a detached whole-root preview. Accept only the
+   // exact world/wallet/ledger edit; do not make a shallow clone a branded
+   // actor or allow a legacy transport to discard independent identities.
+   writeSharedEdit(expectedRoot,next){
+    if(expectedRoot!==root||!verify()||!record(next)||previous===null)return fail('stale-bound-save');
+    try{
+     const allowed=['world','shop','financialHistory'];
+     assert(exact(next,Object.keys(root)),'checkpoint-edit-root-shape');
+     for(const k of Object.keys(root))if(!allowed.includes(k))nativeEqual(root[k],next[k],'edit-'+k);
+     const layout=snapshotIndependentHousehold(root);
+     for(const k of allowed)layout.shared[k]=copy(next[k]);
+     const candidate=restoreNativeCheckpoint(layout);
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return fail('bound-readback');
+     for(const k of allowed)root[k]=next[k];
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return saved;
+    }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-edit-unqualified');}
+   },
+   previewBound(text){
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    const bound=decodeBoundSave(text);
+    let candidate,checkpoint;
+    if(bound){
+     if(!allowPortableBackup&&bound.source!==source)return fail('bound-source-mismatch');
+     // A portable backup has a distinct original lineage, not permission
+     // to replace this device's preserved source. Validate both and bind
+     // only its canonical checkpoint on explicit restore confirmation.
+     try{if(!inspectV1Save(JSON.parse(bound.source)).ok)return fail('invalid-backup-source');}
+     catch{return fail('invalid-backup-source');}
+     const checked=restoreIndependentCheckpointBytes(bound.checkpoint);
+     if(!checked.ok)return checked;
+     candidate=checked.root;checkpoint=bound.checkpoint;
+    }else{
+     if(!allowPortableBackup)return fail('bound-source-mismatch');
+     const migrated=prepareIndependentCheckpointMigration(text);
+     if(!migrated.ok)return migrated;
+     candidate=migrated.root;checkpoint=migrated.proposal.bytes;
+    }
+    const roundtrip=prepareIndependentCheckpointWrite(candidate);
+    if(!roundtrip.ok||!equal(JSON.parse(roundtrip.bytes),JSON.parse(checkpoint)))return fail('checkpoint-backup-lossy');
+    const summary=Object.freeze({residents:createPopulationDirectory(candidate).getDwellingResidents(candidate.activeDwellingId).length,minutes:candidate.minutes,
+     credits:candidate.shop?.credits??null,items:candidate.world?.furniture?.instances?.length??null,queued:Object.values(candidate.actionQueues.byResident).reduce((n,v)=>n+v.length,0)});
+    const preview=Object.freeze({ok:true,summary});backupPreviews.set(preview,candidate);return preview;
+   },
+   restoreBound(preview){
+    const candidate=backupPreviews.get(preview);
+    if(!candidate)return fail('not-validated');
+    const result=replaceCheckpoint(candidate);
+    if(result.ok)backupPreviews.delete(preview);
+    return result;
+   },
+   reset({confirmed=false}={}){
+    if(confirmed!==true)return fail('confirmation-required');
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    try{
+     const fresh=newHousehold();setHouseholdAutonomy(fresh,root.autonomy.enabled);
+     const prepared=prepareIndependentCheckpointMigration(JSON.stringify(loadHousehold(copy(fresh))));
+     return prepared.ok?replaceCheckpoint(prepared.root):prepared;
+    }catch{return fail('checkpoint-reset-unqualified');}
+   },
+   exportBound(){
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    return {ok:true,text:outer};
+   }
+  };
+  return Object.freeze(session);
+ }catch{return {status:'locked',reason:'unreadable-bound-save'};}
+}

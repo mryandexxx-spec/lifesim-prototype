@@ -7,12 +7,13 @@ import {holidayDefinitions,expandHolidays,saveHoliday,removeHoliday,isCalendarDa
 import {calendarCareerShifts,clockLabel} from './career-job-board.js';
 import {sportsCalendarEvents} from './sports-calendar.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {residentHistoryIdentity} from './resident-history-ids.js';
 import {calendarProjection,calendarDaySegments,calendarProjectionConflicts} from './calendar-projection.js';
 import {renderFamilyPhone} from './family-plans-ui.js';
 const sourceLabels={personal:'Личное событие',holiday:'Праздник',career:'Работа',sports:'Матч','family-plan':'Совместный план',biography:'Биография',anniversary:'Годовщина',tradition:'Традиция'};
 const statusLabels={proposed:'Ждёт согласия',agreed:'Согласован',running:'Идёт',fulfilled:'Состоялся',partial:'Частично состоялся',cancelled:'Отменён',expired:'Не состоялся',fact:'Факт жизни',commemoration:'Памятная дата',leave:'Отпуск / отгул'};
 function calendarResidentName(root,id){
-  return id==='alex'?'Алекс':id==='mira'?'Мира':root.population?.residentsById?.[id]?.identity?.firstName||id;
+  return residentHistoryIdentity(root,id)?.firstName||id;
 }
 const participantValue=ids=>[...ids].sort().join(',')==='alex,mira'?'both':[...ids].sort().join(',');
 function participantOptions(root,select,chosen){
@@ -220,7 +221,7 @@ export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,
    upcoming.append(row(x.title,showDate(day)+' · '+(x.allDay?'весь день':time(Math.max(0,x.start)%1440))+(statusLabels[x.status]?' · '+statusLabels[x.status]:''),()=>{selected=day;cache='';render();},x.source==='holiday'));}
   if(!future.length)upcoming.textContent='На ближайший месяц событий нет.';
   const holidaysList=el('lc-holidays');holidaysList.replaceChildren();
-  for(const h of holidayDefinitions(c))
+  for(const h of holidayDefinitions(c,residentIdsForSimulation(getRoot())))
     holidaysList.append(row(h.title,pad(h.day)+'.'+pad(h.month)+' · '+(h.enabled?'включён':'выключен')+
       (h.dayOffWork?' · нерабочий':''),()=>showHoliday(h),true));
   wrap.querySelectorAll('[data-weekend]').forEach(box=>{
@@ -229,7 +230,8 @@ export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,
    el('lc-anchor').disabled=Boolean(c.events?.length||c.holidays?.length||c.reminderReceipts?.length);
  }
  function showFamily(id=null,startNew=id===null){
-  const root=getRoot(),who=getActiveResident()||'alex';
+  const root=getRoot(),who=residentIdsForSimulation(root).includes(getActiveResident())?getActiveResident():residentIdsForSimulation(root)[0];
+  if(!who)return;
   browse.hidden=true;eventForm.hidden=true;holidayForm.hidden=true;familyDetail.hidden=false;
   const body=el('lc-family-body');
   renderFamilyPhone({body,root,who,getCurrent:getRoot,save:saveFamily,notify,refresh:()=>{cache='';showFamily(id,false);},
@@ -345,13 +347,13 @@ export function createCalendarUI({host,getRoot,setCalendar,saveFamily=()=>false,
    const f=n=>field(holidayForm,n);
    commit(saveHoliday(getRoot().calendar,{id:holidayEditing?.id,title:f('title').value,
     month:Number(f('month').value),day:Number(f('day').value),enabled:f('enabled').checked,
-    dayOffWork:f('dayOffWork').checked}));
+    dayOffWork:f('dayOffWork').checked},residentIdsForSimulation(getRoot())));
    back();render();notify('Праздник сохранён');
   }catch(err){el('lc-holiday-error').textContent=err.message;el('lc-holiday-error').hidden=false;}
  });
  el('lc-holiday-delete').addEventListener('click',()=>{
   if(!holidayEditing||!window.confirm('Удалить праздник? Встроенный праздник выключится.'))return;
-  commit(removeHoliday(getRoot().calendar,holidayEditing.id));back();render();notify('Праздник изменён');
+  commit(removeHoliday(getRoot().calendar,holidayEditing.id,residentIdsForSimulation(getRoot())));back();render();notify('Праздник изменён');
  });
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!wrap.hidden){e.preventDefault();close();}});
  window.visualViewport?.addEventListener('resize',syncViewport);

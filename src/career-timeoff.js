@@ -52,7 +52,7 @@ export function upcomingCareerTimeOff(root,residentId,limit=7){
   const startDay=Math.max(0,Math.floor(root.minutes/DAY)),out=[];
   for(let day=startDay;day<=startDay+20&&out.length<Math.max(1,Math.min(20,limit));day++){
     const shift=plannedCareerShift(root.calendar,contract,day);
-    if(!shift||shift.start<=root.minutes||
+    if(!shift||shift.start<=root.minutes||shift.start<(contract.residenceResumedAt??0)||
       root.careerSystem.settlementIds?.includes(shift.id)||
       contract.lastShift?.id===shift.id)continue;
     out.push({shift,booking:careerTimeOffForShift(contract,shift.id)});
@@ -136,4 +136,29 @@ export function claimPortableCareerLeave(root,residentId){
   timeOff.balance+=count;
   root.careerSystem.portableLeave[residentId]-=count;
   return {ok:true,count};
+}
+
+/** A paused former resident did not attend work or consume reserved leave.
+ * Reconcile only unexecuted bookings that have already started. Do not call
+ * payroll/discipline, invent receipts or change the employment identity.
+ * Return paid days to balance then the existing portable reserve.
+ */
+export function reconcileDormantCareerLeave(contract,portableLeave,now,financialHistory){
+ if(!contract||contract.currentShift||!Number.isFinite(now)||now<contract.hiredAt||
+   !Number.isSafeInteger(portableLeave)||portableLeave<0||portableLeave>64||
+   !contract.timeOff||!Array.isArray(contract.timeOff.bookings))return {ok:false,reason:'invalid-career-archive'};
+ const next=JSON.parse(JSON.stringify(contract));let reserve=portableLeave;
+ const retained=[];
+ for(const booking of next.timeOff.bookings){
+  if(booking.settled||booking.start>=now){retained.push(booking);continue;}
+  if(booking.paidAmount!==0||financialHistory?.entries?.some(e=>e.id==='paid-leave:'+booking.id))
+    return {ok:false,reason:'leave-receipt-conflict'};
+  if(booking.type==='paid'){
+   if(next.timeOff.balance<PAID_LEAVE_CAP)next.timeOff.balance++;
+   else if(reserve<64)reserve++;
+   else return {ok:false,reason:'leave-reserve-full'};
+  }
+ }
+ next.timeOff.bookings=retained;next.residenceResumedAt=now;
+ return {ok:true,contract:next,portableLeave:reserve};
 }

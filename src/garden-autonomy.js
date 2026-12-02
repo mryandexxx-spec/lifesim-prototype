@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,admittedResidentIds,savedResidentActor} from './resident-registry.js';
 /** LOT-C2a: one bounded, deterministic autonomous gardening opportunity policy.
  * The existing household/scene action engine remains the ONLY garden executor.
  * Never uses wall-clock time, DOM, PlayCanvas or Math.random.
@@ -21,7 +22,7 @@ const MAX_MINUTES=10000000;
 const validTime=(x,now)=>Number.isFinite(x)&&x>=0&&x<=now&&x<=MAX_MINUTES;
 const integer=(x,min,max)=>Number.isInteger(x)&&x>=min&&x<=max?x:null;
 const actor=gardenResident;
-const residentIds=root=>[...new Set([...IDS,...gardenHouseholdActors(root).map(([id])=>id)])];
+const residentIds=root=>gardenHouseholdActors(root).map(([id])=>id);
 const day=minutes=>Math.floor(minutes/1440);
 const validAt=(x,now)=>validTime(x,now)?x:null;
 const blankResident=now=>({lastSlot:-1,nextAt:now,lastAutoAt:null,count:0});
@@ -34,7 +35,8 @@ export function restoreGardenRoutine(raw,now=480,ids=IDS){
   const safe=raw?.schema===1&&typeof raw==='object'&&!Array.isArray(raw);
   const sameDay=safe&&raw.dayIndex===dayIndex;
   const byResident={};
-  for(const id of [...new Set([...IDS,...ids.filter(id=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id))])]){
+  // The omitted argument retains legacy v1 defaults. Explicit scope is authoritative.
+  for(const id of [...new Set(ids.filter(id=>IDS.includes(id)||typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)))]){
     const r=safe?raw.byResident?.[id]:null;
     const item=blankResident(time);
     if(r&&typeof r==='object'&&!Array.isArray(r)){
@@ -52,11 +54,23 @@ export function restoreGardenRoutine(raw,now=480,ids=IDS){
     lastHouseholdAt:safe?validAt(raw.lastHouseholdAt,time):null,byResident};
 }
 
+/** Preserve frozen off-lot counters at the owner's clock. The local day's
+ * shared quota is still reset by the original native restore function. */
+export function restoreGardenRoutineForHousehold(root,raw){
+  const ids=residentIds(root),result=restoreGardenRoutine(raw,root.minutes,ids);
+  if(isIndependentSoloHousehold(root)&&raw?.schema===1)for(const id of admittedResidentIds(root)){
+    if(ids.includes(id)||!Object.hasOwn(raw.byResident||{},id))continue;
+    const at=savedResidentActor(root,id)?.minutes;
+    if(!validTime(at,root.minutes))throw new TypeError('Invalid inactive garden clock');
+    result.byResident[id]=restoreGardenRoutine({...raw,dayIndex:day(at)},at,[id]).byResident[id];
+  }
+  return result;
+}
 function routineFor(root){
   const current=root.gardenRoutine;
-  const ids=residentIds(root);
-  if(!current||current.schema!==1||current.dayIndex!==day(root.minutes)||ids.some(id=>!current.byResident?.[id])||Object.keys(current.byResident||{}).some(id=>!ids.includes(id)))
-    root.gardenRoutine=restoreGardenRoutine(current,root.minutes,ids);
+  const ids=residentIds(root),known=isIndependentSoloHousehold(root)?admittedResidentIds(root):ids;
+  if(!current||current.schema!==1||current.dayIndex!==day(root.minutes)||ids.some(id=>!current.byResident?.[id])||Object.keys(current.byResident||{}).some(id=>!known.includes(id)))
+    root.gardenRoutine=restoreGardenRoutineForHousehold(root,current);
   return root.gardenRoutine;
 }
 
@@ -108,6 +122,7 @@ export function gardenAutoDraw(residentId,slot,instanceId){
 }
 
 export function autonomousGardenQuota(root,id){
+  if(!actor(root,id))return false;
   const r=routineFor(root),a=r.byResident[id],now=root.minutes,P=GARDEN_AUTO_POLICY;
   return Boolean(a)&&a.count<P.perResidentDaily&&
     r.householdCount<P.householdDaily&&

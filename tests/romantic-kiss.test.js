@@ -137,7 +137,7 @@ test('R1b GLB necks and deployed Safari imports exist, QA shortcut is retired',(
   }
   const game=read('../src/game.js'),ci=read('../.github/workflows/pages.yml');
   assert.doesNotMatch(game,/hugQAMode|hug-qa-controls|createHugQAHousehold/);
-  assert.ok(game.includes('kissPairTarget(game.position,game.otherSim.position'));
+  assert.ok(game.includes('kissPairTarget(alexPosition,miraPosition'));
   assert.ok(game.includes("physicalFor('mira').frame:kissMiraFrame"));
   assert.ok(game.includes("physicalFor('alex').frame:kissAlexFrame"));
   assert.ok(read('../src/meshy-visual.js').includes('createMeshyKissController'));

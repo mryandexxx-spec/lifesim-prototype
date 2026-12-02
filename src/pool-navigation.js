@@ -1,3 +1,4 @@
+import {activeResidentActor,activeResidentEntries} from './resident-registry.js';
 /** LOT-D2a: pure, bounded aquatic navigation and admission planning.
  * Land A* is intentionally never reused *inside* water. No PlayCanvas,
  * clocks, character models, saved cache or rewards belong in this module.
@@ -201,13 +202,8 @@ export function planPoolRecovery(world,poolId,fromCell){
 /** Only transient active swimmers occupy slots/anchors; no saved parallel
  * occupancy table is introduced. Queue command sequence retains FIFO order.
  */
-export function poolHouseholdActors(root){
-  const dwelling=root?.population?.linksByResident?.alex?.dwellingId;
-  return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
-    .filter(([id,e])=>/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&e?.id===id&&e.actor&&dwelling&&root.population.linksByResident?.[id]?.dwellingId===dwelling)
-    .map(([id,e])=>[id,e.actor])].filter(([,a])=>a?.position);
-}
-export function poolResident(root,id){return poolHouseholdActors(root).find(([key])=>key===id)?.[1];}
+export function poolHouseholdActors(root){return activeResidentEntries(root).filter(([,actor])=>actor.position);}
+export function poolResident(root,id){const actor=activeResidentActor(root,id);return actor?.position?actor:undefined;}
 export function planPoolAdmission(root,residentId,poolId,{jump=false,fixtureId=null}={}){
   if(!root?.world)return null;
   const actor=poolResident(root,residentId);
