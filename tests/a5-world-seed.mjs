@@ -12,6 +12,7 @@ import {d2Seed} from './lp-03-d2-fixture.mjs';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
 import {BED_SLOTS} from '../src/bed-layout.js';
+import {buyMarketItem} from '../src/furniture-shop.js';
 import {furniturePoint} from '../src/furniture-transform.js';
 import {musicListeningSpots} from '../src/music-listening.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS} from '../src/painting.js';
@@ -182,6 +183,25 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   const entry=loadHousehold(copy(care.bedPair));
   for(const id of [dancer,speaker]){const actor=getActor(entry,id);actor.action.elapsed=4.2;check(a5WorldMotion(entry,id,actor)?.care?.progress>.71,'native mid-recline fixture');}
   care.bedEntry=copy(entry);
+  // Native purchase/placement on the existing rotated-bed test layout.
+  const canopy=loadHousehold(copy(world));
+  const residents=residentIdsForSimulation(canopy).map((id,i)=>{
+   const actor=getActor(canopy,id);actor.position={x:i%2?3.4:-3.4,z:i<2?3.5:-3.5};
+   if(actor.autonomy)actor.autonomy.enabled=false;return {...actor.position};
+  });
+  const bought=buyMarketItem({...canopy.world.furniture,instances:[]},canopy.shop,'bed.canopy',{x:0,z:0,yaw:90},{residents});
+  check(bought.ok,'native canopy purchase '+bought.reason);canopy.world.furniture=bought.world;canopy.shop=bought.shop;
+  for(const id of [dancer,speaker]){
+   const actor=getActor(canopy,id);actor.needs.energy=15;
+   check(enqueueAction(canopy.actionQueues,id,{type:'object',actionId:'bed',targetInstanceId:bought.instanceId}),'canopy queue');
+   tickHousehold(canopy,.1);check(actor.action?.id==='bed'&&actor.action.targetInstanceId===bought.instanceId,'canopy reservation');
+   const goal=furniturePoint(canopy.world,'bed',BED_SLOTS[actor.action.bedSlot].approach,bought.instanceId);check(goal,'canopy approach');actor.position={x:goal.x,z:goal.z};
+   for(let i=0;i<150;i++){tickHousehold(canopy,.1);if(actor.action?.phase==='using'&&actor.action.elapsed>=5.2)break;}
+   check(actor.action?.phase==='using','canopy native care');
+  }
+  check(getActor(canopy,dancer).action.bedSlot!==getActor(canopy,speaker).action.bedSlot,'canopy distinct slots');
+  for(const id of [dancer,speaker])getActor(canopy,id).action.elapsed=4.2;
+  care.canopyEntry=copy(canopy);
   const finalStages={};
   x=fixture();a=getActor(x,dancer);
   check(enableArtMarketPilot(x),'art market fixture');

@@ -441,6 +441,9 @@ async def main():
     ids=[m['dancer'],m['speaker']]
     await page.wait_for_function("(ids)=>ids.every(id=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.paused&&t?.clip==='Mixamo_Lying_Down'&&t.weight>0&&t.progress>.71&&t.progress<.99})",arg=ids,timeout=15000)
     entry=await page.evaluate("(ids)=>ids.map(id=>__A5World.careFrame(id))",ids)
+    platform=entry[0]['input']['care']['targetId']
+    await page.wait_for_function("(id)=>{const f=__A5World.bedBeddingFit(id);return f?.visible&&f.sku==='bed.platform'&&f.changed===396}",arg=platform,timeout=15000)
+    print('CAS_BED_BEDDING_PLATFORM '+json.dumps(await page.evaluate('(id)=>__A5World.bedBeddingFit(id)',platform)),flush=True)
     for f in entry:
      t=f['rig']['special']['transition'];assert 0<=t['supportLift']<=.045 and 80<t['sourceFrame']<125 and f['rig']['visible'] and not f['rig']['fallback'],f
     print('CAS_SLEEP_TRANSITION_ENTRY '+json.dumps([f['rig']['special']['transition'] for f in entry]),flush=True)
@@ -488,6 +491,20 @@ async def main():
     await page.wait_for_function("(x)=>{const a=__A5World.bedQuilt(x.bed,x.slot),b=__A5World.sleepQuilt(x.other);return a&&!a.active&&b?.active}",arg={'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']},timeout=15000)
     print('CAS_SLEEP_QUILT_PAIR_CANCEL '+json.dumps(await page.evaluate("(x)=>({cancelled:__A5World.bedQuilt(x.bed,x.slot),sleeping:__A5World.sleepQuilt(x.other)})",{'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']})),flush=True)
     await page.screenshot(path=str(out/'world-motion-sleep-pair-cancel.png'))
+    await ctx.close()
+    # Real purchased canopy at 90 degrees, same native slot and care pipeline.
+    canopy=next(i for i in m['care']['canopyEntry']['world']['furniture']['instances'] if i['itemDefinitionId']=='bed.canopy')
+    assert canopy['yaw']==90 and canopy['instanceId'].startswith('shop-bed-'),canopy
+    ctx,page=await fresh(m['care']['canopyEntry']);await rows(page,2)
+    await page.wait_for_function("(id)=>{const f=__A5World.bedBeddingFit(id);return f?.visible&&f.sku==='bed.canopy'&&f.changed===1027}",arg=canopy['instanceId'],timeout=15000)
+    await page.wait_for_function("(ids)=>ids.every(id=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.paused&&t?.clip==='Mixamo_Lying_Down'&&t.weight>0})",arg=[m['dancer'],m['speaker']],timeout=15000)
+    print('CAS_BED_BEDDING_CANOPY '+json.dumps(await page.evaluate('(id)=>__A5World.bedBeddingFit(id)',canopy['instanceId'])),flush=True)
+    await page.screenshot(path=str(out/'world-motion-bed-canopy-entry.png'))
+    await page.locator('#pause-btn').tap()
+    covered=await both_sleep()
+    assert all(q['quilt']['targetId']==canopy['instanceId'] for q in covered),covered
+    print('CAS_BED_CANOPY_SLEEP '+json.dumps(covered),flush=True)
+    await page.screenshot(path=str(out/'world-motion-bed-canopy-sleep.png'))
     await ctx.close()
     completed.append('care');print('CAS_PHASE_PASS care',round(time.monotonic()-stage_started,2),flush=True)
    if scope in ('all','final'):

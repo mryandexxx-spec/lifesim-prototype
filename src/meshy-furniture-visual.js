@@ -6,6 +6,11 @@
  * procedural version instead of leaving a missing or invisible object.
  */
 import {meshyFurnitureFit,meshyFurnitureUrl} from './meshy-furniture-policy.js';
+import {BED_BEDDING_PROVENANCE,fitBedBeddingMesh} from './bed-bedding-fit.mjs';
+
+// Move the procedural folded cover to a drape on the existing foot rail.
+// This keeps the fold below the .48m contact plane, not on the feet.
+export const CAS_FOLDED_BEDDING=Object.freeze({y:.36,z:1.20,height:.18,depth:.08,trimY:.4525,trimZ:1.20});
 
 // Bed-local, per-slot height field. Conservative bone-radius proxies are
 // presentation only, not a physical cloth solver or a skin-geometry proof.
@@ -65,7 +70,15 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
   // the foot hem is fixed, the sides drape to mattress height, and only the
   // occupied half unfolds. No changes to the bed or the skin GLB buffers.
   let coverMesh=null,coverMaterial=null;
-  const casCovers=new WeakMap();
+  const casCovers=new WeakMap(),beddingFits=new WeakMap();
+  async function fitBedding(sku,entity){
+    if(!Object.hasOwn(BED_BEDDING_PROVENANCE,sku))return null;
+    const meshes=[...new Set(entity.findComponents('render').flatMap(c=>c.meshInstances.map(mi=>mi.mesh)))];
+    if(meshes.length!==1)throw Error('Unexpected bed mesh count '+sku);
+    const mesh=meshes[0];
+    if(!beddingFits.has(mesh))beddingFits.set(mesh,fitBedBeddingMesh(sku,mesh));
+    return beddingFits.get(mesh);
+  }
   function quiltMaterial(){
     if(!coverMaterial){
       coverMaterial=new pc.StandardMaterial();
@@ -166,11 +179,15 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
       c.enabled&&!/^(shower mosaic |toilet privacy |fridge portion on shelf|F4E |C3 |F4G |H5 |R5b )/.test(c.entity?.name||''));
     const record={sku,fallback,visual:null,legacy:false};
     instances.set(node,record);
-    load(sku).then(asset=>{
+    load(sku).then(async asset=>{
       // ClearShopPreview destroys temporary roots while downloads are pending.
       if(!node.parent||instances.get(node)!==record)return;
       const renderEntity=asset.resource.instantiateRenderEntity();
       if(!renderEntity)throw Error('Empty GLB '+sku);
+      if(Object.hasOwn(BED_BEDDING_PROVENANCE,sku)){
+        try{record.bedding=await fitBedding(sku,renderEntity);}catch(error){renderEntity.destroy();throw error;}
+        if(!node.parent||instances.get(node)!==record){renderEntity.destroy();return;}
+      }
       const pivot=new pc.Entity('Meshy furniture '+sku);
       pivot.setLocalPosition(fit.offset.x,fit.offset.y,fit.offset.z);
       pivot.setLocalEulerAngles(fit.rotationX,fit.rotationY,0);
@@ -218,6 +235,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
   }
   return Object.freeze({
     attach,useProcedural,setBedCover,setCasBedCover,casBedCoverStatus,
+    bedBeddingFitStatus(node){const r=node&&instances.get(node);return r?.bedding?{...r.bedding,visible:!!r.visual?.enabled}:null;},
     setFixtureMotion(node,amount){
       const r=instances.get(node);
       if(!r?.part||r.amount===amount)return;
