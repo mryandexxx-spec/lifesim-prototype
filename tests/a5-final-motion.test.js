@@ -66,7 +66,10 @@ test('CAS locomotion diagnostic is QA-scoped and samples the actual render input
  assert.ok(game.includes("const casFrameInputs=new URLSearchParams(location.search).get('furniture')==='qa'?new Map():null"));
  assert.ok(game.includes("if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World="));
  assert.ok(game.includes("locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);"));
- assert.ok(game.includes('casFrameInputs.set(id,{sequence:++casFrameSequence,dt,travel,position:dryPose?'));
+ assert.ok(game.includes('casFrameInputs.set(id,{sequence:++casFrameSequence,dt,paused,minutes:game.minutes,travel,position:dryPose?'));
+ assert.ok(game.includes('sleepSeconds:care.sleepSeconds??null'));
+ assert.ok(browser.includes('f.input.paused&&f.input.sequence>x.sequence&&f.input.minutes===__A5World.snapshot().minutes'));
+ assert.ok(browser.includes("held['input']['care']['sleepSeconds']==still['input']['care']['sleepSeconds']"));
  const start=stage.indexOf('  locomotionTrace(id){'),end=stage.indexOf('  distinctBones()',start);
  assert.ok(start>=0&&end>start);
  const reader=stage.slice(start,end);
