@@ -515,6 +515,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: qsk-04-pinned-asset-passport-pages
           path: artifacts/qsk-04/asset-passport.json
           if-no-files-found: warn
@@ -524,6 +525,7 @@ jobs:
         run: python3 scripts/ci-cd-r1-c-rehearsal.py --passport
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: ci-cd-release-site-passport
           path: artifacts/ci-cd-r1-c/site-passport.json
           if-no-files-found: error
@@ -532,6 +534,7 @@ jobs:
         run: test "$(du -sb site | cut -f1)" -le 1000000000
       - uses: actions/upload-pages-artifact@v4
         with:
+          retention-days: 1
           path: ./site
   validate-and-deploy:
     needs: validate-site

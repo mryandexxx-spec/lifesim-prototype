@@ -55,6 +55,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: ls14-reputation-webkit
           path: artifacts/ls14-reputation/
           if-no-files-found: warn
@@ -97,6 +98,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: ls10-calendar-webkit
           path: artifacts/ls10-calendar/
           if-no-files-found: warn
@@ -174,6 +176,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-create-${{ matrix.engine }}
           path: |
             artifacts/cas-create/
@@ -222,6 +225,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: lp02c-trait-picker
           path: artifacts/lp02c-picker/
           if-no-files-found: warn
@@ -285,6 +289,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: ci-lean-fault-replay
           path: lean-game-replay/artifacts/ci-lean-faults/
           if-no-files-found: warn
@@ -292,6 +297,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: ci-lean-lp03-replay
           path: lean-game-replay/artifacts/ci-boot/
           if-no-files-found: warn
@@ -377,6 +383,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: care-runtime-${{ matrix.engine }}-${{ matrix.width }}
           path: artifacts/care-browser/
           if-no-files-found: warn
@@ -426,6 +433,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: ls06-dialogue-webkit
           path: artifacts/ls06-dialogue/
           if-no-files-found: warn
@@ -474,6 +482,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-08-life-biography-ui
           path: artifacts/gc-08-biography/
           if-no-files-found: warn
@@ -540,6 +549,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-07-life-aspirations-${{ matrix.scope }}
           path: artifacts/gc-07-aspirations/
           if-no-files-found: warn
@@ -587,6 +597,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-06-recurring-tasks-ui
           path: artifacts/gc-06-tasks/
           if-no-files-found: warn
@@ -612,6 +623,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-05-skill-pacing
           path: artifacts/gc-05-skill-pacing/
           if-no-files-found: warn
@@ -638,6 +650,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-05-career-pacing
           path: artifacts/gc-05-career-pacing/
           if-no-files-found: warn
@@ -666,6 +679,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-03-adaptive-sleep
           path: artifacts/gc-03-adaptive/
           if-no-files-found: warn
@@ -691,6 +705,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-03-actual-autonomy
           path: artifacts/gc-03-autonomy/
           if-no-files-found: warn
@@ -738,6 +753,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-04-09-c4-ux
           path: artifacts/gc-04-09-c4/
           if-no-files-found: warn
@@ -769,6 +785,7 @@ jobs:
       - name: Archive exact staged site passport
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: r1d-${{ matrix.mode }}
           path: artifacts/ci-cd-r1-c/site-passport.json
           if-no-files-found: error
@@ -784,6 +801,7 @@ jobs:
         if: always() && (matrix.mode == 'cold' || matrix.mode == 'warm-1')
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 1 }}
           name: r1d-browser-${{ matrix.mode }}
           path: artifacts/ci-boot/
           if-no-files-found: warn
@@ -808,6 +826,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 90
           name: r1d-comparison
           path: benchmark/comparison.json
           if-no-files-found: warn
@@ -834,6 +853,7 @@ jobs:
       - name: Archive site file hash passport (not a deployable artifact)
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: ci-cd-r1-c-site-passport
           path: artifacts/ci-cd-r1-c/site-passport.json
           if-no-files-found: error
@@ -883,6 +903,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: ux3-06-touch-evidence
           path: artifacts/ux3-06/
           if-no-files-found: warn
@@ -932,6 +953,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: ux3-15-touch-evidence
           path: artifacts/ux3-15/
           if-no-files-found: warn
@@ -979,6 +1001,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-04-09-food-ui
           path: artifacts/gc-04-09-food-ui/
           if-no-files-found: warn
@@ -1030,6 +1053,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: pf-14-garden-evidence
           path: artifacts/pf-14/
           if-no-files-found: warn
@@ -1096,6 +1120,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: of-e-game-evidence
           path: |
             artifacts/of-e/
@@ -1149,6 +1174,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: of-d-game-evidence
           path: artifacts/of-d/
           if-no-files-found: warn
@@ -1196,6 +1222,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: of-c-game-evidence
           path: artifacts/of-c/
           if-no-files-found: warn
@@ -1245,6 +1272,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: of-b-game-evidence
           path: artifacts/of-b/
           if-no-files-found: warn
@@ -1305,6 +1333,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: of-a-game-evidence
           path: artifacts/of-a/
           if-no-files-found: warn
@@ -1487,6 +1516,7 @@ jobs:
         if: ${{ steps.phase.outputs.domain_phase == 'true' && always() && contains(fromJSON(steps.impact.outputs.r4_domains || '[]'), 'qsk_05') }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: qsk-05-original-joint-matrix-pr
           path: artifacts/qsk-05/original-rig-matrix.json
           if-no-files-found: error
@@ -1497,6 +1527,7 @@ jobs:
         if: ${{ steps.phase.outputs.domain_phase == 'true' && always() && contains(fromJSON(steps.impact.outputs.r4_domains || '[]'), 'qsk_04') }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: qsk-04-pinned-asset-passport-pr
           path: artifacts/qsk-04/asset-passport.json
           if-no-files-found: warn
@@ -1504,6 +1535,7 @@ jobs:
         if: ${{ always() && steps.impact.outputs.cas_soak == 'true' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: cas-01-8-node-pr
           path: artifacts/cas-01-8/node.json
           if-no-files-found: ignore
@@ -1514,6 +1546,7 @@ jobs:
         if: ${{ always() && steps.impact.outputs.cas_inventory == 'true' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: cas-00-source-inventory
           path: artifacts/cas-00/resident-dependency-inventory.json
           if-no-files-found: error
@@ -1560,6 +1593,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 1 }}
           name: ci-boot-390x844
           path: artifacts/ci-boot/
           if-no-files-found: ignore
@@ -1621,6 +1655,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'lp03_browser' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: lp-03-b3-browser-${{ matrix.id }}
           path: artifacts/lp-03-b3/
           if-no-files-found: warn
@@ -1631,6 +1666,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'lp04_habits' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: lp-04-habits-browser
           path: artifacts/lp-04-habits/
           if-no-files-found: warn
@@ -1641,6 +1677,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'art_market' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: gc-04-09-art-market-ui
           path: artifacts/gc-04-09-ui/
           if-no-files-found: warn
@@ -1651,6 +1688,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'qsk_05' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: qsk-05-original-mobile-webgl-pr
           path: |
             artifacts/qsk-05/browser-contact-report.json
@@ -1663,6 +1701,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'qsk_04' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: qsk-04-mobile-playcanvas-reference-pr
           path: |
             artifacts/qsk-04/visual-report.json
@@ -1677,6 +1716,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_morph' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-02-2-a-morphs-mobile-pr
           path: artifacts/cas-02-2-a/
           if-no-files-found: ignore
@@ -1732,6 +1772,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4c')) }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-f2-c4c-mira-heels
           path: |
             artifacts/cas-02-1-f2-c4c/
@@ -1741,6 +1782,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c4b')) }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-f2-c4b-mira-shoes
           path: |
             artifacts/cas-02-1-f2-c4b/
@@ -1751,6 +1793,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'footwear_geometry' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cas_c3_visual')) }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-f2-c3-visual-evidence
           path: artifacts/cas-02-1-f2-c3/
           if-no-files-found: ignore
@@ -1761,6 +1804,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'qsk_02' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: qsk-02-startup-faults-pr
           path: artifacts/qsk-02/
           if-no-files-found: error
@@ -1773,6 +1817,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'qsk_03' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: qsk-03-measured-browser-pr
           path: artifacts/qsk-03/
           if-no-files-found: warn
@@ -1783,6 +1828,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_hud' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-01-7-mobile-pr
           path: artifacts/cas-01-7/
           if-no-files-found: ignore
@@ -1795,6 +1841,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_modular' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-02-1-b-mobile-pr
           path: artifacts/cas-02-1-b/
           if-no-files-found: error
@@ -1807,6 +1854,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_alex' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-02-1-d-real-alex-pr
           path: artifacts/cas-02-1-d/
           if-no-files-found: error
@@ -1819,6 +1867,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_styles' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-02-1-e-real-resident-footwear-pr
           path: artifacts/cas-02-1-e/
           if-no-files-found: error
@@ -1838,6 +1887,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_cc0' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-02-1-f0-licensed-source-audit
           path: |
             assets/characters/cas-cc0-f0/*.audit.json
@@ -1858,6 +1908,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_soak' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-01-8-soak-pr
           path: artifacts/cas-01-8/
           if-no-files-found: ignore
@@ -1874,6 +1925,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'parcel_editor' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: parcel-list-reachability
           path: artifacts/parcel-layout-release/
           if-no-files-found: warn
@@ -1881,6 +1933,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'parcel_editor' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: build-ux-mobile-pr
           path: artifacts/parcel-editor/
           if-no-files-found: ignore
@@ -1900,6 +1953,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'grill_r1' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: grill-r1-mobile-pr
           path: artifacts/grill-r1/
           if-no-files-found: ignore
@@ -1910,6 +1964,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'career_shifts' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: career-shifts-r1-mobile-pr
           path: artifacts/career-shifts-r1/
           if-no-files-found: ignore
@@ -1920,6 +1975,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'phone_platform' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: phone-platform-r1-mobile-pr
           path: artifacts/phone-platform-r1/
           if-no-files-found: ignore
@@ -1930,6 +1986,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'fandom_tv' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: fandom-r1-c-mobile-pr
           path: artifacts/fandom-r1-c/
           if-no-files-found: ignore
@@ -1940,6 +1997,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'fandom_phone' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: fandom-r1-d-mobile-pr
           path: artifacts/fandom-r1-d/
           if-no-files-found: ignore
@@ -1950,6 +2008,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'fandom_r2a' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: fandom-r2-a-mobile-pr
           path: artifacts/fandom-r2-a/
           if-no-files-found: ignore
@@ -1960,6 +2019,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'fandom_r2b' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: fandom-r2-b-mobile-pr
           path: artifacts/fandom-r2-b/
           if-no-files-found: ignore
@@ -1970,6 +2030,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'fandom_r2c' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: fandom-r2-c-mobile-pr
           path: artifacts/fandom-r2-c/
           if-no-files-found: ignore
@@ -1983,6 +2044,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'cas_baseline' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: cas-00-mobile-baseline
           path: artifacts/cas-00/
           if-no-files-found: ignore
@@ -1993,6 +2055,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'e5' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: lot-e5-cross-mode-pr
           path: artifacts/lot-e5/
           if-no-files-found: ignore
@@ -2003,6 +2066,7 @@ jobs:
         if: ${{ always() && matrix.lane == 'integration_qa' }}
         uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ job.status == 'failure' && 3 || 7 }}
           name: life-integration-qa-pr
           path: artifacts/integration-qa/
           if-no-files-found: ignore
@@ -2010,6 +2074,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: ci-domain-boot-${{ matrix.id }}
           path: artifacts/ci-boot/
           if-no-files-found: ignore
@@ -2029,6 +2094,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: cas-c4-female-source-evidence
           path: artifacts/cas-02-1-f2-c4/source-audit.json
           if-no-files-found: warn
