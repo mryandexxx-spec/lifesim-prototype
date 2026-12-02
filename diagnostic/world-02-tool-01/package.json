@@ -1,0 +1,11 @@
+{
+  "name": "world-02-tool-01",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "dependency-cruiser": "18.9.0",
+    "@ast-grep/cli-linux-x64-gnu": "0.51.3"
+  }
+}

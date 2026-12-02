@@ -1,0 +1,1 @@
+module.exports={forbidden:[{name:'city-pure-boundary',severity:'error',from:{path:'^src/city/'},to:{pathNot:'^src/city/'}},{name:'city-no-cycles',severity:'error',from:{path:'^src/city/'},to:{circular:true}}],options:{doNotFollow:{path:'node_modules'},moduleSystems:['es6']}};

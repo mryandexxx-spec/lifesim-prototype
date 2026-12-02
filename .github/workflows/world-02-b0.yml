@@ -1,0 +1,45 @@
+name: WORLD-02 B0 catalog qualification
+on:
+  push:
+    branches: [feat/world-02-b0-catalog]
+    paths:
+      - 'src/city/**'
+      - 'tests/world-02-b0.test.js'
+      - 'tests/fixtures/world-02-b0.json'
+      - 'diagnostic/world-02-tool-01/**'
+      - '.github/workflows/world-02-b0.yml'
+permissions:
+  contents: read
+concurrency:
+  group: world-02-b0
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_fetch_retries: '1'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify unchanged live code and targeted tests
+        run: |
+          git rev-parse HEAD
+          git diff --name-only 22e1c26c022694db4bc62d03d8f42c12be163ef7 HEAD
+          node --expose-gc --test tests/world-02-b0.test.js
+      - name: Install only qualified static tools
+        working-directory: diagnostic/world-02-tool-01
+        run: |
+          timeout 75s npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node lock-gate.mjs
+          timeout 75s npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+          timeout 30s npm audit --audit-level=high
+      - name: Architecture boundary checks
+        run: node diagnostic/world-02-tool-01/b0-boundary.mjs
