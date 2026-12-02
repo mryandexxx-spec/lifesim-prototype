@@ -3258,8 +3258,11 @@ backupDialog.addEventListener('close',()=>{pendingBackup=null;});
 $('backup-apply').addEventListener('click',()=>{
   if(!pendingBackup||mobR4QA&&!canWriteGameSave())return;
   if(!bootReadyToSave){toast('Дождись готовности игры');return;}
-  const result=mobR4QA?independentStorageSession.restoreBound(pendingBackup):commitV1Backup(localStorage,SAVE_KEY,pendingBackup);
+  // A legacy tab can have a preview open when another tab activates the
+  // registry. Recheck at confirmation, not only when the file was read.
+  const result=mobR4QA?independentStorageSession.restoreBound(pendingBackup):commitV1Backup(localStorage,SAVE_KEY,pendingBackup,{blockedByKey:registryReleaseKey});
   if(!result.ok){
+    if(result.reason==='registry-active-in-another-tab'){saveStorageLocked=true;toast('Реестр уже открыт в другой вкладке. Перезагрузи игру для восстановления копии.');return;}
     toast(result.reason==='quota'?'Недостаточно места — прежний прогресс сохранён':
       'Восстановление не удалось — прогресс не изменён');
     return;

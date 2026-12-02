@@ -77,7 +77,7 @@ test('QSK-09 file: Safari markup, guarded confirmation and Pages module packagin
   for(const id of ['backup-export-btn','backup-import-btn','backup-file','backup-review','backup-current','backup-incoming','backup-apply','backup-cancel'])
     assert.ok(html.includes('id="'+id+'"'),id);
   assert.ok(game.includes('validateV1BackupText(text)'));
-  assert.ok(game.includes('commitV1Backup(localStorage,SAVE_KEY,pendingBackup)'));
+  assert.ok(game.includes('commitV1Backup(localStorage,SAVE_KEY,pendingBackup,{blockedByKey:registryReleaseKey})'));
   assert.ok(pages.includes('cp src/qsk-09-backup.js site/src/'));
   assert.ok(pages.includes('node --check src/qsk-09-backup.js'));
 });
@@ -97,9 +97,23 @@ test('QSK-09 import: confirmed restore suppresses old in-memory pagehide and aut
   assert.ok(game.includes('const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock);'));
   assert.ok(game.includes('window.addEventListener(\'pagehide\', () => save(true))'));
   assert.ok(game.includes('if (document.hidden) save(true)'));
-  const commit=game.indexOf('commitV1Backup(localStorage,SAVE_KEY,pendingBackup)');
+  const commit=game.indexOf('commitV1Backup(localStorage,SAVE_KEY,pendingBackup,{blockedByKey:registryReleaseKey})');
   const lock=game.indexOf('restoreReloadPending=true;',commit);
   const reload=game.indexOf('window.location.reload();',lock);
   assert.ok(commit>=0&&lock>commit&&reload>lock,
     'after a successful import suppress every old-family write before reload');
+});
+
+test('QSK-09 explicit restore cannot overwrite a registry source from a pre-activation tab',()=>{
+ const key=SAVE_KEY,guard=key+'.population-v1',raw=json(newHousehold()),preview=validateV1BackupText(raw);
+ assert.ok(preview.ok);
+ const data=new Map([[key,'damaged previous bytes']]),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ // Explicit recovery is permitted on an unactivated device.
+ assert.equal(commitV1Backup(storage,key,preview,{blockedByKey:guard}).ok,true);
+ const previous=data.get(key),bound='durable registry';
+ data.set(guard,bound);
+ assert.equal(commitV1Backup(storage,key,preview,{blockedByKey:guard}).reason,'registry-active-in-another-tab');
+ assert.equal(data.get(key),previous);assert.equal(data.get(guard),bound);
+ const denied={getItem(){throw Error('SecurityError')},setItem(){assert.fail('write despite unknown guard')}};
+ assert.equal(commitV1Backup(denied,key,preview,{blockedByKey:guard}).reason,'unavailable');
 });

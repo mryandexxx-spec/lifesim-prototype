@@ -2050,3 +2050,53 @@ test('MOB production portable backup restores a distinct device checkpoint witho
  const v1=session.previewBound(raw);assert.ok(v1.ok,v1.reason);assert.ok(session.restoreBound(v1).ok);assert.equal(data.get('v1'),other);
  const broken=JSON.parse(exported.text);broken.source='{}';assert.equal(session.previewBound(JSON.stringify(broken)).reason,'invalid-backup-source');
 });
+
+test('MOB old optional-domain migration preserves supplied owner history and refuses non-additive changes',()=>{
+ const [initial,id]=fixture();setHouseholdAutonomy(initial,false);
+ initial.careerSystem=hireCareer(initial.careerSystem,id,'city-services',Math.floor(initial.minutes));
+ assert.ok(recordBiographyCareer(initial,id,'hire'));
+ assert.ok(markAcquainted(initial.socialGraph,id,'alex',initial.minutes));
+ assert.ok(applySocialEvent(initial.socialGraph,{actorId:id,targetId:'alex',type:'gift.accepted',at:initial.minutes}));
+ const saved=loadHousehold(clone(initial)),old=clone(saved);
+ for(const key of ['notificationHistory','poolAutoRoutine','gardenMilestones','recruitmentSystem','homeMarket','gardenRewards','sportsSharedWatch','phoneCalls'])delete old[key];
+ const raw=JSON.stringify(old),prepared=prepareIndependentCheckpointMigration(raw);
+ assert.ok(prepared.ok,prepared.reason);
+ assert.deepEqual(prepared.root.socialGraph,saved.socialGraph);
+ assert.deepEqual(prepared.root.lifeBiography,saved.lifeBiography);
+ assert.deepEqual(prepared.root.financialHistory,saved.financialHistory);
+ assert.equal(prepared.root.shop.credits,saved.shop.credits);
+ const bad=clone(old);bad.shop.credits=-1;assert.equal(prepareIndependentCheckpointMigration(JSON.stringify(bad)).ok,false);
+ assert.equal(JSON.stringify(old),raw);
+});
+test('MOB mature native history survives move-out, exact reload and return without replaying earned salary or social receipts',()=>{
+ let [r,id]=fixture();setHouseholdAutonomy(r,false);r.paused=false;
+ r.careerSystem=hireCareer(r.careerSystem,id,'city-services',Math.floor(r.minutes));
+ assert.ok(recordBiographyCareer(r,id,'hire'));
+ assert.ok(markAcquainted(r.socialGraph,id,'alex',r.minutes));
+ assert.ok(startPhoneCall(r,id,'alex').ok);
+ for(let i=0;i<20&&r.phoneCalls.active;i++)tickHousehold(r,1);
+ assert.ok(r.phoneCalls.receipts.length>0);
+ // Accumulate real settled work, not fabricated ledger rows or career ranks.
+ const earned=()=>r.financialHistory.entries.filter(e=>e.id.startsWith('salary:')&&e.actorId===id);
+ for(let i=0;i<11000&&(earned().length<2||r.careerSystem.byResident[id].currentShift);i++)tickHousehold(r,1);
+ assert.ok(earned().length>=2,'two native salary settlements required');
+ assert.equal(r.careerSystem.byResident[id].currentShift,null);
+ r=loadHousehold(clone(r));
+ const raw=JSON.stringify(r),data=new Map([['v1',raw]]),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const session=openIndependentStorageSession(storage,'v1','production',{allowPortableBackup:true});
+ assert.equal(session.status,'ready',session.reason);assert.ok(session.write().ok);
+ const history=clone(session.root.financialHistory),graph=clone(session.root.socialGraph),calls=clone(session.root.phoneCalls),bio=clone(session.root.lifeBiography.byResident[id]);
+ const priorCareer=clone(session.root.careerSystem.byResident[id]),priorNeeds=clone(getActor(session.root,id).needs);
+ const out=session.residence({type:'move-out',id,confirmed:true});assert.ok(out.ok,out.reason);
+ assert.deepEqual(session.root.financialHistory,history);assert.deepEqual(session.root.socialGraph,graph);
+ assert.deepEqual(session.root.phoneCalls,calls);assert.deepEqual(session.root.lifeBiography.byResident[id],bio);
+ const loaded=openIndependentStorageSession(storage,'v1','production',{allowPortableBackup:true});
+ assert.equal(loaded.status,'ready',loaded.reason);
+ const back=loaded.residence({type:'readmit',id,confirmed:true});assert.ok(back.ok,back.reason);
+ assert.deepEqual(loaded.root.financialHistory,history);assert.deepEqual(loaded.root.socialGraph,graph);
+ assert.deepEqual(loaded.root.phoneCalls,calls);assert.deepEqual(loaded.root.lifeBiography.byResident[id],bio);
+ assert.deepEqual(getActor(loaded.root,id).needs,priorNeeds);
+ const career=loaded.root.careerSystem.byResident[id];assert.equal(career.employmentId,priorCareer.employmentId);
+ assert.deepEqual(career.lastShift,priorCareer.lastShift);assert.equal(data.get('v1'),raw);
+ assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','production',{allowPortableBackup:true}).root),snapshotIndependentHousehold(loaded.root));
+});

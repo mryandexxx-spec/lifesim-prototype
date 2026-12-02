@@ -438,7 +438,8 @@ export function prepareIndependentCheckpointWrite(root){
  * only by the existing v1 loader. Never accept a change to any saved value,
  * an unclassified property, an absent actor or a repaired/dropped live intent.
  * No general load-and-discard migration. Original bytes remain the lineage. */
-const ADDITIVE_V1_FIELDS=Object.freeze(['notificationHistory','poolAutoRoutine','gardenMilestones','recruitmentSystem']);
+const ADDITIVE_V1_FIELDS=Object.freeze(['notificationHistory','poolAutoRoutine','gardenMilestones','recruitmentSystem',
+ 'homeMarket','gardenRewards','sportsSharedWatch','phoneCalls']);
 function qualifiedAdditiveV1(source,normalized){
  if(!record(source.otherSim))return false;
  const comparable=copy(normalized);

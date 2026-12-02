@@ -220,9 +220,39 @@ async def main():
     assert await live.evaluate('k=>localStorage.getItem(k)',key)==original
     assert await live.evaluate('k=>localStorage.getItem(k)',bound) is None
     await live.screenshot(path=str(out/'mob-production-waiting.png'))
+    # Actual WebKit localStorage quota, not an injected setItem exception.
+    # An admission grows the bound snapshot; fill every remaining byte with
+    # a temporary unrelated key, then prove the prior source and bound bytes.
+    await live.locator('#cas-registry-filter').select_option('unassigned')
+    quota_id=seed['drafts'][0]
+    await live.locator('#cas-admit-'+quota_id).wait_for(state='visible')
+    before=await live.evaluate('keys=>keys.map(k=>localStorage.getItem(k))',[key,prod_key])
+    filled=await live.evaluate("""()=>{
+      const k='mob-test-quota-filler',trySize=n=>{try{localStorage.setItem(k,'x'.repeat(n));return true}catch(e){if(e.name!=='QuotaExceededError')throw e;return false}};
+      let low=0,high=1024*1024;
+      while(high<=32*1024*1024&&trySize(high)){low=high;high*=2}
+      if(high>32*1024*1024){localStorage.removeItem(k);throw Error('quota not reached within bounded test')}
+      while(high-low>1){const mid=Math.floor((high+low)/2);if(trySize(mid))low=mid;else high=mid}
+      if(!trySize(low)||trySize(low+1))throw Error('quota boundary not established');
+      return {filled:low,denied:low+1};
+    }""")
+    try:
+     await live.locator('#cas-admit-'+quota_id).tap()
+     await live.locator('#cas-create-dialog .cas-error').wait_for(state='visible',timeout=10000)
+     await live.wait_for_function("()=>document.querySelector('#cas-create-dialog .cas-error').textContent.includes('не выполнено')",timeout=10000)
+     assert await live.evaluate('keys=>keys.map(k=>localStorage.getItem(k))',[key,prod_key])==before
+     assert await live.locator('#cas-admit-'+quota_id).count()==1
+    finally:
+     await live.evaluate("()=>localStorage.removeItem('mob-test-quota-filler')")
+    print('MOB_REGISTRY_REAL_QUOTA '+json.dumps(filled),flush=True)
+    async with live.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+     await live.locator('#cas-admit-'+quota_id).tap()
+    await live.locator('#loading').wait_for(state='hidden',timeout=90000)
+    assert await live.evaluate('k=>localStorage.getItem(k)',key)==original
+    assert await live.evaluate('k=>localStorage.getItem(k)',prod_key)!=before[1]
    finally: await prod.close()
    assert not errors,errors
-   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'familyGrouping':True,'registryProfile':True,'realPortraitCache':True,'productionActivation':True,'newGame':True,'cases':evidence}
+   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'familyGrouping':True,'registryProfile':True,'realPortraitCache':True,'productionActivation':True,'realWebKitQuota':True,'newGame':True,'cases':evidence}
    (out/'mob-r4-result.json').write_text(json.dumps(result,indent=2))
    print('MOB_R4_PASS',flush=True)
   except Exception:
