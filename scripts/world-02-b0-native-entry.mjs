@@ -9,7 +9,7 @@ const base='22e1c26c022694db4bc62d03d8f42c12be163ef7';
 const allowed=new Set([
  '.github/workflows/world-02-b0.yml',
  'src/city/catalog.js','src/city/lot-grid.js','src/city/portal-graph.js',
- 'tests/fixtures/world-02-b0.json','tests/world-02-b0.test.js','tests/world-02-b0-native.test.js',
+ 'tests/fixtures/world-02-b0.json','tests/fixtures/world-02-b0-r4.json','tests/world-02-b0-r4.test.js','tests/world-02-b0.test.js','tests/world-02-b0-native.test.js',
  'diagnostic/world-02-tool-01/b0-boundary.mjs','diagnostic/world-02-tool-01/b0-graph.cjs',
  'diagnostic/world-02-tool-01/lock-gate.mjs','diagnostic/world-02-tool-01/package.json',
  'scripts/world-02-b0-native-entry.mjs'

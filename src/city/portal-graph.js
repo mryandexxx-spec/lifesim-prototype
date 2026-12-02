@@ -1,4 +1,9 @@
 /** Deterministic directed weighted graph search. No implicit reverse edge. */
+// Nonnegative integral abstract cost ticks. At most MAX_PORTALS vertices;
+// a simple shortest path costs less than 1e14, exactly representable.
+export const MAX_PORTALS=100000;
+export const MAX_EDGE_COST=1e9;
+export const validEdgeCost=n=>Number.isSafeInteger(n)&&n>=0&&n<=MAX_EDGE_COST;
 class MinHeap{
  #items=[];
  push(v){const a=this.#items;let i=a.length;a.push(v);while(i){const p=(i-1)>>1;if(!less(v,a[p]))break;a[i]=a[p];i=p;}a[i]=v;}
@@ -19,7 +24,7 @@ export function shortestPath(adjacency,from,to,isOpen){
   for(const e of adjacency.get(current.id)??[]){
    if(!e.enabled||!isOpen(e.to))continue;
    const cost=current.cost+e.cost;
-   if(!Number.isFinite(cost)||cost>=(dist.get(e.to)??Infinity))continue;
+   if(cost>=(dist.get(e.to)??Infinity))continue;
    dist.set(e.to,cost);previous.set(e.to,e);heap.push({id:e.to,cost});
   }
  }

@@ -1,6 +1,6 @@
 /** WORLD-02 B0: static, immutable, data-only catalog. Not a save authority. */
-import {normalizeTransform,normalizePoint,composeTransforms,createLotGrid,cellAt,cellCenter,containsPortal,transformPoint,inversePoint} from './lot-grid.js';
-import {shortestPath} from './portal-graph.js';
+import {AUTHORED_COORD_LIMIT,normalizeTransform,normalizePoint,composeTransforms,createLotGrid,cellAt,cellCenter,containsPortal,transformPoint,inversePoint} from './lot-grid.js';
+import {shortestPath,MAX_PORTALS,validEdgeCost} from './portal-graph.js';
 const validId=s=>typeof s==='string'&&/^[a-z][a-z0-9._-]{0,95}$/.test(s);
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -18,6 +18,7 @@ function available(v){return typeof v==='boolean';}
 function build(raw){
  require(exact(raw,['schema','cityId','revision','districts','lots','portals','edges','legacyMappings'])&&raw.schema===1&&validId(raw.cityId)&&revision(raw.revision),'catalog-shape');
  for(const k of ['districts','lots','portals','edges','legacyMappings'])require(Array.isArray(raw[k]),'array:'+k);
+ require(raw.portals.length<=MAX_PORTALS,'portal-count-limit');
  const districts=new Map(),lots=new Map(),portals=new Map(),edges=new Map(),mappings=new Map(),addresses=new Map(),adjacency=new Map(),transforms=new Map();
  for(const d of raw.districts){
   require(exact(d,['id','nameKey','transform','available'])&&validId(d.id)&&validId(d.nameKey)&&available(d.available),'district-shape');
@@ -31,13 +32,17 @@ function build(raw){
   let keys=addresses.get(d.id);if(!keys)addresses.set(d.id,keys=new Set());
   require(!keys.has(l.addressKey),'duplicate-address:'+d.id+':'+l.addressKey);keys.add(l.addressKey);
   const composed=composeTransforms(d.transform,t);require(composed,'lot-transform-overflow:'+l.id);
+  for(const x of [grid.bounds.minX,grid.bounds.maxX])for(const z of [grid.bounds.minZ,grid.bounds.maxZ]){
+   const mapped=transformPoint(composed,{x,z}),back=mapped&&inversePoint(composed,mapped);
+   require(back&&Math.abs(back.x-x)<=1e-8&&Math.abs(back.z-z)<=1e-8,'lot-transform-precision:'+l.id);
+  }
   unique(lots,l.id,{id:l.id,districtId:d.id,addressKey:l.addressKey,kind:l.kind,transform:t,bounds:grid.bounds,step:grid.step,grid,available:l.available,manifestId:l.manifestId});
   transforms.set(l.id,composed);
  }
  for(const p of raw.portals){
   const lotAnchor=exact(p,['id','lotId','point']),districtAnchor=exact(p,['id','districtId','point']);
   require((lotAnchor||districtAnchor)&&validId(p.id),'portal-shape');
-  const point=normalizePoint(p.point);require(point,'portal-point:'+p.id);
+  const point=normalizePoint(p.point,AUTHORED_COORD_LIMIT);require(point,'portal-point:'+p.id);
   if(lotAnchor){
    const l=lots.get(p.lotId);require(l&&containsPortal(l.grid,point),'portal-lot-or-bounds:'+p.id);
    require(transformPoint(transforms.get(l.id),point),'portal-transform-overflow:'+p.id);
@@ -49,8 +54,9 @@ function build(raw){
   adjacency.set(p.id,[]);
  }
  for(const e of raw.edges){
-  require(exact(e,['id','from','to','cost','enabled'])&&validId(e.id)&&portals.has(e.from)&&portals.has(e.to)&&Number.isFinite(e.cost)&&e.cost>=0&&typeof e.enabled==='boolean','edge-shape-or-reference');
-  unique(edges,e.id,{id:e.id,from:e.from,to:e.to,cost:e.cost,enabled:e.enabled});
+  require(exact(e,['id','from','to','cost','enabled'])&&validId(e.id)&&portals.has(e.from)&&portals.has(e.to)&&typeof e.enabled==='boolean','edge-shape-or-reference');
+  require(validEdgeCost(e.cost),'edge-cost-range:'+e.id);
+  unique(edges,e.id,{id:e.id,from:e.from,to:e.to,cost:e.cost===0?0:e.cost,enabled:e.enabled});
   adjacency.get(e.from).push(edges.get(e.id));
  }
  for(const m of raw.legacyMappings){
@@ -84,8 +90,10 @@ export function cityToLocal(c,lotId,p){
 }
 export function lotCellAt(c,lotId,x,z){const l=getLot(c,lotId);return l?cellAt(l.grid,x,z):null;}
 export function lotCellCenter(c,lotId,i){const l=getLot(c,lotId);return l?cellCenter(l.grid,i):null;}
-export function planPortalRoute(c,{from,to,expectedRevision}={}){
+export function planPortalRoute(c,request){
  const s=state.get(c);if(!s)return fail('invalid-topology');
+ if(!exact(request,['from','to','expectedRevision'])||!validId(request.from)||!validId(request.to)||!revision(request.expectedRevision))return fail('invalid-request');
+ const {from,to,expectedRevision}=request;
  if(expectedRevision!==c.revision)return fail('stale-catalog');
  if(!s.portals.has(from)||!s.portals.has(to))return fail('unknown-portal');
  const open=id=>portalOpen(s,s.portals.get(id));
@@ -103,7 +111,10 @@ export function resolveLotObject(c,objectsByLot,ref){
  if(!(entries instanceof Map)||!entries.has(ref.instanceId))return fail('unknown-object');
  return success({value:entries.get(ref.instanceId)});
 }
-/** Deterministic serializable static projection; does not include derived indexes. */
+/** Deterministic serializable static projection; excludes derived indexes.
+ * Detached root, lot array and lot records; other children are shared frozen values.
+ * Editing detached records does not edit the catalog. Not persistence authority.
+ */
 export function catalogSnapshot(c){
  if(!state.has(c))return fail('invalid-topology');
  return success({value:{schema:c.schema,cityId:c.cityId,revision:c.revision,districts:c.districts,lots:c.lots.map(({grid,...l})=>l),portals:c.portals,edges:c.edges,legacyMappings:c.legacyMappings}});
