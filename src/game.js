@@ -40,7 +40,7 @@ import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession} from './independent-migration-stage.js';
-import {createPopulationDirectory} from './population-directory.js';
+import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
 import {mountCharacterCreation} from './cas-create-ui.js?v=iphone-recovery-8';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
@@ -6084,12 +6084,13 @@ function boot() {
   };
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
-    trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent='Семья · Персонажи';
+    trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent=mobR4QA?'Персонажи':'Семья · Персонажи';
     $('menu-find-resident-btn').after(trigger);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),
       directory:()=>characterDirectory(game),
       population:mobR4QA?()=>createPopulationDirectory(game):null,
+      readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,
       onResidence:mobR4QA?performIndependentResidence:null,
       onDeleteFormer:mobR4QA?id=>{
         if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)return {ok:false,reason:'storage-or-modal-locked'};

@@ -2,6 +2,11 @@
  * The current root-v1 adapter is intentionally separate from future world sources.
  */
 import {validPersonId} from './social-graph.js';
+import {traitLabels,interestLabels} from './trait-catalog.js';
+import {ASPIRATIONS} from './life-aspirations.js';
+import {BIOGRAPHY_DEFINITIONS} from './life-biography.js';
+import {careerRankForContract} from './career-specializations.js';
+import {savedResidentActor} from './resident-registry.js';
 import {createPopulationMembership} from './resident-membership.js';
 import {savedPopulationMembership,restoreDormantKinship} from './resident-population.js';
 import {characterDirectory,restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
@@ -109,4 +114,43 @@ function independentDirectory(root){
  const local=result.getDwellingResidents(activeDwellingId),simulated=residentIdsForSimulation(root);
  if(local.length!==simulated.length||simulated.some(id=>!local.includes(id)))invalid('independent active membership mismatch');
  return result;
+}
+
+/** On-demand scalar read projection of the SAME saved identity. No actor
+ * ownership, live tick, receipt, GLB, or guessed NPC from a reference ID.
+ * Archived and inactive owners use their real stored personal data. Deleted
+ * identities expose historical relations only, never resurrect personal data. */
+export function readPopulationProfile(root,id){
+ const directory=createPopulationDirectory(root),entry=directory.get(id);
+ if(!entry)return null;
+ const archived=root.characterLibrary?.profilesById?.[id];
+ const archive=archived?.lifeArchive,actor=savedResidentActor(root,id)??archive?.actor;
+ const personality=actor?.personality??archived?.personality;
+ const aspiration=root.lifeAspirations?.byResident?.[id]??archive?.rows.aspiration;
+ const goal=aspiration?.definitionId??archived?.aspirationId;
+ const career=root.careerSystem?.byResident?.[id]??archive?.rows.careerContract;
+ const rank=careerRankForContract(career);
+ const personalFacts=root.lifeBiography?.byResident?.[id]??archive?.rows.biography;
+ const biography=Object.freeze(Object.entries(personalFacts||{}).filter(([key,f])=>key!=='home'&&Object.hasOwn(BIOGRAPHY_DEFINITIONS,key)&&typeof f?.date==='string'&&Number.isFinite(f.at))
+   .map(([key,f])=>Object.freeze({key,title:BIOGRAPHY_DEFINITIONS[key],date:f.date,at:f.at}))
+   .sort((a,b)=>b.at-a.at||a.key.localeCompare(b.key)));
+ const family=Object.freeze(directory.getFamilyResidents(entry.familyId).filter(who=>who!==id).map(who=>Object.freeze({id:who,name:directory.get(who).displayName,status:directory.get(who).status,kinship:directory.kinshipBetween(id,who)})));
+ const related=new Map();
+ for(const edge of directory.kinship){
+  const who=edge.fromId===id?edge.toId:edge.toId===id?edge.fromId:null;
+  if(who)related.set(who,{kinship:directory.kinshipBetween(id,who)});
+ }
+ for(const pair of Object.values(root.socialGraph?.pairs||{})){
+  if(!pair.ids?.includes(id))continue;
+  const who=pair.ids.find(x=>x!==id);
+  if(!directory.get(who))continue;
+  const v=pair.views?.[id],r=related.get(who)||{};
+  related.set(who,{...r,friendship:Number.isFinite(v?.friendship)?v.friendship:null,trust:Number.isFinite(v?.trust)?v.trust:null,tension:Number.isFinite(v?.tension)?v.tension:null});
+ }
+ const relations=Object.freeze([...related].map(([who,row])=>Object.freeze({id:who,name:directory.get(who).displayName,status:directory.get(who).status,kinship:row.kinship??null,
+   friendship:row.friendship??null,trust:row.trust??null,tension:row.tension??null})).sort((a,b)=>a.name.localeCompare(b.name,'ru')));
+ return Object.freeze({entry,mode:entry.status==='resident'?'active':entry.status==='deleted'?'history':'suspended',
+  traits:Object.freeze(traitLabels(personality)),likes:Object.freeze(interestLabels(personality,'likes')),dislikes:Object.freeze(interestLabels(personality,'dislikes')),
+  aspiration:typeof goal==='string'&&Object.hasOwn(ASPIRATIONS,goal)?ASPIRATIONS[goal].title:null,career:rank?.title??null,
+  biography,family,relations});
 }

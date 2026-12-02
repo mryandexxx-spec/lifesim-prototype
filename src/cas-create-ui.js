@@ -43,12 +43,14 @@ const CSS=`
 #cas-create-dialog .cas-registry-controls,#cas-create-dialog .cas-registry-list{display:grid;gap:8px;flex:none;min-width:0}
 #cas-create-dialog .cas-registry-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #cas-create-dialog .cas-registry-list .cas-list-row{min-width:0}
+#cas-create-dialog .cas-registry-group{font-weight:700;font-size:13px;color:#c3d5d4;overflow-wrap:anywhere}
+#cas-create-dialog .cas-registry-profile{display:grid;gap:8px;flex:none;min-width:0;overflow-wrap:anywhere}
 #cas-create-dialog .cas-prefs{display:grid;gap:8px}
 #cas-create-dialog .cas-prefs label{display:grid;grid-template-columns:1fr 1fr;align-items:center}
 #cas-create-dialog .cas-trait-picker{padding:0;background:transparent}
 `;
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null,readProfile=null}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -57,6 +59,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  const progress=el('p','','cas-note'),stage=el('div','','cas-stage'),error=el('p','','cas-error'),actions=el('div','','cas-actions');
  error.setAttribute('role','status');head.append(title,close);shell.append(head,progress,stage,error,actions);dialog.append(style,shell);doc.body.append(dialog);
  let draft=null,step='library',busy=false,picker=null,previewFrame=null,previewSession=null;
+ let profileId=null,registryView={search:'',status:'all',family:'all',group:'none',page:0};
  function button(label,id,fn,primary=false){const b=el('button',label,primary?'cas-primary':'');b.id=id;b.type='button';b.addEventListener('click',fn);return b}
  function message(s){error.textContent=s}
  function set(next){step=next;render()}
@@ -240,12 +243,20 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  function renderPopulation(){
   const statuses={resident:'Живёт в доме',unassigned:'Создан, не заселён',unhoused:'Выселен',neighbor:'Живёт в другом доме',deleted:'Удалён · история'};
   const controls=el('div','','cas-registry-controls'),list=el('div','','cas-registry-list'),pages=el('div','','cas-registry-pages');
-  const [searchLabel,search]=field('Поиск по имени','cas-registry-search','');search.type='search';search.maxLength=80;
-  const [filterLabel,filter]=select('Статус','cas-registry-filter',[['all','Все персонажи'],...Object.entries(statuses)],'all');
+  const [searchLabel,search]=field('Поиск по имени','cas-registry-search',registryView.search);search.type='search';search.maxLength=80;
+  const [filterLabel,filter]=select('Статус','cas-registry-filter',[['all','Все персонажи'],...Object.entries(statuses)],registryView.status);
+  const initial=population(),familyNames=new Map();
+  for(const p of initial.list())if(p.familyId!==null&&!familyNames.has(p.familyId)){
+   const names=initial.getFamilyResidents(p.familyId).slice(0,3).map(id=>initial.get(id).displayName);
+   const n=initial.getFamilyResidents(p.familyId).length;familyNames.set(p.familyId,'Семья: '+names.join(', ')+(n>3?' и ещё '+(n-3):''));
+  }
+  const [familyLabel,family]=select('Семья','cas-registry-family',[['all','Все семьи'],['none','Без семьи'],...[...familyNames].map(([id,label])=>['family:'+id,label])],registryView.family);
+  if(!family.value)family.value='all';
+  const [groupLabel,group]=select('Группировка','cas-registry-group',[['none','Обычный список'],['family','По семьям']],registryView.group);
   const count=el('p','','cas-note');count.id='cas-registry-count';count.setAttribute('role','status');
-  controls.append(searchLabel,filterLabel,count);stage.append(controls,list,pages);
-  let page=0;const limit=20;
-  const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.','resident-busy':'Сначала завершите связанные действия.','protected-original':'Оригинальный персонаж защищён от удаления.','checkpoint-archive-pool-evidence':'Старый архив содержит неоднозначные сведения о плавании.'};
+  controls.append(searchLabel,filterLabel,familyLabel,groupLabel,count);stage.append(controls,list,pages);
+  let page=registryView.page;const limit=20;
+  const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.','resident-busy':'Сначала завершите связанные действия.','protected-original':'Оригинальный персонаж защищён от удаления.','checkpoint-archive-pool-evidence':'Старый архив содержит неоднозначные сведения о плавании.','household-exists':'Отдельное домохозяйство уже существует. Выберите его в списке.','unknown-destination':'Домохозяйство больше недоступно.','destination-full':'В другом домохозяйстве уже четыре жителя.','same-dwelling':'Персонаж уже там живёт.'};
   function transact(label,entry,kind,execute){
    if(busy||!doc.defaultView.confirm(label+' '+entry.displayName+'?'))return;
    busy=true;close.disabled=true;let result;
@@ -258,15 +269,32 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   function draw(){
    list.replaceChildren();pages.replaceChildren();message('');
    const d=population(),local=d.getDwellingResidents(d.activeDwellingId),q=search.value.trim().toLocaleLowerCase('ru');
-   const matches=d.list().filter(p=>(filter.value==='all'||p.status===filter.value)&&(!q||p.displayName.toLocaleLowerCase('ru').includes(q)));
+   const matches=d.list().filter(p=>(filter.value==='all'||p.status===filter.value)&&(family.value==='all'||(family.value==='none'?p.familyId===null:'family:'+p.familyId===family.value))&&(!q||p.displayName.toLocaleLowerCase('ru').includes(q)));
+   if(group.value==='family')matches.sort((a,b)=>(a.familyId??'~').localeCompare(b.familyId??'~')||a.displayName.localeCompare(b.displayName,'ru'));
+   const destinations=new Map();for(const p of d.list())if(p.dwellingId!==null&&p.dwellingId!==d.activeDwellingId&&!destinations.has(p.dwellingId)){
+    const residents=d.getDwellingResidents(p.dwellingId);destinations.set(p.dwellingId,{label:residents.map(id=>d.get(id).displayName).join(', ')+' · '+residents.length+'/4',count:residents.length});
+   }
    const totalPages=Math.max(1,Math.ceil(matches.length/limit));page=Math.min(page,totalPages-1);
+   registryView={search:search.value,status:filter.value,family:family.value,group:group.value,page};
    count.textContent='В доме: '+local.length+' / 4 · Найдено: '+matches.length+' из '+d.ids.length;
+   let lastFamily=Symbol();
    for(const p of matches.slice(page*limit,(page+1)*limit)){
+    if(group.value==='family'&&lastFamily!==p.familyId){list.append(el('p',familyNames.get(p.familyId)??'Без семьи','cas-registry-group'));lastFamily=p.familyId;}
     const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.dataset.status=p.status;
     row.append(el('strong',p.displayName),el('small',statuses[p.status]));
+    if(p.status==='neighbor')row.append(el('small','Вне активного участка · жизнь приостановлена','cas-note'));
+    if(readProfile)row.append(button('Профиль','cas-profile-'+p.id,()=>{profileId=p.id;set('profile')}));
     if(p.status==='resident'&&onResidence){const b=button('Выселить','cas-evict-'+p.id,()=>transact('Выселить, сохранив жизнь персонажа',p,'residence',()=>onResidence({type:'move-out',id:p.id,confirmed:true})));b.disabled=local.length<=1;row.append(b);}
     if(p.status==='unassigned'&&onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>transact('Заселить',p,'residence',()=>onAdmit(p.id)));b.disabled=!canAdmit();row.append(b);}
-    if(p.status==='unhoused'&&onResidence){const b=button('Вернуть в дом','cas-readmit-'+p.id,()=>transact('Вернуть в дом',p,'residence',()=>onResidence({type:'readmit',id:p.id})));b.disabled=!canAdmit();row.append(b);}
+    if(['unhoused','neighbor'].includes(p.status)&&onResidence){const b=button(p.status==='neighbor'?'Переселить в этот дом':'Вернуть в дом','cas-readmit-'+p.id,()=>transact('Вернуть в дом',p,'residence',()=>onResidence({type:'readmit',id:p.id})));b.disabled=!canAdmit();row.append(b);}
+    if(onResidence&&(p.status==='resident'||p.status==='neighbor'||p.status==='unhoused'&&p.source!=='library')){
+     const mayLeave=p.status!=='resident'||local.length>1;
+     const separate=button('Отдельное домохозяйство','cas-separate-'+p.id,()=>transact('Переселить вне активного участка, без фоновой симуляции',p,'residence',()=>onResidence({type:'separate-household',id:p.id,confirmed:true})));
+     separate.disabled=!mayLeave||p.dwellingId==='dwelling_offsite_'+p.id||destinations.has('dwelling_offsite_'+p.id);row.append(separate);
+     const choices=[...destinations].filter(([id,v])=>id!==p.dwellingId&&v.count<4).map(([id,v])=>[id,v.label]);
+     if(choices.length){const [l,destination]=select('Другое домохозяйство','cas-destination-'+p.id,choices,choices[0][0]);row.append(l);const join=button('Переселить','cas-join-'+p.id,()=>transact('Переселить в выбранное домохозяйство',p,'residence',()=>onResidence({type:'join-household',id:p.id,dwellingId:destination.value,confirmed:true})));join.disabled=!mayLeave;row.append(join);}
+     if(p.status==='neighbor')row.append(button('Выселить','cas-evict-'+p.id,()=>transact('Выселить, сохранив жизнь персонажа',p,'residence',()=>onResidence({type:'move-out',id:p.id,confirmed:true}))));
+    }
     if(p.status==='unhoused'&&p.origin!=='legacy'&&onDeleteFormer)row.append(button('Удалить навсегда','cas-delete-former-'+p.id,()=>transact('Удалить жизнь персонажа, оставив исторические связи',p,'residence',()=>onDeleteFormer(p.id))));
     if(p.status==='unassigned'&&onDelete)row.append(button('Удалить','cas-delete-'+p.id,()=>transact('Удалить без возможности восстановления',p,'delete',()=>onDelete(p.id))));
     list.append(row);
@@ -275,7 +303,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    const prev=button('Назад','cas-registry-prev',()=>{page--;draw()}),next=button('Далее','cas-registry-next',()=>{page++;draw()});prev.disabled=page===0;next.disabled=page+1===totalPages;
    pages.append(prev,el('small',(page+1)+' / '+totalPages),next);
   }
-  search.addEventListener('input',()=>{page=0;draw()});filter.addEventListener('change',()=>{page=0;draw()});draw();
+  search.addEventListener('input',()=>{page=0;draw()});for(const control of [filter,family,group])control.addEventListener('change',()=>{page=0;draw()});draw();
   actions.append(button('+ Создать персонажа','cas-new',reset,true));
  }
  function render(){
@@ -292,6 +320,27 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     stage.append(row)}
    if(!profiles.length)stage.append(el('p','Пока нет созданных персонажей.','cas-note'));
    actions.append(button('+ Создать персонажа','cas-new',reset,true));return
+  }
+  if(step==='profile'){
+   const p=readProfile?.(profileId);
+   title.textContent=p?.entry.displayName??'Персонаж';progress.textContent='Профиль · сохранённые факты';
+   if(!p){stage.append(el('p','Персонаж недоступен.','cas-note'));back('library');return;}
+   const panel=el('div','','cas-registry-profile');
+   const section=(heading,rows,empty)=>{panel.append(el('h3',heading));if(!rows.length)panel.append(el('p',empty,'cas-note'));else for(const v of rows)panel.append(el('p',v));};
+   panel.append(el('p',p.mode==='active'?'Активный дом':p.mode==='history'?'Историческая запись':'Жизнь приостановлена','cas-note'));
+   if(p.mode!=='history'){
+    section('Личность',p.traits.length?[p.traits.join(', ')]:[],'Нет записанных черт');
+    if(p.likes.length)panel.append(el('p','Нравится: '+p.likes.join(', ')));
+    if(p.dislikes.length)panel.append(el('p','Не нравится: '+p.dislikes.join(', ')));
+    if(p.aspiration)panel.append(el('p','Цель: '+p.aspiration));
+    if(p.career)panel.append(el('p','Работа: '+p.career));
+    section('Биография',p.biography.map(f=>f.date+' · '+f.title),'Пока нет записанных событий');
+   }
+   // kinshipBetween(subject, relative) reports the subject's relation.
+   const relatives={parent:'Ребёнок',child:'Родитель',sibling:'Брат или сестра'};
+   section('Семья',p.family.map(f=>f.name+(f.kinship?' · '+relatives[f.kinship]:'')),'Нет других персонажей в семье');
+   section('Отношения',p.relations.map(r=>r.name+(r.kinship?' · '+relatives[r.kinship]:'')+(r.friendship!==null?' · дружба '+r.friendship+', доверие '+r.trust+', напряжение '+r.tension:'')),'Нет сохранённых отношений');
+   stage.append(panel);back('library');return;
   }
   title.textContent='Создание персонажа';
   const order=['identity','appearance','traits','preferences','review'];progress.textContent='Шаг '+(order.indexOf(step)+1)+' из 5 · '+({identity:'Личность',appearance:'Внешность',traits:'Характер',preferences:'Интересы и цель',review:'Подтверждение'})[step];
@@ -330,7 +379,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    draft=null;set('library');message('Персонаж создан и сохранён.');
   },true);actions.append(save)
  }
- trigger.addEventListener('click',()=>{if(dialog.open||!mayOpen())return;beforeOpen();draft=null;set('library');dialog.showModal()});
+ trigger.addEventListener('click',()=>{if(dialog.open||!mayOpen())return;beforeOpen();draft=null;profileId=null;registryView={search:'',status:'all',family:'all',group:'none',page:0};set('library');dialog.showModal()});
  close.addEventListener('click',end);dialog.addEventListener('cancel',e=>{e.preventDefault();end()});
  return Object.freeze({isOpen:()=>dialog.open})
 }

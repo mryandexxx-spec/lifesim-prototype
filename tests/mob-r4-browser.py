@@ -30,7 +30,7 @@ async def main():
   page.on('console',lambda m:notes.append(m.text[:1000]) if m.type in ('error','warning') and len(notes)<100 else None)
   async def storage():
    return await page.evaluate("(keys)=>keys.map(k=>localStorage.getItem(k))",[key,bound])
-  async def ready(expected,label,reset=False):
+  async def ready(expected,label,reset=False,neighbors=()):
    started=time.monotonic()
    await page.locator('#loading').wait_for(state='hidden',timeout=90000)
    await page.wait_for_function("()=>window.__LifeSimMOBR4QA?.status().ready===true",timeout=15000)
@@ -45,7 +45,7 @@ async def main():
    if target_cas: await page.wait_for_function("""ids=>{const r=window.__A5World?.stats();return r?.length===ids.length&&ids.every(id=>r.some(x=>x.id===id&&x.status==='ready'&&x.bones===104&&x.visible&&!x.fallback))&&__A5World.distinctBones()===104*ids.length}""",arg=target_cas,timeout=60000)
    statuses={r['id']:r['status'] for r in state['directory']}
    for i in (expected if reset else ['alex','mira',*cas]):
-    assert statuses[i]==('resident' if i in expected else 'unhoused'),statuses
+    assert statuses[i]==('resident' if i in expected else 'neighbor' if i in neighbors else 'unhoused'),statuses
    if reset: assert set(statuses)==set(expected),statuses
    for i in expected:
     await page.locator('#pick-'+i).tap()
@@ -135,6 +135,43 @@ async def main():
     await page.locator('#cas-admit-'+draft_id).tap()
    await ready([cas[0],draft_id],'first-admission')
    assert await page.evaluate('id=>__LifeSimMOBR4QA.status().directory.find(r=>r.id===id).status',draft_id)=='resident'
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('resident')
+   await page.locator('#cas-registry-group').select_option('family')
+   assert await page.locator('.cas-registry-group').count()>=1
+   await page.locator('#cas-profile-'+draft_id).tap()
+   assert 'Личность' in await page.locator('.cas-registry-profile').inner_text()
+   assert 'Цель:' in await page.locator('.cas-registry-profile').inner_text()
+   await page.locator('#cas-back').tap()
+   assert await page.locator('#cas-registry-filter').input_value()=='resident'
+   assert await page.locator('#cas-registry-group').input_value()=='family'
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#cas-separate-'+draft_id).tap()
+   await ready([cas[0]],'new-cas-neighbor')
+   neighbor=await page.evaluate('id=>__LifeSimMOBR4QA.status().directory.find(r=>r.id===id)',draft_id)
+   assert neighbor['status']=='neighbor' and neighbor['dwellingId']
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('neighbor')
+   await page.locator('#cas-profile-'+draft_id).tap()
+   assert 'Жизнь приостановлена' in await page.locator('.cas-registry-profile').inner_text()
+   await page.locator('#cas-back').tap()
+   await page.screenshot(path=str(out/'mob-r5-neighbor.png'))
+   await page.locator('#cas-registry-filter').select_option('unhoused')
+   await page.locator('#cas-destination-mira').select_option(neighbor['dwellingId'])
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#cas-join-mira').tap()
+   await ready([cas[0]],'neighbor-joined',neighbors=['mira'])
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('neighbor')
+   assert await page.locator('.cas-registry-list .cas-list-row').count()==2
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#cas-readmit-'+draft_id).tap()
+   await ready([cas[0],draft_id],'neighbor-returned',neighbors=['mira'])
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('neighbor')
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#cas-evict-mira').tap()
+   await ready([cas[0],draft_id],'neighbor-moved-out')
    await transfer('move-out',draft_id,[cas[0]],'new-cas-evicted')
    await registry()
    await page.locator('#cas-registry-filter').select_option('unhoused')
@@ -149,7 +186,10 @@ async def main():
    await registry()
    await page.locator('#cas-registry-filter').select_option('deleted')
    row=page.locator('.cas-registry-list [data-profile="'+draft_id+'"]')
-   assert await row.count()==1 and await row.locator('button').count()==0
+   assert await row.count()==1 and await row.locator('button').count()==1
+   await row.locator('#cas-profile-'+draft_id).tap()
+   assert 'Историческая запись' in await page.locator('.cas-registry-profile').inner_text()
+   await page.locator('#cas-back').tap()
    await page.screenshot(path=str(out/'mob-r4-former-deleted.png'))
    await close_registry()
    await page.locator('#view-toggle').tap()
@@ -157,7 +197,7 @@ async def main():
     await page.locator('#reset-btn').tap()
    await ready(['alex','mira'],'reset',reset=True)
    assert not errors,errors
-   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'newGame':True,'cases':evidence}
+   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'neighborTransfer':True,'familyGrouping':True,'registryProfile':True,'newGame':True,'cases':evidence}
    (out/'mob-r4-result.json').write_text(json.dumps(result,indent=2))
    print('MOB_R4_PASS',flush=True)
   except Exception:
