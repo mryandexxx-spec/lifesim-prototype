@@ -47,7 +47,7 @@ jobs:
               p=Path('a5-preview')/name
               print('STUDIO_RUNTIME_SOURCE',name)
               for i,l in enumerate(p.read_text().splitlines(),1):
-                  if any(k in l for k in ['function createWorldRuntime','function preview','update(id,node','function remove','function stats','function distinctBones','function bankFor','row.moving=','function create(spec','function sample(','function adapt(']):
+                  if any(k in l for k in ['function createWorldRuntime','function preview','update(id,node','function remove','function stats','function distinctBones','function bankFor','row.moving=','function create(spec','function sample(','function adapt(','fallback','row.node.addChild','wrapper.reparent','wrapper.enabled']):
                       print(i,l[:450])
           PY
       - name: Isolated real model and touch screen

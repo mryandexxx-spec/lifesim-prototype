@@ -14,8 +14,10 @@ async def main():
    page.on('response',lambda r:http.append(r.url) if r.status>=400 else None)
    try:
     await page.goto(URL+'?sex='+sex,wait_until='domcontentloaded')
-    await page.wait_for_function("()=>window.studioEvidence?.state().ready",timeout=150000)
+    await page.wait_for_function("()=>{const s=window.studioEvidence?.state();return s&&(s.ready||s.failed)}",timeout=155000)
     first=await page.evaluate("()=>studioEvidence.state()")
+    assert first['ready'] and not first['failed'],('native host readiness', {k:v for k,v in first.items() if k not in ('rows','frames')})
+    assert len(first['hostSlots'])==3 and all(not x['enabled'] and not x['render'] for x in first['hostSlots']),first['hostSlots']
     assert first['bones']==104 and first['bounds'] and first['rows'][0]['visible'] and not first['rows'][0]['fallback'],first
     await page.screenshot(path=str(ROOT/(sex+'-full.png')))
     samples=[]

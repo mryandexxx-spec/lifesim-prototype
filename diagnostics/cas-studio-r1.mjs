@@ -50,7 +50,7 @@ function makeScene(){
 function modelBounds(){
  if(!avatar)return null;
  let min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity],count=0;
- for(const render of avatar.findComponents('render'))for(const mi of render.meshInstances||[]){
+ for(const render of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of render.meshInstances||[]){
   if(!mi.skinInstance)continue;const a=mi.aabb,lo=a.getMin(),hi=a.getMax();
   if(![lo.x,lo.y,lo.z,hi.x,hi.y,hi.z].every(Number.isFinite))continue;
   for(let k=0;k<3;k++){const v=[lo.x,lo.y,lo.z][k],w=[hi.x,hi.y,hi.z][k];min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],w)}count++;
@@ -74,25 +74,34 @@ function frameCamera(){
 function updateSize(){if(closed||!app)return;const s=$('stage');app.resizeCanvas(Math.max(1,s.clientWidth),Math.max(1,s.clientHeight));frameCamera()}
 const fixture=newHousehold('2026-11-21'),actor=getActor(fixture,'alex');
 const pose={x:0,y:0,z:0,yaw:0};
-let id=null,resize=null;
-function disposeAvatar(){if(id&&world)world.remove(id);avatar?.destroy();avatar=null;id=null;lastBounds=null}
+let id=null,resize=null,fallbackSlots=[],nativeReadyAt=0;
+// The production world host supplies three fallback children before update().
+// Studio has no stand-in geometry: empty entities preserve the host contract.
+function mountFallbackSlots(node){return ['body','head','legs'].map(name=>{const e=new pc.Entity('Studio fallback slot '+name);node.addChild(e);return e;});}
+function fallbackState(){return fallbackSlots.map(n=>({name:n.name,enabled:n.enabled,render:!!(n.render||n.model)}))}
+function disposeAvatar(){if(id&&world)world.remove(id);avatar?.destroy();avatar=null;id=null;lastBounds=null;fallbackSlots=[];nativeReadyAt=0}
 function applyRecipe(recipe){
  if(!world||closed)return false;
  try{recipe=restoreRecipe(recipe);if(!qualifiedRuntimeAppearance(recipe)||project(recipe,{mode:'lab'}).issues.length)throw Error('Недоступная комбинация')}catch(e){setStatus(e.message);return false}
  // R1 deliberately removes the old rig before a new asynchronous build. No two rigs
  // are retained. The final editor will qualify an atomic old-to-new swap separately.
- disposeAvatar();id='studio-'+(++revision);requested=recipe;draft.appearance=copy(recipe);avatar=new pc.Entity(id);app.root.addChild(avatar);avatar.setPosition(0,0,0);busy=true;failed=false;readyMs=null;readyFrame=0;frameTimes=[];loadStart=performance.now();$('retry').hidden=true;setStatus('Готовим персонажа…');render();return true;
+ disposeAvatar();id='studio-'+(++revision);requested=recipe;draft.appearance=copy(recipe);avatar=new pc.Entity(id);fallbackSlots=mountFallbackSlots(avatar);app.root.addChild(avatar);avatar.setPosition(0,0,0);busy=true;failed=false;readyMs=null;readyFrame=0;frameTimes=[];loadStart=performance.now();$('retry').hidden=true;setStatus('Готовим персонажа…');render();return true;
 }
 function frame(dt){
  if(closed||!world||!avatar)return;
  world.update(id,avatar,pose,actor,requested,document.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle},null);
  const row=world.stats().find(r=>r.id===id);
- if(row?.status==='ready'&&row.bones===104&&row.visible&&!row.fallback&&world.distinctBones()===104){
-  if(busy){busy=false;failed=false;readyMs=Math.round(performance.now()-loadStart);setStatus('');render()}
+ const nativeReady=row?.status==='ready'&&row.bones===104&&row.visible&&world.distinctBones()===104;
+ if(nativeReady&&!nativeReadyAt)nativeReadyAt=performance.now();
+ const slotsHidden=fallbackSlots.length===3&&fallbackSlots.every(n=>!n.enabled&&!n.render&&!n.model);
+ if(nativeReady&&!row.fallback&&slotsHidden){
   if(readyFrame++<5||!lastBounds){const b=modelBounds();if(b){lastBounds=b;frameCamera()}}
-  if(frameTimes.length<240)frameTimes.push(dt*1000);
- }else if(!failed&&(row?.status==='error'||row?.status==='failed'||row?.error||performance.now()-loadStart>150000)){
-  failed=true;busy=false;setStatus('Не удалось собрать модель. '+String(row?.error||'Проверьте загрузку').slice(0,120));$('retry').hidden=false;render();
+  if(lastBounds&&busy){busy=false;failed=false;readyMs=Math.round(performance.now()-loadStart);setStatus('');render()}
+  if(lastBounds&&frameTimes.length<240)frameTimes.push(dt*1000);
+ }
+ if(!failed&&(row?.status==='error'||row?.status==='failed'||row?.error||performance.now()-loadStart>150000&&busy||nativeReadyAt&&performance.now()-nativeReadyAt>5000&&busy)){
+  const reason=row?.error||(nativeReady?'Несогласованный fallback или границы модели':'Проверьте загрузку');
+  failed=true;busy=false;setStatus('Не удалось собрать модель. '+String(reason).slice(0,120));$('retry').hidden=false;console.warn('STUDIO_HOST_CONTRACT',JSON.stringify({reason,nativeReady,reportedFallback:row?.fallback,slots:fallbackState(),bounds:lastBounds,renderComponents:avatar.findComponents('render').length,modelComponents:avatar.findComponents('model').length}));render();
  }
 }
 function remember(){history.push(copy(draft));if(history.length>30)history.shift()}
@@ -140,8 +149,8 @@ const touches=new Map();let pinch=0;
 const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size===2){const [a,b]=touches.values();pinch=Math.hypot(a.x-b.x,a.y-b.y)}});
 canvas.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p)return;if(touches.size===1){yaw+=(e.clientX-p.x)*.6;touches.set(e.pointerId,{x:e.clientX,y:e.clientY})}else{touches.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,b]=touches.values(),d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>4)zoom=Math.max(.8,Math.min(1.45,zoom*d/pinch));pinch=d}frameCamera()});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{touches.delete(e.pointerId);pinch=0});
-function jointSample(){const rows={};if(!avatar)return rows;for(const c of avatar.findComponents('render'))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){if(!b)continue;const q=b.getLocalRotation();rows[b.name]=[q.x,q.y,q.z,q.w]}return rows}
-window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
+function jointSample(){const rows={};if(!avatar)return rows;for(const c of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){if(!b)continue;const q=b.getLocalRotation();rows[b.name]=[q.x,q.y,q.z,q.w]}return rows}
+window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
 render();
 try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();world=await createWorldRuntime(app);app.on('update',frame);app.start();applyRecipe(draft.appearance)}catch(e){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}
 addEventListener('pagehide',()=>dispose(),{once:true});
