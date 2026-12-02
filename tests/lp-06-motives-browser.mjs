@@ -2,6 +2,7 @@
  * mutation, action injection or new executor. Browser, not physical iPhone. */
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
 import {d2Seed} from './lp-03-d2-fixture.mjs';
 import {profile} from './lp-03-b3-fixture.mjs';
@@ -16,6 +17,10 @@ import {SAVE_KEY,AUTONOMY_WAIT_SECONDS} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {PAINT_ACTIVITY_ID} from '../src/painting.js';
 import {READING_ACTIVITY_ID} from '../src/hobby-reading.js';
+const scope=process.env.LP06_SCOPE||'all';
+const actorIds=['alex','resident_3'];
+assert.ok(scope==='all'||actorIds.includes(scope),'invalid LP06 matched pair scope '+scope);
+if(process.env.GC_EXPECTED_SHA)assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.GC_EXPECTED_SHA);
 const out='artifacts/gc-07-aspirations/lp06';mkdirSync(out,{recursive:true});
 const report={arms:[],scope:'first actual matched optional action, motivated free practice completion and reload'};
 const browser=await chromium.launch({headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
@@ -37,7 +42,8 @@ function check(root,id,expected){
  }
 }
 try{
- for(const id of ['alex','resident_3']){
+ for(const id of actorIds){
+   if(scope!=='all'&&scope!==id)continue;
    const baseline=d2Seed(id==='alex'?2:4);
    baseline.careerSystem=structuredClone(newHousehold().careerSystem);
    // Use real canonical restored additional resident contracts.
@@ -140,5 +146,8 @@ try{
      finally{await ctx.close();}
    }
  }
+ const expectedArms=(scope==='all'?actorIds:[scope]).flatMap(id=>[false,true].map(motivated=>({id,motivated})));
+ assert.deepEqual(report.arms.map(({id,motivated})=>({id,motivated})),expectedArms,'LP06 exact matched arm coverage');
+ assert.ok(report.arms.every(row=>row.status==='PASS'),'LP06 matched pair incomplete');
  report.status='PASS';console.log('LP06 actual motive browser '+JSON.stringify(report));
 }finally{writeFileSync(out+'/report.json',JSON.stringify(report,null,2));await browser.close();}
