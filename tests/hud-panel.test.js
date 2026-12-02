@@ -106,7 +106,7 @@ test('R9.1 semantic action icons distinguish cooking from meals and use honest f
 test('R9.1 SVG namespace cannot collide with real DOM controls',()=>{
  const code=readFileSync(new URL('../src/hud-panel.js',import.meta.url),'utf8');
  const symbols=code.slice(code.indexOf('const R91_SYMBOLS='),code.indexOf('const R91_NEEDS='));
- const ids=[...symbols.matchAll(/r91-glyph-[\\w-]+/g)].map(m=>m[0]);
+ const ids=[...symbols.matchAll(/r91-glyph-[a-z0-9-]+/g)].map(m=>m[0]);
  assert.equal(ids.length,19);assert.equal(new Set(ids).size,19);
  assert.ok(ids.includes('r91-glyph-mood'));assert.ok(!symbols.includes('r91-mood'));
  assert.ok(code.includes('<use href="#r91-glyph-'));
