@@ -101,8 +101,12 @@ function portraitCache(win){
  }
  return {read,write};
 }
+const registryPortraitCaches=new WeakMap();
+export function sharedRegistryPortraitCache(win){
+ let cache=registryPortraitCaches.get(win);if(!cache){cache=portraitCache(win);registryPortraitCaches.set(win,cache);}return cache;
+}
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null,readProfile=null,portraitOwner=null,captureActivePortrait=null}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null,readProfile=null,portraitOwner=null,captureActivePortrait=null,r91Registry=false}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -111,7 +115,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  const progress=el('p','','cas-note'),stage=el('div','','cas-stage'),error=el('p','','cas-error'),actions=el('div','','cas-actions');
  error.setAttribute('role','status');head.append(title,close);shell.append(head,progress,stage,error,actions);dialog.append(style,shell);doc.body.append(dialog);
  let draft=null,step='library',busy=false,picker=null,previewFrame=null,previewSession=null;
- const portraits=portraitCache(doc.defaultView);
+ const portraits=sharedRegistryPortraitCache(doc.defaultView);
  function portraitKey(id){return registryPortraitKey(id,portraitOwner?.(id))}
  function portraitNode(id){
   const img=el('img','','cas-portrait');img.alt='Портрет персонажа';img.hidden=true;
@@ -317,7 +321,12 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   if(!family.value)family.value='all';
   const [groupLabel,group]=select('Группировка','cas-registry-group',[['none','Обычный список'],['family','По семьям']],registryView.group);
   const count=el('p','','cas-note');count.id='cas-registry-count';count.setAttribute('role','status');
-  controls.append(searchLabel,filterLabel,familyLabel,groupLabel,count);stage.append(controls,list,pages);
+  if(r91Registry){
+   const details=el('details','','r91-registry-filters');details.open=registryView.filtersOpen===true;details.append(el('summary','Фильтры и семьи'),filterLabel,familyLabel,groupLabel);
+   details.addEventListener('toggle',()=>{registryView.filtersOpen=details.open;});
+   controls.append(searchLabel,details,count);
+  }else controls.append(searchLabel,filterLabel,familyLabel,groupLabel,count);
+  stage.append(controls,list,pages);
   let page=registryView.page;const limit=20;
   const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.','resident-busy':'Сначала завершите связанные действия.','protected-original':'Оригинальный персонаж защищён от удаления.','checkpoint-archive-pool-evidence':'Старый архив содержит неоднозначные сведения о плавании.'};
   function transact(label,entry,kind,execute){
@@ -335,7 +344,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    const matches=d.list().filter(p=>(filter.value==='all'||p.status===filter.value)&&(family.value==='all'||(family.value==='none'?p.familyId===null:'family:'+p.familyId===family.value))&&(!q||p.displayName.toLocaleLowerCase('ru').includes(q)));
    if(group.value==='family')matches.sort((a,b)=>(a.familyId??'~').localeCompare(b.familyId??'~')||a.displayName.localeCompare(b.displayName,'ru'));
    const totalPages=Math.max(1,Math.ceil(matches.length/limit));page=Math.min(page,totalPages-1);
-   registryView={search:search.value,status:filter.value,family:family.value,group:group.value,page};
+   registryView={search:search.value,status:filter.value,family:family.value,group:group.value,page,filtersOpen:controls.querySelector('details')?.open??false};
    count.textContent='В доме: '+local.length+' / 4 · Найдено: '+matches.length+' из '+d.ids.length;
    let lastFamily=Symbol();
    for(const p of matches.slice(page*limit,(page+1)*limit)){

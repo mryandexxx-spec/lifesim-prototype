@@ -37,12 +37,12 @@ import {createViewportHealth,viewportHealthLabel,viewportHealthReport,createSlee
 import {UI_TOUR_STORAGE_KEY,shouldShowTour} from './ui-onboarding.js';
 import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
-import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
+import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas} from './cas-create-ui.js?v=registry-9';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r91';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
@@ -233,6 +233,9 @@ import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, g
 // A fully code-authored room: no PlayCanvas Editor or 3D asset pipeline required.
 const $ = id => document.getElementById(id);
 const canvas = $('game-canvas');
+// Opt-in integration gate: do not switch ordinary saves before qualification.
+const r91Candidate=new URLSearchParams(location.search).get('ux3')==='r91';
+let r91Hud=null;
 // Prevent Safari native selection/callouts on game UI without swallowing taps,
 // camera pointer events, scrollable panels or editable field gestures.
 installMobileGesturePolicy(document.querySelector('.app-shell'),canvas);
@@ -933,12 +936,12 @@ $('insight-toggle').addEventListener('click',()=>{
   if(insightOpen)renderInsightPanel(true);
 });
 $('insight-close').addEventListener('click',()=>{
-  closeInsightPanel();$('insight-toggle').focus({preventScroll:true});
+  closeInsightPanel();(r91Hud?.moodButton()||$('insight-toggle')).focus({preventScroll:true});
 });
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&insightOpen&&!dialogueNeedsDecision(game)){
     event.preventDefault();closeInsightPanel();
-    $('insight-toggle').focus({preventScroll:true});
+    (r91Hud?.moodButton()||$('insight-toggle')).focus({preventScroll:true});
   }
 },true);
 
@@ -2118,6 +2121,9 @@ function renderPlanPeek(){
     needsReply:dialogueNeedsDecision(game),
     idleLabel:workView.idleLabel||(!game.autonomy.enabled?'Ждёт указаний':actor.event||'Свободное время')
   });
+  if(r91Hud)r91Hud.renderPlan({id:residentId,name:residentDisplayName(game,residentId),heading:plan.heading,
+    pending:pendingActions(game.actionQueues,residentId).map(task=>({seq:task.seq,label:taskLabel({...task,residentId})})),
+    blocked:blockedActions(game.actionQueues,residentId).map(task=>task.seq)});
   const key=JSON.stringify([residentId,plan.heading,plan.upcoming,plan.more,queueVisible]);
   if(key===planPeekKey)return;
   planPeekKey=key;
@@ -2758,7 +2764,7 @@ function updateFamilyBalance(){
   const amount=game.shop?.credits??0;
   if(amount===shownFamilyCredits)return;
   shownFamilyCredits=amount;
-  familyFunds.textContent='Семья · '+amount.toLocaleString('ru-RU')+' кр.';
+  familyFunds.textContent=(r91Candidate?'':'Семья · ')+amount.toLocaleString('ru-RU')+' кр.';
   familyFunds.setAttribute('aria-label',
     'Общий баланс семьи '+amount+' кредитов. Открыть финансы');
 }
@@ -2786,12 +2792,23 @@ function updateCareerHud(){
   // Presence changes independently of the selected resident, including extra adults.
   syncResidentPickerWorkStatus(game,id=>$('pick-'+id));
   const id=activeHudResident();
+  if(r91Hud){
+    const rows=residentIdsForSimulation(game).map(who=>{const tone=moodTone(getActor(game,who)?.mind?.mood?.value);return {id:who,name:residentDisplayName(game,who),selected:who===id,tone:tone.color,mood:tone.label};});
+    r91Hud.renderResidents(rows);
+    const actor=getActor(game,id);r91Hud.renderLife({name:residentDisplayName(game,id),mood:moodTone(actor?.mind?.mood?.value),needs:Object.fromEntries(NEEDS.map(k=>[k,needPresentation(actor.needs[k])]))});
+  }
   const status=residentWorkStatus(game,id);
   workHud.hidden=!status;
   const pending=game.careerSystem?.byResident?.[id]?.currentShift?.incident;
   workHud.textContent=(pending?.choiceId===null?'📩 Рабочая ситуация · ':'')+(status?.label||'');
 }
 const residentSwitch=$('dashboard').querySelector('.resident-switch');
+if(r91Candidate)r91Hud=mountR91Hud({document,element:$,
+ mayInteract:()=>!dialogueNeedsDecision(game)&&!buildMode&&!furnishMode&&!outdoorMode,
+ portraitKey:id=>registryPortraitKey(id,(!HOUSEHOLD_IDS.includes(id)||meshyPreferred)?residentVisualOwner(game,id):null),
+ readPortrait:key=>sharedRegistryPortraitCache(window).read(key),
+ legacyPortraitAllowed:id=>HOUSEHOLD_IDS.includes(id)&&meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready')
+});
 const casDetails=document.createElement('section');
 const extraLearnedInterests=document.createElement('div');extraLearnedInterests.id='extra-learned-interests';extraLearnedInterests.className='mind-preferences';
 const extraLearnedReason=document.createElement('p');extraLearnedReason.className='cas-detail-job';
@@ -3052,7 +3069,7 @@ function updateResidentPicker(){
      button.addEventListener('click',event=>handleResidentPickerTap(row.id,event));
      residentSwitch.append(button);casButtons.set(row.id,button);
    }
-   button.textContent=row.name;
+   if(!r91Hud)button.textContent=row.name;
    button.setAttribute('aria-pressed',String(row.id===hudResidentId));
    button.dataset.critical=String(row.priorityValue<30);
  }
@@ -6192,7 +6209,7 @@ function boot() {
       }).catch(()=>fallback('lock-unavailable'));
     },true);
     casCreation=mountCharacterCreation({
-      document,trigger,returnFocus:$('view-toggle'),
+      document,trigger,returnFocus:$('view-toggle'),r91Registry:r91Candidate,
       directory:()=>characterDirectory(game),
       population:mobR4QA?()=>createPopulationDirectory(game):null,
       readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,
