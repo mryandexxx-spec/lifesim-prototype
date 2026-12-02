@@ -1,4 +1,4 @@
-name: WORLD-01B1 isolated feasibility
+name: WORLD-01B2 native clock feasibility
 on:
   push:
     branches: [diagnostic/world-01-feasibility]
@@ -8,20 +8,9 @@ concurrency:
   group: world-01-feasibility
   cancel-in-progress: false
 jobs:
-  render:
+  clock:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
-    container:
-      image: mcr.microsoft.com/playwright:v1.56.1-noble
-      options: --init --shm-size=1g
-    defaults:
-      run:
-        shell: bash
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
-      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-      npm_config_fetch_retries: '2'
-      npm_config_fetch_timeout: '30000'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,19 +19,11 @@ jobs:
         with:
           node-version: '22'
       - run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          timeout 120s npm ci
-          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node scripts/ci-browser-ready.mjs
-          mkdir -p vendor
-          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
-          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/world-http.log 2>&1 &
-          sleep 3
-          node diagnostic/world-01/render.mjs
+          node diagnostic/world-01/clock.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: world-01-render
+          name: world-01-clock
           path: artifacts/world-01/
           if-no-files-found: warn
