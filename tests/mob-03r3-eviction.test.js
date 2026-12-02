@@ -19,7 +19,9 @@ import {taskPeriod} from '../src/recurring-tasks.js';
 import {enqueueAction,parkQueuedHead} from '../src/action-queue.js';
 import {startPhoneCall} from '../src/phone-calls.js';
 import {queueAddressedSocial,startFamilyAddressedSocial} from '../src/resident-social-runtime.js';
-import {proposeFamilyPlan,respondFamilyPlan} from '../src/family-plans.js';
+import {proposeFamilyPlan,respondFamilyPlan,familySocialOptions} from '../src/family-plans.js';
+import {refreshMind} from '../src/psychology.js';
+import {proposeAutonomousSocial} from '../src/social-dynamics.js';
 import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
 import {setHouseholdAutonomy,furnitureAvailable,enableArtMarketPilot} from '../src/household.js';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
@@ -1863,9 +1865,23 @@ test('R4 native automatic family social checkpoint retains authorized intent, bi
   const a=getActor(root,who);a.autonomy.nextAt=root.minutes;
   for(const k of Object.keys(a.needs))a.needs[k]=90;
  }
- const now=Math.ceil(root.minutes),plan=proposeFamilyPlan(root,{initiator:id,participants:['alex',id],activity:'conversation',start:now,end:now+120});
- assert.ok(plan);assert.ok(respondFamilyPlan(root,plan.id,plan.revision,'alex','accept'));
- assert.ok(markAcquainted(root.socialGraph,id,'alex',root.minutes));
+ // A family plan is voluntary: high basic needs, actual mutual trust and
+ // an unmet social/leisure need must make the native planner choose it.
+ const peer='alex',a=getActor(root,id),b=getActor(root,peer),origin={...a.position};
+ const goal=[1,-1,1.2,-1.2].flatMap(d=>[{x:origin.x+d,z:origin.z},{x:origin.x,z:origin.z+d}]).find(p=>isWalkable(p.x,p.z,root.world)&&isClearLine(origin,p,root.world)&&residentCollisionFree(root,peer,p));
+ assert.ok(goal);b.position={...goal};
+ for(const person of [a,b]){
+  Object.assign(person.needs,{fun:25,social:25});
+  refreshMind(person,root.world);
+ }
+ assert.ok(markAcquainted(root.socialGraph,id,peer,root.minutes));
+ assert.ok(observePairViews(root.socialGraph,id,peer,{[id]:{trust:85,friendship:80,tension:0},[peer]:{trust:85,friendship:80,tension:0}}));
+ const now=Math.ceil(root.minutes),plan=proposeFamilyPlan(root,{initiator:id,participants:[peer,id],activity:'conversation',start:now,end:now+120});
+ assert.ok(plan);assert.ok(respondFamilyPlan(root,plan.id,plan.revision,peer,'accept'));
+ assert.ok(familySocialOptions(root,id).some(p=>p.id===plan.id),'family plan must be eligible');
+ const residents=Object.fromEntries(residentIdsForSimulation(root).map(who=>[who,getActor(root,who)]));
+ const choice=proposeAutonomousSocial({graph:root.socialGraph,actorId:id,residents,queues:root.actionQueues,minutes:root.minutes,enabled:true,familyOptions:familySocialOptions(root,id)});
+ assert.equal(choice?.familyPlan?.id,plan.id,'native planner must freely choose the plan');
  assert.ok(startFamilyAddressedSocial(root));
  const session=clone(root.additionalSocial);assert.equal(session.automatic,true);
  assert.deepEqual(session.familyIntent,{id:plan.id,revision:plan.revision});
