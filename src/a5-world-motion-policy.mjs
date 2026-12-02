@@ -3,6 +3,7 @@
  * Unqualified contact actions remain explicit; care uses original timelines.
  */
 import {physicalPairFrame} from './a5-physical-social.mjs';
+import {a5MixamoVerbal} from './a5-mixamo-policy.mjs';
 import {activeResidentActor} from './resident-registry.js';
 import {readingStage,readingSeatId} from './reading-journey.js';
 import {gardenMotionFrame} from './outdoor-character-motion.js';
@@ -91,7 +92,7 @@ export function a5WorldMotion(root,id,actor){
   if(a.id==='music'&&a.activityId===MUSIC_DANCE_ACTIVITY_ID)
    return {clip:A5_MOTION_CLIPS.dance,yaw:facing(root,actor,a.targetInstanceId)};
   if(a.id==='music'&&a.activityId===MUSIC_LISTEN_ACTIVITY_ID)
-   return {clip:A5_MOTION_CLIPS.idle,yaw:facing(root,actor,a.targetInstanceId),sway:musicMovementFrame(a)};
+   return {clip:A5_MOTION_CLIPS.idle,yaw:facing(root,actor,a.targetInstanceId),sway:musicMovementFrame(a),gesture:'Mixamo_Listening_To_Music'};
   // Body gesture for an existing inspection/utility action, not proof of
   // a hand-to-object contact. Never substitute this for cooking, eating,
   // washing, bathing, sleeping, painting, gardening or swimming.
@@ -104,13 +105,14 @@ export function a5WorldMotion(root,id,actor){
  if(s?.phase!=='using'||![s.initiator,s.partner].includes(id))return null;
  const peer=id===s.initiator?s.partner:s.initiator,heading=yaw(actor.position,point(root,peer));
  if(s.shared?.mode==='leisure'&&s.shared.choiceId==='music')
-  return {clip:A5_MOTION_CLIPS.idle,yaw:heading,sway:musicMovementFrame({phase:'using',activityId:MUSIC_LISTEN_ACTIVITY_ID,elapsed:s.elapsed})};
+  return {clip:A5_MOTION_CLIPS.idle,yaw:heading,sway:musicMovementFrame({phase:'using',activityId:MUSIC_LISTEN_ACTIVITY_ID,elapsed:s.elapsed}),gesture:'Mixamo_Listening_To_Music'};
  if(s.shared?.mode==='leisure'&&s.shared.choiceId==='books')return {clip:A5_MOTION_CLIPS.idle,yaw:heading,special:{kind:'reading',frame:{active:true,stage:'reading',elapsed:s.elapsed,stepElapsed:s.elapsed}}};
  if(s.shared)return {clip:s.shared.mode==='gift'||s.shared.choiceId==='games'?A5_MOTION_CLIPS.interact:A5_MOTION_CLIPS.idle,yaw:heading};
  // Explicit-choice dialogue waits at a facing idle; timed verbal actions
  // alternate speaker and listener using the one existing session clock.
  const speaker=s.conversation?null:Math.floor(s.elapsed/3)%2===0?s.initiator:s.partner;
- return {clip:id===speaker?A5_MOTION_CLIPS.talk:A5_MOTION_CLIPS.idle,yaw:heading,socialFacing:Number.isFinite(standingSocialYaw(root,id))};
+ const standing=Number.isFinite(standingSocialYaw(root,id));
+ return {clip:id===speaker?A5_MOTION_CLIPS.talk:A5_MOTION_CLIPS.idle,yaw:heading,socialFacing:standing,gesture:standing?a5MixamoVerbal(s,id,speaker):null};
 }
 /** A held prop is anchored in world space to BOTH actual skinned wrists.
  * Refuse degenerate/over-wide positions; no floating proxy on fallback bodies.
