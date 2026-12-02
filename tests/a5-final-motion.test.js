@@ -15,7 +15,9 @@ import {BED_SLOTS} from '../src/bed-layout.js';
 import {furniturePose,furniturePoint} from '../src/furniture-transform.js';
 import * as pc from 'playcanvas';
 import {createHash} from 'node:crypto';
-import {extraRouteTravelBudget,residentCollisionFree,residentSegmentClear} from '../src/resident-activity-runtime.js';
+import {extraRouteTravelBudget,residentCollisionFree,residentSegmentClear,freeAdditionalBedSlots,chosenAdditionalBedSlot,dispatchAdditionalResidentQueues} from '../src/resident-activity-runtime.js';
+import {enqueueAction,blockedActions,pendingActions} from '../src/action-queue.js';
+import {isWalkable} from '../src/navigation.js';
 import {gardenMotionFrame} from '../src/outdoor-character-motion.js';
 import {GARDEN_ACTIONS} from '../src/gardening.js';
 import {getActor} from '../src/household.js';
@@ -186,7 +188,12 @@ test('CAS authored sleep applies all 104 joints, preserves bone lengths, and rot
     const info=sleep.apply(frame,.33);assert.equal(info.weight,1);assert.equal(info.clip,'Mixamo_Laying_Sleeping');
     assert.ok(info.pelvis.every(Number.isFinite));assert.deepEqual(bones.slice(1).map(b=>b.getLocalPosition().toArray()),reference);
     const first=bones.map(b=>b.getLocalRotation().toArray());
+    const workBefore=sleep.workStatus();
     sleep.apply(frame,.33);assert.deepEqual(bones.map(b=>b.getLocalRotation().toArray()),first);
+    const workAfter=sleep.workStatus();
+    assert.equal(workAfter.samples,workBefore.samples);
+    assert.equal(workAfter.rotationWrites,workBefore.rotationWrites);
+    assert.equal(workAfter.positionWrites,workBefore.positionWrites);
     sleep.apply(frame,.83);assert.ok(bones.some((b,i)=>b.getLocalRotation().toArray().some((v,j)=>Math.abs(v-first[i][j])>1e-5)));
     return info.pelvis;
    });
@@ -335,4 +342,24 @@ test('CAS folded fallback hangs below the mattress; the fit is applied once to e
   mesh.destroy();
  }
  }finally{d.destroy();}
+});
+
+test('CAS occupied bed distinguishes a free but unreachable half from a fully reserved bed',()=>{
+ const r=withPopulation(),a=getActor(r,'resident_3'),id='resident_4',b=getActor(r,id),bed='home-bed-1';
+ const left=furniturePoint(r.world,'bed',BED_SLOTS.left.approach,bed),right=furniturePoint(r.world,'bed',BED_SLOTS.right.approach,bed);
+ assert.ok(left&&right);
+ a.position={...right};
+ a.action={id:'bed',phase:'using',elapsed:12,bedSlot:'right',targetInstanceId:bed};
+ const sofa=r.world.furniture.instances.find(x=>x.prefabId==='sofa');
+ assert.ok(sofa);sofa.x=left.x;sofa.z=left.z;r.world.furniture.revision++;
+ assert.equal(isWalkable(left.x,left.z,r.world),false);
+ assert.deepEqual(freeAdditionalBedSlots(r,id,bed),['left']);
+ assert.equal(chosenAdditionalBedSlot(r,id,bed),null);
+ r.paused=false;b.action=null;
+ assert.ok(enqueueAction(r.actionQueues,id,{type:'object',actionId:'bed',targetInstanceId:bed}));
+ const start=r.minutes;
+ for(const t of [0,.3,.6,.9,1,1.3,2,3,4,7]){r.minutes=start+t;dispatchAdditionalResidentQueues(r);}
+ assert.equal(pendingActions(r.actionQueues,id).length,0);
+ assert.equal(blockedActions(r.actionQueues,id)[0]?.blockedReason,'unreachable-route');
+ assert.equal(a.action.bedSlot,'right');
 });

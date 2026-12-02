@@ -91,7 +91,7 @@ test('F2 special motions reuse legacy controllers with explicit semantic joints,
  assert.equal(A5_SPECIAL_BONES['mixamorig:RightArm'],'upperarm01.R');
  assert.equal(A5_SPECIAL_BONES['mixamorig:LeftFoot'],'foot.L');assert.equal(A5_SPECIAL_BONES['mixamorig:Hips'],'root');
  assert.match(adapter,/createOutdoorMotion\(\{pc,model,avatar:a.wrapper\}\)/);
- assert.match(adapter,/createMeshyReadingController\(/);assert.match(s,/layer.playing=false;layer.activeStateCurrentTime=0/);
+ assert.match(adapter,/createMeshyReadingController\(/);assert.match(s,/layer\.playing=false;\s*if\(!\(special\.kind==='bed'&&special\.sleeping===true&&special\.progress===1\)\)layer\.activeStateCurrentTime=0/);
  assert.match(game,/stage==='standing'\?6\+Math.min\(3,step\/5.4\*3\):3,duration:9/);
  const id='resident_3',actor={position:{x:0,z:0},action:{id:'hobby',phase:'using',readingStage:'reading',readingSeatInstanceId:'home-sofa-1',elapsed:4,readingStepElapsed:0}};
  const root={world:{},population:{residentsById:{[id]:{actor}}}};
