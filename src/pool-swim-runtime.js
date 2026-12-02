@@ -13,6 +13,8 @@ export const SWIM_EFFECTS=Object.freeze({fun:16,energy:-6,hygiene:-1.5});
 export const SWIM_START=Object.freeze({energy:30,bladder:25});
 export const SWIM_EMERGENCY=Object.freeze({energy:12,bladder:10});
 export const SWIM_MAX_WAIT_MINUTES=60;
+// A completed swim must not spend an hour waiting behind a dry occupant.
+const COMPLETED_SHORE_WAIT_MINUTES=7;
 const STAGES=['approaching','waiting','entering','swimming','exiting','recovering'];
 const validCell=n=>Number.isSafeInteger(n)&&n>=0&&n<3072;
 const validPoint=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z);
@@ -195,8 +197,10 @@ export function requestPoolExit(root,id,reason='cancelled'){
     cleanup(root,id,'Плавание отменено до входа');
   }else{
     a.exitRequested=reason;
-    if(a.stage!=='recovering')a.stage='exiting';
-    a.phase='using';a.waitElapsed=0;a.exitWetPath=null;
+    if(a.stage!=='recovering'){
+      a.stage='exiting';a.waitElapsed=0;a.exitWetPath=null;
+    }
+    a.phase='using';
   }
   return true;
 }
@@ -218,12 +222,28 @@ function recover(root,id,reason){
     cleanup(root,id,'Экстренное восстановление на суше');
     return;
   }
+  // A finished swim delayed only by dry congestion is still a finished
+  // swim after a real assisted shoreline exit. Lost equipment, invalid
+  // geometry, emergency teleport and any explicit cancellation stay uncredited.
+  const completedCongestion=!a.exitRequested&&a.waterElapsed>=SWIM_MINUTES-1e-9&&
+    (reason==='occupied-landing'||reason==='occupied-recovery-landing')&&
+    rescue.kind==='assisted-shore'&&poolAccessPoints(root.world,a.poolId).length>0;
   a.stage='recovering';a.phase='using';a.elapsed=0;
-  a.exitRequested=reason;
+  if(!completedCongestion)a.exitRequested=reason;
   a.exitWetPath=[...rescue.waterPath];
   a.wetPathIndex=0;a.wetProgress=0;
   a.exitDryApproach={...rescue.dryApproach};
   actor.event='Безопасный выход из бассейна';
+}
+function waitForPoolExit(root,id,a,minutes,reason){
+  a.waitElapsed=Math.min(SWIM_MAX_WAIT_MINUTES,a.waitElapsed+minutes);
+  const exits=poolAccessPoints(root.world,a.poolId);
+  const dryCongested=exits.length>0&&exits.every(p=>!poolLandingClear(root,id,p.dryApproach));
+  const finished=!a.exitRequested&&a.waterElapsed>=SWIM_MINUTES-1e-9;
+  if(dryCongested&&finished&&a.waitElapsed>=COMPLETED_SHORE_WAIT_MINUTES)
+    recover(root,id,'occupied-landing');
+  else if(a.waitElapsed>=SWIM_MAX_WAIT_MINUTES)
+    recover(root,id,dryCongested?'occupied-landing':reason);
 }
 function travelWet(a,path,minutes,rate=.6){
   if(!Array.isArray(path)||!path.length)return {done:true,unused:minutes};
@@ -343,8 +363,7 @@ export function advancePoolSwim(root,id,minutes){
         blockedCells:occupiedCells(root,id),
         dryAvailable:point=>poolLandingClear(root,id,point)});
       if(!plan){
-        a.waitElapsed=Math.min(SWIM_MAX_WAIT_MINUTES,a.waitElapsed+minutes);
-        if(a.waitElapsed>=SWIM_MAX_WAIT_MINUTES)recover(root,id,'unavailable-exit');
+        waitForPoolExit(root,id,a,minutes,'unavailable-exit');
         return;
       }
       a.fixtureId=plan.fixtureId;
@@ -353,8 +372,7 @@ export function advancePoolSwim(root,id,minutes){
       a.wetPathIndex=0;a.wetProgress=0;a.elapsed=0;
     }
     if(otherFixture(root,id,a.fixtureId)){
-      a.waitElapsed=Math.min(SWIM_MAX_WAIT_MINUTES,a.waitElapsed+minutes);
-      if(a.waitElapsed>=SWIM_MAX_WAIT_MINUTES)recover(root,id,'busy-exit');
+      waitForPoolExit(root,id,a,minutes,'busy-exit');
       return;
     }
     const wet=travelWet(a,a.exitWetPath,minutes);
@@ -363,8 +381,7 @@ export function advancePoolSwim(root,id,minutes){
     // exit. A peer can move onto the landing while the swimmer approaches.
     if(!poolLandingClear(root,id,a.exitDryApproach)){
       a.elapsed=0;a.exitWetPath=null;a.wetPathIndex=0;a.wetProgress=0;
-      a.waitElapsed=Math.min(SWIM_MAX_WAIT_MINUTES,a.waitElapsed+minutes);
-      if(a.waitElapsed>=SWIM_MAX_WAIT_MINUTES)recover(root,id,'occupied-landing');
+      waitForPoolExit(root,id,a,minutes,'occupied-landing');
       return;
     }
     a.elapsed+=wet.unused;
@@ -378,7 +395,9 @@ export function advancePoolSwim(root,id,minutes){
     if(!poolLandingClear(root,id,a.exitDryApproach)){
       recover(root,id,'occupied-recovery-landing');return;
     }
-    cleanup(root,id,'Безопасно покинул бассейн',a.exitDryApproach);
+    const completed=!a.exitRequested&&a.waterElapsed>=SWIM_MINUTES-1e-9&&
+      a.exitWetPath?.length>0&&poolAccessPoints(root.world,a.poolId).length>0;
+    cleanup(root,id,completed?'Завершил плавание':'Безопасно покинул бассейн',a.exitDryApproach);
   }
 }
 
