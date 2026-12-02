@@ -1,0 +1,58 @@
+name: CAS Studio R1 isolated real-model screen
+on:
+  push:
+    branches: [diagnostic/cas-studio-r1]
+permissions:
+  contents: read
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore pinned published runtime
+        run: |
+          set -euo pipefail
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          npm ci
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python -u scripts/stage-cas-runtime.py a5-preview
+          node --check diagnostics/cas-studio-r1.mjs
+          git rev-parse HEAD
+          python - <<'PY'
+          from pathlib import Path
+          for name in ['editor-browser_lab.mjs','world-g2-runtime-phase.mjs','editor-shared_motion.mjs']:
+              p=Path('a5-preview')/name
+              print('STUDIO_RUNTIME_SOURCE',name)
+              for i,l in enumerate(p.read_text().splitlines(),1):
+                  if any(k in l for k in ['function createWorldRuntime','function preview','update(id,node','function remove','function stats','function distinctBones','function bankFor','row.moving=','function create(spec','function sample(','function adapt(']):
+                      print(i,l[:450])
+          PY
+      - name: Isolated real model and touch screen
+        run: |
+          set -euo pipefail
+          python -m http.server 8765 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          sleep 2
+          python -u diagnostics/cas-studio-r1-browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-studio-r1-evidence
+          path: artifacts/cas-studio/
+          retention-days: 3
+          if-no-files-found: warn
