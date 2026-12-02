@@ -33,14 +33,14 @@ const R91_NEEDS=[['hunger','Сытость','eat'],['energy','Энергия','s
 export function r91ActionIcon(label=''){
  const s=String(label).toLowerCase();
  for(const [re,id,short] of [
-  [/сон|спит|спать|кроват/,'sleep','Сон'],[/поесть|еда|перекус|обед|ужин|завтрак/,'eat','Еда'],
+  [/сон|спит|спать|кроват/,'sleep','Сон'],[/готов|плита/,'food','Готовка'],[/поесть|еда|перекус|обед|ужин|завтрак/,'eat','Еда'],
   [/чита|книг/,'book','Чтение'],[/рис|картин|мольберт/,'easel','Рис.'],
-  [/готов|плита/,'food','Готовка'],[/сад|полив|растен/,'leaf','Сад'],
+  [/сад|полив|растен/,'leaf','Сад'],
   [/работ|смена/,'work','Работа'],[/душ|мыть|гигиен/,'shower','Уход'],
   [/туалет/,'toilet','Туалет'],[/говор|общен|бесед/,'social','Беседа'],
   [/отдых|диван|сесть/,'sofa','Отдых'],[/танц|музык|игра/,'fun','Досуг']
  ])if(re.test(s))return {id,short};
- return {id:'dots',short:'Действие'};
+ return {id:'dots',short:/жд[её]т|ожида|свободное|пауза/.test(s)?'Ожидает':'Действие'};
 }
 export function mountR91Hud({document:doc,element:$,mayInteract,readPortrait,portraitKey,legacyPortraitAllowed}){
  const root=doc.querySelector('.app-shell'),dashboard=$('dashboard'),toggle=$('hud-toggle');

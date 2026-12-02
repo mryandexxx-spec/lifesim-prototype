@@ -2805,7 +2805,7 @@ function updateCareerHud(){
 const residentSwitch=$('dashboard').querySelector('.resident-switch');
 if(r91Candidate)r91Hud=mountR91Hud({document,element:$,
  mayInteract:()=>!dialogueNeedsDecision(game)&&!buildMode&&!furnishMode&&!outdoorMode,
- portraitKey:id=>registryPortraitKey(id,(!HOUSEHOLD_IDS.includes(id)||meshyPreferred)?residentVisualOwner(game,id):null),
+ portraitKey:id=>registryPortraitKey(id,(!HOUSEHOLD_IDS.includes(id)||meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready'))?residentVisualOwner(game,id):null),
  readPortrait:key=>sharedRegistryPortraitCache(window).read(key),
  legacyPortraitAllowed:id=>HOUSEHOLD_IDS.includes(id)&&meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready')
 });

@@ -2991,7 +2991,7 @@ button.time-card:active {transform:translateY(1px);}
 .app-shell[data-ux3-r91] .life-clock-controls{top:var(--r91-top);left:calc(var(--r91-left) + 144px);gap:2px;background:#fbfaf4df;border-radius:12px;padding:3px;box-shadow:0 2px 9px #203c2510;z-index:9}
 .app-shell[data-ux3-r91] .life-clock-controls button{width:44px;min-width:44px;height:44px;min-height:44px;padding:2px;border:0;border-radius:10px;box-shadow:none;background:none}
 .app-shell[data-ux3-r91] .life-clock-controls #pause-btn{background:var(--r91-green);color:white}
-.app-shell[data-ux3-r91] #dish-alert:not([hidden]){position:fixed;top:calc(var(--r91-top) + 73px);right:calc(var(--r91-right) + 66px);min-height:44px;min-width:44px}
+.app-shell[data-ux3-r91] #dish-alert:not([hidden]){position:fixed;top:calc(var(--r91-top) + 138px);right:calc(var(--r91-right) + 66px);min-height:44px;min-width:44px}
 .app-shell[data-ux3-r91] #dashboard.dashboard{position:absolute;left:var(--r91-left);right:var(--r91-right);bottom:var(--r91-bottom);height:64px;min-height:64px;max-height:64px;box-sizing:border-box;display:grid;grid-template-columns:108px minmax(0,1fr);grid-template-rows:50px;gap:8px;align-items:center;padding:7px;background:#edf1e4f5;border:0;border-radius:16px;box-shadow:0 2px 12px #29433117;backdrop-filter:none;overflow:visible;z-index:8;color:var(--r91-ink);pointer-events:none}
 .app-shell[data-ux3-r91] #dashboard.dashboard :is(.resident-column,.resident-switch){display:contents!important}
 .app-shell[data-ux3-r91] #dashboard.dashboard .resident-switch button:not([hidden]){position:fixed;left:auto;right:var(--r91-right);top:calc(var(--r91-top) + 76px + var(--r91-peer,0)*73px);width:60px;height:66px;min-width:60px;min-height:66px;max-width:60px;box-sizing:border-box;padding:3px;border:1px solid #fff9;border-radius:15px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1px;background:var(--r91-tone,#e0e4dd);background-image:linear-gradient(#fff2,#fff0);color:#213b2e;box-shadow:0 3px 12px #203c251b;overflow:visible;pointer-events:auto}
@@ -3054,7 +3054,7 @@ body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .r91-registry-filters summ
 body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .r91-registry-filters label{margin-top:5px}
 body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-primary{background:#316551;color:white}
 }
-@media(orientation:portrait) and (max-width:350px){
+@media(orientation:portrait) and (max-width:365px){
 .app-shell[data-ux3-r91] #dashboard.dashboard{grid-template-columns:98px minmax(0,1fr);gap:5px}
 .app-shell[data-ux3-r91] #dashboard .family-balance-chip{top:calc(var(--r91-top) + 54px);height:44px;min-height:44px}
 .app-shell[data-ux3-r91] #dashboard.dashboard .resident-switch button:not([aria-pressed="true"]):not([hidden]){top:calc(var(--r91-top) + 106px + var(--r91-peer,0)*73px)}
@@ -3062,5 +3062,11 @@ body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-primary{background:#3
 .app-shell[data-ux3-r91] #dashboard .r91-mood-symbol{width:27px;height:29px;flex-basis:27px}
 .app-shell[data-ux3-r91] #dashboard.dashboard[data-collapsed="false"] .needs{padding:8px 9px 12px;gap:12px 10px}
 .app-shell[data-ux3-r91] #dashboard .needs .need-copy>span{font-size:11px}
-.app-shell[data-ux3-r91] #dish-alert:not([hidden]){top:calc(var(--r91-top) + 118px)}
+.app-shell[data-ux3-r91] #dish-alert:not([hidden]){top:calc(var(--r91-top) + 138px)}
+}
+
+@media (orientation:portrait){
+.app-shell[data-ux3-r91] .topbar .time-card{display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
+.app-shell[data-ux3-r91] .topbar .time-card strong{order:-1}
+.app-shell[data-ux3-r91] :is(#queue-close,#insight-close){min-width:44px;min-height:44px}
 }
