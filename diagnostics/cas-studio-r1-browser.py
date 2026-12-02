@@ -1,7 +1,21 @@
 import asyncio,json,math,pathlib,subprocess
+from PIL import Image,ImageChops,ImageStat
 from playwright.async_api import async_playwright
 ROOT=pathlib.Path('artifacts/cas-studio');ROOT.mkdir(parents=True,exist_ok=True)
 URL='http://127.0.0.1:8765/cas-studio-r1.html'
+async def rendered(page,focus=None,yaw=None):
+ before=await page.evaluate("()=>studioEvidence.state().renderedView?.frame||0")
+ await page.wait_for_function("""(x)=>{const s=studioEvidence.state(),v=s.renderedView;return s.ready&&v&&v.frame>=x.before+2&&v.revision===s.viewRevision&&(x.focus===null||v.focus===x.focus)&&(x.yaw===null||v.yaw===x.yaw)}""",arg={'before':before,'focus':focus,'yaw':yaw},timeout=10000)
+ return (await page.evaluate("()=>studioEvidence.state().renderedView"))
+def body_fits(v):
+ w,h=v['viewport'];l,t,r,b=v['box']
+ assert all(math.isfinite(x) for x in v['box']) and l>=-2 and t>=-2 and r<=w+2 and b<=h+2,('body frame',v)
+ assert b-t>=h*.54,('small body',v)
+def pixel_delta(a,b,w,h):
+ # Compare only the central model area; button state and chrome cannot pass.
+ crop=(int(w*.22),int(h*.12),int(w*.76),int(h*.92))
+ d=ImageChops.difference(Image.open(a).convert('RGB').crop(crop),Image.open(b).convert('RGB').crop(crop))
+ return sum(ImageStat.Stat(d).mean)/3
 async def main():
  async with async_playwright() as p:
   browser=await p.webkit.launch(timeout=30000)
@@ -19,17 +33,24 @@ async def main():
     assert first['ready'] and not first['failed'],('native host readiness', {k:v for k,v in first.items() if k not in ('rows','frames')})
     assert len(first['hostSlots'])==3 and all(not x['enabled'] and not x['render'] for x in first['hostSlots']),first['hostSlots']
     assert first['bones']==104 and first['bounds'] and first['rows'][0]['visible'] and not first['rows'][0]['fallback'],first
+    body=await rendered(page,'body');body_fits(body)
     await page.screenshot(path=str(ROOT/(sex+'-full.png')))
     samples=[]
     for i in range(8):
      samples.append(await page.evaluate("()=>studioEvidence.joints()"));await page.wait_for_timeout(200)
     changed=[k for k in samples[0] if all(k in s for s in samples) and any(sum((a-b)**2 for a,b in zip(samples[0][k],s[k]))>1e-7 for s in samples[1:]) and not any(x in k.lower() for x in ('root','hips','pelvis'))]
     assert len(changed)>=2,('native idle motion',changed,len(samples[0]))
-    await page.locator('#zoom').tap();await page.screenshot(path=str(ROOT/(sex+'-face.png')))
-    assert (await page.evaluate("()=>studioEvidence.state().focus"))=='face'
-    await page.locator('#zoom').tap();await page.locator('#back').tap();await page.screenshot(path=str(ROOT/(sex+'-back.png')))
-    assert (await page.evaluate("()=>studioEvidence.state().yaw"))==180
-    await page.locator('#front').tap()
+    await page.locator('#zoom').tap();face=await rendered(page,'face')
+    await page.screenshot(path=str(ROOT/(sex+'-face.png')))
+    assert face['box'][3]-face['box'][1]>1.45*(body['box'][3]-body['box'][1]),('face camera did not zoom',face,body)
+    assert abs(face['head'][1]-face['viewport'][1]/2)<face['viewport'][1]*.2,('head off centre',face)
+    await page.locator('#zoom').tap();await page.locator('#back').tap();back=await rendered(page,'body',180);body_fits(back)
+    await page.screenshot(path=str(ROOT/(sex+'-back.png')))
+    assert back['position'][2]<0<body['position'][2],('camera not rotated',body,back)
+    deltaFace=pixel_delta(ROOT/(sex+'-full.png'),ROOT/(sex+'-face.png'),w,body['viewport'][1])
+    deltaBack=pixel_delta(ROOT/(sex+'-full.png'),ROOT/(sex+'-back.png'),w,body['viewport'][1])
+    assert deltaFace>5 and deltaBack>2,('stale or identical rendered screenshots',deltaFace,deltaBack)
+    await page.locator('#front').tap();await rendered(page,'body',0)
     geom=await page.evaluate("""()=>({scroll:document.documentElement.scrollHeight,viewport:innerHeight,width:document.documentElement.scrollWidth,w:innerWidth,stage:document.querySelector('#stage').getBoundingClientRect().height,buttons:[...document.querySelectorAll('header button,#chapters button,#next,.camera-controls button')].map(e=>[e.id||e.textContent,e.getBoundingClientRect().width,e.getBoundingClientRect().height,e.getBoundingClientRect().bottom])})""")
     assert geom['scroll']<=geom['viewport']+1 and geom['width']<=geom['w']+1 and geom['stage']>180,geom
     assert all(x[1]>=44 and x[2]>=44 and x[3]<=h+1 for x in geom['buttons']),geom
@@ -37,24 +58,25 @@ async def main():
     await page.locator('[data-value="'+target+'"]').tap()
     await page.wait_for_function("(target)=>studioEvidence.state().ready&&studioEvidence.state().appearance.base.outfitId===target",arg=target,timeout=150000)
     assert (await page.evaluate("()=>studioEvidence.state().bones"))==104
+    await rendered(page,'body',0)
     await page.screenshot(path=str(ROOT/(sex+'-outfit.png')))
     await page.get_by_role('button',name='Волосы',exact=True).tap()
     hair='short02' if sex=='female' else 'afro01'
     await page.locator('[data-value="'+hair+'"]').tap()
     await page.wait_for_function("(hair)=>studioEvidence.state().ready&&studioEvidence.state().appearance.slots.hair.model===hair",arg=hair,timeout=150000)
     assert await page.evaluate("()=>studioEvidence.invalid()") is False
-    await page.get_by_role('button',name='Основа',exact=True).tap();await page.locator('#firstName').fill('Леон');await page.locator('#lastName').fill('Смирнов');await page.locator('#lastName').evaluate('e=>e.blur()')
+    await page.get_by_role('button',name='Основа',exact=True).tap();await page.locator('#firstName').fill('Ася' if sex=='female' else 'Леон');await page.locator('#lastName').fill('Смирнов');await page.locator('#lastName').evaluate('e=>e.blur()')
     await page.get_by_role('button',name='Характер',exact=True).tap()
     await page.get_by_role('button',name='Обзор',exact=True).tap();await page.locator('#next').tap()
     assert await page.evaluate("()=>localStorage.getItem('lifesim.room01.v1')")=='studio-test-sentinel'
     if sex=='female':
      await page.set_viewport_size({'width':844,'height':390})
-     await page.wait_for_timeout(300);await page.screenshot(path=str(ROOT/'landscape.png'))
+     landscape=await rendered(page,'body');body_fits(landscape);await page.screenshot(path=str(ROOT/'landscape.png'))
      assert await page.evaluate("()=>document.documentElement.scrollHeight<=innerHeight+1&&document.querySelector('#next').getBoundingClientRect().bottom<=innerHeight+1")
     assert not errors and not http,(errors,http)
     final=await page.evaluate("()=>studioEvidence.state()");cleanup=await page.evaluate("()=>studioEvidence.dispose()")
     assert cleanup=={'rows':0,'bones':0},cleanup
-    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'cleanup':cleanup})
+    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack},'cleanup':cleanup})
     print('STUDIO_PASS',sex,first['readyMs'],len(changed),flush=True)
    except Exception:
     print('STUDIO_FAILURE',sex,errors,http,await page.evaluate("()=>window.studioEvidence?.state()"),flush=True)

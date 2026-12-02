@@ -24,28 +24,46 @@ function initial(sex){
 const sexParam=new URL(location.href).searchParams.get('sex');
 let draft={firstName:'',lastName:'',appearance:initial(sexParam==='male'?'male':'female'),traits:['temperament.calm','habits.neat'],likes:[],dislikes:[],aspiration:'career'};
 let chapter=1,category=3,history=[],busy=true,closed=false,failed=false,revision=0,avatar=null,app=null,world=null,camera=null,backdrop=null,lastBounds=null,loadStart=0,readyMs=null,requested=null;
-let yaw=15,zoom=1,focus='body',frameTimes=[],readyFrame=0;
+let yaw=15,zoom=1,focus='body',frameTimes=[],readyFrame=0,viewRevision=0,renderedView=null,renderedFrames=0;
+const studioMaterials=[],studioMeshes=[];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const setStatus=t=>{$('status').textContent=t};
 const style=(name,rgb)=>{const m=new pc.StandardMaterial();m.name=name;m.diffuse=new pc.Color(...rgb);m.gloss=.25;m.metalness=0;m.update();return m};
-function solid(name,parent,position,scale,material,type='box'){
- const e=new pc.Entity(name);e.addComponent('render',{type});e.render.material=material;e.setLocalPosition(...position);e.setLocalScale(...scale);parent.addChild(e);return e;
+// Native geometry: a continuous matte studio sweep, not a 2D mock backdrop.
+function studioMesh(name,parent,positions,normals,indices,material){
+ const mesh=new pc.Mesh(app.graphicsDevice);mesh.setPositions(positions);mesh.setNormals(normals);mesh.setIndices(indices);mesh.update();
+ const e=new pc.Entity(name);e.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,material)],castShadows:false,receiveShadows:true});parent.addChild(e);studioMeshes.push(mesh);return e;
+}
+function sweep(parent,material){
+ const section=[[0,8,1,0],[0,-2.5,1,0]];
+ const radius=1.5;
+ for(let i=1;i<=16;i++){const a=i*Math.PI/32;section.push([radius*(1-Math.cos(a)),-2.5-radius*Math.sin(a),Math.cos(a),Math.sin(a)])}
+ section.push([5,-4,0,1]);
+ const p=[],n=[],ix=[];for(const [y,z,ny,nz] of section){p.push(-9,y,z,9,y,z);n.push(0,ny,nz,0,ny,nz)}
+ for(let i=0;i<section.length-1;i++){const k=i*2;ix.push(k,k+1,k+2,k+1,k+3,k+2)}
+ return studioMesh('Continuous portrait cyclorama',parent,p,n,ix,material);
+}
+function wallArch(parent,material){
+ // Single recessed-looking sage relief at the edge of frame; a real plane in scene.
+ const cx=-2.65,w=.93,cy=2.65,z=-3.975,base=1.52;
+ const p=[cx,2.1,z,cx-w,base,z,cx+w,base,z],n=[0,0,1,0,0,1,0,0,1],ix=[];
+ for(let i=0;i<=24;i++){const a=i*Math.PI/24;p.push(cx+w*Math.cos(a),cy+w*Math.sin(a),z);n.push(0,0,1)}
+ for(let i=1;i<p.length/3-1;i++)ix.push(0,i,i+1);ix.push(0,p.length/3-1,1);
+ return studioMesh('Quiet sage wall relief',parent,p,n,ix,material);
 }
 function makeScene(){
  const canvas=$('portrait');app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:false,preserveDrawingBuffer:false}});
  app.graphicsDevice.maxPixelRatio=Math.min(devicePixelRatio||1,1.5);
  app.setCanvasFillMode(pc.FILLMODE_NONE);app.setCanvasResolution(pc.RESOLUTION_AUTO);
- app.scene.ambientLight=new pc.Color(.48,.49,.45);
- camera=new pc.Entity('Studio camera');camera.addComponent('camera',{clearColor:new pc.Color(.85,.87,.82),fov:34,nearClip:.03,farClip:25});app.root.addChild(camera);
+ app.scene.ambientLight=new pc.Color(.56,.58,.57);
+ camera=new pc.Entity('Studio camera');camera.addComponent('camera',{clearColor:new pc.Color(.82,.85,.82),fov:36,nearClip:.03,farClip:25});app.root.addChild(camera);
  const stage=new pc.Entity('Studio set');app.root.addChild(stage);
- const floor=style('Limestone',[.68,.67,.59]),wall=style('Warm plaster',[.83,.81,.72]),sage=style('Sage panel',[.38,.49,.40]),oak=style('Oak detail',[.66,.47,.29]);
- solid('Studio floor',stage,[0,-.045,0],[16,.09,16],floor);
  backdrop=new pc.Entity('Portrait backdrop');stage.addChild(backdrop);
- solid('Plaster cyclorama',backdrop,[0,2.1,-3.6],[12,4.2,.15],wall);
- solid('Sage side panel',backdrop,[-2.25,2.0,-3.44],[2.5,4,.10],sage);
- for(let i=0;i<5;i++)solid('Wood relief '+i,backdrop,[-1.25-i*.18,1.95,-3.35],[.045,3.8,.07],oak);
- function light(name,color,intensity,euler,shadow=false){const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(...color),intensity,castShadows:shadow,shadowResolution:1024,shadowDistance:8,shadowBias:.15,normalOffsetBias:.035});e.setEulerAngles(...euler);app.root.addChild(e)}
- light('Broad key',[1,.94,.86],1.25,[48,-35,0],true);light('Fill',[.80,.88,1],.65,[25,55,0]);light('Rim',[1,.89,.76],.75,[35,155,0]);
+ const plaster=style('Matte porcelain',[.77,.77,.71]),sage=style('Muted sage relief',[.48,.57,.49]);studioMaterials.push(plaster,sage);
+ sweep(backdrop,plaster);wallArch(backdrop,sage);
+ function light(name,color,intensity,euler,shadow=false){const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(...color),intensity,castShadows:shadow,shadowType:pc.SHADOW_PCF5_32F,shadowResolution:1024,shadowDistance:6,shadowBias:.12,normalOffsetBias:.035});e.setEulerAngles(...euler);app.root.addChild(e)}
+ light('Soft high key',[1,.97,.92],.88,[74,-28,0],true);light('Broad neutral fill',[.91,.96,1],.58,[32,46,0]);light('Gentle rim',[1,.97,.91],.48,[50,155,0]);
+ app.on('postrender',()=>{renderedFrames++;if(camera&&lastBounds)renderedView=cameraReceipt()});
 }
 function modelBounds(){
  if(!avatar)return null;
@@ -57,19 +75,29 @@ function modelBounds(){
  }
  const h=max[1]-min[1];return count&&h>.8&&h<3?{min,max,h,count}:null;
 }
+function boxCorners(b){const out=[];for(const x of [b.min[0],b.max[0]])for(const y of [b.min[1],b.max[1]])for(const z of [b.min[2],b.max[2]])out.push([x,y,z]);return out}
+function faceTarget(b){const head=id&&world?.headPosition?.(id),p=head?.position;return p&&[p.x,p.y,p.z].every(Number.isFinite)?[p.x,p.y+.045,p.z]:[(b.min[0]+b.max[0])/2,b.min[1]+b.h*.85,(b.min[2]+b.max[2])/2]}
 function frameCamera(){
  if(!camera)return;
- const b=lastBounds||{min:[-.4,0,-.2],max:[.4,1.8,.2],h:1.8};const h=b.h,cx=(b.min[0]+b.max[0])/2,cz=(b.min[2]+b.max[2])/2;
- const aspect=Math.max(.35,$('stage').clientWidth/Math.max(1,$('stage').clientHeight));
- let cy=b.min[1]+h*.51,halfH=h*.5,halfW=Math.max(.4,(b.max[0]-b.min[0])*.5);
- if(focus==='face'){cy=b.min[1]+h*.85;halfH=h*.185;halfW=h*.16}
- if(focus==='upper'){cy=b.min[1]+h*.68;halfH=h*.32;halfW=h*.25}
- const fov=camera.camera.fov*Math.PI/360,depth=(b.max[2]-b.min[2])*.5;
- const distance=(Math.max(halfH/Math.tan(fov),halfW/(Math.tan(fov)*aspect))*1.13+Math.min(.4,depth))/zoom;
- const a=yaw*Math.PI/180;camera.setPosition(cx+Math.sin(a)*distance,cy+.06,cz+Math.cos(a)*distance);camera.lookAt(cx,cy,cz);
+ const b=lastBounds||{min:[-.4,0,-.2],max:[.4,1.8,.2],h:1.8};const h=b.h;
+ const aspect=Math.max(.35,$('stage').clientWidth/Math.max(1,$('stage').clientHeight)),a=yaw*Math.PI/180,s=Math.sin(a),c=Math.cos(a),tan=Math.tan(camera.camera.fov*Math.PI/360);
+ let target=[(b.min[0]+b.max[0])/2,b.min[1]+h*.51,(b.min[2]+b.max[2])/2],distance;
+ if(focus==='face'){
+  target=faceTarget(b);distance=Math.max(h*.18/tan,h*.14/(tan*aspect))+.16;
+ }else{
+  distance=Math.max(...boxCorners(b).map(([x,y,z])=>{const dx=x-target[0],dy=y-target[1],dz=z-target[2];return s*dx+c*dz+Math.max(Math.abs(dy)/(tan*.91),Math.abs(c*dx-s*dz)/(tan*aspect*.91))}))+.025;
+ }
+ distance/=zoom;camera.setPosition(target[0]+s*distance,target[1],target[2]+c*distance);camera.lookAt(...target);
  backdrop?.setEulerAngles(0,yaw,0);
+ viewRevision++;
  $('zoom').setAttribute('aria-pressed',String(focus==='face'));
  $('front').setAttribute('aria-pressed',String(Math.abs(((yaw%360)+360)%360)<1));$('back').setAttribute('aria-pressed',String(Math.abs(((yaw%360)+360)%360-180)<1));
+}
+function cameraReceipt(){
+ const w=$('stage').clientWidth,h=$('stage').clientHeight,vec=p=>[p.x,p.y,p.z];
+ const pts=boxCorners(lastBounds).map(v=>vec(camera.camera.worldToScreen(new pc.Vec3(...v),undefined,w,h)));
+ const head=vec(camera.camera.worldToScreen(new pc.Vec3(...faceTarget(lastBounds)),undefined,w,h));
+ return {revision:viewRevision,frame:renderedFrames,focus,yaw,position:vec(camera.getPosition()),head,viewport:[w,h],box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))]};
 }
 function updateSize(){if(closed||!app)return;const s=$('stage');app.resizeCanvas(Math.max(1,s.clientWidth),Math.max(1,s.clientHeight));frameCamera()}
 const fixture=newHousehold('2026-11-21'),actor=getActor(fixture,'alex');
@@ -79,7 +107,7 @@ let id=null,resize=null,fallbackSlots=[],nativeReadyAt=0;
 // Studio has no stand-in geometry: empty entities preserve the host contract.
 function mountFallbackSlots(node){return ['body','head','legs'].map(name=>{const e=new pc.Entity('Studio fallback slot '+name);node.addChild(e);return e;});}
 function fallbackState(){return fallbackSlots.map(n=>({name:n.name,enabled:n.enabled,render:!!(n.render||n.model)}))}
-function disposeAvatar(){if(id&&world)world.remove(id);avatar?.destroy();avatar=null;id=null;lastBounds=null;fallbackSlots=[];nativeReadyAt=0}
+function disposeAvatar(){if(id&&world)world.remove(id);avatar?.destroy();avatar=null;id=null;lastBounds=null;fallbackSlots=[];nativeReadyAt=0;renderedView=null}
 function applyRecipe(recipe){
  if(!world||closed)return false;
  try{recipe=restoreRecipe(recipe);if(!qualifiedRuntimeAppearance(recipe)||project(recipe,{mode:'lab'}).issues.length)throw Error('Недоступная комбинация')}catch(e){setStatus(e.message);return false}
@@ -126,7 +154,7 @@ function render(){
   if(category===0){group('Тон кожи',skin,s.skin.color,v=>editSlot('skin','reference_skin',v));group('Цвет глаз',eyes,s.iris.color,v=>editSlot('iris','reference_iris',v))}
   if(category===1){const presets=sex==='female'?[['base','Исходная'],['neutral','Нейтральная']]:[['base','Исходная'],['wide','Другие пропорции']];group('Пропорции тела',presets,JSON.stringify(r.base.axes)===JSON.stringify(sex==='female'?[.5,-.4,.35]:[0,0,0])?'base':sex==='female'?'neutral':'wide',v=>{const a=copy(r);a.base.axes=v==='base'?(sex==='female'?[.5,-.4,.35]:[0,0,0]):v==='neutral'?[0,0,0]:[-1,1,0];changeRecipe(a)});note('Проверенные варианты настоящей геометрии, не декоративные ползунки.')}
   if(category===2){group('Причёска',CAS_RUNTIME_HAIR[sex].map(v=>[v,modelLabels[v]]),s.hair.model,changeHair);group('Цвет волос',hairColors,s.hair.color,v=>editSlot('hair',s.hair.model,v));group('Цвет бровей',hairColors,s.brows.color,v=>editSlot('brows',s.brows.model,v))}
-  if(category===3){group('Комплект одежды',CAS_RUNTIME_OUTFITS[sex].map(v=>[v,modelLabels[v]]),r.base.outfitId,v=>{const a=copy(r);a.base.outfitId=v;changeRecipe(a)});note('Наряды видны непосредственно на персонаже. В R1 изображения каталога ещё не сгенерированы.')}
+  if(category===3){group('Комплект одежды',CAS_RUNTIME_OUTFITS[sex].map(v=>[v,modelLabels[v]]),r.base.outfitId,v=>{const a=copy(r);a.base.outfitId=v;changeRecipe(a)});note('Выберите образ — он сразу появится на персонаже.')}
   if(category===4){group('Головной убор',[['none','Без убора'],['original','Клош'],['blue','Синий'],['red','Красный']],s.headwear?.color||'none',v=>editSlot('headwear',v==='none'?null:'cloche',v));if(sex==='male')group('Борода',[['none','Без бороды'],['viking','Викинг'],['faun','Фавн']],s.beard?.model||'none',v=>editSlot('beard',v==='none'?null:v));note('Только доступные варианты текущего каталога.')}
  }
  if(chapter===2){const g=make('div');g.append(make('p','Черты характера · '+draft.traits.length+'/3','field-label'));const list=make('div',null,'choices');for(const t of listTraits()){const selected=draft.traits.includes(t.id);const b=btn(t.label,()=>{remember();draft.traits=selected?draft.traits.filter(x=>x!==t.id):[...draft.traits,t.id];render()},'choice',selected);b.disabled=!selected&&(draft.traits.length>=3||draft.traits.some(x=>traitsConflict(x,t.id)));list.append(b)}g.append(list);options.append(g);
@@ -135,7 +163,7 @@ function render(){
  if(chapter===3){const p=make('div',null,'review');p.append(make('strong',[draft.firstName,draft.lastName].filter(Boolean).join(' ')||'Имя ещё не задано'),make('p',(sex==='female'?'Женщина':'Мужчина')+' · '+modelLabels[r.base.outfitId]),make('p',draft.traits.map(x=>listTraits().find(t=>t.id===x)?.label||x).join(', ')),make('p',ASPIRATIONS[draft.aspiration]?.title||'Цель не выбрана'));options.append(p);note('Это интерактивный прототип. Он не создаёт жителя и не изменяет сохранение.');if(!validName())options.append(btn('Указать имя',()=>{chapter=0;render()}));if(!validTraits())options.append(btn('Проверить характер',()=>{chapter=2;render()}))}
  renderFooter();
 }
-$('next').addEventListener('click',()=>{if(chapter===3){setStatus('Образ готов. Игровое сохранение не изменено.');return}chapter++;focus='body';zoom=1;frameCamera();render()});
+$('next').addEventListener('click',()=>{if(chapter===3){setStatus('');$('hint').textContent='Образ готов · сохранение не изменено';return}chapter++;focus=chapter===1&&[0,2].includes(category)?'face':'body';zoom=1;frameCamera();render()});
 $('undo').addEventListener('click',()=>{if(busy||!history.length)return;const old=history.pop(),current=JSON.stringify(draft.appearance);draft=old;if(current!==JSON.stringify(old.appearance))applyRecipe(old.appearance);render()});
 $('collapse').addEventListener('click',()=>{const open=$('studio').dataset.collapsed!=='true';$('studio').dataset.collapsed=String(open);$('collapse').setAttribute('aria-label',open?'Развернуть настройки':'Свернуть настройки');$('collapse').textContent=open?'⌃':'⌄';requestAnimationFrame(updateSize)});
 for(const [key,angle] of [['front',0],['back',180]])$(key).addEventListener('click',()=>{yaw=angle;frameCamera()});
@@ -143,14 +171,14 @@ $('zoom').addEventListener('click',()=>{focus=focus==='face'?'body':'face';zoom=
 $('retry').addEventListener('click',()=>applyRecipe(draft.appearance));
 $('close').addEventListener('click',()=>{if(!closed)$('confirm').showModal()});
 $('stay').addEventListener('click',()=>$('confirm').close());
-function dispose(){if(closed)return;closed=true;resize?.disconnect();disposeAvatar();const receipt={rows:world?.stats().length??0,bones:world?.distinctBones()??0};app?.destroy();setStatus('Мастерская закрыта');renderFooter();return receipt}
+function dispose(){if(closed)return;closed=true;resize?.disconnect();disposeAvatar();const receipt={rows:world?.stats().length??0,bones:world?.distinctBones()??0};app?.destroy();for(const m of studioMaterials)m.destroy();setStatus('Мастерская закрыта');renderFooter();return receipt}
 $('leave').addEventListener('click',()=>{$('confirm').close();dispose()});
 const touches=new Map();let pinch=0;
 const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size===2){const [a,b]=touches.values();pinch=Math.hypot(a.x-b.x,a.y-b.y)}});
 canvas.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p)return;if(touches.size===1){yaw+=(e.clientX-p.x)*.6;touches.set(e.pointerId,{x:e.clientX,y:e.clientY})}else{touches.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,b]=touches.values(),d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>4)zoom=Math.max(.8,Math.min(1.45,zoom*d/pinch));pinch=d}frameCamera()});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{touches.delete(e.pointerId);pinch=0});
 function jointSample(){const rows={};if(!avatar)return rows;for(const c of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){if(!b)continue;const q=b.getLocalRotation();rows[b.name]=[q.x,q.y,q.z,q.w]}return rows}
-window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
+window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,viewRevision,renderedView,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
 render();
 try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();world=await createWorldRuntime(app);app.on('update',frame);app.start();applyRecipe(draft.appearance)}catch(e){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}
 addEventListener('pagehide',()=>dispose(),{once:true});
