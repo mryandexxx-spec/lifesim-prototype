@@ -7,6 +7,7 @@ import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,prop
 import {createProfile} from '../src/trait-catalog.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 import {casCreationEnabled} from '../src/cas-release.mjs';
+import {registryPortraitKey} from '../src/cas-create-ui.js';
 import {SAVE_KEY} from '../src/simulation.js';
 // Execute the actual live integration block, not a separately recreated adapter.
 const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
@@ -20,22 +21,22 @@ const draft=()=>({identity:{firstName:'Вера',lastName:'',lifeStage:'adult'},
 function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
- let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0;
- const ctx={game,mobR4QA:false,bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
-  document:{hidden:false,createElement:()=>({}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
+ let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0,release=null;
+ const ctx={game,mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+  document:{hidden:false,createElement:()=>({addEventListener(){}}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
   canWriteGameSave:()=>flags.write,dialogueNeedsDecision:()=>flags.dialogue,
   careerPhone:{interviewNeedsDecision:()=>flags.interview},shiftSummary:{isOpen:()=>flags.shift},
   setViewOpen:v=>{assert.equal(v,false);closedMenu++},residentDoubleTap:{clear(){}},
   mountCharacterCreation:o=>{options=o;return {isOpen:()=>flags.open}},
   characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion,loadHousehold,writeV1Save,
-  localStorage:{getItem:k=>{assert.equal(k,SAVE_KEY);return stored},setItem:(k,v)=>{assert.equal(k,SAVE_KEY);if(flags.fail)throw new Error('quota');writes++;stored=v}}
+  localStorage:{getItem:k=>{if(k===SAVE_KEY+'.population-v1')return release;assert.equal(k,SAVE_KEY);return stored},setItem:(k,v)=>{assert.equal(k,SAVE_KEY);if(flags.fail)throw new Error('quota');writes++;stored=v}}
  };
  const writerStart=source.indexOf('function writeGameCandidate('),writerEnd=source.indexOf('function verifyIndependentStorage(',writerStart);
  assert.ok(writerStart>=0&&writerEnd>writerStart);
  runInNewContext(source.slice(writerStart,writerEnd),ctx);
  runInNewContext(block,ctx);
- return {ctx,game,flags,options,trigger,stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
+ return {ctx,game,flags,options,trigger,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
 test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
  const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');
@@ -72,7 +73,7 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=iphone-recovery-8'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9'/);
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
  assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));
@@ -106,4 +107,18 @@ test('CAS startup recovery separates accessible controls and never treats cache 
  assert.ok(source.includes("panel.id='cas-startup-recovery'")&&source.includes("list.hidden=true")&&source.includes("url.searchParams.set('cas-recovery','network')"));
  assert.ok(s.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&s.includes('optionalCache(()=>cacheDelete(cacheKey),2500)')&&s.includes("cache:bypassCache?'reload':'default'"));
  assert.ok(s.includes("if(!await valid(b,m))throw Error('immutable asset integrity '+key)"));
+});
+
+test('pre-activation tab refuses to write once a production registry exists',()=>{
+ const h=harness(),before=h.stored();h.setRelease('new registry');
+ assert.equal(h.options.onCreate(draft()).ok,false);
+ assert.equal(h.ctx.saveStorageLocked,true);assert.equal(h.stored(),before);assert.equal(h.writes(),0);
+});
+test('Registry portrait identity follows exact visual owner and canonical recipe, never another character',()=>{
+ const a={kind:'cas',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
+ const b={appearance:{outfitId:'female_casualsuit02',axes:[0,0,0],sex:'female'},kind:'cas'};
+ assert.equal(registryPortraitKey('resident_3',a),registryPortraitKey('resident_3',b));
+ assert.notEqual(registryPortraitKey('resident_3',a),registryPortraitKey('resident_4',a));
+ assert.notEqual(registryPortraitKey('resident_3',a),registryPortraitKey('resident_3',{...a,appearance:{...a.appearance,axes:[1,0,0]}}));
+ assert.equal(registryPortraitKey('resident_3',null),null);
 });

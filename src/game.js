@@ -1,4 +1,4 @@
-import {residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold} from './resident-registry.js';
+import {residentVisualOwner,residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {sportsConversationReady} from './sports-fandom.js';
 import {rememberAutonomyReason,currentAutonomyReason} from './autonomy-reason.js';
 import {residentHobbyReason,acquiredHobbyInterests,removeAcquiredHobby} from './hobby-habits.js';
@@ -42,7 +42,7 @@ import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation} from './cas-create-ui.js?v=iphone-recovery-8';
+import {mountCharacterCreation,captureRegistryCanvas} from './cas-create-ui.js?v=registry-9';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
@@ -6140,6 +6140,24 @@ function boot() {
       directory:()=>characterDirectory(game),
       population:mobR4QA?()=>createPopulationDirectory(game):null,
       readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,
+      portraitOwner:mobR4QA?id=>residentVisualOwner(game,id)??(game.characterLibrary?.profilesById?.[id]?.appearance?{kind:'cas',appearance:game.characterLibrary.profilesById[id].appearance}:null):null,
+      captureActivePortrait:mobR4QA?id=>{
+        if(!activeResidentActor(game,id)||residentAwayAtWork(game,id)||casCareFrames.get(id)?.private)return null;
+        const legacy=id==='alex'||id==='mira',node=legacy?(id==='alex'?avatar:miraAvatar):casFigures.get(id);
+        if(!node?.enabled)return null;
+        const legacyHead=legacy?(id==='alex'?meshyAlex:meshyMira).moodHead:null;
+        const actual=legacy?null:a5World?.headPosition(id);
+        if(!legacy&&!actual?.visible||legacy&&!legacyHead)return null;
+        const pos=legacy?legacyHead.getPosition():actual.position;
+        if(!pos||![pos.x,pos.y,pos.z].every(Number.isFinite))return null;
+        const front=node.getRotation().transformVector(new pc.Vec3(0,0,1));
+        const yaw=legacy?Math.atan2(front.x,front.z)*180/Math.PI:a5World?.facingYaw(id);
+        if(!Number.isFinite(yaw))return null;
+        const old={...view};
+        try{setView({centerX:pos.x,centerY:pos.y-.12,centerZ:pos.z,yaw,pitch:6,distance:1.55});
+          app.render();return captureRegistryCanvas(document,canvas);
+        }catch{return null;}finally{setView(old);try{app.render()}catch{}}
+      }:null,
       onResidence:mobR4QA?performIndependentResidence:null,
       onDeleteFormer:mobR4QA?id=>{
         if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)return {ok:false,reason:'storage-or-modal-locked'};

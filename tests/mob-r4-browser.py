@@ -142,6 +142,11 @@ async def main():
    await page.locator('#cas-profile-'+draft_id).tap()
    assert 'Личность' in await page.locator('.cas-registry-profile').inner_text()
    assert 'Цель:' in await page.locator('.cas-registry-profile').inner_text()
+   await page.locator('#cas-make-portrait').tap()
+   await page.locator('.cas-registry-profile .cas-portrait').wait_for(state='visible',timeout=90000)
+   portrait=await page.locator('.cas-registry-profile .cas-portrait').get_attribute('src')
+   assert portrait.startswith('data:image/jpeg;base64,') and len(portrait)<60000
+   await page.screenshot(path=str(out/'mob-r4-portrait.png'))
    await page.locator('#cas-back').tap()
    assert await page.locator('#cas-registry-filter').input_value()=='resident'
    assert await page.locator('#cas-registry-group').input_value()=='family'
@@ -152,6 +157,8 @@ async def main():
    await page.locator('#cas-registry-filter').select_option('unhoused')
    await page.locator('#cas-profile-'+draft_id).tap()
    assert 'Жизнь приостановлена' in await page.locator('.cas-registry-profile').inner_text()
+   await page.locator('.cas-registry-profile .cas-portrait').wait_for(state='visible',timeout=15000)
+   assert await page.locator('.cas-registry-profile .cas-portrait').get_attribute('src')==portrait
    await page.locator('#cas-back').tap()
    assert await page.locator('#cas-delete-former-alex').count()==0
    assert await page.locator('#cas-delete-former-mira').count()==0
@@ -215,7 +222,7 @@ async def main():
     await live.screenshot(path=str(out/'mob-production-waiting.png'))
    finally: await prod.close()
    assert not errors,errors
-   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'familyGrouping':True,'registryProfile':True,'productionActivation':True,'newGame':True,'cases':evidence}
+   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'familyGrouping':True,'registryProfile':True,'realPortraitCache':True,'productionActivation':True,'newGame':True,'cases':evidence}
    (out/'mob-r4-result.json').write_text(json.dumps(result,indent=2))
    print('MOB_R4_PASS',flush=True)
   except Exception:

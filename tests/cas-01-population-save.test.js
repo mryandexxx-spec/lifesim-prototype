@@ -172,7 +172,9 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   const writes=[...source.matchAll(/writeV1Save\(localStorage,SAVE_KEY,/g)];
   assert.equal(writes.length,1,'only the shared writer may reach the atomic v1 boundary');
   const boundary=source.slice(source.indexOf('function writeGameCandidate('),source.indexOf('function verifyIndependentStorage('));
-  assert.match(boundary,/if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-locked'\};\s*if\(!mobR4QA\)return writeV1Save\(localStorage,SAVE_KEY,next\);/);
+  assert.match(boundary,/if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-locked'\};\s*if\(!mobR4QA\)\{/);
+  assert.match(boundary,/if\(localStorage.getItem\(registryReleaseKey\)!==null\)\{saveStorageLocked=true;return \{ok:false,reason:'registry-active-in-another-tab'\};\}/);
+  assert.match(boundary,/return writeV1Save\(localStorage,SAVE_KEY,next\);/);
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)lockIndependentStorage\(\)/);
   assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,9,'eight previous writers plus the common boundary');

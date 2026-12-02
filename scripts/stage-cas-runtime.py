@@ -235,6 +235,11 @@ def editor_runtime(stage,files):
    source=source.replace("},45000);","},240000);")
    source,count=re.subn(r"(new Worker\(['\"]\./editor-body-worker\.mjs['\"])",r"\1+location.search",source)
    require(count==1,'editor worker session wiring')
+   # Capture a real frame synchronously before WebGL discards its buffer.
+   source+="""
+import {Application as PortraitApplication} from 'playcanvas';
+window.captureRegistryFrame=()=>{const app=PortraitApplication.getApplication();if(!app)return null;app.render();return app.graphicsDevice.canvas;};
+"""
   (stage/mapping[n]).write_text(source)
  html=(stage/'index.html').read_text()
  require('browser_lab.mjs' in html,'editor entry anchor')
