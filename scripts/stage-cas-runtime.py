@@ -96,6 +96,7 @@ def phase_runtime(stage):
    const p=visible?a.bones.find(b=>b.name==='head')?.getPosition():null;
    return {visible,position:p?{x:p.x,y:p.y,z:p.z}:null};
   },
+  sleepEyeStatus(id){return rows.get(id)?.current?.specialAdapter?.sleepEyeStatus()??null;},
   facingYaw(id){const a=rows.get(id)?.current;if(!a?.wrapper.enabled)return null;const f=a.wrapper.getRotation().transformVector(new pc.Vec3(0,0,1));return Math.atan2(f.x,f.z)*180/Math.PI;},
   locomotionTrace(id){
    const row=rows.get(id),a=row?.current;

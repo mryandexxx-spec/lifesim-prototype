@@ -165,6 +165,19 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
    check(projected?.kind===kind&& (kind==='bed'?projected.progress===1:projected.private),'native care '+kind);
    care[kind]=copy(x);
   }
+  // Both slots must be owned by distinct actual residents. Start from the
+  // qualified female sleep save, then admit the male through the native FIFO.
+  x=loadHousehold(copy(care.bed));b=getActor(x,speaker);
+  const female=getActor(x,dancer),bedId=female.action.targetInstanceId;
+  b.needs.energy=15;
+  check(enqueueAction(x.actionQueues,speaker,{type:'object',actionId:'bed',targetInstanceId:bedId}),'second bed queue');
+  tickHousehold(x,.1);
+  check(b.action?.id==='bed'&&b.action.bedSlot!==female.action.bedSlot,'distinct native bed reservations');
+  const secondGoal=furniturePoint(x.world,'bed',BED_SLOTS[b.action.bedSlot].approach,bedId);
+  check(secondGoal,'second bed approach');b.position={x:secondGoal.x,z:secondGoal.z};
+  for(let i=0;i<150;i++){tickHousehold(x,.1);if(b.action?.phase==='using'&&b.action.elapsed>=12)break;}
+  check([dancer,speaker].every(id=>a5WorldMotion(x,id,getActor(x,id))?.care?.sleeping),'both real sleep phases');
+  care.bedPair=copy(x);
   const finalStages={};
   x=fixture();a=getActor(x,dancer);
   check(enableArtMarketPilot(x),'art market fixture');
