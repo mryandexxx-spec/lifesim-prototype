@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {contextualPlacement} from '../src/ui-layout.js';
-import {HUD_COMPACT_KEY,isHudCompact,createHudPanel} from '../src/hud-panel.js';
+import {HUD_COMPACT_KEY,isHudCompact,createHudPanel,r91ActionIcon} from '../src/hud-panel.js';
 
 function fakeButton(){
   const attrs={};
@@ -87,4 +87,18 @@ test('bottom-docked compact HUD retains both residents, all six actual needs and
     assert.ok(Number.isFinite(y)&&height>0,'missing panel bounds');
     assert.ok(y+height<=hudTop-12,'panel must not overlap HUD or bottom navigation');
   }
+});
+
+test('R9.1 compact preference updates only the label, retaining six miniature needs',()=>{
+ const panel={dataset:{}},toggle=fakeButton(),label={textContent:''},mini=Object.freeze({cells:6});
+ toggle.querySelector=selector=>selector==='[data-r91-label]'?label:null;
+ toggle.children=[label,mini];toggle.textContent='keep children';
+ const saved=[];createHudPanel({panel,toggle,writePreference:value=>saved.push(value)});
+ assert.equal(label.textContent,'Все потребности');toggle.click();assert.equal(label.textContent,'Свернуть');
+ toggle.click();assert.equal(label.textContent,'Все потребности');
+ assert.deepEqual(saved,['full','compact']);assert.deepEqual(toggle.children,[label,mini]);assert.equal(toggle.textContent,'keep children');
+});
+test('R9.1 semantic action icons distinguish cooking from meals and use honest fallback',()=>{
+ for(const [label,id] of [['Сейчас · Готовит обед','food'],['Идёт · Поесть','eat'],['Спит','sleep'],['Читает книгу','book'],['На работе','work'],['Говорит с Мирой','social'],['Свободное время','dots'],['Неизвестная команда','dots']])assert.equal(r91ActionIcon(label).id,id,label);
+ assert.equal(r91ActionIcon('Ожидает начала действия').short,'Ожидает');
 });
