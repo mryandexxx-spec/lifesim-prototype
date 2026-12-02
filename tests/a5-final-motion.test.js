@@ -395,7 +395,7 @@ test('Mixamo native standing policy is action-owned; no interference with contac
 });
 
 
-import {A5_MIXAMO_WALK,A5_MIXAMO_WALK_DURATION,a5MixamoWalkQualified,a5MixamoWalkReference,a5MixamoWalkRate,a5MixamoWalkReceipt,withA5MixamoWalk} from '../src/a5-mixamo-walk.mjs';
+import {A5_MIXAMO_WALK,A5_MIXAMO_WALK_DURATION,a5MixamoWalkQualified,a5MixamoWalkReference,a5MixamoWalkRate,a5MixamoWalkReceipt,withA5MixamoWalk,a5MixamoWalkLift} from '../src/a5-mixamo-walk.mjs';
 test('R2 full-body walk, exact geometry admission, native contact stride and 105 authored channels',()=>{
  const raw=read('src/a5-mixamo-walk.mjs'),records=JSON.parse(raw.match(/const RECORDS=(\{[^\n]+\});/)[1]),names=JSON.parse(raw.match(/const NAMES=Object.freeze\((\[[^\n]+\])\);/)[1]);
  for(const sex of ['male','female']){
@@ -409,5 +409,55 @@ test('R2 full-body walk, exact geometry admission, native contact stride and 105
   const bank={meta:{sex,jointNames:names},tracks:[base]},next=withA5MixamoWalk(pc,bank);assert.equal(bank.tracks.length,1);assert.strictEqual(withA5MixamoWalk(pc,bank),next);
   const track=next.tracks.find(t=>t.name===A5_MIXAMO_WALK);assert.equal(track.duration,A5_MIXAMO_WALK_DURATION);assert.equal(track.channels.length,105);
   for(const c of track.channels){const v=c.outputData.data;assert.ok(v.every(Number.isFinite));if(c.property==='rotation'){assert.equal(v.length,128);for(let i=0;i<v.length;i+=4)assert.ok(Math.abs(Math.hypot(...v.subarray(i,i+4))-1)<1e-5)}else{assert.equal(v.length,96);assert.ok(Math.max(...v.filter((_,i)=>i%3===0))-Math.min(...v.filter((_,i)=>i%3===0))>.02)}}
+ }
+});
+
+import {withA5MixamoSeat,A5_MIXAMO_SEAT_NAMES,A5_MIXAMO_SEAT_BONES,a5MixamoSeatPlayback,a5MixamoSeatReceipt,a5MixamoSeatQualified} from '../src/a5-mixamo-seat.mjs';
+test('R3 expands exact geometry admission without changing the existing R8 gait',()=>{
+ for(const sex of ['male','female']){
+  const r=a5MixamoWalkReceipt(sex);assert.equal(r.bodyHashes.length,6);
+  assert.equal(new Set(r.bodyHashes).size,6);
+  assert.ok(r.bodyHashes.every(sha=>a5MixamoSeatQualified(sex,sha)&&a5MixamoWalkQualified(sex,sha)));
+  assert.equal(r.bodyHashes.filter(sha=>a5MixamoWalkLift(sex,sha)>0).length,sex==='male'?2:0);
+  for(const sha of r.bodyHashes){const lift=a5MixamoWalkLift(sex,sha);assert.ok(lift===0||Math.abs(lift*r.scale-.0035)<1e-12);assert.equal(a5MixamoWalkLift(sex==='male'?'female':'male',sha),0);}
+  assert.equal(a5MixamoWalkLift(sex,'unknown'),0);assert.equal(a5MixamoSeatQualified(sex,'unknown'),false);
+ }
+});
+test('R3 seated Mixamo tracks retain exact stock G2 root/leg/spine support and seam poses',()=>{
+ const raw=read('src/a5-mixamo-seat.mjs'),records=JSON.parse(raw.match(/^const BAKED=(.+);$/m)[1]);
+ const names=read('src/a5-bed-sleep.mjs').match(/const NAMES='([^']+)'\.split/)[1].split(',');
+ assert.equal(names.length,104);assert.equal(A5_MIXAMO_SEAT_NAMES.length,4);assert.equal(A5_MIXAMO_SEAT_BONES.length,56);
+ const mask=new Set(A5_MIXAMO_SEAT_BONES);assert.ok(names.filter(n=>/^(root|pelvis|spine|upperleg|lowerleg|foot|toe|eye)/.test(n)).every(n=>!mask.has(n)));
+ for(const sex of ['male','female']){
+  const channels=names.map(bone=>({bone,property:'rotation',inputData:new pc.AnimData(1,new Float32Array([0,185/30])),outputData:new pc.AnimData(4,new Float32Array([0,0,0,1,0,0,1,0]))}));
+  channels.push({bone:'root',property:'translation',inputData:new pc.AnimData(1,new Float32Array([0,185/30])),outputData:new pc.AnimData(3,new Float32Array([0,.6,0,0,.9,0]))});
+  const base={name:'Toyxyz_Sit_to_Stand_Transition_M',duration:185/30,channels},bank={meta:{sex,jointNames:names},tracks:[base]};
+  const mixed=withA5MixamoSeat(pc,bank);assert.equal(bank.tracks.length,1);assert.equal(mixed.tracks.length,5);assert.strictEqual(withA5MixamoSeat(pc,bank),mixed);
+  for(const name of A5_MIXAMO_SEAT_NAMES){
+   const rec=a5MixamoSeatReceipt(sex,name),bytes=Buffer.from(records[sex][name].data,'base64'),held=rec.kind==='hold';
+   assert.equal(rec.bytes,bytes.length);assert.equal(createHash('sha256').update(bytes).digest('hex'),rec.sha256);assert.ok(rec.maxErrorDeg<.13);
+   const t=mixed.tracks.find(x=>x.name===name);assert.equal(t.channels.length,105);
+   t.channels.forEach((c,i)=>{
+    const a=channels[i],n=a.outputData.components,v=c.outputData.data;assert.ok(v.every(Number.isFinite));
+    if(c.property!=='rotation'||!mask.has(c.bone)){
+     if(!held)assert.strictEqual(c,a);
+     else assert.deepEqual(Array.from(v),[...a.outputData.data.slice(0,n),...a.outputData.data.slice(0,n)]);
+    }else{
+     const q=a.outputData.data,first=v.slice(0,4),last=v.slice(-4),expected=held?q.slice(0,4):q.slice(-4);
+     assert.ok(Math.abs(Math.abs(first.reduce((s,x,j)=>s+x*q[j],0))-1)<1e-6);
+     assert.ok(Math.abs(Math.abs(last.reduce((s,x,j)=>s+x*expected[j],0))-1)<1e-6);
+    }
+   });
+  }
+  for(const action of ['sofa','seat','bench','tv']){
+   const contact={mixamoSeat:action,elapsed:0,duration:30},expected=action==='tv'?'Mixamo_G2_Sitting_Idle':'Mixamo_G2_Sitting_2';
+   assert.equal(a5MixamoSeatPlayback(sex,contact,185/30,true).clip,'Mixamo_G2_Sitting');
+   assert.equal(a5MixamoSeatPlayback(sex,{...contact,elapsed:3},0,true).clip,expected);
+   assert.equal(a5MixamoSeatPlayback(sex,{...contact,elapsed:3},0,true).time,0);
+   assert.equal(a5MixamoSeatPlayback(sex,{...contact,elapsed:27},0,true).clip,'Mixamo_G2_Stand_Up');
+   const a=a5MixamoSeatPlayback(sex,{...contact,elapsed:12.25},0,true),b=a5MixamoSeatPlayback(sex,{...contact,elapsed:12.25},0,true);assert.deepEqual(a,b);assert.ok(a.time>=0&&a.time<a.duration);
+   assert.equal(a5MixamoSeatPlayback(sex,contact,0,false),null);
+  }
+  for(const action of ['dining','hobby','bed','cook',null])assert.equal(a5MixamoSeatPlayback(sex,{mixamoSeat:action,elapsed:5,duration:30},0,true),null);
  }
 });

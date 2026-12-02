@@ -20,7 +20,7 @@ async def main():
      await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready')&&__A5World.distinctBones()===208",timeout=150000)
      async def row():return await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",f['id'])
      initial=await row();assert not initial['contactError'],initial['contactError']
-     await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;if(Number.isFinite(w)){if(w<1&&!trace.held)trace.entered=true;if(w===1)trace.held=true;if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
+     await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false,clips:[],walk:false,heldMotion:false,firstHoldPose:null};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;if(r?.mode==='Mixamo_Walking_2')trace.walk=true;if(Number.isFinite(w)){const clip=r.contact.clip;if(!trace.clips.includes(clip))trace.clips.push(clip);if(w<1&&!trace.held)trace.entered=true;if(w===1){trace.held=true;if(clip?.startsWith('Mixamo_G2_Sitting_')){if(!trace.firstHoldPose)trace.firstHoldPose=r.pose;else if(r.pose?.some((v,i)=>Math.abs(v-trace.firstHoldPose[i])>.001))trace.heldMotion=true;}}if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
      await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
      await page.locator('#pause-btn').tap();await page.wait_for_function("()=>__A5World.snapshot().paused")
@@ -29,7 +29,10 @@ async def main():
      await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}');(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
      if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f.get('contactTarget',f['target']) and c['finite']):
       failures.append({'key':f['key'],'error':seated['contactError'],'mode':seated['mode']});await ctx.close();continue
-     assert c['clip']=='Toyxyz_Sit_to_Stand_Transition_M' and c['support']['feasible'],c
+     assert c['supportClip']=='Toyxyz_Sit_to_Stand_Transition_M' and c['support']['feasible'],c
+     if not f['key'].startswith('morph-'):assert c['mixamoQualified'],c
+     expected_hold='Mixamo_G2_Sitting_Idle' if f['action']=='tv' else 'Mixamo_G2_Sitting_2'
+     assert c['clip']==(expected_hold if c['mixamoQualified'] else c['supportClip']),c
      assert 0<=c['support']['shift']<=c['support']['limit']<=.12
      assert math.dist(c['contact'],c['target'])<.035,c
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
@@ -39,16 +42,21 @@ async def main():
      live_root,saved_root=json.loads(before),json.loads(saved)
      differing=sorted(k for k in live_root.keys()|saved_root.keys() if live_root.get(k)!=saved_root.get(k))
      assert not differing, ('paused live state must already be persisted',f['key'],differing)
-     await page.wait_for_timeout(350);again=(await row())['contact']
+     await page.wait_for_timeout(350);again_row=await row();again=again_row['contact']
+     assert max(abs(x-y) for x,y in zip(seated['pose'],again_row['pose']))<.0001,'paused seated motion must not drift'
      assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
      assert await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])==saved
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=100000)
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
-     trace=await page.evaluate('()=>window.__seatPhaseTrace');print('G2 phase trace',f['key'],json.dumps(trace),flush=True)
+     trace=await page.evaluate('()=>{const {firstHoldPose,...e}=window.__seatPhaseTrace;return e}');print('G2 phase trace',f['key'],json.dumps(trace),flush=True)
      assert not trace['errors'],trace
      assert trace['entered'] and trace['held'] and trace['exited'],trace
+     if c['mixamoQualified']:
+      assert {'Mixamo_G2_Sitting',expected_hold,'Mixamo_G2_Stand_Up'}.issubset(trace['clips']) and trace['heldMotion'],trace
+     else:assert trace['clips']==[c['supportClip']],trace
+     if not f['key'].startswith('morph-'):assert trace['walk'],trace
      reports.append({'key':f['key'],'clip':c['clip'],'phaseTrace':trace,'native':True,'contact':True,'twoFeet':True,'pausedStable':True,'saveStable':True,'sameRecipeRecovered':True})
      (out/'a5f2-seat.json').write_text(json.dumps(reports,indent=2));await ctx.close()
     if failures:raise AssertionError(json.dumps(failures))
