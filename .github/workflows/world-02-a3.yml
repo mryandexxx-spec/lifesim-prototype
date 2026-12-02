@@ -1,0 +1,29 @@
+name: WORLD-02 A3 recovery compatibility
+on:
+  push:
+    branches: [diagnostic/world-02-a3]
+    paths:
+      - 'diagnostic/world-02-a3/**'
+      - '.github/workflows/world-02-a3.yml'
+permissions:
+  contents: read
+concurrency:
+  group: world-02-a3
+  cancel-in-progress: false
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch pinned historical source, run native recovery
+        run: |
+          git rev-parse HEAD
+          timeout 90s git fetch --no-tags --depth=1 --filter=blob:none origin aa783f0a6f02e9b2be21463b7925a524cb7f50a8
+          node diagnostic/world-02-a3/probe.mjs
