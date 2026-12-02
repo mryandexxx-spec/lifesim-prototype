@@ -1,4 +1,5 @@
 // Diagnostic only. No production transport, UI or write authority.
+import {isDeepStrictEqual} from 'node:util';
 import {inspectV1Save} from '../../src/qsk-09-save-safety.js';
 import {prepareIndependentCheckpointMigration,restoreIndependentCheckpointBytes,prepareIndependentCheckpointWrite} from '../../src/independent-migration-stage.js';
 export const V1='lifesim.room01.v1',BOUND=V1+'.population-v1';
@@ -20,7 +21,10 @@ export function decode(raw){
   const restored=restoreIndependentCheckpointBytes(e.checkpoint);
   if(!restored.ok)return fail('invalid-native');
   const roundtrip=prepareIndependentCheckpointWrite(restored.root);
-  if(!roundtrip.ok||roundtrip.bytes!==e.checkpoint)return fail('native-roundtrip');
+  // The native reader validates every value and array position, not object
+  // insertion order. Match that contract without replacing any original bytes.
+  if(!roundtrip.ok)return fail('native-roundtrip:'+roundtrip.reason);
+  if(!isDeepStrictEqual(JSON.parse(roundtrip.bytes),JSON.parse(e.checkpoint)))return fail('native-roundtrip-values');
   return {ok:true,envelope:e,root:restored.root};
  }catch{return fail('invalid-envelope');}
 }

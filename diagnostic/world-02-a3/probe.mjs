@@ -53,7 +53,11 @@ const created=ok(native.profile({type:'create',draft}));ok(native.profile({type:
 const checkpoint=ok(prepareIndependentCheckpointWrite(native.root)).bytes;
 const catalog={districts:['d-z','d-a'],lots:[{id:'lot-z',districtId:'d-z'},{id:'lot-a',districtId:'d-a'}],activeLotId:'lot-z'};
 const city=encode({source:raw,checkpoint,catalog,revision:1});
-assert.ok(decode(city).ok,decode(city).reason);
+const decodedCity=ok(decode(city));
+const serializedAgain=ok(prepareIndependentCheckpointWrite(decodedCity.root)).bytes;
+assert.deepEqual(JSON.parse(serializedAgain),JSON.parse(checkpoint));
+assert.equal(decodedCity.envelope.checkpoint,checkpoint);
+print('native-roundtrip',{valuesExact:true,originalBytesRetained:true,reserializedBytesEqual:serializedAgain===checkpoint,originalSHA256:hash(checkpoint),reserializedSHA256:hash(serializedAgain)});
 assert.ok(decode(city).root.people[created.id]);
 assert.ok(setIndependentHouseholdControls(native.root,{paused:!native.root.paused}));
 const nextCheckpoint=ok(prepareIndependentCheckpointWrite(native.root)).bytes;
