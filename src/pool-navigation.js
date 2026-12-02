@@ -156,10 +156,11 @@ export function planPoolEntry(world,from,poolId,{jump=false,fixtureId=null,
  * temporarily reserved by a different resident in the entering/exiting stage.
  */
 export function planPoolExit(world,poolId,fromCell,{blockedFixtureIds=[],
-  blockedCells=[]}={}){
+  blockedCells=[],dryAvailable=()=>true}={}){
   if(!validCell(fromCell))return null;
   let best=null,score=Infinity;
   for(const access of poolAccessPoints(world,poolId,{blockedFixtureIds})){
+    if(!dryAvailable(access.dryApproach))continue;
     const path=findPoolWaterPath(world,poolId,fromCell,access.waterCell,
       {blockedCells});
     if(!path)continue;
@@ -178,7 +179,7 @@ export function planPoolExit(world,poolId,fromCell,{blockedFixtureIds=[],
  * verified nearest dry fallback for a controlled rescue in D2b.
  * This function never changes actor position or any save by itself.
  */
-export function planPoolRecovery(world,poolId,fromCell){
+export function planPoolRecovery(world,poolId,fromCell,{dryAvailable=()=>true}={}){
   const pool=poolOf(world,poolId);
   if(!pool||!validCell(fromCell)||!pool.cells.includes(fromCell))return null;
   let best=null,shortest=Infinity;
@@ -187,7 +188,7 @@ export function planPoolRecovery(world,poolId,fromCell){
     if(!route)continue;
     const vec=SIDES[side],center=pointOf(cell);
     const dryApproach={x:center.x+vec[0]*.54,z:center.z+vec[1]*.54};
-    if(!isWalkable(dryApproach.x,dryApproach.z,world))continue;
+    if(!isWalkable(dryApproach.x,dryApproach.z,world)||!dryAvailable(dryApproach))continue;
     if(route.length<shortest){
       shortest=route.length;
       best={kind:'assisted-shore',waterPath:route,dryApproach};
@@ -195,7 +196,7 @@ export function planPoolRecovery(world,poolId,fromCell){
   }
   if(best)return best;
   const fallback=nearestWalkable(pointOf(fromCell),world);
-  return fallback&&isWalkable(fallback.x,fallback.z,world)
+  return fallback&&isWalkable(fallback.x,fallback.z,world)&&dryAvailable(fallback)
     ?{kind:'emergency-rescue',waterPath:[],dryApproach:fallback}:null;
 }
 

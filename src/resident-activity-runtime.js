@@ -42,7 +42,7 @@ import {completeGardenExperience,refreshGardenWishes} from './garden-psychology.
 import {completePoolSwimMind,refreshMind} from './psychology.js';
 import {recordManualPoolRecall} from './life-memory.js';
 import {considerAutonomousPool,recordAutonomousPoolStart,restorePoolRoutineForHousehold} from './pool-autonomy.js';
-import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,validateCheckpointPoolSwim,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
+import {beginPoolSwim,canBeginPoolSwim,arrivePoolApproach,advancePoolSwim,requestPoolExit,interruptPoolSwimForWork,sanitizeSwimAction,validateRestoredPoolSwim,validateCheckpointPoolSwim,SWIM_MAX_WAIT_MINUTES,poolOccupiesDryPosition} from './pool-swim-runtime.js';
 import {grillApproach,grillRecipe,canGrillRecipe,finishGrillRecipe} from './grill-r1.js';
 import {captureObjectUse,settleObjectUseStep} from './object-use-runtime.js';
 import {HOBBY_SKILLS,HOBBY_ACTIVITIES,HOBBY_CONTENT,MUSIC_ACTIVITY_ID,MUSIC_DANCE_ACTIVITY_ID,MUSIC_ACTIVITY_IDS,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID,canReadHobbyContent} from './hobby-reading.js';
@@ -234,7 +234,7 @@ function casSleeperInsideBed(root,id,actor){
   return !!goal&&distance(actor.position,goal)<=.4;
 }
 const peerPresent=(root,id,actor=savedResidentActor(root,id))=>!['working','waiting'].includes(
-  root?.careerSystem?.byResident?.[id]?.currentShift?.phase)&&!casSleeperInsideBed(root,id,actor);
+  root?.careerSystem?.byResident?.[id]?.currentShift?.phase)&&poolOccupiesDryPosition(actor)&&!casSleeperInsideBed(root,id,actor);
 function snapshotPeerClear(root,id){
   const positions=others(root,id).filter(([other,actor])=>peerPresent(root,other,actor))
     .map(([,actor])=>({...actor.position}));
