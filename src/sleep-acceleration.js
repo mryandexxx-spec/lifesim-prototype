@@ -17,15 +17,16 @@ export function effectiveSleepSpeed(root,{blocked=false}={}){
 
 /** PF-15: transient, episode-scoped household speed. The saved speed is
  * the player's preference; automatic x3 is never serialized. */
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation,setIndependentHouseholdControls} from './resident-activity-runtime.js';
+import {activeResidentActor,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 
 export function householdIdleEpisode(root){
   if(!root)return null;
-  const ids=residentIdsForSimulation(root).filter(id=>id!=='mira'||root.otherSim);
+  const ids=residentIdsForSimulation(root).filter(id=>activeResidentActor(root,id));
   if(!ids.length)return null;
   const modes=ids.map(id=>{
-    const actor=id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+    const actor=activeResidentActor(root,id);
     if(!actor)return null;
     const phase=root.careerSystem?.byResident?.[id]?.currentShift?.phase;
     if(phase==='working')return 'work';
@@ -37,7 +38,7 @@ export function householdIdleEpisode(root){
 
 function sleepBoostBlocked(root){
   return residentIdsForSimulation(root).some(id=>{
-    const actor=id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+    const actor=activeResidentActor(root,id);
     if(actor?.action?.id!=='bed'||actor.action.phase!=='using'||
       root.careerSystem?.byResident?.[id]?.currentShift?.phase==='working')return false;
     if(root.actionQueues&&pendingActions(root.actionQueues,id).length>0)return true;
@@ -58,12 +59,13 @@ function sleepBoostBlocked(root){
 
 export function createHouseholdSpeedController(){
   const episodes=new WeakMap();
+  const setSpeed=(root,speed)=>isIndependentIntegratedHousehold(root)?setIndependentHouseholdControls(root,{speed}):(root.speed=speed);
   function state(root){
     let previous=episodes.get(root);
     const episode=householdIdleEpisode(root);
     if(!previous){previous={episode:null,override:false,owned:false};episodes.set(root,previous);}
     if(Boolean(previous.episode)!==Boolean(episode)){
-      if(previous.owned&&!previous.override)root.speed=1;
+      if(previous.owned&&!previous.override)setSpeed(root,1);
       previous.override=false;previous.owned=false;
     }
     previous.episode=episode;
@@ -83,7 +85,7 @@ export function createHouseholdSpeedController(){
     const next=read(root,options)===3?1:3;
     const current=state(root);
     current.override=Boolean(current.episode);current.owned=false;
-    root.speed=next;
+    setSpeed(root,next);
     return next;
   }
   return {read,toggle};

@@ -64,13 +64,19 @@ test('F3B actual extra-resident FIFO sink lifecycle: reservation, reload, cancel
 test('F2/F3 UI surfaces existing G2 chair and native utility commands',()=>{
  for(const id of ['seat','lamp','prep','wash','dresser','wardrobe'])assert.ok(CAS_ACTIONS.some(([key])=>key===id));
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- // Shared 3D context: retain exact installed fixture and selected resident.
- assert.ok(source.includes("function scheduleCommand(command,residentId=activeHudResident())"));
- assert.ok(source.includes('resolveActionFurniture(game.world,actionId,command.targetInstanceId)'));
- assert.ok(source.includes('command={...command,targetInstanceId:target.instanceId}'));
- assert.ok(source.includes("type:'object',actionId:selected,"));
- assert.ok(source.includes('selectedFurnitureInstanceId?{targetInstanceId:selectedFurnitureInstanceId}:{}'));
- assert.ok(source.includes("actionId==='wash'&&!(game.kitchen?.dirtyDishes>0)"));
+ // The shared 3D object menu replaced the removed CAS-only action list.
+ assert.match(source,/else if\(target\?\.kind==='object'\)select\(target\.id,target\.instanceId\)/);
+ assert.match(source,/return \{kind:'object',id:p\.actionId,instanceId:item\.instanceId/);
+ const button=source.slice(source.indexOf("$('action-button').addEventListener('click'"),source.indexOf('// F4G.2: fridge pop-up'));
+ assert.match(button,/\{type:'object',actionId:selected,\s*\.\.\.\(selectedFurnitureInstanceId\?\{targetInstanceId:selectedFurnitureInstanceId\}:\{\}\)\}/);
+ assert.match(button,/if \(scheduleCommand\(command\)\) \{\s*select\(null\)/);
+ const dispatch=source.slice(source.indexOf('function scheduleCommand('),source.indexOf('// A manual task has authority over the addressed person'));
+ assert.match(dispatch,/residentId=activeHudResident\(\)/);
+ assert.match(dispatch,/resolveActionFurniture\(game.world,actionId,command.targetInstanceId\)/);
+ assert.match(dispatch,/if\(!target\)\{toast/);
+ assert.match(dispatch,/command=\{\.\.\.command,targetInstanceId:target.instanceId\}/);
+ assert.match(dispatch,/command.type==='object'&&actionId==='wash'&&\!\(game.kitchen\?\.dirtyDishes>0\)/);
+ assert.match(dispatch,/enqueueAction\(game.actionQueues,residentId,queued\)/);
  assert.ok(source.includes("$('action-button').disabled=id==='wash'&&!(game.kitchen?.dirtyDishes>0)"));
  assert.match(source,/const washing=item\.prefabId==='sink'&&residentIdsForSimulation\(game\)\.some/);
 });

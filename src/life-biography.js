@@ -1,3 +1,4 @@
+import {savedResidentActor,activeResidentEntries,isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 import {recordChainArtwork,recordChainSale,recordChainCareer,recordChainSocial} from './life-chains.js';
 import {recordStoryArtwork,recordStorySale,recordStoryCareer,recordStorySocial} from './life-stories.js';
 /** GC-08: bounded factual biography; never grants gameplay rewards. */
@@ -14,13 +15,8 @@ const own=(o,k)=>Object.hasOwn(o||{},k);
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const token=v=>typeof v==='string'&&v.length>0&&v.length<=200&&/^[a-zA-Z0-9._:@#-]+$/.test(v);
 const time=v=>Number.isFinite(v)&&v>=0;
-const actor=(r,id)=>id==='alex'?r:id==='mira'?r?.otherSim:r?.population?.residentsById?.[id]?.actor;
-function residents(r){
- const dwelling=r?.population?.linksByResident?.alex?.dwellingId;
- return ['alex','mira',...Object.keys(r?.population?.residentsById||{}).filter(id=>
- /^resident_[1-9][0-9]{0,8}$/.test(id)&&r.population.residentsById[id]?.id===id&&
- r.population.linksByResident?.[id]?.dwellingId===dwelling)].filter(id=>!!actor(r,id)).slice(0,4);
-}
+const actor=savedResidentActor;
+const residents=r=>activeResidentEntries(r).map(([id])=>id);
 const current=r=>r?.lifeBiography?.schema===1?r.lifeBiography:null;
 const existing=(r,id,key)=>id==='household'?current(r)?.household?.home:current(r)?.byResident?.[id]?.[key];
 function validFact(f,root){
@@ -31,7 +27,7 @@ const cleanFact=f=>({at:f.at,date:f.date,proof:f.proof,context:f.context,detail:
 export function restoreLifeBiography(root,raw){
  const byResident={},household={};
  if(raw?.schema===1){
-  for(const id of residents(root)){
+  for(const id of isIndependentSoloHousehold(root)?admittedResidentIds(root):residents(root)){
    const row=raw.byResident?.[id],next={};
    if(record(row))for(const k of personal)if(own(row,k)&&validFact(row[k],root))next[k]=cleanFact(row[k]);
    if(Object.keys(next).length)byResident[id]=next;

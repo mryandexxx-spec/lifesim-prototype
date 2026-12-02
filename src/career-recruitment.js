@@ -3,7 +3,9 @@ import {recordBiographyCareer} from './life-biography.js';
  * Pure game data. One household clock; never touches salary, renderer or browser time.
  */
 import {careerDefinition} from './career-catalog.js';
-import {CAREER_RESIDENT_IDS} from './career-state.js';
+import {CAREER_RESIDENT_IDS,careerResidentIds} from './career-state.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor,residentStorageIdentity} from './resident-registry.js';
 import {acceptCareerOffer,careerRehireRetry} from './career-job-board.js';
 import {currentSkillLevel} from './skills-engine.js';
 import {HOBBY_SKILLS} from './hobby-reading.js';
@@ -42,7 +44,8 @@ const PHASES=new Set(['waiting_reply','interview_invited','interview_active',
 const TMAX=5256000000;
 const time=x=>Number.isFinite(x)&&x>=0&&x<=TMAX;
 const bounded=x=>Number.isFinite(x)?Math.max(0,Math.min(100,Math.round(x))):50;
-const actor=(root,id)=>id==='mira'?root.otherSim:root;
+const actor=savedResidentActor;
+const active=(root,id)=>residentIdsForSimulation(root).includes(id)&&Boolean(actor(root,id));
 const validId=id=>typeof id==='string'&&/^a[1-9]\d{0,8}$/.test(id);
 const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
 const reason=why=>({ok:false,reason:why});
@@ -65,9 +68,11 @@ function traitBoostFor(axes,careerId){
   return clamp(Math.round((focus.reduce((sum,key)=>sum+axes[key],0)/focus.length-.5)*16),-4,4);
 }
 function getApp(root,id){return root?.recruitmentSystem?.byResident?.[id]??null;}
-export function newRecruitmentSystem(){
+export function newRecruitmentSystem(ids=CAREER_RESIDENT_IDS){
   return {schema:RECRUITMENT_SCHEMA,nextApplicationId:1,
-    byResident:{alex:null,mira:null},history:{alex:[],mira:[]},cooldowns:{alex:{},mira:{}}};
+    byResident:Object.fromEntries(ids.map(id=>[id,null])),
+    history:Object.fromEntries(ids.map(id=>[id,[]])),
+    cooldowns:Object.fromEntries(ids.map(id=>[id,{}]))};
 }
 export function interviewScore(app){
   const answers=app?.interview?.answers;
@@ -121,7 +126,7 @@ function cleanCooldowns(raw,now){
 }
 /** No mutation: consult durable receipts as well as the bounded history. */
 export function recruitmentRetry(root,id,careerId){
-  if(!CAREER_RESIDENT_IDS.includes(id)||!RECRUITMENT_CAREERS.includes(careerId))
+  if(!active(root,id)||!RECRUITMENT_CAREERS.includes(careerId))
     return {retryAt:0,remaining:0,blocked:false};
   const now=time(root?.minutes)?root.minutes:0,system=root?.recruitmentSystem;
   let retryAt=time(system?.cooldowns?.[id]?.[careerId])
@@ -180,12 +185,11 @@ function cleanApplication(raw,id){
   return app;
 }
 export function restoreRecruitmentSystem(raw,careerSystem,now=TMAX){
-  const state=newRecruitmentSystem();
+  const ids=careerResidentIds(careerSystem),state=newRecruitmentSystem(ids);
   if(raw?.schema!==RECRUITMENT_SCHEMA||!raw.byResident)return state;
   const current=time(now)?now:TMAX;
-  state.history.alex=cleanHistory(raw.history?.alex,current);
-  state.history.mira=cleanHistory(raw.history?.mira,current);
-  for(const id of CAREER_RESIDENT_IDS){
+  for(const id of ids){
+    state.history[id]=cleanHistory(raw.history?.[id],current);
     state.cooldowns[id]=cleanCooldowns(raw.cooldowns?.[id],current);
     for(const item of state.history[id]){
       if(item.outcome!=='rejected')continue;
@@ -195,21 +199,21 @@ export function restoreRecruitmentSystem(raw,careerSystem,now=TMAX){
     }
   }
   const seen=new Set();
-  for(const id of CAREER_RESIDENT_IDS){
+  for(const id of ids){
     const app=cleanApplication(raw.byResident[id],id);
     if(app&&!careerSystem?.byResident?.[id]&&!seen.has(app.id)){
       state.byResident[id]=app;seen.add(app.id);
     }
   }
   const max=Math.max(0,...[...seen].map(id=>Number(id.slice(1))),
-    ...CAREER_RESIDENT_IDS.flatMap(id=>state.history[id].map(x=>Number(x.id.slice(1)))));
+    ...ids.flatMap(id=>state.history[id].map(x=>Number(x.id.slice(1)))));
   state.nextApplicationId=Number.isSafeInteger(raw.nextApplicationId)&&
     raw.nextApplicationId>max&&raw.nextApplicationId<=999999999
     ?raw.nextApplicationId:max+1;
   return state;
 }
 export function submitCareerApplication(root,id,careerId){
-  if(!CAREER_RESIDENT_IDS.includes(id)||!RECRUITMENT_CAREERS.includes(careerId)||
+  if(!active(root,id)||!Object.hasOwn(root?.recruitmentSystem?.byResident||{},id)||!RECRUITMENT_CAREERS.includes(careerId)||
     !careerDefinition(careerId)||!time(root?.minutes)||root?.recruitmentSystem?.schema!==1)
     return reason('Недоступная вакансия');
   if(root.careerSystem?.byResident?.[id])return reason('У персонажа уже есть работа');
@@ -232,7 +236,7 @@ export function submitCareerApplication(root,id,careerId){
 export function progressCareerRecruitment(root,before,after){
   if(!root||root.paused||!time(before)||!time(after)||after<=before)return [];
   const messages=[];
-  for(const id of CAREER_RESIDENT_IDS){
+  for(const id of residentIdsForSimulation(root)){
     const app=getApp(root,id);
     if(!app||root.careerSystem?.byResident?.[id])continue;
     let text=null;
@@ -257,7 +261,7 @@ export function progressCareerRecruitment(root,before,after){
     }
     if(text){
       app.unread=true;
-      messages.push({residentId:id,type:'recruitment',text:(id==='alex'?'Алекс':'Мира')+': '+text});
+      messages.push({residentId:id,type:'recruitment',text:(residentStorageIdentity(root,id)?.firstName||id)+': '+text});
     }
   }
   return messages;
@@ -286,6 +290,7 @@ export function interviewDialogueQuestion(app){
 }
 
 export function startCareerInterview(root,id){
+  if(!active(root,id))return reason('Персонаж не проживает здесь');
   const app=getApp(root,id);
   if(app?.phase!=='interview_invited'||root.careerSystem?.byResident?.[id])
     return reason('Приглашение недоступно');
@@ -299,6 +304,7 @@ export function startCareerInterview(root,id){
   return {ok:true,app};
 }
 export function answerCareerInterview(root,id,choiceId){
+  if(!active(root,id))return reason('Персонаж не проживает здесь');
   const app=getApp(root,id);
   if(app?.phase!=='interview_active'||!app.interview||root.careerSystem?.byResident?.[id])
     return reason('Собеседование неактивно');
@@ -314,11 +320,13 @@ export function answerCareerInterview(root,id,choiceId){
   return {ok:true,feedback:answer.feedback,complete:app.phase==='waiting_decision',app};
 }
 export function markRecruitmentRead(root,id){
+  if(!active(root,id))return false;
   const app=getApp(root,id);
   if(!app||!app.unread)return false;
   app.unread=false;return true;
 }
 export function finishRecruitmentApplication(root,id,operation){
+  if(!active(root,id))return reason('Персонаж не проживает здесь');
   const app=getApp(root,id);
   if(!app)return reason('Нет заявки');
   if(operation==='accept'){
@@ -355,4 +363,41 @@ function addHistory(root,id,app,outcome){
     root.recruitmentSystem.cooldowns[id][app.careerId]=
       Math.max(root.recruitmentSystem.cooldowns[id][app.careerId]||0,deadline);
   }
+}
+
+
+/** Reuse the native row parser at the archival boundary. No offer,
+ * interview result, cooldown or history may be fabricated on restoration.
+ */
+export function validArchivedRecruitment(rows,id,at){
+ const {recruitmentApplication:app,recruitmentHistory:history,recruitmentCooldowns:cooldowns}=rows;
+ if(!Array.isArray(history)||!cooldowns||typeof cooldowns!=='object'||Array.isArray(cooldowns))return false;
+ const canonical=v=>v&&typeof v==='object'?(Array.isArray(v)?v.map(canonical):Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])]))):v;
+ const eq=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+ if(!eq(history,cleanHistory(history,at))||!eq(cooldowns,cleanCooldowns(cooldowns,at)))return false;
+ if(app!==null&&(!eq(app,cleanApplication(app,id))||app.appliedAt>at||app.phase==='interview_active'||rows.careerContract!==null))return false;
+ const ids=[...history.map(x=>x.id),...(app?[app.id]:[])];
+ return new Set(ids).size===ids.length;
+}
+export function assertRecruitmentArchiveOwnership(root){
+ const system=root.recruitmentSystem,seen=new Set();
+ const claim=id=>{
+  if(!validId(id)||Number(id.slice(1))>=system.nextApplicationId||seen.has(id))
+   throw new Error('Invalid archived recruitment identity');
+  seen.add(id);
+ };
+ // Legacy parser remains compatible; strict cross-owner check is triggered
+ // only by the new archive extension, never for a pre-R4 save.
+ const archives=Object.values(root.characterLibrary?.profilesById||{}).filter(p=>p.lifeArchive?.schema===3);
+ if(!archives.length)return;
+ for(const p of archives){
+  const rows=p.lifeArchive.rows;
+  if(Object.hasOwn(system.byResident,p.id))throw new Error('Duplicate recruitment owner');
+  for(const h of rows.recruitmentHistory)claim(h.id);
+  if(rows.recruitmentApplication)claim(rows.recruitmentApplication.id);
+ }
+ for(const id of Object.keys(system.byResident)){
+  for(const h of system.history[id])claim(h.id);
+  if(system.byResident[id])claim(system.byResident[id].id);
+ }
 }

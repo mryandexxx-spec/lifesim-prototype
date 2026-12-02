@@ -51,3 +51,48 @@ test('last expanded creative profile transfers exact aspiration; invalid profile
 
 import {readFileSync} from 'node:fs';
 test('game integrates the native admission boundary and guarded renderer',()=>{const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');assert.match(s,/proposeResidentAdmission\(game,id\)/);assert.match(s,/commitResidentAdmission\(game,proposal,/);assert.match(s,/restoreReloadPending=true;window.location.reload\(\)/);assert.match(s,/const rendered=travel\|\|pose;/);assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\)/);});
+
+import {captureDormantLife,restoreDormantLife} from '../src/resident-population.js';
+import {restoreCharacterLibrary,normalizeLibrarySchema,characterDirectory,proposeCharacterDeletion} from '../src/character-library.js';
+test('MOB03 archive captures real resident-owned durable state, validates it and never resets an archived actor',()=>{
+ let root=loadHousehold(clone(newHousehold())),id,other;
+ [root,id]=add(root,1,'creative');
+ const admitted=proposeResidentAdmission(root,id);assert.equal(admitted.ok,true,admitted.reason);root=admitted.root;
+ const actor=getActor(root,id);actor.needs.fun=39;actor.autonomy.enabled=false;
+ const before=JSON.stringify(root),profile=captureDormantLife(root,id),archive=profile.lifeArchive;
+ assert.equal(JSON.stringify(root),before);assert.deepEqual(archive.actor,actor);
+ assert.equal(archive.rows.aspiration.definitionId,'creative');
+ assert.deepEqual(archive.rows.careerHistory,root.careerSystem.endedContracts[id]);
+ assert.deepEqual(archive.rows.careerGoals,root.careerSystem.professionalGoals.byResident[id]);
+ assert.deepEqual(restoreDormantLife(clone(archive),profile),archive);
+ const detached=clone(root);delete detached.population.residentsById[id];delete detached.population.linksByResident[id];
+ detached.characterLibrary.profilesById[id]=profile;normalizeLibrarySchema(detached.characterLibrary);
+ // Test the loader's archival contract; this fixture is NOT a production eviction transaction.
+ const loaded=loadHousehold(detached);assert.equal(loaded.characterLibrary.schema,3);
+ assert.deepEqual(characterDirectory(loaded).getUnassignedProfile(id),profile);
+ assert.equal(getActor(loaded,id),null);assert.ok(!residentIdsForSimulation(loaded).includes(id));
+ assert.equal(proposeResidentAdmission(loaded,id).reason,'archived-life-requires-lifecycle');
+ assert.equal(proposeCharacterDeletion(loaded,id,loadHousehold).reason,'archived-life-requires-lifecycle');
+ let extended;[extended,other]=add(loaded,2);assert.equal(extended.characterLibrary.schema,3);
+ assert.deepEqual(extended.characterLibrary.profilesById[id],profile);
+ const second=proposeResidentAdmission(extended,other);assert.equal(second.ok,true,second.reason);
+ assert.deepEqual(second.root.characterLibrary.profilesById[id],profile);
+ assert.equal(second.root.characterLibrary.schema,3);
+ const bytes=JSON.stringify(second.root.characterLibrary);tickHousehold(second.root,.25);
+ assert.equal(JSON.stringify(second.root.characterLibrary),bytes);
+});
+test('MOB03 archive rejects live actions, malformed versions, mismatched personality and active collisions',()=>{
+ let root=loadHousehold(clone(newHousehold())),id;[root,id]=add(root,1);
+ root=proposeResidentAdmission(root,id).root;
+ const profile=captureDormantLife(root,id);
+ for(const edit of [v=>v.schema=99,v=>v.actor.minutes=v.evictedAt+1,v=>v.actor.needs.energy=101,
+  v=>v.actor.personality.traitIds=[],v=>v.rows.aspiration.definitionId='creative',
+  v=>v.rows.careerContract={residentId:'resident_99'},v=>delete v.rows.biography,
+  v=>v.actor.action={id:'bed',phase:'using',elapsed:0,automatic:false},v=>v.rows.artMarket={active:{sessionId:'a'}}]){
+  const broken=clone(profile.lifeArchive);edit(broken);assert.throws(()=>restoreDormantLife(broken,profile));
+ }
+ const lib={schema:3,nextResidentSerial:root.population.nextResidentSerial,profilesById:{[id]:profile}};
+ assert.throws(()=>restoreCharacterLibrary(lib,root.population));
+ assert.throws(()=>restoreCharacterLibrary({...lib,schema:2},null));
+ assert.throws(()=>restoreCharacterLibrary({...lib,profilesById:{}},null));
+});

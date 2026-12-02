@@ -256,7 +256,7 @@ test('M2: policies and callbacks are wired in game without bypassing UI, saves o
   const gifts=readFileSync(new URL('../src/gifts-leisure.js',import.meta.url),'utf8');
   const queue=readFileSync(new URL('../src/action-queue.js',import.meta.url),'utf8');
   const workflow=readFileSync(new URL('../.github/workflows/mood-m2-checks.yml',import.meta.url),'utf8');
-  assert.match(game,/if\(game.paused\|\|dialogueNeedsDecision\(game\)\)return \[\];/);
+  assert.match(game,/if\(independentRuntime\(\)\|\|game.paused\|\|dialogueNeedsDecision\(game\)\)return \[\];/);
   assert.match(game,/beforeStart\(residentId,command\)/);
   assert.match(game,/onRefused\(residentId,command,reason\)/);
   assert.match(game,/if\(started.length\|\|refused.length\)save\(true\)/);

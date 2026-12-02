@@ -171,37 +171,62 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   x=loadHousehold(copy(care.bed));b=getActor(x,speaker);
   const female=getActor(x,dancer),bedId=female.action.targetInstanceId;
   b.needs.energy=15;
+  care.bedBeforePair=copy(x);
+  const secondStart={...b.position};
   check(enqueueAction(x.actionQueues,speaker,{type:'object',actionId:'bed',targetInstanceId:bedId}),'second bed queue');
   tickHousehold(x,.1);
   check(b.action?.id==='bed'&&b.action.bedSlot!==female.action.bedSlot,'distinct native bed reservations');
   const secondGoal=furniturePoint(x.world,'bed',BED_SLOTS[b.action.bedSlot].approach,bedId);
-  check(secondGoal,'second bed approach');b.position={x:secondGoal.x,z:secondGoal.z};
-  for(let i=0;i<150;i++){tickHousehold(x,.1);if(b.action?.phase==='using'&&b.action.elapsed>=12)break;}
+  check(secondGoal,'second bed approach');
+  let walked=false;
+  for(let i=0;i<360;i++){tickHousehold(x,.3);walked ||= Math.hypot(b.position.x-secondStart.x,b.position.z-secondStart.z)>.1;if(b.action?.phase==='using'&&b.action.elapsed>=12)break;}
+  check(walked&&b.action?.phase==='using'&&Math.hypot(b.position.x-secondGoal.x,b.position.z-secondGoal.z)<.065,'second resident must walk to bed without teleport: '+JSON.stringify({position:b.position,goal:secondGoal,action:b.action,event:b.event}));
   check([dancer,speaker].every(id=>a5WorldMotion(x,id,getActor(x,id))?.care?.sleeping),'both real sleep phases');
   care.bedPair=copy(x);
   // Paused real native mid-recline fixture: both slots already reserved.
   const entry=loadHousehold(copy(care.bedPair));
   for(const id of [dancer,speaker]){const actor=getActor(entry,id);actor.action.elapsed=4.2;check(a5WorldMotion(entry,id,actor)?.care?.progress>.71,'native mid-recline fixture');}
   care.bedEntry=copy(entry);
-  // Native purchase/placement on the existing rotated-bed test layout.
+  // Preserve all essential starter objects. An empty-world purchase probe
+  // is a unit fixture, not a valid complete browser startup household.
   const canopy=loadHousehold(copy(world));
-  const residents=residentIdsForSimulation(canopy).map((id,i)=>{
-   const actor=getActor(canopy,id);actor.position={x:i%2?3.4:-3.4,z:i<2?3.5:-3.5};
-   if(actor.autonomy)actor.autonomy.enabled=false;return {...actor.position};
+  const occupants=residentIdsForSimulation(canopy);
+  const residents=occupants.map(id=>{
+   const actor=getActor(canopy,id);actor.autonomy.enabled=false;
+   return {...actor.position};
   });
-  const bought=buyMarketItem({...canopy.world.furniture,instances:[]},canopy.shop,'bed.canopy',{x:0,z:0,yaw:90},{residents});
-  check(bought.ok,'native canopy purchase '+bought.reason);canopy.world.furniture=bought.world;canopy.shop=bought.shop;
+  const originalIds=canopy.world.furniture.instances.map(i=>i.instanceId);
+  let bought=null;
+  for(const z of [-2.3,0,2.3])for(const x of [6.4,8.4,10.5,12.2]){
+   if(bought)continue;
+   const candidate=buyMarketItem(canopy.world.furniture,canopy.shop,'bed.canopy',{x,z,yaw:90},{residents,construction:canopy.world.construction});
+   if(candidate.ok)bought=candidate;
+  }
+  check(bought?.ok,'native rotated canopy purchase in furnished house');
+  canopy.world.furniture=bought.world;canopy.shop=bought.shop;
+  check(originalIds.every(id=>canopy.world.furniture.instances.some(i=>i.instanceId===id)),'preserve starter furniture');
   for(const id of [dancer,speaker]){
-   const actor=getActor(canopy,id);actor.needs.energy=15;
+   const actor=getActor(canopy,id),start={...actor.position};actor.needs.energy=15;
    check(enqueueAction(canopy.actionQueues,id,{type:'object',actionId:'bed',targetInstanceId:bought.instanceId}),'canopy queue');
    tickHousehold(canopy,.1);check(actor.action?.id==='bed'&&actor.action.targetInstanceId===bought.instanceId,'canopy reservation');
-   const goal=furniturePoint(canopy.world,'bed',BED_SLOTS[actor.action.bedSlot].approach,bought.instanceId);check(goal,'canopy approach');actor.position={x:goal.x,z:goal.z};
-   for(let i=0;i<150;i++){tickHousehold(canopy,.1);if(actor.action?.phase==='using'&&actor.action.elapsed>=5.2)break;}
-   check(actor.action?.phase==='using','canopy native care');
+   const goal=furniturePoint(canopy.world,'bed',BED_SLOTS[actor.action.bedSlot].approach,bought.instanceId);check(goal,'canopy approach');
+   let moved=false;
+   for(let i=0;i<600;i++){
+    tickHousehold(canopy,.3);
+    moved ||= Math.hypot(actor.position.x-start.x,actor.position.z-start.z)>.1;
+    if(actor.action?.phase==='using'&&actor.action.elapsed>=5.2)break;
+   }
+   check(moved&&actor.action?.phase==='using'&&Math.hypot(actor.position.x-goal.x,actor.position.z-goal.z)<.065,'canopy native walk/arrival '+id);
   }
   check(getActor(canopy,dancer).action.bedSlot!==getActor(canopy,speaker).action.bedSlot,'canopy distinct slots');
-  for(const id of [dancer,speaker])getActor(canopy,id).action.elapsed=4.2;
-  care.canopyEntry=copy(canopy);
+  const canopyEntry=loadHousehold(copy(canopy));
+  for(const id of [dancer,speaker]){
+   const actor=getActor(canopyEntry,id);
+   check(actor.action?.id==='bed'&&actor.action.targetInstanceId===bought.instanceId&&actor.action.phase==='using','canopy restored native reservation '+id);
+   actor.action.elapsed=4.2;
+   check(a5WorldMotion(canopyEntry,id,actor)?.care?.progress>.71,'canopy native mid-recline '+id);
+  }
+  care.canopyEntry=copy(canopyEntry);
   const finalStages={};
   x=fixture();a=getActor(x,dancer);
   check(enableArtMarketPilot(x),'art market fixture');

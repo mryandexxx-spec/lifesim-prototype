@@ -40,6 +40,7 @@ test('1.0o: successful enqueue is acknowledged in queue counter and never makes 
   const $=elements(),queues=newActionQueues(['alex','mira','resident_3']);
   const calls={queue:0,saves:0,toasts:[],priority:0};
   const scope={
+    mobR4QA:false,independentRuntime:()=>false,
     $,ACTIONS:{bed:{label:'Спать'}},labelQueuedTask,getActorName:()=> 'Алекс',
     HOUSEHOLD_IDS,activeHudResident:()=>scope.game.selectedSim,
     residentIdsForSimulation:()=>['alex','mira','resident_3'],dialogueNeedsDecision:()=>false,

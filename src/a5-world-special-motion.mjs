@@ -47,7 +47,9 @@ export function createA5SleepEyes(instances){
  function sample(sleeping){
   if(sleeping&&selected.length){
    if(!previous){previous=selected.map(c=>c.m.getWeight(c.index));lastBaseline=previous.slice();}
-   selected.forEach(c=>c.m.setWeight(c.index,1));
+   // Rewriting identical weights can dirty the engine morph buffers on every
+   // sleeping render. Only restore closure if another animation changed it.
+   selected.forEach(c=>{if(c.m.getWeight(c.index)!==1)c.m.setWeight(c.index,1);});
   }else if(previous){selected.forEach((c,i)=>c.m.setWeight(c.index,previous[i]));previous=null;}
   return inspect();
  }

@@ -1,3 +1,4 @@
+import {activeResidentEntries} from './resident-registry.js';
 import {recordChainInterest} from './life-chains.js';
 /** LS-01: first factual life stories; passive, bounded and root-v1 optional. */
 import {calendarAt,parseCivilDate} from './calendar-core.js';
@@ -16,7 +17,7 @@ const current=r=>r?.lifeStories?.schema===1?r.lifeStories:null;
 const blank=()=>({schema:1,socialThrough:0,pending:[],completed:[]});
 const pairTypes=new Set(['introduction','truce']);
 const has=(x,k)=>Object.hasOwn(x||{},k);
-function owners(root){const d=root?.population?.linksByResident?.alex?.dwellingId;return ['alex','mira',...Object.keys(root?.population?.residentsById||{}).filter(x=>id(x)&&root.population.residentsById[x]?.id===x&&root.population.linksByResident?.[x]?.dwellingId===d)].filter(x=>x==='alex'||(x==='mira'?root?.otherSim:root?.population?.residentsById?.[x]?.actor)).slice(0,4);}
+const owners=root=>activeResidentEntries(root).map(([id])=>id);
 const key=e=>JSON.stringify([e.story,e.owners]);
 const same=(a,b)=>a.story===b.story&&a.context===b.context&&key(a)===key(b);
 const eventValid=(e,root)=>e&&has(defs,e.story)&&Array.isArray(e.owners)&&e.owners.length===(pairTypes.has(e.story)?2:1)&&e.owners.every(id)&&new Set(e.owners).size===e.owners.length&&e.owners.join(',')===[...e.owners].sort().join(',')&&defs[e.story].slice(0,2).includes(e.kind)&&token(e.context)&&token(e.proof)&&Number.isFinite(e.at)&&e.at>=0&&e.at<=root.minutes&&typeof e.date==='string'&&!!parseCivilDate(e.date);

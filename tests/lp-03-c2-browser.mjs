@@ -1,5 +1,6 @@
 /** LP03 C2: actual extra-resident dance and listening, same stereo, FIFO, route and save. */
 import assert from 'node:assert/strict';
+import {openSceneObject} from './scene-object-touch.mjs';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {newHousehold,loadHousehold,getActor} from '../src/household.js';
@@ -40,7 +41,7 @@ try{
  const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true});
  await ctx.addInitScript(({key,record,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));localStorage.setItem(tour,'done');},{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
  const page=await ctx.newPage();page.on('pageerror',e=>report.errors.push(e.message));page.on('crash',()=>report.errors.push('renderer crashed'));
- await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+ await page.goto('http://127.0.0.1:8765/?furniture=qa',{waitUntil:'domcontentloaded'});
  await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
  assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);
  const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
@@ -52,13 +53,13 @@ try{
  assert.equal(await pause.getAttribute('aria-label'),'Продолжить');
  await page.locator('#pick-resident_3').tap(); // selection persists the paused root
  const before=await state();assert.equal(before.paused,true);
- const panel=page.locator('#cas-resident-details');
+ assert.equal(await page.locator('#cas-resident-details').isVisible(),false);
  // Pause holds both actual touch commands in their addressed, persistent FIFO.
  for(const id of ['resident_3','resident_4']){
-   await page.locator('#pick-'+id).tap();await panel.waitFor({state:'visible'});
+   await page.locator('#pick-'+id).tap();await openSceneObject(page,target);
    const dance=id==='resident_3',activityId=dance?MUSIC_DANCE_ACTIVITY_ID:MUSIC_ACTIVITY_ID;
-   await panel.getByLabel('Стиль музыки').selectOption(MUSIC_CONTENT_IDS[dance?1:0]);
-   await panel.getByRole('button',{name:(dance?'Танцевать':'Слушать музыку')+' · доступно',exact:true}).tap();
+   await page.locator('#music-style-select').selectOption(MUSIC_CONTENT_IDS[dance?1:0]);
+   await page.locator(dance?'#music-dance-button':'#action-button').tap();
    await page.waitForFunction(({key,id,target,activityId})=>JSON.parse(localStorage.getItem(key)).actionQueues.byResident[id].some(c=>c.activityId===activityId&&c.targetInstanceId===target),{key:SAVE_KEY,id,target,activityId},{timeout:10000});
    assert.equal((await record('queued-paused',id)).action,null);
    assert.equal((await state()).paused,true);

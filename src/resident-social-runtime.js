@@ -1,5 +1,7 @@
+import {isIndependentSoloHousehold,activeResidentActor,residentStorageIdentity,isIndependentIntegratedHousehold} from './resident-registry.js';
+import {residentHistoryIds} from './resident-history-ids.js';
 import {settleReputationReports,recordAchievementDisclosures} from './reputation.js';
-import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions,familyAutoIntentLive} from './family-plans.js';
+import {bindFamilySocialSession,settleFamilySocialSession,restoreFamilySocialRef,familySocialOptions,familyAutoIntentLive,savedFamilySocialBindingValid} from './family-plans.js';
 import {biographyPairBefore,recordBiographySocial} from './life-biography.js';
 import {proposeAutonomousSocial} from './social-dynamics.js';
 import {rememberAutonomyReason} from './autonomy-reason.js';
@@ -55,7 +57,26 @@ export const ADDRESSED_BRANCHES=Object.freeze([
   'romance.marry','romance.divorce','romance.checkin','romance.repair'
 ]);
 const legacy=id=>id==='alex'||id==='mira';
-const actor=(root,id)=>id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+const actor=(root,id)=>isIndependentSoloHousehold(root)?activeResidentActor(root,id):
+ id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+const independentSocialRoots=new WeakSet(),independentSessionOwners=new WeakMap();
+export const independentSocialEnabled=root=>independentSocialRoots.has(root);
+export const independentSocialCommand=(command,root=null)=>isIndependentIntegratedHousehold(root)?['social','branch','conversation','shared'].includes(command?.type)&&validCommand(command):command?.type==='social'&&['talk','argue'].includes(command.actionId);
+export function enableIndependentAddressedSocial(root){
+ if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent social qualification');
+ if(independentSocialRoots.has(root))return true;
+ if(root.socialAction||root.additionalSocial||root.phoneCalls?.active||!isIndependentIntegratedHousehold(root)&&root.familyPlans?.plans?.length||
+   !residentIdsForSimulation(root).every(id=>root.socialGraph?.persons?.includes(id)))
+  throw new TypeError('Independent social requires canonical local graph and quiescent plans');
+ independentSocialRoots.add(root);return true;
+}
+export function independentSocialStateSupported(root){
+ const s=root.additionalSocial;
+ return !s||independentSocialEnabled(root)&&independentSessionOwners.get(s)===root&&
+  (isIndependentIntegratedHousehold(root)?validAction(s.actionId)&&(!s.shared||validShared(s.shared)):['talk','argue'].includes(s.actionId)&&!s.shared&&!s.conversation&&!s.automatic&&!s.physicalPlan&&!s.familyPlan)&&
+  ['walking','using'].includes(s.phase)&&Number.isFinite(s.elapsed)&&s.elapsed>=0&&
+  residentIdsForSimulation(root).includes(s.initiator)&&residentIdsForSimulation(root).includes(s.partner)&&s.initiator!==s.partner;
+}
 const isExtra=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const participating=(s,id)=>s&&(s.initiator===id||s.partner===id);
@@ -74,8 +95,8 @@ const validCommand=command=>command?.type==='conversation'?validTopic(command.to
  command?.type==='shared'?validShared(sharedIntent(command)):validAction(command?.actionId);
 const sharedAvailable=(root,a,b,s)=>validShared(s)&&(paired(s)?Boolean(resolveActionFurniture(root.world,stationAction(s),s.targetInstanceId)):
  s.mode==='leisure'||Boolean(projectGiftTransfer(root,a,b,s.choiceId)));
-const validPair=(root,a,b)=>Boolean(root?.population&&a!==b&&
-  (isExtra(a)||isExtra(b))&&residentIdsForSimulation(root).includes(a)&&
+const validPair=(root,a,b)=>Boolean((isIndependentSoloHousehold(root)?independentSocialEnabled(root)&&root.socialGraph?.persons?.includes(a)&&root.socialGraph?.persons?.includes(b):root?.population&&(isExtra(a)||isExtra(b)))&&a!==b&&
+  residentIdsForSimulation(root).includes(a)&&
   residentIdsForSimulation(root).includes(b)&&actor(root,a)?.position&&actor(root,b)?.position);
 const available=(root,id)=>!['departing','working','waiting','returning'].includes(
   root?.careerSystem?.byResident?.[id]?.currentShift?.phase);
@@ -94,17 +115,28 @@ export function reconcileAdditionalSocialGraph(root){
   for(const id of ids.slice(2))setLifeStage(root.socialGraph,id,'adult');
   for(const edge of root.population.kinship||[])
     addFamilyLink(root.socialGraph,edge.fromId,edge.toId,edge.type);
-  root.socialGraph=restoreSocialGraph(root.socialGraph,ids,null,{now:root.minutes,allowed:ids});
+  // Only actual archived kinship endpoints need a historical graph identity.
+  // Never register the entire dormant catalog or create a live participant.
+  for(const edge of root.dormantKinship?.edges||[]){
+    for(const id of [edge.fromId,edge.toId])if(!ids.includes(id)){
+      registerPerson(root.socialGraph,id);setLifeStage(root.socialGraph,id,'adult');
+    }
+    const exists=root.socialGraph.familyLinks.some(e=>e.kind===edge.type&&
+      (e.from===edge.fromId&&e.to===edge.toId||edge.type==='sibling'&&e.from===edge.toId&&e.to===edge.fromId));
+    if(!exists&&!addFamilyLink(root.socialGraph,edge.fromId,edge.toId,edge.type))
+      throw new Error('Cannot preserve dormant kinship in social graph');
+  }
+  root.socialGraph=restoreSocialGraph(root.socialGraph,ids,null,{now:root.minutes,allowed:residentHistoryIds(root)});
 }
 
 /** ID-based peer picker for the later CAS-01.7 HUD.
  * Remote dwellings and nonexistent people cannot become phantom targets.
  */
 export function addressedSocialPeers(root,initiator){
-  if(!root?.population||!residentIdsForSimulation(root).includes(initiator))return [];
+  if(!(isIndependentSoloHousehold(root)?independentSocialEnabled(root):root?.population)||!residentIdsForSimulation(root).includes(initiator))return [];
   return residentIdsForSimulation(root).filter(id=>id!==initiator).map(id=>{
     const person=actor(root,id);
-    return {id,name:legacy(id)?id==='alex'?'Алекс':'Мира':
+    return {id,name:isIndependentSoloHousehold(root)?residentStorageIdentity(root,id)?.firstName||id:legacy(id)?id==='alex'?'Алекс':'Мира':
       root.population.residentsById[id].identity.firstName,
       ready:canMeet(root,initiator,id)&&!root.socialAction&&
         !root.additionalSocial&&!phoneCallEngaged(root,initiator)&&!phoneCallEngaged(root,id)&&
@@ -121,6 +153,7 @@ export function additionalSocialEngaged(root,id){
  * No queue acknowledgement, social graph mutation, memory or need reward yet.
  */
 export function queueAddressedSocial(root,initiator,partner,actionId='talk'){
+  if(isIndependentSoloHousehold(root)&&!independentSocialCommand({type:'social',actionId},root))return null;
   if(!canMeet(root,initiator,partner)||!validAction(actionId)||
     !root.actionQueues||dialogueNeedsDecision(root)||
     (root.paused&&!COMMUNICATION_ACTIONS.includes(actionId))||
@@ -142,6 +175,7 @@ export function queueAddressedSocial(root,initiator,partner,actionId='talk'){
   return receipt;
 }
 export function queueAddressedShared(root,initiator,partner,mode,choiceId,targetInstanceId=null){
+ if(isIndependentSoloHousehold(root)&&!isIndependentIntegratedHousehold(root))return null;
  const shared={mode,choiceId};
  if(paired(shared)){
    const target=resolveActionFurniture(root.world,stationAction(shared),targetInstanceId);
@@ -163,6 +197,7 @@ export function queueAddressedShared(root,initiator,partner,mode,choiceId,target
  return receipt;
 }
 export function queueAddressedConversation(root,initiator,partner,topicId){
+  if(isIndependentSoloHousehold(root)&&!isIndependentIntegratedHousehold(root))return null;
   if(!validTopic(topicId)||(topicId==='sports'&&!sportsConversationReady(root,initiator,partner))||!canMeet(root,initiator,partner)||!root.actionQueues||dialogueNeedsDecision(root))return null;
   const receipt=enqueueAction(root.actionQueues,initiator,{type:'conversation',targetId:partner,topicId});
   if(receipt)for(const id of [initiator,partner]){
@@ -177,6 +212,7 @@ export function queueAddressedConversation(root,initiator,partner,topicId){
 /** Shared picker: use canonical graph availability, never enable a physical
  * branch whose paired scene has not been integrated into the CAS renderer. */
 export function addressedBranchChoices(root,a,b){
+  if(isIndependentSoloHousehold(root)&&!isIndependentIntegratedHousehold(root))return [];
   if(!canMeet(root,a,b))return [];
   return availableSocialActions(root.socialGraph,a,b,root.minutes)
     .filter(x=>ADDRESSED_BRANCHES.includes(x.id)).map(x=>x.id==='romance.intimacy'&&!intimacyBedPlan(root,a,b)?{...x,enabled:false,reason:'Нужна свободная двуспальная кровать'}:x);
@@ -186,6 +222,7 @@ const allowedBranch=(root,a,b,id)=>availableSocialActions(
 const actionAllowed=(root,a,b,id)=>(!ADDRESSED_BRANCHES.includes(id)||allowedBranch(root,a,b,id))&&
  (id!=='romance.intimacy'||Boolean(intimacyBedPlan(root,a,b)));
 const canBegin=(root,id,command)=>{
+  if(isIndependentSoloHousehold(root)&&!independentSocialCommand(command,root))return false;
   const peer=command?.targetId;
   if(command?.sportsMatchId&&sportsWatchOpportunity(root)?.matchId!==command.sportsMatchId)return false;
   if(!canMeet(root,id,peer)||root.paused||root.socialAction||
@@ -253,9 +290,10 @@ function approach(root,sourceId,targetId){
 }
 /** Called after the normal FIFO/need ticks. A blocked HEAD stays put. */
 export function dispatchAddressedSocial(root){
-  if(!root?.population||root.paused||root.additionalSocial)return false;
+  const independent=isIndependentSoloHousehold(root);
+  if(!(independent?independentSocialEnabled(root):root?.population)||root.paused||root.additionalSocial)return false;
   for(const {residentId,command} of queueHeads(root.actionQueues)){
-    if(!['social','branch','conversation','shared'].includes(command.type)||!isExtra(residentId)&&!isExtra(command.targetId))continue;
+    if(independent?!independentSocialCommand(command,root):!['social','branch','conversation','shared'].includes(command.type)||!isExtra(residentId)&&!isExtra(command.targetId))continue;
     if(command.type==='shared'&&command.mode==='gift'&&!inventoryFor(root,residentId).some(item=>item.id===command.choiceId)){
       parkQueuedHead(root.actionQueues,residentId,command.seq,'unavailable-gift',root.minutes);continue;
     }
@@ -272,6 +310,7 @@ export function dispatchAddressedSocial(root){
       phase:'walking',elapsed:0,createdAt:root.minutes,
       ...(command.type==='conversation'?{conversation:createConversation(command.topicId)}:{}),
       ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
+    if(independent)independentSessionOwners.set(root.additionalSocial,root);
     head.shift();
     actor(root,residentId).event='Идёт к собеседнику';
     actor(root,command.targetId).event='Ожидает разговора';
@@ -283,10 +322,10 @@ export function dispatchAddressedSocial(root){
  * manual FIFO has been offered first. The sequence comes from the same
  * command allocator, then is consumed synchronously, never left queued. */
 export function startFamilyAddressedSocial(root){
- if(!root?.population||root.additionalSocial||root.socialAction||root.paused||!root.autonomy?.enabled||!root.familyPlans?.plans.length)return false;
+ if(!(isIndependentIntegratedHousehold(root)?independentSocialEnabled(root):root?.population)||root.additionalSocial||root.socialAction||root.paused||!root.autonomy?.enabled||!root.familyPlans?.plans.length)return false;
  const residents=allActors(root);
  for(const id of residentIdsForSimulation(root)){
-  const options=familySocialOptions(root,id).filter(p=>isExtra(id)||isExtra(p.targetId));
+  const options=familySocialOptions(root,id).filter(p=>isIndependentIntegratedHousehold(root)||isExtra(id)||isExtra(p.targetId));
   if(!options.length)continue;
   const choice=proposeAutonomousSocial({graph:root.socialGraph,actorId:id,residents,queues:root.actionQueues,minutes:root.minutes,enabled:true,familyOptions:options});
   if(!choice?.familyPlan||choice.kind!=='talk')continue;
@@ -309,6 +348,7 @@ export function startFamilyAddressedSocial(root){
   head.shift();
   root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:task.seq,initiator:id,partner:peer,actionId:'talk',phase:'walking',elapsed:0,createdAt:root.minutes,automatic:true,familyIntent:choice.familyPlan,
     ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
+  if(isIndependentIntegratedHousehold(root))independentSessionOwners.set(root.additionalSocial,root);
   rememberAutonomyReason(root,id,root.additionalSocial,'family-social');
   residents[id].event='Идёт к собеседнику';residents[peer].event='Ожидает разговора';
   return true;
@@ -357,7 +397,7 @@ function companyCommand(root,id,c){
  return {command,plan};
 }
 export function startDiscretionaryAddressedSocial(root){
- if(!root?.population||root.additionalSocial||root.socialAction||root.paused||!root.autonomy?.enabled||root.phoneCalls?.active||!hasTime(root,{createdAt:0}))return false;
+ if(!(isIndependentIntegratedHousehold(root)?independentSocialEnabled(root):root?.population)||root.additionalSocial||root.socialAction||root.paused||!root.autonomy?.enabled||root.phoneCalls?.active||!hasTime(root,{createdAt:0}))return false;
  const now=root.minutes,last=companyRetry.get(root);
  if(Number.isFinite(last)&&now>=last&&now-last<7)return false;
  companyRetry.set(root,now);
@@ -365,7 +405,7 @@ export function startDiscretionaryAddressedSocial(root){
  // currently cannot be admitted. Existing family dispatch has already run.
  const reserved=new Set(queueHeads(root.actionQueues).filter(({command})=>['social','branch','conversation','shared'].includes(command.type)).flatMap(({residentId,command})=>[residentId,command.targetId]));
  const all=allActors(root),residents=Object.fromEntries(Object.entries(all).filter(([id,p])=>!reserved.has(id)&&companyReady(root,id,p)));
- if(!Object.keys(residents).some(isExtra))return false;
+ if(!isIndependentIntegratedHousehold(root)&&!Object.keys(residents).some(isExtra))return false;
  for(const id of Object.keys(residents)){
    let reason=null;const plans=new Map();
    const choice=proposeAutonomousSocial({graph:root.socialGraph,actorId:id,residents,queues:root.actionQueues,minutes:now,enabled:true,
@@ -382,6 +422,7 @@ export function startDiscretionaryAddressedSocial(root){
    root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:task.seq,initiator:id,partner:peer,
      actionId:command.actionId||'talk',phase:'walking',elapsed:0,createdAt:now,automatic:true,companyIntent:true,
      ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
+   if(isIndependentIntegratedHousehold(root))independentSessionOwners.set(root.additionalSocial,root);
    rememberAutonomyReason(root,id,root.additionalSocial,reason);
    residents[id].event='Идёт к собеседнику';residents[peer].event='Ожидает разговора';return true;
  }
@@ -400,7 +441,8 @@ function companyIntentLive(root,s){
 export function cancelAddressedSocial(root,id=null){
   const session=root?.additionalSocial;
   if(!session||(id!==null&&!participating(session,id)))return false;
-  if(root.sportsSharedWatch?.active?.pairIds)root.sportsSharedWatch.active=null;
+  const watching=root.sportsSharedWatch?.active?.pairIds;
+  if(Array.isArray(watching)&&watching.length===2&&watching.every(who=>participating(session,who)))root.sportsSharedWatch.active=null;
   root.additionalSocial=null;
   return true;
 }
@@ -475,6 +517,7 @@ const hasTime=(root,s)=>root.minutes>=s.createdAt&&
 export function tickAddressedSocial(root,minutes){
   const s=root?.additionalSocial;
   if(!s||root.paused||!Number.isFinite(minutes)||minutes<=0)return false;
+  if(isIndependentSoloHousehold(root)&&!independentSocialStateSupported(root))throw new Error('Unsupported independent social session');
   if(s.automatic&&!(s.companyIntent===true?companyIntentLive(root,s):familyAutoIntentLive(root,s.familyIntent,s.initiator,s.partner))){cancelAddressedSocial(root);return false;}
   if(!hasTime(root,s)||!canMeet(root,s.initiator,s.partner)||
     phoneCallEngaged(root,s.initiator)||phoneCallEngaged(root,s.partner)||
@@ -545,7 +588,7 @@ export function tickAddressedSocial(root,minutes){
           s.physicalPlan=plan;s.createdAt=root.minutes;return false;
         }
       }
-      s.phase='using';s.elapsed=0;bindFamilySocialSession(root,s);
+      s.phase='using';s.elapsed=0;if(!isIndependentSoloHousehold(root)||isIndependentIntegratedHousehold(root))bindFamilySocialSession(root,s);
       a.event='Общается';b.event='Слушает собеседника';
       return false; // no benefit in the arrival tick
     }
@@ -604,7 +647,7 @@ function settleAddressedSocial(root,s,outcome,dialogueTurns=null){
     token:'cas-social:'+s.seq,
     ...(dialogueTurns?{dialogueActs:dialogueTurns.map(t=>dialogueSemanticId(t.id))}:{})
   });
-  settleFamilySocialSession(root,s,receipt);
+  if(!isIndependentSoloHousehold(root)||isIndependentIntegratedHousehold(root))settleFamilySocialSession(root,s,receipt);
   if(receipt){
     if(outcome.inventory)root.inventory=outcome.inventory;
     if(outcome.accepted&&outcome.tag)learnSocialPreference(root.socialGraph,receipt,s.initiator,s.partner,b.personality,outcome.tag);
@@ -650,4 +693,65 @@ export function finishAddressedConversation(root){
   if(outcome.repeated){root.additionalSocial=null;return outcome;}
   const type=conversationIsSportsOnly({turns})?(outcome.kind==='talk'?'sports.discuss':'sports.disagree'):'conversation.'+outcome.kind;
   return settleAddressedSocial(root,s,{type,accepted:true},turns)?outcome:null;
+}
+
+/** Rebind only an ordinary, already saved native addressed rendezvous.
+ * Never infer consent, reconstruct a complex family/hobby session or grant
+ * a graph receipt during restoration. The caller checks exact readback. */
+export function restoreIndependentOrdinarySocial(root,raw){
+ if(!isIndependentIntegratedHousehold(root)||!independentSocialEnabled(root)||
+    root.additionalSocial||raw?.automatic||raw?.shared||raw?.conversation||
+    raw?.familyPlan||raw?.familyIntent||raw?.physicalPlan||
+    !['talk','argue'].includes(raw?.actionId))return false;
+ const queues=root.actionQueues;
+ if([...Object.values(queues.byResident),...Object.values(queues.blockedByResident)]
+    .some(rows=>rows.some(row=>row.seq===raw.seq)))return false;
+ const session=restoreAddressedSocial(raw,root);
+ if(!session)return false;
+ independentSessionOwners.set(session,root);
+ root.additionalSocial=session;
+ if(independentSocialStateSupported(root))return true;
+ root.additionalSocial=null;return false;
+}
+
+
+/** Restore already admitted native manual addressed sessions. Never replay
+ * an invitation or infer consent. Automatic/family sessions need their own
+ * saved-intent binding; legacy root.socialAction remains a distinct gate. */
+export function restoreIndependentManualSocial(root,raw){
+ if(!isIndependentIntegratedHousehold(root)||!independentSocialEnabled(root)||
+    root.additionalSocial||raw?.automatic||raw?.familyIntent||raw?.familyPlan||raw?.companyIntent)return false;
+ const queues=root.actionQueues;
+ if([...Object.values(queues.byResident),...Object.values(queues.blockedByResident)]
+    .some(rows=>rows.some(row=>row.seq===raw?.seq)))return false;
+ if(Object.values(root.socialGraph?.pairs||{}).some(p=>p.events?.some(e=>e.token==='cas-social:'+raw?.seq)))return false;
+ const session=restoreAddressedSocial(raw,root);
+ if(!session)return false;
+ independentSessionOwners.set(session,root);
+ root.additionalSocial=session;
+ if(independentSocialStateSupported(root))return true;
+ root.additionalSocial=null;return false;
+}
+
+/** Restore a native integrated addressed session without starting a new intent,
+ * consuming another FIFO sequence, synthesizing consent or replaying effects.
+ * The active automatic/family authorization and the saved binding are checked
+ * against their existing owners; strict checkpoint roundtrip follows. */
+export function restoreIndependentSavedSocial(root,raw){
+ if(!isIndependentIntegratedHousehold(root)||!independentSocialEnabled(root)||root.additionalSocial)return false;
+ const queues=root.actionQueues;
+ if([...Object.values(queues.byResident),...Object.values(queues.blockedByResident)]
+    .some(rows=>rows.some(row=>row.seq===raw?.seq)))return false;
+ if(Object.values(root.socialGraph?.pairs||{}).some(p=>p.events?.some(e=>e.token==='cas-social:'+raw?.seq)))return false;
+ const session=restoreAddressedSocial(raw,root);
+ if(!session||!savedFamilySocialBindingValid(root,session))return false;
+ if(session.automatic){
+  if(session.companyIntent===true){if(!companyIntentLive(root,session))return false;}
+  else if(Object.keys(session.familyIntent||{}).length!==2||
+    !familyAutoIntentLive(root,session.familyIntent,session.initiator,session.partner))return false;
+ }
+ independentSessionOwners.set(session,root);
+ root.additionalSocial=session;
+ if(independentSocialStateSupported(root))return true;
+ root.additionalSocial=null;return false;
 }

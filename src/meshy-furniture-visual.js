@@ -18,7 +18,19 @@ export const CAS_FOLDED_BEDDING=Object.freeze({y:.36,z:1.20,height:.18,depth:.08
 // the sampled grid vertices. Keep the two mattress halves disjoint.
 const QX=16,QZ=12,QWIDTH=1.115,QFOOT=1.16,QDEPTH=1.68;
 const qClamp=v=>Math.max(0,Math.min(1,v));
-export function casQuiltGeometry(slot,unfold,points){
+// The blanket is presentation-only; the sleeping motion and simulation clocks
+// retain full fidelity. Never extract 104-joint proxies on duplicate render
+// frames, and bound stable hold mesh sampling to five times per real second.
+// Identity, entry/exit and the first paused/resumed sample are immediate.
+export const CAS_QUILT_HOLD_INTERVAL_MS=200;
+export function casQuiltShouldSample(previous,next){
+  if(!previous||!next||previous.id!==next.id||previous.exiting!==next.exiting||
+     previous.paused!==next.paused||previous.progress!==next.progress)return true;
+  if(previous.sleepSeconds===next.sleepSeconds)return false;
+  if(next.progress!==1||next.exiting||next.sleepSeconds<previous.sleepSeconds)return true;
+  return next.now-previous.now>=CAS_QUILT_HOLD_INTERVAL_MS;
+}
+export function casQuiltGeometry(slot,unfold,points,holdMargin=0){
   if(!['left','right'].includes(slot)||!Number.isFinite(unfold)||unfold<=0||
      !Array.isArray(points)||!points.length||points.some(p=>![p.x,p.y,p.z,p.r].every(Number.isFinite)||p.r<=0||p.r>.25))return null;
   const depth=QDEPTH*qClamp(unfold),center=slot==='left'?-.56:.56;
@@ -32,7 +44,7 @@ export function casQuiltGeometry(slot,unfold,points){
       const dx=x-p.x,dz=z-p.z,outer=p.r+cell+.12;
       if(Math.abs(dx)>=outer||Math.abs(dz)>=outer)continue;
       const weight=1-qClamp((Math.hypot(dx,dz)-p.r-cell)/.12);
-      y=Math.max(y,base+(Math.max(base,p.y+p.r+.025)-base)*weight);
+      y=Math.max(y,base+(Math.max(base,p.y+p.r+.025+holdMargin)-base)*weight);
     }
     positions.push(x,y,z);
     if(i<QX&&j<QZ){const a=j*(QX+1)+i,b=a+QX+1;indices.push(a,a+1,b,b,a+1,b+1);}
@@ -126,33 +138,38 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
   }
   // A separate mesh per occupied CAS slot; never mutate the shared legacy
   // mesh. Reuse the vertex/index buffers, and do not resubmit paused frames.
-  function setCasBedCover(node,slot,unfold,points){
+  function setCasBedCover(node,slot,unfold,points,sample=null){
     let slots=casCovers.get(node),record=slots?.[slot];
-    if(!points?.length||!(unfold>0)){
-      if(record){record.part.enabled=false;record.signature=null;}
-      return false;
+    const disable=()=>{if(record){record.part.enabled=false;record.signature=null;record.sample=null;}return false;};
+    if(!points||!(unfold>0))return disable();
+    if(typeof points==='function'){
+      if(record?.part.enabled&&sample&&!casQuiltShouldSample(record.sample,sample))return true;
+      points=points();
     }
-    const signature=[Math.round(unfold*400),...points.flatMap(p=>[p.x,p.y,p.z,p.r].map(v=>Math.round(v*400)))].join(',');
-    if(record?.signature===signature){record.part.enabled=true;return true;}
-    const g=casQuiltGeometry(slot,unfold,points);
-    if(!g){if(record){record.part.enabled=false;record.signature=null;}return false;}
+    if(!points?.length)return disable();
+    // Extra conservative vertical allowance for the low-rate stable hold.
+    const margin=sample?.progress===1&&!sample.exiting?.02:0;
+    const signature=[Math.round(unfold*400),margin,...points.flatMap(p=>[p.x,p.y,p.z,p.r].map(v=>Math.round(v*400)))].join(',');
+    if(record?.signature===signature){record.sample=sample;record.samples++;record.part.enabled=true;return true;}
+    const g=casQuiltGeometry(slot,unfold,points,margin);
+    if(!g)return disable();
     if(!record){
       if(!slots){slots={};casCovers.set(node,slots);}
       const mesh=new pc.Mesh(app.graphicsDevice),part=new pc.Entity('CAS quilt '+slot);
       mesh.setPositions(g.positions);mesh.setNormals(pc.calculateNormals(g.positions,g.indices));mesh.setIndices(g.indices);mesh.update();
       part.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,quiltMaterial())]});
       node.addChild(part);part.once('destroy',()=>mesh.destroy());
-      record=slots[slot]={mesh,part,revision:0,signature:null};
+      record=slots[slot]={mesh,part,revision:0,samples:0,signature:null,sample:null};
     }else{
       record.mesh.setPositions(g.positions);record.mesh.setNormals(pc.calculateNormals(g.positions,g.indices));record.mesh.update();
     }
-    record.signature=signature;record.revision++;record.part.enabled=true;
+    record.signature=signature;record.sample=sample;record.samples++;record.revision++;record.part.enabled=true;
     record.receipt={slot,revision:record.revision,inside:g.inside,points:g.points,minClearance:g.minClearance,maxHeight:g.maxHeight,vertices:g.positions.length/3};
     return true;
   }
   function casBedCoverStatus(node,slot){
     const r=node&&casCovers.get(node)?.[slot];
-    return r?{active:r.part.enabled,...r.receipt}:null;
+    return r?{active:r.part.enabled,samples:r.samples,...r.receipt}:null;
   }
   function load(sku){
     if(assets.has(sku))return assets.get(sku);

@@ -127,16 +127,16 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
    assert.equal(after.shop.credits-before.shop.credits,receipt.delta);
    assert.equal(after.lifeAspirations.byResident.alex.earned,receipt.delta);assert.equal(after.lifeAspirations.byResident.mira.earned,0);
    await tap('#mind-close',false);await open();assert.equal(await page.locator(day).getAttribute('data-status'),'complete');await tap('#queue-close');});
-  if(extra)await step('extra-resident',async()=>{await tap('#pick-resident_3');await page.locator('#cas-resident-details').waitFor({state:'visible'});
+  if(extra)await step('extra-resident',async()=>{await tap('#pick-resident_3');assert.equal(await page.locator('#cas-resident-details').isVisible(),false);await tap('#mind-toggle');await page.locator('#cas-resident-details').waitFor({state:'visible'});
    const profile='#extra-aspiration-card';assert.match(await page.locator(profile).innerText(),/не выбрано/);
-   await tap(profile+' .gc-aspiration-picker summary');assert.equal(await page.locator(profile+' [data-aspiration="creative"]').isDisabled(),true);
+   await tap(profile+' .gc-aspiration-picker summary');assert.equal(await page.locator(profile+' [data-aspiration="creative"]').isDisabled(),false);
    await tap(profile+' [data-aspiration="career"]');
    await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeAspirations?.byResident.resident_3?.definitionId==='career',SAVE_KEY);
    await tap('#cas-resident-details .gc-task-details summary');
    const target='#extra-recurring-cards [data-period="day"] [data-task-operation="replace"]';const before=await state();await tap(target);
    const after=await state();assert.notEqual(after.recurringTasks.byResident.resident_3.day.kind,before.recurringTasks.byResident.resident_3.day.kind);
    assert.deepEqual(after.recurringTasks.byResident.alex,before.recurringTasks.byResident.alex);await layout();
-   if(extra===4){await tap('#pick-resident_4');assert.match(await page.locator(profile).innerText(),/не выбрано/);await tap(profile+' .gc-aspiration-picker summary');await tap(profile+' [data-aspiration="home"]');await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeAspirations?.byResident.resident_4?.definitionId==='home',SAVE_KEY);assert.equal((await state()).lifeAspirations.byResident.resident_3.definitionId,'career');await layout();}});
+   if(extra===4){await tap('#pick-resident_4');await tap('#mind-toggle');await page.locator('#cas-resident-details').waitFor({state:'visible'});assert.match(await page.locator(profile).innerText(),/не выбрано/);await tap(profile+' .gc-aspiration-picker summary');await tap(profile+' [data-aspiration="home"]');await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).lifeAspirations?.byResident.resident_4?.definitionId==='home',SAVE_KEY);assert.equal((await state()).lifeAspirations.byResident.resident_3.definitionId,'career');await layout();}});
   assert.deepEqual(row.errors,[]);row.status='PASS';
  }catch(e){row.status='FAIL';row.error=String(e.stack||e);console.error(row.id,row.error);}
  finally{flush();if(ctx)await ctx.close();if(b)await b.close();}

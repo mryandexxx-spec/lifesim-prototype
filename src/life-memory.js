@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentActor} from './resident-registry.js';
 /** LS04: bounded personal evidence, read-only context over native sources.
  * No global history, new rewards, needs, traits, social modifiers or planner. */
 import {preferenceAffinity} from './trait-catalog.js';
@@ -7,6 +8,7 @@ import {biographyRows} from './life-biography.js';
 export const MEMORY_HALF_LIFE=14*1440;
 const time=(t,now)=>Number.isFinite(t)&&t>=0&&t<=now;
 function actor(root,id){
+ if(isIndependentSoloHousehold(root))return activeResidentActor(root,id);
  if(id==='alex')return root;
  if(id==='mira')return root?.otherSim;
  return /^resident_[1-9][0-9]{0,8}$/.test(id)&&root?.population?.linksByResident?.alex?.dwellingId&&

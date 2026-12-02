@@ -1,3 +1,4 @@
+import {activeResidentActor} from './resident-registry.js';
 /** LS-03: passive bounded life chains from canonical committed facts. */
 import {calendarAt,parseCivilDate} from './calendar-core.js';
 export const CHAIN_LIMIT=64,CHAIN_ACTIVE_LIMIT=8;
@@ -8,8 +9,8 @@ const labels={intro:'Познакомились',talk:'Продолжили об
 const id=x=>typeof x==='string'&&/^(alex|mira|resident_[1-9][0-9]{0,8})$/.test(x);
 const token=x=>typeof x==='string'&&x.length>0&&x.length<=200&&/^[a-zA-Z0-9._:@#-]+$/.test(x);
 const time=x=>Number.isFinite(x)&&x>=0;
-const actor=(r,x)=>x==='alex'?r:x==='mira'?r.otherSim:r.population?.residentsById?.[x]?.actor;
-function resident(r,x){return id(x)&&!!actor(r,x)&&(x==='alex'||x==='mira'||r.population?.linksByResident?.[x]?.dwellingId===r.population?.linksByResident?.alex?.dwellingId);}
+const actor=activeResidentActor;
+function resident(r,x){return id(x)&&Boolean(actor(r,x));}
 const shared=e=>e.lane==='friend'||e.lane==='conflict';
 const people=e=>shared(e)?[e.actor,e.peer].sort():[e.actor];
 const key=e=>JSON.stringify([e.lane,people(e)]);

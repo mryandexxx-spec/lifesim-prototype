@@ -1,3 +1,4 @@
+import {activeResidentActor} from './resident-registry.js';
 /** FANDOM-R1: opted-in football identity, once-only emotional news and voluntary talk.
  * Uses verified sports receipts, one existing mind and one social graph.
  */
@@ -8,11 +9,7 @@ import {refreshMind} from './psychology.js';
 const LIMIT=32,CHANGE_COOLDOWN=7*1440,TALK_COOLDOWN=60,MAX_TIME=10000000;
 const validTime=n=>Number.isFinite(n)&&n>=0&&n<=MAX_TIME;
 const record=x=>x&&typeof x==='object'&&!Array.isArray(x);
-const actor=(root,id)=>{
- if(id==='mira')return root?.otherSim;if(id==='alex')return root;
- const p=root?.population,home=p?.linksByResident?.alex?.dwellingId;
- return typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id)&&home&&p.linksByResident?.[id]?.dwellingId===home&&p.residentsById?.[id]?.id===id?p.residentsById[id].actor:null;
-};
+const actor=activeResidentActor;
 const matchId=id=>typeof id==='string'&&/^\d+-\d+-[0-2]$/.test(id);
 export const newSportsFan=()=>({schema:1,favoriteTeamId:null,fanIntensity:0,
   followSince:null,nextChangeAt:0,lastReactedMatchIds:[],lastDiscussedAt:null,

@@ -18,9 +18,22 @@ async def main():
     print('CAS_BOOT_START',scope,'small',small,flush=True)
     ctx=await browser.new_context(viewport={'width':320 if small else 390,'height':568 if small else 844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script="const s="+json.dumps({'root':root,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
-    page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+    page=await ctx.new_page();boot_errors=[];boot_warnings=[]
+    def record_error(e):
+     errors.append(str(e));boot_errors.append(str(e));print('CAS_PAGE_ERROR',str(e),flush=True)
+    page.on('pageerror',record_error);page.on('dialog',lambda d:d.accept())
+    page.on('console',lambda msg:boot_warnings.append(msg.text) if msg.type in ('warning','error') else None)
     started=time.monotonic()
-    await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+    try:
+     await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+    except Exception:
+     try:
+      state=await asyncio.wait_for(page.evaluate("()=>({loading:document.querySelector('#loading')?.innerText,rows:window.__A5World?.stats().map(r=>({id:r.id,status:r.status,error:r.error,visible:r.visible,specialError:r.specialError}))})"),timeout=5)
+     except Exception as diagnostic_error: state={'diagnosticError':str(diagnostic_error)}
+     print('CAS_BOOT_FAILURE '+json.dumps({'state':state,'errors':boot_errors[-12:],'warnings':boot_warnings[-12:]}),flush=True)
+     try: await page.screenshot(path=str(out/'world-motion-boot-failure.png'),timeout=5000)
+     except Exception: pass
+     raise
     page.boot_ms=(time.monotonic()-started)*1000
     print('CAS_BOOT_READY',scope,round(page.boot_ms),flush=True)
     return ctx,page
@@ -458,8 +471,27 @@ async def main():
     await ctx.close()
     # Real mixed-sex double-bed reload; both distinct slots and all eyelid
     # targets closed, then cancel male only and verify female is unaffected.
-    ctx,page=await fresh(m['care']['bedPair'])
+    ctx,page=await fresh(m['care']['bedBeforePair'])
     await rows(page,2)
+    # First configured resident is already asleep; second starts at the real
+    # native position. Tap the physical bed and use the ordinary FIFO.
+    await page.locator('#pick-'+m['speaker']).tap()
+    if await page.locator('#hotspots').is_visible(): await page.locator('#item-labels-btn').evaluate("e=>e.click()")
+    bed=m['care']['bedBeforePair']['population']['residentsById'][m['dancer']]['actor']['action']['targetInstanceId']
+    point=None
+    for yaw in [30,120,210,300]:
+     assert await page.evaluate("(x)=>__LifeSimFocusObjectQA(x.id,x.yaw)",{'id':bed,'yaw':yaw})
+     await page.evaluate("()=>new Promise(requestAnimationFrame)")
+     point=await page.evaluate("(id)=>__LifeSimObjectTapQA(id)",bed)
+     if point:break
+    assert point,('occupied bed canvas pixel',bed)
+    await page.touchscreen.tap(point['x'],point['y'])
+    await page.locator('#action-sheet').wait_for(state='visible')
+    await page.locator('#action-button').tap()
+    await page.wait_for_function("(x)=>__A5World.snapshot().actionQueues.byResident[x.id].some(c=>c.actionId==='bed'&&c.targetInstanceId===x.bed)",arg={'id':m['speaker'],'bed':bed},timeout=10000)
+    start=await page.evaluate("(id)=>__A5World.snapshot().population.residentsById[id].actor.position",m['speaker'])
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;return a.action?.id==='bed'&&Math.hypot(a.position.x-x.start.x,a.position.z-x.start.z)>.1}",arg={'id':m['speaker'],'start':start},timeout=60000)
     async def both_sleep():
      await page.wait_for_function("""(ids)=>ids.every(id=>{const r=__A5World.stats().find(v=>v.id===id),e=__A5World.sleepEyeStatus(id);return r?.visible&&!r.fallback&&r.special?.kind==='bed'&&r.special.authored?.clip==='Mixamo_Laying_Sleeping'&&r.special.authored.weight===1&&e?.available&&e.closed&&e.weights.every(v=>Math.abs(v-1)<1e-6)})""",arg=[m['dancer'],m['speaker']],timeout=30000)
      await page.wait_for_function("(ids)=>ids.every(id=>__A5World.sleepQuilt(id)?.active)",arg=[m['dancer'],m['speaker']],timeout=15000)
@@ -467,6 +499,14 @@ async def main():
      for q in data:
       c=q['quilt'];assert c['slot']==q['slot'] and c['inside']>20 and c['minClearance']>=.02 and c['maxHeight']<1.25,c
      return data
+    initial=await both_sleep()
+    # Measure real active render cadence and enforce the stable-hold work cap.
+    active_budget=await page.evaluate("""async ids=>{const start=performance.now(),before=ids.map(id=>__A5World.sleepQuilt(id).samples),frames=[];let last=start;while(performance.now()-start<1800){await new Promise(requestAnimationFrame);const now=performance.now();frames.push(now-last);last=now;}const duration=performance.now()-start;frames.sort((a,b)=>a-b);return {duration,frames:frames.length,p95:frames[Math.floor((frames.length-1)*.95)],updates:ids.map((id,i)=>__A5World.sleepQuilt(id).samples-before[i])};}""",[m['dancer'],m['speaker']])
+    assert active_budget['frames']>0 and all(0<=n<=active_budget['duration']/200+1 for n in active_budget['updates']),active_budget
+    print('CAS_SLEEP_PAIR_ACTIVE_BUDGET '+json.dumps(active_budget),flush=True)
+    await budget(page,'sleep-pair-active')
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(id)=>__A5World.careFrame(id)?.input.paused",arg=m['dancer'],timeout=10000)
     initial=await both_sleep()
     assert {q['slot'] for q in initial}=={'left','right'} and {q['authored']['sex'] for q in initial}=={'female','male'},initial
     assert abs(initial[0]['authored']['pelvis'][0]-initial[1]['authored']['pelvis'][0])>1.0,initial

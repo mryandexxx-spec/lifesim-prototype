@@ -39,13 +39,70 @@ const CSS=`
 #cas-create-dialog .cas-note{font-size:13px;color:#c3d5d4;line-height:1.4}
 #cas-create-dialog .cas-error{color:#ffd2af;font-size:13px;min-height:1em;flex:none}
 #cas-create-dialog .cas-list-row{border:1px solid #536a73;border-radius:9px;padding:10px;display:grid;gap:4px}
-#cas-create-dialog .cas-list-row strong{font-size:15px}
+#cas-create-dialog .cas-portrait{display:block;width:64px;height:64px;object-fit:cover;border-radius:9px;background:#233e44}
+#cas-create-dialog .cas-portrait[hidden]{display:none}
+#cas-create-dialog .cas-registry-profile .cas-portrait{width:96px;height:96px}
+#cas-create-dialog .cas-list-row strong{font-size:15px;overflow-wrap:anywhere}
+#cas-create-dialog .cas-registry-controls,#cas-create-dialog .cas-registry-list{display:grid;gap:8px;flex:none;min-width:0}
+#cas-create-dialog .cas-registry-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#cas-create-dialog .cas-registry-list .cas-list-row{min-width:0}
+#cas-create-dialog .cas-registry-group{font-weight:700;font-size:13px;color:#c3d5d4;overflow-wrap:anywhere}
+#cas-create-dialog .cas-registry-profile{display:grid;gap:8px;flex:none;min-width:0;overflow-wrap:anywhere}
 #cas-create-dialog .cas-prefs{display:grid;gap:8px}
 #cas-create-dialog .cas-prefs label{display:grid;grid-template-columns:1fr 1fr;align-items:center}
 #cas-create-dialog .cas-trait-picker{padding:0;background:transparent}
 `;
+// Optional visual cache, never part of a game save.
+const portraitLimit=128,portraitBytes=60000;
+const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+export function registryPortraitKey(id,visual){
+ if(typeof id!=='string'||!visual||!['legacy','cas'].includes(visual.kind))return null;
+ return 'portrait-v1:'+id+':'+JSON.stringify(canonical(visual));
+}
+const validPortrait=url=>typeof url==='string'&&url.length<=portraitBytes&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url);
+export function captureRegistryCanvas(doc,source){
+ try{
+  if(!source?.width||!source?.height)return null;
+  const target=doc.createElement('canvas');target.width=96;target.height=96;
+  const ctx=target.getContext('2d',{alpha:false}),size=Math.min(source.width,source.height);
+  ctx.drawImage(source,(source.width-size)/2,(source.height-size)/2,size,size,0,0,96,96);
+  const pixels=ctx.getImageData(0,0,96,96).data;
+  let min=765,max=0;
+  for(let i=0;i<pixels.length;i+=16){const sum=pixels[i]+pixels[i+1]+pixels[i+2];min=Math.min(min,sum);max=Math.max(max,sum)}
+  if(max-min<40)return null;
+  const url=target.toDataURL('image/jpeg',.84);return validPortrait(url)?url:null;
+ }catch{return null;}
+}
+function portraitCache(win){
+ const memory=new Map();let opening;
+ const remember=(key,url)=>{memory.delete(key);memory.set(key,url);while(memory.size>portraitLimit)memory.delete(memory.keys().next().value)};
+ const db=()=>opening??=new Promise(resolve=>{
+  try{const req=win.indexedDB.open('lifesim-registry-portraits',1);
+   const timer=setTimeout(()=>resolve(null),1500);
+   req.onupgradeneeded=()=>{req.result.createObjectStore('images',{keyPath:'key'})};
+   req.onsuccess=()=>{clearTimeout(timer);resolve(req.result)};req.onerror=req.onblocked=()=>{clearTimeout(timer);resolve(null)};
+  }catch{resolve(null)}
+ });
+ async function read(key){
+  if(!key)return null;if(memory.has(key))return memory.get(key);
+  try{const d=await db();if(!d)return null;const item=await new Promise(resolve=>{
+   const r=d.transaction('images','readonly').objectStore('images').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>resolve(null)
+  });if(validPortrait(item?.url)){remember(key,item.url);return item.url;}}catch{}
+  return null;
+ }
+ async function write(key,url){
+  if(!key||!validPortrait(url))return false;remember(key,url);
+  try{const d=await db();if(!d)return false;return await new Promise(resolve=>{
+   const tx=d.transaction('images','readwrite'),store=tx.objectStore('images');
+   store.put({key,url,at:Date.now()});const all=store.getAll();
+   all.onsuccess=()=>{const rows=all.result.sort((a,b)=>a.at-b.at);for(const row of rows.slice(0,Math.max(0,rows.length-portraitLimit)))store.delete(row.key)};
+   tx.oncomplete=()=>resolve(true);tx.onabort=tx.onerror=()=>resolve(false);
+  })}catch{return false;}
+ }
+ return {read,write};
+}
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null,readProfile=null,portraitOwner=null,captureActivePortrait=null}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -54,6 +111,14 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  const progress=el('p','','cas-note'),stage=el('div','','cas-stage'),error=el('p','','cas-error'),actions=el('div','','cas-actions');
  error.setAttribute('role','status');head.append(title,close);shell.append(head,progress,stage,error,actions);dialog.append(style,shell);doc.body.append(dialog);
  let draft=null,step='library',busy=false,picker=null,previewFrame=null,previewSession=null;
+ const portraits=portraitCache(doc.defaultView);
+ function portraitKey(id){return registryPortraitKey(id,portraitOwner?.(id))}
+ function portraitNode(id){
+  const img=el('img','','cas-portrait');img.alt='Портрет персонажа';img.hidden=true;
+  const key=portraitKey(id);if(key)void portraits.read(key).then(url=>{if(url&&img.isConnected&&portraitKey(id)===key){img.src=url;img.hidden=false}});
+  return img;
+ }
+ let profileId=null,registryView={search:'',status:'all',family:'all',group:'none',page:0};
  function button(label,id,fn,primary=false){const b=el('button',label,primary?'cas-primary':'');b.id=id;b.type='button';b.addEventListener('click',fn);return b}
  function message(s){error.textContent=s}
  function set(next){step=next;render()}
@@ -82,7 +147,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   if(previewSession===session){previewSession=null;previewFrame=null;}
  }
  async function end(){
-  if(busy&&step!=='appearance')return;
+  if(busy&&step!=='appearance'&&step!=='profile')return;
   discardPreview();busy=false;close.disabled=false;dialog.close();draft=null;
   picker?.destroy();picker=null;returnFocus?.focus({preventScroll:true});
  }
@@ -110,7 +175,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';
   const token=String(Date.now())+'-'+Math.random().toString(36).slice(2);
   const requestedSex=draft.sex;
-  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=8';
+  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=9';
   f.style.cssText='width:100%;height:100%;border:0;background:#283744';
   previewFrame=f;const session={frame:f,controller:new AbortController(),failure:null};previewSession=session;delete dialog.dataset.previewReleased;
   const live=()=>previewSession===session&&!session.controller.signal.aborted&&dialog.open&&step==='appearance';
@@ -206,6 +271,10 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    if(!live()||(dest==='traits'&&(busy||!valid)))return;
    if(dest==='identity'){discardPreview(session);busy=false;set(dest);return;}
    const leavingDraft=draft;lock(true);message('Завершаем предпросмотр…');
+   // Reuse the already loaded genuine preview, no second model download.
+   try{checked(await phase('portrait-pose',3000,()=>lab.previewSample(0)));
+    const url=captureRegistryCanvas(doc,f.contentWindow?.captureRegistryFrame?.());if(url)leavingDraft.portrait=url;
+   }catch{}
    try{await releasePreview(session)}catch(e){console.error('A5_PREVIEW_RELEASE',e)}
    // Do not advance a newer draft if the player closed/backed out mid-release.
    if(dialog.open&&draft===leavingDraft&&step==='appearance'&&!previewSession){busy=false;set(dest)}
@@ -234,11 +303,69 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   finally{lock(false)}
 
  }
+ function renderPopulation(){
+  const statuses={resident:'Живёт в доме',unassigned:'Создан · ожидание',unhoused:'Выселен · ожидание',neighbor:'Вне активного дома',deleted:'Удалён · история'};
+  const controls=el('div','','cas-registry-controls'),list=el('div','','cas-registry-list'),pages=el('div','','cas-registry-pages');
+  const [searchLabel,search]=field('Поиск по имени','cas-registry-search',registryView.search);search.type='search';search.maxLength=80;
+  const [filterLabel,filter]=select('Статус','cas-registry-filter',[['all','Все персонажи'],...Object.entries(statuses)],registryView.status);
+  const initial=population(),familyNames=new Map();
+  for(const p of initial.list())if(p.familyId!==null&&!familyNames.has(p.familyId)){
+   const names=initial.getFamilyResidents(p.familyId).slice(0,3).map(id=>initial.get(id).displayName);
+   const n=initial.getFamilyResidents(p.familyId).length;familyNames.set(p.familyId,'Семья: '+names.join(', ')+(n>3?' и ещё '+(n-3):''));
+  }
+  const [familyLabel,family]=select('Семья','cas-registry-family',[['all','Все семьи'],['none','Без семьи'],...[...familyNames].map(([id,label])=>['family:'+id,label])],registryView.family);
+  if(!family.value)family.value='all';
+  const [groupLabel,group]=select('Группировка','cas-registry-group',[['none','Обычный список'],['family','По семьям']],registryView.group);
+  const count=el('p','','cas-note');count.id='cas-registry-count';count.setAttribute('role','status');
+  controls.append(searchLabel,filterLabel,familyLabel,groupLabel,count);stage.append(controls,list,pages);
+  let page=registryView.page;const limit=20;
+  const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.','resident-busy':'Сначала завершите связанные действия.','protected-original':'Оригинальный персонаж защищён от удаления.','checkpoint-archive-pool-evidence':'Старый архив содержит неоднозначные сведения о плавании.'};
+  function transact(label,entry,kind,execute){
+   if(busy||!doc.defaultView.confirm(label+' '+entry.displayName+'?'))return;
+   busy=true;close.disabled=true;let result;
+   try{result=execute()}catch{result={ok:false,reason:'preflight-failed'}}
+   if(result?.ok&&kind!=='delete')return; // successful residence reloads the document
+   busy=false;close.disabled=false;
+   if(result?.ok){draw();message('Персонаж удалён.');}
+   else message(reasonText[result?.reason]||'Действие не выполнено. Прежнее сохранение не изменено.');
+  }
+  function draw(){
+   list.replaceChildren();pages.replaceChildren();message('');
+   const d=population(),local=d.getDwellingResidents(d.activeDwellingId),q=search.value.trim().toLocaleLowerCase('ru');
+   const matches=d.list().filter(p=>(filter.value==='all'||p.status===filter.value)&&(family.value==='all'||(family.value==='none'?p.familyId===null:'family:'+p.familyId===family.value))&&(!q||p.displayName.toLocaleLowerCase('ru').includes(q)));
+   if(group.value==='family')matches.sort((a,b)=>(a.familyId??'~').localeCompare(b.familyId??'~')||a.displayName.localeCompare(b.displayName,'ru'));
+   const totalPages=Math.max(1,Math.ceil(matches.length/limit));page=Math.min(page,totalPages-1);
+   registryView={search:search.value,status:filter.value,family:family.value,group:group.value,page};
+   count.textContent='В доме: '+local.length+' / 4 · Найдено: '+matches.length+' из '+d.ids.length;
+   let lastFamily=Symbol();
+   for(const p of matches.slice(page*limit,(page+1)*limit)){
+    if(group.value==='family'&&lastFamily!==p.familyId){list.append(el('p',familyNames.get(p.familyId)??'Без семьи','cas-registry-group'));lastFamily=p.familyId;}
+    const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.dataset.status=p.status;
+    if(p.status!=='deleted'&&portraitOwner)row.append(portraitNode(p.id));
+    row.append(el('strong',p.displayName),el('small',statuses[p.status]));
+    if(p.status==='neighbor')row.append(el('small','Жизнь приостановлена','cas-note'));
+    if(readProfile)row.append(button('Профиль','cas-profile-'+p.id,()=>{profileId=p.id;set('profile')}));
+    if(p.status==='resident'&&onResidence){const b=button('Выселить','cas-evict-'+p.id,()=>transact('Выселить, сохранив жизнь персонажа',p,'residence',()=>onResidence({type:'move-out',id:p.id,confirmed:true})));b.disabled=local.length<=1;row.append(b);}
+    if(p.status==='unassigned'&&onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>transact('Заселить',p,'residence',()=>onAdmit(p.id)));b.disabled=!canAdmit();row.append(b);}
+    if(p.status==='unhoused'&&onResidence){const b=button('Вернуть в дом','cas-readmit-'+p.id,()=>transact('Вернуть в дом',p,'residence',()=>onResidence({type:'readmit',id:p.id,confirmed:true})));b.disabled=!canAdmit();row.append(b);}
+    if(p.status==='unhoused'&&p.origin!=='legacy'&&onDeleteFormer)row.append(button('Удалить навсегда','cas-delete-former-'+p.id,()=>transact('Удалить жизнь персонажа, оставив исторические связи',p,'residence',()=>onDeleteFormer(p.id))));
+    if(p.status==='unassigned'&&onDelete)row.append(button('Удалить','cas-delete-'+p.id,()=>transact('Удалить без возможности восстановления',p,'delete',()=>onDelete(p.id))));
+    list.append(row);
+   }
+   if(!matches.length)list.append(el('p','Нет подходящих персонажей.','cas-note'));
+   const prev=button('Назад','cas-registry-prev',()=>{page--;draw()}),next=button('Далее','cas-registry-next',()=>{page++;draw()});prev.disabled=page===0;next.disabled=page+1===totalPages;
+   pages.append(prev,el('small',(page+1)+' / '+totalPages),next);
+  }
+  search.addEventListener('input',()=>{page=0;draw()});for(const control of [filter,family,group])control.addEventListener('change',()=>{page=0;draw()});draw();
+  actions.append(button('+ Создать персонажа','cas-new',reset,true));
+ }
  function render(){
+  if(step!=='appearance'&&previewSession){discardPreview();busy=false;close.disabled=false;}
   picker?.destroy();picker=null;stage.replaceChildren();actions.replaceChildren();message('');stage.dataset.step=step;
   const back=next=>actions.append(button('Назад','cas-back',()=>set(next)));
   if(step==='library'){
    title.textContent='Персонажи';progress.textContent='Библиотека · заселение по выбору';
+   if(population){progress.textContent='Единый реестр · жители и библиотека';renderPopulation();return;}
    const d=directory(),profiles=d.ids.map(id=>d.getUnassignedProfile(id)).filter(Boolean);
    stage.append(el('p','Создано вне дома: '+profiles.length,'cas-note'));
    for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-appearance':'Этот вариант внешности пока недоступен. Персонаж сохранён в семье.',
@@ -247,6 +374,59 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     stage.append(row)}
    if(!profiles.length)stage.append(el('p','Пока нет созданных персонажей.','cas-note'));
    actions.append(button('+ Создать персонажа','cas-new',reset,true));return
+  }
+  if(step==='profile'){
+   const p=readProfile?.(profileId);
+   title.textContent=p?.entry.displayName??'Персонаж';progress.textContent='Профиль · сохранённые факты';
+   if(!p){stage.append(el('p','Персонаж недоступен.','cas-note'));back('library');return;}
+   const panel=el('div','','cas-registry-profile');
+   const visual=portraitOwner?.(profileId),key=portraitKey(profileId);
+   if(p.mode!=='history'&&key){
+    const who=profileId,img=portraitNode(who);panel.append(img);
+    // Only an explicit profile action may load a missing historical visual.
+    const build=button('Обновить портрет','cas-make-portrait',async()=>{
+     if(busy)return;busy=true;build.disabled=true;message('Подготавливаем портрет…');
+     let url=null,session=null;
+     try{
+      if(p.mode==='active')url=captureActivePortrait?.(who)??null;
+      if(!url&&visual.kind==='cas'){
+       const recipe=visual.appearance,base=recipe?.base??recipe;
+       if(!base||!['male','female'].includes(base.sex))throw Error('appearance unavailable');
+       const frame=el('iframe');frame.title='3D-портрет';frame.style.cssText='width:100%;height:220px;border:0';
+       frame.src='./a5-preview/editor.html?cas-session=portrait-'+Date.now()+'&sex='+encodeURIComponent(base.sex)+'&rev=9';
+       session={frame,controller:new AbortController(),failure:null};previewSession=session;
+       panel.append(frame);
+       const lab=await bounded(session,'portrait-ready',60000,()=>waitReady(session));
+       await bounded(session,'portrait-model',90000,()=>lab.preview(base.sex));
+       const result=await bounded(session,'portrait-appearance',90000,()=>lab.previewBody(base.axes,base.outfitId,0,recipe.schema===2?recipe:undefined));
+       if(result.rows?.length!==1||result.distinctBones!==104||!result.rows[0].finite||result.gpuError||result.lost||result.errors?.length)throw Error('invalid portrait model');
+       if(recipe.schema===2&&JSON.stringify(canonical(recipe))!==JSON.stringify(canonical(result.rows[0].recipe)))throw Error('portrait appearance mismatch');
+       url=captureRegistryCanvas(doc,frame.contentWindow?.captureRegistryFrame?.());
+      }
+      if(!url)throw Error('portrait unavailable');
+      const stored=await portraits.write(key,url);
+      if(dialog.open&&step==='profile'&&profileId===who&&portraitKey(who)===key){img.src=url;img.hidden=false;message(stored?'Портрет готов.':'Портрет готов на время сеанса.')}
+     }catch{if(dialog.open&&step==='profile'&&profileId===who)message('Портрет пока недоступен. Персонаж и сохранение не изменены.')}
+     finally{if(session&&previewSession===session){try{await releasePreview(session)}catch{}}
+      if(dialog.open&&step==='profile'&&profileId===who){busy=false;build.disabled=false}}
+    });
+    if(p.mode==='active'||visual.kind==='cas')panel.append(build);
+   }
+   const section=(heading,rows,empty)=>{panel.append(el('h3',heading));if(!rows.length)panel.append(el('p',empty,'cas-note'));else for(const v of rows)panel.append(el('p',v));};
+   panel.append(el('p',p.mode==='active'?'Активный дом':p.mode==='history'?'Историческая запись':'Жизнь приостановлена','cas-note'));
+   if(p.mode!=='history'){
+    section('Личность',p.traits.length?[p.traits.join(', ')]:[],'Нет записанных черт');
+    if(p.likes.length)panel.append(el('p','Нравится: '+p.likes.join(', ')));
+    if(p.dislikes.length)panel.append(el('p','Не нравится: '+p.dislikes.join(', ')));
+    if(p.aspiration)panel.append(el('p','Цель: '+p.aspiration));
+    if(p.career)panel.append(el('p','Работа: '+p.career));
+    section('Биография',p.biography.map(f=>f.date+' · '+f.title),'Пока нет записанных событий');
+   }
+   // kinshipBetween(subject, relative) reports the subject's relation.
+   const relatives={parent:'Ребёнок',child:'Родитель',sibling:'Брат или сестра'};
+   section('Семья',p.family.map(f=>f.name+(f.kinship?' · '+relatives[f.kinship]:'')),'Нет других персонажей в семье');
+   section('Отношения',p.relations.map(r=>r.name+(r.kinship?' · '+relatives[r.kinship]:'')+(r.friendship!==null?' · дружба '+r.friendship+', доверие '+r.trust+', напряжение '+r.tension:'')),'Нет сохранённых отношений');
+   stage.append(panel);back('library');return;
   }
   title.textContent='Создание персонажа';
   const order=['identity','appearance','traits','preferences','review'];progress.textContent='Шаг '+(order.indexOf(step)+1)+' из 5 · '+({identity:'Личность',appearance:'Внешность',traits:'Характер',preferences:'Интересы и цель',review:'Подтверждение'})[step];
@@ -282,10 +462,14 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    try{result=onCreate({identity:{firstName:draft.firstName,lastName:draft.lastName,lifeStage:'adult'},personality,aspirationId:draft.aspirationId,appearance:draft.appearance})}catch{result={ok:false,reason:'storage-failed'}}
    busy=false;close.disabled=false;save.disabled=false;
    if(!result?.ok){message('Не удалось сохранить. Черновик и прежнее сохранение не изменены.');return}
-   draft=null;set('library');message('Персонаж создан и сохранён.');
+   const savedDraft=draft;draft=null;set('library');message('Персонаж создан и сохранён.');
+   if(savedDraft.portrait&&result.id){
+    const key=portraitKey(result.id)??registryPortraitKey(result.id,{kind:'cas',appearance:savedDraft.appearance});
+    void portraits.write(key,savedDraft.portrait).then(()=>{if(dialog.open&&step==='library'&&!busy)render()});
+   }
   },true);actions.append(save)
  }
- trigger.addEventListener('click',()=>{if(dialog.open||!mayOpen())return;beforeOpen();draft=null;set('library');dialog.showModal()});
+ trigger.addEventListener('click',()=>{if(dialog.open||!mayOpen())return;beforeOpen();draft=null;profileId=null;registryView={search:'',status:'all',family:'all',group:'none',page:0};set('library');dialog.showModal()});
  close.addEventListener('click',end);dialog.addEventListener('cancel',e=>{e.preventDefault();end()});
  return Object.freeze({isOpen:()=>dialog.open})
 }

@@ -3,6 +3,7 @@
  * Unqualified contact actions remain explicit; care uses original timelines.
  */
 import {physicalPairFrame} from './a5-physical-social.mjs';
+import {activeResidentActor} from './resident-registry.js';
 import {readingStage,readingSeatId} from './reading-journey.js';
 import {gardenMotionFrame} from './outdoor-character-motion.js';
 import {poolSwimVisualFrame} from './pool-swim-visual.js';
@@ -15,7 +16,7 @@ export const A5_MOTION_CLIPS=Object.freeze({
  interact:'Toyxyz_Action_interact',carry:'Toyxyz_Walk_carrying'
 });
 const inspection=new Set(['prep','dresser','wardrobe','mirror','lamp']);
-const point=(root,id)=>id==='alex'?root?.position:id==='mira'?root?.otherSim?.position:root?.population?.residentsById?.[id]?.actor?.position;
+const point=(root,id)=>activeResidentActor(root,id)?.position;
 const yaw=(from,to)=>from&&to&&[from.x,from.z,to.x,to.z].every(Number.isFinite)&&Math.hypot(to.x-from.x,to.z-from.z)>.001
  ?Math.atan2(to.x-from.x,to.z-from.z)*180/Math.PI:null;
 const facing=(root,actor,target)=>yaw(actor?.position,root?.world?.furniture?.instances?.find(i=>i.instanceId===target&&i.location==='home'));

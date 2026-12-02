@@ -1,3 +1,4 @@
+import {residentStorageIdentity} from './resident-registry.js';
 /** LOT-C2c: pure mobile garden sheet model, no DOM/renderer/save mutation. */
 import {OUTDOOR_CATALOG} from './outdoor-catalog.js';
 import {gardenFeature,gardenView,gardenApproach,gardenBusy,GARDEN_CARE_COOLDOWN,GARDEN_REPLANT_PRICE,GARDEN_TALK_SOCIAL_CAP,gardenResident} from './gardening.js';
@@ -68,6 +69,6 @@ export function gardenActionSheet(root,residentId,instanceId){
     name:OUTDOOR_CATALOG[feature.itemId]?.name||'Грядка',
     info,stage:view.stage,wet:wet>0,
     progress:Math.max(0,Math.min(100,Math.round(view.progressWetMinutes/4320*100))),
-    wish:matched?'✦ Желание '+(residentId==='mira'?'Миры':'Алекса')+
+    wish:matched?'✦ Желание '+(residentId==='mira'?'Миры':residentId==='alex'?'Алекса':residentStorageIdentity(root,residentId)?.firstName||residentId)+
       ': '+WISHES[wish.id].label+' · эта грядка':null,actions};
 }

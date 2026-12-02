@@ -46,10 +46,19 @@ test('CAS pool reserves shared lane and ladder against legacy and other new resi
 });
 test('pool UI uses actual native requests and visual frame',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.ok(s.includes("const command={type:'pool',poolId,actionId,...(fixtureId?{fixtureId}:{})}"));
- assert.ok(s.includes("const residentId=activeHudResident(),actionId=kind==='board'?'jump':'swim'"));
- assert.ok(s.includes('scheduleCommand(command,offer.residentId)'));
- assert.ok(s.includes('poolActionStatus(game,residentId,command.poolId,'));
+ // The common 3D water/fixture menu binds the selected resident and exact
+ // pool/fixture IDs, and sends the native typed command on confirmation.
+ const menu=s.slice(s.indexOf('const openPoolActionMenu='),s.indexOf('const openGroundWalkMenu='));
+ const offer=s.slice(s.indexOf('const offerWorldAction='),s.indexOf('const openPoolActionMenu='));
+ const confirm=s.slice(s.indexOf('const confirmWorldOffer='),s.indexOf('const offerWorldAction='));
+ for(const fragment of ["const residentId=activeHudResident(),actionId=kind==='board'?'jump':'swim'","poolActionStatus(game,residentId,poolId,{actionId,fixtureId})","const command={type:'pool',poolId,actionId,...(fixtureId?{fixtureId}:{})}","command,null,{","primaryAvailable:status.available","primaryReason:status.reason"])assert.ok(menu.includes(fragment),fragment);
+ assert.ok(offer.includes("groundWalkOffer={residentId:activeHudResident(),command,instanceId,"));
+ assert.ok(confirm.includes("if(offer.residentId!==activeHudResident())"));
+ assert.ok(confirm.includes("scheduleCommand(command,offer.residentId)"));
+ assert.ok(s.includes("confirmWorldOffer(groundWalkOffer,groundWalkOffer?.command)"));
+ assert.ok(s.includes("openPoolActionMenu(point,poolId)"));
+ assert.ok(s.includes("openPoolActionMenu(pos,target.poolId,{"));
+ assert.ok(s.includes("poolActionStatus(game,residentId,command.poolId,"));
  assert.ok(s.includes('poolSwimVisualFrame(game.world,getActor(game,id)?.action)'));
 });
 

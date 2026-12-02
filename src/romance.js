@@ -33,6 +33,14 @@ const careCount=(bond,id)=>Array.isArray(bond?.careDays?.[id])
   ?bond.careDays[id].length:0;
 const mutualCare=(bond,ids)=>ids.every(id=>careCount(bond,id)>=2);
 const bondActive=bond=>COMMITTED.has(bond?.status);
+/** Derived from validated residence/library/deletion data, not a second
+ * persisted owner. Historical graph records remain readable. */
+export function setHistoryOnlyPeople(graph,ids){
+ if(!graph||!Array.isArray(ids))return;
+ Object.defineProperty(graph,'_historyOnly',{value:new Set(ids),configurable:true,enumerable:false});
+}
+export const historyOnlyPerson=(graph,id)=>graph?._historyOnly?.has(id)===true;
+const historicalPair=(graph,a,b)=>historyOnlyPerson(graph,a)||historyOnlyPerson(graph,b);
 /** Derived from canonical completed receipts + one bounded timestamp, never
  * from UI clock callbacks; reading this function never changes a save.
  */
@@ -116,7 +124,48 @@ export function restoreRomanceState(raw,ids,lastAt=null){
       }
     }else fresh.bond={status:'none',since:null,ex:former,lastEndedAt:ended};
   }
+  // Permanent registry removal is administrative, not a fictional breakup.
+  if(Object.hasOwn(raw||{},'retiredBond')){
+    const retired=raw.retiredBond;
+    if(!record(retired)||Object.keys(retired).length!==3||
+      !ids.includes(retired.deletedId)||!time(retired.at)||!time(lastAt)||retired.at<lastAt||
+      !record(retired.bond)||!bondActive(retired.bond)||fresh.bond.status!=='none')
+      throw new TypeError('Invalid retired romance bond');
+    const historical=restoreRomanceState({bond:retired.bond},ids,lastAt).bond;
+    if(historical.status!==retired.bond.status||!bondActive(historical))
+      throw new TypeError('Invalid retired romance milestone');
+    fresh.retiredBond={deletedId:retired.deletedId,at:retired.at,bond:historical};
+  }
   return fresh;
+}
+/** Administrative termination on confirmed permanent deletion only.
+ * No event, feeling, score, receipt, sequence, cooldown or made-up divorce.
+ * All verified milestones survive, but the partner slot becomes free.
+ */
+export function retireRomanceForDeletion(graph,id,at){
+  if(!valid(id)||!time(at)||!record(graph?.pairs))return {ok:false,reason:'invalid-deletion-bond'};
+  const pairs=Object.values(graph.pairs).filter(p=>p.ids?.includes(id)&&bondActive(p.romance?.bond));
+  if(pairs.length>1)return {ok:false,reason:'conflicting-deletion-bonds'};
+  if(!pairs.length)return {ok:true,retired:false};
+  const p=pairs[0],bond=p.romance.bond;
+  if(!time(p.lastAt)||p.lastAt>at||p.romance.retiredBond)return {ok:false,reason:'invalid-deletion-bond'};
+  p.romance.retiredBond={deletedId:id,at,bond:JSON.parse(JSON.stringify(bond))};
+  p.romance.bond={...emptyBond(),ex:bond.ex===true,lastEndedAt:bond.lastEndedAt??null};
+  return {ok:true,retired:true};
+}
+/** A retired bond is valid only with the matching lived historical identity. */
+export function validateRetiredRomance(graph,deleted){
+  for(const p of Object.values(graph?.pairs||{})){
+    const retirement=p.romance?.retiredBond;
+    if(retirement){
+      const tombstone=deleted?.byId?.[retirement.deletedId];
+      if(tombstone?.hasLived!==true||tombstone.deletedAt!==retirement.at||
+        !p.ids.includes(retirement.deletedId)||bondActive(p.romance.bond))
+        throw new TypeError('Retired romance without matching deletion');
+    }
+    if(bondActive(p.romance?.bond)&&p.ids.some(id=>deleted?.byId?.[id]?.hasLived===true))
+      throw new TypeError('Deleted character has active romance bond');
+  }
 }
 export function setLifeStage(graph,id,stage){
   if(!graph?.persons?.includes(id)||!LIFE_STAGES.includes(stage)||
@@ -194,6 +243,7 @@ export function romanceAvailability(graph,a,b,actionId,now=0){
   if(!ROMANCE_ACTION_IDS.includes(actionId)||!time(now))
     return {enabled:false,reason:'Недоступное действие'};
   const pair=pairFor(graph,a,b);
+  if(pair?.romance?.retiredBond||historicalPair(graph,a,b))return {enabled:false,reason:'Персонаж сейчас вне активной жизни'};
   // Ending an existing commitment is one person's choice. Never block it
   // for lack of mood, aging, changed kinship data or a closed boundary.
   if(actionId==='romance.breakup')return ['dating','engaged'].includes(pair?.romance?.bond?.status)
@@ -310,6 +360,7 @@ export function romanceAvailability(graph,a,b,actionId,now=0){
   return {enabled:true,reason:''};
 }
 export function setRomanceBoundary(graph,viewerId,otherId,boundary){
+  if(historicalPair(graph,viewerId,otherId))return false;
   const pair=pairFor(graph,viewerId,otherId);
   if(!pair||!['open','closed'].includes(boundary)||
     !record(pair.romance?.views?.[viewerId]))return false;
@@ -320,6 +371,7 @@ export function setRomanceBoundary(graph,viewerId,otherId,boundary){
  * A settings click creates no consent, love, or history receipt.
  */
 export function setRomancePreference(graph,personId,otherId,kind,value){
+  if(historicalPair(graph,personId,otherId))return false;
   const pair=pairFor(graph,personId,otherId),v=pair?.romance?.views?.[personId];
   if(!record(v)||!graph?.persons?.includes(personId)||personId===otherId)return false;
   const permitted=kind==='boundary'||kind==='touchBoundary'
@@ -338,6 +390,7 @@ export function romancePreferenceSummary(graph,personId,otherId){
   };
 }
 export function recordRomanceReceipt(graph,pair,receipt){
+  if(historicalPair(graph,receipt?.actorId,receipt?.targetId))return false;
   if(!ROMANCE_ACTION_IDS.some(id=>receipt?.type===id||
     receipt?.type===id+'.refused')||
     (!['romance.breakup','romance.divorce'].includes(receipt.type)&&
@@ -422,6 +475,9 @@ export function romanceStatus(graph,viewerId,otherId){
   if(!pair||!record(pair.romance?.views?.[viewerId])||
     !record(pair.romance?.views?.[otherId]))return 'Пока нет романтической истории';
   const me=pair.romance.views[viewerId],them=pair.romance.views[otherId];
+  const retired=pair.romance.retiredBond;
+  if(retired)return retired.bond.status==='married'?'Брак в истории · персонаж удалён':
+    retired.bond.status==='engaged'?'Помолвка в истории · персонаж удалён':'Отношения в истории · персонаж удалён';
   if(pair.romance.bond?.status==='married')return 'Супруги';
   if(pair.romance.bond?.status==='engaged')return 'Помолвлены';
   if(pair.romance.bond?.status==='dating')return 'Встречаются';

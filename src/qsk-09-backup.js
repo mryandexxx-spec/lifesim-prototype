@@ -65,7 +65,14 @@ export function exportV1BackupText(storage,key){
   }catch{return {ok:false,reason:'unavailable'};}
 }
 
-export function commitV1Backup(storage,key,validated){
+export function commitV1Backup(storage,key,validated,{blockedByKey=null}={}){
   if(!validated?.ok||!validated.value)return {ok:false,reason:'not-validated'};
+  // Preserve explicit recovery of damaged v1 on an unactivated device,
+  // but never overwrite the source of a durable independent registry.
+  if(blockedByKey!==null){
+    if(typeof blockedByKey!=='string'||!blockedByKey||blockedByKey===key)return {ok:false,reason:'invalid-guard'};
+    try{if(storage.getItem(blockedByKey)!==null)return {ok:false,reason:'registry-active-in-another-tab'};}
+    catch{return {ok:false,reason:'unavailable'};}
+  }
   return writeV1Save(storage,key,validated.value);
 }

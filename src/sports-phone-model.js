@@ -7,15 +7,16 @@ import {sportsFixtures,matchAt,standings} from './sports-league.js';
 import {sportsWatchOpportunity,sportsBroadcastFrame} from './sports-tv.js';
 import {calendarAt} from './calendar-core.js';
 import {sharedSportsMemoriesFor} from './sports-shared-watch.js';
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
-const names={alex:'Алекс',mira:'Мира'};
+import {activeResidenceIds,activeResidentActor,residentStorageIdentity} from './resident-registry.js';
+import {residentHistoryIdentity} from './resident-history-ids.js';
 const formatTime=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
-const selectActor=(root,id)=>id==='mira'?root?.otherSim:id==='alex'?root:savedAdditionalActor(root,id);
+const selectActor=activeResidentActor;
 export function sportsPhoneView(root,id){
  if(!root?.sportsWorld||!root.calendar||!Number.isFinite(root.minutes))return null;
- const ids=residentIdsForSimulation(root);
+ const ids=activeResidenceIds(root);
  const personalSupported=ids.includes(id);
- const displayName=who=>names[who]||root.population?.residentsById?.[who]?.identity?.firstName;
+ const displayName=who=>residentStorageIdentity(root,who)?.firstName;
+ const historicalName=who=>residentHistoryIdentity(root,who)?.firstName??'Неизвестный персонаж';
  const invitePartners=ids.filter(who=>who!==id).map(who=>({id:who,name:displayName(who)}));
  const pairedSupported=invitePartners.length>0;
  if(!personalSupported)return null;
@@ -66,7 +67,7 @@ export function sportsPhoneView(root,id){
   seasonHistory:Array.isArray(root.sportsWorld.history)
    ?root.sportsWorld.history.slice(-3).reverse():[],
   sharedMemories:sharedSportsMemoriesFor(root,id).reverse()
-    .map(r=>({matchId:r.matchId,at:r.at,partnerName:displayName((r.pairIds||['alex','mira']).find(who=>who!==id)),
+    .map(r=>({matchId:r.matchId,at:r.at,partnerName:historicalName((r.pairIds||['alex','mira']).find(who=>who!==id)),
       matchTitle:byId.has(r.matchId)
         ?sportsTeam(byId.get(r.matchId).home)?.short+' — '+
          sportsTeam(byId.get(r.matchId).away)?.short

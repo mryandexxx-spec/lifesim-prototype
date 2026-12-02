@@ -75,11 +75,11 @@ export function restoreEventRecords(raw){
   return {events,occurrenceOverrides:overrides,eventSeq};
 }
 export function addCalendarEvent(calendar,input,admitted=EVENT_PARTICIPANTS){
-  validateAssignment(input?.participants??EVENT_PARTICIPANTS,admitted);
+  validateAssignment(input?.participants??admitted,admitted);
   const records=restoreEventRecords(calendar);
   if(records.events.length>=MAX_CALENDAR_EVENTS)throw new RangeError('Слишком много событий');
   const id='ce-'+records.eventSeq;
-  const event=normalize(input,id);
+  const event=normalize({...input,participants:input?.participants??admitted},id);
   if(!event)throw new RangeError('Некорректное событие');
   return {...calendar,...records,events:[...records.events,event],eventSeq:records.eventSeq+1};
 }

@@ -111,7 +111,7 @@ test('published Pages uses one pure rate table, with original animation and save
   assert.match(scene,/const speed=householdSpeed\.read\(game\);\s*const quantumSeconds=\.10\/speed;\s*if\(accumulator<quantumSeconds\)break;/);
   // The receipt output is optional bookkeeping; the simulation quantum
   // remains exactly .30 game minutes, irrespective of the selected speed.
-  assert.match(scene,/tickHousehold\(game,\.30(?:,automaticMealReceipts)?\)/);
+  assert.match(scene,/advanceHouseholdRuntime\(game,\.30,automaticMealReceipts\)/);
   assert.match(scene,/accumulator-=quantumSeconds;\s*householdSpeed\.read\(game\);/);
   assert.match(rules,/NEED_DECAY_PER_MINUTE\[need\]/);
   assert.match(social,/NEED_DECAY_PER_MINUTE\.social/);
