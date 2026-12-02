@@ -22,6 +22,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +40,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls14-http.log 2>&1 &
@@ -52,7 +56,7 @@ jobs:
           if-no-files-found: warn
   ls10-calendar:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.ls10_calendar == 'true' }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.ls10_calendar == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -63,6 +67,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +82,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls10-http.log 2>&1 &
       - name: Real WebKit calendar touch, canonical family command and v1 reload
         run: node tests/ls-10-calendar-browser.mjs
@@ -99,7 +107,7 @@ jobs:
       scopes: '["mob-r4"]'
   cas-create-qa:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.cas_create_qa == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.cas_create_qa == 'true' || needs.targeted.outputs.infra_qualification == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -110,6 +118,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -127,7 +139,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           test -s vendor/playcanvas.mjs
@@ -157,7 +169,7 @@ jobs:
           if-no-files-found: warn
   lp02c-trait-picker:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.lp02_picker == 'true' }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.lp02_picker == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -168,6 +180,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -181,7 +197,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/lp02c-http.log 2>&1 &
           sleep 3
           node tests/lp02c-trait-picker-browser.mjs
@@ -298,6 +314,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 22
     strategy:
       fail-fast: false
@@ -321,7 +341,7 @@ jobs:
           test "$(git -C frozen-care-baseline rev-parse HEAD)" = bbd752a22ae08df6ff2c538891c723eefc244d42
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor frozen-care-baseline/vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           cp vendor/playcanvas.mjs frozen-care-baseline/vendor/playcanvas.mjs
@@ -351,6 +371,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -365,7 +389,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls06-http.log 2>&1 &
@@ -392,6 +416,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -405,7 +433,7 @@ jobs:
           timeout 120s npm ci
           node --test tests/gc-08-life-biography.test.js
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc08-http.log 2>&1 &
@@ -421,7 +449,7 @@ jobs:
           if-no-files-found: warn
   gc-07-life-aspirations:
     needs: targeted
-    if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-07-life-aspirations') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.outputs.domain_phase == 'true' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'gc-07-life-aspirations') || needs.targeted.outputs.infra_qualification == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -432,6 +460,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -444,7 +476,7 @@ jobs:
       - run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc07-http.log 2>&1 &
@@ -471,6 +503,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -483,7 +519,7 @@ jobs:
       - run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc06-http.log 2>&1 &
@@ -614,6 +650,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -626,7 +666,7 @@ jobs:
       - run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-c4-http.log 2>&1 &
@@ -749,6 +789,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -763,7 +807,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-06-http.log 2>&1 &
@@ -790,6 +834,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -804,7 +852,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-15-http.log 2>&1 &
@@ -831,6 +879,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -845,7 +897,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-food-http.log 2>&1 &
@@ -874,6 +926,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -888,7 +944,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pf-14-http.log 2>&1 &
@@ -931,6 +987,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -945,7 +1005,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor artifacts/lot-d2c
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-e-http.log 2>&1 &
@@ -977,6 +1037,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -991,7 +1055,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-d-http.log 2>&1 &
@@ -1016,6 +1080,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -1030,7 +1098,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-c-http.log 2>&1 &
@@ -1057,6 +1125,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -1071,7 +1143,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-b-http.log 2>&1 &
@@ -1096,6 +1168,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     timeout-minutes: 25
     permissions:
       contents: read
@@ -1123,7 +1199,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-a-http.log 2>&1 &
@@ -1358,6 +1434,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -1368,7 +1448,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
@@ -1396,6 +1476,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.targeted.outputs.mobile_matrix || '{"include":[]}') }}
@@ -1410,7 +1494,7 @@ jobs:
         run: |
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
-          node -e 'const p=require("playwright"),f=require("node:fs"); for(const e of ["chromium","webkit"]) { if(!f.existsSync(p[e].executablePath())) throw Error("Missing pinned "+e); console.log("CI_BROWSER_READY",e,p[e].executablePath()) } if(require("playwright/package.json").version!=="1.56.1") throw Error("Playwright version mismatch")'
+          node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
