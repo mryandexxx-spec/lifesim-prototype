@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {planAffectedChanges} from '../scripts/ci-target.mjs';
+import {planMobileLanes} from '../scripts/ci-mobile-lanes.mjs';
 const source=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
 test('LOT-E5 is a four-viewport cross-mode release gate, not another gameplay system',()=>{
@@ -38,6 +40,15 @@ test('LOT-E5 deep workflow is manual and automatic PR CI conditionally selects i
   const target=source('scripts/ci-target.mjs');
   assert.match(target,/tests\/lot-e5-browser-smoke\.mjs/);
   const ci=source('.github/workflows/ci-targeted.yml');
-  assert.match(ci,/needs\.targeted\.outputs\.e5/);
-  assert.match(ci,/node tests\/lot-e5-browser-smoke\.mjs/);
+  // The R3 mobile matrix consumes the original affected flag in its planner,
+  // rather than in each YAML step. Verify the complete selection chain.
+  const plan=planAffectedChanges(['tests/lot-e5-browser-smoke.mjs']);
+  assert.equal(plan.e5,true);
+  assert.ok(plan.domains.includes('mobile'));
+  assert.ok(planMobileLanes({e5:String(plan.e5),r4_domains:JSON.stringify(plan.domains)}).some(lane=>lane.id==='e5'));
+  assert.ok(!planMobileLanes({r4_domains:'[]'}).some(lane=>lane.id==='e5'));
+  assert.deepEqual(planMobileLanes({e5:'true',r4_domains:'["mobile"]'},'',{milestone:false}),[]);
+  assert.match(ci,/CI_IMPACT_OUTPUTS:.*toJSON\(steps\.impact\.outputs\)/);
+  assert.match(ci,/run: node scripts\/ci-mobile-lanes\.mjs/);
+  assert.match(ci,/matrix\.lane == 'e5'[^\n]*\n\s+run: node tests\/lot-e5-browser-smoke\.mjs/);
 });
