@@ -15,6 +15,7 @@ import {BED_SLOTS} from '../src/bed-layout.js';
 import {buyMarketItem} from '../src/furniture-shop.js';
 import {furniturePoint} from '../src/furniture-transform.js';
 import {musicListeningSpots} from '../src/music-listening.js';
+import {MUSIC_LISTEN_ACTIVITY_ID} from '../src/music-movement.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS} from '../src/painting.js';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,READING_CONTENT_ID} from '../src/hobby-reading.js';
 import {queueAddressedSocial} from '../src/resident-social-runtime.js';
@@ -88,6 +89,11 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   check(a5WorldMotion(x,dancer,a)?.clip===A5_MOTION_CLIPS.dance,'native dance');
   check(a5WorldMotion(x,speaker,b)?.clip===A5_MOTION_CLIPS.talk,'native verbal gesture');
   const standing=copy(x);
+  x=fixture();a=getActor(x,dancer);a.position={...spot};
+  check(enqueueAction(x.actionQueues,dancer,{type:'activity',activityId:MUSIC_LISTEN_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:target.instanceId}),'listen queue');
+  for(let i=0;i<80&&a.action?.phase!=='using';i++)tickHousehold(x,.1);
+  check(a5WorldMotion(x,dancer,a)?.gesture==='Mixamo_Listening_To_Music','native listening gesture');
+  const listening=copy(x);
   x=fixture();a=getActor(x,dancer);
   const books=resolveActionFurniture(x.world,'hobby'),shelf=books&&furnitureActionApproach(x.world,'hobby',books.instanceId);
   check(shelf&&residentCollisionFree(x,dancer,shelf),'reading approach');a.position={...shelf};
@@ -273,6 +279,6 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
    for(let i=0;i<100;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>3)break;}
    check(a5WorldMotion(x,dancer,a)?.special?.kind==='garden','native garden '+kind+' '+JSON.stringify({action:a.action,event:a.event,queue:x.actionQueues.byResident[dancer]}));finalStages['garden-'+kind]=copy(x);
   }
-  motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
+  motions={standing,listening,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
  }
  writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,admittedRoot:world,ids,profiles,movement,maleMovement,motions}));

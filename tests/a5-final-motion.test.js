@@ -363,3 +363,33 @@ test('CAS occupied bed distinguishes a free but unreachable half from a fully re
  assert.equal(blockedActions(r.actionQueues,id)[0]?.blockedReason,'unreachable-route');
  assert.equal(a.action.bedSlot,'right');
 });
+
+import {a5MixamoIdle,a5MixamoVerbal} from '../src/a5-mixamo-policy.mjs';
+import {A5_MIXAMO_STANDING_NAMES,A5_MIXAMO_UPPER_BONES,a5MixamoStandingReceipt,withA5MixamoStanding} from '../src/a5-mixamo-standing.mjs';
+test('Mixamo standing: all fourteen sex-specific tracks decode and preserve stock support',()=>{
+ const raw=read('src/a5-mixamo-standing.mjs');
+ const records=JSON.parse(raw.match(/^const BAKED=(.+);$/m)[1]);
+ const names=read('src/a5-bed-sleep.mjs').match(/const NAMES='([^']+)'\.split/)[1].split(' ');
+ assert.equal(names.length,104);assert.equal(A5_MIXAMO_UPPER_BONES.length,61);assert.equal(A5_MIXAMO_STANDING_NAMES.length,7);
+ const mask=new Set(A5_MIXAMO_UPPER_BONES);
+ for(const sex of ['male','female']){
+  const channels=names.map(bone=>({bone,property:'rotation',inputData:new pc.AnimData(1,new Float32Array([0,1])),outputData:new pc.AnimData(4,new Float32Array([0,0,0,1,0,.1,0,.99]))}));
+  channels.push({bone:names[0],property:'translation',inputData:new pc.AnimData(1,new Float32Array([0,1])),outputData:new pc.AnimData(3,new Float32Array([.1,.2,.3,.2,.3,.4]))});
+  const bank={meta:{sex,jointNames:names},tracks:[{name:'Toyxyz_Idle_relaxed',duration:1,channels}]};
+  const result=withA5MixamoStanding(pc,bank);assert.equal(bank.tracks.length,1);assert.equal(result.tracks.length,8);assert.strictEqual(withA5MixamoStanding(pc,bank),result);
+  for(const name of A5_MIXAMO_STANDING_NAMES){
+   const receipt=a5MixamoStandingReceipt(sex,name),bytes=Buffer.from(records[sex][name].data,'base64');
+   assert.equal(bytes.length,receipt.bytes);assert.equal(createHash('sha256').update(bytes).digest('hex'),receipt.sha256);assert.ok(receipt.maxErrorDeg<=.2);
+   const t=result.tracks.find(t=>t.name===name);assert.equal(t.channels.length,105);assert.ok(t.duration>0);
+   t.channels.forEach((c,i)=>{assert.ok(Array.from(c.outputData.data).every(Number.isFinite));if(c.property!=='rotation'||!mask.has(c.bone)){const first=Array.from(channels[i].outputData.data.slice(0,c.outputData.components));assert.deepEqual(Array.from(c.outputData.data),[...first,...first]);}});
+  }
+ }
+});
+test('Mixamo native standing policy is action-owned; no interference with contact or dialogue',()=>{
+ const s={phase:'using',initiator:'resident_3',partner:'resident_4',actionId:'talk',seq:0,elapsed:0},original=JSON.stringify(s);
+ assert.equal(a5MixamoVerbal(s,s.initiator,s.initiator),'Mixamo_Talking');assert.equal(a5MixamoVerbal(s,s.partner,s.initiator),a5MixamoIdle(s.partner));assert.notEqual(a5MixamoIdle(s.initiator),a5MixamoIdle(s.partner));assert.equal(JSON.stringify(s),original);
+ assert.equal(a5MixamoVerbal({...s,seq:1},s.initiator,s.initiator),'Mixamo_Talking_2');
+ assert.equal(a5MixamoVerbal({...s,actionId:'acquaint.introduce'},s.initiator,s.initiator),'Mixamo_Waving');assert.equal(a5MixamoVerbal({...s,actionId:'friend.tease'},s.initiator,s.initiator),'Mixamo_Laughing');
+ for(const other of [{phase:'walking'},{pairPlan:{}},{physicalPlan:{}},{shared:{}},{actionId:'romance.kiss'},{actionId:'argue'}])assert.equal(a5MixamoVerbal({...s,...other},s.initiator,s.initiator),null);
+ assert.equal(a5MixamoVerbal({...s,conversation:{}},s.initiator,null),a5MixamoIdle(s.initiator));
+});
