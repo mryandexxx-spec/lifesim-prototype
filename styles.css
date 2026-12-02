@@ -3070,3 +3070,14 @@ body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-primary{background:#3
 .app-shell[data-ux3-r91] .topbar .time-card strong{order:-1}
 .app-shell[data-ux3-r91] :is(#queue-close,#insight-close){min-width:44px;min-height:44px}
 }
+
+/* R9.1: preserve fixed dock geometry and usable native modal controls. */
+@media (orientation:portrait){
+.app-shell[data-ux3-r91] #dashboard.dashboard[data-collapsed="false"]{max-height:64px;overflow:visible}
+.app-shell[data-ux3-r91] #plan-peek>#plan-upcoming{display:none!important}
+body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-head button{min-width:44px;min-height:44px}
+body:has(.app-shell[data-ux3-r91]) #cas-create-dialog :is(button,input,select){background:#edf1e4;color:#243930;border-color:#c5d1c1}
+body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-note,body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-registry-group{color:#506553}
+body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-primary{background:#316551;color:white}
+body:has(.app-shell[data-ux3-r91]) #cas-create-dialog .cas-error{color:#9c452e}
+}

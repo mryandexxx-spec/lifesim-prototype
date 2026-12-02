@@ -52,7 +52,7 @@ export function mountR91Hud({document:doc,element:$,mayInteract,readPortrait,por
  const defs=make('div',null,'r91-defs');defs.setAttribute('aria-hidden','true');defs.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"><defs>'+R91_SYMBOLS+'</defs></svg>';root.prepend(defs);
  const mood=button('r91-mood','r91-only r91-mood','Подробности настроения',()=>{
   if(!mayInteract())return;
-  if(dashboard.dataset.collapsed==='false')toggle.click();
+  // Detail sheets temporarily cover full needs; do not overwrite the saved mode.
   $('insight-toggle').click();
  });
  mood.innerHTML='<span class="r91-mood-symbol">'+icon('mood')+'</span><strong>Настроение</strong>';
