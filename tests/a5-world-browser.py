@@ -246,7 +246,7 @@ async def main():
        assert abs(rig['speed']-expected)<.001,('gait rate',speed,tr,rig['speed'])
       assert ((rig['root'][0]-tr['x'])**2+(rig['root'][2]-tr['z'])**2)**.5<.002,('display root mismatch',speed,s)
      final=land[-1]
-     assert final['rig']['mode']=='Toyxyz_Idle_relaxed' and final['input']['travel']['remaining']==0,('did not settle',speed,final)
+     assert final['rig']['mode'] in ('Mixamo_Idle','Mixamo_Idle_2') and final['input']['travel']['remaining']==0,('did not settle',speed,final)
      assert ((final['rig']['root'][0]-movement['goal']['x'])**2+(final['rig']['root'][2]-movement['goal']['z'])**2)**.5<.11,('not at destination',speed,final)
      print('CAS_LOCOMOTION_QUALIFIED '+json.dumps({'id':id,'speed':speed,'frames':len(samples),'moving':sum(s['rig']['moving'] for s in samples),'modes':sorted(set(s['rig']['mode'] for s in samples if s['rig']['mode'])),'feet':sorted(set(f['name'] for s in samples for f in s['rig']['feet']))}),flush=True)
      # Full foot-bone trace lives in the artifact; keep enough exact samples
@@ -260,7 +260,7 @@ async def main():
      await ctx.close()
     # Actual native dance and verbal session in two independent configured rigs.
     m=seed['motions'];ctx,page=await fresh(m['standing']);initial=await rows(page,2)
-    await page.wait_for_function("(m)=>__A5World.stats().some(r=>r.id===m.dancer&&r.mode==='Toyxyz_Action_dance')&&__A5World.stats().some(r=>r.id===m.speaker&&r.mode==='Toyxyz_Idle_talking')",arg=m,timeout=30000)
+    await page.wait_for_function("(m)=>__A5World.stats().some(r=>r.id===m.dancer&&r.mode==='Toyxyz_Action_dance')&&__A5World.stats().some(r=>r.id===m.speaker&&['Mixamo_Talking','Mixamo_Talking_2'].includes(r.mode))",arg=m,timeout=30000)
     await page.locator('#pause-btn').tap()
     danced=gestured=False
     for i in range(50):
@@ -268,7 +268,7 @@ async def main():
      for r in actual:
       old=next(q for q in initial if q['id']==r['id'])
       if r['id']==m['dancer']:danced |= r['mode']=='Toyxyz_Action_dance' and r['visible'] and not r['fallback'] and r['pose']!=old['pose']
-      if r['id']==m['speaker']:gestured |= r['mode']=='Toyxyz_Idle_talking' and r['visible'] and not r['fallback'] and r['pose']!=old['pose']
+      if r['id']==m['speaker']:gestured |= r['mode'] in ('Mixamo_Talking','Mixamo_Talking_2') and r['visible'] and not r['fallback'] and r['pose']!=old['pose']
      if danced and gestured:break
      await page.wait_for_timeout(120)
     assert danced and gestured,(danced,gestured)
@@ -281,6 +281,17 @@ async def main():
     after=await page.evaluate("()=>__A5World.stats()")
     assert all(r['pose']==next(q for q in after if q['id']==r['id'])['pose'] for r in paused),'pause freezes both skinned poses'
     await page.screenshot(path=str(out/'world-motion-pair.png'));await ctx.close()
+    # Native listening queue, actual authored standing gesture and paused stability.
+    ctx,page=await fresh(m['listening']);await rows(page,2)
+    await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.mode==='Mixamo_Listening_To_Music')",arg=m['dancer'],timeout=30000)
+    first=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    await page.wait_for_timeout(250)
+    still=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
+    assert first['pose']==still['pose'],'listening pose moves at pause'
+    await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.mode==='Mixamo_Listening_To_Music'&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001))",arg={'id':m['dancer'],'pose':still['pose']},timeout=15000)
+    await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
+    await page.screenshot(path=str(out/'world-motion-mixamo-listening.png'));await ctx.close()
     # The native book journey, not a synthetic renderer-only pose.
     ctx,page=await fresh(m['carry'])
     await rows(page,2)

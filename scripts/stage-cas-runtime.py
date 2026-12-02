@@ -131,6 +131,12 @@ def phase_runtime(stage):
     feet:a.bones.filter(b=>/ankle|foot|toe/i.test(b.name)).map(b=>({name:b.name,world:xyz(b.getPosition())}))};
   },
   distinctBones()''')
+ # CF-ANIM R1: append qualified standing gestures, retain native support and contact priority.
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {withA5MixamoStanding,A5_MIXAMO_STANDING_NAMES} from '../src/a5-mixamo-standing.mjs';\nimport {a5MixamoIdle} from '../src/a5-mixamo-policy.mjs';")
+ runtime=replace_exact(runtime,"const clips=[...Object.values(A5_MOTION_CLIPS),CLIP];","const clips=[...Object.values(A5_MOTION_CLIPS),CLIP,...A5_MIXAMO_STANDING_NAMES];")
+ runtime=replace_exact(runtime,"const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mapped={...bank,tracks:bank.tracks.map","const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mixed=withA5MixamoStanding(pc,bank);const mapped={...mixed,tracks:mixed.tracks.map")
+ runtime=replace_exact(runtime,"model.anim.assignAnimation(name,track,undefined,1,name!==CLIP)","model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&name!=='Mixamo_Waving')")
+ runtime=replace_exact(runtime,"const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);","const mode=row.motion?.gesture||row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:a5MixamoIdle(row.id));")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):
