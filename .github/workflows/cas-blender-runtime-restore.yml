@@ -1,0 +1,170 @@
+name: CAS tooling recovery — isolated official Blender transport
+on:
+  push:
+    branches: [diagnostic/cas-blender-runtime-restore]
+    paths: ['.github/workflows/cas-blender-runtime-restore.yml']
+permissions:
+  contents: read
+jobs:
+  portable:
+    if: github.ref == 'refs/heads/diagnostic/cas-blender-runtime-restore'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch and verify official bpy, construct portable runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p runtime/chunks portable/python/bin portable/python/lib portable/site wheels
+          python -m pip download --only-binary=:all: --no-deps bpy==4.5.0 -d wheels
+          printf '%s  %s\n' 666c9355869eb7025a3f771339f7871f55430ce89491a505d48dc96477430a8c wheels/bpy-4.5.0-cp311-cp311-manylinux_2_28_x86_64.whl | sha256sum --check
+          python -m pip install --only-binary=:all: --target "$PWD/portable/site" wheels/bpy-4.5.0-cp311-cp311-manylinux_2_28_x86_64.whl numpy==1.26.4
+          cp -L "$pythonLocation/bin/python3.11" portable/python/bin/
+          cp -a "$pythonLocation"/lib/libpython3.11.so* portable/python/lib/
+          rsync -a --exclude site-packages --exclude __pycache__ --exclude test --exclude idlelib --exclude tkinter --exclude ensurepip "$pythonLocation/lib/python3.11/" portable/python/lib/python3.11/
+          env PYTHONHOME="$PWD/portable/python" PYTHONPATH="$PWD/portable/site" LD_LIBRARY_PATH="$PWD/portable/python/lib" portable/python/bin/python3.11 -c 'import bpy, numpy; assert bpy.app.version == (4,5,0); assert numpy.__version__ == "1.26.4"; bpy.ops.wm.read_factory_settings(use_empty=True); assert bpy.ops.import_scene.fbx.get_rna_type(); bpy.ops.mesh.primitive_cube_add(); print("BLENDER_NATIVE_RUNTIME_PASS", bpy.app.version_string)'
+          printf '%s\n' 'Official Blender Foundation bpy 4.5.0: GPL-3.0; corresponding source https://download.blender.org/source/ and upstream https://pypi.org/project/bpy/4.5.0/ . CPython: PSF license. NumPy: BSD. Included upstream distribution notices retained. Transport contains only upstream tooling; no game, user animation, credentials or other project files.' > runtime/SOURCE.txt
+          tar -I 'zstd -3 -T2' -cf runtime/portable-bpy.tar.zst portable
+          (cd runtime && sha256sum portable-bpy.tar.zst > runtime.sha256 && split -b 40M -d -a 2 portable-bpy.tar.zst chunks/blender.part- && cd chunks && sha256sum blender.part-* > ../parts.sha256)
+          test "$(find runtime/chunks -type f | wc -l)" -le 16
+          cat runtime/parts.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blender-runtime-manifest
+          path: |
+            runtime/runtime.sha256
+            runtime/parts.sha256
+            runtime/SOURCE.txt
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-00') != ''
+        with:
+          name: blender-runtime-part-00
+          path: runtime/chunks/blender.part-00
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-01') != ''
+        with:
+          name: blender-runtime-part-01
+          path: runtime/chunks/blender.part-01
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-02') != ''
+        with:
+          name: blender-runtime-part-02
+          path: runtime/chunks/blender.part-02
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-03') != ''
+        with:
+          name: blender-runtime-part-03
+          path: runtime/chunks/blender.part-03
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-04') != ''
+        with:
+          name: blender-runtime-part-04
+          path: runtime/chunks/blender.part-04
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-05') != ''
+        with:
+          name: blender-runtime-part-05
+          path: runtime/chunks/blender.part-05
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-06') != ''
+        with:
+          name: blender-runtime-part-06
+          path: runtime/chunks/blender.part-06
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-07') != ''
+        with:
+          name: blender-runtime-part-07
+          path: runtime/chunks/blender.part-07
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-08') != ''
+        with:
+          name: blender-runtime-part-08
+          path: runtime/chunks/blender.part-08
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-09') != ''
+        with:
+          name: blender-runtime-part-09
+          path: runtime/chunks/blender.part-09
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-10') != ''
+        with:
+          name: blender-runtime-part-10
+          path: runtime/chunks/blender.part-10
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-11') != ''
+        with:
+          name: blender-runtime-part-11
+          path: runtime/chunks/blender.part-11
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-12') != ''
+        with:
+          name: blender-runtime-part-12
+          path: runtime/chunks/blender.part-12
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-13') != ''
+        with:
+          name: blender-runtime-part-13
+          path: runtime/chunks/blender.part-13
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-14') != ''
+        with:
+          name: blender-runtime-part-14
+          path: runtime/chunks/blender.part-14
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('runtime/chunks/blender.part-15') != ''
+        with:
+          name: blender-runtime-part-15
+          path: runtime/chunks/blender.part-15
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
