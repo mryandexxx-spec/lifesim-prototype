@@ -539,6 +539,8 @@ async def main():
     await page.wait_for_function("(id)=>{const f=__A5World.bedBeddingFit(id);return f?.visible&&f.sku==='bed.canopy'&&f.changed===1027}",arg=canopy['instanceId'],timeout=15000)
     await page.wait_for_function("(ids)=>ids.every(id=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.paused&&t?.clip==='Mixamo_Lying_Down'&&t.weight>0})",arg=[m['dancer'],m['speaker']],timeout=15000)
     print('CAS_BED_BEDDING_CANOPY '+json.dumps(await page.evaluate('(id)=>__A5World.bedBeddingFit(id)',canopy['instanceId'])),flush=True)
+    assert await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",canopy['instanceId'])
+    await page.evaluate("()=>new Promise(requestAnimationFrame)")
     await page.screenshot(path=str(out/'world-motion-bed-canopy-entry.png'))
     await page.locator('#pause-btn').tap()
     covered=await both_sleep()
