@@ -1,0 +1,40 @@
+name: WORLD-02 TOOL-01 static architecture audit
+on:
+  push:
+    branches: [diagnostic/world-02-tool-01]
+    paths:
+      - 'diagnostic/world-02-tool-01/**'
+      - '.github/workflows/world-02-tool-01.yml'
+permissions:
+  contents: read
+concurrency:
+  group: world-02-tool-01
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_fetch_retries: '1'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pin isolated developer tools
+        working-directory: diagnostic/world-02-tool-01
+        run: |
+          git rev-parse HEAD
+          for dep in typescript@5.9.3 dependency-cruiser@18.9.0 @ast-grep/cli-linux-x64-gnu@0.51.3; do
+            timeout 30s npm view "$dep" version license engines dist.integrity --json
+          done
+          timeout 75s npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node lock-gate.mjs
+          timeout 75s npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+          timeout 30s npm audit --audit-level=high
+      - name: Structural fixtures and actual module graph
+        run: node diagnostic/world-02-tool-01/audit.mjs
