@@ -178,6 +178,10 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   for(let i=0;i<150;i++){tickHousehold(x,.1);if(b.action?.phase==='using'&&b.action.elapsed>=12)break;}
   check([dancer,speaker].every(id=>a5WorldMotion(x,id,getActor(x,id))?.care?.sleeping),'both real sleep phases');
   care.bedPair=copy(x);
+  // Paused real native mid-recline fixture: both slots already reserved.
+  const entry=loadHousehold(copy(care.bedPair));
+  for(const id of [dancer,speaker]){const actor=getActor(entry,id);actor.action.elapsed=4.2;check(a5WorldMotion(entry,id,actor)?.care?.progress>.71,'native mid-recline fixture');}
+  care.bedEntry=copy(entry);
   const finalStages={};
   x=fixture();a=getActor(x,dancer);
   check(enableArtMarketPilot(x),'art market fixture');

@@ -11,6 +11,7 @@ import {createKitchenOverlay} from './a5-kitchen-motion.mjs';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 import {createMeshyPaintingController} from './meshy-painting-runtime.js';
 import {createMeshyBedController} from './meshy-bed-runtime.js';
+import {createA5BedTransitionCore} from './a5-bed-transition-core.mjs';
 import {a5BedSleepWeight,createA5BedSleep} from './a5-bed-sleep.mjs';
 export const A5_SPECIAL_BONES=Object.freeze({
  ...Object.fromEntries(['Left','Right'].flatMap((side,i)=>{
@@ -52,7 +53,7 @@ export function createA5SleepEyes(instances){
  }
  return {sample,inspect};
 }
-export function createA5SpecialMotion(pc,a){
+export function createA5SpecialMotion(pc,a,bodyWeights){
  const names=new Map(a.bones.map(b=>[b.name,b]));
  const model={findByName:name=>names.get(A5_SPECIAL_BONES[name]??name),
   getWorldTransform:()=>a.model.getWorldTransform(),parent:a.wrapper};
@@ -60,7 +61,7 @@ export function createA5SpecialMotion(pc,a){
  const partnerAvatar={getWorldTransform:()=>{const p=partnerPose;partnerQ.setFromEulerAngles(0,p.yaw,0);return partnerMatrix.setTRS(new pc.Vec3(p.x,p.y,p.z),partnerQ,pc.Vec3.ONE);}};
  const selected=Object.values(A5_SPECIAL_BONES).map(n=>names.get(n));
  if(selected.some(b=>!b?.getPosition||!b?.getLocalRotation))throw Error('CAS special semantic bone map');
- let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,bed=null,painting=null,hug=null,kiss=null,partnerPose=null,info=null,sleepEyes=null,authoredSleep=null;
+ let outdoor=null,reading=null,fridge=null,fridgeLayout=null,kitchen=null,bed=null,painting=null,hug=null,kiss=null,partnerPose=null,info=null,sleepEyes=null,authoredSleep=null,transitionCore=null;
  const pose=()=>selected.flatMap(b=>b.getLocalRotation().toArray());
  const find=name=>a.wrapper.findByName(name);
  const from=new pc.Vec3(),to=new pc.Vec3(),swing=new pc.Quat(),rot=new pc.Quat();
@@ -93,7 +94,7 @@ export function createA5SpecialMotion(pc,a){
  function apply(s){
   if(!s){clear();return null;}
   const before=pose();
-  let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null,authored=null;
+  let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null,authored=null,transition=null;
   if(kind!=='bed')sleepEyes?.sample(false);
   if(kind!=='fridge')fridge?.setFrame(null);
   if(kind!=='paint')painting?.setFrame(null);
@@ -111,8 +112,16 @@ export function createA5SpecialMotion(pc,a){
     if(!bed){bed=createMeshyBedController({pc,model});if(!bed.ready)throw Error('CAS bed adapter unavailable');}
     bed.setFrame(s.frame,false);bed.apply();targetError=bedContacts(s.frame);
    }
+   if(s.progress>.71&&s.progress<.99){
+    if(!transitionCore)transitionCore=createA5BedTransitionCore(pc,a,bodyWeights);
+    transition=transitionCore.apply(s.frame,s.progress,s.exitFromSleep===true);
+   }
    if(!authoredSleep)authoredSleep=createA5BedSleep(pc,a);
    authored=authoredSleep.apply(s.frame,s.sleepSeconds??0);
+   if(transition?.supportLift){
+    const p=a.wrapper.getPosition().clone();a.wrapper.setPosition(p.x,p.y+transition.supportLift,p.z);
+    if(authored)authored.pelvis=names.get('root').getPosition().toArray();
+   }
    if(!sleepEyes)sleepEyes=createA5SleepEyes(a.wrapper.findComponents('render').flatMap(r=>(r.meshInstances||[]).map(mi=>mi.morphInstance)).filter(Boolean));
    eyes=sleepEyes.sample(s.sleeping===true);
   }else if(kind==='paint'){
@@ -145,7 +154,7 @@ export function createA5SpecialMotion(pc,a){
   const wristDistance=position?Math.hypot(wrist.x-position.x,wrist.y-position.y,wrist.z-position.z):null;
   info={kind,applied:after.some((v,i)=>Math.abs(v-before[i])>1e-5),finite,
    propVisible:!!prop?.enabled,spreadVisible:!!prop?.findByName('open green cover')?.enabled,
-   wristDistance,targetError,leftError,eyes,authored};
+   wristDistance,targetError,leftError,eyes,authored,transition};
   if(!finite||position&&![position.x,position.y,position.z].every(Number.isFinite))throw Error('CAS nonfinite special pose');
   return info;
  }

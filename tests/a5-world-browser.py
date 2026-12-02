@@ -398,6 +398,12 @@ async def main():
      # The privacy mask can clear before the transient exit finishes. Require
      # the actual controller to release its frame, independently of camera/rig.
      try:
+      if kind=='bed':
+       await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.care?.exitFromSleep===true&&t?.clip==='Mixamo_Getting_Up'&&t.weight>.1}",arg=m['dancer'],timeout=15000)
+       wake=await page.evaluate("(id)=>__A5World.careFrame(id).rig.special.transition",m['dancer'])
+       assert 0<=wake['supportLift']<=.045 and 80<wake['sourceFrame']<130,wake
+       print('CAS_SLEEP_TRANSITION_WAKE_FEMALE '+json.dumps(wake),flush=True)
+       await page.screenshot(path=str(out/'world-motion-bed-wake-female.png'))
       await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id);return f&&f.input.care===null&&f.rig.visible&&!f.rig.fallback&&!f.privacy.shower&&!f.privacy.toilet&&f.privacy.node&&f.rig.mode!=='special:bed'}",arg=m['dancer'],timeout=60000)
       # Capture the source pose actually consumed by the renderer, not a
       # separate simulation snapshot that could belong to the next tick.
@@ -430,6 +436,23 @@ async def main():
       raise
      await page.screenshot(path=str(out/('world-motion-care-exit-'+kind+'.png')))
      await ctx.close()
+    # Real configured mid-entry, including a cancellation before sleep.
+    ctx,page=await fresh(m['care']['bedEntry']);await rows(page,2)
+    ids=[m['dancer'],m['speaker']]
+    await page.wait_for_function("(ids)=>ids.every(id=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.paused&&t?.clip==='Mixamo_Lying_Down'&&t.weight>0&&t.progress>.71&&t.progress<.99})",arg=ids,timeout=15000)
+    entry=await page.evaluate("(ids)=>ids.map(id=>__A5World.careFrame(id))",ids)
+    for f in entry:
+     t=f['rig']['special']['transition'];assert 0<=t['supportLift']<=.045 and 80<t['sourceFrame']<125 and f['rig']['visible'] and not f['rig']['fallback'],f
+    print('CAS_SLEEP_TRANSITION_ENTRY '+json.dumps([f['rig']['special']['transition'] for f in entry]),flush=True)
+    await page.screenshot(path=str(out/'world-motion-bed-entry.png'))
+    await page.locator('#pick-'+m['speaker']).tap();await page.locator('#plan-peek').tap()
+    await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap();await page.locator('#queue-close').tap()
+    await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id);return f?.input.care?.exiting&&f.input.care.exitFromSleep===false&&f.rig.special?.transition?.clip==='Mixamo_Lying_Down'&&f.currentAction===null&&f.input.paused}",arg=m['speaker'],timeout=15000)
+    early=await page.evaluate("(id)=>__A5World.careFrame(id)",m['speaker'])
+    assert early['rig']['special']['transition']==entry[1]['rig']['special']['transition'],(entry[1],early)
+    assert max(abs(a-b) for a,b in zip(early['rig']['pose'],entry[1]['rig']['pose']))<.0001,early
+    print('CAS_SLEEP_TRANSITION_EARLY_CANCEL '+json.dumps(early['rig']['special']['transition']),flush=True)
+    await ctx.close()
     # Real mixed-sex double-bed reload; both distinct slots and all eyelid
     # targets closed, then cancel male only and verify female is unaffected.
     ctx,page=await fresh(m['care']['bedPair'])
@@ -457,6 +480,11 @@ async def main():
     print('CAS_SLEEP_PAIR_RELOAD_CANCEL '+json.dumps(await page.evaluate("""(ids)=>ids.map(id=>({id,eyes:__A5World.sleepEyeStatus(id)}))""",[m['dancer'],m['speaker']])),flush=True)
     if await page.evaluate("(id)=>__A5World.careFrame(id).paused",m['dancer']):
      await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(id)=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.care?.exitFromSleep===true&&t?.clip==='Mixamo_Getting_Up'&&t.weight>.1}",arg=m['speaker'],timeout=15000)
+    wake=await page.evaluate("(id)=>__A5World.careFrame(id).rig.special.transition",m['speaker'])
+    assert 0<=wake['supportLift']<=.045 and 80<wake['sourceFrame']<130,wake
+    print('CAS_SLEEP_TRANSITION_WAKE_MALE '+json.dumps(wake),flush=True)
+    await page.screenshot(path=str(out/'world-motion-bed-wake-male.png'))
     await page.wait_for_function("(x)=>{const a=__A5World.bedQuilt(x.bed,x.slot),b=__A5World.sleepQuilt(x.other);return a&&!a.active&&b?.active}",arg={'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']},timeout=15000)
     print('CAS_SLEEP_QUILT_PAIR_CANCEL '+json.dumps(await page.evaluate("(x)=>({cancelled:__A5World.bedQuilt(x.bed,x.slot),sleeping:__A5World.sleepQuilt(x.other)})",{'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']})),flush=True)
     await page.screenshot(path=str(out/'world-motion-sleep-pair-cancel.png'))

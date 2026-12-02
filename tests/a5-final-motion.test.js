@@ -6,6 +6,7 @@ import {createA5CarePresentation} from '../src/a5-care-presentation.mjs';
 import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS,standingSocialYaw,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';
 import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
 import {a5BedSleepWeight,createA5BedSleep} from '../src/a5-bed-sleep.mjs';
+import {a5BedTransitionLift,createA5BedTransitionCore} from '../src/a5-bed-transition-core.mjs';
 import {casQuiltGeometry} from '../src/meshy-furniture-visual.js';
 import {bedTransitionPose} from '../src/bed-transition.js';
 import {furniturePose} from '../src/furniture-transform.js';
@@ -208,4 +209,42 @@ test('CAS quilt protects proxy centers and triangle interiors without changing t
  assert.ok(game.includes('setBedCover(node,slot,adaptive?0:unfold)'));
  assert.ok(visual.includes('const casCovers=new WeakMap()'));
  assert.ok(stage.includes('inverse.transformPoint(b.getPosition())'));
+});
+
+
+test('CAS source transition direction is latched at actual sleep, never changes clip on early cancellation',()=>{
+ const r=withPopulation(),action={id:'bed',phase:'using',elapsed:4.2,bedSlot:'right',targetInstanceId:'home-bed-1'},present=createA5CarePresentation();
+ const start=present.sample(r.world,action);assert.ok(start.progress>.71&&start.progress<.99);
+ let exit=present.sample(r.world,null,.06,true);assert.equal(exit.progress,start.progress);assert.equal(exit.exitFromSleep,false);
+ exit=present.sample(r.world,null,.06,false);assert.equal(exit.exitFromSleep,false);assert.ok(exit.progress<start.progress);
+ const sleep=present.sample(r.world,{...action,elapsed:12});assert.equal(sleep.sleeping,true);
+ exit=present.sample(r.world,null,.06,true);assert.equal(exit.exitFromSleep,true);
+ exit=present.sample(r.world,null,.06,false);assert.equal(exit.exitFromSleep,true);assert.equal(exit.sleepSeconds,sleep.sleepSeconds);
+ const actor=getActor(r,'resident_3');actor.action=action;
+ const special=a5WorldMotion(r,'resident_3',actor).special;assert.equal(special.progress,start.progress);assert.equal(special.exitFromSleep,false);
+});
+
+test('CAS baked transition support samples use bounded convex lattice interpolation and zero endpoints',()=>{
+ const src=read('src/a5-bed-transition-core.mjs');
+ assert.equal(createHash('sha256').update(src).digest('hex'),'8f8cf2ea12d4e70e3a500df4c5290938f752a6852afd70c204a4d084f63ed681');
+ for(const outfit of ['male_casualsuit02','male_worksuit01','female_casualsuit02','female_sportsuit01']){
+  for(const wake of [false,true]){
+   let max=0;
+   for(let x=0;x<3;x++)for(let y=0;y<3;y++)for(let z=0;z<3;z++){
+    const key='grid_'+x+y+z,weights={[key]:1};
+    assert.equal(a5BedTransitionLift(outfit,weights,.71,wake),0);assert.equal(a5BedTransitionLift(outfit,weights,.99,wake),0);
+    for(let i=0;i<=112;i++){const p=.71+i*.28/112,v=a5BedTransitionLift(outfit,weights,p,wake);assert.ok(v>=0&&v<=.045);max=Math.max(max,v);}
+   }
+   if(outfit.startsWith('male'))assert.ok(max>.005);else assert.equal(max,0);
+   const p=.86,a=a5BedTransitionLift(outfit,{grid_200:1},p,wake),b=a5BedTransitionLift(outfit,{grid_202:1},p,wake);
+   assert.ok(Math.abs(a5BedTransitionLift(outfit,{grid_200:.3,grid_202:.7},p,wake)-(.3*a+.7*b))<1e-12);
+  }
+ }
+ const names=['spine05','spine04','spine03','spine02','spine01','neck01','neck02','neck03','head'],bones=names.map(n=>new pc.GraphNode(n));
+ const a={bones,p:{outfit:'male_worksuit01',axes:[1,-1,-1]}},controller=createA5BedTransitionCore(pc,a,()=>({grid_200:1}));
+ const frame=bedTransitionPose({slot:'left',progress:.86}),first=bones.map(b=>b.getLocalRotation().toArray());
+ const info=controller.apply(frame,.86,true);assert.equal(info.clip,'Mixamo_Getting_Up');assert.ok(info.weight>0&&info.sourceFrame>80&&info.sourceFrame<130);assert.deepEqual(bones[0].getLocalRotation().toArray(),first[0]);
+ assert.ok(bones.slice(1).some((b,i)=>b.getLocalRotation().toArray().some((v,j)=>Math.abs(v-first[i+1][j])>1e-5)));
+ assert.equal(controller.apply(bedTransitionPose({slot:'left',progress:1}),1,true),null);
+ assert.ok(read('scripts/stage-cas-runtime.py').includes("import {weights as bodyWeights} from './editor-configure-avatar.mjs'"));
 });
