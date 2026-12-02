@@ -64,6 +64,11 @@ try{
  await open();await beginAppearance('Ошибка загрузки','male');await page.locator('#cas-preview-retry').waitFor({state:'visible',timeout:10000});
  assert.equal(await page.locator('#cas-next').isDisabled(),true);assert.equal(await page.locator('#cas-back').isEnabled(),true);
  await page.unroute(previewRoute);const maleStart=performance.now();await tap('cas-preview-retry');
+ await page.locator('#cas-real-preview').waitFor({state:'visible'});
+ // The recreated document must load the same explicit engine module; never
+ // mask an actual import failure as a generic 150-second asset timeout.
+ await page.waitForFunction(()=>{const f=document.querySelector('#cas-real-preview');return f?.contentWindow?.labReady||document.querySelector('#cas-preview-retry')?.offsetWidth>0;},{},{timeout:65000});
+ assert.ok(await page.locator('#cas-real-preview').count(),'retry module load failed: '+await page.locator('.cas-error').innerText());
  await page.waitForFunction(()=>!document.querySelector('#cas-next')?.disabled&&document.querySelectorAll('#cas-asset-list [data-status="done"],#cas-asset-list [data-status="cached"]').length>0,{},{timeout:150000});
  assert.ok(await page.locator('#cas-asset-list [data-source="network"]').count()>0,'cold asset transfer shown');await sample('male-cold',maleStart);
  const maleRows=await page.locator('#cas-asset-list [data-asset]').evaluateAll(nodes=>nodes.map(n=>n.dataset.asset));
