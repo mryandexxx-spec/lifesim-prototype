@@ -63,14 +63,14 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"  remove,\n  distinctBones()","  remove,carryAnchor,\n  distinctBones()")
  runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,animationTime:","mode:row.current?.worldMode||null,carry:carryAnchor(row.id),animationTime:")
  # Apply existing original game controllers to the verified CAS joints.
- runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';")
+ runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';\nimport {weights as bodyWeights} from './editor-configure-avatar.mjs';")
  runtime=replace_exact(runtime,"function dispose(a){\n a.wrapper.destroy();","function dispose(a){\n a.specialAdapter?.destroy();a.wrapper.destroy();")
  runtime=replace_exact(runtime,"  const a=row.current;let show=!!(a&&row.present&&row.supported);","  const a=row.current;let show=!!(a&&row.present&&row.supported);\n  const special=row.motion?.special;\n  if(a?.specialClock&&(!special||row.contact)){if(!row.contact){a.model.anim.baseLayer.playing=true;a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);a.worldMode=A5_MOTION_CLIPS.idle;}a.specialClock=false;}")
  runtime=replace_exact(runtime,"  if(!show||row.contact&&a.seatAdapter)return;",'''  row.specialError=null;
   if(!show||!special)a.specialAdapter?.clear();
   function applySpecial(){
    try{
-    if(!a.specialAdapter)a.specialAdapter=createA5SpecialMotion(pc,a);
+    if(!a.specialAdapter)a.specialAdapter=createA5SpecialMotion(pc,a,bodyWeights);
     a.specialAdapter.apply(special);
    }catch(e){row.specialError=String(e);a.specialAdapter?.clear();a.wrapper.enabled=false;for(const n of row.fallback)n.enabled=true;}
   }
