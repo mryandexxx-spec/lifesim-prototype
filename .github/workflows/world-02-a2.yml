@@ -1,0 +1,55 @@
+name: WORLD-02 A2 tooling and browser writer guard
+on:
+  push:
+    branches: [diagnostic/world-02-a2]
+    paths:
+      - 'diagnostic/world-02-a2/**'
+      - '.github/workflows/world-02-a2.yml'
+permissions:
+  contents: read
+concurrency:
+  group: world-02-a2
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_fetch_retries: '1'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git rev-parse HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pin and inspect isolated dev dependencies
+        working-directory: diagnostic/world-02-a2
+        run: |
+          for dep in ajv@8.20.0 fast-check@4.11.0 playwright@1.56.1; do
+            timeout 40s npm view "$dep" version license engines dist.integrity --json
+          done
+          timeout 75s npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node lock-gate.mjs
+          timeout 75s npm ci --ignore-scripts --no-audit --no-fund
+          timeout 40s npm audit --audit-level=high
+      - name: Native finance property and catalog schema checks
+        run: node diagnostic/world-02-a2/model.mjs
+      - name: Real WebKit localStorage and writer guard
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/world02-http.log 2>&1 &
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/diagnostic/world-02-a2/blank.html >/dev/null && break; sleep 1; done
+          node diagnostic/world-02-a2/browser.mjs
