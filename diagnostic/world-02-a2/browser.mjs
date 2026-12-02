@@ -30,17 +30,29 @@ try{
  assert.equal(await a.evaluate(()=>lease()),true);
  assert.equal(await b.evaluate(()=>lease()),false);
  const bound=await a.evaluate(()=>{window.session=openNative();if(session.status!=='ready')throw Error(session.reason);const r=session.write();if(!r.ok)throw Error(r.reason);return localStorage.getItem(keys.bound);});
- await b.waitForFunction(()=>events.includes(keys.bound));
+ // A background WebKit page can suspend requestAnimationFrame polling.
+ // Activate the receiving document, use numeric polling and report actual
+ // event delivery and persisted bytes separately; neither substitutes for the other.
+ await b.bringToFront();
+ const observed=await b.evaluate(()=>({visibility:document.visibilityState,events:[...window.events],boundPresent:localStorage.getItem(keys.bound)!==null}));
+ print('webkit-event-before-wait',observed);
+ assert.ok(observed.boundPresent,'bound bytes not visible in second tab');
+ let eventDelivered=false;
+ try{
+  await b.waitForFunction(()=>window.events.includes(window.keys.bound),null,{polling:100,timeout:10000});
+  eventDelivered=true;
+ }catch(e){if(e.name!=='TimeoutError')throw e;}
+ print('webkit-storage-event',{delivered:eventDelivered,observed:await b.evaluate(()=>({visibility:document.visibilityState,events:[...window.events]}))});
  assert.equal(await b.evaluate(()=>{window.session=openNative();return session.status;}),'ready');
  const changed=await a.evaluate(()=>{if(!mods.r.setIndependentHouseholdControls(session.root,{paused:!session.root.paused}))throw Error('control');const r=session.write();if(!r.ok)throw Error(r.reason);return localStorage.getItem(keys.bound);});
  assert.notEqual(changed,bound);
  assert.equal(await b.evaluate(()=>session.verify()),false);
  assert.equal(await b.evaluate(()=>session.write().ok),false);
  await a.evaluate(()=>{releaseLease();});
- await a.waitForFunction(async()=>!(await navigator.locks.query()).held.some(x=>x.name==='lifesim:'+keys.bound));
+ await b.waitForFunction(async()=>!(await navigator.locks.query()).held.some(x=>x.name==='lifesim:'+keys.bound),null,{polling:100,timeout:10000});
  assert.equal(await b.evaluate(()=>lease()),true);
  assert.equal(await b.evaluate(()=>{window.session=openNative();return session.status;}),'ready');
- print('webkit-lease',{exclusive:true,storageEvent:true,staleWriterRejected:true,reacquired:true});
+ print('webkit-lease',{exclusive:true,storageEvent:eventDelivered,staleWriterRejected:true,reacquired:true});
  // Native old reader behavior: a distinct unknown future key is ignored.
  const compatibility=await b.evaluate(()=>{
   const current=localStorage.getItem(keys.bound),source=localStorage.getItem(keys.v1);
@@ -78,5 +90,6 @@ try{
  assert.ok(quota.actual&&quota.preserved,'quota not qualified');
  await b.evaluate(()=>{releaseLease();});
  await context.close();
+ assert.ok(eventDelivered,'cross-tab storage event not observed; storage event gate remains unqualified');
  print('result',{scope:'native modules plus real WebKit primitives; not full production UI or physical iPhone',futureMigration:'OPEN',preMobWriterBypass:'CONFIRMED',cooperativeLease:'PASS'});
 }finally{await browser.close();}

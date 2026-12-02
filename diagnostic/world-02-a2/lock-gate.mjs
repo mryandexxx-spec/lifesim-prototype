@@ -3,6 +3,7 @@ import {readFileSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const raw=readFileSync(new URL('./package-lock.json',import.meta.url));
 const lock=JSON.parse(raw);
+assert.equal(createHash('sha256').update(raw).digest('hex'),'ea22c871056b81d22b232c7a952844b3ff83b7cc30eb5cba9d6d29c17426fa7c','resolved dependency lock drift from R2');
 const packages=Object.entries(lock.packages).filter(([k])=>k);
 assert.ok(packages.length>=3);
 for(const [path,p] of packages){
