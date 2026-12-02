@@ -7,6 +7,57 @@
  */
 import {meshyFurnitureFit,meshyFurnitureUrl} from './meshy-furniture-policy.js';
 
+// Bed-local, per-slot height field. Conservative bone-radius proxies are
+// presentation only, not a physical cloth solver or a skin-geometry proof.
+// The cell diagonal margin protects the interpolated triangles, not just
+// the sampled grid vertices. Keep the two mattress halves disjoint.
+const QX=16,QZ=12,QWIDTH=1.115,QFOOT=1.16,QDEPTH=1.68;
+const qClamp=v=>Math.max(0,Math.min(1,v));
+export function casQuiltGeometry(slot,unfold,points){
+  if(!['left','right'].includes(slot)||!Number.isFinite(unfold)||unfold<=0||
+     !Array.isArray(points)||!points.length||points.some(p=>![p.x,p.y,p.z,p.r].every(Number.isFinite)||p.r<=0||p.r>.25))return null;
+  const depth=QDEPTH*qClamp(unfold),center=slot==='left'?-.56:.56;
+  const left=center-QWIDTH/2,stepX=QWIDTH/QX,stepZ=depth/QZ,cell=Math.hypot(stepX,stepZ);
+  const positions=[],indices=[];
+  for(let j=0;j<=QZ;j++)for(let i=0;i<=QX;i++){
+    const u=i/QX*2-1,t=j/QZ,x=left+i*stepX,z=QFOOT-j*stepZ;
+    const base=.493+(.04+.09*t)*(1-Math.pow(Math.abs(u),3))*Math.min(1,t*6);
+    let y=base;
+    for(const p of points){
+      const dx=x-p.x,dz=z-p.z,outer=p.r+cell+.12;
+      if(Math.abs(dx)>=outer||Math.abs(dz)>=outer)continue;
+      const weight=1-qClamp((Math.hypot(dx,dz)-p.r-cell)/.12);
+      y=Math.max(y,base+(Math.max(base,p.y+p.r+.025)-base)*weight);
+    }
+    positions.push(x,y,z);
+    if(i<QX&&j<QZ){const a=j*(QX+1)+i,b=a+QX+1;indices.push(a,a+1,b,b,a+1,b+1);}
+  }
+  // Drop the foot and side hems to mattress height instead of leaving
+  // a floating horizontal sheet when wrists or feet lift its edges.
+  function hem(edge){
+    const first=positions.length/3;
+    for(const i of edge)positions.push(positions[3*i],.48,positions[3*i+2]);
+    for(let i=0;i<edge.length-1;i++)indices.push(edge[i],first+i,edge[i+1],edge[i+1],first+i,first+i+1);
+  }
+  hem(Array.from({length:QX+1},(_,i)=>i));
+  hem(Array.from({length:QZ+1},(_,j)=>j*(QX+1)));
+  hem(Array.from({length:QZ+1},(_,j)=>j*(QX+1)+QX));
+  // Independently interpolate the actual top triangles at proxy centers.
+  let inside=0,minClearance=Infinity,maxHeight=0;
+  for(let i=1;i<3*(QX+1)*(QZ+1);i+=3)maxHeight=Math.max(maxHeight,positions[i]);
+  for(const p of points){
+    const gx=(p.x-left)/stepX,gz=(QFOOT-p.z)/stepZ;
+    if(gx<0||gx>QX||gz<0||gz>QZ)continue;
+    const i=Math.min(QX-1,Math.floor(gx)),j=Math.min(QZ-1,Math.floor(gz)),fx=gx-i,fz=gz-j;
+    const a=j*(QX+1)+i,b=a+QX+1;
+    const y=k=>positions[3*k+1];
+    const top=fx+fz<=1?y(a)+(y(a+1)-y(a))*fx+(y(b)-y(a))*fz:
+      y(b+1)+(y(b)-y(b+1))*(1-fx)+(y(a+1)-y(b+1))*(1-fz);
+    inside++;minClearance=Math.min(minClearance,top-p.y-p.r);
+  }
+  return {positions,indices,inside,points:points.length,minClearance:inside?minClearance:null,maxHeight};
+}
+
 export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true}){
   const assets=new Map(),instances=new WeakMap();
   let failures=0,attached=0;
@@ -14,6 +65,15 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
   // the foot hem is fixed, the sides drape to mattress height, and only the
   // occupied half unfolds. No changes to the bed or the skin GLB buffers.
   let coverMesh=null,coverMaterial=null;
+  const casCovers=new WeakMap();
+  function quiltMaterial(){
+    if(!coverMaterial){
+      coverMaterial=new pc.StandardMaterial();
+      coverMaterial.diffuse=new pc.Color(.56,.58,.34);
+      coverMaterial.cull=pc.CULLFACE_NONE;coverMaterial.update();
+    }
+    return coverMaterial;
+  }
   function createCover(node,slot){
     if(!coverMesh){
       const positions=[],indices=[];
@@ -34,12 +94,9 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
       coverMesh.setPositions(positions);
       coverMesh.setNormals(pc.calculateNormals(positions,indices));
       coverMesh.setIndices(indices);coverMesh.update();
-      coverMaterial=new pc.StandardMaterial();
-      coverMaterial.diffuse=new pc.Color(.56,.58,.34);
-      coverMaterial.cull=pc.CULLFACE_NONE;coverMaterial.update();
     }
     const part=new pc.Entity('Platform quilt '+slot);
-    part.addComponent('render',{meshInstances:[new pc.MeshInstance(coverMesh,coverMaterial)]});
+    part.addComponent('render',{meshInstances:[new pc.MeshInstance(coverMesh,quiltMaterial())]});
     part.setLocalPosition(slot==='left'?-.56:.56,.48,1.12);
     part.enabled=false;node.addChild(part);
     return part;
@@ -53,6 +110,36 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
       if(part.enabled)part.setLocalScale(1,Math.min(1,unfold*5),unfold);
     }
     return true;
+  }
+  // A separate mesh per occupied CAS slot; never mutate the shared legacy
+  // mesh. Reuse the vertex/index buffers, and do not resubmit paused frames.
+  function setCasBedCover(node,slot,unfold,points){
+    let slots=casCovers.get(node),record=slots?.[slot];
+    if(!points?.length||!(unfold>0)){
+      if(record){record.part.enabled=false;record.signature=null;}
+      return false;
+    }
+    const signature=[Math.round(unfold*400),...points.flatMap(p=>[p.x,p.y,p.z,p.r].map(v=>Math.round(v*400)))].join(',');
+    if(record?.signature===signature){record.part.enabled=true;return true;}
+    const g=casQuiltGeometry(slot,unfold,points);
+    if(!g){if(record){record.part.enabled=false;record.signature=null;}return false;}
+    if(!record){
+      if(!slots){slots={};casCovers.set(node,slots);}
+      const mesh=new pc.Mesh(app.graphicsDevice),part=new pc.Entity('CAS quilt '+slot);
+      mesh.setPositions(g.positions);mesh.setNormals(pc.calculateNormals(g.positions,g.indices));mesh.setIndices(g.indices);mesh.update();
+      part.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,quiltMaterial())]});
+      node.addChild(part);part.once('destroy',()=>mesh.destroy());
+      record=slots[slot]={mesh,part,revision:0,signature:null};
+    }else{
+      record.mesh.setPositions(g.positions);record.mesh.setNormals(pc.calculateNormals(g.positions,g.indices));record.mesh.update();
+    }
+    record.signature=signature;record.revision++;record.part.enabled=true;
+    record.receipt={slot,revision:record.revision,inside:g.inside,points:g.points,minClearance:g.minClearance,maxHeight:g.maxHeight,vertices:g.positions.length/3};
+    return true;
+  }
+  function casBedCoverStatus(node,slot){
+    const r=node&&casCovers.get(node)?.[slot];
+    return r?{active:r.part.enabled,...r.receipt}:null;
   }
   function load(sku){
     if(assets.has(sku))return assets.get(sku);
@@ -130,7 +217,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
     return true;
   }
   return Object.freeze({
-    attach,useProcedural,setBedCover,
+    attach,useProcedural,setBedCover,setCasBedCover,casBedCoverStatus,
     setFixtureMotion(node,amount){
       const r=instances.get(node);
       if(!r?.part||r.amount===amount)return;

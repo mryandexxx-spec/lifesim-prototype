@@ -348,6 +348,10 @@ async def main():
       assert first['special']['authored']==authored,('paused authored clip',first['special'],second['special'])
       print('CAS_SLEEP_EYE_CAPABILITY '+json.dumps(eyes),flush=True)
       print('CAS_SLEEP_AUTHORED '+json.dumps(authored),flush=True)
+      await page.wait_for_function("(id)=>__A5World.sleepQuilt(id)?.active",arg=m['dancer'],timeout=15000)
+      cover=await page.evaluate("(id)=>__A5World.sleepQuilt(id)",m['dancer'])
+      assert cover['inside']>20 and cover['minClearance']>=.02 and cover['maxHeight']<1.25,cover
+      print('CAS_SLEEP_QUILT '+json.dumps(cover),flush=True)
       # Exercise the actual native sleep clock at x1 and x3; verify sampled
       # poses change, and the next pause freezes both pose and authored clock.
       for speed in [1,3]:
@@ -363,11 +367,14 @@ async def main():
        # actually consume that state and the last completed native tick.
        await page.wait_for_function("""(x)=>{const f=__A5World.careFrame(x.id),a=f?.rig.special?.authored;return f?.paused&&f.input.paused&&f.input.sequence>x.sequence&&f.input.minutes===__A5World.snapshot().minutes&&a?.weight===1&&Math.abs(a.time-(f.input.care.sleepSeconds*30%57)/30)<1e-8}""",arg={'id':m['dancer'],'sequence':before_pause},timeout=10000)
        held=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+       held_cover=await page.evaluate("(id)=>__A5World.sleepQuilt(id)",m['dancer'])
        await page.wait_for_timeout(250)
        await page.wait_for_function("(x)=>__A5World.careFrame(x.id).input.sequence>x.sequence",arg={'id':m['dancer'],'sequence':held['input']['sequence']},timeout=10000)
        still=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
        assert still['paused'] and still['input']['paused'] and held['input']['minutes']==still['input']['minutes'] and held['input']['care']['sleepSeconds']==still['input']['care']['sleepSeconds'],('native pause',speed,held['input'],still['input'])
        assert held['rig']['special']['authored']==still['rig']['special']['authored'] and max(abs(a-b) for a,b in zip(held['rig']['pose'],still['rig']['pose']))<.0001,('sleep pause',speed,held['rig']['special'],still['rig']['special'])
+       still_cover=await page.evaluate("(id)=>__A5World.sleepQuilt(id)",m['dancer'])
+       assert held_cover==still_cover and still_cover['active'] and still_cover['minClearance']>=.02,('quilt pause',held_cover,still_cover)
        print('CAS_SLEEP_AUTHORED_SPEED '+json.dumps({'speed':speed,'sample':still['rig']['special']['authored'],'pausedFrames':[held['input']['sequence'],still['input']['sequence']],'minutes':still['input']['minutes']}),flush=True)
       # Restore x1 before the existing care exit timing check.
       if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",m['dancer'])!=1:
@@ -429,7 +436,11 @@ async def main():
     await rows(page,2)
     async def both_sleep():
      await page.wait_for_function("""(ids)=>ids.every(id=>{const r=__A5World.stats().find(v=>v.id===id),e=__A5World.sleepEyeStatus(id);return r?.visible&&!r.fallback&&r.special?.kind==='bed'&&r.special.authored?.clip==='Mixamo_Laying_Sleeping'&&r.special.authored.weight===1&&e?.available&&e.closed&&e.weights.every(v=>Math.abs(v-1)<1e-6)})""",arg=[m['dancer'],m['speaker']],timeout=30000)
-     return await page.evaluate("""(ids)=>ids.map(id=>({id,slot:__A5World.snapshot().population.residentsById[id].actor.action.bedSlot,eyes:__A5World.sleepEyeStatus(id),authored:__A5World.stats().find(v=>v.id===id).special.authored}))""",[m['dancer'],m['speaker']])
+     await page.wait_for_function("(ids)=>ids.every(id=>__A5World.sleepQuilt(id)?.active)",arg=[m['dancer'],m['speaker']],timeout=15000)
+     data=await page.evaluate("""(ids)=>ids.map(id=>({id,slot:__A5World.snapshot().population.residentsById[id].actor.action.bedSlot,eyes:__A5World.sleepEyeStatus(id),authored:__A5World.stats().find(v=>v.id===id).special.authored,quilt:__A5World.sleepQuilt(id)}))""",[m['dancer'],m['speaker']])
+     for q in data:
+      c=q['quilt'];assert c['slot']==q['slot'] and c['inside']>20 and c['minClearance']>=.02 and c['maxHeight']<1.25,c
+     return data
     initial=await both_sleep()
     assert {q['slot'] for q in initial}=={'left','right'} and {q['authored']['sex'] for q in initial}=={'female','male'},initial
     assert abs(initial[0]['authored']['pelvis'][0]-initial[1]['authored']['pelvis'][0])>1.0,initial
@@ -444,6 +455,10 @@ async def main():
     await page.locator('#queue-close').tap()
     await page.wait_for_function("""(m)=>{const f=__A5World.sleepEyeStatus(m.speaker),p=__A5World.sleepEyeStatus(m.dancer);return f?.restored&&!f.closed&&p?.closed&&__A5World.snapshot().population.residentsById[m.speaker].actor.action===null}""",arg=m,timeout=15000)
     print('CAS_SLEEP_PAIR_RELOAD_CANCEL '+json.dumps(await page.evaluate("""(ids)=>ids.map(id=>({id,eyes:__A5World.sleepEyeStatus(id)}))""",[m['dancer'],m['speaker']])),flush=True)
+    if await page.evaluate("(id)=>__A5World.careFrame(id).paused",m['dancer']):
+     await page.locator('#pause-btn').tap()
+    await page.wait_for_function("(x)=>{const a=__A5World.bedQuilt(x.bed,x.slot),b=__A5World.sleepQuilt(x.other);return a&&!a.active&&b?.active}",arg={'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']},timeout=15000)
+    print('CAS_SLEEP_QUILT_PAIR_CANCEL '+json.dumps(await page.evaluate("(x)=>({cancelled:__A5World.bedQuilt(x.bed,x.slot),sleeping:__A5World.sleepQuilt(x.other)})",{'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']})),flush=True)
     await page.screenshot(path=str(out/'world-motion-sleep-pair-cancel.png'))
     await ctx.close()
     completed.append('care');print('CAS_PHASE_PASS care',round(time.monotonic()-stage_started,2),flush=True)

@@ -96,6 +96,25 @@ def phase_runtime(stage):
    const p=visible?a.bones.find(b=>b.name==='head')?.getPosition():null;
    return {visible,position:p?{x:p.x,y:p.y,z:p.z}:null};
   },
+  // Read actual current bone positions after the authored hold was applied.
+  // Radius proxies intentionally exclude the head/neck; no skin mutation.
+  sleepCoverPoints(id,bed){
+   const row=rows.get(id),a=row?.current;
+   if(!a?.wrapper.enabled||!row.present||!(a.specialAdapter?.info?.authored?.weight>0))return null;
+   const inverse=bed.getWorldTransform().clone().invert(),samples=new Map();
+   const radius=n=>n==='root'?.20:/^pelvis/.test(n)?.16:/^spine/.test(n)?.18:/^(clavicle|shoulder)/.test(n)?.14:/^upperleg/.test(n)?.13:/^lowerleg/.test(n)?.10:/^foot/.test(n)?.10:/^toe/.test(n)?.045:/^upperarm/.test(n)?.11:/^lowerarm/.test(n)?.085:/^wrist/.test(n)?.065:/^(finger|metacarpal)/.test(n)?.045:0;
+   for(const b of a.bones){
+    const r=radius(b.name);if(!r)continue;
+    const p=inverse.transformPoint(b.getPosition());samples.set(b,{x:p.x,y:p.y,z:p.z,r});
+   }
+   const points=[...samples.values()];
+   for(const [b,p] of samples){
+    const q=samples.get(b.parent);if(!q)continue;
+    const d=Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z),steps=Math.ceil(d/.08);
+    for(let i=1;i<steps;i++){const t=i/steps;points.push({x:p.x+(q.x-p.x)*t,y:p.y+(q.y-p.y)*t,z:p.z+(q.z-p.z)*t,r:p.r+(q.r-p.r)*t});}
+   }
+   return points;
+  },
   sleepEyeStatus(id){return rows.get(id)?.current?.specialAdapter?.sleepEyeStatus()??null;},
   facingYaw(id){const a=rows.get(id)?.current;if(!a?.wrapper.enabled)return null;const f=a.wrapper.getRotation().transformVector(new pc.Vec3(0,0,1));return Math.atan2(f.x,f.z)*180/Math.PI;},
   locomotionTrace(id){
