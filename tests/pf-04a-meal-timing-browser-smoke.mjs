@@ -1,5 +1,6 @@
 /** PF-04/A: real PlayCanvas phase timings in canonical game minutes. */
 import assert from 'node:assert/strict';
+import {openSceneObject} from './scene-object-touch.mjs';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {newHousehold,chooseResidentAction} from '../src/household.js';
@@ -36,7 +37,7 @@ try{
       },{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
       const page=await context.newPage(),errors=[];
       page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('renderer crash'));
-      await page.goto('http://127.0.0.1:8765/?pf-04a=qa',{waitUntil:'domcontentloaded'});
+      await page.goto('http://127.0.0.1:8765/?pf-04a=qa&furniture=qa',{waitUntil:'domcontentloaded'});
       await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
       assert.equal(await page.evaluate(()=>Boolean(document.querySelector('#game-canvas')?.getContext('webgl2')||document.querySelector('#game-canvas')?.getContext('webgl'))),true);
       const snapshot=()=>page.evaluate(id=>window.__LifeSimMealTimingQA(id),id);
@@ -45,14 +46,8 @@ try{
       assert.equal((await snapshot()).paused,true,'pause via actual HUD');
       if((await snapshot()).speed!==speed)await page.locator('#speed-btn').tap();
       assert.equal((await snapshot()).speed,speed,'speed via actual HUD');
-      await page.evaluate(id=>{
-        document.getElementById('pick-'+id).click();
-        const layer=document.getElementById('hotspots');
-        layer.hidden=false;
-        const fridge=[...layer.querySelectorAll('button')].find(b=>b.textContent.includes('Холодильник'));
-        if(!fridge)throw Error('missing fridge hotspot');
-        fridge.click();
-      },id);
+      await page.locator('#pick-'+id).tap();
+      await openSceneObject(page,'home-fridge-1');
       await page.locator('#fridge-r2').waitFor({state:'visible'});
       await page.locator('[data-fridge-action="eat"][data-id="ready.sunny-grains"]').tap();
       const initial=await snapshot();

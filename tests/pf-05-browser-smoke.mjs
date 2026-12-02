@@ -1,5 +1,6 @@
 /** Real PlayCanvas mobile QA: same physical mirror, distinct manual intents. */
 import assert from 'node:assert/strict';
+import {openSceneObject} from './scene-object-touch.mjs';
 import {chromium} from 'playwright';
 import {newHousehold} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
@@ -28,20 +29,15 @@ try{
       },{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
       const page=await context.newPage(),errors=[];
       page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('renderer crash'));
-      await page.goto('http://127.0.0.1:8765/?pf-05=qa',{waitUntil:'domcontentloaded'});
+      await page.goto('http://127.0.0.1:8765/?pf-05=qa&furniture=qa',{waitUntil:'domcontentloaded'});
       await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
       assert.ok(await page.evaluate(()=>Boolean(document.querySelector('#game-canvas')?.getContext('webgl2')||document.querySelector('#game-canvas')?.getContext('webgl'))));
       const snap=()=>page.evaluate(({resident,instanceId})=>window.__LifeSimMirrorQA(resident,instanceId),{resident,instanceId});
       if(!(await snap()).paused)await page.locator('#pause-btn').tap();
       if((await snap()).speed!==3)await page.locator('#speed-btn').tap();
       const before=await snap();assert.equal(before.paused,true);
-      await page.evaluate(resident=>{
-        document.getElementById('pick-'+resident).click();
-        const layer=document.getElementById('hotspots');layer.hidden=false;
-        const button=[...layer.querySelectorAll('button')].find(b=>b.textContent.includes('Зеркало'));
-        if(!button)throw Error('missing mirror hotspot');
-        button.click();
-      },resident);
+      await page.locator('#pick-'+resident).tap();
+      await openSceneObject(page,instanceId);
       const action=page.locator(speech?'#mirror-speech-button':'#action-button');
       await action.waitFor({state:'visible'});
       assert.ok((await action.textContent()).includes(label));
