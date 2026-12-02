@@ -6,6 +6,7 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy,advanceHouseholdRuntime,
 import {detachLoadedV1Household,reassembleLoadedV1Household,snapshotIndependentHousehold,activeResidenceIds} from '../../src/resident-registry.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes} from '../../src/independent-migration-stage.js';
 import {createProfile} from '../../src/trait-catalog.js';
+import {setIndependentHouseholdControls} from '../../src/resident-activity-runtime.js';
 import {recordFinanceChange} from '../../src/finance-ledger.js';
 import {readV1Save,writeV1Save} from '../../src/qsk-09-save-safety.js';
 import {createPopulationDirectory} from '../../src/population-directory.js';
@@ -141,6 +142,7 @@ print('finance',{receipt:one.id,scoped:receipts.size,unscopedCollision:true,shar
 
 const current=s.getItem(BOUND),stale=open(s),writer=open(s);
 const sourceBefore=s.getItem(V1);
+assert.ok(setIndependentHouseholdControls(writer.root,{paused:!writer.root.paused}));
 s.quota=true;assert.equal(writer.write().ok,false);assert.equal(s.getItem(BOUND),current);assert.equal(s.getItem(V1),sourceBefore);s.quota=false;
 s.data.set(V1,sourceBefore+' ');
 assert.equal(openIndependentStorageSession(s,V1,BOUND).status,'locked');
