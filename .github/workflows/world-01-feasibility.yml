@@ -8,25 +8,6 @@ concurrency:
   group: world-01-feasibility
   cancel-in-progress: false
 jobs:
-  topology:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node diagnostic/world-01/topology.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: world-01-topology
-          path: artifacts/world-01/
-          if-no-files-found: warn
   render:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
