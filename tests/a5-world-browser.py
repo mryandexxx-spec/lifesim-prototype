@@ -357,11 +357,18 @@ async def main():
        previous=await stat()
        await page.locator('#pause-btn').tap()
        await page.wait_for_function("""(x)=>{const r=__A5World.stats().find(v=>v.id===x.id);return r?.special?.authored?.weight===1&&r.special.authored.time!==x.time&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>1e-5)}""",arg={'id':m['dancer'],'time':previous['special']['authored']['time'],'pose':previous['pose']},timeout=15000)
+       before_pause=await page.evaluate("(id)=>__A5World.careFrame(id).input.sequence",m['dancer'])
        await page.locator('#pause-btn').tap()
-       await page.wait_for_function("(id)=>__A5World.careFrame(id).paused",arg=m['dancer'],timeout=10000)
-       held=await stat();await page.wait_for_timeout(250);still=await stat()
-       assert held['special']['authored']==still['special']['authored'] and max(abs(a-b) for a,b in zip(held['pose'],still['pose']))<.0001,('sleep pause',speed,held['special'],still['special'])
-       print('CAS_SLEEP_AUTHORED_SPEED '+json.dumps({'speed':speed,'sample':still['special']['authored']}),flush=True)
+       # game.paused changes in the touch handler; the next render must
+       # actually consume that state and the last completed native tick.
+       await page.wait_for_function("""(x)=>{const f=__A5World.careFrame(x.id),a=f?.rig.special?.authored;return f?.paused&&f.input.paused&&f.input.sequence>x.sequence&&f.input.minutes===__A5World.snapshot().minutes&&a?.weight===1&&Math.abs(a.time-(f.input.care.sleepSeconds*30%57)/30)<1e-8}""",arg={'id':m['dancer'],'sequence':before_pause},timeout=10000)
+       held=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+       await page.wait_for_timeout(250)
+       await page.wait_for_function("(x)=>__A5World.careFrame(x.id).input.sequence>x.sequence",arg={'id':m['dancer'],'sequence':held['input']['sequence']},timeout=10000)
+       still=await page.evaluate("(id)=>__A5World.careFrame(id)",m['dancer'])
+       assert still['paused'] and still['input']['paused'] and held['input']['minutes']==still['input']['minutes'] and held['input']['care']['sleepSeconds']==still['input']['care']['sleepSeconds'],('native pause',speed,held['input'],still['input'])
+       assert held['rig']['special']['authored']==still['rig']['special']['authored'] and max(abs(a-b) for a,b in zip(held['rig']['pose'],still['rig']['pose']))<.0001,('sleep pause',speed,held['rig']['special'],still['rig']['special'])
+       print('CAS_SLEEP_AUTHORED_SPEED '+json.dumps({'speed':speed,'sample':still['rig']['special']['authored'],'pausedFrames':[held['input']['sequence'],still['input']['sequence']],'minutes':still['input']['minutes']}),flush=True)
       # Restore x1 before the existing care exit timing check.
       if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",m['dancer'])!=1:
        await page.locator('#speed-btn').tap()
@@ -427,6 +434,7 @@ async def main():
     assert {q['slot'] for q in initial}=={'left','right'} and {q['authored']['sex'] for q in initial}=={'female','male'},initial
     assert abs(initial[0]['authored']['pelvis'][0]-initial[1]['authored']['pelvis'][0])>1.0,initial
     print('CAS_SLEEP_PAIR_AUTHORED '+json.dumps(initial),flush=True)
+    await page.screenshot(path=str(out/'world-motion-sleep-pair.png'))
     await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
     restored_pair=await both_sleep()
     assert [q['slot'] for q in restored_pair]==[q['slot'] for q in initial],restored_pair

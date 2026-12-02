@@ -5116,9 +5116,9 @@ function boot() {
         syncCasCarry(id,node.enabled?a5World.carryAnchor(id):null);
         if(casFrameInputs){
           const actual=node.getPosition();
-          casFrameInputs.set(id,{sequence:++casFrameSequence,dt,travel,position:dryPose?{x:dryPose.x,z:dryPose.z}:null,
+          casFrameInputs.set(id,{sequence:++casFrameSequence,dt,paused,minutes:game.minutes,travel,position:dryPose?{x:dryPose.x,z:dryPose.z}:null,
             projected:rendered?{x:rendered.x,z:rendered.z}:null,node:{x:actual.x,z:actual.z},
-            action:actor?.action?.id??null,care:care?{kind:care.kind,exiting:!!care.exiting,private:!!care.private,targetId:care.targetId??null}:null});
+            action:actor?.action?.id??null,care:care?{kind:care.kind,exiting:!!care.exiting,private:!!care.private,targetId:care.targetId??null,sleepSeconds:care.sleepSeconds??null}:null});
         }
       }
     });
