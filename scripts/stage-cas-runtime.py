@@ -18,7 +18,7 @@ def safe(n):
  p=pathlib.PurePosixPath(n)
  return n==p.as_posix() and not p.is_absolute() and '..' not in p.parts and '\\' not in n and (n in ROOT or n=='build/playcanvas.mjs' or n in {'licenses/'+x for x in LICENSES} or (len(p.parts)>1 and p.parts[0] in {'models','textures','runtime','i2'} and p.suffix in {'.png','.glb','.bin','.json','.casgz'}))
 def phase_runtime(stage):
- # Original 159 files and manifest stay immutable. Generate only two
+ # Original 159 files and manifest stay immutable. Generate only verified
  # application modules, after the release hashes and notices are verified.
  def replace_exact(text,old,new):
   require(text.count(old)==1,'G2 phase patch anchor '+old)
@@ -137,6 +137,18 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mapped={...bank,tracks:bank.tracks.map","const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mixed=withA5MixamoStanding(pc,bank);const mapped={...mixed,tracks:mixed.tracks.map")
  runtime=replace_exact(runtime,"model.anim.assignAnimation(name,track,undefined,1,name!==CLIP)","model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&name!=='Mixamo_Waving')")
  runtime=replace_exact(runtime,"const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);","const mode=row.motion?.gesture||row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:a5MixamoIdle(row.id));")
+ # CF-ANIM R2: preserve qualified in-place root sway, with the simulation still owning travel.
+ motion=(stage/'world-g2-motion.mjs').read_text()
+ motion=replace_exact(motion,"for(let i=0;i<raw.length;i+=3){a[i]=root.x;a[i+1]=raw[i+1]+delta;a[i+2]=root.z;}","for(let i=0;i<raw.length;i+=3){const walk=t.name==='Mixamo_Walking_2';a[i]=root.x+(walk?raw[i]-bank.meta.rootRest[0]:0);a[i+1]=raw[i+1]+delta;a[i+2]=root.z+(walk?raw[i+2]-bank.meta.rootRest[2]:0);}")
+ (stage/'world-g2-motion-mixamo.mjs').write_text(motion)
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MIXAMO_WALK,withA5MixamoWalk,a5MixamoWalkQualified,a5MixamoWalkReference,a5MixamoWalkRate} from '../src/a5-mixamo-walk.mjs?v=r2';")
+ runtime=replace_exact(runtime,"'./world-g2-motion.mjs'","'./world-g2-motion-mixamo.mjs?v=r2'")
+ runtime=replace_exact(runtime,"CLIP,...A5_MIXAMO_STANDING_NAMES];","CLIP,...A5_MIXAMO_STANDING_NAMES,A5_MIXAMO_WALK];")
+ runtime=replace_exact(runtime,"const mixed=withA5MixamoStanding(pc,bank);","const mixed=withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank));")
+ runtime=replace_exact(runtime,"const mode=row.motion?.gesture||row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:a5MixamoIdle(row.id));","let mode=row.motion?.gesture||row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:a5MixamoIdle(row.id));\n  if(mode===A5_MOTION_CLIPS.walk&&row.travel&&a.walkQualified&&!special&&!row.contact)mode=A5_MIXAMO_WALK;")
+ runtime=replace_exact(runtime,"if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))\n   a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);","if(row.travel&&mode===A5_MIXAMO_WALK)a.model.anim.speed=row.paused?0:a5MixamoWalkRate(a.p.sex,row.travel.distance,row.travel.elapsed);\n  else if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))\n   a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);")
+ runtime=replace_exact(runtime,"compact([candidate]);","compact([candidate]);\n   candidate.walkQualified=a5MixamoWalkQualified(p.sex,digest);")
+ runtime=replace_exact(runtime,"speed:a.model.anim.speed,time:layer.activeStateCurrentTime,playing:layer.playing,","speed:a.model.anim.speed,time:layer.activeStateCurrentTime,playing:layer.playing,\n    walkQualified:!!a.walkQualified,referenceMps:a.worldMode===A5_MIXAMO_WALK?a5MixamoWalkReference(a.p.sex):1.28,")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):

@@ -393,3 +393,21 @@ test('Mixamo native standing policy is action-owned; no interference with contac
  for(const other of [{phase:'walking'},{pairPlan:{}},{physicalPlan:{}},{shared:{}},{actionId:'romance.kiss'},{actionId:'argue'}])assert.equal(a5MixamoVerbal({...s,...other},s.initiator,s.initiator),null);
  assert.equal(a5MixamoVerbal({...s,conversation:{}},s.initiator,null),a5MixamoIdle(s.initiator));
 });
+
+
+import {A5_MIXAMO_WALK,A5_MIXAMO_WALK_DURATION,a5MixamoWalkQualified,a5MixamoWalkReference,a5MixamoWalkRate,a5MixamoWalkReceipt,withA5MixamoWalk} from '../src/a5-mixamo-walk.mjs';
+test('R2 full-body walk, exact geometry admission, native contact stride and 105 authored channels',()=>{
+ const raw=read('src/a5-mixamo-walk.mjs'),records=JSON.parse(raw.match(/const RECORDS=(\{[^\n]+\});/)[1]),names=JSON.parse(raw.match(/const NAMES=Object.freeze\((\[[^\n]+\])\);/)[1]);
+ for(const sex of ['male','female']){
+  const r=a5MixamoWalkReceipt(sex),bytes=Buffer.from(records[sex].data,'base64');
+  assert.equal(bytes.length,32*(104*4+3)*4);assert.equal(createHash('sha256').update(bytes).digest('hex'),r.sha256);
+  assert.equal(names.length,104);assert.equal(new Set(names).size,104);
+  assert.equal(a5MixamoWalkQualified(sex,'unverified-custom-body'),false);assert.equal(a5MixamoWalkQualified(sex,r.bodyHashes[0]),true);assert.equal(a5MixamoWalkQualified(sex==='male'?'female':'male',r.bodyHashes[0]),false);
+  const expected=sex==='male'?1.9095496420529952:1.8836848436933773;
+  assert.ok(Math.abs(a5MixamoWalkReference(sex)-expected)<1e-9);assert.ok(Math.abs(a5MixamoWalkRate(sex,.1,.1)-1/expected)<1e-9);assert.equal(a5MixamoWalkRate(sex,0,.1),0);assert.equal(a5MixamoWalkRate(sex,1,0),0);
+  const base={name:'Toyxyz_Walk_forwards',channels:[...names.map(bone=>({bone,property:'rotation',path:[bone]})),{bone:'root',property:'translation',path:['root']}]};
+  const bank={meta:{sex,jointNames:names},tracks:[base]},next=withA5MixamoWalk(pc,bank);assert.equal(bank.tracks.length,1);assert.strictEqual(withA5MixamoWalk(pc,bank),next);
+  const track=next.tracks.find(t=>t.name===A5_MIXAMO_WALK);assert.equal(track.duration,A5_MIXAMO_WALK_DURATION);assert.equal(track.channels.length,105);
+  for(const c of track.channels){const v=c.outputData.data;assert.ok(v.every(Number.isFinite));if(c.property==='rotation'){assert.equal(v.length,128);for(let i=0;i<v.length;i+=4)assert.ok(Math.abs(Math.hypot(...v.subarray(i,i+4))-1)<1e-5)}else{assert.equal(v.length,96);assert.ok(Math.max(...v.filter((_,i)=>i%3===0))-Math.min(...v.filter((_,i)=>i%3===0))>.02)}}
+ }
+});

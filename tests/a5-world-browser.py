@@ -184,7 +184,7 @@ async def main():
     completed.append('admission');print('CAS_PHASE_PASS admission',round(time.monotonic()-stage_started,2),flush=True)
    if scope in ('all','locomotion'):
     stage_started=time.monotonic();print('CAS_PHASE_START locomotion',flush=True)
-    # Baseline locomotion trace of the shipped controller, not a contact qualification.
+    # Native route trace of the contact-qualified walk; separate unqualified-body fallback.
     import copy
     traces=[]
     id=seed['movement']['id']
@@ -194,6 +194,9 @@ async def main():
      id=movement['id']
      walking_root=copy.deepcopy(snapshot)
      walking_root['speed']=1
+     # Use the exact released geometry verified by offline contact replay.
+     is_male=id==seed['maleMovement']['id']
+     walking_root['population']['residentsById'][id]['appearance']['base']['axes']=[-.4,.6,-.3] if is_male else [-.55,.25,.5]
      for other in seed['ids'][:2]:
       walking_root['actionQueues']['byResident'][other]=[]
      walking_root['actionQueues']['byResident'][id]=movement['queue']
@@ -221,7 +224,7 @@ async def main():
        };requestAnimationFrame(sample);
      }""",id)
      await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(id)=>{const t=__A5World.locomotionTrace(id);return t?.rig.mode==='Toyxyz_Walk_forwards'&&t.rig.visible}",arg=id,timeout=30000)
+     await page.wait_for_function("(id)=>{const t=__A5World.locomotionTrace(id);return t?.rig.mode==='Mixamo_Walking_2'&&t.rig.walkQualified&&t.rig.visible}",arg=id,timeout=30000)
      if speed==1 and id==seed['movement']['id']:
       await page.locator('#pause-btn').tap()
       await page.wait_for_timeout(350)
@@ -231,7 +234,7 @@ async def main():
      }""",arg={'id':id,'goal':movement['goal']},timeout=30000)
      await page.wait_for_timeout(350)
      samples=await page.evaluate("()=>{window.__walkTraceOn=false;return __walkSamples}")
-     assert len(samples)>4 and any(s['rig']['mode']=='Toyxyz_Walk_forwards' for s in samples),samples[:2]
+     assert len(samples)>4 and any(s['rig']['mode']=='Mixamo_Walking_2' for s in samples),samples[:2]
      traces.append({'speed':speed,'id':id,'goal':movement['goal'],'samples':samples})
      (out/'world-motion-locomotion-baseline.json').write_text(json.dumps(traces))
      assert all(s['speed']==speed for s in samples),('unexpected household speed',speed,sorted(set(s['speed'] for s in samples)))
@@ -241,8 +244,10 @@ async def main():
       tr=s['input']['travel'];rig=s['rig']
       if s['paused']:
        assert tr['distance']==0 and rig['speed']==0,('pause advanced',speed,s)
-      elif rig['mode']=='Toyxyz_Walk_forwards':
-       expected=tr['distance']/(tr['elapsed']*1.28) if tr['elapsed']>0 else 0
+      elif rig['mode']=='Mixamo_Walking_2':
+       reference=1.9095496420529952 if is_male else 1.8836848436933773
+       assert rig['walkQualified'] and abs(rig['referenceMps']-reference)<1e-8,rig
+       expected=tr['distance']/(tr['elapsed']*reference) if tr['elapsed']>0 else 0
        assert abs(rig['speed']-expected)<.001,('gait rate',speed,tr,rig['speed'])
       assert ((rig['root'][0]-tr['x'])**2+(rig['root'][2]-tr['z'])**2)**.5<.002,('display root mismatch',speed,s)
      final=land[-1]
