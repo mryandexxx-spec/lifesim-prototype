@@ -90,19 +90,24 @@ export function createA5BedSleep(pc,a){
   // Old controller still owns the side entry, recline, reservation and exit.
   // Replace only the supported hold, blending world pelvis transform once,
   // so the already-authored recumbent hips aren't rotated twice.
-  const priorPos=pos(root.getPosition()),priorRot=root.getRotation().clone(),oldPos=pos(a.wrapper.getPosition()),oldRot=a.wrapper.getRotation().clone();
   const localRoot=rootAt(data.roots,t);
   const targetPos=yaw.transformVector(new pc.Vec3(...localRoot).mulScalar(scale)).add(target);
   targetQ.set(...sampleTrack(data.tracks[0],t));
   const targetRot=new pc.Quat().mul2(yaw,targetQ);
-  a.wrapper.setPosition(new pc.Vec3().lerp(oldPos,target,w));
-  a.wrapper.setRotation(outQ.slerp(oldRot,yaw,w));
-  root.setPosition(new pc.Vec3().lerp(priorPos,targetPos,w));
-  root.setRotation(outQ.slerp(priorRot,targetRot,w));
+  if(w===1){
+   a.wrapper.setPosition(target);a.wrapper.setRotation(yaw);
+   root.setPosition(targetPos);root.setRotation(targetRot);
+  }else{
+   const priorPos=pos(root.getPosition()),priorRot=root.getRotation().clone(),oldPos=pos(a.wrapper.getPosition()),oldRot=a.wrapper.getRotation().clone();
+   a.wrapper.setPosition(new pc.Vec3().lerp(oldPos,target,w));
+   a.wrapper.setRotation(outQ.slerp(oldRot,yaw,w));
+   root.setPosition(new pc.Vec3().lerp(priorPos,targetPos,w));
+   root.setRotation(outQ.slerp(priorRot,targetRot,w));
+  }
   for(let i=1;i<bones.length;i++){
    // Only rotations: body-dependent bone lengths and face morphs untouched.
    targetQ.set(...sampleTrack(data.tracks[i],t));
-   bones[i].setLocalRotation(outQ.slerp(bones[i].getLocalRotation(),targetQ,w));
+   bones[i].setLocalRotation(w===1?targetQ:outQ.slerp(bones[i].getLocalRotation(),targetQ,w));
   }
   return {clip:'Mixamo_Laying_Sleeping',sourceFrames:52,weight:w,time:t/30,fit:offset.slice(),pelvis:root.getPosition().toArray(),sex:a.p.sex};
  }};

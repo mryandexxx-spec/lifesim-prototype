@@ -11,7 +11,7 @@ import {createKitchenOverlay} from './a5-kitchen-motion.mjs';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 import {createMeshyPaintingController} from './meshy-painting-runtime.js';
 import {createMeshyBedController} from './meshy-bed-runtime.js';
-import {createA5BedSleep} from './a5-bed-sleep.mjs';
+import {a5BedSleepWeight,createA5BedSleep} from './a5-bed-sleep.mjs';
 export const A5_SPECIAL_BONES=Object.freeze({
  ...Object.fromEntries(['Left','Right'].flatMap((side,i)=>{
   const suffix=i?'R':'L';
@@ -105,13 +105,14 @@ export function createA5SpecialMotion(pc,a){
    if(kind==='kiss'){if(!kiss)kiss=createMeshyKissController({pc,model});kiss.setFrame(s.frame,false);kiss.apply();}
   }else if(kind==='bed'){
    outdoor?.setFrame(null);reading?.setFrame(null);
-   if(!bed){bed=createMeshyBedController({pc,model});if(!bed.ready)throw Error('CAS bed adapter unavailable');}
-   bed.setFrame(s.frame,false);bed.apply();targetError=bedContacts(s.frame);
-   // The existing controller supplies safe mirrored entry/exit. The
-   // bed-fitted Mixamo pose takes over only as recline finishes.
+   // The original side-entry/exit controller supplies the contact pose
+   // during transitions. Do not solve obsolete ankle targets on the hold.
+   if(a5BedSleepWeight(s.frame.bedReclineWeight)<1){
+    if(!bed){bed=createMeshyBedController({pc,model});if(!bed.ready)throw Error('CAS bed adapter unavailable');}
+    bed.setFrame(s.frame,false);bed.apply();targetError=bedContacts(s.frame);
+   }
    if(!authoredSleep)authoredSleep=createA5BedSleep(pc,a);
    authored=authoredSleep.apply(s.frame,s.sleepSeconds??0);
-   if(authored?.weight===1)targetError=null; // old ankle targets no longer own the authored hold
    if(!sleepEyes)sleepEyes=createA5SleepEyes(a.wrapper.findComponents('render').flatMap(r=>(r.meshInstances||[]).map(mi=>mi.morphInstance)).filter(Boolean));
    eyes=sleepEyes.sample(s.sleeping===true);
   }else if(kind==='paint'){

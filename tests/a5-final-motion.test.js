@@ -5,7 +5,10 @@ import {withPopulation} from './lp-03-d2-fixture.mjs';
 import {createA5CarePresentation} from '../src/a5-care-presentation.mjs';
 import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_MPS,standingSocialYaw,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';
 import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
-import {a5BedSleepWeight} from '../src/a5-bed-sleep.mjs';
+import {a5BedSleepWeight,createA5BedSleep} from '../src/a5-bed-sleep.mjs';
+import {bedTransitionPose} from '../src/bed-transition.js';
+import {furniturePose} from '../src/furniture-transform.js';
+import * as pc from 'playcanvas';
 import {createHash} from 'node:crypto';
 import {extraRouteTravelBudget} from '../src/resident-activity-runtime.js';
 import {gardenMotionFrame} from '../src/outdoor-character-motion.js';
@@ -151,4 +154,34 @@ test('CAS-FIX-04 pins the retargeted game-only sleep bytes and uses the native c
  assert.equal(start.sleepSeconds,0);assert.ok(Math.abs(sleep.sleepSeconds-1)<1e-10);
  const exit=present.sample(r.world,null,.06,true);assert.equal(exit.sleepSeconds,sleep.sleepSeconds);
  assert.equal(exit.sleeping,false);assert.equal(JSON.stringify(r),before);
+});
+
+test('CAS authored sleep applies all 104 joints, preserves bone lengths, and rotates with both native mattress slots',()=>{
+ const source=read('src/a5-bed-sleep.mjs'),match=source.match(/const NAMES='([^']+)'\.split/);
+ assert.ok(match);const names=match[1].split(',');assert.equal(names.length,104);
+ const r=withPopulation();
+ const bed=r.world.furniture.instances.find(v=>v.instanceId==='home-bed-1');
+ assert.ok(bed);
+ for(const sex of ['female','male']){
+  const wrapper=new pc.GraphNode('wrapper'),model=new pc.GraphNode('model');
+  wrapper.addChild(model);
+  wrapper.setLocalScale(...Array(3).fill(sex==='female'?1.1572899866145425:1.1502169551632238));
+  const bones=names.map((n,i)=>{const b=new pc.GraphNode(n);model.addChild(b);b.setLocalPosition(i?i*.001:0,i?.03:.94,0);return b;});
+  const reference=bones.slice(1).map(b=>b.getLocalPosition().toArray());
+  const a={wrapper,model,bones,p:{sex,axes:[0,0,0],outfit:sex+'_casualsuit02'}},sleep=createA5BedSleep(pc,a);
+  for(const angle of [0,90,180,270]){
+   bed.yaw=angle;
+   const frames=['left','right'].map(slot=>furniturePose(r.world,'bed',bedTransitionPose({slot,progress:1}),bed.instanceId));
+   const samples=frames.map(frame=>{
+    wrapper.setPosition(frame.x,frame.y,frame.z);wrapper.setEulerAngles(frame.pitch,frame.yaw,frame.roll);
+    const info=sleep.apply(frame,.33);assert.equal(info.weight,1);assert.equal(info.clip,'Mixamo_Laying_Sleeping');
+    assert.ok(info.pelvis.every(Number.isFinite));assert.deepEqual(bones.slice(1).map(b=>b.getLocalPosition().toArray()),reference);
+    const first=bones.map(b=>b.getLocalRotation().toArray());
+    sleep.apply(frame,.33);assert.deepEqual(bones.map(b=>b.getLocalRotation().toArray()),first);
+    sleep.apply(frame,.83);assert.ok(bones.some((b,i)=>b.getLocalRotation().toArray().some((v,j)=>Math.abs(v-first[i][j])>1e-5)));
+    return info.pelvis;
+   });
+   assert.ok(Math.abs(Math.hypot(samples[0][0]-samples[1][0],samples[0][2]-samples[1][2])-1.12)<1e-4);
+  }
+ }
 });
