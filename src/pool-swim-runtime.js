@@ -425,7 +425,10 @@ export function validateCheckpointPoolSwim(root,id){
   const exit=poolAccessPoints(root.world,a.poolId).find(x=>x.fixtureId===a.fixtureId);
   return Boolean(path.length&&exit&&exit.waterCell===path.at(-1)&&samePoint(exit.dryApproach,a.exitDryApproach)&&a.elapsed<2);
  }
- const recovery=planPoolRecovery(root.world,a.poolId,path[0]??a.waterCell);
+ // A recovery shore may have been selected around an occupied landing.
+ // Verify that exact geometry, not the current occupancy of unrelated peers.
+ const recovery=planPoolRecovery(root.world,a.poolId,path[0]??a.waterCell,{
+  dryAvailable:point=>samePoint(point,a.exitDryApproach)});
  return Boolean(recovery&&samePoint(recovery.dryApproach,a.exitDryApproach)&&
    recovery.waterPath.length===path.length&&recovery.waterPath.every((cell,i)=>cell===path[i]));
 }
