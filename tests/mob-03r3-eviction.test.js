@@ -1775,3 +1775,44 @@ test('R4 bound archive readmission preserves the genuine prior actor and aspirat
  assert.equal(data.get('v1'),raw);
  assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),snapshotIndependentHousehold(session.root));
 });
+
+
+test('R4 bound backup preview, import and reset use strict same-source transactions without touching v1',()=>{
+ const {raw}=canonicalCheckpointFixture(),data=new Map([['v1',raw]]);
+ let failWrite=false,writes=0;
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(failWrite)throw Object.assign(new Error('quota'),{name:'QuotaExceededError'});writes++;data.set(k,v)}};
+ const session=openIndependentStorageSession(storage,'v1','bound');assert.equal(session.status,'ready',session.reason);
+ assert.ok(session.write().ok);
+ const exported=session.exportBound();assert.ok(exported.ok);
+ const earlier=snapshotIndependentHousehold(session.root);
+ const initialBytes=data.get('bound'),initialWrites=writes;
+ const preview=session.previewBound(exported.text);assert.ok(preview.ok,preview.reason);
+ assert.equal(preview.summary.residents,residentIdsForSimulation(session.root).length);
+ assert.equal(preview.summary.minutes,session.root.minutes);
+ assert.equal(writes,initialWrites);assert.equal(data.get('bound'),initialBytes);
+ const wrong=JSON.parse(exported.text);wrong.source+=' ';
+ assert.equal(session.previewBound(JSON.stringify(wrong)).reason,'bound-source-mismatch');
+ const bad=JSON.parse(exported.text),broken=JSON.parse(bad.checkpoint);broken.layout.people={};bad.checkpoint=JSON.stringify(broken);
+ assert.equal(session.previewBound(JSON.stringify(bad)).ok,false);
+ assert.equal(session.restoreBound({ok:true,summary:preview.summary}).reason,'not-validated');
+ assert.ok(setIndependentHouseholdControls(session.root,{paused:!session.root.paused}));
+ assert.ok(session.write().ok);
+ const changed=data.get('bound'),live=session.root;
+ failWrite=true;assert.equal(session.restoreBound(preview).reason,'quota');
+ assert.equal(session.root,live);assert.equal(data.get('bound'),changed);
+ failWrite=false;assert.ok(session.restoreBound(preview).ok);
+ assert.deepEqual(snapshotIndependentHousehold(session.root),earlier);
+ assert.equal(session.restoreBound(preview).reason,'not-validated');
+ assert.equal(data.get('v1'),raw);
+ assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),earlier);
+ assert.equal(session.reset().reason,'confirmation-required');
+ const beforeReset=data.get('bound'),beforeRoot=session.root;
+ failWrite=true;assert.equal(session.reset({confirmed:true}).reason,'quota');
+ assert.equal(data.get('bound'),beforeReset);assert.equal(session.root,beforeRoot);
+ failWrite=false;const reset=session.reset({confirmed:true});assert.ok(reset.ok,reset.reason);
+ assert.deepEqual(residentIdsForSimulation(session.root),['alex','mira']);
+ assert.equal(createPopulationDirectory(session.root).list().length,2);
+ assert.equal(session.root.autonomy.enabled,beforeRoot.autonomy.enabled);
+ assert.equal(data.get('v1'),raw);
+ assert.deepEqual(snapshotIndependentHousehold(openIndependentStorageSession(storage,'v1','bound').root),snapshotIndependentHousehold(session.root));
+});

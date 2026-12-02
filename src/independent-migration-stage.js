@@ -3,7 +3,7 @@
  * no old bytes are removed or overwritten and no browser activation occurs.
  * A normalized native v1 source and the detached inverse must agree exactly. */
 import {inspectV1Save} from './qsk-09-save-safety.js';
-import {loadHousehold} from './household.js';
+import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues} from './action-queue.js';
@@ -802,6 +802,18 @@ export function openIndependentStorageSession(storage,sourceKey,key){
    outer=expected;previous=bytes;return true;
   };
   if(!verify())return {status:'locked',reason:'stale-bound-save'};
+  const backupPreviews=new WeakMap();
+  function replaceCheckpoint(candidate){
+   if(!verify()||previous===null)return fail('stale-bound-save');
+   checkpointLineage.set(candidate,checkpointLineage.get(root));
+   const proposal=prepareIndependentCheckpointWrite(candidate);
+   if(!proposal.ok)return proposal;
+   const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+   if(!saved.ok)return failed(saved);
+   if(!accept(saved.bytes))return fail('bound-readback');
+   checkpointLineage.delete(root);root=candidate;
+   return {ok:true};
+  }
   const session={
    status:'ready',get root(){return root;},get initial(){return previous===null;},verify,
    lock(){locked=true;},
@@ -855,6 +867,35 @@ export function openIndependentStorageSession(storage,sourceKey,key){
      checkpointLineage.delete(candidate);
      return saved;
     }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-edit-unqualified');}
+   },
+   previewBound(text){
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    const bound=decodeBoundSave(text);
+    if(!bound||bound.source!==source)return fail('bound-source-mismatch');
+    const checked=restoreIndependentCheckpointBytes(bound.checkpoint);
+    if(!checked.ok)return checked;
+    const candidate=checked.root;
+    const roundtrip=prepareIndependentCheckpointWrite(candidate);
+    if(!roundtrip.ok||!equal(JSON.parse(roundtrip.bytes),JSON.parse(bound.checkpoint)))return fail('checkpoint-backup-lossy');
+    const summary=Object.freeze({residents:createPopulationDirectory(candidate).getDwellingResidents(candidate.activeDwellingId).length,minutes:candidate.minutes,
+     credits:candidate.shop?.credits??null,items:candidate.world?.furniture?.instances?.length??null,queued:Object.values(candidate.actionQueues.byResident).reduce((n,v)=>n+v.length,0)});
+    const preview=Object.freeze({ok:true,summary});backupPreviews.set(preview,candidate);return preview;
+   },
+   restoreBound(preview){
+    const candidate=backupPreviews.get(preview);
+    if(!candidate)return fail('not-validated');
+    const result=replaceCheckpoint(candidate);
+    if(result.ok)backupPreviews.delete(preview);
+    return result;
+   },
+   reset({confirmed=false}={}){
+    if(confirmed!==true)return fail('confirmation-required');
+    if(!verify()||previous===null)return fail('stale-bound-save');
+    try{
+     const fresh=newHousehold();setHouseholdAutonomy(fresh,root.autonomy.enabled);
+     const prepared=prepareIndependentCheckpointMigration(JSON.stringify(loadHousehold(copy(fresh))));
+     return prepared.ok?replaceCheckpoint(prepared.root):prepared;
+    }catch{return fail('checkpoint-reset-unqualified');}
    },
    exportBound(){
     if(!verify()||previous===null)return fail('stale-bound-save');

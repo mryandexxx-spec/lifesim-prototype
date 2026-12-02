@@ -1,5 +1,6 @@
 """Exact assembled game, opt-in independent runtime. No mocks of simulation or 3D.
-Lifecycle commands use the QA-only real persistence/reload hook; not public registry UI.
+Lifecycle commands use the real CAS registry touch controls and guarded persistence.
+QA-only read observations verify scene, clock and durable storage.
 """
 import asyncio, json, pathlib, threading, functools, http.server, time
 from playwright.async_api import async_playwright
@@ -20,11 +21,16 @@ async def main():
   ctx=await browser.new_context(viewport={'width':320,'height':568},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
   await ctx.add_init_script(script="const s="+json.dumps(seed)+";if(localStorage.getItem(s.key)===null)localStorage.setItem(s.key,s.raw);localStorage.setItem(s.tour,'done');")
   page=await ctx.new_page()
+  cancel_dialog=False
+  async def answer_dialog(d):
+   if cancel_dialog: await d.dismiss()
+   else: await d.accept()
+  page.on('dialog',answer_dialog)
   page.on('pageerror',lambda e:errors.append(str(e)))
   page.on('console',lambda m:notes.append(m.text[:1000]) if m.type in ('error','warning') and len(notes)<100 else None)
   async def storage():
    return await page.evaluate("(keys)=>keys.map(k=>localStorage.getItem(k))",[key,bound])
-  async def ready(expected,label):
+  async def ready(expected,label,reset=False):
    started=time.monotonic()
    await page.locator('#loading').wait_for(state='hidden',timeout=90000)
    await page.wait_for_function("()=>window.__LifeSimMOBR4QA?.status().ready===true",timeout=15000)
@@ -35,12 +41,12 @@ async def main():
    assert state['legacyVisuals']=={'alex':'alex' in expected,'mira':'mira' in expected},state
    assert state['selected'] in expected,state
    await page.wait_for_function("""ids=>{const b=[...document.querySelectorAll('#dashboard .resident-switch button')].filter(e=>e.getClientRects().length>0);return b.length===ids.length&&ids.every(id=>b.some(e=>e.id==='pick-'+id))}""",arg=expected)
-   target_cas=[i for i in cas if i in expected]
-   assert target_cas,expected
-   await page.wait_for_function("""ids=>{const r=window.__A5World?.stats();return r?.length===ids.length&&ids.every(id=>r.some(x=>x.id===id&&x.status==='ready'&&x.bones===104&&x.visible&&!x.fallback))&&__A5World.distinctBones()===104*ids.length}""",arg=target_cas,timeout=60000)
+   target_cas=[i for i in expected if i not in ('alex','mira')]
+   if target_cas: await page.wait_for_function("""ids=>{const r=window.__A5World?.stats();return r?.length===ids.length&&ids.every(id=>r.some(x=>x.id===id&&x.status==='ready'&&x.bones===104&&x.visible&&!x.fallback))&&__A5World.distinctBones()===104*ids.length}""",arg=target_cas,timeout=60000)
    statuses={r['id']:r['status'] for r in state['directory']}
-   for i in ['alex','mira',*cas]:
+   for i in (expected if reset else ['alex','mira',*cas]):
     assert statuses[i]==('resident' if i in expected else 'unhoused'),statuses
+   if reset: assert set(statuses)==set(expected),statuses
    for i in expected:
     await page.locator('#pick-'+i).tap()
     await page.wait_for_function("id=>__LifeSimMOBR4QA.status().selected===id",arg=i)
@@ -51,19 +57,48 @@ async def main():
    row={'label':label,'residents':expected,'scene':state['scene'],'originalVisuals':state['legacyVisuals'],'casRigs':target_cas,'minutes':state['minutes'],'candidateBytes':len(candidate.encode()),'elapsedMs':round((time.monotonic()-started)*1000)}
    evidence.append(row);print('MOB_R4_READY '+json.dumps(row),flush=True)
    await page.screenshot(path=str(out/('mob-r4-'+label+'.png')))
+  async def registry():
+   await page.locator('#view-toggle').tap()
+   await page.locator('#menu-cas-create-btn').tap()
+   await page.locator('#cas-create-dialog[open]').wait_for()
+  async def close_registry():
+   await page.locator('#cas-create-dialog .cas-head button').tap()
+   await page.locator('#cas-create-dialog').wait_for(state='hidden')
   async def transfer(kind,id,expected,label):
-   # Real hook commits and reloads; observe actual new document rather than
-   # assuming returned root is installed. No synthetic entity or fixture edit.
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('resident' if kind=='move-out' else 'unhoused')
+   control=page.locator(('#cas-evict-' if kind=='move-out' else '#cas-readmit-')+id)
+   assert await control.is_enabled()
    async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
-    result=await page.evaluate("cmd=>__LifeSimMOBR4QA.residence(cmd)",{'type':kind,'id':id,'confirmed':True})
-    assert result.get('ok'),result
+    await control.tap()
    await ready(expected,label)
   try:
    await page.goto(url,wait_until='domcontentloaded',timeout=60000)
    await ready(['alex','mira',*cas],'four')
+   await registry()
+   assert await page.locator('.cas-registry-list .cas-list-row').count()==20
+   await page.locator('#cas-registry-next').tap()
+   assert await page.locator('.cas-registry-list .cas-list-row').count()==6
+   await page.locator('#cas-registry-filter').select_option('unassigned')
+   assert await page.locator('.cas-registry-list .cas-list-row').count()==20
+   assert await page.locator('#cas-admit-'+seed['drafts'][0]).is_disabled()
+   await page.locator('#cas-registry-search').fill('Библиотека 22')
+   assert await page.locator('.cas-registry-list .cas-list-row').count()==1
+   source,before=await storage();cancel_dialog=True
+   await page.locator('#cas-delete-'+seed['drafts'][-1]).tap();cancel_dialog=False
+   assert await storage()==[source,before]
+   await page.locator('#cas-delete-'+seed['drafts'][-1]).tap()
+   assert await page.locator('.cas-registry-list .cas-list-row').count()==0
+   assert seed['drafts'][-1] not in await page.evaluate('()=>__LifeSimMOBR4QA.status().directory.map(r=>r.id)')
+   await page.screenshot(path=str(out/'mob-r4-registry-filter.png'))
+   await close_registry()
    await transfer('move-out','alex',['mira',*cas],'three')
    await transfer('move-out','mira',cas,'two-no-originals')
    await transfer('move-out',cas[1],[cas[0]],'one-no-originals')
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('resident')
+   assert await page.locator('#cas-evict-'+cas[0]).is_disabled()
+   await close_registry()
    original,before=await storage()
    denied=await page.evaluate("id=>__LifeSimMOBR4QA.residence({type:'move-out',id,confirmed:true})",cas[0])
    assert denied=={'ok':False,'reason':'last-resident'} or (not denied.get('ok') and denied.get('reason')=='last-resident'),denied
@@ -82,11 +117,30 @@ async def main():
    await page.reload(wait_until='domcontentloaded')
    await ready([cas[0]],'one-reloaded')
    assert await page.evaluate("()=>__LifeSimMOBR4QA.status().minutes")==stopped
+   _,backup=await storage()
    await transfer('readmit',cas[1],cas,'two-returned')
    await transfer('readmit','mira',['mira',*cas],'three-returned')
    await transfer('readmit','alex',['alex','mira',*cas],'four-returned')
+   await page.locator('#view-toggle').tap()
+   await page.locator('#backup-file').set_input_files({'name':'mob-r4-backup.json','mimeType':'application/json','buffer':backup.encode()})
+   await page.locator('#backup-review[open]').wait_for()
+   assert 'Жителей: 1' in await page.locator('#backup-incoming').inner_text()
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#backup-apply').tap()
+   await ready([cas[0]],'backup-restored')
+   await registry()
+   await page.locator('#cas-registry-filter').select_option('unassigned')
+   draft_id=seed['drafts'][0]
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#cas-admit-'+draft_id).tap()
+   await ready([cas[0],draft_id],'first-admission')
+   assert await page.evaluate('id=>__LifeSimMOBR4QA.status().directory.find(r=>r.id===id).status',draft_id)=='resident'
+   await page.locator('#view-toggle').tap()
+   async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+    await page.locator('#reset-btn').tap()
+   await ready(['alex','mira'],'reset',reset=True)
    assert not errors,errors
-   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'cases':evidence}
+   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'newGame':True,'cases':evidence}
    (out/'mob-r4-result.json').write_text(json.dumps(result,indent=2))
    print('MOB_R4_PASS',flush=True)
   except Exception:

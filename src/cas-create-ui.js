@@ -39,13 +39,16 @@ const CSS=`
 #cas-create-dialog .cas-note{font-size:13px;color:#c3d5d4;line-height:1.4}
 #cas-create-dialog .cas-error{color:#ffd2af;font-size:13px;min-height:1em;flex:none}
 #cas-create-dialog .cas-list-row{border:1px solid #536a73;border-radius:9px;padding:10px;display:grid;gap:4px}
-#cas-create-dialog .cas-list-row strong{font-size:15px}
+#cas-create-dialog .cas-list-row strong{font-size:15px;overflow-wrap:anywhere}
+#cas-create-dialog .cas-registry-controls,#cas-create-dialog .cas-registry-list{display:grid;gap:8px;flex:none;min-width:0}
+#cas-create-dialog .cas-registry-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#cas-create-dialog .cas-registry-list .cas-list-row{min-width:0}
 #cas-create-dialog .cas-prefs{display:grid;gap:8px}
 #cas-create-dialog .cas-prefs label{display:grid;grid-template-columns:1fr 1fr;align-items:center}
 #cas-create-dialog .cas-trait-picker{padding:0;background:transparent}
 `;
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -234,11 +237,52 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   finally{lock(false)}
 
  }
+ function renderPopulation(){
+  const statuses={resident:'Живёт в доме',unassigned:'Создан, не заселён',unhoused:'Выселен',neighbor:'Живёт в другом доме',deleted:'Удалён · история'};
+  const controls=el('div','','cas-registry-controls'),list=el('div','','cas-registry-list'),pages=el('div','','cas-registry-pages');
+  const [searchLabel,search]=field('Поиск по имени','cas-registry-search','');search.type='search';search.maxLength=80;
+  const [filterLabel,filter]=select('Статус','cas-registry-filter',[['all','Все персонажи'],...Object.entries(statuses)],'all');
+  const count=el('p','','cas-note');count.id='cas-registry-count';count.setAttribute('role','status');
+  controls.append(searchLabel,filterLabel,count);stage.append(controls,list,pages);
+  let page=0;const limit=20;
+  const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.'};
+  function transact(label,entry,kind,execute){
+   if(busy||!doc.defaultView.confirm(label+' '+entry.displayName+'?'))return;
+   busy=true;close.disabled=true;let result;
+   try{result=execute()}catch{result={ok:false,reason:'preflight-failed'}}
+   if(result?.ok&&kind!=='delete')return; // successful residence reloads the document
+   busy=false;close.disabled=false;
+   if(result?.ok){draw();message('Персонаж удалён.');}
+   else message(reasonText[result?.reason]||'Действие не выполнено. Прежнее сохранение не изменено.');
+  }
+  function draw(){
+   list.replaceChildren();pages.replaceChildren();message('');
+   const d=population(),local=d.getDwellingResidents(d.activeDwellingId),q=search.value.trim().toLocaleLowerCase('ru');
+   const matches=d.list().filter(p=>(filter.value==='all'||p.status===filter.value)&&(!q||p.displayName.toLocaleLowerCase('ru').includes(q)));
+   const totalPages=Math.max(1,Math.ceil(matches.length/limit));page=Math.min(page,totalPages-1);
+   count.textContent='В доме: '+local.length+' / 4 · Найдено: '+matches.length+' из '+d.ids.length;
+   for(const p of matches.slice(page*limit,(page+1)*limit)){
+    const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.dataset.status=p.status;
+    row.append(el('strong',p.displayName),el('small',statuses[p.status]));
+    if(p.status==='resident'&&onResidence){const b=button('Выселить','cas-evict-'+p.id,()=>transact('Выселить, сохранив жизнь персонажа',p,'residence',()=>onResidence({type:'move-out',id:p.id,confirmed:true})));b.disabled=local.length<=1;row.append(b);}
+    if(p.status==='unassigned'&&onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>transact('Заселить',p,'residence',()=>onAdmit(p.id)));b.disabled=!canAdmit();row.append(b);}
+    if(p.status==='unhoused'&&onResidence){const b=button('Вернуть в дом','cas-readmit-'+p.id,()=>transact('Вернуть в дом',p,'residence',()=>onResidence({type:'readmit',id:p.id})));b.disabled=!canAdmit();row.append(b);}
+    if(p.status==='unassigned'&&onDelete)row.append(button('Удалить','cas-delete-'+p.id,()=>transact('Удалить без возможности восстановления',p,'delete',()=>onDelete(p.id))));
+    list.append(row);
+   }
+   if(!matches.length)list.append(el('p','Нет подходящих персонажей.','cas-note'));
+   const prev=button('Назад','cas-registry-prev',()=>{page--;draw()}),next=button('Далее','cas-registry-next',()=>{page++;draw()});prev.disabled=page===0;next.disabled=page+1===totalPages;
+   pages.append(prev,el('small',(page+1)+' / '+totalPages),next);
+  }
+  search.addEventListener('input',()=>{page=0;draw()});filter.addEventListener('change',()=>{page=0;draw()});draw();
+  actions.append(button('+ Создать персонажа','cas-new',reset,true));
+ }
  function render(){
   picker?.destroy();picker=null;stage.replaceChildren();actions.replaceChildren();message('');stage.dataset.step=step;
   const back=next=>actions.append(button('Назад','cas-back',()=>set(next)));
   if(step==='library'){
    title.textContent='Персонажи';progress.textContent='Библиотека · заселение по выбору';
+   if(population){progress.textContent='Единый реестр · жители и библиотека';renderPopulation();return;}
    const d=directory(),profiles=d.ids.map(id=>d.getUnassignedProfile(id)).filter(Boolean);
    stage.append(el('p','Создано вне дома: '+profiles.length,'cas-note'));
    for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-appearance':'Этот вариант внешности пока недоступен. Персонаж сохранён в семье.',

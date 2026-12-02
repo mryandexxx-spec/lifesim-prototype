@@ -3219,22 +3219,22 @@ $('backup-export-btn').addEventListener('click',()=>{
   toast('Копия подготовлена · сохрани файл в «Файлы»');
 });
 $('backup-import-btn').addEventListener('click',()=>{
-  if(mobR4QA){toast('Импорт пока не допущен в режиме проверки MOB. Исходный сейв защищён.');return;}
+  if(mobR4QA&&!canWriteGameSave()){toast('Восстановление сейчас недоступно');return;}
   $('backup-file').value='';
   $('backup-file').click();
 });
 $('backup-file').addEventListener('change',async event=>{
-  if(mobR4QA)return;
+  if(mobR4QA&&!canWriteGameSave())return;
   closeBackup();
   const file=event.target.files?.[0];
   if(!file)return;
-  if(file.size>MAX_V1_BACKUP_BYTES){toast('Файл слишком большой');return;}
+  if(file.size>(mobR4QA?48_003_072:MAX_V1_BACKUP_BYTES)){toast('Файл слишком большой');return;}
   let text;
   try{text=await file.text();}catch{toast('Не удалось прочитать файл');return;}
-  const checked=validateV1BackupText(text);
-  if(!checked.ok){toast('Файл повреждён или несовместим с текущей версией');return;}
+  const checked=mobR4QA?independentStorageSession.previewBound(text):validateV1BackupText(text);
+  if(!checked.ok){toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
   pendingBackup=checked;
-  $('backup-current').textContent=backupText(backupSummary(game));
+  $('backup-current').textContent=backupText(mobR4QA?{...backupSummary(game),residents:residentIdsForSimulation(game).length}:backupSummary(game));
   $('backup-incoming').textContent=backupText(checked.summary);
   $('backup-filename').textContent=file.name;
   setViewOpen(false);
@@ -3244,9 +3244,9 @@ $('backup-file').addEventListener('change',async event=>{
 $('backup-cancel').addEventListener('click',closeBackup);
 backupDialog.addEventListener('close',()=>{pendingBackup=null;});
 $('backup-apply').addEventListener('click',()=>{
-  if(mobR4QA||!pendingBackup)return;
+  if(!pendingBackup||mobR4QA&&!canWriteGameSave())return;
   if(!bootReadyToSave){toast('Дождись готовности игры');return;}
-  const result=commitV1Backup(localStorage,SAVE_KEY,pendingBackup);
+  const result=mobR4QA?independentStorageSession.restoreBound(pendingBackup):commitV1Backup(localStorage,SAVE_KEY,pendingBackup);
   if(!result.ok){
     toast(result.reason==='quota'?'Недостаточно места — прежний прогресс сохранён':
       'Восстановление не удалось — прогресс не изменён');
@@ -3257,7 +3257,12 @@ $('backup-apply').addEventListener('click',()=>{
   window.location.reload();
 });
 $('reset-btn').addEventListener('click', () => {
-  if(mobR4QA){toast('Новая игра пока не допущена в режиме проверки MOB');return;}
+  if(mobR4QA){
+    if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущее сохранение MOB будет заменено, исходный сейв останется нетронутым.'))return;
+    const result=independentStorageSession.reset({confirmed:true});
+    if(!result.ok){verifyIndependentStorage();toast('Новая игра не начата: прежнее сохранение не изменено');return;}
+    restoreReloadPending=true;window.location.reload();return;
+  }
   if (!window.confirm('Начать новую жизнь? Текущее сохранение будет заменено.')) return;
   // Never replace a running family when Safari cannot persist the new one.
   const previous=game,enabled=game.autonomy.enabled;
@@ -6070,6 +6075,13 @@ function boot() {
     // Camera reset must not teleport a pending shop object.
     toast('Камера сброшена');
   });
+  const performIndependentResidence=command=>{
+    if(!mobR4QA||!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)
+      return {ok:false,reason:'storage-or-modal-locked'};
+    const result=independentStorageSession.residence(command);
+    if(!result.ok){verifyIndependentStorage();return result;}
+    restoreReloadPending=true;window.location.reload();return {ok:true,id:result.id};
+  };
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
     trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent='Семья · Персонажи';
@@ -6077,6 +6089,8 @@ function boot() {
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),
       directory:()=>characterDirectory(game),
+      population:mobR4QA?()=>createPopulationDirectory(game):null,
+      onResidence:mobR4QA?performIndependentResidence:null,
       mayOpen:()=>canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&
         !dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&
         !document.querySelector('.app-shell').dataset.parcel,
@@ -6119,13 +6133,7 @@ function boot() {
       scene:residentSceneOccupants(game),minutes:game.minutes,paused:game.paused,
       legacyVisuals:{alex:avatar.enabled,mira:miraAvatar.enabled}}),
     save:()=>save(true),
-    residence:command=>{
-      if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen())
-        return {ok:false,reason:'storage-or-modal-locked'};
-      const result=independentStorageSession.residence(command);
-      if(!result.ok){verifyIndependentStorage();return result;}
-      restoreReloadPending=true;window.location.reload();return {ok:true,id:result.id};
-    }
+    residence:performIndependentResidence
   });
   $('menu-find-resident-btn').addEventListener('click',()=>{
     if(dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode||

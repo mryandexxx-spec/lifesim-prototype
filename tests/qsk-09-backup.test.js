@@ -94,7 +94,7 @@ test('QSK-09 backup preview: current root v1 population residentsById counts 3â€
 test('QSK-09 import: confirmed restore suppresses old in-memory pagehide and autosave writes',async()=>{
   const game=await readFile(new URL('../src/game.js',import.meta.url),'utf8');
   assert.ok(game.includes('let restoreReloadPending=false;'));
-  assert.ok(game.includes('const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending;'));
+  assert.ok(game.includes('const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock);'));
   assert.ok(game.includes('window.addEventListener(\'pagehide\', () => save(true))'));
   assert.ok(game.includes('if (document.hidden) save(true)'));
   const commit=game.indexOf('commitV1Backup(localStorage,SAVE_KEY,pendingBackup)');

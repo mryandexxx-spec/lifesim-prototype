@@ -23,10 +23,16 @@ for(const [sex,outfitId,firstName] of [
  assert.ok(admitted.ok,admitted.reason);
  root=admitted.root;ids.push(created.id);
 }
+const drafts=[];
+for(let n=1;n<=22;n++){
+ const p=proposeCharacterCreation(root,{identity:{firstName:'Библиотека '+String(n).padStart(2,'0'),lastName:'Тест',lifeStage:'adult'},
+ personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
+ assert.ok(p.ok,p.reason);root=p.root;drafts.push(p.id);
+}
 setHouseholdAutonomy(root,false);
 root=loadHousehold(copy(root));
 const raw=JSON.stringify(root),prepared=prepareIndependentCheckpointMigration(raw);
 assert.ok(prepared.ok,prepared.reason);
 assert.deepEqual(residentIdsForSimulation(prepared.root),['alex','mira',...ids]);
-writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,raw,ids}));
+writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,raw,ids,drafts}));
 console.log('MOB_R4_NATIVE_SEED',ids,Buffer.byteLength(raw));
