@@ -23,8 +23,11 @@ async def main():
      await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false,clips:[],walk:false,heldMotion:false,firstHoldPose:null};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;if(r?.mode==='Mixamo_Walking_2')trace.walk=true;if(Number.isFinite(w)){const clip=r.contact.clip;if(!trace.clips.includes(clip))trace.clips.push(clip);if(w<1&&!trace.held)trace.entered=true;if(w===1){trace.held=true;if(clip?.startsWith('Mixamo_G2_Sitting_')){if(!trace.firstHoldPose)trace.firstHoldPose=r.pose;else if(r.pose?.some((v,i)=>Math.abs(v-trace.firstHoldPose[i])>.001))trace.heldMotion=true;}}if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
      await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
-     await page.locator('#pause-btn').tap();await page.wait_for_function("()=>__A5World.snapshot().paused")
-     seated=await row();c=seated['contact'];print('A5 seat contact',f['key'],json.dumps(c),seated['contactError'],flush=True)
+     # Wait for the authoritative paused render input, not just the UI flag.
+     before_pause=await page.evaluate('(id)=>__A5World.careFrame(id).input.sequence',f['id'])
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(x)=>{const f=__A5World.careFrame(x.id);return f?.paused&&f.input.paused&&f.input.sequence>x.sequence&&f.input.minutes===__A5World.snapshot().minutes&&f.rig.contact?.weight===1}",arg={'id':f['id'],'sequence':before_pause},timeout=15000)
+     held=await page.evaluate('(id)=>__A5World.careFrame(id)',f['id']);seated=held['rig'];c=seated['contact'];print('A5 seat contact',f['key'],json.dumps(c),seated['contactError'],flush=True)
      assert await page.evaluate('(id)=>__A5World.focusSeat(id)',f['id']);await page.wait_for_timeout(200)
      await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}');(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
      if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f.get('contactTarget',f['target']) and c['finite']):
@@ -42,8 +45,14 @@ async def main():
      live_root,saved_root=json.loads(before),json.loads(saved)
      differing=sorted(k for k in live_root.keys()|saved_root.keys() if live_root.get(k)!=saved_root.get(k))
      assert not differing, ('paused live state must already be persisted',f['key'],differing)
-     await page.wait_for_timeout(350);again_row=await row();again=again_row['contact']
-     assert max(abs(x-y) for x,y in zip(seated['pose'],again_row['pose']))<.0001,'paused seated motion must not drift'
+     await page.wait_for_timeout(350)
+     await page.wait_for_function("(x)=>{const f=__A5World.careFrame(x.id);return f?.paused&&f.input.paused&&f.input.sequence>x.sequence&&f.input.minutes===x.minutes}",arg={'id':f['id'],'sequence':held['input']['sequence'],'minutes':held['input']['minutes']},timeout=15000)
+     still=await page.evaluate('(id)=>__A5World.careFrame(id)',f['id']);again_row=still['rig'];again=again_row['contact']
+     assert c['clip']==again['clip'] and c['weight']==again['weight'] and abs(c['motionTime']-again['motionTime'])<1e-8,('paused seat source clock drift',c,again)
+     assert len(seated['pose'])==len(again_row['pose'])==416
+     delta=max(abs(x-y) for x,y in zip(seated['pose'],again_row['pose']))
+     print('CAS_SEAT_PAUSED_SAMPLE',f['key'],json.dumps({'sequences':[held['input']['sequence'],still['input']['sequence']],'minutes':[held['input']['minutes'],still['input']['minutes']],'clip':c['clip'],'motionTime':[c['motionTime'],again['motionTime']],'maxPoseDelta':delta}),flush=True)
+     assert delta<.0001,'paused seated motion must not drift'
      assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
      assert await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])==saved
