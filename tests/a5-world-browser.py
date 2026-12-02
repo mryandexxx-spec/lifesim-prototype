@@ -18,9 +18,22 @@ async def main():
     print('CAS_BOOT_START',scope,'small',small,flush=True)
     ctx=await browser.new_context(viewport={'width':320 if small else 390,'height':568 if small else 844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script="const s="+json.dumps({'root':root,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
-    page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+    page=await ctx.new_page();boot_errors=[];boot_warnings=[]
+    def record_error(e):
+     errors.append(str(e));boot_errors.append(str(e));print('CAS_PAGE_ERROR',str(e),flush=True)
+    page.on('pageerror',record_error);page.on('dialog',lambda d:d.accept())
+    page.on('console',lambda msg:boot_warnings.append(msg.text) if msg.type in ('warning','error') else None)
     started=time.monotonic()
-    await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+    try:
+     await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+    except Exception:
+     try:
+      state=await asyncio.wait_for(page.evaluate("()=>({loading:document.querySelector('#loading')?.innerText,rows:window.__A5World?.stats().map(r=>({id:r.id,status:r.status,error:r.error,visible:r.visible,specialError:r.specialError}))})"),timeout=5)
+     except Exception as diagnostic_error: state={'diagnosticError':str(diagnostic_error)}
+     print('CAS_BOOT_FAILURE '+json.dumps({'state':state,'errors':boot_errors[-12:],'warnings':boot_warnings[-12:]}),flush=True)
+     try: await page.screenshot(path=str(out/'world-motion-boot-failure.png'),timeout=5000)
+     except Exception: pass
+     raise
     page.boot_ms=(time.monotonic()-started)*1000
     print('CAS_BOOT_READY',scope,round(page.boot_ms),flush=True)
     return ctx,page
@@ -441,6 +454,9 @@ async def main():
     ids=[m['dancer'],m['speaker']]
     await page.wait_for_function("(ids)=>ids.every(id=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.paused&&t?.clip==='Mixamo_Lying_Down'&&t.weight>0&&t.progress>.71&&t.progress<.99})",arg=ids,timeout=15000)
     entry=await page.evaluate("(ids)=>ids.map(id=>__A5World.careFrame(id))",ids)
+    platform=entry[0]['input']['care']['targetId']
+    await page.wait_for_function("(id)=>{const f=__A5World.bedBeddingFit(id);return f?.visible&&f.sku==='bed.platform'&&f.changed===396}",arg=platform,timeout=15000)
+    print('CAS_BED_BEDDING_PLATFORM '+json.dumps(await page.evaluate('(id)=>__A5World.bedBeddingFit(id)',platform)),flush=True)
     for f in entry:
      t=f['rig']['special']['transition'];assert 0<=t['supportLift']<=.045 and 80<t['sourceFrame']<125 and f['rig']['visible'] and not f['rig']['fallback'],f
     print('CAS_SLEEP_TRANSITION_ENTRY '+json.dumps([f['rig']['special']['transition'] for f in entry]),flush=True)
@@ -515,6 +531,29 @@ async def main():
     await page.wait_for_function("(x)=>{const a=__A5World.bedQuilt(x.bed,x.slot),b=__A5World.sleepQuilt(x.other);return a&&!a.active&&b?.active}",arg={'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']},timeout=15000)
     print('CAS_SLEEP_QUILT_PAIR_CANCEL '+json.dumps(await page.evaluate("(x)=>({cancelled:__A5World.bedQuilt(x.bed,x.slot),sleeping:__A5World.sleepQuilt(x.other)})",{'bed':initial[1]['quilt']['targetId'],'slot':initial[1]['slot'],'other':m['dancer']})),flush=True)
     await page.screenshot(path=str(out/'world-motion-sleep-pair-cancel.png'))
+    await ctx.close()
+    # Real purchased canopy at 90 degrees, same native slot and care pipeline.
+    canopy_root=m['care']['canopyEntry']
+    canopy_actions=[canopy_root['population']['residentsById'][id]['actor']['action'] for id in [m['dancer'],m['speaker']]]
+    canopy_id=canopy_actions[0]['targetInstanceId']
+    assert all(a['id']=='bed' and a['targetInstanceId']==canopy_id for a in canopy_actions),canopy_actions
+    assert {a['bedSlot'] for a in canopy_actions}=={'left','right'},canopy_actions
+    # Legacy starter furniture has no mandatory itemDefinitionId. Resolve
+    # the exact native action target first, then verify its purchased SKU.
+    canopy=next(i for i in canopy_root['world']['furniture']['instances'] if i['instanceId']==canopy_id)
+    assert canopy.get('itemDefinitionId')=='bed.canopy' and canopy['yaw']==90 and canopy_id.startswith('shop-bed-'),canopy
+    ctx,page=await fresh(canopy_root);await rows(page,2)
+    await page.wait_for_function("(id)=>{const f=__A5World.bedBeddingFit(id);return f?.visible&&f.sku==='bed.canopy'&&f.changed===1027}",arg=canopy['instanceId'],timeout=15000)
+    await page.wait_for_function("(ids)=>ids.every(id=>{const f=__A5World.careFrame(id),t=f?.rig.special?.transition;return f?.input.paused&&t?.clip==='Mixamo_Lying_Down'&&t.weight>0})",arg=[m['dancer'],m['speaker']],timeout=15000)
+    print('CAS_BED_BEDDING_CANOPY '+json.dumps(await page.evaluate('(id)=>__A5World.bedBeddingFit(id)',canopy['instanceId'])),flush=True)
+    assert await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",canopy['instanceId'])
+    await page.evaluate("()=>new Promise(requestAnimationFrame)")
+    await page.screenshot(path=str(out/'world-motion-bed-canopy-entry.png'))
+    await page.locator('#pause-btn').tap()
+    covered=await both_sleep()
+    assert all(q['quilt']['targetId']==canopy['instanceId'] for q in covered),covered
+    print('CAS_BED_CANOPY_SLEEP '+json.dumps(covered),flush=True)
+    await page.screenshot(path=str(out/'world-motion-bed-canopy-sleep.png'))
     await ctx.close()
     completed.append('care');print('CAS_PHASE_PASS care',round(time.monotonic()-stage_started,2),flush=True)
    if scope in ('all','final'):

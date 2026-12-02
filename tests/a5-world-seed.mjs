@@ -12,6 +12,7 @@ import {d2Seed} from './lp-03-d2-fixture.mjs';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
 import {BED_SLOTS} from '../src/bed-layout.js';
+import {buyMarketItem} from '../src/furniture-shop.js';
 import {furniturePoint} from '../src/furniture-transform.js';
 import {musicListeningSpots} from '../src/music-listening.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS} from '../src/painting.js';
@@ -186,6 +187,54 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   const entry=loadHousehold(copy(care.bedPair));
   for(const id of [dancer,speaker]){const actor=getActor(entry,id);actor.action.elapsed=4.2;check(a5WorldMotion(entry,id,actor)?.care?.progress>.71,'native mid-recline fixture');}
   care.bedEntry=copy(entry);
+  // The purchased-bed extension belongs only to the care lane. A failure
+  // preparing this extra fixture must not prevent unrelated browser lanes.
+  if(!process.env.SCOPE||['care','all'].includes(process.env.SCOPE)){
+   // Preserve all essential starter objects. An empty-world purchase probe
+   // is a unit fixture, not a valid complete browser startup household.
+   const canopy=loadHousehold(copy(world));
+   const occupants=residentIdsForSimulation(canopy);
+   // Exact four clear start positions qualified by replay on published main.
+   // They are initial fixture positions, never teleport during the action.
+   const spawns=[{x:0,z:-2},{x:-1,z:0},{x:5.5,z:2.5},{x:5.5,z:-2.5}];
+   check(occupants.length===spawns.length,'canopy four residents');
+   const residents=occupants.map((id,i)=>{
+    const actor=getActor(canopy,id);actor.autonomy.enabled=false;
+    actor.position={...spawns[i]};return {...actor.position};
+   });
+   for(const id of occupants){
+    const p=getActor(canopy,id).position;
+    check(isWalkable(p.x,p.z,canopy.world)&&residentCollisionFree(canopy,id,p),'canopy clear spawn '+id);
+   }
+   const originalIds=canopy.world.furniture.instances.map(i=>i.instanceId);
+   const bought=buyMarketItem(canopy.world.furniture,canopy.shop,'bed.canopy',{x:6.4,z:0,yaw:90},
+     {residents,construction:canopy.world.construction,outdoors:canopy.world.outdoors});
+   check(bought.ok,'native rotated canopy purchase in furnished house: '+bought.reason);
+   canopy.world.furniture=bought.world;canopy.shop=bought.shop;
+   check(originalIds.every(id=>canopy.world.furniture.instances.some(i=>i.instanceId===id)),'preserve starter furniture');
+   for(const id of [dancer,speaker]){
+    const actor=getActor(canopy,id),start={...actor.position};actor.needs.energy=15;
+    check(enqueueAction(canopy.actionQueues,id,{type:'object',actionId:'bed',targetInstanceId:bought.instanceId}),'canopy queue');
+    tickHousehold(canopy,.1);check(actor.action?.id==='bed'&&actor.action.targetInstanceId===bought.instanceId,'canopy reservation');
+    const goal=furniturePoint(canopy.world,'bed',BED_SLOTS[actor.action.bedSlot].approach,bought.instanceId);check(goal,'canopy approach');
+    let moved=false;
+    for(let i=0;i<600;i++){
+     tickHousehold(canopy,.3);
+     moved ||= Math.hypot(actor.position.x-start.x,actor.position.z-start.z)>.1;
+     if(actor.action?.phase==='using'&&actor.action.elapsed>=5.2)break;
+    }
+    check(moved&&actor.action?.phase==='using'&&Math.hypot(actor.position.x-goal.x,actor.position.z-goal.z)<.065,'canopy native walk/arrival '+id);
+   }
+   check(getActor(canopy,dancer).action.bedSlot!==getActor(canopy,speaker).action.bedSlot,'canopy distinct slots');
+   const canopyEntry=loadHousehold(copy(canopy));
+   for(const id of [dancer,speaker]){
+    const actor=getActor(canopyEntry,id);
+    check(actor.action?.id==='bed'&&actor.action.targetInstanceId===bought.instanceId&&actor.action.phase==='using','canopy restored native reservation '+id);
+    actor.action.elapsed=4.2;
+    check(a5WorldMotion(canopyEntry,id,actor)?.care?.progress>.71,'canopy native mid-recline '+id);
+   }
+   care.canopyEntry=copy(canopyEntry);
+  }
   const finalStages={};
   x=fixture();a=getActor(x,dancer);
   check(enableArtMarketPilot(x),'art market fixture');

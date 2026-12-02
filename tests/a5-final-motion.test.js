@@ -7,7 +7,9 @@ import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_M
 import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
 import {a5BedSleepWeight,createA5BedSleep} from '../src/a5-bed-sleep.mjs';
 import {a5BedTransitionLift,createA5BedTransitionCore} from '../src/a5-bed-transition-core.mjs';
-import {casQuiltGeometry,casQuiltShouldSample,CAS_QUILT_HOLD_INTERVAL_MS} from '../src/meshy-furniture-visual.js';
+import {casQuiltGeometry,casQuiltShouldSample,CAS_QUILT_HOLD_INTERVAL_MS,CAS_FOLDED_BEDDING} from '../src/meshy-furniture-visual.js';
+import {BED_BEDDING_PROVENANCE,fitBedBeddingVertices,fitBedBeddingMesh} from '../src/bed-bedding-fit.mjs';
+import {meshyFurnitureFit,meshyFurnitureUrl} from '../src/meshy-furniture-policy.js';
 import {bedTransitionPose,BED_ENTER_SECONDS} from '../src/bed-transition.js';
 import {BED_SLOTS} from '../src/bed-layout.js';
 import {furniturePose,furniturePoint} from '../src/furniture-transform.js';
@@ -291,4 +293,46 @@ test('CAS sleep eyelids do not dirty unchanged morph weights every frame',()=>{
  assert.equal(writes,1);
  weight=.2;eyes.sample(true);assert.equal(writes,2);
  eyes.sample(false);assert.equal(writes,3);assert.equal(weight,.35);
+});
+
+test('CAS folded fallback hangs below the mattress; the fit is applied once to exact real bed meshes',async()=>{
+ const q=CAS_FOLDED_BEDDING;
+ assert.ok(q.y+q.height/2<.48&&q.trimY+.025/2<.48&&q.z-q.depth/2>=1.15&&q.z+q.depth/2<=1.265);
+ const d=new pc.NullGraphicsDevice({id:'bedding-fit',width:390,height:844});
+ try{
+ for(const [sku,provenance] of Object.entries(BED_BEDDING_PROVENANCE)){
+  const b=readFileSync(new URL('../'+meshyFurnitureUrl(sku),import.meta.url));
+  assert.equal(createHash('sha256').update(b).digest('hex'),provenance.sourceSha256);
+  const length=b.readUInt32LE(12),g=JSON.parse(b.toString('utf8',20,20+length)),p=g.meshes[0].primitives[0];
+  const acc=(i,width)=>{const a=g.accessors[i],v=g.bufferViews[a.bufferView],T={5123:Uint16Array,5125:Uint32Array,5126:Float32Array}[a.componentType];assert.ok(T&&!v.byteStride&&!a.sparse);return new T(b.buffer,b.byteOffset+28+length+(v.byteOffset||0)+(a.byteOffset||0),a.count*width)};
+  const pos=acc(p.attributes.POSITION,3),norm=acc(p.attributes.NORMAL,3),uv=acc(p.attributes.TEXCOORD_0,2),indices=acc(p.indices,1),n=provenance.vertices;
+  const fitted=fitBedBeddingVertices(sku,pos,norm),fit=meshyFurnitureFit(sku),expected=sku==='bed.platform'?[396]:[109,270,194,454];
+  assert.deepEqual(fitted.receipt.groups,expected);
+  assert.equal(fitted.receipt.changed,expected.reduce((a,b)=>a+b,0));
+  const mesh=new pc.Mesh(d);
+  mesh.setPositions(pos);mesh.setNormals(norm);mesh.setUvs(0,uv);mesh.setIndices(indices);mesh.update();
+  assert.deepEqual(await fitBedBeddingMesh(sku,mesh),fitted.receipt);
+  const out=new Float32Array(pos.length),outNorm=new Float32Array(norm.length),outUv=new Float32Array(uv.length),outIdx=[];
+  assert.equal(mesh.getPositions(out),n);assert.equal(mesh.getNormals(outNorm),n);assert.equal(mesh.getUvs(0,outUv),n);mesh.getIndices(outIdx);
+  assert.deepEqual(out,fitted.positions);assert.deepEqual(outNorm,fitted.normals);assert.deepEqual(outUv,uv);assert.deepEqual(outIdx,Array.from(indices));
+  let changed=0;
+  for(let i=0;i<pos.length;i+=3){assert.equal(out[i],pos[i]);if(out[i+1]!==pos[i+1]||out[i+2]!==pos[i+2])changed++;}
+  assert.equal(changed,sku==='bed.platform'?395:1016);
+  await assert.rejects(fitBedBeddingMesh(sku,mesh),/Unexpected bed vertex streams/);
+  const point=i=>[out[i*3]*fit.scale.x+fit.offset.x,out[i*3+1]*fit.scale.y+fit.offset.y,out[i*3+2]*fit.scale.z+fit.offset.z];
+  // Actual triangle ray intersections, same method as meshy-furniture-contact.
+  // Ignore canopy roof above the occupant; sample bedding, not the roof.
+  function surface(x,z){let top=-Infinity;for(let i=0;i<indices.length;i+=3){
+   const a=point(indices[i]),b=point(indices[i+1]),c=point(indices[i+2]);
+   const dx=b[0]-a[0],dz=b[2]-a[2],ex=c[0]-a[0],ez=c[2]-a[2],det=dx*ez-ex*dz;
+   if(Math.abs(det)<1e-10)continue;const u=((x-a[0])*ez-(z-a[2])*ex)/det,v=(dx*(z-a[2])-dz*(x-a[0]))/det;
+   if(u>=0&&v>=0&&u+v<=1){const y=a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]);if(y<1.10)top=Math.max(top,y);}
+  }return top;}
+  for(const x of [-.56,.56]){
+   for(const z of [-.35,0,.4,.7]){const y=surface(x,z);assert.ok(y>=.44&&y<=.475,sku+' '+x+','+z+' support '+y);}
+   const pillow=surface(x,-.81);assert.ok(pillow>.55&&pillow<.65,sku+' pillow '+pillow);
+  }
+  mesh.destroy();
+ }
+ }finally{d.destroy();}
 });
