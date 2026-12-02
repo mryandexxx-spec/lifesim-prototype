@@ -461,3 +461,28 @@ test('R3 seated Mixamo tracks retain exact stock G2 root/leg/spine support and s
   for(const action of ['dining','hobby','bed','cook',null])assert.equal(a5MixamoSeatPlayback(sex,{mixamoSeat:action,elapsed:5,duration:30},0,true),null);
  }
 });
+
+import {A5_MIXAMO_DANCE_NAMES,A5_MIXAMO_DANCE_BONES,a5MixamoDanceQualified,a5MixamoDanceReceipt,a5MixamoDancePlayback,createA5MixamoDance} from '../src/a5-mixamo-dance.mjs';
+test('R4 additive dance: exact bytes, native clock, certified bodies, independent poses and unchanged support',()=>{
+ const raw=read('src/a5-mixamo-dance.mjs'),records=JSON.parse(raw.match(/^const BAKED=(.+);$/m)[1]),bodies=JSON.parse(raw.match(/^const BODIES=(.+);$/m)[1]);
+ const names=read('src/a5-bed-sleep.mjs').match(/const NAMES='([^']+)'\.split/)[1].split(','),mask=new Set(A5_MIXAMO_DANCE_BONES);assert.equal(mask.size,56);assert.equal(A5_MIXAMO_DANCE_NAMES.length,2);
+ assert.ok([...mask].every(n=>!/^root|pelvis|spine|leg|foot|toe|eye/.test(n)));
+ for(const sex of ['male','female']){
+  const sha=bodies[sex][0],bones=names.map(name=>new pc.GraphNode(name)),a={p:{sex,body:{sha256:sha}},bones},adapter=createA5MixamoDance(pc,a);
+  assert.equal(bodies[sex].length,6);assert.ok(a5MixamoDanceQualified(sex,sha));assert.equal(a5MixamoDanceQualified(sex,'custom-body'),false);
+  const reset=()=>bones.forEach(b=>b.setLocalEulerAngles(3,5,7));reset();const support=bones.map(b=>b.getLocalRotation().clone());
+  for(const clip of A5_MIXAMO_DANCE_NAMES){
+   const frame={id:'music',phase:'using',activityId:'hobby.dance.music',contentId:clip.includes('Silly')?'music.rhythmic':'music.relaxing',elapsed:9.75},before=JSON.stringify(frame),select=elapsed=>a5MixamoDancePlayback(sex,sha,{...frame,elapsed});
+   const d=select(9.75);assert.equal(d.clip,clip);assert.equal(d.supportClip,'Toyxyz_Action_dance');assert.equal(d.time,3.25);assert.equal(d.supportTime,.25);assert.equal(JSON.stringify(frame),before);
+   for(const other of [{id:'bed'},{phase:'walking'},{activityId:'hobby.listen.music'},{elapsed:-1},{elapsed:NaN}])assert.equal(a5MixamoDancePlayback(sex,sha,{...frame,...other}),null);
+   assert.equal(a5MixamoDancePlayback(sex,'custom-body',frame),null);
+   const r=a5MixamoDanceReceipt(sex,clip),bytes=Buffer.from(records[sex][clip].data,'base64');assert.equal(bytes.length,r.bytes);assert.equal(createHash('sha256').update(bytes).digest('hex'),r.sha256);assert.ok(r.maxErrorDeg<.13);
+   reset();adapter.apply(select(0));bones.forEach((b,i)=>assert.deepEqual(b.getLocalRotation(),support[i]));
+   reset();adapter.apply(select(4.5));const pose=bones.map(b=>b.getLocalRotation().clone());assert.ok(bones.some((b,i)=>mask.has(b.name)&&Math.abs(b.getLocalRotation().dot(support[i]))<.99));
+   bones.forEach((b,i)=>{if(!mask.has(b.name))assert.deepEqual(b.getLocalRotation(),support[i]);});
+   reset();adapter.apply(select(4.5));bones.forEach((b,i)=>assert.deepEqual(b.getLocalRotation(),pose[i]));
+   const restored=createA5MixamoDance(pc,a);reset();restored.apply(select(4.5));bones.forEach((b,i)=>assert.deepEqual(b.getLocalRotation(),pose[i]));
+   assert.equal(adapter.info.clip,clip);assert.equal(adapter.info.bones,56);adapter.clear();assert.equal(adapter.info,null);
+  }
+ }
+});

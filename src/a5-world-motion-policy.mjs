@@ -90,7 +90,7 @@ export function a5WorldMotion(root,id,actor){
   if(a.phase!=='using')return null;
   if(a.id==='tv')return {clip:A5_MOTION_CLIPS.idle,yaw:facing(root,actor,a.targetInstanceId)};
   if(a.id==='music'&&a.activityId===MUSIC_DANCE_ACTIVITY_ID)
-   return {clip:A5_MOTION_CLIPS.dance,yaw:facing(root,actor,a.targetInstanceId)};
+   return {clip:A5_MOTION_CLIPS.dance,yaw:facing(root,actor,a.targetInstanceId),dance:{id:a.id,phase:a.phase,activityId:a.activityId,contentId:a.contentId,elapsed:a.elapsed}};
   if(a.id==='music'&&a.activityId===MUSIC_LISTEN_ACTIVITY_ID)
    return {clip:A5_MOTION_CLIPS.idle,yaw:facing(root,actor,a.targetInstanceId),sway:musicMovementFrame(a),gesture:'Mixamo_Listening_To_Music'};
   // Body gesture for an existing inspection/utility action, not proof of

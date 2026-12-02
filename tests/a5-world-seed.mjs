@@ -89,6 +89,22 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
   check(a5WorldMotion(x,dancer,a)?.clip===A5_MOTION_CLIPS.dance,'native dance');
   check(a5WorldMotion(x,speaker,b)?.clip===A5_MOTION_CLIPS.talk,'native verbal gesture');
   const standing=copy(x);
+  // R4: derive both dance sessions through the native FIFO, with actor-owned
+  // activitySession receipts. Do not copy a female action onto a male speaker.
+  const danceR4=[];
+  for(const [sex,who,contentId,clip,axes,outfitId] of [
+   ['female',dancer,'music.calm','Mixamo_Dancing_Upper',[.5,-.4,.35],'female_sportsuit01'],
+   ['male',speaker,'music.rhythmic','Mixamo_Silly_Dancing_Upper',[0,0,0],'male_worksuit01']]){
+   const r=fixture(),actor=getActor(r,who);
+   r.population.residentsById[who].appearance.base={sex,axes,outfitId};
+   const place=musicListeningSpots(r.world,target.instanceId).find(q=>residentCollisionFree(r,who,q)&&findPath(actor.position,q,r.world));
+   check(place,'R4 native dance spot '+sex);actor.position={...place};
+   check(enqueueAction(r.actionQueues,who,{type:'activity',activityId:MUSIC_DANCE_ACTIVITY_ID,contentId,targetInstanceId:target.instanceId}),'R4 dance queue '+sex);
+   for(let i=0;i<80&&actor.action?.phase!=='using';i++)tickHousehold(r,.1);
+   check(actor.action?.id==='music'&&actor.action.phase==='using'&&actor.activitySession?.actorId===who&&actor.activitySession.contentId===contentId,'R4 native actor-owned session '+sex);
+   danceR4.push({sex,id:who,clip,root:copy(r)});
+  }
+
   x=fixture();a=getActor(x,dancer);a.position={...spot};
   check(enqueueAction(x.actionQueues,dancer,{type:'activity',activityId:MUSIC_LISTEN_ACTIVITY_ID,contentId:MUSIC_CONTENT_IDS[0],targetInstanceId:target.instanceId}),'listen queue');
   for(let i=0;i<80&&a.action?.phase!=='using';i++)tickHousehold(x,.1);
@@ -279,6 +295,6 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
    for(let i=0;i<100;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>3)break;}
    check(a5WorldMotion(x,dancer,a)?.special?.kind==='garden','native garden '+kind+' '+JSON.stringify({action:a.action,event:a.event,queue:x.actionQueues.byResident[dancer]}));finalStages['garden-'+kind]=copy(x);
   }
-  motions={standing,listening,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
+  motions={standing,danceR4,listening,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
  }
  writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,admittedRoot:world,ids,profiles,movement,maleMovement,motions}));
