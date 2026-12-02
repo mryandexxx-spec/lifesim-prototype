@@ -43,7 +43,8 @@ test('CAS missing painting and garden actions use their native clocks and the sa
   assert.equal(a5WorldMotion(r,'resident_3',a)?.special.kind,frame.kind);assert.equal(JSON.stringify(r),before);
  }
  const game=read('src/game.js'),adapter=read('src/a5-world-special-motion.mjs');
- assert.ok(game.includes('gardenMotionFrame(game.world,game)'));assert.ok(game.includes('gardenMotionFrame(game.world,game.otherSim)'));
+ assert.ok(game.includes("const alexActor=sceneActor('alex'),miraActor=sceneActor('mira');"));
+ assert.ok(game.includes('gardenMotionFrame(game.world,alexActor)'));assert.ok(game.includes('gardenMotionFrame(game.world,miraActor)'));
  assert.ok(adapter.includes('createMeshyPaintingController({pc,model,avatar:a.wrapper})'));
  assert.ok(adapter.includes('bedContacts(s.frame)'));
 });

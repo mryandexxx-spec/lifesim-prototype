@@ -164,30 +164,40 @@ test('CAS-01.3 invalid proposal never writes, null storage return is not an ackn
 test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
   assert.match(source,/let saveStorageLocked=false/);
-  assert.match(source,/catch \{\s*saveStorageLocked=true;\s*game=newHousehold/);
-  assert.match(source,/const canWriteGameSave=\(\)=>bootReadyToSave&&!saveStorageLocked/);
+  assert.match(source,/catch \(error\) \{\s*if\(mobR4QA\)mobStartupError=[^\n]+;\s*saveStorageLocked=true;\s*game=newHousehold/);
+  assert.match(source,/const canWriteGameSave=\(\)=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&\(!mobR4QA\|\|mobWriteLock\)/);
   assert.match(source,/if\(!canWriteGameSave\(\)\)/);
   assert.match(source,/readV1Save\(localStorage,SAVE_KEY\)/,
     'root-v1 loads must use the protected storage boundary');
   const writes=[...source.matchAll(/writeV1Save\(localStorage,SAVE_KEY,/g)];
-  assert.equal(writes.length,8,'all eight writers must use the guarded atomic v1 boundary');
+  assert.equal(writes.length,1,'only the shared writer may reach the atomic v1 boundary');
+  const boundary=source.slice(source.indexOf('function writeGameCandidate('),source.indexOf('function verifyIndependentStorage('));
+  assert.match(boundary,/if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-locked'\};\s*if\(!mobR4QA\)\{/);
+  assert.match(boundary,/if\(localStorage.getItem\(registryReleaseKey\)!==null\)\{saveStorageLocked=true;return \{ok:false,reason:'registry-active-in-another-tab'\};\}/);
+  assert.match(boundary,/return writeV1Save\(localStorage,SAVE_KEY,next\);/);
+  assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
+  assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)lockIndependentStorage\(\)/);
+  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,9,'eight previous writers plus the common boundary');
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
   const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
-  assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
+  assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeGameCandidate\(JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
     'CAS creation must guard both proposal and persistence before changing live state');
   assert.match(cas,/if\(!result.ok\)return result;\s*\/\/[^\n]*\n\s*game.characterLibrary=result.root.characterLibrary;/,
     'only successful persistence may publish the created profile');
-  assert.match(cas,/onAdmit:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeResidentAdmission\(game,id\);\s*const result=commitResidentAdmission\(game,proposal,bytes=>canWriteGameSave\(\)&&writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\).ok\);\s*if\(result.ok\)\{restoreReloadPending=true;window.location.reload\(\)\}\s*return result;\s*\}/,
+  assert.match(cas,/onAdmit:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeResidentAdmission\(game,id\);\s*const result=commitResidentAdmission\(game,proposal,bytes=>canWriteGameSave\(\)&&writeGameCandidate\(JSON.parse\(bytes\)\).ok\);\s*if\(result.ok\)\{restoreReloadPending=true;window.location.reload\(\)\}\s*return result;\s*\}/,
     'CAS admission guards proposal and atomic persistence; only success locks autosave and reloads');
-  assert.match(cas,/onDelete:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*const proposal=proposeCharacterDeletion\(game,id,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>canWriteGameSave\(\)&&writeV1Save\(localStorage,SAVE_KEY,JSON.parse\(bytes\)\)\.ok\);\s*if\(result.ok\)game.characterLibrary=result.root.characterLibrary;\s*return result;/,
+  assert.match(cas,/onDelete:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeCharacterDeletion\(game,id,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>canWriteGameSave\(\)&&writeGameCandidate\(JSON.parse\(bytes\)\)\.ok\);\s*if\(result.ok\)game.characterLibrary=result.root.characterLibrary;\s*return result;/,
     'dormant deletion guards proposal and atomic persistence; publish only after success');
   // PF-13: the fifth writer is short-circuit guarded and must persist before
   // the live world, wallet, history or placement progress can be advanced.
   const flower=source.slice(source.indexOf('// PF-13: persist each confirmed flower'),source.indexOf('outdoorTimeline=outdoorTimeline.slice',source.indexOf('// PF-13: persist each confirmed flower')));
-  assert.match(flower,/if\(quote\)\{[\s\S]*?let persisted=false;\s*try\{persisted=canWriteGameSave\(\)&&writeV1Save\(localStorage,SAVE_KEY,result\.root\)\.ok;\}catch\{\}\s*if\(!persisted\)\{[^\n]*return;\}\s*\}\s*game\.world\.outdoors=result\.root\.world\.outdoors;\s*game\.shop=result\.root\.shop;game\.financialHistory=result\.root\.financialHistory;/,
+  assert.match(flower,/if\(quote\)\{[\s\S]*?let persisted=false;\s*try\{persisted=canWriteGameSave\(\)&&writeGameCandidate\(result\.root\)\.ok;\}catch\{\}\s*if\(!persisted\)\{[^\n]*return;\}\s*\}\s*game\.world\.outdoors=result\.root\.world\.outdoors;\s*game\.shop=result\.root\.shop;game\.financialHistory=result\.root\.financialHistory;/,
     'flower payment and placement must be fail-closed before publishing the committed root');
   assert.doesNotMatch(source,/localStorage\.setItem\(SAVE_KEY,/,
     'bypassing protected save writer risks corruption or quota loss');
-  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,8,
-    'original four early-return guards plus two creation guards, admission and deletion guards; short-circuit persistence guards separately checked');
+  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,9,
+    'original eight early-return guards plus common writer guard; short-circuit persistence guards separately checked');
+  assert.match(cas,/profile\(\{type:'create',draft\}\)/);
+  assert.match(cas,/profile\(\{type:'admit',id\}\)/);
+  assert.match(cas,/profile\(\{type:'delete-draft',id,confirmed:true\}\)/);
 });

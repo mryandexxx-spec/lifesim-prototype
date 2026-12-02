@@ -5,7 +5,7 @@ import {CAREER_CATALOG} from './career-catalog.js';
 import {workScenario} from './career-incidents.js';
 import {currentSkillLevel} from './skills-engine.js';
 import {HOBBY_SKILLS} from './hobby-reading.js';
-import {savedAdditionalActor} from './resident-activity-runtime.js';
+import {savedResidentActor} from './resident-registry.js';
 
 const VALID_TIME=n=>Number.isSafeInteger(n)&&n>=0&&n<=5256000000;
 const MAX_SHIFTS=4;
@@ -55,7 +55,7 @@ const knownGoal=(careerId,goalId)=>
 const blank=()=>({shifts:0,shiftReceipts:[],scenes:{},awarded:{}});
 const properId=id=>typeof id==='string'&&
   /^e[1-9]\d{0,8}@[0-9]+@[0-9]+#work$/.test(id)&&id.length<=102;
-const actorOf=(root,id)=>id==='alex'?root:id==='mira'?root?.otherSim:savedAdditionalActor(root,id);
+const actorOf=(root,id)=>savedResidentActor(root,id);
 function cleanCareer(raw,careerId){
   const item=blank();
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return item;

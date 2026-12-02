@@ -3,6 +3,7 @@
  * Passive decay stays quiet between one-point steps; a genuinely active
  * recovery shows repeated ↑ events. Never modifies simulation/save state.
  */
+import {activeResidentEntries,isIndependentSoloHousehold} from './resident-registry.js';
 export const NEED_TREND_FLASH_MS=1000;
 export const NEED_TREND_SAMPLE_GAP_MS=5000;
 export const NEED_TREND_MAX_GAME_GAP_MINUTES=60;
@@ -20,9 +21,8 @@ const toDisplay=value=>finite(value)?Math.round(Math.max(0,Math.min(100,value)))
  */
 export function createNeedTrendTracker(){
  let rootRef=null,lastMinute=null,lastAtMs=null;
- const actors={alex:null,mira:null};
- const previous={alex:{},mira:{}};
- const clear=()=>{for(const id of RESIDENT_IDS){actors[id]=null;previous[id]={};}};
+ const actors=Object.create(null),previous=Object.create(null);
+ const clear=()=>{for(const id of Object.keys(actors)){delete actors[id];delete previous[id];}};
  return {
   reset(){rootRef=null;lastMinute=null;lastAtMs=null;clear();},
   observe(root,{paused=false,nowMs=0}={}){
@@ -37,9 +37,13 @@ export function createNeedTrendTracker(){
    lastMinute=finite(minutes)?minutes:null;
    lastAtMs=finite(nowMs)?nowMs:null;
    const result={};
-   for(const id of RESIDENT_IDS){
-     const actor=id==='alex'?root:root?.otherSim;
-     if(actor!==actors[id]){actors[id]=actor;previous[id]={};}
+   const entries=isIndependentSoloHousehold(root)?activeResidentEntries(root):[
+     ...RESIDENT_IDS.map(id=>[id,id==='alex'?root:root?.otherSim]),
+     ...activeResidentEntries(root).filter(([id])=>!RESIDENT_IDS.includes(id))];
+   const ids=new Set(entries.map(([id])=>id));
+   for(const id of Object.keys(actors))if(!ids.has(id)){delete actors[id];delete previous[id];}
+   for(const [id,actor] of entries){
+     if(!Object.hasOwn(actors,id)||actor!==actors[id]){actors[id]=actor;previous[id]={};}
      result[id]={};
      for(const need of NEED_IDS){
        const current=toDisplay(actor?.needs?.[need]);

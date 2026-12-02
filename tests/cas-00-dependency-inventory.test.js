@@ -18,11 +18,17 @@ test('CAS-00.2 discovers documented critical two-person hotspots without calling
   const inventory=auditResidentCoupling();
   const byName=Object.fromEntries(inventory.files.map(row=>[row.path,row]));
   for(const path of ['src/household.js','src/game.js','src/relationships.js',
-    'src/career-state.js','src/phone-calls.js','src/pool-navigation.js',
+    'src/career-state.js','src/phone-calls.js',
     'src/finance-ledger.js','src/tv-together.js','src/gifts-leisure.js',
     'src/calendar-ui.js']){
     assert.ok(byName[path]?.flagged,'missing audited hotspot: '+path);
   }
+  // R4 migrated the former pool-navigation hotspot to the shared actor
+  // registry. Keep it scanned and forbid the former binary coupling.
+  assert.ok(byName['src/pool-navigation.js'],'pool navigation remains in the full inventory');
+  assert.equal(byName['src/pool-navigation.js'].flagged,false,
+    'generalized pool navigation must not reintroduce binary actor coupling');
+  assert.ok(byName['src/resident-registry.js']?.flagged,'legacy compatibility adapter must remain visible to the audit');
   assert.ok(byName['src/pool-swim-runtime.js'],'pool executor remains in the full inventory');
   assert.equal(byName['src/pool-swim-runtime.js'].flagged,false,
     'the generalized swim executor must not reintroduce binary actor coupling');

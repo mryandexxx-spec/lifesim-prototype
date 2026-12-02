@@ -7,7 +7,8 @@ import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalo
 import {careerShiftsInWindow} from './career-scheduler.js';
 import {careerTimeOffForShift} from './career-timeoff.js';
 import {quoteArtSale} from './art-market.js';
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor,isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 import {ACTIONS} from './simulation.js';
 import {aspirationTaskPreferences} from './life-aspirations.js';
 import {getPair} from './social-graph.js';
@@ -28,7 +29,7 @@ const own=(o,k)=>Object.hasOwn(o||{},k);
 const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const validTime=n=>Number.isFinite(n)&&n>=0;
 const validProofId=x=>typeof x==='string'&&x.length>0&&x.length<=180&&!/[\u0000-\u001f]/.test(x);
-const actorFor=(root,id)=>id==='alex'?root:id==='mira'?root.otherSim:savedAdditionalActor(root,id);
+const actorFor=(root,id)=>savedResidentActor(root,id);
 export function taskPeriod(calendar,at,period){
   if(!PERIODS.includes(period))throw new RangeError('unknown task period');
   const view=calendarAt(calendar,at),offset=period==='week'?view.weekday:0;
@@ -44,7 +45,7 @@ function saleAvailable(root,id){
 }
 function eligible(root,id,kind,at,window,period,remaining=null){
   if(!actorFor(root,id)||!own(DEFINITIONS,kind))return false;
-  if((kind==='paint'||kind==='sale')&&!['alex','mira'].includes(id))return false;
+  if((kind==='paint'||kind==='sale')&&!isIndependentSoloHousehold(root)&&!['alex','mira'].includes(id))return false;
   if(kind==='sale')return saleAvailable(root,id);
   if(kind==='social')return residentIdsForSimulation(root).some(other=>other!==id&&actorFor(root,other)&&root.socialGraph?.persons?.includes(other));
   if(kind==='work'){
@@ -103,16 +104,29 @@ export function syncRecurringTasks(root,at=root.minutes,{restore=false}={}){
   if(!root?.calendar||!validTime(at))return false;
   const windows=periodsAt(root,at),ids=residentIdsForSimulation(root);
   const old=root.recurringTasks?.schema===1&&record(root.recurringTasks.byResident)?root.recurringTasks.byResident:{};
+  const inactive=isIndependentSoloHousehold(root)?admittedResidentIds(root).filter(id=>!ids.includes(id)&&Object.hasOwn(old,id)):[];
   let changed=restore||!record(root.recurringTasks)||root.recurringTasks.schema!==1||
-    Object.keys(old).length!==ids.length;
+    Object.keys(old).length!==ids.length+inactive.length;
   const byResident={};
+  // A different dwelling does not receive a new task period or lose prior
+  // receipts because the currently simulated household crosses midnight.
+  // Validate remote rows at their own saved clock only on restore.
+  for(const id of inactive){
+    const row=old[id],remoteAt=actorFor(root,id)?.minutes;
+    if(!restore){byResident[id]=row;continue;}
+    if(!record(row)||!validTime(remoteAt)||remoteAt>at)continue;
+    const remoteWindows=periodsAt(root,remoteAt);
+    if(PERIODS.every(period=>validSlot(row[period],remoteWindows[period],remoteAt,period)&&
+      !(!isIndependentSoloHousehold(root)&&!['alex','mira'].includes(id)&&['paint','sale'].includes(row[period].kind))))
+      byResident[id]=Object.fromEntries(PERIODS.map(period=>[period,cleanSlot(row[period])]));
+  }
   for(const id of ids){
     const row=old[id],next={};
     for(const period of PERIODS){
       const slot=row?.[period],window=windows[period];
       // On the steady path avoid repeated eligibility scans and retain identity.
       const good=validSlot(slot,window,at,period)&&
-        !(!['alex','mira'].includes(id)&&['paint','sale'].includes(slot.kind));
+        !(!isIndependentSoloHousehold(root)&&!['alex','mira'].includes(id)&&['paint','sale'].includes(slot.kind));
       if(good)next[period]=restore?cleanSlot(slot):slot;
       else{
         const exclude=next.day?.kind??row?.day?.kind??null;

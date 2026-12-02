@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentActor,activeResidenceIds} from './resident-registry.js';
 /** R2a adult-only intimate privacy scene, rendered exclusively as fade-to-black.
  * No explicit animation, renderer dependency, DOM, or save schema mutation.
  */
@@ -20,14 +21,14 @@ const distance=(from,route)=>{
  */
 export function intimacyBedPlan(root,initiator='alex',partnerId=initiator==='alex'?'mira':'alex'){
   if(initiator===partnerId)return null;
-  const person=id=>id==='alex'?root:id==='mira'?root.otherSim:root?.population?.linksByResident?.[id]?.dwellingId===root?.population?.linksByResident?.alex?.dwellingId?root.population.residentsById?.[id]?.actor:null;
+  const person=id=>isIndependentSoloHousehold(root)?activeResidentActor(root,id):id==='alex'?root:id==='mira'?root.otherSim:root?.population?.linksByResident?.[id]?.dwellingId===root?.population?.linksByResident?.alex?.dwellingId?root.population.residentsById?.[id]?.actor:null;
   const instances=root?.world?.furniture?.instances;
   const bed=Array.isArray(instances)?instances.find(i=>i.prefabId==='bed'&&i.location==='home'):null;
   const actor=person(initiator),partner=person(partnerId);
   if(!bed||!actor?.position||!partner?.position)return null;
-  const extra=![initiator,partnerId].every(id=>['alex','mira'].includes(id));
+  const extra=isIndependentSoloHousehold(root)||![initiator,partnerId].every(id=>['alex','mira'].includes(id));
   if(extra){
-   const ids=['alex','mira',...Object.keys(root.population?.residentsById||{})];
+   const ids=isIndependentSoloHousehold(root)?activeResidenceIds(root):['alex','mira',...Object.keys(root.population?.residentsById||{})];
    if(ids.some(id=>![initiator,partnerId].includes(id)&&(person(id)?.action?.targetInstanceId===bed.instanceId||root.actionQueues?.byResident?.[id]?.some(c=>c.targetInstanceId===bed.instanceId))))return null;
   }
   let chosen=null;

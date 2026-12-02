@@ -52,7 +52,7 @@ test('UI5 inspector genuinely renders current resident only, textContent prevent
     replaceChildren(){this.children=[];},
     setAttribute(){},className:''});
   const $=id=>{if(!nodes.has(id))nodes.set(id,create());return nodes.get(id);};
-  const scope={game,document:{createElement:create},$,insightOpen:true,insightDisplayKey:'',
+  const scope={game,independentRuntime:()=>false,residentDisplayName:(g,id)=>id==='alex'?'Алекс':'Мира',document:{createElement:create},$,insightOpen:true,insightDisplayKey:'',
     HOUSEHOLD_IDS:['alex','mira'],selectedActor:()=>getActor(game,game.selectedSim),
     selectedName:()=>game.selectedSim==='alex'?'Алекс':'Мира',
     getActorName:id=>id==='alex'?'Алекс':'Мира',

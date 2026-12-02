@@ -3,6 +3,7 @@
  * Legacy transactions cannot be reconstructed and must never be invented.
  */
 import {SHOP_MAX_CREDITS,SHOP_SCHEMA} from './furniture-shop.js';
+import {isIndependentSoloHousehold,activeResidentActor,INDEPENDENT_SOLO_KIND,DETACHED_HOUSEHOLD_KIND} from './resident-registry.js';
 
 export const FINANCE_SCHEMA=1;
 export const FINANCE_HISTORY_LIMIT=120;
@@ -47,14 +48,18 @@ export function restoreFinancialHistory(raw){
  * in-memory transaction by the caller, then the existing single save snapshot.
  * Receipt IDs complement—not replace—career settlement/physical item guards.
  */
+function validFinanceActor(root,id){
+ if(isIndependentSoloHousehold(root))return Boolean(activeResidentActor(root,id));
+ if(root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND)return false;
+ return ['alex','mira'].includes(id)||(extraId(id)&&Object.hasOwn(root?.population?.residentsById||{},id));
+}
 export function recordFinanceChange(root,nextShop,{
   kind,sourceId,actorId=null,atGameMinute=root?.minutes,receiptId=null
 }={}){
   if(!validShop(root?.shop)||!validShop(nextShop)||
      !Number.isSafeInteger(atGameMinute)||atGameMinute<0||
      !KINDS.has(kind)||!safeText(sourceId)||
-     (actorId!==null&&!( ['alex','mira'].includes(actorId)||
-       (extraId(actorId)&&Object.hasOwn(root.population?.residentsById||{},actorId)))))
+     (actorId!==null&&!validFinanceActor(root,actorId)))
     return {ok:false,reason:'invalid-finance'};
   const delta=nextShop.credits-root.shop.credits;
   if(!Number.isSafeInteger(delta)||Math.abs(delta)>SHOP_MAX_CREDITS)

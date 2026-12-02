@@ -96,7 +96,7 @@ for(const [engine,launcher] of [['chromium',chromium],['webkit',webkit]]){
    assert.equal(after.recurringTasks.byResident.alex.day.proofs[0].id,receipt.id);
    assert.equal(after.shop.credits-before.shop.credits,receipt.delta);
    await tap('#mind-close',false);await open();assert.equal(await page.locator(day).getAttribute('data-status'),'complete');await tap('#queue-close');});
-  if(extra)await step('extra-resident',async()=>{await tap('#pick-resident_3');await page.locator('#cas-resident-details').waitFor({state:'visible'});
+  if(extra)await step('extra-resident',async()=>{await tap('#pick-resident_3');assert.equal(await page.locator('#cas-resident-details').isVisible(),false);await tap('#mind-toggle');await page.locator('#cas-resident-details').waitFor({state:'visible'});
    await tap('#cas-resident-details .gc-task-details summary');
    const target='#extra-recurring-cards [data-period="day"] [data-task-operation="replace"]';const before=await state();await tap(target);
    const after=await state();assert.notEqual(after.recurringTasks.byResident.resident_3.day.kind,before.recurringTasks.byResident.resident_3.day.kind);

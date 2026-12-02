@@ -12,7 +12,7 @@ import {chooseAspiration} from '../src/life-aspirations.js';
 import {hireCareer} from '../src/career-state.js';
 import {nextCareerShift} from '../src/career-scheduler.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
-import {SAVE_KEY} from '../src/simulation.js';
+import {SAVE_KEY,AUTONOMY_WAIT_SECONDS} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {PAINT_ACTIVITY_ID} from '../src/painting.js';
 import {READING_ACTIVITY_ID} from '../src/hobby-reading.js';
@@ -97,7 +97,14 @@ try{
        await page.locator('#loading').waitFor({state:'hidden',timeout:85000});
        const state=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
        try{
-         await page.waitForFunction(({key,id})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return Boolean(a?.action||s?.socialAction);},{key:SAVE_KEY,id},{timeout:65000});
+         // Slow software WebGL runners can advance <12 active simulation seconds
+         // in 65 wall seconds. Bound both the actual game-time decision window
+         // (max x3, plus persistence slack) and the independent wall watchdog.
+         // No clock acceleration or injection: still require the first native action.
+         const deadline=s.minutes+AUTONOMY_WAIT_SECONDS*3*3+30;
+         await page.waitForFunction(({key,id,deadline})=>{const s=JSON.parse(localStorage.getItem(key));const a=id==='alex'?s:s?.population?.residentsById?.[id]?.actor;return Boolean(a?.action||s?.socialAction||s?.minutes>=deadline);},{key:SAVE_KEY,id,deadline},{timeout:180000});
+         const observed=await state();
+         assert.ok(getActor(observed,id)?.action||observed.socialAction,'No native decision by game-time deadline '+deadline);
        }catch(error){
          const saved=await state(),a=getActor(saved,id);
          row.timeout={minutes:saved.minutes,paused:saved.paused,needs:a?.needs,wish:a?.mind?.wish,mood:a?.mind?.mood,autonomy:a?.autonomy,

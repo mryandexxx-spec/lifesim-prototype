@@ -3,7 +3,9 @@
  * future CAS residents, NOT activation in ticks, UI, work or economy.
  * Invalid/future data fails closed: never substitute an empty population.
  */
-import {createResidentMembership} from './resident-membership.js';
+import {createResidentMembership,createPopulationMembership} from './resident-membership.js';
+import {isIndependentSoloHousehold,residentMembership} from './resident-registry.js';
+import {validArchivedRecruitment} from './career-recruitment.js';
 import {validAdditionalAction} from './resident-activity-runtime.js';
 import {PROFILE_RULES,validateSelection,validatePreferences} from './trait-catalog.js';
 
@@ -156,4 +158,122 @@ export function commitPopulationSave(liveRoot,proposal,write){
       return {ok:false,reason:'storage-failed'};
   }catch{return {ok:false,reason:'storage-failed'};}
   return {ok:true,root:proposal.root};
+}
+
+
+// MOB-03A: a dormant snapshot is not a second simulated actor. Store only
+// owner-specific durable records. Shared history remains in its native stores.
+const ARCHIVE_ROWS=Object.freeze({
+  careerContract:['careerSystem','byResident'],
+  careerHistory:['careerSystem','endedContracts'],
+  careerLeave:['careerSystem','portableLeave'],
+  careerIncidents:['careerSystem','incidentHistory'],
+  careerGoals:['careerSystem','professionalGoals','byResident'],
+  aspiration:['lifeAspirations','byResident'],
+  biography:['lifeBiography','byResident'],
+  inventory:['inventory'],
+  gardenRoutine:['gardenRoutine','byResident'],
+  gardenMilestones:['gardenMilestones','byResident'],
+  artMarket:['artMarket','byResident'],
+  recurringTasks:['recurringTasks','byResident']
+});
+const ARCHIVE_ROWS_V2=Object.freeze({...ARCHIVE_ROWS,poolRoutine:['poolAutoRoutine','byResident']});
+const ARCHIVE_ROWS_V3=Object.freeze({...ARCHIVE_ROWS_V2,
+  recruitmentApplication:['recruitmentSystem','byResident'],
+  recruitmentHistory:['recruitmentSystem','history'],
+  recruitmentCooldowns:['recruitmentSystem','cooldowns']});
+const archiveRows=schema=>schema===3?ARCHIVE_ROWS_V3:schema===2?ARCHIVE_ROWS_V2:ARCHIVE_ROWS;
+export const dormantOwnerPaths=schema=>Object.freeze(Object.values(archiveRows(schema)).map(p=>Object.freeze([...p])));
+/** The archive row map is canonical for both directions of transfer. */
+export const dormantOwnerEntries=schema=>Object.freeze(Object.entries(archiveRows(schema)).map(([key,path])=>Object.freeze([key,Object.freeze([...path])])));
+const exactKeys=(v,ks)=>isRecord(v)&&Object.keys(v).length===ks.length&&ks.every(k=>own(v,k));
+const copyJson=v=>JSON.parse(JSON.stringify(v));
+function ownerRow(root,path,id){
+  const map=path.reduce((v,k)=>v?.[k],root);
+  return map&&own(map,id)?copyJson(map[id]):null;
+}
+export function restoreDormantLife(raw,profile){
+  if(!exactKeys(raw,['schema','evictedAt','actor','membership','rows'])||![1,2,3].includes(raw.schema)||
+    !Number.isFinite(raw.evictedAt)||raw.evictedAt<0||raw.evictedAt>10000000||
+    !profile||!EXTRA_ID.test(profile.id)||!exactKeys(raw.rows,Object.keys(archiveRows(raw.schema))))
+    invalid('dormant life schema');
+  assertJson(raw);
+  validateResident(profile.id,{id:profile.id,identity:profile.identity,appearance:profile.appearance,actor:raw.actor});
+  if(!validPersonality(raw.actor.personality)||JSON.stringify(raw.actor.personality)!==JSON.stringify(profile.personality)||
+    raw.actor.minutes>raw.evictedAt||raw.actor.action!==null||raw.actor.activitySession!=null)
+    invalid('dormant actor identity or live action');
+  try{createResidentMembership(['alex','mira',profile.id],{alex:raw.membership,mira:raw.membership,[profile.id]:raw.membership},[]);}catch{invalid('dormant membership');}
+  const rows=raw.rows;
+  if(raw.schema>=2&&rows.poolRoutine!==null){
+    const p=rows.poolRoutine;
+    if(!exactKeys(p,['lastSlot','lastStart','count'])||!Number.isSafeInteger(p.lastSlot)||p.lastSlot< -1||
+      p.lastSlot>Math.floor(raw.evictedAt/180)||(p.lastStart!==null&&(!Number.isFinite(p.lastStart)||p.lastStart<0||p.lastStart>raw.evictedAt))||
+      !Number.isSafeInteger(p.count)||p.count<0||p.count>1)invalid('dormant pool routine');
+  }
+  if(!exactKeys(raw.membership,['familyId','dwellingId'])||!isRecord(rows.aspiration)||rows.aspiration.definitionId!==profile.aspirationId||
+    (rows.careerContract!==null&&(!isRecord(rows.careerContract)||rows.careerContract.residentId!==profile.id||
+     rows.careerContract.currentShift!=null))||
+    (rows.careerLeave!==null&&(!Number.isSafeInteger(rows.careerLeave)||rows.careerLeave<0||rows.careerLeave>64))||
+    ['careerHistory','careerIncidents','inventory'].some(k=>rows[k]!==null&&!Array.isArray(rows[k]))||
+    ['careerGoals','biography','gardenRoutine','gardenMilestones','artMarket','recurringTasks'].some(k=>rows[k]!==null&&!isRecord(rows[k]))||
+    rows.artMarket?.active!=null)
+    invalid('dormant owner records');
+  if(raw.schema===3&&!validArchivedRecruitment(rows,profile.id,raw.evictedAt))invalid('dormant recruitment records');
+  return copyJson(raw);
+}
+/** Capture a quiescent resident without mutating any root field. Runtime
+ * eviction must first settle/cancel actions and release live references.
+ * This intentionally does NOT perform eviction or re-admission. */
+export function captureDormantLife(root,id){
+  if(root?.version!==1||!EXTRA_ID.test(id)||!own(root.population?.residentsById||{},id))
+    invalid('dormant source resident');
+  const entry=root.population.residentsById[id],actor=entry.actor,rows=Object.fromEntries(
+    Object.entries(ARCHIVE_ROWS_V3).map(([k,path])=>[k,ownerRow(root,path,id)]));
+  const profile={id,identity:copyJson(entry.identity),personality:copyJson(actor.personality),
+    appearance:copyJson(entry.appearance),aspirationId:rows.aspiration?.definitionId};
+  return {...profile,lifeArchive:restoreDormantLife({schema:3,evictedAt:root.minutes,
+    actor:copyJson(actor),membership:copyJson(root.population.linksByResident[id]),rows},profile)};
+}
+
+/** Optional root-v1 extension: explicit kinship edges not wholly owned by
+ * the admitted population. Edges have exactly one owner; only validated
+ * former residents (not drafts or graph-only IDs) may be dormant endpoints.
+ * Residence remains absent; the historical family ID is not occupancy.
+ */
+export function restoreDormantKinship(raw,population,library,deleted=null,explicitMembership=null){
+ if(!isRecord(raw)||!exactKeys(raw,['schema','edges'])||raw.schema!==1||
+   !Array.isArray(raw.edges)||!raw.edges.length||raw.edges.length>2048)
+   invalid('dormant kinship schema');
+ const membership=explicitMembership??createResidentMembership(['alex','mira',...Object.keys(population?.residentsById||{})],population?.linksByResident??{},population?.kinship??[]);
+ const active=membership.ids;
+ const activeSet=new Set(active),links={...membership.linksByResident};
+ const dormant=new Set();
+ for(const [id,p] of Object.entries(library?.profilesById||{}))if(p.lifeArchive){
+  dormant.add(id);links[id]={familyId:p.lifeArchive.membership.familyId,dwellingId:null};
+ }
+ for(const [id,p] of Object.entries(deleted?.byId||{}))if(p.hasLived){
+  dormant.add(id);links[id]={familyId:p.familyId,dwellingId:null};
+ }
+ for(const edge of raw.edges){
+  if(!exactKeys(edge,['fromId','toId','type'])||
+    !(dormant.has(edge.fromId)||dormant.has(edge.toId))||
+    ![edge.fromId,edge.toId].every(id=>activeSet.has(id)||dormant.has(id)))
+    invalid('dormant kinship endpoint');
+ }
+ // Validate the union, including cross-partition ancestor cycles.
+ try{createPopulationMembership([...active,...dormant],links,[...membership.kinship,...raw.edges]);}
+ catch(e){invalid('dormant kinship: '+e.message);}
+ return {schema:1,edges:raw.edges.map(e=>({fromId:e.fromId,toId:e.toId,type:e.type}))};
+}
+export function residenceKinshipEdges(root){
+ return [...(isIndependentSoloHousehold(root)?residentMembership(root).kinship:root.population?.kinship??[]),...(root.dormantKinship?.edges??[])];
+}
+/** Detached lifecycle command only; repartition without creating or removing
+ * a relation. Loader then validates the complete graph against identities. */
+export function partitionResidenceKinship(root,edges){
+ const active=new Set(['alex','mira',...Object.keys(root.population?.residentsById||{})]),live=[],dormant=[];
+ for(const e of edges)(active.has(e.fromId)&&active.has(e.toId)?live:dormant).push(e);
+ root.population.kinship=live;
+ if(dormant.length)root.dormantKinship={schema:1,edges:dormant};
+ else delete root.dormantKinship;
 }

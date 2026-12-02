@@ -1,3 +1,4 @@
+import {isIndependentSoloHousehold,activeResidentEntries} from './resident-registry.js';
 /** GRILL-R1: pure outdoor cooking + verified outdoor table/bench pairing.
  * All food remains in the ONE existing kitchen pantry/prepared ledger.
  * No PlayCanvas, DOM, new clock, wallet or save key.
@@ -25,6 +26,7 @@ export function grillApproach(world,id){
   return isWalkable(p.x,p.z,world)?p:null;
 }
 function presentGrillActors(root){
+  if(isIndependentSoloHousehold(root))return activeResidentEntries(root);
   const home=root?.population?.linksByResident?.alex?.dwellingId;
   return [['alex',root],['mira',root?.otherSim],...Object.entries(root?.population?.residentsById||{})
     .filter(([id,e])=>e?.id===id&&home&&root.population.linksByResident?.[id]?.dwellingId===home)
@@ -34,7 +36,7 @@ export function grillAvailable(root,residentId,instanceId){
   if(!grillApproach(root?.world,instanceId))return false;
   return presentGrillActors(root).every(([id,a])=>id===residentId||
     !(a?.action?.id==='grill'&&a.action.targetInstanceId===instanceId)&&
-    (!(id.startsWith('resident_')||String(residentId).startsWith('resident_'))||
+    (!(isIndependentSoloHousehold(root)||id.startsWith('resident_')||String(residentId).startsWith('resident_'))||
       !['cook','grill','fridge','dining','prep'].includes(a?.action?.id)));
 }
 export function grillBusy(root,instanceId){

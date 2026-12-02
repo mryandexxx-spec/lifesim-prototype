@@ -2,7 +2,8 @@
  * Current conditions are not a biography. Only canonical completion adapters
  * may advance bounded earned-income and completed-art counters.
  */
-import {residentIdsForSimulation,savedAdditionalActor} from './resident-activity-runtime.js';
+import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {savedResidentActor,isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
 import {careerRankForContract,specializationReadiness} from './career-specializations.js';
 import {careerPromotionRule} from './career-progression.js';
 import {seniorPromotionReadiness} from './career-seniority.js';
@@ -30,7 +31,7 @@ const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const time=x=>Number.isFinite(x)&&x>=0;
 const int=(x,max)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
 const safeId=x=>typeof x==='string'&&x.length>0&&x.length<=180&&!/[\u0000-\u001f]/.test(x);
-const actor=(r,id)=>id==='alex'?r:id==='mira'?r.otherSim:savedAdditionalActor(r,id);
+const actor=(r,id)=>savedResidentActor(r,id);
 const active=(r,id)=>!!r&&residentIdsForSimulation(r).includes(id)&&!!actor(r,id);
 const paintingSupported=id=>id==='alex'||id==='mira'||/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
 const financeSeq=r=>Number.isSafeInteger(r?.financialHistory?.nextId)&&r.financialHistory.nextId>=1
@@ -57,9 +58,9 @@ export function chooseAspiration(root,id,key){
 /** Old save or unknown optional row -> no chosen aspiration. No ledger replay. */
 export function restoreLifeAspirations(root,raw){
  const next={};
- if(raw?.schema===1&&record(raw.byResident))for(const id of residentIdsForSimulation(root)){
+ if(raw?.schema===1&&record(raw.byResident))for(const id of isIndependentSoloHousehold(root)?admittedResidentIds(root):residentIdsForSimulation(root)){
   const r=own(raw.byResident,id)?raw.byResident[id]:null;
-  if(!active(root,id)||!record(r)||!own(ASPIRATIONS,r.definitionId)||
+  if(!actor(root,id)||!record(r)||!own(ASPIRATIONS,r.definitionId)||
    (r.definitionId==='creative'&&!paintingSupported(id))||!time(r.selectedAt)||r.selectedAt>root.minutes||
    !int(r.earned,EARNED_TARGET)||!int(r.created,ART_TARGET)||typeof r.sold!=='boolean'||
    !int(r.lastFinanceSeq,financeSeq(root))||!time(r.lastArtworkAt)||

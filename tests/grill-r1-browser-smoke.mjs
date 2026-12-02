@@ -2,6 +2,7 @@
  * Two mobile viewports; Chromium is not physical iPhone Safari acceptance.
  */
 import assert from 'node:assert/strict';
+import {openSceneObject} from './scene-object-touch.mjs';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {newHousehold} from '../src/household.js';
@@ -36,7 +37,7 @@ try{
     const page=await context.newPage(),errors=[];
     page.on('pageerror',err=>errors.push(err.message));
     page.on('crash',()=>errors.push('renderer crashed'));
-    await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+    await page.goto('http://127.0.0.1:8765/?furniture=qa',{waitUntil:'domcontentloaded'});
     await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
     const actualScene=await page.evaluate(async()=>{
       const {Application}=await import('playcanvas');
@@ -58,14 +59,7 @@ try{
       'real persisted grill fixture');
     assert.equal(initial.kitchen.pantry.meat,0,'never mint unpaid protein');
     assert.equal(initial.kitchen.pantry.chicken,0,'never mint unpaid protein');
-    await page.evaluate(()=>{
-      const layer=document.getElementById('hotspots');
-      layer.hidden=false;
-      const hotspot=[...layer.querySelectorAll('button')].find(
-        b=>b.textContent.includes('Холодильник'));
-      if(!hotspot)throw new Error('Real fridge hotspot missing');
-      hotspot.click();
-    });
+    await openSceneObject(page,'home-fridge-1');
     await page.locator('#fridge-r2').waitFor({state:'visible',timeout:10000});
     await page.locator('#fridge-r2-tab-buy').click();
     const protein=page.locator('[data-fridge-action="select-staple"][data-id="meat"]');
