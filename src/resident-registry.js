@@ -105,6 +105,15 @@ export function activeResidenceIds(root){
  return admittedResidentIds(root).filter(id=>LEGACY_RESIDENT_IDS.includes(id)||root.population.linksByResident?.[id]?.dwellingId===dwelling);
 }
 export function activeAdditionalIds(root){return activeResidenceIds(root).filter(id=>!LEGACY_RESIDENT_IDS.includes(id));}
+/** Only the qualified logical households created by the native residence
+ * command enter the first offsite tier. Unknown historical residence formats
+ * stay suspended; membership never implies an actual rendered lot. */
+export function qualifiedOffsiteResidence(root,id){
+ if(!isIndependentIntegratedHousehold(root)||!savedResidentActor(root,id))return false;
+ const dwelling=root.linksByResident[id]?.dwellingId;
+ return typeof dwelling==='string'&&dwelling!==root.activeDwellingId&&
+   /^dwelling_offsite_(?:alex|mira|resident_(?:[3-9]|[1-9][0-9]{1,7}))$/.test(dwelling);
+}
 
 
 /** Addressing a saved person does not imply active simulation eligibility. */

@@ -153,7 +153,7 @@ async def main():
    await registry()
    await page.locator('#cas-registry-filter').select_option('neighbor')
    await page.locator('#cas-profile-'+draft_id).tap()
-   assert 'Жизнь приостановлена' in await page.locator('.cas-registry-profile').inner_text()
+   assert 'Ограниченная фоновая жизнь' in await page.locator('.cas-registry-profile').inner_text()
    await page.locator('#cas-back').tap()
    await page.screenshot(path=str(out/'mob-r5-neighbor.png'))
    await page.locator('#cas-registry-filter').select_option('unhoused')
@@ -161,6 +161,22 @@ async def main():
    async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
     await page.locator('#cas-join-mira').tap()
    await ready([cas[0]],'neighbor-joined',neighbors=['mira'])
+   # Wait for an actual game-hour boundary through the native touch clock.
+   remote_before=await page.evaluate('id=>__A5World.snapshot().people[id].actor',draft_id)
+   dormant_before=await page.evaluate('()=>__A5World.snapshot().people.alex.actor')
+   target=(int((await page.evaluate('()=>__LifeSimMOBR4QA.status().minutes'))//60)+1)*60
+   await page.locator('#pause-btn').tap()
+   await page.wait_for_function('t=>__LifeSimMOBR4QA.status().minutes>=t+0.3',arg=target,timeout=45000)
+   await page.locator('#pause-btn').tap()
+   await page.wait_for_function('()=>__LifeSimMOBR4QA.status().paused')
+   remote_after=await page.evaluate('id=>__A5World.snapshot().people[id].actor',draft_id)
+   assert remote_after['minutes']==target and remote_after['minutes']>remote_before['minutes'],remote_after
+   assert remote_after['needs']==remote_before['needs'] and remote_after['mind']['memories']==remote_before['mind']['memories']
+   assert await page.evaluate('()=>__A5World.snapshot().people.alex.actor')==dormant_before
+   assert await page.evaluate('()=>__LifeSimMOBR4QA.save()') is True
+   await page.reload(wait_until='domcontentloaded')
+   await ready([cas[0]],'neighbor-background-reloaded',neighbors=['mira'])
+   assert await page.evaluate('id=>__A5World.snapshot().people[id].actor',draft_id)==remote_after
    await registry()
    await page.locator('#cas-registry-filter').select_option('neighbor')
    assert await page.locator('.cas-registry-list .cas-list-row').count()==2
@@ -201,7 +217,7 @@ async def main():
     await page.locator('#reset-btn').tap()
    await ready(['alex','mira'],'reset',reset=True)
    assert not errors,errors
-   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'neighborTransfer':True,'familyGrouping':True,'registryProfile':True,'newGame':True,'cases':evidence}
+   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'neighborTransfer':True,'offsiteClock':True,'familyGrouping':True,'registryProfile':True,'newGame':True,'cases':evidence}
    (out/'mob-r4-result.json').write_text(json.dumps(result,indent=2))
    print('MOB_R4_PASS',flush=True)
   except Exception:

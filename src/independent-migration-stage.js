@@ -526,14 +526,17 @@ const residenceProposals=new WeakMap();
 function resumeSavedPerson(layout,id,point){
  const actor=layout.people[id].actor,at=layout.clock.minutes,old=layout.runtimeClockByResident[id].minutes;
  assert(old<=at,'checkpoint-return-clock');
+ // The personal clock may have advanced in the offsite tier. Returning
+ // still establishes a new local work eligibility boundary, including when
+ // the clocks already agree; never settle shifts that were not simulated.
+ const career=layout.shared.careerSystem,contract=career.byResident[id];
+ if(contract){
+  const resumed=reconcileDormantCareerLeave(contract,career.portableLeave[id],at,layout.shared.financialHistory);
+  assert(resumed.ok,'checkpoint-return-career-'+resumed.reason);
+  career.byResident[id]=resumed.contract;career.portableLeave[id]=resumed.portableLeave;
+ }
  if(old<at){
-  const career=layout.shared.careerSystem,contract=career.byResident[id];
-  if(contract){
-   const resumed=reconcileDormantCareerLeave(contract,career.portableLeave[id],at,layout.shared.financialHistory);
-   assert(resumed.ok,'checkpoint-return-career-'+resumed.reason);
-   career.byResident[id]=resumed.contract;career.portableLeave[id]=resumed.portableLeave;
-  }
-  // Existing native expiry policy applies on return, never while absent.
+  // Existing native expiry policy applies to the remaining clock gap.
   // Needs, durable memories, skills, created works, employment identity and
   // completed receipts are not simulated/replayed during this gap.
   const projected={...copy(actor),...layout.clock},previous=copy(actor);

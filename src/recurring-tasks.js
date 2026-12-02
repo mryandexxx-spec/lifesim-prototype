@@ -115,8 +115,12 @@ export function syncRecurringTasks(root,at=root.minutes,{restore=false}={}){
     const row=old[id],remoteAt=actorFor(root,id)?.minutes;
     if(!restore){byResident[id]=row;continue;}
     if(!record(row)||!validTime(remoteAt)||remoteAt>at)continue;
-    const remoteWindows=periodsAt(root,remoteAt);
-    if(PERIODS.every(period=>validSlot(row[period],remoteWindows[period],remoteAt,period)&&
+    // An inactive owner's personal clock can advance offsite while their
+    // last real local task receipt is historical. Validate each original
+    // period against its own calendar anchor, not the current active day.
+    // No new task or proof is issued away from the active dwelling.
+    if(PERIODS.every(period=>validTime(row[period]?.startedAt)&&row[period].startedAt<=remoteAt&&
+      validSlot(row[period],taskPeriod(root.calendar,row[period].startedAt,period),remoteAt,period)&&
       !(!isIndependentSoloHousehold(root)&&!['alex','mira'].includes(id)&&['paint','sale'].includes(row[period].kind))))
       byResident[id]=Object.fromEntries(PERIODS.map(period=>[period,cleanSlot(row[period])]));
   }

@@ -282,7 +282,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     if(group.value==='family'&&lastFamily!==p.familyId){list.append(el('p',familyNames.get(p.familyId)??'Без семьи','cas-registry-group'));lastFamily=p.familyId;}
     const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.dataset.status=p.status;
     row.append(el('strong',p.displayName),el('small',statuses[p.status]));
-    if(p.status==='neighbor')row.append(el('small','Вне активного участка · жизнь приостановлена','cas-note'));
+    if(p.status==='neighbor')row.append(el('small',p.dwellingId?.startsWith('dwelling_offsite_')?'Вне активного участка · фоновое время':'Вне активного участка · жизнь приостановлена','cas-note'));
     if(readProfile)row.append(button('Профиль','cas-profile-'+p.id,()=>{profileId=p.id;set('profile')}));
     if(p.status==='resident'&&onResidence){const b=button('Выселить','cas-evict-'+p.id,()=>transact('Выселить, сохранив жизнь персонажа',p,'residence',()=>onResidence({type:'move-out',id:p.id,confirmed:true})));b.disabled=local.length<=1;row.append(b);}
     if(p.status==='unassigned'&&onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>transact('Заселить',p,'residence',()=>onAdmit(p.id)));b.disabled=!canAdmit();row.append(b);}
@@ -327,7 +327,13 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    if(!p){stage.append(el('p','Персонаж недоступен.','cas-note'));back('library');return;}
    const panel=el('div','','cas-registry-profile');
    const section=(heading,rows,empty)=>{panel.append(el('h3',heading));if(!rows.length)panel.append(el('p',empty,'cas-note'));else for(const v of rows)panel.append(el('p',v));};
-   panel.append(el('p',p.mode==='active'?'Активный дом':p.mode==='history'?'Историческая запись':'Жизнь приостановлена','cas-note'));
+   panel.append(el('p',p.mode==='active'?'Активный дом':p.mode==='history'?'Историческая запись':p.mode==='background'?'Ограниченная фоновая жизнь':'Жизнь приостановлена','cas-note'));
+   if(p.mode==='background'){
+    const at=Math.floor(p.lastPersonalUpdate),day=Math.floor(at/1440)+1,h=Math.floor(at%1440/60),m=at%60;
+    panel.append(el('p','Личное время: день '+day+', '+String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')));
+    if(p.mood)panel.append(el('p','Настроение: '+p.mood));
+    panel.append(el('p','Работа, потребности и действия на другом участке пока не моделируются.','cas-note'));
+   }
    if(p.mode!=='history'){
     section('Личность',p.traits.length?[p.traits.join(', ')]:[],'Нет записанных черт');
     if(p.likes.length)panel.append(el('p','Нравится: '+p.likes.join(', ')));

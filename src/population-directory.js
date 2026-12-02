@@ -6,7 +6,7 @@ import {traitLabels,interestLabels} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
 import {BIOGRAPHY_DEFINITIONS} from './life-biography.js';
 import {careerRankForContract} from './career-specializations.js';
-import {savedResidentActor} from './resident-registry.js';
+import {savedResidentActor,qualifiedOffsiteResidence} from './resident-registry.js';
 import {createPopulationMembership} from './resident-membership.js';
 import {savedPopulationMembership,restoreDormantKinship} from './resident-population.js';
 import {characterDirectory,restoreCharacterLibrary,restoreDeletedCharacters} from './character-library.js';
@@ -149,7 +149,9 @@ export function readPopulationProfile(root,id){
  }
  const relations=Object.freeze([...related].map(([who,row])=>Object.freeze({id:who,name:directory.get(who).displayName,status:directory.get(who).status,kinship:row.kinship??null,
    friendship:row.friendship??null,trust:row.trust??null,tension:row.tension??null})).sort((a,b)=>a.name.localeCompare(b.name,'ru')));
- return Object.freeze({entry,mode:entry.status==='resident'?'active':entry.status==='deleted'?'history':'suspended',
+ const background=entry.status==='neighbor'&&qualifiedOffsiteResidence(root,id);
+ return Object.freeze({entry,mode:entry.status==='resident'?'active':entry.status==='deleted'?'history':background?'background':'suspended',
+  ...(background?{lastPersonalUpdate:actor.minutes,mood:actor.mind?.mood?.label??null}:{}),
   traits:Object.freeze(traitLabels(personality)),likes:Object.freeze(interestLabels(personality,'likes')),dislikes:Object.freeze(interestLabels(personality,'dislikes')),
   aspiration:typeof goal==='string'&&Object.hasOwn(ASPIRATIONS,goal)?ASPIRATIONS[goal].title:null,career:rank?.title??null,
   biography,family,relations});
