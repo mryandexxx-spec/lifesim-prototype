@@ -174,8 +174,48 @@ async def main():
    async with page.expect_navigation(wait_until='domcontentloaded',timeout=90000):
     await page.locator('#reset-btn').tap()
    await ready(['alex','mira'],'reset',reset=True)
+   # Exercise the actual normal URL, not the isolated QA storage selector.
+   # The real Characters button must durably activate production storage,
+   # and subsequent ordinary reloads must keep the same resident identities.
+   prod=await browser.new_context(viewport={'width':320,'height':568},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+   try:
+    # A quiescent canonical source is deliberately independent of the QA
+    # context. This is the ordinary production route with no query flags.
+    await prod.add_init_script(script="const s="+json.dumps(seed)+";if(localStorage.getItem(s.key)===null)localStorage.setItem(s.key,s.raw);localStorage.setItem(s.tour,'done');")
+    live=await prod.new_page()
+    live.on('pageerror',lambda e:errors.append(str(e)))
+    live.on('dialog',lambda d:d.accept())
+    normal=url.split('?')[0];prod_key=key+'.population-v1'
+    await live.goto(normal,wait_until='domcontentloaded',timeout=60000)
+    await live.locator('#loading').wait_for(state='hidden',timeout=90000)
+    # Legacy normal loader resumes time. Pause via the existing control
+    # only if running (seed may already be paused).
+    paused=await live.locator('#pause-btn').get_attribute('aria-pressed')
+    if paused=='false': await live.locator('#pause-btn').tap()
+    await live.locator('#view-toggle').tap()
+    async with live.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+     await live.locator('#menu-cas-create-btn').tap()
+    await live.locator('#loading').wait_for(state='hidden',timeout=90000)
+    original,activated=await live.evaluate('keys=>keys.map(k=>localStorage.getItem(k))',[key,prod_key])
+    assert activated and json.loads(activated)['source']==original
+    assert await live.evaluate("()=>typeof window.__LifeSimMOBR4QA==='undefined'")
+    await live.locator('#view-toggle').tap()
+    await live.locator('#menu-cas-create-btn').tap()
+    await live.locator('#cas-registry-filter').select_option('resident')
+    assert await live.locator('.cas-registry-list .cas-list-row').count()==4
+    async with live.expect_navigation(wait_until='domcontentloaded',timeout=90000):
+     await live.locator('#cas-evict-'+cas[0]).tap()
+    await live.locator('#loading').wait_for(state='hidden',timeout=90000)
+    await live.locator('#view-toggle').tap()
+    await live.locator('#menu-cas-create-btn').tap()
+    await live.locator('#cas-registry-filter').select_option('unhoused')
+    assert await live.locator('.cas-registry-list [data-profile="'+cas[0]+'"]').count()==1
+    assert await live.evaluate('k=>localStorage.getItem(k)',key)==original
+    assert await live.evaluate('k=>localStorage.getItem(k)',bound) is None
+    await live.screenshot(path=str(out/'mob-production-waiting.png'))
+   finally: await prod.close()
    assert not errors,errors
-   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'familyGrouping':True,'registryProfile':True,'newGame':True,'cases':evidence}
+   result={'status':'PASS','engine':'webkit','physicalDevice':False,'sourceUnchanged':True,'lastResidentRefused':True,'nativeTickAndReload':True,'registryTouch':True,'paginatedSearch':True,'backupRestore':True,'firstAdmission':True,'formerDeletion':True,'familyGrouping':True,'registryProfile':True,'productionActivation':True,'newGame':True,'cases':evidence}
    (out/'mob-r4-result.json').write_text(json.dumps(result,indent=2))
    print('MOB_R4_PASS',flush=True)
   except Exception:

@@ -39,7 +39,7 @@ import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel} from './hud-panel.js';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
-import {openIndependentStorageSession} from './independent-migration-stage.js';
+import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
 import {mountCharacterCreation} from './cas-create-ui.js?v=iphone-recovery-8';
@@ -279,14 +279,19 @@ let billsNeedsPersistence=false;
 // If loading any existing save fails (including future/invalid population),
 // never let the fallback session overwrite the original on-device bytes.
 let saveStorageLocked=false;
-// R4 is an explicit isolated browser qualification, never a production
-// format switch. Existing v1 is read-only in this mode and remains intact.
-const mobR4QA=new URLSearchParams(location.search).get('mob')==='qa';
-const mobR4Key=SAVE_KEY+'.mob-r4-qa';
+// Production registry activation is a one-way durable selection of a
+// separate bound checkpoint. A missing key stays in the compatible v1
+// runtime until the player opens Characters and native preflight succeeds.
+const mobDiagnostic=new URLSearchParams(location.search).get('mob')==='qa';
+const registryReleaseKey=SAVE_KEY+'.population-v1';
+const legacyDiagnostic=new URLSearchParams(location.search).get('furniture')==='qa';
+let mobR4QA=mobDiagnostic;
+if(!mobDiagnostic){try{mobR4QA=localStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
+const mobR4Key=mobDiagnostic?SAVE_KEY+'.mob-r4-qa':registryReleaseKey;
 let independentStorageSession=null,mobStartupError=null,mobWriteLock=false;
 try {
   if(mobR4QA){
-    const opened=openIndependentStorageSession(localStorage,SAVE_KEY,mobR4Key);
+    const opened=openIndependentStorageSession(localStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic});
     if(opened.status!=='ready'){mobStartupError=opened.reason;throw new Error(opened.reason);}
     independentStorageSession=opened;game=opened.root;
   }else{
@@ -523,7 +528,13 @@ function lockIndependentStorage(){
 // A QA root cannot enter the v1 serializer even on an accidental old caller.
 function writeGameCandidate(next=game){
  if(!canWriteGameSave())return {ok:false,reason:'storage-locked'};
- if(!mobR4QA)return writeV1Save(localStorage,SAVE_KEY,next);
+ if(!mobR4QA){
+  // A tab opened before activation must never overwrite the source of a
+  // newer registry session. No destructive fallback on a stale tab.
+  try{if(localStorage.getItem(registryReleaseKey)!==null){saveStorageLocked=true;return {ok:false,reason:'registry-active-in-another-tab'};}}
+  catch{saveStorageLocked=true;return {ok:false,reason:'storage-locked'};}
+  return writeV1Save(localStorage,SAVE_KEY,next);
+ }
  if(!independentStorageSession||!isIndependentIntegratedHousehold(game))return {ok:false,reason:'storage-locked'};
  const result=next===game?independentStorageSession.write(game):independentStorageSession.writeSharedEdit(game,next);
  if(!result.ok&&!independentStorageSession.verify())lockIndependentStorage();
@@ -531,9 +542,10 @@ function writeGameCandidate(next=game){
 }
 function verifyIndependentStorage(){
  if(mobR4QA&&independentStorageSession&&!independentStorageSession.verify())lockIndependentStorage();
+ if(!mobR4QA){try{if(localStorage.getItem(registryReleaseKey)!==null)saveStorageLocked=true;}catch{saveStorageLocked=true;}}
 }
 window.addEventListener('storage',event=>{
- if(mobR4QA&&(event.key===null||event.key===SAVE_KEY||event.key===mobR4Key))verifyIndependentStorage();
+ if(event.key===null||event.key===SAVE_KEY||event.key===mobR4Key||event.key===registryReleaseKey)verifyIndependentStorage();
 });
 window.addEventListener('pageshow',verifyIndependentStorage);
 // An exclusive browser lock serializes cooperating QA tabs. Older v1 tabs
@@ -3212,7 +3224,7 @@ $('backup-export-btn').addEventListener('click',()=>{
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
   link.href=url;
-  link.download=(mobR4QA?'blins-lifesim-mob-r4-':'blins-lifesim-v1-')+new Date().toISOString().slice(0,10)+'.json';
+  link.download=(mobR4QA?'blins-lifesim-registry-':'blins-lifesim-v1-')+new Date().toISOString().slice(0,10)+'.json';
   document.body.append(link);
   link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -6084,8 +6096,45 @@ function boot() {
   };
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
-    trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent=mobR4QA?'Персонажи':'Семья · Персонажи';
+    trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent=mobR4QA||!legacyDiagnostic?'Персонажи':'Семья · Персонажи';
     $('menu-find-resident-btn').after(trigger);
+    // Keep the existing renderer and autosave path if a legacy save has an
+    // unsupported live intent. Opening the registry is the explicit point
+    // at which a safe preflight may activate it; never auto-cancel actions.
+    let activationPending=false,openLegacyOnce=false;
+    trigger.addEventListener('click',event=>{
+      if(mobR4QA||legacyDiagnostic)return;
+      if(openLegacyOnce){openLegacyOnce=false;return;}
+      if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)return;
+      event.stopImmediatePropagation();
+      if(activationPending)return;
+      activationPending=true;
+      const fallback=reason=>{
+        activationPending=false;openLegacyOnce=true;
+        toast(reason==='quota'?'Недостаточно места для реестра. Прежняя игра сохранена.':'Реестр пока недоступен для этого сохранения. Открыта прежняя библиотека. Заверши текущие действия и попробуй снова.');
+        trigger.click();
+      };
+      if(!navigator.locks?.request){fallback('lock-unavailable');return;}
+      navigator.locks.request('lifesim:'+registryReleaseKey,{mode:'exclusive',ifAvailable:true},lock=>{
+        if(!lock){fallback('lock-unavailable');return;}
+        try{
+          if(localStorage.getItem(registryReleaseKey)!==null){restoreReloadPending=true;location.reload();return new Promise(()=>{});}
+          // Validate the actual live state BEFORE replacing even a legacy
+          // autosave. The existing normal save boundary writes only the
+          // checked v1 state, and the original stays as the lineage.
+          const candidate=JSON.stringify(game);
+          const prepared=prepareIndependentCheckpointMigration(candidate);
+          if(!prepared.ok){fallback(prepared.reason);return;}
+          if(!save(true)){fallback('storage-failed');return;}
+          const opened=openIndependentStorageSession(localStorage,SAVE_KEY,registryReleaseKey,{allowPortableBackup:true});
+          if(opened.status!=='ready'){fallback(opened.reason);return;}
+          const result=opened.write();
+          if(!result.ok){fallback(result.reason);return;}
+          restoreReloadPending=true;location.reload();
+          return new Promise(()=>{}); // prevent another tab racing the reload
+        }catch{fallback('storage-failed');}
+      }).catch(()=>fallback('lock-unavailable'));
+    },true);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),
       directory:()=>characterDirectory(game),
@@ -6134,7 +6183,7 @@ function boot() {
       }
     });
   }
-  if(mobR4QA)window.__LifeSimMOBR4QA=Object.freeze({
+  if(mobDiagnostic)window.__LifeSimMOBR4QA=Object.freeze({
     status:()=>({ready:canWriteGameSave(),locked:saveStorageLocked,initial:independentStorageSession?.initial??null,
       residents:residentIdsForSimulation(game),selected:activeHudResident(),directory:createPopulationDirectory(game).list(),
       scene:residentSceneOccupants(game),minutes:game.minutes,paused:game.paused,
@@ -11758,7 +11807,7 @@ function boot() {
     bootReadyToSave=true;
     if(mobR4QA){
       if(!casReady||!independentStorageSession.verify()||!save(true)){
-        lockIndependentStorage();toast('MOB QA: запись не допущена, исходное сохранение не изменено');
+        lockIndependentStorage();toast('Реестр: запись не допущена, исходное сохранение не изменено');
       }
     }
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');

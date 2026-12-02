@@ -2027,3 +2027,26 @@ test('MOB registry waiting owners do not live, earn or move to invented homes wh
  assert.deepEqual(reload.root.lifeBiography.byResident[id],bio);
  assert.equal(createPopulationDirectory(reload.root).get(id).status,'resident');
 });
+
+test('MOB production portable backup restores a distinct device checkpoint without overwriting local v1, or losing current data on quota',()=>{
+ const {raw,id}=canonicalCheckpointFixture();
+ const firstData=new Map([['v1',raw]]),firstStorage={getItem:k=>firstData.get(k)??null,setItem:(k,v)=>firstData.set(k,v)};
+ const first=openIndependentStorageSession(firstStorage,'v1','production',{allowPortableBackup:true});
+ assert.equal(first.status,'ready',first.reason);assert.ok(first.write().ok);
+ assert.ok(first.residence({type:'move-out',id,confirmed:true}).ok);
+ const exported=first.exportBound();assert.ok(exported.ok);
+ const other=JSON.stringify(loadHousehold(clone(newHousehold()))),data=new Map([['v1',other]]);let quota=false;
+ assert.notEqual(other,raw);
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>{if(quota)throw Object.assign(new Error('quota'),{name:'QuotaExceededError'});data.set(k,v)}};
+ const session=openIndependentStorageSession(storage,'v1','production',{allowPortableBackup:true});assert.equal(session.status,'ready',session.reason);assert.ok(session.write().ok);
+ const before=data.get('production'),root=session.root;
+ const preview=session.previewBound(exported.text);assert.ok(preview.ok,preview.reason);assert.equal(data.get('production'),before);
+ quota=true;assert.equal(session.restoreBound(preview).reason,'quota');assert.equal(session.root,root);assert.equal(data.get('production'),before);
+ quota=false;assert.ok(session.restoreBound(preview).ok);assert.equal(data.get('v1'),other);
+ assert.deepEqual(snapshotIndependentHousehold(session.root),snapshotIndependentHousehold(first.root));
+ assert.equal(createPopulationDirectory(session.root).get(id).status,'unhoused');
+ const restored=openIndependentStorageSession(storage,'v1','production',{allowPortableBackup:true});
+ assert.equal(restored.status,'ready',restored.reason);assert.deepEqual(snapshotIndependentHousehold(restored.root),snapshotIndependentHousehold(first.root));
+ const v1=session.previewBound(raw);assert.ok(v1.ok,v1.reason);assert.ok(session.restoreBound(v1).ok);assert.equal(data.get('v1'),other);
+ const broken=JSON.parse(exported.text);broken.source='{}';assert.equal(session.previewBound(JSON.stringify(broken)).reason,'invalid-backup-source');
+});

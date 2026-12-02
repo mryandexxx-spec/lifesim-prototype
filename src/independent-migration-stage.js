@@ -853,7 +853,7 @@ function decodeBoundSave(bytes){
   return x;
  }catch{return null;}
 }
-export function openIndependentStorageSession(storage,sourceKey,key){
+export function openIndependentStorageSession(storage,sourceKey,key,{allowPortableBackup=false}={}){
  if(!validKeys(sourceKey,key))return {status:'locked',reason:'invalid-keys'};
  try{
   const source=storage.getItem(sourceKey);
@@ -976,12 +976,25 @@ export function openIndependentStorageSession(storage,sourceKey,key){
    previewBound(text){
     if(!verify()||previous===null)return fail('stale-bound-save');
     const bound=decodeBoundSave(text);
-    if(!bound||bound.source!==source)return fail('bound-source-mismatch');
-    const checked=restoreIndependentCheckpointBytes(bound.checkpoint);
-    if(!checked.ok)return checked;
-    const candidate=checked.root;
+    let candidate,checkpoint;
+    if(bound){
+     if(!allowPortableBackup&&bound.source!==source)return fail('bound-source-mismatch');
+     // A portable backup has a distinct original lineage, not permission
+     // to replace this device's preserved source. Validate both and bind
+     // only its canonical checkpoint on explicit restore confirmation.
+     try{if(!inspectV1Save(JSON.parse(bound.source)).ok)return fail('invalid-backup-source');}
+     catch{return fail('invalid-backup-source');}
+     const checked=restoreIndependentCheckpointBytes(bound.checkpoint);
+     if(!checked.ok)return checked;
+     candidate=checked.root;checkpoint=bound.checkpoint;
+    }else{
+     if(!allowPortableBackup)return fail('bound-source-mismatch');
+     const migrated=prepareIndependentCheckpointMigration(text);
+     if(!migrated.ok)return migrated;
+     candidate=migrated.root;checkpoint=migrated.proposal.bytes;
+    }
     const roundtrip=prepareIndependentCheckpointWrite(candidate);
-    if(!roundtrip.ok||!equal(JSON.parse(roundtrip.bytes),JSON.parse(bound.checkpoint)))return fail('checkpoint-backup-lossy');
+    if(!roundtrip.ok||!equal(JSON.parse(roundtrip.bytes),JSON.parse(checkpoint)))return fail('checkpoint-backup-lossy');
     const summary=Object.freeze({residents:createPopulationDirectory(candidate).getDwellingResidents(candidate.activeDwellingId).length,minutes:candidate.minutes,
      credits:candidate.shop?.credits??null,items:candidate.world?.furniture?.instances?.length??null,queued:Object.values(candidate.actionQueues.byResident).reduce((n,v)=>n+v.length,0)});
     const preview=Object.freeze({ok:true,summary});backupPreviews.set(preview,candidate);return preview;
