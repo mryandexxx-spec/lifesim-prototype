@@ -7,12 +7,13 @@ import {a5WorldMotion,createA5DryTravel,a5TravelPlaybackRate,A5_WALK_REFERENCE_M
 import {createA5SleepEyes} from '../src/a5-world-special-motion.mjs';
 import {a5BedSleepWeight,createA5BedSleep} from '../src/a5-bed-sleep.mjs';
 import {a5BedTransitionLift,createA5BedTransitionCore} from '../src/a5-bed-transition-core.mjs';
-import {casQuiltGeometry} from '../src/meshy-furniture-visual.js';
-import {bedTransitionPose} from '../src/bed-transition.js';
-import {furniturePose} from '../src/furniture-transform.js';
+import {casQuiltGeometry,casQuiltShouldSample,CAS_QUILT_HOLD_INTERVAL_MS} from '../src/meshy-furniture-visual.js';
+import {bedTransitionPose,BED_ENTER_SECONDS} from '../src/bed-transition.js';
+import {BED_SLOTS} from '../src/bed-layout.js';
+import {furniturePose,furniturePoint} from '../src/furniture-transform.js';
 import * as pc from 'playcanvas';
 import {createHash} from 'node:crypto';
-import {extraRouteTravelBudget} from '../src/resident-activity-runtime.js';
+import {extraRouteTravelBudget,residentCollisionFree,residentSegmentClear} from '../src/resident-activity-runtime.js';
 import {gardenMotionFrame} from '../src/outdoor-character-motion.js';
 import {GARDEN_ACTIONS} from '../src/gardening.js';
 import {getActor} from '../src/household.js';
@@ -247,4 +248,46 @@ test('CAS baked transition support samples use bounded convex lattice interpolat
  assert.ok(bones.slice(1).some((b,i)=>b.getLocalRotation().toArray().some((v,j)=>Math.abs(v-first[i+1][j])>1e-5)));
  assert.equal(controller.apply(bedTransitionPose({slot:'left',progress:1}),1,true),null);
  assert.ok(read('scripts/stage-cas-runtime.py').includes("import {weights as bodyWeights} from './editor-configure-avatar.mjs'"));
+});
+
+
+test('CAS fully recumbent sleeper no longer blocks its side approach; walking, entering and wake still do',()=>{
+ const r=withPopulation(),a=getActor(r,'resident_3'),b='resident_4';
+ const goal=furniturePoint(r.world,'bed',BED_SLOTS.left.approach,'home-bed-1');
+ assert.ok(goal);
+ // Controlled geometry: other residents stand at their own qualified positions.
+ for(const id of ['alex','mira']){const p=getActor(r,id).position;assert.ok(Math.hypot(p.x-goal.x,p.z-goal.z)>.6);}
+ a.position={...goal};
+ a.action={id:'bed',phase:'walking',elapsed:0,targetInstanceId:'home-bed-1',bedSlot:'left'};
+ assert.equal(residentCollisionFree(r,b,goal),false);
+ a.action.phase='using';a.action.elapsed=BED_ENTER_SECONDS-.01;
+ assert.equal(residentCollisionFree(r,b,goal),false);
+ a.action.elapsed=BED_ENTER_SECONDS;
+ assert.equal(residentCollisionFree(r,b,goal),true);
+ assert.equal(residentSegmentClear(r,b,goal,goal),true);
+ a.action=null;
+ assert.equal(residentCollisionFree(r,b,goal),false);
+});
+test('CAS quilt skips duplicate native samples, bounds held mesh work and resamples on pause, exit and owner change',()=>{
+ const next={id:'resident_3',progress:1,exiting:false,paused:false,sleepSeconds:0,now:0};
+ assert.equal(casQuiltShouldSample(null,next),true);
+ let previous=next,count=1;
+ for(let now=10;now<=1000;now+=10){
+  const n={...next,now,sleepSeconds:Math.floor(now/100)*.3};
+  if(casQuiltShouldSample(previous,n)){previous=n;count++;}
+ }
+ assert.equal(count,1+1000/CAS_QUILT_HOLD_INTERVAL_MS);
+ assert.equal(casQuiltShouldSample(previous,{...previous,now:2000}),false);
+ for(const changed of [{paused:true},{exiting:true,progress:.9},{id:'resident_4'},{sleepSeconds:0}]){
+  assert.equal(casQuiltShouldSample(previous,{...previous,...changed,now:1001}),true);
+ }
+});
+test('CAS sleep eyelids do not dirty unchanged morph weights every frame',()=>{
+ let writes=0,weight=.35;
+ const m={morph:{targets:[{name:'blink'}]},getWeight:()=>weight,setWeight:(_,v)=>{weight=v;writes++;}};
+ const eyes=createA5SleepEyes([m]);
+ for(let i=0;i<120;i++)assert.equal(eyes.sample(true).closed,true);
+ assert.equal(writes,1);
+ weight=.2;eyes.sample(true);assert.equal(writes,2);
+ eyes.sample(false);assert.equal(writes,3);assert.equal(weight,.35);
 });
