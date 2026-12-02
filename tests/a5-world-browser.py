@@ -288,13 +288,8 @@ async def main():
     await page.screenshot(path=str(out/'world-motion-pair.png'));await ctx.close()
     # R4: both incorporated Mixamo upper trajectories on exact released bodies.
     # Full-body locomotion/turn candidates remain excluded; original dance support stays active.
-    for sex,content,clip,axes,outfit in [('female','music.calm','Mixamo_Dancing_Upper',[.5,-.4,.35],'female_sportsuit01'),('male','music.rhythmic','Mixamo_Silly_Dancing_Upper',[0,0,0],'male_worksuit01')]:
-     native=json.loads(json.dumps(m['standing']));id=m['dancer'] if sex=='female' else m['speaker']
-     action=json.loads(json.dumps(native['population']['residentsById'][m['dancer']]['actor']['action']))
-     for other in seed['ids'][:2]:
-      native['population']['residentsById'][other]['actor']['action']=None;native['actionQueues']['byResident'][other]=[]
-     resident=native['population']['residentsById'][id];resident['appearance']['base'].update({'sex':sex,'axes':axes,'outfitId':outfit})
-     action['contentId']=content;action['elapsed']=.1;resident['actor']['action']=action;resident['actor']['position']={k:action['musicSpot'][k] for k in ['x','z']}
+    for case in m['danceR4']:
+     sex,id,clip,native=case['sex'],case['id'],case['clip'],case['root']
      ctx,page=await fresh(native);await rows(page,2)
      await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.dance?.clip===x.clip&&r.dance.qualified&&r.dance.bones===56)",arg={'id':id,'clip':clip},timeout=30000)
      await page.evaluate("(id)=>__A5World.focusResident(id)",id)
@@ -312,6 +307,9 @@ async def main():
      assert frozen['trace']['rig']['feet']==same['trace']['rig']['feet'],('R4 support drift',sex)
      await page.screenshot(path=str(out/('mixamo-dance-'+sex+'.png')))
      print('CAS_MIXAMO_DANCE '+json.dumps({'sex':sex,'id':id,'clip':clip,'dance':same['row']['dance'],'pausedPoseStable':True,'feetStable':True}),flush=True)
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(id)=>!__A5World.snapshot().population.residentsById[id].actor.action&&__A5World.stats().find(r=>r.id===id).dance===null",arg=id,timeout=30000)
+     print('CAS_MIXAMO_DANCE_COMPLETED '+sex,flush=True)
      await ctx.close()
     # Native listening queue, actual authored standing gesture and paused stability.
     ctx,page=await fresh(m['listening']);await rows(page,2)
