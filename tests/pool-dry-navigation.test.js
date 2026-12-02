@@ -90,3 +90,19 @@ test('pool: bounded occupied-exit wait selects a different safe recovery shore',
   assert.deepEqual(actor.position,shore);
   assert.ok(residentCollisionFree(root,id,actor.position));
 });
+
+test('pool: fully completed swim keeps normal settlement on occupied-ladder recovery, but cancelled swim does not',()=>{
+  for(const cancel of [false,true]){
+    const {root,actor,pool,landing}=fixture();
+    enter(root,actor,id,pool);
+    advancePoolSwim(root,id,45);
+    assert.equal(actor.action?.stage,'exiting');
+    if(cancel)requestPoolExit(root,id,'player');
+    root.position={...landing};
+    for(let n=0;n<100&&actor.action;n++)advancePoolSwim(root,id,1);
+    assert.equal(actor.action,null,'safe dry exit is bounded');
+    assert.ok(residentCollisionFree(root,id,actor.position));
+    assert.ok(isWalkable(actor.position.x,actor.position.z,root.world));
+    assert.equal(actor.event,cancel?'Безопасно покинул бассейн':'Завершил плавание');
+  }
+});
