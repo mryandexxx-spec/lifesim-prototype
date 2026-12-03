@@ -139,7 +139,7 @@ async def delay_native_fetch(page,target):
   state=await page.evaluate("()=>studioEvidence.state()")
   assert state['busy'] and state['preview']['pending'] and not state['preview']['staged']['ready'],state
  except BaseException:
-  release.set();await page.unroute('**/a5-preview/**',handler);raise
+  release.set();await page.unroute_all(behavior='wait');raise
  return release,handler,state
 async def cancel_inflight(page,target):
  release,handler,held=await delay_native_fetch(page,target)
@@ -150,8 +150,11 @@ async def cancel_inflight(page,target):
   assert len(cancelled['rows'])==1 and cancelled['bones']==104 and cancelled['preview']['cancelledLoads']==1,cancelled
   assert not cancelled['preview']['pending'] and not cancelled['preview']['retry'],cancelled
  finally:
-  release.set();await page.unroute('**/a5-preview/**',handler)
- await page.evaluate("()=>studioEvidence.drain()")
+  # Release every held request before waiting for native build work. Keep
+  # interception installed until it finishes, then wait for route handlers.
+  release.set()
+  try:await asyncio.wait_for(page.evaluate("()=>studioEvidence.drain()"),timeout=120)
+  finally:await page.unroute_all(behavior='wait')
  after=await page.evaluate("()=>studioEvidence.state()")
  assert after['id']==held['id'] and after['appearance']==held['appearance'] and len(after['rows'])==1 and after['bones']==104,after
  print('STUDIO_CANCEL_INFLIGHT',held['preview']['pending'],after['id'],flush=True)
@@ -202,8 +205,9 @@ async def reduced_and_close_probe(browser):
    closing=await page.evaluate("()=>studioEvidence.state()")
    assert closing['closed'] and closing['deviceAlive'] and len(closing['rows'])==0,closing
   finally:
-   release.set();await page.unroute('**/a5-preview/**',handler)
-  cleanup=await page.evaluate("()=>studioEvidence.dispose()")
+   release.set()
+   try:cleanup=await asyncio.wait_for(page.evaluate("()=>studioEvidence.dispose()"),timeout=120)
+   finally:await page.unroute_all(behavior='wait')
   assert cleanup=={'rows':0,'bones':0} and not await page.evaluate("()=>studioEvidence.state().deviceAlive"),cleanup
   assert not errors and not http,(errors,http)
   print('STUDIO_CLOSE_INFLIGHT_REDUCED',cleanup,flush=True)
