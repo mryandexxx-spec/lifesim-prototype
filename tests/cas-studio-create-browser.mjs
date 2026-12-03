@@ -19,12 +19,14 @@ await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
 await ctx.addInitScript(s=>{
  if(!localStorage.getItem(s.key))localStorage.setItem(s.key,s.raw);
  localStorage.setItem(s.tour,'done');
- const set=Storage.prototype.setItem;
+ const set=Storage.prototype.setItem,get=Storage.prototype.getItem;
+ window.__studioDenyReadback=false;window.__studioReadbackArmed=false;window.__studioDeniedReads=0;
+ Storage.prototype.getItem=function(key){if(key===s.key+'.mob-r4-qa'&&this===localStorage&&window.__studioDenyReadback&&window.__studioReadbackArmed){window.__studioDeniedReads++;throw Error('QA readback unavailable')}return get.call(this,key)};
  window.__studioQuota=false;window.__studioAfterWrite=false;window.__studioCleanupFault=false;window.__studioCleanupThrows=0;window.__studioWrites=0;window.__studioAttempts=0;
  Storage.prototype.setItem=function(key,value){
   if(key===s.key+'.mob-r4-qa'&&this===localStorage){
    if(window.__studioQuota){window.__studioAttempts++;throw new DOMException('QA quota rejection','QuotaExceededError')}
-   const result=set.call(this,key,value);window.__studioWrites++;if(window.__studioAfterWrite)throw Error('QA post-write wrapper');return result;
+   const result=set.call(this,key,value);window.__studioWrites++;if(window.__studioDenyReadback)window.__studioReadbackArmed=true;if(window.__studioAfterWrite)throw Error('QA post-write wrapper');return result;
   }
   return set.call(this,key,value);
  };
@@ -189,6 +191,34 @@ try{
  assert.equal(newIds.length,1);assert.equal(recoveredLib.profilesById[newIds[0]].identity.firstName,'Неопределённая запись');
  assert.deepEqual((await status()).residents,residents);assert.equal((await saved())[seed.key],uncertainBefore[seed.key]);
  console.log('STUDIO_R2_01_02_UNCERTAIN_PASS',engine,JSON.stringify({locked:true,noRetry:true,terminalCleanup:true,oldDocumentWrites:0,durableProfiles:1}));
+ // Readback denied after an actual successful storage mutation. WORLD owns
+ // the fence; this test proves the native consumer handles that result.
+ await registry();await tap('cas-new');await ready();
+ await page.locator('#studio-first-name').fill('Нет подтверждения');
+ await tap('studio-creator-next');await tap('studio-creator-next');
+ await page.locator('[data-trait="temperament.calm"]').tap();
+ await page.locator('[data-trait="habits.neat"]').tap();
+ await select('studio-aspiration','career');await tap('studio-creator-next');
+ const deniedBefore=await saved(),deniedLibrary=await profile(),deniedWrites=await page.evaluate(()=>__studioWrites);
+ await page.evaluate(()=>{window.__studioDenyReadback=true});
+ await tap('studio-creator-next');
+ await page.waitForFunction(()=>document.getElementById('studio-creator-hint')?.textContent.includes('Результат сохранения не подтверждён'),{},{timeout:30000});
+ assert.ok(await page.evaluate(()=>__studioDeniedReads>0),'actual canonical readback was denied');
+ await page.evaluate(()=>{window.__studioDenyReadback=false});
+ const deniedAfter=await saved();assert.notEqual(deniedAfter[seed.key+'.mob-r4-qa'],deniedBefore[seed.key+'.mob-r4-qa']);
+ assert.equal(deniedAfter[seed.key],deniedBefore[seed.key]);assert.deepEqual(await profile(),deniedLibrary);
+ assert.equal(await page.evaluate(()=>__studioWrites),deniedWrites+1);
+ assert.equal((await status()).locked,true);assert.equal(await page.locator('#studio-creator-next').isDisabled(),true);
+ assert.equal(await page.evaluate(()=>__LifeSimMOBR4QA.save()),false);assert.deepEqual(await saved(),deniedAfter);
+ await page.evaluate(()=>window.addEventListener('pagehide',()=>sessionStorage.setItem('studio-denied-exit-writes',String(__studioWrites)),{once:true}));
+ await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),tap('studio-native-reload')]);
+ await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+ await page.waitForFunction(()=>__LifeSimMOBR4QA.status().ready,{},{timeout:60000});
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('studio-denied-exit-writes')),String(deniedWrites+1));
+ const deniedRecovered=await profile(),deniedIds=Object.keys(deniedRecovered.profilesById).filter(x=>!Object.hasOwn(deniedLibrary.profilesById,x));
+ assert.equal(deniedIds.length,1);assert.equal(deniedRecovered.profilesById[deniedIds[0]].identity.firstName,'Нет подтверждения');
+ assert.deepEqual((await status()).residents,residents);assert.equal((await saved())[seed.key],deniedBefore[seed.key]);
+ console.log('STUDIO_R2_02_READBACK_DENIED_PASS',engine,JSON.stringify({locked:true,noRetry:true,oldDocumentWrites:0,durableProfiles:1}));
  assert.deepEqual(errors,[]);assert.deepEqual(http,[]);Object.assign(report,{pass:true,id,verified,quota:true,oneWrite:true,portraitReload:true,residents});
  console.log('STUDIO_F3_CREATION_PASS',engine,JSON.stringify(report));
  assert.equal(editEvidence.length,16);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;

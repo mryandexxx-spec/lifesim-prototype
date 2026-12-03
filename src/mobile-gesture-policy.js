@@ -70,9 +70,60 @@ export function installWorldClickOwnership(root,canvas){
   };
 }
 
+/** Presentation only: a short pulse from the native primary pointer gesture.
+ * Never changes the button hit rectangle, command routing, focus or game state.
+ * Keep scene anchors, scrims, disabled controls and reduced-motion users out.
+ */
+export function installButtonPressFeedback(root){
+  const host=root?.ownerDocument?.defaultView;
+  if(!host||!root.addEventListener)return ()=>{};
+  let active=null;
+  const clear=()=>{const previous=active;active=null;previous?.animation.cancel();};
+  const pulse=(event,pointerId)=>{
+    if(!event.isTrusted||host.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+    const button=event.target?.closest?.('button');
+    if(!button||!root.contains(button)||button.disabled||
+      button.getAttribute('aria-disabled')==='true'||
+      button.matches('.hotspot,.cas-scene-tag,[class*="shade"],[class*="backdrop"]'))return;
+    const icon=button.querySelector('.r91-mode-icon');
+    const target=icon||button;
+    if(typeof target.animate!=='function')return;
+    clear();
+    // Only decorative rail glyphs scale; other controls use a brightness pulse.
+    // No fill mode: a completed or cancelled animation restores the native style.
+    const pressed=icon?{scale:'.84',filter:'brightness(.82)'}:{filter:'brightness(.82)'};
+    const normal=icon?{scale:'1',filter:'brightness(1)'}:{filter:'brightness(1)'};
+    const animation=target.animate([pressed,{...pressed,offset:.26},normal],
+      {duration:185,easing:'ease-out'});
+    animation.id='lifesim-ui-press';
+    active={animation,pointerId};
+    animation.onfinish=()=>{if(active?.animation===animation)active=null;};
+  };
+  const down=e=>{if(e.isPrimary!==false&&(e.pointerType==='touch'||e.button===0))pulse(e,e.pointerId);};
+  const cancel=e=>{if(active?.pointerId===e.pointerId)clear();};
+  const keyboard=e=>{if(e.detail===0&&!e.pointerType)pulse(e,null);};
+  const visibility=()=>{if(root.ownerDocument.hidden)clear();};
+  const blur=e=>{if(e.target===host)clear();};
+  const opts={capture:true,passive:true};
+  root.addEventListener('pointerdown',down,opts);
+  root.addEventListener('click',keyboard,opts);
+  host.addEventListener('pointercancel',cancel,opts);
+  host.addEventListener('blur',blur,opts);
+  root.ownerDocument.addEventListener('visibilitychange',visibility);
+  return ()=>{
+    clear();
+    root.removeEventListener('pointerdown',down,opts);
+    root.removeEventListener('click',keyboard,opts);
+    host.removeEventListener('pointercancel',cancel,opts);
+    host.removeEventListener('blur',blur,opts);
+    root.ownerDocument.removeEventListener('visibilitychange',visibility);
+  };
+}
+
 export function installMobileGesturePolicy(root,canvas) {
   if(!root?.addEventListener)return ()=>{};
   const uninstallOwnership=installWorldClickOwnership(root,canvas);
+  const uninstallPress=installButtonPressFeedback(root);
   const guard=event=>{preventNativeGameGesture(event);};
   const listenerOptions={capture:true};
   const guardedEvents=['contextmenu','selectstart','dragstart'];
@@ -86,7 +137,7 @@ export function installMobileGesturePolicy(root,canvas) {
   const pinchOptions={passive:false};
   pinchEvents.forEach(type=>canvas?.addEventListener?.(type,suppressCanvasPinch,pinchOptions));
   return ()=>{
-    uninstallOwnership();
+    uninstallOwnership();uninstallPress();
     guardedEvents.forEach(type=>root.removeEventListener(type,guard,listenerOptions));
     pinchEvents.forEach(type=>canvas?.removeEventListener?.(type,suppressCanvasPinch,pinchOptions));
   };
