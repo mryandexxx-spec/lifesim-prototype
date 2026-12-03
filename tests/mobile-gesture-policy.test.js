@@ -152,3 +152,12 @@ test('button feedback is presentation-only, trusted, cancelable and respects red
   doc.hidden=true;doc.dispatch('visibilitychange',{});assert.equal(cancels,2);
   dispose();assert.deepEqual(root.keys(),[]);assert.deepEqual(host.keys(),[]);assert.deepEqual(doc.keys(),[]);
 });
+
+test('native game installs one mobile gesture/press owner and versions the dependency',()=>{
+  const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  assert.match(game,/import \{installMobileGesturePolicy\} from '\.\/mobile-gesture-policy\.js\?v=ux3-06-press1'/);
+  assert.equal((game.match(/installMobileGesturePolicy\(document\.querySelector\('\.app-shell'\),canvas\)/g)||[]).length,1);
+  assert.match(html,/src\/game\.js\?v=[^"]*ui-press1"/);
+  assert.doesNotMatch(game,/installButtonPressFeedback\(/,'the game must not install a second press owner');
+});
