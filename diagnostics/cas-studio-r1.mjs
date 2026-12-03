@@ -22,7 +22,28 @@ function initial(sex){
  r=choice(r,'skin','reference_skin');r=choice(r,'iris','reference_iris',sex==='female'?'blue':'green');for(const s of ['headwear','beard','moustache','stubble'])r=choice(r,s,null);
  return r;
 }
-const sexParam=new URL(location.href).searchParams.get('sex');
+const params=new URL(location.href).searchParams;
+const sexParam=params.get('sex');
+// Diagnostic comparator retains the exact R2.5 rendering policy. Both modes
+// use the same verified immutable asset/IndexedDB cache and actual recipes.
+const optimizedLoad=params.get('cas-load')!=='baseline';
+let loadReceipt=null,noOpSelections=0;
+function beginLoadReceipt(){
+ loadReceipt={policy:optimizedLoad?'optimized':'baseline',startMs:performance.now(),pendingFrames:0,firstRenderedMs:null,network:new Set(),cached:new Set(),otherSex:new Set()};
+}
+function onAssetProgress(e){
+ const d=e.detail;if(!loadReceipt||!d?.key)return;
+ const key=String(d.key);
+ if(d.source==='network')loadReceipt.network.add(key);
+ if(d.source==='cache'&&d.state==='cached')loadReceipt.cached.add(key);
+ const sex=key.match(/(?:^|\/)(female|male)(?=[_-])/i)?.[1];
+ if(sex&&sex!==requested?.base?.sex)loadReceipt.otherSex.add(key);
+}
+window.addEventListener('cas-world-asset-progress',onAssetProgress);
+function loadingEvidence(){
+ if(!loadReceipt)return null;
+ return {policy:loadReceipt.policy,readyMs,pendingFrames:loadReceipt.pendingFrames,firstRenderedMs:loadReceipt.firstRenderedMs,network:[...loadReceipt.network],cached:[...loadReceipt.cached],otherSex:[...loadReceipt.otherSex],noOpSelections};
+}
 let draft={firstName:'',lastName:'',appearance:initial(sexParam==='male'?'male':'female'),traits:['temperament.calm','habits.neat'],likes:[],dislikes:[],aspiration:'career'};
 let chapter=1,category=3,history=[],busy=true,closed=false,failed=false,revision=0,avatar=null,app=null,world=null,camera=null,backdrop=null,lastBounds=null,loadStart=0,readyMs=null,requested=null;
 let yaw=15,zoom=1,focus='body',frameTimes=[],readyFrame=0,viewRevision=0,renderedView=null,renderedFrames=0;
@@ -41,7 +62,14 @@ function makeScene(){
  function light(name,color,intensity,euler,shadow=false){const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(...color),intensity,castShadows:shadow,shadowType:pc.SHADOW_PCF5_32F,shadowResolution:1024,shadowDistance:8,shadowBias:.035,normalOffsetBias:.018});e.setEulerAngles(...euler);app.root.addChild(e)}
  // Directional lights emit along local -Y; 0 degrees is vertical.
  light('Soft overhead daylight',[1,.97,.93],1.12,[32,-35,0],true);light('Broad neutral fill',[.95,.98,1],.54,[65,46,0]);light('Gentle rim',[1,.98,.93],.44,[55,155,0]);
- app.on('postrender',()=>{renderedFrames++;if(camera&&lastBounds)renderedView=cameraReceipt()});
+ app.on('postrender',()=>{
+  renderedFrames++;
+  if(loadReceipt){
+   if(busy)loadReceipt.pendingFrames++;
+   else if(lastBounds&&loadReceipt.firstRenderedMs===null)loadReceipt.firstRenderedMs=Math.round(performance.now()-loadReceipt.startMs);
+  }
+  if(camera&&lastBounds)renderedView=cameraReceipt();
+ });
 }
 function modelBounds(){
  if(!avatar)return null;
@@ -68,6 +96,7 @@ function frameCamera(){
  distance/=zoom;camera.setPosition(target[0]+s*distance,target[1],target[2]+c*distance);camera.lookAt(...target);
  backdrop?.setEulerAngles(0,yaw,0);
  viewRevision++;
+ if(optimizedLoad&&busy&&app)app.renderNextFrame=true;
  $('zoom').setAttribute('aria-pressed',String(focus==='face'));
  $('front').setAttribute('aria-pressed',String(Math.abs(((yaw%360)+360)%360)<1));$('back').setAttribute('aria-pressed',String(Math.abs(((yaw%360)+360)%360-180)<1));
 }
@@ -105,7 +134,12 @@ function applyRecipe(recipe){
  try{recipe=restoreRecipe(recipe);if(!qualifiedRuntimeAppearance(recipe)||project(recipe,{mode:'lab'}).issues.length)throw Error('Недоступная комбинация')}catch(e){setStatus(e.message);return false}
  // R1 deliberately removes the old rig before a new asynchronous build. No two rigs
  // are retained. The final editor will qualify an atomic old-to-new swap separately.
- disposeAvatar();id='studio-'+(++revision);requested=recipe;draft.appearance=copy(recipe);avatar=new pc.Entity(id);fallbackSlots=mountFallbackSlots(avatar);app.root.addChild(avatar);avatar.setPosition(0,0,0);busy=true;failed=false;readyMs=null;readyFrame=0;frameTimes=[];loadStart=performance.now();$('retry').hidden=true;setStatus('Готовим персонажа…');render();return true;
+ disposeAvatar();id='studio-'+(++revision);requested=recipe;draft.appearance=copy(recipe);avatar=new pc.Entity(id);fallbackSlots=mountFallbackSlots(avatar);app.root.addChild(avatar);avatar.setPosition(0,0,0);busy=true;failed=false;readyMs=null;readyFrame=0;frameTimes=[];loadStart=performance.now();beginLoadReceipt();
+ // Do not continuously render an empty dressing room while native assets
+ // download/decode/build. Keep the engine update loop and worker alive.
+ // A first frame and deliberate camera/resize changes still render on demand.
+ if(optimizedLoad){app.autoRender=false;app.renderNextFrame=true;}
+ $('retry').hidden=true;setStatus('Готовим персонажа…');render();return true;
 }
 function frame(dt){
  if(closed||!world||!avatar)return;
@@ -118,16 +152,21 @@ function frame(dt){
  if(nativeReady&&!row.fallback&&slotsHidden){
   updateContactShadows();
   if(readyFrame++<5||!lastBounds){const b=modelBounds();if(b){lastBounds=b;frameCamera()}}
-  if(lastBounds&&busy){busy=false;failed=false;readyMs=Math.round(performance.now()-loadStart);setStatus('');render()}
+  if(lastBounds&&busy){busy=false;failed=false;readyMs=Math.round(performance.now()-loadStart);if(optimizedLoad){app.autoRender=true;app.renderNextFrame=true;}setStatus('');render()}
   if(lastBounds&&frameTimes.length<240)frameTimes.push(dt*1000);
  }
  if(!failed&&(row?.status==='error'||row?.status==='failed'||row?.error||performance.now()-loadStart>150000&&busy||nativeReadyAt&&performance.now()-nativeReadyAt>5000&&busy)){
   const reason=row?.error||(nativeReady?'Несогласованный fallback или границы модели':'Проверьте загрузку');
-  failed=true;busy=false;setStatus('Не удалось собрать модель. '+String(reason).slice(0,120));$('retry').hidden=false;console.warn('STUDIO_HOST_CONTRACT',JSON.stringify({reason,nativeReady,reportedFallback:row?.fallback,slots:fallbackState(),bounds:lastBounds,renderComponents:avatar.findComponents('render').length,modelComponents:avatar.findComponents('model').length}));render();
+  failed=true;busy=false;if(optimizedLoad){app.autoRender=true;app.renderNextFrame=true;}setStatus('Не удалось собрать модель. '+String(reason).slice(0,120));$('retry').hidden=false;console.warn('STUDIO_HOST_CONTRACT',JSON.stringify({reason,nativeReady,reportedFallback:row?.fallback,slots:fallbackState(),bounds:lastBounds,renderComponents:avatar.findComponents('render').length,modelComponents:avatar.findComponents('model').length}));render();
  }
 }
 function remember(){history.push(copy(draft));if(history.length>30)history.shift()}
-function changeRecipe(recipe){if(busy||failed||closed)return;const old=copy(draft);if(applyRecipe(recipe)){history.push(old);if(history.length>30)history.shift();render()}}
+function changeRecipe(recipe){
+ if(busy||failed||closed)return;
+ // Canonical equality avoids rebuilding the rig for a selected outfit/color.
+ if(optimizedLoad){try{if(JSON.stringify(restoreRecipe(recipe))===JSON.stringify(draft.appearance)){noOpSelections++;return}}catch{}}
+ const old=copy(draft);if(applyRecipe(recipe)){history.push(old);if(history.length>30)history.shift();render()}
+}
 function editSlot(slot,model,color='original'){try{changeRecipe(choice(draft.appearance,slot,model,color))}catch(e){setStatus(e.message)}}
 function changeHair(h){let r=copy(draft.appearance);r.slots.hair={model:h,color:r.slots.hair.color};r.slots.brows={model:h==='short02'?'eyebrow001':'eyebrow005',color:r.slots.brows.color};r.slots.lashes={model:h==='short02'?'eyelashes01':'eyelashes02',color:'original'};changeRecipe(r)}
 function btn(label,fn,cls='choice',active=false){const b=make('button',label,cls);b.type='button';b.setAttribute('aria-pressed',String(active));b.addEventListener('click',fn);return b}
@@ -167,7 +206,7 @@ $('close').addEventListener('click',()=>{if(!closed)$('confirm').showModal()});
 $('stay').addEventListener('click',()=>$('confirm').close());
 function dispose(){
  if(closed)return;
- closed=true;resize?.disconnect();disposeAvatar();
+ closed=true;window.removeEventListener('cas-world-asset-progress',onAssetProgress);resize?.disconnect();disposeAvatar();
  const receipt={rows:world?.stats().length??0,bones:world?.distinctBones()??0};
  // RenderComponent owns MeshInstances, which release their meshes when their
  // refcount reaches zero. Destroy the set first, then its independent materials
@@ -183,7 +222,7 @@ const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{canvas.setP
 canvas.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p)return;if(touches.size===1){yaw+=(e.clientX-p.x)*.6;touches.set(e.pointerId,{x:e.clientX,y:e.clientY})}else{touches.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,b]=touches.values(),d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>4)zoom=Math.max(.8,Math.min(1.45,zoom*d/pinch));pinch=d}frameCamera()});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{touches.delete(e.pointerId);pinch=0});
 function jointSample(){const rows={};if(!avatar)return rows;for(const c of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){if(!b)continue;const q=b.getLocalRotation();rows[b.name]=[q.x,q.y,q.z,q.w]}return rows}
-window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,room:studioRoom?.receipt()??null,viewRevision,renderedView,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
+window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,loading:loadingEvidence(),bounds:lastBounds,room:studioRoom?.receipt()??null,viewRevision,renderedView,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
 render();
-try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();world=await createWorldRuntime(app);app.on('update',frame);app.start();applyRecipe(draft.appearance)}catch(e){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}
+try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();world=await createWorldRuntime(app);app.on('update',frame);if(optimizedLoad)app.autoRender=false;app.start();applyRecipe(draft.appearance)}catch(e){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}
 addEventListener('pagehide',()=>dispose(),{once:true});

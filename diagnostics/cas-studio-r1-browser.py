@@ -69,11 +69,47 @@ def pixel_delta(a,b):
  crop=(int(w*.22),int(h*.12),int(w*.76),int(h*.92))
  d=ImageChops.difference(x.crop(crop),y.crop(crop))
  return sum(ImageStat.Stat(d).mean)/3
+async def load_probe(browser,sex,w,h,policy):
+ # Same runner, same scene, same recipes and DPR. Fresh context for each
+ # policy; reopen within it for the warm, persisted-cache scenario.
+ ctx=await browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,has_touch=True,is_mobile=True)
+ records=[]
+ try:
+  for temperature in ('cold','warm'):
+   page=await ctx.new_page();errors=[];http=[]
+   page.on('pageerror',lambda e: errors.append(str(e)))
+   page.on('response',lambda r:http.append(r.url) if r.status>=400 else None)
+   try:
+    started=time.monotonic()
+    await page.goto(URL+'?sex='+sex+'&cas-load='+policy,wait_until='domcontentloaded')
+    await page.wait_for_function("()=>{const s=window.studioEvidence?.state();return s&&(s.failed||(s.ready&&s.loading?.firstRenderedMs!==null))}",timeout=155000)
+    s=await page.evaluate("()=>studioEvidence.state()")
+    assert s['ready'] and not s['failed'] and s['bones']==104 and not s['rows'][0]['fallback'],s
+    load=s['loading'];v=await rendered(page,'body');body_fits(v)
+    load['navigationToVerifiedFrameMs']=round((time.monotonic()-started)*1000)
+    assert load['firstRenderedMs'] is not None and load['firstRenderedMs']>=load['readyMs'],load
+    assert not load['otherSex'],load
+    if policy=='optimized':assert load['pendingFrames']<=4,load
+    if temperature=='cold':assert len(load['network'])>0,load
+    else:assert len(load['cached'])>0 and len(load['network'])<=len(records[0]['network']),load
+    assert not errors and not http,(errors,http)
+    assert await page.evaluate("()=>studioEvidence.dispose()")=={'rows':0,'bones':0}
+    assert not errors and not http,(errors,http)
+    records.append(load)
+    print('STUDIO_LOAD',sex,policy,temperature,json.dumps(load,ensure_ascii=False),flush=True)
+   finally:await page.close()
+ finally:await ctx.close()
+ return records
 async def main():
  async with async_playwright() as p:
   browser=await p.webkit.launch(timeout=30000)
-  results=[]
+  results=[];loading=[]
   for sex,w,h in [('female',390,844),('male',320,568)]:
+   # Alternate the order between sexes to reduce runner warm-up bias.
+   order=('baseline','optimized') if sex=='female' else ('optimized','baseline')
+   probes={}
+   for policy in order:probes[policy]=await load_probe(browser,sex,w,h,policy)
+   loading.append({'sex':sex,'probes':probes})
    ctx=await browser.new_context(viewport={'width':w,'height':h},device_scale_factor=1,has_touch=True,is_mobile=True)
    await ctx.add_init_script("localStorage.setItem('lifesim.room01.v1','studio-test-sentinel')")
    page=await ctx.new_page();errors=[];http=[]
@@ -115,15 +151,26 @@ async def main():
     assert geom['scroll']<=geom['viewport']+1 and geom['width']<=geom['w']+1 and geom['stage']>180,geom
     assert all(x[1]>=44 and x[2]>=44 and x[3]<=h+1 for x in geom['buttons']),geom
     old=first['appearance']['base']['outfitId'];target='female_casualsuit02' if sex=='female' else 'male_worksuit01'
+    before_noop=await page.evaluate("()=>{const s=studioEvidence.state();return {id:s.id,appearance:s.appearance,noOp:s.loading.noOpSelections}}")
+    await page.locator('[data-value="'+old+'"]').tap()
+    await rendered(page,'body',0)
+    after_noop=await page.evaluate("()=>{const s=studioEvidence.state();return {id:s.id,appearance:s.appearance,noOp:s.loading.noOpSelections}}")
+    assert after_noop['id']==before_noop['id'] and after_noop['appearance']==before_noop['appearance'] and after_noop['noOp']==before_noop['noOp']+1,(before_noop,after_noop)
+    print('STUDIO_NOOP',sex,after_noop['id'],flush=True)
     await page.locator('[data-value="'+target+'"]').tap()
     await page.wait_for_function("(target)=>studioEvidence.state().ready&&studioEvidence.state().appearance.base.outfitId===target",arg=target,timeout=150000)
     assert (await page.evaluate("()=>studioEvidence.state().bones"))==104
     await rendered(page,'body',0)
+    outfit_load=await page.evaluate("()=>studioEvidence.state().loading")
+    assert outfit_load['pendingFrames']<=4 and not outfit_load['otherSex'],outfit_load
     await page.screenshot(path=str(ROOT/(sex+'-outfit.png')))
     await page.get_by_role('button',name='Волосы',exact=True).tap()
     hair='short02' if sex=='female' else 'afro01'
     await page.locator('[data-value="'+hair+'"]').tap()
     await page.wait_for_function("(hair)=>studioEvidence.state().ready&&studioEvidence.state().appearance.slots.hair.model===hair",arg=hair,timeout=150000)
+    await rendered(page,'face')
+    hair_load=await page.evaluate("()=>studioEvidence.state().loading")
+    assert hair_load['pendingFrames']<=4 and not hair_load['otherSex'],hair_load
     assert await page.evaluate("()=>studioEvidence.invalid()") is False
     await page.get_by_role('button',name='Основа',exact=True).tap();await page.locator('#firstName').fill('Ася' if sex=='female' else 'Леон');await page.locator('#lastName').fill('Смирнов');await page.locator('#lastName').evaluate('e=>e.blur()')
     await page.get_by_role('button',name='Характер',exact=True).tap()
@@ -144,7 +191,7 @@ async def main():
     assert await page.evaluate("()=>studioEvidence.state().closed") is True
     await page.evaluate("()=>studioEvidence.dispose()") # idempotent close
     assert not errors and not http,(errors,http)
-    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack,'landscape':landscape,'landscapePixels':landscape_pixels,'rotatedBack':portrait,'rotatedBackPixels':portrait_pixels},'cleanup':cleanup})
+    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack,'landscape':landscape,'landscapePixels':landscape_pixels,'rotatedBack':portrait,'rotatedBackPixels':portrait_pixels},'cleanup':cleanup,'outfitLoad':outfit_load,'hairLoad':hair_load})
     print('STUDIO_PASS',sex,first['readyMs'],len(changed),flush=True)
    except Exception:
     state=await page.evaluate("()=>window.studioEvidence?.state()")
@@ -156,4 +203,5 @@ async def main():
    finally:await ctx.close()
   await browser.close()
   (ROOT/'result.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+  (ROOT/'loading-comparison.json').write_text(json.dumps(loading,ensure_ascii=False,indent=2))
 asyncio.run(main())

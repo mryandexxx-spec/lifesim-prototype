@@ -40,6 +40,10 @@ jobs:
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python -u scripts/stage-cas-runtime.py a5-preview
           node --check diagnostics/cas-studio-r1.mjs
+          node --check diagnostics/cas-studio-room.mjs
+          python -m py_compile diagnostics/cas-studio-r1-browser.py
+          # The owner-approved background is frozen for this load-only pass.
+          git diff --exit-code 99ee033b61decd2d5498a3388acd26aef1508b46 -- diagnostics/cas-studio-room.mjs diagnostics/cas-studio-r1.css cas-studio-r1.html
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python - <<'PY'
           from pathlib import Path
