@@ -9,7 +9,7 @@ import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert.equal(head,process.env.WORLD_BOUND_SHA);
 const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(seed,false);
-const object=actionId=>({type:'object',actionId}),q=seed.actionQueues;
+const object=actionId=>({type:'object',actionId,targetInstanceId:'home-'+actionId+'-1'}),q=seed.actionQueues;
 const alex=enqueueAction(q,'alex',object('bed'));assert.ok(alex);
 const b1=enqueueAction(q,'mira',object('shower'));assert.ok(parkQueuedHead(q,'mira',b1.seq,'resource-busy',seed.minutes));
 const b2=enqueueAction(q,'mira',object('bed'));assert.ok(parkQueuedHead(q,'mira',b2.seq,'resource-busy',seed.minutes));

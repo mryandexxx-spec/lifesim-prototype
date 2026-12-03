@@ -209,8 +209,10 @@ test('both on-screen buttons and GLB controllers use explicit activity frames',(
   assert.match(html,/Танцевать/);
   assert.match(game,/music-dance-button'\)\.addEventListener\('click'/);
   assert.match(game,/activityId:MUSIC_DANCE_ACTIVITY_ID/);
-  assert.match(game,/musicFrame:game\.otherSim\.action\?\.id==='music'/);
-  assert.match(game,/musicFrame:game\.action\?\.id==='music'/);
+  assert.match(game,/const alexActor=sceneActor\('alex'\),miraActor=sceneActor\('mira'\)/);
+  assert.match(game,/const alexAction=alexActor\?\.action\?\?null,miraAction=miraActor\?\.action\?\?null/);
+  assert.match(game,/musicFrame:miraAction\?\.id==='music'/);
+  assert.match(game,/musicFrame:alexAction\?\.id==='music'/);
   for(const src of [alex,mira]){
     assert.match(src,/createMeshyMusicController/);
     assert.match(src,/musicRuntime\?\.setFrame/);

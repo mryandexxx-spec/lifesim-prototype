@@ -12,7 +12,7 @@ import {newActionQueues,enqueueAction,pendingActions,blockedActions,parkQueuedHe
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 const copy=x=>JSON.parse(JSON.stringify(x)),ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
-const object=actionId=>({type:'object',actionId});
+const object=actionId=>({type:'object',actionId,targetInstanceId:'home-'+actionId+'-1'});
 const cmd=(type,residentId,seq)=>({type,residentId,seq});
 const native=()=>loadHousehold(copy(newHousehold('2026-11-21')));
 function seed(){
