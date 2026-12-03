@@ -84,7 +84,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
    b.setAttribute('aria-pressed',String(v===f.value));b.setAttribute('aria-label',t);
    const frame=el('span','','studio-tile-image');frame.style.height=art.height+'px';frame.setAttribute('aria-hidden','true');
    const im=el('img');im.alt='';im.width=112;im.height=art.height;im.decoding='async';im.loading='lazy';im.style.left=(-56*art.index)+'px';im.src=art.url;
-   im.addEventListener('error',()=>{frame.hidden=true},{once:true});frame.append(im);
+   im.addEventListener('error',()=>{frame.style.display='none'},{once:true});frame.append(im);
    b.append(frame,el('span',t,'studio-tile-label'));
   }
   section.append(el('p','Пример на базовой модели','studio-tile-note'));where.append(section);return true;

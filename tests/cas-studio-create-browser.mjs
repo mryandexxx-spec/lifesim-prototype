@@ -29,12 +29,12 @@ const ready=()=>page.waitForFunction(()=>{const s=__CASStudioQA.state(),p=s.prev
 const select=(id,v)=>page.locator('#'+id).selectOption(v);
 const shot=label=>page.screenshot({path:dir+'/'+engine+'-F3-'+label+'.png'});
 async function tiles(sex,field,selected){
- const prefix='#studio-tile-'+field+'-';
+ const prefix='studio-tile-'+field+'-';
  await page.waitForFunction(({prefix,sex,field})=>{
   const cards=[...document.querySelectorAll('button[id^="'+prefix+'"]')],kind=field==='hair-model'?'hair':'outfit';
   return cards.length===2&&cards.every(b=>{const im=b.querySelector('img');return im?.complete&&im.naturalWidth===112&&im.naturalHeight===(kind==='hair'?56:72)&&im.src.endsWith('/'+sex+'-'+kind+'.webp')&&b.getBoundingClientRect().height>=44&&b.getBoundingClientRect().width>=44});
  },{prefix,sex,field},{timeout:20000});
- assert.equal(await page.locator(prefix+selected).getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('#'+prefix+selected).getAttribute('aria-pressed'),'true');
  assert.equal(await page.locator('button[id^="'+prefix+'"][aria-pressed="true"]').count(),1);
  assert.equal(await page.locator('.studio-editor-scroll').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
 }
