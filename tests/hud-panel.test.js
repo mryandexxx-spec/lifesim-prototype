@@ -66,7 +66,7 @@ test('bottom-docked compact HUD retains both residents, all six actual needs and
   assert.match(css,/#dashboard\[data-collapsed="true"\] \.insight-toggle\{display:none!important;/);
   assert.match(css,/#dashboard\[data-collapsed="true"\] \.mood-overview\{/);
   assert.doesNotMatch(css,/#dashboard\[data-collapsed="true"\] \.needs\s*\{[^}]*display\s*:\s*none/);
-  assert.match(game,/from '\.\/hud-panel\.js\?v=ux3-r92'/);
+  assert.match(game,/from '\.\/hud-panel\.js\?v=ux3-r92-portrait1'/);
   assert.match(game,/readPreference:\(\)=>localStorage\.getItem\(HUD_COMPACT_KEY\)/);
   // Execute the current live layout binding: actual HUD top, not its height.
   // This protects bottom navigation and dynamically growing compact/full HUDs.

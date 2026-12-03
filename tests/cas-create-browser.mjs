@@ -85,7 +85,9 @@ try{
  await open();const normalBefore=await checkpoint();await fill('Вера',false,true);
  const review=await checkpoint();assert.equal(review.minutes,normalBefore.minutes,'clock frozen throughout editing');assert.equal(review.paused,normalBefore.paused,'manual pause unchanged');assert.deepEqual(review.people,normalBefore.people);assert.deepEqual(review.linksByResident,normalBefore.linksByResident);
  mkdirSync('artifacts/cas-create',{recursive:true});await page.screenshot({path:'artifacts/cas-create/'+engine+'-review.png'});
- await tap('cas-commit');await page.locator('[data-profile="resident_3"]').waitFor();let saved=await root();assert.equal(saved.characterLibrary.schema,2);const p=saved.characterLibrary.profilesById.resident_3;
+ await tap('cas-commit');await page.locator('[data-profile="resident_3"]').waitFor();
+ const waitPortrait=async id=>{await page.waitForFunction(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,');},id,{timeout:30000});return page.locator('#cas-profile-'+id+' img').getAttribute('src');};
+ const firstPortrait=await waitPortrait('resident_3');let saved=await root();assert.equal(saved.characterLibrary.schema,2);const p=saved.characterLibrary.profilesById.resident_3;
  assert.equal(p.identity.firstName,'Вера');assert.deepEqual(p.personality.traitIds,['temperament.calm','habits.neat']);assert.deepEqual(p.personality.preferences.likes,['books']);assert.equal(p.aspirationId,'career');assert.equal(saved.characterLibrary.nextResidentSerial,4);assert.deepEqual(saved.people,normalBefore.people);assert.deepEqual(saved.linksByResident,normalBefore.linksByResident);assert.equal(saved.minutes,normalBefore.minutes);
  await fill('Ошибка');await page.evaluate(key=>{const set=Storage.prototype.setItem;window.__casRestoreWrite=()=>{Storage.prototype.setItem=set};Storage.prototype.setItem=function(k,v){if(k===key)throw new DOMException('test quota','QuotaExceededError');return set.call(this,k,v)}},registryKey);
  await tap('cas-commit');await page.locator('.cas-error').filter({hasText:'Не удалось сохранить'}).waitFor();assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
@@ -96,6 +98,7 @@ try{
  assert.ok(resumed.minutes>saved.minutes,'simulation resumes after closing CAS');
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});await open();assert.equal(await page.locator('.cas-registry-list [data-profile]').count(),4);assert.deepEqual((await root()).characterLibrary,saved.characterLibrary);
  const bounds=await page.locator('#cas-create-dialog').evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,innerWidth,innerHeight}));assert.ok(bounds.width<=bounds.innerWidth&&bounds.height<=bounds.innerHeight);
+ assert.equal(await waitPortrait('resident_3'),firstPortrait,'saved editor portrait survives actual reload');
  await page.screenshot({path:'artifacts/cas-create/'+engine+'-library.png'});assert.deepEqual(errors,[]);
  await page.setViewportSize({width:320,height:568});await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await open();await fill('Малый экран',true);
  const small=await page.locator('#cas-create-dialog').evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1});assert.ok(small,'320x568 creation stays within viewport');
@@ -107,6 +110,8 @@ try{
   await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
   const world=await page.evaluate(()=>({rigs:window.__A5World?.stats()||[],events:window.__casMobWorldAssets||[]}));
   assert.ok(world.rigs.some(r=>r.id==='resident_3'&&r.status==='ready'&&r.bones===104&&!r.fallback),'real model before play');
+  await page.waitForFunction(()=>{const img=document.querySelector('#pick-resident_3 .r91-portrait');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;},null,{timeout:30000});
+  assert.equal(await page.locator('#pick-resident_3 .r91-portrait').getAttribute('src'),firstPortrait,'admission reuses exact editor portrait');
   assert.ok(world.events.some(a=>a.key.includes('female_ponytail01-base')&&a.state==='cached'),'same editor donor reused at admission');
   assert.ok(!world.events.some(a=>a.key.includes('female_ponytail01-base')&&a.source==='network'),'no duplicate donor transfer');
   const selected=perfRows.find(r=>r.label==='female-casual-switch')?.assets.find(a=>/^(?:models\/.*-body\.glb|i2\/mobile\/.*-standard-\d+\.glb)$/.test(a.key))?.key;

@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {portraitMeshes,captureCasPortraitCanvas,createActivePortraitHydrator} from '../src/cas-portrait-capture.mjs';
+
+test('portrait layer uses only enabled exact subject meshes, not disabled stand-ins or other residents',()=>{
+ const subject={enabled:true},active={enabled:true,parent:subject},disabled={enabled:false,parent:subject},child={enabled:true,parent:disabled},other={enabled:true};
+ const real={visible:true},hidden={visible:false},fake={},foreign={};
+ subject.findComponents=kind=>kind==='render'?[{entity:active,meshInstances:[real,hidden]},{entity:child,meshInstances:[fake]},{entity:other,meshInstances:[foreign]}]:[{entity:active,meshInstances:[real]}];
+ assert.deepEqual(portraitMeshes(subject),[real]);
+ assert.deepEqual(portraitMeshes(null),[]);
+});
+test('cold cache: one exact capture, unsafe actor deferred, warm cache reused, changed appearance invalidated',async()=>{
+ const images=new Map([['b:1','already']]),keys={a:'a:1',b:'b:1'},eligible=new Set(['b']);let reads=0,captures=0,writes=0,clock=0;
+ const cache={peek:k=>images.get(k),read:async k=>{reads++;return images.get(k)},write:async(k,v)=>{writes++;images.set(k,v);return true}};
+ const q=createActivePortraitHydrator({cache,keyFor:id=>keys[id],eligible:id=>eligible.has(id),capture:async id=>{captures++;return 'image-'+keys[id]},now:()=>clock});
+ await q.pump(['a','b']);assert.equal(captures,0);assert.equal(q.status().find(x=>x.id==='b').source,'cache');
+ eligible.add('a');await Promise.all([q.pump(['a','b']),q.pump(['a','b'])]);assert.equal(captures,1);assert.equal(writes,1);
+ await q.pump(['a','b']);assert.equal(captures,1);assert.equal(images.get('a:1'),'image-a:1');
+ keys.a='a:2';await q.pump(['a','b']);assert.equal(captures,2);assert.equal(images.get('a:2'),'image-a:2');
+ const warm=createActivePortraitHydrator({cache,keyFor:id=>keys[id],eligible:()=>true,capture:async()=>{throw Error('must not capture cached photo')}});
+ await warm.pump(['a','b']);assert.ok(warm.status().every(row=>row.source==='cache'&&row.attempts===0));
+ await q.pump(['b']);assert.deepEqual(q.status().map(row=>row.id),['b']);
+});
+test('failed capture has bounded retry and a stale appearance cannot receive the former photo',async()=>{
+ let key='a:1',clock=0,captures=0,release;
+ const images=new Map(),cache={peek:k=>images.get(k),read:async()=>null,write:async(k,v)=>{images.set(k,v);return true}};
+ const q=createActivePortraitHydrator({cache,keyFor:()=>key,eligible:()=>true,now:()=>clock,retryMs:10,maxAttempts:2,capture:async()=>{captures++;return null}});
+ await q.pump(['a']);await q.pump(['a']);assert.equal(captures,1);clock=10;await q.pump(['a']);clock=100;await q.pump(['a']);assert.equal(captures,2);
+ const fresh=createActivePortraitHydrator({cache,keyFor:()=>key,eligible:()=>true,capture:()=>new Promise(resolve=>{release=resolve})});
+ const pending=fresh.pump(['a']);await Promise.resolve();await Promise.resolve();assert.equal(typeof release,'function');key='a:2';release('old');await pending;assert.equal(images.size,0);
+});
+test('isolated render pass removes all temporary resources on success and render failure',async()=>{
+ for(const failure of [false,true]){
+  const disposed=[],children=[],layers=[],mesh={},subject={enabled:true};subject.findComponents=kind=>kind==='render'?[{entity:subject,meshInstances:[mesh]}]:[];
+  class Texture{read(){return Promise.resolve(new Uint8Array(128*128*4))}destroy(){disposed.push('texture')}}
+  class RenderTarget{destroy(){disposed.push('target')}}
+  class Layer{constructor(){this.id=55}addMeshInstances(m){assert.deepEqual(m,[mesh])}clearMeshInstances(){}}
+  class Entity{constructor(name){this.name=name}addComponent(kind,options){this[kind]=options}setPosition(){}lookAt(){}setEulerAngles(){}destroy(){const i=children.indexOf(this);if(i>=0)children.splice(i,1);disposed.push(this.name)}}
+  const pc={Texture,RenderTarget,Layer,Entity,Color:class{},Vec3:class{constructor(x,y,z){Object.assign(this,{x,y,z})}},PIXELFORMAT_RGBA8:1,PROJECTION_ORTHOGRAPHIC:1};
+  const app={graphicsDevice:{},scene:{layers:{push:l=>layers.push(l),remove:l=>layers.splice(layers.indexOf(l),1)}},root:{addChild:e=>children.push(e)},render(){assert.equal(children.length,3);assert.equal(layers.length,1);assert.ok(children[0].camera.renderTarget);if(failure)throw Error('render failed')}};
+  const document={createElement:()=>({getContext:()=>({createImageData:()=>({data:new Uint8ClampedArray(128*128*4)}),putImageData(){}})})};
+  const result=await captureCasPortraitCanvas({pc,app,subject,head:{x:1,y:2,z:3},yaw:0,document});
+  assert.equal(Boolean(result),!failure);assert.equal(children.length,0);assert.equal(layers.length,0);assert.equal(disposed.length,5);
+ }
+});

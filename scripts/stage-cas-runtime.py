@@ -291,8 +291,18 @@ def editor_runtime(stage,files):
    require(count==1,'editor worker session wiring')
    # Capture a real frame synchronously before WebGL discards its buffer.
    source+="""
-import {Application as PortraitApplication} from 'playcanvas';
-window.captureRegistryFrame=()=>{const app=PortraitApplication.getApplication();if(!app)return null;app.render();return app.graphicsDevice.canvas;};
+import * as PortraitPC from 'playcanvas';
+import {captureCasPortraitCanvas} from '../src/cas-portrait-capture.mjs?v=portrait1';
+window.captureRegistryFrame=async()=>{
+ const app=PortraitPC.Application.getApplication(),actor=actors.length===1?actors[0]:null;
+ if(!app||!actor)return null;
+ const head=actor.bones?.find?.(b=>b.name==='head')??app.root.findByName('head');
+ if(!head)return null;
+ let subject=actor.wrapper;if(!subject?.findComponents){subject=head;while(subject?.parent&&subject.parent!==app.root)subject=subject.parent;}
+ if(!subject?.findComponents||subject===app.root)return null;
+ const front=subject.getRotation().transformVector(new PortraitPC.Vec3(0,0,1));
+ return captureCasPortraitCanvas({pc:PortraitPC,app,subject,head:head.getPosition(),yaw:Math.atan2(front.x,front.z)*180/Math.PI,document});
+};
 """
   (stage/mapping[n]).write_text(source)
  html=(stage/'index.html').read_text()
@@ -606,9 +616,9 @@ self.onmessage=async""",1)
    require(not re.search(r'''(?:from\s*|import\s*\(\s*)['"]playcanvas['"]''',source),'bare editor engine import '+module.name)
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12-portrait1'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12-portrait1"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12-portrait1'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

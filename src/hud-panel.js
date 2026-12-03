@@ -42,7 +42,7 @@ export function r91ActionIcon(label=''){
  ])if(re.test(s))return {id,short};
  return {id:'dots',short:/жд[её]т|ожида|свободное|пауза/.test(s)?'Ожидает':'Действие'};
 }
-export function mountR91Hud({document:doc,element:$,mayInteract,readPortrait,portraitKey,legacyPortraitAllowed}){
+export function mountR91Hud({document:doc,element:$,mayInteract,readPortrait,peekPortrait=()=>null,portraitKey,legacyPortraitAllowed}){
  const root=doc.querySelector('.app-shell'),dashboard=$('dashboard'),toggle=$('hud-toggle');
  root.dataset.ux3R91='true';
  const portrait=()=>doc.defaultView.matchMedia('(orientation: portrait)').matches;
@@ -132,6 +132,8 @@ export function mountR91Hud({document:doc,element:$,mayInteract,readPortrait,por
   const key=exact|| (original?'original:'+row.id:null);
   if(p.key!==key){p.key=key;p.last=0;p.image.removeAttribute('src');p.image.hidden=true;p.missing.hidden=false;}
   if(original&&p.image.hidden){p.image.src=original;p.image.hidden=false;p.missing.hidden=true;}
+  const cached=exact?peekPortrait(exact):null;
+  if(cached){if(p.image.hidden||p.image.getAttribute('src')!==cached){p.image.src=cached;p.image.hidden=false;p.missing.hidden=true;}return;}
   if(!portrait()||!exact||(!p.image.hidden&&(!original||p.image.getAttribute('src')!==original))||Date.now()-p.last<5000)return;
   p.last=Date.now();const requested=p.key;
   Promise.resolve(readPortrait(exact)).then(url=>{

@@ -73,6 +73,7 @@ export function captureRegistryCanvas(doc,source){
   const url=target.toDataURL('image/jpeg',.84);return validPortrait(url)?url:null;
  }catch{return null;}
 }
+const portraitDeadline=(promise,fallback)=>new Promise(resolve=>{const timer=setTimeout(()=>resolve(fallback),2000);Promise.resolve(promise).then(v=>{clearTimeout(timer);resolve(v)},()=>{clearTimeout(timer);resolve(fallback)});});
 function portraitCache(win){
  const memory=new Map();let opening;
  const remember=(key,url)=>{memory.delete(key);memory.set(key,url);while(memory.size>portraitLimit)memory.delete(memory.keys().next().value)};
@@ -85,21 +86,21 @@ function portraitCache(win){
  });
  async function read(key){
   if(!key)return null;if(memory.has(key))return memory.get(key);
-  try{const d=await db();if(!d)return null;const item=await new Promise(resolve=>{
+  try{const d=await db();if(!d)return null;const item=await portraitDeadline(new Promise(resolve=>{
    const r=d.transaction('images','readonly').objectStore('images').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>resolve(null)
-  });if(validPortrait(item?.url)){remember(key,item.url);return item.url;}}catch{}
+  }),null);if(memory.has(key))return memory.get(key);if(validPortrait(item?.url)){remember(key,item.url);return item.url;}}catch{}
   return null;
  }
  async function write(key,url){
   if(!key||!validPortrait(url))return false;remember(key,url);
-  try{const d=await db();if(!d)return false;return await new Promise(resolve=>{
+  try{const d=await db();if(!d)return false;return await portraitDeadline(new Promise(resolve=>{
    const tx=d.transaction('images','readwrite'),store=tx.objectStore('images');
    store.put({key,url,at:Date.now()});const all=store.getAll();
    all.onsuccess=()=>{const rows=all.result.sort((a,b)=>a.at-b.at);for(const row of rows.slice(0,Math.max(0,rows.length-portraitLimit)))store.delete(row.key)};
    tx.oncomplete=()=>resolve(true);tx.onabort=tx.onerror=()=>resolve(false);
-  })}catch{return false;}
+  }),false)}catch{return false;}
  }
- return {read,write};
+ return {read,write,peek:key=>memory.get(key)??null};
 }
 const registryPortraitCaches=new WeakMap();
 export function sharedRegistryPortraitCache(win){
@@ -119,7 +120,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  function portraitKey(id){return registryPortraitKey(id,portraitOwner?.(id))}
  function portraitNode(id){
   const img=el('img','','cas-portrait');img.alt='Портрет персонажа';img.hidden=true;
-  const key=portraitKey(id),fallback=key&&registryPortraitFallback?.(id);if(fallback){img.src=fallback;img.hidden=false;}
+  const key=portraitKey(id),fallback=key&&(portraits.peek(key)||registryPortraitFallback?.(id));if(fallback){img.src=fallback;img.hidden=false;}
   if(key)void portraits.read(key).then(url=>{if(url&&img.isConnected&&portraitKey(id)===key){img.src=url;img.hidden=false}});
   return img;
  }
@@ -181,7 +182,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';
   const token=String(Date.now())+'-'+Math.random().toString(36).slice(2);
   const requestedSex=draft.sex;
-  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=9';
+  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=10';
   f.style.cssText='width:100%;height:100%;border:0;background:#283744';
   previewFrame=f;const session={frame:f,controller:new AbortController(),failure:null};previewSession=session;delete dialog.dataset.previewReleased;
   const live=()=>previewSession===session&&!session.controller.signal.aborted&&dialog.open&&step==='appearance';
@@ -259,7 +260,9 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   function accept(s){
    if(s.rows.length!==1||s.distinctBones!==104||s.scene.boneNodes!==104||!s.rows[0].sharedSkin||!s.rows[0].finite||!s.webgl2||s.gpuError||s.lost||s.errors.length)throw Error('invalid preview receipt');
    if(s.rows[0].recipe?.base?.sex!==requestedSex)throw Error('preview sex mismatch');
-   draft.appearance=JSON.parse(JSON.stringify(s.rows[0].recipe));valid=true;
+   const recipe=JSON.parse(JSON.stringify(s.rows[0].recipe));
+   if(JSON.stringify(canonical(draft.appearance))!==JSON.stringify(canonical(recipe))){delete draft.portrait;delete draft.portraitAppearance;}
+   draft.appearance=recipe;valid=true;
    const slots=draft.appearance.slots;hairModel.value=slots.hair.model;browColor.value=slots.brows.color;hat.value=slots.headwear?.color||'none';
    for(const [slot,,el] of facial)el.value=(slot==='stubble'?slots[slot]?.color:slots[slot]?.model)||'none';
    // An incompatible hat must be explicitly removed, never silently dropped.
@@ -279,7 +282,9 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    const leavingDraft=draft;lock(true);message('Завершаем предпросмотр…');
    // Reuse the already loaded genuine preview, no second model download.
    try{checked(await phase('portrait-pose',3000,()=>lab.previewSample(0)));
-    const url=captureRegistryCanvas(doc,f.contentWindow?.captureRegistryFrame?.());if(url)leavingDraft.portrait=url;
+    const appearance=JSON.stringify(canonical(leavingDraft.appearance));
+    const source=await phase('portrait-capture',5000,()=>f.contentWindow?.captureRegistryFrame?.());
+    const url=captureRegistryCanvas(doc,source);if(url&&live()&&draft===leavingDraft&&appearance===JSON.stringify(canonical(leavingDraft.appearance))){leavingDraft.portrait=url;leavingDraft.portraitAppearance=appearance;}
    }catch{}
    try{await releasePreview(session)}catch(e){console.error('A5_PREVIEW_RELEASE',e)}
    // Do not advance a newer draft if the player closed/backed out mid-release.
@@ -414,12 +419,13 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
      if(busy)return;busy=true;build.disabled=true;message('Подготавливаем портрет…');
      let url=null,session=null;
      try{
-      if(p.mode==='active')url=captureActivePortrait?.(who)??null;
+      if(p.mode==='active')url=await captureActivePortrait?.(who)??null;
+      if(!dialog.open||step!=='profile'||profileId!==who||portraitKey(who)!==key)return;
       if(!url&&visual.kind==='cas'){
        const recipe=visual.appearance,base=recipe?.base??recipe;
        if(!base||!['male','female'].includes(base.sex))throw Error('appearance unavailable');
        const frame=el('iframe');frame.title='3D-портрет';frame.style.cssText='width:100%;height:220px;border:0';
-       frame.src='./a5-preview/editor.html?cas-session=portrait-'+Date.now()+'&sex='+encodeURIComponent(base.sex)+'&rev=9';
+       frame.src='./a5-preview/editor.html?cas-session=portrait-'+Date.now()+'&sex='+encodeURIComponent(base.sex)+'&rev=10';
        session={frame,controller:new AbortController(),failure:null};previewSession=session;
        panel.append(frame);
        const lab=await bounded(session,'portrait-ready',60000,()=>waitReady(session));
@@ -427,7 +433,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
        const result=await bounded(session,'portrait-appearance',90000,()=>lab.previewBody(base.axes,base.outfitId,0,recipe.schema===2?recipe:undefined));
        if(result.rows?.length!==1||result.distinctBones!==104||!result.rows[0].finite||result.gpuError||result.lost||result.errors?.length)throw Error('invalid portrait model');
        if(recipe.schema===2&&JSON.stringify(canonical(recipe))!==JSON.stringify(canonical(result.rows[0].recipe)))throw Error('portrait appearance mismatch');
-       url=captureRegistryCanvas(doc,frame.contentWindow?.captureRegistryFrame?.());
+       url=captureRegistryCanvas(doc,await bounded(session,'portrait-capture',5000,()=>frame.contentWindow?.captureRegistryFrame?.()));
       }
       if(!url)throw Error('portrait unavailable');
       const stored=await portraits.write(key,url);
@@ -465,7 +471,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   if(step==='identity'){
    const [f,first]=field('Имя','cas-first-name',draft.firstName),[l,last]=field('Фамилия (необязательно)','cas-last-name',draft.lastName),[s,sex]=select('Пол','cas-sex',[['female','Женщина'],['male','Мужчина']],draft.sex);
    stage.append(f,l,s,el('p','Только взрослые. Настройте форму тела и одежду.','cas-note'));
-   const capture=()=>{draft.firstName=first.value.trim();draft.lastName=last.value.trim();if(draft.sex!==sex.value)delete draft.appearance;draft.sex=sex.value};
+   const capture=()=>{draft.firstName=first.value.trim();draft.lastName=last.value.trim();if(draft.sex!==sex.value){delete draft.appearance;delete draft.portrait;delete draft.portraitAppearance;}draft.sex=sex.value};
    actions.append(button('Отмена','cas-back',()=>{draft=null;set('library')}),button('Далее','cas-next',()=>{
     capture();if(!draft.firstName||[draft.firstName,draft.lastName].some(v=>/[\u0000-\u001f\u007f<>]/.test(v)||v.length>40)){message('Введите допустимое имя и фамилию.');return}set('appearance')
    },true));return
@@ -488,17 +494,18 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const personality=createProfile(draft.traits,draft.preferences);
   stage.append(el('h3',[draft.firstName,draft.lastName].filter(Boolean).join(' ')),el('p',(draft.sex==='male'?'Мужчина':'Женщина')+' · Взрослый'),el('p','Характер: '+traitLabels(personality).join(', ')),el('p','Цель: '+ASPIRATIONS[draft.aspirationId].title),el('p','Персонаж будет сохранён в библиотеке, но не появится в доме.','cas-note'));
   back('preferences');
-  const save=button('Создать','cas-commit',()=>{
+  const save=button('Создать','cas-commit',async()=>{
    if(busy)return;busy=true;save.disabled=true;close.disabled=true;
    let result;
    try{result=onCreate({identity:{firstName:draft.firstName,lastName:draft.lastName,lifeStage:'adult'},personality,aspirationId:draft.aspirationId,appearance:draft.appearance})}catch{result={ok:false,reason:'storage-failed'}}
-   busy=false;close.disabled=false;save.disabled=false;
-   if(!result?.ok){message('Не удалось сохранить. Черновик и прежнее сохранение не изменены.');return}
-   const savedDraft=draft;draft=null;set('library');message('Персонаж создан и сохранён.');
-   if(savedDraft.portrait&&result.id){
+   if(!result?.ok){busy=false;close.disabled=false;save.disabled=false;message('Не удалось сохранить. Черновик и прежнее сохранение не изменены.');return}
+   const savedDraft=draft;
+   if(savedDraft.portrait&&result.id&&savedDraft.portraitAppearance===JSON.stringify(canonical(savedDraft.appearance))){
     const key=portraitKey(result.id)??registryPortraitKey(result.id,{kind:'cas',appearance:savedDraft.appearance});
-    void portraits.write(key,savedDraft.portrait).then(()=>{if(dialog.open&&step==='library'&&!busy)render()});
+    message('Персонаж сохранён. Сохраняем портрет…');await portraits.write(key,savedDraft.portrait);
    }
+   busy=false;close.disabled=false;save.disabled=false;
+   if(dialog.open&&draft===savedDraft){draft=null;set('library');message('Персонаж создан и сохранён.');}
   },true);actions.append(save)
  }
  trigger.addEventListener('click',()=>{if(dialog.open||!mayOpen())return;beforeOpen();draft=null;profileId=null;registryView={search:'',status:'all',family:'all',group:'none',page:0};set('library');dialog.showModal()});

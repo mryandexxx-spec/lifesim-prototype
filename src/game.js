@@ -37,12 +37,13 @@ import {createViewportHealth,viewportHealthLabel,viewportHealthReport,createSlee
 import {UI_TOUR_STORAGE_KEY,shouldShowTour} from './ui-onboarding.js';
 import {createTourUI} from './qsk-11-tour-ui.js';
 import {createTimeUI} from './qsk-11-time-ui.js';
-import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js?v=ux3-r92';
+import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js?v=ux3-r92-portrait1';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait1';
+import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait1';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
@@ -2807,6 +2808,7 @@ if(r91Candidate)r91Hud=mountR91Hud({document,element:$,
  mayInteract:()=>!dialogueNeedsDecision(game)&&!buildMode&&!furnishMode&&!outdoorMode,
  portraitKey:id=>registryPortraitKey(id,(!HOUSEHOLD_IDS.includes(id)||meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready'))?residentVisualOwner(game,id):null),
  readPortrait:key=>sharedRegistryPortraitCache(window).read(key),
+ peekPortrait:key=>sharedRegistryPortraitCache(window).peek(key),
  legacyPortraitAllowed:id=>HOUSEHOLD_IDS.includes(id)&&meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready')
 });
 const casDetails=document.createElement('section');
@@ -6167,6 +6169,26 @@ function boot() {
     if(!result.ok){verifyIndependentStorage();return result;}
     restoreReloadPending=true;window.location.reload();return {ok:true,id:result.id};
   };
+  // Only actual, visible and non-private CAS rigs may be captured. The
+  // isolated camera uses their existing mesh instances, not the stand-ins.
+  function portraitEligible(id){
+    if(document.hidden||restoreReloadPending||buildMode||furnishMode||outdoorMode||casCreation?.isOpen()||dialogueNeedsDecision(game)||residentAwayAtWork(game,id))return false;
+    const actor=getActor(game,id),actual=a5World?.headPosition(id);
+    return !!actor&&actor.action?.id!=='swim'&&!casCareFrames.has(id)&&!sleepZzzVisible(actor)&&!!casFigures.get(id)?.enabled&&!!actual?.visible&&!!actual.position;
+  }
+  async function captureWorldPortrait(id,{explicit=false}={}){
+    const actor=getActor(game,id),node=casFigures.get(id),actual=a5World?.headPosition(id),yaw=a5World?.facingYaw(id);
+    if(!actor||residentAwayAtWork(game,id)||casCareFrames.has(id)||sleepZzzVisible(actor)||actor.action?.id==='swim'||!node?.enabled||!actual?.visible||!actual.position||!Number.isFinite(yaw)||(!explicit&&!portraitEligible(id)))return null;
+    const row=a5World.stats().find(r=>r.id===id);
+    if(row?.status!=='ready'||row.bones!==104||!row.visible||row.fallback)return null;
+    return captureRegistryCanvas(document,await captureCasPortraitCanvas({pc,app,subject:node,head:actual.position,yaw,document}));
+  }
+  const activePortraits=createActivePortraitHydrator({
+    cache:sharedRegistryPortraitCache(window),
+    keyFor:id=>residentCasSceneIds(game).includes(id)?registryPortraitKey(id,residentVisualOwner(game,id)):null,
+    eligible:portraitEligible,capture:id=>captureWorldPortrait(id),
+    onReady:()=>{if(r91Hud)updateCareerHud();}
+  });
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
     trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent=mobR4QA||!legacyDiagnostic?'Персонажи':'Семья · Персонажи';
@@ -6217,6 +6239,7 @@ function boot() {
       readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,
       portraitOwner:mobR4QA?id=>residentVisualOwner(game,id)??(game.characterLibrary?.profilesById?.[id]?.appearance?{kind:'cas',appearance:game.characterLibrary.profilesById[id].appearance}:null):null,
       captureActivePortrait:mobR4QA?id=>{
+        if(!HOUSEHOLD_IDS.includes(id))return captureWorldPortrait(id,{explicit:true});
         if(!activeResidentActor(game,id)||residentAwayAtWork(game,id)||casCareFrames.get(id)?.private)return null;
         const legacy=id==='alex'||id==='mira',node=legacy?(id==='alex'?avatar:miraAvatar):casFigures.get(id);
         if(!node?.enabled)return null;
@@ -6281,6 +6304,7 @@ function boot() {
       residents:residentIdsForSimulation(game),selected:activeHudResident(),directory:createPopulationDirectory(game).list(),
       scene:residentSceneOccupants(game),minutes:game.minutes,paused:game.paused,
       legacyVisuals:{alex:avatar.enabled,mira:miraAvatar.enabled}}),
+    portraits:()=>activePortraits.status(),
     save:()=>save(true),
     residence:performIndependentResidence
   });
@@ -11924,7 +11948,12 @@ function boot() {
   void loadingProgress.wait().then(async()=>{
     clearTimeout(loadingWatchdog);
     if(loadingAborted||!loadingProgress.requiredReady())return;
-    const casReady=await awaitCasStartup();casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
+    const casReady=await awaitCasStartup();
+    if(casReady&&r91Candidate&&casStartupIds.length){
+      $('loading-status').textContent='Подготавливаем портреты жителей…';
+      let timer;try{await Promise.race([activePortraits.pump(casStartupIds),new Promise(resolve=>{timer=setTimeout(resolve,5000)})]);}catch(e){console.warn('CAS_PORTRAIT_STARTUP',String(e))}finally{clearTimeout(timer);}
+    }
+    casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
     if(casReady&&new URLSearchParams(location.search).has('cas-recovery')){const url=new URL(location.href);url.searchParams.delete('cas-recovery');history.replaceState(null,'',url.href);}
     bootReadyToSave=true;
     if(mobR4QA){
@@ -11936,6 +11965,9 @@ function boot() {
     else tryEnableArtMarket();
     if(calendarNeedsPersistence||billsNeedsPersistence)save(true);
     $('loading').hidden=true;
+    // Missing portraits of away/sleeping/private residents are retried only
+    // when their real model becomes eligible, never every render frame.
+    if(r91Candidate&&casStartupIds.length)window.setInterval(()=>{if(bootReadyToSave&&!document.hidden&&!restoreReloadPending&&!casCreation?.isOpen())void activePortraits.pump(residentCasSceneIds(game)).catch(e=>console.warn('CAS_PORTRAIT_RETRY',String(e)));},5000);
     let seen='done';
     try{seen=localStorage.getItem(UI_TOUR_STORAGE_KEY);}
     catch{seen='done';/* Private mode never blocks loading. */}

@@ -28,7 +28,13 @@ try{
    if(!(await status()).paused)await tap('#pause-btn');
    await p.waitForFunction(()=>window.__LifeSimMOBR4QA.status().paused);
    const initial=await status();assert.equal(initial.residents.length,4);assert.ok(initial.paused);
-   assert.equal(await p.locator('.app-shell').getAttribute('data-ux3-r91'),'true','ordinary portrait enables R9.1');await shot('compact');
+   assert.equal(await p.locator('.app-shell').getAttribute('data-ux3-r91'),'true','ordinary portrait enables R9.1');
+   const hudPhotos=ids=>p.evaluate(ids=>Object.fromEntries(ids.map(id=>[id,document.querySelector('#pick-'+id+' .r91-portrait')?.getAttribute('src')])),ids);
+   const waitPhotos=ids=>p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#pick-'+id+' .r91-portrait');return img&&!img.hidden&&img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,');}),ids,{timeout:30000});
+   await waitPhotos(seed.ids);const photos=await hudPhotos(seed.ids);assert.equal(new Set(Object.values(photos)).size,seed.ids.length,'different actual CAS residents have different images');
+   await p.waitForFunction(ids=>ids.every(id=>window.__LifeSimMOBR4QA.portraits().some(row=>row.id===id&&row.source==='captured'&&row.persisted===true)),seed.ids,{timeout:30000});
+   c.portraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(seed.ids.every(id=>c.portraits.some(row=>row.id===id&&row.source==='captured'&&row.attempts===1&&row.persisted===true)),JSON.stringify(c.portraits));
+   await shot('compact');
    const duplicateIds=await p.evaluate(()=>{const seen=new Set(),dupes=[];for(const e of document.querySelectorAll('[id]')){if(!e.id)continue;if(seen.has(e.id))dupes.push(e.id);seen.add(e.id);}return dupes.filter(id=>id.startsWith('r91-'));});assert.deepEqual(duplicateIds,[],'R9.1 control and SVG IDs must be unique');
    assert.equal(await p.locator('button#r91-mood').count(),1);
    const visible=()=>p.evaluate(()=>[...document.querySelectorAll('#dashboard .resident-switch button')].filter(e=>e.getClientRects().length).map(b=>b.id));
@@ -43,7 +49,10 @@ try{
    await p.locator('#r91-close-needs').waitFor({state:'visible'});assert.equal(await p.locator('#dashboard').getAttribute('data-collapsed'),'false');await tap('#r91-close-needs');
    await tap('#r91-next');assert.equal(await p.locator('#r91-next').getAttribute('aria-expanded'),'true');await tap('#r91-next');
    await tap('#plan-peek');await p.locator('#queue-panel').waitFor({state:'visible'});await tap('#queue-close');
-   await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();await shot('registry');
+   await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
+   await p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;}),seed.ids);
+   for(const id of seed.ids)assert.equal(await p.locator('#cas-profile-'+id+' img').getAttribute('src'),photos[id],'registry shares exact HUD photo '+id);
+   await shot('registry');
    await tap('.r91-registry-filters summary');await p.locator('#cas-registry-filter').selectOption('unassigned');await tap('#cas-profile-'+seed.drafts[0]);assert.ok(await p.locator('#cas-admit-'+seed.drafts[0]).isDisabled());await tap('#cas-back');
    await p.locator('#cas-registry-search').fill('Библиотека 22');assert.equal(await p.locator('.cas-registry-list .cas-list-row').count(),1);await shot('waiting');
    const before=await status();await tap('#cas-profile-'+seed.drafts.at(-1));assert.equal((await status()).selected,before.selected);await tap('#cas-back');
@@ -56,6 +65,8 @@ try{
    const evicted=seed.ids[0],other=seed.ids[1];await tap('#cas-profile-'+other);assert.equal((await status()).selected,evicted);await tap('#cas-select-'+other);assert.equal((await status()).selected,other);assert.ok(await p.locator('#cas-create-dialog').isHidden());
    await tap('#pick-'+evicted);await tap('#view-toggle');await tap('#menu-cas-create-btn');await tap('#cas-profile-'+evicted);await tap('#cas-evict-'+evicted,{reload:true});await ready(3);
    const moved=await status();assert.ok(!moved.residents.includes(evicted));assert.ok(moved.selected!==evicted);assert.ok(!(await visible()).includes('pick-'+evicted));assert.equal(moved.directory.find(r=>r.id===evicted).status,'unhoused');
+   await waitPhotos([other]);assert.equal((await hudPhotos([other]))[other],photos[other],'warm reload reuses same image bytes');
+   c.warmPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(c.warmPortraits.some(row=>row.id===other&&row.source==='cache'&&row.attempts===0),JSON.stringify(c.warmPortraits));
    await shot('after-eviction');assert.deepEqual(c.errors,[]);c.pass=true;
    }catch(error){c.failure=String(error?.stack||error);try{c.lastStatus=await status()}catch{}try{await shot('failure')}catch{}console.error('UX3_R91_FAILURE',engine,width,c.failure);}
   }finally{await ctx.close();writeFileSync('artifacts/ux3-r91/report-'+engine+'.json',JSON.stringify({sha,report},null,2));}

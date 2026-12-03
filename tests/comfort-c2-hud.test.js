@@ -47,7 +47,7 @@ test('C2 defers secondary navigation and retains protected gameplay/save flow',(
  assert.match(boundary,/independentStorageSession\.writeSharedEdit\(game,next\)/);
  assert.match(game,/readPreference:\(\)=>localStorage\.getItem\(HUD_COMPACT_KEY\)/);
  assert.match(game,/from '\.\/camera-gestures\.js'/);
- assert.match(game,/from '\.\/hud-panel\.js\?v=ux3-r92'/);
+ assert.match(game,/from '\.\/hud-panel\.js\?v=ux3-r92-portrait1'/);
  assert.match(html,/id="view-panel"[^>]*hidden/);
  assert.match(html,/id="home-panel"[^>]*hidden/);
  assert.equal(HUD_COMPACT_KEY,'blins.ui.hud.compact.v1');
