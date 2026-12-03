@@ -297,7 +297,7 @@ async def main():
     print('CAS_R4_AUTHORED_TURN '+json.dumps({'speaker':m['speaker'],'visibleTurn':turned,'returnedToTalk':gestured}),flush=True)
     video=page.video;await ctx.close();await video.save_as(str(out/'world-motion-r4-standing-turn.webm'))
     for case in m['turnR4']:
-     ctx,page=await fresh(case['root'],record=True);await rows(page,2)
+     ctx,page=await fresh(case['root'],small=case['sex']=='female' and case['clip']=='Mixamo_TurnRight',record=True);await rows(page,2)
      await page.evaluate("(id)=>__A5World.focusMood(id,30,12,32)",case['id'])
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.mode===x.clip&&r.visible&&!r.fallback}",arg={'id':case['id'],'clip':case['clip']},timeout=10000)

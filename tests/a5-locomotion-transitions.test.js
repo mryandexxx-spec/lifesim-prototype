@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createA5LocomotionTransitions} from '../src/a5-locomotion-transitions.mjs';
+import {createA5LocomotionTransitions,playA5ExclusivePose} from '../src/a5-locomotion-transitions.mjs';
 import {withA5MixamoTransitions} from '../src/a5-mixamo-transitions.mjs';
 test('locomotion starts, pauses, walks, settles and restarts without changing travel',()=>{
  const c=createA5LocomotionTransitions(),p={moving:true,dt:.06,yaw:90,rate:1};
@@ -12,6 +12,23 @@ test('locomotion starts, pauses, walks, settles and restarts without changing tr
  assert.equal(c.sample({...p,moving:false}).phase,'stop');
  assert.equal(c.sample({...p,moving:true}).phase,'start');
  assert.equal(c.sample({eligible:false}),null);assert.equal(c.sample(p).phase,'start');
+});
+test('pinned PlayCanvas survives exclusive seat/pose handoff during an interrupted blend',async()=>{
+ const pc=await import('playcanvas');
+ const make=()=>{
+  const evaluator=new pc.AnimEvaluator({resolve(){return null;},unresolve(){},update(){},rebind(){}});
+  const controller=new pc.AnimController(evaluator,['START','END','ANY','idle','start','seat','exit','stop'].map(name=>({name})),[],false,null,()=>null,()=>{});
+  const layer=new pc.AnimComponentLayer('Base',controller,{activate:false});
+  for(const name of ['idle','start','seat','exit','stop'])layer.assignAnimation(name,new pc.AnimTrack(name,1,[],[],[]),1,true);
+  layer.play('idle');layer.update(.02);layer.transition('start',.12);layer.update(.02);return layer;
+ };
+ const broken=make();
+ for(const name of ['seat','exit','idle']){broken.play(name);broken.playing=false;broken.activeStateCurrentTime=.4;}
+ assert.throws(()=>broken.transition('stop',.12),TypeError);
+ const fixed=make();
+ for(const name of ['seat','exit','idle']){playA5ExclusivePose(fixed,name);fixed.playing=false;fixed.activeStateCurrentTime=.4;}
+ assert.doesNotThrow(()=>fixed.transition('stop',.12));fixed.playing=true;
+ assert.doesNotThrow(()=>fixed.update(.03));assert.equal(fixed.activeState,'stop');
 });
 test('standing turns use shortest heading, remain paused and cancel for travel',()=>{
  const c=createA5LocomotionTransitions();c.sample({yaw:170});

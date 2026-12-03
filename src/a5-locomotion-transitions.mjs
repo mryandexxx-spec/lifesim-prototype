@@ -3,6 +3,9 @@ import {A5_MOTION_CLIPS} from './a5-world-motion-policy.mjs';
 import {A5_MIXAMO_WALK} from './a5-mixamo-walk.mjs';
 export const A5_LOCOMOTION_CLIPS=Object.freeze({start:'Mixamo_Start',stop:'Mixamo_Stop',left:'Mixamo_TurnLeft',right:'Mixamo_TurnRight'});
 const delta=(a,b)=>((b-a+540)%360+360)%360-180;
+// Exclusive authored controllers replace the current evaluator clips. Reset
+// before starting their state so an interrupted blend cannot keep stale clips.
+export function playA5ExclusivePose(layer,clip){layer.reset();layer.transition(clip,0);}
 export function createA5LocomotionTransitions(){
  let phase='idle',clock=0,wasMoving=false,heading=null,turnFrom=0,turnTo=0;
  function reset(){phase='idle';clock=0;wasMoving=false;heading=null;}
