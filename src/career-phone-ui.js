@@ -38,11 +38,11 @@ import {jobSatisfaction,workLoadLabel,workLifeConflict} from './career-worklife.
 import {resolveWorkLifeConflict} from './career-worklife-conflict.js';
 import {MEMORY_TEXT} from './psychology.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
+import {residentDisplayName} from './resident-hud.js';
 import {RECRUITMENT_CAREERS,INTERVIEW_QUESTIONS_BY_CAREER,CAREER_SKILL_LABELS,submitCareerApplication,
   startCareerInterview,answerCareerInterview,markRecruitmentRead,
   finishRecruitmentApplication,interviewScore,recruitmentRetry,interviewDialogueQuestion} from './career-recruitment.js';
 
-const LEGACY_NAMES={alex:'Алекс',mira:'Мира'};
 function element(tag,className,text){
   const el=document.createElement(tag);
   if(className)el.className=className;
@@ -67,12 +67,9 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   onInviteSportsMatch=()=>({ok:false,reason:'unavailable'}),
   selectResident=()=>false,getSelectedResident=root=>root?.selectedSim,
   beforeOpen=()=>{},canOpen=()=>true}){
-  const NAMES=new Proxy(LEGACY_NAMES,{get(names,id){
-    if(typeof id!=='string')return undefined;
-    if(Object.hasOwn(names,id))return names[id];
-    const root=getRoot();
-    if(!residentIdsForSimulation(root).includes(id))return undefined;
-    return root.population?.residentsById?.[id]?.identity?.firstName||undefined;
+  // Match the HUD's canonical admitted identity in both legacy and independent saves.
+  const NAMES=new Proxy(Object.create(null),{get(_names,id){
+    return typeof id==='string'?residentDisplayName(getRoot(),id)??undefined:undefined;
   }});
   const overlay=element('section','career-phone-overlay');
   overlay.id='career-phone-panel';overlay.hidden=true;
