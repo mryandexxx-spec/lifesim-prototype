@@ -32,9 +32,9 @@ test('13 real V3 GLB are exact, independently-identified SKU/fixture models, no 
       assert.equal(FURNITURE_PRODUCT_BY_ID[spec.sku].prefabId,spec.prefabId);
       assert.equal(meshyFurnitureDisplaySku(spec.sku),spec.sku);
     }
-    assert.equal(meshyFurnitureUrl(spec.sku),'./assets/furniture/meshy-room-v3/'+spec.sku+'.glb');
+    assert.equal(meshyFurnitureUrl(spec.sku),'./assets/furniture/meshy-room-v3/'+(spec.assetFile??spec.sku+'.glb'));
     assert.equal(meshyFurnitureThumbnailUrl(spec.sku),
-      './assets/furniture/meshy-room-v3/thumbnails/'+spec.sku+'.png');
+      './assets/furniture/meshy-room-v3/thumbnails/'+(spec.thumbnailFile??spec.sku+'.png'));
   }
   assert.equal(meshyStarterFurnitureSku('sofa'),'sofa.comfort');
   assert.equal(meshyStarterFurnitureSku('bed'),'bed.platform');
@@ -44,7 +44,8 @@ test('V3 GLB actual mesh POSITION bounds, optimized bytes and hashes all agree',
   for(const item of MESHY_ROOM_V3_ENTRIES){
     const record=manifest.records.find(r=>r.sku===item.sku);
     assert.ok(record);
-    const raw=readFileSync(new URL('../assets/furniture/meshy-room-v3/'+item.sku+'.glb',import.meta.url));
+    assert.equal(record.glb,item.assetFile??item.sku+'.glb');
+    const raw=readFileSync(new URL('../assets/furniture/meshy-room-v3/'+record.glb,import.meta.url));
     assert.equal(raw.toString('ascii',0,4),'glTF');
     assert.equal(raw.readUInt32LE(8),raw.length);
     assert.equal(raw.length,record.bytes);
@@ -90,13 +91,14 @@ test('Fitted V3 visuals are finite and aligned with old gameplay footprints, wit
 
 test('Store artwork is generated from identical 13 GLBs; existing scene and action rules preserved',()=>{
   for(const spec of MESHY_ROOM_V3_ENTRIES){
-    const path=new URL('../assets/furniture/meshy-room-v3/thumbnails/'+spec.sku+'.png',import.meta.url);
+    const path=new URL('../assets/furniture/meshy-room-v3/thumbnails/'+(spec.thumbnailFile??spec.sku+'.png'),import.meta.url);
     assert.ok(existsSync(path),'Missing GLB shop thumbnail '+spec.sku);
     const bytes=readFileSync(path);
     assert.ok(bytes.length>1500,spec.sku+' screenshot');
     assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
     assert.equal(bytes.readUInt32BE(16),300);
     assert.equal(bytes.readUInt32BE(20),225);
+    if(spec.thumbnailSha256)assert.equal(hash(bytes),spec.thumbnailSha256);
   }
   const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
   assert.match(game,/withDecor\('counter',\(\)=>\{/);
@@ -112,4 +114,21 @@ test('Store artwork is generated from identical 13 GLBs; existing scene and acti
   assert.match(pages,/cp src\/meshy-room-v3-data\.js site\/src/);
   assert.match(pages,/cp assets\/furniture\/meshy-room-v3\/\*\.glb site\/assets\/furniture\/meshy-room-v3\//);
   assert.match(pages,/cp assets\/furniture\/meshy-room-v3\/thumbnails\/\*\.png site\/assets\/furniture\/meshy-room-v3\/thumbnails\//);
+});
+
+test('A2 is native-space, versioned and attributed; SKU and original rollback retained',()=>{
+ const sku='sofa.classic',spec=meshyFurnitureSpec(sku),fit=meshyFurnitureFit(sku);
+ assert.equal(spec.authoredSpace,'instance-local');
+ assert.equal(meshyFurnitureUrl(sku),'./assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb');
+ assert.equal(meshyFurnitureThumbnailUrl(sku),'./assets/furniture/meshy-room-v3/thumbnails/sofa.classic.a2-7593093b.png');
+ assert.deepEqual(fit.scale,{x:1,y:1,z:1});assert.deepEqual(fit.offset,{x:0,y:0,z:0});
+ assert.equal(fit.rotationY,0);assert.equal(fit.rotationX,0);
+ assert.equal(FURNITURE_PRODUCT_BY_ID[sku].price,640);
+ const rollback=readFileSync('assets/furniture/meshy-room-v3/sofa.classic.glb');
+ assert.equal(hash(rollback),'d3c2c29c37ac4b4eadd6b5e9dd890d2d047b142e16540a5f293e4602292c4a39');
+ const notice=readFileSync('assets/furniture/meshy-room-v3/'+spec.noticeFile);
+ assert.equal(hash(notice),spec.noticeSha256);
+ assert.match(notice.toString(),/Stgo Design/);assert.match(notice.toString(),/creativecommons\.org\/licenses\/by\/4\.0/);
+ assert.ok(readFileSync('index.html','utf8').includes(spec.noticeFile));
+ assert.match(readFileSync('sw.js','utf8'),/sofa\.classic\.a2-7593093b\.glb/);
 });

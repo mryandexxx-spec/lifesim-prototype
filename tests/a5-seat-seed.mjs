@@ -13,6 +13,9 @@ const prefix=process.argv.includes('--morph')?'morph-':'';
 const fixtures=[{key:prefix+'female-sofa',id:seed.ids[0],action:'sofa'},{key:prefix+'male-armchair',id:seed.ids[1],action:'seat',sku:'armchair.shell'}];
 // One additional real WebKit case, not a second exhaustive morph matrix.
 if(!prefix)fixtures.push({key:'female-tv',id:seed.ids[0],action:'tv',contactTarget:'home-sofa-1'});
+// Real purchased and rotated A2, not the default starter sofa.
+fixtures.push(prefix?{key:'morph-male-classic-a2',id:seed.ids[1],action:'sofa',sku:'sofa.classic'}:
+ {key:'female-classic-a2',id:seed.ids[0],action:'sofa',sku:'sofa.classic'});
 function preflight(root,f,target){
  const approach=furnitureActionApproach(root.world,f.contactTarget?'sofa':f.action,f.contactTarget||target);
  if(!approach||!residentCollisionFree(root,f.id,approach))return null;

@@ -86,8 +86,8 @@ test('overlay roles are explicit, not inferred from arbitrary names',()=>{
 function geometry(sku){
  const b=readFileSync(meshyFurnitureUrl(sku));assert.equal(b.toString('ascii',0,4),'glTF');
  const len=b.readUInt32LE(12),doc=JSON.parse(b.toString('utf8',20,20+len)),bin=28+len;
- assert.equal(doc.nodes.length,1);assert.equal(doc.meshes.length,1);
- const p=doc.meshes[0].primitives[0];
+ if(sku==='sofa.classic')assert.ok(doc.nodes.every(n=>!n.matrix&&!n.translation&&!n.rotation&&!n.scale));
+ else{assert.equal(doc.nodes.length,1);assert.equal(doc.meshes.length,1);}
  function read(id){
   const a=doc.accessors[id],v=doc.bufferViews[a.bufferView],size={5126:4,5125:4,5123:2,5121:1}[a.componentType],k={SCALAR:1,VEC3:3}[a.type];
   const base=bin+(v.byteOffset||0)+(a.byteOffset||0);
@@ -96,7 +96,12 @@ function geometry(sku){
    return a.componentType===5126?b.readFloatLE(at):a.componentType===5125?b.readUInt32LE(at):a.componentType===5123?b.readUInt16LE(at):b.readUInt8(at);
   }));
  }
- return {positions:read(p.attributes.POSITION),indices:read(p.indices).flat()};
+ const positions=[],indices=[];
+ for(const m of doc.meshes)for(const p of m.primitives){
+  const offset=positions.length;positions.push(...read(p.attributes.POSITION));
+  indices.push(...read(p.indices).flat().map(i=>i+offset));
+ }
+ return {positions,indices,doc};
 }
 test('TV and canvas overlays have actual triangle support and bounded clearance',()=>{
  for(const [sku,surface] of Object.entries(FURNITURE_SURFACES)){
@@ -117,5 +122,29 @@ test('TV and canvas overlays have actual triangle support and bounded clearance'
    const gap=(sign*z-nearest)*fit.scale.z;
    assert.ok(Number.isFinite(gap)&&gap>.003&&gap<.05,JSON.stringify({sku,x,y,gap}));
   }
+ }
+});
+
+test('A2 actual four meshes meet all three support and shin clearance envelopes',()=>{
+ const {positions,indices,doc}=geometry('sofa.classic');
+ assert.equal(doc.meshes.length,4);assert.equal(indices.length/3,3264);
+ assert.deepEqual(meshyFurnitureFit('sofa.classic').scale,{x:1,y:1,z:1});
+ function top(x,z){
+  let hi=-Infinity;
+  for(let k=0;k<indices.length;k+=3){
+   const a=positions[indices[k]],b=positions[indices[k+1]],c=positions[indices[k+2]];
+   const dx=b[0]-a[0],dz=b[2]-a[2],ex=c[0]-a[0],ez=c[2]-a[2],det=dx*ez-dz*ex;
+   if(Math.abs(det)<1e-10)continue;
+   const u=((x-a[0])*ez-(z-a[2])*ex)/det,v=(dx*(z-a[2])-dz*(x-a[0]))/det;
+   if(u< -1e-7||v< -1e-7||u+v>1.0000001)continue;
+   hi=Math.max(hi,a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]));
+  }
+  return hi;
+ }
+ for(const x0 of [-.64,-.005,.63]){
+  for(const dx of [-.17,-.085,0,.085,.17])for(const z of [-.15,-.07,.01,.05,.09,.17]){
+   const y=top(x0+dx,z);assert.ok(Math.abs(y-.35)<=.005,JSON.stringify({x:x0+dx,z,y}));
+  }
+  for(const dx of [-.22,0,.22])for(const z of [-.48,-.58,-.72,-.85])assert.equal(top(x0+dx,z),-Infinity);
  }
 });
