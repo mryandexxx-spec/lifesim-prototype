@@ -29,6 +29,39 @@ async def capture(page,name):
  # Do not use page-relative coordinates for a canvas-relative crop.
  await page.screenshot(path=str(ROOT/name))
  return await page.locator('#portrait').screenshot()
+def image_content(im,box):
+ # The centre of the model projection excludes the chrome/controls and the
+ # backdrop edge. A solid black or blank canvas cannot satisfy both gates.
+ w,h=im.size
+ l,t,r,b=box
+ l=max(0,int(l+(r-l)*.24));r=min(w,int(r-(r-l)*.24))
+ t=max(0,int(t+(b-t)*.18));b=min(h,int(b-(b-t)*.12))
+ assert r>l and b>t,('invalid image region',box,im.size)
+ region=im.crop((l,t,r,b));stats=ImageStat.Stat(region)
+ return {'mean':sum(stats.mean)/3,'spread':sum(stats.stddev)/3}
+async def visible_capture(page,name,focus='body',yaw=None,viewport=None):
+ deadline=time.monotonic()+12
+ while time.monotonic()<deadline:
+  v=await rendered(page,focus,yaw)
+  assert not v['contextLost'],v
+  # The same composited PNG is the evidence and the subject of validation.
+  rect=await page.locator('#portrait').bounding_box()
+  raw=await page.screenshot()
+  image=Image.open(io.BytesIO(raw)).convert('RGB')
+  x,y,w,h=[round(rect[k]) for k in ('x','y','width','height')]
+  if not w or not h:continue
+  if viewport and image.size!=tuple(viewport):continue
+  if any(abs(a-b)>1 for a,b in zip(v['viewport'],[w,h])):continue
+  if any(abs(a-b)>1 for a,b in zip(v['canvas'],[w,h])):continue
+  if any(abs(a-b)>1 for a,b in zip(v['buffer'],[w,h])):continue # DPR=1
+  crop=image.crop((x,y,x+w,y+h))
+  stats=image_content(crop,v['box']) if focus=='body' else image_content(crop,[w*.25,h*.22,w*.75,h*.8])
+  (ROOT/name).write_bytes(raw)
+  if stats['mean']>20 and stats['spread']>8:
+   print('STUDIO_VISIBLE',name,stats,v['buffer'],flush=True)
+   return v,stats
+  await asyncio.sleep(.2)
+ raise AssertionError(('blank or invalid composited canvas',name,v,stats if 'stats' in locals() else None))
 def pixel_delta(a,b):
  x=Image.open(io.BytesIO(a)).convert('RGB');y=Image.open(io.BytesIO(b)).convert('RGB')
  assert x.size==y.size,('canvas changed size',x.size,y.size)
@@ -90,17 +123,22 @@ async def main():
     await page.get_by_role('button',name='Характер',exact=True).tap()
     await page.get_by_role('button',name='Обзор',exact=True).tap();await page.locator('#next').tap()
     assert await page.evaluate("()=>localStorage.getItem('lifesim.room01.v1')")=='studio-test-sentinel'
-    if sex=='female':
-     await page.set_viewport_size({'width':844,'height':390})
-     landscape=await rendered(page,'body');body_fits(landscape);await page.screenshot(path=str(ROOT/'landscape.png'))
-     assert await page.evaluate("()=>document.documentElement.scrollHeight<=innerHeight+1&&document.querySelector('#next').getBoundingClientRect().bottom<=innerHeight+1")
+    # Both sexes must survive actual portrait -> landscape -> portrait.
+    before_rotate=await page.evaluate("()=>{const s=studioEvidence.state();return {id:s.id,appearance:s.appearance,bones:s.bones}}")
+    await page.set_viewport_size({'width':844,'height':390})
+    landscape,landscape_pixels=await visible_capture(page,sex+'-landscape.png',viewport=(844,390));body_fits(landscape)
+    assert await page.evaluate("()=>document.documentElement.scrollHeight<=innerHeight+1&&document.querySelector('#next').getBoundingClientRect().bottom<=innerHeight+1")
+    await page.set_viewport_size({'width':w,'height':h})
+    portrait,portrait_pixels=await visible_capture(page,sex+'-rotated-back.png',viewport=(w,h));body_fits(portrait)
+    after_rotate=await page.evaluate("()=>{const s=studioEvidence.state();return {id:s.id,appearance:s.appearance,bones:s.bones}}")
+    assert before_rotate==after_rotate,('rotation rebuilt character or lost appearance',before_rotate,after_rotate)
     assert not errors and not http,(errors,http)
     final=await page.evaluate("()=>studioEvidence.state()");cleanup=await page.evaluate("()=>studioEvidence.dispose()")
     assert cleanup=={'rows':0,'bones':0},cleanup
     assert await page.evaluate("()=>studioEvidence.state().closed") is True
     await page.evaluate("()=>studioEvidence.dispose()") # idempotent close
     assert not errors and not http,(errors,http)
-    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack},'cleanup':cleanup})
+    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack,'landscape':landscape,'landscapePixels':landscape_pixels,'rotatedBack':portrait,'rotatedBackPixels':portrait_pixels},'cleanup':cleanup})
     print('STUDIO_PASS',sex,first['readyMs'],len(changed),flush=True)
    except Exception:
     state=await page.evaluate("()=>window.studioEvidence?.state()")

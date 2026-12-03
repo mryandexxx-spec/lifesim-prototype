@@ -25,7 +25,7 @@ const sexParam=new URL(location.href).searchParams.get('sex');
 let draft={firstName:'',lastName:'',appearance:initial(sexParam==='male'?'male':'female'),traits:['temperament.calm','habits.neat'],likes:[],dislikes:[],aspiration:'career'};
 let chapter=1,category=3,history=[],busy=true,closed=false,failed=false,revision=0,avatar=null,app=null,world=null,camera=null,backdrop=null,lastBounds=null,loadStart=0,readyMs=null,requested=null;
 let yaw=15,zoom=1,focus='body',frameTimes=[],readyFrame=0,viewRevision=0,renderedView=null,renderedFrames=0;
-const studioMaterials=[];let studioSet=null;
+const studioMaterials=[];let studioSet=null,lastCanvasSize=null,resizePending=true;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const setStatus=t=>{$('status').textContent=t};
 const style=(name,rgb)=>{const m=new pc.StandardMaterial();m.name=name;m.diffuse=new pc.Color(...rgb);m.gloss=.25;m.metalness=0;m.update();return m};
@@ -54,7 +54,7 @@ function wallArch(parent,material){
 function makeScene(){
  const canvas=$('portrait');app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:false,preserveDrawingBuffer:false}});
  app.graphicsDevice.maxPixelRatio=Math.min(devicePixelRatio||1,1.5);
- app.setCanvasFillMode(pc.FILLMODE_NONE);app.setCanvasResolution(pc.RESOLUTION_AUTO);
+ app.setCanvasFillMode(pc.FILLMODE_NONE);canvas.style.removeProperty('width');canvas.style.removeProperty('height');app.setCanvasResolution(pc.RESOLUTION_AUTO);
  app.scene.ambientLight=new pc.Color(.56,.58,.57);
  camera=new pc.Entity('Studio camera');camera.addComponent('camera',{clearColor:new pc.Color(.82,.85,.82),fov:36,nearClip:.03,farClip:25});app.root.addChild(camera);
  const stage=new pc.Entity('Studio set');studioSet=stage;app.root.addChild(stage);
@@ -97,9 +97,18 @@ function cameraReceipt(){
  const w=$('stage').clientWidth,h=$('stage').clientHeight,vec=p=>[p.x,p.y,p.z];
  const pts=boxCorners(lastBounds).map(v=>vec(camera.camera.worldToScreen(new pc.Vec3(...v),undefined,w,h)));
  const head=vec(camera.camera.worldToScreen(new pc.Vec3(...faceTarget(lastBounds)),undefined,w,h));
- return {revision:viewRevision,frame:renderedFrames,focus,yaw,position:vec(camera.getPosition()),head,viewport:[w,h],box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))]};
+ const gl=app.graphicsDevice.gl,cv=$('portrait');
+ return {revision:viewRevision,frame:renderedFrames,focus,yaw,position:vec(camera.getPosition()),head,viewport:[w,h],canvas:[cv.clientWidth,cv.clientHeight],buffer:[gl.drawingBufferWidth,gl.drawingBufferHeight],contextLost:gl.isContextLost(),box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))]};
 }
-function updateSize(){if(closed||!app)return;const s=$('stage');app.resizeCanvas(Math.max(1,s.clientWidth),Math.max(1,s.clientHeight));frameCamera()}
+function updateSize(){resizePending=true;}
+function syncCanvasSize(){
+ if(closed||!app)return;
+ const canvas=$('portrait'),w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
+ const size=w+'x'+h;
+ if(size!==lastCanvasSize){app.updateCanvasSize();lastCanvasSize=size;frameCamera();}
+ else if(resizePending){frameCamera();}
+ resizePending=false;
+}
 const fixture=newHousehold('2026-11-21'),actor=getActor(fixture,'alex');
 const pose={x:0,y:0,z:0,yaw:0};
 let id=null,resize=null,fallbackSlots=[],nativeReadyAt=0;
@@ -117,6 +126,7 @@ function applyRecipe(recipe){
 }
 function frame(dt){
  if(closed||!world||!avatar)return;
+ syncCanvasSize();
  world.update(id,avatar,pose,actor,requested,document.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle},null);
  const row=world.stats().find(r=>r.id===id);
  const nativeReady=row?.status==='ready'&&row.bones===104&&row.visible&&world.distinctBones()===104;
