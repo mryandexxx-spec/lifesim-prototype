@@ -3042,6 +3042,10 @@ button.time-card:active {transform:translateY(1px);}
 .app-shell[data-ux3-r91] .r91-order{position:absolute;top:1px;left:2px;font-size:8px}
 .app-shell[data-ux3-r91] .r91-empty{font-size:10px;padding:4px;min-width:70px}
 .app-shell[data-ux3-r91] #view-panel.view-panel,.app-shell[data-ux3-r91] #home-panel.home-panel{left:calc(var(--r91-left) + 54px)!important;right:var(--r91-right)!important;bottom:calc(var(--r91-bottom) + 76px)!important;top:auto!important;width:auto!important;max-height:calc(100dvh - var(--r91-bottom) - var(--r91-top) - 204px);background:#fbfaf4;border-radius:18px}
+.app-shell[data-ux3-r91] #home-panel.home-panel{transform:none;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y}
+.app-shell[data-ux3-r91] #home-panel .view-panel-head{position:sticky;top:0;background:#fbfaf4;z-index:1}
+.app-shell[data-ux3-r91] #home-panel>button{flex-shrink:0;min-width:0;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;gap:3px;white-space:normal;overflow-wrap:anywhere}
+.app-shell[data-ux3-r91] #home-panel>button small{min-width:0;max-width:100%;text-align:left;white-space:normal}
 .app-shell[data-ux3-r91] #view-panel .r91-only{min-height:44px}
 .app-shell[data-ux3-r91] #queue-panel{top:auto;right:var(--r91-right);left:calc(var(--r91-left) + 54px);width:auto;background:#fbfaf4;max-width:none}
 .app-shell[data-ux3-r91] #view-toggle .r91-mode-icon{pointer-events:none}

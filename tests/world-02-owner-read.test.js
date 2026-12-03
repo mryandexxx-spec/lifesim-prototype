@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {proposeCharacterCreation,normalizeLibrarySchema} from '../src/character-library.js';
@@ -150,4 +152,12 @@ test('native deleted former identity and graph-only references never gain a loca
  const history=check(v);
  assert.ok(history.referenceOnlyIds.includes('historical_person'));
  assert.equal(history.people.some(p=>p.id==='historical_person'),false);
+});
+
+test('owner read module imports directly in a fresh native module graph',()=>{
+ const url=new URL('../src/city/owner-read.js',import.meta.url);
+ const child=spawnSync(process.execPath,['--input-type=module','-e',
+  'const m=await import('+JSON.stringify(url.href)+');if(typeof m.readLocalOwners!=="function")throw Error("missing adapter");const r=m.readLocalOwners(null);if(r.ok||r.reason!=="invalid-context")throw Error("invalid context");'],
+  {cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:15000});
+ assert.ifError(child.error);assert.equal(child.status,0,child.stderr);
 });
