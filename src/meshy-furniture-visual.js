@@ -1,12 +1,52 @@
 /**
- * Optional GLB visual replacement for purchased/staged room furniture.
- * The original primitive furniture remains a fail-safe and continues to own
- * collision, interaction anchors, animations, scene root and save identity.
- * Model loading is lazy (one asset per SKU), and failed downloads show the
- * procedural version instead of leaving a missing or invisible object.
+ * Furniture presentation ownership. The scene root and domain own placement,
+ * interaction anchors and save identity. This module alone admits visual geometry.
+ * Loading/failed/unavailable may show the authored fallback. Once the GLB is
+ * admitted, an action can animate a named part or independent overlay, never
+ * replace the whole representation. Missing articulation is a capability gap,
+ * not permission to hide the furniture. No save or navigation dependency.
  */
 import {meshyFurnitureFit,meshyFurnitureUrl} from './meshy-furniture-policy.js';
 import {BED_BEDDING_PROVENANCE,fitBedBeddingMesh} from './bed-bedding-fit.mjs';
+
+// Explicit roles inherited by children and copied with PlayCanvas templates.
+// Do not infer roles from display names, enabled flags or current action.
+const OVERLAY_TAG='lifesim:furniture-overlay';
+const SURFACE_ROLES=Object.freeze(['tv-screen','paint-canvas']);
+export function markFurnitureOverlay(entity,role='effect'){
+  if(role!=='effect'&&!SURFACE_ROLES.includes(role))throw Error('Unknown furniture overlay role '+role);
+  entity.tags.add(OVERLAY_TAG,OVERLAY_TAG+':'+role);
+  return entity;
+}
+function overlayOwner(entity,root){
+  for(let n=entity;n&&n!==root;n=n.parent)if(n.tags?.has(OVERLAY_TAG))return n;
+  return null;
+}
+function effectiveVisible(entity){
+  for(let n=entity;n;n=n.parent)if(!n.enabled)return false;
+  return true;
+}
+function visibleMeshes(components){
+  return components.reduce((n,c)=>n+(c.enabled&&effectiveVisible(c.entity)?
+    c.meshInstances.filter(m=>m.visible!==false).length:0),0);
+}
+
+// Authored rectangles on the shipped, single-mesh GLBs, in original asset
+// coordinates. Measured from the actual front triangles; not old primitives.
+export const FURNITURE_SURFACES=Object.freeze({
+  'legacy.tv':Object.freeze({role:'tv-screen',rect:Object.freeze([-.34,.34,-.02,.37,0]),normal:1}),
+  'easel.starter':Object.freeze({role:'paint-canvas',rect:Object.freeze([-.18,.18,.10,.44,-.072]),normal:-1})
+});
+export function furnitureOverlayPose(sku,fit,role){
+  const surface=Object.hasOwn(FURNITURE_SURFACES,sku)?FURNITURE_SURFACES[sku]:null;
+  if(!surface||surface.role!==role)return null;
+  if(!fit||fit.rotationX!==0)throw Error('Unsupported furniture surface transform '+sku);
+  const [left,right,bottom,top,z]=surface.rect;
+  const x=(left+right)*fit.scale.x/2,zz=z*fit.scale.z;
+  const a=fit.rotationY*Math.PI/180,c=Math.cos(a),q=Math.sin(a);
+  return {position:[fit.offset.x+x*c+zz*q,fit.offset.y+(bottom+top)*fit.scale.y/2,fit.offset.z-x*q+zz*c],
+    scale:[(right-left)*fit.scale.x,(top-bottom)*fit.scale.y,.006],yaw:fit.rotationY};
+}
 
 // Move the procedural folded cover to a drape on the existing foot rail.
 // This keeps the fold below the .48m contact plane, not on the feet.
@@ -187,81 +227,115 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
     assets.set(sku,pending);
     return pending;
   }
+  // The only transition that can hide fallback geometry is load admission.
+  // Action-facing API has no representation selection method.
   function attach(node,sku){
     const fit=meshyFurnitureFit(sku);
     if(!enabled||!fit||!node||instances.has(node))return false;
-    // Only hide old authored furniture, never working simulation overlays:
-    // bulbs, transient plates, art, mirror glint, steam or selection outlines.
-    const fallback=node.findComponents('render').filter(c=>
-      c.enabled&&!/^(shower mosaic |toilet privacy |fridge portion on shelf|F4E |C3 |F4G |H5 |R5b )/.test(c.entity?.name||''));
-    const record={sku,fallback,visual:null,legacy:false};
+    const components=node.findComponents('render');
+    const overlays=[...new Set(components.map(c=>overlayOwner(c.entity,node)).filter(Boolean))];
+    const fallback=components.filter(c=>c.enabled&&!overlayOwner(c.entity,node));
+    const record={sku,fit,fallback,overlays,visual:null,phase:'loading',modelId:null,missingParts:[],requestedAmount:0};
     instances.set(node,record);
+    node.once('destroy',()=>{record.phase='disposed';instances.delete(node);});
+    const live=()=>record.phase==='loading'&&node.parent&&instances.get(node)===record;
     load(sku).then(async asset=>{
-      // ClearShopPreview destroys temporary roots while downloads are pending.
-      if(!node.parent||instances.get(node)!==record)return;
-      const renderEntity=asset.resource.instantiateRenderEntity();
-      if(!renderEntity)throw Error('Empty GLB '+sku);
-      if(Object.hasOwn(BED_BEDDING_PROVENANCE,sku)){
-        try{record.bedding=await fitBedding(sku,renderEntity);}catch(error){renderEntity.destroy();throw error;}
-        if(!node.parent||instances.get(node)!==record){renderEntity.destroy();return;}
+      if(!live())return;
+      let renderEntity=null,pivot=null;
+      try{
+        renderEntity=asset.resource.instantiateRenderEntity();
+        if(!renderEntity?.findComponents('render').some(c=>c.meshInstances?.length))throw Error('Empty GLB '+sku);
+        if(Object.hasOwn(BED_BEDDING_PROVENANCE,sku)){
+          record.bedding=await fitBedding(sku,renderEntity);
+          if(!live()){renderEntity.destroy();return;}
+        }
+        pivot=new pc.Entity('Meshy furniture '+sku);
+        pivot.setLocalPosition(fit.offset.x,fit.offset.y,fit.offset.z);
+        pivot.setLocalEulerAngles(fit.rotationX,fit.rotationY,0);
+        renderEntity.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
+        pivot.addChild(renderEntity);
+        // Existing native fixture articulation, independent of body selection.
+        const partName={'fixture.fridge':'upper-door','fixture.shower':'sliding-panel',
+          'fixture.toilet':'flush-lever'}[sku];
+        const part=partName&&renderEntity.findByName(partName);
+        if(part){
+          const joint=new pc.Entity(partName+' joint');
+          const hingeX=sku==='fixture.fridge'?.24*fit.scale.x:0;
+          const hingeZ=sku==='fixture.fridge'?.14*fit.scale.z:0;
+          pivot.addChild(joint);
+          joint.setLocalPosition(hingeX,0,hingeZ);
+          part.reparent(joint);
+          part.setLocalPosition(-hingeX,0,-hingeZ);
+          part.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
+          record.part=joint;record.travel=fit.scale.x*.32;
+        }else if(partName)record.missingParts.push(partName);
+        const surface=FURNITURE_SURFACES[sku];
+        if(surface&&!overlays.some(o=>o.tags.has(OVERLAY_TAG+':'+surface.role)))record.missingParts.push(surface.role);
+        // Validate configuration before touching any existing overlay transforms.
+        const poses=[];
+        for(const overlay of overlays){
+          for(const role of SURFACE_ROLES)if(overlay.tags.has(OVERLAY_TAG+':'+role)){
+            const pose=furnitureOverlayPose(sku,fit,role);
+            if(!pose){record.missingParts.push(role);continue;}
+            if(overlay.parent!==node)throw Error('Surface overlay must be instance-local '+role);
+            poses.push({overlay,pose});
+          }
+        }
+        if(!live()){pivot.destroy();return;}
+        applyFixtureMotion(record);
+        for(const {overlay,pose} of poses){
+          overlay.setLocalPosition(...pose.position);
+          overlay.setLocalScale(...pose.scale);
+          overlay.setLocalEulerAngles(0,pose.yaw,0);
+        }
+        node.addChild(pivot);
+        record.visual=pivot;
+        for(const component of fallback)component.enabled=false;
+        record.modelId=++attached;
+        record.phase='ready';
+      }catch(error){
+        if(pivot)pivot.destroy();else renderEntity?.destroy();
+        throw error;
       }
-      const pivot=new pc.Entity('Meshy furniture '+sku);
-      pivot.setLocalPosition(fit.offset.x,fit.offset.y,fit.offset.z);
-      pivot.setLocalEulerAngles(fit.rotationX,fit.rotationY,0);
-      renderEntity.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
-      pivot.addChild(renderEntity);
-      node.addChild(pivot);
-      // Apply the imported door motion outside the nonuniform fit scale.
-      // The frame and moving part retain their original textured triangles.
-      const partName={'fixture.fridge':'upper-door','fixture.shower':'sliding-panel',
-        'fixture.toilet':'flush-lever'}[sku];
-      const part=partName&&renderEntity.findByName(partName);
-      if(part){
-        const joint=new pc.Entity(partName+' joint');
-        const hingeX=sku==='fixture.fridge'?.24*fit.scale.x:0;
-        const hingeZ=sku==='fixture.fridge'?.14*fit.scale.z:0;
-        pivot.addChild(joint);
-        joint.setLocalPosition(hingeX,0,hingeZ);
-        part.reparent(joint);
-        part.setLocalPosition(-hingeX,0,-hingeZ);
-        part.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
-        record.part=joint;
-        record.travel=fit.scale.x*.32;
-      }
-      record.visual=pivot;
-      pivot.enabled=!record.legacy;
-      for(const component of fallback)component.enabled=record.legacy;
-      attached++;
     }).catch(error=>{
+      if(!live())return;
+      record.phase='failed';
       failures++;
       console.warn('Using procedural furniture fallback for '+sku,error);
       onError(sku,error);
     });
     return true;
   }
-  /** Wardrobe and drawer articulation still uses authored procedural parts. */
-  function useProcedural(node,enabled){
-    const record=instances.get(node);
-    if(!record)return false;
-    if(record.legacy===Boolean(enabled))return true;
-    record.legacy=Boolean(enabled);
-    if(!record.visual)return false;
-    record.visual.enabled=!record.legacy;
-    for(const component of record.fallback)component.enabled=record.legacy;
-    return true;
+  function applyFixtureMotion(r){
+    const amount=r.requestedAmount;
+    if(!r.part||r.amount===amount)return;
+    r.amount=amount;
+    if(r.sku==='fixture.fridge')r.part.setLocalEulerAngles(0,68*amount,0);
+    if(r.sku==='fixture.shower')r.part.setLocalPosition(-r.travel*amount,0,0);
+    if(r.sku==='fixture.toilet')r.part.setLocalPosition(0,-.024*amount,0);
+  }
+  // Read-only QA receipt, computed on demand from actual render components.
+  function presentationStatus(node){
+    const r=instances.get(node);
+    if(!r)return null;
+    const model=r.visual?.findComponents('render')||[];
+    return {sku:r.sku,phase:r.phase,modelId:r.modelId,
+      modelMeshes:visibleMeshes(model),fallbackMeshes:visibleMeshes(r.fallback),
+      fallbackEnabled:r.fallback.filter(c=>c.enabled).length,
+      missingParts:[...r.missingParts],
+      overlays:r.overlays.map(o=>({name:o.name,visible:visibleMeshes(o.findComponents('render'))>0,
+        role:SURFACE_ROLES.find(role=>o.tags.has(OVERLAY_TAG+':'+role))||'effect'}))};
   }
   return Object.freeze({
-    attach,useProcedural,setBedCover,setCasBedCover,casBedCoverStatus,
+    attach,setBedCover,setCasBedCover,casBedCoverStatus,presentationStatus,
     bedBeddingFitStatus(node){const r=node&&instances.get(node);return r?.bedding?{...r.bedding,visible:!!r.visual?.enabled}:null;},
     setFixtureMotion(node,amount){
       const r=instances.get(node);
-      if(!r?.part||r.amount===amount)return;
-      r.amount=amount;
-      if(r.sku==='fixture.fridge')r.part.setLocalEulerAngles(0,68*amount,0);
-      if(r.sku==='fixture.shower')r.part.setLocalPosition(-r.travel*amount,0,0);
-      if(r.sku==='fixture.toilet')r.part.setLocalPosition(0,-.024*amount,0);
+      if(!r||!Number.isFinite(amount))return;
+      r.requestedAmount=Math.max(0,Math.min(1,amount));
+      if(r.phase==='ready')applyFixtureMotion(r);
     },
-    hasModel:node=>Boolean(instances.get(node)?.visual?.enabled),
+    hasModel:node=>instances.get(node)?.phase==='ready',
     stats:()=>Object.freeze({attached,failures,cachedSkus:assets.size})
   });
 }
