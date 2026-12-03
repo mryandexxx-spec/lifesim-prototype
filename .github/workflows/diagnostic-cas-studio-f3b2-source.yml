@@ -1,0 +1,17 @@
+name: CAS Studio F3B2 — pinned runtime source audit
+on:
+  push:
+    branches: [diagnostic/cas-studio-f3b2-source]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify pinned public package and inspect animation contracts
+        run: |
+          python3 scripts/diagnostic-cas-studio-f3b2-source.py
