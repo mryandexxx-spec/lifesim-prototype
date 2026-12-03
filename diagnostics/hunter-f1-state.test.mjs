@@ -13,7 +13,7 @@ import {enqueueAction,pendingActions} from '../src/action-queue.js';
 import {createProfile} from '../src/trait-catalog.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=r=>{assert.equal(r?.ok,true,r?.reason);return r;};
-const fresh=()=>{const r=loadHousehold(copy(newHousehold('2026-11-21')));setHouseholdAutonomy(r,false);return r;};
+const fresh=(date='2026-11-21')=>{const r=loadHousehold(copy(newHousehold(date)));setHouseholdAutonomy(r,false);return r;};
 function storage(source){
  const map=new Map([['v1',source]]);
  let fault='none',writes=0,attempted=false;
@@ -36,8 +36,8 @@ function dirty(root,id){
  assert.ok(a);
  assert.ok(enqueueAction(root.actionQueues,id,{type:'move',x:a.position.x,z:a.position.z}));
 }
-function bound(count=2){
- const source=JSON.stringify(fresh()),st=storage(source);
+function bound(count=2,date='2026-11-21'){
+ const source=JSON.stringify(fresh(date)),st=storage(source);
  const s=openIndependentStorageSession(st,'v1','bound');
  assert.equal(s.status,'ready',s.reason);ok(s.write());
  const draft={identity:{firstName:'Test',lastName:'Resident',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
@@ -309,3 +309,157 @@ for(const fault of ['none','quota','noop','after-throw']){
   else{assert.equal(result.ok,false);assert.equal(JSON.stringify(live),before);assert.equal(st.map.get('v1'),fault==='after-throw'?JSON.stringify(c):previous);}
  });
 }
+
+/* F1-D: bounded native departure, including cross-resident FIFO cancellation.
+ * The pending-shift fixture is constructed from the public schedule and
+ * checked by the strict checkpoint reader; no claim about portal UI. */
+import {hireCareer} from '../src/career-state.js';
+import {nextCareerShift} from '../src/career-scheduler.js';
+import {requestCareerDeparture} from '../src/career-work.js';
+function planDeparturePatch(live,candidate,id){
+ const ops=[],shadow=JSON.parse(JSON.stringify(live));
+ const set=(obj,key,value)=>{
+  const d=Object.getOwnPropertyDescriptor(obj,key);
+  if(!d||!Object.hasOwn(d,'value')||!d.writable)throw Error('nonwritable-target');
+  ops.push(()=>Object.defineProperty(obj,key,{...d,value}));
+ };
+ const oldShift=live.careerSystem.byResident[id].currentShift;
+ const newShift=candidate.careerSystem.byResident[id].currentShift;
+ if(oldShift.phase!=='pending'||newShift.phase!=='departing'||oldShift.id!==newShift.id)throw Error('unexpected-shift');
+ shadow.careerSystem.byResident[id].currentShift.phase='departing';
+ set(oldShift,'phase','departing');
+ for(const [who,rows] of Object.entries(live.actionQueues.byResident)){
+  const after=candidate.actionQueues.byResident[who];
+  // Only remove social intents involving the departing resident. Retain all
+  // other row references, order and sequence numbers, even for idle peers.
+  const remaining=rows.filter(x=>!(['social','conversation','branch'].includes(x.type)&&(who===id||x.targetId===id)));
+  if(!isDeepStrictEqual(remaining,after))throw Error('unexpected-queue-diff');
+  if(remaining.length!==rows.length){
+   if(Object.getPrototypeOf(rows)!==Array.prototype||!Object.isExtensible(rows)||
+     !Object.getOwnPropertyDescriptor(rows,'length').writable)throw Error('nonwritable-queue');
+   for(let i=0;i<rows.length;i++){
+    const d=Object.getOwnPropertyDescriptor(rows,String(i));
+    if(!d||!Object.hasOwn(d,'value')||!d.writable||!d.configurable)throw Error('nonwritable-queue-row');
+   }
+   shadow.actionQueues.byResident[who]=after;
+   ops.push(()=>{for(let i=0;i<remaining.length;i++)Object.defineProperty(rows,String(i),{value:remaining[i],writable:true,enumerable:true,configurable:true});rows.length=remaining.length;});
+  }
+  const actor=savedResidentActor(live,who),next=savedResidentActor(candidate,who);
+  if(actor.event!==next.event){
+   if(who!==id&&remaining.length===rows.length)throw Error('unrelated-event');
+   const target=shadow.people?shadow.people[who].actor:who==='alex'?shadow:shadow.otherSim;
+   target.event=next.event;set(actor,'event',next.event);
+  }
+ }
+ if(!isDeepStrictEqual(shadow,JSON.parse(JSON.stringify(candidate))))throw Error('unexpected-domain-diff');
+ return ()=>{for(const op of ops)op();};
+}
+const departureTemp=new URL('../src/.hunter-f1-departure-test-only.mjs',import.meta.url);
+const departureSource=actual.replace(marker,`   probeDepart(expectedRoot,id){
+    if(expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    const base=prepareIndependentCheckpointWrite(root);
+    if(!base.ok)return base;
+    const restored=restoreIndependentCheckpointBytes(base.bytes);
+    if(!restored.ok)return restored;
+    const candidate=restored.root;
+    const result=requestCareerDeparture(candidate,id);
+    if(!result.ok)return result;
+    let adopt;
+    try{adopt=planDeparturePatch(root,candidate,id);}catch(e){return fail(e.message);}
+    checkpointLineage.set(candidate,checkpointLineage.get(root));
+    const proposal=prepareIndependentCheckpointWrite(candidate);
+    if(!proposal.ok)return proposal;
+    const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+    if(!saved.ok)return failed(saved);
+    if(!accept(saved.bytes))return readbackFailure();
+    adopt();
+    checkpointLineage.set(root,checkpointLineage.get(candidate));
+    checkpointLineage.delete(candidate);
+    return result;
+   },
+`+marker);
+let departureModule;
+try{
+ writeFileSync(departureTemp,`import {isDeepStrictEqual} from 'node:util';
+import {requestCareerDeparture} from './career-work.js';
+`+planDeparturePatch.toString()+'\n'+departureSource,{flag:'wx'});
+ departureModule=await import(departureTemp.href);
+}finally{unlinkSync(departureTemp);}
+function pendingDeparture(root,id,peers){
+ root.careerSystem=hireCareer(root.careerSystem,id,'editorial',root.minutes);
+ const c=root.careerSystem.byResident[id],p=nextCareerShift(root.calendar,c,root.minutes);
+ assert.ok(p&&root.minutes>=p.start-60&&root.minutes<p.start,'pending time window');
+ c.currentShift={id:p.id,employmentId:p.employmentId,careerId:p.careerId,start:p.start,end:p.end,hourlyCredits:p.hourlyCredits,
+  phase:'pending',warn60:false,warn15:false,departedAt:null,readiness:null,workMode:c.workMode,incident:null};
+ const keep=[];
+ for(const who of peers){
+  assert.ok(enqueueAction(root.actionQueues,who,{type:'conversation',targetId:id,topicId:'daily'}));
+  const personal=enqueueAction(root.actionQueues,who,{type:'object',actionId:'fridge'});assert.ok(personal);
+  keep.push([who,personal]);
+  assert.ok(enqueueAction(root.actionQueues,who,{type:'social',targetId:id,actionId:'talk'}));
+ }
+ assert.ok(enqueueAction(root.actionQueues,id,{type:'conversation',targetId:peers[0],topicId:'daily'}));
+ const personal=enqueueAction(root.actionQueues,id,{type:'object',actionId:'shower'});assert.ok(personal);keep.push([id,personal]);
+ return keep;
+}
+for(const count of [2,4])for(const fault of ['none','quota','noop','after-throw','denied']){
+ test('typed bound departure with peer FIFO / '+count+' / '+fault,()=>{
+  const f=bound(count,'2026-11-16'),{st,source}=f;
+  const s=departureModule.openIndependentStorageSession(st,'v1','bound');assert.equal(s.status,'ready',s.reason);
+  const live=s.root,ids=activeResidenceIds(live),id=ids.at(-1),peers=ids.slice(0,-1);
+  const active=count===4?activePeer(live,peers[0]):null,activeAction=active?.action;
+  const keep=pendingDeparture(live,id,peers),before=JSON.stringify(live),previous=st.map.get('bound');
+  const actors=ids.map(who=>savedResidentActor(live,who)),queues=live.actionQueues;
+  const arrays=ids.map(who=>queues.byResident[who]),career=live.careerSystem,c=career.byResident[id],shift=c.currentShift;
+  const detached=ok(departureModule.restoreIndependentCheckpointBytes(ok(departureModule.prepareIndependentCheckpointWrite(live)).bytes)).root;
+  const expected=ok(requestCareerDeparture(detached,id));
+  assert.equal(expected.canceledSocial,2*peers.length+1);
+  const bytes=ok(departureModule.prepareIndependentCheckpointWrite(detached)).bytes;
+  st.arm(fault);const result=s.probeDepart(live,id);
+  assert.equal(st.writes(),1);assert.equal(st.map.get('v1'),source);
+  assert.equal(s.root,live);assert.equal(live.actionQueues,queues);assert.equal(live.careerSystem,career);assert.equal(career.byResident[id],c);assert.equal(c.currentShift,shift);
+  for(let i=0;i<ids.length;i++){assert.equal(savedResidentActor(live,ids[i]),actors[i]);assert.equal(queues.byResident[ids[i]],arrays[i]);}
+  for(const [who,row] of keep)assert.equal(queues.byResident[who].find(x=>x.seq===row.seq),row);
+  if(active)assert.equal(active.action,activeAction);
+  if(fault==='none'){
+   assert.deepEqual(result,expected);assert.deepEqual(snapshotIndependentHousehold(live),snapshotIndependentHousehold(detached));
+   assert.equal(JSON.parse(st.map.get('bound')).checkpoint,bytes);
+   assert.equal(shift.phase,'departing');
+   const idle=peers.at(-1);assert.match(savedResidentActor(live,idle).event,/Общение отменено/);
+   st.arm('none');assert.equal(s.probeDepart(live,id).ok,false);assert.equal(st.writes(),0);
+   for(let i=0;i<8;i++){
+    assert.equal(tickIndependentSoloHousehold(live,1),true);assert.equal(tickIndependentSoloHousehold(detached,1),true);
+    assert.deepEqual(snapshotIndependentHousehold(live),snapshotIndependentHousehold(detached));
+   }
+   assert.notEqual(shift.phase,'pending');st.arm('none');ok(s.write());assert.equal(st.writes(),1);
+  }else{
+   assert.equal(result.ok,false);assert.equal(result.reason,fault==='quota'?'quota':'uncertain-write');
+   assert.equal(JSON.stringify(live),before);assert.equal(s.locked,fault!=='quota');assert.equal(s.uncertain,fault!=='quota');
+   if(['quota','noop'].includes(fault))assert.equal(st.map.get('bound'),previous);
+   else assert.equal(JSON.parse(st.map.get('bound')).checkpoint,bytes);
+   st.arm('none');if(fault==='quota'){ok(s.probeDepart(live,id));assert.equal(st.writes(),1);}
+   else{assert.equal(s.probeDepart(live,id).ok,false);assert.equal(st.writes(),0);}
+  }
+ });
+}
+for(const fault of ['none','quota','noop','after-throw']){
+ test('typed v1 departure with peer FIFO / '+fault,()=>{
+  const live=fresh('2026-11-16'),st=storage(JSON.stringify(live)),previous=st.map.get('v1');
+  const keep=pendingDeparture(live,'alex',['mira']),before=JSON.stringify(live);
+  const actor=savedResidentActor(live,'mira'),q=live.actionQueues,rows=q.byResident.mira,shift=live.careerSystem.byResident.alex.currentShift;
+  const c=copy(live);ok(requestCareerDeparture(c,'alex'));const adopt=planDeparturePatch(live,c,'alex');
+  st.arm(fault);const result=writeV1Save(st,'v1',c);if(result.ok)adopt();
+  assert.equal(savedResidentActor(live,'mira'),actor);assert.equal(live.actionQueues,q);assert.equal(q.byResident.mira,rows);assert.equal(live.careerSystem.byResident.alex.currentShift,shift);
+  for(const [who,row] of keep)assert.equal(q.byResident[who].find(x=>x.seq===row.seq),row);
+  assert.equal(st.writes(),1);
+  if(fault==='none'){ok(result);assert.deepEqual(live,c);assert.equal(st.map.get('v1'),JSON.stringify(c));}
+  else{assert.equal(result.ok,false);assert.equal(JSON.stringify(live),before);assert.equal(st.map.get('v1'),fault==='after-throw'?JSON.stringify(c):previous);}
+ });
+}
+test('departure preflight rejects frozen peer FIFO without writing',()=>{
+ const f=bound(2,'2026-11-16'),s=departureModule.openIndependentStorageSession(f.st,'v1','bound'),live=s.root;
+ pendingDeparture(live,'alex',['mira']);const previous=f.st.map.get('bound'),before=JSON.stringify(live);
+ Object.freeze(live.actionQueues.byResident.mira);f.st.arm('none');
+ const result=s.probeDepart(live,'alex');assert.equal(result.ok,false);assert.equal(result.reason,'nonwritable-queue');
+ assert.equal(f.st.writes(),0);assert.equal(f.st.map.get('bound'),previous);assert.equal(JSON.stringify(live),before);
+});
