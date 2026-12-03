@@ -191,3 +191,44 @@ test('F3 actual registry creation callback uses only the existing canonical writ
  assert.match(registry,/token.saved=result;[\s\S]*?portraitKey\(result.id\)[\s\S]*?portraits.write\(key,url\)/);
  assert.match(source,/studioQA&&casCreation\?\.isOpen\(\)/);
 });
+
+import {createStudioReactionController,STUDIO_REACTION_CLIPS,STUDIO_WAVE_DURATION} from '../src/cas-studio-reactions.mjs';
+import {prepareStudioReactionBank} from '../src/cas-studio-reaction-bank.mjs';
+import {A5_MIXAMO_UPPER_BONES,a5MixamoStandingReceipt,withA5MixamoStanding} from '../src/a5-mixamo-standing.mjs';
+test('studio reaction controller uses real native clock, interruption, cooldown and reduced motion',()=>{
+ let now=0;const r=createStudioReactionController(()=>now);
+ assert.equal(r.begin('wave',false),false);assert.equal(r.begin('wave',true),true);
+ assert.equal(r.select({mode:'Toyxyz_Idle_relaxed',time:8},true),'Mixamo_Waving');
+ assert.equal(r.select({mode:'Mixamo_Waving',time:.2},true),'Mixamo_Waving');
+ assert.equal(r.select({mode:'Mixamo_Waving',time:STUDIO_WAVE_DURATION},true),null);
+ assert.equal(r.state().last.reason,'completed');assert.equal(r.state().busy,true);
+ r.select({mode:'Toyxyz_Idle_relaxed',time:.25},true);assert.equal(r.state().busy,false);
+ assert.equal(r.begin('outfit',true),true);assert.equal(r.select(null,true),'Mixamo_Idle_2');
+ r.interrupt();assert.equal(r.state().last.reason,'interrupted');r.select({mode:'Toyxyz_Idle_relaxed',time:.3},true);
+ assert.equal(r.begin('outfit',true),false);now=9000;assert.equal(r.begin('outfit',true),true);
+ assert.equal(r.select(null,false),null);assert.equal(r.state().last.reason,'suppressed');assert.equal(r.state().busy,false);
+ assert.equal(r.begin('wave',true),true);now+=16000;assert.equal(r.select(null,true),null);assert.equal(r.state().last.reason,'clock-timeout');
+});
+test('existing bank decoder selects exactly two authored tracks without changing shared source bank',()=>{
+ class AnimData{constructor(components,data){this.components=components;this.data=data}}
+ const pc={AnimData};
+ for(const sex of ['male','female']){
+  const names=[...A5_MIXAMO_UPPER_BONES,'root'];while(names.length<104)names.push('support'+names.length);
+  const inputData=new AnimData(1,new Float32Array([0,1])),rotation=new AnimData(4,new Float32Array([0,0,0,1,0,0,0,1]));
+  const channels=names.map(bone=>({bone,property:'rotation',inputData,outputData:rotation}));channels.push({bone:'root',property:'translation',inputData,outputData:new AnimData(3,new Float32Array(6))});
+  const idle={name:'Toyxyz_Idle_relaxed',duration:1,channels},bank={meta:{sex,jointNames:names},tracks:[idle]};
+  const a=prepareStudioReactionBank(pc,bank);assert.deepEqual(a.clips,STUDIO_REACTION_CLIPS);
+  assert.deepEqual(a.bank.tracks.slice(1).map(t=>t.name),STUDIO_REACTION_CLIPS);assert.equal(bank.tracks.length,1);assert.equal(a.bank.tracks[0],idle);
+  assert.equal(prepareStudioReactionBank(pc,bank).bank,a.bank);
+  for(const t of a.bank.tracks.slice(1)){assert.equal(t.channels.length,105);assert.equal(t.duration,(a5MixamoStandingReceipt(sex,t.name).frames-1)/30)}
+  const other=withA5MixamoStanding(pc,bank,['Mixamo_Waving']);assert.equal(other.tracks.length,2);assert.notEqual(other,a.bank);
+ }
+});
+test('studio bank is lazy and gated at actual native row creation, not the world motion policy',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8'),s=read('scripts/stage-cas-runtime.py');
+ assert.match(s,/const studio=typeof row\.id==='string'&&\/\^__studio:/);
+ assert.ok(s.includes("&&row.motion?.studioPreview===true"));assert.ok(s.includes("studio?await (await import('../src/cas-studio-reaction-bank.mjs'))"));
+ assert.ok(s.includes('const assigned=studioBank?[...clips,...studioBank.clips]:clips'));
+ assert.ok(s.includes('a.studioReactions?.includes(row.motion?.studioReaction)'));
+ assert.doesNotMatch(read('src/a5-world-motion-policy.mjs'),/studioReaction|Mixamo_Waving|Mixamo_Idle_2/);
+});

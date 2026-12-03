@@ -47,13 +47,14 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   if(!creation){
   controls.push(button('studio-native-front','Спереди',()=>preview?.view({yaw:0,focus:'body'})),button('studio-native-back','Сзади',()=>preview?.view({yaw:180,focus:'body'})),button('studio-native-face','Лицо',()=>preview?.view({focus:'face'})));
   controls.push(button('studio-native-outfit','Сменить одежду',()=>void work(sc=>{const r=preview.receipt().appearance;const outfitId=CAS_RUNTIME_OUTFITS[r.base.sex].find(v=>v!==r.base.outfitId);return preview.request({...r,base:{...r.base,outfitId}},sc)})));
+  const waveButton=button('studio-native-wave','Помахать',()=>preview?.wave());controls.push(waveButton);
   controls.push(button('studio-native-undo','Отменить',()=>void work(sc=>preview.undo(sc))),button('studio-native-retry','Повторить',()=>void work(sc=>preview.retry(sc))));
   }
-  const refresh=()=>{const r=preview?.receipt();if(creator)creator.refresh(r,working||lease?.state().phase!=='ready',closing||committed);else if(controls.length){for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending}};
+  const refresh=()=>{const r=preview?.receipt();if(creator)creator.refresh(r,working||lease?.state().phase!=='ready',closing||committed);else if(controls.length){for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending;controls.at(-3).disabled=closing||working||!r?.reactionsAllowed||!!r?.reaction?.busy}};
   function showState(r){if(closing)return;status.textContent=r.error?'Не удалось примерить образ: '+r.error:r.ready?'Модель готова':'Готовим персонажа…';refresh()}
   async function work(fn){if(closing||working||!lease||!preview)return;working=true;refresh();try{await lease.run(fn)}catch(e){if(!closing)void shutdown('preview-fault')}finally{working=false;refresh()}}
   async function submit(payload){
-   if(!creation||committed||closing||working||!preview||lease?.state().phase!=='ready')return {ok:false};
+   if(!creation||committed||closing||working||!preview||preview.receipt().reaction.busy||lease?.state().phase!=='ready')return {ok:false};
    working=true;refresh();
    try{
     const result=await lease.run(async sc=>{
@@ -69,7 +70,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
    }catch(e){if(!closing)status.textContent='Сохранение не выполнено.';return {ok:false}}
    finally{working=false;refresh()}
   }
-  if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,request:r=>work(sc=>preview.request(r,sc)),undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),submit});
+  if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,request:r=>work(sc=>preview.request(r,sc)),undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
   async function shutdown(reason){
    if(!lease)return;closing=true;refresh();status.textContent='Освобождаем 3D…';
    const result=await lease.close(reason);

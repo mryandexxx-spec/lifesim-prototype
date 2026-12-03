@@ -40,7 +40,7 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native .studio-recovery{width:100%;position:absolute;top:56px;z-index:2;left:8px;right:8px;width:calc(100% - 16px)}
 @media (orientation:landscape){#cas-studio-native[data-creation][open]{grid-template-columns:minmax(0,1fr) min(48%,360px)}#cas-studio-native[data-creation] footer{max-height:none;min-height:0;height:100%} }
 `;
-export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,submit}){
+export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,wave,interrupt,submit}){
  const draft={firstName:'',lastName:'',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};
  let chapter=0,category='body',receipt=null,working=true,closing=false,renderedKey='',lastCommitError='',renderedReady=false;
  const el=(tag,text='',cls='')=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
@@ -65,7 +65,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
  function profileOK(){return validateSelection(draft.traits).valid&&Object.hasOwn(ASPIRATIONS,draft.aspirationId)}
  function modelOK(){return !!receipt?.ready&&!receipt.error&&receipt.lastRender?.recipeKey===studioRecipeKey(receipt.appearance)}
  function validThrough(i){return (i<1||identityOK())&&(i<2||modelOK())&&(i<3||profileOK())}
- function go(i){if(i<0||i>3||working||closing)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
+ function go(i){if(i<0||i>3||working||closing)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
  function field(where,label,id,value,fn,options=null,range=false){
   const l=el('label',label),n=el(options?'select':'input');n.id=id;n.setAttribute('aria-label',label);
   if(options){for(const [v,t] of options){const o=el('option',t);o.value=v;n.append(o)}}
@@ -103,7 +103,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
    field(body,'Пол','studio-sex',receipt?.appearance?.base.sex??'female',v=>edit('sex',v),[['female','Женщина'],['male','Мужчина']]);
   }else if(chapter===1&&receipt?.appearance){
    const cats=studioAppearanceFields(receipt.appearance),group=el('div','','studio-categories');
-   body.append(group);for(const c of cats){const b=button(group,'studio-category-'+c.id,c.label,()=>{category=c.id;render();update()});b.setAttribute('aria-pressed',String(c.id===category))}
+   body.append(group);for(const c of cats){const b=button(group,'studio-category-'+c.id,c.label,()=>{interrupt();category=c.id;render();update()});b.setAttribute('aria-pressed',String(c.id===category))}
    const g=el('div','','studio-field-grid');body.append(g);
    const fields=cats.find(c=>c.id===category).fields;
    const ordered=[...fields.filter(f=>f.id==='outfit'||f.id==='hair-model'),...fields.filter(f=>f.id!=='outfit'&&f.id!=='hair-model')];
@@ -116,6 +116,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
    const prefs=el('div','','studio-field-grid');body.append(el('h3','Предпочтения'),prefs);
    for(const [id,label] of Object.entries(PREFERENCE_CATALOG))field(prefs,label,'studio-pref-'+id,draft.preferences.likes.includes(id)?'likes':draft.preferences.dislikes.includes(id)?'dislikes':'neutral',v=>{for(const k of ['likes','dislikes'])draft.preferences[k]=draft.preferences[k].filter(x=>x!==id);if(v!=='neutral')draft.preferences[v].push(id);update()},[['neutral','Безразлично'],['likes','Нравится'],['dislikes','Не нравится']]);
   }else if(chapter===3){
+   button(body,'studio-creator-wave','Помахать',wave);
    body.append(el('h3',[draft.firstName.trim(),draft.lastName.trim()].filter(Boolean).join(' ')),el('p',(receipt.appearance.base.sex==='male'?'Мужчина':'Женщина')+' · Взрослый'),el('p','Характер: '+traitLabels(createProfile(draft.traits,draft.preferences)).join(', ')),el('p','Цель: '+ASPIRATIONS[draft.aspirationId].title),el('p','Персонаж будет сохранён в библиотеке. Это не заселение: жители дома останутся прежними.'));
   }
   body.append(hint);body.scrollTop=scroll;
@@ -126,7 +127,8 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
   tabButtons.forEach((b,i)=>{b.setAttribute('aria-pressed',String(i===chapter));b.disabled=locked||!validThrough(i)});
   back.disabled=locked||chapter===0;
   next.textContent=chapter===3?'Создать персонажа':'Далее';
-  next.disabled=locked||!validThrough(chapter+1)||!modelOK();
+  next.disabled=locked||!validThrough(chapter+1)||!modelOK()||(chapter===3&&!!receipt?.reaction?.busy);
+  const waveButton=body.querySelector('#studio-creator-wave');if(waveButton)waveButton.disabled=locked||!receipt?.reactionsAllowed||!!receipt?.reaction?.busy;
   for(const b of cameras)b.disabled=locked;
   undoButton.hidden=!(receipt?.history>0);undoButton.disabled=locked;
   retryButton.hidden=!receipt?.error;retryButton.disabled=working||closing;

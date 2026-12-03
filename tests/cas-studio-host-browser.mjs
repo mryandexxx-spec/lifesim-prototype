@@ -97,10 +97,35 @@ try{
     const full=await shot(cycle+'-full',true);
     assert.ok(first.preview.lastRender.box[0]>=-2&&first.preview.lastRender.box[2]<=full.rect.width+2,JSON.stringify(first.preview.lastRender));
     assert.equal((await page.evaluate(()=>__CASStudioQA.trace())).mode,'Toyxyz_Idle_relaxed');
+    assert.deepEqual(first.preview.rows[0].studioReactions,['Mixamo_Idle_2','Mixamo_Waving']);
+    assert.ok(await page.evaluate(()=>__A5World.stats().filter(r=>!String(r.id).startsWith('__studio:')).every(r=>!r.studioReactions&&!r.mode?.startsWith('Mixamo_'))));
+    await page.evaluate(()=>{
+     window.__studioWaveSamples=[];
+     window.__studioWaveWatch=new Promise(resolve=>{
+      const end=performance.now()+20000;let frame=-1;
+      function sample(){const p=__CASStudioQA.state().preview,t=__CASStudioQA.trace();
+       if(t?.mode==='Mixamo_Waving'&&p.lastRender?.frame!==frame){frame=p.lastRender?.frame;__studioWaveSamples.push({frame,time:t.time,root:t.root,joints:__CASStudioQA.joints()})}
+       if((__studioWaveSamples.length&&p.reaction.last?.reason==='completed'&&!p.reaction.busy)||performance.now()>end)resolve({samples:__studioWaveSamples,last:p.reaction.last,busy:p.reaction.busy});
+       else requestAnimationFrame(sample)
+      }requestAnimationFrame(sample)
+     })
+    });
+    await tap('studio-native-wave');
+    const waving=await page.evaluate(()=>window.__studioWaveWatch);
+    assert.ok(waving.samples.length>=2&&waving.last?.reason==='completed'&&!waving.busy,JSON.stringify({samples:waving.samples.map(s=>s.time),last:waving.last,busy:waving.busy}));
+    const w0=waving.samples[0],changed=Object.keys(w0.joints).filter(k=>/arm|wrist|clavicle|shoulder/i.test(k)&&waving.samples.slice(1).some(s=>s.joints[k]?.some((v,i)=>Math.abs(v-w0.joints[k][i])>.001)));
+    assert.ok(changed.length>=2&&waving.samples.every(s=>s.root.every((v,i)=>Math.abs(v-w0.root[i])<.001)),JSON.stringify(changed));
+    row.wave??=[];row.wave.push({times:waving.samples.map(s=>s.time),changed,last:waving.last});
+    if(cycle===1){await page.emulateMedia({reducedMotion:'reduce'});await page.waitForFunction(()=>document.getElementById('studio-native-wave').disabled);assert.equal((await state()).preview.reactionsAllowed,false);assert.equal((await page.evaluate(()=>__CASStudioQA.trace())).mode,'Toyxyz_Idle_relaxed');await page.emulateMedia({reducedMotion:'no-preference'});await page.waitForFunction(()=>!document.getElementById('studio-native-wave').disabled)}
+
     await tap('studio-native-face');await page.waitForFunction(()=>__CASStudioQA.state().preview.lastRender?.focus==='face');await shot(cycle+'-face');
     await tap('studio-native-front');await page.waitForFunction(()=>__CASStudioQA.state().preview.lastRender?.focus==='body');
     await tap('studio-native-outfit');await page.waitForFunction(old=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId!==old},first.preview.appearance.base.outfitId,{timeout:120000});
     const swapped=await state();assert.equal(swapped.preview.rows.length,1);assert.equal(swapped.preview.owned.owned,1);
+    await page.waitForFunction(()=>{const t=__CASStudioQA.trace();return t?.mode==='Mixamo_Idle_2'&&t.time>.1},{},{timeout:20000});
+    await tap('studio-native-front');
+    await page.waitForFunction(()=>__CASStudioQA.trace()?.mode==='Toyxyz_Idle_relaxed'&&!__CASStudioQA.state().preview.reaction.busy,{},{timeout:20000});
+    assert.equal((await state()).preview.reaction.last?.reason,'interrupted');
     if(!cycle){await page.setViewportSize({width:844,height:390});await page.waitForFunction(()=>__CASStudioQA.state().preview.lastRender.stage[0]>400);await shot('landscape',true);await page.setViewportSize({width,height});await page.waitForFunction(w=>__CASStudioQA.state().preview.lastRender.stage[0]<=w+1,width)}
     assert.deepEqual(await counts(),frames);assert.deepEqual((await state()).world,before.world);
     await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});

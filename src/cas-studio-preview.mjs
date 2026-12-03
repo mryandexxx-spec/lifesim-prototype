@@ -5,6 +5,7 @@ import {createStudioAppearanceSession,studioAppearanceReduce as reduce} from './
 import {A5_MOTION_CLIPS} from './a5-world-motion-policy.mjs';
 import {studioRecipeKey} from './cas-studio-creator-model.mjs';
 import {captureCasPortraitCanvas} from './cas-portrait-capture.mjs';
+import {createStudioReactionController} from './cas-studio-reactions.mjs';
 const components=n=>[...n.findComponents('render'),...n.findComponents('model')];
 function modelBounds(node){
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];let count=0;
@@ -21,7 +22,9 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
  let state=createStudioAppearanceSession(initial),active=null,candidate=null,disposed=false,room=null,layer,root,camera,backdrop;
  let yaw=15,focus='body',viewKey='',rendered=0,lastRender=null,contactBones=null;
  const doc=stage.ownerDocument,canvas=app.graphicsDevice.canvas,composition=app.scene.layers;
- const reduced=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const media=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)'),reactions=createStudioReactionController();
+ const reactionsAllowed=()=>!media.matches&&!doc.hidden&&!disposed;
+ const reactionReady=()=>!!active&&!candidate&&!state.pending&&!state.error&&reactionsAllowed();
  const native=createStudioNativeScope(runtime,{namespace,drain:()=>runtime.whenIdle()});
  scope.own('studio-layer',()=>{if(layer)composition.remove(layer)});
  scope.own('room-materials',()=>room?.release());
@@ -60,9 +63,18 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
   app.renderNextFrame=true;viewKey=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');
  }
  function resize(){const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();const key=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');if(key!==viewKey)frameCamera()}
- function receipt(){return {ready:!!active&&!state.pending,appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),deviceAlive:!app.graphicsDevice.gl?.isContextLost?.(),layerId:layer.id}}
+ function receipt(){return {ready:!!active&&!state.pending,appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),deviceAlive:!app.graphicsDevice.gl?.isContextLost?.(),layerId:layer.id,reaction:reactions.state(),reactionsAllowed:reactionReady()}}
  function notify(){onState(receipt())}
- function updateRig(r,dt,paused){native.update(r.handle,pose,actor,r.recipe,paused||doc.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle},null)}
+ function updateRig(r,dt,paused){
+  const before=reactions.state();
+  const clip=r===active?reactions.select(before.busy?runtime.locomotionTrace(r.handle.id):null,!paused&&reactionReady()):null;
+  native.update(r.handle,pose,actor,r.recipe,paused||doc.hidden||media.matches,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle,studioPreview:true,studioReaction:clip},null);
+  const after=reactions.state();if(before.clip!==after.clip||before.busy!==after.busy)notify();
+ }
+ function interrupt(){reactions.interrupt();if(active&&!candidate){updateRig(active,0,false);app.renderNextFrame=true;notify()}}
+ function wave(){if(!reactionReady()||!reactions.begin('wave',true))return false;if(focus!=='body'){focus='body';frameCamera()}app.renderNextFrame=true;notify();return true}
+ const onMedia=()=>{if(media.matches)reactions.select(null,false);if(active&&!candidate)updateRig(active,0,false);app.renderNextFrame=true;notify()};
+ media.addEventListener('change',onMedia);scope.own('studio-reduced-motion',()=>media.removeEventListener('change',onMedia));
  function contacts(){
   if(!active)return;
   if(!contactBones){const found=new Map();for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[])if(b)found.set(b.name,b);contactBones=['foot.L','foot.R'].map(n=>found.get(n));if(contactBones.some(b=>!b)){contactBones=null;return}}
@@ -90,6 +102,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
  async function retire(r){if(!r)return;await native.retire(r.handle);r.node.destroy()}
  async function applyPending(signalScope){
   const p=state.pending;if(!p)return false;
+  reactions.select(null,false);
   const node=new pc.Entity('Studio candidate '+p.ticket,app);root.addChild(node);node.enabled=false;
   for(const name of ['body','head','legs'])node.addChild(new pc.Entity('Studio fallback '+name,app));
   const r={node,handle:native.create(node),recipe:p.recipe,recipeKey:studioRecipeKey(p.recipe)};candidate=r;
@@ -106,7 +119,9 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
    if(committed===state)throw Error('Stale studio verification');
    const old=active;active=r;r.bounds=b;state=committed;candidate=null;contactBones=null;
    if(old){old.node.enabled=false;await retire(old)}
-   signalScope.assertLive();frameCamera();contacts();app.autoRender=true;app.renderNextFrame=true;notify();return true;
+   signalScope.assertLive();frameCamera();contacts();app.autoRender=true;app.renderNextFrame=true;
+   if(p.intent==='change'&&old?.recipe.base.sex===r.recipe.base.sex&&old.recipe.base.outfitId!==r.recipe.base.outfitId&&focus==='body')reactions.begin('outfit',reactionReady());
+   notify();return true;
   }catch(e){
    if(signalScope.signal.aborted||active===r)throw e;
    await retire(r);candidate=null;state=reduce(state,{type:'fail',ticket:p.ticket,reason:String(e.message||e)});
@@ -121,11 +136,12 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
    else if(state.error&&active){state=reduce(state,{type:'cancel'});notify()}
   },
   portrait(){
-   if(!active||state.pending||state.error||lastRender?.recipeKey!==active.recipeKey)return null;
+   if(!active||state.pending||state.error||reactions.state().busy||runtime.locomotionTrace(active.handle.id)?.mode!==A5_MOTION_CLIPS.idle||lastRender?.recipeKey!==active.recipeKey)return null;
    const head=runtime.headPosition(active.handle.id)?.position;if(!head)return null;
    return captureCasPortraitCanvas({pc,app,subject:active.node,head,yaw:0,document:doc});
   },
-  view(next){if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
+  wave,interrupt,
+  view(next){interrupt();if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
   receipt,joints(){const out={};if(active)for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){const q=b.getLocalRotation();out[b.name]=[q.x,q.y,q.z,q.w]}return out},
   trace:()=>active?runtime.locomotionTrace(active.handle.id):null
  });

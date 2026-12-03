@@ -133,6 +133,16 @@ def phase_runtime(stage):
   distinctBones()''')
  # Observe the existing serialized build queue, not a second runtime.
  runtime=replace_exact(runtime,"  remove,carryAnchor,\n","  remove,carryAnchor,\n  whenIdle(){return queue;},\n")
+ # F3B2: additional authored states only on owned studio rows; world bank and
+ # all world motion policy remain at the recovery baseline. Lazy import is
+ # reached only from the isolated studio creation path.
+ runtime=replace_exact(runtime,"async function create(spec,x,configured=null,selected=null){","async function create(spec,x,configured=null,selected=null,studio=false){")
+ runtime=replace_exact(runtime,"const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mapped={...bank,tracks:bank.tracks.map","const bank=await bankFor(p.sex,receipt.banks[p.sex]);const studioBank=studio?await (await import('../src/cas-studio-reaction-bank.mjs')).prepareStudioReactionBank(pc,bank):null;const selectedBank=studioBank?.bank??bank;const mapped={...selectedBank,tracks:selectedBank.tracks.map")
+ runtime=replace_exact(runtime,"for(const name of clips){const track=tracks.find(t=>t.name===name);check(track,'clip');model.anim.assignAnimation(name,track,undefined,1,name!==CLIP)}","const assigned=studioBank?[...clips,...studioBank.clips]:clips;for(const name of assigned){const track=tracks.find(t=>t.name===name);check(track,'clip');model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&!studioBank?.clips.includes(name))}")
+ runtime=replace_exact(runtime,"const a={p,wrapper,owner,model,bones,","const a={p,wrapper,owner,model,bones,studioReactions:studioBank?.clips??null,")
+ runtime=replace_exact(runtime,"candidate=await create([p.name,p.sex==='male'?(r.slots.beard?.model||'viking'):null,'brown',null],0,p,r);","const studio=typeof row.id==='string'&&/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(row.id)&&row.motion?.studioPreview===true;\n   candidate=await create([p.name,p.sex==='male'?(r.slots.beard?.model||'viking'):null,'brown',null],0,p,r,studio);")
+ runtime=replace_exact(runtime,"const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);","const mode=a.studioReactions?.includes(row.motion?.studioReaction)?row.motion.studioReaction:(row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle));")
+ runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,carry:","...(row.current?.studioReactions?{studioReactions:row.current.studioReactions}:{}),mode:row.current?.worldMode||null,carry:")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):

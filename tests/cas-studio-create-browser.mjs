@@ -68,7 +68,7 @@ try{
  await page.locator('[data-trait="habits.neat"]').tap();
  await select('studio-aspiration','career');await select('studio-pref-books','likes');
  await shot('character');await tap('studio-creator-next');
- await page.locator('#studio-creator-next').waitFor();await shot('review');
+ await page.locator('#studio-creator-next').waitFor();await tap('studio-creator-wave');await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.reaction.last?.clip==='Mixamo_Waving'&&p.reaction.last.reason==='completed'&&!p.reaction.busy},{},{timeout:20000});await shot('review');
  const verified=(await state()).preview.appearance;
  // Inject a real Storage quota exception at the actual bound-save write.
  await page.evaluate(()=>{window.__studioQuota=true});
