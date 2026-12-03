@@ -50,7 +50,7 @@ test('last expanded creative profile transfers exact aspiration; invalid profile
 });
 
 import {readFileSync} from 'node:fs';
-test('game integrates the native admission boundary and guarded renderer',()=>{const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');assert.match(s,/proposeResidentAdmission\(game,id\)/);assert.match(s,/commitResidentAdmission\(game,proposal,/);assert.match(s,/restoreReloadPending=true;window.location.reload\(\)/);assert.match(s,/const rendered=travel\|\|pose;/);assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\)/);});
+test('game integrates the native admission boundary and guarded renderer',()=>{const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');assert.match(s,/proposeResidentAdmission\(game,id\)/);assert.match(s,/commitResidentAdmission\(game,proposal,/);assert.match(s,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;ownerReader\.revoke\(\);\}/);assert.match(s,/const result=commitResidentAdmission\(game,proposal,[^\n]+\);\s*if\(result.ok\)\{retireOwnerReadForReload\(\);window\.location\.reload\(\)\}/);assert.match(s,/const rendered=travel\|\|pose;/);assert.match(s,/a5World\.update\(id,node,rendered,getActor\(game,id\)/);});
 
 import {captureDormantLife,restoreDormantLife} from '../src/resident-population.js';
 import {restoreCharacterLibrary,normalizeLibrarySchema,characterDirectory,proposeCharacterDeletion} from '../src/character-library.js';

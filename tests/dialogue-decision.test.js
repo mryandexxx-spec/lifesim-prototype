@@ -64,13 +64,15 @@ test('1.0q: mandatory choice applies only to a real using-phase multi-turn socia
   assert.equal(dialogueNeedsDecision(root),false);
 });
 test('1.0q: simulation time and animation stop while player has decisions',()=>{
-  assert.match(gameSource,/const active=!game\.paused&&!casCreation\?\.isOpen\(\)&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision\(game\)&&\s*!careerPhone\.interviewNeedsDecision\(\)&&!shiftSummary\.isOpen\(\)&&!document\.hidden;/);
+  assert.match(gameSource,/const active=!v1WriteUncertain&&\(!mobR4QA\|\|bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending\)&&!game\.paused&&!casCreation\?\.isOpen\(\)&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision\(game\)&&\s*!careerPhone\.interviewNeedsDecision\(\)&&!shiftSummary\.isOpen\(\)&&!document\.hidden;/);
   assert.ok(gameSource.includes('shiftSummary.flush();'));
+  assert.ok(gameSource.includes('const frameActive=active&&!buildMode&&!outdoorMode;'));
   assert.ok(gameSource.includes('const animDt=active?dt:0;'));
+  assert.ok(gameSource.includes('const frameAnimDt=buildMode||outdoorMode?0:animDt;'));
   // PF-15: decision gates are checked again before every fixed quantum.
   assert.match(gameSource,/if\(frameActive\)\{\s*accumulator\+=dt;/);
   assert.match(gameSource,/while\(accumulator>=\.10\/3\)\{\s*if\(dialogueNeedsDecision\(game\)\|\|careerPhone\.interviewNeedsDecision\(\)\|\|shiftSummary\.isOpen\(\)\)\{\s*accumulator=0;break;\s*\}\s*const speed=householdSpeed\.read\(game\);/);
-  assert.ok(gameSource.includes('tickHousehold(game,.30,automaticMealReceipts)||[];'));
+  assert.ok(gameSource.includes('advanceHouseholdRuntime(game,.30,automaticMealReceipts)||[];'));
   assert.ok(gameSource.includes('renderPauseButton();'));
 });
 test('1.0q: UI choice can be confirmed despite manual pause without lifting saved pause',()=>{
@@ -220,8 +222,9 @@ test('1.0s: Safari safe-area, compact modal, Pages copy, mood M1 still present',
   assert.match(workflow,/node --check src\/world-interactions\.js/);
   assert.match(workflow,/src\/conversation-engine\.js src\/dialogue-decision\.js src\/world-interactions\.js/);
   assert.ok(gameSource.includes("options.append(conversationButton('Завершить разговор',endPlayerConversation,true));"));
-  assert.ok(gameSource.includes("import {needPresentation,moodPresentation,moodTone,moodOrbitPoint}"));
+  assert.ok(gameSource.includes("import {needPresentation,moodPresentation,moodTone,moodHeadOrbitPoint}"));
   assert.ok(gameSource.includes("moodTone(actor?.mind?.mood?.value)"),'each resident uses own mood');
+  assert.ok(gameSource.includes('moodHeadOrbitPoint(projected,crown,'),'native mood follows the projected head');
   assert.match(html,/id="mood-overview"/);
   assert.match(css,/\.mood-orbit/);
   assert.ok(gameSource.includes("stop.textContent='Прервать текущее действие'"));

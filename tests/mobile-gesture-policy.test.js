@@ -136,10 +136,10 @@ test('descendant focus blur between down/up or after release does not relinquish
 test('button feedback is presentation-only, trusted, cancelable and respects reduced motion',()=>{
   const host=mockTarget(),doc=mockTarget(),root=mockTarget();
   doc.defaultView=host;root.ownerDocument=doc;
-  let reduced=false,plays=0,cancels=0;
+  let reduced=false,plays=0,cancels=0,lastAnimation=null;
   host.matchMedia=()=>({matches:reduced});
   const button={disabled:false,getAttribute:()=>null,matches:()=>false,querySelector:()=>null,
-    animate:(frames,options)=>{plays++;assert.equal(options.duration,185);assert.equal(frames[0].filter,'brightness(.82)');assert.equal(options.fill,undefined);return {cancel:()=>cancels++};}};
+    animate:(frames,options)=>{plays++;assert.equal(options.duration,185);assert.equal(frames[0].filter,'brightness(.82)');assert.equal(options.fill,undefined);return lastAnimation={cancel:()=>cancels++};}};
   const target={closest:()=>button};root.contains=b=>b===button;
   const down=(extra={})=>root.dispatch('pointerdown',{target,isTrusted:true,isPrimary:true,pointerType:'touch',pointerId:1,button:0,...extra});
   const dispose=installButtonPressFeedback(root);
@@ -150,6 +150,8 @@ test('button feedback is presentation-only, trusted, cancelable and respects red
   reduced=false;button.disabled=true;down();assert.equal(plays,1);
   button.disabled=false;down();assert.equal(plays,2);
   doc.hidden=true;doc.dispatch('visibilitychange',{});assert.equal(cancels,2);
+  doc.hidden=false;down();assert.equal(plays,3);lastAnimation.onfinish();
+  host.dispatch('pointercancel',{pointerId:1});assert.equal(cancels,2,'finished pulse is no longer retained');
   dispose();assert.deepEqual(root.keys(),[]);assert.deepEqual(host.keys(),[]);assert.deepEqual(doc.keys(),[]);
 });
 

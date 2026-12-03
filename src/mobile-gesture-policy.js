@@ -78,7 +78,7 @@ export function installButtonPressFeedback(root){
   const host=root?.ownerDocument?.defaultView;
   if(!host||!root.addEventListener)return ()=>{};
   let active=null;
-  const clear=()=>{active?.animation.cancel();active=null;};
+  const clear=()=>{const previous=active;active=null;previous?.animation.cancel();};
   const pulse=(event,pointerId)=>{
     if(!event.isTrusted||host.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
     const button=event.target?.closest?.('button');
@@ -97,6 +97,7 @@ export function installButtonPressFeedback(root){
       {duration:185,easing:'ease-out'});
     animation.id='lifesim-ui-press';
     active={animation,pointerId};
+    animation.onfinish=()=>{if(active?.animation===animation)active=null;};
   };
   const down=e=>{if(e.isPrimary!==false&&(e.pointerType==='touch'||e.button===0))pulse(e,e.pointerId);};
   const cancel=e=>{if(active?.pointerId===e.pointerId)clear();};

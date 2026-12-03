@@ -175,3 +175,17 @@ test('F3F contradictory legacy overlap in saved session is dropped without doubl
  const restored=loadHousehold(raw);assert.equal(restored.socialAction,null);assert.ok(restored.phoneCalls.active);
  assert.equal(restored.phoneCalls.receipts.length,0);
 });
+
+import {DEVICE_GRID,DEVICE_DOCK,createPhoneRoutes,deviceApps} from '../src/phone-device-ui.js';
+import {createCareerPhoneUI} from '../src/career-phone-ui.js';
+test('UX3-09 device has exactly the seven canonical routes, no duplicate dock apps',()=>{
+ assert.equal(typeof createCareerPhoneUI,'function');
+ assert.deepEqual([...DEVICE_GRID,...DEVICE_DOCK],['work','food','sports','family','calls','finance','notifications']);
+ assert.deepEqual([...deviceApps(DEVICE_GRID),...deviceApps(DEVICE_DOCK)].map(x=>x.id).sort(),PHONE_APPS.map(x=>x.id).sort());
+});
+test('UX3-09 route history is bounded, direct back closes and Home resets',()=>{
+ const r=createPhoneRoutes();assert.equal(r.reset('finance'),'finance');assert.equal(r.back(),null);
+ r.reset();r.push('work');r.push('food');assert.equal(r.back(),'work');assert.equal(r.back(),'home');assert.equal(r.back(),null);
+ r.push('work');assert.equal(r.home(),'home');assert.equal(r.back(),null);
+ assert.equal(r.reset('invalid'),'home');for(let i=0;i<50;i++)r.push(i%2?'work':'food');let n=0;while(r.back()!==null)n++;assert.ok(n<=7);r.clear();assert.equal(r.back(),null);
+});

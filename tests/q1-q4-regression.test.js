@@ -66,7 +66,8 @@ test('Q4 direct path is persistent and can select the right resident from financ
   assert.match(toastUI,/button\.addEventListener\('click',\(\)=>openIncident\(incidentResidentId\)\)/);
   assert.match(phone,/function openIncident\(residentId\)/);
   assert.match(phone,/getSelectedResident\(root\)!==residentId&&!selectResident\(residentId\)/);
-  assert.match(phone,/app='work';section='vacancies';view='list';chosen=null;historyId=null/);
+  // Incident entry resets the device route stack, not merely the displayed app.
+  assert.match(phone,/app=routes\.reset\('work'\);section='vacancies';view='list';chosen=null;historyId=null/);
   assert.match(phone,/heading\.scrollIntoView\(\{block:'start'\}\)/);
   assert.match(phone,/heading\.focus\(\{preventScroll:true\}\)/);
   assert.match(phone,/body\.append\(action\('Позже/);
