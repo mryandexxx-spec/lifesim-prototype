@@ -11,3 +11,6 @@
 .visual-choices{gap:7px}.visual-choice{position:relative;justify-content:flex-start;min-height:74px;padding:4px 7px;line-height:1.15;text-align:left;overflow:hidden;font-size:12px}.catalog-preview{width:53px;height:64px;flex:0 0 53px;object-fit:contain;display:block;border-radius:7px;background:#e8e4da}.visual-choice[aria-pressed=true]:after{margin-left:auto;flex:none}.visual-choice:disabled{opacity:.68}
 @media(min-height:651px) and (orientation:portrait){.visual-choice{min-height:86px}.catalog-preview{width:62px;height:76px;flex-basis:62px}}
 @media(max-height:650px) and (orientation:portrait){.visual-choice{min-height:60px;padding:3px 4px;gap:4px;font-size:11px}.catalog-preview{width:42px;height:54px;flex-basis:42px}.visual-choice[aria-pressed=true]:after{font-size:11px}}
+
+/* R3B: only a pending replacement can be cancelled; old preview remains. */
+#cancel-preview{position:absolute;bottom:55px;left:12px;background:#fcfbf2;color:var(--forest);border:1px solid #789c80;border-radius:10px;padding:0 12px;font-size:12px}#studio-wave{background:var(--sage);border:1px solid #789c80;justify-content:center;text-align:center}

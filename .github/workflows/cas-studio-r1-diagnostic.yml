@@ -39,6 +39,7 @@ jobs:
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           python -u scripts/stage-cas-runtime.py a5-preview
+          python -u diagnostics/cas-studio-prepare-runtime.py a5-preview
           node --check diagnostics/cas-studio-r1.mjs
           node --check diagnostics/cas-studio-room.mjs
           python -m py_compile diagnostics/cas-studio-r1-browser.py

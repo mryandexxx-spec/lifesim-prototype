@@ -7,6 +7,7 @@ import {newHousehold,getActor} from '../src/household.js';
 import {createProfile,listTraits,traitsConflict,PREFERENCE_CATALOG} from '../src/trait-catalog.js';
 import {ASPIRATIONS} from '../src/life-aspirations.js';
 import {A5_MOTION_CLIPS} from '../src/a5-world-motion-policy.mjs';
+import {a5MixamoStandingReceipt} from '../src/a5-mixamo-standing.mjs';
 const $=id=>document.getElementById(id),copy=x=>JSON.parse(JSON.stringify(x));
 const make=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 const modelLabels={short02:'Короткая',afro01:'Афро',ponytail01:'Хвост',female_casualsuit02:'Повседневный',female_sportsuit01:'Спортивный',male_casualsuit02:'Повседневный',male_worksuit01:'Рабочий'};
@@ -118,7 +119,35 @@ function syncCanvasSize(){
 }
 const fixture=newHousehold('2026-11-21'),actor=getActor(fixture,'alex');
 const pose={x:0,y:0,z:0,yaw:0};
-let id=null,resize=null,fallbackSlots=[],contactBones=null,pending=null,retryRequest=null,holdNext=false,failNext=false,swaps=0,rollbacks=0;
+let id=null,resize=null,fallbackSlots=[],contactBones=null,pending=null,retryRequest=null,holdNext=false,failNext=false,swaps=0,rollbacks=0,cancelledLoads=0;
+let reaction=null,lastReaction=null,reactionsStarted=0,reactionsCompleted=0,lastAuto=-Infinity,bootPromise=null,closePromise=null;
+// Presentation selects existing authored clips. The native world runtime
+// owns AnimComponent playback, the 0.2 s transition and all bone transforms.
+function startReaction(clip,source){
+ if(closed||busy||failed||!avatar||reaction||reduced||document.hidden||params.get('catalog-capture')==='1')return false;
+ if(!['Mixamo_Idle_2','Mixamo_Waving'].includes(clip))return false;
+ const receipt=a5MixamoStandingReceipt(draft.appearance.base.sex,clip);
+ if(!receipt||receipt.frames<2)return false;
+ reaction={clip,source,duration:(receipt.frames-1)/30,frames:receipt.frames,sha256:receipt.sha256};
+ reactionsStarted++;
+ if(source==='outfit')lastAuto=performance.now();
+ return true;
+}
+function stopReaction(reason){
+ if(!reaction)return;
+ const trace=world?.locomotionTrace?.(id);
+ lastReaction={...reaction,reason,nativeTime:trace?.mode===reaction.clip?trace.time:null};
+ if(reason==='completed')reactionsCompleted++;
+ reaction=null;
+}
+function advanceReaction(){
+ if(!reaction)return;
+ const t=world?.locomotionTrace?.(id);
+ if(t?.mode===reaction.clip&&Number.isFinite(t.time)&&t.time>=reaction.duration-.015)stopReaction('completed');
+}
+function motionEvidence(){return {active:reaction?copy(reaction):null,last:lastReaction?copy(lastReaction):null,started:reactionsStarted,completed:reactionsCompleted,reduced,trace:id?world?.locomotionTrace?.(id)??null:null}}
+function onVisibility(){if(document.hidden)stopReaction('hidden')}
+document.addEventListener('visibilitychange',onVisibility);
 function updateContactShadows(){
  if(!studioRoom||!avatar)return;
  if(!contactBones){const found=new Map();for(const c of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[])if(b)found.set(b.name,b);contactBones=['foot.L','foot.R'].map(n=>found.get(n));if(contactBones.some(b=>!b)){contactBones=null;return}}
@@ -139,6 +168,7 @@ function disposeAvatar(){
 function applyRecipe(recipe,action='initial',snapshot=null){
  if(!world||closed||pending)return false;
  try{recipe=restoreRecipe(recipe);if(!qualifiedRuntimeAppearance(recipe)||project(recipe,{mode:'lab'}).issues.length)throw Error('Недоступная комбинация')}catch(e){setStatus(e.message);return false}
+ stopReaction('edit');
  const node=new pc.Entity('studio-'+(++revision)),slots=mountFallbackSlots(node);
  app.root.addChild(node);node.setPosition(0,0,0);
  // A disabled staging hierarchy cannot draw or cast shadows. The native
@@ -151,7 +181,7 @@ function applyRecipe(recipe,action='initial',snapshot=null){
  $('retry').hidden=true;setStatus(avatar?'Примеряем новый образ…':'Готовим персонажа…');render();return true;
 }
 function updateRig(rig,dt,paused=false){
- world.update(rig.id,rig.node,pose,actor,rig.recipe,paused||document.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle},null);
+ world.update(rig.id,rig.node,pose,actor,rig.recipe,paused||document.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle,...(rig.id===id&&!pending&&reaction?{gesture:reaction.clip}:{})},null);
 }
 function rejectPending(reason){
  const p=pending;if(!p)return;
@@ -161,6 +191,15 @@ function rejectPending(reason){
  busy=false;failed=!avatar;
  if(optimizedLoad){app.autoRender=true;app.renderNextFrame=true;}
  setStatus('Не удалось примерить образ. '+String(reason).slice(0,100));$('retry').hidden=false;render();
+}
+function cancelPending(){
+ // Remove the native row immediately; its existing stale-row guards discard
+ // a late candidate. The verified active rig/draft/history never change.
+ if(closed||!pending||!avatar)return false;
+ const p=pending;pending=null;dropRig(p);cancelledLoads++;
+ retryRequest=null;requested=copy(draft.appearance);busy=false;failed=false;
+ if(optimizedLoad){app.autoRender=true;app.renderNextFrame=true;}
+ setStatus('');$('retry').hidden=true;render();return true;
 }
 function finishPending(p,bounds){
  const old=avatar?{id,node:avatar}:null;
@@ -172,11 +211,13 @@ function finishPending(p,bounds){
  if(old)swaps++;
  readyMs=Math.round(performance.now()-loadStart);updateContactShadows();frameCamera();
  if(optimizedLoad){app.autoRender=true;app.renderNextFrame=true;}
- setStatus('');$('retry').hidden=true;render();
+ setStatus('');$('retry').hidden=true;
+ if(old&&p.action==='change'&&p.snapshot?.appearance?.base.sex===p.recipe.base.sex&&p.snapshot.appearance.base.outfitId!==p.recipe.base.outfitId&&focus==='body'&&performance.now()-lastAuto>=8000)startReaction('Mixamo_Idle_2','outfit');
+ render();
 }
 function frame(dt){
  if(closed||!world||(!avatar&&!pending))return;
- syncCanvasSize();
+ syncCanvasSize();advanceReaction();
  if(avatar)updateRig({id,node:avatar,recipe:draft.appearance},dt,!!pending);
  if(pending){
   const p=pending;
@@ -234,15 +275,16 @@ function group(label,entries,value,fn,disabled=busy||failed,kind=null){
 function note(text){$('options').append(make('p',text,'note'))}
 function input(label,key){const l=make('label',label);const e=make('input');e.type='text';e.maxLength=40;e.value=draft[key];e.autocomplete='off';e.disabled=busy;e.id=key;e.addEventListener('change',()=>{remember();draft[key]=e.value.trim();updateName();renderFooter()});l.append(e);$('options').append(l)}
 function updateName(){$('model-name').textContent=[draft.firstName,draft.lastName].filter(Boolean).join(' ')||'Новый житель'}
-function renderFooter(){$('next').textContent=chapter===3?'Готово': 'Далее';$('next').disabled=busy||failed||closed||(chapter===0&&!validName())||(chapter===3&&(!validName()||!validTraits()));$('undo').disabled=busy||failed||!history.length||closed}
+const cancelPreview=make('button','Отменить примерку');cancelPreview.id='cancel-preview';cancelPreview.type='button';cancelPreview.hidden=true;$('stage').append(cancelPreview);cancelPreview.addEventListener('click',cancelPending);
+function renderFooter(){cancelPreview.hidden=closed||!pending||!avatar;$('next').textContent=chapter===3?'Готово': 'Далее';$('next').disabled=busy||failed||closed||(chapter===0&&!validName())||(chapter===3&&(!validName()||!validTraits()));$('undo').disabled=busy||failed||!history.length||closed}
 function validName(){return Boolean(draft.firstName)&&[draft.firstName,draft.lastName].every(v=>v.length<=40&&!/[\u0000-\u001f\u007f<>]/.test(v))}
 function validTraits(){try{createProfile(draft.traits,{likes:draft.likes,dislikes:draft.dislikes});return Boolean(ASPIRATIONS[draft.aspiration])}catch{return false}}
 function render(){
- updateName();const nav=$('chapters');nav.replaceChildren();chapters.forEach((v,i)=>{const b=btn(v,()=>{chapter=i;focus=i===1&&[0,2].includes(category)?'face':'body';zoom=1;frameCamera();render()},'',i===chapter);b.setAttribute('aria-selected',String(i===chapter));b.disabled=busy;nav.append(b)});
+ updateName();const nav=$('chapters');nav.replaceChildren();chapters.forEach((v,i)=>{const b=btn(v,()=>{stopReaction('navigation');chapter=i;focus=i===1&&[0,2].includes(category)?'face':'body';zoom=1;frameCamera();render()},'',i===chapter);b.setAttribute('aria-selected',String(i===chapter));b.disabled=busy;nav.append(b)});
  $('section-number').textContent=String(chapter+1).padStart(2,'0')+' / 04';$('section-title').textContent=chapters[chapter];const categories=$('categories');categories.replaceChildren();const options=$('options');options.replaceChildren();const r=draft.appearance,s=r.slots,sex=r.base.sex;
  if(chapter===0){input('Имя','firstName');input('Фамилия (необязательно)','lastName');group('Основа персонажа',[['female','Женщина'],['male','Мужчина']],sex,v=>changeRecipe(initial(v)));note('Взрослый персонаж.');}
  if(chapter===1){
-  cats.forEach((v,i)=>{const b=btn(v,()=>{category=i;focus=[0,2].includes(i)?'face':'body';zoom=1;frameCamera();render()},'',i===category);b.setAttribute('aria-selected',String(i===category));b.disabled=busy;categories.append(b)});
+  cats.forEach((v,i)=>{const b=btn(v,()=>{stopReaction('inspection');category=i;focus=[0,2].includes(i)?'face':'body';zoom=1;frameCamera();render()},'',i===category);b.setAttribute('aria-selected',String(i===category));b.disabled=busy;categories.append(b)});
   $('section-title').textContent=cats[category];
   if(category===0){group('Тон кожи',skin,s.skin.color,v=>editSlot('skin','reference_skin',v));group('Цвет глаз',eyes,s.iris.color,v=>editSlot('iris','reference_iris',v))}
   if(category===1){const presets=sex==='female'?[['base','Исходная'],['neutral','Нейтральная']]:[['base','Исходная'],['wide','Другие пропорции']];group('Пропорции тела',presets,JSON.stringify(r.base.axes)===JSON.stringify(sex==='female'?[.5,-.4,.35]:[0,0,0])?'base':sex==='female'?'neutral':'wide',v=>{const a=copy(r);a.base.axes=v==='base'?(sex==='female'?[.5,-.4,.35]:[0,0,0]):v==='neutral'?[0,0,0]:[-1,1,0];changeRecipe(a)});note('Проверенные варианты настоящей геометрии, не декоративные ползунки.')}
@@ -253,41 +295,48 @@ function render(){
  if(chapter===2){const g=make('div');g.append(make('p','Черты характера · '+draft.traits.length+'/3','field-label'));const list=make('div',null,'choices');for(const t of listTraits()){const selected=draft.traits.includes(t.id);const b=btn(t.label,()=>{remember();draft.traits=selected?draft.traits.filter(x=>x!==t.id):[...draft.traits,t.id];render()},'choice',selected);b.disabled=busy||!selected&&(draft.traits.length>=3||draft.traits.some(x=>traitsConflict(x,t.id)));list.append(b)}g.append(list);options.append(g);
  const pref=make('div');pref.append(make('p','Предпочтения','field-label'));for(const [key,value] of Object.entries(PREFERENCE_CATALOG)){const l=make('label',typeof value==='string'?value:value.label||value.title||key);const e=make('select');for(const [v,t] of [['neutral','Безразлично'],['likes','Нравится'],['dislikes','Не нравится']]){const o=make('option',t);o.value=v;e.append(o)}e.disabled=busy;e.value=draft.likes.includes(key)?'likes':draft.dislikes.includes(key)?'dislikes':'neutral';e.addEventListener('change',()=>{remember();draft.likes=draft.likes.filter(x=>x!==key);draft.dislikes=draft.dislikes.filter(x=>x!==key);if(e.value!=='neutral')draft[e.value].push(key);renderFooter()});l.append(e);pref.append(l)}options.append(pref);group('Жизненная цель',Object.entries(ASPIRATIONS).map(([v,d])=>[v,d.title]),draft.aspiration,v=>{remember();draft.aspiration=v;render()},busy)
  }
- if(chapter===3){const p=make('div',null,'review');p.append(make('strong',[draft.firstName,draft.lastName].filter(Boolean).join(' ')||'Имя ещё не задано'),make('p',(sex==='female'?'Женщина':'Мужчина')+' · '+modelLabels[r.base.outfitId]),make('p',draft.traits.map(x=>listTraits().find(t=>t.id===x)?.label||x).join(', ')),make('p',ASPIRATIONS[draft.aspiration]?.title||'Цель не выбрана'));options.append(p);note('Это интерактивный прототип. Он не создаёт жителя и не изменяет сохранение.');if(!validName())options.append(btn('Указать имя',()=>{chapter=0;render()}));if(!validTraits())options.append(btn('Проверить характер',()=>{chapter=2;render()}))}
+ if(chapter===3){const p=make('div',null,'review');p.append(make('strong',[draft.firstName,draft.lastName].filter(Boolean).join(' ')||'Имя ещё не задано'),make('p',(sex==='female'?'Женщина':'Мужчина')+' · '+modelLabels[r.base.outfitId]),make('p',draft.traits.map(x=>listTraits().find(t=>t.id===x)?.label||x).join(', ')),make('p',ASPIRATIONS[draft.aspiration]?.title||'Цель не выбрана'));options.append(p);const gesture=btn('Помахать',()=>startReaction('Mixamo_Waving','review'));gesture.id='studio-wave';gesture.disabled=busy||failed||closed||reduced;gesture.setAttribute('aria-label','Помахать');options.append(gesture);note('Это интерактивный прототип. Он не создаёт жителя и не изменяет сохранение.');if(!validName())options.append(btn('Указать имя',()=>{chapter=0;render()}));if(!validTraits())options.append(btn('Проверить характер',()=>{chapter=2;render()}))}
  renderFooter();
 }
-$('next').addEventListener('click',()=>{if(chapter===3){setStatus('');$('hint').textContent='Образ готов · сохранение не изменено';return}chapter++;focus=chapter===1&&[0,2].includes(category)?'face':'body';zoom=1;frameCamera();render()});
+$('next').addEventListener('click',()=>{if(chapter===3){setStatus('');$('hint').textContent='Образ готов · сохранение не изменено';return}stopReaction('navigation');chapter++;focus=chapter===1&&[0,2].includes(category)?'face':'body';zoom=1;frameCamera();render()});
 $('undo').addEventListener('click',()=>{
  if(busy||!history.length)return;
- const old=history[history.length-1];
+ stopReaction('undo');const old=history[history.length-1];
  if(JSON.stringify(draft.appearance)!==JSON.stringify(old.appearance)){applyRecipe(old.appearance,'undo',copy(old));return}
  history.pop();draft=copy(old);render();
 });
 $('collapse').addEventListener('click',()=>{const open=$('studio').dataset.collapsed!=='true';$('studio').dataset.collapsed=String(open);$('collapse').setAttribute('aria-label',open?'Развернуть настройки':'Свернуть настройки');$('collapse').textContent=open?'⌃':'⌄';requestAnimationFrame(updateSize)});
-for(const [key,angle] of [['front',0],['back',180]])$(key).addEventListener('click',()=>{yaw=angle;frameCamera()});
-$('zoom').addEventListener('click',()=>{focus=focus==='face'?'body':'face';zoom=1;frameCamera()});
+for(const [key,angle] of [['front',0],['back',180]])$(key).addEventListener('click',()=>{stopReaction('inspection');yaw=angle;frameCamera()});
+$('zoom').addEventListener('click',()=>{stopReaction('inspection');focus=focus==='face'?'body':'face';zoom=1;frameCamera()});
 $('retry').addEventListener('click',()=>{const r=retryRequest;if(r)applyRecipe(r.recipe,r.action,r.snapshot);else applyRecipe(draft.appearance)});
 $('close').addEventListener('click',()=>{if(!closed)$('confirm').showModal()});
 $('stay').addEventListener('click',()=>$('confirm').close());
 function dispose(){
- if(closed)return;
- closed=true;window.removeEventListener('cas-world-asset-progress',onAssetProgress);resize?.disconnect();disposeAvatar();
- const receipt={rows:world?.stats().length??0,bones:world?.distinctBones()??0};
- // RenderComponent owns MeshInstances, which release their meshes when their
- // refcount reaches zero. Destroy the set first, then its independent materials
- // while WebGL still exists. Application.destroy() destroys the device last.
- studioSet?.destroy();studioSet=null;backdrop=null;
- studioRoom?.release();studioRoom=null;
- app?.destroy();app=null;camera=null;
- setStatus('Мастерская закрыта');renderFooter();return receipt
+ if(closePromise)return closePromise;
+ if(closed)return Promise.resolve({rows:0,bones:0});
+ stopReaction('close');closed=true;window.removeEventListener('cas-world-asset-progress',onAssetProgress);
+ document.removeEventListener('visibilitychange',onVisibility);resize?.disconnect();disposeAvatar();
+ if(app){app.autoRender=false;app.renderNextFrame=false}
+ setStatus('Закрываем мастерскую…');renderFooter();
+ closePromise=(async()=>{
+  // The actual native build queue may still own async decode/create work.
+  // Stop publication immediately, keep the GPU device alive until it drains.
+  if(bootPromise){try{await bootPromise}catch{}}
+  if(world)await world.whenIdle();
+  const receipt={rows:world?.stats().length??0,bones:world?.distinctBones()??0};
+  studioSet?.destroy();studioSet=null;backdrop=null;
+  studioRoom?.release();studioRoom=null;app?.destroy();app=null;camera=null;
+  setStatus('Мастерская закрыта');renderFooter();return receipt;
+ })();
+ return closePromise;
 }
 $('leave').addEventListener('click',()=>{$('confirm').close();dispose()});
 const touches=new Map();let pinch=0;
-const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size===2){const [a,b]=touches.values();pinch=Math.hypot(a.x-b.x,a.y-b.y)}});
+const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{stopReaction('inspection');canvas.setPointerCapture(e.pointerId);touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size===2){const [a,b]=touches.values();pinch=Math.hypot(a.x-b.x,a.y-b.y)}});
 canvas.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p)return;if(touches.size===1){yaw+=(e.clientX-p.x)*.6;touches.set(e.pointerId,{x:e.clientX,y:e.clientY})}else{touches.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,b]=touches.values(),d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>4)zoom=Math.max(.8,Math.min(1.45,zoom*d/pinch));pinch=d}frameCamera()});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{touches.delete(e.pointerId);pinch=0});
 function jointSample(){const rows={};if(!avatar)return rows;for(const c of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){if(!b)continue;const q=b.getLocalRotation();rows[b.name]=[q.x,q.y,q.z,q.w]}return rows}
-window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,busy,preview:{active:id,pending:pending?.id??null,staged:pending?{held:pending.held,ready:!!pending.nativeReadyAt,enabled:pending.node.enabled}:null,swaps,rollbacks,retry:!!retryRequest},hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,loading:loadingEvidence(),bounds:lastBounds,room:studioRoom?.receipt()??null,viewRevision,renderedView,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),holdNext:(fail=false)=>{holdNext=true;failNext=fail},releaseCandidate:()=>{if(pending)pending.held=false},dispose};
+window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,busy,preview:{active:id,pending:pending?.id??null,staged:pending?{held:pending.held,ready:!!pending.nativeReadyAt,enabled:pending.node.enabled}:null,swaps,rollbacks,cancelledLoads,retry:!!retryRequest},motion:motionEvidence(),deviceAlive:!!app,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,loading:loadingEvidence(),bounds:lastBounds,room:studioRoom?.receipt()??null,viewRevision,renderedView,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),holdNext:(fail=false)=>{holdNext=true;failNext=fail},releaseCandidate:()=>{if(pending)pending.held=false},drain:()=>world.whenIdle(),dispose};
 render();
-try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();world=await createWorldRuntime(app);app.on('update',frame);if(optimizedLoad)app.autoRender=false;app.start();applyRecipe(draft.appearance)}catch(e){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}
+try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();bootPromise=createWorldRuntime(app);world=await bootPromise;if(typeof world.whenIdle!=='function')throw Error('Studio runtime queue drain unavailable');if(!closed){app.on('update',frame);if(optimizedLoad)app.autoRender=false;app.start();applyRecipe(draft.appearance)}}catch(e){if(!closed){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}}
 addEventListener('pagehide',()=>dispose(),{once:true});

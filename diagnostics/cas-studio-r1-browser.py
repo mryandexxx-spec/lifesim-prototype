@@ -122,6 +122,92 @@ async def generate_catalog(browser):
  print('STUDIO_CATALOG',json.dumps([{'key':m['key'],'bytes':m['bytes']} for m in manifest]),flush=True)
 async def assert_tiles(page,sex,kind):
  await page.wait_for_function("(x)=>{const a=[...document.querySelectorAll('.catalog-preview')];return a.length===2&&a.every(i=>i.complete&&i.naturalWidth>0&&i.dataset.preview.startsWith(x))}",arg=sex+'-'+kind+'-',timeout=10000)
+async def wait_motion(page,clip):
+ await page.wait_for_function("(clip)=>{const s=studioEvidence.state();return s.motion.trace?.mode===clip&&s.motion.trace.time>0}",arg=clip,timeout=10000)
+ return await page.evaluate("()=>studioEvidence.state().motion")
+async def delay_native_fetch(page,target):
+ seen=asyncio.Event();release=asyncio.Event()
+ async def handler(route):
+  req=route.request
+  if req.resource_type in ('fetch','xhr','other') and 'studio-thumbnails/' not in req.url:
+   seen.set();await release.wait()
+  await route.continue_()
+ await page.route('**/a5-preview/**',handler)
+ try:
+  await page.locator('[data-value="'+target+'"]').tap()
+  await asyncio.wait_for(seen.wait(),timeout=30)
+  state=await page.evaluate("()=>studioEvidence.state()")
+  assert state['busy'] and state['preview']['pending'] and not state['preview']['staged']['ready'],state
+ except BaseException:
+  release.set();await page.unroute('**/a5-preview/**',handler);raise
+ return release,handler,state
+async def cancel_inflight(page,target):
+ release,handler,held=await delay_native_fetch(page,target)
+ try:
+  await page.locator('#cancel-preview').tap()
+  cancelled=await page.evaluate("()=>studioEvidence.state()")
+  assert cancelled['ready'] and cancelled['id']==held['id'] and cancelled['appearance']==held['appearance'],cancelled
+  assert len(cancelled['rows'])==1 and cancelled['bones']==104 and cancelled['preview']['cancelledLoads']==1,cancelled
+  assert not cancelled['preview']['pending'] and not cancelled['preview']['retry'],cancelled
+ finally:
+  release.set();await page.unroute('**/a5-preview/**',handler)
+ await page.evaluate("()=>studioEvidence.drain()")
+ after=await page.evaluate("()=>studioEvidence.state()")
+ assert after['id']==held['id'] and after['appearance']==held['appearance'] and len(after['rows'])==1 and after['bones']==104,after
+ print('STUDIO_CANCEL_INFLIGHT',held['preview']['pending'],after['id'],flush=True)
+ return after['preview']
+async def verify_wave(page,sex):
+ # Sample the actual native clock and authored joint transforms across
+ # rendered frames, not a simulated timer or merely the requested name.
+ before=await page.evaluate("()=>studioEvidence.state()")
+ samples=await page.evaluate("""async()=>{
+  const b=document.querySelector('#studio-wave');b.click();
+  const out=[],start=performance.now();
+  let active=false;
+  while(performance.now()-start<6000){
+   await new Promise(requestAnimationFrame);
+   const s=studioEvidence.state(),t=s.motion.trace;
+   if(t?.mode==='Mixamo_Waving'){
+    active=true;
+    const j=studioEvidence.joints();
+    out.push({time:t.time,root:t.root,frame:s.renderedView?.frame,joints:Object.fromEntries(Object.entries(j).filter(([n])=>/^(upperarm|lowerarm|wrist|head|spine)/.test(n)))});
+   }
+   if(active&&t?.mode==='Toyxyz_Idle_relaxed'&&!s.motion.active)return out;
+  }return out;
+ }""")
+ after=await page.evaluate("()=>studioEvidence.state()")
+ assert after['motion']['completed']==before['motion']['completed']+1 and after['motion']['last']['clip']=='Mixamo_Waving' and after['motion']['last']['reason']=='completed',after['motion']
+ assert after['motion']['trace']['mode']=='Toyxyz_Idle_relaxed' and after['id']==before['id'],after['motion']
+ assert len({s['frame'] for s in samples})>=3 and max(s['time'] for s in samples)>.15,samples
+ changed=[k for k,q in samples[0]['joints'].items() if any(sum((a-b)**2 for a,b in zip(q,s['joints'][k]))>1e-6 for s in samples[1:])]
+ assert len(changed)>=2,changed
+ assert all(math.dist(s['root'],samples[0]['root'])<.01 for s in samples),samples
+ result={'clip':'Mixamo_Waving','frames':len({s['frame'] for s in samples}),'changed':changed,'last':after['motion']['last']}
+ print('STUDIO_NATIVE_WAVE',sex,result,flush=True)
+ return result
+async def reduced_and_close_probe(browser):
+ ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,reduced_motion='reduce')
+ page=await ctx.new_page();errors=[];http=[]
+ page.on('pageerror',lambda e: errors.append(str(e)))
+ page.on('response',lambda r:http.append(r.url) if r.status>=400 else None)
+ try:
+  await page.goto(URL+'?sex=female',wait_until='domcontentloaded');await wait_ready(page)
+  await page.get_by_role('button',name='Обзор',exact=True).tap()
+  assert await page.locator('#studio-wave').is_disabled()
+  assert (await page.evaluate("()=>studioEvidence.state().motion"))['started']==0
+  await page.get_by_role('button',name='Внешность',exact=True).tap()
+  release,handler,held=await delay_native_fetch(page,'female_casualsuit02')
+  try:
+   await page.locator('#close').tap();await page.locator('#leave').tap()
+   closing=await page.evaluate("()=>studioEvidence.state()")
+   assert closing['closed'] and closing['deviceAlive'] and len(closing['rows'])==0,closing
+  finally:
+   release.set();await page.unroute('**/a5-preview/**',handler)
+  cleanup=await page.evaluate("()=>studioEvidence.dispose()")
+  assert cleanup=={'rows':0,'bones':0} and not await page.evaluate("()=>studioEvidence.state().deviceAlive"),cleanup
+  assert not errors and not http,(errors,http)
+  print('STUDIO_CLOSE_INFLIGHT_REDUCED',cleanup,flush=True)
+ finally:await ctx.close()
 async def load_probe(browser,sex,w,h,policy):
  # Same runner, same scene, same recipes and DPR. Fresh context for each
  # policy; reopen within it for the warm, persisted-cache scenario.
@@ -212,6 +298,7 @@ async def main():
     after_noop=await page.evaluate("()=>{const s=studioEvidence.state();return {id:s.id,appearance:s.appearance,noOp:s.loading.noOpSelections}}")
     assert after_noop['id']==before_noop['id'] and after_noop['appearance']==before_noop['appearance'] and after_noop['noOp']==before_noop['noOp']+1,(before_noop,after_noop)
     print('STUDIO_NOOP',sex,after_noop['id'],flush=True)
+    cancellation=await cancel_inflight(page,target)
     # Build a real candidate, hold it before commit, and inject one failure.
     await page.evaluate("()=>studioEvidence.holdNext(true)")
     await page.locator('[data-value="'+target+'"]').tap()
@@ -230,6 +317,12 @@ async def main():
     swapped=await page.evaluate("()=>studioEvidence.state()")
     assert swapped['id']!=held['id'] and len(swapped['rows'])==1 and swapped['preview']['swaps']==1,swapped
     print('STUDIO_ATOMIC',sex,held['id'],swapped['id'],flush=True)
+    pose_motion=await wait_motion(page,'Mixamo_Idle_2')
+    assert pose_motion['active']['source']=='outfit',pose_motion
+    await page.locator('#front').tap();await wait_motion(page,'Toyxyz_Idle_relaxed')
+    interrupted=await page.evaluate("()=>studioEvidence.state().motion")
+    assert interrupted['active'] is None and interrupted['last']['reason']=='inspection',interrupted
+    print('STUDIO_NATIVE_POSE',sex,pose_motion['active'],flush=True)
     assert (await page.evaluate("()=>studioEvidence.state().bones"))==104
     await rendered(page,'body',0)
     outfit_load=await page.evaluate("()=>studioEvidence.state().loading")
@@ -252,7 +345,7 @@ async def main():
     assert await page.evaluate("()=>studioEvidence.invalid()") is False
     await page.get_by_role('button',name='Основа',exact=True).tap();await page.locator('#firstName').fill('Ася' if sex=='female' else 'Леон');await page.locator('#lastName').fill('Смирнов');await page.locator('#lastName').evaluate('e=>e.blur()')
     await page.get_by_role('button',name='Характер',exact=True).tap()
-    await page.get_by_role('button',name='Обзор',exact=True).tap();await page.locator('#next').tap()
+    await page.get_by_role('button',name='Обзор',exact=True).tap();wave=await verify_wave(page,sex);await page.locator('#next').tap()
     assert await page.evaluate("()=>localStorage.getItem('lifesim.room01.v1')")=='studio-test-sentinel'
     # Both sexes must survive actual portrait -> landscape -> portrait.
     before_rotate=await page.evaluate("()=>{const s=studioEvidence.state();return {id:s.id,appearance:s.appearance,bones:s.bones}}")
@@ -269,7 +362,7 @@ async def main():
     assert await page.evaluate("()=>studioEvidence.state().closed") is True
     await page.evaluate("()=>studioEvidence.dispose()") # idempotent close
     assert not errors and not http,(errors,http)
-    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack,'landscape':landscape,'landscapePixels':landscape_pixels,'rotatedBack':portrait,'rotatedBackPixels':portrait_pixels},'cleanup':cleanup,'outfitLoad':outfit_load,'hairLoad':hair_load,'atomic':{'held':held['preview'],'rollback':rolled['preview'],'swap':swapped['preview']}})
+    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack,'landscape':landscape,'landscapePixels':landscape_pixels,'rotatedBack':portrait,'rotatedBackPixels':portrait_pixels},'cleanup':cleanup,'outfitLoad':outfit_load,'hairLoad':hair_load,'atomic':{'held':held['preview'],'rollback':rolled['preview'],'swap':swapped['preview'],'cancel':cancellation},'motion':{'pose':pose_motion,'wave':wave,'interrupt':interrupted}})
     print('STUDIO_PASS',sex,first['readyMs'],len(changed),flush=True)
    except Exception:
     state=await page.evaluate("()=>window.studioEvidence?.state()")
@@ -279,6 +372,7 @@ async def main():
     print('STUDIO_FAILURE',sex,errors,http,state,flush=True)
     await page.screenshot(path=str(ROOT/(sex+'-failure.png')));raise
    finally:await ctx.close()
+  await reduced_and_close_probe(browser)
   await browser.close()
   (ROOT/'result.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
   (ROOT/'loading-comparison.json').write_text(json.dumps(loading,ensure_ascii=False,indent=2))
