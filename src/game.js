@@ -142,7 +142,7 @@ import {quoteOwnedPlacement,findOwnedPlacement} from './furniture-owned-preview.
 import {furnitureProduct,FURNITURE_APPEARANCES,FURNITURE_SHOP_TYPES,
   PROCEDURAL_NEW_PREFABS,PROCEDURAL_DEFAULT_SKU} from './furniture-products.js';
 import {proceduralFurnitureModel} from './furniture-procedural-library.js';
-import {createMeshyFurnitureVisual,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
+import {createMeshyFurnitureVisual,markFurnitureOverlay,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
 import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl} from './meshy-furniture-policy.js';
 import {ofInteriorDiningPlateY,ofInteriorOverlay} from './of-interior-assets.js';
 import {createOutdoorVegetationVisual} from './of-vegetation-visual.js?v=pf-12';
@@ -3535,6 +3535,8 @@ function boot() {
       poolSize:dirtyDishNodes.length
     });
   const decorNodes=new Map();
+  if(furnitureVisualMode==='qa')window.__LifeSimFurnitureVisualQA=()=>Object.fromEntries(
+    [...decorNodes].map(([id,node])=>[id,meshyFurniture.presentationStatus(node)]).filter(([,state])=>state));
   if(typeof window!=='undefined'&&window.location?.search?.includes('fandom-r2-b=qa'))
     window.__LifeSimFanDecorStats=()=>game.world.furniture.instances
       .filter(i=>['fanflag','fanstand'].includes(i.prefabId)&&i.location==='home')
@@ -3595,6 +3597,7 @@ function boot() {
         PROCEDURAL_DEFAULT_SKU[item.prefabId]);
       if(item.prefabId==='easel'){
         const canvas=primitive('box','H5 paint surface',0,1.37,-.166,.76,.96,.01,M.cream,node);
+        markFurnitureOverlay(canvas,'paint-canvas');
         canvas.enabled=false;
         easelPaint.set(node,createPaintSurface(pc,app.graphicsDevice,canvas));
       }
@@ -3612,7 +3615,7 @@ function boot() {
         glow.addComponent('render',{type:'sphere',
           material:mat('#ffdb94',{emissive:1.1})});
         glow.setLocalScale(.20,.16,.20);
-        light.addChild(glow);node.addChild(light);
+        light.addChild(glow);node.addChild(markFurnitureOverlay(light));
         light.light.enabled=false;glow.enabled=false;
       }
       // C3: one cached, shadow-free warm light per actual mounted paid fixture.
@@ -3625,7 +3628,7 @@ function boot() {
         const bulb=new pc.Entity('C3 mounted bulb');
         bulb.addComponent('render',{type:'sphere',material:mat('#fff4d0',{emissive:1.1})});
         bulb.setLocalScale(.11,.11,.11);
-        light.addChild(bulb);node.addChild(light);
+        light.addChild(bulb);node.addChild(markFurnitureOverlay(light));
         if(item.itemDefinitionId==='sconce.leaf'){
           const second=bulb.clone();second.name='C3 mounted bulb second';
           light.addChild(second);second.enabled=false;
@@ -3637,30 +3640,30 @@ function boot() {
         const pot=new pc.Entity('F4G cooking pot');
         pot.addComponent('render',{type:'cylinder',material:mat('#796f68')});
         pot.setLocalPosition(0,1.075,-.09);
-        pot.setLocalScale(.51,.18,.47);node.addChild(pot);pot.enabled=false;
+        pot.setLocalScale(.51,.18,.47);node.addChild(markFurnitureOverlay(pot));pot.enabled=false;
         for(let i=0;i<3;i++){
           const steam=new pc.Entity('F4G cooking steam '+i);
           steam.addComponent('render',{type:'sphere',material:mat('#e8f4ee',{opacity:.50})});
           steam.setLocalScale(.09+i*.025,.18+i*.02,.09+i*.025);
           steam.setLocalPosition((i-1)*.12,1.32+i*.13,-.10);
-          node.addChild(steam);steam.enabled=false;
+          node.addChild(markFurnitureOverlay(steam));steam.enabled=false;
         }
         const spoon=new pc.Entity('F4G stirring spoon');
         spoon.addComponent('render',{type:'box',material:mat('#bd8b54')});
         spoon.setLocalScale(.035,.40,.04);spoon.setLocalPosition(.14,1.27,-.05);
-        node.addChild(spoon);spoon.enabled=false;
+        node.addChild(markFurnitureOverlay(spoon));spoon.enabled=false;
       }
       if(item.prefabId==='prep'){
         const chopped=new pc.Entity('F4G chopped ingredients');
         chopped.addComponent('render',{type:'sphere',material:mat('#91ae67')});
         chopped.setLocalScale(.36,.095,.25);
         chopped.setLocalPosition(-.17,1.0,-.12);
-        node.addChild(chopped);chopped.enabled=false;
+        node.addChild(markFurnitureOverlay(chopped));chopped.enabled=false;
         const prepBowl=new pc.Entity('F4G prep bowl');
         prepBowl.addComponent('render',{type:'cylinder',material:mat('#e6dfcb')});
         prepBowl.setLocalScale(.27,.10,.27);
         prepBowl.setLocalPosition(.26,1.035,-.21);
-        node.addChild(prepBowl);prepBowl.enabled=false;
+        node.addChild(markFurnitureOverlay(prepBowl));prepBowl.enabled=false;
       }
       if(item.prefabId==='mirror'){
         const glint=new pc.Entity('F4E mirror highlight');
@@ -3668,7 +3671,7 @@ function boot() {
           material:mat('#fff6d7',{emissive:.42,opacity:.55})});
         glint.setLocalPosition(0,1.36,-.16);
         glint.setLocalScale(.13,.32,.026);
-        node.addChild(glint);glint.enabled=false;
+        node.addChild(markFurnitureOverlay(glint));glint.enabled=false;
       }
       app.root.addChild(node);
       meshyFurniture.attach(node,meshyFurnitureDisplaySku(item.itemDefinitionId)||
@@ -4748,7 +4751,7 @@ function boot() {
   box('fridge interior',3.43,1.46,-2.247,1.03,.85,.045,M.blue);
   box('fridge interior shelf',3.43,1.25,-2.18,1.02,.045,.11,M.cream);
   fridgeFood=ball('fridge portion on shelf',3.24,1.38,-2.22,.20,.18,.20,M.yellow);
-  fridgeFood.enabled=false;
+  markFurnitureOverlay(fridgeFood);fridgeFood.enabled=false;
   // A real right-side hinge opens away from the resident at left approach.
   fridgeHinge = new pc.Entity('Fridge door hinge');
   decorDrawing.node.addChild(fridgeHinge);
@@ -4798,7 +4801,7 @@ function boot() {
     // R5b original tiny tabletop arrangement, parented to the real table.
     // Template clones follow purchased furniture, rotations, storage and sales.
     const dateSet=new pc.Entity('R5b romantic tableware');
-    decorDrawing.node.addChild(dateSet);
+    decorDrawing.node.addChild(markFurnitureOverlay(dateSet));
     dateSet.enabled=false;
     const candleGlow=mat('#ffd39c',{emissive:.65});
     const bouquet=mat('#d17f93');
@@ -4830,7 +4833,7 @@ function boot() {
     touchBox('tv','tv glass',3.42,1.35,.36,.045,.89,1.44,M.slate);
     // Cheap original broadcast colours, no copyrighted footage or heavy video.
     const program=box('tv program',3.386,1.35,.36,.025,.77,1.26,M.mint);
-    program.enabled=false;
+    markFurnitureOverlay(program,'tv-screen');program.enabled=false;
     box('tv stand',3.67,.80,.37,.35,.12,.28,M.black);
   });
 
@@ -4852,7 +4855,7 @@ function boot() {
   // The full character rig is still hidden while privacy is active; this is
   // visual decoration, never a translucent renderer or a simulated censor.
   showerPrivacy=new pc.Entity('Floating mosaic shower privacy');
-  decorDrawing.node.addChild(showerPrivacy);
+  decorDrawing.node.addChild(markFurnitureOverlay(showerPrivacy));
   showerPrivacy.setLocalPosition(SHOWER_LAYOUT.interior.x-decorDrawing.origin.x,
     0,SHOWER_LAYOUT.interior.z-decorDrawing.origin.z);
   const veilWidth=SHOWER_LAYOUT.privacyWidth*.89;
@@ -4881,7 +4884,7 @@ function boot() {
   cylinder('toilet ceramic opening',TOILET_LAYOUT.interior.x,.54,
     TOILET_LAYOUT.interior.z-.06,.50,.02,.47,M.blue);
   toiletPrivacy=new pc.Entity('Original opaque toilet privacy mosaic');
-  decorDrawing.node.addChild(toiletPrivacy);
+  decorDrawing.node.addChild(markFurnitureOverlay(toiletPrivacy));
   toiletPrivacy.setLocalPosition(TOILET_LAYOUT.interior.x-decorDrawing.origin.x,
     0,TOILET_LAYOUT.interior.z-decorDrawing.origin.z);
   cylinder('toilet privacy shell',0,1.18,0,
@@ -11234,23 +11237,6 @@ function boot() {
         grill.skewers[i].setLocalEulerAngles(
           actor?Math.sin(actor.action.elapsed*2*Math.PI/3.8+i*2)*22:0,0,0);
     }
-    // V3 compatibility: action-specific authored parts own visible animation.
-    // Keep original procedural geometry for the active easel interaction,
-    // and for occupied new seats until their individual 3D contact is accepted.
-    for(const item of game.world.furniture.instances){
-      if(!['easel','sofa','chair'].includes(item.prefabId))continue;
-      if(item.prefabId==='sofa'&&item.itemDefinitionId!=='sofa.classic')continue;
-      if(item.prefabId==='chair'&&item.itemDefinitionId!=='chair.cross')continue;
-      const node=decorNodes.get(item.instanceId);
-      if(!node)continue;
-      const busy=item.location==='home'&&residentIdsForSimulation(game).some(id=>{
-        const action=getActor(game,id)?.action;
-        if(action?.targetInstanceId!==item.instanceId)return false;
-        return item.prefabId==='easel'?action.id==='paint':
-          ['seat','sofa','relax'].includes(action.id);
-      });
-      meshyFurniture.useProcedural(node,busy);
-    }
     // Imported GLB roots are outside the legacy avatar hierarchy, hence
     // BOTH the skin preference and the procedural rig must hide off-lot sims.
     avatar.enabled=alexPresent;
@@ -11271,11 +11257,7 @@ function boot() {
          item.prefabId==='prep'&&resident.action.cookStage==='preparing'&&
           resident.action.prepInstanceId===item.instanceId));
       const active=Boolean(actor)&&item.location==='home'&&!furnishMode;
-      const washing=item.prefabId==='sink'&&residentIdsForSimulation(game).some(id=>{
-        const action=getActor(game,id)?.action;
-        return action?.id==='wash'&&action.phase==='using'&&action.targetInstanceId===item.instanceId;
-      });
-      meshyFurniture.useProcedural(node,active||washing);
+      // Washing and cooking may update props, never the base representation.
       if(item.prefabId==='stove'){
         const pot=node.findByName('F4G cooking pot');
         if(pot)pot.enabled=active;
@@ -11424,8 +11406,9 @@ function boot() {
       const utilityUsers=residentIdsForSimulation(game).map(id=>getActor(game,id)?.action);
       const weight=Math.max(0,...residentIdsForSimulation(game).map(id=>
         furnitureUseWeight(getActor(game,id)?.action,item.instanceId)));
-      if(['dresser','wardrobe'].includes(item.prefabId))
-        meshyFurniture.useProcedural(node,weight>.005);
+      // Procedural door animation is only for genuinely unavailable GLBs.
+      // Fused cabinet meshes need qualified, named native parts; never swap.
+      if(item.prefabId!=='mirror'&&meshyFurniture.hasModel(node))continue;
       const reposition=(part,dx=0,dz=0)=>{
         if(!part)return;
         let base=f4eOriginalPositions.get(part);
@@ -11490,7 +11473,7 @@ function boot() {
       const addressedTv=liveAddressedTv(game);
       const frame=tvScreenFrame(residentIdsForSimulation(game).map(id=>getActor(game,id)),item.instanceId,effectTime,
         game.socialAction||(addressedTv?{phase:'using',shared:{mode:'leisure',choiceId:'tv',tvConsent:true,tvPlan:addressedTv}}:null));
-      meshyFurniture.useProcedural(decorNodes.get(item.instanceId),frame.on);
+      // The tagged screen is independent of the TV/console GLB.
       program.enabled=frame.on;
       if(!frame.on)continue;
       const sport=sportsTvFrame(game,item.instanceId,game.minutes);
