@@ -858,7 +858,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
  if(!validKeys(sourceKey,key))return {status:'locked',reason:'invalid-keys'};
  try{
   const source=storage.getItem(sourceKey);
-  let outer=storage.getItem(key),previous=null,root,locked=false;
+  let outer=storage.getItem(key),previous=null,root,locked=false,uncertain=false,attempt=null;
   if(typeof source!=='string'||source.length>LIMIT)return {status:'locked',reason:'missing-or-invalid-v1-source'};
   if(outer!==null){
    const bound=decodeBoundSave(outer);
@@ -882,7 +882,10 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      throw new Error('stale bound save');
     const bytes=boundBytes(source,checkpoint);
     if(bytes.length>LIMIT*2+1024)throw new Error('bound save too large');
-    storage.setItem(key,bytes);
+    // Count only an attempt at the actual outer storage boundary, not a
+    // rejected proposal or stale preflight in the inner checkpoint writer.
+    attempt={threw:false};
+    try{storage.setItem(key,bytes);}catch(error){attempt.threw=true;throw error;}
    }
   };
   if(outer===null){
@@ -899,13 +902,21 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    try{if(storage.getItem(sourceKey)===source&&storage.getItem(key)===outer)return true;}catch{}
    locked=true;return false;
   };
-  const failed=result=>{verify();return result;};
+  const markUncertain=()=>{uncertain=true;locked=true;attempt=null;return fail('uncertain-write');};
+  const failed=result=>{
+   const unchanged=verify();
+   // A thrown write is retryable only if both exact old keys are observed.
+   // A normal-return attempt that fails its checks is not a confirmed write.
+   if(attempt&&(!attempt.threw||!unchanged))return markUncertain();
+   attempt=null;return result;
+  };
+  const readbackFailure=()=>attempt?markUncertain():fail('bound-readback');
   const accept=(bytes)=>{
    const expected=boundBytes(source,bytes);
    try{
     if(storage.getItem(sourceKey)!==source||storage.getItem(key)!==expected){locked=true;return false;}
    }catch{locked=true;return false;}
-   outer=expected;previous=bytes;return true;
+   outer=expected;previous=bytes;attempt=null;return true;
   };
   if(!verify())return {status:'locked',reason:'stale-bound-save'};
   const backupPreviews=new WeakMap();
@@ -916,12 +927,12 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    if(!proposal.ok)return proposal;
    const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
    if(!saved.ok)return failed(saved);
-   if(!accept(saved.bytes))return fail('bound-readback');
+   if(!accept(saved.bytes))return readbackFailure();
    checkpointLineage.delete(root);root=candidate;
    return {ok:true};
   }
   const session={
-   status:'ready',get locked(){return locked;},get root(){return root;},get initial(){return previous===null;},verify,
+   status:'ready',get locked(){return locked;},get uncertain(){return uncertain;},get root(){return root;},get initial(){return previous===null;},verify,
    lock(){locked=true;},
    write(expectedRoot=root){
     if(expectedRoot!==root||!verify())return fail('stale-bound-save');
@@ -929,7 +940,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     if(!proposal.ok)return proposal;
     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
     if(!saved.ok)return failed(saved);
-    return accept(saved.bytes)?saved:fail('bound-readback');
+    return accept(saved.bytes)?saved:readbackFailure();
    },
    residence(command){
     if(!verify()||previous===null)return fail('stale-bound-save');
@@ -938,7 +949,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     if(!prepared.ok)return prepared;
     const saved=commitIndependentResidenceCommand(root,prepared,adapter,sourceKey,key);
     if(!saved.ok)return failed(saved);
-    if(!accept(saved.bytes))return fail('bound-readback');
+    if(!accept(saved.bytes))return readbackFailure();
     root=saved.root;return saved;
    },
    profile(command){
@@ -947,7 +958,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     if(!prepared.ok)return prepared;
     const saved=commitIndependentResidenceCommand(root,prepared,adapter,sourceKey,key);
     if(!saved.ok)return failed(saved);
-    if(!accept(saved.bytes))return fail('bound-readback');
+    if(!accept(saved.bytes))return readbackFailure();
     root=saved.root;return saved;
    },
    // Editors already return a detached whole-root preview. Accept only the
@@ -967,7 +978,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      if(!proposal.ok)return proposal;
      const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
      if(!saved.ok)return failed(saved);
-     if(!accept(saved.bytes))return fail('bound-readback');
+     if(!accept(saved.bytes))return readbackFailure();
      for(const k of allowed)root[k]=next[k];
      checkpointLineage.set(root,checkpointLineage.get(candidate));
      checkpointLineage.delete(candidate);

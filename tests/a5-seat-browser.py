@@ -3,11 +3,18 @@ import asyncio,json,pathlib,threading,functools,http.server,math
 from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');seed=json.loads(P('seat-seed.json').read_text());morph=json.loads(P('seat-morph-seed.json').read_text());assert seed['key']==morph['key'] and seed['tour']==morph['tour'];seed['fixtures']+=morph['fixtures']
+# Additional exact native chair runs preserve the original four complete
+# lifecycle cases. Reboot while the actual saved action is held, not a forged
+# post-load action. Keep the two recovery reports separate from normal cases.
+recovery_modes={'female-chair-b1':'cancel','male-chair-b1-dining':'complete'}
+extra=[dict(f,key=f['key']+'-reload-'+recovery_modes[f['key']],recovery=recovery_modes[f['key']]) for f in seed['fixtures'] if f['key'] in recovery_modes]
+if any(f.get('sku')=='chair.cross' for f in seed['fixtures']):assert len(extra)==2,'missing required chair recovery fixture'
+seed['fixtures']+=extra
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
  url=f'http://127.0.0.1:{server.server_port}/?cas=preview&furniture=qa&garden-start-paused=1'
- reports=[];failures=[]
+ reports=[];failures=[];recoveries=[]
  try:
   async with async_playwright() as pw:
    browser=await pw.webkit.launch()
@@ -103,6 +110,59 @@ async def main():
      assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
      assert await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])==saved
+     if f.get('recovery'):
+      # This exact localStorage value came from the live paused action above.
+      # The init script only seeds missing storage, so a reload must recover it.
+      await page.reload(wait_until='domcontentloaded',timeout=60000)
+      await page.locator('#loading').wait_for(state='hidden',timeout=90000)
+      await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready')&&__A5World.distinctBones()===208",timeout=150000)
+      await page.wait_for_function("(ids)=>ids.every(id=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='chair.cross'&&s.modelMeshes===1&&!s.fallbackEnabled})",arg=visual_ids,timeout=30000)
+      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.careFrame(f.id);return __A5World.snapshot().paused&&a?.id===f.action&&a.phase==='using'&&r?.paused&&r.input.paused&&r.rig.contact?.weight===1}",arg=f,timeout=30000)
+      restored=await page.evaluate("()=>__A5World.snapshot()")
+      old_action=live_root['population']['residentsById'][f['id']]['actor']['action']
+      new_action=restored['population']['residentsById'][f['id']]['actor']['action']
+      for key in ('id','phase','elapsed','targetInstanceId','diningStage','diningSeatInstanceId','portionTaken'):
+       assert new_action.get(key)==old_action.get(key),(f['key'],key,old_action,new_action)
+      assert restored['minutes']==live_root['minutes'] and restored['paused']
+      assert restored['kitchen']==live_root['kitchen'],'reload consumed another meal or altered kitchen'
+      item=lambda root:next(i for i in root['world']['furniture']['instances'] if i['instanceId']==f.get('contactTarget',f['target']))
+      assert item(restored)==item(live_root)
+      restored_rig=await row();rc=restored_rig['contact']
+      assert restored_rig['visible'] and not restored_rig['fallback'] and not restored_rig['contactError'] and restored_rig['recipe']==initial['recipe'],restored_rig
+      assert rc['targetId']==c['targetId'] and rc['clip']==c['clip'] and rc['weight']==1 and rc['finite'] and rc['support']['feasible'] and rc['footChains']==2,rc
+      assert math.dist(rc['contact'],rc['target'])<.035 and all(x['residual']<.035 for x in rc['feet']),rc
+      assert len(rc['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in rc['soles']),rc
+      await page.locator('#pick-'+f['id']).tap()
+      assert await page.evaluate("({id,yaw})=>__LifeSimFocusObjectQA(id,yaw)",{'id':f.get('contactTarget',f['target']),'yaw':205-f['placement']['yaw']})
+      await page.wait_for_timeout(300)
+      assert chair_in_view(await chair_projection())
+      await page.screenshot(path=str(out/(f['key']+'-restored-camera.png')))
+      # A new document has a new model ID. Check stability within this document.
+      await page.evaluate("""(ids)=>{const first=__LifeSimFurnitureVisualQA();window.__furnitureViolations=[];function check(){const now=__LifeSimFurnitureVisualQA();for(const id of ids){const s=now[id];if(!s||s.modelId!==first[id].modelId||s.modelMeshes!==1||s.fallbackEnabled){if(window.__furnitureViolations.length<8)window.__furnitureViolations.push({id,s});}}requestAnimationFrame(check);}requestAnimationFrame(check);}""",visual_ids)
+      if f['recovery']=='cancel':
+       await page.locator('#plan-peek').tap()
+       async def accept_dialog(dialog):await dialog.accept()
+       page.once('dialog',accept_dialog)
+       await page.locator('#queue-active button[aria-label^="Прервать текущее действие:"]').tap()
+       await page.wait_for_function("(x)=>!JSON.parse(localStorage.getItem(x.key)).population.residentsById[x.id].actor.action",arg={'key':seed['key'],'id':f['id']},timeout=15000)
+       if await page.locator('#queue-panel').is_visible():await page.locator('#queue-close').tap()
+      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
+      await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000)
+      await page.locator('#pause-btn').tap()
+      await page.wait_for_function("(x)=>{const s=JSON.parse(localStorage.getItem(x.key));return s.paused&&!s.population.residentsById[x.id].actor.action}",arg={'key':seed['key'],'id':f['id']},timeout=15000)
+      end=await page.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",seed['key'])
+      assert item(end)==item(live_root)
+      assert end['kitchen']['prepared']==live_root['kitchen']['prepared'],'meal portion consumed again'
+      assert end['kitchen']['dirtyDishes']==live_root['kitchen']['dirtyDishes']+(1 if f['recovery']=='complete' else 0)
+      assert not await page.evaluate("()=>window.__furnitureViolations")
+      assert not errors,errors
+      recoveries.append({'key':f['key'],'activeReload':True,'sameAction':True,'contactRestored':True,'mode':f['recovery'],'clearedAction':True,'stableModel':True,'sameFurniture':True,'noDuplicateMeal':True})
+      (out/'chair-recovery.json').write_text(json.dumps(recoveries,indent=2))
+      print('CHAIR_ACTIVE_RECOVERY',json.dumps(recoveries[-1]),flush=True)
+      await page.screenshot(path=str(out/(f['key']+'-recovered-end-camera.png')))
+      video=page.video;await ctx.close();clip=out/(f['key']+'-normal-camera.webm');await video.save_as(str(clip))
+      assert clip.stat().st_size>10000,('empty recovery camera recording',f['key'])
+      continue
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000 if (f.get('leisure') or f['action']=='dining') else 100000)
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
@@ -128,6 +188,7 @@ async def main():
       print('FURNITURE_NATIVE_CAMERA_VIDEO',f['key'],clip.stat().st_size,flush=True)
      else:await ctx.close()
     if failures:raise AssertionError(json.dumps(failures))
+    assert len(recoveries)==len(extra),('missing completed chair recovery cases',recoveries)
    finally:await browser.close()
  finally:server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=540))
