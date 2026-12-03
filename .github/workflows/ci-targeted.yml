@@ -101,7 +101,7 @@ jobs:
           WORLD_READ_SHA: ${{ github.sha }}
   cas-studio-native:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'feat/cas-studio-native' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -160,7 +160,7 @@ jobs:
           if-no-files-found: warn
   ux3-r91-candidate:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch' || github.head_ref == 'feat/ux3-phone-device-r2') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -1578,6 +1578,7 @@ jobs:
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       lp02_picker: ${{ steps.lp02_plan.outputs.required }}
       cas_create_qa: ${{ steps.cas_create_plan.outputs.required }}
+      cas_studio_native: ${{ steps.cas_studio_plan.outputs.required }}
       cas_world_qa: ${{ steps.cas_world_plan.outputs.required }}
       cas_world_scopes: ${{ steps.cas_world_plan.outputs.scopes }}
       lp03_probes: ${{ steps.lp03_plan.outputs.probes }}
@@ -1683,6 +1684,23 @@ jobs:
           required=false
           if test -f tests/cas-create-browser.mjs && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
             if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js scripts/stage-cas-runtime.py scripts/cas-pages-layout.py; then
+              required=true
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: Resolve affected native CAS Studio qualification
+        id: cas_studio_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}
+        run: |
+          required=false
+          if test -f tests/cas-studio-host-browser.mjs; then
+            if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
+              required=true
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js scripts/stage-cas-runtime.py scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+              required=true
+            elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true
             fi
           fi

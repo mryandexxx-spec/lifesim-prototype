@@ -82,7 +82,7 @@ test('UX07: presentation reuses controller, v1 and Pages bundle',()=>{
  assert.match(src,/finance-ux07-summary/);
  assert.match(src,/finance-period-presets/);
  assert.match(src,/finance-date-start/);
- assert.match(src,/payBill\(root\)/);
+ assert.match(src,/payBill\(root,bill\.oldestCycle,anchor\)/);
  assert.match(css,/finance-ux07-analytics-summary/);
  assert.match(pages,/cp src\/ux07-finance-summary\.js site\/src\//);
 });

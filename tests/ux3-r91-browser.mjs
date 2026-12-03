@@ -4,6 +4,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {webkit,chromium} from 'playwright';
 import {acceptCareerOffer} from '../src/career-job-board.js';
+import {calendarAt} from '../src/calendar-core.js';
 const seed=JSON.parse(readFileSync('seed.json','utf8')),report=[];
 // A real contracted CAS resident exercises the R9.1 work schedule route.
 // Keep the evicted resident unchanged; use the other native seed identity.
@@ -31,7 +32,7 @@ try{
    const ready=async n=>{await p.locator('#loading').waitFor({state:'hidden',timeout:100000});await p.waitForFunction(n=>window.__LifeSimMOBR4QA?.status().ready&&window.__LifeSimMOBR4QA.status().residents.length===n,n,{timeout:30000});};
    const shot=label=>p.screenshot({path:'artifacts/ux3-r91/'+engine+'-'+width+'-'+label+'.png',timeout:15000});
    try{
-   await p.goto('http://127.0.0.1:8765/?mob=qa',{waitUntil:'domcontentloaded'});await ready(4);
+   await p.goto('http://127.0.0.1:8765/?mob=qa&world-read=qa',{waitUntil:'domcontentloaded'});await ready(4);
    if(!(await status()).paused)await tap('#pause-btn');
    await p.waitForFunction(()=>window.__LifeSimMOBR4QA.status().paused);
    const initial=await status();assert.equal(initial.residents.length,4);assert.ok(initial.paused);
@@ -69,11 +70,32 @@ try{
    // Owner regression: tap the real icon pixels, not a synthetic click.
    const navState=()=>p.evaluate(()=>Object.fromEntries(['home-open','career-phone-toggle','view-toggle'].map(id=>{const e=document.getElementById(id),r=e.getBoundingClientRect(),s=getComputedStyle(e);return [id,{expanded:e.getAttribute('aria-expanded'),background:s.backgroundColor,color:s.color,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e}]})));
    const phone=p.locator('#career-phone-panel');
+   // Instrument only the existing phone interval, not global engine timers.
+   await p.evaluate(()=>{const originalSet=window.setInterval.bind(window),originalClear=window.clearInterval.bind(window),active=new Set();let created=0,cleared=0;
+     window.setInterval=(callback,...args)=>{const id=originalSet(callback,...args);if(typeof callback==='function'&&callback.name==='refreshSportsPhone'){created++;active.add(id);}return id;};
+     window.clearInterval=id=>{if(active.delete(id))cleared++;return originalClear(id);};
+     window.__phoneIntervalProbe=()=>({active:active.size,created,cleared});
+   });
+   const phoneIntervals=()=>p.evaluate(()=>window.__phoneIntervalProbe());
+
    const phoneTap=async()=>{const b=await p.locator('#career-phone-toggle').boundingBox();assert.ok(b&&b.width>=44&&b.height>=44);const before=await touches();await p.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);assert.ok((await touches())>before);await phone.waitFor({state:'visible',timeout:8000});};
    for(const id of ['alex','mira',...seed.ids]){
     await tap('#pick-'+id);assert.equal((await status()).selected,id);
     const nav=await navState();c.phoneNav=nav;assert.equal(nav['career-phone-toggle'].expanded,'false');assert.equal(nav['career-phone-toggle'].background,nav['home-open'].background);assert.equal(nav['career-phone-toggle'].color,nav['view-toggle'].color);assert.ok(Object.values(nav).every(n=>n.hit),JSON.stringify(nav));
     await phoneTap();assert.equal(await phone.getAttribute('aria-label'),'Смартфон: главный экран');assert.equal(await phone.locator('.phone-platform-tile').count(),7);assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'true');
+    const device=await phone.locator('.phone-device-r2').evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,viewport:[innerWidth,innerHeight],rootOverflow:document.documentElement.scrollWidth>innerWidth+1,route:e.dataset.route,clock:e.querySelector('.phone-device-clock').textContent};});
+    assert.ok(device.x>=0&&device.y>=0&&device.right<=device.viewport[0]+1&&device.bottom<=device.viewport[1]+1&&!device.rootOverflow,JSON.stringify(device));assert.equal(device.route,'home');assert.match(device.clock,/^\d{2}:\d{2}$/);
+    const live=JSON.parse(await p.evaluate(()=>window.__LifeSimWorldReadQA.rootBytes()));assert.equal(device.clock,calendarAt(live.calendar,live.minutes).time,'canonical paused clock');
+    const barCentered=await phone.locator('.phone-device-homebar').evaluate(el=>{const a=el.getBoundingClientRect(),b=el.closest('.phone-device-screen').getBoundingClientRect();return Math.abs(a.x+a.width/2-b.x-b.width/2)<=2;});assert.ok(barCentered,'Home indicator centered in real device');
+    assert.equal(await phone.locator('.phone-device-dock .phone-platform-tile').count(),3);
+    const launch=await phone.locator('.phone-platform-tile').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return [e.dataset.phoneApp,r.width,r.height]}));assert.ok(launch.every(([,w,h])=>w>=44&&h>=44),JSON.stringify(launch));
+    if(id===seed.ids[0])await shot('phone-device');
+    for(const appId of ['food','sports','family','calls','finance','notifications']){
+      await tap('#career-phone-panel [data-phone-app="'+appId+'"]');assert.equal(await phone.locator('.phone-device-r2').getAttribute('data-route'),appId);
+      if(appId==='finance'){assert.match(await phone.locator('.finance-wallet').innerText(),/Общие деньги семьи/);if(id===seed.ids[0])await shot('phone-bank');}
+      await tap('#career-phone-panel .phone-platform-back');assert.equal(await phone.locator('.phone-device-r2').getAttribute('data-route'),'home');
+    }
+
     const residentName=await p.locator('#pick-'+id+' .r91-person-name').innerText();assert.ok(residentName);assert.equal(await phone.locator('.phone-platform-welcome p').innerText(),'ТЕЛЕФОН · '+residentName,'phone owner matches canonical HUD identity '+id);
     await tap('#career-phone-panel [data-phone-app="work"]');
     assert.equal(await phone.getAttribute('aria-label'),'Смартфон: работа Блин’С');
@@ -81,6 +103,25 @@ try{
     if(id===contractedId){
       const facts=phone.locator('#career-contract-facts');await facts.waitFor({state:'visible'});
       assert.match(await facts.innerText(),/График:.*\d{2}:\d{2}–\d{2}:\d{2}/);
+      // Use the real native long work screen; retain both position and a stable control.
+      const phoneBody=phone.locator('.career-phone-body');
+      await phone.locator('[data-work-section="vacancies"]').focus();
+      const originalScroll=await phoneBody.evaluate(e=>{e.scrollTop=e.scrollHeight;return e.scrollTop;});assert.ok(originalScroll>0,'real work scroll');
+      await tap('#career-phone-panel .career-phone-app-tab[data-app="finance"]');
+      await tap('#career-phone-panel .phone-platform-back');
+      assert.ok(Math.abs((await phoneBody.evaluate(e=>e.scrollTop))-originalScroll)<=2,'Back restores actual work scroll');
+      assert.equal(await p.evaluate(()=>document.activeElement?.dataset.workSection),'vacancies','Back restores native work focus');
+      await tap('#career-phone-panel [data-work-section="history"]');
+      await tap('#career-phone-panel .phone-platform-home');
+      await tap('#career-phone-panel .career-phone-x');
+      assert.equal(await p.evaluate(()=>document.activeElement?.id),'career-phone-toggle','explicit phone origin focus');
+      await phoneTap();await tap('#career-phone-panel [data-phone-app="work"]');
+      assert.equal(await phone.locator('[data-work-section="history"]').getAttribute('aria-pressed'),'true','Home/close/reopen preserves work context');
+      assert.ok(await phone.evaluate(e=>e.contains(document.activeElement)),'focus remains inside native phone');
+      await p.locator('#career-phone-toggle').focus();
+      assert.ok(await phone.evaluate(e=>e.contains(document.activeElement)),'outside focus is recovered');
+      await tap('#career-phone-panel [data-work-section="vacancies"]');
+
     }
     await tap('.phone-platform-home');assert.equal(await phone.locator('.phone-platform-tile').count(),7);
 
@@ -88,6 +129,54 @@ try{
     await tap('.career-phone-x');assert.ok(await phone.isHidden());assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'false');assert.equal((await status()).selected,id);
    }
    await tap('#home-open');await phoneTap();assert.ok(await home.isHidden());await tap('.career-phone-x');await tap('#pick-'+seed.ids[0]);
+   // Pure navigation only, no recruitment read acknowledgement or transaction.
+   const snapshot=()=>p.evaluate(key=>{if(!window.__LifeSimMOBR4QA.save())throw Error('QA save failed');return {memory:window.__LifeSimWorldReadQA.rootBytes(),persisted:localStorage.getItem(key+'.mob-r4-qa')};},seed.key);
+   const beforePhone=await snapshot(),startIntervals=await phoneIntervals();assert.equal(startIntervals.active,0);assert.ok(beforePhone.persisted);
+   for(let cycle=0;cycle<20;cycle++){
+     await phoneTap();assert.equal((await phoneIntervals()).active,1);
+     if(cycle===0){await tap('#career-phone-panel [data-phone-app="sports"]');await tap('#career-phone-panel [data-sports-tab="stream"]');assert.equal(await phone.locator('canvas').count(),1);await tap('#career-phone-panel .phone-platform-home');await tap('#career-phone-panel [data-phone-app="notifications"]');}
+     await tap('#career-phone-panel .career-phone-x');assert.equal((await phoneIntervals()).active,0);
+     assert.equal(await phone.locator('.career-phone-body').evaluate(e=>e.childElementCount),0,'closed body releases detached app content');
+   }
+   await tap('#family-balance-chip');assert.equal(await phone.locator('.phone-device-r2').getAttribute('data-route'),'finance');await tap('#career-phone-panel .phone-platform-back');assert.ok(await phone.isHidden());assert.equal(await p.evaluate(()=>document.activeElement?.id),'family-balance-chip');
+   const afterPhone=await snapshot(),endIntervals=await phoneIntervals();assert.equal(afterPhone.memory,beforePhone.memory,'pure phone navigation changed memory');assert.equal(afterPhone.persisted,beforePhone.persisted,'pure phone navigation changed persisted bytes');
+   assert.equal(endIntervals.active,0);assert.equal(endIntervals.created-startIntervals.created,21);assert.equal(endIntervals.cleared-startIntervals.cleared,21);c.phoneLifecycle={start:startIntervals,end:endIntervals,cycles:20};
+   // Explicit read acknowledgement, distinct from the read-only navigation above.
+   const noticeState=()=>p.evaluate(()=>JSON.parse(window.__LifeSimWorldReadQA.rootBytes()).notificationHistory);
+   await phoneTap();await tap('#career-phone-panel [data-phone-app="notifications"]');
+   const unread=await noticeState(),mark=phone.getByRole('button',{name:'Отметить прочитанным',exact:true}).first();
+   assert.ok(unread.entries.some(x=>!x.read));await mark.tap();
+   const marked=await noticeState();assert.equal(marked.entries.filter(x=>!x.read).length,unread.entries.filter(x=>!x.read).length-1);
+   await tap('#career-phone-panel .career-phone-x');
+   // Same assembled game in additional browser viewport stress conditions; not OS keyboard/Safari device proof.
+   if(width===390){
+     await phoneTap();c.phoneExtraGeometry=[];
+     for(const [w,h] of [[375,667],[844,390]]){
+       await p.setViewportSize({width:w,height:h});
+       const shape=await phone.locator('.phone-device-r2').evaluate(e=>{const r=e.getBoundingClientRect(),b=e.querySelector('.career-phone-body');return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,vw:innerWidth,vh:innerHeight,body:b.clientHeight,rootOverflow:document.documentElement.scrollWidth>innerWidth+1};});
+       assert.ok(shape.x>=0&&shape.y>=0&&shape.right<=shape.vw+1&&shape.bottom<=shape.vh+1&&shape.body>0&&!shape.rootOverflow,JSON.stringify(shape));
+       for(const appId of ['work','food','sports','family','calls','finance','notifications']){
+         const tile=phone.locator('[data-phone-app="'+appId+'"]');
+         await tile.scrollIntoViewIfNeeded();
+         const hit=await tile.evaluate(e=>{const r=e.getBoundingClientRect(),t=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!!t&&e.contains(t);});
+         assert.ok(hit,appId+' '+w+'x'+h);
+       }
+       c.phoneExtraGeometry.push(shape);await shot('phone-'+w+'x'+h);
+     }
+     await p.setViewportSize({width:375,height:667});
+     await phone.locator('.phone-platform-tile strong,.phone-platform-welcome strong,.phone-platform-welcome p').evaluateAll(es=>es.forEach(e=>e.style.fontSize=(parseFloat(getComputedStyle(e).fontSize)*1.25)+'px'));
+     assert.ok(await phone.locator('.phone-platform-tile').evaluateAll(es=>es.every(e=>e.scrollWidth<=e.clientWidth+1)));
+     await shot('phone-text125');
+     await tap('#career-phone-panel [data-phone-app="food"]');
+     await phone.locator('summary').filter({hasText:'Мебель и декор'}).tap();
+     const search=phone.locator('.career-phone-market-search');await search.fill('Лампа');
+     await p.setViewportSize({width:375,height:430});
+     await search.scrollIntoViewIfNeeded();assert.equal(await search.inputValue(),'Лампа');
+     const searchFit=await search.evaluate(e=>{const r=e.getBoundingClientRect(),b=e.closest('.career-phone-body').getBoundingClientRect();return r.top>=b.top-1&&r.bottom<=b.bottom+1&&r.left>=b.left-1&&r.right<=b.right+1;});
+     assert.ok(searchFit,'focused search remains reachable with reduced viewport');
+     await shot('phone-search-short');await p.setViewportSize({width,height});await tap('#career-phone-panel .career-phone-x');
+   }
+
 
    await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
    await p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;}),seed.ids);
@@ -107,6 +196,10 @@ try{
    const moved=await status();assert.ok(!moved.residents.includes(evicted));assert.ok(moved.selected!==evicted);assert.ok(!(await visible()).includes('pick-'+evicted));assert.equal(moved.directory.find(r=>r.id===evicted).status,'unhoused');
    await waitPhotos([other]);assert.equal((await hudPhotos([other]))[other],photos[other],'warm reload reuses same image bytes');
    c.warmPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(c.warmPortraits.some(row=>row.id===other&&row.source==='cache'&&row.attempts===0),JSON.stringify(c.warmPortraits));
+   await phoneTap();await tap('#career-phone-panel [data-phone-app="calls"]');
+   const callNames=await phone.locator('.phone-platform-contact').allTextContents();
+   assert.ok(callNames.every(text=>!text.includes('Вера')),'evicted contact is not reused by native phone');
+   await tap('#career-phone-panel .career-phone-x');
    await shot('after-eviction');assert.deepEqual(c.errors,[]);c.pass=true;
    }catch(error){c.failure=String(error?.stack||error);try{c.lastStatus=await status();c.lastPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());console.error('UX3_R91_PORTRAIT_STATUS',JSON.stringify(c.lastPortraits))}catch{}try{await shot('failure')}catch{}console.error('UX3_R91_FAILURE',engine,width,c.failure);}
   }finally{await ctx.close();writeFileSync('artifacts/ux3-r91/report-'+engine+'.json',JSON.stringify({sha,report},null,2));}

@@ -3134,3 +3134,73 @@ button.time-card:active {transform:translateY(1px);}
 .save-uncertainty strong,.save-uncertainty span{display:block}
 .save-uncertainty strong{font-size:13px;font-weight:700}
 .save-uncertainty.save-uncertainty-inline{position:static;transform:none;width:100%;flex:none;box-shadow:none}
+
+/* UX3-09 R2 — in-world smartphone. Scoped to device; underlying app renderers retained. */
+#career-phone-panel .phone-device-r2{font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;box-sizing:border-box;flex:0 1 350px;width:350px;max-width:100%;height:min(670px,100%);min-height:0;padding:7px;overflow:visible;border:1px solid #acb6ac;border-radius:38px;background:linear-gradient(112deg,#93a99a 0%,#394740 3%,#202c27 11%,#29332d 82%,#7d9282 100%);box-shadow:0 0 0 1px #34443a,inset 0 0 0 2px #55675c,0 13px 30px #152c2480}
+#career-phone-panel .phone-device-r2:before,#career-phone-panel .phone-device-r2:after{content:"";position:absolute;background:linear-gradient(90deg,#556a5e,#28392e);border-radius:3px;pointer-events:none}
+#career-phone-panel .phone-device-r2:before{left:-4px;top:17%;width:4px;height:53px;box-shadow:0 60px 0 #53695b}
+#career-phone-panel .phone-device-r2:after{right:-4px;top:22%;width:4px;height:62px}
+#career-phone-panel .phone-device-screen{position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;border:1px solid #151e19;border-radius:30px;background:#f5f6ef;color:#243930}
+#career-phone-panel .phone-device-status{position:relative;flex:none;display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 10px 0 15px;color:#344a3c;font-size:12px;font-weight:750}
+#career-phone-panel .phone-device-lens{position:absolute;left:50%;top:12px;transform:translateX(-50%);height:19px;width:65px;border-radius:16px;background:#18211d;box-shadow:inset 0 1px 3px #0006;pointer-events:none}
+#career-phone-panel .phone-device-lens:after{content:"";position:absolute;right:8px;top:6px;width:7px;height:7px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#73938b,#29443c 32%,#0d1917 69%)}
+#career-phone-panel .phone-device-status .career-phone-x{border:0;background:transparent;color:inherit;width:44px;min-width:44px;height:44px;min-height:44px;border-radius:14px;font-size:25px;padding:0;line-height:1}
+#career-phone-panel .phone-device-r2 .career-phone-header{justify-content:flex-start;gap:4px;padding:0 9px;background:#f5f6ef;color:#243930;border-bottom:1px solid #dfe5da;min-height:48px}
+#career-phone-panel .phone-device-r2 .career-phone-header[hidden]{display:none!important}
+#career-phone-panel .phone-device-r2 .career-phone-title{font-size:17px;font-weight:750}
+#career-phone-panel .phone-device-r2 .career-phone-kicker{font-size:9px;color:#607266;letter-spacing:.5px}
+#career-phone-panel .phone-device-r2 .phone-platform-icon svg,#career-phone-panel .phone-device-r2 .phone-platform-back svg,#career-phone-panel .phone-device-r2 .phone-device-context svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#career-phone-panel .phone-device-r2 .phone-platform-back{display:grid;place-items:center;flex:none;min-height:44px;min-width:44px;background:transparent;color:#316551;border:0;padding:0}
+#career-phone-panel .phone-device-r2 .phone-platform-back svg{width:24px;height:24px}
+#career-phone-panel .phone-device-r2 .career-phone-body{padding:10px 11px 14px;min-width:0;overflow-x:hidden}
+#career-phone-panel .phone-device-r2 .career-phone-incident-banner-slot{max-height:30%;overflow-y:auto;flex-shrink:0;overscroll-behavior:contain}
+#career-phone-panel .phone-device-r2 .career-phone-apps{padding:4px 8px;gap:4px;flex-shrink:0}
+#career-phone-panel .phone-device-r2 .career-phone-app-tab{font-size:11px;overflow-wrap:anywhere;padding:4px}
+#career-phone-panel .phone-device-r2 .phone-platform-bottom{display:grid;grid-template-columns:minmax(0,1fr);gap:0;place-items:center;height:44px;min-height:44px;flex:none;padding:0;border:0;background:transparent}
+#career-phone-panel .phone-device-r2 .phone-platform-home{display:grid;place-items:center;min-height:44px;width:100%;background:transparent;color:#26382d;border:0;padding:0}
+#career-phone-panel .phone-device-homebar{display:block;width:94px;height:5px;border-radius:8px;background:currentColor;pointer-events:none}
+#career-phone-panel .phone-device-r2[data-route="home"] .phone-device-screen{background:radial-gradient(ellipse at 97% 5%,#b4c9a1aa 0%,transparent 42%),radial-gradient(ellipse at -5% 90%,#8ca88b 0%,transparent 50%),linear-gradient(145deg,#345b4b 0%,#2d5347 47%,#163b36 100%);color:#f9fff4}
+#career-phone-panel .phone-device-r2[data-route="home"] .phone-device-status,#career-phone-panel .phone-device-r2[data-route="home"] .phone-platform-home{color:#f4f9ef}
+#career-phone-panel .phone-device-r2[data-route="home"] .phone-platform-home:disabled{opacity:1}
+#career-phone-panel .phone-device-launcher{display:flex;flex-direction:column;min-height:100%;gap:10px}
+#career-phone-panel .phone-device-r2 .phone-platform-welcome{margin:0;padding:1px 3px 4px;gap:3px}
+#career-phone-panel .phone-device-r2 .phone-platform-welcome p{color:#dce9d9;font-size:11px;letter-spacing:.45px}
+#career-phone-panel .phone-device-r2 .phone-platform-welcome strong{font-size:27px;font-weight:720;color:#f8fff4;letter-spacing:-.7px;line-height:1.12}
+#career-phone-panel .phone-device-r2 .phone-device-context{display:flex;align-items:center;gap:7px;min-height:44px;flex:none;background:#edf5e6;color:#284f3e;border:1px solid #e8f4e3a8;border-radius:16px;padding:6px 9px;font-size:12px}
+#career-phone-panel .phone-device-context[hidden]{display:none!important}
+#career-phone-panel .phone-device-context svg{width:20px;height:20px;flex:none}
+#career-phone-panel .phone-device-context svg:last-child{margin-left:auto;width:15px}
+#career-phone-panel .phone-device-r2 .phone-platform-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 10px;margin:0;padding:8px 12px}
+#career-phone-panel .phone-device-r2 .phone-platform-tile{min-width:0;min-height:77px;align-items:center;justify-content:flex-start;gap:5px;padding:1px 2px 3px;background:transparent;border:0;box-shadow:none;text-align:center;border-radius:16px}
+#career-phone-panel .phone-device-r2 .phone-platform-tile strong{font-size:11px;font-weight:650;color:#f7fff1;line-height:1.18;overflow-wrap:anywhere;text-shadow:0 1px 2px #19372b80}
+#career-phone-panel .phone-device-r2 .phone-platform-icon{position:relative;width:60px;height:60px;border-radius:17px;background:linear-gradient(145deg,var(--device-icon-a,#6ba78c),var(--device-icon-b,#31644e));color:#fff;box-shadow:inset 0 1px 0 #ffffff4d,0 3px 9px #102e2450}
+#career-phone-panel .phone-device-r2 .phone-platform-icon svg{width:29px;height:29px;stroke-width:1.9}
+#career-phone-panel .phone-device-r2 [data-phone-app="food"]{--device-icon-a:#d5a35b;--device-icon-b:#a75c32}
+#career-phone-panel .phone-device-r2 [data-phone-app="sports"]{--device-icon-a:#8fae58;--device-icon-b:#4d7439}
+#career-phone-panel .phone-device-r2 [data-phone-app="family"]{--device-icon-a:#cb9582;--device-icon-b:#935b50}
+#career-phone-panel .phone-device-r2 [data-phone-app="calls"]{--device-icon-a:#70b77b;--device-icon-b:#347b50}
+#career-phone-panel .phone-device-r2 [data-phone-app="finance"]{--device-icon-a:#71abb5;--device-icon-b:#376477}
+#career-phone-panel .phone-device-r2 [data-phone-app="notifications"]{--device-icon-a:#d9bd7a;--device-icon-b:#9e793e}
+#career-phone-panel .phone-device-r2 .pf-notice-count{position:absolute;top:-5px;right:-5px;min-width:20px;height:20px;border:2px solid #dbe5d7;background:#ad453d;color:#fff;border-radius:12px;padding:0 3px;font-size:10px;display:grid;place-items:center}
+#career-phone-panel .phone-device-dock{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:auto;padding:8px 5px 5px;background:#e6efdf26;border:1px solid #e6efdf35;border-radius:24px;flex:none}
+#career-phone-panel .phone-device-dock .phone-platform-tile{min-height:67px}
+#career-phone-panel .phone-device-dock .phone-platform-icon{width:48px;height:48px;border-radius:15px}
+#career-phone-panel .phone-device-dock .phone-platform-icon svg{width:24px;height:24px}
+#career-phone-panel .phone-device-dock .phone-platform-tile strong{font-size:10px}
+@media(max-width:350px),(max-height:640px){
+ #career-phone-panel .phone-device-r2{padding:6px;border-radius:33px}
+ #career-phone-panel .phone-device-screen{border-radius:26px}
+ #career-phone-panel .phone-device-launcher{gap:7px}
+ #career-phone-panel .phone-device-r2 .phone-platform-grid{gap:7px 5px;padding:3px 8px}
+ #career-phone-panel .phone-device-r2 .phone-platform-tile{min-height:65px;gap:4px}
+ #career-phone-panel .phone-device-r2 .phone-platform-icon{width:48px;height:48px;border-radius:14px}
+ #career-phone-panel .phone-device-r2 .phone-platform-icon svg{width:25px;height:25px}
+ #career-phone-panel .phone-device-dock .phone-platform-icon{width:43px;height:43px}
+ #career-phone-panel .phone-device-dock .phone-platform-tile{min-height:59px}
+ #career-phone-panel .phone-device-r2 .phone-platform-welcome strong{font-size:22px}
+ #career-phone-panel .phone-device-dock{padding:6px 3px 3px}
+}
+
+#career-phone-panel .phone-device-wallpaper{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.42;display:none}
+#career-phone-panel .phone-device-r2[data-route="home"] .phone-device-wallpaper{display:block}
+#career-phone-panel .phone-device-r2[data-route="home"] .career-phone-body,#career-phone-panel .phone-device-r2[data-route="home"] .phone-platform-bottom,#career-phone-panel .phone-device-r2[data-route="home"] .career-phone-incident-banner-slot{position:relative}

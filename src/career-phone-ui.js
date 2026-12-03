@@ -18,9 +18,10 @@ import {phoneWorkLanding} from './ux06-phone-state.js';
 import {residentWorkStatus,requestCareerDeparture,skipCareerShift,clockAt,selectCareerWorkMode} from './career-work.js';
 import {WORK_MODES,WORK_MODE_IDS,cleanWorkMode,workNeedsReport,currentWorkNeeds} from './career-work-needs.js';
 
-import {createFinancePhoneUI} from './finance-phone-ui.js';
+import {createFinancePhoneUI} from './finance-phone-ui.js?v=ux3-device-bill1';
 import {markNotificationsRead,unreadNotifications,notificationIncidentCurrent} from './notification-history.js';
-import {PHONE_APPS,phoneAppRoute} from './phone-app-registry.js';
+import {phoneAppRoute} from './phone-app-registry.js';
+import {DEVICE_GRID,DEVICE_DOCK,DEVICE_LABELS,deviceApps,deviceGlyph,deviceWallpaper,createPhoneRoutes} from './phone-device-ui.js?v=ux3-device1';
 import {sportsPhoneView} from './sports-phone-model.js';
 import {paintSportsTv} from './sports-tv.js';
 import {sportsCrest} from './sports-identity.js';
@@ -88,7 +89,14 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   heading.append(kicker,title);
   const closeButton=action('×',()=>close(),'career-phone-x');
   closeButton.setAttribute('aria-label','Закрыть смартфон');
-  header.append(heading,closeButton);
+  const deviceStatus=element('div','phone-device-status');
+  const deviceClock=element('span','phone-device-clock');
+  deviceClock.setAttribute('aria-label','Игровое время');
+  const lens=element('span','phone-device-lens');lens.setAttribute('aria-hidden','true');
+  deviceStatus.append(deviceClock,lens,closeButton);
+  const backButton=action('',()=>backRoute(),'phone-platform-back');
+  backButton.setAttribute('aria-label','Назад');backButton.append(deviceGlyph('back'));
+  header.append(backButton,heading);
   const body=element('div','career-phone-body');
   const appTabs=element('nav','career-phone-apps');
   appTabs.setAttribute('aria-label','Приложения смартфона');
@@ -98,61 +106,143 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       if(id==='finance'&&root.recruitmentSystem?.byResident?.[who]?.phase==='interview_active'){
         notify('Сначала ответь на вопросы собеседования');return;
       }
-      app=id;render();
+      goRoute(id);
     },'career-phone-app-tab');
     tab.dataset.app=id;appTabs.append(tab);
   }
   const incidentNotice=element('div','career-phone-incident-banner-slot');
   const routeBar=element('nav','phone-platform-bottom');
   routeBar.setAttribute('aria-label','Навигация по телефону');
-  const backButton=action('‹ Назад',()=>{app='home';render();},'phone-platform-back');
-  const homeButton=action('⌂ Главный экран',()=>{app='home';render();},'phone-platform-home');
-  routeBar.append(backButton,homeButton);
-  frame.append(header,appTabs,incidentNotice,body,routeBar);
+  const homeButton=action('',()=>homeRoute(),'phone-platform-home');
+  homeButton.setAttribute('aria-label','Главный экран');
+  const homebar=element('span','phone-device-homebar');homebar.setAttribute('aria-hidden','true');
+  homeButton.append(homebar);routeBar.append(homeButton);
+  const screen=element('div','phone-device-screen');
+  screen.append(deviceWallpaper(),deviceStatus,header,appTabs,incidentNotice,body,routeBar);
+  frame.classList.add('phone-device-r2');frame.append(screen);
   overlay.append(shade,frame);host.append(overlay);
-  const financeUI=createFinancePhoneUI({body,payBill:root=>{
-    const payment=payHouseholdBill(root);
+  const createFinanceApp=()=>createFinancePhoneUI({body,payBill:(root,cycle,anchor)=>{
+    const live=personRoot();
+    if(!live||live!==root||app!=='finance'||live.householdBills?.activatedDayIndex!==anchor)return {ok:false,reason:'stale-invoice'};
+    const payment=payHouseholdBill(live);
     if(!payment.ok)return payment;
-    root.shop=payment.shop;
-    root.financialHistory=payment.financialHistory;
-    root.householdBills=payment.householdBills;
-    save(true);onFundsChanged();
+    if(payment.cycle!==cycle)return {ok:false,reason:'stale-invoice'};
+    const previous={shop:live.shop,financialHistory:live.financialHistory,householdBills:live.householdBills};
+    live.shop=payment.shop;
+    live.financialHistory=payment.financialHistory;
+    live.householdBills=payment.householdBills;
+    if(!save(true)){Object.assign(live,previous);return {ok:false,reason:'save-failed'};}
+    onFundsChanged();
     notify('🧾 Семейный счёт оплачен · −'+payment.amount+' кр.');
     return payment;
   }});
+  let financeUI=createFinanceApp();
   let app='home',sportsTab='club',streamInterval=null,sportsSignature=null;
-  const sportsPartners=Object.create(null);
+
   let who=null,view='list',chosen=null,lastFocus=null,lastInterviewFeedback='';
   let section='vacancies',historyId=null;
-  const contexts={alex:null,mira:null};
+  // Context is presentation-only and bounded by the current admitted household.
+  // Weak keys cannot retain a retired root or transfer views to a reused ID.
+  const contextsByRoot=new WeakMap(),routes=createPhoneRoutes();
+  let activeRoot=null,contexts=null,lastBodyFocus=null;
+  const interviewActive=root=>root?.recruitmentSystem?.byResident?.[who]?.phase==='interview_active';
+  const controls=()=>[...frame.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,a[href],[tabindex="0"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[inert]'));
+  const focusElement=el=>{if(el?.isConnected&&el.getClientRects().length&&!el.disabled&&!el.closest('[hidden],[inert]'))el.focus({preventScroll:true});};
+  function focusKey(el){
+    if(!el||!body.contains(el))return null;
+    return {id:el.id||'',tag:el.tagName,work:el.dataset.workSection||'',sports:el.dataset.sportsTab||'',tile:el.dataset.phoneApp||'',label:el.getAttribute('aria-label')||el.textContent?.trim().slice(0,160)||''};
+  }
+  function findFocus(key){
+    if(!key)return null;
+    const matches=controls().filter(el=>body.contains(el)&&el.tagName===key.tag&&
+      (key.id?el.id===key.id:key.work?el.dataset.workSection===key.work:key.sports?el.dataset.sportsTab===key.sports:key.tile?el.dataset.phoneApp===key.tile:(el.getAttribute('aria-label')||el.textContent?.trim().slice(0,160)||'')===key.label));
+    return matches.length===1?matches[0]:null;
+  }
+  function ownerContext(){
+    if(!contexts||!who)return null;
+    return contexts[who]??(contexts[who]={views:Object.create(null),work:null,sport:'club',partner:''});
+  }
+  function rememberRoute(){
+    const root=getRoot();
+    if(root!==activeRoot||getSelectedResident(root)!==who||!residentIdsForSimulation(root).includes(who))return;
+    const c=ownerContext();if(!c)return;
+    c.views[app]={scrollTop:body.scrollTop,focus:lastBodyFocus};
+    if(app==='work')c.work={section,view,chosen,historyId};
+    if(app==='sports')c.sport=sportsTab;
+  }
+  function loadWork(root,c){
+    const remembered=c?.work,contract=root.careerSystem?.byResident?.[who],application=root.recruitmentSystem?.byResident?.[who];
+    section=remembered?.section??(!contract&&application?'applications':'vacancies');
+    view=remembered?.view??'list';chosen=remembered?.chosen??null;historyId=remembered?.historyId??null;
+    if(section==='map'&&!contract)section='vacancies';
+    if(historyId&&!root.recruitmentSystem?.history?.[who]?.some(x=>x.id===historyId))historyId=null;
+    if(!contract&&(view==='details'||view==='contract')&&!careerVacancies(root,who).some(x=>x.id===chosen)){view='list';chosen=null;}
+    if(interviewActive(root)){section='applications';view='list';chosen=null;historyId=null;}
+  }
+  function restoreRoute({from=null,focus=true}={}){
+    const root=personRoot();if(!root)return;
+    const c=ownerContext();
+    if(app==='work')loadWork(root,c);
+    if(app==='sports')sportsTab=c?.sport??'club';
+    lastBodyFocus=null;render();
+    const saved=c?.views[app];
+    body.scrollTop=saved?.scrollTop??0;
+    if(focus){
+      const target=app==='home'&&from?controls().find(el=>el.dataset.phoneApp===from):findFocus(saved?.focus);
+      focusElement(target||(app==='home'?controls().find(el=>el.dataset.phoneApp):backButton)||closeButton);
+    }
+  }
+  function goRoute(id){
+    const root=personRoot();if(!root)return;
+    if(interviewActive(root)&&id!=='work'){notify('Сначала ответь на вопросы собеседования');return;}
+    if(id===app)return;
+    rememberRoute();app=routes.push(id);restoreRoute();
+  }
+  function homeRoute(){
+    const root=personRoot();if(!root||interviewActive(root))return;
+    const from=app;rememberRoute();app=routes.home();restoreRoute({from});
+  }
+  function backRoute(){
+    const root=personRoot();if(!root||interviewActive(root))return;
+    const from=app;rememberRoute();const prior=routes.back();
+    if(prior===null){close();return;}
+    app=prior;restoreRoute({from});
+  }
   const opened=()=>!overlay.hidden;
   function close({focus=true}={}){
     if(!opened())return;
     if(streamInterval!==null){clearInterval(streamInterval);streamInterval=null;}
     sportsSignature=null;
+    rememberRoute();
     overlay.hidden=true;trigger.setAttribute('aria-expanded','false');
     financeTrigger?.setAttribute('aria-expanded','false');
-    if(who)contexts[who]={section,view,chosen,historyId,scrollTop:body.scrollTop};
+    routes.clear();
+    body.replaceChildren();incidentNotice.replaceChildren();
     onOpenChange(null);
-    who=null;lastInterviewFeedback='';
-    if(focus)(lastFocus?.isConnected?lastFocus:trigger).focus({preventScroll:true});
+    who=null;activeRoot=null;contexts=null;lastBodyFocus=null;lastInterviewFeedback='';
+    const origin=lastFocus;lastFocus=null;
+    if(focus&&canOpen()&&!overlay.inert)focusElement(origin?.isConnected&&origin.getClientRects().length?origin:trigger);
   }
   shade.addEventListener('click',()=>close());
   document.addEventListener('keydown',event=>{
-    if(!opened())return;
+    if(!opened()||overlay.inert||!canOpen()||event.defaultPrevented)return;
     if(event.key==='Escape'){event.preventDefault();close();}
     if(event.key==='Tab'){
-      // Keep keyboard focus inside the small modal until it is dismissed.
-      const items=[...frame.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), summary')].filter(el=>el.getClientRects().length);
-      if(!items.length)return;
-      const first=items[0],last=items.at(-1);
-      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
-      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+      const items=controls();if(!items.length){event.preventDefault();focusElement(frame);return;}
+      const index=items.indexOf(document.activeElement);
+      if(index<0||event.shiftKey&&index===0||!event.shiftKey&&index===items.length-1){
+        event.preventDefault();focusElement(event.shiftKey?items.at(-1):items[0]);
+      }
     }
+  });
+  document.addEventListener('focusin',event=>{
+    if(!opened()||overlay.inert||!canOpen())return;
+    if(body.contains(event.target)){lastBodyFocus=focusKey(event.target);return;}
+    if(!frame.contains(event.target))focusElement(closeButton);
   });
   function personRoot(){
     const root=getRoot();
-    if(!root||getSelectedResident(root)!==who||
+    if(!root||root!==activeRoot||!canOpen()||getSelectedResident(root)!==who||
       !residentIdsForSimulation(root).includes(who)){close({focus:false});return null;}
     return root;
   }
@@ -1233,30 +1323,49 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       'Чтобы поесть, выбери «Взять готовое» или обычный обед за столом. '+
       'Приготовленная дома еда дешевле и развивает навык.'));
   }
+  function updateDeviceStatus(root){
+    const date=calendarAt(root.calendar,root.minutes);
+    if(deviceClock.textContent!==date.time)deviceClock.textContent=date.time;
+    const widget=body.querySelector('.phone-device-context');
+    if(app==='home'&&widget){
+      const contract=root.careerSystem?.byResident?.[who];
+      const shift=contract?nextCareerShift(root.calendar,contract,root.minutes):null;
+      widget.hidden=!shift||shift.start<=root.minutes;
+      if(!widget.hidden){
+        const date=calendarAt(root.calendar,shift.start);
+        const label=widget.querySelector('strong'),text='Смена · '+date.weekdayLabel+' '+date.time;
+        if(label.textContent!==text)label.textContent=text;
+      }
+    }
+  }
   function renderPhoneHome(root){
     body.replaceChildren();
+    const launcher=element('div','phone-device-launcher');
     const welcome=element('section','phone-platform-welcome');
-    welcome.append(element('p',null,'ТЕЛЕФОН · '+NAMES[who]),
-      element('strong',null,'Что хочешь сделать?'));
-    body.append(welcome);
+    welcome.append(element('p',null,'ТЕЛЕФОН · '+NAMES[who]),element('strong',null,NAMES[who]));
+    launcher.append(welcome);
+    const widget=action('',()=>goRoute('work'),'phone-device-context');
+    widget.append(deviceGlyph('clock'),element('strong',null,''),deviceGlyph('arrow'));
+    launcher.append(widget);
     const grid=element('div','phone-platform-grid');
+    const dock=element('div','phone-device-dock');
     grid.setAttribute('aria-label','Приложения телефона');
-    for(const item of PHONE_APPS){
-      const button=action('',()=>{app=item.id;render();},'phone-platform-tile');
-      button.dataset.phoneApp=item.id;
-      button.setAttribute('aria-label','Открыть '+item.label);
-      button.append(element('span','phone-platform-icon',item.icon),
-        element('strong',null,item.label),
-        element('small',null,item.caption));
-      if(item.id==='notifications'){
-        const count=unreadNotifications(root.notificationHistory);
-        if(count)button.append(element('small','pf-notice-count','Новых: '+count));
+    dock.setAttribute('aria-label','Основные приложения');
+    for(const [ids,container] of [[DEVICE_GRID,grid],[DEVICE_DOCK,dock]]){
+      for(const item of deviceApps(ids)){
+        const button=action('',()=>goRoute(item.id),'phone-platform-tile');
+        button.dataset.phoneApp=item.id;
+        button.setAttribute('aria-label','Открыть '+item.label+' · '+item.caption);
+        const icon=element('span','phone-platform-icon');
+        icon.append(deviceGlyph(item.id));button.append(icon,element('strong',null,DEVICE_LABELS[item.id]||item.label));
+        if(item.id==='notifications'){
+          const count=unreadNotifications(root.notificationHistory);
+          if(count){const badge=element('small','pf-notice-count',String(count));badge.setAttribute('aria-label','Новых: '+count);icon.append(badge);}
+        }
+        container.append(button);
       }
-      grid.append(button);
     }
-    body.append(grid);
-    body.append(element('p','career-phone-muted',
-      'Алекс и Мира пользуются одним игровым временем. Работа, покупки и деньги — настоящие данные семьи.'));
+    launcher.append(grid,dock);body.append(launcher);updateDeviceStatus(root);
   }
   function renderNotifications(root){
     body.replaceChildren();
@@ -1353,8 +1462,10 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   const sportsKey=model=>model?JSON.stringify([model.seasonId,model.live?.matchId??null,
     model.watch?.tvId??null,model.upcoming[0]?.matchId??null]):null;
   function refreshSportsPhone(){
-    if(!opened()||app!=='sports'||document.hidden)return;
+    if(!opened()||document.hidden)return;
     const root=personRoot();if(!root)return;
+    updateDeviceStatus(root);
+    if(app!=='sports')return;
     const model=sportsPhoneView(root,who);
     if(sportsKey(model)!==sportsSignature){render({preserveScroll:true});return;}
     if(!model)return;
@@ -1449,28 +1560,28 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       card.append(watch);
       if(model.pairedSupported){
       const ids=model.invitePartners.map(p=>p.id);
-      if(!ids.includes(sportsPartners[who]))sportsPartners[who]=ids.length===1?ids[0]:'';
+      if(!ids.includes(ownerContext().partner))ownerContext().partner=ids.length===1?ids[0]:'';
       if(ids.length>1){
         const picker=element('select','sports-invite-partner');
         picker.setAttribute('aria-label','С кем смотреть матч');
         const placeholder=element('option',null,'Выбрать собеседника');placeholder.value='';picker.append(placeholder);
         for(const peer of model.invitePartners){const option=element('option',null,peer.name);option.value=peer.id;picker.append(option);}
-        picker.value=sportsPartners[who];
-        picker.addEventListener('change',()=>{sportsPartners[who]=picker.value;invite.disabled=!model.watch||!picker.value;});
+        picker.value=ownerContext().partner;
+        picker.addEventListener('change',()=>{ownerContext().partner=picker.value;invite.disabled=!model.watch||!picker.value;});
         card.append(picker);
       }
       const invite=action('👥 Пригласить смотреть матч вместе',()=>{
         const live=personRoot();if(!live)return;
         const current=sportsPhoneView(live,who);
         if(!current?.watch){notify('Матч или телевизор недоступны');render();return;}
-        const partner=sportsPartners[who];
+        const partner=ownerContext().partner;
         if(!current.invitePartners.some(p=>p.id===partner)){notify('Выбери собеседника');return;}
         const result=onInviteSportsMatch(who,current.watch.tvId,current.watch.matchId,partner);
         notify(result.ok?'👥 Совместный просмотр добавлен в очередь':
           'Нельзя пригласить сейчас: проверь работу, действия и телевизор');
         if(result.ok)close({focus:false});else render();
       },'career-phone-secondary sports-watch-together');
-      invite.disabled=!model.watch||!sportsPartners[who];
+      invite.disabled=!model.watch||!ownerContext().partner;
       card.append(invite);
       }
       }else card.append(element('small',null,'Доступен просмотр общего игрового эфира.'));
@@ -1598,12 +1709,23 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     return model;
   }
 
-  function render({preserveScroll=false}={}){
+  function render(options={}){
+    const focused=document.activeElement,key=focusKey(focused);
+    renderApp(options);
+    if(opened()&&!overlay.inert&&canOpen()&&(!frame.contains(document.activeElement)||document.activeElement.closest('[hidden]')||document.activeElement.disabled)){
+      focusElement(findFocus(key)||(app==='home'?controls().find(el=>el.dataset.phoneApp):backButton)||closeButton);
+    }
+  }
+  function renderApp({preserveScroll=false}={}){
     if(!opened())return;
     const root=personRoot();if(!root)return;
     renderPendingNotice(root);
     const oldScroll=body.scrollTop;
-    if(root.recruitmentSystem?.byResident?.[who]?.phase==='interview_active')app='work';
+    if(interviewActive(root)){
+      if(app!=='work'){rememberRoute();app=routes.reset('work');}
+      section='applications';view='list';chosen=null;historyId=null;
+    }
+    frame.dataset.route=app;header.hidden=app==='home';homeButton.disabled=app==='home'||interviewActive(root);backButton.disabled=interviewActive(root);updateDeviceStatus(root);
     title.textContent=app==='home'?'Главный экран':
       app==='notifications'?'Уведомления':
       app==='calls'?'Звонки · '+NAMES[who]:
@@ -1619,7 +1741,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       app==='food'?'Смартфон: доставка готовой еды':
       app==='sports'?'Смартфон: Блин’С Спорт':'Смартфон: работа Блин’С');
     appTabs.hidden=app==='home'||app==='calls'||app==='sports'||app==='notifications'||app==='family';
-    routeBar.hidden=app==='home';
+    routeBar.hidden=false;
     for(const b of appTabs.querySelectorAll('button')){
       const selected=b.dataset.app===app;
       b.textContent=b.dataset.app==='finance'?'Финансы · Семья':
@@ -1672,8 +1794,11 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     for(const [id,label] of sections){
       const button=action(label+(id==='applications'&&unread?' ●':''),()=>{
         section=id;historyId=null;if(id==='vacancies')view='list';render();
+        focusElement(body.querySelector('[data-work-section="'+id+'"]'));
       },'career-phone-tab'+(section===id?' career-phone-tab-active':'')+
         (id==='map'?' career-phone-map-tab':''));
+      button.dataset.workSection=id;
+      button.disabled=interviewActive(root)&&id!=='applications';
       button.setAttribute('aria-pressed',String(section===id));
       if(id==='applications'&&unread)button.setAttribute('aria-label','Мои отклики: непрочитанный ответ');
       nav.append(button);
@@ -1681,34 +1806,27 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     body.insertBefore(nav,body.children[1]??null);
     body.scrollTop=preserveScroll?oldScroll:0;
   }
-  function open(target='work'){
+  function open(target='work',origin=null){
     if(opened()){
-      if(target==='home'){app='home';render();return;}
-      if(phoneAppRoute(target)!==app){app=phoneAppRoute(target);render();return;}
+      if(target==='home'){homeRoute();return;}
+      if(phoneAppRoute(target)!==app){goRoute(target);return;}
       close();return;
     }
     if(!canOpen()){notify('Сначала заверши текущий режим или обязательный диалог');return;}
     const root=getRoot();
     const selected=getSelectedResident(root);
     if(!NAMES[selected]||!residentIdsForSimulation(root).includes(selected))return;
-    beforeOpen();
-    who=selected;
-    app=phoneAppRoute(target);
-    // Restore the same resident's screen on close/open. A live recruitment
-    // interview must still use its canonical application view on first open.
-    const remembered=contexts[who];
-    const defaultSection=!root.careerSystem?.byResident?.[who]&&
-      root.recruitmentSystem?.byResident?.[who]?'applications':'vacancies';
-    section=remembered?.section??defaultSection;
-    view=remembered?.view??'list';chosen=remembered?.chosen??null;
-    historyId=remembered?.historyId??null;
-    lastFocus=document.activeElement;
+    lastFocus=origin||document.activeElement;beforeOpen();
+    who=selected;activeRoot=root;
+    contexts=contextsByRoot.get(root);
+    if(!contexts){contexts=Object.create(null);contextsByRoot.set(root,contexts);financeUI=createFinanceApp();}
+    const admitted=residentIdsForSimulation(root);for(const id of Object.keys(contexts))if(!admitted.includes(id))delete contexts[id];
+    app=routes.reset(interviewActive(root)?'work':target);
     overlay.hidden=false;trigger.setAttribute('aria-expanded','true');
     financeTrigger?.setAttribute('aria-expanded','true');
-    render();
+    restoreRoute({focus:false});
     if(streamInterval===null)streamInterval=setInterval(refreshSportsPhone,400);
-    if(remembered)body.scrollTop=remembered.scrollTop??0;
-    onOpenChange(who);closeButton.focus({preventScroll:true});
+    onOpenChange(who);focusElement(closeButton);
   }
   function openIncident(residentId){
     if(!pendingWorkIncident(getRoot(),residentId))return false;
@@ -1719,15 +1837,13 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     const root=getRoot();
     if(getSelectedResident(root)!==residentId&&!selectResident(residentId))return false;
     if(opened()){
-      if(who!==residentId&&who)
-        contexts[who]={section,view,chosen,historyId,scrollTop:body.scrollTop};
-      who=residentId;
+      rememberRoute();who=residentId;
       onOpenChange(who);
     }else{
       open('work');
     }
     if(!opened()||getSelectedResident(getRoot())!==residentId)return false;
-    app='work';section='vacancies';view='list';chosen=null;historyId=null;
+    app=routes.reset('work');section='vacancies';view='list';chosen=null;historyId=null;
     render();
     const heading=body.querySelector('#career-pending-incident-title');
     if(!heading)return false;
@@ -1735,8 +1851,8 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     heading.focus({preventScroll:true});
     return true;
   }
-  trigger.addEventListener('click',()=>open('home'));
-  financeTrigger?.addEventListener('click',()=>open('finance'));
+  trigger.addEventListener('click',()=>open('home',trigger));
+  financeTrigger?.addEventListener('click',()=>open('finance',financeTrigger));
   return {open:()=>open('home'),openWork:()=>open('work'),
     openFinance:()=>open('finance'),openIncident,close,
     refreshNotifications:()=>{if(opened()&&(app==='home'||app==='notifications'))render({preserveScroll:true});},

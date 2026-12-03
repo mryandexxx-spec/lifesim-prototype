@@ -30,7 +30,7 @@ test('R3 smoke contains only one bounded browser scenario; all extended jobs sha
  assert.ok(!quick.includes('lp-03')&&!quick.includes('cas-01.8'));
  assert.ok(deep.includes("needs.targeted.outputs.domain_phase == 'true'"));
  for(const name of ['lp-03-b3-browser.mjs','qsk-02-startup-faults-browser.mjs','cas-01-7-browser-smoke.mjs','cas-01-8-browser-smoke.mjs','fandom-r2-b-browser-smoke.mjs','fandom-r2-c-browser-smoke.mjs'])assert.ok(deep.includes(name),name);
- for(const [name,body] of Object.entries(jobs))if(!['pull_request','workflow_dispatch','targeted','mobile-webgl-smoke','full-release-regression','ls14-reputation'].includes(name)&&body.includes('runs-on:'))assert.ok(body.includes("needs.targeted.outputs.domain_phase == 'true'"),name);
+ for(const [name,body] of Object.entries(jobs))if(!['pull_request','workflow_dispatch','targeted','mobile-webgl-smoke','full-release-regression','ls14-reputation','cas-studio-native'].includes(name)&&body.includes('runs-on:'))assert.ok(body.includes("needs.targeted.outputs.domain_phase == 'true'"),name);
  // LS14 C4 has an explicit, path-scoped feature-branch qualification in
  // addition to milestones. Validate the equivalent gate at its actual owner.
  const ls14=jobs['ls14-reputation'];
@@ -47,6 +47,20 @@ test('R3 smoke contains only one bounded browser scenario; all extended jobs sha
  assert.ok(planner.includes('if [ "$CI_BRANCH" = feat/ls-14-reputation ] || [ "$CI_DOMAIN_PHASE" = true ]; then'));
  assert.ok(planner.includes('! git diff --quiet "$CI_BASE_SHA" HEAD -- src/reputation.js tests/ls-14-reputation-browser.mjs; then required=true; fi'));
  assert.ok(planner.includes('echo "required=$required" >> "$GITHUB_OUTPUT"'));
+ // Native studio has its own affected-path gate, not a branch-name exemption.
+ if(jobs['cas-studio-native']){
+  const native=jobs['cas-studio-native'];
+  assert.equal(native.match(/^    if: (.+)$/m)?.[1], "${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}");
+  assert.ok(jobs.targeted.includes('cas_studio_native: ${{ steps.cas_studio_plan.outputs.required }}'));
+  const scope=jobs.targeted.slice(jobs.targeted.indexOf('      - name: Resolve affected native CAS Studio qualification'),jobs.targeted.indexOf('      - name: Resolve affected CAS world qualification'));
+  assert.ok(scope.includes('CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}')&&scope.includes('CI_DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}'));
+  assert.ok(scope.includes('required=false')&&scope.includes('test -f tests/cas-studio-host-browser.mjs'));
+  assert.ok(scope.includes('! git cat-file -e "$CI_BASE_SHA^{commit}"')&&scope.includes('required=true'));
+  for(const p of ['src/cas-studio-*.mjs','tests/cas-studio-*.mjs','src/cas-create-ui.js','scripts/patch-playcanvas-skin.mjs','scripts/stage-cas-runtime.py'])assert.ok(scope.includes(p),p);
+  assert.ok(scope.includes('elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html'));
+  assert.ok(scope.includes('echo "required=$required" >> "$GITHUB_OUTPUT"'));
+  assert.ok(!native.includes('github.head_ref'));
+ }
  assert.ok(!wf.includes('feat/lp-03-preferences'));
 });
 test('R3 milestone request is fresh and generic; full approval remains separate',()=>{
