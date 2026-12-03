@@ -1,0 +1,33 @@
+name: Chair B1 exact public asset recovery (diagnostic only)
+on:
+  push:
+    branches: [diagnostic/chair-b1-clearance-source]
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Recover immutable public runtime asset and verify exact archive
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          curl --fail --location --silent --show-error --max-time 60 'https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/furniture-chair-b1-v1/lifesim-chair-b1-v1.zip' -o evidence/lifesim-chair-b1-v1.zip
+          test "$(wc -c < evidence/lifesim-chair-b1-v1.zip)" = 479617
+          echo '642d3fe7438a51071fce378ebb98927b596fe1d404c0687dec546e4b639faf1a  evidence/lifesim-chair-b1-v1.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, zipfile
+          with zipfile.ZipFile('evidence/lifesim-chair-b1-v1.zip') as z:
+              assert z.testzip() is None
+              assert set(z.namelist()) == {'RELEASE-MANIFEST.json','chair.cross.b1-eaf8d0a9.glb','thumbnails/chair.cross.b1-eaf8d0a9.png','chair.cross.b1-eaf8d0a9.NOTICE.txt'}
+              b=z.read('chair.cross.b1-eaf8d0a9.glb')
+              assert len(b)==490752 and hashlib.sha256(b).hexdigest()=='eaf8d0a9ea03719d71ff57a4cb5288ff2cc6bd859ea9591cd66c64b6f21647ac'
+          print('CHAIR_EXACT_PUBLIC_SOURCE_PASS')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chair-b1-exact-public-runtime
+          path: evidence/lifesim-chair-b1-v1.zip
+          if-no-files-found: error
+          retention-days: 1
