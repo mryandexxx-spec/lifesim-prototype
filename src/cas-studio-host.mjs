@@ -34,7 +34,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   const runtime=readRuntime(),reg=registry();
   if(!runtime||typeof runtime.whenIdle!=='function'||!reg?.open||runtime.stats().some(r=>r.status!=='ready'))return false;
   const before=snapshot(),parents=app.root.children.slice(),layerIds=app.scene.layers.layerList.slice(),parent=canvas.parentNode,inline=canvas.getAttribute('style'),ambient=app.scene.ambientLight.clone(),auto=app.autoRender,oldCamera=worldCamera.camera.enabled;
-  const dlg=doc.createElement('dialog');dlg.id='cas-studio-native';dlg.setAttribute('aria-label','Мастерская персонажей — проверка');
+  const dlg=doc.createElement('dialog');dlg.id='cas-studio-native';dlg.setAttribute('aria-label',creation?'Мастерская жителей':'Мастерская персонажей — проверка');
   const style=doc.createElement('style');style.textContent=css+(creation?STUDIO_CREATOR_CSS:'');if(creation)dlg.dataset.creation='true';const head=doc.createElement('header'),title=doc.createElement('strong');title.textContent=creation?'Мастерская жителей':'Мастерская · проверка';head.append(title);
   const stage=doc.createElement('div');stage.className='studio-stage';stage.id='studio-native-stage';
   const foot=doc.createElement('footer'),status=doc.createElement('p');status.className='studio-status';status.setAttribute('role','status');status.textContent='Подготавливаем 3D…';foot.append(status);

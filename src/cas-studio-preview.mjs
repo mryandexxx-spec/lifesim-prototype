@@ -80,7 +80,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
   const project=v=>{const p=camera.camera.worldToScreen(new pc.Vec3(...v),undefined,c.width,c.height);return [p.x+c.left-s.left,p.y+c.top-s.top]};
   const pts=corners(active.bounds).map(project);
   const priorKey=lastRender?.recipeKey;
-  lastRender={recipeKey:studioRecipeKey(active.recipe),frame:rendered,focus,yaw,stage:[s.width,s.height],buffer:[canvas.width,canvas.height],box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))],head:project(headTarget(active.bounds))};
+  lastRender={recipeKey:active.recipeKey,frame:rendered,focus,yaw,stage:[s.width,s.height],buffer:[canvas.width,canvas.height],box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))],head:project(headTarget(active.bounds))};
   if(priorKey!==lastRender.recipeKey)notify();
  }
  function stop(){disposed=true;app.off('update',frame);app.off('postrender',postrender)}
@@ -92,7 +92,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
   const p=state.pending;if(!p)return false;
   const node=new pc.Entity('Studio candidate '+p.ticket,app);root.addChild(node);node.enabled=false;
   for(const name of ['body','head','legs'])node.addChild(new pc.Entity('Studio fallback '+name,app));
-  const r={node,handle:native.create(node),recipe:p.recipe};candidate=r;
+  const r={node,handle:native.create(node),recipe:p.recipe,recipeKey:studioRecipeKey(p.recipe)};candidate=r;
   app.autoRender=false;app.renderNextFrame=true;notify();
   try{
    updateRig(r,0,true);await runtime.whenIdle();signalScope.assertLive();
@@ -121,7 +121,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
    else if(state.error&&active){state=reduce(state,{type:'cancel'});notify()}
   },
   portrait(){
-   if(!active||state.pending||state.error||lastRender?.recipeKey!==studioRecipeKey(active.recipe))return null;
+   if(!active||state.pending||state.error||lastRender?.recipeKey!==active.recipeKey)return null;
    const head=runtime.headPosition(active.handle.id)?.position;if(!head)return null;
    return captureCasPortraitCanvas({pc,app,subject:active.node,head,yaw:0,document:doc});
   },

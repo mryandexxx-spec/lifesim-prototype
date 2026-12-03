@@ -6,7 +6,7 @@ import {ASPIRATIONS} from './life-aspirations.js';
 export const STUDIO_CREATOR_CSS=`
 #cas-studio-native[data-creation] header{background:#f7f3e8}
 #cas-studio-native[data-creation] header strong{font-size:16px;letter-spacing:.01em}
-#cas-studio-native[data-creation] footer{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;max-height:46dvh;min-height:180px;padding:8px 10px max(8px,env(safe-area-inset-bottom));background:#f7f3e8;border-top:1px solid #c8cbbb;overflow:hidden}
+#cas-studio-native[data-creation] footer{display:grid;grid-template-rows:auto minmax(0,1fr);gap:6px;height:46dvh;min-height:180px;padding:8px 10px max(8px,env(safe-area-inset-bottom));background:#f7f3e8;border-top:1px solid #c8cbbb;overflow:hidden}
 #cas-studio-native .studio-creator{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;min-height:0;width:100%;height:100%}
 #cas-studio-native .studio-chapters,#cas-studio-native .studio-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
 #cas-studio-native .studio-chapters button,#cas-studio-native .studio-categories button{min-width:0;padding:5px 2px;font-size:12px;border-color:#c5ccbe;background:#edeedf}
@@ -29,8 +29,8 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native .studio-viewbar{position:absolute;bottom:8px;left:8px;right:8px;display:flex;gap:5px;justify-content:center;pointer-events:none}
 #cas-studio-native .studio-viewbar button{pointer-events:auto;background:#fffdf2e8;font-size:12px;box-shadow:0 2px 6px #0001}
 #cas-studio-native .studio-status{font-size:12px;max-height:36px;overflow:auto}
-#cas-studio-native .studio-recovery{width:100%}
-@media (orientation:landscape){#cas-studio-native[data-creation][open]{grid-template-columns:minmax(0,1fr) min(48%,360px)}#cas-studio-native[data-creation] footer{max-height:none;min-height:0;height:auto} }
+#cas-studio-native .studio-recovery{width:100%;position:absolute;top:56px;z-index:2;left:8px;right:8px;width:calc(100% - 16px)}
+@media (orientation:landscape){#cas-studio-native[data-creation][open]{grid-template-columns:minmax(0,1fr) min(48%,360px)}#cas-studio-native[data-creation] footer{max-height:none;min-height:0;height:100%} }
 `;
 export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,submit}){
  const draft={firstName:'',lastName:'',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};
