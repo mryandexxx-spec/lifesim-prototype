@@ -32,7 +32,7 @@ import {registerModelCache} from './model-cache.js';
 import {CAMERA_INITIAL,CAMERA_LOT_BOUNDS,wheelCamera,setCameraBuildBounds,stepCameraFocus} from './camera-controls.js';
 import {createCameraGestureSession} from './camera-gestures.js';
 import {sleepZzzVisible,dismissOnCanvasTap,createResidentDoubleTap} from './micro-ux.js';
-import {installMobileGesturePolicy} from './mobile-gesture-policy.js?v=ux3-06';
+import {installMobileGesturePolicy} from './mobile-gesture-policy.js?v=ux3-06-press1';
 import {createViewportHealth,viewportHealthLabel,viewportHealthReport,createSleepPerformanceTrace} from './viewport-health.js';
 import {UI_TOUR_STORAGE_KEY,shouldShowTour} from './ui-onboarding.js';
 import {createTourUI} from './qsk-11-tour-ui.js';
@@ -3414,9 +3414,10 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pageshow',restoreRequiredDialogue);
 window.addEventListener('pagehide',event=>{
- save(true);
- // Synthetic fault probes exercise save only, never revoke a real grant.
- if(event.isTrusted)retireSaveLease();
+ try{save(true);}finally{
+  // Synthetic fault probes exercise save only, never revoke a real grant.
+  if(event.isTrusted)retireSaveLease();
+ }
 });
 window.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
@@ -12047,12 +12048,14 @@ function boot() {
   }
   void loadingProgress.wait().then(async()=>{
     clearTimeout(loadingWatchdog);
-    if(loadingAborted||!loadingProgress.requiredReady())return;
+    if(!saveWriteLease||loadingAborted||!loadingProgress.requiredReady())return;
     const casReady=await awaitCasStartup();
+    if(!saveWriteLease)return;
     if(casReady&&r91Candidate&&casStartupIds.length){
       $('loading-status').textContent='Подготавливаем портреты жителей…';
       let timer;try{await Promise.race([activePortraits.pump(casStartupIds),new Promise(resolve=>{timer=setTimeout(resolve,5000)})]);}catch(e){console.warn('CAS_PORTRAIT_STARTUP',String(e))}finally{clearTimeout(timer);}
     }
+    if(!saveWriteLease)return;
     casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
     if(casReady&&new URLSearchParams(location.search).has('cas-recovery')){const url=new URL(location.href);url.searchParams.delete('cas-recovery');history.replaceState(null,'',url.href);}
     bootReadyToSave=true;
@@ -12090,6 +12093,7 @@ void (async()=>{
     registerModelCache().then(Boolean).catch(()=>false),
     new Promise(resolve=>setTimeout(()=>resolve(false),3500))
   ]);
+  if(!saveWriteLease)return;
   loadingProgress.finish('cache',cacheReady);
   boot();
 })().catch(error=>{

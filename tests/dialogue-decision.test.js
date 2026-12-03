@@ -64,13 +64,44 @@ test('1.0q: mandatory choice applies only to a real using-phase multi-turn socia
   assert.equal(dialogueNeedsDecision(root),false);
 });
 test('1.0q: simulation time and animation stop while player has decisions',()=>{
-  assert.match(gameSource,/const active=!game\.paused&&!casCreation\?\.isOpen\(\)&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision\(game\)&&\s*!careerPhone\.interviewNeedsDecision\(\)&&!shiftSummary\.isOpen\(\)&&!document\.hidden;/);
+  // Evaluate the actual frame gate in isolation, rather than pinning the
+  // spelling/order of the conjunction. Every existing blocker remains required.
+  const gates=[...gameSource.matchAll(/^\s*const active=([^;]+);/gm)]
+    .filter(([,expr])=>expr.includes('dialogueNeedsDecision(game)')&&expr.includes('careerPhone.interviewNeedsDecision()'));
+  assert.equal(gates.length,1,'unique actual frame activation gate');
+  const expression=gates[0][1];
+  const baseline={
+    v1WriteUncertain:false,boundWriteUncertain:false,mobR4QA:true,
+    bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,restoreReloadPending:false,
+    game:{paused:false},casCreation:{isOpen:()=>false},casStartupPending:false,furnishMode:false,
+    dialogueNeedsDecision:()=>false,careerPhone:{interviewNeedsDecision:()=>false},
+    shiftSummary:{isOpen:()=>false},document:{hidden:false}
+  };
+  const evaluate=overrides=>runInNewContext('('+expression+')',{...baseline,...overrides});
+  assert.equal(evaluate({}),true,'healthy native frame advances');
+  assert.equal(evaluate({mobR4QA:false}),true,'healthy V1 frame advances with grant');
+  for(const key of ['bootReadyToSave','saveWriteLease'])
+    assert.equal(evaluate({mobR4QA:false,[key]:false}),false,'V1 requires '+key);
+  assert.equal(evaluate({mobR4QA:false,restoreReloadPending:true}),false,'retired V1 cannot advance');
+  const blockers={
+    v1WriteUncertain:true,boundWriteUncertain:true,bootReadyToSave:false,saveWriteLease:false,
+    saveStorageLocked:true,restoreReloadPending:true,game:{paused:true},
+    casCreation:{isOpen:()=>true},casStartupPending:true,furnishMode:true,
+    dialogueNeedsDecision:()=>true,careerPhone:{interviewNeedsDecision:()=>true},
+    shiftSummary:{isOpen:()=>true},document:{hidden:true}
+  };
+  for(const [key,value] of Object.entries(blockers))
+    assert.equal(evaluate({[key]:value}),false,'frame must stop: '+key);
+  for(const key of ['v1WriteUncertain','boundWriteUncertain'])
+    assert.equal(evaluate({mobR4QA:false,[key]:true}),false,'uncertain save stops V1 frame: '+key);
   assert.ok(gameSource.includes('shiftSummary.flush();'));
+  assert.ok(gameSource.includes('const frameActive=active&&!buildMode&&!outdoorMode;'));
   assert.ok(gameSource.includes('const animDt=active?dt:0;'));
+  assert.ok(gameSource.includes('const frameAnimDt=buildMode||outdoorMode?0:animDt;'));
   // PF-15: decision gates are checked again before every fixed quantum.
   assert.match(gameSource,/if\(frameActive\)\{\s*accumulator\+=dt;/);
   assert.match(gameSource,/while\(accumulator>=\.10\/3\)\{\s*if\(dialogueNeedsDecision\(game\)\|\|careerPhone\.interviewNeedsDecision\(\)\|\|shiftSummary\.isOpen\(\)\)\{\s*accumulator=0;break;\s*\}\s*const speed=householdSpeed\.read\(game\);/);
-  assert.ok(gameSource.includes('tickHousehold(game,.30,automaticMealReceipts)||[];'));
+  assert.ok(gameSource.includes('advanceHouseholdRuntime(game,.30,automaticMealReceipts)||[];'));
   assert.ok(gameSource.includes('renderPauseButton();'));
 });
 test('1.0q: UI choice can be confirmed despite manual pause without lifting saved pause',()=>{
@@ -220,8 +251,9 @@ test('1.0s: Safari safe-area, compact modal, Pages copy, mood M1 still present',
   assert.match(workflow,/node --check src\/world-interactions\.js/);
   assert.match(workflow,/src\/conversation-engine\.js src\/dialogue-decision\.js src\/world-interactions\.js/);
   assert.ok(gameSource.includes("options.append(conversationButton('Завершить разговор',endPlayerConversation,true));"));
-  assert.ok(gameSource.includes("import {needPresentation,moodPresentation,moodTone,moodOrbitPoint}"));
+  assert.ok(gameSource.includes("import {needPresentation,moodPresentation,moodTone,moodHeadOrbitPoint}"));
   assert.ok(gameSource.includes("moodTone(actor?.mind?.mood?.value)"),'each resident uses own mood');
+  assert.ok(gameSource.includes('moodHeadOrbitPoint(projected,crown,'),'native mood follows the projected head');
   assert.match(html,/id="mood-overview"/);
   assert.match(css,/\.mood-orbit/);
   assert.ok(gameSource.includes("stop.textContent='Прервать текущее действие'"));

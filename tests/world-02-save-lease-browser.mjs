@@ -53,5 +53,34 @@ try{
    console.log('WORLD_LEASE_PASS',JSON.stringify({mode:'activation',boundCreated:true,reloaded:true,deniedWrites:0}));
  }finally{await c.close();}}
  {const c=await context(null,true);try{const p=await page(c);await denied(p,'unavailable');assert.deepEqual(await read(p),[raw,null]);console.log('WORLD_LEASE_PASS',JSON.stringify({mode:'unsupported',deniedWrites:0}));}finally{await c.close();}}
+ {const c=await context();try{
+   const first=await page(c);await ready(first);
+   await first.evaluate(()=>{
+    window.addEventListener('pagehide',e=>{
+     if(e.isTrusted&&!sessionStorage.getItem('lease-real-hide')){
+      const s=__LifeSimWorldReadQA.status();
+      sessionStorage.setItem('lease-real-hide',JSON.stringify({trusted:e.isTrusted,persisted:e.persisted,lease:s.lease,adopted:s.adopted,reloading:s.reloading,read:__LifeSimWorldReadQA.read()}));
+     }
+    });
+    window.addEventListener('pageshow',e=>{
+     if(e.isTrusted&&e.persisted){
+      const s=__LifeSimWorldReadQA.status(),before=window.__leaseWrites;
+      document.querySelector('#save-btn')?.click();document.querySelector('#backup-apply')?.click();document.querySelector('#reset-btn')?.click();
+      sessionStorage.setItem('lease-real-show',JSON.stringify({persisted:true,lease:s.lease,adopted:s.adopted,reloading:s.reloading,read:__LifeSimWorldReadQA.read(),writes:window.__leaseWrites-before}));
+     }
+    });
+   });
+   // Same-origin static server 404 page contains no game module.
+   await first.goto('http://127.0.0.1:8765/__lease_lifecycle_blank__',{waitUntil:'domcontentloaded'});
+   const hidden=await first.evaluate(()=>JSON.parse(sessionStorage.getItem('lease-real-hide')));
+   assert.ok(hidden&&hidden.trusted);assert.equal(hidden.lease,false);assert.equal(hidden.adopted,false);assert.equal(hidden.reloading,true);assert.equal(hidden.read.ok,false);
+   const second=await page(c);await ready(second);await nameHeld(second);
+   await second.locator('#pick-mira').tap();const saved=await read(second);
+   await first.goBack({waitUntil:'commit'});await denied(first,'busy');
+   const shown=await first.evaluate(()=>JSON.parse(sessionStorage.getItem('lease-real-show')));
+   if(shown){assert.equal(shown.persisted,true);assert.equal(shown.lease,false);assert.equal(shown.adopted,false);assert.equal(shown.reloading,true);assert.equal(shown.read.ok,false);assert.equal(shown.writes,0);}
+   assert.deepEqual(await read(first),saved);assert.equal(await first.evaluate(()=>window.__leaseWrites),0);
+   console.log('WORLD_LEASE_LIFECYCLE',JSON.stringify({trustedPagehide:true,hidePersisted:hidden.persisted,actualBFCacheRestore:!!shown,retiredReaderDenied:true,otherOwnerSaved:true,backDenied:true,deniedWrites:0,restored:shown}));
+ }finally{await c.close();}}
  assert.deepEqual(errors,[]);console.log('WORLD_LEASE_COMPLETE',JSON.stringify({head,webkit:browser.version(),errors}));
 }finally{await browser.close();}
