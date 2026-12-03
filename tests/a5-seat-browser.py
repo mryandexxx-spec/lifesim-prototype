@@ -1,5 +1,6 @@
 """Native FIFO -> adaptive skin contact -> completion on published runtime."""
 import asyncio,json,pathlib,threading,functools,http.server,math
+from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');seed=json.loads(P('seat-seed.json').read_text());morph=json.loads(P('seat-morph-seed.json').read_text());assert seed['key']==morph['key'] and seed['tour']==morph['tour'];seed['fixtures']+=morph['fixtures']
 async def main():
@@ -16,6 +17,13 @@ async def main():
      errors=[];ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
      await ctx.add_init_script(script="const s="+json.dumps({'root':f['root'],'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
      page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+     # Record network responses from before navigation: WebKit's bounded resource
+     # timing buffer can omit an early GLB after the CAS asset fan-out.
+     a2_responses=[]
+     def observe_a2(response):
+      if urlsplit(response.url).path=='/assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb':
+       a2_responses.append({'path':urlsplit(response.url).path,'status':response.status})
+     page.on('response',observe_a2)
      await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
      await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready')&&__A5World.distinctBones()===208",timeout=150000)
      async def row():return await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",f['id'])
@@ -27,7 +35,8 @@ async def main():
      if f.get('sku')=='sofa.classic':
       assert f['placement']['yaw'] in (90,180,270),f['placement']
       assert initial_visual[f['target']]['sku']=='sofa.classic' and initial_visual[f['target']]['modelMeshes']==4,initial_visual
-      assert await page.evaluate("()=>performance.getEntriesByType('resource').some(r=>r.name.includes('/sofa.classic.a2-7593093b.glb'))")
+      assert any(r['status']==200 for r in a2_responses),('missing exact A2 network response',a2_responses)
+      print('FURNITURE_A2_NETWORK',f['key'],json.dumps(a2_responses),flush=True)
      await page.evaluate("""(ids)=>{const first=__LifeSimFurnitureVisualQA();window.__furnitureViolations=[];function check(){const now=__LifeSimFurnitureVisualQA();for(const id of ids){const s=now[id];if(!s||s.modelId!==first[id].modelId||s.modelMeshes<1||s.fallbackEnabled){if(window.__furnitureViolations.length<8)window.__furnitureViolations.push({id,s});}}requestAnimationFrame(check);}requestAnimationFrame(check);}""",visual_ids)
      await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false,clips:[],walk:false,heldMotion:false,firstHoldPose:null};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;const travel=__A5World.locomotionTrace(id);if(r?.mode==='Toyxyz_Walk_forwards'&&r.visible&&!r.fallback&&travel?.input?.travel?.distance>1e-6)trace.walk=true;if(Number.isFinite(w)){const clip=r.contact.clip;if(!trace.clips.includes(clip))trace.clips.push(clip);if(w<1&&!trace.held)trace.entered=true;if(w===1){trace.held=true;if(clip?.startsWith('Mixamo_G2_Sitting_')){if(!trace.firstHoldPose)trace.firstHoldPose=r.pose;else if(r.pose?.some((v,i)=>Math.abs(v-trace.firstHoldPose[i])>.001))trace.heldMotion=true;}}if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
      await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
