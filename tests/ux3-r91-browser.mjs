@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {webkit,chromium} from 'playwright';
+import {acceptCareerOffer} from '../src/career-job-board.js';
 const seed=JSON.parse(readFileSync('seed.json','utf8')),report=[];
+// A real contracted CAS resident exercises the R9.1 work schedule route.
+// Keep the evicted resident unchanged; use the other native seed identity.
+const contractedId=seed.ids[1],contractedRoot=JSON.parse(seed.raw);
+const offer=acceptCareerOffer(contractedRoot,contractedId,'editorial');
+assert.ok(offer.ok,offer.reason);contractedRoot.careerSystem=offer.careerSystem;
+seed.raw=JSON.stringify(contractedRoot);
 const engine=process.argv[2]||'webkit',launcher=engine==='chromium'?chromium:webkit;
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(process.env.UX3_EXPECTED_SHA)assert.equal(sha,process.env.UX3_EXPECTED_SHA);
@@ -59,6 +66,29 @@ try{
     const fit=await b.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return {fits:r.left>=p.left&&r.right<=p.right+1&&r.top>=0&&r.bottom<=innerHeight+1&&r.width>=44&&r.height>=44&&e.scrollWidth<=e.clientWidth+1,hit:!!hit&&e.contains(hit)};});assert.ok(fit.fits&&fit.hit,id+' '+JSON.stringify(fit));
    }
    await home.evaluate(e=>e.scrollTop=0);await shot('home-menu');await tap('#home-close');assert.ok(await home.isHidden());
+   // Owner regression: tap the real icon pixels, not a synthetic click.
+   const navState=()=>p.evaluate(()=>Object.fromEntries(['home-open','career-phone-toggle','view-toggle'].map(id=>{const e=document.getElementById(id),r=e.getBoundingClientRect(),s=getComputedStyle(e);return [id,{expanded:e.getAttribute('aria-expanded'),background:s.backgroundColor,color:s.color,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e}]})));
+   const phone=p.locator('#career-phone-panel');
+   const phoneTap=async()=>{const b=await p.locator('#career-phone-toggle').boundingBox();assert.ok(b&&b.width>=44&&b.height>=44);const before=await touches();await p.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);assert.ok((await touches())>before);await phone.waitFor({state:'visible',timeout:8000});};
+   for(const id of ['alex','mira',...seed.ids]){
+    await tap('#pick-'+id);assert.equal((await status()).selected,id);
+    const nav=await navState();c.phoneNav=nav;assert.equal(nav['career-phone-toggle'].expanded,'false');assert.equal(nav['career-phone-toggle'].background,nav['home-open'].background);assert.equal(nav['career-phone-toggle'].color,nav['view-toggle'].color);assert.ok(Object.values(nav).every(n=>n.hit),JSON.stringify(nav));
+    await phoneTap();assert.equal(await phone.getAttribute('aria-label'),'Смартфон: главный экран');assert.equal(await phone.locator('.phone-platform-tile').count(),7);assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'true');
+    const residentName=await p.locator('#pick-'+id+' .r91-person-name').innerText();assert.ok(residentName);assert.equal(await phone.locator('.phone-platform-welcome p').innerText(),'ТЕЛЕФОН · '+residentName,'phone owner matches canonical HUD identity '+id);
+    await tap('#career-phone-panel [data-phone-app="work"]');
+    assert.equal(await phone.getAttribute('aria-label'),'Смартфон: работа Блин’С');
+    assert.ok((await phone.locator('.career-phone-person').innerText()).includes(residentName),'work owner '+id);
+    if(id===contractedId){
+      const facts=phone.locator('#career-contract-facts');await facts.waitFor({state:'visible'});
+      assert.match(await facts.innerText(),/График:.*\d{2}:\d{2}–\d{2}:\d{2}/);
+    }
+    await tap('.phone-platform-home');assert.equal(await phone.locator('.phone-platform-tile').count(),7);
+
+
+    await tap('.career-phone-x');assert.ok(await phone.isHidden());assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'false');assert.equal((await status()).selected,id);
+   }
+   await tap('#home-open');await phoneTap();assert.ok(await home.isHidden());await tap('.career-phone-x');await tap('#pick-'+seed.ids[0]);
+
    await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
    await p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;}),seed.ids);
    for(const id of seed.ids)assert.equal(await p.locator('#cas-profile-'+id+' img').getAttribute('src'),photos[id],'registry shares exact HUD photo '+id);

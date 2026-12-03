@@ -921,7 +921,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    return {ok:true};
   }
   const session={
-   status:'ready',get root(){return root;},get initial(){return previous===null;},verify,
+   status:'ready',get locked(){return locked;},get root(){return root;},get initial(){return previous===null;},verify,
    lock(){locked=true;},
    write(expectedRoot=root){
     if(expectedRoot!==root||!verify())return fail('stale-bound-save');

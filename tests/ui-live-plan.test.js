@@ -11,7 +11,7 @@ test('1.0t mini-plan is a keyboard-usable, button-based accessible opener',()=>{
   assert.match(html,/id="plan-upcoming"[^>]*aria-hidden="true" hidden/);
   assert.match(css,/\.plan-peek\{[\s\S]*min-height:47px/);
   assert.match(gameSrc,/\$\('plan-peek'\).addEventListener\('click',\(\)=>\{/);
-  assert.match(gameSrc,/renderQueuePanel\(true\)/);
+  assert.match(gameSrc,/renderQueuePanel\(true,true\)/);
   assert.ok(!html.includes('<div class="scene-badge"><span class="status-dot"'));
 });
 test('1.0t preview does not bypass existing social/physiological FIFO queue contract',()=>{
@@ -21,7 +21,8 @@ test('1.0t preview does not bypass existing social/physiological FIFO queue cont
   assert.match(gameSrc,/paused:game.paused/);
   assert.match(gameSrc,/const key=JSON.stringify\(\[residentId,plan.heading,plan.upcoming,plan.more,queueVisible\]\)/);
   const peek=gameSrc.slice(gameSrc.indexOf('function renderPlanPeek(){'),
-    gameSrc.indexOf('function renderQueuePanel(force=true){'));
+    gameSrc.indexOf('function renderQueuePanel(force=true,ownerReadRequested=false){'));
+  assert.ok(peek.startsWith('function renderPlanPeek(){')&&peek.includes("$('plan-peek').addEventListener"),'preview slice must contain the actual opener');
   assert.ok(!peek.includes('removeQueuedAction('));
   assert.ok(!peek.includes('enqueueAction('));
   assert.ok(!peek.includes('cancelSocial('));
@@ -62,10 +63,10 @@ test('live preview re-renders across residents and opens existing queue without 
     closeInsightPanel:()=>{},setViewOpen:()=>{},setHomeOpen:()=>{},closeSocialContext:()=>{},
     select:()=>{},closeMindPanel:()=>{},
     ACTIONS:{},
-    renderQueuePanel:()=>{scope.fullOpened=true;}
+    renderQueuePanel:(force,requested)=>{scope.fullOpened=true;scope.ownerReadRequested=requested;}
   };
   const start=gameSrc.indexOf('function renderPlanPeek(){');
-  const end=gameSrc.indexOf('function renderQueuePanel(force=true){',start);
+  const end=gameSrc.indexOf('function renderQueuePanel(force=true,ownerReadRequested=false){',start);
   assert.ok(start>=0&&end>start);
   runInNewContext(gameSrc.slice(start,end),scope);
   scope.renderPlanPeek();
@@ -79,6 +80,7 @@ test('live preview re-renders across residents and opens existing queue without 
   $('plan-peek').handlers.click();
   assert.equal(scope.queueVisible,true);
   assert.equal(scope.fullOpened,true);
+  assert.equal(scope.ownerReadRequested,true,'opening the existing plan explicitly requests observation');
   assert.deepEqual(game.actionQueues.alex,[{seq:1,type:'object',actionId:'fridge'}]);
   // Exercise the new adapter through the same actual game.js binding. The
   // compact preview has three entries, but the explicit R9.1 queue shows all.
