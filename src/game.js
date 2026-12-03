@@ -543,6 +543,7 @@ if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
   locked:saveStorageLocked,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
   queue:queueVisible?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):null}),
  read:()=>ownerReader.read(),
+ nativeDirectory:()=>{const d=createPopulationDirectory(game);return {people:d.ids.length,kinship:d.kinship.length,references:d.referenceOnlyIds.length};},
  rootBytes:()=>JSON.stringify(game)
 });
 const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock);
