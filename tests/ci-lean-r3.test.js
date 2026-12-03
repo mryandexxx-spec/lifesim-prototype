@@ -30,7 +30,7 @@ test('R3 smoke contains only one bounded browser scenario; all extended jobs sha
  assert.ok(!quick.includes('lp-03')&&!quick.includes('cas-01.8'));
  assert.ok(deep.includes("needs.targeted.outputs.domain_phase == 'true'"));
  for(const name of ['lp-03-b3-browser.mjs','qsk-02-startup-faults-browser.mjs','cas-01-7-browser-smoke.mjs','cas-01-8-browser-smoke.mjs','fandom-r2-b-browser-smoke.mjs','fandom-r2-c-browser-smoke.mjs'])assert.ok(deep.includes(name),name);
- for(const [name,body] of Object.entries(jobs))if(!['pull_request','workflow_dispatch','targeted','mobile-webgl-smoke','full-release-regression','ls14-reputation','cas-studio-native'].includes(name)&&body.includes('runs-on:'))assert.ok(body.includes("needs.targeted.outputs.domain_phase == 'true'"),name);
+ for(const [name,body] of Object.entries(jobs))if(!['pull_request','workflow_dispatch','targeted','mobile-webgl-smoke','full-release-regression','ls14-reputation','cas-studio-native','cas-studio-pages-candidate'].includes(name)&&body.includes('runs-on:'))assert.ok(body.includes("needs.targeted.outputs.domain_phase == 'true'"),name);
  // LS14 C4 has an explicit, path-scoped feature-branch qualification in
  // addition to milestones. Validate the equivalent gate at its actual owner.
  const ls14=jobs['ls14-reputation'];
@@ -60,6 +60,9 @@ test('R3 smoke contains only one bounded browser scenario; all extended jobs sha
   assert.ok(scope.includes('elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html'));
   assert.ok(scope.includes('echo "required=$required" >> "$GITHUB_OUTPUT"'));
   assert.ok(!native.includes('github.head_ref'));
+  const pages=jobs['cas-studio-pages-candidate'];assert.ok(pages);
+  assert.equal(pages.match(/^    if: (.+)$/m)?.[1],native.match(/^    if: (.+)$/m)?.[1]);
+  assert.ok(pages.includes('python3 scripts/cas-studio-pages-candidate.py')&&pages.includes('contents: read')&&!pages.includes('deploy-pages')&&!pages.includes('npm test'));
  }
  assert.ok(!wf.includes('feat/lp-03-preferences'));
 });

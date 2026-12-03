@@ -3427,6 +3427,7 @@ setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
 function boot() {
   let studioSuspended=false,studioHost=null;
   const studioQA=mobDiagnostic&&new URLSearchParams(location.search).get('cas-studio')==='qa';
+  const studioEnabled=studioQA||(!mobDiagnostic&&casCreationEnabled(location.search)&&new URLSearchParams(location.search).get('cas-studio')!=='legacy');
   const app = new pc.Application(canvas, { graphicsDeviceOptions: { alpha: false, antialias: true, preserveDrawingBuffer: false } });
   app.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   loadingProgress.finish('engine');
@@ -5276,7 +5277,7 @@ function boot() {
   }
   function syncCasFigures(dt,rawDt=dt){
     const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
-    if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&!a5WorldInitError&&(residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))||studioQA&&casCreation?.isOpen()))void ensureA5World();
+    if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&!a5WorldInitError&&(residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))||studioEnabled&&casCreation?.isOpen()))void ensureA5World();
     const ids=residentCasSceneIds(game),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
       a5World?.remove(id);casFrameInputs?.delete(id);casCarePresentation.delete(id);casCareFrames.delete(id);casDryTravel.delete(id);moodFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
@@ -6303,10 +6304,7 @@ function boot() {
     eligible:portraitEligible,capture:id=>captureWorldPortrait(id),retryMs:2000,
     onReady:()=>{if(r91Hud)updateCareerHud();}
   });
-  if(studioQA){
-    let worldFrames=0,worldUpdates=0;
-    app.on('postrender',()=>{if(!studioSuspended)worldFrames++});
-    app.on('update',()=>{if(!studioSuspended)worldUpdates++});
+  if(studioEnabled){
     studioHost=createNativeStudioHost({pc,app,canvas,worldCamera:camera,document,
       mayOpen:()=>Boolean(casCreation?.isOpen())&&canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&!restoreReloadPending,
       readRuntime:()=>a5World,
@@ -6314,7 +6312,12 @@ function boot() {
       recover:()=>{if(!save(true))return false;retireOwnerReadForReload();location.reload();return true},
       reloadWithoutWrite:()=>{retireOwnerReadForReload();location.reload();},
       readWorld:()=>({root:JSON.stringify(game),minutes:game.minutes,paused:game.paused,selected:activeHudResident()})});
-    window.__CASStudioQA=Object.freeze({state:studioHost.state,joints:studioHost.joints,trace:studioHost.trace,counts:()=>({worldFrames,worldUpdates})});
+    if(studioQA){
+      let worldFrames=0,worldUpdates=0;
+      app.on('postrender',()=>{if(!studioSuspended)worldFrames++});
+      app.on('update',()=>{if(!studioSuspended)worldUpdates++});
+      window.__CASStudioQA=Object.freeze({state:studioHost.state,joints:studioHost.joints,trace:studioHost.trace,counts:()=>({worldFrames,worldUpdates})});
+    }
   }
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
@@ -6363,7 +6366,7 @@ function boot() {
         await ensureA5World();
         return callbacks.isLive()&&studioHost.open('female',callbacks);
       }:null,
-      onStudioPreview:studioHost?()=>{if(!studioHost.open(new URLSearchParams(location.search).get('studio-sex')==='male'?'male':'female'))toast('3D-студия пока недоступна. Дождитесь загрузки жителей.');}:null,
+      onStudioPreview:studioQA&&studioHost?()=>{if(!studioHost.open(new URLSearchParams(location.search).get('studio-sex')==='male'?'male':'female'))toast('3D-студия пока недоступна. Дождитесь загрузки жителей.');}:null,
       onSelectResident:r91Candidate?id=>chooseHudResident(id,{focus:false}):null,
       registryPortraitFallback:r91Candidate?id=>r91Hud?.originalPortrait(id):null,
       directory:()=>characterDirectory(game),

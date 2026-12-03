@@ -23,7 +23,7 @@ function harness(search='?cas=preview'){
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0,release=null;
  let revoked=0,adopted=0;const warning={hidden:true},ownerEvents=[];
- const ctx={game,ownerReader:{revoke(){revoked++;ownerEvents.push('revoke');},adopt(){adopted++;ownerEvents.push('adopt');return true;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,v1WriteUncertain:false,boundWriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,studioHost:null,studioSuspended:false,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ const ctx={game,ownerReader:{revoke(){revoked++;ownerEvents.push('revoke');},adopt(){adopted++;ownerEvents.push('adopt');return true;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,v1WriteUncertain:false,boundWriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,studioHost:null,studioQA:false,studioSuspended:false,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({addEventListener(){}}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:id==='save-uncertainty'?warning:{},
   canWriteGameSave:()=>flags.write&&ctx.saveWriteLease&&!ctx.saveStorageLocked&&!ctx.restoreReloadPending,dialogueNeedsDecision:()=>flags.dialogue,
@@ -43,7 +43,7 @@ function harness(search='?cas=preview'){
  return {ctx,game,flags,options,trigger,warning,ownerEvents,revoked:()=>revoked,adopted:()=>adopted,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
 test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
- const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');assert.equal(normal.options.onStudioPreview,null);assert.equal(normal.options.onStudioCreate,null);
+ const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');assert.equal(normal.options.onStudioPreview,null);assert.equal(normal.options.onStudioCreate,null); // VM fixture deliberately has no graphics host; actual normal entry is browser-qualified.
  const off=harness('?cas=off');assert.equal(off.trigger,undefined);assert.equal(off.ctx.casCreation,null);assert.equal(off.game.characterLibrary,undefined);
  const h=harness();assert.equal(h.trigger.id,'menu-cas-create-btn');assert.ok(h.options.mayOpen());
  for(const key of ['dialogue','interview','shift','parcel']){h.flags[key]=true;assert.equal(h.options.mayOpen(),false,key);h.flags[key]=false}

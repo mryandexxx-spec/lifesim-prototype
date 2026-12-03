@@ -199,12 +199,65 @@ jobs:
           node tests/cas-studio-host-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-create-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-cold-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-production-browser.mjs ${{ matrix.engine }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cas-studio-native-${{ matrix.engine }}
           path: artifacts/cas-studio-host/
           retention-days: 3
+          if-no-files-found: warn
+  cas-studio-pages-candidate:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact production Pages assembly without deployment or full regression
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/cas-studio-pages-candidate.py
+      - name: Actual ordinary entry on production assembly
+        run: |
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-pages-http.log 2>&1 &
+          sleep 2
+          node tests/cas-studio-production-browser.mjs webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-studio-pages-candidate
+          path: |
+            artifacts/cas-studio-host/
+            artifacts/ci-cd-r1-c/site-passport.json
+          retention-days: 7
           if-no-files-found: warn
   ux3-r91-candidate:
     needs: targeted

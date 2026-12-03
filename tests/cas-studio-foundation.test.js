@@ -139,11 +139,13 @@ test('approved room module is byte-identical to frozen actual H1 scene',()=>{
  assert.equal(sha,'27c1a7e3e393a1a537a0262b23f9582c6c4ab110');
 });
 
-test('F2 live game entry is explicit QA only and guards the real world update/render/input paths',()=>{
+test('Live native studio entry is available normally; diagnostics stay explicit QA only',()=>{
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  assert.match(source,/const studioQA=mobDiagnostic&&new URLSearchParams\(location.search\).get\('cas-studio'\)==='qa'/);
- assert.match(source,/if\(studioQA\)\{[\s\S]*?studioHost=createNativeStudioHost\(\{pc,app,canvas,worldCamera:camera,document,/);
- assert.match(source,/onStudioPreview:studioHost\?/);
+ assert.match(source,/if\(studioEnabled\)\{[\s\S]*?studioHost=createNativeStudioHost\(\{pc,app,canvas,worldCamera:camera,document,/);
+ assert.match(source,/onStudioPreview:studioQA&&studioHost\?/);
+ assert.match(source,/const studioEnabled=studioQA\|\|\(!mobDiagnostic&&casCreationEnabled\(location.search\)&&new URLSearchParams\(location.search\).get\('cas-studio'\)!=='legacy'\)/);
+ assert.match(source,/if\(studioQA\)\{[\s\S]*?window\.__CASStudioQA=Object.freeze/);
  assert.match(source,/readRuntime:\(\)=>a5World/);
  assert.match(source,/app\.on\('update',dt=>\{\s*if\(studioSuspended\)return;\s*const trace=bootReadyToSave/);
  assert.match(source,/app\.on\('prerender',\(\)=>\{\s*if\(studioSuspended\)return;/);
@@ -190,7 +192,7 @@ test('F3 actual registry creation callback uses only the existing canonical writ
  assert.match(registry,/if\(!onStudioCreate\)\{reset\(\);return;\}/);
  assert.match(registry,/if\(token.saved\)return token.saved;[\s\S]*?result=onCreate\(payload\)[\s\S]*?if\(!result\?\.ok\)return result;[\s\S]*?token.saved=result;/);
  assert.match(registry,/token.saved=result;[\s\S]*?portraitKey\(result.id\)[\s\S]*?portraits.write\(key,url\)/);
- assert.match(source,/studioQA&&casCreation\?\.isOpen\(\)/);
+ assert.match(source,/studioEnabled&&casCreation\?\.isOpen\(\)/);
  assert.match(source,/function ensureA5World\(\)\{[\s\S]*?if\(a5WorldLoading\)return a5WorldLoading;[\s\S]*?a5WorldLoading=import\(/);
  assert.match(registry,/token.cancel=\(\)=>closed\(token.resume\);token.timer=setTimeout\(failed,60000\)/);
  assert.match(registry,/if\(studioSession\?\.opening\)studioSession.cancel\(\)/);
