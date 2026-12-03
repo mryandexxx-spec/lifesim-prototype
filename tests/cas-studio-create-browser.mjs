@@ -28,6 +28,23 @@ const profile=()=>page.evaluate(()=>JSON.parse(__CASStudioQA.state().world.root)
 const ready=()=>page.waitForFunction(()=>{const s=__CASStudioQA.state(),p=s.preview;return s.lease?.phase==='ready'&&p?.ready&&p.lastRender?.recipeKey&&p.rows.length===1&&!p.error},{},{timeout:120000});
 const select=(id,v)=>page.locator('#'+id).selectOption(v);
 const shot=label=>page.screenshot({path:dir+'/'+engine+'-F3-'+label+'.png'});
+const editEvidence=[];
+async function verifyEdit(field,value,operate,expected){
+ const before=(await state()).preview,oldKey=before.lastRender.recipeKey;
+ await operate();
+ await page.waitForFunction(({oldKey,expected})=>{
+  const p=__CASStudioQA.state().preview,r=p?.appearance,rows=p?.rows;
+  if(!p?.ready||p.error||!r||rows?.length!==1||rows[0].bones!==104||rows[0].fallback||!rows[0].visible||p.lastRender?.recipeKey===oldKey||!p.lastRender?.recipeKey||JSON.stringify(rows[0].recipe)!==JSON.stringify(r))return false;
+  const key=JSON.stringify({...r,slots:Object.fromEntries(Object.entries(r.slots).sort(([a],[b])=>a<b?-1:a>b?1:0))});
+  let v=r;for(const k of expected.path)v=v?.[k];
+  return p.lastRender.recipeKey===key&&v===expected.value&&p.owned.owned===1&&!document.getElementById('studio-creator-next').disabled;
+ },{oldKey,expected},{timeout:120000});
+ const p=(await state()).preview;
+ editEvidence.push({field,value,frame:p.lastRender.frame,appearance:p.appearance});
+}
+const choose=(field,value,path,expected=value)=>verifyEdit(field,value,()=>select('studio-field-'+field,value),{path,value:expected});
+const tile=(field,value,path)=>verifyEdit(field,value,()=>tap('studio-tile-'+field+'-'+value),{path,value});
+const axis=(n,value)=>verifyEdit('axis'+n,value,()=>page.locator('#studio-field-axis'+n).evaluate((e,v)=>{e.value=String(v);e.dispatchEvent(new Event('change',{bubbles:true}))},value),{path:['base','axes',n],value});
 async function tiles(sex,field,selected){
  const prefix='studio-tile-'+field+'-';
  await page.waitForFunction(({prefix,sex,field})=>{
@@ -49,7 +66,15 @@ try{
  if(!(await state()).world.paused)await tap('pause-btn');
  await registry();await page.locator('#cas-registry-search').fill('Студия F3');
  const before=await saved(),rootBefore=(await state()).world.root,libBefore=await profile(),residents=(await status()).residents;
- await tap('cas-new');await ready();await page.locator('#studio-first-name').fill('Отмена F3');await tap('studio-creator-next');await tiles('female','outfit','female_sportsuit01');await tap('studio-category-hair');await tiles('female','hair-model','ponytail01');await shot('cancel');
+ await tap('cas-new');await ready();await page.locator('#studio-first-name').fill('Отмена F3');await tap('studio-creator-next');await tiles('female','outfit','female_sportsuit01');await tap('studio-category-hair');await tiles('female','hair-model','ponytail01');
+ await choose('hair','copper',['slots','hair','color']);await choose('brows','brown',['slots','brows','color']);
+ await tap('studio-category-accessories');await choose('headwear','blue',['slots','headwear','color']);
+ await tap('studio-category-hair');assert.ok(await page.locator('#studio-tile-hair-model-short02').isDisabled());
+ await tap('studio-category-accessories');await choose('headwear','none',['slots','headwear'],null);
+ await tap('studio-category-hair');await tile('hair-model','short02',['slots','hair','model']);
+ await tap('studio-category-accessories');assert.equal(await page.locator('#studio-field-headwear option[value="red"]').isDisabled(),true);
+ await tap('studio-category-face');await choose('skin','deep',['slots','skin','color']);await choose('iris','hazel',['slots','iris','color']);
+ await shot('F4B-female');await shot('cancel');
  await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
  assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);assert.equal(await page.locator('#cas-registry-search').inputValue(),'Студия F3');
  await tap('cas-new');await ready();
@@ -60,7 +85,11 @@ try{
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId==='male_worksuit01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
  await tiles('male','outfit','male_worksuit01');await tap('studio-category-hair');await tiles('male','hair-model','short02');await tap('studio-tile-hair-model-afro01');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.slots.hair.model==='afro01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
- await tiles('male','hair-model','afro01');await shot('appearance');
+ await tiles('male','hair-model','afro01');
+ await tap('studio-category-body');await axis(0,-1);await axis(1,1);await axis(2,.5);
+ await tap('studio-category-face');await choose('skin','tan',['slots','skin','color']);await choose('iris','grey',['slots','iris','color']);
+ await tap('studio-category-accessories');await choose('beard','faun',['slots','beard','model']);await choose('moustache','viking',['slots','moustache','model']);await choose('stubble','black',['slots','stubble','color']);await choose('headwear','red',['slots','headwear','color']);
+ await shot('F4B-male');await shot('appearance');
  await tap('studio-creator-next');
  // Exact existing trait IDs and conflict rules; no fabricated profile.
  await page.locator('[data-trait="temperament.calm"]').tap();
@@ -97,5 +126,6 @@ try{
  await page.locator('[data-profile="'+id+'"] img.cas-portrait').waitFor({state:'visible',timeout:15000});await shot('reload');
  assert.deepEqual(errors,[]);assert.deepEqual(http,[]);Object.assign(report,{pass:true,id,verified,quota:true,oneWrite:true,portraitReload:true,residents});
  console.log('STUDIO_F3_CREATION_PASS',engine,JSON.stringify(report));
+ assert.equal(editEvidence.length,16);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;
 }catch(e){report.error=String(e.stack||e);report.errors=errors;report.http=http;console.error('STUDIO_F3_CREATION_FAILURE',report.error);try{const s=await state();report.preview=s.preview;report.lease=s.lease;await shot('failure')}catch{};throw e}
 finally{writeFileSync(dir+'/report-F3-'+engine+'.json',JSON.stringify(report,null,2));await ctx.close();await browser.close()}

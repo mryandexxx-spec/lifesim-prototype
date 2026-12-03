@@ -36,3 +36,42 @@ test('all eight actual catalog tiles resolve to pinned compact pair atlases, onl
  for(const a of m.atlases){const b=readFileSync(new URL(a.file,dir));bytes+=b.length;assert.equal(b.length,a.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),a.sha256);assert.equal(b.toString('ascii',8,12),'WEBP');const options=studioAppearanceFields(initialRecipe(a.sex)).flatMap(g=>g.fields).find(f=>f.id===a.field).options.map(([id])=>id);assert.deepEqual([...options].sort(),[...a.options].sort());a.options.forEach((v,i)=>{const t=studioThumbnail(a.sex,a.field,v);assert.equal(t.url,new URL(a.file,dir).href);assert.equal(t.index,i);assert.equal(t.height,a.height)})}
  assert.equal(bytes,4432);assert.equal(studioThumbnail('male','hair-model','ponytail01'),null);assert.equal(studioThumbnail('female','outfit','male_worksuit01'),null);assert.equal(studioThumbnail('male','skin','original'),null);
 });
+
+// Frozen legacy control values: compare all fields and independently generate
+// exact expected pair rules. No GPU or claim of visual qualification here.
+test('legacy catalog parity and body axis endpoints across outfit/hair/hat permutations',()=>{
+ const colors=['original','black','brown','blond','copper','grey'];
+ let accepted=0,rejected=0;
+ for(const sex of ['female','male']){
+  const male=sex==='male',r=initialRecipe(sex);
+  const expected={outfit:male?['male_casualsuit02','male_worksuit01']:['female_sportsuit01','female_casualsuit02'],
+   'hair-model':male?['short02','afro01']:['ponytail01','short02'],hair:colors,brows:colors,
+   skin:['original','fair','light','medium','tan','deep'],iris:['brown','hazel','green','blue','grey'],
+   headwear:['none','original','blue','red'],...(male?{beard:['none','viking','faun'],moustache:['none','viking'],stubble:['none',...colors.slice(1)]}:{})};
+  const fields=studioAppearanceFields(r).flatMap(g=>g.fields);
+  assert.deepEqual(fields.filter(f=>f.range).map(f=>f.id),['axis0','axis1','axis2']);
+  assert.deepEqual(fields.filter(f=>f.options).map(f=>f.id).sort(),Object.keys(expected).sort());
+  for(const [id,options] of Object.entries(expected))assert.deepEqual(fields.find(f=>f.id===id).options.map(([v])=>v).sort(),options.slice().sort(),id);
+  for(const outfit of expected.outfit)for(const hair of expected['hair-model'])for(const axis0 of [-1,0,1])for(const axis1 of [-1,0,1])for(const axis2 of [-1,0,1]){
+   let p=r;for(const [field,value] of [['outfit',outfit],['hair-model',hair],['axis0',axis0],['axis1',axis1],['axis2',axis2]])p=editStudioRecipe(p,field,value);
+   for(const hat of expected.headwear){
+    if(!male&&hair==='short02'&&hat!=='none'){assert.throws(()=>editStudioRecipe(p,'headwear',hat));rejected++;continue}
+    const q=editStudioRecipe(p,'headwear',hat);assert.ok(qualifiedRuntimeAppearance(q));assert.deepEqual(q.base,{sex,axes:[axis0,axis1,axis2],outfitId:outfit});accepted++;
+   }
+  }
+  for(const hair of expected['hair-model'])for(const skin of expected.skin)for(const hairColor of colors)for(const brow of colors)for(const iris of expected.iris){
+   let p=editStudioRecipe(r,'hair-model',hair);for(const [field,value] of [['skin',skin],['hair',hairColor],['brows',brow],['iris',iris]])p=editStudioRecipe(p,field,value);
+   assert.ok(qualifiedRuntimeAppearance(p));assert.equal(p.slots.hair.color,hairColor);assert.equal(p.slots.brows.color,brow);assert.equal(p.slots.skin.color,skin);assert.equal(p.slots.iris.color,iris);accepted++;
+  }
+  if(male)for(const skin of expected.skin)for(const beard of expected.beard)for(const moustache of expected.moustache)for(const stubble of expected.stubble){
+   let p=r;for(const [field,value] of [['skin',skin],['beard',beard],['moustache',moustache],['stubble',stubble]])p=editStudioRecipe(p,field,value);
+   assert.ok(qualifiedRuntimeAppearance(p));assert.equal(p.slots.beard?.model??'none',beard);assert.equal(p.slots.moustache?.model??'none',moustache);assert.equal(p.slots.stubble?.color??'none',stubble);accepted++;
+  }
+  for(const value of [-1.01,1.01,NaN])for(const field of ['axis0','axis1','axis2'])assert.throws(()=>editStudioRecipe(r,field,value));
+  assert.throws(()=>editStudioRecipe(r,'outfit',male?'female_sportsuit01':'male_worksuit01'));
+  assert.throws(()=>editStudioRecipe(r,'hair-model',male?'ponytail01':'afro01'));
+  assert.throws(()=>editStudioRecipe(r,'footwear','heels'));
+ }
+ assert.equal(accepted, 4*27*4+4*27*4-2*27*3+2*2*6*6*6*5+6*3*2*6);
+ assert.equal(rejected,162);
+});

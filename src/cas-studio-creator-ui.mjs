@@ -82,6 +82,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
   for(const {v,t,art} of cards){
    const b=button(group,'studio-tile-'+f.id+'-'+v,'',()=>{if(v!==f.value)edit(f.id,v)});
    b.setAttribute('aria-pressed',String(v===f.value));b.setAttribute('aria-label',t);
+   if(f.id==='hair-model'&&sex==='female'&&v==='short02'&&receipt.appearance.slots.headwear){b.dataset.allowed='false';b.title='Сначала снимите головной убор.';b.setAttribute('aria-label',t+' — сначала снимите головной убор');}
    const frame=el('span','','studio-tile-image');frame.style.height=art.height+'px';frame.setAttribute('aria-hidden','true');
    const im=el('img');im.alt='';im.width=112;im.height=art.height;im.decoding='async';im.loading='lazy';im.style.left=(-56*art.index)+'px';im.src=art.url;
    im.addEventListener('error',()=>{frame.style.display='none'},{once:true});frame.append(im);
@@ -107,7 +108,11 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
    const g=el('div','','studio-field-grid');body.append(g);
    const fields=cats.find(c=>c.id===category).fields;
    const ordered=[...fields.filter(f=>f.id==='outfit'||f.id==='hair-model'),...fields.filter(f=>f.id!=='outfit'&&f.id!=='hair-model')];
-   for(const f of ordered)if(!f.options||!catalog(g,f,receipt.appearance.base.sex))field(g,f.label,'studio-field-'+f.id,f.value,v=>edit(f.id,v),f.options??null,f.range);
+   for(const f of ordered)if(!f.options||!catalog(g,f,receipt.appearance.base.sex)){
+    const n=field(g,f.label,'studio-field-'+f.id,f.value,v=>edit(f.id,v),f.options??null,f.range);
+    if(f.id==='headwear'&&receipt.appearance.base.sex==='female'&&receipt.appearance.slots.hair?.model==='short02')for(const option of n.options)option.disabled=option.value!=='none';
+   }
+   if(receipt.appearance.base.sex==='female'&&((category==='hair'&&receipt.appearance.slots.headwear)||(category==='accessories'&&receipt.appearance.slots.hair?.model==='short02')))body.append(el('p',category==='hair'?'Чтобы выбрать короткую причёску, сначала снимите головной убор.':'Для головного убора выберите причёску «Хвост».','studio-tile-note'));
   }else if(chapter===2){
    body.append(el('h3','Характер и интересы'),el('p','Выбрано '+draft.traits.length+' из 3. Необходимо 2–3 совместимые черты.'));
    const traits=el('div','','studio-traits');body.append(traits);
