@@ -42,8 +42,8 @@ import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait1';
-import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait1';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait2';
+import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait2';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
@@ -6186,7 +6186,7 @@ function boot() {
   const activePortraits=createActivePortraitHydrator({
     cache:sharedRegistryPortraitCache(window),
     keyFor:id=>residentCasSceneIds(game).includes(id)?registryPortraitKey(id,residentVisualOwner(game,id)):null,
-    eligible:portraitEligible,capture:id=>captureWorldPortrait(id),
+    eligible:portraitEligible,capture:id=>captureWorldPortrait(id),retryMs:2000,
     onReady:()=>{if(r91Hud)updateCareerHud();}
   });
   if(casCreationEnabled(location.search)){
@@ -11967,7 +11967,7 @@ function boot() {
     $('loading').hidden=true;
     // Missing portraits of away/sleeping/private residents are retried only
     // when their real model becomes eligible, never every render frame.
-    if(r91Candidate&&casStartupIds.length)window.setInterval(()=>{if(bootReadyToSave&&!document.hidden&&!restoreReloadPending&&!casCreation?.isOpen())void activePortraits.pump(residentCasSceneIds(game)).catch(e=>console.warn('CAS_PORTRAIT_RETRY',String(e)));},5000);
+    if(r91Candidate&&casStartupIds.length)window.setInterval(()=>{if(bootReadyToSave&&!document.hidden&&!restoreReloadPending&&!casCreation?.isOpen())void activePortraits.pump(residentCasSceneIds(game)).catch(e=>console.warn('CAS_PORTRAIT_RETRY',String(e)));},2000);
     let seen='done';
     try{seen=localStorage.getItem(UI_TOUR_STORAGE_KEY);}
     catch{seen='done';/* Private mode never blocks loading. */}

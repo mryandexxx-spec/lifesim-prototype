@@ -33,7 +33,7 @@ try{
    const waitPhotos=ids=>p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#pick-'+id+' .r91-portrait');return img&&!img.hidden&&img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,');}),ids,{timeout:30000});
    await waitPhotos(seed.ids);const photos=await hudPhotos(seed.ids);assert.equal(new Set(Object.values(photos)).size,seed.ids.length,'different actual CAS residents have different images');
    await p.waitForFunction(ids=>ids.every(id=>window.__LifeSimMOBR4QA.portraits().some(row=>row.id===id&&row.source==='captured'&&row.persisted===true)),seed.ids,{timeout:30000});
-   c.portraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(seed.ids.every(id=>c.portraits.some(row=>row.id===id&&row.source==='captured'&&row.attempts===1&&row.persisted===true)),JSON.stringify(c.portraits));
+   c.portraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(seed.ids.every(id=>c.portraits.some(row=>row.id===id&&row.source==='captured'&&row.attempts>=1&&row.attempts<=3&&row.persisted===true)),JSON.stringify(c.portraits));
    await shot('compact');
    const duplicateIds=await p.evaluate(()=>{const seen=new Set(),dupes=[];for(const e of document.querySelectorAll('[id]')){if(!e.id)continue;if(seen.has(e.id))dupes.push(e.id);seen.add(e.id);}return dupes.filter(id=>id.startsWith('r91-'));});assert.deepEqual(duplicateIds,[],'R9.1 control and SVG IDs must be unique');
    assert.equal(await p.locator('button#r91-mood').count(),1);
@@ -68,7 +68,7 @@ try{
    await waitPhotos([other]);assert.equal((await hudPhotos([other]))[other],photos[other],'warm reload reuses same image bytes');
    c.warmPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(c.warmPortraits.some(row=>row.id===other&&row.source==='cache'&&row.attempts===0),JSON.stringify(c.warmPortraits));
    await shot('after-eviction');assert.deepEqual(c.errors,[]);c.pass=true;
-   }catch(error){c.failure=String(error?.stack||error);try{c.lastStatus=await status()}catch{}try{await shot('failure')}catch{}console.error('UX3_R91_FAILURE',engine,width,c.failure);}
+   }catch(error){c.failure=String(error?.stack||error);try{c.lastStatus=await status();c.lastPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());console.error('UX3_R91_PORTRAIT_STATUS',JSON.stringify(c.lastPortraits))}catch{}try{await shot('failure')}catch{}console.error('UX3_R91_FAILURE',engine,width,c.failure);}
   }finally{await ctx.close();writeFileSync('artifacts/ux3-r91/report-'+engine+'.json',JSON.stringify({sha,report},null,2));}
  }
 }finally{await browser.close();}

@@ -52,6 +52,34 @@ export async function captureCasPortraitCanvas({pc,app,subject,head,yaw,document
  }catch{return null;}
  finally{try{target?.destroy();}catch{}try{color?.destroy();}catch{}}
 }
+/** Editor-only native camera capture. The editor owns exactly one verified
+ * model and one screen camera. Copy the real rendered pixels synchronously
+ * before WebGL can discard them, and always restore the editor camera.
+ * Never use this path on the live game camera. */
+export function captureEditorPortraitCanvas({pc,app,head,yaw,document:doc}){
+ const source=app?.graphicsDevice?.canvas;
+ if(!source?.width||!source?.height||!head||![head.x,head.y,head.z,yaw].every(Number.isFinite))return null;
+ const cameras=(app.root.findComponents('camera')||[]).filter(c=>c.enabled!==false&&c.entity?.enabled!==false&&!c.renderTarget);
+ if(cameras.length!==1)return null;
+ const camera=cameras[0],entity=camera.entity;
+ const position=entity.getPosition().clone(),rotation=entity.getRotation().clone(),projection=camera.projection,orthoHeight=camera.orthoHeight;
+ try{
+  const centre=new pc.Vec3(head.x,head.y+.055,head.z),a=yaw*Math.PI/180;
+  camera.projection=pc.PROJECTION_ORTHOGRAPHIC;
+  camera.orthoHeight=.30*Math.max(1,source.height/source.width);
+  entity.setPosition(centre.x+Math.sin(a)*1.5,centre.y+.04,centre.z+Math.cos(a)*1.5);entity.lookAt(centre);
+  app.render();
+  const result=doc.createElement('canvas');result.width=SIZE;result.height=SIZE;
+  const size=Math.min(source.width,source.height),ctx=result.getContext('2d',{alpha:false});
+  ctx.drawImage(source,(source.width-size)/2,(source.height-size)/2,size,size,0,0,SIZE,SIZE);
+  return result;
+ }catch{return null;}
+ finally{
+  camera.projection=projection;camera.orthoHeight=orthoHeight;
+  entity.setPosition(position);entity.setRotation(rotation);
+  try{app.render()}catch{}
+ }
+}
 /** Exact owner/appearance cache hydration: one flight, at most three failed
  * actual captures per key, no capture while the actor is unsafe/unavailable. */
 export function createActivePortraitHydrator({cache,keyFor,eligible,capture,onReady=()=>{},now=Date.now,retryMs=10000,maxAttempts=3}){

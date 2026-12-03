@@ -73,9 +73,9 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait1'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait2'/);
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait1"'),'direct and importmap cache versions agree');
+ assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait2"'),'direct and importmap cache versions agree');
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
  assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {portraitMeshes,captureCasPortraitCanvas,createActivePortraitHydrator} from '../src/cas-portrait-capture.mjs';
+import {portraitMeshes,captureCasPortraitCanvas,captureEditorPortraitCanvas,createActivePortraitHydrator} from '../src/cas-portrait-capture.mjs';
 
 test('portrait layer uses only enabled exact subject meshes, not disabled stand-ins or other residents',()=>{
  const subject={enabled:true},active={enabled:true,parent:subject},disabled={enabled:false,parent:subject},child={enabled:true,parent:disabled},other={enabled:true};
@@ -41,5 +41,20 @@ test('isolated render pass removes all temporary resources on success and render
   const document={createElement:()=>({getContext:()=>({createImageData:()=>({data:new Uint8ClampedArray(128*128*4)}),putImageData(){}})})};
   const result=await captureCasPortraitCanvas({pc,app,subject,head:{x:1,y:2,z:3},yaw:0,document});
   assert.equal(Boolean(result),!failure);assert.equal(children.length,0);assert.equal(layers.length,0);assert.equal(disposed.length,5);
+ }
+});
+
+test('editor native camera copies actual pixels before restoring position and projection, even on failure',()=>{
+ for(const failure of [false,true]){
+  const original={clone(){return this}},rotation={clone(){return this}},events=[];
+  const entity={enabled:true,getPosition:()=>original,getRotation:()=>rotation,setPosition(...args){events.push(args[0]===original?'restore-position':'portrait-position')},setRotation(r){assert.equal(r,rotation);events.push('restore-rotation')},lookAt(){events.push('look')}};
+  const camera={enabled:true,entity,projection:7,orthoHeight:2};
+  const source={width:200,height:300};
+  const pc={PROJECTION_ORTHOGRAPHIC:1,Vec3:class{constructor(x,y,z){Object.assign(this,{x,y,z})}}};
+  const app={graphicsDevice:{canvas:source},root:{findComponents:()=>[camera]},render(){events.push(camera.projection===1?'portrait-render':'restore-render')}};
+  const doc={createElement:()=>({getContext:()=>({drawImage(s,...args){assert.equal(s,source);assert.deepEqual(args,[0,50,200,200,0,0,128,128]);events.push('copy');if(failure)throw Error('copy failed')}})})};
+  const result=captureEditorPortraitCanvas({pc,app,head:{x:1,y:2,z:3},yaw:0,document:doc});
+  assert.equal(Boolean(result),!failure);assert.equal(camera.projection,7);assert.equal(camera.orthoHeight,2);
+  assert.deepEqual(events,['portrait-position','look','portrait-render','copy','restore-position','restore-rotation','restore-render']);
  }
 });

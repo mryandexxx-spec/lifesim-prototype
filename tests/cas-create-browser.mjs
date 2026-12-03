@@ -13,7 +13,7 @@ try{
  await ctx.addInitScript(({key,seed,tour})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done')},{key:SAVE_KEY,seed,tour:UI_TOUR_STORAGE_KEY});
  await ctx.addInitScript(()=>{window.__casMobWorldAssets=[];window.addEventListener('cas-world-asset-progress',e=>{if(e.detail)window.__casMobWorldAssets.push({...e.detail,at:performance.now()})})});
  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('CAS_PAGE_ERROR',e.message)});page.on('crash',()=>errors.push('crash'));
- page.on('response',r=>{if(r.status()>=400)console.error('CAS_HTTP',r.status(),r.url())});page.on('requestfailed',r=>console.error('CAS_REQUEST',r.url(),r.failure()?.errorText));page.on('console',m=>{if(m.type()==='error')console.error('CAS_CONSOLE',m.text())});
+ page.on('response',r=>{if(r.status()>=400)console.error('CAS_HTTP',r.status(),r.url())});page.on('requestfailed',r=>console.error('CAS_REQUEST',r.url(),r.failure()?.errorText));page.on('console',m=>{if(m.type()==='error'||m.text().includes('CAS_PORTRAIT_EDITOR'))console.error('CAS_CONSOLE',m.text())});
  mkdirSync('artifacts/cas-create',{recursive:true});
  const boot=async url=>{try{await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);assert.deepEqual(errors,[])}catch(e){console.error('CAS_BOOT',url,await page.locator('#loading').innerText().catch(()=>''),errors);await page.screenshot({path:'artifacts/cas-create/'+engine+'-boot-failure.png'}).catch(()=>{});throw e}};
  const registryKey=SAVE_KEY+'.population-v1';

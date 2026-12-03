@@ -182,7 +182,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const f=el('iframe');f.id='cas-real-preview';f.title='Реальный 3D-предпросмотр';
   const token=String(Date.now())+'-'+Math.random().toString(36).slice(2);
   const requestedSex=draft.sex;
-  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=10';
+  f.src='./a5-preview/editor.html?cas-session='+encodeURIComponent(token)+'&sex='+encodeURIComponent(requestedSex)+'&rev=11';
   f.style.cssText='width:100%;height:100%;border:0;background:#283744';
   previewFrame=f;const session={frame:f,controller:new AbortController(),failure:null};previewSession=session;delete dialog.dataset.previewReleased;
   const live=()=>previewSession===session&&!session.controller.signal.aborted&&dialog.open&&step==='appearance';
@@ -281,11 +281,12 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    if(dest==='identity'){discardPreview(session);busy=false;set(dest);return;}
    const leavingDraft=draft;lock(true);message('Завершаем предпросмотр…');
    // Reuse the already loaded genuine preview, no second model download.
-   try{checked(await phase('portrait-pose',3000,()=>lab.previewSample(0)));
+   try{
     const appearance=JSON.stringify(canonical(leavingDraft.appearance));
     const source=await phase('portrait-capture',5000,()=>f.contentWindow?.captureRegistryFrame?.());
     const url=captureRegistryCanvas(doc,source);if(url&&live()&&draft===leavingDraft&&appearance===JSON.stringify(canonical(leavingDraft.appearance))){leavingDraft.portrait=url;leavingDraft.portraitAppearance=appearance;}
-   }catch{}
+   else if(live())console.warn('CAS_PORTRAIT_EDITOR rejected-frame');
+    }catch(e){if(live())console.warn('CAS_PORTRAIT_EDITOR',String(e));}
    try{await releasePreview(session)}catch(e){console.error('A5_PREVIEW_RELEASE',e)}
    // Do not advance a newer draft if the player closed/backed out mid-release.
    if(dialog.open&&draft===leavingDraft&&step==='appearance'&&!previewSession){busy=false;set(dest)}
@@ -425,7 +426,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
        const recipe=visual.appearance,base=recipe?.base??recipe;
        if(!base||!['male','female'].includes(base.sex))throw Error('appearance unavailable');
        const frame=el('iframe');frame.title='3D-портрет';frame.style.cssText='width:100%;height:220px;border:0';
-       frame.src='./a5-preview/editor.html?cas-session=portrait-'+Date.now()+'&sex='+encodeURIComponent(base.sex)+'&rev=10';
+       frame.src='./a5-preview/editor.html?cas-session=portrait-'+Date.now()+'&sex='+encodeURIComponent(base.sex)+'&rev=11';
        session={frame,controller:new AbortController(),failure:null};previewSession=session;
        panel.append(frame);
        const lab=await bounded(session,'portrait-ready',60000,()=>waitReady(session));
