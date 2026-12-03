@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage only the exact, attributed sofa.classic A2 runtime release.
+"""Stage only exact, rights-qualified sofa.classic A2 and chair.cross B1 runtime releases.
 No private repository access, archive extraction, or credentials.
 """
 import argparse, hashlib, io, json, pathlib, stat, urllib.request, zipfile
@@ -18,26 +18,31 @@ FILES={
 def digest(b):return hashlib.sha256(b).hexdigest()
 def verify_file(data,expected):
     return len(data)==expected['bytes'] and digest(data)==expected['sha256']
-def stage(archive=None):
-    if any((DEST/p).is_symlink() for p in FILES):raise RuntimeError('Unexpected sofa release symlink')
-    if archive is None and all((DEST/p).is_file() and verify_file((DEST/p).read_bytes(),e) for p,e in FILES.items()):
-        print('SOFA_A2_RELEASE PASS existing exact bytes',flush=True);return
+CHAIR_URL="https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/furniture-chair-b1-v1/lifesim-chair-b1-v1.zip"
+CHAIR_ARCHIVE_SHA='642d3fe7438a51071fce378ebb98927b596fe1d404c0687dec546e4b639faf1a'
+CHAIR_ARCHIVE_BYTES=479617
+CHAIR_MANIFEST_SHA='51f8877d8653d4a71947aa34f037cacc74f26c003e9ab8e9c7eab8d971954122'
+CHAIR_FILES={"chair.cross.b1-eaf8d0a9.glb":{"bytes":490752,"sha256":"eaf8d0a9ea03719d71ff57a4cb5288ff2cc6bd859ea9591cd66c64b6f21647ac"},"thumbnails/chair.cross.b1-eaf8d0a9.png":{"bytes":21874,"sha256":"e93e9415e1dee575f3330332abaaa540e933658791b6fe1e2040d8552f84a64a"},"chair.cross.b1-eaf8d0a9.NOTICE.txt":{"bytes":413,"sha256":"cabb4408268fe4e55bcc6b8d8da1cf729e384318d8c3094e3c4214a585a7404b"}}
+def stage(archive=None,*,sku='sofa.classic',url=URL,archive_sha=ARCHIVE_SHA,archive_bytes=ARCHIVE_BYTES,manifest_sha=MANIFEST_SHA,files=FILES):
+    if any((DEST/p).is_symlink() for p in files):raise RuntimeError('Unexpected furniture release symlink')
+    if archive is None and all((DEST/p).is_file() and verify_file((DEST/p).read_bytes(),e) for p,e in files.items()):
+        print(sku+' RELEASE PASS existing exact bytes',flush=True);return
     if archive is None:
-        with urllib.request.urlopen(URL,timeout=40) as response:
-            archive=response.read(ARCHIVE_BYTES+1)
-    if len(archive)!=ARCHIVE_BYTES or digest(archive)!=ARCHIVE_SHA:
-        raise RuntimeError('Wrong sofa release archive length/hash')
+        with urllib.request.urlopen(url,timeout=40) as response:
+            archive=response.read(archive_bytes+1)
+    if len(archive)!=archive_bytes or digest(archive)!=archive_sha:
+        raise RuntimeError('Wrong furniture release archive length/hash')
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         names=z.namelist()
-        if len(names)!=len(set(names)) or set(names)!=set(FILES)|{'RELEASE-MANIFEST.json'}:
-            raise RuntimeError('Unexpected sofa release entries')
+        if len(names)!=len(set(names)) or set(names)!=set(files)|{'RELEASE-MANIFEST.json'}:
+            raise RuntimeError('Unexpected furniture release entries')
         if any(i.is_dir() or stat.S_ISLNK(i.external_attr>>16) for i in z.infolist()):
             raise RuntimeError('Unexpected archive member type')
         m=z.read('RELEASE-MANIFEST.json')
-        if digest(m)!=MANIFEST_SHA or json.loads(m)!={'version':1,'sku':'sofa.classic','files':FILES}:
-            raise RuntimeError('Wrong sofa release manifest')
+        if digest(m)!=manifest_sha or json.loads(m)!={'version':1,'sku':sku,'files':files}:
+            raise RuntimeError('Wrong furniture release manifest')
         payload={}
-        for p,e in FILES.items():
+        for p,e in files.items():
             if z.getinfo(p).file_size!=e['bytes']:raise RuntimeError('Wrong member length '+p)
             b=z.read(p)
             if not verify_file(b,e):raise RuntimeError('Wrong member hash '+p)
@@ -50,9 +55,11 @@ def stage(archive=None):
     for p,b in payload.items():
         dest=DEST/p;dest.parent.mkdir(parents=True,exist_ok=True)
         if not dest.exists():dest.write_bytes(b)
-    print('SOFA_A2_RELEASE PASS '+ARCHIVE_SHA,flush=True)
+    print(sku+' RELEASE PASS '+archive_sha,flush=True)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--archive',type=pathlib.Path)
     args=parser.parse_args()
     stage(args.archive.read_bytes() if args.archive else None)
+    if args.archive is None:
+        stage(sku='chair.cross',url=CHAIR_URL,archive_sha=CHAIR_ARCHIVE_SHA,archive_bytes=CHAIR_ARCHIVE_BYTES,manifest_sha=CHAIR_MANIFEST_SHA,files=CHAIR_FILES)

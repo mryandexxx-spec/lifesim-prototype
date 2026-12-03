@@ -504,6 +504,7 @@ jobs:
           cp assets/furniture/meshy-room-v3/*.glb site/assets/furniture/meshy-room-v3/
           cp assets/furniture/meshy-room-v3/manifest.json site/assets/furniture/meshy-room-v3/
           cp assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.NOTICE.txt site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/chair.cross.b1-eaf8d0a9.NOTICE.txt site/assets/furniture/meshy-room-v3/
           cp assets/furniture/meshy-room-v3/thumbnails/*.png site/assets/furniture/meshy-room-v3/thumbnails/
           mkdir -p site/assets/furniture/of-r2/thumbnails
           cp assets/furniture/of-r2/*.glb site/assets/furniture/of-r2/

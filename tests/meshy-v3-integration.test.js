@@ -244,3 +244,15 @@ test('A2 actual SKU preserves purchase, storage, rotation, v1 reload and both le
   assert.deepEqual(itemOf(r),item);
  }
 });
+
+
+test('B1 chair exact native asset, notice, SKU and old rollback',()=>{
+ const sku='chair.cross',spec=meshyFurnitureSpec(sku),fit=meshyFurnitureFit(sku);
+ assert.equal(spec.authoredSpace,'instance-local');assert.equal(spec.assetFile,'chair.cross.b1-eaf8d0a9.glb');
+ assert.deepEqual(fit.scale,{x:1,y:1,z:1});assert.deepEqual(fit.offset,{x:0,y:0,z:0});
+ assert.equal(fit.rotationY,0);assert.equal(fit.rotationX,0);assert.equal(FURNITURE_PRODUCT_BY_ID[sku].price,125);
+ assert.equal(hash(readFileSync('assets/furniture/meshy-room-v3/chair.cross.glb')),'e45f2ade1f0a17479239d5bc11cb44b3eae76561050ef787265de1b81c7966c1');
+ const notice=readFileSync('assets/furniture/meshy-room-v3/'+spec.noticeFile);
+ assert.equal(hash(notice),spec.noticeSha256);assert.match(notice.toString(),/Kuutti Siitonen/);assert.match(notice.toString(),/CC0/);
+ assert.ok(readFileSync('index.html','utf8').includes(spec.noticeFile));assert.ok(readFileSync('sw.js','utf8').includes(spec.assetFile));
+});

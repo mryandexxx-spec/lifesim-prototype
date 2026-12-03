@@ -148,3 +148,15 @@ test('A2 actual four meshes meet all three support and shin clearance envelopes'
   for(const dx of [-.22,0,.22])for(const z of [-.48,-.58,-.72,-.85])assert.equal(top(x0+dx,z),-Infinity);
  }
 });
+
+
+test('B1 actual chair triangles support occupied patch and clear lower front leg volume',()=>{
+ const {positions,indices,doc}=geometry('chair.cross');assert.equal(indices.length/3,712);assert.equal(positions.length,1000);
+ assert.equal(doc.meshes.length,1);assert.equal(doc.materials.length,1);
+ assert.ok(doc.nodes.every(n=>!n.matrix&&!n.translation&&!n.rotation&&!n.scale));
+ assert.deepEqual(meshyFurnitureFit('chair.cross').scale,{x:1,y:1,z:1});
+ const tris=[];for(let i=0;i<indices.length;i+=3)tris.push(indices.slice(i,i+3).map(j=>positions[j]));
+ function top(x,z){let y=-Infinity;for(const [a,b,c] of tris){const dx=b[0]-a[0],dz=b[2]-a[2],ex=c[0]-a[0],ez=c[2]-a[2],det=dx*ez-dz*ex;if(Math.abs(det)<1e-10)continue;const u=((x-a[0])*ez-(z-a[2])*ex)/det,v=(dx*(z-a[2])-dz*(x-a[0]))/det;if(u< -1e-7||v< -1e-7||u+v>1.0000001)continue;y=Math.max(y,a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]));}return y;}
+ for(let i=0;i<=170;i++)for(let j=0;j<=150;j++){const x=-.17+i*.002,z=-.07+j*.002,y=top(x,z);assert.ok(Math.abs(y-.615)<=.005,JSON.stringify({x,z,y}));}
+ for(const t of tris){const overlap=[[0,-.22,.22],[1,.08,.47],[2,-.75,-.28]].every(([i,lo,hi])=>Math.max(...t.map(v=>v[i]))>=lo&&Math.min(...t.map(v=>v[i]))<=hi);assert.equal(overlap,false,'front shin triangle AABB');}
+});

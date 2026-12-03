@@ -121,22 +121,21 @@
     },
     {
       "sku": "chair.cross",
-      "glb": "chair.cross.glb",
-      "bytes": 484216,
-      "sha256": "e45f2ade1f0a17479239d5bc11cb44b3eae76561050ef787265de1b81c7966c1",
-      "source_bytes": 2972564,
-      "saved_percent": 83.71,
-      "triangles": 4212,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 2784104,
-          "new_bytes": 295693,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "chair.cross.b1-eaf8d0a9.glb",
+      "bytes": 490752,
+      "sha256": "eaf8d0a9ea03719d71ff57a4cb5288ff2cc6bd859ea9591cd66c64b6f21647ac",
+      "source_bytes": 461619,
+      "triangles": 712,
+      "status": "native-space-b1-integration-candidate",
+      "source": "Painted Wooden Chair 01 by Kuutti Siitonen / Poly Haven",
+      "license": "CC0-1.0",
+      "replaces_sha256": "e45f2ade1f0a17479239d5bc11cb44b3eae76561050ef787265de1b81c7966c1",
+      "thumbnail": "chair.cross.b1-eaf8d0a9.png",
+      "thumbnail_sha256": "e93e9415e1dee575f3330332abaaa540e933658791b6fe1e2040d8552f84a64a",
+      "notice": "chair.cross.b1-eaf8d0a9.NOTICE.txt",
+      "notice_sha256": "cabb4408268fe4e55bcc6b8d8da1cf729e384318d8c3094e3c4214a585a7404b",
+      "release": "furniture-chair-b1-v1",
+      "release_archive_sha256": "642d3fe7438a51071fce378ebb98927b596fe1d404c0687dec546e4b639faf1a"
     },
     {
       "sku": "stove.copper",
