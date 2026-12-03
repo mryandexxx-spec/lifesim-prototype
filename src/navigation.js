@@ -100,7 +100,7 @@ const indexOf = (ix, iz) => iz*GRID.nx + ix;
 const node = idx => gridPoint(idx % GRID.nx, Math.floor(idx/GRID.nx));
 const gridWalkable = new Uint8Array(GRID.nx*GRID.nz);
 for (let z=0; z<GRID.nz; z++) for (let x=0; x<GRID.nx; x++) {
-  const p=gridPoint(x,z); gridWalkable[indexOf(x,z)] = isWalkable(p.x,p.z) ? 1 : 0;
+  const p=gridPoint(x,z); gridWalkable[indexOf(x,z)] = canWalk(p.x,p.z,FURNITURE) ? 1 : 0;
 }
 const DELTAS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
 function gridFor(layout){
