@@ -28,16 +28,20 @@ async function boot(activation=false){
 }
 async function arm(p,selector,fault){
  await p.evaluate(({selector,fault,bound})=>{
-  const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);
+  const listener=e=>{if(selector&&!e.target.closest?.(selector))return;if(selector)document.removeEventListener('click',listener,true);
    const get=Storage.prototype.getItem,set=Storage.prototype.setItem,report={reads:0,writes:0,ms:0};let attempted=false,start=performance.now();
    Storage.prototype.getItem=function(k){if(k===bound){report.reads++;if(attempted&&fault==='denied')throw Error('test readback denied');}return get.call(this,k);};
    Storage.prototype.setItem=function(k,v){if(k!==bound)return set.call(this,k,v);report.writes++;attempted=true;if(fault==='quota')throw new DOMException('test quota','QuotaExceededError');if(fault==='noop')return;set.call(this,k,v);if(fault==='after-throw')throw Error('test post-write wrapper');};
    window.__boundEnd=()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;report.ms=performance.now()-start;delete window.__boundEnd;return report;};
-  };document.addEventListener('click',listener,true);
+  };if(selector)document.addEventListener('click',listener,true);else listener(null);
  },{selector,fault,bound});
 }
 const finish=p=>p.evaluate(()=>window.__boundEnd());
-async function warning(p){const l=p.locator('#save-uncertainty');assert.ok(await l.isVisible());assert.match(await l.innerText(),/Запись заблокирована.*Перезагрузите/s);}
+async function warning(p){const l=p.locator('#save-uncertainty');assert.ok(await l.isVisible());assert.match(await l.innerText(),/Запись заблокирована.*Перезагрузите/s);assert.equal(await p.locator('dialog:modal').count(),0,'global warning is not behind a native dialog');}
+async function inlineWarning(p){
+ const l=p.locator('#cas-create-dialog:modal .save-uncertainty-inline');assert.equal(await l.count(),1);assert.ok(await l.isVisible());assert.match(await l.innerText(),/Запись заблокирована.*Перезагрузите/s);
+ assert.ok(await l.evaluate(n=>{const a=n.getBoundingClientRect(),d=n.closest('dialog').getBoundingClientRect();return a.width>0&&a.height>0&&a.top>=d.top&&a.bottom<=d.bottom&&a.left>=d.left&&a.right<=d.right;}),'inline alert lies within top-layer dialog');
+}
 async function fenced(p){
  const s=await status(p);assert.ok(s.boundWriteUncertain&&s.locked&&!s.adopted);if(s.sessionLocked!==null)assert.equal(s.sessionLocked,true);
  assert.deepEqual(await p.evaluate(()=>__LifeSimWorldReadQA.read()),{ok:false,reason:'read-session-not-adopted'});await warning(p);
@@ -56,11 +60,28 @@ try{
    assert.equal(fail.writes,1);assert.deepEqual(await bytes(p),before);assert.equal((await status(p)).locked,false);assert.equal(await p.locator('#save-uncertainty').isVisible(),false);
    await menu(p);await arm(p,'#save-btn','none');await tap(p,'#save-btn');const retry=await finish(p);assert.equal(retry.writes,1);assert.notEqual((await bytes(p))[1],before[1]);assert.equal((await status(p)).locked,false);console.log('WORLD_BOUND_RETRY',JSON.stringify({fail,retry}));
  }finally{await c.close();}}
- for(const scenario of ['after-throw','denied','noop','backup','reset','activation']){
+ for(const scenario of ['after-throw','denied','noop','backup','reset','activation','cas-entry','cas-open','backup-open']){
   const activation=scenario==='activation',{c,p}=await boot(activation);try{
    if(scenario==='reset')await tap(p,'#pick-mira');
    const before=await bytes(p);let report;
-   if(scenario==='backup'){
+   if(['cas-entry','backup-open'].includes(scenario)){
+    await arm(p,'#pick-mira','quota');await tap(p,'#pick-mira');assert.equal((await finish(p)).writes,1);
+    assert.deepEqual(await bytes(p),before);assert.equal((await status(p)).locked,false);
+   }
+   if(scenario==='cas-entry'){
+    await menu(p);await arm(p,'#menu-cas-create-btn','after-throw');await tap(p,'#menu-cas-create-btn');report=await finish(p);
+    assert.equal(await p.locator('#cas-create-dialog[open]').count(),0);await warning(p);
+   }else if(scenario==='cas-open'){
+    await menu(p);await tap(p,'#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
+    await tap(p,'#cas-profile-mira');await arm(p,'#cas-evict-mira','after-throw');await tap(p,'#cas-evict-mira');report=await finish(p);
+    assert.equal((await status(p)).locked,true);await inlineWarning(p);
+    await p.waitForTimeout(2800);await inlineWarning(p);
+    await tap(p,'#cas-create-dialog button[aria-label="Закрыть редактор"]');await p.locator('#cas-create-dialog[open]').waitFor({state:'hidden'});await warning(p);
+   }else if(scenario==='backup-open'){
+    const shifted=JSON.parse(raw);shifted.minutes+=60;const next=loadHousehold(shifted);await menu(p);await p.locator('#backup-file').setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(next))});await p.locator('#backup-review[open]').waitFor();
+    await arm(p,null,'after-throw');await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));report=await finish(p);
+    assert.equal(await p.locator('#backup-review[open]').count(),0);await warning(p);
+   }else if(scenario==='backup'){
     const shifted=JSON.parse(raw);shifted.minutes+=60;const next=loadHousehold(shifted);await menu(p);await p.locator('#backup-file').setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(next))});await p.locator('#backup-review[open]').waitFor();await arm(p,'#backup-apply','after-throw');await tap(p,'#backup-apply');report=await finish(p);
    }else if(scenario==='reset'){
     await menu(p);await arm(p,'#reset-btn','after-throw');await tap(p,'#reset-btn');report=await finish(p);assert.equal((await status(p)).selected,'mira');
@@ -75,11 +96,13 @@ try{
    const expected=openIndependentStorageSession(makeStorage(...saved),key,bound);assert.equal(expected.status,'ready',expected.reason);assert.equal(expected.initial,false);
    if(scenario==='backup')assert.equal(expected.root.minutes,540);
    if(scenario==='reset'||scenario==='noop')assert.equal(expected.root.selectedSim,'alex');
-   if(['after-throw','denied'].includes(scenario))assert.equal(expected.root.selectedSim,'mira');
+   if(['after-throw','denied','cas-entry','backup-open'].includes(scenario))assert.equal(expected.root.selectedSim,'mira');
+   if(scenario==='cas-open')assert.equal(expected.root.linksByResident.mira.dwellingId,null);
    await p.reload({waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});
    assert.deepEqual(await p.evaluate(()=>window.__boundAtBoot),saved);const s=await status(p),root=await p.evaluate(()=>JSON.parse(__LifeSimWorldReadQA.rootBytes()));
    assert.equal(s.boundWriteUncertain,false);assert.equal(s.locked,false);assert.equal(s.adopted,true);assert.equal(s.selected,expected.root.selectedSim);
    if(activation)assert.ok(root.minutes>=expected.root.minutes);else assert.equal(root.minutes,expected.root.minutes);
+   if(scenario==='cas-open')assert.equal(root.linksByResident.mira.dwellingId,null);
    assert.equal(root.shop.credits,expected.root.shop.credits);assert.equal((await bytes(p))[0],saved[0]);assert.equal(await p.locator('#save-uncertainty').isVisible(),false);
    console.log('WORLD_BOUND_FENCE',JSON.stringify({scenario,report,sourceBytes:Buffer.byteLength(saved[0]),boundBytes:Buffer.byteLength(saved[1]),bootExact:true,minutes:root.minutes,selected:s.selected}));
   }finally{await c.close();}

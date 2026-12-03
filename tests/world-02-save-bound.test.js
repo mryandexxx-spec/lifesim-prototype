@@ -4,13 +4,26 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy,selectResident} from '..
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {createPopulationDirectory} from '../src/population-directory.js';
+import {outdoorCellAt} from '../src/lot-surface.js';
+import {previewPoolTiles,commitPoolPreview} from '../src/pool-editor.js';
 const sourceKey='v1',key='bound',ok=r=>{assert.equal(r?.ok,true,r?.reason);return r;};
 const draft={identity:{firstName:'Проверка',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
-function setup(initial=false){
+function setup(initial=false,rich=false){
  const r=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(r,false);
+ if(rich)r.shop.credits=20000;
  const source=JSON.stringify(r),map=new Map([[sourceKey,source]]);
- let fault='none',writes=0,attempted=false;
- const storage={getItem(k){if(attempted&&fault==='denied'&&k===key)throw Error('readback denied');return map.get(k)??null;},setItem(k,v){
+ let fault='none',writes=0,attempted=false,keyReads=0,afterWriteReads=0;
+ const storage={getItem(k){
+  if(k===key){
+   keyReads++;
+   if(attempted){
+    afterWriteReads++;
+    if(fault==='denied'||fault==='final-denied'&&afterWriteReads===2)throw Error('readback denied');
+   }
+   if(fault==='no-write-final-denied'&&keyReads===4)throw Error('final readback denied without a write');
+  }
+  return map.get(k)??null;
+ },setItem(k,v){
   assert.equal(k,key);writes++;attempted=true;
   if(fault==='quota')throw Object.assign(Error('quota'),{name:'QuotaExceededError'});
   if(fault==='noop')return;
@@ -20,7 +33,7 @@ function setup(initial=false){
  }};
  const s=openIndependentStorageSession(storage,sourceKey,key,{allowPortableBackup:true});assert.equal(s.status,'ready',s.reason);
  if(!initial)ok(s.write());
- return {s,map,storage,source,arm(f){fault=f;attempted=false;writes=0;},writes:()=>writes};
+ return {s,map,storage,source,arm(f){fault=f;attempted=false;writes=0;keyReads=0;afterWriteReads=0;},writes:()=>writes,afterWriteReads:()=>afterWriteReads,keyReads:()=>keyReads};
 }
 function assertFenced(f,oldRoot,oldBytes,expectedSource=f.source){
  const {s,map}=f;
@@ -85,4 +98,35 @@ test('candidate-first native profile, residence, reset, restore share exact oute
 test('unchanged no-write and preflight failure do not fabricate uncertainty',()=>{
  const f=setup();f.arm('none');ok(f.s.write());assert.equal(f.writes(),0);assert.equal(f.s.uncertain,false);
  f.map.set(sourceKey,f.source+' ');assert.equal(f.s.write().reason,'stale-bound-save');assert.equal(f.s.locked,true);assert.equal(f.s.uncertain,false);assert.equal(f.writes(),0);
+});
+
+function sharedPoolCandidate(root){
+ const proposal=ok(previewPoolTiles(root,{operation:'paint',cells:[outdoorCellAt(18.25,8.25)]}));
+ const next=ok(commitPoolPreview(root,proposal)).root;
+ assert.equal(next.shop.credits,root.shop.credits-617);
+ assert.equal(next.world.outdoors.pools.length,1);
+ assert.equal(next.financialHistory.entries.at(-1).delta,-617);
+ return next;
+}
+test('real detached pool edit reaches outer storage; ambiguity cannot adopt the world, wallet or receipt',()=>{
+ const control=setup(false,true),valid=sharedPoolCandidate(control.s.root);
+ control.arm('none');ok(control.s.writeSharedEdit(control.s.root,valid));assert.equal(control.writes(),1);
+ assert.deepEqual(control.s.root.world,valid.world);assert.deepEqual(control.s.root.financialHistory,valid.financialHistory);
+ for(const fault of ['after-throw','final-denied']){
+  const f=setup(false,true),old=f.s.root,before=JSON.stringify(old),previous=f.map.get(key);
+  const next=sharedPoolCandidate(old);f.arm(fault);
+  const r=f.s.writeSharedEdit(old,next);assert.equal(r.reason,'uncertain-write',fault);
+  if(fault==='final-denied')assert.equal(f.afterWriteReads(),2,'successful inner readback then failed outer accept');
+  assert.notEqual(f.map.get(key),previous);assertFenced(f,old,before);
+  const reopened=openIndependentStorageSession(f.storage,sourceKey,key);assert.equal(reopened.status,'ready',reopened.reason);
+  assert.deepEqual(reopened.root.world,next.world);assert.deepEqual(reopened.root.shop,next.shop);
+  assert.deepEqual(reopened.root.financialHistory,next.financialHistory);
+ }
+});
+test('failed final outer accept with no set attempt is an ordinary sticky stale lock',()=>{
+ const f=setup(),before=JSON.stringify(f.s.root),previous=f.map.get(key);
+ f.arm('no-write-final-denied');const result=f.s.write();
+ assert.equal(result.reason,'bound-readback');assert.equal(f.keyReads(),4);assert.equal(f.writes(),0);
+ assert.equal(f.s.locked,true);assert.equal(f.s.uncertain,false);assert.equal(JSON.stringify(f.s.root),before);
+ f.arm('none');assert.equal(f.s.write().ok,false);assert.equal(f.writes(),0);assert.equal(f.map.get(key),previous);
 });

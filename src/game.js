@@ -42,7 +42,7 @@ import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2b-r3';
 import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait3';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
@@ -548,6 +548,9 @@ function fenceUncertainBoundWrite(){
  if(boundWriteUncertain)return;
  boundWriteUncertain=true;
  if(mobR4QA)lockIndependentStorage();else markOwnerStorageLocked();
+ // The backup preview is a native top-layer modal; retire its pending
+ // candidate even when uncertainty came from a separate autosave.
+ if($('backup-review')?.open)closeBackup();
  showSaveUncertainty();
 }
 function showSaveUncertainty(){
