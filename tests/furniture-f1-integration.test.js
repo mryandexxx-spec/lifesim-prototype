@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {purchasedSeatSurface,CAS_CHAIR_CONTACT_FORWARD} from '../src/seat-furniture.js';
+import {seatGroundedAnkleTargets} from '../src/interaction-anchors.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const game=read('../src/game.js');
 const homeMenu=read('../src/qsk-11-home-menu.js');
@@ -27,7 +29,7 @@ test('F1/F2 mobile UI has real mode enter/exit, 3D picking and accessible shop c
 });
 test('F1 edit mode freezes sim without overwriting persisted manual pause or queuing actions',()=>{
   assert.match(game,/let furnishMode=false/);
-  assert.match(game,/const active=!v1WriteUncertain&&\(!mobR4QA\|\|bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending\)&&!game\.paused&&!casCreation\?\.isOpen\(\)&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision\(game\)/);
+  assert.match(game,/const active=saveWriteLease&&bootReadyToSave&&!restoreReloadPending&&!v1WriteUncertain&&\(!mobR4QA\|\|!saveStorageLocked\)&&!game\.paused&&!casCreation\?\.isOpen\(\)&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision\(game\)/);
   assert.match(game,/if\(dialogueNeedsDecision\(game\)\)\{\s*toast\('Сначала выбери ответ/);
   assert.match(game,/editSession=createFurnitureEditor\(game\.world\.furniture,game\.shop\)/);
   assert.match(game,/game.world.furniture=result.world/);
@@ -57,4 +59,25 @@ test('F1 static deploy includes module and retains critical needs/assets',()=>{
   assert.match(household,/root\.world=\{furniture:migrateWindowMounts\(restoredConstruction,restoreFurnitureWorld\(raw\.world\?\.furniture\)\)/);
   assert.match(household,/construction:restoredConstruction/);
   assert.ok(read('../src/toilet-interaction.js').includes('TOILET_LAYOUT'));
+});
+
+test('B1 chair CAS depth preserves edge, approach and legacy targets at every rotation',()=>{
+  assert.equal(CAS_CHAIR_CONTACT_FORWARD,.28);
+  for(const yaw of [0,90,180,270]){
+    const item={instanceId:'shop-chair-test',itemDefinitionId:'chair.cross',prefabId:'chair',location:'home',x:8,z:2,yaw};
+    const world={instances:[item]},before=JSON.stringify(world);
+    const legacy=purchasedSeatSurface(world,item.instanceId),cas=purchasedSeatSurface(world,item.instanceId,{casContact:true});
+    assert.ok(legacy&&cas);assert.equal(cas.contact.y,legacy.contact.y);
+    assert.deepEqual(cas.front,legacy.front);assert.deepEqual(cas.approach,legacy.approach);
+    assert.equal(cas.yaw,legacy.yaw);assert.equal(cas.floorY,legacy.floorY);
+    const a=legacy.yaw*Math.PI/180,dx=cas.contact.x-legacy.contact.x,dz=cas.contact.z-legacy.contact.z;
+    assert.ok(Math.abs(dx-Math.sin(a)*.28)<1e-9);assert.ok(Math.abs(dz-Math.cos(a)*.28)<1e-9);
+    assert.ok(Math.abs((cas.front.x-cas.contact.x)*Math.sin(a)+(cas.front.z-cas.contact.z)*Math.cos(a)-.205)<1e-9);
+    assert.deepEqual(seatGroundedAnkleTargets({seat:cas,scale:1}),seatGroundedAnkleTargets({seat:legacy,scale:1}));
+    assert.equal(JSON.stringify(world),before);
+    const other={instances:[{...item,itemDefinitionId:'other-chair'}]};assert.deepEqual(purchasedSeatSurface(other,item.instanceId,{casContact:true}),purchasedSeatSurface(other,item.instanceId));
+    const arm={instances:[{...item,itemDefinitionId:'armchair',prefabId:'armchair'}]};assert.deepEqual(purchasedSeatSurface(arm,item.instanceId,{casContact:true}),purchasedSeatSurface(arm,item.instanceId));
+    assert.ok(Object.isFrozen(cas)&&Object.isFrozen(cas.contact));
+  }
+  assert.match(game,/makeSofaSeat\(target,null,\{casContact:true\}\)/);
 });

@@ -55,7 +55,7 @@ jobs:
           if-no-files-found: warn
   save-p2b-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'fix/world-02-save-p2b' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'fix/world-02-save-p2b' || github.head_ref == 'fix/world-02-save-p2c') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -95,11 +95,13 @@ jobs:
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/world-read-http.log 2>&1 &
           sleep 2
           node tests/world-02-save-bound-browser.mjs
+          if [[ "$SAVE_LEASE_PROBE" == "true" ]]; then node tests/world-02-save-lease-browser.mjs; fi
         env:
+          SAVE_LEASE_PROBE: ${{ github.head_ref == 'fix/world-02-save-p2c' }}
           WORLD_BOUND_SHA: ${{ github.sha }}
   save-p2a-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'fix/world-02-save-p2a' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'fix/world-02-save-p2a' || github.head_ref == 'fix/world-02-save-p2c') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
