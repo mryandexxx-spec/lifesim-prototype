@@ -97,6 +97,78 @@ jobs:
           node tests/world-02-owner-live-browser.mjs
         env:
           WORLD_READ_SHA: ${{ github.sha }}
+  ux3-phone-matched:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'diagnostic/ux3-phone-r8-lifecycle' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      BASE: 0623f53a332fea3f42a86a2ca4453dd198c84357
+      PHONE: 2121cb0a37f35cdf451fd9a892d574ab1a65777a
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, chromium]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble two matched pinned native versions
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE" "$PHONE"
+          test "$(git rev-parse "$BASE^{commit}")" = "$BASE"
+          test "$(git rev-parse "$PHONE^{commit}")" = "$PHONE"
+          test "$(git diff --name-only "$BASE" HEAD | sort | tr '\n' ' ')" = '.github/workflows/ci-targeted.yml tests/ux3-phone-lifecycle-browser.mjs '
+          test "$(git diff --name-only "$BASE" "$PHONE" -- src/ index.html styles.css | sort | tr '\n' ' ')" = 'index.html src/career-phone-ui.js src/finance-phone-ui.js src/phone-device-ui.js styles.css '
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          node tests/mob-r4-browser-seed.mjs seed.json
+          python3 scripts/cas-pages-layout.py --qa site
+          cp -a site site-candidate
+          for f in index.html styles.css src/career-phone-ui.js src/finance-phone-ui.js src/phone-device-ui.js; do
+            git show "$PHONE:$f" > "site-candidate/$f"
+            test "$(git hash-object "site-candidate/$f")" = "$(git rev-parse "$PHONE:$f")"
+            if git cat-file -e "$BASE:$f" 2>/dev/null; then
+              test "$(git hash-object "site/$f")" = "$(git rev-parse "$BASE:$f")"
+            fi
+          done
+          python3 scripts/cas-pages-layout.py --verify site-candidate
+      - name: Matched phone resource lifecycle and frames
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/phone-base-http.log 2>&1 &
+          python3 -m http.server 8766 --directory site-candidate --bind 127.0.0.1 >/tmp/phone-candidate-http.log 2>&1 &
+          sleep 2
+          xvfb-run -a node tests/ux3-phone-lifecycle-browser.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ux3-phone-matched-${{ matrix.engine }}
+          path: artifacts/ux3-phone-lifecycle/
+          retention-days: 3
+          if-no-files-found: warn
   ux3-r91-candidate:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch') && github.event.pull_request.head.repo.full_name == github.repository }}
