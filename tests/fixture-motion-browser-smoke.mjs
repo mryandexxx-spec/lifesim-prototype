@@ -11,6 +11,8 @@ import {beginPoolSwim,arrivePoolApproach} from '../src/pool-swim-runtime.js';
 
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 import {furnitureActionApproach} from '../src/furniture-catalog.js';
+import {findPath} from '../src/navigation.js';
+import {enqueueAction} from '../src/action-queue.js';
 import {arriveReadingJourney} from '../src/reading-journey.js';
 import {chooseMusicListeningSpot} from '../src/music-listening.js';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,
@@ -30,7 +32,7 @@ function buy(root,sku){
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
   args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const errors=[];
-async function scene(root,check){
+async function scene(root,check,{startPaused=false}={}){
   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   try{
     await ctx.addInitScript(({root,key,tour})=>{
@@ -38,7 +40,7 @@ async function scene(root,check){
     },{root,key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY});
     const page=await ctx.newPage();
     page.on('pageerror',e=>errors.push(e.message));
-    await page.goto('http://127.0.0.1:8765/?furniture=qa',{waitUntil:'domcontentloaded'});
+    await page.goto('http://127.0.0.1:8765/?furniture=qa'+(startPaused?'&garden-start-paused=1':''),{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>window.__LifeSimMeshyFurnitureStats?.().attached>=8);
     await page.evaluate(async()=>{window.sceneRoot=(await import('playcanvas')).Application.getApplication().root;});
     await check(page);
@@ -118,6 +120,74 @@ try{
     await page.waitForFunction(()=>!sceneRoot.findByName('Meshy Alex reading book')
       .findByName('turning leaf').enabled);
   });
+  // B1.1: real legacy actors execute their native queue in the actual game
+  // loop. No forced arrival, camera override or manual animation dispatch.
+  for(const actorId of ['alex','mira']){
+    const root=home(),sku='sofa.classic';
+    const opts={residents:[root.position,root.otherSim.position],
+      construction:root.world.construction,outdoors:root.world.outdoors};
+    const preferred=findMarketPlacement(root.world.furniture,root.shop,sku,opts);
+    const positions=[[0,-2.1],[11,2],...(preferred?[[preferred.x,preferred.z]]:[]),
+      [-2,0],[0,2.1],[2.5,-2.5],[8.4,-2.3],[10.5,0],[10.5,-2.3],
+      [12.2,-2.3],[6.4,0],[8.4,0],[12.2,0],[6.4,2.3],[8.4,2.3],
+      [10.5,2.3],[12.2,2.3],[-.7,-2],[3.2,2.95],[3.4,-1.4],[2.8,-1.5],[0,1.5],[2.5,3.5]];
+    let chosen=null;
+    outer:for(const [x,z] of positions)for(const yaw of [180,90,270]){
+      const p=buyMarketItem(root.world.furniture,root.shop,sku,{x,z,yaw},opts);
+      if(!p.ok)continue;
+      const world={...root.world,furniture:p.world};
+      const goal=furnitureActionApproach(world,'sofa',p.instanceId);
+      if(!goal||!opts.residents.every(pos=>findPath(pos,goal,world)))continue;
+      const start=actorId==='alex'?root.position:root.otherSim.position;
+      if(Math.hypot(start.x-goal.x,start.z-goal.z)<.5)continue;
+      chosen=p;break outer;
+    }
+    assert.ok(chosen,actorId+' native rotated A2 purchase and full-world routes');
+    root.world.furniture=chosen.world;root.shop=chosen.shop;
+    const id=chosen.instanceId;
+    assert.ok(enqueueAction(root.actionQueues,actorId,{type:'object',actionId:'sofa',targetInstanceId:id}));
+    await scene(root,async page=>{
+      await page.waitForFunction(id=>{
+        const s=window.__LifeSimFurnitureVisualQA?.()[id];
+        return s?.phase==='ready'&&s.sku==='sofa.classic'&&s.modelMeshes===4&&!s.fallbackEnabled;
+      },id);
+      await page.evaluate(({id,actorId})=>{
+        const initial=__LifeSimFurnitureVisualQA()[id];
+        const start=__LifeSimGardenSessionQA().actors[actorId].position;
+        const trace=window.__legacyA2Trace={walk:false,enter:false,held:false,exit:false,done:false,violations:[],distance:0};
+        function sample(){
+          const a=__LifeSimGardenSessionQA().actors[actorId];
+          const s=__LifeSimFurnitureVisualQA()[id];
+          const progress=__LifeSimOutdoorSeatQA(actorId).progress;
+          if(!s||s.modelId!==initial.modelId||s.modelMeshes!==4||s.fallbackEnabled){
+            if(trace.violations.length<8)trace.violations.push({model:s});
+          }
+          if(a.action?.id==='sofa'&&a.action.targetInstanceId===id){
+            if(a.action.phase==='walking'){
+              trace.walk=true;
+              trace.distance=Math.max(trace.distance,Math.hypot(a.position.x-start.x,a.position.z-start.z));
+            }
+            if(a.action.phase==='using'){
+              if(progress>0&&progress<.999)trace.enter=true;
+              if(progress>=.999)trace.held=true;
+            }
+          }
+          if(trace.held&&!a.action&&progress>0&&progress<.999)trace.exit=true;
+          if(trace.held&&!a.action&&progress===0)trace.done=true;
+          if(!trace.done)requestAnimationFrame(sample);
+        }
+        requestAnimationFrame(sample);
+      },{id,actorId});
+      await page.locator('#pause-btn').tap();
+      await page.waitForFunction(()=>window.__legacyA2Trace?.held,{},{timeout:90000});
+      await page.locator('#speed-btn').tap();
+      await page.waitForFunction(()=>window.__legacyA2Trace?.done,{},{timeout:120000});
+      const trace=await page.evaluate(()=>window.__legacyA2Trace);
+      console.log('LEGACY_A2_NATIVE',actorId,JSON.stringify(trace));
+      assert.ok(trace.walk&&trace.distance>.15&&trace.enter&&trace.held&&trace.exit&&trace.done,JSON.stringify(trace));
+      assert.deepEqual(trace.violations,[]);
+    },{startPaused:true});
+  }
   const studio=home(),easel=buy(studio,'easel.starter');
   assert.ok(chooseResidentAction(studio,'paint',false,'alex',easel,
     'hobby.paint.picture','painting.hills'));
