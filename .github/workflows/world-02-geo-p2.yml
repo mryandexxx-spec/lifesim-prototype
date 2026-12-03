@@ -1,0 +1,32 @@
+name: WORLD-02 GEO-P2 detached geometry
+on:
+  push:
+    branches: [diagnostic/world-02-geo-p2]
+    paths:
+      - 'diagnostic/world-02-geo-p2/**'
+      - '.github/workflows/world-02-geo-p2.yml'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify isolation and reuse native solver
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "6572e9860403f820e7f14707c76241ae6b0dc148"
+          test "$(git hash-object src/navigation.js)" = "da9d185a0fd648f999ee9410bdab391bdfaf3ebf"
+          git diff --name-only HEAD^ HEAD
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^(diagnostic/world-02-geo-p2/(geometry\.mjs|geometry\.test\.mjs|extract\.mjs)|\.github/workflows/world-02-geo-p2\.yml)$' || true)"
+          trap 'rm -f diagnostic/world-02-geo-p2/native-solver.generated.mjs' EXIT
+          node diagnostic/world-02-geo-p2/extract.mjs
+          node --test diagnostic/world-02-geo-p2/geometry.test.mjs
+          git diff --exit-code
