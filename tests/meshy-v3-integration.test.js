@@ -256,3 +256,21 @@ test('B1 chair exact native asset, notice, SKU and old rollback',()=>{
  assert.equal(hash(notice),spec.noticeSha256);assert.match(notice.toString(),/Kuutti Siitonen/);assert.match(notice.toString(),/CC0/);
  assert.ok(readFileSync('index.html','utf8').includes(spec.noticeFile));assert.ok(readFileSync('sw.js','utf8').includes(spec.assetFile));
 });
+
+test('B1 chair storage and restore preserve native SKU, credits and rotated reachable seat',()=>{
+ const root=newHousehold(),sku='chair.cross',opts={residents:[root.position,root.otherSim.position],construction:root.world.construction,outdoors:root.world.outdoors};
+ const positions=[[11,2],[8.4,-2.3],[10.5,-2.3],[12.2,-2.3],[6.4,0],[8.4,0],[10.5,0],[12.2,0],[6.4,2.3],[8.4,2.3],[10.5,2.3],[12.2,2.3],[0,-2.1]];
+ const poses=positions.flatMap(([x,z])=>[180,90,270,0].map(yaw=>({x,z,yaw})));
+ const reachable=(r,p)=>{const world={...r.world,furniture:p.world},goal=furnitureActionApproach(world,'seat',p.instanceId);return goal&&opts.residents.every(pos=>findPath(pos,goal,world)?.length);};
+ let bought;for(const pose of poses){const p=buyMarketItem(root.world.furniture,root.shop,sku,pose,opts);if(p.ok&&reachable(root,p)){bought=p;break;}}
+ assert.ok(bought,'native chair purchase');const id=bought.instanceId;
+ root.world.furniture=bought.world;root.shop=bought.shop;const first=root.world.furniture.instances.find(i=>i.instanceId===id);
+ assert.equal(root.shop.credits,4875);assert.equal(first.purchasePriceCredits,125);
+ const stored=storeMarketItem(root.world.furniture,root.shop,id,opts);assert.ok(stored.ok,stored.reason);
+ root.world.furniture=stored.world;root.shop=stored.shop;let saved=loadHousehold(structuredClone(root));
+ assert.equal(saved.world.furniture.instances.find(i=>i.instanceId===id).location,'storage');
+ assert.equal(furnitureAvailable(saved,'seat','alex',id),false);
+ let restored;for(const pose of poses.filter(p=>p.yaw!==first.yaw)){const p=restoreMarketItem(saved.world.furniture,saved.shop,id,pose,opts);if(p.ok&&reachable(saved,{...p,instanceId:id})){restored=p;break;}}
+ assert.ok(restored,'native rotated chair restoration');saved.world.furniture=restored.world;saved.shop=restored.shop;saved=loadHousehold(structuredClone(saved));
+ const item=saved.world.furniture.instances.find(i=>i.instanceId===id);assert.equal(item.location,'home');assert.equal(item.itemDefinitionId,sku);assert.notEqual(item.yaw,first.yaw);assert.equal(item.purchasePriceCredits,125);assert.equal(saved.shop.credits,4875);
+});

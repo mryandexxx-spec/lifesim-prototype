@@ -12,6 +12,8 @@ import {gardenApproach} from '../src/gardening.js';
 import {poolCellIndex} from '../src/pool-topology.js';
 import {beginPoolSwim,arrivePoolApproach} from '../src/pool-swim-runtime.js';
 
+import {chooseDiningSeat,diningChairPullLimit} from '../src/dining.js';
+import {finishKitchenRecipe,kitchenSummary} from '../src/kitchen.js';
 import {findMarketPlacement,buyMarketItem,storeMarketItem} from '../src/furniture-shop.js';
 import {furnitureActionApproach} from '../src/furniture-catalog.js';
 import {findPath} from '../src/navigation.js';
@@ -208,6 +210,79 @@ try{
       console.log(sku==='sofa.classic'?'LEGACY_A2_NATIVE':'LEGACY_B1_CHAIR_NATIVE',actorId,JSON.stringify(trace));
       assert.ok(trace.walk&&trace.distance>.15&&trace.enter&&trace.held&&trace.exit&&trace.done,JSON.stringify(trace));
       assert.deepEqual(trace.violations,[]);
+    },{startPaused:true});
+  }
+
+  // B1.2: real market purchase, food collection, side approach, eating
+  // and reversible cosmetic chair displacement on legacy rigs.
+  for(const actorId of ['alex','mira']){
+    const root=home(),opts={residents:[root.position,root.otherSim.position],construction:root.world.construction,outdoors:root.world.outdoors};
+    assert.ok(finishKitchenRecipe(root.kitchen,'cook.soup',root.minutes));
+    let selected;
+    outerDining:for(const [x,z] of [[8,0],[6.8,-1.5],[10.5,0],[11,1],[9,0]]){
+      const t=buyMarketItem(root.world.furniture,root.shop,'diningtable.farm',{x,z,yaw:0},opts);if(!t.ok)continue;
+      for(const d of [1.25,1.5,1.75,2,2.25])for(const [dx,dz,yaw] of [[0,d,0],[0,-d,180],[d,0,90],[-d,0,270]]){
+        const p=buyMarketItem(t.world,t.shop,'chair.cross',{x:x+dx,z:z+dz,yaw},opts);if(!p.ok)continue;
+        const world={...root.world,furniture:p.world},start=actorId==='alex'?root.position:root.otherSim.position;
+        const plan=chooseDiningSeat(world,start,t.instanceId);
+        const limit=diningChairPullLimit(world,t.instanceId,p.instanceId);
+        if(plan?.instanceId!==p.instanceId||limit<.10)continue;
+        selected={p,table:t.instanceId,limit};break outerDining;
+      }
+    }
+    assert.ok(selected,actorId+' native purchased dining fixture with nonzero pull clearance');
+    const {p,table,limit}=selected,id=p.instanceId;
+    root.world.furniture=p.world;root.shop=p.shop;
+    const item=root.world.furniture.instances.find(i=>i.instanceId===id);
+    assert.ok(enqueueAction(root.actionQueues,actorId,{type:'object',actionId:'dining',targetInstanceId:table,recipeId:'cook.soup'}));
+    await scene(root,async page=>{
+      const ready=()=>page.waitForFunction(id=>{const s=__LifeSimFurnitureVisualQA()[id];return s?.phase==='ready'&&s.sku==='chair.cross'&&s.modelMeshes===1&&!s.fallbackEnabled;},id);
+      await ready();
+      const install=()=>page.evaluate(({actorId,id,table,item})=>{
+        const first=__LifeSimFurnitureVisualQA()[id];
+        const trace=window.__chairDiningTrace={stages:[],held:false,done:false,peak:0,heldShift:null,violations:[]};
+        function sample(){
+          const a=__LifeSimGardenSessionQA().actors[actorId].action,s=__LifeSimFurnitureVisualQA()[id];
+          const n=sceneRoot.findByName('F2 purchased / '+id),pos=n?.getPosition(),progress=__LifeSimOutdoorSeatQA(actorId).progress;
+          const shift=pos?Math.hypot(pos.x-item.x,pos.z-item.z):Infinity;
+          if(!s||s.modelId!==first.modelId||s.modelMeshes!==1||s.fallbackEnabled||!Number.isFinite(shift)){
+            if(trace.violations.length<8)trace.violations.push({model:s,shift});
+          }
+          if(a?.id==='dining'){
+            if(a.targetInstanceId!==table||a.diningSeatInstanceId!==id){if(trace.violations.length<8)trace.violations.push({wrongSeat:a.diningSeatInstanceId});}
+            if(a.diningStage&&!trace.stages.includes(a.diningStage))trace.stages.push(a.diningStage);
+            trace.peak=Math.max(trace.peak,shift);
+            if(a.diningStage==='eating'&&progress>=.999&&sceneRoot.findByName('F4F plate '+actorId)?.enabled){trace.held=true;trace.heldShift=shift;}
+          }
+          if(trace.held&&!a&&progress===0&&shift<.001)trace.done=true;
+          if(!trace.done)requestAnimationFrame(sample);
+        }requestAnimationFrame(sample);
+      },{actorId,id,table,item});
+      await install();
+      const picker=page.locator('#pick-'+actorId);await picker.tap();await picker.tap();
+      await page.locator('#pause-btn').tap();
+      await page.waitForFunction(()=>window.__chairDiningTrace?.held,{}, {timeout:120000});
+      await page.locator('#pause-btn').tap();
+      await picker.tap();await picker.tap();await page.waitForTimeout(1450);
+      await page.screenshot({path:'artifacts/ci-boot/chair-dining-'+actorId+'.png'});
+      const trace=await page.evaluate(()=>window.__chairDiningTrace);
+      assert.deepEqual(trace.violations,[]);
+      for(const stage of ['toFridge','taking','toSeat','eating'])assert.ok(trace.stages.includes(stage),JSON.stringify(trace));
+      assert.ok(trace.peak>limit*.75&&trace.peak<=limit+.005&&trace.heldShift<limit*.4&&trace.heldShift>0,JSON.stringify({trace,limit}));
+      const persisted=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
+      const saved=await persisted(),actor=saved[actorId==='alex'?'action':'otherSim'];
+      const meal=actorId==='alex'?actor:actor.action;
+      assert.equal(meal.diningStage,'eating');assert.equal(meal.diningSeatInstanceId,id);
+      assert.deepEqual(saved.world.furniture.instances.find(i=>i.instanceId===id),item);
+      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap();
+      await page.waitForFunction(()=>window.__chairDiningTrace?.done,{}, {timeout:120000});
+      const final=await page.evaluate(()=>window.__chairDiningTrace);
+      assert.deepEqual(final.violations,[]);assert.ok(final.done);
+      await page.waitForFunction(({key,actorId})=>{const s=JSON.parse(localStorage.getItem(key));return !(actorId==='alex'?s.action:s.otherSim.action);},{key:SAVE_KEY,actorId});
+      const end=await persisted();assert.deepEqual(end.world.furniture.instances.find(i=>i.instanceId===id),item);
+      assert.equal(kitchenSummary(end.kitchen).prepared,kitchenSummary(root.kitchen).prepared-1);
+      assert.equal(end.kitchen.dirtyDishes,root.kitchen.dirtyDishes+1);
+      console.log('LEGACY_B1_DINING',actorId,JSON.stringify({trace:final,limit,unchangedSave:true}));
     },{startPaused:true});
   }
   // Only actual purchased A2 may be selected by the native TV/reading/pair
