@@ -156,7 +156,7 @@ export function createFinancePhoneUI({body,payBill=()=>({ok:false,reason:'unavai
       const wallet=el('section','finance-wallet');
       wallet.append(el('small',null,'ОБЩИЙ БАЛАНС СЕМЬИ'),
         el('strong',null,credits(root.shop.credits)),
-        el('span',null,'Общие деньги Алекса и Миры'));
+        el('span',null,'Общие деньги семьи'));
       body.append(wallet);
       body.append(el('p','finance-ux07-bill-status',snapshot.billLine));
       if(active.ok){
@@ -181,12 +181,13 @@ export function createFinancePhoneUI({body,payBill=()=>({ok:false,reason:'unavai
           invoice.append(note((bill.overdueCount?'Просрочено: '+bill.overdueCount+'. ':'')+
             'Срок старейшего счёта: '+(bill.oldestDueDate||'игровой день '+bill.oldestDueDay)+
             ' (включительно).'));
+          const anchor=root.householdBills.activatedDayIndex;
           const pay=btn('Оплатить '+credits(bill.amount),oncePerInvoice(()=>{
-            const response=payBill(root);
+            const response=payBill(root,bill.oldestCycle,anchor);
             billError=response.ok?'':response.reason==='insufficient-credits'?
               'Недостаточно кредитов для оплаты.':response.reason==='no-bill'?
               'Неоплаченных счетов нет.':'Не удалось провести платёж.';
-            render(root);
+            if(pay.isConnected)render(root);
           }),'finance-bill-pay');
           pay.disabled=!bill.canPay;
           invoice.append(pay);

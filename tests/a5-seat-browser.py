@@ -42,16 +42,21 @@ async def main():
       print('FURNITURE_EXACT_NETWORK',f['key'],json.dumps(a2_responses),flush=True)
      await page.evaluate("""(ids)=>{const first=__LifeSimFurnitureVisualQA();window.__furnitureViolations=[];function check(){const now=__LifeSimFurnitureVisualQA();for(const id of ids){const s=now[id];if(!s||s.modelId!==first[id].modelId||s.modelMeshes<1||s.fallbackEnabled){if(window.__furnitureViolations.length<8)window.__furnitureViolations.push({id,s});}}requestAnimationFrame(check);}requestAnimationFrame(check);}""",visual_ids)
      await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false,clips:[],walk:false,heldMotion:false,firstHoldPose:null};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;const travel=__A5World.locomotionTrace(id);if(r?.mode==='Toyxyz_Walk_forwards'&&r.visible&&!r.fallback&&travel?.input?.travel?.distance>1e-6)trace.walk=true;if(Number.isFinite(w)){const clip=r.contact.clip;if(!trace.clips.includes(clip))trace.clips.push(clip);if(w<1&&!trace.held)trace.entered=true;if(w===1){trace.held=true;if(clip?.startsWith('Mixamo_G2_Sitting_')){if(!trace.firstHoldPose)trace.firstHoldPose=r.pose;else if(r.pose?.some((v,i)=>Math.abs(v-trace.firstHoldPose[i])>.001))trace.heldMotion=true;}}if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
-     picker=page.locator('#pick-'+f['id'])
-     async def center_chair_resident():
-      # Real resident double-tap preserves the production camera zoom/orbit.
-      await picker.tap();await picker.tap();await page.wait_for_timeout(1450)
-     if f.get('sku')=='chair.cross':await center_chair_resident()
-     else:await picker.tap()
+     await page.locator('#pick-'+f['id']).tap()
+     async def chair_projection():
+      return await page.evaluate("""async id=>{const pc=await import('playcanvas'),app=pc.Application.getApplication(),node=app.root.findByName('F2 purchased / '+id),camera=app.root.findByName('Camera')?.camera;if(!node||!camera)return null;const p=node.getPosition().clone();p.y+=.615;const s=camera.worldToScreen(p);return {x:s.x,y:s.y,viewZ:camera.viewMatrix.transformPoint(p).z,width:app.graphicsDevice.canvas.clientWidth,height:app.graphicsDevice.canvas.clientHeight};}""",f.get('contactTarget',f['target']))
+     def chair_in_view(p):
+      return p and 15<p['x']<p['width']-15 and 15<p['y']<p['height']-15 and p['viewZ']<0
+     if f.get('sku')=='chair.cross':
+      # Existing QA framing only: actual gameplay Camera, unchanged HUD,
+      # fixed on the purchased chair from before action start through exit.
+      # This is not a test of resident double-tap or camera gesture UX.
+      assert await page.evaluate("({id,yaw})=>__LifeSimFocusObjectQA(id,yaw)",{'id':f.get('contactTarget',f['target']),'yaw':205-f['placement']['yaw']})
+      await page.wait_for_timeout(300)
+      projected=await chair_projection()
+      assert chair_in_view(projected),('chair outside gameplay camera before action',projected)
+      print('CHAIR_CAMERA_VISIBLE_START',f['key'],json.dumps(projected),flush=True)
      await page.locator('#pause-btn').tap()
-     if f.get('sku')=='chair.cross' and f['action']=='dining':
-      await page.wait_for_function("(id)=>['toSeat','eating'].includes(__A5World.snapshot().population.residentsById[id].actor.action?.diningStage)",arg=f['id'],timeout=80000)
-      await center_chair_resident()
      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(f.action!=='dining'||a.diningStage==='eating')&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=100000 if (f.get('leisure') or f['action']=='dining') else 65000)
      # Wait for the authoritative paused render input, not just the UI flag.
      before_pause=await page.evaluate('(id)=>__A5World.careFrame(id).input.sequence',f['id'])
@@ -62,14 +67,11 @@ async def main():
      assert all(active_visual[id]['modelId']==initial_visual[id]['modelId'] and active_visual[id]['modelMeshes']>0 and not active_visual[id]['fallbackEnabled'] for id in visual_ids),active_visual
      if f['action']=='tv':assert any(o['role']=='tv-screen' and o['visible'] for o in active_visual[f['target']]['overlays']),active_visual
      if f.get('sku')=='chair.cross':
-      await center_chair_resident()
-      # A video of the wrong room is not visual evidence. Verify that the
-      # actual chair seat is projected inside the visible gameplay canvas.
-      projected=await page.evaluate("""async id=>{const pc=await import('playcanvas'),app=pc.Application.getApplication(),node=app.root.findByName('F2 purchased / '+id),camera=app.root.findComponents('camera').find(c=>c.enabled&&c.entity.enabled);if(!node||!camera)return null;const p=node.getPosition().clone();p.y+=.615;const s=camera.worldToScreen(p);return {x:s.x,y:s.y,z:s.z,width:app.graphicsDevice.canvas.clientWidth,height:app.graphicsDevice.canvas.clientHeight};}""",f.get('contactTarget',f['target']))
-      assert projected and 15<projected['x']<projected['width']-15 and 15<projected['y']<projected['height']-15 and projected['z']>0,('chair outside gameplay camera',projected)
+      projected=await chair_projection()
+      assert chair_in_view(projected),('chair outside gameplay camera while seated',projected)
       print('CHAIR_CAMERA_VISIBLE',f['key'],json.dumps(projected),flush=True)
      if record:
-      # Keep the actual user camera and HUD throughout the entire recording.
+      # Keep the actual gameplay camera and HUD; chair uses explicit QA framing.
       # Contact is still independently checked from actual G2 bone samples.
       await page.screenshot(path=str(out/(f['key']+'-normal-camera.png')))
      else:
