@@ -1,0 +1,35 @@
+name: Chair B1 exact G2 anchor source (diagnostic only)
+on:
+  push:
+    branches: [diagnostic/chair-b1-seat-depth]
+    paths: ['.github/workflows/diagnostic-chair-g2-source.yml']
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Recover only immutable public seating controller
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --max-time 120 'https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip' -o runtime.zip
+          test "$(wc -c < runtime.zip)" = 210146691
+          echo '26ac90b30c690e31baf1dcf2b252d19b1527c99fbf9f8a479beb2ae3e8d8c5e8  runtime.zip' | sha256sum -c -
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib,zipfile
+          with zipfile.ZipFile('runtime.zip') as z:
+              assert hashlib.sha256(z.read('RELEASE-MANIFEST.json')).hexdigest()=='3b4fe93dd8325b7c25c0b2340b522f63a841d3d9661f53e63a4894ba3b5752e3'
+              for name in ('world-g2-seat.mjs','world-g2-runtime.mjs'):
+                  b=z.read(name)
+                  assert 0<len(b)<200000
+                  open('evidence/'+name,'wb').write(b)
+                  print('G2_EXACT_SOURCE',name,len(b),hashlib.sha256(b).hexdigest())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chair-g2-exact-public-anchor-source
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
