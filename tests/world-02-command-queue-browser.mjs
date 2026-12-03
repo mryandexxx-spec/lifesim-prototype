@@ -132,15 +132,15 @@ try{
   const {c,p}=await bootFixture(mode,loadHousehold(JSON.parse(JSON.stringify(fixture))));
   try{
    await retain(p,pendingRemove);await tap(p,'#queue-close');await tap(p,'#plan-peek');await tap(p,'#queue-mira');
-   const closed=await root(p),closedBytes=await bytes(p);assert.equal(await staleClick(p),0);assert.deepEqual((await root(p)).actionQueues,closed.actionQueues);assert.deepEqual(await bytes(p),closedBytes);
+   const closed=await root(p),closedBytes=await bytes(p);assert.equal(await staleClick(p),0);assert.deepEqual(await root(p),closed);assert.deepEqual(await bytes(p),closedBytes);
    await retain(p,pendingRemove);
    await tap(p,'#pause-btn');await p.locator(retry).first().waitFor({state:'visible',timeout:20000});await tap(p,'#pause-btn');
    const parked=await root(p),parkedBytes=await bytes(p);assert.equal(parked.paused,true);
-   assert.equal(parked.actionQueues.blockedByResident.mira[0].seq,task.seq);assert.equal(await staleClick(p),0);assert.deepEqual((await root(p)).actionQueues,parked.actionQueues);assert.deepEqual(await bytes(p),parkedBytes);
+   assert.equal(parked.actionQueues.blockedByResident.mira[0].seq,task.seq);assert.equal(await staleClick(p),0);assert.deepEqual(await root(p),parked);assert.deepEqual(await bytes(p),parkedBytes);
    await retain(p,retry);await arm(p,retry,mode==='v1'?key:bound,'none');await tap(p,retry);assert.equal(await finish(p),1);
    const retried=await root(p),retriedBytes=await bytes(p);assert.equal(retried.actionQueues.byResident.mira[0].seq,parked.actionQueues.nextSeq);assert.notEqual(retried.actionQueues.byResident.mira[0].seq,task.seq);
    assert.deepEqual(retried.actionQueues.byResident.alex,parked.actionQueues.byResident.alex);assert.deepEqual(durable(mode,retriedBytes),retried.actionQueues);
-   assert.equal(await staleClick(p),0);assert.deepEqual((await root(p)).actionQueues,retried.actionQueues);assert.deepEqual(await bytes(p),retriedBytes);
+   assert.equal(await staleClick(p),0);assert.deepEqual(await root(p),retried);assert.deepEqual(await bytes(p),retriedBytes);
    await retain(p,pendingRemove);
    await tap(p,'#view-toggle');await tap(p,'#reset-btn');
    if(mode==='v1'){

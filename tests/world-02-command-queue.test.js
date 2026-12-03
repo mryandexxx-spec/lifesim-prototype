@@ -120,6 +120,8 @@ test('production queue UI routes all three actions through one gate, and direct 
  for(const type of ['remove-pending','remove-blocked','retry-blocked'])assert.ok(game.includes("queueGate.issue('"+type+"',task)"));
  assert.match(game,/result=writeGameCandidate\(\{\.\.\.game,actionQueues:edited\.queues\}\);\s*if\(result.ok\)\{game.actionQueues=edited.queues/);
  assert.match(game,/result=independentStorageSession\.editQueue\(game,command\)/);
+ const rejection=game.slice(game.indexOf('function executeOwnerQueueEdit(token)'),game.indexOf('const intent=queueGate.take(token)'));
+ assert.match(rejection,/\{record:false\}/,'rejected commands show transient feedback without adding a durable notice');
  assert.match(game,/queueGate\.clear\(\);\s*queueDisplayKey=key/);
  assert.doesNotMatch(social,/head\.shift\(\)/);
 });

@@ -2265,7 +2265,7 @@ function executeOwnerQueueEdit(token){
   if(reason!=='uncertain-write')toast(reason==='work-blocked'?'Общение недоступно: участник на работе или в дороге':
    reason==='queue-edit-rejected'?'Очередь заполнена. Убери ненужное задание.':
    reason==='quota'?'Недостаточно места для сохранения':
-   reason==='stale-queue-command'?'План изменился. Выбери действие ещё раз.':'Не удалось подтвердить изменение плана');
+   reason==='stale-queue-command'?'План изменился. Выбери действие ещё раз.':'Не удалось подтвердить изменение плана',{record:false});
   renderQueuePanel(true);
   return {ok:false,reason};
  };
