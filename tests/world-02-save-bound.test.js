@@ -4,8 +4,8 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy,selectResident} from '..
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {createPopulationDirectory} from '../src/population-directory.js';
-import {outdoorCellAt} from '../src/lot-surface.js';
-import {previewPoolTiles,commitPoolPreview} from '../src/pool-editor.js';
+import {sellMarketItem} from '../src/furniture-shop.js';
+import {recordFinanceChange} from '../src/finance-ledger.js';
 const sourceKey='v1',key='bound',ok=r=>{assert.equal(r?.ok,true,r?.reason);return r;};
 const draft={identity:{firstName:'Проверка',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
 function setup(initial=false,rich=false){
@@ -100,21 +100,27 @@ test('unchanged no-write and preflight failure do not fabricate uncertainty',()=
  f.map.set(sourceKey,f.source+' ');assert.equal(f.s.write().reason,'stale-bound-save');assert.equal(f.s.locked,true);assert.equal(f.s.uncertain,false);assert.equal(f.writes(),0);
 });
 
-function sharedPoolCandidate(root){
- const proposal=ok(previewPoolTiles(root,{operation:'paint',cells:[outdoorCellAt(18.25,8.25)]}));
- const next=ok(commitPoolPreview(root,proposal)).root;
- assert.equal(next.shop.credits,root.shop.credits-617);
- assert.equal(next.world.outdoors.pools.length,1);
- assert.equal(next.financialHistory.entries.at(-1).delta,-617);
+function sharedFurnitureCandidate(root){
+ // The pool editor currently accepts only version 1 roots; use the actual
+ // native-compatible market/finance transaction APIs rather than a V1 shim.
+ const instanceId='home-plant-1';
+ assert.ok(root.world.furniture.instances.some(i=>i.instanceId===instanceId));
+ const sale=ok(sellMarketItem(root.world.furniture,root.shop,instanceId));
+ assert.equal(sale.amount,39);
+ const receipt=ok(recordFinanceChange(root,sale.shop,{kind:'sale',sourceId:instanceId,atGameMinute:Math.floor(root.minutes)}));
+ const next={...root,world:{...root.world,furniture:sale.world},shop:receipt.shop,financialHistory:receipt.financialHistory};
+ assert.equal(next.shop.credits,root.shop.credits+39);
+ assert.equal(next.world.furniture.instances.length,root.world.furniture.instances.length-1);
+ assert.equal(next.financialHistory.entries.at(-1).delta,39);
  return next;
 }
-test('real detached pool edit reaches outer storage; ambiguity cannot adopt the world, wallet or receipt',()=>{
- const control=setup(false,true),valid=sharedPoolCandidate(control.s.root);
+test('real detached furniture edit reaches outer storage; ambiguity cannot adopt the world, wallet or receipt',()=>{
+ const control=setup(false,true),valid=sharedFurnitureCandidate(control.s.root);
  control.arm('none');ok(control.s.writeSharedEdit(control.s.root,valid));assert.equal(control.writes(),1);
  assert.deepEqual(control.s.root.world,valid.world);assert.deepEqual(control.s.root.financialHistory,valid.financialHistory);
  for(const fault of ['after-throw','final-denied']){
   const f=setup(false,true),old=f.s.root,before=JSON.stringify(old),previous=f.map.get(key);
-  const next=sharedPoolCandidate(old);f.arm(fault);
+  const next=sharedFurnitureCandidate(old);f.arm(fault);
   const r=f.s.writeSharedEdit(old,next);assert.equal(r.reason,'uncertain-write',fault);
   if(fault==='final-denied')assert.equal(f.afterWriteReads(),2,'successful inner readback then failed outer accept');
   assert.notEqual(f.map.get(key),previous);assertFenced(f,old,before);
