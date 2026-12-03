@@ -34,6 +34,15 @@ try{
     page.on('crash',()=>errors.push('WebGL crashed'));
     await page.goto('http://127.0.0.1:8765/?world-read=qa',{waitUntil:'domcontentloaded'});
     await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
+    // A seed's persisted pause flag is not an assertion about the live runtime.
+    // Enter the desired state through the native control, not a blind toggle.
+    const livePaused=()=>page.evaluate(()=>JSON.parse(window.__LifeSimWorldReadQA.rootBytes()).paused);
+    const setPaused=async paused=>{
+      if(await livePaused()!==paused)await page.locator('#pause-btn').tap();
+      await page.waitForFunction(expected=>JSON.parse(window.__LifeSimWorldReadQA.rootBytes()).paused===expected,paused);
+      assert.equal(await livePaused(),paused);
+    };
+    await setPaused(true);
     assert.equal(await page.evaluate(async()=>{
       const {Application}=await import('playcanvas');
       return Boolean(Application.getApplication()?.graphicsDevice?.canvas);
@@ -85,10 +94,17 @@ try{
     await page.locator('#family-balance-chip').tap();
     assert.equal(await phone.getAttribute('aria-label'),'Смартфон: финансы семьи',
       'HUD wallet opens the same canonical bank directly');
+    await phone.locator('.phone-platform-home').tap();
+    await phone.locator('[data-phone-app="calls"]').tap();
+    assert.equal(await livePaused(),true);
+    assert.ok(await phone.locator('.phone-call-start').isDisabled(),'paused call is forbidden');
+    assert.match(await phone.locator('.phone-call-start').innerText(),/Сними паузу/);
     await phone.locator('.career-phone-x').tap();
-    await page.locator('#pause-btn').tap();
+    await setPaused(false);
     await page.locator('#career-phone-toggle').tap();
     await phone.locator('[data-phone-app="calls"]').tap();
+    assert.equal(await livePaused(),false);
+    assert.ok(await phone.locator('.phone-call-start').isEnabled(),await phone.locator('.phone-platform-contact').innerText());
     const first=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
     assert.equal(first.version,1);
     assert.equal(first.phoneCalls.active,null);
