@@ -168,6 +168,19 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"const tracks=adapt(mapped,bones);","const tracks=adapt(mapped,bones,a5MixamoWalkLift(p.sex,p.body.sha256));")
  runtime=replace_exact(runtime,"for(const name of clips){const track=tracks.find","for(const name of (seatMixamo?[...clips,...A5_MIXAMO_SEAT_NAMES]:clips)){const track=tracks.find")
  runtime=replace_exact(runtime,"model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&name!=='Mixamo_Waving')","model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&name!=='Mixamo_Waving'&&!A5_MIXAMO_SEAT_NAMES.includes(name))")
+ # CF-ANIM R4: additive dance on fresh original support, native action clock.
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {createA5MixamoDance,a5MixamoDancePlayback} from '../src/a5-mixamo-dance.mjs?v=r4';")
+ runtime=replace_exact(runtime,"  const special=row.motion?.special;","  const special=row.motion?.special;\n  if(a?.danceClock&&(!row.motion?.dance||special||row.contact||!show)){a.model.anim.baseLayer.playing=true;a.danceClock=false;a.danceAdapter?.clear();}")
+ runtime=replace_exact(runtime,"  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}","""  const dance=mode===A5_MOTION_CLIPS.dance&&!row.contact?a5MixamoDancePlayback(a.p.sex,a.p.body.sha256,row.motion?.dance):null;
+  if(dance){
+   const layer=a.model.anim.baseLayer;
+   if(!a.danceClock||layer.activeState!==dance.supportClip)layer.play(dance.supportClip);
+   layer.playing=false;layer.activeStateCurrentTime=dance.supportTime;a.model.anim.speed=0;
+   if(!a.danceAdapter)a.danceAdapter=createA5MixamoDance(pc,a);
+   a.danceAdapter.apply(dance);a.danceClock=true;a.worldMode=mode;return;
+  }
+  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}""")
+ runtime=replace_exact(runtime,"special:row.current?.specialAdapter?.info??null,","special:row.current?.specialAdapter?.info??null,dance:row.current?.danceAdapter?.info??null,")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):

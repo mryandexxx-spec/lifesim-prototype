@@ -286,6 +286,31 @@ async def main():
     after=await page.evaluate("()=>__A5World.stats()")
     assert all(r['pose']==next(q for q in after if q['id']==r['id'])['pose'] for r in paused),'pause freezes both skinned poses'
     await page.screenshot(path=str(out/'world-motion-pair.png'));await ctx.close()
+    # R4: both incorporated Mixamo upper trajectories on exact released bodies.
+    # Full-body locomotion/turn candidates remain excluded; original dance support stays active.
+    for case in m['danceR4']:
+     sex,id,clip,native=case['sex'],case['id'],case['clip'],case['root']
+     ctx,page=await fresh(native);await rows(page,2)
+     await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.dance?.clip===x.clip&&r.dance.qualified&&r.dance.bones===56)",arg={'id':id,'clip':clip},timeout=30000)
+     await page.evaluate("(id)=>__A5World.focusResident(id)",id)
+     before=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",id)
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.dance?.clip===x.clip&&r.dance.time!==x.time&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001))",arg={'id':id,'clip':clip,'time':before['dance']['time'],'pose':before['pose']},timeout=15000)
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(id)=>{const x=__A5World.locomotionTrace(id);return x.paused&&x.input.paused}",arg=id)
+     seq=await page.evaluate("(id)=>__A5World.locomotionTrace(id).input.sequence",id)
+     await page.wait_for_function("(x)=>__A5World.locomotionTrace(x.id).input.sequence>x.seq",arg={'id':id,'seq':seq})
+     frozen=await page.evaluate("(id)=>({row:__A5World.stats().find(r=>r.id===id),trace:__A5World.locomotionTrace(id)})",id)
+     await page.wait_for_timeout(250)
+     same=await page.evaluate("(id)=>({row:__A5World.stats().find(r=>r.id===id),trace:__A5World.locomotionTrace(id)})",id)
+     assert frozen['row']['pose']==same['row']['pose'] and frozen['row']['dance']==same['row']['dance'],('R4 paused drift',sex,frozen,same)
+     assert frozen['trace']['rig']['feet']==same['trace']['rig']['feet'],('R4 support drift',sex)
+     await page.screenshot(path=str(out/('mixamo-dance-'+sex+'.png')))
+     print('CAS_MIXAMO_DANCE '+json.dumps({'sex':sex,'id':id,'clip':clip,'dance':same['row']['dance'],'pausedPoseStable':True,'feetStable':True}),flush=True)
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(id)=>!__A5World.snapshot().population.residentsById[id].actor.action&&__A5World.stats().find(r=>r.id===id).dance===null",arg=id,timeout=30000)
+     print('CAS_MIXAMO_DANCE_COMPLETED '+sex,flush=True)
+     await ctx.close()
     # Native listening queue, actual authored standing gesture and paused stability.
     ctx,page=await fresh(m['listening']);await rows(page,2)
     await page.wait_for_function("(id)=>__A5World.stats().some(r=>r.id===id&&r.visible&&!r.fallback&&r.mode==='Mixamo_Listening_To_Music')",arg=m['dancer'],timeout=30000)

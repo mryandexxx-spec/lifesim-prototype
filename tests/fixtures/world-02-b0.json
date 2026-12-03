@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "cityId": "fixture-city",
+  "revision": 7,
+  "districts": [
+    {
+      "id": "d-z",
+      "nameKey": "district.west",
+      "transform": {
+        "x": 40,
+        "z": -12,
+        "yaw": 0.3
+      },
+      "available": true
+    },
+    {
+      "id": "d-a",
+      "nameKey": "district.east",
+      "transform": {
+        "x": -70,
+        "z": 23,
+        "yaw": -0.8
+      },
+      "available": true
+    },
+    {
+      "id": "d-third",
+      "nameKey": "district.heldout",
+      "transform": {
+        "x": 110,
+        "z": 62,
+        "yaw": 1.2
+      },
+      "available": true
+    }
+  ],
+  "lots": [
+    {
+      "id": "lot-z",
+      "districtId": "d-z",
+      "addressKey": "address.1",
+      "kind": "residential",
+      "transform": {
+        "x": 5,
+        "z": 7,
+        "yaw": 0.4
+      },
+      "bounds": {
+        "minX": -9,
+        "maxX": 23,
+        "minZ": -12,
+        "maxZ": 12
+      },
+      "step": 0.5,
+      "available": true,
+      "manifestId": "home-native"
+    },
+    {
+      "id": "lot-a",
+      "districtId": "d-a",
+      "addressKey": "address.1",
+      "kind": "residential",
+      "transform": {
+        "x": -3,
+        "z": 8,
+        "yaw": -0.6
+      },
+      "bounds": {
+        "minX": -4,
+        "maxX": 8,
+        "minZ": -2,
+        "maxZ": 8
+      },
+      "step": 0.25,
+      "available": true,
+      "manifestId": "fixture-home"
+    },
+    {
+      "id": "lot-third",
+      "districtId": "d-third",
+      "addressKey": "address.9",
+      "kind": "residential",
+      "transform": {
+        "x": 9,
+        "z": -11,
+        "yaw": 0.7
+      },
+      "bounds": {
+        "minX": -7,
+        "maxX": 11,
+        "minZ": -3,
+        "maxZ": 4
+      },
+      "step": 0.5,
+      "available": true,
+      "manifestId": "fixture-third"
+    }
+  ],
+  "portals": [
+    {
+      "id": "p-z",
+      "lotId": "lot-z",
+      "point": {
+        "x": 0,
+        "z": 0
+      }
+    },
+    {
+      "id": "p-a",
+      "lotId": "lot-a",
+      "point": {
+        "x": 0,
+        "z": 0
+      }
+    },
+    {
+      "id": "p-third",
+      "lotId": "lot-third",
+      "point": {
+        "x": 0,
+        "z": 0
+      }
+    },
+    {
+      "id": "p-public",
+      "districtId": "d-third",
+      "point": {
+        "x": 22,
+        "z": 3
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-za",
+      "from": "p-z",
+      "to": "p-a",
+      "cost": 4,
+      "enabled": true
+    },
+    {
+      "id": "e-at",
+      "from": "p-a",
+      "to": "p-third",
+      "cost": 2,
+      "enabled": true
+    },
+    {
+      "id": "e-zt",
+      "from": "p-z",
+      "to": "p-third",
+      "cost": 9,
+      "enabled": true
+    },
+    {
+      "id": "e-tp",
+      "from": "p-third",
+      "to": "p-public",
+      "cost": 1,
+      "enabled": false
+    }
+  ],
+  "legacyMappings": [
+    {
+      "sourceSchema": 1,
+      "lotId": "lot-z"
+    }
+  ]
+}
