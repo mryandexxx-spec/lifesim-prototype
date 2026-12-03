@@ -180,18 +180,19 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(source,/function replaceOwnerReadLibrary\(next\)\{ownerReader\.revoke\(\);game\.characterLibrary=next;ownerReader\.adopt\(\);\}/);
   assert.match(boundary,/const result=writeV1Save\(localStorage,SAVE_KEY,next\);\s*if\(result.reason==='uncertain-write'\)fenceUncertainV1Write\(\);\s*return result;/);
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
-  assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)lockIndependentStorage\(\)/);
+  assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
+  assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
   assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,9,'eight previous writers plus the common boundary');
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
   const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
   const create=cas.slice(cas.indexOf('onCreate:draft=>{'));
   assert.match(create,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed',writeState:'blocked'\};\s*try\{\s*if\(mobR4QA\)\{/);
-  assert.match(create,/const result=independentStorageSession\.profile\(\{type:'create',draft\}\);\s*if\(result.ok\)\{replaceOwnerReadRoot\(result.root\);return result;\}\s*verifyIndependentStorage\(\);[\s\S]*?return \{\.\.\.result,writeState:canWriteGameSave\(\)\?'rejected':'uncertain'\};/);
+  assert.match(create,/const result=independentStorageSession\.profile\(\{type:'create',draft\}\);\s*if\(result.ok\)\{replaceOwnerReadRoot\(result.root\);return result;\}\s*verifyIndependentStorage\(\);[\s\S]*?return \{\.\.\.result,writeState:boundWriteUncertain\|\|independentStorageSession\.uncertain\|\|result\.reason==='uncertain-write'\?'uncertain':!canWriteGameSave\(\)\?'blocked':'rejected'\};/);
   assert.match(create,/const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*let writeResult=null;\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)\{writeResult=\{ok:false,reason:'storage-locked'\};return false;\}\s*writeResult=writeGameCandidate\(JSON.parse\(bytes\)\);return writeResult.ok;\s*\}\);/,
     'CAS creation must guard both proposal and persistence before changing live state');
   assert.match(create,/if\(!result.ok\)return \{\.\.\.result,reason:writeResult\?\.reason\?\?result.reason,\s*writeState:v1WriteUncertain\?'uncertain':!canWriteGameSave\(\)\?'blocked':writeResult\?\.ok\?'uncertain':'rejected'\};\s*\/\/[^\n]*\n\s*replaceOwnerReadLibrary\(result\.root\.characterLibrary\);/,
     'only successful persistence may publish the created profile');
-  assert.match(create,/catch\(e\)\{[\s\S]*?if\(mobR4QA\)lockIndependentStorage\(\);else fenceUncertainV1Write\(\);\s*return \{ok:false,reason:'storage-failed',writeState:'uncertain'\};/);
+  assert.match(create,/catch\(e\)\{[\s\S]*?if\(mobR4QA\)fenceUncertainBoundWrite\(\);else fenceUncertainV1Write\(\);\s*return \{ok:false,reason:'storage-failed',writeState:'uncertain'\};/);
   assert.match(cas,/onAdmit:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeResidentAdmission\(game,id\);\s*const result=commitResidentAdmission\(game,proposal,bytes=>canWriteGameSave\(\)&&writeGameCandidate\(JSON.parse\(bytes\)\).ok\);\s*if\(result.ok\)\{retireOwnerReadForReload\(\);window.location.reload\(\)\}\s*return result;\s*\}/,
     'CAS admission guards proposal and atomic persistence; only success locks autosave and reloads');
   assert.match(cas,/onDelete:id=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeCharacterDeletion\(game,id,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>canWriteGameSave\(\)&&writeGameCandidate\(JSON.parse\(bytes\)\)\.ok\);\s*if\(result.ok\)replaceOwnerReadLibrary\(result\.root\.characterLibrary\);\s*return result;/,
