@@ -132,3 +132,79 @@ test('A2 is native-space, versioned and attributed; SKU and original rollback re
  assert.ok(readFileSync('index.html','utf8').includes(spec.noticeFile));
  assert.match(readFileSync('sw.js','utf8'),/sofa\.classic\.a2-7593093b\.glb/);
 });
+
+
+// B1.1: same actual replacement SKU through the native legacy household and
+// market lifecycle. Geometry/rendering are independently checked in the
+// triangle and WebKit lanes; this is not a browser or physical-device claim.
+import {newHousehold,loadHousehold,getActor,chooseResidentAction,furnitureAvailable,tickHousehold} from '../src/household.js';
+import {buyMarketItem,findMarketPlacement,storeMarketItem,restoreMarketItem} from '../src/furniture-shop.js';
+import {furnitureActionApproach} from '../src/furniture-catalog.js';
+
+test('A2 actual SKU preserves purchase, storage, rotation, v1 reload and both legacy native seat lifecycles',()=>{
+ const sku='sofa.classic',root=newHousehold(),copy=x=>JSON.parse(JSON.stringify(x));
+ root.paused=false;
+ for(const id of ['alex','mira'])getActor(root,id).autonomy.enabled=false;
+ const opts={residents:[root.position,root.otherSim.position],construction:root.world.construction,outdoors:root.world.outdoors};
+ const preferred=findMarketPlacement(root.world.furniture,root.shop,sku,opts);
+ const poses=[{x:0,z:-2.1,yaw:180},...(preferred?[preferred]:[]),
+  ...[[-2,0],[0,-2.1],[0,2.1],[2.5,-2.5],[8.4,-2.3],[11,2],[10.5,0]].flatMap(([x,z])=>[0,90,180,270].map(yaw=>({x,z,yaw})))];
+ let bought;
+ for(const pose of poses){const result=buyMarketItem(root.world.furniture,root.shop,sku,pose,opts);if(result.ok){bought=result;break;}}
+ assert.ok(bought,'native purchase required, not synthetic furniture');
+ const id=bought.instanceId;
+ root.world.furniture=bought.world;root.shop=bought.shop;
+ const itemOf=r=>r.world.furniture.instances.find(x=>x.instanceId===id);
+ const first=itemOf(root);
+ assert.equal(first.itemDefinitionId,sku);
+ assert.equal(first.purchasePriceCredits,640);
+ assert.equal(root.shop.credits,5000-640);
+ const stored=storeMarketItem(root.world.furniture,root.shop,id,opts);
+ assert.ok(stored.ok,stored.reason);
+ root.world.furniture=stored.world;root.shop=stored.shop;
+ let saved=loadHousehold(copy(root));
+ assert.equal(saved.version,1);assert.equal(itemOf(saved).location,'storage');
+ assert.equal(itemOf(saved).itemDefinitionId,sku);
+ assert.equal(furnitureAvailable(saved,'sofa','alex',id),false);
+ const restoredOpts={residents:[saved.position,saved.otherSim.position],construction:saved.world.construction,outdoors:saved.world.outdoors};
+ let placed;
+ for(const pose of poses.filter(p=>p.yaw!==first.yaw)){
+  const result=restoreMarketItem(saved.world.furniture,saved.shop,id,pose,restoredOpts);
+  if(result.ok){placed=result;break;}
+ }
+ assert.ok(placed,'native storage restore must allow a different rotation');
+ saved.world.furniture=placed.world;saved.shop=placed.shop;
+ saved=loadHousehold(copy(saved));
+ const item=itemOf(saved);
+ assert.equal(item.instanceId,id);assert.equal(item.itemDefinitionId,sku);
+ assert.equal(item.purchasePriceCredits,640);assert.equal(item.location,'home');
+ assert.notEqual(item.yaw,first.yaw);assert.equal(saved.shop.credits,root.shop.credits);
+ assert.equal(meshyFurnitureDisplaySku(item.itemDefinitionId),sku);
+ assert.equal(meshyFurnitureUrl(item.itemDefinitionId),'./assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb');
+ assert.ok(furnitureActionApproach(saved.world,'sofa',id));
+ for(const actorId of ['alex','mira']){
+  let r=loadHousehold(copy(saved));r.paused=false;
+  const peer=actorId==='alex'?'mira':'alex';
+  assert.ok(chooseResidentAction(r,'sofa',false,actorId,id),actorId+' native admission');
+  assert.equal(getActor(r,actorId).action.targetInstanceId,id);
+  assert.equal(furnitureAvailable(r,'sofa',peer,id),false);
+  let walked=false,using=false;
+  for(let i=0;i<600;i++){
+   tickHousehold(r,.3);
+   const action=getActor(r,actorId).action;
+   if(action?.id==='sofa'&&action.phase==='walking')walked=true;
+   if(action?.id==='sofa'&&action.phase==='using'){
+    assert.equal(action.targetInstanceId,id);using=true;
+    break;
+   }
+  }
+  assert.ok(walked&&using,actorId+' native approach and use');
+  r=loadHousehold(copy(r));r.paused=false;
+  assert.equal(getActor(r,actorId).action?.targetInstanceId,id);
+  assert.equal(furnitureAvailable(r,'sofa',peer,id),false);
+  for(let i=0;i<600&&getActor(r,actorId).action;i++)tickHousehold(r,.3);
+  assert.equal(getActor(r,actorId).action,null,actorId+' native completion');
+  assert.equal(furnitureAvailable(r,'sofa',peer,id),true);
+  assert.deepEqual(itemOf(r),item);
+ }
+});
