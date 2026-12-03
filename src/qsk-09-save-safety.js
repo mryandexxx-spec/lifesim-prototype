@@ -44,17 +44,30 @@ export function readV1Save(storage,key){
   }
 }
 
-/** Only a standards-compliant atomic single-key write; no destructive fallback. */
+/** Confirm the existing single-key write by exact readback. This is not a
+ * cross-document compare-and-swap or a physical durability guarantee.
+ * No retry, rollback write or retained copy; uncertain outcome is distinct
+ * from a rejected write with unchanged observed bytes. */
 export function writeV1Save(storage,key,value){
   const check=inspectV1Save(value);
   if(!check.ok)return check;
+  let bytes,before;
   try{
-    const bytes=JSON.stringify(value);
+    bytes=JSON.stringify(value);
     if(typeof bytes!=='string')return {ok:false,reason:'not-serializable'};
+    before=storage.getItem(key);
+    if(before!==null&&typeof before!=='string')return {ok:false,reason:'unavailable'};
+  }catch{return {ok:false,reason:'unavailable'};}
+  try{
     storage.setItem(key,bytes);
-    return {ok:true};
   }catch(error){
+    try{
+      if(storage.getItem(key)!==before)return {ok:false,reason:'uncertain-write'};
+    }catch{return {ok:false,reason:'uncertain-write'};}
     const quota=error?.name==='QuotaExceededError'||error?.code===22||error?.code===1014;
     return {ok:false,reason:quota?'quota':'unavailable'};
   }
+  try{
+    return storage.getItem(key)===bytes?{ok:true}:{ok:false,reason:'uncertain-write'};
+  }catch{return {ok:false,reason:'uncertain-write'};}
 }
