@@ -40,7 +40,7 @@ try{
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('crash',()=>errors.push('WebGL crashed'));
-  await page.goto('http://127.0.0.1:8765/?cas-01-7=qa',{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:8765/?cas-01-7=qa&ux3=legacy',{waitUntil:'domcontentloaded'});
   await page.locator('#loading').waitFor({state:'hidden',timeout:80000});
   assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);
   // loadGame intentionally resumes (paused is not persisted), even if the

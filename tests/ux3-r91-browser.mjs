@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {webkit,chromium} from 'playwright';
+import {acceptCareerOffer} from '../src/career-job-board.js';
 const seed=JSON.parse(readFileSync('seed.json','utf8')),report=[];
+// A real contracted CAS resident exercises the R9.1 work schedule route.
+// Keep the evicted resident unchanged; use the other native seed identity.
+const contractedId=seed.ids[1],contractedRoot=JSON.parse(seed.raw);
+const offer=acceptCareerOffer(contractedRoot,contractedId,'editorial');
+assert.ok(offer.ok,offer.reason);contractedRoot.careerSystem=offer.careerSystem;
+seed.raw=JSON.stringify(contractedRoot);
 const engine=process.argv[2]||'webkit',launcher=engine==='chromium'?chromium:webkit;
 const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(process.env.UX3_EXPECTED_SHA)assert.equal(sha,process.env.UX3_EXPECTED_SHA);
@@ -68,6 +75,15 @@ try{
     const nav=await navState();c.phoneNav=nav;assert.equal(nav['career-phone-toggle'].expanded,'false');assert.equal(nav['career-phone-toggle'].background,nav['home-open'].background);assert.equal(nav['career-phone-toggle'].color,nav['view-toggle'].color);assert.ok(Object.values(nav).every(n=>n.hit),JSON.stringify(nav));
     await phoneTap();assert.equal(await phone.getAttribute('aria-label'),'Смартфон: главный экран');assert.equal(await phone.locator('.phone-platform-tile').count(),7);assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'true');
     const residentName=await p.locator('#pick-'+id+' .r91-person-name').innerText();assert.ok(residentName);assert.equal(await phone.locator('.phone-platform-welcome p').innerText(),'ТЕЛЕФОН · '+residentName,'phone owner matches canonical HUD identity '+id);
+    await tap('#career-phone-panel [data-phone-app="work"]');
+    assert.equal(await phone.getAttribute('aria-label'),'Смартфон: работа Блин’С');
+    assert.ok((await phone.locator('.career-phone-person').innerText()).includes(residentName),'work owner '+id);
+    if(id===contractedId){
+      const facts=phone.locator('#career-contract-facts');await facts.waitFor({state:'visible'});
+      assert.match(await facts.innerText(),/График:.*\d{2}:\d{2}–\d{2}:\d{2}/);
+    }
+    await tap('.phone-platform-home');assert.equal(await phone.locator('.phone-platform-tile').count(),7);
+
 
     await tap('.career-phone-x');assert.ok(await phone.isHidden());assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'false');assert.equal((await status()).selected,id);
    }
