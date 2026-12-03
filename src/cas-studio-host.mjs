@@ -78,7 +78,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,resume:resume?.creator??null,request:r=>work(sc=>preview.request(r,sc)),undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
   async function shutdown(reason){
    if(!lease||terminalCleanup)return;
-   if(!closing&&!committed&&creation&&(reason==='context-lost'||reason==='pagehide-persisted')){
+   if(!closing&&!committed&&creation&&reason==='context-lost'){
     const appearance=preview?.recovery();
     recovered=appearance?{appearance,creator:creator.snapshot()}:resume??{appearance:{recipe:initialRecipe(sex),history:[],camera:{yaw:15,focus:'body'}},creator:creator.snapshot()};
    }

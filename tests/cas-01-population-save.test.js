@@ -165,7 +165,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
   assert.match(source,/let saveStorageLocked=false/);
   assert.match(source,/catch \(error\) \{\s*if\(mobR4QA\)mobStartupError=[^\n]+;\s*saveStorageLocked=true;\s*game=newHousehold/);
-  assert.match(source,/const canWriteGameSave=\(\)=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&\(!mobR4QA\|\|mobWriteLock\)/);
+  assert.match(source,/const canWriteGameSave=\(\)=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease/);
   assert.match(source,/if\(!canWriteGameSave\(\)\)/);
   assert.match(source,/readV1Save\(localStorage,SAVE_KEY\)/,
     'root-v1 loads must use the protected storage boundary');
@@ -204,8 +204,8 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
     'flower payment and placement must be fail-closed before publishing the committed root');
   assert.doesNotMatch(source,/localStorage\.setItem\(SAVE_KEY,/,
     'bypassing protected save writer risks corruption or quota loss');
-  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,9,
-    'original eight early-return guards plus common writer guard; short-circuit persistence guards separately checked');
+  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,10,
+    'original guards plus common writer and activation recheck; short-circuit persistence guards separately checked');
   assert.match(cas,/profile\(\{type:'create',draft\}\)/);
   assert.match(cas,/profile\(\{type:'admit',id\}\)/);
   assert.match(cas,/profile\(\{type:'delete-draft',id,confirmed:true\}\)/);

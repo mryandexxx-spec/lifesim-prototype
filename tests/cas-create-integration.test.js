@@ -15,7 +15,7 @@ const start=source.indexOf("  if(casCreationEnabled(location.search)){");
 const end=source.indexOf("  $('menu-find-resident-btn').addEventListener",start);
 assert.ok(start>=0&&end>start,'live CAS integration block');
 const block=source.slice(start,end);
-const active=source.match(/const active=(!v1WriteUncertain&&\(!mobR4QA\|\|bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending\)&&!game\.paused&&!casCreation\?\.isOpen\(\)[\s\S]*?&&!document\.hidden);/)?.[1];
+const active=source.match(/const active=(saveWriteLease&&bootReadyToSave&&!restoreReloadPending&&!v1WriteUncertain&&\(!mobR4QA\|\|!saveStorageLocked\)&&!game\.paused&&!casCreation\?\.isOpen\(\)[\s\S]*?&&!document\.hidden);/)?.[1];
 assert.ok(active,'live simulation gate');
 const draft=()=>({identity:{firstName:'Вера',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}});
 function harness(search='?cas=preview'){
@@ -23,10 +23,10 @@ function harness(search='?cas=preview'){
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0,release=null;
  let revoked=0,adopted=0;const warning={hidden:true},ownerEvents=[];
- const ctx={game,ownerReader:{revoke(){revoked++;ownerEvents.push('revoke');},adopt(){adopted++;ownerEvents.push('adopt');return true;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,v1WriteUncertain:false,boundWriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,studioHost:null,studioSuspended:false,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ const ctx={game,ownerReader:{revoke(){revoked++;ownerEvents.push('revoke');},adopt(){adopted++;ownerEvents.push('adopt');return true;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,v1WriteUncertain:false,boundWriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,studioHost:null,studioSuspended:false,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({addEventListener(){}}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:id==='save-uncertainty'?warning:{},
-  canWriteGameSave:()=>flags.write&&!ctx.saveStorageLocked&&!ctx.restoreReloadPending,dialogueNeedsDecision:()=>flags.dialogue,
+  canWriteGameSave:()=>flags.write&&ctx.saveWriteLease&&!ctx.saveStorageLocked&&!ctx.restoreReloadPending,dialogueNeedsDecision:()=>flags.dialogue,
   careerPhone:{interviewNeedsDecision:()=>flags.interview},shiftSummary:{isOpen:()=>flags.shift},
   setViewOpen:v=>{assert.equal(v,false);closedMenu++},residentDoubleTap:{clear(){}},
   mountCharacterCreation:o=>{options=o;return {isOpen:()=>flags.open}},
@@ -77,9 +77,9 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-save-p2b-r3-studio6'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio7'/);
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2b-r3-studio6"'),'direct and importmap cache versions agree');
+ assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio7"'),'direct and importmap cache versions agree');
  assert.match(ui,/beforeOpen\(\);if\(!mayOpen\(\)\)return;draft=null;/);
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
@@ -148,3 +148,5 @@ test('actual CAS writer fences ambiguous commit, retains live library and preven
  assert.equal(h.revoked(),1);assert.equal(h.adopted(),0);assert.equal(h.warning.hidden,false);assert.equal(h.active(),false);assert.equal(h.game.paused,false);
  h.flags.afterWrite=false;const blocked=h.options.onCreate(draft());assert.equal(blocked.ok,false);assert.equal(blocked.writeState,'blocked');assert.equal(h.writes(),1);
 });
+
+test('common lease retirement stops the real simulation gate for V1',()=>{const h=harness();h.game.paused=false;assert.equal(h.active(),true);h.ctx.saveWriteLease=false;assert.equal(h.active(),false);h.ctx.saveWriteLease=true;h.ctx.restoreReloadPending=true;assert.equal(h.active(),false);});

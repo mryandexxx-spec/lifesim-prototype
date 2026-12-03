@@ -165,7 +165,7 @@ try{
       await second.goto('http://127.0.0.1:8765/?mob=qa&furniture=qa&cas-studio=qa',{waitUntil:'domcontentloaded'});
       await second.locator('#startup-retry').waitFor({state:'visible',timeout:60000});
       const reason=await second.locator('.startup-error-details').textContent();
-      assert.match(reason,/exclusive storage lock unavailable/);
+      assert.match(reason,/save-lease-busy/);
       assert.equal(await second.locator('#cas-studio-native').count(),0);
       assert.deepEqual(secondErrors,[]);
       assert.deepEqual(await saveBytes(),saved);
@@ -271,7 +271,7 @@ try{
     await page.waitForFunction(()=>window.__LifeSimMOBR4QA?.status().ready===true&&window.__CASStudioQA?.state().runtimeReady===true&&window.__CASStudioQA?.state().live.rigs.length===2,{},{timeout:120000});
     await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
     const event=await page.evaluate(()=>({pagehide:JSON.parse(sessionStorage.getItem('studio-history-evidence')||'null'),sameDocument:window.__studioHistoryDocument===true,pageshow:window.__studioHistoryRestored??null}));
-    assert.equal(event.pagehide?.hidden,true);if(event.sameDocument)assert.equal(event.pageshow,true);
+    assert.equal(event.pagehide?.hidden,true);assert.equal(event.sameDocument,false,'retired save lease requires a fresh document on history return');
     const returned=await state();
     assert.equal(returned.active,false);assert.equal(returned.live.rigs.length,2);
     assert.ok(returned.live.rigs.every(r=>r.bones===104));

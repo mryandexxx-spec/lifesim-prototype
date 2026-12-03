@@ -16,6 +16,12 @@ await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
  assert.equal(source.split(anchor).length,2,'actual native scope disposal anchor');
  await route.fulfill({response,body:source.replace(anchor,"if(window.__studioCleanupFault){window.__studioCleanupThrows++;throw Error('QA native cleanup rejection')}"+anchor)});
 });
+await page.route('**/src/cas-studio-preview.mjs*',async route=>{
+ const response=await route.fetch(),source=await response.text();
+ const anchor='updateRig(r,0,true);await runtime.whenIdle();signalScope.assertLive();';
+ assert.equal(source.split(anchor).length,2,'actual preview verification boundary');
+ await route.fulfill({response,body:source.replace(anchor,"updateRig(r,0,true);await runtime.whenIdle();if(window.__studioHoldVerify){window.__studioVerifyHeld=true;await new Promise(r=>window.__studioReleaseVerify=r);window.__studioVerifyHeld=false;}signalScope.assertLive();")});
+});
 await ctx.addInitScript(s=>{
  if(!localStorage.getItem(s.key))localStorage.setItem(s.key,s.raw);
  localStorage.setItem(s.tour,'done');
@@ -90,6 +96,50 @@ try{
  await shot('F4B-female');await shot('cancel');
  await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
  assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);assert.equal(await page.locator('#cas-registry-search').inputValue(),'Студия F3');
+ // Interrupt an actual native build after its drain, before verification.
+ // The test holds only the boundary; real WebGL context loss drives recovery.
+ async function loseDuringVerify(){
+  await page.waitForFunction(()=>window.__studioVerifyHeld===true&&__CASStudioQA.state().preview?.pending!==null,{},{timeout:120000});
+  await page.evaluate(()=>{
+   const c=document.getElementById('game-canvas'),ext=c.getContext('webgl2').getExtension('WEBGL_lose_context');
+   if(!ext)throw Error('WEBGL_lose_context unavailable');
+   window.__draftLoss={ext,lost:0,restored:0};
+   c.addEventListener('webglcontextlost',()=>__draftLoss.lost++,{once:true});
+   c.addEventListener('webglcontextrestored',()=>__draftLoss.restored++,{once:true});ext.loseContext();
+  });
+  await page.waitForFunction(()=>__draftLoss.lost===1,{},{timeout:20000});
+  await page.evaluate(()=>{window.__studioHoldVerify=false;window.__studioReleaseVerify();__draftLoss.ext.restoreContext();});
+  await page.waitForFunction(()=>__draftLoss.restored===1&&!__CASStudioQA.state().device.contextLost,{},{timeout:60000});
+  await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+  assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
+  assert.equal(await page.locator('#cas-new').textContent(),'Продолжить черновик');
+ }
+ await page.evaluate(()=>{window.__studioHoldVerify=true});
+ await tap('cas-new');await loseDuringVerify();
+ await tap('cas-new');await ready();
+ assert.equal((await state()).preview.appearance.base.sex,'female');
+ assert.equal(await page.locator('#studio-chapter-0').getAttribute('aria-pressed'),'true');
+ await page.locator('#studio-first-name').fill('Примерка');
+ await tap('studio-creator-next');await tap('studio-tile-outfit-female_casualsuit02');
+ await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId==='female_casualsuit02'&&!document.getElementById('studio-creator-next').disabled},{},{timeout:120000});
+ await tap('studio-category-hair');await tap('studio-creator-backview');await tap('studio-creator-face');
+ const beforeSwap=(await state()).preview;
+ assert.equal(beforeSwap.history,1);
+ await page.evaluate(()=>{window.__studioHoldVerify=true});
+ await tap('studio-tile-hair-model-short02');await loseDuringVerify();
+ await tap('cas-new');await ready();
+ await page.waitForFunction(()=>document.getElementById('studio-category-hair')?.getAttribute('aria-pressed')==='true'&&!document.getElementById('studio-creator-next').disabled,{},{timeout:30000});
+ const afterSwap=(await state()).preview;
+ assert.deepEqual(afterSwap.appearance,beforeSwap.appearance);assert.equal(afterSwap.history,beforeSwap.history);assert.deepEqual(afterSwap.camera,beforeSwap.camera);
+ await tap('studio-creator-undo');
+ await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId==='female_sportsuit01'&&p.history===0&&!document.getElementById('studio-creator-next').disabled},{},{timeout:120000});
+ await tap('studio-chapter-0');assert.equal(await page.locator('#studio-first-name').inputValue(),'Примерка');
+ await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+ assert.equal(await page.locator('#cas-new').textContent(),'+ Создать персонажа');assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
+ await page.evaluate(()=>{window.__studioHoldVerify=true});
+ await tap('cas-new');await loseDuringVerify();await tap('cas-studio-discard-draft');
+ assert.equal(await page.locator('#cas-new').textContent(),'+ Создать персонажа');assert.deepEqual(await saved(),before);
+ console.log('STUDIO_R2_04_PENDING_RECOVERY_PASS',engine,JSON.stringify({initial:true,swap:true,history:true,camera:true,identity:true,cancel:true,deleteDraft:true,unsaved:true}));
  await tap('cas-new');await ready();
  await page.locator('#studio-first-name').fill('Студия F3');await page.locator('#studio-last-name').fill('Тест');
  await select('studio-sex','male');

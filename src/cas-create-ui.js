@@ -146,7 +146,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     studioRecovery=token.saved?null:recovered;
     if(token.saved||token.resume||studioRecovery)render();
     if(token.saved)message('Персонаж создан и сохранён.');
-    else if(studioRecovery)message('Графика была прервана. Черновик сохранён в этой вкладке.');else message('');
+    else if(studioRecovery)message('Графика была прервана. Можно продолжить последний подтверждённый образ. Черновик временный: перезагрузка или закрытие вкладки его удалит.');else message('');
     stage.scrollTop=registryView.scroll??0;doc.getElementById('cas-new')?.focus({preventScroll:true});
    }
   };

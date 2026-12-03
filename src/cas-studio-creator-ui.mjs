@@ -97,7 +97,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
  function render(){
   const scroll=body.scrollTop;body.replaceChildren();
   if(chapter===0){
-   body.append(el('h3','Кто ваш персонаж?'),el('p','Создайте взрослого жителя. Заселение — отдельный шаг.'));
+   body.append(el('h3','Кто ваш персонаж?'),el('p','Создайте взрослого жителя. Заселение — отдельный шаг. Черновик временный: при перезагрузке или уходе со страницы несохранённый персонаж будет потерян.'));
    const grid=el('div','','studio-field-grid');body.append(grid);
    field(grid,'Имя','studio-first-name',draft.firstName,v=>{draft.firstName=v;update()});
    field(grid,'Фамилия (необязательно)','studio-last-name',draft.lastName,v=>{draft.lastName=v;update()});
