@@ -13,11 +13,11 @@ await ctx.addInitScript(s=>{
  if(!localStorage.getItem(s.key))localStorage.setItem(s.key,s.raw);
  localStorage.setItem(s.tour,'done');
  const set=Storage.prototype.setItem;
- window.__studioQuota=false;window.__studioWrites=0;window.__studioAttempts=0;
+ window.__studioQuota=false;window.__studioAfterWrite=false;window.__studioWrites=0;window.__studioAttempts=0;
  Storage.prototype.setItem=function(key,value){
   if(key===s.key+'.mob-r4-qa'&&this===localStorage){
    if(window.__studioQuota){window.__studioAttempts++;throw new DOMException('QA quota rejection','QuotaExceededError')}
-   const result=set.call(this,key,value);window.__studioWrites++;return result;
+   const result=set.call(this,key,value);window.__studioWrites++;if(window.__studioAfterWrite)throw Error('QA post-write wrapper');return result;
   }
   return set.call(this,key,value);
  };
@@ -146,6 +146,35 @@ try{
  assert.deepEqual((await status()).residents,residents);assert.deepEqual((await profile()).profilesById[id],created);
  await registry();await page.locator('#cas-registry-search').fill('Студия F3');
  await page.locator('[data-profile="'+id+'"] img.cas-portrait').waitFor({state:'visible',timeout:15000});await shot('reload');
+ // Real post-write throw: durable candidate may already exist, live root must
+ // not advance; never allow a duplicate commit or a misleading unchanged claim.
+ await tap('cas-new');await ready();
+ await page.locator('#studio-first-name').fill('Неопределённая запись');
+ await tap('studio-creator-next');await tap('studio-creator-next');
+ await page.locator('[data-trait="temperament.calm"]').tap();
+ await page.locator('[data-trait="habits.neat"]').tap();
+ await select('studio-aspiration','career');await tap('studio-creator-next');
+ const uncertainBefore=await saved(),libUncertainBefore=await profile(),writesBefore=await page.evaluate(()=>__studioWrites);
+ await page.evaluate(()=>{window.__studioAfterWrite=true});
+ await tap('studio-creator-next');
+ await page.waitForFunction(()=>document.getElementById('studio-creator-hint')?.textContent.includes('Результат сохранения не подтверждён'),{},{timeout:30000});
+ const uncertainAfter=await saved();assert.notEqual(uncertainAfter[seed.key+'.mob-r4-qa'],uncertainBefore[seed.key+'.mob-r4-qa']);
+ assert.equal(uncertainAfter[seed.key],uncertainBefore[seed.key]);assert.deepEqual(await profile(),libUncertainBefore);
+ assert.equal(await page.evaluate(()=>__studioWrites),writesBefore+1);
+ assert.equal((await status()).locked,true);
+ assert.equal(await page.locator('#studio-creator-next').isDisabled(),true);
+ assert.equal(await page.locator('#studio-native-reload').isVisible(),true);
+ assert.equal(await page.evaluate(()=>__LifeSimMOBR4QA.save()),false);
+ assert.deepEqual(await saved(),uncertainAfter);
+ await page.evaluate(()=>{window.__studioAfterWrite=false;window.addEventListener('pagehide',()=>sessionStorage.setItem('studio-uncertain-exit-writes',String(__studioWrites)),{once:true})});
+ await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),tap('studio-native-reload')]);
+ await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+ await page.waitForFunction(()=>__LifeSimMOBR4QA.status().ready,{},{timeout:60000});
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('studio-uncertain-exit-writes')),String(writesBefore+1));
+ const recoveredLib=await profile(),newIds=Object.keys(recoveredLib.profilesById).filter(x=>!Object.hasOwn(libUncertainBefore.profilesById,x));
+ assert.equal(newIds.length,1);assert.equal(recoveredLib.profilesById[newIds[0]].identity.firstName,'Неопределённая запись');
+ assert.deepEqual((await status()).residents,residents);assert.equal((await saved())[seed.key],uncertainBefore[seed.key]);
+ console.log('STUDIO_R2_02_UNCERTAIN_PASS',engine,JSON.stringify({locked:true,noRetry:true,oldDocumentWrites:0,durableProfiles:1}));
  assert.deepEqual(errors,[]);assert.deepEqual(http,[]);Object.assign(report,{pass:true,id,verified,quota:true,oneWrite:true,portraitReload:true,residents});
  console.log('STUDIO_F3_CREATION_PASS',engine,JSON.stringify(report));
  assert.equal(editEvidence.length,16);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;

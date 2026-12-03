@@ -22,7 +22,7 @@ const css=`
 #cas-studio-native .studio-status{width:100%;margin:0;font-size:13px;overflow-wrap:anywhere}
 @media (orientation:landscape){#cas-studio-native[open]{grid-template-columns:minmax(0,1fr) min(42%,320px);grid-template-rows:auto minmax(0,1fr);grid-template-areas:'head head' 'stage controls'}#cas-studio-native footer{align-content:start;overflow:auto}}
 `;
-export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,mayOpen,readRuntime,setSuspended,recover,readWorld=()=>null}){
+export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,mayOpen,readRuntime,setSuspended,recover,reloadWithoutWrite,readWorld=()=>null}){
  let current=null,last=null,serial=0;
  const shell=doc.querySelector('.app-shell'),registry=()=>doc.getElementById('cas-create-dialog'),xyz=v=>[v.x,v.y,v.z],quat=v=>[v.x,v.y,v.z,v.w];
  const snapshot=()=>({roots:app.root.children.map(n=>n.name),layers:app.scene.layers.layerList.map(l=>l.id),assets:app.assets.list().length,
@@ -39,12 +39,13 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   const stage=doc.createElement('div');stage.className='studio-stage';stage.id='studio-native-stage';
   const foot=doc.createElement('footer'),status=doc.createElement('p');status.className='studio-status';status.setAttribute('role','status');status.textContent='Подготавливаем 3D…';foot.append(status);
   function button(id,label,fn,where=foot){const b=doc.createElement('button');b.type='button';b.id=id;b.textContent=label;b.addEventListener('click',fn);where.append(b);return b}
-  let preview=null,lease=null,closing=false,working=false,creator=null,committed=false,recovered=null;
+  let preview=null,lease=null,closing=false,working=false,creator=null,committed=false,recovered=null,terminalCleanup=false,writeBlocked=false;
   const resume=creation?.resume??null;
   const cycle=++serial,s={cycle,preview:null,lease:null};current=s;
   const controls=[];
-  const close=button('studio-native-close','Закрыть',()=>{if(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа? Черновик не сохранится.'))void shutdown('user')},head);
-  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover())status.textContent='Сохранение недоступно. Мир не перезагружен.'});recovery.hidden=true;recovery.classList.add('studio-recovery');
+  const close=button('studio-native-close','Закрыть',()=>{if(!terminalCleanup&&(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа? Черновик не сохранится.')))void shutdown('user')},head);
+  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover()){status.textContent='Сохранение не подтверждено. Можно перезагрузить игру без новой записи.';recovery.disabled=true;reload.hidden=false}});recovery.hidden=true;recovery.classList.add('studio-recovery');
+  const reload=button('studio-native-reload','Перезагрузить без записи',()=>{if(doc.defaultView.confirm('Перезагрузить игру без новой записи? Несохранённые изменения и черновик могут быть потеряны. Игра прочитает сохранение с устройства.'))reloadWithoutWrite()},head);reload.hidden=true;
   if(!creation){
   controls.push(button('studio-native-front','Спереди',()=>preview?.view({yaw:0,focus:'body'})),button('studio-native-back','Сзади',()=>preview?.view({yaw:180,focus:'body'})),button('studio-native-face','Лицо',()=>preview?.view({focus:'face'})));
   controls.push(button('studio-native-outfit','Сменить одежду',()=>void work(sc=>{const r=preview.receipt().appearance;const outfitId=CAS_RUNTIME_OUTFITS[r.base.sex].find(v=>v!==r.base.outfitId);return preview.request({...r,base:{...r.base,outfitId}},sc)})));
@@ -55,36 +56,43 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   function showState(r){if(closing)return;status.textContent=r.error?'Не удалось примерить образ: '+r.error:r.ready?'Модель готова':'Готовим персонажа…';refresh()}
   async function work(fn){if(closing||working||!lease||!preview)return;working=true;refresh();try{await lease.run(fn)}catch(e){if(!closing)void shutdown('preview-fault')}finally{working=false;refresh()}}
   async function submit(payload){
-   if(!creation||committed||closing||working||!preview||preview.receipt().reaction.busy||lease?.state().phase!=='ready')return {ok:false};
+   if(writeBlocked)return {ok:false,writeState:'blocked',reason:'storage-locked'};
+   if(!creation||committed||closing||working||!preview||preview.receipt().reaction.busy||lease?.state().phase!=='ready')return {ok:false,writeState:'rejected',reason:'studio-not-ready'};
    working=true;refresh();
    try{
     const result=await lease.run(async sc=>{
      const verified=studioCreationPayload({firstName:payload.identity.firstName,lastName:payload.identity.lastName,traits:payload.personality.traitIds,preferences:payload.personality.preferences,aspirationId:payload.aspirationId},preview.receipt());
      if(studioRecipeKey(verified.appearance)!==studioRecipeKey(payload.appearance))return {ok:false,reason:'stale-preview'};
      const portrait=await preview.portrait();sc.assertLive();
-     if(!mayOpen())return {ok:false,reason:'storage-or-modal-locked'};
+     if(!mayOpen())return {ok:false,writeState:'blocked',reason:'storage-or-modal-locked'};
      const saved=creation.commit(verified,portrait);
      if(saved?.ok)committed=true;
      return saved;
     });
-    if(result?.ok)void shutdown('created');return result;
-   }catch(e){if(!closing)status.textContent='Сохранение не выполнено.';return {ok:false}}
+    if(result?.ok)void shutdown('created');
+    else if(result?.writeState==='uncertain'||result?.writeState==='blocked'){writeBlocked=true;reload.hidden=false;}
+    return result;
+   }catch(e){writeBlocked=true;reload.hidden=false;if(!closing)status.textContent='Не удалось подтвердить результат операции. Перезагрузите игру без новой записи.';return {ok:false,writeState:'uncertain'}}
    finally{working=false;refresh()}
   }
   if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,resume:resume?.creator??null,request:r=>work(sc=>preview.request(r,sc)),undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
   async function shutdown(reason){
-   if(!lease)return;
+   if(!lease||terminalCleanup)return;
    if(!closing&&!committed&&creation&&(reason==='context-lost'||reason==='pagehide-persisted')){
     const appearance=preview?.recovery();
     recovered=appearance?{appearance,creator:creator.snapshot()}:resume??{appearance:{recipe:initialRecipe(sex),history:[],camera:{yaw:15,focus:'body'}},creator:creator.snapshot()};
    }
    closing=true;refresh();status.textContent='Освобождаем 3D…';
    const result=await lease.close(reason);
-   if(!result.ok&&current===s){status.textContent='Безопасный выход пока невозможен. Можно повторить выход или сохранить мир и перезагрузить страницу.';recovery.hidden=false;close.textContent='Повторить выход'}
+   if(!result.ok&&current===s){
+    terminalCleanup=result.reason==='cleanup-failed';
+    status.textContent=terminalCleanup?'Не удалось безопасно освободить 3D. Повторять освобождение нельзя. Перезагрузите игру.':'Завершение 3D ещё не подтверждено. Можно повторить ожидание или перезагрузить игру.';
+    recovery.hidden=writeBlocked;reload.hidden=false;close.disabled=terminalCleanup;close.textContent=terminalCleanup?'Выход заблокирован':'Повторить выход';
+   }
   }
   dlg.append(style,head,stage,foot);refresh();
   const onLost=()=>void shutdown('context-lost'),onPageHide=e=>void shutdown(e.persisted?'pagehide-persisted':'pagehide');
-  dlg.addEventListener('cancel',e=>{e.preventDefault();if(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа?'))void shutdown('escape')});
+  dlg.addEventListener('cancel',e=>{e.preventDefault();if(!terminalCleanup&&(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа?')))void shutdown('escape')});
   try{
    lease=openStudioLease(app,{
     acquire(sc){

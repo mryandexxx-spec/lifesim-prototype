@@ -42,7 +42,7 @@ export const STUDIO_CREATOR_CSS=`
 `;
 export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,wave,interrupt,submit,resume=null}){
  const draft=resume?JSON.parse(JSON.stringify(resume.draft)):{firstName:'',lastName:'',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};
- let chapter=0,category='body',receipt=null,working=true,closing=false,renderedKey='',lastCommitError='',renderedReady=false,restorePending=!!resume;
+ let chapter=0,category='body',receipt=null,working=true,closing=false,renderedKey='',lastCommitError='',renderedReady=false,restorePending=!!resume,writeBlocked=false;
  const el=(tag,text='',cls='')=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const root=el('div','','studio-creator'),tabs=el('nav','','studio-chapters'),body=el('div','','studio-editor-scroll'),nav=el('div','','studio-nextbar'),viewbar=el('div','','studio-viewbar');
  tabs.setAttribute('aria-label','Разделы редактора');body.setAttribute('aria-label','Настройки персонажа');
@@ -65,7 +65,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
  function profileOK(){return validateSelection(draft.traits).valid&&Object.hasOwn(ASPIRATIONS,draft.aspirationId)}
  function modelOK(){return !!receipt?.ready&&!receipt.error&&receipt.lastRender?.recipeKey===studioRecipeKey(receipt.appearance)}
  function validThrough(i){return (i<1||identityOK())&&(i<2||modelOK())&&(i<3||profileOK())}
- function go(i){if(i<0||i>3||working||closing)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
+ function go(i){if(i<0||i>3||working||closing||writeBlocked)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
  function field(where,label,id,value,fn,options=null,range=false){
   const l=el('label',label),n=el(options?'select':'input');n.id=id;n.setAttribute('aria-label',label);
   if(options){for(const [v,t] of options){const o=el('option',t);o.value=v;n.append(o)}}
@@ -127,7 +127,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
   body.append(hint);body.scrollTop=scroll;
  }
  function update(){
-  const locked=working||closing||!receipt?.ready;
+  const locked=working||closing||writeBlocked||!receipt?.ready;
   for(const n of body.querySelectorAll('button,input,select'))n.disabled=locked||n.dataset.allowed==='false';
   tabButtons.forEach((b,i)=>{b.setAttribute('aria-pressed',String(i===chapter));b.disabled=locked||!validThrough(i)});
   back.disabled=locked||chapter===0;
@@ -141,8 +141,12 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
   hint.textContent=lastCommitError||(!identityOK()&&chapter===0?'Укажите имя.':!profileOK()&&chapter===2?'Выберите характер и жизненную цель.':'');
  }
  async function save(){
-  if(working||closing)return;
-  try{const payload=studioCreationPayload(draft,receipt);lastCommitError='';const result=await submit(payload);if(!result?.ok){lastCommitError='Не удалось сохранить. Черновик и прежнее сохранение не изменены.';update()}}
+  if(working||closing||writeBlocked)return;
+  try{const payload=studioCreationPayload(draft,receipt);lastCommitError='';const result=await submit(payload);if(!result?.ok){
+   writeBlocked=result?.writeState==='uncertain'||result?.writeState==='blocked';
+   lastCommitError=result?.writeState==='uncertain'?'Результат сохранения не подтверждён. Повторная запись заблокирована. Перезагрузите игру без записи.':result?.writeState==='blocked'?'Запись недоступна. Перезагрузите игру без записи.':result?.writeState==='rejected'?'Не удалось сохранить. Черновик сохранён, повторите после устранения причины.':'Не удалось подтвердить сохранение. Проверьте состояние игры.';
+   update()
+  }}
   catch(e){lastCommitError=String(e.message||e);update()}
  }
  render();update();

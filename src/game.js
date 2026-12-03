@@ -43,7 +43,7 @@ import {openIndependentStorageSession,prepareIndependentCheckpointMigration} fro
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
 import {createNativeStudioHost} from './cas-studio-host.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio4';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio5';
 import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait3';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
@@ -6278,7 +6278,8 @@ function boot() {
       mayOpen:()=>Boolean(casCreation?.isOpen())&&canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&!restoreReloadPending,
       readRuntime:()=>a5World,
       setSuspended:value=>{studioSuspended=value;cameraGesture.clear();residentDoubleTap.clear();if(value){musicAudio.update(null);sleepPerf.discontinuity();sleepPerfFrame=null;}else viewportHealth.resume(performance.now());},
-      recover:()=>{if(!save(true))return false;restoreReloadPending=true;location.reload();return true},
+      recover:()=>{if(!save(true))return false;retireOwnerReadForReload();location.reload();return true},
+      reloadWithoutWrite:()=>{retireOwnerReadForReload();location.reload();},
       readWorld:()=>({root:JSON.stringify(game),minutes:game.minutes,paused:game.paused,selected:activeHudResident()})});
     window.__CASStudioQA=Object.freeze({state:studioHost.state,joints:studioHost.joints,trace:studioHost.trace,counts:()=>({worldFrames,worldUpdates})});
   }
@@ -6387,17 +6388,33 @@ function boot() {
         return result;
       },
       onCreate:draft=>{
-        if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
-        if(mobR4QA){const result=independentStorageSession.profile({type:'create',draft});if(result.ok)replaceOwnerReadRoot(result.root);else verifyIndependentStorage();return result;}
-        const proposal=proposeCharacterCreation(game,draft,loadHousehold);
-        const result=commitCharacterCreation(game,proposal,bytes=>{
-          if(!canWriteGameSave())return false;
-          return writeGameCandidate(JSON.parse(bytes)).ok;
-        });
-        if(!result.ok)return result;
-        // The live household reference and every active subsystem remain unchanged.
-        replaceOwnerReadLibrary(result.root.characterLibrary);
-        return {ok:true,id:proposal.id};
+        if(!canWriteGameSave())return {ok:false,reason:'storage-failed',writeState:'blocked'};
+        try{
+          if(mobR4QA){
+            const result=independentStorageSession.profile({type:'create',draft});
+            if(result.ok){replaceOwnerReadRoot(result.root);return result;}
+            verifyIndependentStorage();
+            // The existing session compares exact bound/source bytes. A
+            // locked session cannot prove that the attempted write rejected.
+            return {...result,writeState:canWriteGameSave()?'rejected':'uncertain'};
+          }
+          const proposal=proposeCharacterCreation(game,draft,loadHousehold);
+          let writeResult=null;
+          const result=commitCharacterCreation(game,proposal,bytes=>{
+            if(!canWriteGameSave()){writeResult={ok:false,reason:'storage-locked'};return false;}
+            writeResult=writeGameCandidate(JSON.parse(bytes));return writeResult.ok;
+          });
+          if(!result.ok)return {...result,reason:writeResult?.reason??result.reason,
+            writeState:v1WriteUncertain?'uncertain':!canWriteGameSave()?'blocked':writeResult?.ok?'uncertain':'rejected'};
+          // The live household reference and every active subsystem remain unchanged.
+          replaceOwnerReadLibrary(result.root.characterLibrary);
+          return {ok:true,id:proposal.id};
+        }catch(e){
+          // An exception crossing the writer boundary may be post-commit.
+          // Revoke authority rather than allowing a second candidate write.
+          if(mobR4QA)lockIndependentStorage();else fenceUncertainV1Write();
+          return {ok:false,reason:'storage-failed',writeState:'uncertain'};
+        }
       }
     });
   }

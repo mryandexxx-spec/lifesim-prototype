@@ -77,9 +77,9 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-studio4'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-studio5'/);
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio4"'),'direct and importmap cache versions agree');
+ assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio5"'),'direct and importmap cache versions agree');
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
  assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));
@@ -143,7 +143,7 @@ test('actual CAS writer fences ambiguous commit, retains live library and preven
  const result=h.options.onCreate(draft());assert.equal(result.ok,false);
  assert.equal(JSON.stringify(h.game),original,'candidate-first memory rollback is not durable rollback');
  assert.notEqual(h.stored(),before);assert.equal(JSON.parse(h.stored()).characterLibrary.profilesById.resident_3.identity.firstName,'Вера');
- assert.equal(h.writes(),1);assert.equal(h.ctx.v1WriteUncertain,true);assert.equal(h.ctx.saveStorageLocked,true);
+ assert.equal(h.writes(),1);assert.equal(result.writeState,'uncertain');assert.equal(h.ctx.v1WriteUncertain,true);assert.equal(h.ctx.saveStorageLocked,true);
  assert.equal(h.revoked(),1);assert.equal(h.adopted(),0);assert.equal(h.warning.hidden,false);assert.equal(h.active(),false);assert.equal(h.game.paused,false);
- h.flags.afterWrite=false;assert.equal(h.options.onCreate(draft()).ok,false);assert.equal(h.writes(),1);
+ h.flags.afterWrite=false;const blocked=h.options.onCreate(draft());assert.equal(blocked.ok,false);assert.equal(blocked.writeState,'blocked');assert.equal(h.writes(),1);
 });

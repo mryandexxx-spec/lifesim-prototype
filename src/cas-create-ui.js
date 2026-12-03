@@ -151,9 +151,9 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    }
   };
   const commit=(payload,source)=>{
-   if(studioSession!==token||!dialog.open||step!=='library'||!mayOpen())return {ok:false,reason:'storage-or-modal-locked'};
+   if(studioSession!==token||!dialog.open||step!=='library'||!mayOpen())return {ok:false,reason:'storage-or-modal-locked',writeState:'blocked'};
    if(token.saved)return token.saved;
-   let result;try{result=onCreate(payload)}catch{result={ok:false,reason:'storage-failed'}}
+   let result;try{result=onCreate(payload)}catch{result={ok:false,reason:'storage-failed',writeState:'uncertain'}}
    if(!result?.ok)return result;
    token.saved=result;
    const key=portraitKey(result.id)??registryPortraitKey(result.id,{kind:'cas',appearance:payload.appearance});
