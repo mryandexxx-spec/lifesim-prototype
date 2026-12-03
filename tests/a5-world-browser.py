@@ -1,7 +1,7 @@
 """Targeted real game: two library admissions, native save and actual world rendering.
 No asset regeneration or full regression. WebKit is primary.
 """
-import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys, time
+import asyncio, json, pathlib, threading, functools, http.server, hashlib, sys, time, math
 from playwright.async_api import async_playwright
 P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');seed=json.loads(P('seed.json').read_text());engine=sys.argv[1]
 scope=sys.argv[2] if len(sys.argv)>2 else 'all'
