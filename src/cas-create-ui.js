@@ -136,12 +136,14 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   if(!onStudioCreate){reset();return;}
   if(busy||studioSession||!dialog.open||step!=='library'||!mayOpen())return;
   registryView.scroll=stage.scrollTop;
-  const token={saved:null};studioSession=token;busy=true;close.disabled=true;
+  const token={saved:null,opening:true,timer:null};studioSession=token;busy=true;
+  // Cancelable metadata wait; no other registry action can race the token.
+  close.disabled=false;stage.inert=true;actions.inert=true;message('Подготавливаем 3D-студию…');
   const closed=()=>{
    if(studioSession!==token)return;
-   studioSession=null;busy=false;close.disabled=false;
+   clearTimeout(token.timer);token.opening=false;studioSession=null;busy=false;close.disabled=false;stage.inert=false;actions.inert=false;
    if(dialog.open&&step==='library'){
-    if(token.saved){render();message('Персонаж создан и сохранён.')}
+    if(token.saved){render();message('Персонаж создан и сохранён.')}else message('');
     stage.scrollTop=registryView.scroll??0;doc.getElementById('cas-new')?.focus({preventScroll:true});
    }
   };
@@ -155,8 +157,17 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    const url=captureRegistryCanvas(doc,source);if(key&&url)void portraits.write(key,url);
    return result;
   };
-  let opened=false;try{opened=onStudioCreate({commit,closed})===true}catch{}
-  if(!opened){closed();message('3D-студия ещё загружается. Повторите открытие.');}
+  const isLive=()=>studioSession===token&&dialog.open&&step==='library'&&mayOpen();
+  const failed=()=>{if(studioSession!==token)return;closed();message('3D-студия недоступна. Повторите открытие.');};
+  token.cancel=closed;token.timer=setTimeout(failed,60000);
+  try{
+   Promise.resolve(onStudioCreate({commit,closed,isLive})).then(opened=>{
+    if(studioSession!==token)return;
+    clearTimeout(token.timer);token.opening=false;
+    if(opened===true){close.disabled=true;return;}
+    failed();
+   },failed);
+  }catch{failed()}
  }
  // The editor must never hold the player hostage to a network, worker or GPU promise.
  function bounded(session,phase,ms,work){
@@ -180,6 +191,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   if(previewSession===session){previewSession=null;previewFrame=null;}
  }
  async function end(){
+  if(studioSession?.opening)studioSession.cancel();
   if(busy&&step!=='appearance'&&step!=='profile')return;
   discardPreview();busy=false;close.disabled=false;dialog.close();draft=null;
   picker?.destroy();picker=null;returnFocus?.focus({preventScroll:true});

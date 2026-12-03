@@ -185,11 +185,15 @@ test('F2 native retirement releases only removed handles after real drain contra
 test('F3 actual registry creation callback uses only the existing canonical writer and portrait owner',()=>{
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  const registry=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
- assert.match(source,/onStudioCreate:studioHost\?callbacks=>studioHost.open\('female',callbacks\):null/);
+ assert.match(source,/onStudioCreate:studioHost\?async callbacks=>\{[\s\S]*?if\(!callbacks.isLive\(\)\)return false;[\s\S]*?await ensureA5World\(\);[\s\S]*?return callbacks.isLive\(\)&&studioHost.open\('female',callbacks\)/);
  assert.match(registry,/if\(!onStudioCreate\)\{reset\(\);return;\}/);
  assert.match(registry,/if\(token.saved\)return token.saved;[\s\S]*?result=onCreate\(payload\)[\s\S]*?if\(!result\?\.ok\)return result;[\s\S]*?token.saved=result;/);
  assert.match(registry,/token.saved=result;[\s\S]*?portraitKey\(result.id\)[\s\S]*?portraits.write\(key,url\)/);
  assert.match(source,/studioQA&&casCreation\?\.isOpen\(\)/);
+ assert.match(source,/function ensureA5World\(\)\{[\s\S]*?if\(a5WorldLoading\)return a5WorldLoading;[\s\S]*?a5WorldLoading=import\(/);
+ assert.match(registry,/token.cancel=closed;token.timer=setTimeout\(failed,60000\)/);
+ assert.match(registry,/if\(studioSession\?\.opening\)studioSession.cancel\(\)/);
+ assert.match(registry,/Promise.resolve\(onStudioCreate\(\{commit,closed,isLive\}\)\)/);
 });
 
 import {createStudioReactionController,STUDIO_REACTION_CLIPS,STUDIO_WAVE_DURATION} from '../src/cas-studio-reactions.mjs';

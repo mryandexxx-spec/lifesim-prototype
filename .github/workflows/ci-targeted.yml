@@ -50,6 +50,7 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           grep -nE 'createWorldRuntime|new Worker|function dispose|function remove|async function build|rows.get\(row.id\)|queue=|whenIdle|\.destroy\(|\.unload\(|createObjectURL|revokeObjectURL|terminate\(' a5-preview/world-g2-runtime-phase.mjs
           node tests/mob-r4-browser-seed.mjs seed.json
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
           python3 scripts/cas-pages-layout.py --qa site
       - name: Actual same-document studio and world restore
         run: |
@@ -57,6 +58,7 @@ jobs:
           sleep 2
           node tests/cas-studio-host-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-create-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-cold-browser.mjs ${{ matrix.engine }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

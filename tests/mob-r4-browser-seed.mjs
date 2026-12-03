@@ -10,11 +10,11 @@ import {prepareIndependentCheckpointMigration} from '../src/independent-migratio
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 let root=loadHousehold(copy(newHousehold('2026-11-21')));
-const ids=[];
-for(const [sex,outfitId,firstName] of [
+const ids=[],cold=process.argv.includes('--cold-studio');
+for(const [sex,outfitId,firstName] of (cold?[]:[
  ['female','female_casualsuit02','Вера'],
  ['male','male_worksuit01','Леон']
-]){
+])){
  const created=proposeCharacterCreation(root,{identity:{firstName,lastName:'Тест',lifeStage:'adult'},
   personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',
   appearance:{sex,axes:[0,0,0],outfitId}},loadHousehold);
@@ -24,7 +24,7 @@ for(const [sex,outfitId,firstName] of [
  root=admitted.root;ids.push(created.id);
 }
 const drafts=[];
-for(let n=1;n<=22;n++){
+for(let n=1;n<=(cold?0:22);n++){
  const p=proposeCharacterCreation(root,{identity:{firstName:'Библиотека '+String(n).padStart(2,'0'),lastName:'Тест',lifeStage:'adult'},
  personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
  assert.ok(p.ok,p.reason);root=p.root;drafts.push(p.id);
