@@ -2153,3 +2153,45 @@ jobs:
           name: cas-c4-female-source-evidence
           path: artifacts/cas-02-1-f2-c4/source-audit.json
           if-no-files-found: warn
+
+  mob-03r1-diagnostic:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'diagnostic/mob-03r1-population' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated comparison tools
+        run: |
+          npm ci
+          npm install --no-save --ignore-scripts @tanstack/virtual-core@3.13.12 fast-check@4.3.0 esbuild@0.25.11 playwright@1.56.1
+          npx playwright install --with-deps webkit
+          npm ls @tanstack/virtual-core fast-check esbuild playwright
+      - name: Compare exact archive overlay, mobile lists and interrupted migration
+        run: |
+          set -e
+          mkdir -p artifacts/mob-03r1
+          git fetch --no-tags origin e844e4ce2b2312097b4d5804877f8959d9b27a16
+          stage="$(mktemp -d)"
+          cp -a src package.json "$stage/"
+          mkdir "$stage/tests"
+          for path in src/resident-population.js src/character-library.js src/a5-admission.mjs; do
+            git show "e844e4ce2b2312097b4d5804877f8959d9b27a16:$path" > "$stage/$path"
+          done
+          cp tests/mob-03r1b-archive.mjs "$stage/tests/"
+          node "$stage/tests/mob-03r1b-archive.mjs" "$PWD/artifacts/mob-03r1/archive.json"
+          node tests/mob-03r1b-multi.mjs
+          npx --no-install esbuild tests/mob-03r1b-ui.mjs --bundle --platform=browser --outfile=artifacts/mob-03r1/ui.js
+          printf '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}button,input{font:16px sans-serif;min-height:44px}</style><script type="module" src="ui.js"></script>' > artifacts/mob-03r1/ui.html
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/mob-03r1-http.log 2>&1 &
+          node tests/mob-03r1b-ui-runner.mjs
+      - name: Archive comparison and lexical inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mob-03r1-diagnostic
+          path: artifacts/mob-03r1/*.json
+          if-no-files-found: warn
