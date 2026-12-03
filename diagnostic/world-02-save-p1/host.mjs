@@ -8,7 +8,9 @@ import {proposeResidentAdmission} from '../../src/a5-admission.mjs';
 import {readV1Save,writeV1Save} from '../../src/qsk-09-save-safety.js';
 import {validateV1BackupText,commitV1Backup} from '../../src/qsk-09-backup.js';
 import {openIndependentStorageSession} from '../../src/independent-migration-stage.js';
-import {snapshotIndependentHousehold} from '../../src/resident-registry.js';
+import {findMarketPlacement,buyMarketItem} from '../../src/furniture-shop.js';
+import {recordFinanceChange} from '../../src/finance-ledger.js';
+import {activeResidentActor,snapshotIndependentHousehold} from '../../src/resident-registry.js';
 import {residentIdsForSimulation} from '../../src/resident-activity-runtime.js';
 import {enqueueAction,pendingActions,parkQueuedHead,retryBlockedAction,removeQueuedAction} from '../../src/action-queue.js';
 import {previewOutdoorPaint,commitOutdoorPreview} from '../../src/outdoor-proposals.js';
@@ -65,7 +67,7 @@ export async function openHost({noLock=false}={}){
  };
  const snap=()=>session?json(snapshotIndependentHousehold(session.root)):json(root);
  const state=()=>({mode,ready,locked,reload,alive,generation,attempts,writes,snapshot:snap(),source:raw()[0],bound:raw()[1],
-  credits:root.shop.credits,minutes:root.minutes,ids:residentIdsForSimulation(root)});
+  credits:root.shop.credits,minutes:root.minutes,items:root.world.furniture.instances.length,receipts:root.financialHistory.nextId,ids:residentIdsForSimulation(root)});
  function fence(reason='unknown-outcome'){locked=true;generation++;session?.lock();return bad(reason);}
  function verify(){
   if(locked||reload||!alive)return false;
@@ -141,10 +143,24 @@ export async function openHost({noLock=false}={}){
    if(kind==='paint'){
     const p=previewOutdoorPaint(root,{from:{x:21,z:5},to:{x:21,z:5},kind:args.kind??'stone'});
     const r=p.ok?commitOutdoorPreview(root,p):p;
-    if(!r.ok)return bad('rejected-before-effects');
+    if(!r.ok)return {...bad('rejected-before-effects'),nativeReason:r.reason};
     if(mode==='bound')return finish(session.writeSharedEdit(root,r.root),before,a);
     const expected=json(r.root),saved=writeV1Save(adapter,SOURCE,r.root);
     const result=finish(saved,before,a,{v1Expected:expected});if(result.ok)root=r.root;return result;
+   }
+   if(kind==='shared-edit'&&mode==='bound'){
+    // Native furniture proposal and ledger, not the legacy-only outdoor editor.
+    // Qualifies the existing shared writer; not production editor/biography parity.
+    const options={construction:root.world.construction,outdoors:root.world.outdoors,
+      residents:residentIdsForSimulation(root).map(id=>activeResidentActor(root,id).position)};
+    const pose=findMarketPlacement(root.world.furniture,root.shop,'plant',options);
+    if(!pose)return {...bad('rejected-before-effects'),nativeReason:'no-plant-placement'};
+    const purchase=buyMarketItem(root.world.furniture,root.shop,'plant',pose,options);
+    if(!purchase.ok)return {...bad('rejected-before-effects'),nativeReason:purchase.reason};
+    const finance=recordFinanceChange(root,purchase.shop,{kind:'purchase',sourceId:purchase.instanceId,atGameMinute:Math.floor(root.minutes)});
+    if(!finance.ok)return {...bad('rejected-before-effects'),nativeReason:finance.reason};
+    const next={...root,world:{...root.world,furniture:purchase.world},shop:finance.shop,financialHistory:finance.financialHistory};
+    return {...finish(session.writeSharedEdit(root,next),before,a),amount:purchase.amount};
    }
    if(kind==='residence'&&mode==='bound')return finish(session.residence(args),before,a,{replace:true});
    if(kind==='profile'&&mode==='bound')return finish(session.profile(args),before,a,{replace:true});

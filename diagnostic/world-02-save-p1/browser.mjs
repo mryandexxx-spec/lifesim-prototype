@@ -59,7 +59,16 @@ try{
   ok(await call(a,'residence',{type:'move-out',id:'alex',confirmed:true}));assert.equal((await state(a)).ids.includes('alex'),false);
   assert.equal((await call(a,'tick',{},old)).ok,false);
   ok(await call(a,'residence',{type:'readmit',id:'alex'}));
-  const initial=await state(a);ok(await call(a,'paint',{kind:'stone'}));assert.ok((await state(a)).credits<initial.credits);
+  const initial=await state(a);
+  const incompatible=await call(a,'paint',{kind:'stone'});
+  assert.equal(incompatible.reason,'rejected-before-effects');
+  assert.equal(incompatible.nativeReason,'invalid-state');
+  assert.deepEqual(await state(a),initial);
+  console.log(JSON.stringify({kind:'expected-native-blocker',operation:'bound-outdoor-paint',reason:incompatible.nativeReason}));
+  const edit=ok(await call(a,'shared-edit'));const edited=await state(a);
+  assert.equal(edit.amount,-130);assert.equal(edited.credits,initial.credits-130);
+  assert.equal(edited.items,initial.items+1);assert.equal(edited.receipts,initial.receipts+1);
+  assert.equal(edited.source,initial.source);assert.notEqual(edited.bound,initial.bound);
   const draft={identity:{firstName:'Новый',lastName:'Тест',lifeStage:'adult'},personality:await a.evaluate(async()=>{const {createProfile}=await import('/src/trait-catalog.js');return createProfile(['temperament.calm','habits.neat']);}),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
   const profile=await call(a,'profile',{type:'create',draft});ok(profile);
   const invalidBefore=await state(a);assert.equal((await call(a,'residence',{type:'move-out',id:'unknown',confirmed:true})).reason,'rejected-before-effects');assert.deepEqual(await state(a),invalidBefore);
