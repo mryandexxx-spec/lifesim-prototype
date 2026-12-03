@@ -9,11 +9,18 @@ const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleF
 const page=await ctx.newPage(),errors=[],http=[],report={engine};
 page.on('pageerror',e=>errors.push(String(e)));page.on('response',r=>{if(r.status()>=400)http.push(r.url())});
 page.on('dialog',d=>void d.accept());
+// Fault injection only in the browser fixture, never in shipped modules.
+await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
+ const response=await route.fetch(),source=await response.text();
+ const anchor='for(const handle of rows.keys())remove(handle);';
+ assert.equal(source.split(anchor).length,2,'actual native scope disposal anchor');
+ await route.fulfill({response,body:source.replace(anchor,"if(window.__studioCleanupFault){window.__studioCleanupThrows++;throw Error('QA native cleanup rejection')}"+anchor)});
+});
 await ctx.addInitScript(s=>{
  if(!localStorage.getItem(s.key))localStorage.setItem(s.key,s.raw);
  localStorage.setItem(s.tour,'done');
  const set=Storage.prototype.setItem;
- window.__studioQuota=false;window.__studioAfterWrite=false;window.__studioWrites=0;window.__studioAttempts=0;
+ window.__studioQuota=false;window.__studioAfterWrite=false;window.__studioCleanupFault=false;window.__studioCleanupThrows=0;window.__studioWrites=0;window.__studioAttempts=0;
  Storage.prototype.setItem=function(key,value){
   if(key===s.key+'.mob-r4-qa'&&this===localStorage){
    if(window.__studioQuota){window.__studioAttempts++;throw new DOMException('QA quota rejection','QuotaExceededError')}
@@ -166,6 +173,13 @@ try{
  assert.equal(await page.locator('#studio-native-reload').isVisible(),true);
  assert.equal(await page.evaluate(()=>__LifeSimMOBR4QA.save()),false);
  assert.deepEqual(await saved(),uncertainAfter);
+ const retained=(await state()).world.root;
+ await page.evaluate(()=>{window.__studioCleanupFault=true});
+ await tap('studio-native-close');
+ await page.waitForFunction(()=>__CASStudioQA.state().lease?.errors?.some(e=>e.includes('QA native cleanup rejection'))&&document.getElementById('studio-native-close').disabled,{},{timeout:20000});
+ const terminal=await state();assert.equal(terminal.active,true);assert.equal(terminal.lease.leaseHeld,true);assert.equal(terminal.lease.phase,'recovery-required');assert.equal(terminal.world.root,retained);
+ assert.equal(await page.evaluate(()=>__studioCleanupThrows),1);assert.equal(await page.locator('#studio-native-reload').isVisible(),true);
+ assert.equal(await page.evaluate(()=>__LifeSimMOBR4QA.save()),false);assert.deepEqual(await saved(),uncertainAfter);
  await page.evaluate(()=>{window.__studioAfterWrite=false;window.addEventListener('pagehide',()=>sessionStorage.setItem('studio-uncertain-exit-writes',String(__studioWrites)),{once:true})});
  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),tap('studio-native-reload')]);
  await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
@@ -174,7 +188,7 @@ try{
  const recoveredLib=await profile(),newIds=Object.keys(recoveredLib.profilesById).filter(x=>!Object.hasOwn(libUncertainBefore.profilesById,x));
  assert.equal(newIds.length,1);assert.equal(recoveredLib.profilesById[newIds[0]].identity.firstName,'Неопределённая запись');
  assert.deepEqual((await status()).residents,residents);assert.equal((await saved())[seed.key],uncertainBefore[seed.key]);
- console.log('STUDIO_R2_02_UNCERTAIN_PASS',engine,JSON.stringify({locked:true,noRetry:true,oldDocumentWrites:0,durableProfiles:1}));
+ console.log('STUDIO_R2_01_02_UNCERTAIN_PASS',engine,JSON.stringify({locked:true,noRetry:true,terminalCleanup:true,oldDocumentWrites:0,durableProfiles:1}));
  assert.deepEqual(errors,[]);assert.deepEqual(http,[]);Object.assign(report,{pass:true,id,verified,quota:true,oneWrite:true,portraitReload:true,residents});
  console.log('STUDIO_F3_CREATION_PASS',engine,JSON.stringify(report));
  assert.equal(editEvidence.length,16);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;
