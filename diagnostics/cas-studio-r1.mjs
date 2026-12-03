@@ -1,4 +1,5 @@
 import * as pc from 'playcanvas';
+import {makeDressingRoom} from './cas-studio-room.mjs';
 import {createWorldRuntime} from '../a5-preview/world-g2-runtime-phase.mjs?mob=2e-mixamo-seat3';
 import {migrateLegacy,restoreRecipe,project,proposeSelection} from '../src/appearance-recipe.mjs';
 import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS} from '../src/cas-runtime-catalog.mjs';
@@ -25,44 +26,20 @@ const sexParam=new URL(location.href).searchParams.get('sex');
 let draft={firstName:'',lastName:'',appearance:initial(sexParam==='male'?'male':'female'),traits:['temperament.calm','habits.neat'],likes:[],dislikes:[],aspiration:'career'};
 let chapter=1,category=3,history=[],busy=true,closed=false,failed=false,revision=0,avatar=null,app=null,world=null,camera=null,backdrop=null,lastBounds=null,loadStart=0,readyMs=null,requested=null;
 let yaw=15,zoom=1,focus='body',frameTimes=[],readyFrame=0,viewRevision=0,renderedView=null,renderedFrames=0;
-const studioMaterials=[];let studioSet=null,lastCanvasSize=null,resizePending=true;
+let studioRoom=null,studioSet=null,lastCanvasSize=null,resizePending=true;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const setStatus=t=>{$('status').textContent=t};
-const style=(name,rgb)=>{const m=new pc.StandardMaterial();m.name=name;m.diffuse=new pc.Color(...rgb);m.gloss=.25;m.metalness=0;m.update();return m};
-// Native geometry: a continuous matte studio sweep, not a 2D mock backdrop.
-function studioMesh(name,parent,positions,normals,indices,material){
- const mesh=new pc.Mesh(app.graphicsDevice);mesh.setPositions(positions);mesh.setNormals(normals);mesh.setIndices(indices);mesh.update();
- const e=new pc.Entity(name);e.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,material)],castShadows:false,receiveShadows:true});parent.addChild(e);return e;
-}
-function sweep(parent,material){
- const section=[[0,8,1,0],[0,-2.5,1,0]];
- const radius=1.5;
- for(let i=1;i<=16;i++){const a=i*Math.PI/32;section.push([radius*(1-Math.cos(a)),-2.5-radius*Math.sin(a),Math.cos(a),Math.sin(a)])}
- section.push([5,-4,0,1]);
- const p=[],n=[],ix=[];for(const [y,z,ny,nz] of section){p.push(-9,y,z,9,y,z);n.push(0,ny,nz,0,ny,nz)}
- for(let i=0;i<section.length-1;i++){const k=i*2;ix.push(k,k+1,k+2,k+1,k+3,k+2)}
- return studioMesh('Continuous portrait cyclorama',parent,p,n,ix,material);
-}
-function wallArch(parent,material){
- // Single recessed-looking sage relief at the edge of frame; a real plane in scene.
- const cx=-2.65,w=.93,cy=2.65,z=-3.975,base=1.52;
- const p=[cx,2.1,z,cx-w,base,z,cx+w,base,z],n=[0,0,1,0,0,1,0,0,1],ix=[];
- for(let i=0;i<=24;i++){const a=i*Math.PI/24;p.push(cx+w*Math.cos(a),cy+w*Math.sin(a),z);n.push(0,0,1)}
- for(let i=1;i<p.length/3-1;i++)ix.push(0,i,i+1);ix.push(0,p.length/3-1,1);
- return studioMesh('Quiet sage wall relief',parent,p,n,ix,material);
-}
 function makeScene(){
  const canvas=$('portrait');app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:false,preserveDrawingBuffer:false}});
  app.graphicsDevice.maxPixelRatio=Math.min(devicePixelRatio||1,1.5);
  app.setCanvasFillMode(pc.FILLMODE_NONE);canvas.style.removeProperty('width');canvas.style.removeProperty('height');app.setCanvasResolution(pc.RESOLUTION_AUTO);
- app.scene.ambientLight=new pc.Color(.56,.58,.57);
+ app.scene.ambientLight=new pc.Color(.58,.58,.56);
  camera=new pc.Entity('Studio camera');camera.addComponent('camera',{clearColor:new pc.Color(.82,.85,.82),fov:36,nearClip:.03,farClip:25});app.root.addChild(camera);
  const stage=new pc.Entity('Studio set');studioSet=stage;app.root.addChild(stage);
  backdrop=new pc.Entity('Portrait backdrop');stage.addChild(backdrop);
- const plaster=style('Matte porcelain',[.77,.77,.71]),sage=style('Muted sage relief',[.48,.57,.49]);studioMaterials.push(plaster,sage);
- sweep(backdrop,plaster);wallArch(backdrop,sage);
+ studioRoom=makeDressingRoom(pc,app,stage,backdrop);
  function light(name,color,intensity,euler,shadow=false){const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(...color),intensity,castShadows:shadow,shadowType:pc.SHADOW_PCF5_32F,shadowResolution:1024,shadowDistance:6,shadowBias:.12,normalOffsetBias:.035});e.setEulerAngles(...euler);app.root.addChild(e)}
- light('Soft high key',[1,.97,.92],.88,[74,-28,0],true);light('Broad neutral fill',[.91,.96,1],.58,[32,46,0]);light('Gentle rim',[1,.97,.91],.48,[50,155,0]);
+ light('Soft overhead daylight',[1,.97,.93],.78,[82,-28,0],true);light('Broad neutral fill',[.93,.97,1],.62,[35,46,0]);light('Gentle rim',[1,.98,.93],.38,[55,155,0]);
  app.on('postrender',()=>{renderedFrames++;if(camera&&lastBounds)renderedView=cameraReceipt()});
 }
 function modelBounds(){
@@ -189,7 +166,7 @@ function dispose(){
  // refcount reaches zero. Destroy the set first, then its independent materials
  // while WebGL still exists. Application.destroy() destroys the device last.
  studioSet?.destroy();studioSet=null;backdrop=null;
- for(const m of studioMaterials.splice(0))m.destroy();
+ studioRoom?.release();studioRoom=null;
  app?.destroy();app=null;camera=null;
  setStatus('Мастерская закрыта');renderFooter();return receipt
 }
@@ -199,7 +176,7 @@ const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{canvas.setP
 canvas.addEventListener('pointermove',e=>{const p=touches.get(e.pointerId);if(!p)return;if(touches.size===1){yaw+=(e.clientX-p.x)*.6;touches.set(e.pointerId,{x:e.clientX,y:e.clientY})}else{touches.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,b]=touches.values(),d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>4)zoom=Math.max(.8,Math.min(1.45,zoom*d/pinch));pinch=d}frameCamera()});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{touches.delete(e.pointerId);pinch=0});
 function jointSample(){const rows={};if(!avatar)return rows;for(const c of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){if(!b)continue;const q=b.getLocalRotation();rows[b.name]=[q.x,q.y,q.z,q.w]}return rows}
-window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,viewRevision,renderedView,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
+window.studioEvidence={state:()=>({ready:!busy&&!failed&&!closed&&!!id&&!!lastBounds,failed,hostSlots:fallbackState(),id,rows:world?.stats()||[],bones:world?.distinctBones()||0,appearance:copy(draft.appearance),chapter,category,focus,yaw,readyMs,bounds:lastBounds,room:studioRoom?.receipt()??null,viewRevision,renderedView,frames:frameTimes.slice(),drawCalls:app?.stats?.drawCalls?.total??null,closed}),joints:jointSample,invalid:()=>applyRecipe({...draft.appearance,base:{...draft.appearance.base,outfitId:'invalid'}}),dispose};
 render();
 try{makeScene();resize=new ResizeObserver(updateSize);resize.observe($('stage'));updateSize();world=await createWorldRuntime(app);app.on('update',frame);app.start();applyRecipe(draft.appearance)}catch(e){console.error('STUDIO_INIT',e);failed=true;busy=false;setStatus('Студия не запустилась: '+String(e.message).slice(0,150));renderFooter()}
 addEventListener('pagehide',()=>dispose(),{once:true});

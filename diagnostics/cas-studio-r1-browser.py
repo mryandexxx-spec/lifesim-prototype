@@ -86,7 +86,12 @@ async def main():
     assert first['ready'] and not first['failed'],('native host readiness', {k:v for k,v in first.items() if k not in ('rows','frames')})
     assert len(first['hostSlots'])==3 and all(not x['enabled'] and not x['render'] for x in first['hostSlots']),first['hostSlots']
     assert first['bones']==104 and first['bounds'] and first['rows'][0]['visible'] and not first['rows'][0]['fallback'],first
+    room=first['room']
+    assert room['variant']=='boutique-v2' and 7<=len(room['batches'])<=10 and room['textureCount']==2,room
+    assert all(0<b['triangles']<2000 for b in room['batches']),room
+    print('STUDIO_ROOM',sex,room,flush=True)
     body=await rendered(page,'body');body_fits(body)
+    body,body_stats=await visible_capture(page,sex+'-room-full.png',viewport=(w,h));body_fits(body)
     body_pixels=await capture(page,sex+'-full.png')
     samples=[]
     for i in range(8):
