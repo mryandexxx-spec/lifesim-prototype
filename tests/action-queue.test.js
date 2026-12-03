@@ -255,7 +255,8 @@ test('iPhone UI has five natural categories, hidden debug and safe editable queu
   assert.ok(html.includes('id="branch-btn" type="button" hidden'));
   assert.ok(src.includes("get('debug')==='relations'"));
   assert.ok(src.includes('debugTapCount>=7'));
-  assert.ok(src.includes('removeQueuedAction(game.actionQueues,residentId,task.seq)'));
+  assert.ok(src.includes("queueGate.issue('remove-pending',task)"));
+  assert.ok(src.includes('executeOwnerQueueEdit(removeToken).ok'));
   assert.ok(src.includes('dispatchPlannedActions()'));
   assert.ok(src.includes("pendingActions(game.actionQueues,residentId).length"));
   assert.ok(src.includes("friendshipLocked?'Дружба · 🔒':'Дружба'"));
