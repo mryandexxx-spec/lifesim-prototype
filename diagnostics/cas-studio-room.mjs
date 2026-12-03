@@ -32,7 +32,7 @@ export function makeDressingRoom(pc,app,stage,backdrop){
   const img=g.createImageData(s,s);
   for(let y=0;y<s;y++)for(let x=0;x<s;x++){
    const u=x/s,v=y/s,bright=18*Math.exp(-((u-.72)**2*6+(v-.25)**2*5));
-   const band=(k)=>Math.exp(-((v-u*.32-k)*25)**2);
+   const band=(k)=>Math.exp(-(((v-u*.32-k)*25)**2));
    const shade=9*(band(.15)+band(.29))+8*Math.exp(-v*5);
    const a=bright-shade+(random()-.5)*2;
    const i=(y*s+x)*4;
