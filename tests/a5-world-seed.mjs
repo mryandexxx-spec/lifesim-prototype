@@ -295,6 +295,20 @@ const movement=movementFor(ids[0]),maleMovement=movementFor(ids[1]);
    for(let i=0;i<100;i++){tickHousehold(x,.1);if(a.action?.phase==='using'&&a.action.elapsed>3)break;}
    check(a5WorldMotion(x,dancer,a)?.special?.kind==='garden','native garden '+kind+' '+JSON.stringify({action:a.action,event:a.event,queue:x.actionQueues.byResident[dancer]}));finalStages['garden-'+kind]=copy(x);
   }
-  motions={standing,danceR4,listening,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
+  const turnR4=[];
+  for(const [sex,who] of [['female',dancer],['male',speaker]])for(const sign of [-1,1]){
+   const r=fixture(),actor=getActor(r,who),peer=getActor(r,'alex');
+   r.population.residentsById[who].appearance.base.axes=sex==='male'?[0,0,0]:[.5,-.4,.35];
+   const choices=Array.from({length:32},(_,i)=>({x:peer.position.x+1.05*Math.cos(i*Math.PI/16),z:peer.position.z+1.05*Math.sin(i*Math.PI/16)}));
+   const meeting=choices.find(q=>{
+    const yaw=Math.atan2(peer.position.x-q.x,peer.position.z-q.z)*180/Math.PI;
+    return Math.sign(yaw)===sign&&Math.abs(yaw)>=50&&Math.abs(yaw)<=110&&isWalkable(q.x,q.z,r.world)&&residentCollisionFree(r,who,q)&&isClearLine(q,peer.position,r.world);
+   });check(meeting,'native turn meeting '+sex+sign);actor.position={...meeting};
+   check(queueAddressedSocial(r,who,'alex','talk'),'native turn FIFO '+sex+sign);
+   for(let i=0;i<100;i++){tickHousehold(r,.1);if(r.additionalSocial?.phase==='using')break;}
+   const motion=a5WorldMotion(r,who,actor);check(motion?.socialFacing&&Math.sign(motion.yaw)===sign,'native turn facing '+sex+sign);
+   r.paused=true;turnR4.push({sex,id:who,root:copy(r),clip:sign>0?'Mixamo_TurnLeft':'Mixamo_TurnRight'});
+  }
+  motions={standing,danceR4,turnR4,listening,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};
  }
  writeFileSync(process.argv[2],JSON.stringify({key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,root,admittedRoot:world,ids,profiles,movement,maleMovement,motions}));
