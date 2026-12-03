@@ -75,7 +75,30 @@ function home(){
   for(const actor of [r,r.otherSim])actor.autonomy.enabled=false;
   return r;
 }
+const recoveryOnly=process.argv.includes('--chair-recovery');
+let recoveryCount=0;
+const readSave=page=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
+const savedAction=(root,id)=>id==='alex'?root.action:root.otherSim.action;
+const savedFurniture=(root,id)=>root.world.furniture.instances.find(i=>i.instanceId===id);
+async function reloadHeldChair(page,actorId,id,before){
+  const old=savedAction(before,actorId);
+  assert.ok(before.paused&&old?.phase==='using','expected real persisted paused active action');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('#loading').waitFor({state:'hidden',timeout:90000});
+  await page.waitForFunction(()=>window.__LifeSimMeshyFurnitureStats?.().attached>=8);
+  await page.evaluate(async()=>{window.sceneRoot=(await import('playcanvas')).Application.getApplication().root;});
+  await page.waitForFunction(id=>{const s=__LifeSimFurnitureVisualQA()[id];return s?.phase==='ready'&&s.sku==='chair.cross'&&s.modelMeshes===1&&!s.fallbackEnabled;},id);
+  const after=await readSave(page),action=savedAction(after,actorId);
+  assert.ok(after.paused,'reloaded paused state');
+  assert.equal(after.minutes,before.minutes);
+  for(const key of ['id','phase','elapsed','targetInstanceId','diningStage','diningSeatInstanceId','portionTaken'])assert.deepEqual(action?.[key],old[key],'restored '+key);
+  assert.deepEqual(savedFurniture(after,id),savedFurniture(before,id));
+  assert.deepEqual(after.kitchen,before.kitchen,'reload must not alter kitchen or consume another portion');
+  await page.locator('#pick-'+actorId).tap();
+  return after;
+}
 try{
+  if(!recoveryOnly){
   const room=home();
   for(const [actor,id,elapsed] of [['alex','fridge',5],['mira','shower',2]]){
     assert.ok(chooseResidentAction(room,id,false,actor));
@@ -144,9 +167,11 @@ try{
     await page.waitForFunction(()=>!sceneRoot.findByName('Meshy Alex reading book')
       .findByName('turning leaf').enabled);
   });
+  }
   // B1.1: real legacy actors execute their native queue in the actual game
   // loop. No forced arrival, camera override or manual animation dispatch.
   for(const [actorId,sku,actionId,meshCount] of [['alex','sofa.classic','sofa',4],['mira','sofa.classic','sofa',4],['alex','chair.cross','seat',1],['mira','chair.cross','seat',1]]){
+    if(recoveryOnly&&(actorId!=='alex'||sku!=='chair.cross'))continue;
     const root=home();
     const opts={residents:[root.position,root.otherSim.position],
       construction:root.world.construction,outdoors:root.world.outdoors};
@@ -175,7 +200,7 @@ try{
         const s=window.__LifeSimFurnitureVisualQA?.()[id];
         return s?.phase==='ready'&&s.sku===sku&&s.modelMeshes===meshCount&&!s.fallbackEnabled;
       },{id,sku,meshCount});
-      await page.evaluate(({id,actorId,actionId,meshCount})=>{
+      const install=()=>page.evaluate(({id,actorId,actionId,meshCount})=>{
         const initial=__LifeSimFurnitureVisualQA()[id];
         const start=__LifeSimGardenSessionQA().actors[actorId].position;
         const trace=window.__legacyA2Trace={walk:false,enter:false,held:false,exit:false,done:false,violations:[],distance:0};
@@ -202,8 +227,40 @@ try{
         }
         requestAnimationFrame(sample);
       },{id,actorId,actionId,meshCount});
+      await install();
       await page.locator('#pause-btn').tap();
       await page.waitForFunction(()=>window.__legacyA2Trace?.held,{},{timeout:90000});
+      if(recoveryOnly){
+        await page.locator('#pause-btn').tap();
+        await page.waitForFunction(({key,actorId,id})=>{const s=JSON.parse(localStorage.getItem(key)),a=actorId==='alex'?s.action:s.otherSim.action;return s.paused&&a?.id==='seat'&&a.phase==='using'&&a.targetInstanceId===id;},{key:SAVE_KEY,actorId,id});
+        const entered=await page.evaluate(()=>window.__legacyA2Trace);
+        assert.ok(entered.walk&&entered.distance>.15&&entered.enter&&entered.held,JSON.stringify(entered));
+        assert.deepEqual(entered.violations,[]);
+        const before=await readSave(page);
+        await reloadHeldChair(page,actorId,id,before);
+        await install();
+        await page.locator('#pause-btn').tap();
+        await page.waitForFunction(()=>window.__legacyA2Trace?.held,{},{timeout:90000});
+        await page.screenshot({path:'artifacts/ci-boot/chair-recovery-alex-held.png'});
+        await page.locator('#plan-peek').tap();
+        page.once('dialog',d=>d.accept());
+        await page.getByRole('button',{name:/Прервать текущее действие/}).tap();
+        await page.waitForFunction(({key,actorId})=>{const s=JSON.parse(localStorage.getItem(key));return !(actorId==='alex'?s.action:s.otherSim.action);},{key:SAVE_KEY,actorId});
+        if(await page.locator('#queue-panel').isVisible())await page.locator('#queue-close').tap();
+        await page.waitForFunction(()=>window.__legacyA2Trace?.done,{},{timeout:30000});
+        await page.locator('#pause-btn').tap();
+        await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).paused,SAVE_KEY);
+        const after=await readSave(page),trace=await page.evaluate(()=>window.__legacyA2Trace);
+        assert.ok(trace.held&&trace.exit&&trace.done,JSON.stringify(trace));
+        assert.deepEqual(trace.violations,[]);
+        assert.equal(savedAction(after,actorId),null);
+        assert.deepEqual(savedFurniture(after,id),savedFurniture(before,id));
+        assert.deepEqual(after.kitchen,before.kitchen);
+        await page.screenshot({path:'artifacts/ci-boot/chair-recovery-alex-cancelled.png'});
+        recoveryCount++;
+        console.log('LEGACY_CHAIR_ACTIVE_RECOVERY',JSON.stringify({actorId,mode:'cancel',activeReload:true,contactRestored:true,actionCleared:true,sameFurniture:true,trace}));
+        return;
+      }
       await page.locator('#speed-btn').tap();
       await page.waitForFunction(()=>window.__legacyA2Trace?.done,{},{timeout:120000});
       const trace=await page.evaluate(()=>window.__legacyA2Trace);
@@ -216,6 +273,7 @@ try{
   // B1.2: real market purchase, food collection, side approach, eating
   // and reversible cosmetic chair displacement on legacy rigs.
   for(const actorId of ['alex','mira']){
+    if(recoveryOnly&&actorId!=='mira')continue;
     const root=home(),opts={residents:[root.position,root.otherSim.position],construction:root.world.construction,outdoors:root.world.outdoors};
     assert.ok(finishKitchenRecipe(root.kitchen,'cook.soup',root.minutes));
     let selected;
@@ -274,6 +332,18 @@ try{
       const meal=actorId==='alex'?actor:actor.action;
       assert.equal(meal.diningStage,'eating');assert.equal(meal.diningSeatInstanceId,id);
       assert.deepEqual(saved.world.furniture.instances.find(i=>i.instanceId===id),item);
+      if(recoveryOnly){
+        await reloadHeldChair(page,actorId,id,saved);
+        await install();
+        await page.locator('#pause-btn').tap();
+        await page.waitForFunction(()=>window.__chairDiningTrace?.held,{},{timeout:90000});
+        await page.locator('#pause-btn').tap();
+        await page.screenshot({path:'artifacts/ci-boot/chair-recovery-mira-held.png'});
+        const restored=await readSave(page);
+        assert.equal(savedAction(restored,actorId)?.diningSeatInstanceId,id);
+        assert.deepEqual(restored.kitchen,saved.kitchen);
+        assert.deepEqual(savedFurniture(restored,id),item);
+      }
       await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap();
       await page.waitForFunction(()=>window.__chairDiningTrace?.done,{}, {timeout:120000});
       const final=await page.evaluate(()=>window.__chairDiningTrace);
@@ -283,8 +353,15 @@ try{
       assert.equal(kitchenSummary(end.kitchen).prepared,kitchenSummary(root.kitchen).prepared-1);
       assert.equal(end.kitchen.dirtyDishes,root.kitchen.dirtyDishes+1);
       console.log('LEGACY_B1_DINING',actorId,JSON.stringify({trace:final,limit,unchangedSave:true}));
+      if(recoveryOnly){
+        assert.deepEqual(end.kitchen.prepared,saved.kitchen.prepared,'duplicate meal after active reload');
+        await page.screenshot({path:'artifacts/ci-boot/chair-recovery-mira-completed.png'});
+        recoveryCount++;
+        console.log('LEGACY_CHAIR_ACTIVE_RECOVERY',JSON.stringify({actorId,mode:'complete-dining',activeReload:true,contactRestored:true,actionCleared:true,sameFurniture:true,noDuplicateMeal:true,trace:final}));
+      }
     },{startPaused:true});
   }
+  if(!recoveryOnly){
   // Only actual purchased A2 may be selected by the native TV/reading/pair
   // planners. Storing the starter is a normal transaction, not a forged seat.
   function leisureA2(root,mode,source){
@@ -505,6 +582,8 @@ try{
     await page.waitForFunction(before=>sceneRoot.findByName('Meshy Alex visual')
       .findByName('mixamorig:LeftArm').getLocalRotation().toString()!==before,before);
   });
+  }
   assert.deepEqual(errors,[]);
-  console.log('Fixture motion, reading, dancing, swimming and watering passed at 390×844');
+  if(recoveryOnly){assert.equal(recoveryCount,2,'both legacy recovery scenarios must finish');console.log('LEGACY_CHAIR_RECOVERY_PASS',recoveryCount);}
+  else console.log('Fixture motion, reading, dancing, swimming and watering passed at 390×844');
 }finally{await browser.close();}
