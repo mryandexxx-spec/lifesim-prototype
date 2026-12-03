@@ -292,11 +292,25 @@ let v1WriteUncertain=false,boundWriteUncertain=false;
 const mobDiagnostic=new URLSearchParams(location.search).get('mob')==='qa';
 const registryReleaseKey=SAVE_KEY+'.population-v1';
 const legacyDiagnostic=new URLSearchParams(location.search).get('furniture')==='qa';
+// Both production formats share the original production registry lock.
+// The native root must not be read/adopted before the exclusive grant.
+let releaseSaveLease=null,saveLeaseRetired=false;
+const saveLeaseAdmission=await new Promise(resolve=>{
+ try{
+  if(!navigator.locks?.request){resolve('unavailable');return;}
+  navigator.locks.request('lifesim:'+registryReleaseKey,{mode:'exclusive',ifAvailable:true},lock=>{
+   if(!lock){resolve('busy');return;}
+   return new Promise(release=>{releaseSaveLease=release;resolve('held');});
+  }).catch(()=>resolve('unavailable'));
+ }catch{resolve('unavailable');}
+});
+let saveWriteLease=saveLeaseAdmission==='held';
 let mobR4QA=mobDiagnostic;
-if(!mobDiagnostic){try{mobR4QA=localStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
+if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=localStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
 const mobR4Key=mobDiagnostic?SAVE_KEY+'.mob-r4-qa':registryReleaseKey;
-let independentStorageSession=null,mobStartupError=null,mobWriteLock=false;
+let independentStorageSession=null,mobStartupError=null;
 try {
+  if(!saveWriteLease)throw new Error('save-lease-'+saveLeaseAdmission);
   if(mobR4QA){
     const opened=openIndependentStorageSession(localStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic});
     if(opened.status!=='ready'){mobStartupError=opened.reason;throw new Error(opened.reason);}
@@ -535,7 +549,7 @@ let ownerReadRequestCount=0,ownerReadLast=null;
 const ownerReader=createLiveOwnerReader(()=>({
  root:game,session:mobR4QA?independentStorageSession:null,
  catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
- ready:!ownerReadControl&&legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock),
+ ready:!ownerReadControl&&legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease,
  hudId:hudResidentId,queueActorId:queueVisible?queueInspectResident:null
 }));
 function retireOwnerReadForReload(){restoreReloadPending=true;ownerReader.revoke();}
@@ -565,13 +579,13 @@ function replaceOwnerReadRoot(next){ownerReader.revoke();game=next;ownerReader.a
 function replaceOwnerReadLibrary(next){ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
 if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  status:()=>({requests:ownerReadRequestCount,last:ownerReadLast,ready:bootReadyToSave,
-  locked:saveStorageLocked,v1WriteUncertain,boundWriteUncertain,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
+  locked:saveStorageLocked,lease:saveWriteLease,v1WriteUncertain,boundWriteUncertain,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
   queue:queueVisible?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):null}),
  read:()=>ownerReader.read(),
  nativeDirectory:()=>{const d=createPopulationDirectory(game);return {people:d.ids.length,kinship:d.kinship.length,references:d.referenceOnlyIds.length};},
  rootBytes:()=>JSON.stringify(game)
 });
-const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock);
+const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease;
 function lockIndependentStorage(){
   markOwnerStorageLocked();independentStorageSession?.lock();
   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
@@ -601,6 +615,7 @@ function writeGameCandidate(next=game){
  return result;
 }
 function verifyIndependentStorage(){
+ if(!saveWriteLease)return;
  if(mobR4QA&&independentStorageSession&&!independentStorageSession.verify())propagateIndependentStorageLock();
  if(!mobR4QA){try{if(localStorage.getItem(registryReleaseKey)!==null)markOwnerStorageLocked();}catch{markOwnerStorageLocked();}}
 }
@@ -608,20 +623,16 @@ window.addEventListener('storage',event=>{
  if(event.key===null||event.key===SAVE_KEY||event.key===mobR4Key||event.key===registryReleaseKey)verifyIndependentStorage();
 });
 window.addEventListener('pageshow',verifyIndependentStorage);
-// An exclusive browser lock serializes cooperating QA tabs. Older v1 tabs
-// cannot be locked retroactively; exact source rechecks fail closed if one
-// changes it. Missing Web Locks support never silently permits QA writes.
-async function acquireMobR4Lock(){
- if(!mobR4QA)return true;
- if(!navigator.locks?.request||mobStartupError||!independentStorageSession)return false;
- return new Promise(resolve=>{
-  navigator.locks.request('lifesim:'+mobR4Key,{mode:'exclusive',ifAvailable:true},lock=>{
-   if(!lock||!independentStorageSession.verify()){resolve(false);return;}
-   mobWriteLock=true;resolve(true);
-   return new Promise(()=>{}); // held until this browser document is discarded
-  }).catch(()=>resolve(false));
- });
+// The same grant survives registry activation until this document leaves.
+function retireSaveLease(){
+ if(!saveWriteLease)return;
+ retireOwnerReadForReload();
+ saveWriteLease=false;saveLeaseRetired=true;
+ const release=releaseSaveLease;releaseSaveLease=null;release?.();
 }
+window.addEventListener('pageshow',event=>{
+ if(event.isTrusted&&event.persisted&&saveLeaseRetired)location.reload();
+});
 let saveFailureNotified=false;
 function save(silent = false) {
   if(!canWriteGameSave()){
@@ -3322,22 +3333,23 @@ $('backup-export-btn').addEventListener('click',()=>{
   setTimeout(()=>URL.revokeObjectURL(url),60000);
   toast('Копия подготовлена · сохрани файл в «Файлы»');
 });
+const canRestoreGameSave=()=>bootReadyToSave&&saveWriteLease&&!restoreReloadPending&&!v1WriteUncertain&&!boundWriteUncertain&&(!mobR4QA||!saveStorageLocked);
 $('backup-import-btn').addEventListener('click',()=>{
   if(v1WriteUncertain||boundWriteUncertain){toast('Перезагрузите игру перед восстановлением');return;}
-  if(mobR4QA&&!canWriteGameSave()){toast('Восстановление сейчас недоступно');return;}
+  if(!canRestoreGameSave()){toast('Восстановление сейчас недоступно');return;}
   $('backup-file').value='';
   $('backup-file').click();
 });
 $('backup-file').addEventListener('change',async event=>{
   if(v1WriteUncertain||boundWriteUncertain)return;
-  if(mobR4QA&&!canWriteGameSave())return;
+  if(!canRestoreGameSave())return;
   closeBackup();
   const file=event.target.files?.[0];
   if(!file)return;
   if(file.size>(mobR4QA?48_003_072:MAX_V1_BACKUP_BYTES)){toast('Файл слишком большой');return;}
   let text;
   try{text=await file.text();}catch{toast('Не удалось прочитать файл');return;}
-  if(v1WriteUncertain||boundWriteUncertain)return;
+  if(!canRestoreGameSave())return;
   const checked=mobR4QA?independentStorageSession.previewBound(text):validateV1BackupText(text);
   if(!checked.ok){propagateIndependentStorageLock();toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
   pendingBackup=checked;
@@ -3351,7 +3363,7 @@ $('backup-file').addEventListener('change',async event=>{
 $('backup-cancel').addEventListener('click',closeBackup);
 backupDialog.addEventListener('close',()=>{pendingBackup=null;});
 $('backup-apply').addEventListener('click',()=>{
-  if(v1WriteUncertain||boundWriteUncertain||!pendingBackup||mobR4QA&&!canWriteGameSave())return;
+  if(!canRestoreGameSave()||!pendingBackup)return;
   if(!bootReadyToSave){toast('Дождись готовности игры');return;}
   // A legacy tab can have a preview open when another tab activates the
   // registry. Recheck at confirmation, not only when the file was read.
@@ -3370,6 +3382,7 @@ $('backup-apply').addEventListener('click',()=>{
   window.location.reload();
 });
 $('reset-btn').addEventListener('click', () => {
+  if(!saveWriteLease||!bootReadyToSave||restoreReloadPending)return;
   if(v1WriteUncertain||boundWriteUncertain){toast('Перезагрузите игру перед сбросом');return;}
   if(mobR4QA){
     if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущее сохранение MOB будет заменено, исходный сейв останется нетронутым.'))return;
@@ -3400,7 +3413,11 @@ document.addEventListener('visibilitychange',()=>{
  if(!document.hidden)restoreRequiredDialogue();
 });
 window.addEventListener('pageshow',restoreRequiredDialogue);
-window.addEventListener('pagehide', () => save(true));
+window.addEventListener('pagehide',event=>{
+ save(true);
+ // Synthetic fault probes exercise save only, never revoke a real grant.
+ if(event.isTrusted)retireSaveLease();
+});
 window.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
 
@@ -6295,11 +6312,10 @@ function boot() {
         toast(reason==='quota'?'Недостаточно места для реестра. Прежняя игра сохранена.':'Реестр пока недоступен для этого сохранения. Открыта прежняя библиотека. Заверши текущие действия и попробуй снова.');
         trigger.click();
       };
-      if(!navigator.locks?.request){fallback('lock-unavailable');return;}
-      navigator.locks.request('lifesim:'+registryReleaseKey,{mode:'exclusive',ifAvailable:true},lock=>{
-        if(!lock){fallback('lock-unavailable');return;}
-        try{
-          if(localStorage.getItem(registryReleaseKey)!==null){retireOwnerReadForReload();location.reload();return new Promise(()=>{});}
+      // Activation already owns the common production grant; never reacquire it.
+      if(!canWriteGameSave()){fallback('lock-unavailable');return;}
+      try{
+          if(localStorage.getItem(registryReleaseKey)!==null){retireOwnerReadForReload();location.reload();return;}
           // Validate the actual live state BEFORE replacing even a legacy
           // autosave. The existing normal save boundary writes only the
           // checked v1 state, and the original stays as the lineage.
@@ -6312,9 +6328,7 @@ function boot() {
           const result=opened.write();
           if(!result.ok){if(opened.uncertain)fenceUncertainBoundWrite();fallback(result.reason);return;}
           retireOwnerReadForReload();location.reload();
-          return new Promise(()=>{}); // prevent another tab racing the reload
-        }catch{fallback('storage-failed');}
-      }).catch(()=>fallback('lock-unavailable'));
+      }catch{fallback('storage-failed');}
     },true);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),r91Registry:r91Candidate,
@@ -10180,7 +10194,7 @@ function boot() {
     // Mandatory dialogue decisions freeze clock/needs/autonomy/animation
     // without altering the player's saved manual pause preference.
     shiftSummary.flush();
-    const active=!v1WriteUncertain&&(!mobR4QA||bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
+    const active=saveWriteLease&&bootReadyToSave&&!restoreReloadPending&&!v1WriteUncertain&&(!mobR4QA||!saveStorageLocked)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!boundWriteUncertain&&!document.hidden;
     const frameActive=active&&!buildMode&&!outdoorMode;
     const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;
@@ -12069,7 +12083,8 @@ function boot() {
 
 let loadingAborted=false;
 void (async()=>{
-  if(mobR4QA&&!(await acquireMobR4Lock()))throw new Error('MOB QA: '+(mobStartupError||'exclusive storage lock unavailable'));
+  if(!saveWriteLease)throw new Error('save-lease-'+saveLeaseAdmission);
+  if(mobR4QA&&(mobStartupError||!independentStorageSession?.verify()))throw new Error('MOB QA: '+(mobStartupError||'exclusive storage lock unavailable'));
   // Cache registration can return false: plain HTTP requests remain valid.
   const cacheReady=await Promise.race([
     registerModelCache().then(Boolean).catch(()=>false),
@@ -12082,9 +12097,9 @@ void (async()=>{
   const el=$('loading');
   el.replaceChildren();
   const heading=document.createElement('strong');
-  heading.textContent='3D не запустился';
+  heading.textContent=!saveWriteLease?'Сохранение недоступно':'3D не запустился';
   const hint=document.createElement('span');
-  hint.textContent='Мир не загрузился. Существующее сохранение не изменено. Проверь Safari и попробуй снова.';
+  hint.textContent=!saveWriteLease?(saveLeaseAdmission==='busy'?'Игра открыта в другой вкладке. Закрой её и нажми «Повторить».':'Браузер не предоставил безопасное право записи. Открой игру в Safari и попробуй снова.'):'Мир не загрузился. Существующее сохранение не изменено. Проверь Safari и попробуй снова.';
   const details=document.createElement('small');
   details.className='startup-error-details';
   details.textContent=String(error?.message||error).slice(0,170);
