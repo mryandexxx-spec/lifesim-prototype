@@ -186,6 +186,93 @@ try{
    assert.ok(Math.max(...samples)-samples[0]<=128*1024,'five-cycle accounted VRAM growth >128 KiB: '+JSON.stringify(samples));
    row.repeat=repeat;row.vramSeries=samples;
    console.log('STUDIO_F4C1_REPEAT_PASS',engine,sex,JSON.stringify({cycles:5,vram:samples,repeat,twoTabs:row.twoTabs??null}));
+   if(sex==='female'){
+    // F4C2: lose the actual borrowed WebGL context, not a synthetic event.
+    // Technical preview only; full creator-draft restoration remains separate.
+    await tap('cas-studio-qa-open');await ready();
+    const lossBefore=await state();
+    await page.evaluate(()=>{
+     const canvas=document.getElementById('game-canvas'),gl=canvas.getContext('webgl2');
+     const ext=gl?.getExtension('WEBGL_lose_context');
+     if(!ext)throw Error('WEBGL_lose_context unavailable');
+     window.__studioLoss={ext,lost:0,restored:0};
+     canvas.addEventListener('webglcontextlost',()=>window.__studioLoss.lost++,{once:true});
+     canvas.addEventListener('webglcontextrestored',()=>window.__studioLoss.restored++,{once:true});
+     ext.loseContext();
+    });
+    await page.waitForFunction(()=>window.__studioLoss.lost===1,{},{timeout:20000});
+    assert.equal(await page.evaluate(()=>document.getElementById('game-canvas').getContext('webgl2').isContextLost()),true,'actual context lost');
+    await page.evaluate(()=>window.__studioLoss.ext.restoreContext());
+    await page.waitForFunction(()=>window.__studioLoss.restored===1&&!__CASStudioQA.state().device.contextLost,{},{timeout:60000});
+    await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+    const restored=await state(),lossExit=restored.last;
+    assert.ok(lossExit.exactRoots&&lossExit.exactLayers&&lossExit.sameCanvas&&lossExit.sameDevice&&lossExit.previewRows===0,JSON.stringify(lossExit));
+    assert.deepEqual(restored.world,lossBefore.world);assert.deepEqual(lossExit.before.rigs,lossExit.after.rigs);
+    assert.deepEqual(await saveBytes(),saved);
+    const restoredFrames=await counts();
+    await page.waitForFunction(n=>__CASStudioQA.counts().worldFrames>n,restoredFrames.worldFrames,{timeout:20000});
+    await tap('cas-studio-qa-open');await ready();
+    const start=await state(),started=Date.now(),soak=[],frozen=await counts(),sameRecipeAssets=new Map();
+    function sample(s,label){
+     const p=s.preview,resources=s.live;
+     assert.ok(p.ready&&!p.error&&p.deviceAlive&&p.rows.length===1&&p.rows[0].visible&&p.rows[0].bones===104&&!p.rows[0].fallback&&p.owned.owned===1,label);
+     assert.deepEqual(s.world,before.world);
+     assert.equal(p.lastRender.recipeKey,JSON.stringify({...p.appearance,slots:Object.fromEntries(Object.entries(p.appearance.slots).sort(([a],[b])=>a<b?-1:a>b?1:0))}));
+     const key=p.lastRender.recipeKey,prior=sameRecipeAssets.get(key);
+     if(prior!==undefined)assert.equal(resources.assets,prior,'stable asset registry for identical recipe');
+     else sameRecipeAssets.set(key,resources.assets);
+     return {label,elapsedMs:Date.now()-started,frame:p.lastRender.frame,assets:resources.assets,textures:resources.textures,vram:resources.vram,recipeKey:key};
+    }
+    soak.push(sample(start,'start'));
+    for(let i=1;i<=10;i++){
+     // Deliberate real elapsed-time soak; never substitute a fake clock.
+     const delay=started+i*60000-Date.now();
+     if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay));
+     const prior=await state(),previous=soak.at(-1);
+     assert.ok(prior.preview.lastRender.frame>previous.frame,'render progress over interval '+i);
+     assert.deepEqual(await counts(),frozen);
+     await tap('studio-native-outfit');
+     await page.waitForFunction(old=>{const p=__CASStudioQA.state().preview;return p.ready&&!p.error&&p.owned.owned===1&&p.appearance.base.outfitId!==old&&p.lastRender?.recipeKey===JSON.stringify({...p.appearance,slots:Object.fromEntries(Object.entries(p.appearance.slots).sort(([a],[b])=>a<b?-1:a>b?1:0))})},prior.preview.appearance.base.outfitId,{timeout:120000});
+     soak.push(sample(await state(),'minute-'+i));
+     assert.deepEqual(await saveBytes(),saved);
+     console.log('STUDIO_F4C2_SOAK_SAMPLE',engine,JSON.stringify({...soak.at(-1),recipeKey:undefined}));
+    }
+    assert.ok(Date.now()-started>=600000&&soak.length===11);
+    await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+    const after=await state(),exit=after.last;
+    assert.ok(exit.exactRoots&&exit.exactLayers&&exit.sameCanvas&&exit.sameDevice&&exit.previewRows===0,JSON.stringify(exit));
+    assert.deepEqual(exit.before.world,exit.after.world);assert.deepEqual(exit.before.rigs,exit.after.rigs);
+    assert.equal(exit.after.assets,exit.before.assets);assert.equal(exit.after.textures,exit.before.textures);
+    assert.deepEqual(await saveBytes(),saved);
+    row.contextLoss={lost:1,restored:1,reopened:true};row.soak={durationMs:Date.now()-started,samples:soak,exit:{beforeVram:exit.before.vram,afterVram:exit.after.vram,beforeAssets:exit.before.assets,afterAssets:exit.after.assets}};
+    console.log('STUDIO_F4C2_SOAK_PASS',engine,JSON.stringify({durationMs:row.soak.durationMs,exit:row.soak.exit,contextLoss:row.contextLoss}));
+    // Real navigation and history return. Web Locks and automation can
+    // prevent BFCache; record actual events rather than simulate them.
+    await tap('cas-studio-qa-open');await ready();
+    const historyBefore=await state(),priorLibrary=JSON.parse(historyBefore.world.root).characterLibrary;
+    await page.evaluate(()=>{
+     sessionStorage.removeItem('studio-history-evidence');
+     window.__studioHistoryDocument=true;
+     window.addEventListener('pagehide',e=>sessionStorage.setItem('studio-history-evidence',JSON.stringify({hidden:true,persisted:e.persisted})),{once:true});
+     window.addEventListener('pageshow',e=>{window.__studioHistoryRestored=e.persisted;});
+    });
+    await page.goto('http://127.0.0.1:8765/assets/cas-studio-v1/manifest.json',{waitUntil:'domcontentloaded'});
+    await page.goBack({waitUntil:'domcontentloaded',timeout:120000});
+    await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+    await page.waitForFunction(()=>window.__LifeSimMOBR4QA?.status().ready===true&&window.__CASStudioQA?.state().runtimeReady===true&&window.__CASStudioQA?.state().live.rigs.length===2,{},{timeout:120000});
+    await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+    const event=await page.evaluate(()=>({pagehide:JSON.parse(sessionStorage.getItem('studio-history-evidence')||'null'),sameDocument:window.__studioHistoryDocument===true,pageshow:window.__studioHistoryRestored??null}));
+    assert.equal(event.pagehide?.hidden,true);if(event.sameDocument)assert.equal(event.pageshow,true);
+    const returned=await state();
+    assert.equal(returned.active,false);assert.equal(returned.live.rigs.length,2);
+    assert.ok(returned.live.rigs.every(r=>r.bones===104));
+    assert.deepEqual(JSON.parse(returned.world.root).characterLibrary,priorLibrary);
+    assert.deepEqual((await page.evaluate(()=>__LifeSimMOBR4QA.status())).residents,['alex','mira',...seed.ids]);
+    assert.equal((await saveBytes())[seed.key],saved[seed.key]);
+    if(!await page.locator('#cas-create-dialog[open]').count()){await tap('view-toggle');await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor();}
+    await tap('cas-studio-qa-open');await ready();await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+    row.history={...event,reopened:true};console.log('STUDIO_F4C2_HISTORY_PASS',engine,JSON.stringify(row.history));
+   }
    await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();
    await page.locator('#cas-create-dialog').waitFor({state:'hidden'});await page.screenshot({path:dir+'/'+engine+'-'+sex+'-world.png'});
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);row.pass=true;

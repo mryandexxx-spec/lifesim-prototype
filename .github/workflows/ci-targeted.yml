@@ -66,7 +66,8 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-    timeout-minutes: 15
+    # Includes one real ten-minute studio soak in each existing browser lane.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
