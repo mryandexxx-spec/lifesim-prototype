@@ -191,9 +191,12 @@ test('F3 actual registry creation callback uses only the existing canonical writ
  assert.match(registry,/token.saved=result;[\s\S]*?portraitKey\(result.id\)[\s\S]*?portraits.write\(key,url\)/);
  assert.match(source,/studioQA&&casCreation\?\.isOpen\(\)/);
  assert.match(source,/function ensureA5World\(\)\{[\s\S]*?if\(a5WorldLoading\)return a5WorldLoading;[\s\S]*?a5WorldLoading=import\(/);
- assert.match(registry,/token.cancel=closed;token.timer=setTimeout\(failed,60000\)/);
+ assert.match(registry,/token.cancel=\(\)=>closed\(token.resume\);token.timer=setTimeout\(failed,60000\)/);
  assert.match(registry,/if\(studioSession\?\.opening\)studioSession.cancel\(\)/);
- assert.match(registry,/Promise.resolve\(onStudioCreate\(\{commit,closed,isLive\}\)\)/);
+ assert.match(registry,/Promise.resolve\(onStudioCreate\(\{commit,closed,isLive,resume:token.resume\}\)\)/);
+ assert.match(registry,/const failed=\(\)=>\{if\(studioSession!==token\)return;closed\(token.resume\)/);
+ assert.match(registry,/studioRecovery=token.saved\?null:recovered/);
+ assert.match(registry,/dialog.close\(\);draft=null;studioRecovery=null/);
 });
 
 import {createStudioReactionController,STUDIO_REACTION_CLIPS,STUDIO_WAVE_DURATION} from '../src/cas-studio-reactions.mjs';
