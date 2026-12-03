@@ -47,13 +47,13 @@ test('live preview re-renders across residents and opens existing queue without 
     actors:{alex:{event:'Размышляет'},mira:{event:'Гуляет'}}
   };
   const scope={
-    $,document:{createElement:create},game,planPeekKey:'',queueVisible:false,
+    $,document:{createElement:create},game,planPeekKey:'',queueVisible:false,r91Hud:null,
     getActor:(g,id)=>g.actors[id],getActorName:id=>id==='alex'?'Алекс':'Мира',
     selectedName:()=>game.selectedSim,
     activeHudResident:()=>game.selectedSim,
     residentDisplayName:(_,id)=>id==='alex'?'Алекс':id==='mira'?'Мира':'Вера',
     activeTaskLabel:()=>null,
-    pendingActions:(qs,id)=>qs[id],
+    pendingActions:(qs,id)=>qs[id],blockedActions:(qs,id)=>game.blockedByResident?.[id]??[],
     taskLabel:task=>task.actionId,
     workPresenceView,residentWorkPhase:()=>null,residentWorkStatus:()=>null,
     planPreview,planButtonLabel:count=>'План · '+count,
@@ -80,4 +80,20 @@ test('live preview re-renders across residents and opens existing queue without 
   assert.equal(scope.queueVisible,true);
   assert.equal(scope.fullOpened,true);
   assert.deepEqual(game.actionQueues.alex,[{seq:1,type:'object',actionId:'fridge'}]);
+  // Exercise the new adapter through the same actual game.js binding. The
+  // compact preview has three entries, but the explicit R9.1 queue shows all.
+  const id='resident_4';
+  game.selectedSim=id;game.actors[id]={event:'Свободное время'};
+  game.actionQueues[id]=Array.from({length:5},(_,i)=>({seq:i+10,type:'object',actionId:'task-'+i}));
+  game.blockedByResident={[id]:[{seq:23}]};
+  const before=JSON.stringify(game),payload=[];
+  scope.r91Hud={renderPlan:value=>payload.push(JSON.parse(JSON.stringify(value)))};
+  scope.renderPlanPeek();
+  assert.deepEqual(payload[0],{id,name:'Вера',heading:'Ожидает начала действия',pending:game.actionQueues[id].map(t=>({seq:t.seq,label:t.actionId})),blocked:[23]});
+  assert.equal($('plan-upcoming').children.length,4); // 3 preview chips + more
+  assert.equal(JSON.stringify(game),before,'R9.1 presentation must not mutate tasks or selection');
+  game.selectedSim='alex';scope.renderPlanPeek();
+  assert.equal(payload.at(-1).id,'alex');
+  assert.deepEqual(payload.at(-1).pending,[{seq:1,label:'fridge'}]);
+  assert.deepEqual(payload.at(-1).blocked,[]);
 });

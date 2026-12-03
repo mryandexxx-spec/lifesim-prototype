@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {contextualPlacement} from '../src/ui-layout.js';
-import {HUD_COMPACT_KEY,isHudCompact,createHudPanel} from '../src/hud-panel.js';
+import {HUD_COMPACT_KEY,isHudCompact,createHudPanel,r91ActionIcon} from '../src/hud-panel.js';
 
 function fakeButton(){
   const attrs={};
@@ -66,7 +66,7 @@ test('bottom-docked compact HUD retains both residents, all six actual needs and
   assert.match(css,/#dashboard\[data-collapsed="true"\] \.insight-toggle\{display:none!important;/);
   assert.match(css,/#dashboard\[data-collapsed="true"\] \.mood-overview\{/);
   assert.doesNotMatch(css,/#dashboard\[data-collapsed="true"\] \.needs\s*\{[^}]*display\s*:\s*none/);
-  assert.match(game,/from '\.\/hud-panel\.js'/);
+  assert.match(game,/from '\.\/hud-panel\.js\?v=ux3-r92-portrait1'/);
   assert.match(game,/readPreference:\(\)=>localStorage\.getItem\(HUD_COMPACT_KEY\)/);
   // Execute the current live layout binding: actual HUD top, not its height.
   // This protects bottom navigation and dynamically growing compact/full HUDs.
@@ -87,4 +87,27 @@ test('bottom-docked compact HUD retains both residents, all six actual needs and
     assert.ok(Number.isFinite(y)&&height>0,'missing panel bounds');
     assert.ok(y+height<=hudTop-12,'panel must not overlap HUD or bottom navigation');
   }
+});
+
+test('R9.1 compact preference updates only the label, retaining six miniature needs',()=>{
+ const panel={dataset:{}},toggle=fakeButton(),label={textContent:''},mini=Object.freeze({cells:6});
+ toggle.querySelector=selector=>selector==='[data-r91-label]'?label:null;
+ toggle.children=[label,mini];toggle.textContent='keep children';
+ const saved=[];createHudPanel({panel,toggle,writePreference:value=>saved.push(value)});
+ assert.equal(label.textContent,'Все потребности');toggle.click();assert.equal(label.textContent,'Свернуть');
+ toggle.click();assert.equal(label.textContent,'Все потребности');
+ assert.deepEqual(saved,['full','compact']);assert.deepEqual(toggle.children,[label,mini]);assert.equal(toggle.textContent,'keep children');
+});
+test('R9.1 semantic action icons distinguish cooking from meals and use honest fallback',()=>{
+ for(const [label,id] of [['Сейчас · Готовит обед','food'],['Идёт · Поесть','eat'],['Спит','sleep'],['Читает книгу','book'],['На работе','work'],['Говорит с Мирой','social'],['Свободное время','dots'],['Неизвестная команда','dots']])assert.equal(r91ActionIcon(label).id,id,label);
+ assert.equal(r91ActionIcon('Ожидает начала действия').short,'Ожидает');
+});
+
+test('R9.1 SVG namespace cannot collide with real DOM controls',()=>{
+ const code=readFileSync(new URL('../src/hud-panel.js',import.meta.url),'utf8');
+ const symbols=code.slice(code.indexOf('const R91_SYMBOLS='),code.indexOf('const R91_NEEDS='));
+ const ids=[...symbols.matchAll(/r91-glyph-[a-z0-9-]+/g)].map(m=>m[0]);
+ assert.equal(ids.length,19);assert.equal(new Set(ids).size,19);
+ assert.ok(ids.includes('r91-glyph-mood'));assert.ok(!symbols.includes('r91-mood'));
+ assert.ok(code.includes('<use href="#r91-glyph-'));
 });
