@@ -289,7 +289,13 @@ try{
   const stored=async()=>JSON.parse(await page.evaluate(key=>localStorage.getItem(key),SAVE_KEY));
   if(extra){
    await page.locator('#pick-resident_3').tap();
-   await page.locator('#mind-toggle').tap();
+   // Default R9.1: enter the unchanged native profile via its visible menu command.
+   assert.equal(await page.locator('.app-shell').getAttribute('data-ux3-r91'),'true');
+   await page.locator('#view-toggle').tap();
+   await page.locator('#r91-profile-entry').tap();
+   await page.locator('#cas-resident-details').waitFor({state:'visible'});
+   assert.equal(await page.locator('#view-panel').isHidden(),true);
+   assert.match(await page.locator('#cas-resident-details .cas-detail-heading strong').innerText(),/Вера/);
    await page.locator('#cas-resident-details').getByRole('button',{name:'Отношения · доступно',exact:true}).tap();
    const panel=page.locator('#social-menu-panel');
    await panel.locator('select[aria-label="С кем отношения"]').selectOption('resident_4');
