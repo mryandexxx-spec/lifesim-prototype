@@ -15,28 +15,32 @@ const start=source.indexOf("  if(casCreationEnabled(location.search)){");
 const end=source.indexOf("  $('menu-find-resident-btn').addEventListener",start);
 assert.ok(start>=0&&end>start,'live CAS integration block');
 const block=source.slice(start,end);
-const active=source.match(/const active=(\(!mobR4QA\|\|bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending\)&&!game\.paused&&!casCreation\?\.isOpen\(\)[\s\S]*?&&!document\.hidden);/)?.[1];
+const active=source.match(/const active=(!v1WriteUncertain&&\(!mobR4QA\|\|bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending\)&&!game\.paused&&!casCreation\?\.isOpen\(\)[\s\S]*?&&!document\.hidden);/)?.[1];
 assert.ok(active,'live simulation gate');
 const draft=()=>({identity:{firstName:'Вера',lastName:'',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}});
 function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0,release=null;
- const ctx={game,r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ let revoked=0,adopted=0;
+ const ctx={game,ownerReader:{revoke(){revoked++;},adopt(){adopted++;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,v1WriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({addEventListener(){}}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
-  canWriteGameSave:()=>flags.write,dialogueNeedsDecision:()=>flags.dialogue,
+  canWriteGameSave:()=>flags.write&&!ctx.saveStorageLocked&&!ctx.restoreReloadPending,dialogueNeedsDecision:()=>flags.dialogue,
   careerPhone:{interviewNeedsDecision:()=>flags.interview},shiftSummary:{isOpen:()=>flags.shift},
   setViewOpen:v=>{assert.equal(v,false);closedMenu++},residentDoubleTap:{clear(){}},
   mountCharacterCreation:o=>{options=o;return {isOpen:()=>flags.open}},
   characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion,loadHousehold,writeV1Save,
-  localStorage:{getItem:k=>{if(k===SAVE_KEY+'.population-v1')return release;assert.equal(k,SAVE_KEY);return stored},setItem:(k,v)=>{assert.equal(k,SAVE_KEY);if(flags.fail)throw new Error('quota');writes++;stored=v}}
+  localStorage:{getItem:k=>{if(k===SAVE_KEY+'.population-v1')return release;assert.equal(k,SAVE_KEY);return stored},setItem:(k,v)=>{assert.equal(k,SAVE_KEY);if(flags.fail)throw new Error('quota');writes++;stored=v;if(flags.afterWrite)throw Error('post-write wrapper');}}
  };
  const writerStart=source.indexOf('function writeGameCandidate('),writerEnd=source.indexOf('function verifyIndependentStorage(',writerStart);
  assert.ok(writerStart>=0&&writerEnd>writerStart);
+ const helpersStart=source.indexOf('function retireOwnerReadForReload()'),helpersEnd=source.indexOf('if(ownerReadQA)window.__LifeSimWorldReadQA=',helpersStart);
+ assert.ok(helpersStart>=0&&helpersEnd>helpersStart);
+ runInNewContext(source.slice(helpersStart,helpersEnd),ctx);
  runInNewContext(source.slice(writerStart,writerEnd),ctx);
  runInNewContext(block,ctx);
- return {ctx,game,flags,options,trigger,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
+ return {ctx,game,flags,options,trigger,revoked:()=>revoked,adopted:()=>adopted,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
 test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
  const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');
@@ -129,4 +133,16 @@ test('R9.1 registry is presentation-only and preserves native locked-write behav
  const h=harness('?ux3=r91');assert.equal(h.options.r91Registry,true);assert.equal(harness('').options.r91Registry,true);assert.equal(harness('?ux3=legacy').options.r91Registry,false);
  const before=h.stored();h.flags.write=false;assert.equal(h.options.onCreate(draft()).ok,false);assert.equal(h.stored(),before);assert.equal(h.writes(),0);
  h.flags.write=true;assert.equal(h.options.onCreate(draft()).ok,true);assert.equal(h.writes(),1);
+});
+
+test('actual CAS writer fences ambiguous commit, retains live library and prevents another candidate write',()=>{
+ const h=harness(),before=JSON.stringify(h.game);h.game.paused=false;
+ assert.equal(h.active(),true);
+ const original=JSON.stringify(h.game);h.flags.afterWrite=true;
+ const result=h.options.onCreate(draft());assert.equal(result.ok,false);
+ assert.equal(JSON.stringify(h.game),original,'candidate-first memory rollback is not durable rollback');
+ assert.notEqual(h.stored(),before);assert.equal(JSON.parse(h.stored()).characterLibrary.profilesById.resident_3.identity.firstName,'Вера');
+ assert.equal(h.writes(),1);assert.equal(h.ctx.v1WriteUncertain,true);assert.equal(h.ctx.saveStorageLocked,true);
+ assert.equal(h.revoked(),1);assert.equal(h.adopted(),0);assert.equal(h.active(),false);assert.equal(h.game.paused,false);
+ h.flags.afterWrite=false;assert.equal(h.options.onCreate(draft()).ok,false);assert.equal(h.writes(),1);
 });
