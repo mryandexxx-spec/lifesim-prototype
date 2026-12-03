@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {webkit,chromium} from 'playwright';
 import jpeg from 'jpeg-js';
+function assertTextureRestored(r){
+ assert.ok(Number.isInteger(r.before.textures)&&Number.isInteger(r.before.textureVram)&&Array.isArray(r.before.skinIds)&&r.before.skinIds.length>=4,'actual engine texture accounting');
+ assert.equal(r.after.textures,r.before.textures,'exact texture registry count');
+ assert.deepEqual(r.after.skinIds,r.before.skinIds,'all original skin texture IDs, zero retired skins');
+ assert.equal(r.after.textureVram,r.before.textureVram,'exact texture VRAM');
+}
 const seed=JSON.parse(readFileSync('seed.json','utf8')),engine=process.argv[2];
 const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
 const dir='artifacts/cas-studio-host',report=[];mkdirSync(dir,{recursive:true});
@@ -130,11 +136,11 @@ try{
     assert.deepEqual(await counts(),frames);assert.deepEqual((await state()).world,before.world);
     await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
     const after=await state(),r=after.last;
-    assert.ok(r.exactRoots&&r.exactLayers&&r.sameCanvas&&r.sameDevice&&r.previewRows===0,JSON.stringify(r));
+    assert.ok(r.exactRoots&&r.exactLayers&&r.sameCanvas&&r.sameDevice&&r.previewRows===0,JSON.stringify(r));assertTextureRestored(r);
     assert.deepEqual(r.before.world,r.after.world);assert.deepEqual(r.before.camera,r.after.camera);assert.deepEqual(r.before.rigs,r.after.rigs);
     await page.waitForFunction(n=>__CASStudioQA.counts().worldFrames>n,frames.worldFrames,{timeout:15000});
     assert.deepEqual(await saveBytes(),saved);await page.screenshot({path:dir+'/'+engine+'-'+sex+'-'+cycle+'-registry.png'});
-    row.cycles.push({cycle,pixels:full.pixels,first:first.preview.lastRender,swapped:swapped.preview.appearance,resources:{before:r.before.assets,after:r.after.assets,texturesBefore:r.before.textures,texturesAfter:r.after.textures,vramBefore:r.before.vram,vramAfter:r.after.vram},exit:{exactRoots:r.exactRoots,exactLayers:r.exactLayers,sameCanvas:r.sameCanvas,previewRows:r.previewRows}});
+    row.cycles.push({cycle,pixels:full.pixels,first:first.preview.lastRender,swapped:swapped.preview.appearance,resources:{before:r.before.assets,after:r.after.assets,texturesBefore:r.before.textures,texturesAfter:r.after.textures,skinIdsBefore:r.before.skinIds,skinIdsAfter:r.after.skinIds,textureVramBefore:r.before.textureVram,textureVramAfter:r.after.textureVram,vramBefore:r.before.vram,vramAfter:r.after.vram},exit:{exactRoots:r.exactRoots,exactLayers:r.exactLayers,sameCanvas:r.sameCanvas,previewRows:r.previewRows}});
    }
    // F4C1: five completed open/edit/close cycles on the SAME document,
    // shared runtime and graphics device. Keep the two detailed F2 cycles.
@@ -171,7 +177,7 @@ try{
     }
     await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
     const after=await state(),r=after.last;
-    assert.ok(r.exactRoots&&r.exactLayers&&r.sameCanvas&&r.sameDevice&&r.previewRows===0,JSON.stringify(r));
+    assert.ok(r.exactRoots&&r.exactLayers&&r.sameCanvas&&r.sameDevice&&r.previewRows===0,JSON.stringify(r));assertTextureRestored(r);
     assert.deepEqual(r.before.world,r.after.world);assert.deepEqual(r.before.camera,r.after.camera);assert.deepEqual(r.before.rigs,r.after.rigs);
     await page.waitForFunction(n=>__CASStudioQA.counts().worldFrames>n,frames.worldFrames,{timeout:15000});
     assert.deepEqual(await saveBytes(),saved);
@@ -183,7 +189,8 @@ try{
    assert.ok(samples.every(Number.isFinite),'engine VRAM accounting available');
    // Explicit bounded software-renderer accounting budget, not physical GPU
    // memory nor proof of zero leaks. Prior exact cycles retained ~10–12 KiB.
-   assert.ok(Math.max(...samples)-samples[0]<=128*1024,'five-cycle accounted VRAM growth >128 KiB: '+JSON.stringify(samples));
+   assert.ok(samples[1]-samples[0]>=0&&samples[1]-samples[0]<=16*1024,'bounded first-cycle warm allocation');
+   assert.ok(samples.slice(1).every(n=>n===samples[1]),'total VRAM stable after warm cycle: '+JSON.stringify(samples));
    row.repeat=repeat;row.vramSeries=samples;
    console.log('STUDIO_F4C1_REPEAT_PASS',engine,sex,JSON.stringify({cycles:5,vram:samples,repeat,twoTabs:row.twoTabs??null}));
    if(sex==='female'){
@@ -207,7 +214,7 @@ try{
     await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
     const restored=await state(),lossExit=restored.last;
     assert.ok(lossExit.exactRoots&&lossExit.exactLayers&&lossExit.sameCanvas&&lossExit.sameDevice&&lossExit.previewRows===0,JSON.stringify(lossExit));
-    assert.deepEqual(restored.world,lossBefore.world);assert.deepEqual(lossExit.before.rigs,lossExit.after.rigs);
+    assert.deepEqual(restored.world,lossBefore.world);assert.deepEqual(lossExit.before.rigs,lossExit.after.rigs);assert.deepEqual(lossExit.before.skinIds,lossExit.after.skinIds);
     assert.deepEqual(await saveBytes(),saved);
     const restoredFrames=await counts();
     await page.waitForFunction(n=>__CASStudioQA.counts().worldFrames>n,restoredFrames.worldFrames,{timeout:20000});
@@ -218,10 +225,12 @@ try{
      assert.ok(p.ready&&!p.error&&p.deviceAlive&&p.rows.length===1&&p.rows[0].visible&&p.rows[0].bones===104&&!p.rows[0].fallback&&p.owned.owned===1,label);
      assert.deepEqual(s.world,before.world);
      assert.equal(p.lastRender.recipeKey,JSON.stringify({...p.appearance,slots:Object.fromEntries(Object.entries(p.appearance.slots).sort(([a],[b])=>a<b?-1:a>b?1:0))}));
+     assert.ok(Number.isInteger(resources.textures)&&Number.isInteger(resources.textureVram)&&Array.isArray(resources.skinIds));
      const key=p.lastRender.recipeKey,prior=sameRecipeAssets.get(key);
-     if(prior!==undefined)assert.equal(resources.assets,prior,'stable asset registry for identical recipe');
-     else sameRecipeAssets.set(key,resources.assets);
-     return {label,elapsedMs:Date.now()-started,frame:p.lastRender.frame,assets:resources.assets,textures:resources.textures,vram:resources.vram,recipeKey:key};
+     const metrics={assets:resources.assets,textures:resources.textures,textureVram:resources.textureVram,vram:resources.vram};
+     if(prior!==undefined)assert.deepEqual(metrics,prior,'stable accounted resources for identical recipe');
+     else sameRecipeAssets.set(key,metrics);
+     return {label,elapsedMs:Date.now()-started,frame:p.lastRender.frame,assets:resources.assets,textures:resources.textures,textureVram:resources.textureVram,vram:resources.vram,recipeKey:key};
     }
     soak.push(sample(start,'start'));
     for(let i=1;i<=10;i++){
@@ -242,7 +251,7 @@ try{
     const after=await state(),exit=after.last;
     assert.ok(exit.exactRoots&&exit.exactLayers&&exit.sameCanvas&&exit.sameDevice&&exit.previewRows===0,JSON.stringify(exit));
     assert.deepEqual(exit.before.world,exit.after.world);assert.deepEqual(exit.before.rigs,exit.after.rigs);
-    assert.equal(exit.after.assets,exit.before.assets);assert.equal(exit.after.textures,exit.before.textures);
+    assert.equal(exit.after.assets,exit.before.assets);assertTextureRestored(exit);
     assert.deepEqual(await saveBytes(),saved);
     row.contextLoss={lost:1,restored:1,reopened:true};row.soak={durationMs:Date.now()-started,samples:soak,exit:{beforeVram:exit.before.vram,afterVram:exit.after.vram,beforeAssets:exit.before.assets,afterAssets:exit.after.assets}};
     console.log('STUDIO_F4C2_SOAK_PASS',engine,JSON.stringify({durationMs:row.soak.durationMs,exit:row.soak.exit,contextLoss:row.contextLoss}));

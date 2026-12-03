@@ -26,7 +26,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
  let current=null,last=null,serial=0;
  const shell=doc.querySelector('.app-shell'),registry=()=>doc.getElementById('cas-create-dialog'),xyz=v=>[v.x,v.y,v.z],quat=v=>[v.x,v.y,v.z,v.w];
  const snapshot=()=>({roots:app.root.children.map(n=>n.name),layers:app.scene.layers.layerList.map(l=>l.id),assets:app.assets.list().length,
-  textures:Array.isArray(app.graphicsDevice.textures)?app.graphicsDevice.textures.length:null,vram:app.stats?.vramTotalBytes??null,
+  textures:app.graphicsDevice.textures instanceof Set?app.graphicsDevice.textures.size:null,skinIds:app.graphicsDevice.textures instanceof Set?[...app.graphicsDevice.textures].filter(t=>t.name==='skin').map(t=>t.id).sort((a,b)=>a-b):null,textureVram:app.graphicsDevice._vram?.tex??null,vram:app.stats?.vramTotalBytes??null,
   canvas:{width:canvas.width,height:canvas.height},world:readWorld(),camera:{enabled:worldCamera.camera.enabled,position:xyz(worldCamera.getPosition()),rotation:quat(worldCamera.getRotation())},
   rigs:readRuntime()?.stats().filter(r=>!String(r.id).startsWith('__studio:')).map(r=>({id:r.id,bones:r.bones,recipe:r.recipe}))??[]});
  function open(sex='female',creation=null){
