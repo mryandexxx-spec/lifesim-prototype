@@ -103,7 +103,8 @@ test('Store artwork is generated from identical 13 GLBs; existing scene and acti
   assert.match(game,/meshyFurniture\.attach\(node,meshyStarterFurnitureSku\(prefabId\)\)/);
   assert.match(game,/meshyFurniture\.attach\(node,meshyFurnitureDisplaySku\(item\.itemDefinitionId\)/);
   assert.match(game,/photo\.src=meshyFurnitureThumbnailUrl\(meshSku\)/);
-  assert.match(game,/meshyFurniture\.useProcedural\(node,active\|\|washing\)/);
+  // Action-driven representation changes were the furniture regression.
+  assert.doesNotMatch(game,/meshyFurniture\.useProcedural\s*\(/);
   assert.match(game,/meshyFurniture\.setBedCover\(node,slot/);
   const visual=readFileSync(new URL('../src/meshy-furniture-visual.js',import.meta.url),'utf8');
   assert.match(visual,/bed\.canopy/);
