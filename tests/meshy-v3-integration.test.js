@@ -140,6 +140,8 @@ test('A2 is native-space, versioned and attributed; SKU and original rollback re
 import {newHousehold,loadHousehold,getActor,chooseResidentAction,furnitureAvailable,tickHousehold} from '../src/household.js';
 import {buyMarketItem,findMarketPlacement,storeMarketItem,restoreMarketItem} from '../src/furniture-shop.js';
 import {furnitureActionApproach} from '../src/furniture-catalog.js';
+import {findPath} from '../src/navigation.js';
+import {arrive} from '../src/simulation.js';
 
 test('A2 actual SKU preserves purchase, storage, rotation, v1 reload and both legacy native seat lifecycles',()=>{
  const sku='sofa.classic',root=newHousehold(),copy=x=>JSON.parse(JSON.stringify(x));
@@ -188,17 +190,28 @@ test('A2 actual SKU preserves purchase, storage, rotation, v1 reload and both le
   assert.ok(chooseResidentAction(r,'sofa',false,actorId,id),actorId+' native admission');
   assert.equal(getActor(r,actorId).action.targetInstanceId,id);
   assert.equal(furnitureAvailable(r,'sofa',peer,id),false);
-  let walked=false,using=false;
-  for(let i=0;i<600;i++){
-   tickHousehold(r,.3);
-   const action=getActor(r,actorId).action;
-   if(action?.id==='sofa'&&action.phase==='walking')walked=true;
-   if(action?.id==='sofa'&&action.phase==='using'){
-    assert.equal(action.targetInstanceId,id);using=true;
-    break;
-   }
-  }
-  assert.ok(walked&&using,actorId+' native approach and use');
+  const actor=getActor(r,actorId);
+  assert.equal(actor.action.phase,'walking');
+  const goal=furnitureActionApproach(r.world,'sofa',id);
+  assert.ok(goal);
+  const route=findPath(actor.position,goal,r.world);
+  assert.ok(route?.length,actorId+' real navigation route to rotated A2');
+  const endpoint=route.at(-1);
+  assert.ok(Math.hypot(endpoint.x-goal.x,endpoint.z-goal.z)<.06);
+  // Legacy actors are moved by game.js's render/update loop, not tickHousehold.
+  // This Node test verifies navigation and the domain arrival boundary separately;
+  // it does not claim continuous rendered walking or contact evidence.
+  tickHousehold(r,.3);
+  assert.equal(actor.action.phase,'walking');
+  assert.equal(actor.action.elapsed,0);
+  actor.position={...goal};
+  arrive(actor);
+  assert.equal(actor.action.phase,'using');
+  assert.equal(actor.action.targetInstanceId,id);
+  assert.equal(actor.action.elapsed,0);
+  assert.equal(actor.action.manualFullLeisure,true);
+  tickHousehold(r,.3);
+  assert.ok(actor.action.elapsed>0);
   r=loadHousehold(copy(r));r.paused=false;
   assert.equal(getActor(r,actorId).action?.targetInstanceId,id);
   assert.equal(furnitureAvailable(r,'sofa',peer,id),false);
