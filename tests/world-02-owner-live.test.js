@@ -63,11 +63,39 @@ test('native bound CAS-only replacement and reload invalidate old adopted root w
 test('game production boundary consumes owner read on explicit view requests only',()=>{
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  assert.equal(source.match(/ownerReader\.read\(\)/g)?.length,2,'one UI call and one QA-only call');
- assert.match(source,/if\(ownerReadRequested\)\{\s*const observed=ownerReader\.read\(\)/);
+ assert.match(source,/if\(ownerReadRequested&&!ownerReadControl\)\{\s*const observed=ownerReader\.read\(\)/);
  assert.match(source,/renderQueuePanel\(false\);/);
  assert.equal(source.match(/restoreReloadPending=true;/g)?.length,1,'native reload paths routed through revoke');
  assert.match(source,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;ownerReader\.revoke\(\);\}/);
  assert.match(source,/ownerReader\.adopt\(\);\s*\$\('loading'\)\.hidden=true/);
  assert.match(source,/ownerReader\.revoke\(\);game=fresh/);
  assert.match(source,/function replaceOwnerReadRoot\(next\)\{ownerReader\.revoke\(\);game=next;ownerReader\.adopt\(\);\}/);
+});
+
+test('native inner lock rejects and releases adoption without storage or RNG on read; harmless preview failures stay ready',()=>{
+ for(const operation of ['preview','restore','export','explicit-lock']){
+  const r=root(),m=new Map([['source',bytes(r)]]);let reads=0,writes=0,broken=false;
+  const s=openIndependentStorageSession({getItem(k){reads++;if(broken)throw Error('unavailable storage');return m.get(k)??null;},setItem(k,v){writes++;m.set(k,v);}},'source','candidate');
+  assert.equal(s.status,'ready');assert.equal(s.locked,false);ok(s.write());
+  const stateNow=state(s.root,{session:s,queueActorId:null}),reader=createLiveOwnerReader(()=>stateNow);
+  assert.equal(reader.adopt(),true);assert.ok(reader.isAdopted());
+  assert.equal(s.previewBound('bad text').ok,false);assert.equal(s.locked,false);assert.ok(reader.read().ok);
+  const preview=ok(s.previewBound(ok(s.exportBound()).text));const before=bytes(s.root),stored=bytes([...m]);
+  if(operation==='explicit-lock')s.lock();
+  else{broken=true;const denied=operation==='preview'?s.previewBound(stored):operation==='restore'?s.restoreBound(preview):s.exportBound();assert.equal(denied.ok,false);}
+  assert.equal(s.locked,true);const counts=[reads,writes],random=Math.random;
+  try{Math.random=()=>{throw Error('RNG')};assert.equal(reader.read().reason,'read-session-unavailable');assert.equal(reader.isAdopted(),false);assert.equal(reader.read().reason,'read-session-not-adopted');assert.equal(reader.adopt(),false);}
+  finally{Math.random=random;}
+  assert.deepEqual([reads,writes],counts);assert.equal(bytes(s.root),before);assert.equal(bytes([...m]),stored);
+ }
+});
+test('native lock bridge and viewport reload retire at the actual ingress',()=>{
+ const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(s,/function propagateIndependentStorageLock\(\)\{if\(mobR4QA&&independentStorageSession\?\.locked\)lockIndependentStorage\(\);\}/);
+ assert.match(s,/if\(!backup\?\.ok\)\{propagateIndependentStorageLock\(\);/);
+ assert.match(s,/if\(!checked.ok\)\{propagateIndependentStorageLock\(\);/);
+ assert.match(s,/if\(!result.ok\)\{\s*propagateIndependentStorageLock\(\);\s*if\(result.reason==='registry-active-in-another-tab'\)/);
+ const v=s.slice(s.indexOf("$('viewport-health-reload').addEventListener"),s.indexOf("canvas.addEventListener('webglcontextlost'"));
+ assert.match(v,/if\(!save\(true\)\)\{[\s\S]*?return;\s*\}\s*retireOwnerReadForReload\(\);window.location.reload\(\)/);
+ assert.match(s,/game=previous;hudResidentId=previousHud;ownerReader.adopt\(\)/);
 });

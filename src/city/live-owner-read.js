@@ -30,7 +30,7 @@ export function createLiveOwnerReader(current){
  let adopted=null;
  const valid=s=>s?.ready===true&&s.root&&s.catalog&&s.mapping&&
   (s.session===null?!isIndependentIntegratedHousehold(s.root):
-   isIndependentIntegratedHousehold(s.root)&&s.session?.status==='ready'&&s.session.root===s.root);
+   isIndependentIntegratedHousehold(s.root)&&s.session?.status==='ready'&&s.session.locked===false&&s.session.root===s.root);
  function revoke(){adopted=null;}
  function adopt(){
   revoke();
@@ -42,13 +42,13 @@ export function createLiveOwnerReader(current){
  function read(){
   try{
    if(!adopted)return fail('read-session-not-adopted');
-   const s=current();if(!valid(s))return fail('read-session-unavailable');
-   if(['root','session','catalog','mapping'].some(k=>s[k]!==adopted[k]))return fail('stale-read-session');
+   const s=current();if(!valid(s)){revoke();return fail('read-session-unavailable');}
+   if(['root','session','catalog','mapping'].some(k=>s[k]!==adopted[k])){revoke();return fail('stale-read-session');}
    const {root,catalog,mapping,hudId,queueActorId}=s;
    return readLocalOwners({root,catalog,mapping,expectedRevision:catalog.revision,
     worldRef:root.world,localActorRefs:residentIdsForSimulation(root).map(id=>({id,actor:savedResidentActor(root,id)})),
     hudId,queueActorId});
-  }catch{return fail('invalid-live-read-context');}
+  }catch{revoke();return fail('invalid-live-read-context');}
  }
- return Object.freeze({adopt,revoke,read});
+ return Object.freeze({adopt,revoke,read,isAdopted:()=>adopted!==null});
 }

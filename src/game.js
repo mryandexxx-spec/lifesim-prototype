@@ -527,11 +527,13 @@ let restoreReloadPending=false;
 // READ-P2: observation only, never a new save authority.
 const legacyOwnerTopology=createLegacyLocalOwnerTopology();
 const ownerReadQA=new URLSearchParams(location.search).get('world-read')==='qa';
+// QA-only matched control: same native game and UI, no adopted owner or projection.
+const ownerReadControl=ownerReadQA&&new URLSearchParams(location.search).get('world-read-control')==='1';
 let ownerReadRequestCount=0,ownerReadLast=null;
 const ownerReader=createLiveOwnerReader(()=>({
  root:game,session:mobR4QA?independentStorageSession:null,
  catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
- ready:legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock),
+ ready:!ownerReadControl&&legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock),
  hudId:hudResidentId,queueActorId:queueVisible?queueInspectResident:null
 }));
 function retireOwnerReadForReload(){restoreReloadPending=true;ownerReader.revoke();}
@@ -540,7 +542,7 @@ function replaceOwnerReadRoot(next){ownerReader.revoke();game=next;ownerReader.a
 function replaceOwnerReadLibrary(next){ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
 if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  status:()=>({requests:ownerReadRequestCount,last:ownerReadLast,ready:bootReadyToSave,
-  locked:saveStorageLocked,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
+  locked:saveStorageLocked,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
   queue:queueVisible?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):null}),
  read:()=>ownerReader.read(),
  nativeDirectory:()=>{const d=createPopulationDirectory(game);return {people:d.ids.length,kinship:d.kinship.length,references:d.referenceOnlyIds.length};},
@@ -551,6 +553,9 @@ function lockIndependentStorage(){
   markOwnerStorageLocked();independentStorageSession?.lock();
   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
 }
+// Backup operations may lock the native session internally before any storage event.
+// This bridge reads only the native in-memory flag; no extra storage verification.
+function propagateIndependentStorageLock(){if(mobR4QA&&independentStorageSession?.locked)lockIndependentStorage();}
 // All normal autosaves and detached editor transactions share this boundary.
 // A QA root cannot enter the v1 serializer even on an accidental old caller.
 function writeGameCandidate(next=game){
@@ -2252,7 +2257,7 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
   // Native queue remains the authority for commands. On explicit view events
   // consume the detached observation only for this existing display note.
   let noteHud=activeHudResident(),noteQueue=residentId,readFailure=false;
-  if(ownerReadRequested){
+  if(ownerReadRequested&&!ownerReadControl){
     const observed=ownerReader.read(),v=observed.ok?observed.view:null;
     const matches=!!v&&v.hudId===noteHud&&v.queueActorId===noteQueue;
     if(matches){noteHud=v.hudId;noteQueue=v.queueActorId;}
@@ -3276,7 +3281,7 @@ const closeBackup=()=>{
 $('backup-export-btn').addEventListener('click',()=>{
   if(!save(true)){toast('Копия не создана: сначала требуется успешное сохранение');return;}
   const backup=mobR4QA?independentStorageSession?.exportBound():exportV1BackupText(localStorage,SAVE_KEY);
-  if(!backup?.ok){toast('Невозможно создать копию: сейв недоступен');return;}
+  if(!backup?.ok){propagateIndependentStorageLock();toast('Невозможно создать копию: сейв недоступен');return;}
   const blob=new Blob([backup.text],{type:'application/json;charset=utf-8'});
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
@@ -3301,7 +3306,7 @@ $('backup-file').addEventListener('change',async event=>{
   let text;
   try{text=await file.text();}catch{toast('Не удалось прочитать файл');return;}
   const checked=mobR4QA?independentStorageSession.previewBound(text):validateV1BackupText(text);
-  if(!checked.ok){toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
+  if(!checked.ok){propagateIndependentStorageLock();toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
   pendingBackup=checked;
   $('backup-current').textContent=backupText(mobR4QA?{...backupSummary(game),residents:residentIdsForSimulation(game).length}:backupSummary(game));
   $('backup-incoming').textContent=backupText(checked.summary);
@@ -3319,6 +3324,7 @@ $('backup-apply').addEventListener('click',()=>{
   // registry. Recheck at confirmation, not only when the file was read.
   const result=mobR4QA?independentStorageSession.restoreBound(pendingBackup):commitV1Backup(localStorage,SAVE_KEY,pendingBackup,{blockedByKey:registryReleaseKey});
   if(!result.ok){
+    propagateIndependentStorageLock();
     if(result.reason==='registry-active-in-another-tab'){markOwnerStorageLocked();toast('Реестр уже открыт в другой вкладке. Перезагрузи игру для восстановления копии.');return;}
     toast(result.reason==='quota'?'Недостаточно места — прежний прогресс сохранён':
       'Восстановление не удалось — прогресс не изменён');
@@ -3337,13 +3343,13 @@ $('reset-btn').addEventListener('click', () => {
   }
   if (!window.confirm('Начать новую жизнь? Текущее сохранение будет заменено.')) return;
   // Never replace a running family when Safari cannot persist the new one.
-  const previous=game,enabled=game.autonomy.enabled;
+  const previous=game,previousHud=hudResidentId,enabled=game.autonomy.enabled;
   const fresh=newHousehold();
   setHouseholdAutonomy(fresh,enabled);
   ownerReader.revoke();game=fresh;hudResidentId='alex';
   enableArtMarketPilot(game);
   if(!save(true)){
-    game=previous;ownerReader.adopt();
+    game=previous;hudResidentId=previousHud;ownerReader.adopt();
     toast('Новая игра не начата: сохранение недоступно');
     return;
   }
@@ -3457,7 +3463,7 @@ function boot() {
         'Сохранение не удалось. Не перезагружайте страницу, пока Safari не разрешит сохранение.';
       return;
     }
-    window.location.reload();
+    retireOwnerReadForReload();window.location.reload();
   });
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault(); // Permit WebGL's context-restoration mechanism.
