@@ -1,0 +1,76 @@
+/** Actual native game, native registry and trusted touches. No device claim. */
+import assert from 'node:assert/strict';
+import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {webkit,chromium} from 'playwright';
+const seed=JSON.parse(readFileSync('seed.json','utf8')),report=[];
+const engine=process.argv[2]||'webkit',launcher=engine==='chromium'?chromium:webkit;
+const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+if(process.env.UX3_EXPECTED_SHA)assert.equal(sha,process.env.UX3_EXPECTED_SHA);
+mkdirSync('artifacts/ux3-r91',{recursive:true});
+const browser=await launcher.launch(engine==='chromium'?{args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{});
+try{
+ for(const [width,height] of [[390,844],[320,568]]){
+  const c={width,height,engine,steps:[],errors:[]};report.push(c);
+  const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
+  try{
+   await ctx.addInitScript(s=>{if(localStorage.getItem(s.key)===null)localStorage.setItem(s.key,s.raw);localStorage.setItem(s.tour,'done');document.addEventListener('touchstart',e=>{if(e.isTrusted)sessionStorage.setItem('ux3-qa-trusted-touches',String(Number(sessionStorage.getItem('ux3-qa-trusted-touches')||0)+1));},true);},seed);
+   const p=await ctx.newPage();p.on('console',m=>{if(m.text().includes('CAS_PORTRAIT_WORLD'))console.error(m.text())});p.on('pageerror',e=>c.errors.push(e.message));p.on('crash',()=>c.errors.push('crash'));
+   let confirm=true;p.on('dialog',d=>confirm?d.accept():d.dismiss());
+   const touches=()=>p.evaluate(()=>Number(sessionStorage.getItem('ux3-qa-trusted-touches')||0));
+   // sessionStorage survives same-tab reload; read it only after expected navigation commits.
+   const tap=async(sel,{reload=false}={})=>{const l=p.locator(sel);await l.waitFor({state:'visible',timeout:15000});const b=await l.boundingBox();assert.ok(b&&b.width>=44&&b.height>=44,sel+' target '+JSON.stringify(b));const t=await touches();if(reload){await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:90000}),l.tap()]);}else await l.tap();assert.ok((await touches())>t,sel+' trusted touch');c.steps.push(sel);};
+   const status=()=>p.evaluate(()=>window.__LifeSimMOBR4QA.status());
+   const ready=async n=>{await p.locator('#loading').waitFor({state:'hidden',timeout:100000});await p.waitForFunction(n=>window.__LifeSimMOBR4QA?.status().ready&&window.__LifeSimMOBR4QA.status().residents.length===n,n,{timeout:30000});};
+   const shot=label=>p.screenshot({path:'artifacts/ux3-r91/'+engine+'-'+width+'-'+label+'.png',timeout:15000});
+   try{
+   await p.goto('http://127.0.0.1:8765/?mob=qa',{waitUntil:'domcontentloaded'});await ready(4);
+   if(!(await status()).paused)await tap('#pause-btn');
+   await p.waitForFunction(()=>window.__LifeSimMOBR4QA.status().paused);
+   const initial=await status();assert.equal(initial.residents.length,4);assert.ok(initial.paused);
+   assert.equal(await p.locator('.app-shell').getAttribute('data-ux3-r91'),'true','ordinary portrait enables R9.1');
+   const hudPhotos=ids=>p.evaluate(ids=>Object.fromEntries(ids.map(id=>[id,document.querySelector('#pick-'+id+' .r91-portrait')?.getAttribute('src')])),ids);
+   const waitPhotos=ids=>p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#pick-'+id+' .r91-portrait');return img&&!img.hidden&&img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,');}),ids,{timeout:30000});
+   await waitPhotos(seed.ids);const photos=await hudPhotos(seed.ids);assert.equal(new Set(Object.values(photos)).size,seed.ids.length,'different actual CAS residents have different images');
+   await p.waitForFunction(ids=>ids.every(id=>window.__LifeSimMOBR4QA.portraits().some(row=>row.id===id&&row.source==='captured'&&row.persisted===true)),seed.ids,{timeout:30000});
+   c.portraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(seed.ids.every(id=>c.portraits.some(row=>row.id===id&&row.source==='captured'&&row.attempts>=1&&row.attempts<=3&&row.persisted===true)),JSON.stringify(c.portraits));
+   await shot('compact');
+   const duplicateIds=await p.evaluate(()=>{const seen=new Set(),dupes=[];for(const e of document.querySelectorAll('[id]')){if(!e.id)continue;if(seen.has(e.id))dupes.push(e.id);seen.add(e.id);}return dupes.filter(id=>id.startsWith('r91-'));});assert.deepEqual(duplicateIds,[],'R9.1 control and SVG IDs must be unique');
+   assert.equal(await p.locator('button#r91-mood').count(),1);
+   const visible=()=>p.evaluate(()=>[...document.querySelectorAll('#dashboard .resident-switch button')].filter(e=>e.getClientRects().length).map(b=>b.id));
+   assert.equal((await visible()).length,4);
+   const geometry=()=>p.evaluate(()=>{const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height}};return {hud:r('#dashboard'),nav:r('.life-nav'),active:r('#dashboard .resident-switch button[aria-pressed=true]'),date:r('#calendar-anchor-toggle'),overflow:document.documentElement.scrollWidth>innerWidth+1}});
+   const compact=await geometry();c.compact=compact;assert.equal(compact.hud.h,64);assert.ok(!compact.overflow);assert.ok(Math.abs(compact.active.y-compact.date.y)<=2);
+   await tap('#hud-toggle');assert.equal(await p.locator('#dashboard').getAttribute('data-collapsed'),'false');
+   await p.locator('#r91-close-needs').waitFor({state:'visible'});
+   const full=await geometry();c.full=full;await shot('full');assert.deepEqual(full.hud,compact.hud);assert.deepEqual(full.nav,compact.nav);
+   await tap('#pick-'+seed.ids[0]);assert.equal((await status()).selected,seed.ids[0]);assert.equal(await p.locator('#dashboard').getAttribute('data-collapsed'),'false');assert.ok(await p.locator('#cas-resident-details').isHidden());
+   await tap('#r91-mood');await p.locator('#insight-panel').waitFor({state:'visible'});assert.ok(await p.locator('#r91-close-needs').isHidden());await tap('#insight-close');
+   await p.locator('#r91-close-needs').waitFor({state:'visible'});assert.equal(await p.locator('#dashboard').getAttribute('data-collapsed'),'false');await tap('#r91-close-needs');
+   await tap('#r91-next');assert.equal(await p.locator('#r91-next').getAttribute('aria-expanded'),'true');await tap('#r91-next');
+   await tap('#plan-peek');await p.locator('#queue-panel').waitFor({state:'visible'});await tap('#queue-close');
+   await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
+   await p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;}),seed.ids);
+   for(const id of seed.ids)assert.equal(await p.locator('#cas-profile-'+id+' img').getAttribute('src'),photos[id],'registry shares exact HUD photo '+id);
+   await shot('registry');
+   await tap('.r91-registry-filters summary');await p.locator('#cas-registry-filter').selectOption('unassigned');await tap('#cas-profile-'+seed.drafts[0]);assert.ok(await p.locator('#cas-admit-'+seed.drafts[0]).isDisabled());await tap('#cas-back');
+   await p.locator('#cas-registry-search').fill('Библиотека 22');assert.equal(await p.locator('.cas-registry-list .cas-list-row').count(),1);await shot('waiting');
+   const before=await status();await tap('#cas-profile-'+seed.drafts.at(-1));assert.equal((await status()).selected,before.selected);await tap('#cas-back');
+   assert.equal(await p.locator('#cas-registry-search').inputValue(),'Библиотека 22');
+   await tap('#cas-profile-'+seed.drafts.at(-1));confirm=false;await tap('#cas-delete-'+seed.drafts.at(-1));confirm=true;assert.equal((await status()).directory.length,before.directory.length);await tap('#cas-back');
+   await tap('#cas-create-dialog .cas-head button');
+   await p.screenshot({path:'artifacts/ux3-r91/'+engine+'-'+width+'.png'});
+   // Real native residence transfer and reload; no duplicate actor or waiting portrait.
+   await tap('#view-toggle');await tap('#menu-cas-create-btn');await tap('.r91-registry-filters summary');await p.locator('#cas-registry-filter').selectOption('resident');
+   const evicted=seed.ids[0],other=seed.ids[1];await tap('#cas-profile-'+other);assert.equal((await status()).selected,evicted);await tap('#cas-select-'+other);assert.equal((await status()).selected,other);assert.ok(await p.locator('#cas-create-dialog').isHidden());
+   await tap('#pick-'+evicted);await tap('#view-toggle');await tap('#menu-cas-create-btn');await tap('#cas-profile-'+evicted);await tap('#cas-evict-'+evicted,{reload:true});await ready(3);
+   const moved=await status();assert.ok(!moved.residents.includes(evicted));assert.ok(moved.selected!==evicted);assert.ok(!(await visible()).includes('pick-'+evicted));assert.equal(moved.directory.find(r=>r.id===evicted).status,'unhoused');
+   await waitPhotos([other]);assert.equal((await hudPhotos([other]))[other],photos[other],'warm reload reuses same image bytes');
+   c.warmPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());assert.ok(c.warmPortraits.some(row=>row.id===other&&row.source==='cache'&&row.attempts===0),JSON.stringify(c.warmPortraits));
+   await shot('after-eviction');assert.deepEqual(c.errors,[]);c.pass=true;
+   }catch(error){c.failure=String(error?.stack||error);try{c.lastStatus=await status();c.lastPortraits=await p.evaluate(()=>window.__LifeSimMOBR4QA.portraits());console.error('UX3_R91_PORTRAIT_STATUS',JSON.stringify(c.lastPortraits))}catch{}try{await shot('failure')}catch{}console.error('UX3_R91_FAILURE',engine,width,c.failure);}
+  }finally{await ctx.close();writeFileSync('artifacts/ux3-r91/report-'+engine+'.json',JSON.stringify({sha,report},null,2));}
+ }
+}finally{await browser.close();}
+assert.ok(report.length===2&&report.every(c=>c.pass),JSON.stringify(report.map(({width,pass,failure,steps})=>({width,pass,failure,steps}))));
+console.log('UX3_R91_NATIVE_PASS',engine,report.length);

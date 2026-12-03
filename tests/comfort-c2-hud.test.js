@@ -33,11 +33,21 @@ test('C2 defers secondary navigation and retains protected gameplay/save flow',(
  assert.match(homeMenu,/setOpen\(false\);\$\('build-toggle'\)\.click\(\)/);
  assert.match(game,/dialogueNeedsDecision\(game\)/);
  assert.match(game,/if \(!window\.confirm\('Начать новую жизнь\?/);
-  assert.match(game,/writeV1Save\(localStorage,SAVE_KEY,game\)/,
-    'manual save must use QSK-09 protected v1 write boundary');
+ // MOB-03 moved all writes to the guarded shared transaction boundary.
+ // Assert the entire call chain rather than the obsolete direct v1 call.
+ const save=game.slice(game.indexOf('function save(silent = false)'),game.indexOf("$('save-btn').addEventListener"));
+ const boundary=game.slice(game.indexOf('function writeGameCandidate('),game.indexOf('function verifyIndependentStorage('));
+ assert.match(game,/\$\('save-btn'\)\.addEventListener\('click', \(\) => \{\s*if\(save\(\)\)/);
+ assert.match(save,/if\(!canWriteGameSave\(\)\)/);
+ assert.match(save,/result=writeGameCandidate\(game\)/);
+ assert.match(boundary,/if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-locked'\}/);
+ assert.match(boundary,/localStorage\.getItem\(registryReleaseKey\)!==null/);
+ assert.match(boundary,/return writeV1Save\(localStorage,SAVE_KEY,next\)/);
+ assert.match(boundary,/independentStorageSession\.write\(game\)/);
+ assert.match(boundary,/independentStorageSession\.writeSharedEdit\(game,next\)/);
  assert.match(game,/readPreference:\(\)=>localStorage\.getItem\(HUD_COMPACT_KEY\)/);
  assert.match(game,/from '\.\/camera-gestures\.js'/);
- assert.match(game,/from '\.\/hud-panel\.js'/);
+ assert.match(game,/from '\.\/hud-panel\.js\?v=ux3-r92-portrait1'/);
  assert.match(html,/id="view-panel"[^>]*hidden/);
  assert.match(html,/id="home-panel"[^>]*hidden/);
  assert.equal(HUD_COMPACT_KEY,'blins.ui.hud.compact.v1');
