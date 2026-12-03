@@ -1,7 +1,9 @@
 // Run against a local Pages assembly with the real PlayCanvas module.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {newHousehold,chooseResidentAction,tickHousehold} from '../src/household.js';
+import {newHousehold,chooseResidentAction,tickHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {observePairViews,applySocialEvent,getPair} from '../src/social-graph.js';
+import {startBranchSocial} from '../src/relationships.js';
 import {ACTIONS,arrive,SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {previewOutdoorFeatureEdit,commitOutdoorFeatureEdit} from '../src/outdoor-proposals.js';
@@ -38,7 +40,7 @@ async function scene(root,check,{startPaused=false}={}){
   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   try{
     await ctx.addInitScript(({root,key,tour})=>{
-      localStorage.setItem(key,JSON.stringify(root));localStorage.setItem(tour,'done');
+      if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(root));localStorage.setItem(tour,'done');
     },{root,key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY});
     const page=await ctx.newPage();
     page.on('pageerror',e=>errors.push(e.message));
@@ -223,7 +225,92 @@ try{
     }
     assert.fail('No market-admitted full-world A2 '+mode+' fixture');
   }
-  leisureA2(home(),'pair',null); // canonical two-slot route/geometry, NOT consent or rendered paired action
+  // Reuse the qualified romance-r5c relationship fixture. Start only the
+  // canonical walking session; the game loop must bring both residents to
+  // their places and evaluate consent itself. No authored 'using' state.
+  const couple=home();
+  couple.minutes=8000;couple.otherSim.minutes=8000;
+  setHouseholdAutonomy(couple,false);
+  for(const id of ['alex','mira']){
+    Object.assign(couple.relationship.views[id],{friendship:91,trust:92,tension:0});
+    const resident=id==='alex'?couple:couple.otherSim;
+    Object.assign(resident.needs,{hunger:92,energy:90,hygiene:90,fun:50,social:50,bladder:95});
+    resident.mind.mood.value=86;
+  }
+  assert.ok(observePairViews(couple.socialGraph,'alex','mira',couple.relationship.views));
+  for(const [actorId,targetId,type,at] of [
+    ['alex','mira','romance.flirt',900],['mira','alex','romance.flirt',2400],
+    ['alex','mira','romance.flirt',3900],['alex','mira','romance.confess',4200],
+    ['alex','mira','romance.date',4500],['alex','mira','romance.tender',5000],
+    ['mira','alex','romance.tender',5400]
+  ])assert.ok(applySocialEvent(couple.socialGraph,{actorId,targetId,type,at}),type);
+  const pairId=leisureA2(couple,'pair',null);
+  const plan=planRomanticEveningSofa(couple.world,couple.position,couple.otherSim.position,findPath);
+  assert.equal(plan?.stage.instanceId,pairId);
+  assert.ok(startBranchSocial(couple,'alex',plan.stage.actor,'romance.evening'));
+  couple.socialAction.eveningSofa=plan.stage;
+  assert.equal(couple.socialAction.phase,'walking');
+  await scene(couple,async page=>{
+    const ready=async()=>page.waitForFunction(id=>{
+      const s=window.__LifeSimFurnitureVisualQA?.()[id];
+      return s?.phase==='ready'&&s.sku==='sofa.classic'&&s.modelMeshes===4&&!s.fallbackEnabled;
+    },pairId);
+    const install=async()=>page.evaluate(({id,stage})=>{
+      const original=__LifeSimFurnitureVisualQA()[id].modelId;
+      const trace=window.__pairA2={arrivals:false,held:false,stood:false,violations:[]};
+      function sample(){
+        const actors=__LifeSimGardenSessionQA().actors;
+        const s=__LifeSimFurnitureVisualQA()[id];
+        const a=__LifeSimOutdoorSeatQA('alex').progress,b=__LifeSimOutdoorSeatQA('mira').progress;
+        if(!s||s.modelId!==original||s.modelMeshes!==4||s.fallbackEnabled){
+          if(trace.violations.length<8)trace.violations.push({model:s});
+        }
+        const arrived=(p,q)=>Math.hypot(p.x-q.x,p.z-q.z)<.10;
+        if(arrived(actors.alex.position,stage.actor)&&arrived(actors.mira.position,stage.partner))trace.arrivals=true;
+        if(trace.arrivals&&a>=.999&&b>=.999)trace.held=true;
+        if(trace.held&&a===0&&b===0)trace.stood=true;
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    },{id:pairId,stage:plan.stage});
+    const persisted=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
+    const held=async()=>page.waitForFunction(()=>window.__pairA2?.held,{}, {timeout:90000});
+    await ready();await install();
+    await page.locator('#pause-btn').tap();
+    await held();
+    await page.locator('#pause-btn').tap();
+    await page.waitForFunction(key=>{
+      const s=JSON.parse(localStorage.getItem(key));
+      return s.paused&&s.socialAction?.phase==='using'&&s.socialAction.branchAction?.eveningConsent===true;
+    },SAVE_KEY,{timeout:15000});
+    const before=await persisted();
+    assert.deepEqual(before.socialAction.eveningSofa,plan.stage);
+    assert.deepEqual((await page.evaluate(()=>window.__pairA2)).violations,[]);
+    const time=before.socialAction.elapsed;
+    await page.waitForTimeout(500);
+    assert.equal((await persisted()).socialAction.elapsed,time);
+    // Initial script must not overwrite the actual persisted active session.
+    await page.reload({waitUntil:'domcontentloaded'});
+    await ready();
+    const restored=await persisted();
+    assert.equal(restored.socialAction?.phase,'using');
+    assert.deepEqual(restored.socialAction.eveningSofa,plan.stage);
+    assert.equal(restored.socialAction.elapsed,time);
+    await install();
+    await page.locator('#pause-btn').tap();
+    await held();
+    // Real user cancellation via the plan panel and confirmation dialog.
+    await page.locator('#queue-toggle').tap();
+    page.once('dialog',d=>d.accept());
+    await page.getByRole('button',{name:/Прервать текущее действие/}).tap();
+    await page.waitForFunction(key=>!JSON.parse(localStorage.getItem(key)).socialAction,SAVE_KEY,{timeout:15000});
+    await page.waitForFunction(()=>window.__pairA2?.stood,{}, {timeout:30000});
+    const after=await persisted(),trace=await page.evaluate(()=>window.__pairA2);
+    assert.deepEqual(trace.violations,[]);
+    assert.equal(getPair(after.socialGraph,'alex','mira').romance.bond.lastEveningAt,undefined);
+    assert.equal(after.world.furniture.instances.find(i=>i.instanceId===pairId).itemDefinitionId,'sofa.classic');
+    console.log('LEGACY_A2_PAIR_NATIVE',JSON.stringify({arrivals:true,held:true,pauseStable:true,restored:true,cancelled:true,stood:true,violations:trace.violations}));
+  },{startPaused:true});
   for(const mode of ['tv','reading']){
     const root=home(),source=mode==='tv'?'home-tv-1':buy(root,'bookcase.starter');
     const id=leisureA2(root,mode,source);
