@@ -57,6 +57,14 @@ try{
   const added=exit.skins.filter(t=>!baseIds.has(t.id));
   const report={cycle,open:{skin:open.skinCount,textures:open.textureCount,vram:open.vram},edit:{skin:edited.skinCount,textures:edited.textureCount,vram:edited.vram},exit:{skin:exit.skinCount,textures:exit.textureCount,vram:exit.vram,deviceVram:exit.deviceVram},added,records:exit.records.filter(r=>added.some(t=>t.id===r.id)),events:exit.events.filter(e=>added.some(t=>t.id===e.id||e.before?.includes(t.id)||e.after?.includes(t.id)))};
   exits.push(report);console.log('SKIN_AUDIT_CYCLE',JSON.stringify(report));
+  assert.deepEqual(added,[],'retired GLB skin must not remain in device registry');
+  assert.deepEqual(exit.skins.map(t=>t.id).sort((a,b)=>a-b),baseline.skins.map(t=>t.id).sort((a,b)=>a-b),'all original world skin IDs remain; no new skin survives');
+  assert.equal(exit.textureCount,baseline.textureCount,'actual texture Set returns to baseline');
+  assert.equal(exit.deviceVram.tex,baseline.deviceVram.tex,'texture VRAM returns exactly to baseline');
+  assert.equal(exit.deviceVram.vb,baseline.deviceVram.vb);
+  assert.equal(exit.deviceVram.ib,baseline.deviceVram.ib);
+  assert.ok(exit.skins.every(t=>t.refs.length>0),'all remaining skins have real scene owners');
+  if(cycle>0)assert.equal(exit.vram,exits[0].exit.vram,'total VRAM stable after first warm cycle');
  }
  assert.deepEqual(errors,[]);
  console.log('SKIN_AUDIT_PASS',JSON.stringify({cycles:exits.length,added:exits.at(-1).added.length,bytes:exits.at(-1).added.reduce((n,t)=>n+(t.accounted??0),0),vramDelta:exits.at(-1).exit.vram-baseline.vram}));
