@@ -35,6 +35,20 @@ try{
    if(!(await status()).paused)await tap('#pause-btn');
    await p.waitForFunction(()=>window.__LifeSimMOBR4QA.status().paused);
    const initial=await status();assert.equal(initial.residents.length,4);assert.ok(initial.paused);
+   // Inspect the actual animation on trusted touch, without delaying admission.
+   await p.evaluate(()=>{window.__pressSamples=[];document.addEventListener('pointerdown',e=>{
+    if(!e.isTrusted||e.pointerType!=='touch')return;
+    const b=e.target.closest?.('button');if(b?.id!=='home-open')return;
+    const art=b.querySelector('.r91-mode-icon');const a=art?.getAnimations().find(x=>x.id==='lifesim-ui-press');
+    window.__pressSamples.push({animated:Boolean(a),width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height});
+   });});
+   await tap('#home-open');await tap('#home-close');
+   const press=await p.evaluate(()=>window.__pressSamples.at(-1));assert.ok(press?.animated&&press.width>=44&&press.height>=44,JSON.stringify(press));
+   await p.emulateMedia({reducedMotion:'reduce'});await tap('#home-open');await tap('#home-close');
+   assert.equal((await p.evaluate(()=>window.__pressSamples.at(-1)))?.animated,false);
+   await p.emulateMedia({reducedMotion:'no-preference'});
+   assert.equal((await status()).selected,initial.selected);
+
    assert.equal(await p.locator('.app-shell').getAttribute('data-ux3-r91'),'true','ordinary portrait enables R9.1');
    const hudPhotos=ids=>p.evaluate(ids=>Object.fromEntries(ids.map(id=>[id,document.querySelector('#pick-'+id+' .r91-portrait')?.getAttribute('src')])),ids);
    const waitPhotos=ids=>p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#pick-'+id+' .r91-portrait');return img&&!img.hidden&&img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,');}),ids,{timeout:30000});

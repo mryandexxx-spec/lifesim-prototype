@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isEditableGestureTarget,preventNativeGameGesture,installMobileGesturePolicy,installWorldClickOwnership} from '../src/mobile-gesture-policy.js';
+import {isEditableGestureTarget,preventNativeGameGesture,installMobileGesturePolicy,installWorldClickOwnership,installButtonPressFeedback} from '../src/mobile-gesture-policy.js';
 
 const node=(editable=false)=>({closest:()=>editable?{}:null,isContentEditable:false});
 const event=(target=node(),cancelable=true)=>{
@@ -131,4 +131,24 @@ test('descendant focus blur between down/up or after release does not relinquish
   f.world();
   f.host.dispatch('blur',{target:f.host});
   assert.equal(f.fireClick().stopped,false);
+});
+
+test('button feedback is presentation-only, trusted, cancelable and respects reduced motion',()=>{
+  const host=mockTarget(),doc=mockTarget(),root=mockTarget();
+  doc.defaultView=host;root.ownerDocument=doc;
+  let reduced=false,plays=0,cancels=0;
+  host.matchMedia=()=>({matches:reduced});
+  const button={disabled:false,getAttribute:()=>null,matches:()=>false,querySelector:()=>null,
+    animate:(frames,options)=>{plays++;assert.equal(options.duration,185);assert.equal(frames[0].filter,'brightness(.82)');assert.equal(options.fill,undefined);return {cancel:()=>cancels++};}};
+  const target={closest:()=>button};root.contains=b=>b===button;
+  const down=(extra={})=>root.dispatch('pointerdown',{target,isTrusted:true,isPrimary:true,pointerType:'touch',pointerId:1,button:0,...extra});
+  const dispose=installButtonPressFeedback(root);
+  down({isTrusted:false});down({isPrimary:false});assert.equal(plays,0);
+  down();assert.equal(plays,1);
+  host.dispatch('pointercancel',{pointerId:1});assert.equal(cancels,1);
+  reduced=true;down();assert.equal(plays,1);
+  reduced=false;button.disabled=true;down();assert.equal(plays,1);
+  button.disabled=false;down();assert.equal(plays,2);
+  doc.hidden=true;doc.dispatch('visibilitychange',{});assert.equal(cancels,2);
+  dispose();assert.deepEqual(root.keys(),[]);assert.deepEqual(host.keys(),[]);assert.deepEqual(doc.keys(),[]);
 });

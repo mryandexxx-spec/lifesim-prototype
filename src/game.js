@@ -32,7 +32,7 @@ import {registerModelCache} from './model-cache.js';
 import {CAMERA_INITIAL,CAMERA_LOT_BOUNDS,wheelCamera,setCameraBuildBounds,stepCameraFocus} from './camera-controls.js';
 import {createCameraGestureSession} from './camera-gestures.js';
 import {sleepZzzVisible,dismissOnCanvasTap,createResidentDoubleTap} from './micro-ux.js';
-import {installMobileGesturePolicy} from './mobile-gesture-policy.js?v=ux3-06';
+import {installMobileGesturePolicy} from './mobile-gesture-policy.js?v=ux3-06-press1';
 import {createViewportHealth,viewportHealthLabel,viewportHealthReport,createSleepPerformanceTrace} from './viewport-health.js';
 import {UI_TOUR_STORAGE_KEY,shouldShowTour} from './ui-onboarding.js';
 import {createTourUI} from './qsk-11-tour-ui.js';
