@@ -72,16 +72,19 @@ test('1.0q: simulation time and animation stop while player has decisions',()=>{
   const expression=gates[0][1];
   const baseline={
     v1WriteUncertain:false,boundWriteUncertain:false,mobR4QA:true,
-    bootReadyToSave:true,mobWriteLock:true,saveStorageLocked:false,restoreReloadPending:false,
+    bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,restoreReloadPending:false,
     game:{paused:false},casCreation:{isOpen:()=>false},casStartupPending:false,furnishMode:false,
     dialogueNeedsDecision:()=>false,careerPhone:{interviewNeedsDecision:()=>false},
     shiftSummary:{isOpen:()=>false},document:{hidden:false}
   };
   const evaluate=overrides=>runInNewContext('('+expression+')',{...baseline,...overrides});
   assert.equal(evaluate({}),true,'healthy native frame advances');
-  assert.equal(evaluate({mobR4QA:false,bootReadyToSave:false,mobWriteLock:false}),true,'healthy V1 frame advances');
+  assert.equal(evaluate({mobR4QA:false}),true,'healthy V1 frame advances with grant');
+  for(const key of ['bootReadyToSave','saveWriteLease'])
+    assert.equal(evaluate({mobR4QA:false,[key]:false}),false,'V1 requires '+key);
+  assert.equal(evaluate({mobR4QA:false,restoreReloadPending:true}),false,'retired V1 cannot advance');
   const blockers={
-    v1WriteUncertain:true,boundWriteUncertain:true,bootReadyToSave:false,mobWriteLock:false,
+    v1WriteUncertain:true,boundWriteUncertain:true,bootReadyToSave:false,saveWriteLease:false,
     saveStorageLocked:true,restoreReloadPending:true,game:{paused:true},
     casCreation:{isOpen:()=>true},casStartupPending:true,furnishMode:true,
     dialogueNeedsDecision:()=>true,careerPhone:{interviewNeedsDecision:()=>true},
