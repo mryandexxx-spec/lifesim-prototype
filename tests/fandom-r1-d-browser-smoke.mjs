@@ -44,7 +44,7 @@ try{
   await phone.waitFor({state:'visible'});
   assert.equal(await phone.locator('.phone-platform-tile').count(),7);
   const ids=await phone.locator('.phone-platform-tile').evaluateAll(nodes=>nodes.map(x=>x.dataset.phoneApp));
-  assert.deepEqual(ids,['work','food','finance','calls','sports','family','notifications']);
+  assert.deepEqual(ids,['work','food','sports','family','calls','finance','notifications']);
   await page.screenshot({path:'artifacts/fandom-r1-d/home-'+width+'.png'});
   await phone.locator('[data-phone-app="sports"]').tap();
   assert.equal(await phone.getAttribute('aria-label'),'Смартфон: Блин’С Спорт');

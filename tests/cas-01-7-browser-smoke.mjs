@@ -308,6 +308,12 @@ try{
   const panel=page.locator('#conversation-panel');
   await panel.waitFor({state:'visible',timeout:30000});
   assert.equal(await panel.getAttribute('aria-modal'),'true');
+  // Required native dialogue is the owner of focus; even an injected click
+  // on the inert phone trigger cannot open it or dismiss the actual choice.
+  assert.ok(await page.locator('#career-phone-toggle').evaluate(e=>!!e.closest('[inert]')));
+  await page.keyboard.press('Tab');assert.ok(await panel.evaluate(e=>e.contains(document.activeElement)));
+  await page.locator('#career-phone-toggle').evaluate(e=>e.click());
+  assert.ok(await page.locator('#career-phone-panel').isHidden());assert.ok(await panel.isVisible());
   assert.match(await page.locator('#conversation-subtitle').innerText(),extra?/Вера.*Игорь/:/Алекс.*Мира/);
   const choices=page.locator('#conversation-options');
   const locked=choices.getByRole('button',{name:careerTopic?/Вдохновить на профессиональный рост.*Харизма 9/:/Вдохновить на перемены.*Харизма 9/});
