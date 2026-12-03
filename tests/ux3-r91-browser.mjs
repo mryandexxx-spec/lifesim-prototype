@@ -74,6 +74,12 @@ try{
     await tap('#pick-'+id);assert.equal((await status()).selected,id);
     const nav=await navState();c.phoneNav=nav;assert.equal(nav['career-phone-toggle'].expanded,'false');assert.equal(nav['career-phone-toggle'].background,nav['home-open'].background);assert.equal(nav['career-phone-toggle'].color,nav['view-toggle'].color);assert.ok(Object.values(nav).every(n=>n.hit),JSON.stringify(nav));
     await phoneTap();assert.equal(await phone.getAttribute('aria-label'),'Смартфон: главный экран');assert.equal(await phone.locator('.phone-platform-tile').count(),7);assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'true');
+    const device=await phone.locator('.phone-device-r2').evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,viewport:[innerWidth,innerHeight],rootOverflow:document.documentElement.scrollWidth>innerWidth+1,route:e.dataset.route,clock:e.querySelector('.phone-device-clock').textContent};});
+    assert.ok(device.x>=0&&device.y>=0&&device.right<=device.viewport[0]+1&&device.bottom<=device.viewport[1]+1&&!device.rootOverflow,JSON.stringify(device));assert.equal(device.route,'home');assert.match(device.clock,/^\d{2}:\d{2}$/);
+    assert.equal(await phone.locator('.phone-device-dock .phone-platform-tile').count(),3);
+    const launch=await phone.locator('.phone-platform-tile').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return [e.dataset.phoneApp,r.width,r.height]}));assert.ok(launch.every(([,w,h])=>w>=44&&h>=44),JSON.stringify(launch));
+    if(id===seed.ids[0]){await shot('phone-device');for(const appId of ['food','sports','family','calls','finance','notifications']){await tap('#career-phone-panel [data-phone-app="'+appId+'"]');assert.equal(await phone.locator('.phone-device-r2').getAttribute('data-route'),appId);await tap('#career-phone-panel .phone-platform-back');assert.equal(await phone.locator('.phone-device-r2').getAttribute('data-route'),'home');}}
+
     const residentName=await p.locator('#pick-'+id+' .r91-person-name').innerText();assert.ok(residentName);assert.equal(await phone.locator('.phone-platform-welcome p').innerText(),'ТЕЛЕФОН · '+residentName,'phone owner matches canonical HUD identity '+id);
     await tap('#career-phone-panel [data-phone-app="work"]');
     assert.equal(await phone.getAttribute('aria-label'),'Смартфон: работа Блин’С');

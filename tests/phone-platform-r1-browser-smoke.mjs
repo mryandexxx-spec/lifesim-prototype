@@ -41,7 +41,7 @@ try{
     assert.equal(await phone.locator('.phone-platform-tile').count(),7);
     const appIds=await phone.locator('.phone-platform-tile').evaluateAll(els=>
       els.map(el=>el.dataset.phoneApp));
-    assert.deepEqual(appIds,['work','food','finance','calls','sports','family','notifications']);
+    assert.deepEqual(appIds,['work','food','sports','family','calls','finance','notifications']);
     await page.screenshot({path:'artifacts/phone-platform-r1/home-'+width+'.png'});
     await phone.locator('[data-phone-app="work"]').tap();
     assert.equal(await phone.getAttribute('aria-label'),'Смартфон: работа Блин’С');
