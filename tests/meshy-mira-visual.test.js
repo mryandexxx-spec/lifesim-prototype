@@ -1,5 +1,5 @@
 import {test} from 'node:test';
-import {AnimController,AnimComponentLayer,AnimEvaluator,AnimTrack,DefaultAnimBinder,GraphNode} from 'playcanvas';
+import {AnimController,AnimComponentLayer,AnimEvaluator,AnimTrack} from 'playcanvas';
 import {playLegacyClipImmediately} from '../src/meshy-visual-policy.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -281,7 +281,7 @@ test('game feeds female sofa bend and conceals old elbow book',()=>{
   const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
   const workflow=readFileSync(new URL('../.github/workflows/pages.yml',import.meta.url),'utf8');
   assert.match(source,/sofaWeight:miraSeatPose\.sofaWeight/);
-  assert.match(source,/if\(miraMeshShown&&\(miraUseId==='sofa'\|\|game\.otherSim\.action\?\.id==='hobby'\)\)/);
+  assert.match(source,/if\(miraMeshShown&&\(miraUseId==='sofa'\|\|miraAction\?\.id==='hobby'\)\)/);
   assert.ok(workflow.includes('node --check src/meshy-mira-sofa.js'));
   assert.ok(workflow.includes('src/meshy-mira-sofa.js src/meshy-mira-bed.js src/meshy-mira-policy.js'));
 });
@@ -529,7 +529,7 @@ test('female shower preserves the game enforced opaque privacy boundary',()=>{
   assert.match(visual,/class MiraShowerPostUpdate extends pc\.Script/);
   assert.match(visual,/postUpdate\(\)\{shower\.apply\(\);\}/);
   assert.match(visual,/showerReady:Boolean\(state\.showerRuntime\?\.ready\)/);
-  assert.match(visual,/if\(gait\)anim\.baseLayer\.play\(target\)/);
+  assert.match(visual,/if\(gait\)playLegacyClipImmediately\(anim\.baseLayer,target\)/);
   for(let i=0;i<=100;i++){
     const frame=showerSequence(i/100*32,32);
     assert.equal(showerPrivacyInvariant(frame),true);
@@ -563,7 +563,7 @@ test('Mira keeps her authored skinned body at the toilet and restores idle after
 
 test('PlayCanvas 2.24.1: immediate sampled clip replaces an interrupted blend without stale evaluator clips',()=>{
   function layerFixture(){
-    const evaluator=new AnimEvaluator(new DefaultAnimBinder(new GraphNode('test-root')));
+    const evaluator=new AnimEvaluator({rebind(){},update(){},resolve(){throw Error('fixture tracks have no curves');},unresolve(){}});
     const names=['Idle','Talk','Sit','Walk'];
     const controller=new AnimController(evaluator,[{name:'START'},...names.map(name=>({name,speed:1,loop:name!=='Sit'}))],[],false,null,()=>null,()=>{});
     for(const name of names)controller.assignAnimation(name,new AnimTrack(name,2,[],[],[]),1,name!=='Sit');

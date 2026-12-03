@@ -92,5 +92,7 @@ test('R1a must actually rotate both shoulders and elbows even for a wide stance'
     assert.match(src,/setFrame\(hugFrame,paused\)/);
   }
   assert.doesNotMatch(game,/hug-qa-kinematics|hugQAMode/);
-  assert.match(game,/hugPairTarget\(game.position,game.otherSim.position/);
+  assert.match(game,/const alexActor=sceneActor\('alex'\),miraActor=sceneActor\('mira'\)/);
+  assert.match(game,/const alexPosition=alexActor\?\.position\?\?display,miraPosition=miraActor\?\.position\?\?miraDisplay/);
+  assert.match(game,/hugPairTarget\(alexPosition,miraPosition,hugCandidate\.weight\)/);
 });
