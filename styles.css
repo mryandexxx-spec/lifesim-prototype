@@ -3142,7 +3142,7 @@ button.time-card:active {transform:translateY(1px);}
 #career-phone-panel .phone-device-r2 .career-phone-header[hidden]{display:none!important}
 #career-phone-panel .phone-device-r2 .career-phone-title{font-size:17px;font-weight:750}
 #career-phone-panel .phone-device-r2 .career-phone-kicker{font-size:9px;color:#607266;letter-spacing:.5px}
-#career-phone-panel .phone-device-r2 svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#career-phone-panel .phone-device-r2 .phone-platform-icon svg,#career-phone-panel .phone-device-r2 .phone-platform-back svg,#career-phone-panel .phone-device-r2 .phone-device-context svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 #career-phone-panel .phone-device-r2 .phone-platform-back{display:grid;place-items:center;flex:none;min-height:44px;min-width:44px;background:transparent;color:#316551;border:0;padding:0}
 #career-phone-panel .phone-device-r2 .phone-platform-back svg{width:24px;height:24px}
 #career-phone-panel .phone-device-r2 .career-phone-body{padding:10px 11px 14px;min-width:0;overflow-x:hidden}
@@ -3193,3 +3193,7 @@ button.time-card:active {transform:translateY(1px);}
  #career-phone-panel .phone-device-r2 .phone-platform-welcome strong{font-size:22px}
  #career-phone-panel .phone-device-dock{padding:6px 3px 3px}
 }
+
+#career-phone-panel .phone-device-wallpaper{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.42;display:none}
+#career-phone-panel .phone-device-r2[data-route="home"] .phone-device-wallpaper{display:block}
+#career-phone-panel .phone-device-r2[data-route="home"] .career-phone-body,#career-phone-panel .phone-device-r2[data-route="home"] .phone-platform-bottom,#career-phone-panel .phone-device-r2[data-route="home"] .career-phone-incident-banner-slot{position:relative}

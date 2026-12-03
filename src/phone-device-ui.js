@@ -34,3 +34,11 @@ export function createPhoneRoutes(){
     clear(){stack=[];}
   };
 }
+
+export function deviceWallpaper(){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('class','phone-device-wallpaper');svg.setAttribute('aria-hidden','true');
+  svg.setAttribute('viewBox','0 0 320 650');svg.setAttribute('preserveAspectRatio','xMidYMid slice');
+  svg.innerHTML='<path d="M-50 260C45 70 154 112 202 220S356 307 370 95V-50H-50Z" fill="#aac4a0" opacity=".29"/><path d="M-60 590C79 445 92 290 211 350S360 423 391 280V700H-60Z" fill="#96b8a2" opacity=".29"/><path d="M-70 695C-10 508 138 513 201 429S303 318 398 327" fill="none" stroke="#bfd5bb" opacity=".32" stroke-width="1.5"/><path d="M-75 712C-4 550 145 530 219 452S318 349 395 353" fill="none" stroke="#bfd5bb" opacity=".22" stroke-width="1.2"/><circle cx="267" cy="107" r="95" fill="#e1ddb0" opacity=".12"/>';
+  return svg;
+}

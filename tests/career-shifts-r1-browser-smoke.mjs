@@ -53,7 +53,7 @@ try{
       'civic helper shift is displayed as real overnight shift');
     assert.match(body,/Ориентир полной недели: 855 кр\./);
     await page.screenshot({path:'artifacts/career-shifts-r1/phone-'+width+'.png'});
-    await page.locator('#career-phone-panel .career-phone-header .career-phone-x').tap();
+    await page.locator('#career-phone-panel .phone-device-status .career-phone-x').tap();
     await page.locator('#calendar-anchor-toggle').tap();
     await page.locator('#life-calendar').waitFor({state:'visible'});
     await page.locator('#lc-jump-date').fill('2026-11-22');

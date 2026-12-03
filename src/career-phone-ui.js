@@ -21,7 +21,7 @@ import {WORK_MODES,WORK_MODE_IDS,cleanWorkMode,workNeedsReport,currentWorkNeeds}
 import {createFinancePhoneUI} from './finance-phone-ui.js';
 import {markNotificationsRead,unreadNotifications,notificationIncidentCurrent} from './notification-history.js';
 import {phoneAppRoute} from './phone-app-registry.js';
-import {DEVICE_GRID,DEVICE_DOCK,DEVICE_LABELS,deviceApps,deviceGlyph,createPhoneRoutes} from './phone-device-ui.js?v=ux3-device1';
+import {DEVICE_GRID,DEVICE_DOCK,DEVICE_LABELS,deviceApps,deviceGlyph,deviceWallpaper,createPhoneRoutes} from './phone-device-ui.js?v=ux3-device1';
 import {sportsPhoneView} from './sports-phone-model.js';
 import {paintSportsTv} from './sports-tv.js';
 import {sportsCrest} from './sports-identity.js';
@@ -118,7 +118,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   const homebar=element('span','phone-device-homebar');homebar.setAttribute('aria-hidden','true');
   homeButton.append(homebar);routeBar.append(homeButton);
   const screen=element('div','phone-device-screen');
-  screen.append(deviceStatus,header,appTabs,incidentNotice,body,routeBar);
+  screen.append(deviceWallpaper(),deviceStatus,header,appTabs,incidentNotice,body,routeBar);
   frame.classList.add('phone-device-r2');frame.append(screen);
   overlay.append(shade,frame);host.append(overlay);
   const financeUI=createFinancePhoneUI({body,payBill:root=>{
