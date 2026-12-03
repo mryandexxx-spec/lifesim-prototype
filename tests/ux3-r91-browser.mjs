@@ -31,7 +31,7 @@ try{
    const ready=async n=>{await p.locator('#loading').waitFor({state:'hidden',timeout:100000});await p.waitForFunction(n=>window.__LifeSimMOBR4QA?.status().ready&&window.__LifeSimMOBR4QA.status().residents.length===n,n,{timeout:30000});};
    const shot=label=>p.screenshot({path:'artifacts/ux3-r91/'+engine+'-'+width+'-'+label+'.png',timeout:15000});
    try{
-   await p.goto('http://127.0.0.1:8765/?mob=qa',{waitUntil:'domcontentloaded'});await ready(4);
+   await p.goto('http://127.0.0.1:8765/?mob=qa&world-read=qa',{waitUntil:'domcontentloaded'});await ready(4);
    if(!(await status()).paused)await tap('#pause-btn');
    await p.waitForFunction(()=>window.__LifeSimMOBR4QA.status().paused);
    const initial=await status();assert.equal(initial.residents.length,4);assert.ok(initial.paused);
@@ -69,6 +69,14 @@ try{
    // Owner regression: tap the real icon pixels, not a synthetic click.
    const navState=()=>p.evaluate(()=>Object.fromEntries(['home-open','career-phone-toggle','view-toggle'].map(id=>{const e=document.getElementById(id),r=e.getBoundingClientRect(),s=getComputedStyle(e);return [id,{expanded:e.getAttribute('aria-expanded'),background:s.backgroundColor,color:s.color,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e}]})));
    const phone=p.locator('#career-phone-panel');
+   // Instrument only the existing phone interval, not global engine timers.
+   await p.evaluate(()=>{const originalSet=window.setInterval.bind(window),originalClear=window.clearInterval.bind(window),active=new Set();let created=0,cleared=0;
+     window.setInterval=(callback,...args)=>{const id=originalSet(callback,...args);if(typeof callback==='function'&&callback.name==='refreshSportsPhone'){created++;active.add(id);}return id;};
+     window.clearInterval=id=>{if(active.delete(id))cleared++;return originalClear(id);};
+     window.__phoneIntervalProbe=()=>({active:active.size,created,cleared});
+   });
+   const phoneIntervals=()=>p.evaluate(()=>window.__phoneIntervalProbe());
+
    const phoneTap=async()=>{const b=await p.locator('#career-phone-toggle').boundingBox();assert.ok(b&&b.width>=44&&b.height>=44);const before=await touches();await p.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);assert.ok((await touches())>before);await phone.waitFor({state:'visible',timeout:8000});};
    for(const id of ['alex','mira',...seed.ids]){
     await tap('#pick-'+id);assert.equal((await status()).selected,id);
@@ -89,10 +97,12 @@ try{
       assert.match(await facts.innerText(),/График:.*\d{2}:\d{2}–\d{2}:\d{2}/);
       // Use the real native long work screen; retain both position and a stable control.
       const phoneBody=phone.locator('.career-phone-body');
+      await phone.locator('[data-work-section="vacancies"]').focus();
       const originalScroll=await phoneBody.evaluate(e=>{e.scrollTop=e.scrollHeight;return e.scrollTop;});assert.ok(originalScroll>0,'real work scroll');
       await tap('#career-phone-panel .career-phone-app-tab[data-app="finance"]');
       await tap('#career-phone-panel .phone-platform-back');
       assert.ok(Math.abs((await phoneBody.evaluate(e=>e.scrollTop))-originalScroll)<=2,'Back restores actual work scroll');
+      assert.equal(await p.evaluate(()=>document.activeElement?.dataset.workSection),'vacancies','Back restores native work focus');
       await tap('#career-phone-panel [data-work-section="history"]');
       await tap('#career-phone-panel .phone-platform-home');
       await tap('#career-phone-panel .career-phone-x');
@@ -111,6 +121,19 @@ try{
     await tap('.career-phone-x');assert.ok(await phone.isHidden());assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'false');assert.equal((await status()).selected,id);
    }
    await tap('#home-open');await phoneTap();assert.ok(await home.isHidden());await tap('.career-phone-x');await tap('#pick-'+seed.ids[0]);
+   // Pure navigation only, no recruitment read acknowledgement or transaction.
+   const snapshot=()=>p.evaluate(key=>{if(!window.__LifeSimMOBR4QA.save())throw Error('QA save failed');return {memory:window.__LifeSimWorldReadQA.rootBytes(),persisted:localStorage.getItem(key+'.mob-r4-qa')};},seed.key);
+   const beforePhone=await snapshot(),startIntervals=await phoneIntervals();assert.equal(startIntervals.active,0);assert.ok(beforePhone.persisted);
+   for(let cycle=0;cycle<20;cycle++){
+     await phoneTap();assert.equal((await phoneIntervals()).active,1);
+     if(cycle===0){await tap('#career-phone-panel [data-phone-app="sports"]');await tap('#career-phone-panel [data-sports-tab="stream"]');assert.equal(await phone.locator('canvas').count(),1);}
+     await tap('#career-phone-panel .career-phone-x');assert.equal((await phoneIntervals()).active,0);
+     assert.equal(await phone.locator('.career-phone-body').evaluate(e=>e.childElementCount),0,'closed body releases detached app content');
+   }
+   await tap('#family-balance-chip');assert.equal(await phone.locator('.phone-device-r2').getAttribute('data-route'),'finance');await tap('#career-phone-panel .phone-platform-back');assert.ok(await phone.isHidden());assert.equal(await p.evaluate(()=>document.activeElement?.id),'family-balance-chip');
+   const afterPhone=await snapshot(),endIntervals=await phoneIntervals();assert.equal(afterPhone.memory,beforePhone.memory,'pure phone navigation changed memory');assert.equal(afterPhone.persisted,beforePhone.persisted,'pure phone navigation changed persisted bytes');
+   assert.equal(endIntervals.active,0);assert.equal(endIntervals.created-startIntervals.created,21);assert.equal(endIntervals.cleared-startIntervals.cleared,21);c.phoneLifecycle={start:startIntervals,end:endIntervals,cycles:20};
+
 
    await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
    await p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;}),seed.ids);

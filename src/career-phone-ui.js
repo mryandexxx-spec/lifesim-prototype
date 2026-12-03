@@ -121,7 +121,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   screen.append(deviceWallpaper(),deviceStatus,header,appTabs,incidentNotice,body,routeBar);
   frame.classList.add('phone-device-r2');frame.append(screen);
   overlay.append(shade,frame);host.append(overlay);
-  const financeUI=createFinancePhoneUI({body,payBill:root=>{
+  const createFinanceApp=()=>createFinancePhoneUI({body,payBill:root=>{
     const payment=payHouseholdBill(root);
     if(!payment.ok)return payment;
     root.shop=payment.shop;
@@ -131,8 +131,9 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     notify('🧾 Семейный счёт оплачен · −'+payment.amount+' кр.');
     return payment;
   }});
+  let financeUI=createFinanceApp();
   let app='home',sportsTab='club',streamInterval=null,sportsSignature=null;
-  const sportsPartners=Object.create(null);
+
   let who=null,view='list',chosen=null,lastFocus=null,lastInterviewFeedback='';
   let section='vacancies',historyId=null;
   // Context is presentation-only and bounded by the current admitted household.
@@ -154,7 +155,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   }
   function ownerContext(){
     if(!contexts||!who)return null;
-    return contexts[who]??(contexts[who]={views:Object.create(null),work:null,sport:'club'});
+    return contexts[who]??(contexts[who]={views:Object.create(null),work:null,sport:'club',partner:''});
   }
   function rememberRoute(){
     const root=getRoot();
@@ -207,9 +208,10 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     if(!opened())return;
     if(streamInterval!==null){clearInterval(streamInterval);streamInterval=null;}
     sportsSignature=null;
+    rememberRoute();
     overlay.hidden=true;trigger.setAttribute('aria-expanded','false');
     financeTrigger?.setAttribute('aria-expanded','false');
-    rememberRoute();routes.clear();
+    routes.clear();
     body.replaceChildren();incidentNotice.replaceChildren();
     onOpenChange(null);
     who=null;activeRoot=null;contexts=null;lastBodyFocus=null;lastInterviewFeedback='';
@@ -1553,28 +1555,28 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       card.append(watch);
       if(model.pairedSupported){
       const ids=model.invitePartners.map(p=>p.id);
-      if(!ids.includes(sportsPartners[who]))sportsPartners[who]=ids.length===1?ids[0]:'';
+      if(!ids.includes(ownerContext().partner))ownerContext().partner=ids.length===1?ids[0]:'';
       if(ids.length>1){
         const picker=element('select','sports-invite-partner');
         picker.setAttribute('aria-label','С кем смотреть матч');
         const placeholder=element('option',null,'Выбрать собеседника');placeholder.value='';picker.append(placeholder);
         for(const peer of model.invitePartners){const option=element('option',null,peer.name);option.value=peer.id;picker.append(option);}
-        picker.value=sportsPartners[who];
-        picker.addEventListener('change',()=>{sportsPartners[who]=picker.value;invite.disabled=!model.watch||!picker.value;});
+        picker.value=ownerContext().partner;
+        picker.addEventListener('change',()=>{ownerContext().partner=picker.value;invite.disabled=!model.watch||!picker.value;});
         card.append(picker);
       }
       const invite=action('👥 Пригласить смотреть матч вместе',()=>{
         const live=personRoot();if(!live)return;
         const current=sportsPhoneView(live,who);
         if(!current?.watch){notify('Матч или телевизор недоступны');render();return;}
-        const partner=sportsPartners[who];
+        const partner=ownerContext().partner;
         if(!current.invitePartners.some(p=>p.id===partner)){notify('Выбери собеседника');return;}
         const result=onInviteSportsMatch(who,current.watch.tvId,current.watch.matchId,partner);
         notify(result.ok?'👥 Совместный просмотр добавлен в очередь':
           'Нельзя пригласить сейчас: проверь работу, действия и телевизор');
         if(result.ok)close({focus:false});else render();
       },'career-phone-secondary sports-watch-together');
-      invite.disabled=!model.watch||!sportsPartners[who];
+      invite.disabled=!model.watch||!ownerContext().partner;
       card.append(invite);
       }
       }else card.append(element('small',null,'Доступен просмотр общего игрового эфира.'));
@@ -1787,6 +1789,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     for(const [id,label] of sections){
       const button=action(label+(id==='applications'&&unread?' ●':''),()=>{
         section=id;historyId=null;if(id==='vacancies')view='list';render();
+        focusElement(body.querySelector('[data-work-section="'+id+'"]'));
       },'career-phone-tab'+(section===id?' career-phone-tab-active':'')+
         (id==='map'?' career-phone-map-tab':''));
       button.dataset.workSection=id;
@@ -1811,9 +1814,8 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     lastFocus=origin||document.activeElement;beforeOpen();
     who=selected;activeRoot=root;
     contexts=contextsByRoot.get(root);
-    if(!contexts){contexts=Object.create(null);contextsByRoot.set(root,contexts);}
+    if(!contexts){contexts=Object.create(null);contextsByRoot.set(root,contexts);financeUI=createFinanceApp();}
     const admitted=residentIdsForSimulation(root);for(const id of Object.keys(contexts))if(!admitted.includes(id))delete contexts[id];
-    for(const id of Object.keys(sportsPartners))if(!admitted.includes(id))delete sportsPartners[id];
     app=routes.reset(interviewActive(root)?'work':target);
     overlay.hidden=false;trigger.setAttribute('aria-expanded','true');
     financeTrigger?.setAttribute('aria-expanded','true');
