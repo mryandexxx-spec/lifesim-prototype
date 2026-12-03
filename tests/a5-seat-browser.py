@@ -14,7 +14,8 @@ async def main():
    try:
     for f in seed['fixtures']:
      print('CAS_SEAT_START',f['key'],flush=True)
-     errors=[];ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+     record=f.get('sku')=='sofa.classic'
+     errors=[];ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block',**({'record_video_dir':str(out/'a2-video-temp'),'record_video_size':{'width':390,'height':844}} if record else {}))
      await ctx.add_init_script(script="const s="+json.dumps({'root':f['root'],'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
      page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
      # Record network responses from before navigation: WebKit's bounded resource
@@ -50,9 +51,14 @@ async def main():
      active_visual=await page.evaluate("(ids)=>Object.fromEntries(ids.map(id=>[id,__LifeSimFurnitureVisualQA()[id]]))",visual_ids)
      assert all(active_visual[id]['modelId']==initial_visual[id]['modelId'] and active_visual[id]['modelMeshes']>0 and not active_visual[id]['fallbackEnabled'] for id in visual_ids),active_visual
      if f['action']=='tv':assert any(o['role']=='tv-screen' and o['visible'] for o in active_visual[f['target']]['overlays']),active_visual
-     if f.get('leisure'):await page.screenshot(path=str(out/(f['key']+'-normal-camera.png')))
-     assert await page.evaluate('(id)=>__A5World.focusSeat(id)',f['id']);await page.wait_for_timeout(200)
-     await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}');(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
+     if record:
+      # Keep the actual user camera and HUD throughout the entire recording.
+      # Contact is still independently checked from actual G2 bone samples.
+      await page.screenshot(path=str(out/(f['key']+'-normal-camera.png')))
+     else:
+      assert await page.evaluate('(id)=>__A5World.focusSeat(id)',f['id']);await page.wait_for_timeout(200)
+      await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}')
+     (out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
      if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f.get('contactTarget',f['target']) and c['finite']):
       failures.append({'key':f['key'],'error':seated['contactError'],'mode':seated['mode']});await ctx.close();continue
      assert c['clip']=='Toyxyz_Sit_to_Stand_Transition_M' and c['support']['feasible'],c
@@ -90,7 +96,13 @@ async def main():
      assert trace['clips']==[c['clip']],trace
      if not f['key'].startswith('morph-'):assert trace['walk'],trace
      reports.append({'key':f['key'],'clip':c['clip'],'phaseTrace':trace,'native':True,'contact':True,'twoFeet':True,'pausedStable':True,'saveStable':True,'sameRecipeRecovered':True})
-     (out/'a5f2-seat.json').write_text(json.dumps(reports,indent=2));await ctx.close()
+     (out/'a5f2-seat.json').write_text(json.dumps(reports,indent=2))
+     if record:
+      await page.screenshot(path=str(out/(f['key']+'-completed-camera.png')))
+      video=page.video;await ctx.close();clip=out/(f['key']+'-normal-camera.webm');await video.save_as(str(clip))
+      assert clip.stat().st_size>10000,('empty native camera recording',f['key'])
+      print('A2_NATIVE_CAMERA_VIDEO',f['key'],clip.stat().st_size,flush=True)
+     else:await ctx.close()
     if failures:raise AssertionError(json.dumps(failures))
    finally:await browser.close()
  finally:server.shutdown()
