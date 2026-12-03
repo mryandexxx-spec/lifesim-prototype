@@ -25,14 +25,14 @@ const sexParam=new URL(location.href).searchParams.get('sex');
 let draft={firstName:'',lastName:'',appearance:initial(sexParam==='male'?'male':'female'),traits:['temperament.calm','habits.neat'],likes:[],dislikes:[],aspiration:'career'};
 let chapter=1,category=3,history=[],busy=true,closed=false,failed=false,revision=0,avatar=null,app=null,world=null,camera=null,backdrop=null,lastBounds=null,loadStart=0,readyMs=null,requested=null;
 let yaw=15,zoom=1,focus='body',frameTimes=[],readyFrame=0,viewRevision=0,renderedView=null,renderedFrames=0;
-const studioMaterials=[],studioMeshes=[];
+const studioMaterials=[];let studioSet=null;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const setStatus=t=>{$('status').textContent=t};
 const style=(name,rgb)=>{const m=new pc.StandardMaterial();m.name=name;m.diffuse=new pc.Color(...rgb);m.gloss=.25;m.metalness=0;m.update();return m};
 // Native geometry: a continuous matte studio sweep, not a 2D mock backdrop.
 function studioMesh(name,parent,positions,normals,indices,material){
  const mesh=new pc.Mesh(app.graphicsDevice);mesh.setPositions(positions);mesh.setNormals(normals);mesh.setIndices(indices);mesh.update();
- const e=new pc.Entity(name);e.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,material)],castShadows:false,receiveShadows:true});parent.addChild(e);studioMeshes.push(mesh);return e;
+ const e=new pc.Entity(name);e.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,material)],castShadows:false,receiveShadows:true});parent.addChild(e);return e;
 }
 function sweep(parent,material){
  const section=[[0,8,1,0],[0,-2.5,1,0]];
@@ -57,7 +57,7 @@ function makeScene(){
  app.setCanvasFillMode(pc.FILLMODE_NONE);app.setCanvasResolution(pc.RESOLUTION_AUTO);
  app.scene.ambientLight=new pc.Color(.56,.58,.57);
  camera=new pc.Entity('Studio camera');camera.addComponent('camera',{clearColor:new pc.Color(.82,.85,.82),fov:36,nearClip:.03,farClip:25});app.root.addChild(camera);
- const stage=new pc.Entity('Studio set');app.root.addChild(stage);
+ const stage=new pc.Entity('Studio set');studioSet=stage;app.root.addChild(stage);
  backdrop=new pc.Entity('Portrait backdrop');stage.addChild(backdrop);
  const plaster=style('Matte porcelain',[.77,.77,.71]),sage=style('Muted sage relief',[.48,.57,.49]);studioMaterials.push(plaster,sage);
  sweep(backdrop,plaster);wallArch(backdrop,sage);
@@ -171,7 +171,18 @@ $('zoom').addEventListener('click',()=>{focus=focus==='face'?'body':'face';zoom=
 $('retry').addEventListener('click',()=>applyRecipe(draft.appearance));
 $('close').addEventListener('click',()=>{if(!closed)$('confirm').showModal()});
 $('stay').addEventListener('click',()=>$('confirm').close());
-function dispose(){if(closed)return;closed=true;resize?.disconnect();disposeAvatar();const receipt={rows:world?.stats().length??0,bones:world?.distinctBones()??0};app?.destroy();for(const m of studioMaterials)m.destroy();setStatus('Мастерская закрыта');renderFooter();return receipt}
+function dispose(){
+ if(closed)return;
+ closed=true;resize?.disconnect();disposeAvatar();
+ const receipt={rows:world?.stats().length??0,bones:world?.distinctBones()??0};
+ // RenderComponent owns MeshInstances, which release their meshes when their
+ // refcount reaches zero. Destroy the set first, then its independent materials
+ // while WebGL still exists. Application.destroy() destroys the device last.
+ studioSet?.destroy();studioSet=null;backdrop=null;
+ for(const m of studioMaterials.splice(0))m.destroy();
+ app?.destroy();app=null;camera=null;
+ setStatus('Мастерская закрыта');renderFooter();return receipt
+}
 $('leave').addEventListener('click',()=>{$('confirm').close();dispose()});
 const touches=new Map();let pinch=0;
 const canvas=$('portrait');canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size===2){const [a,b]=touches.values();pinch=Math.hypot(a.x-b.x,a.y-b.y)}});

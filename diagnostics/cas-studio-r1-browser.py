@@ -97,6 +97,9 @@ async def main():
     assert not errors and not http,(errors,http)
     final=await page.evaluate("()=>studioEvidence.state()");cleanup=await page.evaluate("()=>studioEvidence.dispose()")
     assert cleanup=={'rows':0,'bones':0},cleanup
+    assert await page.evaluate("()=>studioEvidence.state().closed") is True
+    await page.evaluate("()=>studioEvidence.dispose()") # idempotent close
+    assert not errors and not http,(errors,http)
     results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack},'cleanup':cleanup})
     print('STUDIO_PASS',sex,first['readyMs'],len(changed),flush=True)
    except Exception:
