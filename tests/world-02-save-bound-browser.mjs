@@ -61,7 +61,7 @@ try{
    if(scenario==='reset')await tap(p,'#pick-mira');
    const before=await bytes(p);let report;
    if(scenario==='backup'){
-    const next=JSON.parse(raw);next.minutes+=60;await menu(p);await p.locator('#backup-file').setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(next))});await p.locator('#backup-review[open]').waitFor();await arm(p,'#backup-apply','after-throw');await tap(p,'#backup-apply');report=await finish(p);
+    const shifted=JSON.parse(raw);shifted.minutes+=60;const next=loadHousehold(shifted);await menu(p);await p.locator('#backup-file').setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(next))});await p.locator('#backup-review[open]').waitFor();await arm(p,'#backup-apply','after-throw');await tap(p,'#backup-apply');report=await finish(p);
    }else if(scenario==='reset'){
     await menu(p);await arm(p,'#reset-btn','after-throw');await tap(p,'#reset-btn');report=await finish(p);assert.equal((await status(p)).selected,'mira');
    }else if(activation){

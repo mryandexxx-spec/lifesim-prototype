@@ -67,7 +67,10 @@ test('candidate-first native profile, residence, reset, restore share exact oute
   const f=setup(),s=f.s;
   if(op==='reset'){selectResident(s.root,'mira');ok(s.write());}
   const old=s.root,before=JSON.stringify(old),previous=f.map.get(key);
-  const next=JSON.parse(f.source);next.minutes+=60;
+  const shifted=JSON.parse(f.source);shifted.minutes+=60;
+  // The actual strict migration expects a native canonical V1 snapshot,
+  // including aligned clocks and all time-dependent normalized fields.
+  const next=loadHousehold(shifted);
   const preview=op==='restore'?ok(s.previewBound(JSON.stringify(next))):null;
   f.arm('after-throw');
   const r=op==='profile'?s.profile({type:'create',draft}):op==='residence'?s.residence({type:'move-out',id:'alex',confirmed:true}):op==='reset'?s.reset({confirmed:true}):s.restoreBound(preview);
