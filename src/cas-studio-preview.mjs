@@ -3,7 +3,6 @@ import {makeDressingRoom} from './cas-studio-room.mjs';
 import {createStudioNativeScope} from './cas-studio-native-scope.mjs';
 import {createStudioAppearanceSession,studioAppearanceReduce as reduce} from './cas-studio-session.mjs';
 import {A5_MOTION_CLIPS} from './a5-world-motion-policy.mjs';
-import {a5MixamoStandingReceipt} from './a5-mixamo-standing.mjs';
 const components=n=>[...n.findComponents('render'),...n.findComponents('model')];
 function modelBounds(node){
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];let count=0;
@@ -18,7 +17,7 @@ const corners=b=>{const out=[];for(const x of [b.min[0],b.max[0]])for(const y of
 const pose={x:0,y:0,z:0,yaw:0},actor={action:null};
 export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespace,onState=()=>{},onFault=()=>{}}){
  let state=createStudioAppearanceSession(initial),active=null,candidate=null,disposed=false,room=null,layer,root,camera,backdrop;
- let yaw=15,focus='body',viewKey='',rendered=0,lastRender=null,contactBones=null,reaction=null,lastReaction=null;
+ let yaw=15,focus='body',viewKey='',rendered=0,lastRender=null,contactBones=null;
  const doc=stage.ownerDocument,canvas=app.graphicsDevice.canvas,composition=app.scene.layers;
  const reduced=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
  const native=createStudioNativeScope(runtime,{namespace,drain:()=>runtime.whenIdle()});
@@ -59,9 +58,9 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
   app.renderNextFrame=true;viewKey=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');
  }
  function resize(){const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();const key=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');if(key!==viewKey)frameCamera()}
- function receipt(){return {ready:!!active&&!state.pending,appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),reaction,lastReaction,deviceAlive:!app.graphicsDevice.gl?.isContextLost?.(),layerId:layer.id}}
+ function receipt(){return {ready:!!active&&!state.pending,appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),deviceAlive:!app.graphicsDevice.gl?.isContextLost?.(),layerId:layer.id}}
  function notify(){onState(receipt())}
- function updateRig(r,dt,paused,gesture=null){native.update(r.handle,pose,actor,r.recipe,paused||doc.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle,...(gesture?{gesture}:{})},null)}
+ function updateRig(r,dt,paused){native.update(r.handle,pose,actor,r.recipe,paused||doc.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle},null)}
  function contacts(){
   if(!active)return;
   if(!contactBones){const found=new Map();for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[])if(b)found.set(b.name,b);contactBones=['foot.L','foot.R'].map(n=>found.get(n));if(contactBones.some(b=>!b)){contactBones=null;return}}
@@ -70,8 +69,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
  function frame(dt){
   if(disposed||scope.signal.aborted)return;
   try{resize();if(active){
-   if(reaction){const t=runtime.locomotionTrace(active.handle.id);if(t?.mode===reaction.clip&&t.time>=reaction.duration-.015){lastReaction={clip:reaction.clip,completed:true,time:t.time};reaction=null}}
-   updateRig(active,dt,!!candidate,reaction?.clip);contacts();
+   updateRig(active,dt,!!candidate);contacts();
   }}catch(e){onFault(e)}
  }
  function postrender(){
@@ -87,7 +85,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
  app.on('update',frame);app.on('postrender',postrender);frameCamera();
  async function retire(r){if(!r)return;await native.retire(r.handle);r.node.destroy()}
  async function applyPending(signalScope){
-  const p=state.pending;if(!p)return false;reaction=null;lastReaction=null;
+  const p=state.pending;if(!p)return false;
   const node=new pc.Entity('Studio candidate '+p.ticket,app);root.addChild(node);node.enabled=false;
   for(const name of ['body','head','legs'])node.addChild(new pc.Entity('Studio fallback '+name,app));
   const r={node,handle:native.create(node),recipe:p.recipe};candidate=r;
@@ -114,8 +112,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
  return Object.freeze({initial:()=>applyPending(scope),
   request:(recipe,s)=>{state=reduce(state,{type:'request',recipe});return applyPending(s)},
   undo:s=>{state=reduce(state,{type:'undo'});return applyPending(s)},retry:s=>{state=reduce(state,{type:'retry'});return applyPending(s)},
-  view(next){reaction=null;if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
-  wave(){if(reduced||doc.hidden||!active||candidate||reaction)return false;const r=a5MixamoStandingReceipt(active.recipe.base.sex,'Mixamo_Waving');if(!r)return false;reaction={clip:'Mixamo_Waving',duration:(r.frames-1)/30};return true},
+  view(next){if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
   receipt,joints(){const out={};if(active)for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){const q=b.getLocalRotation();out[b.name]=[q.x,q.y,q.z,q.w]}return out},
   trace:()=>active?runtime.locomotionTrace(active.handle.id):null
  });

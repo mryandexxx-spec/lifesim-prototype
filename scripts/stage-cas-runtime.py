@@ -32,7 +32,7 @@ def phase_runtime(stage):
  seat=replace_exact(seat,"const flatRefs=deriveFlatFeet(bytes)","if(referenceBytes)m.contact=transferCompactSeatMarker(referenceBytes,bytes,bank,m.contact);\n const flatRefs=deriveFlatFeet(bytes)")
  (stage/'world-g2-seat-phase.mjs').write_text(seat)
  runtime=(stage/'world-g2-runtime.mjs').read_text()
- runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs?mob=2e'")
+ runtime=replace_exact(runtime,"'./world-g2-seat.mjs'","'./world-g2-seat-phase.mjs?mob=2e-recovery1'")
  runtime=replace_exact(runtime,"if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);",'''try{
     if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter=await makeSeatAdapter(candidate,q.bytes,receipt.banks[p.sex]);
     else{
@@ -131,84 +131,6 @@ def phase_runtime(stage):
     feet:a.bones.filter(b=>/ankle|foot|toe/i.test(b.name)).map(b=>({name:b.name,world:xyz(b.getPosition())}))};
   },
   distinctBones()''')
- # CF-ANIM R1: append qualified standing gestures, retain native support and contact priority.
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {withA5MixamoStanding,A5_MIXAMO_STANDING_NAMES} from '../src/a5-mixamo-standing.mjs';\nimport {a5MixamoIdle} from '../src/a5-mixamo-policy.mjs';")
- runtime=replace_exact(runtime,"const clips=[...Object.values(A5_MOTION_CLIPS),CLIP];","const clips=[...Object.values(A5_MOTION_CLIPS),CLIP,...A5_MIXAMO_STANDING_NAMES];")
- runtime=replace_exact(runtime,"const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mapped={...bank,tracks:bank.tracks.map","const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mixed=withA5MixamoStanding(pc,bank);const mapped={...mixed,tracks:mixed.tracks.map")
- runtime=replace_exact(runtime,"model.anim.assignAnimation(name,track,undefined,1,name!==CLIP)","model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&name!=='Mixamo_Waving')")
- runtime=replace_exact(runtime,"const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);","const mode=row.motion?.gesture||row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:a5MixamoIdle(row.id));")
- # CF-ANIM R2: preserve qualified in-place root sway, with the simulation still owning travel.
- motion=(stage/'world-g2-motion.mjs').read_text()
- motion=replace_exact(motion,"for(let i=0;i<raw.length;i+=3){a[i]=root.x;a[i+1]=raw[i+1]+delta;a[i+2]=root.z;}","for(let i=0;i<raw.length;i+=3){const walk=t.name==='Mixamo_Walking_2';a[i]=root.x+(walk?raw[i]-bank.meta.rootRest[0]:0);a[i+1]=raw[i+1]+delta;a[i+2]=root.z+(walk?raw[i+2]-bank.meta.rootRest[2]:0);}")
- (stage/'world-g2-motion-mixamo.mjs').write_text(motion)
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {A5_MIXAMO_WALK,withA5MixamoWalk,a5MixamoWalkQualified,a5MixamoWalkReference,a5MixamoWalkRate} from '../src/a5-mixamo-walk.mjs?v=r2';")
- runtime=replace_exact(runtime,"'./world-g2-motion.mjs'","'./world-g2-motion-mixamo.mjs?v=r2'")
- runtime=replace_exact(runtime,"CLIP,...A5_MIXAMO_STANDING_NAMES];","CLIP,...A5_MIXAMO_STANDING_NAMES,A5_MIXAMO_WALK];")
- runtime=replace_exact(runtime,"const mixed=withA5MixamoStanding(pc,bank);","const mixed=withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank));")
- runtime=replace_exact(runtime,"const mode=row.motion?.gesture||row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:a5MixamoIdle(row.id));","let mode=row.motion?.gesture||row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:a5MixamoIdle(row.id));\n  if(mode===A5_MOTION_CLIPS.walk&&row.travel&&a.walkQualified&&!special&&!row.contact)mode=A5_MIXAMO_WALK;")
- runtime=replace_exact(runtime,"if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))\n   a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);","if(row.travel&&mode===A5_MIXAMO_WALK)a.model.anim.speed=row.paused?0:a5MixamoWalkRate(a.p.sex,row.travel.distance,row.travel.elapsed);\n  else if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))\n   a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);")
- runtime=replace_exact(runtime,"compact([candidate]);","compact([candidate]);\n   candidate.walkQualified=a5MixamoWalkQualified(p.sex,digest);")
- runtime=replace_exact(runtime,"speed:a.model.anim.speed,time:layer.activeStateCurrentTime,playing:layer.playing,","speed:a.model.anim.speed,time:layer.activeStateCurrentTime,playing:layer.playing,\n    walkQualified:!!a.walkQualified,referenceMps:a.worldMode===A5_MIXAMO_WALK?a5MixamoWalkReference(a.p.sex):1.28,")
- # CF-ANIM R3: native additive seated tracks; preserve exact G2 physical support.
- seat=(stage/'world-g2-seat-phase.mjs').read_text()
- seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {a5MixamoSeatPlayback,a5MixamoSeatQualified} from '../src/a5-mixamo-seat.mjs?v=r3';")
- seat=replace_exact(seat,"const {model,wrapper,bones,p}=a;require","const {model,wrapper,bones,p}=a;const mixamoQualified=a5MixamoSeatQualified(p.sex,p.body.sha256);require")
- seat=replace_exact(seat,"seat=support.seat;layer.activeStateCurrentTime=Math.min(DURATION-.00001,time);","seat=support.seat;const selected=a5MixamoSeatPlayback(p.sex,contact,time,mixamoQualified),clip=selected?.clip||CLIP,motionTime=selected?.time??time,clipDuration=selected?.duration??DURATION;if(layer.activeState!==clip){layer.play(clip);layer.playing=false;}layer.activeStateCurrentTime=Math.min(clipDuration-.00001,motionTime);")
- seat=replace_exact(seat,"info={targetId:contact.targetId,clip:CLIP,weight,time,","info={targetId:contact.targetId,clip,supportClip:CLIP,mixamoQualified,motionTime,weight,time,")
- (stage/'world-g2-seat-phase.mjs').write_text(seat)
- motion=(stage/'world-g2-motion-mixamo.mjs').read_text()
- motion=replace_exact(motion,"export function adapt(bank,bones){","export function adapt(bank,bones,walkLift=0){\n check(Number.isFinite(walkLift)&&walkLift>=0&&walkLift<=.005,'qualified walk lift');")
- motion=replace_exact(motion,"a[i+1]=raw[i+1]+delta;","a[i+1]=raw[i+1]+delta+(walk?walkLift:0);")
- (stage/'world-g2-motion-mixamo.mjs').write_text(motion)
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {withA5MixamoSeat,A5_MIXAMO_SEAT_NAMES,a5MixamoSeatQualified} from '../src/a5-mixamo-seat.mjs?v=r3';")
- runtime=replace_exact(runtime,"'./world-g2-seat-phase.mjs?mob=2e'","'./world-g2-seat-phase.mjs?mob=2e-mixamo-seat3'")
- runtime=replace_exact(runtime,"import {A5_MIXAMO_WALK,withA5MixamoWalk,a5MixamoWalkQualified,a5MixamoWalkReference,a5MixamoWalkRate} from '../src/a5-mixamo-walk.mjs?v=r2';","import {A5_MIXAMO_WALK,withA5MixamoWalk,a5MixamoWalkQualified,a5MixamoWalkReference,a5MixamoWalkRate,a5MixamoWalkLift} from '../src/a5-mixamo-walk.mjs?v=r3';")
- runtime=replace_exact(runtime,"'./world-g2-motion-mixamo.mjs?v=r2'","'./world-g2-motion-mixamo.mjs?v=r3'")
- runtime=replace_exact(runtime,"const mixed=withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank));const mapped=","const mixedBase=withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank));const seatMixamo=a5MixamoSeatQualified(p.sex,p.body.sha256);const mixed=seatMixamo?withA5MixamoSeat(pc,mixedBase):mixedBase;const mapped=")
- runtime=replace_exact(runtime,"const tracks=adapt(mapped,bones);","const tracks=adapt(mapped,bones,a5MixamoWalkLift(p.sex,p.body.sha256));")
- runtime=replace_exact(runtime,"for(const name of clips){const track=tracks.find","for(const name of (seatMixamo?[...clips,...A5_MIXAMO_SEAT_NAMES]:clips)){const track=tracks.find")
- runtime=replace_exact(runtime,"model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&name!=='Mixamo_Waving')","model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&name!=='Mixamo_Waving'&&!A5_MIXAMO_SEAT_NAMES.includes(name))")
- # CF-ANIM R4: additive dance on fresh original support, native action clock.
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {createA5MixamoDance,a5MixamoDancePlayback} from '../src/a5-mixamo-dance.mjs?v=r4';")
- runtime=replace_exact(runtime,"  const special=row.motion?.special;","  const special=row.motion?.special;\n  if(a?.danceClock&&(!row.motion?.dance||special||row.contact||!show)){a.model.anim.baseLayer.playing=true;a.danceClock=false;a.danceAdapter?.clear();}")
- runtime=replace_exact(runtime,"  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}","""  const dance=mode===A5_MOTION_CLIPS.dance&&!row.contact?a5MixamoDancePlayback(a.p.sex,a.p.body.sha256,row.motion?.dance):null;
-  if(dance){
-   const layer=a.model.anim.baseLayer;
-   if(!a.danceClock||layer.activeState!==dance.supportClip)layer.play(dance.supportClip);
-   layer.playing=false;layer.activeStateCurrentTime=dance.supportTime;a.model.anim.speed=0;
-   if(!a.danceAdapter)a.danceAdapter=createA5MixamoDance(pc,a);
-   a.danceAdapter.apply(dance);a.danceClock=true;a.worldMode=mode;return;
-  }
-  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}""")
- runtime=replace_exact(runtime,"special:row.current?.specialAdapter?.info??null,","special:row.current?.specialAdapter?.info??null,dance:row.current?.danceAdapter?.info??null,")
- # R4: stock AnimComponent states/crossfades for native locomotion edges.
- runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {withA5MixamoTransitions,A5_MIXAMO_TRANSITION_NAMES} from '../src/a5-mixamo-transitions.mjs';\nimport {createA5LocomotionTransitions,playA5ExclusivePose} from '../src/a5-locomotion-transitions.mjs';")
- seat=(stage/'world-g2-seat-phase.mjs').read_text()
- seat=replace_exact(seat,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {playA5ExclusivePose} from '../src/a5-locomotion-transitions.mjs';")
- seat=replace_exact(seat,"model.anim.baseLayer.play('Toyxyz_Idle_relaxed');","playA5ExclusivePose(model.anim.baseLayer,'Toyxyz_Idle_relaxed');")
- seat=replace_exact(seat,"layer.play(CLIP);","playA5ExclusivePose(layer,CLIP);")
- seat=replace_exact(seat,"layer.play(clip);","playA5ExclusivePose(layer,clip);")
- (stage/'world-g2-seat-phase.mjs').write_text(seat)
- runtime=replace_exact(runtime,"a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);","playA5ExclusivePose(a.model.anim.baseLayer,A5_MOTION_CLIPS.idle);")
- runtime=replace_exact(runtime,"layer.play(A5_MOTION_CLIPS.idle);","playA5ExclusivePose(layer,A5_MOTION_CLIPS.idle);")
- runtime=replace_exact(runtime,"layer.play(dance.supportClip);","playA5ExclusivePose(layer,dance.supportClip);")
- runtime=replace_exact(runtime,",A5_MIXAMO_WALK];",",A5_MIXAMO_WALK,...A5_MIXAMO_TRANSITION_NAMES];")
- runtime=replace_exact(runtime,"const mixedBase=withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank));","const mixedBase=withA5MixamoTransitions(pc,withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank)));")
- runtime=replace_exact(runtime,"&&!A5_MIXAMO_SEAT_NAMES.includes(name))}","&&!A5_MIXAMO_SEAT_NAMES.includes(name)&&!A5_MIXAMO_TRANSITION_NAMES.includes(name))}")
- runtime=replace_exact(runtime,"  if(!show)return;","  if(!show||special||row.contact||row.motion?.dance||row.motion?.prop||row.motion?.gesture&&!row.motion?.socialFacing||row.motion?.care||row.motion?.sway)a.locomotion?.reset();\n  if(!show)return;")
- runtime=replace_exact(runtime,"  a.wrapper.setLocalEulerAngles(0,row.yaw,0);","  const previousYaw=a.wrapper.getLocalEulerAngles().y;\n  a.wrapper.setLocalEulerAngles(0,row.yaw,0);")
- runtime=replace_exact(runtime,"  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}","""  if(!a.locomotion)a.locomotion=createA5LocomotionTransitions();
-  const eligible=a.walkQualified&&(!!row.travel||Number.isFinite(row.motion?.yaw))&&!special&&!row.contact&&!row.motion?.dance&&!row.motion?.prop&&(!row.motion?.gesture||row.motion?.socialFacing)&&!row.motion?.care&&!row.motion?.sway;
-  const edge=a.locomotion.sample({eligible,moving:!!row.travel&&row.moving,yaw:row.motion?.yaw??row.yaw,initialYaw:previousYaw,dt:row.frameDt,paused:row.paused,rate:row.moving?a5MixamoWalkRate(a.p.sex,row.travel?.distance,row.travel?.elapsed):1,idle:mode});
-  a.locomotionFrame=edge;
-  if(edge){
-   mode=edge.clip;
-   if(!row.moving||edge.phase==='left'||edge.phase==='right')a.wrapper.setLocalEulerAngles(0,edge.yaw,0);
-  }
-  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.12,0);a.worldMode=mode;}
-  if(edge?.normalizedSpeed){const duration=a.model.anim.baseLayer.activeStateDuration;a.model.anim.speed=edge.speed*duration;}
-""")
- runtime=replace_exact(runtime,"walkQualified:!!a.walkQualified,", "locomotion:a.locomotionFrame??null,walkQualified:!!a.walkQualified,")
  # Observe the existing serialized build queue, not a second runtime.
  runtime=replace_exact(runtime,"  remove,carryAnchor,\n","  remove,carryAnchor,\n  whenIdle(){return queue;},\n")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)

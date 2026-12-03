@@ -81,7 +81,7 @@ try{
     assert.ok(Object.keys(joints).filter(k=>!/root|pelvis|hips/i.test(k)&&next[k]&&joints[k].some((v,i)=>Math.abs(v-next[k][i])>.001)).length>=2);
     const full=await shot(cycle+'-full',true);
     assert.ok(first.preview.lastRender.box[0]>=-2&&first.preview.lastRender.box[2]<=full.rect.width+2,JSON.stringify(first.preview.lastRender));
-    if(cycle===0){await tap('studio-native-wave');await page.waitForFunction(()=>__CASStudioQA.trace()?.mode==='Mixamo_Waving'&&__CASStudioQA.trace().time>0,{},{timeout:10000});await page.waitForFunction(()=>__CASStudioQA.state().preview.lastReaction?.completed&&__CASStudioQA.trace()?.mode==='Toyxyz_Idle_relaxed',{},{timeout:10000});row.wave=(await state()).preview.lastReaction;}
+    assert.equal((await page.evaluate(()=>__CASStudioQA.trace())).mode,'Toyxyz_Idle_relaxed');
     await tap('studio-native-face');await page.waitForFunction(()=>__CASStudioQA.state().preview.lastRender?.focus==='face');await shot(cycle+'-face');
     await tap('studio-native-front');await page.waitForFunction(()=>__CASStudioQA.state().preview.lastRender?.focus==='body');
     await tap('studio-native-outfit');await page.waitForFunction(old=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId!==old},first.preview.appearance.base.outfitId,{timeout:120000});

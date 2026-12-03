@@ -49,6 +49,16 @@ try{
    await p.locator('#r91-close-needs').waitFor({state:'visible'});assert.equal(await p.locator('#dashboard').getAttribute('data-collapsed'),'false');await tap('#r91-close-needs');
    await tap('#r91-next');assert.equal(await p.locator('#r91-next').getAttribute('aria-expanded'),'true');await tap('#r91-next');
    await tap('#plan-peek');await p.locator('#queue-panel').waitFor({state:'visible'});await tap('#queue-close');
+   // Owner regression: R9.1 home panel must not inherit the legacy centering transform.
+   await tap('#home-open');
+   const home=p.locator('#home-panel');await home.waitFor({state:'visible'});
+   const panel=await home.evaluate(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,vw:innerWidth,vh:innerHeight,transform:getComputedStyle(e).transform};});
+   c.homePanel=panel;assert.equal(panel.transform,'none');assert.ok(panel.left>=0&&panel.right<=panel.vw+1&&panel.top>=0&&panel.bottom<=panel.vh+1&&panel.scrollWidth<=panel.clientWidth+1,JSON.stringify(panel));
+   for(const id of ['home-furnish','home-build','home-outdoors','home-pool']){
+    const b=p.locator('#'+id);await b.evaluate(e=>e.scrollIntoView({block:'nearest',inline:'nearest'}));
+    const fit=await b.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return {fits:r.left>=p.left&&r.right<=p.right+1&&r.top>=0&&r.bottom<=innerHeight+1&&r.width>=44&&r.height>=44&&e.scrollWidth<=e.clientWidth+1,hit:!!hit&&e.contains(hit)};});assert.ok(fit.fits&&fit.hit,id+' '+JSON.stringify(fit));
+   }
+   await home.evaluate(e=>e.scrollTop=0);await shot('home-menu');await tap('#home-close');assert.ok(await home.isHidden());
    await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
    await p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;}),seed.ids);
    for(const id of seed.ids)assert.equal(await p.locator('#cas-profile-'+id+' img').getAttribute('src'),photos[id],'registry shares exact HUD photo '+id);

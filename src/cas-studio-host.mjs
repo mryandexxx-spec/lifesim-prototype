@@ -51,7 +51,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   const controls=[];
   const close=button('studio-native-close','Закрыть',()=>void shutdown('user'),head);
   const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover())status.textContent='Сохранение недоступно. Мир не перезагружен.'});recovery.hidden=true;
-  controls.push(button('studio-native-front','Спереди',()=>preview?.view({yaw:0,focus:'body'})),button('studio-native-back','Сзади',()=>preview?.view({yaw:180,focus:'body'})),button('studio-native-face','Лицо',()=>preview?.view({focus:'face'})),button('studio-native-wave','Помахать',()=>preview?.wave()));
+  controls.push(button('studio-native-front','Спереди',()=>preview?.view({yaw:0,focus:'body'})),button('studio-native-back','Сзади',()=>preview?.view({yaw:180,focus:'body'})),button('studio-native-face','Лицо',()=>preview?.view({focus:'face'})));
   controls.push(button('studio-native-outfit','Сменить одежду',()=>void work(sc=>{const r=preview.receipt().appearance;const outfitId=CAS_RUNTIME_OUTFITS[r.base.sex].find(v=>v!==r.base.outfitId);return preview.request({...r,base:{...r.base,outfitId}},sc)})));
   controls.push(button('studio-native-undo','Отменить',()=>void work(sc=>preview.undo(sc))),button('studio-native-retry','Повторить',()=>void work(sc=>preview.retry(sc))));
   const refresh=()=>{const r=preview?.receipt();for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending};
