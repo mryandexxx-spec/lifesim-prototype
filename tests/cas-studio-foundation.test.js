@@ -151,7 +151,8 @@ test('F2 live game entry is explicit QA only and guards the real world update/re
  assert.match(source,/async function captureWorldPortrait\(id,\{explicit=false\}=\{\}\)\{\s*if\(studioSuspended\)return null;/);
  assert.match(source,/canvas\.addEventListener\('pointerdown',event=>\{\s*if\(studioSuspended\)return;/);
  assert.match(source,/const endPointer=event=>\{\s*if\(studioSuspended\)return;/);
- assert.match(source,/recover:\(\)=>\{if\(!save\(true\)\)return false;restoreReloadPending=true;location\.reload\(\);return true\}/);
+ assert.match(source,/recover:\(\)=>\{if\(!save\(true\)\)return false;retireOwnerReadForReload\(\);location\.reload\(\);return true\}/);
+ assert.match(source,/reloadWithoutWrite:\(\)=>\{retireOwnerReadForReload\(\);location\.reload\(\);\}/);
 });
 test('F2 actual host borrows app/runtime and registers real teardown before world restoration',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
