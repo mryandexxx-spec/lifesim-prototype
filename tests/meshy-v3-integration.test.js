@@ -150,10 +150,32 @@ test('A2 actual SKU preserves purchase, storage, rotation, v1 reload and both le
  const opts={residents:[root.position,root.otherSim.position],construction:root.world.construction,outdoors:root.world.outdoors};
  const preferred=findMarketPlacement(root.world.furniture,root.shop,sku,opts);
  const poses=[{x:0,z:-2.1,yaw:180},...(preferred?[preferred]:[]),
-  ...[[-2,0],[0,-2.1],[0,2.1],[2.5,-2.5],[8.4,-2.3],[11,2],[10.5,0]].flatMap(([x,z])=>[0,90,180,270].map(yaw=>({x,z,yaw})))];
+  ...[[-2,0],[0,-2.1],[0,2.1],[2.5,-2.5],[8.4,-2.3],[11,2],[10.5,0],
+   [10.5,-2.3],[12.2,-2.3],[6.4,0],[8.4,0],[12.2,0],[6.4,2.3],
+   [8.4,2.3],[10.5,2.3],[12.2,2.3],[-.7,-2],[3.2,2.95],[3.4,-1.4],[2.8,-1.5],[0,1.5],[2.5,3.5]]
+   .flatMap(([x,z])=>[0,90,180,270].map(yaw=>({x,z,yaw})))];
+ // Market admission checks a reduced layout, whereas game.js routes on the
+ // full world. Preserve any discrepancy as evidence, and require a native
+ // full-world witness for BOTH residents before choosing the seating fixture.
+ const routeDiscrepancies=[];
+ function fullWorldWitness(base,result,pose,stage){
+  const candidate=loadHousehold(copy({...base,world:{...base.world,furniture:result.world},shop:result.shop}));
+  const target=result.instanceId,goal=furnitureActionApproach(candidate.world,'sofa',target);
+  const routes=Object.fromEntries(['alex','mira'].map(id=>{
+   const actor=getActor(candidate,id);
+   const route=goal&&findPath(actor.position,goal,candidate.world);
+   return [id,{start:actor.position,reachable:!!route?.length}];
+  }));
+  if(Object.values(routes).every(r=>r.reachable))return true;
+  routeDiscrepancies.push({stage,pose,goal,routes});
+  return false;
+ }
  let bought;
- for(const pose of poses){const result=buyMarketItem(root.world.furniture,root.shop,sku,pose,opts);if(result.ok){bought=result;break;}}
- assert.ok(bought,'native purchase required, not synthetic furniture');
+ for(const pose of poses){
+  const result=buyMarketItem(root.world.furniture,root.shop,sku,pose,opts);
+  if(result.ok&&fullWorldWitness(root,result,pose,'purchase')){bought=result;break;}
+ }
+ assert.ok(bought,'native reachable purchase required: '+JSON.stringify(routeDiscrepancies));
  const id=bought.instanceId;
  root.world.furniture=bought.world;root.shop=bought.shop;
  const itemOf=r=>r.world.furniture.instances.find(x=>x.instanceId===id);
@@ -172,9 +194,10 @@ test('A2 actual SKU preserves purchase, storage, rotation, v1 reload and both le
  let placed;
  for(const pose of poses.filter(p=>p.yaw!==first.yaw)){
   const result=restoreMarketItem(saved.world.furniture,saved.shop,id,pose,restoredOpts);
-  if(result.ok){placed=result;break;}
+  if(result.ok&&fullWorldWitness(saved,result,pose,'restore')){placed=result;break;}
  }
- assert.ok(placed,'native storage restore must allow a different rotation');
+ console.log('A2_MARKET_FULL_WORLD_ROUTE_DISCREPANCIES',JSON.stringify(routeDiscrepancies));
+ assert.ok(placed,'native storage restore must allow a different rotation reachable in full world: '+JSON.stringify(routeDiscrepancies));
  saved.world.furniture=placed.world;saved.shop=placed.shop;
  saved=loadHousehold(copy(saved));
  const item=itemOf(saved);
