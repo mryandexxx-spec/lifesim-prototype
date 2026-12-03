@@ -1,0 +1,34 @@
+name: WORLD-02 SAVE-P1 WebKit native persistence
+on:
+  push:
+    branches: [diagnostic/world-02-save-p1]
+    paths:
+      - 'diagnostic/world-02-save-p1/**'
+      - '.github/workflows/world-02-save-p1.yml'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 6
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify isolation and run native persistence qualification
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "6572e9860403f820e7f14707c76241ae6b0dc148"
+          git diff --name-only HEAD^ HEAD
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^(diagnostic/world-02-save-p1/(host\.mjs|browser\.mjs)|\.github/workflows/world-02-save-p1\.yml)$' || true)"
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node diagnostic/world-02-save-p1/browser.mjs
+          node --test tests/qsk-09-save-safety.test.js tests/qsk-09-backup.test.js
