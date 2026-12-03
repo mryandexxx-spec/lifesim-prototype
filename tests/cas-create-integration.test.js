@@ -39,7 +39,7 @@ function harness(search='?cas=preview'){
  return {ctx,game,flags,options,trigger,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
 test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
- const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');assert.equal(normal.options.onStudioPreview,null);
+ const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');assert.equal(normal.options.onStudioPreview,null);assert.equal(normal.options.onStudioCreate,null);
  const off=harness('?cas=off');assert.equal(off.trigger,undefined);assert.equal(off.ctx.casCreation,null);assert.equal(off.game.characterLibrary,undefined);
  const h=harness();assert.equal(h.trigger.id,'menu-cas-create-btn');assert.ok(h.options.mayOpen());
  for(const key of ['dialogue','interview','shift','parcel']){h.flags[key]=true;assert.equal(h.options.mayOpen(),false,key);h.flags[key]=false}
@@ -73,9 +73,9 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-studio1'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-studio2'/);
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio1"'),'direct and importmap cache versions agree');
+ assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio2"'),'direct and importmap cache versions agree');
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
  assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));

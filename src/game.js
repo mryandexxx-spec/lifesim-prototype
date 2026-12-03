@@ -43,7 +43,7 @@ import {openIndependentStorageSession,prepareIndependentCheckpointMigration} fro
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
 import {createNativeStudioHost} from './cas-studio-host.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio1';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio2';
 import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait3';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
@@ -5169,7 +5169,7 @@ function boot() {
   }
   function syncCasFigures(dt,rawDt=dt){
     const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
-    if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))){
+    if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&(residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))||studioQA&&casCreation?.isOpen())){
       a5WorldLoading=true;
       import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),sleepQuilt(id){const c=casCareFrames.get(id);return c?.kind==='bed'?{targetId:c.targetId,...meshyFurniture.casBedCoverStatus(decorNodes.get(c.targetId),c.slot)}:null;},bedQuilt:(id,slot)=>meshyFurniture.casBedCoverStatus(decorNodes.get(id),slot),bedBeddingFit:id=>meshyFurniture.bedBeddingFitStatus(decorNodes.get(id)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7,pitch=32){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance,pitch].every(Number.isFinite)||distance<=0||pitch<6||pitch>85)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
     }
@@ -6254,6 +6254,7 @@ function boot() {
     },true);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),r91Registry:r91Candidate,
+      onStudioCreate:studioHost?callbacks=>studioHost.open('female',callbacks):null,
       onStudioPreview:studioHost?()=>{if(!studioHost.open(new URLSearchParams(location.search).get('studio-sex')==='male'?'male':'female'))toast('3D-студия пока недоступна. Дождитесь загрузки жителей.');}:null,
       onSelectResident:r91Candidate?id=>chooseHudResident(id,{focus:false}):null,
       registryPortraitFallback:r91Candidate?id=>r91Hud?.originalPortrait(id):null,

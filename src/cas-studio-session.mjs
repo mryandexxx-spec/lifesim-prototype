@@ -26,7 +26,7 @@ export function studioAppearanceReduce(s,a){
  }
  case 'undo':return s.pending||!s.history.length?s:start(s,s.history.at(-1),'undo');
  case 'retry':return s.pending||!s.retry?s:start(s,s.retry.recipe,s.retry.intent);
- case 'cancel':return !s.pending?s:freeze({...s,pending:null,retry:null,error:null});
+ case 'cancel':return !s.pending&&!s.retry&&!s.error?s:freeze({...s,pending:null,retry:null,error:null});
  case 'fail':return s.pending?.ticket!==a.ticket?s:freeze({...s,pending:null,retry:{recipe:s.pending.recipe,intent:s.pending.intent},error:String(a.reason??'preview-failed').slice(0,240)});
  case 'verify':{
   if(!s.pending||s.pending.ticket!==a.ticket)return s;

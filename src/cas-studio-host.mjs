@@ -1,7 +1,8 @@
 /** Same-document preview-only QA entry. Existing registry remains authoritative. */
 import {openStudioLease} from './cas-studio-lifecycle.mjs';
 import {createStudioPreview} from './cas-studio-preview.mjs';
-import {migrateLegacy,proposeSelection} from './appearance-recipe.mjs';
+import {initialRecipe,studioCreationPayload,studioRecipeKey} from './cas-studio-creator-model.mjs';
+import {mountStudioCreator,STUDIO_CREATOR_CSS} from './cas-studio-creator-ui.mjs';
 import {CAS_RUNTIME_OUTFITS} from './cas-runtime-catalog.mjs';
 const css=`
 .app-shell[data-studio-presenting="true"]> :not(#game-canvas){visibility:hidden!important}
@@ -21,14 +22,6 @@ const css=`
 #cas-studio-native .studio-status{width:100%;margin:0;font-size:13px;overflow-wrap:anywhere}
 @media (orientation:landscape){#cas-studio-native[open]{grid-template-columns:minmax(0,1fr) min(42%,320px);grid-template-rows:auto minmax(0,1fr);grid-template-areas:'head head' 'stage controls'}#cas-studio-native footer{align-content:start;overflow:auto}}
 `;
-function initialRecipe(sex){
- const hair=sex==='male'?'short02':'ponytail01';
- let r=migrateLegacy({sex,axes:sex==='male'?[0,0,0]:[.5,-.4,.35],outfitId:sex==='male'?'male_casualsuit02':'female_sportsuit01'});
- const set=(slot,model,color='original')=>{r=proposeSelection(r,slot,model===null?null:{model,color},{mode:'lab'})};
- set('hair',hair);set('brows',hair==='short02'?'eyebrow001':'eyebrow005');set('lashes',hair==='short02'?'eyelashes01':'eyelashes02');set('skin','reference_skin');set('iris','reference_iris',sex==='male'?'green':'blue');
- for(const s of ['headwear','beard','moustache','stubble'])set(s,null);
- return r;
-}
 export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,mayOpen,readRuntime,setSuspended,recover,readWorld=()=>null}){
  let current=null,last=null,serial=0;
  const shell=doc.querySelector('.app-shell'),registry=()=>doc.getElementById('cas-create-dialog'),xyz=v=>[v.x,v.y,v.z],quat=v=>[v.x,v.y,v.z,v.w];
@@ -36,27 +29,47 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   textures:Array.isArray(app.graphicsDevice.textures)?app.graphicsDevice.textures.length:null,vram:app.stats?.vramTotalBytes??null,
   canvas:{width:canvas.width,height:canvas.height},world:readWorld(),camera:{enabled:worldCamera.camera.enabled,position:xyz(worldCamera.getPosition()),rotation:quat(worldCamera.getRotation())},
   rigs:readRuntime()?.stats().filter(r=>!String(r.id).startsWith('__studio:')).map(r=>({id:r.id,bones:r.bones,recipe:r.recipe}))??[]});
- function open(sex='female'){
+ function open(sex='female',creation=null){
   if(current||!mayOpen())return false;
   const runtime=readRuntime(),reg=registry();
   if(!runtime||typeof runtime.whenIdle!=='function'||!reg?.open||runtime.stats().some(r=>r.status!=='ready'))return false;
   const before=snapshot(),parents=app.root.children.slice(),layerIds=app.scene.layers.layerList.slice(),parent=canvas.parentNode,inline=canvas.getAttribute('style'),ambient=app.scene.ambientLight.clone(),auto=app.autoRender,oldCamera=worldCamera.camera.enabled;
   const dlg=doc.createElement('dialog');dlg.id='cas-studio-native';dlg.setAttribute('aria-label','Мастерская персонажей — проверка');
-  const style=doc.createElement('style');style.textContent=css;const head=doc.createElement('header'),title=doc.createElement('strong');title.textContent='Мастерская · проверка';head.append(title);
+  const style=doc.createElement('style');style.textContent=css+(creation?STUDIO_CREATOR_CSS:'');if(creation)dlg.dataset.creation='true';const head=doc.createElement('header'),title=doc.createElement('strong');title.textContent=creation?'Мастерская жителей':'Мастерская · проверка';head.append(title);
   const stage=doc.createElement('div');stage.className='studio-stage';stage.id='studio-native-stage';
   const foot=doc.createElement('footer'),status=doc.createElement('p');status.className='studio-status';status.setAttribute('role','status');status.textContent='Подготавливаем 3D…';foot.append(status);
   function button(id,label,fn,where=foot){const b=doc.createElement('button');b.type='button';b.id=id;b.textContent=label;b.addEventListener('click',fn);where.append(b);return b}
-  let preview=null,lease=null,closing=false,working=false;
+  let preview=null,lease=null,closing=false,working=false,creator=null,committed=false;
   const cycle=++serial,s={cycle,preview:null,lease:null};current=s;
   const controls=[];
-  const close=button('studio-native-close','Закрыть',()=>void shutdown('user'),head);
-  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover())status.textContent='Сохранение недоступно. Мир не перезагружен.'});recovery.hidden=true;
+  const close=button('studio-native-close','Закрыть',()=>{if(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа? Черновик не сохранится.'))void shutdown('user')},head);
+  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover())status.textContent='Сохранение недоступно. Мир не перезагружен.'});recovery.hidden=true;recovery.classList.add('studio-recovery');
+  if(!creation){
   controls.push(button('studio-native-front','Спереди',()=>preview?.view({yaw:0,focus:'body'})),button('studio-native-back','Сзади',()=>preview?.view({yaw:180,focus:'body'})),button('studio-native-face','Лицо',()=>preview?.view({focus:'face'})));
   controls.push(button('studio-native-outfit','Сменить одежду',()=>void work(sc=>{const r=preview.receipt().appearance;const outfitId=CAS_RUNTIME_OUTFITS[r.base.sex].find(v=>v!==r.base.outfitId);return preview.request({...r,base:{...r.base,outfitId}},sc)})));
   controls.push(button('studio-native-undo','Отменить',()=>void work(sc=>preview.undo(sc))),button('studio-native-retry','Повторить',()=>void work(sc=>preview.retry(sc))));
-  const refresh=()=>{const r=preview?.receipt();for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending};
+  }
+  const refresh=()=>{const r=preview?.receipt();if(creator)creator.refresh(r,working||lease?.state().phase!=='ready',closing||committed);else if(controls.length){for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending}};
   function showState(r){if(closing)return;status.textContent=r.error?'Не удалось примерить образ: '+r.error:r.ready?'Модель готова':'Готовим персонажа…';refresh()}
   async function work(fn){if(closing||working||!lease||!preview)return;working=true;refresh();try{await lease.run(fn)}catch(e){if(!closing)void shutdown('preview-fault')}finally{working=false;refresh()}}
+  async function submit(payload){
+   if(!creation||committed||closing||working||!preview||lease?.state().phase!=='ready')return {ok:false};
+   working=true;refresh();
+   try{
+    const result=await lease.run(async sc=>{
+     const verified=studioCreationPayload({firstName:payload.identity.firstName,lastName:payload.identity.lastName,traits:payload.personality.traitIds,preferences:payload.personality.preferences,aspirationId:payload.aspirationId},preview.receipt());
+     if(studioRecipeKey(verified.appearance)!==studioRecipeKey(payload.appearance))return {ok:false,reason:'stale-preview'};
+     const portrait=await preview.portrait();sc.assertLive();
+     if(!mayOpen())return {ok:false,reason:'storage-or-modal-locked'};
+     const saved=creation.commit(verified,portrait);
+     if(saved?.ok)committed=true;
+     return saved;
+    });
+    if(result?.ok)void shutdown('created');return result;
+   }catch(e){if(!closing)status.textContent='Сохранение не выполнено.';return {ok:false}}
+   finally{working=false;refresh()}
+  }
+  if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,request:r=>work(sc=>preview.request(r,sc)),undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),submit});
   async function shutdown(reason){
    if(!lease)return;closing=true;refresh();status.textContent='Освобождаем 3D…';
    const result=await lease.close(reason);
@@ -64,7 +77,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   }
   dlg.append(style,head,stage,foot);refresh();
   const onLost=()=>void shutdown('context-lost'),onPageHide=()=>void shutdown('pagehide');
-  dlg.addEventListener('cancel',e=>{e.preventDefault();void shutdown('escape')});
+  dlg.addEventListener('cancel',e=>{e.preventDefault();if(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа?'))void shutdown('escape')});
   try{
    lease=openStudioLease(app,{
     acquire(sc){
@@ -72,7 +85,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
       app.scene.ambientLight=ambient;worldCamera.camera.enabled=oldCamera;app.autoRender=auto;app.renderNextFrame=true;
       const after=snapshot();
       last={cycle,before,after,exactRoots:parents.length===app.root.children.length&&parents.every((n,i)=>n===app.root.children[i]),exactLayers:layerIds.length===app.scene.layers.layerList.length&&layerIds.every((n,i)=>n===app.scene.layers.layerList[i]),sameCanvas:canvas.parentNode===parent&&canvas.getAttribute('style')===inline,sameDevice:app.graphicsDevice.canvas===canvas,previewRows:runtime.stats().filter(r=>String(r.id).startsWith('__studio:')).length};
-      delete reg.dataset.studioCovered;delete shell.dataset.studioPresenting;setSuspended(false);dlg.close();dlg.remove();current=null;doc.getElementById('cas-studio-qa-open')?.focus({preventScroll:true});
+      delete reg.dataset.studioCovered;delete shell.dataset.studioPresenting;setSuspended(false);dlg.close();dlg.remove();current=null;if(creation){try{creation.closed()}catch(e){console.error('STUDIO_REGISTRY_RETURN',e)}}else doc.getElementById('cas-studio-qa-open')?.focus({preventScroll:true});
      });
      setSuspended(true);app.autoRender=false;app.renderNextFrame=false;worldCamera.camera.enabled=false;
      shell.dataset.studioPresenting='true';reg.dataset.studioCovered='true';doc.body.append(dlg);dlg.showModal();
@@ -93,5 +106,5 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
    s.lease=lease;void lease.ready.then(r=>{if(!r.ok&&current===s)void shutdown(r.reason);else refresh()});return true;
   }catch(e){current=null;dlg.remove();throw e}
  }
- return Object.freeze({open,active:()=>!!current,state:()=>({active:!!current,lease:current?.lease?.state()??null,preview:current?.preview?.receipt()??null,last,world:readWorld(),device:{sameCanvas:app.graphicsDevice.canvas===canvas,contextLost:app.graphicsDevice.gl?.isContextLost?.()??null},live:snapshot()}),joints:()=>current?.preview?.joints()??{},trace:()=>current?.preview?.trace()??null});
+ return Object.freeze({open,active:()=>!!current,state:()=>({active:!!current,runtimeReady:!!readRuntime(),lease:current?.lease?.state()??null,preview:current?.preview?.receipt()??null,last,world:readWorld(),device:{sameCanvas:app.graphicsDevice.canvas===canvas,contextLost:app.graphicsDevice.gl?.isContextLost?.()??null},live:snapshot()}),joints:()=>current?.preview?.joints()??{},trace:()=>current?.preview?.trace()??null});
 }

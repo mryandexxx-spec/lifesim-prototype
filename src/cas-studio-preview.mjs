@@ -3,6 +3,8 @@ import {makeDressingRoom} from './cas-studio-room.mjs';
 import {createStudioNativeScope} from './cas-studio-native-scope.mjs';
 import {createStudioAppearanceSession,studioAppearanceReduce as reduce} from './cas-studio-session.mjs';
 import {A5_MOTION_CLIPS} from './a5-world-motion-policy.mjs';
+import {studioRecipeKey} from './cas-studio-creator-model.mjs';
+import {captureCasPortraitCanvas} from './cas-portrait-capture.mjs';
 const components=n=>[...n.findComponents('render'),...n.findComponents('model')];
 function modelBounds(node){
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];let count=0;
@@ -77,7 +79,9 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
   const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();
   const project=v=>{const p=camera.camera.worldToScreen(new pc.Vec3(...v),undefined,c.width,c.height);return [p.x+c.left-s.left,p.y+c.top-s.top]};
   const pts=corners(active.bounds).map(project);
-  lastRender={frame:rendered,focus,yaw,stage:[s.width,s.height],buffer:[canvas.width,canvas.height],box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))],head:project(headTarget(active.bounds))};
+  const priorKey=lastRender?.recipeKey;
+  lastRender={recipeKey:studioRecipeKey(active.recipe),frame:rendered,focus,yaw,stage:[s.width,s.height],buffer:[canvas.width,canvas.height],box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))],head:project(headTarget(active.bounds))};
+  if(priorKey!==lastRender.recipeKey)notify();
  }
  function stop(){disposed=true;app.off('update',frame);app.off('postrender',postrender)}
  const abort=()=>stop();scope.signal.addEventListener('abort',abort,{once:true});
@@ -112,6 +116,15 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
  return Object.freeze({initial:()=>applyPending(scope),
   request:(recipe,s)=>{state=reduce(state,{type:'request',recipe});return applyPending(s)},
   undo:s=>{state=reduce(state,{type:'undo'});return applyPending(s)},retry:s=>{state=reduce(state,{type:'retry'});return applyPending(s)},
+  cancel(){
+   if(candidate){state=reduce(state,{type:'cancel'});try{native.remove(candidate.handle)}catch(e){onFault(e)}notify()}
+   else if(state.error&&active){state=reduce(state,{type:'cancel'});notify()}
+  },
+  portrait(){
+   if(!active||state.pending||state.error||lastRender?.recipeKey!==studioRecipeKey(active.recipe))return null;
+   const head=runtime.headPosition(active.handle.id)?.position;if(!head)return null;
+   return captureCasPortraitCanvas({pc,app,subject:active.node,head,yaw:0,document:doc});
+  },
   view(next){if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
   receipt,joints(){const out={};if(active)for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){const q=b.getLocalRotation();out[b.name]=[q.x,q.y,q.z,q.w]}return out},
   trace:()=>active?runtime.locomotionTrace(active.handle.id):null
