@@ -284,6 +284,8 @@ let billsNeedsPersistence=false;
 // If loading any existing save fails (including future/invalid population),
 // never let the fallback session overwrite the original on-device bytes.
 let saveStorageLocked=false;
+// Document-local fence after a V1 write whose durable outcome is unknown.
+let v1WriteUncertain=false;
 // Production registry activation is a one-way durable selection of a
 // separate bound checkpoint. A missing key stays in the compatible v1
 // runtime until the player opens Characters and native preflight succeeds.
@@ -538,11 +540,16 @@ const ownerReader=createLiveOwnerReader(()=>({
 }));
 function retireOwnerReadForReload(){restoreReloadPending=true;ownerReader.revoke();}
 function markOwnerStorageLocked(){saveStorageLocked=true;ownerReader.revoke();}
+function fenceUncertainV1Write(){
+ if(v1WriteUncertain)return;
+ v1WriteUncertain=true;markOwnerStorageLocked();
+ toast('Результат сохранения не подтверждён. Запись заблокирована. Перезагрузите игру, чтобы проверить сохранение.');
+}
 function replaceOwnerReadRoot(next){ownerReader.revoke();game=next;ownerReader.adopt();}
 function replaceOwnerReadLibrary(next){ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
 if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  status:()=>({requests:ownerReadRequestCount,last:ownerReadLast,ready:bootReadyToSave,
-  locked:saveStorageLocked,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
+  locked:saveStorageLocked,v1WriteUncertain,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
   queue:queueVisible?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):null}),
  read:()=>ownerReader.read(),
  nativeDirectory:()=>{const d=createPopulationDirectory(game);return {people:d.ids.length,kinship:d.kinship.length,references:d.referenceOnlyIds.length};},
@@ -565,7 +572,9 @@ function writeGameCandidate(next=game){
   // newer registry session. No destructive fallback on a stale tab.
   try{if(localStorage.getItem(registryReleaseKey)!==null){markOwnerStorageLocked();return {ok:false,reason:'registry-active-in-another-tab'};}}
   catch{markOwnerStorageLocked();return {ok:false,reason:'storage-locked'};}
-  return writeV1Save(localStorage,SAVE_KEY,next);
+  const result=writeV1Save(localStorage,SAVE_KEY,next);
+  if(result.reason==='uncertain-write')fenceUncertainV1Write();
+  return result;
  }
  if(!independentStorageSession||!isIndependentIntegratedHousehold(game))return {ok:false,reason:'storage-locked'};
  const result=next===game?independentStorageSession.write(game):independentStorageSession.writeSharedEdit(game,next);
@@ -597,7 +606,7 @@ async function acquireMobR4Lock(){
 let saveFailureNotified=false;
 function save(silent = false) {
   if(!canWriteGameSave()){
-    if(saveStorageLocked&&!silent)toast('Сохранение заблокировано: исходный файл не будет перезаписан');
+    if(saveStorageLocked&&!silent)toast(v1WriteUncertain?'Запись заблокирована: результат предыдущего сохранения не подтверждён. Перезагрузите игру.':'Сохранение заблокировано: исходный файл не будет перезаписан');
     return false;
   }
   let result;
@@ -611,11 +620,13 @@ function save(silent = false) {
     if(!silent)toast('Игра сохранена на этом устройстве');
     return true;
   }
+  // The uncertainty fence already reported its own failure, including silent saves.
+  if(result.reason==='uncertain-write')return false;
   // A failed autosave is not a success. Warn once without flooding the HUD.
   if(!silent||!saveFailureNotified){
     toast(result.reason==='quota'
-      ?'Недостаточно места для сохранения — прежний сейв сохранён'
-      :'Не удалось сохранить — прежний сейв не заменён');
+      ?'Недостаточно места для сохранения'
+      :'Не удалось подтвердить сохранение');
   }
   saveFailureNotified=true;
   return false;
@@ -3293,11 +3304,13 @@ $('backup-export-btn').addEventListener('click',()=>{
   toast('Копия подготовлена · сохрани файл в «Файлы»');
 });
 $('backup-import-btn').addEventListener('click',()=>{
+  if(v1WriteUncertain){toast('Перезагрузите игру перед восстановлением');return;}
   if(mobR4QA&&!canWriteGameSave()){toast('Восстановление сейчас недоступно');return;}
   $('backup-file').value='';
   $('backup-file').click();
 });
 $('backup-file').addEventListener('change',async event=>{
+  if(v1WriteUncertain)return;
   if(mobR4QA&&!canWriteGameSave())return;
   closeBackup();
   const file=event.target.files?.[0];
@@ -3305,6 +3318,7 @@ $('backup-file').addEventListener('change',async event=>{
   if(file.size>(mobR4QA?48_003_072:MAX_V1_BACKUP_BYTES)){toast('Файл слишком большой');return;}
   let text;
   try{text=await file.text();}catch{toast('Не удалось прочитать файл');return;}
+  if(v1WriteUncertain)return;
   const checked=mobR4QA?independentStorageSession.previewBound(text):validateV1BackupText(text);
   if(!checked.ok){propagateIndependentStorageLock();toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
   pendingBackup=checked;
@@ -3318,16 +3332,17 @@ $('backup-file').addEventListener('change',async event=>{
 $('backup-cancel').addEventListener('click',closeBackup);
 backupDialog.addEventListener('close',()=>{pendingBackup=null;});
 $('backup-apply').addEventListener('click',()=>{
-  if(!pendingBackup||mobR4QA&&!canWriteGameSave())return;
+  if(v1WriteUncertain||!pendingBackup||mobR4QA&&!canWriteGameSave())return;
   if(!bootReadyToSave){toast('Дождись готовности игры');return;}
   // A legacy tab can have a preview open when another tab activates the
   // registry. Recheck at confirmation, not only when the file was read.
   const result=mobR4QA?independentStorageSession.restoreBound(pendingBackup):commitV1Backup(localStorage,SAVE_KEY,pendingBackup,{blockedByKey:registryReleaseKey});
   if(!result.ok){
+    if(!mobR4QA&&result.reason==='uncertain-write'){fenceUncertainV1Write();closeBackup();return;}
     propagateIndependentStorageLock();
     if(result.reason==='registry-active-in-another-tab'){markOwnerStorageLocked();toast('Реестр уже открыт в другой вкладке. Перезагрузи игру для восстановления копии.');return;}
-    toast(result.reason==='quota'?'Недостаточно места — прежний прогресс сохранён':
-      'Восстановление не удалось — прогресс не изменён');
+    toast(result.reason==='quota'?'Недостаточно места для восстановления':
+      'Не удалось подтвердить восстановление');
     return;
   }
   retireOwnerReadForReload();
@@ -3335,10 +3350,11 @@ $('backup-apply').addEventListener('click',()=>{
   window.location.reload();
 });
 $('reset-btn').addEventListener('click', () => {
+  if(v1WriteUncertain){toast('Перезагрузите игру перед сбросом');return;}
   if(mobR4QA){
     if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущее сохранение MOB будет заменено, исходный сейв останется нетронутым.'))return;
     const result=independentStorageSession.reset({confirmed:true});
-    if(!result.ok){verifyIndependentStorage();toast('Новая игра не начата: прежнее сохранение не изменено');return;}
+    if(!result.ok){verifyIndependentStorage();toast('Не удалось подтвердить сохранение новой игры');return;}
     retireOwnerReadForReload();window.location.reload();return;
   }
   if (!window.confirm('Начать новую жизнь? Текущее сохранение будет заменено.')) return;
@@ -3350,7 +3366,7 @@ $('reset-btn').addEventListener('click', () => {
   enableArtMarketPilot(game);
   if(!save(true)){
     game=previous;hudResidentId=previousHud;ownerReader.adopt();
-    toast('Новая игра не начата: сохранение недоступно');
+    if(!v1WriteUncertain)toast('Новая игра не начата: сохранение недоступно');
     return;
   }
   ownerReader.adopt();
@@ -10142,7 +10158,7 @@ function boot() {
     // Mandatory dialogue decisions freeze clock/needs/autonomy/animation
     // without altering the player's saved manual pause preference.
     shiftSummary.flush();
-    const active=(!mobR4QA||bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
+    const active=!v1WriteUncertain&&(!mobR4QA||bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!document.hidden;
     const frameActive=active&&!buildMode&&!outdoorMode;
     const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;

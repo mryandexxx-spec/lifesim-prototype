@@ -98,7 +98,7 @@ test('QSK-09 import: confirmed restore suppresses old in-memory pagehide and aut
   assert.ok(game.includes('window.addEventListener(\'pagehide\', () => save(true))'));
   assert.ok(game.includes('if (document.hidden) save(true)'));
   const commit=game.indexOf('commitV1Backup(localStorage,SAVE_KEY,pendingBackup,{blockedByKey:registryReleaseKey})');
-  const lock=game.indexOf('restoreReloadPending=true;',commit);
+  const lock=game.indexOf('retireOwnerReadForReload();',commit);
   const reload=game.indexOf('window.location.reload();',lock);
   assert.ok(commit>=0&&lock>commit&&reload>lock,
     'after a successful import suppress every old-family write before reload');
@@ -116,4 +116,13 @@ test('QSK-09 explicit restore cannot overwrite a registry source from a pre-acti
  assert.equal(data.get(key),previous);assert.equal(data.get(guard),bound);
  const denied={getItem(){throw Error('SecurityError')},setItem(){assert.fail('write despite unknown guard')}};
  assert.equal(commitV1Backup(denied,key,preview,{blockedByKey:guard}).reason,'unavailable');
+});
+
+test('explicit V1 restore shares verified writer; uncertainty does not retry or erase',()=>{
+ const previous=json(newHousehold('2026-11-21')),next=JSON.parse(previous);next.minutes+=60;
+ const preview=validateV1BackupText(json(next));assert.ok(preview.ok);
+ let raw=previous,writes=0;
+ const storage={getItem:k=>k===SAVE_KEY?raw:null,setItem(k,v){assert.equal(k,SAVE_KEY);writes++;raw=v;throw Error('after-write wrapper');}};
+ assert.deepEqual(commitV1Backup(storage,SAVE_KEY,preview,{blockedByKey:SAVE_KEY+'.population-v1'}),{ok:false,reason:'uncertain-write'});
+ assert.equal(raw,json(next));assert.equal(writes,1);
 });

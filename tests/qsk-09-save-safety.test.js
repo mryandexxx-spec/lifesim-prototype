@@ -118,3 +118,27 @@ test('QSK-09: load rejects broken second person but allows legacy missing option
   const withMira={...old,otherSim:{...old,minutes:undefined}};
   assert.equal(inspectV1Save(withMira).ok,true,'Mira clock comes from household root');
 });
+
+test('verified V1 writer distinguishes preflight refusal, exact readback and uncertain outcomes',()=>{
+ const old=newHousehold('2026-11-21'),next=copy(old);next.minutes+=60;
+ const original=JSON.stringify(old),target=JSON.stringify(next);
+ for(const fault of ['none','before-read','quota','after-throw','noop','substitute','readback-denied','throw-and-deny']){
+  let raw=original,reads=0,writes=0;
+  const store={getItem(){reads++;
+    if(fault==='before-read'||writes>0&&['readback-denied','throw-and-deny'].includes(fault))throw Error('denied');
+    return raw;
+   },setItem(k,v){assert.equal(k,SAVE_KEY);writes++;
+    if(fault==='quota')throw quota();
+    if(fault==='noop')return;
+    raw=fault==='substitute'?original+' ':v;
+    if(['after-throw','throw-and-deny'].includes(fault))throw Error('wrapper after native write');
+   }};
+  const result=writeV1Save(store,SAVE_KEY,next);
+  if(fault==='none'){assert.deepEqual(result,{ok:true});assert.equal(raw,target);}
+  else if(fault==='before-read'){assert.deepEqual(result,{ok:false,reason:'unavailable'});assert.equal(raw,original);}
+  else if(fault==='quota'){assert.deepEqual(result,{ok:false,reason:'quota'});assert.equal(raw,original);}
+  else assert.deepEqual(result,{ok:false,reason:'uncertain-write'},fault);
+  assert.equal(writes,fault==='before-read'?0:1,fault+' no retry or rollback write');
+  assert.equal(reads,fault==='before-read'?1:2);assert.equal(JSON.stringify(next),target);
+ }
+});

@@ -178,7 +178,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(boundary,/catch\{markOwnerStorageLocked\(\);return \{ok:false,reason:'storage-locked'\};\}/);
   assert.match(source,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;ownerReader\.revoke\(\);\}/);
   assert.match(source,/function replaceOwnerReadLibrary\(next\)\{ownerReader\.revoke\(\);game\.characterLibrary=next;ownerReader\.adopt\(\);\}/);
-  assert.match(boundary,/return writeV1Save\(localStorage,SAVE_KEY,next\);/);
+  assert.match(boundary,/const result=writeV1Save\(localStorage,SAVE_KEY,next\);\s*if\(result.reason==='uncertain-write'\)fenceUncertainV1Write\(\);\s*return result;/);
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)lockIndependentStorage\(\)/);
   assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,9,'eight previous writers plus the common boundary');
