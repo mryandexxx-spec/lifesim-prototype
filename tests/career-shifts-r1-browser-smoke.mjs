@@ -60,11 +60,19 @@ try{
     // Native date inputs may not dispatch change until blur in mobile Chromium.
     await page.locator('#lc-jump-date').dispatchEvent('change');
     await page.waitForFunction(()=>document.querySelector('#lc-selected')?.textContent?.includes('22'));
-    const agenda=await page.locator('#lc-agenda').innerText();
-    assert.match(agenda,/20:00–05:00 \(\+1 день\)/,
-      'Sunday-origin civic overnight ends Monday without a second event');
-    assert.match(agenda,/Помощник службы/);
+    // LS-10 renders a stable occurrence as one clipped segment per day.
+    // Verify the exact Sunday-origin shift, not Saturday's carry-over.
+    const sunday=page.locator('#lc-agenda [data-calendar-source="career"]').filter({hasText:/20:00–24:00 · Помощник службы · Алекс · до следующего дня/});
+    assert.equal(await sunday.count(),1,'one Sunday-origin segment');
+    const key=await sunday.getAttribute('data-calendar-key');assert.ok(key);
     await page.screenshot({path:'artifacts/career-shifts-r1/calendar-'+width+'.png'});
+    await page.locator('#lc-jump-date').fill('2026-11-23');
+    await page.locator('#lc-jump-date').dispatchEvent('change');
+    await page.waitForFunction(()=>document.querySelector('#lc-selected')?.textContent?.includes('23'));
+    const monday=page.locator('#lc-agenda [data-calendar-source="career"]').filter({hasText:/00:00–05:00 · Помощник службы · Алекс · с прошлого дня/});
+    assert.equal(await monday.count(),1,'one Monday continuation');
+    assert.equal(await monday.getAttribute('data-calendar-key'),key,'same canonical occurrence across midnight, not a second event');
+    await page.screenshot({path:'artifacts/career-shifts-r1/calendar-continuation-'+width+'.png'});
     await page.locator('#lc-close').tap();
     const root=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
     assert.equal(root.version,1,'save key and root version intact');
