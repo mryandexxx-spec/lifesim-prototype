@@ -11,7 +11,7 @@ concurrency:
 jobs:
   read-p2-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'feature/world-02-owner-live-read' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'feature/world-02-owner-live-read' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
