@@ -1,6 +1,18 @@
 """Diagnostic only; instrument the disposable QA copy, never game release code."""
 from pathlib import Path
-import json
+import json, hashlib, subprocess, sys
+# R4: produce a diagnostic candidate from the verified staged public B1 bytes.
+# This checkout and site assembly are disposable; no release asset is overwritten.
+src=Path('game/site/assets/furniture/meshy-room-v3/chair.cross.b1-eaf8d0a9.glb')
+assert hashlib.sha256(src.read_bytes()).hexdigest()=='eaf8d0a9ea03719d71ff57a4cb5288ff2cc6bd859ea9591cd66c64b6f21647ac'
+dest=Path('evidence/chair-b2-diagnostic.glb')
+subprocess.run([sys.executable,'game/tests/diagnostic-chair-b2-candidate.py',str(src),str(dest)],check=True)
+b=dest.read_bytes()
+assert len(b)==487444 and hashlib.sha256(b).hexdigest()=='8abb666d0c17f9e9ffd70507b1d0dca52170706df13c33c84c2b81d01faae39b'
+src.write_bytes(b)
+# Same native instance-local representation, SKU, pose and transforms.
+# Verify B2 on the wire and in the actual mesh; do not claim a B1 hash receipt.
+print('CHAIR_B2_DIAGNOSTIC_STAGED',hashlib.sha256(src.read_bytes()).hexdigest(),flush=True)
 def replace_once(path,old,new):
  p=Path(path);s=p.read_text()
  assert s.count(old)==1,(str(p),old,s.count(old))
@@ -26,10 +38,10 @@ capture = """async ({actorId,chairId})=>{
  const instances=(entity)=>entity.findComponents('render').filter(c=>c.enabled&&c.entity.enabled).flatMap(c=>c.meshInstances).filter(mi=>mi.visible!==false);
  const cm=instances(chair);
  must(cm.length===1&&!cm[0].skinInstance,'exact one rigid chair mesh');
- const cp=[];must(cm[0].mesh.getPositions(cp)===1000&&cp.length===3000,'exact original chair vertex count');
+ const cp=[];must(cm[0].mesh.getPositions(cp)===908&&cp.length===2724,'exact B2 diagnostic chair vertex count');
  const bounds=(p)=>[0,1,2].map(k=>{let lo=Infinity,hi=-Infinity;for(let i=k;i<p.length;i+=3){lo=Math.min(lo,p[i]);hi=Math.max(hi,p[i]);}return [lo,hi]});
  const cb=bounds(cp);
- must(Math.abs(cb[2][0]+.41513899)<1e-5&&Math.abs(cb[1][1]-1.31744325)<1e-5,'native chair positions');
+ must(Math.abs(cb[2][0]+.10594597458839417)<1e-5&&Math.abs(cb[1][1]-1.31744325)<1e-5,'native chair positions');
  const inverse=cm[0].node.getWorldTransform().clone().invert();
  const round=x=>Math.round(x*1e5)/1e5,vec=p=>[round(p.x),round(p.y),round(p.z)];
  const bonePoints=a.bones.map(b=>({name:b.name,p:vec(inverse.transformPoint(b.getPosition()))}));
@@ -80,7 +92,7 @@ capture = """async ({actorId,chairId})=>{
  }
  must(result.some(r=>r.clippedTriangles.length>90),'nonempty lower-body witness');
  must(result.some(r=>r.clippedTriangles.length>90&&r.activeMorphs.some(m=>m.maxDelta>0)),'actual nonzero lower-body morph contribution');
- return {actorId,chairId,chairNativeBounds:cb,bones:bonePoints,meshes:result};
+ return {actorId,chairId,diagnosticCandidate:'8abb666d0c17f9e9ffd70507b1d0dca52170706df13c33c84c2b81d01faae39b',chairNativeBounds:cb,bones:bonePoints,meshes:result};
 }"""
 anchor="     (out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))"
 replacement=anchor+"\n     geometry=await page.evaluate("+repr(capture)+",{'actorId':f['id'],'chairId':f.get('contactTarget',f['target'])})\n     (out/(f['key']+'-clearance.json')).write_text(json.dumps(geometry,separators=(',',':')))\n     print('CHAIR_CLEARANCE_CAPTURE',f['key'],[(m['name'],m['vertices'],len(m['clippedTriangles'])//9,m['activeMorphs']) for m in geometry['meshes']],flush=True)\n     assert not errors,errors\n     await ctx.close();continue"
