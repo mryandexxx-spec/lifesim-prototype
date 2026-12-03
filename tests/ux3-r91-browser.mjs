@@ -59,6 +59,18 @@ try{
     const fit=await b.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return {fits:r.left>=p.left&&r.right<=p.right+1&&r.top>=0&&r.bottom<=innerHeight+1&&r.width>=44&&r.height>=44&&e.scrollWidth<=e.clientWidth+1,hit:!!hit&&e.contains(hit)};});assert.ok(fit.fits&&fit.hit,id+' '+JSON.stringify(fit));
    }
    await home.evaluate(e=>e.scrollTop=0);await shot('home-menu');await tap('#home-close');assert.ok(await home.isHidden());
+   // Owner regression: tap the real icon pixels, not a synthetic click.
+   const navState=()=>p.evaluate(()=>Object.fromEntries(['home-open','career-phone-toggle','view-toggle'].map(id=>{const e=document.getElementById(id),r=e.getBoundingClientRect(),s=getComputedStyle(e);return [id,{expanded:e.getAttribute('aria-expanded'),background:s.backgroundColor,color:s.color,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e}]})));
+   const phone=p.locator('#career-phone-panel');
+   const phoneTap=async()=>{const b=await p.locator('#career-phone-toggle').boundingBox();assert.ok(b&&b.width>=44&&b.height>=44);const before=await touches();await p.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);assert.ok((await touches())>before);await phone.waitFor({state:'visible',timeout:8000});};
+   for(const id of ['alex','mira',...seed.ids]){
+    await tap('#pick-'+id);assert.equal((await status()).selected,id);
+    const nav=await navState();c.phoneNav=nav;assert.equal(nav['career-phone-toggle'].expanded,'false');assert.equal(nav['career-phone-toggle'].background,nav['home-open'].background);assert.equal(nav['career-phone-toggle'].color,nav['view-toggle'].color);assert.ok(Object.values(nav).every(n=>n.hit),JSON.stringify(nav));
+    await phoneTap();assert.equal(await phone.getAttribute('aria-label'),'Смартфон: главный экран');assert.equal(await phone.locator('.phone-platform-tile').count(),7);assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'true');
+    await tap('.career-phone-x');assert.ok(await phone.isHidden());assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'false');assert.equal((await status()).selected,id);
+   }
+   await tap('#home-open');await phoneTap();assert.ok(await home.isHidden());await tap('.career-phone-x');await tap('#pick-'+seed.ids[0]);
+
    await tap('#view-toggle');await tap('#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
    await p.waitForFunction(ids=>ids.every(id=>{const img=document.querySelector('#cas-profile-'+id+' img');return img&&!img.hidden&&img.complete&&img.naturalWidth===96;}),seed.ids);
    for(const id of seed.ids)assert.equal(await p.locator('#cas-profile-'+id+' img').getAttribute('src'),photos[id],'registry shares exact HUD photo '+id);
