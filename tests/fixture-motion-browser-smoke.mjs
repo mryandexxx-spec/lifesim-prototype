@@ -9,11 +9,13 @@ import {gardenApproach} from '../src/gardening.js';
 import {poolCellIndex} from '../src/pool-topology.js';
 import {beginPoolSwim,arrivePoolApproach} from '../src/pool-swim-runtime.js';
 
-import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
+import {findMarketPlacement,buyMarketItem,storeMarketItem} from '../src/furniture-shop.js';
 import {furnitureActionApproach} from '../src/furniture-catalog.js';
 import {findPath} from '../src/navigation.js';
 import {enqueueAction} from '../src/action-queue.js';
-import {arriveReadingJourney} from '../src/reading-journey.js';
+import {arriveReadingJourney,chooseReadingSeat} from '../src/reading-journey.js';
+import {chooseTvSofa} from '../src/tv-seating.js';
+import {planRomanticEveningSofa,validRomanticEveningSofa,romanticSofaSeat} from '../src/romantic-sofa-stage.js';
 import {chooseMusicListeningSpot} from '../src/music-listening.js';
 import {MUSIC_DANCE_ACTIVITY_ID,MUSIC_CONTENT_IDS,READING_ACTIVITY_ID,
   READING_CONTENT_ID} from '../src/hobby-reading.js';
@@ -186,6 +188,87 @@ try{
       console.log('LEGACY_A2_NATIVE',actorId,JSON.stringify(trace));
       assert.ok(trace.walk&&trace.distance>.15&&trace.enter&&trace.held&&trace.exit&&trace.done,JSON.stringify(trace));
       assert.deepEqual(trace.violations,[]);
+    },{startPaused:true});
+  }
+  // Only actual purchased A2 may be selected by the native TV/reading/pair
+  // planners. Storing the starter is a normal transaction, not a forged seat.
+  function leisureA2(root,mode,source){
+    const sku='sofa.classic',starter=root.world.furniture.instances.find(i=>i.instanceId==='home-sofa-1');
+    const opts={residents:[root.position,root.otherSim.position],construction:root.world.construction,outdoors:root.world.outdoors};
+    const stored=storeMarketItem(root.world.furniture,root.shop,starter.instanceId,opts);
+    assert.ok(stored.ok,stored.reason);root.world.furniture=stored.world;root.shop=stored.shop;
+    const preferred=findMarketPlacement(root.world.furniture,root.shop,sku,opts);
+    const positions=[[starter.x,starter.z],...(preferred?[[preferred.x,preferred.z]]:[]),
+      [0,-2.1],[-2,0],[0,2.1],[2.5,-2.5],[-.7,-2],[3.2,2.95],[3.4,-1.4],[2.8,-1.5],[0,1.5],[2.5,3.5],
+      [11,2],[8.4,-2.3],[10.5,0],[10.5,-2.3],[12.2,-2.3],[6.4,0],[8.4,0],[12.2,0],[6.4,2.3],[8.4,2.3],[10.5,2.3],[12.2,2.3]];
+    for(const [x,z] of positions)for(const yaw of [...new Set([starter.yaw,0,90,180,270])]){
+      const p=buyMarketItem(root.world.furniture,root.shop,sku,{x,z,yaw},opts);
+      if(!p.ok)continue;
+      const candidate={...root,world:{...root.world,furniture:p.world},shop:p.shop};
+      const id=p.instanceId,goal=furnitureActionApproach(candidate.world,'sofa',id);
+      if(!goal||!opts.residents.every(pos=>findPath(pos,goal,candidate.world)))continue;
+      if(mode==='tv'&&chooseTvSofa(candidate,'alex',source)?.sofaId!==id)continue;
+      if(mode==='reading'){
+        const shelf=furnitureActionApproach(candidate.world,'hobby',source);
+        if(!shelf||!findPath(root.position,shelf,candidate.world)||chooseReadingSeat(candidate,'alex',source)?.instanceId!==id)continue;
+      }
+      if(mode==='pair'){
+        const plan=planRomanticEveningSofa(candidate.world,root.position,root.otherSim.position,findPath);
+        if(plan?.stage.instanceId!==id||!validRomanticEveningSofa(candidate.world,plan.stage))continue;
+        const a=romanticSofaSeat(candidate.world,id,plan.stage.actorSlot),b=romanticSofaSeat(candidate.world,id,plan.stage.partnerSlot);
+        assert.ok(a&&b&&Math.hypot(a.x-b.x,a.z-b.z)>=1.2);
+        console.log('LEGACY_A2_PAIR_PLAN',JSON.stringify({id,pose:{x,z,yaw},stage:plan.stage,seatDistance:Math.hypot(a.x-b.x,a.z-b.z)}));
+      }
+      root.world.furniture=p.world;root.shop=p.shop;return id;
+    }
+    assert.fail('No market-admitted full-world A2 '+mode+' fixture');
+  }
+  leisureA2(home(),'pair',null); // canonical two-slot route/geometry, NOT consent or rendered paired action
+  for(const mode of ['tv','reading']){
+    const root=home(),source=mode==='tv'?'home-tv-1':buy(root,'bookcase.starter');
+    const id=leisureA2(root,mode,source);
+    const task=mode==='tv'?{type:'object',actionId:'tv',targetInstanceId:source}:
+      {type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,targetInstanceId:source};
+    assert.ok(enqueueAction(root.actionQueues,'alex',task));
+    await scene(root,async page=>{
+      await page.waitForFunction(id=>{
+        const s=window.__LifeSimFurnitureVisualQA?.()[id];
+        return s?.phase==='ready'&&s.sku==='sofa.classic'&&s.modelMeshes===4&&!s.fallbackEnabled;
+      },id);
+      await page.evaluate(({id,mode,source})=>{
+        const initial=__LifeSimFurnitureVisualQA()[id];
+        const trace=window.__legacyA2Leisure={held:false,done:false,stages:[],violations:[]};
+        function sample(){
+          const a=__LifeSimGardenSessionQA().actors.alex.action;
+          const s=__LifeSimFurnitureVisualQA()[id],progress=__LifeSimOutdoorSeatQA('alex').progress;
+          if(!s||s.modelId!==initial.modelId||s.modelMeshes!==4||s.fallbackEnabled){
+            if(trace.violations.length<8)trace.violations.push({model:s});
+          }
+          if(a?.targetInstanceId===source){
+            const stage=mode==='tv'?a.phase:a.readingStage;
+            if(stage&&!trace.stages.includes(stage))trace.stages.push(stage);
+            const seat=mode==='tv'?a.watchSeatInstanceId:a.readingSeatInstanceId;
+            if(seat!==id&&trace.violations.length<8)trace.violations.push({wrongSeat:seat});
+            if(a.phase==='using'&&seat===id&&progress>=.999){
+              const book=sceneRoot.findByName('Meshy Alex reading book');
+              if(mode==='tv'||book?.enabled)trace.held=true;
+            }
+          }
+          if(trace.held&&!a&&progress===0)trace.done=true;
+          if(!trace.done)requestAnimationFrame(sample);
+        }
+        requestAnimationFrame(sample);
+      },{id,mode,source});
+      await page.locator('#pause-btn').tap();
+      await page.waitForFunction(()=>window.__legacyA2Leisure?.held,{},{timeout:120000});
+      await page.locator('#speed-btn').tap();
+      await page.waitForFunction(()=>window.__legacyA2Leisure?.done,{},{timeout:150000});
+      const trace=await page.evaluate(()=>window.__legacyA2Leisure);
+      console.log('LEGACY_A2_LEISURE',mode,JSON.stringify(trace));
+      assert.ok(trace.held&&trace.done,JSON.stringify(trace));
+      assert.deepEqual(trace.violations,[]);
+      for(const stage of mode==='tv'?['walking','using']:['toShelf','taking','toSeat','sitting','opening','reading','closing','standing','returnShelf','returning'])
+        assert.ok(trace.stages.includes(stage),mode+' missing '+stage);
     },{startPaused:true});
   }
   const studio=home(),easel=buy(studio,'easel.starter');
