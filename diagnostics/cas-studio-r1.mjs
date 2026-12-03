@@ -68,7 +68,9 @@ function makeScene(){
  camera=new pc.Entity('Studio camera');camera.addComponent('camera',{clearColor:new pc.Color(.82,.85,.82),fov:36,nearClip:.03,farClip:25});app.root.addChild(camera);
  const stage=new pc.Entity('Studio set');studioSet=stage;app.root.addChild(stage);
  backdrop=new pc.Entity('Portrait backdrop');stage.addChild(backdrop);
- studioRoom=makeDressingRoom(pc,app,stage,backdrop);
+ // Texture.setSource uses realm-local instanceof checks. In shared mode
+ // create the identical room in the device owner's window.
+ studioRoom=shared?host.makeRoom(stage,backdrop):makeDressingRoom(pc,app,stage,backdrop);
  function light(name,color,intensity,euler,shadow=false){const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(...color),intensity,castShadows:shadow,shadowType:pc.SHADOW_PCF5_32F,shadowResolution:1024,shadowDistance:8,shadowBias:.035,normalOffsetBias:.018});e.setEulerAngles(...euler);app.root.addChild(e);studioLights.push(e)}
  // Directional lights emit along local -Y; 0 degrees is vertical.
  light('Soft overhead daylight',[1,.97,.93],1.12,[32,-35,0],true);light('Broad neutral fill',[.95,.98,1],.54,[65,46,0]);light('Gentle rim',[1,.98,.93],.44,[55,155,0]);

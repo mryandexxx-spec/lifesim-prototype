@@ -19,6 +19,13 @@ async def shot(page,frame,label,focus='body',yaw=None):
  stats=screen.image_content(im,box)
  assert stats['mean']>20 and stats['spread']>8,(label,stats,v)
  return v,stats,im
+def room_regions(im):
+ # Fixed, unobstructed wall and rug patches in initial body view.
+ # H1 A evidence: mean RGB ~194/184/164 (wall) and 247-251/225-234/195-203 (rug).
+ # H1 B negative control: both patches are black (0,0,0) on both viewports.
+ w,h=im.size
+ return [ImageStat.Stat(im.crop((int(w*a),int(h*b),int(w*c),int(h*d)))).mean
+         for a,b,c,d in [(.74,.12,.87,.23),(.07,.84,.18,.91)]]
 async def host_state(page):
  return await page.evaluate("()=>window.__CASStudioHost.state()")
 async def main():
@@ -60,6 +67,8 @@ async def main():
       await screen.assert_tiles(frame,sex,'outfit')
       body,pixels,im=await shot(page,frame,label+'-'+str(n)+'-full')
       ready_ms=round((time.monotonic()-started)*1000)
+      regions=room_regions(im)
+      assert all(min(rgb)>110 for rgb in regions),('missing textured room',label,regions)
       joints=[]
       for i in range(6):
        joints.append(await frame.evaluate("()=>studioEvidence.joints()"));await asyncio.sleep(.2)
@@ -107,7 +116,7 @@ async def main():
        await page.wait_for_function("(m)=>__CASStudioHost.state().clock.minutes>m",arg=before['clock']['minutes'],timeout=15000)
       else:assert (await host_state(page))['clock']==before['clock']
       assert not errors and not http,(errors,http)
-      record={'cycle':n,'readyToVerifiedFrameMs':ready_ms,'swapReadyMs':swap_ms,'nativeLoad':state['loading'],'frameMedianMs':statistics.median(final['frames']) if final['frames'] else None,'drawCalls':final['drawCalls'],'movingJoints':len(changed),'exit':exit,'pixels':pixels}
+      record={'cycle':n,'readyToVerifiedFrameMs':ready_ms,'swapReadyMs':swap_ms,'nativeLoad':state['loading'],'frameMedianMs':statistics.median(final['frames']) if final['frames'] else None,'drawCalls':final['drawCalls'],'movingJoints':len(changed),'exit':exit,'pixels':pixels,'roomRegions':regions}
       case['cycles'].append(record);print('STUDIO_HOST_CYCLE',label,json.dumps({k:v for k,v in record.items() if k!='exit'},ensure_ascii=False),flush=True)
      case['pass']=True
     except Exception as e:
@@ -118,6 +127,20 @@ async def main():
     finally:
      await ctx.close();(ROOT/'report.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
   await browser.close()
+ # Compare matched actual pixels per sex/cycle, not a generic nonblack test.
+ # Allow minor lighting/raster variation but reject large color discrepancies.
+ pairs=[]
+ for sex in ('female','male'):
+  a=next(c for c in results if c['sex']==sex and c['mode']=='A')
+  b=next(c for c in results if c['sex']==sex and c['mode']=='B')
+  if not a.get('pass') or not b.get('pass'):continue
+  for ca,cb in zip(a['cycles'],b['cycles']):
+   delta=max(abs(x-y) for ra,rb in zip(ca['roomRegions'],cb['roomRegions']) for x,y in zip(ra,rb))
+   mean_delta=abs(ca['pixels']['mean']-cb['pixels']['mean'])
+   pairs.append({'sex':sex,'cycle':ca['cycle'],'roomMaxChannelDelta':delta,'bodyMeanDelta':mean_delta})
+ print('STUDIO_HOST_PIXEL_PARITY',json.dumps(pairs),flush=True)
+ (ROOT/'pixel-parity.json').write_text(json.dumps(pairs,indent=2))
+ assert len(pairs)==4 and all(r['roomMaxChannelDelta']<=20 and r['bodyMeanDelta']<=25 for r in pairs),pairs
  assert len(results)==4 and all(c.get('pass') for c in results),[(c['sex'],c['mode'],c.get('pass'),c.get('failure','')[:500]) for c in results]
  print('STUDIO_HOST_H1_PASS',flush=True)
 asyncio.run(main())

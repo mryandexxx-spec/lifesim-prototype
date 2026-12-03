@@ -1,3 +1,4 @@
+import {makeDressingRoom} from './cas-studio-room.mjs';
 /** Nonproduction, actual game host comparison. Imported only in assembled QA copy. */
 export function mountStudioHost({pc,app,canvas,registryOpen,readGame,readRigs,readClock}){
  const mode=new URL(location.href).searchParams.get('studio-host');
@@ -25,7 +26,7 @@ export function mountStudioHost({pc,app,canvas,registryOpen,readGame,readRigs,re
   // separately guarded by the diagnostic assembly, including resize.
   app.autoRender=false;app.renderNextFrame=false;
   for(const {node} of originals)node.enabled=false;
-  const bridge={mode,pc,app,createRuntime:()=>import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e-mixamo-seat3').then(m=>m.createWorldRuntime(app)),fit(rect){
+  const bridge={mode,pc,app,makeRoom:(stage,backdrop)=>makeDressingRoom(pc,app,stage,backdrop),createRuntime:()=>import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e-mixamo-seat3').then(m=>m.createWorldRuntime(app)),fit(rect){
    if(mode!=='B'||session!==s)return;
    for(const [name,value] of Object.entries({position:'absolute',inset:'auto',left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px','max-width':'none','max-height':'none',margin:'0','z-index':'0','pointer-events':'none',display:'block'}))canvas.style.setProperty(name,value,'important');
   },finish(receipt){
