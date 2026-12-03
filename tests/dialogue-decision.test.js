@@ -64,7 +64,33 @@ test('1.0q: mandatory choice applies only to a real using-phase multi-turn socia
   assert.equal(dialogueNeedsDecision(root),false);
 });
 test('1.0q: simulation time and animation stop while player has decisions',()=>{
-  assert.match(gameSource,/const active=!v1WriteUncertain&&\(!mobR4QA\|\|bootReadyToSave&&mobWriteLock&&!saveStorageLocked&&!restoreReloadPending\)&&!game\.paused&&!casCreation\?\.isOpen\(\)&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision\(game\)&&\s*!careerPhone\.interviewNeedsDecision\(\)&&!shiftSummary\.isOpen\(\)&&!document\.hidden;/);
+  // Evaluate the actual frame gate in isolation, rather than pinning the
+  // spelling/order of the conjunction. Every existing blocker remains required.
+  const gates=[...gameSource.matchAll(/^\s*const active=([^;]+);/gm)]
+    .filter(([,expr])=>expr.includes('dialogueNeedsDecision(game)')&&expr.includes('careerPhone.interviewNeedsDecision()'));
+  assert.equal(gates.length,1,'unique actual frame activation gate');
+  const expression=gates[0][1];
+  const baseline={
+    v1WriteUncertain:false,boundWriteUncertain:false,mobR4QA:true,
+    bootReadyToSave:true,mobWriteLock:true,saveStorageLocked:false,restoreReloadPending:false,
+    game:{paused:false},casCreation:{isOpen:()=>false},casStartupPending:false,furnishMode:false,
+    dialogueNeedsDecision:()=>false,careerPhone:{interviewNeedsDecision:()=>false},
+    shiftSummary:{isOpen:()=>false},document:{hidden:false}
+  };
+  const evaluate=overrides=>runInNewContext('('+expression+')',{...baseline,...overrides});
+  assert.equal(evaluate({}),true,'healthy native frame advances');
+  assert.equal(evaluate({mobR4QA:false,bootReadyToSave:false,mobWriteLock:false}),true,'healthy V1 frame advances');
+  const blockers={
+    v1WriteUncertain:true,boundWriteUncertain:true,bootReadyToSave:false,mobWriteLock:false,
+    saveStorageLocked:true,restoreReloadPending:true,game:{paused:true},
+    casCreation:{isOpen:()=>true},casStartupPending:true,furnishMode:true,
+    dialogueNeedsDecision:()=>true,careerPhone:{interviewNeedsDecision:()=>true},
+    shiftSummary:{isOpen:()=>true},document:{hidden:true}
+  };
+  for(const [key,value] of Object.entries(blockers))
+    assert.equal(evaluate({[key]:value}),false,'frame must stop: '+key);
+  for(const key of ['v1WriteUncertain','boundWriteUncertain'])
+    assert.equal(evaluate({mobR4QA:false,[key]:true}),false,'uncertain save stops V1 frame: '+key);
   assert.ok(gameSource.includes('shiftSummary.flush();'));
   assert.ok(gameSource.includes('const frameActive=active&&!buildMode&&!outdoorMode;'));
   assert.ok(gameSource.includes('const animDt=active?dt:0;'));
