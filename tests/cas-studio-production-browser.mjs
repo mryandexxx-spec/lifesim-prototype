@@ -15,13 +15,26 @@ try{
   const errors=[],http=[],page=await ctx.newPage();
   page.on('pageerror',e=>errors.push(String(e)));page.on('response',r=>{if(r.status()>=400)http.push(r.url())});
   page.on('dialog',d=>void d.accept());
+  await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
+   const response=await route.fetch(),source=await response.text();
+   const anchor='for(const handle of rows.keys())remove(handle);';
+   assert.equal(source.split(anchor).length,2);
+   await route.fulfill({response,body:source.replace(anchor,"if(window.__ordinaryCleanupFault){window.__ordinaryCleanupThrows++;throw Error('QA native cleanup rejection')}"+anchor)});
+  });
   await ctx.addInitScript(({key,bound,raw,tour,mode})=>{
    if(!localStorage.getItem(key))localStorage.setItem(key,raw);
    localStorage.setItem(tour,'done');
-   window.__ordinaryQuotaAttempts=0;
+   window.__ordinaryQuotaAttempts=0;window.__ordinaryV1Quota=false;window.__ordinaryV1AfterWrite=false;window.__ordinaryV1Writes=0;window.__ordinaryV1Attempts=0;window.__ordinaryCleanupFault=false;window.__ordinaryCleanupThrows=0;
    const set=Storage.prototype.setItem;
    Storage.prototype.setItem=function(k,v){
     if(mode==='legacy-quota'&&k===bound&&this===localStorage){window.__ordinaryQuotaAttempts++;throw new DOMException('QA activation quota','QuotaExceededError');}
+    if(k===key&&this===localStorage){
+     window.__ordinaryV1Attempts++;
+     if(window.__ordinaryV1Quota)throw new DOMException('QA V1 quota','QuotaExceededError');
+     const result=set.call(this,k,v);window.__ordinaryV1Writes++;
+     if(window.__ordinaryV1AfterWrite)throw Error('QA V1 post-write exception');
+     return result;
+    }
     return set.call(this,k,v);
    };
   },{key,bound,raw,tour:seed.tour,mode});
@@ -83,6 +96,52 @@ try{
     await tap('cas-profile-'+id);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:120000}),tap('cas-admit-'+id)]);await boot();
     const admitted=await read();assert.deepEqual(residentIdsForSimulation(admitted),[...idsBefore,id]);assert.equal(Object.hasOwn(admitted.characterLibrary?.profilesById??{},id),false);
     assert.deepEqual(admitted.people[id].visual.appearance,created.appearance);await noDiagnostics();await shot('admitted');
+   }
+   if(mode==='legacy-quota'){
+    const draftToReview=async name=>{
+     await tap('cas-new');await ready();await page.locator('#studio-first-name').fill(name);
+     await tap('studio-creator-next');await tap('studio-creator-next');
+     await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();
+     await page.locator('#studio-aspiration').selectOption('career');await tap('studio-creator-next');
+    };
+    const count=()=>page.evaluate(()=>({writes:__ordinaryV1Writes,attempts:__ordinaryV1Attempts}));
+    await draftToReview('Отказ записи');
+    const beforeQuota=await bytes(),quotaCount=await count();
+    await page.evaluate(()=>{window.__ordinaryV1Quota=true});
+    await tap('studio-creator-next');
+    await page.waitForFunction(()=>document.getElementById('studio-creator-hint')?.textContent.includes('Не удалось сохранить'),{},{timeout:30000});
+    assert.equal((await count()).writes,quotaCount.writes);assert.ok((await count()).attempts>quotaCount.attempts);
+    assert.deepEqual(await bytes(),beforeQuota);assert.equal(await page.locator('#studio-creator-next').isDisabled(),false);
+    await page.evaluate(()=>{window.__ordinaryCleanupFault=true});
+    await tap('studio-native-close');
+    await page.waitForFunction(()=>document.getElementById('studio-native-close')?.disabled&&window.__ordinaryCleanupThrows===1,{},{timeout:20000});
+    assert.equal(await page.locator('#studio-native-recover').isVisible(),true);
+    await tap('studio-native-recover');
+    await page.waitForFunction(()=>document.getElementById('studio-native-recover')?.disabled,{},{timeout:10000});
+    assert.equal((await count()).writes,quotaCount.writes);assert.deepEqual(await bytes(),beforeQuota);
+    await page.evaluate(()=>window.addEventListener('pagehide',()=>sessionStorage.setItem('v1-quota-exit-writes',String(__ordinaryV1Writes)),{once:true}));
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),tap('studio-native-reload')]);await boot();await noDiagnostics();
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('v1-quota-exit-writes')),String(quotaCount.writes));
+    assert.deepEqual((await read()).characterLibrary.profilesById[id],created);
+    await registry();await draftToReview('Неясная запись V1');
+    const priorUnknown=await read(),unknownCount=await count();
+    await page.evaluate(()=>{window.__ordinaryV1AfterWrite=true});
+    await tap('studio-creator-next');
+    await page.waitForFunction(()=>document.getElementById('studio-creator-hint')?.textContent.includes('Результат сохранения не подтверждён'),{},{timeout:30000});
+    const uncertain=await bytes(),unknownRoot=await read();
+    const addedUnknown=Object.keys(unknownRoot.characterLibrary.profilesById).filter(x=>!Object.hasOwn(priorUnknown.characterLibrary.profilesById,x));
+    assert.equal(addedUnknown.length,1);const unknownId=addedUnknown[0];assert.equal(unknownRoot.characterLibrary.profilesById[unknownId].identity.firstName,'Неясная запись V1');
+    assert.equal((await count()).writes,unknownCount.writes+1);assert.equal(await page.locator('#studio-creator-next').isDisabled(),true);
+    assert.equal(await page.locator('[data-profile="'+unknownId+'"]').count(),0,'unconfirmed profile not published in current library');
+    await page.evaluate(()=>window.addEventListener('pagehide',()=>sessionStorage.setItem('v1-unknown-exit-writes',String(__ordinaryV1Writes)),{once:true}));
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),tap('studio-native-reload')]);await boot();await noDiagnostics();
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('v1-unknown-exit-writes')),String(unknownCount.writes+1));
+    assert.deepEqual((await read()).characterLibrary.profilesById,unknownRoot.characterLibrary.profilesById);
+    await registry();
+    const row=page.locator('[data-profile="'+unknownId+'"]');await row.waitFor({state:'visible'});
+    assert.equal(await row.locator('img.cas-portrait').isVisible(),false,'no portrait for unconfirmed write');
+    assert.equal((await bytes())[1],null);
+    console.log('STUDIO_R2_01_02_LEGACY_FAULT_PASS',engine,JSON.stringify({quotaRejected:true,terminalCleanup:true,recoverySaveFailed:true,noExtraWrites:true,uncertainRecovered:1,noUnconfirmedPortrait:true}));
    }
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
   }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}

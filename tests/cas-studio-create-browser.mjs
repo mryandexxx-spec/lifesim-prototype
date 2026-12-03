@@ -22,6 +22,12 @@ await page.route('**/src/cas-studio-preview.mjs*',async route=>{
  assert.equal(source.split(anchor).length,2,'actual preview verification boundary');
  await route.fulfill({response,body:source.replace(anchor,"updateRig(r,0,true);await runtime.whenIdle();if(window.__studioHoldVerify){window.__studioVerifyHeld=true;await new Promise(r=>window.__studioReleaseVerify=r);window.__studioVerifyHeld=false;}signalScope.assertLive();")});
 });
+await page.route('**/src/cas-studio-host.mjs*',async route=>{
+ const response=await route.fetch(),source=await response.text();
+ const anchor='const portrait=await preview.portrait();sc.assertLive();';
+ assert.equal(source.split(anchor).length,2,'actual precommit liveness boundary');
+ await route.fulfill({response,body:source.replace(anchor,"const portrait=await preview.portrait();if(window.__studioHoldCommit){window.__studioCommitHeld=true;await new Promise(r=>window.__studioReleaseCommit=r);window.__studioCommitHeld=false;}sc.assertLive();")});
+});
 await ctx.addInitScript(s=>{
  if(!localStorage.getItem(s.key))localStorage.setItem(s.key,s.raw);
  localStorage.setItem(s.tour,'done');
@@ -131,11 +137,30 @@ try{
  await page.waitForFunction(()=>document.getElementById('studio-category-hair')?.getAttribute('aria-pressed')==='true'&&!document.getElementById('studio-creator-next').disabled,{},{timeout:30000});
  const afterSwap=(await state()).preview;
  assert.deepEqual(afterSwap.appearance,beforeSwap.appearance);assert.equal(afterSwap.history,beforeSwap.history);assert.deepEqual(afterSwap.camera,beforeSwap.camera);
+ // Interrupted undo must not consume the verified history entry.
+ await page.evaluate(()=>{window.__studioHoldVerify=true});
+ await tap('studio-creator-undo');await loseDuringVerify();
+ await tap('cas-new');await ready();
+ await page.waitForFunction(()=>document.getElementById('studio-category-hair')?.getAttribute('aria-pressed')==='true'&&!document.getElementById('studio-creator-next').disabled,{},{timeout:30000});
+ const afterUndoLoss=(await state()).preview;
+ assert.deepEqual(afterUndoLoss.appearance,beforeSwap.appearance);assert.equal(afterUndoLoss.history,beforeSwap.history);assert.deepEqual(afterUndoLoss.camera,beforeSwap.camera);
  await tap('studio-creator-undo');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId==='female_sportsuit01'&&p.history===0&&!document.getElementById('studio-creator-next').disabled},{},{timeout:120000});
  await tap('studio-chapter-0');assert.equal(await page.locator('#studio-first-name').inputValue(),'Примерка');
  await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
  assert.equal(await page.locator('#cas-new').textContent(),'+ Создать персонажа');assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
+ await page.evaluate(()=>{window.__studioHoldVerify=true});
+ await tap('cas-new');await loseDuringVerify();
+ // Cancel a resumed draft before its initial candidate verifies; the held
+ // work must drain before the registry can expose a new creation.
+ await page.evaluate(()=>{window.__studioHoldVerify=true});
+ await tap('cas-new');
+ await page.waitForFunction(()=>window.__studioVerifyHeld===true,{},{timeout:120000});
+ await tap('studio-native-close');
+ await page.evaluate(()=>{window.__studioHoldVerify=false;window.__studioReleaseVerify()});
+ await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+ assert.equal(await page.locator('#cas-new').textContent(),'+ Создать персонажа');
+ assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
  await page.evaluate(()=>{window.__studioHoldVerify=true});
  await tap('cas-new');await loseDuringVerify();await tap('cas-studio-discard-draft');
  assert.equal(await page.locator('#cas-new').textContent(),'+ Создать персонажа');assert.deepEqual(await saved(),before);
@@ -180,6 +205,31 @@ try{
  assert.ok(await page.locator('.studio-editor-scroll').textContent().then(t=>t.includes('Студия F3 Тест')));
  assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
  console.log('STUDIO_F4D_DRAFT_RESTORE_PASS',engine,JSON.stringify({contextRestored:true,recipe:true,review:true,unsaved:true}));
+ // Interrupt at the actual portrait-to-commit boundary before the
+ // canonical writer is allowed to run. The old callback must not commit.
+ const precommitWrites=await page.evaluate(()=>__studioWrites);
+ await page.evaluate(()=>{window.__studioHoldCommit=true});
+ await tap('studio-creator-next');
+ await page.waitForFunction(()=>window.__studioCommitHeld===true,{},{timeout:30000});
+ await page.evaluate(()=>{
+  const c=document.getElementById('game-canvas'),ext=c.getContext('webgl2').getExtension('WEBGL_lose_context');
+  if(!ext)throw Error('WEBGL_lose_context unavailable');
+  window.__commitLoss={ext,lost:0,restored:0};
+  c.addEventListener('webglcontextlost',()=>__commitLoss.lost++,{once:true});
+  c.addEventListener('webglcontextrestored',()=>__commitLoss.restored++,{once:true});ext.loseContext();
+ });
+ await page.waitForFunction(()=>__commitLoss.lost===1,{},{timeout:20000});
+ await page.evaluate(()=>{window.__studioHoldCommit=false;window.__studioReleaseCommit();__commitLoss.ext.restoreContext()});
+ await page.waitForFunction(()=>__commitLoss.restored===1&&!__CASStudioQA.state().device.contextLost,{},{timeout:60000});
+ await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+ assert.equal(await page.evaluate(()=>__studioWrites),precommitWrites);
+ assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
+ assert.equal(await page.locator('#cas-new').textContent(),'Продолжить черновик');
+ await tap('cas-new');await ready();
+ await page.waitForFunction(()=>document.getElementById('studio-chapter-3')?.getAttribute('aria-pressed')==='true'&&!document.getElementById('studio-creator-next').disabled,{},{timeout:30000});
+ assert.deepEqual((await state()).preview.appearance,verified);
+ assert.ok((await page.locator('.studio-editor-scroll').textContent()).includes('Студия F3 Тест'));
+ console.log('STUDIO_R2_04_COMMIT_BOUNDARY_PASS',engine,JSON.stringify({undoInterrupted:true,reopenCancelled:true,commitInterrupted:true,noWrite:true,reviewRestored:true}));
  // Inject a real Storage quota exception at the actual bound-save write.
  await page.evaluate(()=>{window.__studioQuota=true});
  await tap('studio-creator-next');
@@ -269,6 +319,32 @@ try{
  assert.equal(deniedIds.length,1);assert.equal(deniedRecovered.profilesById[deniedIds[0]].identity.firstName,'Нет подтверждения');
  assert.deepEqual((await status()).residents,residents);assert.equal((await saved())[seed.key],deniedBefore[seed.key]);
  console.log('STUDIO_R2_02_READBACK_DENIED_PASS',engine,JSON.stringify({locked:true,noRetry:true,oldDocumentWrites:0,durableProfiles:1}));
+ // A genuinely stale bound checkpoint (external same-origin byte change)
+ // must be rejected before attempting any additional write. Use an earlier
+ // valid checkpoint from this same fixture, not malformed JSON.
+ await registry();await tap('cas-new');await ready();
+ await page.locator('#studio-first-name').fill('Устаревший черновик');
+ await tap('studio-creator-next');await tap('studio-creator-next');
+ await page.locator('[data-trait="temperament.calm"]').tap();
+ await page.locator('[data-trait="habits.neat"]').tap();
+ await select('studio-aspiration','career');await tap('studio-creator-next');
+ const staleLibrary=await profile(),staleBefore=await saved();
+ await page.evaluate(({key,outer})=>localStorage.setItem(key+'.mob-r4-qa',outer),{key:seed.key,outer:deniedBefore[seed.key+'.mob-r4-qa']});
+ const externallyChanged=await saved(),staleWrites=await page.evaluate(()=>__studioWrites);
+ assert.notEqual(externallyChanged[seed.key+'.mob-r4-qa'],staleBefore[seed.key+'.mob-r4-qa']);
+ await tap('studio-creator-next');
+ await page.waitForFunction(()=>document.getElementById('studio-creator-hint')?.textContent.includes('Запись недоступна'),{},{timeout:30000});
+ assert.equal((await status()).locked,true);assert.equal(await page.locator('#studio-creator-next').isDisabled(),true);
+ assert.equal(await page.evaluate(()=>__studioWrites),staleWrites);assert.deepEqual(await saved(),externallyChanged);assert.deepEqual(await profile(),staleLibrary);
+ assert.equal(await page.evaluate(()=>__LifeSimMOBR4QA.save()),false);
+ await page.evaluate(()=>window.addEventListener('pagehide',()=>sessionStorage.setItem('studio-stale-exit-writes',String(__studioWrites)),{once:true}));
+ await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),tap('studio-native-reload')]);
+ await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+ await page.waitForFunction(()=>__LifeSimMOBR4QA.status().ready,{},{timeout:60000});
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('studio-stale-exit-writes')),String(staleWrites));
+ assert.deepEqual(await profile(),deniedLibrary);assert.deepEqual((await status()).residents,residents);
+ assert.equal((await saved())[seed.key+'.mob-r4-qa'],externallyChanged[seed.key+'.mob-r4-qa']);
+ console.log('STUDIO_R2_02_STALE_PASS',engine,JSON.stringify({blocked:true,noWrite:true,oldDocumentWrites:0,liveUnchangedBeforeReload:true,externalCheckpointRecovered:true}));
  assert.deepEqual(errors,[]);assert.deepEqual(http,[]);Object.assign(report,{pass:true,id,verified,quota:true,oneWrite:true,portraitReload:true,residents});
  console.log('STUDIO_F3_CREATION_PASS',engine,JSON.stringify(report));
  assert.equal(editEvidence.length,16);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;
