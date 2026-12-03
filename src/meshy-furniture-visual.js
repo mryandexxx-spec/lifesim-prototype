@@ -37,6 +37,22 @@ export const FURNITURE_SURFACES=Object.freeze({
   'legacy.tv':Object.freeze({role:'tv-screen',rect:Object.freeze([-.34,.34,-.02,.37,0]),normal:1}),
   'easel.starter':Object.freeze({role:'paint-canvas',rect:Object.freeze([-.18,.18,.10,.44,-.072]),normal:-1})
 });
+// Explicit engineering holds for the art/contact work that is not solved
+// by presentation ownership. They do not select a different representation.
+export const FURNITURE_ASSET_HOLDS=Object.freeze({
+  'sofa.classic':'seat-contact',
+  'chair.cross':'seat-contact',
+  'dresser.reed':'native-drawer-parts',
+  'dresser.arch':'native-door-parts',
+  'wardrobe.classic':'native-door-parts',
+  'wardrobe.open':'native-garment-parts',
+  'stove.modern':'worktop-contact',
+  'stove.copper':'worktop-contact',
+  'prep.oak':'worktop-contact',
+  'prep.stone':'worktop-contact',
+  'sink.farm':'wash-contact',
+  'sink.steel':'wash-contact'
+});
 export function furnitureOverlayPose(sku,fit,role){
   const surface=Object.hasOwn(FURNITURE_SURFACES,sku)?FURNITURE_SURFACES[sku]:null;
   if(!surface||surface.role!==role)return null;
@@ -242,6 +258,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
     load(sku).then(async asset=>{
       if(!live())return;
       let renderEntity=null,pivot=null;
+      const restored=[];
       try{
         renderEntity=asset.resource.instantiateRenderEntity();
         if(!renderEntity?.findComponents('render').some(c=>c.meshInstances?.length))throw Error('Empty GLB '+sku);
@@ -284,6 +301,8 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
         if(!live()){pivot.destroy();return;}
         applyFixtureMotion(record);
         for(const {overlay,pose} of poses){
+          const vec=v=>[v.x,v.y,v.z];
+          restored.push({overlay,position:vec(overlay.getLocalPosition()),scale:vec(overlay.getLocalScale()),rotation:vec(overlay.getLocalEulerAngles())});
           overlay.setLocalPosition(...pose.position);
           overlay.setLocalScale(...pose.scale);
           overlay.setLocalEulerAngles(0,pose.yaw,0);
@@ -295,6 +314,14 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
         record.phase='ready';
       }catch(error){
         if(pivot)pivot.destroy();else renderEntity?.destroy();
+        record.visual=null;
+        if(live()){
+          for(const component of fallback)component.enabled=true;
+          for(const v of restored){
+            v.overlay.setLocalPosition(...v.position);v.overlay.setLocalScale(...v.scale);
+            v.overlay.setLocalEulerAngles(...v.rotation);
+          }
+        }
         throw error;
       }
     }).catch(error=>{
@@ -323,6 +350,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
       modelMeshes:visibleMeshes(model),fallbackMeshes:visibleMeshes(r.fallback),
       fallbackEnabled:r.fallback.filter(c=>c.enabled).length,
       missingParts:[...r.missingParts],
+      assetHold:FURNITURE_ASSET_HOLDS[r.sku]??null,
       overlays:r.overlays.map(o=>({name:o.name,visible:visibleMeshes(o.findComponents('render'))>0,
         role:SURFACE_ROLES.find(role=>o.tags.has(OVERLAY_TAG+':'+role))||'effect'}))};
   }
