@@ -115,7 +115,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  const close=el('button','×');close.type='button';close.setAttribute('aria-label','Закрыть редактор');
  const progress=el('p','','cas-note'),stage=el('div','','cas-stage'),error=el('p','','cas-error'),actions=el('div','','cas-actions');
  error.setAttribute('role','status');head.append(title,close);shell.append(head,progress,stage,error,actions);dialog.append(style,shell);doc.body.append(dialog);
- let draft=null,step='library',busy=false,picker=null,previewFrame=null,previewSession=null,studioSession=null;
+ let draft=null,step='library',busy=false,picker=null,previewFrame=null,previewSession=null,studioSession=null,studioRecovery=null;
  const portraits=sharedRegistryPortraitCache(doc.defaultView);
  function portraitKey(id){return registryPortraitKey(id,portraitOwner?.(id))}
  function portraitNode(id){
@@ -136,14 +136,17 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   if(!onStudioCreate){reset();return;}
   if(busy||studioSession||!dialog.open||step!=='library'||!mayOpen())return;
   registryView.scroll=stage.scrollTop;
-  const token={saved:null,opening:true,timer:null};studioSession=token;busy=true;
+  const token={saved:null,opening:true,timer:null,resume:studioRecovery};studioSession=token;busy=true;
   // Cancelable metadata wait; no other registry action can race the token.
   close.disabled=false;stage.inert=true;actions.inert=true;message('Подготавливаем 3D-студию…');
-  const closed=()=>{
+  const closed=(recovered=null)=>{
    if(studioSession!==token)return;
    clearTimeout(token.timer);token.opening=false;studioSession=null;busy=false;close.disabled=false;stage.inert=false;actions.inert=false;
    if(dialog.open&&step==='library'){
-    if(token.saved){render();message('Персонаж создан и сохранён.')}else message('');
+    studioRecovery=token.saved?null:recovered;
+    if(token.saved||token.resume||studioRecovery)render();
+    if(token.saved)message('Персонаж создан и сохранён.');
+    else if(studioRecovery)message('Графика была прервана. Черновик сохранён в этой вкладке.');else message('');
     stage.scrollTop=registryView.scroll??0;doc.getElementById('cas-new')?.focus({preventScroll:true});
    }
   };
@@ -158,10 +161,10 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    return result;
   };
   const isLive=()=>studioSession===token&&dialog.open&&step==='library'&&mayOpen();
-  const failed=()=>{if(studioSession!==token)return;closed();message('3D-студия недоступна. Повторите открытие.');};
-  token.cancel=closed;token.timer=setTimeout(failed,60000);
+  const failed=()=>{if(studioSession!==token)return;closed(token.resume);message('3D-студия недоступна. Повторите открытие.');};
+  token.cancel=()=>closed(token.resume);token.timer=setTimeout(failed,60000);
   try{
-   Promise.resolve(onStudioCreate({commit,closed,isLive})).then(opened=>{
+   Promise.resolve(onStudioCreate({commit,closed,isLive,resume:token.resume})).then(opened=>{
     if(studioSession!==token)return;
     clearTimeout(token.timer);token.opening=false;
     if(opened===true){close.disabled=true;return;}
@@ -193,7 +196,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  async function end(){
   if(studioSession?.opening)studioSession.cancel();
   if(busy&&step!=='appearance'&&step!=='profile')return;
-  discardPreview();busy=false;close.disabled=false;dialog.close();draft=null;
+  discardPreview();busy=false;close.disabled=false;dialog.close();draft=null;studioRecovery=null;
   picker?.destroy();picker=null;returnFocus?.focus({preventScroll:true});
  }
  async function releasePreview(session=previewSession){
@@ -424,7 +427,8 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    if(!compactRegistry()||totalPages>1)pages.append(prev,el('small',(page+1)+' / '+totalPages),next);
   }
   search.addEventListener('input',()=>{page=0;draw()});for(const control of [filter,family,group])control.addEventListener('change',()=>{page=0;draw()});draw();
-  actions.append(button('+ Создать персонажа','cas-new',startCreation,true));
+  actions.append(button(studioRecovery?'Продолжить черновик':'+ Создать персонажа','cas-new',startCreation,true));
+   if(studioRecovery)actions.append(button('Удалить черновик','cas-studio-discard-draft',()=>{if(!busy&&doc.defaultView.confirm('Удалить несохранённый черновик?')){studioRecovery=null;render();}}));
   if(onStudioPreview)actions.append(button('Проверка 3D-студии','cas-studio-qa-open',()=>{if(!busy&&mayOpen())onStudioPreview()}));
   if(compactRegistry())stage.scrollTop=registryView.scroll??0;
  }
@@ -444,7 +448,8 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     if(onDelete){const remove=button('Удалить','cas-delete-'+p.id,()=>{if(busy||!doc.defaultView.confirm('Удалить персонажа '+p.identity.firstName+' из библиотеки? Действие необратимо.'))return;busy=true;let result;try{result=onDelete(p.id)}catch{result={ok:false}}busy=false;if(result?.ok){set('library');message('Персонаж удалён.')}else message('Удаление не выполнено. Сохранение не изменено.');});row.append(remove)}
     stage.append(row)}
    if(!profiles.length)stage.append(el('p','Пока нет созданных персонажей.','cas-note'));
-   actions.append(button('+ Создать персонажа','cas-new',startCreation,true));
+   actions.append(button(studioRecovery?'Продолжить черновик':'+ Создать персонажа','cas-new',startCreation,true));
+   if(studioRecovery)actions.append(button('Удалить черновик','cas-studio-discard-draft',()=>{if(!busy&&doc.defaultView.confirm('Удалить несохранённый черновик?')){studioRecovery=null;render();}}));
   if(onStudioPreview)actions.append(button('Проверка 3D-студии','cas-studio-qa-open',()=>{if(!busy&&mayOpen())onStudioPreview()}));return
   }
   if(step==='profile'){

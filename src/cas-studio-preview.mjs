@@ -18,9 +18,9 @@ function modelBounds(node){
 }
 const corners=b=>{const out=[];for(const x of [b.min[0],b.max[0]])for(const y of [b.min[1],b.max[1]])for(const z of [b.min[2],b.max[2]])out.push([x,y,z]);return out};
 const pose={x:0,y:0,z:0,yaw:0},actor={action:null};
-export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespace,onState=()=>{},onFault=()=>{}}){
- let state=createStudioAppearanceSession(initial),active=null,candidate=null,disposed=false,room=null,layer,root,camera,backdrop;
- let yaw=15,focus='body',viewKey='',rendered=0,lastRender=null,contactBones=null;
+export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=null,namespace,onState=()=>{},onFault=()=>{}}){
+ let state=createStudioAppearanceSession(initial,resume?.history??[]),active=null,candidate=null,disposed=false,room=null,layer,root,camera,backdrop;
+ let yaw=resume?.camera?.yaw??15,focus=resume?.camera?.focus??'body',viewKey='',rendered=0,lastRender=null,contactBones=null;
  const doc=stage.ownerDocument,canvas=app.graphicsDevice.canvas,composition=app.scene.layers;
  const media=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)'),reactions=createStudioReactionController();
  const reactionsAllowed=()=>!media.matches&&!doc.hidden&&!disposed;
@@ -142,6 +142,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespac
   },
   wave,interrupt,
   view(next){interrupt();if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
+  recovery:()=>JSON.parse(JSON.stringify({recipe:state.committed??state.pending?.recipe??state.retry?.recipe??initial,history:state.history,camera:{yaw,focus}})),
   receipt,joints(){const out={};if(active)for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){const q=b.getLocalRotation();out[b.name]=[q.x,q.y,q.z,q.w]}return out},
   trace:()=>active?runtime.locomotionTrace(active.handle.id):null
  });

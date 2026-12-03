@@ -40,9 +40,9 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native .studio-recovery{width:100%;position:absolute;top:56px;z-index:2;left:8px;right:8px;width:calc(100% - 16px)}
 @media (orientation:landscape){#cas-studio-native[data-creation][open]{grid-template-columns:minmax(0,1fr) min(48%,360px)}#cas-studio-native[data-creation] footer{max-height:none;min-height:0;height:100%} }
 `;
-export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,wave,interrupt,submit}){
- const draft={firstName:'',lastName:'',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};
- let chapter=0,category='body',receipt=null,working=true,closing=false,renderedKey='',lastCommitError='',renderedReady=false;
+export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,wave,interrupt,submit,resume=null}){
+ const draft=resume?JSON.parse(JSON.stringify(resume.draft)):{firstName:'',lastName:'',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};
+ let chapter=0,category='body',receipt=null,working=true,closing=false,renderedKey='',lastCommitError='',renderedReady=false,restorePending=!!resume;
  const el=(tag,text='',cls='')=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const root=el('div','','studio-creator'),tabs=el('nav','','studio-chapters'),body=el('div','','studio-editor-scroll'),nav=el('div','','studio-nextbar'),viewbar=el('div','','studio-viewbar');
  tabs.setAttribute('aria-label','Разделы редактора');body.setAttribute('aria-label','Настройки персонажа');
@@ -146,9 +146,12 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
   catch(e){lastCommitError=String(e.message||e);update()}
  }
  render();update();
- return Object.freeze({refresh(r,busy,closed){
+ return Object.freeze({snapshot:()=>JSON.parse(JSON.stringify({draft,chapter:restorePending?resume.chapter:chapter,category:restorePending?resume.category:category,scroll:restorePending?resume.scroll:body.scrollTop})),refresh(r,busy,closed){
   receipt=r;working=busy;closing=closed;
   const key=r?.appearance?studioRecipeKey(r.appearance):'',ready=!!r?.ready;
+  if(restorePending&&!busy&&!closed&&modelOK()){
+   restorePending=false;chapter=validThrough(resume.chapter)?resume.chapter:0;category=resume.category;renderedKey=key;renderedReady=ready;render();body.scrollTop=resume.scroll??0;
+  }
   if(key!==renderedKey||ready!==renderedReady){renderedKey=key;renderedReady=ready;render()}
   update();
  }});

@@ -30,7 +30,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   canvas:{width:canvas.width,height:canvas.height},world:readWorld(),camera:{enabled:worldCamera.camera.enabled,position:xyz(worldCamera.getPosition()),rotation:quat(worldCamera.getRotation())},
   rigs:readRuntime()?.stats().filter(r=>!String(r.id).startsWith('__studio:')).map(r=>({id:r.id,bones:r.bones,recipe:r.recipe}))??[]});
  function open(sex='female',creation=null){
-  if(current||!mayOpen())return false;
+  if(current||!mayOpen()||app.graphicsDevice.gl?.isContextLost?.())return false;
   const runtime=readRuntime(),reg=registry();
   if(!runtime||typeof runtime.whenIdle!=='function'||!reg?.open||runtime.stats().some(r=>r.status!=='ready'))return false;
   const before=snapshot(),parents=app.root.children.slice(),layerIds=app.scene.layers.layerList.slice(),parent=canvas.parentNode,inline=canvas.getAttribute('style'),ambient=app.scene.ambientLight.clone(),auto=app.autoRender,oldCamera=worldCamera.camera.enabled;
@@ -39,7 +39,8 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   const stage=doc.createElement('div');stage.className='studio-stage';stage.id='studio-native-stage';
   const foot=doc.createElement('footer'),status=doc.createElement('p');status.className='studio-status';status.setAttribute('role','status');status.textContent='Подготавливаем 3D…';foot.append(status);
   function button(id,label,fn,where=foot){const b=doc.createElement('button');b.type='button';b.id=id;b.textContent=label;b.addEventListener('click',fn);where.append(b);return b}
-  let preview=null,lease=null,closing=false,working=false,creator=null,committed=false;
+  let preview=null,lease=null,closing=false,working=false,creator=null,committed=false,recovered=null;
+  const resume=creation?.resume??null;
   const cycle=++serial,s={cycle,preview:null,lease:null};current=s;
   const controls=[];
   const close=button('studio-native-close','Закрыть',()=>{if(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа? Черновик не сохранится.'))void shutdown('user')},head);
@@ -70,14 +71,19 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
    }catch(e){if(!closing)status.textContent='Сохранение не выполнено.';return {ok:false}}
    finally{working=false;refresh()}
   }
-  if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,request:r=>work(sc=>preview.request(r,sc)),undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
+  if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,resume:resume?.creator??null,request:r=>work(sc=>preview.request(r,sc)),undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
   async function shutdown(reason){
-   if(!lease)return;closing=true;refresh();status.textContent='Освобождаем 3D…';
+   if(!lease)return;
+   if(!closing&&!committed&&creation&&(reason==='context-lost'||reason==='pagehide-persisted')){
+    const appearance=preview?.recovery();
+    recovered=appearance?{appearance,creator:creator.snapshot()}:resume??{appearance:{recipe:initialRecipe(sex),history:[],camera:{yaw:15,focus:'body'}},creator:creator.snapshot()};
+   }
+   closing=true;refresh();status.textContent='Освобождаем 3D…';
    const result=await lease.close(reason);
    if(!result.ok&&current===s){status.textContent='Безопасный выход пока невозможен. Можно повторить выход или сохранить мир и перезагрузить страницу.';recovery.hidden=false;close.textContent='Повторить выход'}
   }
   dlg.append(style,head,stage,foot);refresh();
-  const onLost=()=>void shutdown('context-lost'),onPageHide=()=>void shutdown('pagehide');
+  const onLost=()=>void shutdown('context-lost'),onPageHide=e=>void shutdown(e.persisted?'pagehide-persisted':'pagehide');
   dlg.addEventListener('cancel',e=>{e.preventDefault();if(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа?'))void shutdown('escape')});
   try{
    lease=openStudioLease(app,{
@@ -86,7 +92,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
       app.scene.ambientLight=ambient;worldCamera.camera.enabled=oldCamera;app.autoRender=auto;app.renderNextFrame=true;
       const after=snapshot();
       last={cycle,before,after,exactRoots:parents.length===app.root.children.length&&parents.every((n,i)=>n===app.root.children[i]),exactLayers:layerIds.length===app.scene.layers.layerList.length&&layerIds.every((n,i)=>n===app.scene.layers.layerList[i]),sameCanvas:canvas.parentNode===parent&&canvas.getAttribute('style')===inline,sameDevice:app.graphicsDevice.canvas===canvas,previewRows:runtime.stats().filter(r=>String(r.id).startsWith('__studio:')).length};
-      delete reg.dataset.studioCovered;delete shell.dataset.studioPresenting;setSuspended(false);dlg.close();dlg.remove();current=null;if(creation){try{creation.closed()}catch(e){console.error('STUDIO_REGISTRY_RETURN',e)}}else doc.getElementById('cas-studio-qa-open')?.focus({preventScroll:true});
+      delete reg.dataset.studioCovered;delete shell.dataset.studioPresenting;setSuspended(false);dlg.close();dlg.remove();current=null;if(creation){try{creation.closed(recovered)}catch(e){console.error('STUDIO_REGISTRY_RETURN',e)}}else doc.getElementById('cas-studio-qa-open')?.focus({preventScroll:true});
      });
      setSuspended(true);app.autoRender=false;app.renderNextFrame=false;worldCamera.camera.enabled=false;
      shell.dataset.studioPresenting='true';reg.dataset.studioCovered='true';doc.body.append(dlg);dlg.showModal();
@@ -100,7 +106,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
     async prepare(sc){
      await runtime.whenIdle();sc.assertLive();s.pauseAnimations();
      app.scene.ambientLight=new pc.Color(.40,.41,.39);
-     preview=createStudioPreview({pc,app,runtime,scope:sc,stage,initial:initialRecipe(sex),namespace:'native-'+cycle,onState:showState,onFault:()=>void shutdown('frame-fault')});s.preview=preview;
+     preview=createStudioPreview({pc,app,runtime,scope:sc,stage,initial:resume?.appearance.recipe??initialRecipe(sex),resume:resume?.appearance??null,namespace:'native-'+cycle,onState:showState,onFault:()=>void shutdown('frame-fault')});s.preview=preview;
      await preview.initial();sc.assertLive();refresh();
     }
    });

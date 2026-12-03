@@ -103,6 +103,24 @@ try{
  await shot('character');await tap('studio-creator-next');
  await page.locator('#studio-creator-next').waitFor();await tap('studio-creator-wave');await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.reaction.last?.clip==='Mixamo_Waving'&&p.reaction.last.reason==='completed'&&!p.reaction.busy},{},{timeout:20000});await shot('review');
  const verified=(await state()).preview.appearance;
+ // Lose the real WebGL context in a completed, unsaved creator draft.
+ await page.evaluate(()=>{
+  const canvas=document.getElementById('game-canvas'),ext=canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+  if(!ext)throw Error('WEBGL_lose_context unavailable');window.__creatorLoss={ext,lost:0,restored:0};
+  canvas.addEventListener('webglcontextlost',()=>__creatorLoss.lost++,{once:true});canvas.addEventListener('webglcontextrestored',()=>__creatorLoss.restored++,{once:true});ext.loseContext();
+ });
+ await page.waitForFunction(()=>__creatorLoss.lost===1,{},{timeout:20000});
+ await page.evaluate(()=>__creatorLoss.ext.restoreContext());
+ await page.waitForFunction(()=>__creatorLoss.restored===1&&!__CASStudioQA.state().device.contextLost,{},{timeout:60000});
+ await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+ assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
+ assert.equal(await page.locator('#cas-new').textContent(),'Продолжить черновик');
+ await tap('cas-new');await ready();
+ await page.waitForFunction(()=>document.getElementById('studio-chapter-3')?.getAttribute('aria-pressed')==='true'&&!document.getElementById('studio-creator-next').disabled,{},{timeout:30000});
+ assert.deepEqual((await state()).preview.appearance,verified);
+ assert.ok(await page.locator('.studio-editor-scroll').textContent().then(t=>t.includes('Студия F3 Тест')));
+ assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);
+ console.log('STUDIO_F4D_DRAFT_RESTORE_PASS',engine,JSON.stringify({contextRestored:true,recipe:true,review:true,unsaved:true}));
  // Inject a real Storage quota exception at the actual bound-save write.
  await page.evaluate(()=>{window.__studioQuota=true});
  await tap('studio-creator-next');

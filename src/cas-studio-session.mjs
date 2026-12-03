@@ -10,8 +10,8 @@ function canonical(raw){
 }
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const start=(s,recipe,intent)=>freeze({...s,revision:s.revision+1,pending:{ticket:s.revision+1,recipe,intent},retry:null,error:null});
-export function createStudioAppearanceSession(initial){
- return start({revision:0,committed:null,history:[],pending:null,retry:null,error:null},canonical(initial),'initial');
+export function createStudioAppearanceSession(initial,history=[]){
+ return start({revision:0,committed:null,history:history.slice(-30).map(canonical),pending:null,retry:null,error:null},canonical(initial),'initial');
 }
 /** Only the current verified native receipt publishes a recipe/history entry.
  * Cancellation invalidates the ticket; the lifecycle lease must independently
