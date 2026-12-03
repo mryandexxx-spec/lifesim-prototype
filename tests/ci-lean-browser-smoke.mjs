@@ -7,6 +7,8 @@ import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 
 const seed=newHousehold('2026-11-21');
+// A distinctive saved time detects a reset to the default 08:00.
+seed.minutes=600;seed.otherSim.minutes=600;
 seed.paused=true;
 seed.otherSim.paused=true;
 seed.autonomy.enabled=false;
@@ -22,6 +24,8 @@ try{
   });
   await context.addInitScript(({key,record,tour})=>{
     if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(record));
+    // Snapshot the actual persisted checkpoint before any game code runs.
+    window.__ciSmokeBootSave=localStorage.getItem(key);
     localStorage.setItem(tour,'done');
   },{key:SAVE_KEY,record:seed,tour:UI_TOUR_STORAGE_KEY});
   const page=await context.newPage();
@@ -48,13 +52,39 @@ try{
   assert.equal(await page.locator('#pick-mira').getAttribute('aria-pressed'),'true');
   await page.locator('#pick-alex').tap();
   assert.equal(await page.locator('#pick-alex').getAttribute('aria-pressed'),'true');
-  const before=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
+  const pause=async()=>{
+    const control=page.locator('#pause-btn');
+    if(await control.getAttribute('aria-label')==='Пауза')await control.tap();
+    assert.equal(await control.getAttribute('aria-label'),'Продолжить','native manual pause');
+  };
+  // Flush the actual live state via its existing pagehide handler. A read
+  // of the preceding autosave while running is not a reload checkpoint.
+  const checkpoint=()=>page.evaluate(key=>{
+    window.dispatchEvent(new Event('pagehide'));
+    return localStorage.getItem(key);
+  },SAVE_KEY);
+  await pause();
+  const beforeBytes=await checkpoint(),before=JSON.parse(beforeBytes);
+  assert.ok(before.minutes>=seed.minutes,'initial saved time must not reset');
+  assert.equal(before.paused,true);
+  const reloadStart=performance.now();
   await page.reload({waitUntil:'domcontentloaded'});
+  assert.equal(await page.evaluate(()=>window.__ciSmokeBootSave),beforeBytes,
+    'new document must receive the exact flushed checkpoint');
   await page.locator('#loading').waitFor({state:'hidden',timeout:65000});
   assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);
-  const after=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),SAVE_KEY);
+  // Normal v1 loading deliberately resumes at 1x (loadGame/newGame).
+  // Validate monotonic progress bounded by real elapsed time and the fixed
+  // 0.30 game-minute quantum, rather than requiring time to stand still.
+  await pause();
+  const after=JSON.parse(await checkpoint()),elapsedSeconds=(performance.now()-reloadStart)/1000;
   assert.equal(after.version,1);assert.equal(after.shop.credits,before.shop.credits);
-  assert.equal(after.minutes,before.minutes);
+  assert.ok(after.minutes>=before.minutes,'saved clock must not move backward');
+  assert.ok(after.minutes<=before.minutes+elapsedSeconds*3+.301,
+    'reload must not introduce an unexplained clock jump');
+  assert.equal(after.paused,true);
+  await page.waitForTimeout(300);
+  assert.equal(JSON.parse(await checkpoint()).minutes,after.minutes,'native pause freezes the restored clock');
   assert.deepEqual(errors,[]);
   console.log('CI-LEAN R3 measured smoke',JSON.stringify({seconds:(performance.now()-started)/1000,boot:true,touch:true,hud:true,reload:true,errors}));
   mkdirSync('artifacts/ci-boot',{recursive:true});
