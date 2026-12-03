@@ -67,6 +67,9 @@ test('single-entry rebuild witness and transient occupancy stays query-local',()
  // performs only the point check; a grid rebuild touches all 16060 nodes.
  let reads=0;const pools=water.outdoors.pools;
  Object.defineProperty(water.outdoors,'pools',{get(){reads++;return pools;},enumerable:true,configurable:true});
+ // Prime the native pool index independently of the navigation grid: the first
+ // waterMap miss reads the pool array differently from a later index hit.
+ assert.equal(isWalkable(point.x,point.z,water),false);
  warm(dry);reads=0;const first=nearestWalkable(point,water);assert.ok(reads>=16060);
  const build=reads;reads=0;assert.deepEqual(nearestWalkable(point,water),first);assert.ok(reads<20);
  warm(dry);reads=0;assert.deepEqual(nearestWalkable(point,water),first);assert.equal(reads,build,'single most recent entry rebuilt after replacement');

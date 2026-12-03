@@ -105,6 +105,7 @@ jobs:
             evidence/world-walking.png
             evidence/world-motion-*.png
             evidence/world-motion-*.json
+            evidence/world-motion-r4-*.webm
             evidence/*-seated.png
             evidence/*-contact.json
             evidence/a5f2-seat.json
