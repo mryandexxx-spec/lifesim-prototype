@@ -230,10 +230,12 @@ export function findPath(from,to,layout=null,canTraverse=null){
 const topologyGrids=new WeakMap();
 const DSTEP=.22;
 function dynamicGrid(layout){
-  const construction=layout.construction,revision=[construction.revision||0,
-    furnitureData(layout)?.revision||0,layout.outdoors?.revision||0].join(':');
+  const construction=layout.construction,furniture=furnitureData(layout),outdoors=layout.outdoors;
+  const revision=[construction.revision||0,furniture?.revision||0,outdoors?.revision||0].join(':');
   const prior=topologyGrids.get(construction);
-  if(prior?.revision===revision)return prior.grid;
+  // Undo/reload can replace a component with different geometry at the same revision.
+  // Keep only the last grid for this construction, and never cache live occupancy.
+  if(prior?.revision===revision&&prior.furniture===furniture&&prior.outdoors===outdoors)return prior.grid;
   const nx=Math.floor((BUILD_LOT.maxX-BUILD_LOT.minX)/DSTEP)+1;
   const nz=Math.floor((BUILD_LOT.maxZ-BUILD_LOT.minZ)/DSTEP)+1;
   const point=index=>({x:BUILD_LOT.minX+(index%nx)*DSTEP,
@@ -243,7 +245,7 @@ function dynamicGrid(layout){
     const p=point(k);walk[k]=isWalkable(p.x,p.z,layout)?1:0;
   }
   const grid={nx,nz,walk,point};
-  topologyGrids.set(construction,{revision,grid});
+  topologyGrids.set(construction,{revision,furniture,outdoors,grid});
   return grid;
 }
 function dynamicNearest(p,g,connect=null){
