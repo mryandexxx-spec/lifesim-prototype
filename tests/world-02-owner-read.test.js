@@ -129,7 +129,7 @@ test('native waiting-library scale 0/50/200 with former archive: bounded row pro
     t=performance.now();const v=ok(readLocalOwners(c)).view;durations.push(performance.now()-t);
     assert.equal(v.people.filter(p=>p.status==='unassigned').length,n);assert.equal(v.people.length,d.ids.length);
     assert.equal(v.localIds.length,residentIdsForSimulation(r).length);
-    assert.ok(v.people.every(p=>Object.keys(p).length===9));
+    for(const p of v.people)assert.deepEqual(Object.keys(p).sort(),['id','displayName','status','source','familyId','dwellingId','mappedHouseholdId','lotId','localSimulation','presence'].sort());
    }
    assert.equal(snapshot(r),before);assert.deepEqual(b.counters(),counts);check(r,c);
    const p95=x=>[...x].sort((a,b)=>a-b)[Math.floor(x.length*.95)];
@@ -137,4 +137,17 @@ test('native waiting-library scale 0/50/200 with former archive: bounded row pro
     nativeP95Ms:p95(native),projectionP95Ms:p95(durations),snapshotBytes:Buffer.byteLength(bytes(ok(readLocalOwners(c)).view))}));
   }
  }
+});
+
+test('native deleted former identity and graph-only references never gain a local owner',()=>{
+ const f=fixture(4),b=bound(f),id=f.ids[0];move(b.session,id);
+ ok(b.session.profile({type:'delete-former',id,confirmed:true}));
+ const root=b.session.root,before=b.stored(),counts=b.counters(),view=check(root);
+ const former=view.people.find(p=>p.id===id);assert.equal(former.status,'deleted');
+ assert.equal(former.mappedHouseholdId,null);assert.equal(former.lotId,null);assert.equal(former.localSimulation,false);
+ assert.equal(b.stored(),before);assert.deepEqual(b.counters(),counts);
+ const v=fixture(2,0).root;v.socialGraph.persons.push('historical_person');
+ const history=check(v);
+ assert.ok(history.referenceOnlyIds.includes('historical_person'));
+ assert.equal(history.people.some(p=>p.id==='historical_person'),false);
 });
