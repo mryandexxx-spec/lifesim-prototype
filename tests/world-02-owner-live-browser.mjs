@@ -178,7 +178,9 @@ try{
   let ids=['alex','mira',...small.ids];
   for(const id of ['alex','mira',small.ids[1]]){
    await tap(p,'#view-toggle');await tap(p,'#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
+   await tap(p,'.r91-registry-filters summary');
    await p.locator('#cas-registry-filter').selectOption('resident');
+   await tap(p,'#cas-profile-'+id);
    await tap(p,'#cas-evict-'+id,true);ids=ids.filter(x=>x!==id);const v=await ready(p,ids,'integrated-native');
    assert.equal(v.people.find(x=>x.id===id).status,'unhoused');assert.equal(v.people.find(x=>x.id===id).lotId,null);
    await plan(p,ids[0],ids.at(-1));await bench(p,'bound '+ids.length+' active',16);
