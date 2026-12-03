@@ -77,8 +77,23 @@ try{
     assert.equal(first.preview.rows.length,1);assert.equal(first.preview.rows[0].bones,104);assert.equal(first.preview.rows[0].fallback,false);
     assert.deepEqual(first.world,before.world);assert.equal(first.live.camera.enabled,false);
     assert.ok(await page.evaluate(()=>__studioCanvasOriginal===document.getElementById('game-canvas')&&__studioParentOriginal===__studioCanvasOriginal.parentNode&&document.querySelectorAll('canvas#game-canvas').length===1&&!document.querySelector('#cas-studio-native iframe')));
-    const joints=await page.evaluate(()=>__CASStudioQA.joints());await page.waitForTimeout(400);const next=await page.evaluate(()=>__CASStudioQA.joints());
-    assert.ok(Object.keys(joints).filter(k=>!/root|pelvis|hips/i.test(k)&&next[k]&&joints[k].some((v,i)=>Math.abs(v-next[k][i])>.001)).length>=2);
+    // Real rendered-frame witness. Software Chromium produced only 3–4
+    // total studio frames at the former 400ms deadline. Wait for actual
+    // progress rather than interpreting two potentially identical samples.
+    // No synthetic stepping, reduced threshold or retry of failed assertions.
+    const motion=await page.evaluate(async()=>{
+     const sample=()=>{const q=__CASStudioQA.state().preview;return {frame:q.lastRender?.frame??0,trace:__CASStudioQA.trace(),joints:__CASStudioQA.joints()}};
+     const first=sample(),samples=[first];let previous=first.frame;
+     const deadline=performance.now()+20000;
+     while(samples.length<7&&performance.now()<deadline){
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const next=sample();if(next.frame>previous){samples.push(next);previous=next.frame}
+     }
+     const changed=Object.keys(first.joints).filter(k=>!/root|pelvis|hips/i.test(k)&&samples.slice(1).some(n=>n.joints[k]?.some((v,i)=>Math.abs(v-first.joints[k][i])>.001)));
+     return {frames:samples.map(n=>n.frame),times:samples.map(n=>n.trace?.time??null),modes:samples.map(n=>n.trace?.mode??null),changed};
+    });
+    row.motion??=[];row.motion.push(motion);
+    assert.ok(motion.frames.length>=7&&motion.times.every(Number.isFinite)&&Math.max(...motion.times)-Math.min(...motion.times)>.1&&motion.changed.length>=2,JSON.stringify(motion));
     const full=await shot(cycle+'-full',true);
     assert.ok(first.preview.lastRender.box[0]>=-2&&first.preview.lastRender.box[2]<=full.rect.width+2,JSON.stringify(first.preview.lastRender));
     assert.equal((await page.evaluate(()=>__CASStudioQA.trace())).mode,'Toyxyz_Idle_relaxed');
