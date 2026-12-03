@@ -107,7 +107,7 @@ export function sharedRegistryPortraitCache(win){
  let cache=registryPortraitCaches.get(win);if(!cache){cache=portraitCache(win);registryPortraitCaches.set(win,cache);}return cache;
 }
 const neutral=sex=>({sex,axes:[0,0,0],outfitId:sex+'_casualsuit02'});
-export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null,readProfile=null,portraitOwner=null,captureActivePortrait=null,r91Registry=false,onSelectResident=null,registryPortraitFallback=null}){
+export function mountCharacterCreation({document:doc,trigger,returnFocus,directory,mayOpen,beforeOpen,onCreate,onAdmit=null,canAdmit=()=>false,onDelete=null,population=null,onResidence=null,onDeleteFormer=null,readProfile=null,portraitOwner=null,captureActivePortrait=null,r91Registry=false,onSelectResident=null,registryPortraitFallback=null,onStudioPreview=null}){
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const dialog=el('dialog');dialog.id='cas-create-dialog';dialog.setAttribute('aria-labelledby','cas-create-title');
  const style=el('style');style.textContent=CSS;
@@ -387,6 +387,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   }
   search.addEventListener('input',()=>{page=0;draw()});for(const control of [filter,family,group])control.addEventListener('change',()=>{page=0;draw()});draw();
   actions.append(button('+ Создать персонажа','cas-new',reset,true));
+  if(onStudioPreview)actions.append(button('Проверка 3D-студии','cas-studio-qa-open',()=>{if(!busy&&mayOpen())onStudioPreview()}));
   if(compactRegistry())stage.scrollTop=registryView.scroll??0;
  }
  function render(){
@@ -405,7 +406,8 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
     if(onDelete){const remove=button('Удалить','cas-delete-'+p.id,()=>{if(busy||!doc.defaultView.confirm('Удалить персонажа '+p.identity.firstName+' из библиотеки? Действие необратимо.'))return;busy=true;let result;try{result=onDelete(p.id)}catch{result={ok:false}}busy=false;if(result?.ok){set('library');message('Персонаж удалён.')}else message('Удаление не выполнено. Сохранение не изменено.');});row.append(remove)}
     stage.append(row)}
    if(!profiles.length)stage.append(el('p','Пока нет созданных персонажей.','cas-note'));
-   actions.append(button('+ Создать персонажа','cas-new',reset,true));return
+   actions.append(button('+ Создать персонажа','cas-new',reset,true));
+  if(onStudioPreview)actions.append(button('Проверка 3D-студии','cas-studio-qa-open',()=>{if(!busy&&mayOpen())onStudioPreview()}));return
   }
   if(step==='profile'){
    const p=readProfile?.(profileId);

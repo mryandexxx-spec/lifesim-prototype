@@ -1,0 +1,122 @@
+/** Same-document owned preview on one borrowed game app/runtime. */
+import {makeDressingRoom} from './cas-studio-room.mjs';
+import {createStudioNativeScope} from './cas-studio-native-scope.mjs';
+import {createStudioAppearanceSession,studioAppearanceReduce as reduce} from './cas-studio-session.mjs';
+import {A5_MOTION_CLIPS} from './a5-world-motion-policy.mjs';
+import {a5MixamoStandingReceipt} from './a5-mixamo-standing.mjs';
+const components=n=>[...n.findComponents('render'),...n.findComponents('model')];
+function modelBounds(node){
+ const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];let count=0;
+ for(const c of components(node))for(const mi of c.meshInstances||[]){
+  if(!mi.skinInstance)continue;const lo=mi.aabb.getMin(),hi=mi.aabb.getMax(),a=[lo.x,lo.y,lo.z],b=[hi.x,hi.y,hi.z];
+  if(![...a,...b].every(Number.isFinite))continue;
+  for(let i=0;i<3;i++){min[i]=Math.min(min[i],a[i]);max[i]=Math.max(max[i],b[i])}count++;
+ }
+ const h=max[1]-min[1];return count&&h>.8&&h<3?{min,max,h}:null;
+}
+const corners=b=>{const out=[];for(const x of [b.min[0],b.max[0]])for(const y of [b.min[1],b.max[1]])for(const z of [b.min[2],b.max[2]])out.push([x,y,z]);return out};
+const pose={x:0,y:0,z:0,yaw:0},actor={action:null};
+export function createStudioPreview({pc,app,runtime,scope,stage,initial,namespace,onState=()=>{},onFault=()=>{}}){
+ let state=createStudioAppearanceSession(initial),active=null,candidate=null,disposed=false,room=null,layer,root,camera,backdrop;
+ let yaw=15,focus='body',viewKey='',rendered=0,lastRender=null,contactBones=null,reaction=null,lastReaction=null;
+ const doc=stage.ownerDocument,canvas=app.graphicsDevice.canvas,composition=app.scene.layers;
+ const reduced=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const native=createStudioNativeScope(runtime,{namespace,drain:()=>runtime.whenIdle()});
+ scope.own('studio-layer',()=>{if(layer)composition.remove(layer)});
+ scope.own('room-materials',()=>room?.release());
+ scope.own('studio-root',()=>root?.destroy());
+ scope.own('native-rows',()=>native.dispose());
+ layer=new pc.Layer({name:'CAS Studio '+namespace});composition.push(layer);
+ root=new pc.Entity('CAS Studio '+namespace,app);app.root.addChild(root);
+ backdrop=new pc.Entity('Portrait backdrop',app);root.addChild(backdrop);
+ room=makeDressingRoom(pc,app,root,backdrop);
+ function assignLayer(node){for(const c of components(node))c.layers=[layer.id]}
+ assignLayer(root);
+ camera=new pc.Entity('Studio camera',app);
+ camera.addComponent('camera',{layers:[layer.id],clearColor:new pc.Color(.82,.85,.82),fov:36,nearClip:.03,farClip:25,aspectRatioMode:pc.ASPECT_MANUAL});root.addChild(camera);
+ function light(name,color,intensity,euler,shadow=false){
+  const e=new pc.Entity(name,app);root.addChild(e);
+  e.addComponent('light',{type:'directional',layers:[layer.id],color:new pc.Color(...color),intensity,castShadows:shadow,shadowType:pc.SHADOW_PCF5_32F,shadowResolution:1024,shadowDistance:8,shadowBias:.035,normalOffsetBias:.018});e.setEulerAngles(...euler);
+ }
+ light('Soft overhead daylight',[1,.97,.93],1.12,[32,-35,0],true);light('Broad neutral fill',[.95,.98,1],.54,[65,46,0]);light('Gentle rim',[1,.98,.93],.44,[55,155,0]);
+ function headTarget(b){
+  const p=active&&runtime.headPosition(active.handle.id)?.position;
+  return p&&[p.x,p.y,p.z].every(Number.isFinite)?[p.x,p.y+.045,p.z]:[(b.min[0]+b.max[0])/2,b.min[1]+b.h*.85,(b.min[2]+b.max[2])/2];
+ }
+ function frameCamera(){
+  const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();
+  if(!s.width||!s.height||!c.width||!c.height)return;
+  const x=(s.left-c.left)/c.width,y=(c.bottom-s.bottom)/c.height,w=s.width/c.width,h=s.height/c.height;
+  if(x<-.002||y<-.002||x+w>1.002||y+h>1.002)throw Error('Studio stage outside game canvas');
+  camera.camera.rect=new pc.Vec4(Math.max(0,x),Math.max(0,y),Math.min(w,1),Math.min(h,1));
+  const aspect=s.width/s.height;camera.camera.aspectRatio=aspect;
+  const b=active?.bounds??{min:[-.4,0,-.2],max:[.4,1.8,.2],h:1.8};
+  const a=yaw*Math.PI/180,sn=Math.sin(a),cs=Math.cos(a),tan=Math.tan(camera.camera.fov*Math.PI/360);
+  let target=[(b.min[0]+b.max[0])/2,b.min[1]+b.h*.51,(b.min[2]+b.max[2])/2],distance;
+  if(focus==='face'){target=headTarget(b);distance=Math.max(b.h*.18/tan,b.h*.14/(tan*aspect))+.16}
+  else distance=Math.max(...corners(b).map(([x,y,z])=>{const dx=x-target[0],dy=y-target[1],dz=z-target[2];return sn*dx+cs*dz+Math.max(Math.abs(dy)/(tan*.91),Math.abs(cs*dx-sn*dz)/(tan*aspect*.91))}))+.025;
+  camera.setPosition(target[0]+sn*distance,target[1],target[2]+cs*distance);camera.lookAt(...target);backdrop.setEulerAngles(0,yaw,0);
+  app.renderNextFrame=true;viewKey=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');
+ }
+ function resize(){const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();const key=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');if(key!==viewKey)frameCamera()}
+ function receipt(){return {ready:!!active&&!state.pending,appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),reaction,lastReaction,deviceAlive:!app.graphicsDevice.gl?.isContextLost?.(),layerId:layer.id}}
+ function notify(){onState(receipt())}
+ function updateRig(r,dt,paused,gesture=null){native.update(r.handle,pose,actor,r.recipe,paused||doc.hidden||reduced,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle,...(gesture?{gesture}:{})},null)}
+ function contacts(){
+  if(!active)return;
+  if(!contactBones){const found=new Map();for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[])if(b)found.set(b.name,b);contactBones=['foot.L','foot.R'].map(n=>found.get(n));if(contactBones.some(b=>!b)){contactBones=null;return}}
+  room.placeContacts(contactBones.map(b=>b.getPosition()));
+ }
+ function frame(dt){
+  if(disposed||scope.signal.aborted)return;
+  try{resize();if(active){
+   if(reaction){const t=runtime.locomotionTrace(active.handle.id);if(t?.mode===reaction.clip&&t.time>=reaction.duration-.015){lastReaction={clip:reaction.clip,completed:true,time:t.time};reaction=null}}
+   updateRig(active,dt,!!candidate,reaction?.clip);contacts();
+  }}catch(e){onFault(e)}
+ }
+ function postrender(){
+  if(disposed||scope.signal.aborted)return;rendered++;if(!active)return;
+  const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();
+  const project=v=>{const p=camera.camera.worldToScreen(new pc.Vec3(...v),undefined,c.width,c.height);return [p.x+c.left-s.left,p.y+c.top-s.top]};
+  const pts=corners(active.bounds).map(project);
+  lastRender={frame:rendered,focus,yaw,stage:[s.width,s.height],buffer:[canvas.width,canvas.height],box:[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))],head:project(headTarget(active.bounds))};
+ }
+ function stop(){disposed=true;app.off('update',frame);app.off('postrender',postrender)}
+ const abort=()=>stop();scope.signal.addEventListener('abort',abort,{once:true});
+ scope.own('studio-callbacks',()=>{stop();scope.signal.removeEventListener('abort',abort)});
+ app.on('update',frame);app.on('postrender',postrender);frameCamera();
+ async function retire(r){if(!r)return;await native.retire(r.handle);r.node.destroy()}
+ async function applyPending(signalScope){
+  const p=state.pending;if(!p)return false;reaction=null;lastReaction=null;
+  const node=new pc.Entity('Studio candidate '+p.ticket,app);root.addChild(node);node.enabled=false;
+  for(const name of ['body','head','legs'])node.addChild(new pc.Entity('Studio fallback '+name,app));
+  const r={node,handle:native.create(node),recipe:p.recipe};candidate=r;
+  app.autoRender=false;app.renderNextFrame=true;notify();
+  try{
+   updateRig(r,0,true);await runtime.whenIdle();signalScope.assertLive();
+   if(state.pending?.ticket!==p.ticket)throw Error('Stale studio request');
+   const built=native.stats().find(v=>v.id===r.handle.id);
+   if(built?.status!=='ready'||built.bones!==104)throw Error(built?.error||'Native studio build failed');
+   assignLayer(node);node.enabled=true;updateRig(r,0,true);
+   const v=native.stats().find(v=>v.id===r.handle.id),b=modelBounds(node);
+   if(!b)throw Error('Native studio bounds unavailable');
+   const committed=reduce(state,{type:'verify',ticket:p.ticket,receipt:{ready:v?.status==='ready',visible:v?.visible,bones:v?.bones,fallback:v?.fallback,recipe:v?.recipe}});
+   if(committed===state)throw Error('Stale studio verification');
+   const old=active;active=r;r.bounds=b;state=committed;candidate=null;contactBones=null;
+   if(old){old.node.enabled=false;await retire(old)}
+   signalScope.assertLive();frameCamera();contacts();app.autoRender=true;app.renderNextFrame=true;notify();return true;
+  }catch(e){
+   if(signalScope.signal.aborted||active===r)throw e;
+   await retire(r);candidate=null;state=reduce(state,{type:'fail',ticket:p.ticket,reason:String(e.message||e)});
+   app.autoRender=!!active;app.renderNextFrame=true;notify();return false;
+  }
+ }
+ return Object.freeze({initial:()=>applyPending(scope),
+  request:(recipe,s)=>{state=reduce(state,{type:'request',recipe});return applyPending(s)},
+  undo:s=>{state=reduce(state,{type:'undo'});return applyPending(s)},retry:s=>{state=reduce(state,{type:'retry'});return applyPending(s)},
+  view(next){reaction=null;if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
+  wave(){if(reduced||doc.hidden||!active||candidate||reaction)return false;const r=a5MixamoStandingReceipt(active.recipe.base.sex,'Mixamo_Waving');if(!r)return false;reaction={clip:'Mixamo_Waving',duration:(r.frames-1)/30};return true},
+  receipt,joints(){const out={};if(active)for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){const q=b.getLocalRotation();out[b.name]=[q.x,q.y,q.z,q.w]}return out},
+  trace:()=>active?runtime.locomotionTrace(active.handle.id):null
+ });
+}

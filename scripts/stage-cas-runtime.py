@@ -209,6 +209,8 @@ def phase_runtime(stage):
   if(edge?.normalizedSpeed){const duration=a.model.anim.baseLayer.activeStateDuration;a.model.anim.speed=edge.speed*duration;}
 """)
  runtime=replace_exact(runtime,"walkQualified:!!a.walkQualified,", "locomotion:a.locomotionFrame??null,walkQualified:!!a.walkQualified,")
+ # Observe the existing serialized build queue, not a second runtime.
+ runtime=replace_exact(runtime,"  remove,carryAnchor,\n","  remove,carryAnchor,\n  whenIdle(){return queue;},\n")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):

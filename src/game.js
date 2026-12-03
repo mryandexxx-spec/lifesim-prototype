@@ -42,7 +42,8 @@ import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3';
+import {createNativeStudioHost} from './cas-studio-host.mjs';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-studio1';
 import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait3';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
@@ -3325,6 +3326,8 @@ setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
 
 // Graphics setup. WebGL2 is preferred for predictability on mobile Safari.
 function boot() {
+  let studioSuspended=false,studioHost=null;
+  const studioQA=mobDiagnostic&&new URLSearchParams(location.search).get('cas-studio')==='qa';
   const app = new pc.Application(canvas, { graphicsDeviceOptions: { alpha: false, antialias: true, preserveDrawingBuffer: false } });
   app.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   loadingProgress.finish('engine');
@@ -3373,6 +3376,7 @@ function boot() {
     furniture:game.world.furniture?.instances?.length||0
   });
   const refreshViewportPanel=()=>{
+    if(studioSuspended)return;
     const snapshot=viewportSnapshot(),status=snapshot.status;
     const bad=['webgl-lost','update-stall','render-stall'].includes(status);
     if(bad&&viewportIssue!==status){viewportIssue=status;viewportDismissed=null;
@@ -3428,6 +3432,7 @@ function boot() {
     viewportHealth.restoreContext(performance.now());refreshViewportPanel();
   },false);
   app.on('postrender',()=>{
+    if(studioSuspended)return;
     const now=performance.now();viewportHealth.markRender(now);
     const f=sleepPerfFrame;sleepPerfFrame=null;
     if(f&&Number.isFinite(f.end)&&!document.hidden){
@@ -5166,7 +5171,7 @@ function boot() {
     const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))){
       a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e-mixamo-locomotion4').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),sleepQuilt(id){const c=casCareFrames.get(id);return c?.kind==='bed'?{targetId:c.targetId,...meshyFurniture.casBedCoverStatus(decorNodes.get(c.targetId),c.slot)}:null;},bedQuilt:(id,slot)=>meshyFurniture.casBedCoverStatus(decorNodes.get(id),slot),bedBeddingFit:id=>meshyFurniture.bedBeddingFitStatus(decorNodes.get(id)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7,pitch=32){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance,pitch].every(Number.isFinite)||distance<=0||pitch<6||pitch>85)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
+      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e-mixamo-locomotion4-studio1').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),sleepQuilt(id){const c=casCareFrames.get(id);return c?.kind==='bed'?{targetId:c.targetId,...meshyFurniture.casBedCoverStatus(decorNodes.get(c.targetId),c.slot)}:null;},bedQuilt:(id,slot)=>meshyFurniture.casBedCoverStatus(decorNodes.get(id),slot),bedBeddingFit:id=>meshyFurniture.bedBeddingFitStatus(decorNodes.get(id)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7,pitch=32){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance,pitch].every(Number.isFinite)||distance<=0||pitch<6||pitch>85)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
     }
     const ids=residentCasSceneIds(game),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -5264,6 +5269,7 @@ function boot() {
     if(casFrameInputs)moodFrames.set(id,{head:{x:p.x,y:p.y,z:p.z},screen:{x:projected.x,y:projected.y},crown:{x:crown.x,y:crown.y},point:pos,hidden:tag.hidden,viewport:{width:canvas.clientWidth,height:canvas.clientHeight},camera:{yaw:view.yaw,distance:view.distance},viewZ:camera.camera.viewMatrix.transformPoint(centre).z,reason:pos?null:'clipped'});
   }
   app.on('prerender',()=>{
+    if(studioSuspended)return;
     const active=activeHudResident(),rig=reactionRigs[active],mesh=active==='alex'?meshyAlex:meshyMira;
     const blocked=buildMode||furnishMode||outdoorMode;
     if(!sceneActor(active)||!rig||blocked||showerStates[active]?.active||toiletStates[active]?.active||
@@ -6177,6 +6183,7 @@ function boot() {
     return !!actor&&actor.action?.id!=='swim'&&!casCareFrames.has(id)&&!sleepZzzVisible(actor)&&!!casFigures.get(id)?.enabled&&!!actual?.visible&&!!actual.position;
   }
   async function captureWorldPortrait(id,{explicit=false}={}){
+    if(studioSuspended)return null;
     const actor=getActor(game,id),node=casFigures.get(id),actual=a5World?.headPosition(id),yaw=a5World?.facingYaw(id);
     if(!actor||residentAwayAtWork(game,id)||casCareFrames.has(id)||sleepZzzVisible(actor)||actor.action?.id==='swim'||!node?.enabled||!actual?.visible||!actual.position||!Number.isFinite(yaw)||(!explicit&&!portraitEligible(id)))return null;
     const row=a5World.stats().find(r=>r.id===id);
@@ -6192,6 +6199,18 @@ function boot() {
     eligible:portraitEligible,capture:id=>captureWorldPortrait(id),retryMs:2000,
     onReady:()=>{if(r91Hud)updateCareerHud();}
   });
+  if(studioQA){
+    let worldFrames=0,worldUpdates=0;
+    app.on('postrender',()=>{if(!studioSuspended)worldFrames++});
+    app.on('update',()=>{if(!studioSuspended)worldUpdates++});
+    studioHost=createNativeStudioHost({pc,app,canvas,worldCamera:camera,document,
+      mayOpen:()=>Boolean(casCreation?.isOpen())&&canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&!restoreReloadPending,
+      readRuntime:()=>a5World,
+      setSuspended:value=>{studioSuspended=value;cameraGesture.clear();residentDoubleTap.clear();if(value){musicAudio.update(null);sleepPerf.discontinuity();sleepPerfFrame=null;}else viewportHealth.resume(performance.now());},
+      recover:()=>{if(!save(true))return false;restoreReloadPending=true;location.reload();return true},
+      readWorld:()=>({root:JSON.stringify(game),minutes:game.minutes,paused:game.paused,selected:activeHudResident()})});
+    window.__CASStudioQA=Object.freeze({state:studioHost.state,joints:studioHost.joints,trace:studioHost.trace,counts:()=>({worldFrames,worldUpdates})});
+  }
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
     trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent=mobR4QA||!legacyDiagnostic?'Персонажи':'Семья · Персонажи';
@@ -6235,6 +6254,7 @@ function boot() {
     },true);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),r91Registry:r91Candidate,
+      onStudioPreview:studioHost?()=>{if(!studioHost.open(new URLSearchParams(location.search).get('studio-sex')==='male'?'male':'female'))toast('3D-студия пока недоступна. Дождитесь загрузки жителей.');}:null,
       onSelectResident:r91Candidate?id=>chooseHudResident(id,{focus:false}):null,
       registryPortraitFallback:r91Candidate?id=>r91Hud?.originalPortrait(id):null,
       directory:()=>characterDirectory(game),
@@ -6242,6 +6262,7 @@ function boot() {
       readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,
       portraitOwner:mobR4QA?id=>residentVisualOwner(game,id)??(game.characterLibrary?.profilesById?.[id]?.appearance?{kind:'cas',appearance:game.characterLibrary.profilesById[id].appearance}:null):null,
       captureActivePortrait:mobR4QA?id=>{
+        if(studioSuspended)return null;
         if(!HOUSEHOLD_IDS.includes(id))return captureWorldPortrait(id,{explicit:true});
         if(!activeResidentActor(game,id)||residentAwayAtWork(game,id)||casCareFrames.get(id)?.private)return null;
         const legacy=id==='alex'||id==='mira',node=legacy?(id==='alex'?avatar:miraAvatar):casFigures.get(id);
@@ -9483,6 +9504,7 @@ function boot() {
   },true);
 
   canvas.addEventListener('pointerdown',event=>{
+    if(studioSuspended)return;
     cameraFocus=null;
     viewportHealth.markInput(performance.now());
     if(event.pointerType==='mouse'&&event.button!==0)return;
@@ -9600,6 +9622,7 @@ function boot() {
     event.stopImmediatePropagation?.();
   },true);
   window.addEventListener('pointermove',event=>{
+    if(studioSuspended)return;
     if(furnishMode&&editDrag?.pointerId===event.pointerId){
       if(event.cancelable)event.preventDefault();
       moveEditorDrag(event);return;
@@ -9871,6 +9894,7 @@ function boot() {
     tapCueTimeout=setTimeout(()=>{cue.hidden=true;},450);
   };
   const endPointer=event=>{
+    if(studioSuspended)return;
     viewportHealth.markInput(performance.now());
     if(outdoorMode){
       if(outdoorDrag?.pointerId===event.pointerId){
@@ -10030,6 +10054,7 @@ function boot() {
   window.addEventListener('blur',()=>parcelGesture.clear());
   document.addEventListener('visibilitychange',()=>{if(document.hidden)parcelGesture.clear();});
   canvas.addEventListener('wheel',event=>{
+    if(studioSuspended)return;
     cameraFocus=null;event.preventDefault();
     setView(wheelCamera(view,event.deltaY));
   },{passive:false});
@@ -10040,6 +10065,7 @@ function boot() {
   const approachAngle=(a,b,rate,dt)=>a+((((b-a+540)%360)+360)%360-180)*(1-Math.exp(-rate*dt));
   let vegetationTimer=0;
   app.on('update',dt=>{
+    if(studioSuspended)return;
     const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
     const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
     sleepPerfFrame=perf;
