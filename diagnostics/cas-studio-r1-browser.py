@@ -1,20 +1,40 @@
-import asyncio,json,math,pathlib,subprocess
+import asyncio,json,math,pathlib,subprocess,io,time
 from PIL import Image,ImageChops,ImageStat
 from playwright.async_api import async_playwright
 ROOT=pathlib.Path('artifacts/cas-studio');ROOT.mkdir(parents=True,exist_ok=True)
 URL='http://127.0.0.1:8765/cas-studio-r1.html'
 async def rendered(page,focus=None,yaw=None):
- before=await page.evaluate("()=>studioEvidence.state().renderedView?.frame||0")
- await page.wait_for_function("""(x)=>{const s=studioEvidence.state(),v=s.renderedView;return s.ready&&v&&v.frame>=x.before+2&&v.revision===s.viewRevision&&(x.focus===null||v.focus===x.focus)&&(x.yaw===null||v.yaw===x.yaw)}""",arg={'before':before,'focus':focus,'yaw':yaw},timeout=10000)
- return (await page.evaluate("()=>studioEvidence.state().renderedView"))
+ # Use the same plain receipt for every check, avoiding nullable argument
+ # serialization and a separate evaluate() that could observe a later view.
+ async def receipt():
+  return await page.evaluate("()=>{const s=studioEvidence.state();return {ready:s.ready,failed:s.failed,revision:s.viewRevision,view:s.renderedView}}")
+ initial=await receipt()
+ before=(initial['view'] or {}).get('frame',0)
+ deadline=time.monotonic()+10
+ while time.monotonic()<deadline:
+  state=await receipt();v=state['view']
+  if state['failed']:raise AssertionError(('render failed',state))
+  if (state['ready'] and v and v['frame']>=before+2 and v['revision']==state['revision']
+      and (focus is None or v['focus']==focus) and (yaw is None or v['yaw']==yaw)):
+   print('STUDIO_RENDERED',json.dumps({'before':before,'expectedFocus':focus,'expectedYaw':yaw,'receipt':v}),flush=True)
+   return v
+  await asyncio.sleep(.075)
+ raise AssertionError(('render receipt timeout',before,focus,yaw,state))
 def body_fits(v):
  w,h=v['viewport'];l,t,r,b=v['box']
  assert all(math.isfinite(x) for x in v['box']) and l>=-2 and t>=-2 and r<=w+2 and b<=h+2,('body frame',v)
  assert b-t>=h*.54,('small body',v)
-def pixel_delta(a,b,w,h):
- # Compare only the central model area; button state and chrome cannot pass.
+async def capture(page,name):
+ # Keep full UX evidence, then separately capture the actual canvas region.
+ # Do not use page-relative coordinates for a canvas-relative crop.
+ await page.screenshot(path=str(ROOT/name))
+ return await page.locator('#portrait').screenshot()
+def pixel_delta(a,b):
+ x=Image.open(io.BytesIO(a)).convert('RGB');y=Image.open(io.BytesIO(b)).convert('RGB')
+ assert x.size==y.size,('canvas changed size',x.size,y.size)
+ w,h=x.size
  crop=(int(w*.22),int(h*.12),int(w*.76),int(h*.92))
- d=ImageChops.difference(Image.open(a).convert('RGB').crop(crop),Image.open(b).convert('RGB').crop(crop))
+ d=ImageChops.difference(x.crop(crop),y.crop(crop))
  return sum(ImageStat.Stat(d).mean)/3
 async def main():
  async with async_playwright() as p:
@@ -34,21 +54,22 @@ async def main():
     assert len(first['hostSlots'])==3 and all(not x['enabled'] and not x['render'] for x in first['hostSlots']),first['hostSlots']
     assert first['bones']==104 and first['bounds'] and first['rows'][0]['visible'] and not first['rows'][0]['fallback'],first
     body=await rendered(page,'body');body_fits(body)
-    await page.screenshot(path=str(ROOT/(sex+'-full.png')))
+    body_pixels=await capture(page,sex+'-full.png')
     samples=[]
     for i in range(8):
      samples.append(await page.evaluate("()=>studioEvidence.joints()"));await page.wait_for_timeout(200)
     changed=[k for k in samples[0] if all(k in s for s in samples) and any(sum((a-b)**2 for a,b in zip(samples[0][k],s[k]))>1e-7 for s in samples[1:]) and not any(x in k.lower() for x in ('root','hips','pelvis'))]
     assert len(changed)>=2,('native idle motion',changed,len(samples[0]))
     await page.locator('#zoom').tap();face=await rendered(page,'face')
-    await page.screenshot(path=str(ROOT/(sex+'-face.png')))
+    face_pixels=await capture(page,sex+'-face.png')
     assert face['box'][3]-face['box'][1]>1.45*(body['box'][3]-body['box'][1]),('face camera did not zoom',face,body)
     assert abs(face['head'][1]-face['viewport'][1]/2)<face['viewport'][1]*.2,('head off centre',face)
     await page.locator('#zoom').tap();await page.locator('#back').tap();back=await rendered(page,'body',180);body_fits(back)
-    await page.screenshot(path=str(ROOT/(sex+'-back.png')))
+    back_pixels=await capture(page,sex+'-back.png')
     assert back['position'][2]<0<body['position'][2],('camera not rotated',body,back)
-    deltaFace=pixel_delta(ROOT/(sex+'-full.png'),ROOT/(sex+'-face.png'),w,body['viewport'][1])
-    deltaBack=pixel_delta(ROOT/(sex+'-full.png'),ROOT/(sex+'-back.png'),w,body['viewport'][1])
+    deltaFace=pixel_delta(body_pixels,face_pixels)
+    deltaBack=pixel_delta(body_pixels,back_pixels)
+    print('STUDIO_PIXEL_DELTA',sex,deltaFace,deltaBack,flush=True)
     assert deltaFace>5 and deltaBack>2,('stale or identical rendered screenshots',deltaFace,deltaBack)
     await page.locator('#front').tap();await rendered(page,'body',0)
     geom=await page.evaluate("""()=>({scroll:document.documentElement.scrollHeight,viewport:innerHeight,width:document.documentElement.scrollWidth,w:innerWidth,stage:document.querySelector('#stage').getBoundingClientRect().height,buttons:[...document.querySelectorAll('header button,#chapters button,#next,.camera-controls button')].map(e=>[e.id||e.textContent,e.getBoundingClientRect().width,e.getBoundingClientRect().height,e.getBoundingClientRect().bottom])})""")
@@ -79,7 +100,11 @@ async def main():
     results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack},'cleanup':cleanup})
     print('STUDIO_PASS',sex,first['readyMs'],len(changed),flush=True)
    except Exception:
-    print('STUDIO_FAILURE',sex,errors,http,await page.evaluate("()=>window.studioEvidence?.state()"),flush=True)
+    state=await page.evaluate("()=>window.studioEvidence?.state()")
+    if state:
+     state.pop('frames',None)
+     for row in state.get('rows',[]):row.pop('pose',None)
+    print('STUDIO_FAILURE',sex,errors,http,state,flush=True)
     await page.screenshot(path=str(ROOT/(sex+'-failure.png')));raise
    finally:await ctx.close()
   await browser.close()
