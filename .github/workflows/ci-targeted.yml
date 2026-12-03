@@ -11,7 +11,7 @@ concurrency:
 jobs:
   ux3-r91-candidate:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -1451,6 +1451,8 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Restore exact furniture release before affected Node tests
+        run: python3 scripts/stage-furniture-a2.py
       - name: Prevent automatic historical workflow fan-out
         run: node scripts/ci-guard.mjs
       - name: Resolve domain qualification timing (same affected scope)
@@ -1635,6 +1637,7 @@ jobs:
           cache: npm
       - name: Install Chromium and start real PlayCanvas server
         run: |
+          python3 scripts/stage-furniture-a2.py
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
           node scripts/ci-browser-ready.mjs
@@ -1686,6 +1689,7 @@ jobs:
       - name: Prepare pinned browser package and game server
         timeout-minutes: 5
         run: |
+          python3 scripts/stage-furniture-a2.py
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
           node scripts/ci-browser-ready.mjs
