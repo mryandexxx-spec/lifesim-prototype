@@ -118,3 +118,38 @@ test('bound stale source prevents adoption and any outer write',()=>{
  assert.equal(st.writes(),0);assert.equal(s.root,old);assert.equal(s.locked,true);
  assert.equal(s.uncertain,false);
 });
+
+import {tickIndependentSoloHousehold,residentCollisionFree} from '../src/resident-activity-runtime.js';
+import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
+for(const count of [2,4]){
+ test('bound active native move and queued continuation / '+count,()=>{
+  const {s,st,source}=bound(count),old=s.root,ids=activeResidenceIds(old),id=ids.at(-1),peer=ids[0];
+  const actor=savedResidentActor(old,peer),start={...actor.position};
+  const goal=[.4,-.4,.8,-.8,1,-1].flatMap(d=>[{x:start.x+d,z:start.z},{x:start.x,z:start.z+d}]).find(p=>
+   isWalkable(p.x,p.z,old.world)&&isClearLine(start,p,old.world)&&findPath(start,p,old.world)&&residentCollisionFree(old,peer,p));
+  assert.ok(goal,'reachable native move');
+  assert.ok(enqueueAction(old.actionQueues,peer,{type:'move',...goal}));
+  assert.equal(tickIndependentSoloHousehold(old,.1),true);
+  assert.equal(actor.action?.id,'move');
+  assert.ok(enqueueAction(old.actionQueues,peer,{type:'move',...start}));
+  const action=actor.action,queues=old.actionQueues,before=JSON.stringify(old);
+  const c=preview(s,id);
+  assert.equal(JSON.stringify(old),before);
+  st.arm('none');ok(s.restoreBound(c.token));
+  assert.equal(st.writes(),1);assert.equal(st.map.get('v1'),source);
+  const next=s.root,adopted=savedResidentActor(next,peer);
+  assert.notEqual(adopted,actor);assert.notEqual(adopted.action,action);assert.notEqual(next.actionQueues,queues);
+  // The original root is a no-replacement oracle with the same native command.
+  apply(old,id);
+  assert.deepEqual(snapshotIndependentHousehold(next),snapshotIndependentHousehold(old));
+  let completed=false;
+  for(let i=0;i<80;i++){
+   assert.equal(tickIndependentSoloHousehold(old,1),true);
+   assert.equal(tickIndependentSoloHousehold(next,1),true);
+   assert.deepEqual(snapshotIndependentHousehold(next),snapshotIndependentHousehold(old),'native progression tick '+i);
+   if(!adopted.action&&!pendingActions(next.actionQueues,peer).length){completed=true;break;}
+  }
+  assert.ok(completed,'native action and continuation finished');
+  assert.ok(Math.hypot(adopted.position.x-start.x,adopted.position.z-start.z)<.1);
+ });
+}
