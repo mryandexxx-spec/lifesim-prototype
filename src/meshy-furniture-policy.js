@@ -77,7 +77,7 @@ export function meshyFurnitureUrl(sku){
   if(ofInteriorSpec(sku))return OF_INTERIOR_DIR+sku+'.glb';
   if(!meshyFurnitureSpec(sku))return null;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
-    return './assets/furniture/meshy-room-v3/'+sku+'.glb';
+    return './assets/furniture/meshy-room-v3/'+(MESHY_ROOM_V3_SPECS[sku].assetFile??sku+'.glb');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
     ?'./assets/furniture/meshy-room-v2/'+MESHY_ROOM_V2_SPECS[sku].slug+'.glb'
     :MESHY_FURNITURE_DIR+sku+'.glb';
@@ -88,7 +88,7 @@ export function meshyFurnitureThumbnailUrl(sku){
   const spec=meshyFurnitureSpec(sku);
   if(!spec)return null;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
-    return './assets/furniture/meshy-room-v3/thumbnails/'+sku+'.png';
+    return './assets/furniture/meshy-room-v3/thumbnails/'+(spec.thumbnailFile??sku+'.png');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
     ?'./assets/furniture/meshy-room-v2/thumbnails/'+spec.slug+'.png'
     :'./assets/furniture/meshy-room-v1/thumbnails/'+sku+'.png';
@@ -106,6 +106,18 @@ export function meshyFurnitureFit(sku){
   if(!spec)return null;
   const def=FURNITURE_CATALOG[spec.prefabId];
   if(!def)throw Error('Missing footprint for '+sku);
+  // Authored instance-local geometry must not be normalized into a generic box.
+  if(spec.authoredSpace==='instance-local'){
+    const {min,max}=spec.bounds,fp=def.footprint,eps=.00001;
+    const size=max.map((v,i)=>v-min[i]);
+    if(spec.mount!=='floor'||spec.rotationY!==0||spec.orientation!=='upright'||
+      size.some(v=>!Number.isFinite(v)||v<=0)||Math.abs(min[1])>eps||
+      min[0]<fp.minX-eps||max[0]>fp.maxX+eps||min[2]<fp.minZ-eps||max[2]>fp.maxZ+eps)
+      throw Error('Invalid authored instance-local bounds: '+sku);
+    return Object.freeze({sku,prefabId:spec.prefabId,rotationX:0,rotationY:0,
+      scale:Object.freeze({x:1,y:1,z:1}),offset:Object.freeze({x:0,y:0,z:0}),
+      footprint:Object.freeze({width:size[0],height:size[1],depth:size[2]}),mount:spec.mount});
+  }
   const width=(def.footprint.maxX-def.footprint.minX)*.93;
   const fullDepth=(def.footprint.maxZ-def.footprint.minZ)*.93;
   // Collision includes the front skirt and padding of the old prefab. Keep

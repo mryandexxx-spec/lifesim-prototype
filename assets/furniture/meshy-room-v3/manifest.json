@@ -64,22 +64,22 @@
     },
     {
       "sku": "sofa.classic",
-      "glb": "sofa.classic.glb",
-      "bytes": 492424,
-      "sha256": "d3c2c29c37ac4b4eadd6b5e9dd890d2d047b142e16540a5f293e4602292c4a39",
-      "source_bytes": 2714304,
-      "saved_percent": 81.86,
-      "triangles": 4224,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 2513680,
-          "new_bytes": 291742,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "sofa.classic.a2-7593093b.glb",
+      "bytes": 570740,
+      "sha256": "7593093bccb83fe6e4b74d77c789fcf4ce0a0fa9e1a06064cbfb0dacdb72d897",
+      "source_bytes": 10688592,
+      "saved_percent": 94.66,
+      "triangles": 3264,
+      "texture_changes": [],
+      "status": "native-space-a2-integration-candidate",
+      "source": "SOFA by Stgo Design",
+      "license": "CC BY 4.0",
+      "replaces_sha256": "d3c2c29c37ac4b4eadd6b5e9dd890d2d047b142e16540a5f293e4602292c4a39",
+      "thumbnail": "sofa.classic.a2-7593093b.png",
+      "thumbnail_sha256": "2dee63b4aaa4f8693fc36d13f405a48c76f01253c0afe9e526bef773e967ab2c",
+      "notice": "sofa.classic.a2-7593093b.NOTICE.txt",
+      "notice_sha256": "9b77125138aa1afad62a994fe189e1304b622fddfb6abb1f75c4b7b0db301b10",
+      "release": "furniture-sofa-a2-v1"
     },
     {
       "sku": "table.round",

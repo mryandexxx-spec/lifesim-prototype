@@ -14,7 +14,8 @@ const MODEL_FILES=new Set([
     'wardrobe.classic'
   ].map(sku=>'assets/furniture/meshy-room-v1/'+sku+'.glb'),
   ...["nightstand_decor","vanity_set","coffee_table","tv_media_console","wall_art_triptych","dining_set","kitchen_sink_cabinet","kitchen_stove","cream_fridge","microwave_counter","pantry_shelf","glass_shower","bathroom_toilet","bathroom_sink_set","home_office_set","fluffy_rug","round_jute_rug","large_leaf_plant","snake_plant","small_potted_plant","hanging_plant","green_curtains","wooden_blinds","floating_shelf","white_radiator","wicker_hamper","wicker_storage_box","coat_rack","green_pendant_light","globe_chandelier","bedside_lamp","wooden_dining_chair","office_swivel_chair","counter_microwave","bathroom_towel_ring"].map(slug=>'assets/furniture/meshy-room-v2/'+slug+'.glb'),
-  ...["bed.canopy","music.starter","plant.amber","sofa.classic","table.round","bookcase.open","chair.cross","stove.copper","prep.stone","sink.steel","easel.starter","fixture.counter","wardrobe.open"].map(sku=>'assets/furniture/meshy-room-v3/'+sku+'.glb')
+  ...["bed.canopy","music.starter","plant.amber","sofa.classic","table.round","bookcase.open","chair.cross","stove.copper","prep.stone","sink.steel","easel.starter","fixture.counter","wardrobe.open"].map(sku=>'assets/furniture/meshy-room-v3/'+sku+'.glb'),
+  'assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb'
 ]);
 self.addEventListener('install',event=>{
   event.waitUntil(self.skipWaiting());

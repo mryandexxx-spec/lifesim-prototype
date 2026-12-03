@@ -1,2 +1,7 @@
 node_modules/
 /a5-preview/
+
+# Immutable runtime release payload; stage, never commit binary copies.
+/assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb
+/assets/furniture/meshy-room-v3/thumbnails/sofa.classic.a2-7593093b.png
+/assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.NOTICE.txt
