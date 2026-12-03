@@ -296,8 +296,16 @@ async def main():
     await page.screenshot(path=str(out/'world-motion-pair.png'))
     print('CAS_R4_AUTHORED_TURN '+json.dumps({'speaker':m['speaker'],'visibleTurn':turned,'returnedToTalk':gestured}),flush=True)
     video=page.video;await ctx.close();await video.save_as(str(out/'world-motion-r4-standing-turn.webm'))
+    for case in m['turnR4']:
+     ctx,page=await fresh(case['root'],record=True);await rows(page,2)
+     await page.evaluate("(id)=>__A5World.focusMood(id,30,12,32)",case['id'])
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.mode===x.clip&&r.visible&&!r.fallback}",arg={'id':case['id'],'clip':case['clip']},timeout=10000)
+     await page.wait_for_function("(id)=>{const f=__A5World.facingFrame(id),r=__A5World.stats().find(r=>r.id===id);return r?.mode?.startsWith('Mixamo_Talking')&&Math.abs(((f.yaw-f.target+540)%360+360)%360-180)<12}",arg=case['id'],timeout=15000)
+     print('CAS_R4_DIRECTION '+json.dumps({'sex':case['sex'],'clip':case['clip'],'nativeFIFO':True,'returnedToTalk':True}),flush=True)
+     video=page.video;await ctx.close();await video.save_as(str(out/('world-motion-r4-'+case['sex']+'-'+case['clip']+'.webm')))
     # R4: both incorporated Mixamo upper trajectories on exact released bodies.
-    # Full-body locomotion/turn candidates remain excluded; original dance support stays active.
+    # Original dance support stays active independently of locomotion edges.
     for case in m['danceR4']:
      sex,id,clip,native=case['sex'],case['id'],case['clip'],case['root']
      ctx,page=await fresh(native);await rows(page,2)
