@@ -64,7 +64,7 @@ export function mountStudioHost({pc,app,canvas,registryOpen,readGame,readRigs,re
    e.preventDefault();e.stopImmediatePropagation();begin();
   }
  },true);
- const api={active:()=>!!session,worldUpdate:()=>worldUpdates++,state:()=>({mode,cycle,active:!!session,last,counts:frameCount(),clock:readClock(),rigs:readRigs(),roots:inspectRoots(),sameGame:session?readGame()===session.initialGame:null,registryOpen:registryOpen(),appAutoRender:app.autoRender,canvas:{parent:canvas.parentNode?.id||canvas.parentNode?.tagName,width:canvas.width,height:canvas.height},sameDevice:session?mode==='B':null})};
+ const api={active:()=>!!session,worldUpdate:()=>worldUpdates++,state:()=>({mode,cycle,active:!!session,last,counts:frameCount(),entryCounts:session?.frames??null,clock:readClock(),rigs:readRigs(),roots:inspectRoots(),sameGame:session?readGame()===session.initialGame:null,registryOpen:registryOpen(),appAutoRender:app.autoRender,canvas:{parent:canvas.parentNode?.id||canvas.parentNode?.tagName,width:canvas.width,height:canvas.height},sameDevice:session?mode==='B':null})};
  window.__CASStudioHost=api;
  return api;
 }

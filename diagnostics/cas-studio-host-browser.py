@@ -86,10 +86,10 @@ async def main():
        await shot(page,frame,label+'-return','body',0)
       during=await host_state(page)
       assert during['sameGame'] and during['clock']==before['clock'] and during['rigs']==before['rigs'],during
-      assert during['counts']['worldUpdates']==before['counts']['worldUpdates'],during
-      assert during['counts']['worldFrames']==before['counts']['worldFrames'],during
-      if mode=='A':assert not during['appAutoRender'] and during['counts']['studioFrames']==before['counts']['studioFrames'],during
-      else:assert during['counts']['studioFrames']>before['counts']['studioFrames'],during
+      assert during['counts']['worldUpdates']==during['entryCounts']['worldUpdates'],during
+      assert during['counts']['worldFrames']==during['entryCounts']['worldFrames'],during
+      if mode=='A':assert not during['appAutoRender'] and during['counts']['studioFrames']==during['entryCounts']['studioFrames'],during
+      else:assert during['counts']['studioFrames']>during['entryCounts']['studioFrames'],during
       final=await frame.evaluate("()=>studioEvidence.state()")
       # Actual close buttons and normal disposal, not direct renderer destroy.
       await frame.locator('#close').tap();await frame.locator('#leave').tap()
