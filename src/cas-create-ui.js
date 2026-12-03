@@ -315,7 +315,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   finally{lock(false)}
 
  }
- const reasonText={'house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.','resident-busy':'Сначала завершите связанные действия.','protected-original':'Оригинальный персонаж защищён от удаления.','checkpoint-archive-pool-evidence':'Старый архив содержит неоднозначные сведения о плавании.'};
+ const reasonText={'uncertain-write':'Результат сохранения не подтверждён. Перезагрузите игру.','house-full':'В доме уже четыре жителя.','last-resident':'Последнего жителя пока нельзя выселить.','no-safe-start':'Нет безопасного места для заселения.','unsupported-appearance':'Этот облик пока недоступен.','archived-life-requires-lifecycle':'Архив жизни нельзя удалить этим действием.','checkpoint-archive-upgrade-required':'Сначала требуется перенос старого архива.','storage-or-modal-locked':'Действие сейчас недоступно.','resident-busy':'Сначала завершите связанные действия.','protected-original':'Оригинальный персонаж защищён от удаления.','checkpoint-archive-pool-evidence':'Старый архив содержит неоднозначные сведения о плавании.'};
  function transact(label,entry,kind,execute,afterDelete){
   if(busy||!doc.defaultView.confirm(label+' '+entry.displayName+'?'))return;
   busy=true;close.disabled=true;let result;
@@ -499,7 +499,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    if(busy)return;busy=true;save.disabled=true;close.disabled=true;
    let result;
    try{result=onCreate({identity:{firstName:draft.firstName,lastName:draft.lastName,lifeStage:'adult'},personality,aspirationId:draft.aspirationId,appearance:draft.appearance})}catch{result={ok:false,reason:'storage-failed'}}
-   if(!result?.ok){busy=false;close.disabled=false;save.disabled=false;message('Не удалось сохранить. Черновик и прежнее сохранение не изменены.');return}
+   if(!result?.ok){busy=false;close.disabled=false;save.disabled=false;message(result?.reason==='uncertain-write'?'Результат сохранения не подтверждён. Перезагрузите игру.':'Не удалось сохранить. Черновик и прежнее сохранение не изменены.');return}
    const savedDraft=draft;
    if(savedDraft.portrait&&result.id&&savedDraft.portraitAppearance===JSON.stringify(canonical(savedDraft.appearance))){
     const key=portraitKey(result.id)??registryPortraitKey(result.id,{kind:'cas',appearance:savedDraft.appearance});
@@ -509,7 +509,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    if(dialog.open&&draft===savedDraft){draft=null;set('library');message('Персонаж создан и сохранён.');}
   },true);actions.append(save)
  }
- trigger.addEventListener('click',()=>{if(dialog.open||!mayOpen())return;beforeOpen();draft=null;profileId=null;registryView={search:'',status:'all',family:'all',group:'none',page:0};set('library');dialog.showModal()});
+ trigger.addEventListener('click',()=>{if(dialog.open||!mayOpen())return;beforeOpen();if(!mayOpen())return;draft=null;profileId=null;registryView={search:'',status:'all',family:'all',group:'none',page:0};set('library');dialog.showModal()});
  close.addEventListener('click',end);dialog.addEventListener('cancel',e=>{e.preventDefault();end()});
  return Object.freeze({isOpen:()=>dialog.open})
 }
