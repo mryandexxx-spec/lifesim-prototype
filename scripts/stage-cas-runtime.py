@@ -181,6 +181,25 @@ def phase_runtime(stage):
   }
   if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}""")
  runtime=replace_exact(runtime,"special:row.current?.specialAdapter?.info??null,","special:row.current?.specialAdapter?.info??null,dance:row.current?.danceAdapter?.info??null,")
+ # R4: stock AnimComponent states/crossfades for native locomotion edges.
+ runtime=replace_exact(runtime,"import * as pc from 'playcanvas';","import * as pc from 'playcanvas';\nimport {withA5MixamoTransitions,A5_MIXAMO_TRANSITION_NAMES} from '../src/a5-mixamo-transitions.mjs';\nimport {createA5LocomotionTransitions} from '../src/a5-locomotion-transitions.mjs';")
+ runtime=replace_exact(runtime,",A5_MIXAMO_WALK];",",A5_MIXAMO_WALK,...A5_MIXAMO_TRANSITION_NAMES];")
+ runtime=replace_exact(runtime,"const mixedBase=withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank));","const mixedBase=withA5MixamoTransitions(pc,withA5MixamoWalk(pc,withA5MixamoStanding(pc,bank)));")
+ runtime=replace_exact(runtime,"&&!A5_MIXAMO_SEAT_NAMES.includes(name))}","&&!A5_MIXAMO_SEAT_NAMES.includes(name)&&!A5_MIXAMO_TRANSITION_NAMES.includes(name))}")
+ runtime=replace_exact(runtime,"  if(!show)return;","  if(!show||special||row.contact||row.motion?.dance||row.motion?.prop||row.motion?.gesture&&!row.motion?.socialFacing||row.motion?.care||row.motion?.sway)a.locomotion?.reset();\n  if(!show)return;")
+ runtime=replace_exact(runtime,"  a.wrapper.setLocalEulerAngles(0,row.yaw,0);","  const previousYaw=a.wrapper.getLocalEulerAngles().y;\n  a.wrapper.setLocalEulerAngles(0,row.yaw,0);")
+ runtime=replace_exact(runtime,"  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}","""  if(!a.locomotion)a.locomotion=createA5LocomotionTransitions();
+  const eligible=a.walkQualified&&(!!row.travel||Number.isFinite(row.motion?.yaw))&&!special&&!row.contact&&!row.motion?.dance&&!row.motion?.prop&&(!row.motion?.gesture||row.motion?.socialFacing)&&!row.motion?.care&&!row.motion?.sway;
+  const edge=a.locomotion.sample({eligible,moving:!!row.travel&&row.moving,yaw:row.motion?.yaw??row.yaw,initialYaw:previousYaw,dt:row.frameDt,paused:row.paused,rate:row.moving?a5MixamoWalkRate(a.p.sex,row.travel?.distance,row.travel?.elapsed):1,idle:mode});
+  a.locomotionFrame=edge;
+  if(edge){
+   mode=edge.clip;
+   if(!row.moving||edge.phase==='left'||edge.phase==='right')a.wrapper.setLocalEulerAngles(0,edge.yaw,0);
+  }
+  if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.12,0);a.worldMode=mode;}
+  if(edge?.normalizedSpeed){const duration=a.model.anim.baseLayer.activeStateDuration;a.model.anim.speed=edge.speed*duration;}
+""")
+ runtime=replace_exact(runtime,"walkQualified:!!a.walkQualified,", "locomotion:a.locomotionFrame??null,walkQualified:!!a.walkQualified,")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):

@@ -14,9 +14,9 @@ async def main():
  async with async_playwright() as pw:
   browser=await (pw.webkit.launch() if engine=='webkit' else pw.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']))
   try:
-   async def fresh(root,small=False):
+   async def fresh(root,small=False,record=False):
     print('CAS_BOOT_START',scope,'small',small,flush=True)
-    ctx=await browser.new_context(viewport={'width':320 if small else 390,'height':568 if small else 844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
+    ctx=await browser.new_context(viewport={'width':320 if small else 390,'height':568 if small else 844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block',**({'record_video_dir':str(out/'r4-video'),'record_video_size':{'width':390,'height':844}} if record else {}))
     await ctx.add_init_script(script="const s="+json.dumps({'root':root,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
     page=await ctx.new_page();boot_errors=[];boot_warnings=[]
     def record_error(e):
@@ -200,7 +200,7 @@ async def main():
      for other in seed['ids'][:2]:
       walking_root['actionQueues']['byResident'][other]=[]
      walking_root['actionQueues']['byResident'][id]=movement['queue']
-     ctx,page=await fresh(walking_root);await rows(page,2)
+     ctx,page=await fresh(walking_root,record=True);await rows(page,2)
      assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
      assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
      for yaw,distance in [(30,7),(120,5.5),(210,12)]:
@@ -214,6 +214,7 @@ async def main():
      if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",id)!=speed:
       await page.locator('#speed-btn').tap()
      await page.wait_for_function("(x)=>__A5World.locomotionTrace(x.id).speed===x.speed",arg={'id':id,'speed':speed},timeout=10000)
+     assert await page.evaluate("(id)=>__A5World.focusMood(id,30,7,32)",id)
      await page.evaluate("""(id)=>{
        window.__walkSamples=[];window.__walkTraceOn=true;
        const sample=()=>{if(!window.__walkTraceOn)return;
@@ -232,9 +233,10 @@ async def main():
      await page.wait_for_function("""(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;
        return !a.action&&Math.hypot(a.position.x-x.goal.x,a.position.z-x.goal.z)<.11;
      }""",arg={'id':id,'goal':movement['goal']},timeout=30000)
-     await page.wait_for_timeout(350)
+     await page.wait_for_function("(id)=>['Mixamo_Idle','Mixamo_Idle_2'].includes(__A5World.locomotionTrace(id)?.rig.mode)",arg=id,timeout=10000)
      samples=await page.evaluate("()=>{window.__walkTraceOn=false;return __walkSamples}")
      assert len(samples)>4 and any(s['rig']['mode']=='Mixamo_Walking_2' for s in samples),samples[:2]
+     assert {'Mixamo_Start','Mixamo_Stop'} <= {s['rig']['mode'] for s in samples},('missing authored locomotion edge',speed,id,sorted({s['rig']['mode'] for s in samples}))
      traces.append({'speed':speed,'id':id,'goal':movement['goal'],'samples':samples})
      (out/'world-motion-locomotion-baseline.json').write_text(json.dumps(traces))
      assert all(s['speed']==speed for s in samples),('unexpected household speed',speed,sorted(set(s['speed'] for s in samples)))
@@ -262,21 +264,27 @@ async def main():
        rig={**s['rig'],'feet':[f for f in s['rig']['feet'] if f['name'] in ['foot.L','foot.R','toe2-3.L','toe2-3.R']]}
        batch.append({**s,'rig':rig})
       print('CAS_LOCOMOTION_TRACE '+json.dumps({'id':id,'speed':speed,'samples':batch},separators=(',',':')),flush=True)
+     video=page.video
      await ctx.close()
+     await video.save_as(str(out/('world-motion-r4-'+('male' if is_male else 'female')+'-x'+str(speed)+'.webm')))
     # Actual native dance and verbal session in two independent configured rigs.
-    m=seed['motions'];ctx,page=await fresh(m['standing']);initial=await rows(page,2)
+    m=seed['motions'];standing_root=copy.deepcopy(m['standing'])
+    standing_root['population']['residentsById'][m['speaker']]['appearance']['base']['axes']=[0,0,0]
+    ctx,page=await fresh(standing_root,record=True);initial=await rows(page,2)
+    assert await page.evaluate("(id)=>__A5World.focusMood(id,30,7,32)",m['speaker'])
     await page.wait_for_function("(m)=>__A5World.stats().some(r=>r.id===m.dancer&&r.mode==='Toyxyz_Action_dance')&&__A5World.stats().some(r=>r.id===m.speaker&&['Mixamo_Talking','Mixamo_Talking_2'].includes(r.mode))",arg=m,timeout=30000)
     await page.locator('#pause-btn').tap()
-    danced=gestured=False
+    danced=gestured=turned=False
     for i in range(50):
      actual=await page.evaluate("()=>__A5World.stats()")
      for r in actual:
       old=next(q for q in initial if q['id']==r['id'])
       if r['id']==m['dancer']:danced |= r['mode']=='Toyxyz_Action_dance' and r['visible'] and not r['fallback'] and r['pose']!=old['pose']
       if r['id']==m['speaker']:gestured |= r['mode'] in ('Mixamo_Talking','Mixamo_Talking_2') and r['visible'] and not r['fallback'] and r['pose']!=old['pose']
-     if danced and gestured:break
+      if r['id']==m['speaker']:turned |= r['mode'] in ('Mixamo_TurnLeft','Mixamo_TurnRight') and r['visible'] and not r['fallback']
+     if danced and gestured and turned:break
      await page.wait_for_timeout(120)
-    assert danced and gestured,(danced,gestured)
+    assert danced and gestured and turned,(danced,gestured,turned)
     await page.wait_for_function("""(id)=>['alex',id].every(who=>{const f=__A5World.facingFrame(who);return Number.isFinite(f.yaw)&&Number.isFinite(f.target)&&Math.abs(((f.yaw-f.target+540)%360+360)%360-180)<12})""",arg=m['speaker'],timeout=15000)
     print('CAS_SOCIAL_FACING '+json.dumps(await page.evaluate("(id)=>['alex',id].map(who=>({who,...__A5World.facingFrame(who)}))",m['speaker'])),flush=True)
     await page.locator('#pause-btn').tap()
@@ -285,7 +293,9 @@ async def main():
     await page.wait_for_timeout(250)
     after=await page.evaluate("()=>__A5World.stats()")
     assert all(r['pose']==next(q for q in after if q['id']==r['id'])['pose'] for r in paused),'pause freezes both skinned poses'
-    await page.screenshot(path=str(out/'world-motion-pair.png'));await ctx.close()
+    await page.screenshot(path=str(out/'world-motion-pair.png'))
+    print('CAS_R4_AUTHORED_TURN '+json.dumps({'speaker':m['speaker'],'visibleTurn':turned,'returnedToTalk':gestured}),flush=True)
+    video=page.video;await ctx.close();await video.save_as(str(out/'world-motion-r4-standing-turn.webm'))
     # R4: both incorporated Mixamo upper trajectories on exact released bodies.
     # Full-body locomotion/turn candidates remain excluded; original dance support stays active.
     for case in m['danceR4']:
