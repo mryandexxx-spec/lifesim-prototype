@@ -1,0 +1,47 @@
+name: CAS Studio F4C3 — skin texture ownership audit
+on:
+  push:
+    branches: [diagnostic/cas-studio-f4c3-skin-audit]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 12
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble actual pinned runtime
+        run: |
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          node tests/mob-r4-browser-seed.mjs seed.json
+          python3 scripts/cas-pages-layout.py --qa site
+      - name: Measure exact native texture lifetime
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-skin-http.log 2>&1 &
+          sleep 2
+          node tests/cas-studio-skin-audit-browser.mjs
