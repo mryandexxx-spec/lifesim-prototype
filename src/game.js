@@ -43,7 +43,7 @@ import {openIndependentStorageSession,prepareIndependentCheckpointMigration} fro
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
 import {createNativeStudioHost} from './cas-studio-host.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio7';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio8';
 import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait3';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';

@@ -117,7 +117,14 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
  error.setAttribute('role','status');head.append(title,close);shell.append(head,progress,stage,error,actions);dialog.append(style,shell);doc.body.append(dialog);
  let draft=null,step='library',busy=false,picker=null,previewFrame=null,previewSession=null,studioSession=null,studioRecovery=null;
  const portraits=sharedRegistryPortraitCache(doc.defaultView);
- function portraitKey(id){return registryPortraitKey(id,portraitOwner?.(id))}
+ function portraitKey(id){
+  // The legacy fallback has no population reader, but owns the same dormant
+  // profile recipe. Use the same identity and cache; never invent a portrait.
+  const owner=portraitOwner?.(id);
+  if(owner||population)return registryPortraitKey(id,owner);
+  const p=directory().getUnassignedProfile(id);
+  return registryPortraitKey(id,p?.appearance?{kind:'cas',appearance:p.appearance}:null);
+ }
  function portraitNode(id){
   const img=el('img','','cas-portrait');img.alt='Портрет персонажа';img.hidden=true;
   const key=portraitKey(id),fallback=key&&(portraits.peek(key)||registryPortraitFallback?.(id));if(fallback){img.src=fallback;img.hidden=false;}
@@ -443,7 +450,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
    if(population){progress.textContent=compact?'Единый реестр':'Единый реестр · жители и библиотека';renderPopulation();return;}
    const d=directory(),profiles=d.ids.map(id=>d.getUnassignedProfile(id)).filter(Boolean);
    stage.append(el('p','Создано вне дома: '+profiles.length,'cas-note'));
-   for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-appearance':'Этот вариант внешности пока недоступен. Персонаж сохранён в семье.',
+   for(const p of profiles){const row=el('div','','cas-list-row');row.dataset.profile=p.id;row.append(portraitNode(p.id));row.append(el('strong',[p.identity.firstName,p.identity.lastName].filter(Boolean).join(' ')),el('small','Не заселён · '+((p.appearance.base?.sex??p.appearance.sex)==='male'?'Мужчина':'Женщина')));if(onAdmit){const b=button('Заселить','cas-admit-'+p.id,()=>{if(busy)return;if(!doc.defaultView.confirm('Заселить этого персонажа в текущий дом?'))return;busy=true;b.disabled=true;let result;try{result=onAdmit(p.id)}catch{result={ok:false,reason:'preflight-failed'}}if(!result?.ok){busy=false;b.disabled=false;message(({ 'house-full':'В доме уже четыре жителя.', 'no-safe-start':'Нет безопасного места для заселения.', 'unsupported-appearance':'Этот вариант внешности пока недоступен. Персонаж сохранён в семье.',
  'unsupported-aspiration':'Выбранная жизненная цель пока недоступна дополнительному жителю.'})[result?.reason]||'Заселение не выполнено. Прежнее сохранение не изменено.')}});b.disabled=!canAdmit();row.append(b)}
     if(onDelete){const remove=button('Удалить','cas-delete-'+p.id,()=>{if(busy||!doc.defaultView.confirm('Удалить персонажа '+p.identity.firstName+' из библиотеки? Действие необратимо.'))return;busy=true;let result;try{result=onDelete(p.id)}catch{result={ok:false}}busy=false;if(result?.ok){set('library');message('Персонаж удалён.')}else message('Удаление не выполнено. Сохранение не изменено.');});row.append(remove)}
     stage.append(row)}

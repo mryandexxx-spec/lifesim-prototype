@@ -37,6 +37,17 @@ try{
   const registry=async()=>{await menu();await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor({timeout:30000});assert.equal(await page.locator('#cas-studio-qa-open').count(),0);};
   const ready=async()=>{await page.locator('#cas-studio-native[open]').waitFor({timeout:120000});await page.waitForFunction(()=>{const n=document.getElementById('studio-creator-next'),s=document.querySelector('#cas-studio-native .studio-status');return n&&s?.textContent==='Модель готова'&&!document.getElementById('studio-first-name')?.disabled},{},{timeout:120000});};
   const layout=async()=>{const v=await page.evaluate(()=>{const d=document.getElementById('cas-studio-native'),s=document.getElementById('studio-native-stage'),c=document.getElementById('game-canvas'),n=document.getElementById('studio-creator-next'),b=document.getElementById('studio-native-close'),r=e=>e.getBoundingClientRect().toJSON();return {dialog:r(d),stage:r(s),canvas:r(c),next:r(n),close:r(b),w:innerWidth,h:innerHeight}});assert.ok(v.stage.width>80&&v.stage.height>80,JSON.stringify(v));for(const r of [v.dialog,v.next,v.close])assert.ok(r.left>=-1&&r.top>=-1&&r.right<=v.w+1&&r.bottom<=v.h+1,JSON.stringify(v));assert.ok(v.next.height>=44&&v.close.height>=44);return {width:v.w,height:v.h,stage:[v.stage.width,v.stage.height]};};
+  const findCreated=async id=>{
+   const search=page.locator('#cas-registry-search');
+   if(mode==='activation'){await search.fill('Обычная студия');}
+   else assert.equal(await search.count(),0,'legacy fallback has no population search');
+   const row=page.locator('[data-profile="'+id+'"]');
+   await row.waitFor({state:'visible',timeout:20000});
+   assert.match(await row.innerText(),/Обычная студия/);
+   await row.locator('img.cas-portrait').waitFor({state:'visible',timeout:20000});
+   await row.locator('img.cas-portrait').evaluate(img=>img.decode());
+   assert.ok(await row.locator('img.cas-portrait').evaluate(img=>img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,')));
+  };
   const shot=label=>page.screenshot({path:dir+'/'+engine+'-production-'+mode+'-'+label+'.png'});
   try{
    await page.goto(url,{waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
@@ -61,21 +72,20 @@ try{
    assert.equal(added.length,1);const id=added[0],created=after.characterLibrary.profilesById[id];
    assert.equal(created.identity.firstName,'Обычная студия');
    if(mode==='activation'){assert.deepEqual(residentIdsForSimulation(after),idsBefore);assert.equal((await bytes())[0],sourceBefore);}else assert.equal((await bytes())[1],null);
-   await page.locator('#cas-registry-search').fill('Обычная студия');await page.locator('[data-profile="'+id+'"] img.cas-portrait').waitFor({state:'visible',timeout:20000});
+   await findCreated(id);
    await shot('registry');
    await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();await page.locator('#cas-create-dialog').waitFor({state:'hidden'});
    assert.equal(await page.locator('#cas-studio-native').count(),0);
    await page.reload({waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
    assert.deepEqual((await read()).characterLibrary.profilesById[id],created);
-   await registry();await page.locator('#cas-registry-search').fill('Обычная студия');
-   await page.locator('[data-profile="'+id+'"] img.cas-portrait').waitFor({state:'visible',timeout:20000});
+   await registry();await findCreated(id);
    if(mode==='activation'){
     await tap('cas-profile-'+id);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:120000}),tap('cas-admit-'+id)]);await boot();
     const admitted=await read();assert.deepEqual(residentIdsForSimulation(admitted),[...idsBefore,id]);assert.equal(Object.hasOwn(admitted.characterLibrary?.profilesById??{},id),false);
     assert.deepEqual(admitted.people[id].visual.appearance,created.appearance);await noDiagnostics();await shot('admitted');
    }
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
-  }catch(e){try{await shot('failure')}catch{};throw e}finally{await ctx.close();}
+  }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}
  }
 }finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+'.json',JSON.stringify(results,null,2));}
 assert.equal(results.length,2);
