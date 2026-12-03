@@ -353,6 +353,8 @@ jobs:
           cp src/life-memory.js src/life-biography.js src/life-biography-ui.js src/life-stories.js src/life-chains.js src/life-opportunities.js src/life-opportunities-ui.js src/family-plans.js src/family-plans-ui.js site/src/
           cp src/cas-f2-c4b-lab.js src/cas-f2-c3-lab.js src/cas-f2-footwear-lab.js src/cas-footwear-standard.js src/cas-footwear-layers.js site/src/
           cp src/ux01-plan-ui.js site/src/
+          mkdir -p site/src/city
+          cp src/city/live-owner-read.js src/city/owner-read.js src/city/catalog.js src/city/lot-grid.js src/city/portal-graph.js site/src/city/
           cp src/queue-rescue.js site/src/
           cp src/qsk-07-fairness.js src/legacy-care-walk.js site/src/
           cp src/qsk-08-touch-ux.js site/src/

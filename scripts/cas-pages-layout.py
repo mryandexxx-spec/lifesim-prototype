@@ -48,10 +48,17 @@ def qa(site):
         line=line.strip()
         if not line.startswith('cp src/'): continue
         args=shlex.split(line)
-        if args[-1].rstrip('/')!='site/src' or not all(re.fullmatch(r'src/[A-Za-z0-9_.-]+\.(?:js|mjs)',p) for p in args[1:-1]):
+        dest=args[-1].rstrip('/')
+        sources=args[1:-1]
+        if not sources or not all(
+            re.fullmatch(r'src/(?:city/)?[A-Za-z0-9_.-]+\.(?:js|mjs)',p)
+            and dest=='site/'+posixpath.dirname(p) for p in sources
+        ):
             raise RuntimeError('Unsupported Pages source copy '+line)
-        for src in args[1:-1]:
-            shutil.copyfile(ROOT/src,site/src)
+        for src in sources:
+            target=site/src
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(ROOT/src,target)
             count+=1
     if count<100: raise RuntimeError('Incomplete Pages source inventory')
     for name in ['index.html','styles.css','favicon.svg','manifest.webmanifest','sw.js']:
