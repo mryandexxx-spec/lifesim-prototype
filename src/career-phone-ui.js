@@ -18,7 +18,7 @@ import {phoneWorkLanding} from './ux06-phone-state.js';
 import {residentWorkStatus,requestCareerDeparture,skipCareerShift,clockAt,selectCareerWorkMode} from './career-work.js';
 import {WORK_MODES,WORK_MODE_IDS,cleanWorkMode,workNeedsReport,currentWorkNeeds} from './career-work-needs.js';
 
-import {createFinancePhoneUI} from './finance-phone-ui.js';
+import {createFinancePhoneUI} from './finance-phone-ui.js?v=ux3-device-bill1';
 import {markNotificationsRead,unreadNotifications,notificationIncidentCurrent} from './notification-history.js';
 import {phoneAppRoute} from './phone-app-registry.js';
 import {DEVICE_GRID,DEVICE_DOCK,DEVICE_LABELS,deviceApps,deviceGlyph,deviceWallpaper,createPhoneRoutes} from './phone-device-ui.js?v=ux3-device1';
@@ -121,13 +121,18 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   screen.append(deviceWallpaper(),deviceStatus,header,appTabs,incidentNotice,body,routeBar);
   frame.classList.add('phone-device-r2');frame.append(screen);
   overlay.append(shade,frame);host.append(overlay);
-  const createFinanceApp=()=>createFinancePhoneUI({body,payBill:root=>{
-    const payment=payHouseholdBill(root);
+  const createFinanceApp=()=>createFinancePhoneUI({body,payBill:(root,cycle,anchor)=>{
+    const live=personRoot();
+    if(!live||live!==root||app!=='finance'||live.householdBills?.activatedDayIndex!==anchor)return {ok:false,reason:'stale-invoice'};
+    const payment=payHouseholdBill(live);
     if(!payment.ok)return payment;
-    root.shop=payment.shop;
-    root.financialHistory=payment.financialHistory;
-    root.householdBills=payment.householdBills;
-    save(true);onFundsChanged();
+    if(payment.cycle!==cycle)return {ok:false,reason:'stale-invoice'};
+    const previous={shop:live.shop,financialHistory:live.financialHistory,householdBills:live.householdBills};
+    live.shop=payment.shop;
+    live.financialHistory=payment.financialHistory;
+    live.householdBills=payment.householdBills;
+    if(!save(true)){Object.assign(live,previous);return {ok:false,reason:'save-failed'};}
+    onFundsChanged();
     notify('🧾 Семейный счёт оплачен · −'+payment.amount+' кр.');
     return payment;
   }});

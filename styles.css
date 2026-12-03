@@ -3149,7 +3149,7 @@ button.time-card:active {transform:translateY(1px);}
 #career-phone-panel .phone-device-r2 .career-phone-incident-banner-slot{max-height:30%;overflow-y:auto;flex-shrink:0;overscroll-behavior:contain}
 #career-phone-panel .phone-device-r2 .career-phone-apps{padding:4px 8px;gap:4px;flex-shrink:0}
 #career-phone-panel .phone-device-r2 .career-phone-app-tab{font-size:11px;overflow-wrap:anywhere;padding:4px}
-#career-phone-panel .phone-device-r2 .phone-platform-bottom{display:grid;place-items:center;height:44px;min-height:44px;flex:none;padding:0;border:0;background:transparent}
+#career-phone-panel .phone-device-r2 .phone-platform-bottom{display:grid;grid-template-columns:minmax(0,1fr);gap:0;place-items:center;height:44px;min-height:44px;flex:none;padding:0;border:0;background:transparent}
 #career-phone-panel .phone-device-r2 .phone-platform-home{display:grid;place-items:center;min-height:44px;width:100%;background:transparent;color:#26382d;border:0;padding:0}
 #career-phone-panel .phone-device-homebar{display:block;width:94px;height:5px;border-radius:8px;background:currentColor;pointer-events:none}
 #career-phone-panel .phone-device-r2[data-route="home"] .phone-device-screen{background:radial-gradient(ellipse at 97% 5%,#b4c9a1aa 0%,transparent 42%),radial-gradient(ellipse at -5% 90%,#8ca88b 0%,transparent 50%),linear-gradient(145deg,#345b4b 0%,#2d5347 47%,#163b36 100%);color:#f9fff4}
