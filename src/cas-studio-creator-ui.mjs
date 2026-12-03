@@ -1,5 +1,5 @@
 /** Four chapters on the existing studio surface, no save writer. */
-import {studioAppearanceFields,editStudioRecipe,studioCreationPayload,studioRecipeKey} from './cas-studio-creator-model.mjs';
+import {studioAppearanceFields,editStudioRecipe,studioCreationPayload,studioRecipeKey,studioThumbnail} from './cas-studio-creator-model.mjs';
 import {traitDraftOptions,toggleTraitDraft} from './trait-picker.js';
 import {PREFERENCE_CATALOG,validateSelection,traitLabels,createProfile} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
@@ -20,6 +20,14 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native .studio-editor-scroll input[type=range]{width:100%;height:44px;accent-color:#688368;touch-action:pan-y}
 #cas-studio-native .studio-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 #cas-studio-native .studio-field-grid label:has(input[type=range]){grid-column:1/-1}
+#cas-studio-native .studio-catalog{grid-column:1/-1;min-width:0;display:grid;gap:4px}
+#cas-studio-native .studio-catalog-title{font-size:13px;font-weight:650;color:#354b3c}
+#cas-studio-native .studio-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#cas-studio-native .studio-tiles button{display:flex;align-items:center;gap:6px;text-align:left;min-width:0;min-height:44px;padding:4px 6px;font-size:12px;line-height:1.2}
+#cas-studio-native .studio-tile-image{display:block;position:relative;flex:0 0 56px;width:56px;overflow:hidden;border-radius:6px;background:#dfe3d6}
+#cas-studio-native .studio-tile-image img{display:block;position:absolute;top:0;width:112px;max-width:none;height:100%;pointer-events:none}
+#cas-studio-native .studio-tile-label{min-width:0;overflow-wrap:anywhere}
+#cas-studio-native .studio-tile-note{font-size:11px;color:#536258}
 #cas-studio-native .studio-traits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 #cas-studio-native .studio-traits button{text-align:left;display:grid;gap:4px;align-content:start;font-size:13px;min-height:60px}
 #cas-studio-native .studio-traits small{font-size:11px;font-weight:400;line-height:1.3}
@@ -65,6 +73,22 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
   else{n.type='text';n.maxLength=40;n.autocomplete='off'}
   n.value=value??'';n.addEventListener(options||range?'change':'input',()=>fn(n.value,n));l.append(n);where.append(l);return n;
  }
+ function catalog(where,f,sex){
+  const cards=f.options.map(([v,t])=>({v,t,art:studioThumbnail(sex,f.id,v)}));
+  if(!cards.length||cards.some(c=>!c.art))return false;
+  const section=el('div','','studio-catalog'),group=el('div','','studio-tiles');
+  group.setAttribute('role','group');group.setAttribute('aria-label',f.label);
+  section.append(el('div',f.label,'studio-catalog-title'),group);
+  for(const {v,t,art} of cards){
+   const b=button(group,'studio-tile-'+f.id+'-'+v,'',()=>{if(v!==f.value)edit(f.id,v)});
+   b.setAttribute('aria-pressed',String(v===f.value));b.setAttribute('aria-label',t);
+   const frame=el('span','','studio-tile-image');frame.style.height=art.height+'px';frame.setAttribute('aria-hidden','true');
+   const im=el('img');im.alt='';im.width=112;im.height=art.height;im.decoding='async';im.loading='lazy';im.style.left=(-56*art.index)+'px';im.src=art.url;
+   im.addEventListener('error',()=>{frame.hidden=true},{once:true});frame.append(im);
+   b.append(frame,el('span',t,'studio-tile-label'));
+  }
+  section.append(el('p','Пример на базовой модели','studio-tile-note'));where.append(section);return true;
+ }
  function edit(id,value){
   try{const r=editStudioRecipe(receipt.appearance,id,value);lastCommitError='';void request(r)}
   catch(e){lastCommitError=String(e.message||e);render();update()}
@@ -81,7 +105,9 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
    const cats=studioAppearanceFields(receipt.appearance),group=el('div','','studio-categories');
    body.append(group);for(const c of cats){const b=button(group,'studio-category-'+c.id,c.label,()=>{category=c.id;render();update()});b.setAttribute('aria-pressed',String(c.id===category))}
    const g=el('div','','studio-field-grid');body.append(g);
-   for(const f of cats.find(c=>c.id===category).fields)field(g,f.label,'studio-field-'+f.id,f.value,v=>edit(f.id,v),f.options??null,f.range);
+   const fields=cats.find(c=>c.id===category).fields;
+   const ordered=[...fields.filter(f=>f.id==='outfit'||f.id==='hair-model'),...fields.filter(f=>f.id!=='outfit'&&f.id!=='hair-model')];
+   for(const f of ordered)if(!f.options||!catalog(g,f,receipt.appearance.base.sex))field(g,f.label,'studio-field-'+f.id,f.value,v=>edit(f.id,v),f.options??null,f.range);
   }else if(chapter===2){
    body.append(el('h3','Характер и интересы'),el('p','Выбрано '+draft.traits.length+' из 3. Необходимо 2–3 совместимые черты.'));
    const traits=el('div','','studio-traits');body.append(traits);

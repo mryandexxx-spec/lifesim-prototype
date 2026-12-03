@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initialRecipe,editStudioRecipe,studioAppearanceFields,studioCreationPayload,studioRecipeKey} from '../src/cas-studio-creator-model.mjs';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {initialRecipe,editStudioRecipe,studioAppearanceFields,studioCreationPayload,studioRecipeKey,studioThumbnail} from '../src/cas-studio-creator-model.mjs';
 import {qualifiedRuntimeAppearance} from '../src/cas-runtime-catalog.mjs';
 const draft={firstName:'Вера',lastName:'Тест',traits:['temperament.calm','habits.neat'],preferences:{likes:[],dislikes:[]},aspirationId:'career'};
 const receipt=r=>({ready:true,pending:null,error:null,appearance:r,lastRender:{recipeKey:studioRecipeKey(r)},rows:[{status:'ready',visible:true,fallback:false,bones:104,recipe:r}]});
@@ -26,4 +28,11 @@ test('canonical creation requires exact rendered native recipe and valid persona
  assert.deepEqual(Object.keys(p),['identity','personality','aspirationId','appearance']);assert.equal(p.identity.lifeStage,'adult');assert.deepEqual(p.appearance,r);assert.notEqual(p.appearance,r);
  for(const bad of [{...draft,firstName:'<x>'},{...draft,traits:['temperament.calm']},{...draft,aspirationId:'missing'}])assert.throws(()=>studioCreationPayload(bad,receipt(r)));
  for(const bad of [{...receipt(r),pending:2},{...receipt(r),error:'asset'},{...receipt(r),lastRender:{recipeKey:'old'}},{...receipt(r),rows:[{...receipt(r).rows[0],fallback:true}]},{...receipt(r),rows:[{...receipt(r).rows[0],recipe:initialRecipe('male')}]}])assert.throws(()=>studioCreationPayload(draft,bad));
+});
+
+test('all eight actual catalog tiles resolve to pinned compact pair atlases, only for matching sex and field',()=>{
+ const dir=new URL('../assets/cas-studio-v1/',import.meta.url),m=JSON.parse(readFileSync(new URL('manifest.json',dir),'utf8'));
+ assert.equal(m.atlases.length,4);let bytes=0;
+ for(const a of m.atlases){const b=readFileSync(new URL(a.file,dir));bytes+=b.length;assert.equal(b.length,a.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),a.sha256);assert.equal(b.toString('ascii',8,12),'WEBP');const options=studioAppearanceFields(initialRecipe(a.sex)).flatMap(g=>g.fields).find(f=>f.id===a.field).options.map(([id])=>id);assert.deepEqual([...options].sort(),[...a.options].sort());a.options.forEach((v,i)=>{const t=studioThumbnail(a.sex,a.field,v);assert.equal(t.url,new URL(a.file,dir).href);assert.equal(t.index,i);assert.equal(t.height,a.height)})}
+ assert.equal(bytes,4432);assert.equal(studioThumbnail('male','hair-model','ponytail01'),null);assert.equal(studioThumbnail('female','outfit','male_worksuit01'),null);assert.equal(studioThumbnail('male','skin','original'),null);
 });

@@ -68,3 +68,10 @@ export function studioCreationPayload(draft,receipt){
  if(rows.length!==1||rows[0].status!=='ready'||rows[0].bones!==104||rows[0].visible!==true||rows[0].fallback!==false||studioRecipeKey(rows[0].recipe)!==studioRecipeKey(r))throw Error('Предпросмотр не подтверждён.');
  return {identity:{firstName,lastName,lifeStage:'adult'},personality,aspirationId:draft.aspirationId,appearance:restoreRecipe(r)};
 }
+
+/** Baseline catalog art only; never used as a live appearance receipt. */
+const STUDIO_ATLASES=Object.freeze([{"file":"female-outfit.webp","sex":"female","field":"outfit","options":["female_casualsuit02","female_sportsuit01"],"height":72},{"file":"female-hair.webp","sex":"female","field":"hair-model","options":["ponytail01","short02"],"height":56},{"file":"male-outfit.webp","sex":"male","field":"outfit","options":["male_casualsuit02","male_worksuit01"],"height":72},{"file":"male-hair.webp","sex":"male","field":"hair-model","options":["afro01","short02"],"height":56}]);
+export function studioThumbnail(sex,field,value){
+ const a=STUDIO_ATLASES.find(a=>a.sex===sex&&a.field===field),index=a?.options.indexOf(value)??-1;
+ return index<0?null:{url:new URL('../assets/cas-studio-v1/'+a.file,import.meta.url).href,index,height:a.height};
+}

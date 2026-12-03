@@ -28,6 +28,16 @@ const profile=()=>page.evaluate(()=>JSON.parse(__CASStudioQA.state().world.root)
 const ready=()=>page.waitForFunction(()=>{const s=__CASStudioQA.state(),p=s.preview;return s.lease?.phase==='ready'&&p?.ready&&p.lastRender?.recipeKey&&p.rows.length===1&&!p.error},{},{timeout:120000});
 const select=(id,v)=>page.locator('#'+id).selectOption(v);
 const shot=label=>page.screenshot({path:dir+'/'+engine+'-F3-'+label+'.png'});
+async function tiles(sex,field,selected){
+ const prefix='#studio-tile-'+field+'-';
+ await page.waitForFunction(({prefix,sex,field})=>{
+  const cards=[...document.querySelectorAll('button[id^="'+prefix+'"]')],kind=field==='hair-model'?'hair':'outfit';
+  return cards.length===2&&cards.every(b=>{const im=b.querySelector('img');return im?.complete&&im.naturalWidth===112&&im.naturalHeight===(kind==='hair'?56:72)&&im.src.endsWith('/'+sex+'-'+kind+'.webp')&&b.getBoundingClientRect().height>=44&&b.getBoundingClientRect().width>=44});
+ },{prefix,sex,field},{timeout:20000});
+ assert.equal(await page.locator(prefix+selected).getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('button[id^="'+prefix+'"][aria-pressed="true"]').count(),1);
+ assert.equal(await page.locator('.studio-editor-scroll').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+}
 async function registry(){
  await tap('view-toggle');await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor();
 }
@@ -39,18 +49,18 @@ try{
  if(!(await state()).world.paused)await tap('pause-btn');
  await registry();await page.locator('#cas-registry-search').fill('Студия F3');
  const before=await saved(),rootBefore=(await state()).world.root,libBefore=await profile(),residents=(await status()).residents;
- await tap('cas-new');await ready();await page.locator('#studio-first-name').fill('Отмена F3');await shot('cancel');
+ await tap('cas-new');await ready();await page.locator('#studio-first-name').fill('Отмена F3');await tap('studio-creator-next');await tiles('female','outfit','female_sportsuit01');await tap('studio-category-hair');await tiles('female','hair-model','ponytail01');await shot('cancel');
  await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
  assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);assert.equal(await page.locator('#cas-registry-search').inputValue(),'Студия F3');
  await tap('cas-new');await ready();
  await page.locator('#studio-first-name').fill('Студия F3');await page.locator('#studio-last-name').fill('Тест');
  await select('studio-sex','male');
  await page.waitForFunction(()=>__CASStudioQA.state().preview.appearance?.base.sex==='male'&&__CASStudioQA.state().preview.ready&&document.getElementById('studio-creator-next')?.disabled===false,{},{timeout:120000});
- await tap('studio-creator-next');await select('studio-field-outfit','male_worksuit01');
+ await tap('studio-creator-next');await tiles('male','outfit','male_casualsuit02');await tap('studio-tile-outfit-male_worksuit01');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId==='male_worksuit01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
- await tap('studio-category-hair');await select('studio-field-hair-model','afro01');
+ await tiles('male','outfit','male_worksuit01');await tap('studio-category-hair');await tiles('male','hair-model','short02');await tap('studio-tile-hair-model-afro01');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.slots.hair.model==='afro01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
- await shot('appearance');
+ await tiles('male','hair-model','afro01');await shot('appearance');
  await tap('studio-creator-next');
  // Exact existing trait IDs and conflict rules; no fabricated profile.
  await page.locator('[data-trait="temperament.calm"]').tap();
