@@ -172,6 +172,7 @@ import {labelQueuedTask,labelActiveTask} from './qsk-11-task-labels.js';
 import {visibleActionPhase,queuedActionStatus,blockedActionMessage,
   interruptionQuestion,verifiedLastEvent} from './qsk-08-touch-ux.js';
 import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from './ux01-plan-ui.js';
+import {createLegacyLocalOwnerTopology,createLiveOwnerReader} from './city/live-owner-read.js';
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,sharedDuration} from './gifts-leisure.js';
 import {CONVERSATION_TOPICS,conversationOptions,conversationTranscript,
@@ -523,9 +524,30 @@ let bootReadyToSave=false;
 let casStartupPending=false;
 // After confirmed backup import, pagehide/visibility/timer must NEVER write the old live family.
 let restoreReloadPending=false;
+// READ-P2: observation only, never a new save authority.
+const legacyOwnerTopology=createLegacyLocalOwnerTopology();
+const ownerReadQA=new URLSearchParams(location.search).get('world-read')==='qa';
+let ownerReadRequestCount=0,ownerReadLast=null;
+const ownerReader=createLiveOwnerReader(()=>({
+ root:game,session:mobR4QA?independentStorageSession:null,
+ catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
+ ready:legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock),
+ hudId:hudResidentId,queueActorId:queueVisible?queueInspectResident:null
+}));
+function retireOwnerReadForReload(){restoreReloadPending=true;ownerReader.revoke();}
+function markOwnerStorageLocked(){saveStorageLocked=true;ownerReader.revoke();}
+function replaceOwnerReadRoot(next){ownerReader.revoke();game=next;ownerReader.adopt();}
+function replaceOwnerReadLibrary(next){ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
+if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
+ status:()=>({requests:ownerReadRequestCount,last:ownerReadLast,ready:bootReadyToSave,
+  locked:saveStorageLocked,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
+  queue:queueVisible?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):null}),
+ read:()=>ownerReader.read(),
+ rootBytes:()=>JSON.stringify(game)
+});
 const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&(!mobR4QA||mobWriteLock);
 function lockIndependentStorage(){
-  saveStorageLocked=true;independentStorageSession?.lock();
+  markOwnerStorageLocked();independentStorageSession?.lock();
   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
 }
 // All normal autosaves and detached editor transactions share this boundary.
@@ -535,8 +557,8 @@ function writeGameCandidate(next=game){
  if(!mobR4QA){
   // A tab opened before activation must never overwrite the source of a
   // newer registry session. No destructive fallback on a stale tab.
-  try{if(localStorage.getItem(registryReleaseKey)!==null){saveStorageLocked=true;return {ok:false,reason:'registry-active-in-another-tab'};}}
-  catch{saveStorageLocked=true;return {ok:false,reason:'storage-locked'};}
+  try{if(localStorage.getItem(registryReleaseKey)!==null){markOwnerStorageLocked();return {ok:false,reason:'registry-active-in-another-tab'};}}
+  catch{markOwnerStorageLocked();return {ok:false,reason:'storage-locked'};}
   return writeV1Save(localStorage,SAVE_KEY,next);
  }
  if(!independentStorageSession||!isIndependentIntegratedHousehold(game))return {ok:false,reason:'storage-locked'};
@@ -546,7 +568,7 @@ function writeGameCandidate(next=game){
 }
 function verifyIndependentStorage(){
  if(mobR4QA&&independentStorageSession&&!independentStorageSession.verify())lockIndependentStorage();
- if(!mobR4QA){try{if(localStorage.getItem(registryReleaseKey)!==null)saveStorageLocked=true;}catch{saveStorageLocked=true;}}
+ if(!mobR4QA){try{if(localStorage.getItem(registryReleaseKey)!==null)markOwnerStorageLocked();}catch{markOwnerStorageLocked();}}
 }
 window.addEventListener('storage',event=>{
  if(event.key===null||event.key===SAVE_KEY||event.key===mobR4Key||event.key===registryReleaseKey)verifyIndependentStorage();
@@ -2157,7 +2179,7 @@ $('plan-peek').addEventListener('click',()=>{
   setHomeOpen(false);closeInsightPanel();setViewOpen(false);closeSocialContext();select(null);closeMindPanel();
   queueInspectResident=activeHudResident();
   queueVisible=!queueVisible;
-  renderQueuePanel(true);
+  renderQueuePanel(true,true);
 });
 function renderPersonalAspiration(host,id){
   renderAspirationCard(host,game,id,(residentId,choice)=>{
@@ -2181,7 +2203,7 @@ function renderPersonalTaskCards(host,id){
     host.parentElement?.querySelector('summary')?.focus({preventScroll:true});
   });
 }
-function renderQueuePanel(force=true){
+function renderQueuePanel(force=true,ownerReadRequested=false){
   renderPlanPeek();
   const residentId=queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game));
   const pending=pendingActions(game.actionQueues,residentId);
@@ -2210,7 +2232,7 @@ function renderQueuePanel(force=true){
     panel.style.maxHeight='min(44dvh, 360px, '+Math.max(100,Math.floor(hud.top-shell.top-76))+'px)';
     renderPersonalTaskCards($('queue-recurring-cards'),residentId);
   }
-  if(!force&&key===queueDisplayKey)return;
+  if(!force&&!ownerReadRequested&&key===queueDisplayKey)return;
   queueDisplayKey=key;
   $('queue-panel').hidden=!queueVisible;
   $('queue-toggle').setAttribute('aria-expanded',String(queueVisible));
@@ -2222,14 +2244,29 @@ function renderQueuePanel(force=true){
   for(const button of [...tabs.querySelectorAll('button')])if(!ids.includes(button.id.slice(6)))button.remove();
   for(const id of ids){
     let button=$('queue-'+id);
-    if(!button){button=document.createElement('button');button.type='button';button.id='queue-'+id;button.addEventListener('click',()=>{if(dialogueNeedsDecision(game))return;queueInspectResident=id;renderQueuePanel(true);button.focus({preventScroll:true});});tabs.append(button);}
+    if(!button){button=document.createElement('button');button.type='button';button.id='queue-'+id;button.addEventListener('click',()=>{if(dialogueNeedsDecision(game))return;queueInspectResident=id;renderQueuePanel(true,true);button.focus({preventScroll:true});});tabs.append(button);}
     button.textContent=residentDisplayName(game,id)+' · '+pendingActions(game.actionQueues,id).length;
     button.setAttribute('aria-pressed',String(id===residentId));
   }
-  $('queue-person-note').textContent=residentId===activeHudResident()
-    ?'Сейчас управляешь: '+hudName()+'.'
-    :'Просмотр плана '+residentDisplayName(game,residentId)+'. Сейчас управляешь: '+
-       hudName()+'. Просмотр не переключает управление.';
+  // Native queue remains the authority for commands. On explicit view events
+  // consume the detached observation only for this existing display note.
+  let noteHud=activeHudResident(),noteQueue=residentId,readFailure=false;
+  if(ownerReadRequested){
+    const observed=ownerReader.read(),v=observed.ok?observed.view:null;
+    const matches=!!v&&v.hudId===noteHud&&v.queueActorId===noteQueue;
+    if(matches){noteHud=v.hudId;noteQueue=v.queueActorId;}
+    else readFailure=true;
+    if(ownerReadQA){
+      ownerReadRequestCount++;
+      ownerReadLast=Object.freeze({ok:matches,reason:matches?null:observed.ok?'native-view-mismatch':observed.reason,
+       hudId:matches?v.hudId:null,queueActorId:matches?v.queueActorId:null});
+    }
+  }
+  $('queue-person-note').textContent=(noteQueue===noteHud
+    ?'Сейчас управляешь: '+residentDisplayName(game,noteHud)+'.'
+    :'Просмотр плана '+residentDisplayName(game,noteQueue)+'. Сейчас управляешь: '+
+       residentDisplayName(game,noteHud)+'. Просмотр не переключает управление.')+
+    (readFailure?' · Не удалось подтвердить данные владельца плана.':'');
   const activeEl=$('queue-active');activeEl.replaceChildren();
   const actionState=visibleActionPhase(active,phase,{paused:game.paused});
   activeEl.dataset.state=actionState.code;
@@ -2354,12 +2391,12 @@ $('queue-toggle').addEventListener('click',()=>{
   if(dialogueNeedsDecision(game))return;
   closeInsightPanel();setViewOpen(false);closeSocialContext();select(null);closeMindPanel();
   queueInspectResident=activeHudResident();
-  queueVisible=!queueVisible;renderQueuePanel();
+  queueVisible=!queueVisible;renderQueuePanel(true,true);
 });
 for(const id of HOUSEHOLD_IDS)$('queue-'+id).addEventListener('click',()=>{
   if(dialogueNeedsDecision(game))return;
   queueInspectResident=id;
-  renderQueuePanel(true);
+  renderQueuePanel(true,true);
   $('queue-'+id).focus({preventScroll:true});
 });
 $('queue-close').addEventListener('click',()=>{
@@ -3281,12 +3318,12 @@ $('backup-apply').addEventListener('click',()=>{
   // registry. Recheck at confirmation, not only when the file was read.
   const result=mobR4QA?independentStorageSession.restoreBound(pendingBackup):commitV1Backup(localStorage,SAVE_KEY,pendingBackup,{blockedByKey:registryReleaseKey});
   if(!result.ok){
-    if(result.reason==='registry-active-in-another-tab'){saveStorageLocked=true;toast('Реестр уже открыт в другой вкладке. Перезагрузи игру для восстановления копии.');return;}
+    if(result.reason==='registry-active-in-another-tab'){markOwnerStorageLocked();toast('Реестр уже открыт в другой вкладке. Перезагрузи игру для восстановления копии.');return;}
     toast(result.reason==='quota'?'Недостаточно места — прежний прогресс сохранён':
       'Восстановление не удалось — прогресс не изменён');
     return;
   }
-  restoreReloadPending=true;
+  retireOwnerReadForReload();
   backupDialog.close();
   window.location.reload();
 });
@@ -3295,20 +3332,21 @@ $('reset-btn').addEventListener('click', () => {
     if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущее сохранение MOB будет заменено, исходный сейв останется нетронутым.'))return;
     const result=independentStorageSession.reset({confirmed:true});
     if(!result.ok){verifyIndependentStorage();toast('Новая игра не начата: прежнее сохранение не изменено');return;}
-    restoreReloadPending=true;window.location.reload();return;
+    retireOwnerReadForReload();window.location.reload();return;
   }
   if (!window.confirm('Начать новую жизнь? Текущее сохранение будет заменено.')) return;
   // Never replace a running family when Safari cannot persist the new one.
   const previous=game,enabled=game.autonomy.enabled;
   const fresh=newHousehold();
   setHouseholdAutonomy(fresh,enabled);
-  game=fresh;hudResidentId='alex';
+  ownerReader.revoke();game=fresh;hudResidentId='alex';
   enableArtMarketPilot(game);
   if(!save(true)){
-    game=previous;
+    game=previous;ownerReader.adopt();
     toast('Новая игра не начата: сохранение недоступно');
     return;
   }
+  ownerReader.adopt();
   careerPhone.close({focus:false});shiftSummary.clear();setViewOpen(false);
   closeInsightPanel();calendarUI.reset();resetRuntime();restartAutonomyWait();
   updateAutoButton();updateResidentPicker();select(null);closeMindPanel();
@@ -6167,7 +6205,7 @@ function boot() {
       return {ok:false,reason:'storage-or-modal-locked'};
     const result=independentStorageSession.residence(command);
     if(!result.ok){verifyIndependentStorage();return result;}
-    restoreReloadPending=true;window.location.reload();return {ok:true,id:result.id};
+    retireOwnerReadForReload();window.location.reload();return {ok:true,id:result.id};
   };
   // Only actual, visible and non-private CAS rigs may be captured. The
   // isolated camera uses their existing mesh instances, not the stand-ins.
@@ -6216,7 +6254,7 @@ function boot() {
       navigator.locks.request('lifesim:'+registryReleaseKey,{mode:'exclusive',ifAvailable:true},lock=>{
         if(!lock){fallback('lock-unavailable');return;}
         try{
-          if(localStorage.getItem(registryReleaseKey)!==null){restoreReloadPending=true;location.reload();return new Promise(()=>{});}
+          if(localStorage.getItem(registryReleaseKey)!==null){retireOwnerReadForReload();location.reload();return new Promise(()=>{});}
           // Validate the actual live state BEFORE replacing even a legacy
           // autosave. The existing normal save boundary writes only the
           // checked v1 state, and the original stays as the lineage.
@@ -6228,7 +6266,7 @@ function boot() {
           if(opened.status!=='ready'){fallback(opened.reason);return;}
           const result=opened.write();
           if(!result.ok){fallback(result.reason);return;}
-          restoreReloadPending=true;location.reload();
+          retireOwnerReadForReload();location.reload();
           return new Promise(()=>{}); // prevent another tab racing the reload
         }catch{fallback('storage-failed');}
       }).catch(()=>fallback('lock-unavailable'));
@@ -6264,7 +6302,7 @@ function boot() {
         if(!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)return {ok:false,reason:'storage-or-modal-locked'};
         const result=independentStorageSession.profile({type:'delete-former',id,confirmed:true});
         if(!result.ok){verifyIndependentStorage();return result;}
-        restoreReloadPending=true;window.location.reload();return {ok:true,id:result.id};
+        retireOwnerReadForReload();window.location.reload();return {ok:true,id:result.id};
       }:null,
       mayOpen:()=>canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&
         !dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&
@@ -6273,23 +6311,23 @@ function boot() {
       canAdmit:()=>canWriteGameSave()&&residentIdsForSimulation(game).length<4,
       onDelete:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
-        if(mobR4QA){const result=independentStorageSession.profile({type:'delete-draft',id,confirmed:true});if(result.ok)game=result.root;else verifyIndependentStorage();return result;}
+        if(mobR4QA){const result=independentStorageSession.profile({type:'delete-draft',id,confirmed:true});if(result.ok)replaceOwnerReadRoot(result.root);else verifyIndependentStorage();return result;}
         const proposal=proposeCharacterDeletion(game,id,loadHousehold);
         const result=commitCharacterCreation(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
-        if(result.ok)game.characterLibrary=result.root.characterLibrary;
+        if(result.ok)replaceOwnerReadLibrary(result.root.characterLibrary);
         return result;
       },
       onAdmit:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
-        if(mobR4QA){const result=independentStorageSession.profile({type:'admit',id});if(result.ok){restoreReloadPending=true;window.location.reload();}else verifyIndependentStorage();return result;}
+        if(mobR4QA){const result=independentStorageSession.profile({type:'admit',id});if(result.ok){retireOwnerReadForReload();window.location.reload();}else verifyIndependentStorage();return result;}
         const proposal=proposeResidentAdmission(game,id);
         const result=commitResidentAdmission(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
-        if(result.ok){restoreReloadPending=true;window.location.reload()}
+        if(result.ok){retireOwnerReadForReload();window.location.reload()}
         return result;
       },
       onCreate:draft=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
-        if(mobR4QA){const result=independentStorageSession.profile({type:'create',draft});if(result.ok)game=result.root;else verifyIndependentStorage();return result;}
+        if(mobR4QA){const result=independentStorageSession.profile({type:'create',draft});if(result.ok)replaceOwnerReadRoot(result.root);else verifyIndependentStorage();return result;}
         const proposal=proposeCharacterCreation(game,draft,loadHousehold);
         const result=commitCharacterCreation(game,proposal,bytes=>{
           if(!canWriteGameSave())return false;
@@ -6297,7 +6335,7 @@ function boot() {
         });
         if(!result.ok)return result;
         // The live household reference and every active subsystem remain unchanged.
-        game.characterLibrary=result.root.characterLibrary;
+        replaceOwnerReadLibrary(result.root.characterLibrary);
         return {ok:true,id:proposal.id};
       }
     });
@@ -11967,6 +12005,7 @@ function boot() {
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');
     else tryEnableArtMarket();
     if(calendarNeedsPersistence||billsNeedsPersistence)save(true);
+    ownerReader.adopt();
     $('loading').hidden=true;
     // Missing portraits of away/sleeping/private residents are retried only
     // when their real model becomes eligible, never every render frame.
