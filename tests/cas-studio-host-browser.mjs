@@ -136,6 +136,56 @@ try{
     assert.deepEqual(await saveBytes(),saved);await page.screenshot({path:dir+'/'+engine+'-'+sex+'-'+cycle+'-registry.png'});
     row.cycles.push({cycle,pixels:full.pixels,first:first.preview.lastRender,swapped:swapped.preview.appearance,resources:{before:r.before.assets,after:r.after.assets,texturesBefore:r.before.textures,texturesAfter:r.after.textures,vramBefore:r.before.vram,vramAfter:r.after.vram},exit:{exactRoots:r.exactRoots,exactLayers:r.exactLayers,sameCanvas:r.sameCanvas,previewRows:r.previewRows}});
    }
+   // F4C1: five completed open/edit/close cycles on the SAME document,
+   // shared runtime and graphics device. Keep the two detailed F2 cycles.
+   const repeat=[],baseResources=row.cycles[0].resources;
+   for(let cycle=2;cycle<5;cycle++){
+    await tap('cas-studio-qa-open');await ready();
+    const first=await state(),frames=await counts();
+    assert.equal(first.preview.owned.owned,1);assert.equal(first.preview.rows.length,1);
+    assert.ok(first.preview.rows[0].visible&&first.preview.rows[0].bones===104&&!first.preview.rows[0].fallback);
+    assert.deepEqual(first.world,before.world);
+    assert.ok(first.device.sameCanvas&&!first.device.contextLost);
+    await tap('studio-native-outfit');
+    await page.waitForFunction(old=>{const p=__CASStudioQA.state().preview;return p.ready&&!p.error&&p.owned.owned===1&&p.appearance.base.outfitId!==old&&p.lastRender?.recipeKey===JSON.stringify({...p.appearance,slots:Object.fromEntries(Object.entries(p.appearance.slots).sort(([a],[b])=>a<b?-1:a>b?1:0))})},first.preview.appearance.base.outfitId,{timeout:120000});
+    const edited=await state();
+    assert.ok(edited.preview.rows[0].visible&&edited.preview.rows[0].bones===104&&!edited.preview.rows[0].fallback);
+    // One second tab attempts to start the very same native save session
+    // while the first document owns it AND is actively in the studio.
+    if(cycle===2&&sex==='female'){
+     const second=await ctx.newPage(),secondErrors=[];
+     second.on('pageerror',e=>secondErrors.push(String(e)));
+     try{
+      await second.goto('http://127.0.0.1:8765/?mob=qa&furniture=qa&cas-studio=qa',{waitUntil:'domcontentloaded'});
+      await second.locator('#startup-retry').waitFor({state:'visible',timeout:60000});
+      const reason=await second.locator('.startup-error-details').textContent();
+      assert.match(reason,/exclusive storage lock unavailable/);
+      assert.equal(await second.locator('#cas-studio-native').count(),0);
+      assert.deepEqual(secondErrors,[]);
+      assert.deepEqual(await saveBytes(),saved);
+      row.twoTabs={denied:true,reason};
+     }finally{await second.close();await page.bringToFront()}
+     assert.equal((await state()).active,true);
+     assert.deepEqual((await state()).world,before.world);
+     assert.deepEqual(await counts(),frames);
+    }
+    await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+    const after=await state(),r=after.last;
+    assert.ok(r.exactRoots&&r.exactLayers&&r.sameCanvas&&r.sameDevice&&r.previewRows===0,JSON.stringify(r));
+    assert.deepEqual(r.before.world,r.after.world);assert.deepEqual(r.before.camera,r.after.camera);assert.deepEqual(r.before.rigs,r.after.rigs);
+    await page.waitForFunction(n=>__CASStudioQA.counts().worldFrames>n,frames.worldFrames,{timeout:15000});
+    assert.deepEqual(await saveBytes(),saved);
+    assert.equal(r.after.assets,baseResources.before,'asset registry returns to initial warm baseline');
+    assert.equal(r.after.textures,baseResources.texturesBefore,'reported texture registry returns to baseline');
+    repeat.push({cycle,assets:r.after.assets,textures:r.after.textures,vram:r.after.vram,beforeVram:r.before.vram,frame:edited.preview.lastRender.frame});
+   }
+   const samples=[baseResources.vramBefore,...row.cycles.map(r=>r.resources.vramAfter),...repeat.map(r=>r.vram)];
+   assert.ok(samples.every(Number.isFinite),'engine VRAM accounting available');
+   // Explicit bounded software-renderer accounting budget, not physical GPU
+   // memory nor proof of zero leaks. Prior exact cycles retained ~10–12 KiB.
+   assert.ok(Math.max(...samples)-samples[0]<=128*1024,'five-cycle accounted VRAM growth >128 KiB: '+JSON.stringify(samples));
+   row.repeat=repeat;row.vramSeries=samples;
+   console.log('STUDIO_F4C1_REPEAT_PASS',engine,sex,JSON.stringify({cycles:5,vram:samples,repeat,twoTabs:row.twoTabs??null}));
    await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();
    await page.locator('#cas-create-dialog').waitFor({state:'hidden'});await page.screenshot({path:dir+'/'+engine+'-'+sex+'-world.png'});
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);row.pass=true;
