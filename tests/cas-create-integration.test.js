@@ -22,7 +22,7 @@ function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0,release=null;
- const ctx={game,mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ const ctx={game,r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({addEventListener(){}}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
   canWriteGameSave:()=>flags.write,dialogueNeedsDecision:()=>flags.dialogue,
@@ -73,7 +73,9 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3'/);
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3"'),'direct and importmap cache versions agree');
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
  assert.ok(staged.includes('editor_runtime(stage,f)')&&staged.includes('optionalCache(()=>cacheRead(cacheKey),2500)')&&staged.includes('editor-glb-budget.json'));
@@ -121,4 +123,10 @@ test('Registry portrait identity follows exact visual owner and canonical recipe
  assert.notEqual(registryPortraitKey('resident_3',a),registryPortraitKey('resident_4',a));
  assert.notEqual(registryPortraitKey('resident_3',a),registryPortraitKey('resident_3',{...a,appearance:{...a.appearance,axes:[1,0,0]}}));
  assert.equal(registryPortraitKey('resident_3',null),null);
+});
+
+test('R9.1 registry is presentation-only and preserves native locked-write behavior',()=>{
+ const h=harness('?ux3=r91');assert.equal(h.options.r91Registry,true);assert.equal(harness('').options.r91Registry,true);assert.equal(harness('?ux3=legacy').options.r91Registry,false);
+ const before=h.stored();h.flags.write=false;assert.equal(h.options.onCreate(draft()).ok,false);assert.equal(h.stored(),before);assert.equal(h.writes(),0);
+ h.flags.write=true;assert.equal(h.options.onCreate(draft()).ok,true);assert.equal(h.writes(),1);
 });

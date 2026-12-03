@@ -319,8 +319,17 @@ def editor_runtime(stage,files):
    require(count==1,'editor worker session wiring')
    # Capture a real frame synchronously before WebGL discards its buffer.
    source+="""
-import {Application as PortraitApplication} from 'playcanvas';
-window.captureRegistryFrame=()=>{const app=PortraitApplication.getApplication();if(!app)return null;app.render();return app.graphicsDevice.canvas;};
+import * as PortraitPC from 'playcanvas';
+import {captureEditorPortraitCanvas,resolveEditorPortraitActor} from '../src/cas-portrait-capture.mjs?v=portrait3';
+window.captureRegistryFrame=()=>{
+ const actor=actors.length===1?actors[0]:null;
+ if(!actor){console.warn('CAS_PORTRAIT_EDITOR invalid-actor-count',actors.length);return null;}
+ const owner=resolveEditorPortraitActor(actor,typeof app!=='undefined'?app:null);
+ if(!owner){console.warn('CAS_PORTRAIT_EDITOR unresolved-owner',Object.keys(actor).join(','));return null;}
+ const result=captureEditorPortraitCanvas({pc:PortraitPC,...owner,document});
+ if(!result)console.warn('CAS_PORTRAIT_EDITOR native-frame-unavailable');
+ return result;
+};
 """
   (stage/mapping[n]).write_text(source)
  html=(stage/'index.html').read_text()
@@ -634,9 +643,9 @@ self.onmessage=async""",1)
    require(not re.search(r'''(?:from\s*|import\s*\(\s*)['"]playcanvas['"]''',source),'bare editor engine import '+module.name)
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12-portrait3'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12-portrait3"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12-portrait3'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
