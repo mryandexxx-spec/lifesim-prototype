@@ -72,6 +72,11 @@ try{
     // The contract is eight GAME minutes, not eighteen wall-clock seconds.
     // Software WebGL may advance the fixed-step simulation slowly on CI.
     const call=active.phoneCalls.active;
+    await phone.locator('.career-phone-x').tap();
+    const closedCall=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).phoneCalls.active,SAVE_KEY);
+    assert.equal(closedCall?.id,call.id,'closing device must not cancel native call');
+    await page.locator('#career-phone-toggle').tap();
+    await phone.locator('[data-phone-app="calls"]').tap();
     try{
       await page.waitForFunction(({key,id,endAt})=>{
         const s=JSON.parse(localStorage.getItem(key)||'{}'),p=s.phoneCalls;

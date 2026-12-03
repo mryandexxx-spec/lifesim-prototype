@@ -113,7 +113,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   const incidentNotice=element('div','career-phone-incident-banner-slot');
   const routeBar=element('nav','phone-platform-bottom');
   routeBar.setAttribute('aria-label','Навигация по телефону');
-  const homeButton=action('',()=>{app=routes.home();render();},'phone-platform-home');
+  const homeButton=action('',()=>homeRoute(),'phone-platform-home');
   homeButton.setAttribute('aria-label','Главный экран');
   const homebar=element('span','phone-device-homebar');homebar.setAttribute('aria-hidden','true');
   homeButton.append(homebar);routeBar.append(homeButton);
@@ -135,9 +135,73 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   const sportsPartners=Object.create(null);
   let who=null,view='list',chosen=null,lastFocus=null,lastInterviewFeedback='';
   let section='vacancies',historyId=null;
-  const contexts=Object.create(null),routes=createPhoneRoutes();
-  function goRoute(id){app=routes.push(id);render();}
-  function backRoute(){const prior=routes.back();if(prior===null){close();return;}app=prior;render();}
+  // Context is presentation-only and bounded by the current admitted household.
+  // Weak keys cannot retain a retired root or transfer views to a reused ID.
+  const contextsByRoot=new WeakMap(),routes=createPhoneRoutes();
+  let activeRoot=null,contexts=null,lastBodyFocus=null;
+  const interviewActive=root=>root?.recruitmentSystem?.byResident?.[who]?.phase==='interview_active';
+  const controls=()=>[...frame.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,a[href],[tabindex="0"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[inert]'));
+  const focusElement=el=>{if(el?.isConnected&&el.getClientRects().length&&!el.disabled&&!el.closest('[hidden],[inert]'))el.focus({preventScroll:true});};
+  function focusKey(el){
+    if(!el||!body.contains(el))return null;
+    return {id:el.id||'',tag:el.tagName,work:el.dataset.workSection||'',sports:el.dataset.sportsTab||'',tile:el.dataset.phoneApp||'',label:el.getAttribute('aria-label')||el.textContent?.trim().slice(0,160)||''};
+  }
+  function findFocus(key){
+    if(!key)return null;
+    const matches=controls().filter(el=>body.contains(el)&&el.tagName===key.tag&&
+      (key.id?el.id===key.id:key.work?el.dataset.workSection===key.work:key.sports?el.dataset.sportsTab===key.sports:key.tile?el.dataset.phoneApp===key.tile:(el.getAttribute('aria-label')||el.textContent?.trim().slice(0,160)||'')===key.label));
+    return matches.length===1?matches[0]:null;
+  }
+  function ownerContext(){
+    if(!contexts||!who)return null;
+    return contexts[who]??(contexts[who]={views:Object.create(null),work:null,sport:'club'});
+  }
+  function rememberRoute(){
+    const root=getRoot();
+    if(root!==activeRoot||getSelectedResident(root)!==who||!residentIdsForSimulation(root).includes(who))return;
+    const c=ownerContext();if(!c)return;
+    c.views[app]={scrollTop:body.scrollTop,focus:lastBodyFocus};
+    if(app==='work')c.work={section,view,chosen,historyId};
+    if(app==='sports')c.sport=sportsTab;
+  }
+  function loadWork(root,c){
+    const remembered=c?.work,contract=root.careerSystem?.byResident?.[who],application=root.recruitmentSystem?.byResident?.[who];
+    section=remembered?.section??(!contract&&application?'applications':'vacancies');
+    view=remembered?.view??'list';chosen=remembered?.chosen??null;historyId=remembered?.historyId??null;
+    if(section==='map'&&!contract)section='vacancies';
+    if(historyId&&!root.recruitmentSystem?.history?.[who]?.some(x=>x.id===historyId))historyId=null;
+    if(!contract&&(view==='details'||view==='contract')&&!careerVacancies(root,who).some(x=>x.id===chosen)){view='list';chosen=null;}
+    if(interviewActive(root)){section='applications';view='list';chosen=null;historyId=null;}
+  }
+  function restoreRoute({from=null,focus=true}={}){
+    const root=personRoot();if(!root)return;
+    const c=ownerContext();
+    if(app==='work')loadWork(root,c);
+    if(app==='sports')sportsTab=c?.sport??'club';
+    lastBodyFocus=null;render();
+    const saved=c?.views[app];
+    body.scrollTop=saved?.scrollTop??0;
+    if(focus){
+      const target=app==='home'&&from?controls().find(el=>el.dataset.phoneApp===from):findFocus(saved?.focus);
+      focusElement(target||(app==='home'?controls().find(el=>el.dataset.phoneApp):backButton)||closeButton);
+    }
+  }
+  function goRoute(id){
+    const root=personRoot();if(!root)return;
+    if(interviewActive(root)&&id!=='work'){notify('Сначала ответь на вопросы собеседования');return;}
+    if(id===app)return;
+    rememberRoute();app=routes.push(id);restoreRoute();
+  }
+  function homeRoute(){
+    const root=personRoot();if(!root||interviewActive(root))return;
+    const from=app;rememberRoute();app=routes.home();restoreRoute({from});
+  }
+  function backRoute(){
+    const root=personRoot();if(!root||interviewActive(root))return;
+    const from=app;rememberRoute();const prior=routes.back();
+    if(prior===null){close();return;}
+    app=prior;restoreRoute({from});
+  }
   const opened=()=>!overlay.hidden;
   function close({focus=true}={}){
     if(!opened())return;
@@ -145,28 +209,33 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     sportsSignature=null;
     overlay.hidden=true;trigger.setAttribute('aria-expanded','false');
     financeTrigger?.setAttribute('aria-expanded','false');
-    if(who&&app==='work')contexts[who]={section,view,chosen,historyId,scrollTop:body.scrollTop};
-    routes.clear();
+    rememberRoute();routes.clear();
+    body.replaceChildren();incidentNotice.replaceChildren();
     onOpenChange(null);
-    who=null;lastInterviewFeedback='';
-    if(focus)(lastFocus?.isConnected&&lastFocus.getClientRects().length?lastFocus:trigger).focus({preventScroll:true});
+    who=null;activeRoot=null;contexts=null;lastBodyFocus=null;lastInterviewFeedback='';
+    const origin=lastFocus;lastFocus=null;
+    if(focus&&canOpen()&&!overlay.inert)focusElement(origin?.isConnected&&origin.getClientRects().length?origin:trigger);
   }
   shade.addEventListener('click',()=>close());
   document.addEventListener('keydown',event=>{
-    if(!opened())return;
+    if(!opened()||overlay.inert||!canOpen()||event.defaultPrevented)return;
     if(event.key==='Escape'){event.preventDefault();close();}
     if(event.key==='Tab'){
-      // Keep keyboard focus inside the small modal until it is dismissed.
-      const items=[...frame.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), summary')].filter(el=>el.getClientRects().length);
-      if(!items.length)return;
-      const first=items[0],last=items.at(-1);
-      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
-      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+      const items=controls();if(!items.length){event.preventDefault();focusElement(frame);return;}
+      const index=items.indexOf(document.activeElement);
+      if(index<0||event.shiftKey&&index===0||!event.shiftKey&&index===items.length-1){
+        event.preventDefault();focusElement(event.shiftKey?items.at(-1):items[0]);
+      }
     }
+  });
+  document.addEventListener('focusin',event=>{
+    if(!opened()||overlay.inert||!canOpen())return;
+    if(body.contains(event.target)){lastBodyFocus=focusKey(event.target);return;}
+    if(!frame.contains(event.target))focusElement(closeButton);
   });
   function personRoot(){
     const root=getRoot();
-    if(!root||getSelectedResident(root)!==who||
+    if(!root||root!==activeRoot||!canOpen()||getSelectedResident(root)!==who||
       !residentIdsForSimulation(root).includes(who)){close({focus:false});return null;}
     return root;
   }
@@ -1249,7 +1318,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   }
   function updateDeviceStatus(root){
     const date=calendarAt(root.calendar,root.minutes);
-    deviceClock.textContent=date.time;
+    if(deviceClock.textContent!==date.time)deviceClock.textContent=date.time;
     const widget=body.querySelector('.phone-device-context');
     if(app==='home'&&widget){
       const contract=root.careerSystem?.byResident?.[who];
@@ -1257,7 +1326,8 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       widget.hidden=!shift||shift.start<=root.minutes;
       if(!widget.hidden){
         const date=calendarAt(root.calendar,shift.start);
-        widget.querySelector('strong').textContent='Смена · '+date.weekdayLabel+' '+date.time;
+        const label=widget.querySelector('strong'),text='Смена · '+date.weekdayLabel+' '+date.time;
+        if(label.textContent!==text)label.textContent=text;
       }
     }
   }
@@ -1632,13 +1702,23 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     return model;
   }
 
-  function render({preserveScroll=false}={}){
+  function render(options={}){
+    const focused=document.activeElement,key=focusKey(focused);
+    renderApp(options);
+    if(opened()&&!overlay.inert&&canOpen()&&(!frame.contains(document.activeElement)||document.activeElement.closest('[hidden]')||document.activeElement.disabled)){
+      focusElement(findFocus(key)||(app==='home'?controls().find(el=>el.dataset.phoneApp):backButton)||closeButton);
+    }
+  }
+  function renderApp({preserveScroll=false}={}){
     if(!opened())return;
     const root=personRoot();if(!root)return;
     renderPendingNotice(root);
     const oldScroll=body.scrollTop;
-    if(root.recruitmentSystem?.byResident?.[who]?.phase==='interview_active'&&app!=='work')app=routes.reset('work');
-    frame.dataset.route=app;header.hidden=app==='home';homeButton.disabled=app==='home';updateDeviceStatus(root);
+    if(interviewActive(root)){
+      if(app!=='work'){rememberRoute();app=routes.reset('work');}
+      section='applications';view='list';chosen=null;historyId=null;
+    }
+    frame.dataset.route=app;header.hidden=app==='home';homeButton.disabled=app==='home'||interviewActive(root);backButton.disabled=interviewActive(root);updateDeviceStatus(root);
     title.textContent=app==='home'?'Главный экран':
       app==='notifications'?'Уведомления':
       app==='calls'?'Звонки · '+NAMES[who]:
@@ -1709,6 +1789,8 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         section=id;historyId=null;if(id==='vacancies')view='list';render();
       },'career-phone-tab'+(section===id?' career-phone-tab-active':'')+
         (id==='map'?' career-phone-map-tab':''));
+      button.dataset.workSection=id;
+      button.disabled=interviewActive(root)&&id!=='applications';
       button.setAttribute('aria-pressed',String(section===id));
       if(id==='applications'&&unread)button.setAttribute('aria-label','Мои отклики: непрочитанный ответ');
       nav.append(button);
@@ -1716,9 +1798,9 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     body.insertBefore(nav,body.children[1]??null);
     body.scrollTop=preserveScroll?oldScroll:0;
   }
-  function open(target='work'){
+  function open(target='work',origin=null){
     if(opened()){
-      if(target==='home'){app=routes.home();render();return;}
+      if(target==='home'){homeRoute();return;}
       if(phoneAppRoute(target)!==app){goRoute(target);return;}
       close();return;
     }
@@ -1726,24 +1808,18 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     const root=getRoot();
     const selected=getSelectedResident(root);
     if(!NAMES[selected]||!residentIdsForSimulation(root).includes(selected))return;
-    lastFocus=document.activeElement;beforeOpen();
-    who=selected;
+    lastFocus=origin||document.activeElement;beforeOpen();
+    who=selected;activeRoot=root;
+    contexts=contextsByRoot.get(root);
+    if(!contexts){contexts=Object.create(null);contextsByRoot.set(root,contexts);}
     const admitted=residentIdsForSimulation(root);for(const id of Object.keys(contexts))if(!admitted.includes(id))delete contexts[id];
-    app=routes.reset(target);
-    // Restore the same resident's screen on close/open. A live recruitment
-    // interview must still use its canonical application view on first open.
-    const remembered=contexts[who];
-    const defaultSection=!root.careerSystem?.byResident?.[who]&&
-      root.recruitmentSystem?.byResident?.[who]?'applications':'vacancies';
-    section=remembered?.section??defaultSection;
-    view=remembered?.view??'list';chosen=remembered?.chosen??null;
-    historyId=remembered?.historyId??null;
+    for(const id of Object.keys(sportsPartners))if(!admitted.includes(id))delete sportsPartners[id];
+    app=routes.reset(interviewActive(root)?'work':target);
     overlay.hidden=false;trigger.setAttribute('aria-expanded','true');
     financeTrigger?.setAttribute('aria-expanded','true');
-    render();
+    restoreRoute({focus:false});
     if(streamInterval===null)streamInterval=setInterval(refreshSportsPhone,400);
-    if(remembered&&app==='work')body.scrollTop=remembered.scrollTop??0;
-    onOpenChange(who);closeButton.focus({preventScroll:true});
+    onOpenChange(who);focusElement(closeButton);
   }
   function openIncident(residentId){
     if(!pendingWorkIncident(getRoot(),residentId))return false;
@@ -1754,9 +1830,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     const root=getRoot();
     if(getSelectedResident(root)!==residentId&&!selectResident(residentId))return false;
     if(opened()){
-      if(who!==residentId&&who&&app==='work')
-        contexts[who]={section,view,chosen,historyId,scrollTop:body.scrollTop};
-      who=residentId;
+      rememberRoute();who=residentId;
       onOpenChange(who);
     }else{
       open('work');
@@ -1770,8 +1844,8 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     heading.focus({preventScroll:true});
     return true;
   }
-  trigger.addEventListener('click',()=>open('home'));
-  financeTrigger?.addEventListener('click',()=>open('finance'));
+  trigger.addEventListener('click',()=>open('home',trigger));
+  financeTrigger?.addEventListener('click',()=>open('finance',financeTrigger));
   return {open:()=>open('home'),openWork:()=>open('work'),
     openFinance:()=>open('finance'),openIncident,close,
     refreshNotifications:()=>{if(opened()&&(app==='home'||app==='notifications'))render({preserveScroll:true});},

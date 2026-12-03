@@ -87,6 +87,23 @@ try{
     if(id===contractedId){
       const facts=phone.locator('#career-contract-facts');await facts.waitFor({state:'visible'});
       assert.match(await facts.innerText(),/График:.*\d{2}:\d{2}–\d{2}:\d{2}/);
+      // Use the real native long work screen; retain both position and a stable control.
+      const phoneBody=phone.locator('.career-phone-body');
+      const originalScroll=await phoneBody.evaluate(e=>{e.scrollTop=e.scrollHeight;return e.scrollTop;});assert.ok(originalScroll>0,'real work scroll');
+      await tap('#career-phone-panel .career-phone-app-tab[data-app="finance"]');
+      await tap('#career-phone-panel .phone-platform-back');
+      assert.ok(Math.abs((await phoneBody.evaluate(e=>e.scrollTop))-originalScroll)<=2,'Back restores actual work scroll');
+      await tap('#career-phone-panel [data-work-section="history"]');
+      await tap('#career-phone-panel .phone-platform-home');
+      await tap('#career-phone-panel .career-phone-x');
+      assert.equal(await p.evaluate(()=>document.activeElement?.id),'career-phone-toggle','explicit phone origin focus');
+      await phoneTap();await tap('#career-phone-panel [data-phone-app="work"]');
+      assert.equal(await phone.locator('[data-work-section="history"]').getAttribute('aria-pressed'),'true','Home/close/reopen preserves work context');
+      assert.ok(await phone.evaluate(e=>e.contains(document.activeElement)),'focus remains inside native phone');
+      await p.locator('#career-phone-toggle').focus();
+      assert.ok(await phone.evaluate(e=>e.contains(document.activeElement)),'outside focus is recovered');
+      await tap('#career-phone-panel [data-work-section="vacancies"]');
+
     }
     await tap('.phone-platform-home');assert.equal(await phone.locator('.phone-platform-tile').count(),7);
 
