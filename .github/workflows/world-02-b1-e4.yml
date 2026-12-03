@@ -1,0 +1,28 @@
+name: WORLD-02 B1 E4 trusted fixture host
+on:
+  push:
+    branches: [diagnostic/world-02-b1-e4]
+    paths:
+      - 'diagnostic/world-02-b1-e4/**'
+      - '.github/workflows/world-02-b1-e4.yml'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify isolation and run E4
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "6572e9860403f820e7f14707c76241ae6b0dc148"
+          git diff --name-only HEAD^ HEAD
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^(diagnostic/world-02-b1-e4/(host\.mjs|host\.test\.mjs)|\.github/workflows/world-02-b1-e4\.yml)$' || true)"
+          node --test diagnostic/world-02-b1-e4/host.test.mjs
