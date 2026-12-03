@@ -138,3 +138,46 @@ test('approved room module is byte-identical to frozen actual H1 scene',()=>{
  const sha=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
  assert.equal(sha,'27c1a7e3e393a1a537a0262b23f9582c6c4ab110');
 });
+
+test('F2 live game entry is explicit QA only and guards the real world update/render/input paths',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(source,/const studioQA=mobDiagnostic&&new URLSearchParams\(location.search\).get\('cas-studio'\)==='qa'/);
+ assert.match(source,/if\(studioQA\)\{[\s\S]*?studioHost=createNativeStudioHost\(\{pc,app,canvas,worldCamera:camera,document,/);
+ assert.match(source,/onStudioPreview:studioHost\?/);
+ assert.match(source,/readRuntime:\(\)=>a5World/);
+ assert.match(source,/app\.on\('update',dt=>\{\s*if\(studioSuspended\)return;\s*const trace=bootReadyToSave/);
+ assert.match(source,/app\.on\('prerender',\(\)=>\{\s*if\(studioSuspended\)return;/);
+ assert.match(source,/app\.on\('postrender',\(\)=>\{\s*if\(studioSuspended\)return;\s*const now=performance\.now\(\);viewportHealth\.markRender/);
+ assert.match(source,/async function captureWorldPortrait\(id,\{explicit=false\}=\{\}\)\{\s*if\(studioSuspended\)return null;/);
+ assert.match(source,/canvas\.addEventListener\('pointerdown',event=>\{\s*if\(studioSuspended\)return;/);
+ assert.match(source,/const endPointer=event=>\{\s*if\(studioSuspended\)return;/);
+ assert.match(source,/recover:\(\)=>\{if\(!save\(true\)\)return false;restoreReloadPending=true;location\.reload\(\);return true\}/);
+});
+test('F2 actual host borrows app/runtime and registers real teardown before world restoration',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const host=read('src/cas-studio-host.mjs'),preview=read('src/cas-studio-preview.mjs');
+ assert.doesNotMatch(host+preview,/new pc\.Application|createWorldRuntime\(|createElement\(['"]iframe['"]\)|\.appendChild\(canvas\)|\.append\(canvas\)|app\.destroy\(/);
+ assert.match(host,/lease=openStudioLease\(app,/);
+ assert.match(host,/await runtime\.whenIdle\(\);sc\.assertLive\(\);s\.pauseAnimations\(\)/);
+ assert.match(host,/worldCamera\.camera\.enabled=false/);
+ assert.match(host,/worldCamera\.camera\.enabled=oldCamera/);
+ assert.match(preview,/createStudioNativeScope\(runtime,\{namespace,drain:\(\)=>runtime\.whenIdle\(\)\}\)/);
+ assert.match(preview,/scope\.own\('studio-layer'[\s\S]*?scope\.own\('room-materials'[\s\S]*?scope\.own\('studio-root'[\s\S]*?scope\.own\('native-rows'[\s\S]*?scope\.own\('studio-callbacks'/);
+ assert.match(preview,/camera\.addComponent\('camera',\{layers:\[layer\.id\]/);
+ assert.match(read('scripts/stage-cas-runtime.py'),/whenIdle\(\)\{return queue;\}/);
+ const registry=read('src/cas-create-ui.js');
+ assert.match(registry,/if\(onStudioPreview\)actions\.append\(button\('Проверка 3D-студии','cas-studio-qa-open'/);
+ const pages=read('.github/workflows/pages.yml');
+ for(const name of ['lifecycle','session','native-scope','room','preview','host'])assert.ok(pages.includes('src/cas-studio-'+name+'.mjs'));
+});
+test('F2 native retirement releases only removed handles after real drain contract',async()=>{
+ const {rows,runtime,calls}=runtimeFixture(),hold=deferred(),started=deferred();
+ const s=createStudioNativeScope(runtime,{namespace:'retire',drain:()=>{started.resolve();return hold.promise}});
+ const old=s.create({}),next=s.create({});s.update(old);s.update(next);
+ const done=s.retire(old);await started.promise;
+ assert.equal(s.state().owned,2);assert.equal(s.state().active,1);
+ assert.ok(rows.has(next.id));assert.ok(rows.has('resident_3'));
+ hold.resolve();await done;assert.equal(s.state().owned,1);
+ s.remove(old);assert.equal(calls.filter(c=>c[0]==='remove'&&c[1]===old.id).length,1);
+ await s.dispose();assert.deepEqual([...rows.keys()],['resident_3','resident_4']);
+});
