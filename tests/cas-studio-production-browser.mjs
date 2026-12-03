@@ -61,6 +61,19 @@ try{
    await row.locator('img.cas-portrait').evaluate(img=>img.decode());
    assert.ok(await row.locator('img.cas-portrait').evaluate(img=>img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,')));
   };
+  const recoveryHitTargets=async()=>{
+   const result=await page.evaluate(()=>{
+    const ids=['studio-native-recover','studio-native-reload'];
+    const rows=ids.map(id=>{const n=document.getElementById(id),r=n.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return {id,disabled:n.disabled,left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,hit:hit?.closest('button')?.id??null}});
+    return {rows,w:innerWidth,h:innerHeight};
+   });
+   for(const r of result.rows){
+    assert.ok(r.width>=44&&r.height>=44&&r.left>=0&&r.right<=result.w+1&&r.top>=0&&r.bottom<=result.h+1,JSON.stringify(result));
+    assert.equal(r.hit,r.id,JSON.stringify(result));
+   }
+   assert.ok(result.rows[0].bottom<=result.rows[1].top||result.rows[1].bottom<=result.rows[0].top,JSON.stringify(result));
+   return result;
+  };
   const shot=label=>page.screenshot({path:dir+'/'+engine+'-production-'+mode+'-'+label+'.png'});
   try{
    await page.goto(url,{waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
@@ -116,8 +129,11 @@ try{
     await tap('studio-native-close');
     await page.waitForFunction(()=>document.getElementById('studio-native-close')?.disabled&&window.__ordinaryCleanupThrows===1,{},{timeout:20000});
     assert.equal(await page.locator('#studio-native-recover').isVisible(),true);
+    const recoveryBefore=await recoveryHitTargets();await shot('terminal-recovery');
     await tap('studio-native-recover');
     await page.waitForFunction(()=>document.getElementById('studio-native-recover')?.disabled,{},{timeout:10000});
+    const recoveryAfter=await recoveryHitTargets();await shot('recovery-save-rejected');
+    console.log('STUDIO_RECOVERY_HIT_TARGETS_PASS',engine,JSON.stringify({before:recoveryBefore,after:recoveryAfter}));
     assert.equal((await count()).writes,quotaCount.writes);assert.deepEqual(await bytes(),beforeQuota);
     await page.evaluate(()=>window.addEventListener('pagehide',()=>sessionStorage.setItem('v1-quota-exit-writes',String(__ordinaryV1Writes)),{once:true}));
     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),tap('studio-native-reload')]);await boot();await noDiagnostics();

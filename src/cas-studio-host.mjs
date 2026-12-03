@@ -13,7 +13,9 @@ const css=`
 #cas-studio-native[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:'head' 'stage' 'controls'}
 #cas-studio-native header,#cas-studio-native footer{background:#f5f1e7;padding:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #cas-studio-native header{grid-area:head;padding-top:max(8px,env(safe-area-inset-top))}
-#cas-studio-native header strong{flex:1}
+#cas-studio-native header strong{flex:1;min-width:0;overflow-wrap:anywhere}
+#cas-studio-native header .studio-recovery{flex:1 1 100%;min-width:0;max-width:100%;position:static;white-space:normal}
+#cas-studio-native header #studio-native-reload{flex:1 1 100%;min-width:0;max-width:100%;white-space:normal}
 #cas-studio-native footer{grid-area:controls;padding-bottom:max(8px,env(safe-area-inset-bottom))}
 #cas-studio-native .studio-stage{grid-area:stage;min-width:0;min-height:0;touch-action:none;position:relative}
 #cas-studio-native button{min-width:44px;min-height:44px;font:inherit;border:1px solid #8a9b87;border-radius:9px;padding:6px 10px;background:#fcfbf2;color:#34433a;touch-action:manipulation}
@@ -44,7 +46,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   const cycle=++serial,s={cycle,preview:null,lease:null};current=s;
   const controls=[];
   const close=button('studio-native-close','Закрыть',()=>{if(!terminalCleanup&&(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа? Черновик не сохранится.')))void shutdown('user')},head);
-  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover()){status.textContent='Сохранение не подтверждено. Можно перезагрузить игру без новой записи.';recovery.disabled=true;reload.hidden=false}});recovery.hidden=true;recovery.classList.add('studio-recovery');
+  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover()){status.textContent='Сохранение не подтверждено. Можно перезагрузить игру без новой записи.';recovery.disabled=true;reload.hidden=false}},head);recovery.hidden=true;recovery.classList.add('studio-recovery');
   const reload=button('studio-native-reload','Перезагрузить без записи',()=>{if(doc.defaultView.confirm('Перезагрузить игру без новой записи? Несохранённые изменения и черновик могут быть потеряны. Игра прочитает сохранение с устройства.'))reloadWithoutWrite()},head);reload.hidden=true;
   if(!creation){
   controls.push(button('studio-native-front','Спереди',()=>preview?.view({yaw:0,focus:'body'})),button('studio-native-back','Сзади',()=>preview?.view({yaw:180,focus:'body'})),button('studio-native-face','Лицо',()=>preview?.view({focus:'face'})));

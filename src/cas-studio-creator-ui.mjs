@@ -37,7 +37,6 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native .studio-viewbar{position:absolute;bottom:8px;left:8px;right:8px;display:flex;gap:5px;justify-content:center;pointer-events:none}
 #cas-studio-native .studio-viewbar button{pointer-events:auto;background:#fffdf2e8;font-size:12px;box-shadow:0 2px 6px #0001}
 #cas-studio-native .studio-status{font-size:12px;max-height:36px;overflow:auto}
-#cas-studio-native .studio-recovery{width:100%;position:absolute;top:56px;z-index:2;left:8px;right:8px;width:calc(100% - 16px)}
 @media (orientation:landscape){#cas-studio-native[data-creation][open]{grid-template-columns:minmax(0,1fr) min(48%,360px)}#cas-studio-native[data-creation] footer{max-height:none;min-height:0;height:100%} }
 `;
 export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,wave,interrupt,submit,resume=null}){
