@@ -1,5 +1,5 @@
-import asyncio,json,math,pathlib,subprocess,io,time
-from PIL import Image,ImageChops,ImageStat
+import asyncio,json,math,pathlib,subprocess,io,time,hashlib
+from PIL import Image,ImageChops,ImageStat,ImageOps
 from playwright.async_api import async_playwright
 ROOT=pathlib.Path('artifacts/cas-studio');ROOT.mkdir(parents=True,exist_ok=True)
 URL='http://127.0.0.1:8765/cas-studio-r1.html'
@@ -69,6 +69,59 @@ def pixel_delta(a,b):
  crop=(int(w*.22),int(h*.12),int(w*.76),int(h*.92))
  d=ImageChops.difference(x.crop(crop),y.crop(crop))
  return sum(ImageStat.Stat(d).mean)/3
+async def wait_ready(page):
+ await page.wait_for_function("()=>{const s=window.studioEvidence?.state();return s&&(s.ready||s.failed)}",timeout=155000)
+ s=await page.evaluate("()=>studioEvidence.state()")
+ assert s['ready'] and not s['failed'] and s['bones']==104,s
+ return s
+async def generate_catalog(browser):
+ # Capture the actual native character using the same studio and recipe
+ # as the selectable tile. All capture happens offline in the CI runner.
+ target=pathlib.Path('a5-preview/studio-thumbnails');target.mkdir(exist_ok=True)
+ evidence=ROOT/'thumbnails';evidence.mkdir(exist_ok=True)
+ manifest=[]
+ for sex,outfits,hairs in [('female',['female_sportsuit01','female_casualsuit02'],['ponytail01','short02']),('male',['male_casualsuit02','male_worksuit01'],['short02','afro01'])]:
+  ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True)
+  page=await ctx.new_page();errors=[];http=[]
+  page.on('pageerror',lambda e: errors.append(str(e)))
+  page.on('response',lambda r:http.append(r.url) if r.status>=400 else None)
+  try:
+   await page.goto(URL+'?sex='+sex+'&catalog-capture=1',wait_until='domcontentloaded');await wait_ready(page)
+   for kind,choices,focus in [('outfit',outfits,'body'),('hair',hairs,'face')]:
+    if kind=='hair':await page.get_by_role('button',name='Волосы',exact=True).tap()
+    for item in choices:
+     current=await page.evaluate("()=>studioEvidence.state().appearance")
+     current_id=current['base']['outfitId'] if kind=='outfit' else current['slots']['hair']['model']
+     if item!=current_id:
+      await page.locator('[data-value="'+item+'"]').tap()
+     state=await wait_ready(page)
+     assert (state['appearance']['base']['outfitId'] if kind=='outfit' else state['appearance']['slots']['hair']['model'])==item,state
+     key=sex+'-'+kind+'-'+item
+     source='source-'+key+'.png'
+     view,_=await visible_capture(page,source,focus=focus,viewport=(390,844))
+     rect=await page.locator('#portrait').bounding_box();x,y,w,h=[round(rect[k]) for k in ('x','y','width','height')]
+     raw=(ROOT/source).read_bytes();im=Image.open(io.BytesIO(raw)).convert('RGB').crop((x,y,x+w,y+h))
+     if kind=='outfit':
+      l,t,r,b=view['box'];crop=(max(0,int(l-8)),max(0,int(t-8)),min(w,math.ceil(r+8)),min(h,math.ceil(b+8)));size=(112,144)
+     else:
+      hx,hy,_=view['head'];span=min(w,h)*.70
+      crop=(max(0,int(hx-span/2)),max(0,int(hy-span/2)),min(w,math.ceil(hx+span/2)),min(h,math.ceil(hy+span/2)));size=(112,112)
+     tile=ImageOps.contain(im.crop(crop),size,Image.Resampling.LANCZOS)
+     frame=Image.new('RGB',size,'#e6e1d6');frame.paste(tile,((size[0]-tile.width)//2,(size[1]-tile.height)//2))
+     dst=target/(key+'.webp');frame.save(dst,'WEBP',quality=84,method=6)
+     data=dst.read_bytes();assert 0<len(data)<=24000,(key,len(data))
+     assert sum(ImageStat.Stat(frame).stddev)/3>8,key
+     (evidence/dst.name).write_bytes(data)
+     manifest.append({'key':key,'recipe':state['appearance'],'sha256':hashlib.sha256(data).hexdigest(),'sourceSha256':hashlib.sha256(raw).hexdigest(),'bytes':len(data),'size':size})
+     (ROOT/source).unlink()
+   assert not errors and not http,(errors,http)
+   assert await page.evaluate("()=>studioEvidence.dispose()")=={'rows':0,'bones':0}
+  finally:await ctx.close()
+ assert len(manifest)==8 and len({m['sha256'] for m in manifest})==8 and sum(m['bytes'] for m in manifest)<=150000,manifest
+ (evidence/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
+ print('STUDIO_CATALOG',json.dumps([{'key':m['key'],'bytes':m['bytes']} for m in manifest]),flush=True)
+async def assert_tiles(page,sex,kind):
+ await page.wait_for_function("(x)=>{const a=[...document.querySelectorAll('.catalog-preview')];return a.length===2&&a.every(i=>i.complete&&i.naturalWidth>0&&i.dataset.preview.startsWith(x))}",arg=sex+'-'+kind+'-',timeout=10000)
 async def load_probe(browser,sex,w,h,policy):
  # Same runner, same scene, same recipes and DPR. Fresh context for each
  # policy; reopen within it for the warm, persisted-cache scenario.
@@ -103,6 +156,7 @@ async def load_probe(browser,sex,w,h,policy):
 async def main():
  async with async_playwright() as p:
   browser=await p.webkit.launch(timeout=30000)
+  await generate_catalog(browser)
   results=[];loading=[]
   for sex,w,h in [('female',390,844),('male',320,568)]:
    # Alternate the order between sexes to reduce runner warm-up bias.
@@ -129,6 +183,7 @@ async def main():
     print('STUDIO_ROOM',sex,room,flush=True)
     body=await rendered(page,'body');body_fits(body)
     body,body_stats=await visible_capture(page,sex+'-room-full.png',viewport=(w,h));body_fits(body)
+    await assert_tiles(page,sex,'outfit')
     body_pixels=await capture(page,sex+'-full.png')
     samples=[]
     for i in range(8):
@@ -157,20 +212,43 @@ async def main():
     after_noop=await page.evaluate("()=>{const s=studioEvidence.state();return {id:s.id,appearance:s.appearance,noOp:s.loading.noOpSelections}}")
     assert after_noop['id']==before_noop['id'] and after_noop['appearance']==before_noop['appearance'] and after_noop['noOp']==before_noop['noOp']+1,(before_noop,after_noop)
     print('STUDIO_NOOP',sex,after_noop['id'],flush=True)
+    # Build a real candidate, hold it before commit, and inject one failure.
+    await page.evaluate("()=>studioEvidence.holdNext(true)")
     await page.locator('[data-value="'+target+'"]').tap()
+    await page.wait_for_function("()=>studioEvidence.state().preview.staged?.ready",timeout=150000)
+    held=await page.evaluate("()=>studioEvidence.state()")
+    assert held['busy'] and held['preview']['active']==before_noop['id'] and not held['preview']['staged']['enabled'],held
+    assert held['appearance']==before_noop['appearance'] and sum(r['visible'] for r in held['rows'])==1,held
+    assert any(r['id']==held['id'] and r['visible'] and r['bones']==104 for r in held['rows']),held
+    await page.screenshot(path=str(ROOT/(sex+'-pending.png')))
+    await page.evaluate("()=>studioEvidence.releaseCandidate()")
+    await page.wait_for_function("()=>studioEvidence.state().ready&&studioEvidence.state().preview.retry",timeout=10000)
+    rolled=await page.evaluate("()=>studioEvidence.state()")
+    assert rolled['id']==held['id'] and rolled['appearance']==held['appearance'] and rolled['bones']==104 and len(rolled['rows'])==1 and rolled['preview']['rollbacks']==1,rolled
+    await page.locator('#retry').tap()
     await page.wait_for_function("(target)=>studioEvidence.state().ready&&studioEvidence.state().appearance.base.outfitId===target",arg=target,timeout=150000)
+    swapped=await page.evaluate("()=>studioEvidence.state()")
+    assert swapped['id']!=held['id'] and len(swapped['rows'])==1 and swapped['preview']['swaps']==1,swapped
+    print('STUDIO_ATOMIC',sex,held['id'],swapped['id'],flush=True)
     assert (await page.evaluate("()=>studioEvidence.state().bones"))==104
     await rendered(page,'body',0)
     outfit_load=await page.evaluate("()=>studioEvidence.state().loading")
     assert outfit_load['pendingFrames']<=4 and not outfit_load['otherSex'],outfit_load
     await page.screenshot(path=str(ROOT/(sex+'-outfit.png')))
     await page.get_by_role('button',name='Волосы',exact=True).tap()
+    await assert_tiles(page,sex,'hair')
     hair='short02' if sex=='female' else 'afro01'
     await page.locator('[data-value="'+hair+'"]').tap()
     await page.wait_for_function("(hair)=>studioEvidence.state().ready&&studioEvidence.state().appearance.slots.hair.model===hair",arg=hair,timeout=150000)
     await rendered(page,'face')
     hair_load=await page.evaluate("()=>studioEvidence.state().loading")
     assert hair_load['pendingFrames']<=4 and not hair_load['otherSex'],hair_load
+    await page.screenshot(path=str(ROOT/(sex+'-hair-catalog.png')))
+    await page.locator('#undo').tap()
+    undone=await wait_ready(page)
+    assert undone['appearance']['slots']['hair']['model']==first['appearance']['slots']['hair']['model'] and undone['appearance']['base']['outfitId']==target,undone
+    await page.locator('[data-value="'+hair+'"]').tap()
+    await wait_ready(page)
     assert await page.evaluate("()=>studioEvidence.invalid()") is False
     await page.get_by_role('button',name='Основа',exact=True).tap();await page.locator('#firstName').fill('Ася' if sex=='female' else 'Леон');await page.locator('#lastName').fill('Смирнов');await page.locator('#lastName').evaluate('e=>e.blur()')
     await page.get_by_role('button',name='Характер',exact=True).tap()
@@ -191,7 +269,7 @@ async def main():
     assert await page.evaluate("()=>studioEvidence.state().closed") is True
     await page.evaluate("()=>studioEvidence.dispose()") # idempotent close
     assert not errors and not http,(errors,http)
-    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack,'landscape':landscape,'landscapePixels':landscape_pixels,'rotatedBack':portrait,'rotatedBackPixels':portrait_pixels},'cleanup':cleanup,'outfitLoad':outfit_load,'hairLoad':hair_load})
+    results.append({'sex':sex,'first':first,'final':final,'movedJoints':changed,'geometry':geom,'camera':{'body':body,'face':face,'back':back,'deltaFace':deltaFace,'deltaBack':deltaBack,'landscape':landscape,'landscapePixels':landscape_pixels,'rotatedBack':portrait,'rotatedBackPixels':portrait_pixels},'cleanup':cleanup,'outfitLoad':outfit_load,'hairLoad':hair_load,'atomic':{'held':held['preview'],'rollback':rolled['preview'],'swap':swapped['preview']}})
     print('STUDIO_PASS',sex,first['readyMs'],len(changed),flush=True)
    except Exception:
     state=await page.evaluate("()=>window.studioEvidence?.state()")

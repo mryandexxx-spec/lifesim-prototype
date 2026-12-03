@@ -42,9 +42,8 @@ jobs:
           node --check diagnostics/cas-studio-r1.mjs
           node --check diagnostics/cas-studio-room.mjs
           python -m py_compile diagnostics/cas-studio-r1-browser.py
-          # The owner-approved background is frozen for this load-only pass.
+          # The owner-approved 3D environment stays byte-identical in R3A.
           test "$(git hash-object diagnostics/cas-studio-room.mjs)" = "27c1a7e3e393a1a537a0262b23f9582c6c4ab110"
-          test "$(git hash-object diagnostics/cas-studio-r1.css)" = "2114313bae3978040c773d492d6fcc1ca975c967"
           test "$(git hash-object cas-studio-r1.html)" = "068792e0bfb0f66fb2591350f9dc3bb64b4831ad"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python - <<'PY'
@@ -53,7 +52,7 @@ jobs:
               p=Path('a5-preview')/name
               print('STUDIO_RUNTIME_SOURCE',name)
               for i,l in enumerate(p.read_text().splitlines(),1):
-                  if any(k in l for k in ['function createWorldRuntime','function preview','update(id,node','function remove','function stats','function distinctBones','function bankFor','row.moving=','function create(spec','function sample(','function adapt(','fallback','row.node.addChild','wrapper.reparent','wrapper.enabled']):
+                  if any(k in l for k in ['async function build','if(rows.get','rows.get(row.id)','function createWorldRuntime','function preview','update(id,node','function remove','function stats','function distinctBones','function bankFor','row.moving=','function create(spec','function sample(','function adapt(','fallback','row.node.addChild','wrapper.reparent','wrapper.enabled']):
                       print(i,l[:450])
           PY
       - name: Isolated real model and touch screen

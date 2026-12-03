@@ -6,3 +6,8 @@
 
 /* CSS is the single layout owner, independent of drawing-buffer dimensions. */
 #portrait{position:absolute;inset:0;width:100%;height:100%}#stage{min-width:0}
+
+/* R3A: actual model-derived thumbnails; no new renderer in the catalogue. */
+.visual-choices{gap:7px}.visual-choice{position:relative;justify-content:flex-start;min-height:74px;padding:4px 7px;line-height:1.15;text-align:left;overflow:hidden;font-size:12px}.catalog-preview{width:53px;height:64px;flex:0 0 53px;object-fit:contain;display:block;border-radius:7px;background:#e8e4da}.visual-choice[aria-pressed=true]:after{margin-left:auto;flex:none}.visual-choice:disabled{opacity:.68}
+@media(min-height:651px) and (orientation:portrait){.visual-choice{min-height:86px}.catalog-preview{width:62px;height:76px;flex-basis:62px}}
+@media(max-height:650px) and (orientation:portrait){.visual-choice{min-height:60px;padding:3px 4px;gap:4px;font-size:11px}.catalog-preview{width:42px;height:54px;flex-basis:42px}.visual-choice[aria-pressed=true]:after{font-size:11px}}
