@@ -6,6 +6,8 @@ import {buyMarketItem,findMarketPlacement,storeMarketItem} from '../src/furnitur
 import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
 import {findPath,nearestWalkable,isWalkable} from '../src/navigation.js';
 import {residentCollisionFree} from '../src/resident-activity-runtime.js';
+import {diningSeatApproach,chooseDiningSeat} from '../src/dining.js';
+import {finishKitchenRecipe,kitchenSummary} from '../src/kitchen.js';
 import {chooseTvSofa} from '../src/tv-seating.js';
 import {chooseReadingSeat} from '../src/reading-journey.js';
 import {READING_ACTIVITY_ID,READING_CONTENT_ID} from '../src/hobby-reading.js';
@@ -21,8 +23,11 @@ fixtures.push(prefix?{key:'morph-male-classic-a2',id:seed.ids[1],action:'sofa',s
  {key:'female-classic-a2',id:seed.ids[0],action:'sofa',sku:'sofa.classic'});
 fixtures.push(prefix?{key:'morph-female-classic-a2-reading',id:seed.ids[0],action:'hobby',sku:'sofa.classic',leisure:true}:
  {key:'male-classic-a2-tv',id:seed.ids[1],action:'tv',sku:'sofa.classic',leisure:true});
+if(process.argv.includes('--chair'))fixtures.splice(0,fixtures.length,
+ {key:prefix+(prefix?'male':'female')+'-chair-b1',id:seed.ids[prefix?1:0],action:'seat',sku:'chair.cross'},
+ {key:prefix+(prefix?'female':'male')+'-chair-b1-dining',id:seed.ids[prefix?0:1],action:'dining',sku:'chair.cross'});
 function preflight(root,f,target){
- const approach=furnitureActionApproach(root.world,f.action==='hobby'?'hobby':f.contactTarget?'sofa':f.action,f.action==='hobby'?target:f.contactTarget||target);
+ const approach=f.action==='dining'?furnitureActionApproach(root.world,'fridge'):furnitureActionApproach(root.world,f.action==='hobby'?'hobby':f.contactTarget?'sofa':f.action,f.action==='hobby'?target:f.contactTarget||target);
  if(!approach||!residentCollisionFree(root,f.id,approach))return null;
  const starts=[[-.8,.7],[.8,.7],[-.8,-.7],[.8,-.7],[1.2,0],[-1.2,0],[0,1.2],[0,-1.2]];
  for(const [dx,dz] of starts){
@@ -30,16 +35,16 @@ function preflight(root,f,target){
   const pos=nearestWalkable({x:approach.x+dx,z:approach.z+dz},candidate.world);
   if(!isWalkable(pos.x,pos.z,candidate.world)||!residentCollisionFree(candidate,f.id,pos)||Math.hypot(pos.x-approach.x,pos.z-approach.z)<.35||!findPath(pos,approach,candidate.world))continue;
   getActor(candidate,f.id).position=pos;
-  const task=f.action==='hobby'?{type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,targetInstanceId:target}:{type:'object',actionId:f.action,targetInstanceId:target};
+  const task=f.action==='dining'?{type:'object',actionId:'dining',targetInstanceId:target,recipeId:'cook.soup'}:f.action==='hobby'?{type:'activity',activityId:READING_ACTIVITY_ID,contentId:READING_CONTENT_ID,targetInstanceId:target}:{type:'object',actionId:f.action,targetInstanceId:target};
   if(!enqueueAction(candidate.actionQueues,f.id,task))continue;
   const probe=loadHousehold(copy(candidate));let using=0,walked=false,done=false,event=null;
-  for(let i=0;i<(f.action==='hobby'?1200:360);i++){
+  for(let i=0;i<(['hobby','dining'].includes(f.action)?1200:360);i++){
    tickHousehold(probe,.3);const a=getActor(probe,f.id);
    walked ||= a.action?.id===f.action&&a.action.phase==='walking';
-   if(a.action?.id===f.action&&a.action.phase==='using'){if(a.action.targetInstanceId!==target||f.contactTarget&&(f.action==='hobby'?a.action.readingSeatInstanceId:a.action.watchSeatInstanceId)!==f.contactTarget)break;using++;}
+   if(a.action?.id===f.action&&a.action.phase==='using'&&(f.action!=='dining'||a.action.diningStage==='eating')){if(a.action.targetInstanceId!==target||f.contactTarget&&(f.action==='dining'?a.action.diningSeatInstanceId:f.action==='hobby'?a.action.readingSeatInstanceId:a.action.watchSeatInstanceId)!==f.contactTarget)break;using++;}
    if(using&&!a.action&&!probe.actionQueues.byResident[f.id].length){done=true;event=a.event;break;}
   }
-  if(walked&&using>=40&&done)return {root:candidate,event,using,walked,done};
+  if(walked&&using>=40&&done){if(f.action==='dining'&&(kitchenSummary(probe.kitchen).prepared!==kitchenSummary(candidate.kitchen).prepared-1||probe.kitchen.dirtyDishes!==candidate.kitchen.dirtyDishes+1))continue;return {root:candidate,event,using,walked,done};}
  }
  return null;
 }
@@ -47,7 +52,24 @@ for(const f of fixtures){
  const root=loadHousehold(copy(admitted));root.paused=false;
  for(const id of ids){getActor(root,id).autonomy.enabled=false;root.actionQueues.byResident[id]=[];}
  let witness=null,target=null,placement=null;
- if(f.sku){
+ if(f.action==='dining'){
+  const opts={residents:ids.map(id=>getActor(root,id).position),construction:root.world.construction,outdoors:root.world.outdoors};
+  if(!finishKitchenRecipe(root.kitchen,'cook.soup',root.minutes))throw Error('dining food fixture');
+  const preferred=findMarketPlacement(root.world.furniture,root.shop,'diningtable.farm',opts);
+  const tables=[[8,0],[6.8,-1.5],[10.5,0],[11,1],[9,0],[8.4,-1.5],[10.5,1.5],...(preferred?[[preferred.x,preferred.z]]:[])];
+  outerDining:for(const [x,z] of tables){
+   const t=buyMarketItem(root.world.furniture,root.shop,'diningtable.farm',{x,z,yaw:0},opts);if(!t.ok)continue;
+   const table=t.world.instances.find(i=>i.instanceId===t.instanceId);
+   for(const d of [1.25,1.5,1.75,2,2.25])for(const [dx,dz,yaw] of [[0,d,0],[0,-d,180],[d,0,90],[-d,0,270]]){
+    const pose={x:table.x+dx,z:table.z+dz,yaw},p=buyMarketItem(t.world,t.shop,f.sku,pose,opts);if(!p.ok)continue;
+    const candidate=loadHousehold(copy(root));candidate.world.furniture=p.world;candidate.shop=p.shop;
+    if(!diningSeatApproach(candidate.world,t.instanceId,p.instanceId))continue;
+    const result=preflight(candidate,{...f,contactTarget:p.instanceId},t.instanceId);
+    if(!result)continue;witness=result;target=t.instanceId;placement=pose;f.contactTarget=p.instanceId;break outerDining;
+   }
+  }
+  if(!witness)throw Error(f.key+' no actual purchased dining chair and full native lifecycle');
+ }else if(f.sku){
   const opts={residents:ids.map(id=>getActor(root,id).position),construction:root.world.construction,outdoors:root.world.outdoors};
   let activityTarget=null;
   if(f.leisure){

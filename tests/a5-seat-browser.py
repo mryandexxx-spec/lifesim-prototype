@@ -14,15 +14,16 @@ async def main():
    try:
     for f in seed['fixtures']:
      print('CAS_SEAT_START',f['key'],flush=True)
-     record=f.get('sku')=='sofa.classic'
+     record=f.get('sku') in ('sofa.classic','chair.cross')
      errors=[];ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block',**({'record_video_dir':str(out/'a2-video-temp'),'record_video_size':{'width':390,'height':844}} if record else {}))
      await ctx.add_init_script(script="const s="+json.dumps({'root':f['root'],'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
      page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
      # Record network responses from before navigation: WebKit's bounded resource
      # timing buffer can omit an early GLB after the CAS asset fan-out.
      a2_responses=[]
+     asset_path={'sofa.classic':'/assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb','chair.cross':'/assets/furniture/meshy-room-v3/chair.cross.b1-eaf8d0a9.glb'}.get(f.get('sku'))
      def observe_a2(response):
-      if urlsplit(response.url).path=='/assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb':
+      if asset_path and urlsplit(response.url).path==asset_path:
        a2_responses.append({'path':urlsplit(response.url).path,'status':response.status})
      page.on('response',observe_a2)
      await page.goto(url,wait_until='domcontentloaded',timeout=60000);await page.locator('#loading').wait_for(state='hidden',timeout=90000)
@@ -33,16 +34,16 @@ async def main():
      if f['action']=='tv':visual_ids.append(f['target'])
      await page.wait_for_function("(ids)=>ids.every(id=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.modelMeshes>0&&!s.fallbackEnabled})",arg=visual_ids,timeout=30000)
      initial_visual=await page.evaluate("(ids)=>Object.fromEntries(ids.map(id=>[id,__LifeSimFurnitureVisualQA()[id]]))",visual_ids)
-     if f.get('sku')=='sofa.classic':
-      assert f['placement']['yaw'] in ((0,90,180,270) if f.get('leisure') else (90,180,270)),f['placement']
+     if record:
+      assert f['placement']['yaw'] in ((0,90,180,270) if f.get('leisure') or f['action']=='dining' else (90,180,270)),f['placement']
       a2_id=f.get('contactTarget',f['target'])
-      assert initial_visual[a2_id]['sku']=='sofa.classic' and initial_visual[a2_id]['modelMeshes']==4,initial_visual
+      assert initial_visual[a2_id]['sku']==f['sku'] and initial_visual[a2_id]['modelMeshes']==(4 if f['sku']=='sofa.classic' else 1),initial_visual
       assert any(r['status']==200 for r in a2_responses),('missing exact A2 network response',a2_responses)
-      print('FURNITURE_A2_NETWORK',f['key'],json.dumps(a2_responses),flush=True)
+      print('FURNITURE_EXACT_NETWORK',f['key'],json.dumps(a2_responses),flush=True)
      await page.evaluate("""(ids)=>{const first=__LifeSimFurnitureVisualQA();window.__furnitureViolations=[];function check(){const now=__LifeSimFurnitureVisualQA();for(const id of ids){const s=now[id];if(!s||s.modelId!==first[id].modelId||s.modelMeshes<1||s.fallbackEnabled){if(window.__furnitureViolations.length<8)window.__furnitureViolations.push({id,s});}}requestAnimationFrame(check);}requestAnimationFrame(check);}""",visual_ids)
      await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false,clips:[],walk:false,heldMotion:false,firstHoldPose:null};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;const travel=__A5World.locomotionTrace(id);if(r?.mode==='Toyxyz_Walk_forwards'&&r.visible&&!r.fallback&&travel?.input?.travel?.distance>1e-6)trace.walk=true;if(Number.isFinite(w)){const clip=r.contact.clip;if(!trace.clips.includes(clip))trace.clips.push(clip);if(w<1&&!trace.held)trace.entered=true;if(w===1){trace.held=true;if(clip?.startsWith('Mixamo_G2_Sitting_')){if(!trace.firstHoldPose)trace.firstHoldPose=r.pose;else if(r.pose?.some((v,i)=>Math.abs(v-trace.firstHoldPose[i])>.001))trace.heldMotion=true;}}if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
      await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=100000 if f.get('leisure') else 65000)
+     await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(f.action!=='dining'||a.diningStage==='eating')&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=100000 if (f.get('leisure') or f['action']=='dining') else 65000)
      # Wait for the authoritative paused render input, not just the UI flag.
      before_pause=await page.evaluate('(id)=>__A5World.careFrame(id).input.sequence',f['id'])
      await page.locator('#pause-btn').tap()
@@ -66,6 +67,8 @@ async def main():
      assert math.dist(c['contact'],c['target'])<.035,c
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
      assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
+     if f['action']=='dining':
+      a=await page.evaluate('(id)=>__A5World.snapshot().population.residentsById[id].actor.action',f['id']);assert a['diningStage']=='eating' and a['diningSeatInstanceId']==f['contactTarget'] and a['portionTaken'] is True,a
      before,saved=await page.evaluate("(key)=>[JSON.stringify(__A5World.snapshot()),localStorage.getItem(key)]",seed['key'])
      # Compare both in one browser turn; report differing field names, not save contents.
      live_root,saved_root=json.loads(before),json.loads(saved)
@@ -83,11 +86,14 @@ async def main():
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
      assert await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])==saved
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000 if f.get('leisure') else 100000)
+     await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000 if (f.get('leisure') or f['action']=='dining') else 100000)
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
      final_visual=await page.evaluate("(ids)=>Object.fromEntries(ids.map(id=>[id,__LifeSimFurnitureVisualQA()[id]]))",visual_ids)
      violations=await page.evaluate("()=>window.__furnitureViolations")
      assert not violations,violations
+     if f['action']=='dining':
+      final_root=await page.evaluate('()=>__A5World.snapshot()');assert final_root['kitchen']['dirtyDishes']==live_root['kitchen']['dirtyDishes']+1,(f['key'],final_root['kitchen'])
+      assert next(i for i in final_root['world']['furniture']['instances'] if i['instanceId']==f['contactTarget'])==next(i for i in live_root['world']['furniture']['instances'] if i['instanceId']==f['contactTarget']),'dining chair persisted transform changed'
      assert all(final_visual[id]['modelId']==initial_visual[id]['modelId'] and final_visual[id]['modelMeshes']>0 and not final_visual[id]['fallbackEnabled'] for id in visual_ids),final_visual
      print('FURNITURE_LIFECYCLE',f['key'],json.dumps({'before':initial_visual,'during':active_visual,'after':final_visual}),flush=True)
      trace=await page.evaluate('()=>{const {firstHoldPose,...e}=window.__seatPhaseTrace;return e}');print('G2 phase trace',f['key'],json.dumps(trace),flush=True)
@@ -101,7 +107,7 @@ async def main():
       await page.screenshot(path=str(out/(f['key']+'-completed-camera.png')))
       video=page.video;await ctx.close();clip=out/(f['key']+'-normal-camera.webm');await video.save_as(str(clip))
       assert clip.stat().st_size>10000,('empty native camera recording',f['key'])
-      print('A2_NATIVE_CAMERA_VIDEO',f['key'],clip.stat().st_size,flush=True)
+      print('FURNITURE_NATIVE_CAMERA_VIDEO',f['key'],clip.stat().st_size,flush=True)
      else:await ctx.close()
     if failures:raise AssertionError(json.dumps(failures))
    finally:await browser.close()

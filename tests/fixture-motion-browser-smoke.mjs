@@ -144,8 +144,8 @@ try{
   });
   // B1.1: real legacy actors execute their native queue in the actual game
   // loop. No forced arrival, camera override or manual animation dispatch.
-  for(const actorId of ['alex','mira']){
-    const root=home(),sku='sofa.classic';
+  for(const [actorId,sku,actionId,meshCount] of [['alex','sofa.classic','sofa',4],['mira','sofa.classic','sofa',4],['alex','chair.cross','seat',1],['mira','chair.cross','seat',1]]){
+    const root=home();
     const opts={residents:[root.position,root.otherSim.position],
       construction:root.world.construction,outdoors:root.world.outdoors};
     const preferred=findMarketPlacement(root.world.furniture,root.shop,sku,opts);
@@ -158,7 +158,7 @@ try{
       const p=buyMarketItem(root.world.furniture,root.shop,sku,{x,z,yaw},opts);
       if(!p.ok)continue;
       const world={...root.world,furniture:p.world};
-      const goal=furnitureActionApproach(world,'sofa',p.instanceId);
+      const goal=furnitureActionApproach(world,actionId,p.instanceId);
       if(!goal||!opts.residents.every(pos=>findPath(pos,goal,world)))continue;
       const start=actorId==='alex'?root.position:root.otherSim.position;
       if(Math.hypot(start.x-goal.x,start.z-goal.z)<.5)continue;
@@ -167,13 +167,13 @@ try{
     assert.ok(chosen,actorId+' native rotated A2 purchase and full-world routes');
     root.world.furniture=chosen.world;root.shop=chosen.shop;
     const id=chosen.instanceId;
-    assert.ok(enqueueAction(root.actionQueues,actorId,{type:'object',actionId:'sofa',targetInstanceId:id}));
+    assert.ok(enqueueAction(root.actionQueues,actorId,{type:'object',actionId,targetInstanceId:id}));
     await scene(root,async page=>{
-      await page.waitForFunction(id=>{
+      await page.waitForFunction(({id,sku,meshCount})=>{
         const s=window.__LifeSimFurnitureVisualQA?.()[id];
-        return s?.phase==='ready'&&s.sku==='sofa.classic'&&s.modelMeshes===4&&!s.fallbackEnabled;
-      },id);
-      await page.evaluate(({id,actorId})=>{
+        return s?.phase==='ready'&&s.sku===sku&&s.modelMeshes===meshCount&&!s.fallbackEnabled;
+      },{id,sku,meshCount});
+      await page.evaluate(({id,actorId,actionId,meshCount})=>{
         const initial=__LifeSimFurnitureVisualQA()[id];
         const start=__LifeSimGardenSessionQA().actors[actorId].position;
         const trace=window.__legacyA2Trace={walk:false,enter:false,held:false,exit:false,done:false,violations:[],distance:0};
@@ -181,10 +181,10 @@ try{
           const a=__LifeSimGardenSessionQA().actors[actorId];
           const s=__LifeSimFurnitureVisualQA()[id];
           const progress=__LifeSimOutdoorSeatQA(actorId).progress;
-          if(!s||s.modelId!==initial.modelId||s.modelMeshes!==4||s.fallbackEnabled){
+          if(!s||s.modelId!==initial.modelId||s.modelMeshes!==meshCount||s.fallbackEnabled){
             if(trace.violations.length<8)trace.violations.push({model:s});
           }
-          if(a.action?.id==='sofa'&&a.action.targetInstanceId===id){
+          if(a.action?.id===actionId&&a.action.targetInstanceId===id){
             if(a.action.phase==='walking'){
               trace.walk=true;
               trace.distance=Math.max(trace.distance,Math.hypot(a.position.x-start.x,a.position.z-start.z));
@@ -199,13 +199,13 @@ try{
           if(!trace.done)requestAnimationFrame(sample);
         }
         requestAnimationFrame(sample);
-      },{id,actorId});
+      },{id,actorId,actionId,meshCount});
       await page.locator('#pause-btn').tap();
       await page.waitForFunction(()=>window.__legacyA2Trace?.held,{},{timeout:90000});
       await page.locator('#speed-btn').tap();
       await page.waitForFunction(()=>window.__legacyA2Trace?.done,{},{timeout:120000});
       const trace=await page.evaluate(()=>window.__legacyA2Trace);
-      console.log('LEGACY_A2_NATIVE',actorId,JSON.stringify(trace));
+      console.log(sku==='sofa.classic'?'LEGACY_A2_NATIVE':'LEGACY_B1_CHAIR_NATIVE',actorId,JSON.stringify(trace));
       assert.ok(trace.walk&&trace.distance>.15&&trace.enter&&trace.held&&trace.exit&&trace.done,JSON.stringify(trace));
       assert.deepEqual(trace.violations,[]);
     },{startPaused:true});
