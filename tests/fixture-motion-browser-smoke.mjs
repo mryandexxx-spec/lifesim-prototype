@@ -1,5 +1,6 @@
 // Run against a local Pages assembly with the real PlayCanvas module.
 import assert from 'node:assert/strict';
+import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {newHousehold,chooseResidentAction,tickHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {observePairViews,applySocialEvent,getPair} from '../src/social-graph.js';
@@ -36,18 +37,35 @@ function buy(root,sku){
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
   args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const errors=[];
+let sceneNumber=0;
 async function scene(root,check,{startPaused=false}={}){
+  const number=++sceneNumber;
+  const label=JSON.stringify({number,alex:root.action?.id,mira:root.otherSim.action?.id,queued:root.actionQueues.byResident,social:root.socialAction?.branchAction?.id,items:root.world.furniture.instances.filter(i=>i.instanceId.startsWith('shop-')).map(i=>i.itemDefinitionId)});
+  console.log('FIXTURE_SCENE_START',label);
+  mkdirSync('artifacts/ci-boot',{recursive:true});
+  const sceneErrors=[];
+  let page;
   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   try{
     await ctx.addInitScript(({root,key,tour})=>{
       if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(root));localStorage.setItem(tour,'done');
     },{root,key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY});
-    const page=await ctx.newPage();
-    page.on('pageerror',e=>errors.push(e.message));
+    page=await ctx.newPage();
+    page.on('pageerror',e=>{
+      const detail={scene:number,url:page.url(),message:e.message,stack:e.stack||null};
+      errors.push(detail);sceneErrors.push(detail);
+      console.error('FIXTURE_PAGE_ERROR',JSON.stringify(detail));
+    });
+    page.on('crash',()=>{const detail={scene:number,message:'page crashed'};errors.push(detail);sceneErrors.push(detail);console.error('FIXTURE_PAGE_ERROR',JSON.stringify(detail));});
     await page.goto('http://127.0.0.1:8765/?furniture=qa'+(startPaused?'&garden-start-paused=1':''),{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>window.__LifeSimMeshyFurnitureStats?.().attached>=8);
     await page.evaluate(async()=>{window.sceneRoot=(await import('playcanvas')).Application.getApplication().root;});
     await check(page);
+    if(sceneErrors.length)await page.screenshot({path:'artifacts/ci-boot/fixture-error-'+number+'.png',timeout:5000}).catch(e=>console.warn('error capture failed',e.message));
+    console.log('FIXTURE_SCENE_END',number,'errors',sceneErrors.length);
+  }catch(e){
+    if(page&&!page.isClosed())await page.screenshot({path:'artifacts/ci-boot/fixture-error-'+number+'.png',timeout:5000}).catch(()=>{});
+    throw e;
   }finally{await ctx.close();}
 }
 function home(){
