@@ -214,7 +214,7 @@ async def main():
      if await page.evaluate("(id)=>__A5World.locomotionTrace(id).speed",id)!=speed:
       await page.locator('#speed-btn').tap()
      await page.wait_for_function("(x)=>__A5World.locomotionTrace(x.id).speed===x.speed",arg={'id':id,'speed':speed},timeout=10000)
-     assert await page.evaluate("(id)=>__A5World.focusMood(id,30,7,32)",id)
+     assert await page.evaluate("(id)=>__A5World.focusMood(id,30,12,32)",id)
      await page.evaluate("""(id)=>{
        window.__walkSamples=[];window.__walkTraceOn=true;
        const sample=()=>{if(!window.__walkTraceOn)return;
@@ -271,7 +271,7 @@ async def main():
     m=seed['motions'];standing_root=copy.deepcopy(m['standing'])
     standing_root['population']['residentsById'][m['speaker']]['appearance']['base']['axes']=[0,0,0]
     ctx,page=await fresh(standing_root,record=True);initial=await rows(page,2)
-    assert await page.evaluate("(id)=>__A5World.focusMood(id,30,7,32)",m['speaker'])
+    assert await page.evaluate("(id)=>__A5World.focusMood(id,30,12,32)",m['speaker'])
     await page.wait_for_function("(m)=>__A5World.stats().some(r=>r.id===m.dancer&&r.mode==='Toyxyz_Action_dance')&&__A5World.stats().some(r=>r.id===m.speaker&&['Mixamo_Talking','Mixamo_Talking_2'].includes(r.mode))",arg=m,timeout=30000)
     await page.locator('#pause-btn').tap()
     danced=gestured=turned=False
