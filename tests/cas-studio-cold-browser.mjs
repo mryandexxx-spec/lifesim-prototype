@@ -28,6 +28,7 @@ try{
  assert.equal((await state()).runtimeReady,false);assert.equal(requests,0);
  if(!(await state()).world.paused)await tap('pause-btn');
  await registry();const libBefore=await profile(),initial=await saved();
+ const priorProfiles=libBefore?.profilesById??{};assert.deepEqual(Object.keys(priorProfiles),[],'cold seed has no created profiles');
  await tap('cas-new');
  let timer;try{await Promise.race([seen,new Promise((_,no)=>timer=setTimeout(()=>no(Error('cold runtime metadata request not reached')),20000))])}finally{clearTimeout(timer)}
  await pending();assert.equal((await state()).active,false);assert.equal(requests,1);
@@ -47,7 +48,7 @@ try{
  await page.locator('#studio-aspiration').selectOption('career');
  await tap('studio-creator-next');const verified=(await state()).preview.appearance;await shot('review');
  await tap('studio-creator-next');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
- const after=await profile(),ids=Object.keys(after.profilesById).filter(id=>!Object.hasOwn(libBefore.profilesById,id));assert.equal(ids.length,1);const id=ids[0];
+ const after=await profile();assert.ok(after?.profilesById,'canonical writer allocated the first library');const ids=Object.keys(after.profilesById).filter(id=>!Object.hasOwn(priorProfiles,id));assert.equal(ids.length,1);const id=ids[0];
  assert.deepEqual(after.profilesById[id].appearance,verified);
  assert.deepEqual((await status()).residents,['alex','mira']);assert.equal((await status()).directory.find(x=>x.id===id)?.status,'unassigned');
  assert.equal((await saved())[seed.key],before[seed.key]);
@@ -57,11 +58,20 @@ try{
  const navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:120000});
  await tap('cas-admit-'+id);await navigation;
  await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+ const checkAdmission=async()=>{
+  assert.deepEqual((await status()).residents,['alex','mira',id]);
+  const root=JSON.parse((await state()).world.root),owner=root.people?.[id];
+  assert.ok(owner?.visual?.kind==='cas','active native owner owns appearance');
+  assert.deepEqual(owner.visual.appearance,verified);
+  assert.deepEqual(owner.identity,after.profilesById[id].identity);
+  assert.equal(Object.hasOwn(root.characterLibrary?.profilesById??{},id),false,'no duplicate dormant profile');
+  assert.equal((await status()).directory.find(x=>x.id===id)?.status,'resident');
+ };
  const admitted=()=>page.waitForFunction(id=>{const s=window.__LifeSimMOBR4QA?.status(),q=window.__A5World?.stats().find(r=>r.id===id);return s?.ready&&s.residents.includes(id)&&q?.visible&&q.bones===104&&!q.fallback&&!q.studioReactions},id,{timeout:120000});
- await admitted();assert.deepEqual((await status()).residents,['alex','mira',id]);assert.deepEqual((await profile()).profilesById[id].appearance,verified);
+ await admitted();await checkAdmission();
  assert.equal((await state()).active,false);await shot('admitted');
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
- await admitted();assert.deepEqual((await status()).residents,['alex','mira',id]);assert.deepEqual((await profile()).profilesById[id].appearance,verified);
+ await admitted();await checkAdmission();
  assert.deepEqual(errors,[]);assert.deepEqual(http,[]);Object.assign(report,{pass:true,id,verified,firstFlight:true,cancel:true,dormant:true,admission:true,reload:true});
  console.log('STUDIO_F4A_COLD_PASS',engine,JSON.stringify(report));
 }catch(e){report.error=String(e.stack||e);report.errors=errors;report.http=http;console.error('STUDIO_F4A_COLD_FAILURE',report.error);try{report.state=await state();await shot('failure')}catch{};throw e}
