@@ -1,0 +1,64 @@
+name: CAS Studio H1 actual host comparison
+on:
+  push:
+    branches: [diagnostic/cas-studio-host-h1]
+concurrency:
+  group: cas-studio-host-h1
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Assemble exact main QA host
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          npm ci
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python -u scripts/stage-cas-runtime.py a5-preview
+          python -u diagnostics/cas-studio-prepare-runtime.py a5-preview
+          node tests/mob-r4-browser-seed.mjs seed.json
+          python -u scripts/cas-pages-layout.py --qa site
+          python -u diagnostics/cas-studio-host-prepare.py site
+          node --check site/src/game.js
+          node --check diagnostics/cas-studio-r1.mjs
+          node --check diagnostics/cas-studio-host.mjs
+          python -m py_compile diagnostics/cas-studio-host-browser.py
+          test "$(git hash-object diagnostics/cas-studio-room.mjs)" = "27c1a7e3e393a1a537a0262b23f9582c6c4ab110"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Matched actual four-resident host
+        run: |
+          set -euo pipefail
+          python -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-host-http.log 2>&1 &
+          sleep 2
+          python -u diagnostics/cas-studio-host-browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-studio-host-h1-evidence
+          path: |
+            artifacts/cas-studio-host/
+            artifacts/cas-studio/thumbnails/
+          retention-days: 3
+          if-no-files-found: warn

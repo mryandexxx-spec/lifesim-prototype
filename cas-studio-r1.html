@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Блин’С · Мастерская жителей — прототип</title>
+<link rel="stylesheet" href="./diagnostics/cas-studio-r1.css"><script type="importmap">{"imports":{"playcanvas":"./vendor/playcanvas.mjs"}}</script></head>
+<body><main id="studio">
+<header><button id="close" class="icon" aria-label="Закрыть мастерскую">‹</button><div class="brand"><span>БЛИН’С / МАСТЕРСКАЯ</span><strong>Создание персонажа</strong></div><button id="undo" class="icon" aria-label="Отменить последнее изменение" disabled>↶</button></header>
+<section id="stage" aria-label="Трёхмерная студия"><canvas id="portrait" aria-label="Трёхмерный персонаж"></canvas><div class="stage-label"><b id="model-name">Новый житель</b><span>ПРИМЕРОЧНАЯ</span></div><div class="camera-controls"><button id="front" aria-label="Вид спереди">Фас</button><button id="back" aria-label="Вид сзади">Спина</button><button id="zoom" aria-label="Приблизить лицо">Лицо</button></div><div id="status" role="status">Готовим студию…</div><button id="retry" hidden>Повторить загрузку</button></section>
+<nav id="chapters" aria-label="Разделы создания"></nav><section id="sheet" aria-label="Настройки персонажа"><div class="sheet-head"><div><span class="overline" id="section-number">02 / 04</span><h1 id="section-title">Внешность</h1></div><button id="collapse" class="icon" aria-label="Свернуть настройки">⌄</button></div><nav id="categories" aria-label="Категории внешности"></nav><div id="options"></div></section>
+<footer><span id="hint">Проведите по сцене, чтобы повернуть</span><button id="next">Далее</button></footer>
+</main><dialog id="confirm"><h2>Выйти из мастерской?</h2><p>Это пробный редактор. Игровое сохранение не изменяется.</p><div><button id="stay">Остаться</button><button id="leave">Выйти</button></div></dialog>
+<script type="module" src="./diagnostics/cas-studio-r1.mjs"></script></body></html>
