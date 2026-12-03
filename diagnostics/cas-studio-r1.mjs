@@ -33,13 +33,14 @@ function makeScene(){
  const canvas=$('portrait');app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:false,preserveDrawingBuffer:false}});
  app.graphicsDevice.maxPixelRatio=Math.min(devicePixelRatio||1,1.5);
  app.setCanvasFillMode(pc.FILLMODE_NONE);canvas.style.removeProperty('width');canvas.style.removeProperty('height');app.setCanvasResolution(pc.RESOLUTION_AUTO);
- app.scene.ambientLight=new pc.Color(.58,.58,.56);
+ app.scene.ambientLight=new pc.Color(.40,.41,.39);
  camera=new pc.Entity('Studio camera');camera.addComponent('camera',{clearColor:new pc.Color(.82,.85,.82),fov:36,nearClip:.03,farClip:25});app.root.addChild(camera);
  const stage=new pc.Entity('Studio set');studioSet=stage;app.root.addChild(stage);
  backdrop=new pc.Entity('Portrait backdrop');stage.addChild(backdrop);
  studioRoom=makeDressingRoom(pc,app,stage,backdrop);
- function light(name,color,intensity,euler,shadow=false){const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(...color),intensity,castShadows:shadow,shadowType:pc.SHADOW_PCF5_32F,shadowResolution:1024,shadowDistance:6,shadowBias:.12,normalOffsetBias:.035});e.setEulerAngles(...euler);app.root.addChild(e)}
- light('Soft overhead daylight',[1,.97,.93],.78,[82,-28,0],true);light('Broad neutral fill',[.93,.97,1],.62,[35,46,0]);light('Gentle rim',[1,.98,.93],.38,[55,155,0]);
+ function light(name,color,intensity,euler,shadow=false){const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(...color),intensity,castShadows:shadow,shadowType:pc.SHADOW_PCF5_32F,shadowResolution:1024,shadowDistance:8,shadowBias:.035,normalOffsetBias:.018});e.setEulerAngles(...euler);app.root.addChild(e)}
+ // Directional lights emit along local -Y; 0 degrees is vertical.
+ light('Soft overhead daylight',[1,.97,.93],1.12,[32,-35,0],true);light('Broad neutral fill',[.95,.98,1],.54,[65,46,0]);light('Gentle rim',[1,.98,.93],.44,[55,155,0]);
  app.on('postrender',()=>{renderedFrames++;if(camera&&lastBounds)renderedView=cameraReceipt()});
 }
 function modelBounds(){
@@ -88,12 +89,17 @@ function syncCanvasSize(){
 }
 const fixture=newHousehold('2026-11-21'),actor=getActor(fixture,'alex');
 const pose={x:0,y:0,z:0,yaw:0};
-let id=null,resize=null,fallbackSlots=[],nativeReadyAt=0;
+let id=null,resize=null,fallbackSlots=[],nativeReadyAt=0,contactBones=null;
+function updateContactShadows(){
+ if(!studioRoom||!avatar)return;
+ if(!contactBones){const found=new Map();for(const c of [...avatar.findComponents('render'),...avatar.findComponents('model')])for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[])if(b)found.set(b.name,b);contactBones=['foot.L','foot.R'].map(n=>found.get(n));if(contactBones.some(b=>!b)){contactBones=null;return}}
+ studioRoom.placeContacts(contactBones.map(b=>b.getPosition()));
+}
 // The production world host supplies three fallback children before update().
 // Studio has no stand-in geometry: empty entities preserve the host contract.
 function mountFallbackSlots(node){return ['body','head','legs'].map(name=>{const e=new pc.Entity('Studio fallback slot '+name);node.addChild(e);return e;});}
 function fallbackState(){return fallbackSlots.map(n=>({name:n.name,enabled:n.enabled,render:!!(n.render||n.model)}))}
-function disposeAvatar(){if(id&&world)world.remove(id);avatar?.destroy();avatar=null;id=null;lastBounds=null;fallbackSlots=[];nativeReadyAt=0;renderedView=null}
+function disposeAvatar(){if(id&&world)world.remove(id);avatar?.destroy();avatar=null;id=null;lastBounds=null;fallbackSlots=[];nativeReadyAt=0;renderedView=null;contactBones=null;studioRoom?.placeContacts([])}
 function applyRecipe(recipe){
  if(!world||closed)return false;
  try{recipe=restoreRecipe(recipe);if(!qualifiedRuntimeAppearance(recipe)||project(recipe,{mode:'lab'}).issues.length)throw Error('Недоступная комбинация')}catch(e){setStatus(e.message);return false}
@@ -110,6 +116,7 @@ function frame(dt){
  if(nativeReady&&!nativeReadyAt)nativeReadyAt=performance.now();
  const slotsHidden=fallbackSlots.length===3&&fallbackSlots.every(n=>!n.enabled&&!n.render&&!n.model);
  if(nativeReady&&!row.fallback&&slotsHidden){
+  updateContactShadows();
   if(readyFrame++<5||!lastBounds){const b=modelBounds();if(b){lastBounds=b;frameCamera()}}
   if(lastBounds&&busy){busy=false;failed=false;readyMs=Math.round(performance.now()-loadStart);setStatus('');render()}
   if(lastBounds&&frameTimes.length<240)frameTimes.push(dt*1000);

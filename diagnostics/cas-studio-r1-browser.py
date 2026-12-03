@@ -87,8 +87,9 @@ async def main():
     assert len(first['hostSlots'])==3 and all(not x['enabled'] and not x['render'] for x in first['hostSlots']),first['hostSlots']
     assert first['bones']==104 and first['bounds'] and first['rows'][0]['visible'] and not first['rows'][0]['fallback'],first
     room=first['room']
-    assert room['variant']=='boutique-v2' and 7<=len(room['batches'])<=10 and room['textureCount']==2,room
+    assert room['variant']=='boutique-v2' and 7<=len(room['batches'])<=10 and room['textureCount']==4,room
     assert all(0<b['triangles']<2000 for b in room['batches']),room
+    assert len(room['contacts'])==2 and all(c['visible'] and abs(c['position'][0])<1 and abs(c['position'][2])<1 for c in room['contacts']),room
     print('STUDIO_ROOM',sex,room,flush=True)
     body=await rendered(page,'body');body_fits(body)
     body,body_stats=await visible_capture(page,sex+'-room-full.png',viewport=(w,h));body_fits(body)
