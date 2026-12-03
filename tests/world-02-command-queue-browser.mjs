@@ -6,7 +6,8 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.
 import {enqueueAction,parkQueuedHead,prepareQueueEdit} from '../src/action-queue.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {hireCareer} from '../src/career-state.js';
-import {socialCommandBlockedByWork} from '../src/career-work.js';
+import {socialCommandBlockedByWork,requestCareerDeparture} from '../src/career-work.js';
+import {plannedCareerShift} from '../src/career-scheduler.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert.equal(head,process.env.WORLD_BOUND_SHA);
@@ -61,7 +62,7 @@ async function bootFixture(mode,fixture){
  await tap(p,'#plan-peek');await tap(p,'#queue-mira');assert.equal((await status(p)).queue,'mira');assert.equal((await status(p)).selected,'alex');
  return {c,p};
 }
-const blank=()=>{const r=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(r,false);return r;};
+const blank=(date='2026-11-21')=>{const r=loadHousehold(JSON.parse(JSON.stringify(newHousehold(date))));setHouseholdAutonomy(r,false);return r;};
 
 function durable(mode,values){if(mode==='v1')return JSON.parse(values[0]).actionQueues;const s=openIndependentStorageSession(makeStorage(...values),key,bound);assert.equal(s.status,'ready',s.reason);return s.root.actionQueues;}
 const edited=(q,type,seq,minutes)=>{const r=prepareQueueEdit(q,{type,residentId:'mira',seq},minutes);assert.equal(r.ok,true,r.reason);return r.queues;};
@@ -108,9 +109,11 @@ try{
  }
  for(const mode of ['v1','bound']){
   for(const unavailable of ['mira','alex']){
-   const fixture=blank();fixture.careerSystem=hireCareer(fixture.careerSystem,unavailable,'city-services',0);
-   const contract=fixture.careerSystem.byResident[unavailable],start=480;
-   contract.currentShift={id:contract.employmentId+'@0@'+start,employmentId:contract.employmentId,careerId:contract.careerId,start,end:960,hourlyCredits:15,phase:'departing'};
+   const fixture=blank('2026-11-23');fixture.careerSystem=hireCareer(fixture.careerSystem,unavailable,'city-services',0);
+   const contract=fixture.careerSystem.byResident[unavailable],shift=plannedCareerShift(fixture.calendar,contract,0);
+   assert.ok(shift,'native calendar must schedule the Monday shift');
+   contract.currentShift={...shift,phase:'pending',workMode:contract.workMode};
+   assert.equal(requestCareerDeparture(fixture,unavailable).ok,true);
    const task=enqueueAction(fixture.actionQueues,'mira',{type:'social',actionId:'talk',targetId:'alex'});assert.ok(task);assert.ok(parkQueuedHead(fixture.actionQueues,'mira',task.seq,'resource-busy',fixture.minutes));
    const canonical=loadHousehold(JSON.parse(JSON.stringify(fixture)));
    assert.ok(socialCommandBlockedByWork(canonical,'mira',canonical.actionQueues.blockedByResident.mira[0]));

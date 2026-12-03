@@ -11,13 +11,14 @@ import {newActionQueues,enqueueAction,pendingActions,blockedActions,parkQueuedHe
  queueMutationRevision,createQueueEditGate,prepareQueueEdit} from '../src/action-queue.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {hireCareer} from '../src/career-state.js';
-import {socialCommandBlockedByWork} from '../src/career-work.js';
+import {socialCommandBlockedByWork,requestCareerDeparture} from '../src/career-work.js';
+import {plannedCareerShift} from '../src/career-scheduler.js';
 import {dispatchAddressedSocial} from '../src/resident-social-runtime.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 const copy=x=>JSON.parse(JSON.stringify(x)),ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const object=actionId=>({type:'object',actionId,targetInstanceId:'home-'+actionId+'-1'});
 const cmd=(type,residentId,seq)=>({type,residentId,seq});
-const native=()=>loadHousehold(copy(newHousehold('2026-11-21')));
+const native=(date='2026-11-21')=>loadHousehold(copy(newHousehold(date)));
 function seed(){
  const root=native();setHouseholdAutonomy(root,false);
  const q=root.actionQueues,alex=enqueueAction(q,'alex',object('bed'));
@@ -125,11 +126,13 @@ test('production queue UI routes all three actions through one gate, and direct 
 
 test('native bound editQueue denies blocked social retry for either working endpoint, then eligible retry commits once',()=>{
  for(const unavailable of ['mira','alex',null]){
-  let root=native();setHouseholdAutonomy(root,false);
+  let root=native('2026-11-23');setHouseholdAutonomy(root,false);
   if(unavailable){
    root.careerSystem=hireCareer(root.careerSystem,unavailable,'city-services',0);
-   const c=root.careerSystem.byResident[unavailable],start=480;
-   c.currentShift={id:c.employmentId+'@0@'+start,employmentId:c.employmentId,careerId:c.careerId,start,end:960,hourlyCredits:15,phase:'departing'};
+   const c=root.careerSystem.byResident[unavailable],shift=plannedCareerShift(root.calendar,c,0);
+   assert.ok(shift,'native calendar must schedule the Monday shift');
+   c.currentShift={...shift,phase:'pending',workMode:c.workMode};
+   ok(requestCareerDeparture(root,unavailable));
   }
   const task=enqueueAction(root.actionQueues,'mira',{type:'social',actionId:'talk',targetId:'alex'});
   assert.ok(task);assert.ok(parkQueuedHead(root.actionQueues,'mira',task.seq,'resource-busy',root.minutes));
