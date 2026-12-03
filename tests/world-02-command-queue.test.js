@@ -10,6 +10,9 @@ import {newActionQueues,enqueueAction,pendingActions,blockedActions,parkQueuedHe
  removeQueuedAction,removeBlockedAction,retryBlockedAction,dispatchActionQueues,
  queueMutationRevision,createQueueEditGate,prepareQueueEdit} from '../src/action-queue.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+import {hireCareer} from '../src/career-state.js';
+import {socialCommandBlockedByWork} from '../src/career-work.js';
+import {dispatchAddressedSocial} from '../src/resident-social-runtime.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 const copy=x=>JSON.parse(JSON.stringify(x)),ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const object=actionId=>({type:'object',actionId,targetInstanceId:'home-'+actionId+'-1'});
@@ -118,4 +121,38 @@ test('production queue UI routes all three actions through one gate, and direct 
  assert.match(game,/result=independentStorageSession\.editQueue\(game,command\)/);
  assert.match(game,/queueGate\.clear\(\);\s*queueDisplayKey=key/);
  assert.doesNotMatch(social,/head\.shift\(\)/);
+});
+
+test('native bound editQueue denies blocked social retry for either working endpoint, then eligible retry commits once',()=>{
+ for(const unavailable of ['mira','alex',null]){
+  let root=native();setHouseholdAutonomy(root,false);
+  if(unavailable){
+   root.careerSystem=hireCareer(root.careerSystem,unavailable,'city-services',0);
+   const c=root.careerSystem.byResident[unavailable],start=480;
+   c.currentShift={id:c.employmentId+'@0@'+start,employmentId:c.employmentId,careerId:c.careerId,start,end:960,hourlyCredits:15,phase:'departing'};
+  }
+  const task=enqueueAction(root.actionQueues,'mira',{type:'social',actionId:'talk',targetId:'alex'});
+  assert.ok(task);assert.ok(parkQueuedHead(root.actionQueues,'mira',task.seq,'resource-busy',root.minutes));
+  root=loadHousehold(copy(root));const f=storage(root),s=f.session,r=s.root;
+  const before=JSON.stringify(r),bytes=f.map.get('bound'),row=blockedActions(r.actionQueues,'mira')[0];
+  assert.equal(socialCommandBlockedByWork(r,'mira',row),!!unavailable);
+  f.arm('none');const command=cmd('retry-blocked','mira',task.seq),result=s.editQueue(r,command);
+  if(unavailable){assert.equal(result.ok,false);assert.equal(result.reason,'work-blocked');assert.equal(f.writes(),0);assert.equal(JSON.stringify(r),before);assert.equal(f.map.get('bound'),bytes);}
+  else{ok(result);assert.equal(f.writes(),1);assert.equal(pendingActions(r.actionQueues,'mira')[0].seq,JSON.parse(before).actionQueues.nextSeq);assert.equal(blockedActions(r.actionQueues,'mira').length,0);assert.equal(s.editQueue(r,command).ok,false);assert.equal(f.writes(),1);assert.deepEqual(copy(r),{...JSON.parse(before),actionQueues:ok(prepareQueueEdit(JSON.parse(before).actionQueues,command,r.minutes)).queues});}
+ }
+});
+test('native addressed dispatch parks missing gift and invalidates an actual rendered pending handle without synthetic reinsert',()=>{
+ let root=native();
+ const p=ok(proposeCharacterCreation(root,{identity:{firstName:'Вера',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold));
+ root=ok(proposeResidentAdmission(p.root,p.id)).root;setHouseholdAutonomy(root,false);root=loadHousehold(copy(root));
+ root.paused=false;
+ const q=root.actionQueues,task=enqueueAction(q,'mira',{type:'shared',mode:'gift',choiceId:'a99999999',targetId:p.id});assert.ok(task);
+ const gate=createQueueEditGate(()=>({root,residentId:'mira',actor:activeResidentActor(root,'mira'),ready:true}));
+ const token=gate.issue('remove-pending',pendingActions(q,'mira')[0]),before=queueMutationRevision(q,'mira');assert.ok(token);
+ dispatchAddressedSocial(root);
+ assert.equal(queueMutationRevision(q,'mira'),before+1);assert.equal(pendingActions(q,'mira').length,0);assert.equal(blockedActions(q,'mira')[0].seq,task.seq);assert.equal(gate.take(token).ok,false);
+ const retry=gate.issue('retry-blocked',blockedActions(q,'mira')[0]);assert.ok(retry);
+ const retried=retryBlockedAction(q,'mira',task.seq,root.minutes);assert.ok(retried);assert.notEqual(retried.seq,task.seq);assert.equal(gate.take(retry).ok,false);
+ const old=gate.issue('remove-pending',pendingActions(q,'mira')[0]);assert.ok(old);
+ dispatchAddressedSocial(root);assert.equal(blockedActions(q,'mira')[0].seq,retried.seq);assert.equal(gate.take(old).ok,false);
 });
