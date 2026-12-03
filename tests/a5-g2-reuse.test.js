@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('A5 G2 transport reuses native action, actual furniture and existing shared controller',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs\?mob=2e-mixamo-locomotion4'\)/);
+ assert.match(s,/import\('\.\.\/a5-preview\/world-g2-runtime-phase\.mjs\?mob=2e-recovery1'\)/);
  assert.match(s,/action\.phase==='using'&&\['sofa','seat'\]\.includes\(action\.id\)\?action\.targetInstanceId:null/);
  assert.match(s,/diningStage==='eating'\?action\.diningSeatInstanceId:null/);
  assert.match(s,/makeSofaSeat\(target\)/);
@@ -129,4 +129,14 @@ test('CAS care projects actual reserved bed slot and never exposes private hygie
   assert.equal(a5CareMotion(world,{...action,phase:'walking'}),null);
  }
  const game=read('src/game.js');assert.match(game,/!motion\?\.care\?\.private/);assert.match(game,/extraShower\?\.private/);assert.match(game,/extraToilet\?\.private/);
+});
+
+// Incident containment: the recent Mixamo banks stay available for offline work,
+// but production staging must not activate them until independent requalification.
+test('recovery stages the pre-R1 locomotion and preserves accepted sleep',()=>{
+ const s=read('scripts/stage-cas-runtime.py');
+ assert.doesNotMatch(s,/withA5MixamoStanding|withA5MixamoWalk|withA5MixamoSeat|withA5MixamoTransitions|createA5MixamoDance|createA5LocomotionTransitions/);
+ assert.match(s,/world-g2-seat-phase\.mjs\?mob=2e-recovery1/);
+ const policy=read('src/a5-world-motion-policy.mjs');assert.doesNotMatch(policy,/a5MixamoVerbal|Mixamo_Listening_To_Music/);
+ const bed=read('src/a5-bed-sleep.mjs');assert.match(bed,/Mixamo_Laying_Sleeping/);
 });
