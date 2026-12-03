@@ -1,0 +1,34 @@
+name: Hunter F1 — isolated state experiment
+on:
+  push:
+    branches: [diagnostic/hunter-f1-native-state]
+    paths:
+      - diagnostics/hunter-f1-state.test.mjs
+      - .github/workflows/hunter-f1-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  state-probe:
+    if: github.ref == 'refs/heads/diagnostic/hunter-f1-native-state'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify isolation and exact source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          base=46bb8fc58d92ec3cab6ddaa104ca1648881e1fd7
+          git merge-base --is-ancestor "$base" HEAD
+          test "$(git diff --name-only "$base" HEAD | sort)" = "$(printf '%s\n' .github/workflows/hunter-f1-diagnostic.yml diagnostics/hunter-f1-state.test.mjs)"
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+      - name: Native state and storage outcome experiment only
+        run: node --test diagnostics/hunter-f1-state.test.mjs
