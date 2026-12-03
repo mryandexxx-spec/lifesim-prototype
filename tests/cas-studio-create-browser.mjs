@@ -72,7 +72,11 @@ try{
  await tap('studio-category-hair');assert.ok(await page.locator('#studio-tile-hair-model-short02').isDisabled());
  await tap('studio-category-accessories');await choose('headwear','none',['slots','headwear'],null);
  await tap('studio-category-hair');await tile('hair-model','short02',['slots','hair','model']);
- await tap('studio-category-accessories');assert.equal(await page.locator('#studio-field-headwear option[value="red"]').isDisabled(),true);
+ await tap('studio-category-accessories');
+ // Inspect HTML option semantics directly: locator.isDisabled() is not the
+ // native option-selection contract. All forbidden colors must be disabled.
+ const hatOptions=await page.locator('#studio-field-headwear').evaluate(n=>({value:n.value,disabled:n.disabled,options:[...n.options].map(o=>({value:o.value,disabled:o.disabled,pseudo:o.matches(':disabled')}))}));
+ assert.deepEqual(hatOptions,{value:'none',disabled:false,options:[{value:'none',disabled:false,pseudo:false},...['original','blue','red'].map(value=>({value,disabled:true,pseudo:true}))]});
  await tap('studio-category-face');await choose('skin','deep',['slots','skin','color']);await choose('iris','hazel',['slots','iris','color']);
  await shot('F4B-female');await shot('cancel');
  await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
