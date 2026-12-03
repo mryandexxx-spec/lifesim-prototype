@@ -20,6 +20,11 @@ async def main():
      await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready')&&__A5World.distinctBones()===208",timeout=150000)
      async def row():return await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",f['id'])
      initial=await row();assert not initial['contactError'],initial['contactError']
+     visual_ids=[f.get('contactTarget',f['target'])]
+     if f['action']=='tv':visual_ids.append(f['target'])
+     await page.wait_for_function("(ids)=>ids.every(id=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.modelMeshes>0&&!s.fallbackEnabled})",arg=visual_ids,timeout=30000)
+     initial_visual=await page.evaluate("(ids)=>Object.fromEntries(ids.map(id=>[id,__LifeSimFurnitureVisualQA()[id]]))",visual_ids)
+     await page.evaluate("""(ids)=>{const first=__LifeSimFurnitureVisualQA();window.__furnitureViolations=[];function check(){const now=__LifeSimFurnitureVisualQA();for(const id of ids){const s=now[id];if(!s||s.modelId!==first[id].modelId||s.modelMeshes<1||s.fallbackEnabled){if(window.__furnitureViolations.length<8)window.__furnitureViolations.push({id,s});}}requestAnimationFrame(check);}requestAnimationFrame(check);}""",visual_ids)
      await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false,clips:[],walk:false,heldMotion:false,firstHoldPose:null};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;const travel=__A5World.locomotionTrace(id);if(r?.mode==='Toyxyz_Walk_forwards'&&r.visible&&!r.fallback&&travel?.input?.travel?.distance>1e-6)trace.walk=true;if(Number.isFinite(w)){const clip=r.contact.clip;if(!trace.clips.includes(clip))trace.clips.push(clip);if(w<1&&!trace.held)trace.entered=true;if(w===1){trace.held=true;if(clip?.startsWith('Mixamo_G2_Sitting_')){if(!trace.firstHoldPose)trace.firstHoldPose=r.pose;else if(r.pose?.some((v,i)=>Math.abs(v-trace.firstHoldPose[i])>.001))trace.heldMotion=true;}}if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
      await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
@@ -28,6 +33,9 @@ async def main():
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(x)=>{const f=__A5World.careFrame(x.id);return f?.paused&&f.input.paused&&f.input.sequence>x.sequence&&f.input.minutes===__A5World.snapshot().minutes&&f.rig.contact?.weight===1}",arg={'id':f['id'],'sequence':before_pause},timeout=15000)
      held=await page.evaluate('(id)=>__A5World.careFrame(id)',f['id']);seated=held['rig'];c=seated['contact'];print('A5 seat contact',f['key'],json.dumps(c),seated['contactError'],flush=True)
+     active_visual=await page.evaluate("(ids)=>Object.fromEntries(ids.map(id=>[id,__LifeSimFurnitureVisualQA()[id]]))",visual_ids)
+     assert all(active_visual[id]['modelId']==initial_visual[id]['modelId'] and active_visual[id]['modelMeshes']>0 and not active_visual[id]['fallbackEnabled'] for id in visual_ids),active_visual
+     if f['action']=='tv':assert any(o['role']=='tv-screen' and o['visible'] for o in active_visual[f['target']]['overlays']),active_visual
      assert await page.evaluate('(id)=>__A5World.focusSeat(id)',f['id']);await page.wait_for_timeout(200)
      await page.screenshot(path=str(out/(f['key']+'-seated.png')),style='#cas-resident-details,#dashboard {visibility:hidden!important}');(out/(f['key']+'-contact.json')).write_text(json.dumps(seated,indent=2))
      if not (c and seated['visible'] and not seated['fallback'] and not seated['contactError'] and c['targetId']==f.get('contactTarget',f['target']) and c['finite']):
@@ -56,6 +64,11 @@ async def main():
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=100000)
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
+     final_visual=await page.evaluate("(ids)=>Object.fromEntries(ids.map(id=>[id,__LifeSimFurnitureVisualQA()[id]]))",visual_ids)
+     violations=await page.evaluate("()=>window.__furnitureViolations")
+     assert not violations,violations
+     assert all(final_visual[id]['modelId']==initial_visual[id]['modelId'] and final_visual[id]['modelMeshes']>0 and not final_visual[id]['fallbackEnabled'] for id in visual_ids),final_visual
+     print('FURNITURE_LIFECYCLE',f['key'],json.dumps({'before':initial_visual,'during':active_visual,'after':final_visual}),flush=True)
      trace=await page.evaluate('()=>{const {firstHoldPose,...e}=window.__seatPhaseTrace;return e}');print('G2 phase trace',f['key'],json.dumps(trace),flush=True)
      assert not trace['errors'],trace
      assert trace['entered'] and trace['held'] and trace['exited'],trace
