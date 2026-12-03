@@ -43,7 +43,9 @@ jobs:
           node --check diagnostics/cas-studio-room.mjs
           python -m py_compile diagnostics/cas-studio-r1-browser.py
           # The owner-approved background is frozen for this load-only pass.
-          git diff --exit-code 99ee033b61decd2d5498a3388acd26aef1508b46 -- diagnostics/cas-studio-room.mjs diagnostics/cas-studio-r1.css cas-studio-r1.html
+          test "$(git hash-object diagnostics/cas-studio-room.mjs)" = "27c1a7e3e393a1a537a0262b23f9582c6c4ab110"
+          test "$(git hash-object diagnostics/cas-studio-r1.css)" = "2114313bae3978040c773d492d6fcc1ca975c967"
+          test "$(git hash-object cas-studio-r1.html)" = "068792e0bfb0f66fb2591350f9dc3bb64b4831ad"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python - <<'PY'
           from pathlib import Path

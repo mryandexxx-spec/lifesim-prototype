@@ -29,7 +29,7 @@ const sexParam=params.get('sex');
 const optimizedLoad=params.get('cas-load')!=='baseline';
 let loadReceipt=null,noOpSelections=0;
 function beginLoadReceipt(){
- loadReceipt={policy:optimizedLoad?'optimized':'baseline',startMs:performance.now(),pendingFrames:0,firstRenderedMs:null,network:new Set(),cached:new Set(),otherSex:new Set()};
+ loadReceipt={policy:optimizedLoad?'optimized':'baseline',startMs:loadStart,pendingFrames:0,firstRenderedMs:null,network:new Set(),cached:new Set(),otherSex:new Set()};
 }
 function onAssetProgress(e){
  const d=e.detail;if(!loadReceipt||!d?.key)return;
