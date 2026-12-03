@@ -91,10 +91,10 @@ test('native inner lock rejects and releases adoption without storage or RNG on 
 });
 test('native lock bridge and viewport reload retire at the actual ingress',()=>{
  const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.match(s,/function propagateIndependentStorageLock\(\)\{if\(mobR4QA&&independentStorageSession\?\.locked\)lockIndependentStorage\(\);\}/);
+ assert.match(s,/function propagateIndependentStorageLock\(\)\{\s*if\(!mobR4QA\|\|!independentStorageSession\?\.locked\)return;\s*if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
  assert.match(s,/if\(!backup\?\.ok\)\{propagateIndependentStorageLock\(\);/);
  assert.match(s,/if\(!checked.ok\)\{propagateIndependentStorageLock\(\);/);
- assert.match(s,/if\(!result.ok\)\{\s*propagateIndependentStorageLock\(\);\s*if\(result.reason==='registry-active-in-another-tab'\)/);
+ assert.match(s,/if\(!result.ok\)\{[\s\S]*?propagateIndependentStorageLock\(\);\s*if\(boundWriteUncertain\)\{closeBackup\(\);return;\}\s*if\(result.reason==='registry-active-in-another-tab'\)/);
  const v=s.slice(s.indexOf("$('viewport-health-reload').addEventListener"),s.indexOf("canvas.addEventListener('webglcontextlost'"));
  assert.match(v,/if\(!save\(true\)\)\{[\s\S]*?return;\s*\}\s*retireOwnerReadForReload\(\);window.location.reload\(\)/);
  assert.match(s,/game=previous;hudResidentId=previousHud;ownerReader.adopt\(\)/);

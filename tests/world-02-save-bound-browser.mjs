@@ -1,0 +1,88 @@
+/** Native bound session faults on actual assembled mobile WebKit. */
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {webkit} from 'playwright';
+import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {SAVE_KEY} from '../src/simulation.js';
+import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
+import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert.equal(head,process.env.WORLD_BOUND_SHA);
+const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(seed,false);
+const raw=JSON.stringify(seed),key=SAVE_KEY,bound=key+'.population-v1',url='http://127.0.0.1:8765/?world-read=qa&furniture=qa&garden-start-paused=1';
+const makeStorage=(source,outer=null)=>{const m=new Map([[key,source]]);if(outer!==null)m.set(bound,outer);return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};};
+const storage=makeStorage(raw),initial=openIndependentStorageSession(storage,key,bound);assert.equal(initial.status,'ready',initial.reason);assert.equal(initial.write().ok,true);
+const checkpoint=storage.getItem(bound),browser=await webkit.launch(),errors=[];
+const status=p=>p.evaluate(()=>__LifeSimWorldReadQA.status());
+const bytes=p=>p.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
+async function tap(p,selector){const l=p.locator(selector);await l.waitFor({state:'visible'});const n=await p.evaluate(()=>window.__boundTaps);await l.tap();assert.ok(await p.evaluate(n=>window.__boundTaps>n,n));}
+async function menu(p){if(!await p.locator('#save-btn').isVisible())await tap(p,'#view-toggle');}
+async function boot(activation=false){
+ const c=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+ await c.addInitScript(s=>{if(location.protocol!=='http:'||window.top!==window)return;
+  if(!sessionStorage.getItem('bound-seeded')){localStorage.setItem(s.key,s.raw);if(s.checkpoint!==null)localStorage.setItem(s.bound,s.checkpoint);sessionStorage.setItem('bound-seeded','1');}
+  window.__boundAtBoot=[localStorage.getItem(s.key),localStorage.getItem(s.bound)];localStorage.setItem(s.tour,'done');window.__boundTaps=0;document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__boundTaps++;},true);
+ },{key,bound,raw,checkpoint:activation?null:checkpoint,tour:UI_TOUR_STORAGE_KEY});
+ const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
+ await p.goto(activation?'http://127.0.0.1:8765/?world-read=qa':url,{waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});
+ assert.equal((await status(p)).locked,false);assert.equal((await status(p)).adopted,true);assert.equal(await p.locator('#save-uncertainty').isVisible(),false);return {c,p};
+}
+async function arm(p,selector,fault){
+ await p.evaluate(({selector,fault,bound})=>{
+  const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);
+   const get=Storage.prototype.getItem,set=Storage.prototype.setItem,report={reads:0,writes:0,ms:0};let attempted=false,start=performance.now();
+   Storage.prototype.getItem=function(k){if(k===bound){report.reads++;if(attempted&&fault==='denied')throw Error('test readback denied');}return get.call(this,k);};
+   Storage.prototype.setItem=function(k,v){if(k!==bound)return set.call(this,k,v);report.writes++;attempted=true;if(fault==='quota')throw new DOMException('test quota','QuotaExceededError');if(fault==='noop')return;set.call(this,k,v);if(fault==='after-throw')throw Error('test post-write wrapper');};
+   window.__boundEnd=()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;report.ms=performance.now()-start;delete window.__boundEnd;return report;};
+  };document.addEventListener('click',listener,true);
+ },{selector,fault,bound});
+}
+const finish=p=>p.evaluate(()=>window.__boundEnd());
+async function warning(p){const l=p.locator('#save-uncertainty');assert.ok(await l.isVisible());assert.match(await l.innerText(),/Запись заблокирована.*Перезагрузите/s);}
+async function fenced(p){
+ const s=await status(p);assert.ok(s.boundWriteUncertain&&s.locked&&!s.adopted);if(s.sessionLocked!==null)assert.equal(s.sessionLocked,true);
+ assert.deepEqual(await p.evaluate(()=>__LifeSimWorldReadQA.read()),{ok:false,reason:'read-session-not-adopted'});await warning(p);
+ const before=await bytes(p);
+ await p.evaluate(({key,bound})=>{const set=Storage.prototype.setItem;let writes=0;Storage.prototype.setItem=function(k,v){if(k===key||k===bound)writes++;return set.call(this,k,v);};window.__stopBound=()=>{Storage.prototype.setItem=set;return writes;};},{key,bound});
+ await tap(p,'#pick-'+(s.selected==='alex'?'mira':'alex'));await warning(p);await p.waitForTimeout(2800);await warning(p);
+ await menu(p);await tap(p,'#save-btn');await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ await menu(p);await tap(p,'#reset-btn');await menu(p);await p.locator('#backup-file').setInputFiles({name:'second.json',mimeType:'application/json',buffer:Buffer.from(raw)});
+ assert.equal(await p.locator('#backup-review[open]').count(),0);
+ await menu(p);await tap(p,'#menu-cas-create-btn');assert.equal(await p.locator('#cas-create-dialog[open]').count(),0);
+ assert.equal(await p.evaluate(()=>window.__stopBound()),0);assert.deepEqual(await bytes(p),before);await warning(p);return before;
+}
+try{
+ {const {c,p}=await boot();try{
+   const before=await bytes(p);await arm(p,'#pick-mira','quota');await tap(p,'#pick-mira');const fail=await finish(p);
+   assert.equal(fail.writes,1);assert.deepEqual(await bytes(p),before);assert.equal((await status(p)).locked,false);assert.equal(await p.locator('#save-uncertainty').isVisible(),false);
+   await menu(p);await arm(p,'#save-btn','none');await tap(p,'#save-btn');const retry=await finish(p);assert.equal(retry.writes,1);assert.notEqual((await bytes(p))[1],before[1]);assert.equal((await status(p)).locked,false);console.log('WORLD_BOUND_RETRY',JSON.stringify({fail,retry}));
+ }finally{await c.close();}}
+ for(const scenario of ['after-throw','denied','noop','backup','reset','activation']){
+  const activation=scenario==='activation',{c,p}=await boot(activation);try{
+   if(scenario==='reset')await tap(p,'#pick-mira');
+   const before=await bytes(p);let report;
+   if(scenario==='backup'){
+    const next=JSON.parse(raw);next.minutes+=60;await menu(p);await p.locator('#backup-file').setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(next))});await p.locator('#backup-review[open]').waitFor();await arm(p,'#backup-apply','after-throw');await tap(p,'#backup-apply');report=await finish(p);
+   }else if(scenario==='reset'){
+    await menu(p);await arm(p,'#reset-btn','after-throw');await tap(p,'#reset-btn');report=await finish(p);assert.equal((await status(p)).selected,'mira');
+   }else if(activation){
+    await menu(p);await arm(p,'#menu-cas-create-btn','after-throw');await tap(p,'#menu-cas-create-btn');await p.waitForFunction(()=>__LifeSimWorldReadQA.status().boundWriteUncertain===true,null,{timeout:15000});report=await finish(p);assert.equal(await p.locator('#cas-create-dialog[open]').count(),0);assert.match(await p.locator('#toast').innerText(),/перезагрузите/i);
+   }else{
+    await arm(p,'#pick-mira',scenario);await tap(p,'#pick-mira');report=await finish(p);
+   }
+   assert.equal(report.writes,1);const saved=await fenced(p);
+   if(!activation)assert.equal(saved[0],before[0],'preserved original source');
+   if(scenario==='noop')assert.equal(saved[1],before[1]);else assert.notEqual(saved[1],before[1]);
+   const expected=openIndependentStorageSession(makeStorage(...saved),key,bound);assert.equal(expected.status,'ready',expected.reason);assert.equal(expected.initial,false);
+   if(scenario==='backup')assert.equal(expected.root.minutes,540);
+   if(scenario==='reset'||scenario==='noop')assert.equal(expected.root.selectedSim,'alex');
+   if(['after-throw','denied'].includes(scenario))assert.equal(expected.root.selectedSim,'mira');
+   await p.reload({waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});
+   assert.deepEqual(await p.evaluate(()=>window.__boundAtBoot),saved);const s=await status(p),root=await p.evaluate(()=>JSON.parse(__LifeSimWorldReadQA.rootBytes()));
+   assert.equal(s.boundWriteUncertain,false);assert.equal(s.locked,false);assert.equal(s.adopted,true);assert.equal(s.selected,expected.root.selectedSim);
+   if(activation)assert.ok(root.minutes>=expected.root.minutes);else assert.equal(root.minutes,expected.root.minutes);
+   assert.equal(root.shop.credits,expected.root.shop.credits);assert.equal((await bytes(p))[0],saved[0]);assert.equal(await p.locator('#save-uncertainty').isVisible(),false);
+   console.log('WORLD_BOUND_FENCE',JSON.stringify({scenario,report,sourceBytes:Buffer.byteLength(saved[0]),boundBytes:Buffer.byteLength(saved[1]),bootExact:true,minutes:root.minutes,selected:s.selected}));
+  }finally{await c.close();}
+ }
+ assert.deepEqual(errors,[]);console.log('WORLD_BOUND_PASS',JSON.stringify({head,webkit:browser.version(),errors}));
+}finally{await browser.close();}
