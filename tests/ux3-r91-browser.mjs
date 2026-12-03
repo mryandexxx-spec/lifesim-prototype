@@ -15,7 +15,7 @@ try{
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
   try{
    await ctx.addInitScript(s=>{if(localStorage.getItem(s.key)===null)localStorage.setItem(s.key,s.raw);localStorage.setItem(s.tour,'done');document.addEventListener('touchstart',e=>{if(e.isTrusted)sessionStorage.setItem('ux3-qa-trusted-touches',String(Number(sessionStorage.getItem('ux3-qa-trusted-touches')||0)+1));},true);},seed);
-   const p=await ctx.newPage();p.on('pageerror',e=>c.errors.push(e.message));p.on('crash',()=>c.errors.push('crash'));
+   const p=await ctx.newPage();p.on('console',m=>{if(m.text().includes('CAS_PORTRAIT_WORLD'))console.error(m.text())});p.on('pageerror',e=>c.errors.push(e.message));p.on('crash',()=>c.errors.push('crash'));
    let confirm=true;p.on('dialog',d=>confirm?d.accept():d.dismiss());
    const touches=()=>p.evaluate(()=>Number(sessionStorage.getItem('ux3-qa-trusted-touches')||0));
    // sessionStorage survives same-tab reload; read it only after expected navigation commits.

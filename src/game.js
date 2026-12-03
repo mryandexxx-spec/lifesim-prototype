@@ -42,8 +42,8 @@ import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait2';
-import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait2';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3';
+import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait3';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
 import {validateV1BackupText,exportV1BackupText,commitV1Backup,backupSummary,MAX_V1_BACKUP_BYTES} from './qsk-09-backup.js';
@@ -6181,7 +6181,10 @@ function boot() {
     if(!actor||residentAwayAtWork(game,id)||casCareFrames.has(id)||sleepZzzVisible(actor)||actor.action?.id==='swim'||!node?.enabled||!actual?.visible||!actual.position||!Number.isFinite(yaw)||(!explicit&&!portraitEligible(id)))return null;
     const row=a5World.stats().find(r=>r.id===id);
     if(row?.status!=='ready'||row.bones!==104||!row.visible||row.fallback)return null;
-    return captureRegistryCanvas(document,await captureCasPortraitCanvas({pc,app,subject:node,head:actual.position,yaw,document}));
+    const source=await captureCasPortraitCanvas({pc,app,subject:node,head:actual.position,yaw,document,onDiagnostic:(stage,error)=>{if(mobDiagnostic)console.warn('CAS_PORTRAIT_WORLD',id,stage,error??'');}});
+     const result=captureRegistryCanvas(document,source);
+     if(source&&!result&&mobDiagnostic)console.warn('CAS_PORTRAIT_WORLD',id,'rejected-jpeg');
+     return result;
   }
   const activePortraits=createActivePortraitHydrator({
     cache:sharedRegistryPortraitCache(window),

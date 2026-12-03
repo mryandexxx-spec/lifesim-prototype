@@ -2,11 +2,6 @@
  * application, pose change or change to the user's camera. All GPU objects
  * are temporary and belong to this isolated render pass. */
 const SIZE=128;
-function bounded(promise,ms){
- return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('portrait timeout')),ms);
-  Promise.resolve(promise).then(v=>{clearTimeout(timer);resolve(v)},e=>{clearTimeout(timer);reject(e)});
- });
-}
 export function portraitMeshes(subject){
  if(!subject?.findComponents)return [];
  const enabled=entity=>{for(let node=entity;node;node=node.parent){if(node.enabled===false)return false;if(node===subject)return true;}return false;};
@@ -17,40 +12,68 @@ export function portraitMeshes(subject){
  }
  return [...out];
 }
-export async function captureCasPortraitCanvas({pc,app,subject,head,yaw,document:doc}){
- if(!app?.graphicsDevice||!subject||!head||![head.x,head.y,head.z,yaw].every(Number.isFinite))return null;
- const meshes=portraitMeshes(subject);if(!meshes.length)return null;
+/** Resolve the real application's owner from the loaded actor's entities.
+ * PlayCanvas 2.24.1 stores it on Entity._app (pinned engine source).
+ * Do not use Application.getApplication() from an independently imported
+ * engine module: the editor may have a separate module singleton. */
+export function resolveEditorPortraitActor(actor,application=null){
+ if(!actor)return null;
+ const candidates=[actor.wrapper,actor.model,...(Array.isArray(actor.bones)?actor.bones:[])];
+ let app=null;
+ for(let node of candidates){while(node){if(node._app?.root&&node._app?.graphicsDevice){app=node._app;break;}node=node.parent;}if(app)break;}
+ app??=application?.root&&application?.graphicsDevice?application:null;
+ if(!app)return null;
+ const head=actor.bones?.find?.(b=>b.name==='head')??actor.model?.findByName?.('head')??app.root.findByName('head');
+ if(!head)return null;
+ let subject=actor.wrapper??actor.model;
+ if(!subject?.getRotation){subject=head;while(subject?.parent&&subject.parent!==app.root)subject=subject.parent;}
+ const belongs=node=>{while(node){if(node===app.root)return true;node=node.parent;}return false;};
+ if(!subject?.getRotation||subject===app.root||!belongs(subject)||!belongs(head))return null;
+ const position=head.getPosition(),front=subject.getRotation().transformVector(position.clone().set(0,0,1));
+ return {app,head:position,yaw:Math.atan2(front.x,front.z)*180/Math.PI};
+}
+/** A one-shot small WebGL target is read synchronously. Unlike the engine's
+ * async PBO/fence path, this does not queue a copy behind subsequent large
+ * frames or leave an in-flight target after a timeout. The renderer's
+ * previous target binding is restored before the temporary target dies.
+ * This is intentionally not called per frame. */
+export async function captureCasPortraitCanvas({pc,app,subject,head,yaw,document:doc,onDiagnostic=()=>{}}){
+ const report=(stage,error)=>{try{onDiagnostic(stage,error?String(error):null)}catch{}};
+ if(!app?.graphicsDevice||!subject||!head||![head.x,head.y,head.z,yaw].every(Number.isFinite)){report('invalid-subject');return null;}
+ const meshes=portraitMeshes(subject);if(!meshes.length){report('no-meshes');return null;}
  const device=app.graphicsDevice,composition=app.scene.layers;
- let color,target,layer,camera,key,fill,added=false,pixels;
+ let color,target,layer,camera,key,fill,added=false,stage='setup',previous=null,reading=false;
  try{
   color=new pc.Texture(device,{name:'CAS portrait color',width:SIZE,height:SIZE,format:pc.PIXELFORMAT_RGBA8,mipmaps:false});
-  // Native WebGL is bottom-up; request a top-down render target so the
-  // returned RGBA rows can be copied into an ordinary 2D canvas directly.
   target=new pc.RenderTarget({name:'CAS portrait',colorBuffer:color,depth:true,samples:1,...(pc.RENDERTARGET_ORIGIN_TOP!==undefined?{origin:pc.RENDERTARGET_ORIGIN_TOP}:{flipY:true})});
   layer=new pc.Layer({name:'CAS portrait only'});composition.push(layer);added=true;layer.addMeshInstances(meshes,true);
-  camera=new pc.Entity('Temporary CAS portrait camera');
+  camera=new pc.Entity('Temporary CAS portrait camera',app);
   camera.addComponent('camera',{layers:[layer.id],renderTarget:target,priority:100,clearColor:new pc.Color(.88,.92,.86,1),clearColorBuffer:true,clearDepthBuffer:true,projection:pc.PROJECTION_ORTHOGRAPHIC,orthoHeight:.30,nearClip:.1,farClip:5});
   const centre=new pc.Vec3(head.x,head.y+.055,head.z),a=yaw*Math.PI/180;
   camera.setPosition(centre.x+Math.sin(a)*1.5,centre.y+.04,centre.z+Math.cos(a)*1.5);camera.lookAt(centre);app.root.addChild(camera);
-  const light=(name,intensity,pitch,azimuth)=>{const e=new pc.Entity(name);e.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false,layers:[layer.id]});e.setEulerAngles(pitch,azimuth,0);app.root.addChild(e);return e;};
+  const light=(name,intensity,pitch,azimuth)=>{const e=new pc.Entity(name,app);e.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false,layers:[layer.id]});e.setEulerAngles(pitch,azimuth,0);app.root.addChild(e);return e;};
   key=light('Temporary CAS portrait key',1.25,45,yaw+35);fill=light('Temporary CAS portrait fill',.65,25,yaw-45);
-  // One render; the game camera still renders its usual layers and target.
-  app.render();
-  pixels=color.read(0,0,SIZE,SIZE,{renderTarget:target,immediate:true});
- }catch{return null;}
+  stage='render';app.render();
+  stage='readback';previous=device.getRenderTarget();device.setRenderTarget(target);reading=true;
+  device.updateBegin();
+  const rgba=new Uint8Array(SIZE*SIZE*4);device.readPixels(0,0,SIZE,SIZE,rgba);
+  device.updateEnd();reading=false;
+  device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();
+  // Reject an empty buffer before returning; contrast/format validation
+  // remains in the shared JPEG encoder.
+  if(!rgba.some((v,i)=>i%4!==3&&v!==0)){report('empty-readback');return null;}
+  stage='canvas';const canvas=doc.createElement('canvas');canvas.width=SIZE;canvas.height=SIZE;
+  const ctx=canvas.getContext('2d',{alpha:false}),image=ctx.createImageData(SIZE,SIZE);image.data.set(rgba);ctx.putImageData(image,0,0);return canvas;
+ }catch(e){report(stage,e);return null;}
  finally{
-  // Detach BEFORE awaiting readback, so no temporary camera/layer can be
-  // rendered by the following normal frame. Only the tiny target survives.
+  if(reading){try{device.updateEnd();}catch{}}
+  // app.render() can leave the portrait framebuffer current even on a
+  // failed render. Never destroy the currently bound target.
+  try{if(target&&device.getRenderTarget()===target){device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();}}catch{}
   for(const entity of [camera,key,fill])try{entity?.destroy();}catch{}
   if(added){try{layer.clearMeshInstances(true);}catch{}try{composition.remove(layer);}catch{}}
-  if(!pixels){try{target?.destroy();}catch{}try{color?.destroy();}catch{}}
+  try{target?.destroy();}catch{}try{color?.destroy();}catch{}
  }
- try{
-  const rgba=await bounded(pixels,2500);if(!rgba||rgba.length!==SIZE*SIZE*4)return null;
-  const canvas=doc.createElement('canvas');canvas.width=SIZE;canvas.height=SIZE;
-  const ctx=canvas.getContext('2d',{alpha:false}),image=ctx.createImageData(SIZE,SIZE);image.data.set(rgba);ctx.putImageData(image,0,0);return canvas;
- }catch{return null;}
- finally{try{target?.destroy();}catch{}try{color?.destroy();}catch{}}
 }
 /** Editor-only native camera capture. The editor owns exactly one verified
  * model and one screen camera. Copy the real rendered pixels synchronously
@@ -64,10 +87,10 @@ export function captureEditorPortraitCanvas({pc,app,head,yaw,document:doc}){
  const camera=cameras[0],entity=camera.entity;
  const position=entity.getPosition().clone(),rotation=entity.getRotation().clone(),projection=camera.projection,orthoHeight=camera.orthoHeight;
  try{
-  const centre=new pc.Vec3(head.x,head.y+.055,head.z),a=yaw*Math.PI/180;
+  const centre={x:head.x,y:head.y+.055,z:head.z},a=yaw*Math.PI/180;
   camera.projection=pc.PROJECTION_ORTHOGRAPHIC;
   camera.orthoHeight=.30*Math.max(1,source.height/source.width);
-  entity.setPosition(centre.x+Math.sin(a)*1.5,centre.y+.04,centre.z+Math.cos(a)*1.5);entity.lookAt(centre);
+  entity.setPosition(centre.x+Math.sin(a)*1.5,centre.y+.04,centre.z+Math.cos(a)*1.5);entity.lookAt(centre.x,centre.y,centre.z);
   app.render();
   const result=doc.createElement('canvas');result.width=SIZE;result.height=SIZE;
   const size=Math.min(source.width,source.height),ctx=result.getContext('2d',{alpha:false});

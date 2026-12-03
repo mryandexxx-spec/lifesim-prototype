@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {portraitMeshes,captureCasPortraitCanvas,captureEditorPortraitCanvas,createActivePortraitHydrator} from '../src/cas-portrait-capture.mjs';
+import {portraitMeshes,captureCasPortraitCanvas,captureEditorPortraitCanvas,resolveEditorPortraitActor,createActivePortraitHydrator} from '../src/cas-portrait-capture.mjs';
 
 test('portrait layer uses only enabled exact subject meshes, not disabled stand-ins or other residents',()=>{
  const subject={enabled:true},active={enabled:true,parent:subject},disabled={enabled:false,parent:subject},child={enabled:true,parent:disabled},other={enabled:true};
@@ -32,15 +32,17 @@ test('failed capture has bounded retry and a stale appearance cannot receive the
 test('isolated render pass removes all temporary resources on success and render failure',async()=>{
  for(const failure of [false,true]){
   const disposed=[],children=[],layers=[],mesh={},subject={enabled:true};subject.findComponents=kind=>kind==='render'?[{entity:subject,meshInstances:[mesh]}]:[];
-  class Texture{read(){return Promise.resolve(new Uint8Array(128*128*4))}destroy(){disposed.push('texture')}}
-  class RenderTarget{destroy(){disposed.push('target')}}
+  class Texture{destroy(){disposed.push('texture')}}
+  class RenderTarget{destroy(){assert.notEqual(device.getRenderTarget(),this);disposed.push('target')}}
   class Layer{constructor(){this.id=55}addMeshInstances(m){assert.deepEqual(m,[mesh])}clearMeshInstances(){}}
   class Entity{constructor(name){this.name=name}addComponent(kind,options){this[kind]=options}setPosition(){}lookAt(){}setEulerAngles(){}destroy(){const i=children.indexOf(this);if(i>=0)children.splice(i,1);disposed.push(this.name)}}
   const pc={Texture,RenderTarget,Layer,Entity,Color:class{},Vec3:class{constructor(x,y,z){Object.assign(this,{x,y,z})}},PIXELFORMAT_RGBA8:1,PROJECTION_ORTHOGRAPHIC:1};
-  const app={graphicsDevice:{},scene:{layers:{push:l=>layers.push(l),remove:l=>layers.splice(layers.indexOf(l),1)}},root:{addChild:e=>children.push(e)},render(){assert.equal(children.length,3);assert.equal(layers.length,1);assert.ok(children[0].camera.renderTarget);if(failure)throw Error('render failed')}};
+  const originalTarget={name:'normal'};let activeTarget=originalTarget,readCount=0,depth=0;
+  const device={getRenderTarget:()=>activeTarget,setRenderTarget:t=>{activeTarget=t},updateBegin(){assert.equal(depth++,0)},updateEnd(){assert.equal(--depth,0)},readPixels(x,y,w,h,rgba){assert.deepEqual([x,y,w,h],[0,0,128,128]);assert.ok(activeTarget instanceof RenderTarget);rgba.fill(100);readCount++}};
+  const app={graphicsDevice:device,scene:{layers:{push:l=>layers.push(l),remove:l=>layers.splice(layers.indexOf(l),1)}},root:{addChild:e=>children.push(e)},render(){assert.equal(children.length,3);assert.equal(layers.length,1);assert.ok(children[0].camera.renderTarget);if(failure)throw Error('render failed')}};
   const document={createElement:()=>({getContext:()=>({createImageData:()=>({data:new Uint8ClampedArray(128*128*4)}),putImageData(){}})})};
   const result=await captureCasPortraitCanvas({pc,app,subject,head:{x:1,y:2,z:3},yaw:0,document});
-  assert.equal(Boolean(result),!failure);assert.equal(children.length,0);assert.equal(layers.length,0);assert.equal(disposed.length,5);
+  assert.equal(Boolean(result),!failure);assert.equal(children.length,0);assert.equal(layers.length,0);assert.equal(disposed.length,5);assert.equal(activeTarget,originalTarget);assert.equal(depth,0);assert.equal(readCount,failure?0:1);
  }
 });
 
@@ -57,4 +59,15 @@ test('editor native camera copies actual pixels before restoring position and pr
   assert.equal(Boolean(result),!failure);assert.equal(camera.projection,7);assert.equal(camera.orthoHeight,2);
   assert.deepEqual(events,['portrait-position','look','portrait-render','copy','restore-position','restore-rotation','restore-render']);
  }
+});
+
+test('editor resolves the actual entity owner, not a foreign engine singleton',()=>{
+ const v={x:1,y:2,z:3,clone(){return {...this,set(x,y,z){Object.assign(this,{x,y,z});return this}}}};
+ const root={},app={root,graphicsDevice:{}},foreign={root:{},graphicsDevice:{}};
+ const model={_app:app,parent:root,getRotation:()=>({transformVector:()=>({x:0,z:1})})};
+ const head={name:'head',parent:model,getPosition:()=>v};
+ const result=resolveEditorPortraitActor({model,bones:[head]},foreign);
+ assert.equal(result.app,app);assert.equal(result.head,v);assert.equal(result.yaw,0);
+ assert.equal(resolveEditorPortraitActor({model,bones:[{...head,parent:foreign.root}]},foreign),null);
+ assert.equal(resolveEditorPortraitActor(null,foreign),null);
 });
