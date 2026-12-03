@@ -3048,7 +3048,9 @@ button.time-card:active {transform:translateY(1px);}
 .app-shell[data-ux3-r91] #home-panel>button small{min-width:0;max-width:100%;text-align:left;white-space:normal}
 .app-shell[data-ux3-r91] #view-panel .r91-only{min-height:44px}
 .app-shell[data-ux3-r91] #queue-panel{top:auto;right:var(--r91-right);left:calc(var(--r91-left) + 54px);width:auto;background:#fbfaf4;max-width:none}
-.app-shell[data-ux3-r91] #view-toggle .r91-mode-icon{pointer-events:none}
+.app-shell[data-ux3-r91] .life-nav .r91-mode-icon,.app-shell[data-ux3-r91] .life-nav .r91-mode-icon *{pointer-events:none}
+.app-shell[data-ux3-r91] .life-nav #career-phone-toggle{position:relative;background:transparent;color:#315e4d;border:0}
+.app-shell[data-ux3-r91] .life-nav #career-phone-toggle[aria-expanded="true"]{background:#dff2e6;color:#265d45}
 .app-shell[data-ux3-r91] #hint{display:none}
 .app-shell[data-ux3-r91][data-parcel] .r91-activity,.app-shell[data-ux3-r91][data-build-mode="true"] .r91-activity,.app-shell[data-ux3-r91][data-furnish-mode="true"] .r91-activity,.app-shell[data-ux3-r91][data-outdoor-mode="true"] .r91-activity{display:none!important}
 #cas-create-dialog[data-r91-registry="true"] .cas-shell{background:#fbfaf4;color:#243930}

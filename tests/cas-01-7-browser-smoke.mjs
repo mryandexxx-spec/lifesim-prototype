@@ -40,7 +40,7 @@ try{
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('crash',()=>errors.push('WebGL crashed'));
-  await page.goto('http://127.0.0.1:8765/?cas-01-7=qa',{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:8765/?cas-01-7=qa&ux3=legacy',{waitUntil:'domcontentloaded'});
   await page.locator('#loading').waitFor({state:'hidden',timeout:80000});
   assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);
   // loadGame intentionally resumes (paused is not persisted), even if the
@@ -289,7 +289,13 @@ try{
   const stored=async()=>JSON.parse(await page.evaluate(key=>localStorage.getItem(key),SAVE_KEY));
   if(extra){
    await page.locator('#pick-resident_3').tap();
-   await page.locator('#mind-toggle').tap();
+   // Default R9.1: enter the unchanged native profile via its visible menu command.
+   assert.equal(await page.locator('.app-shell').getAttribute('data-ux3-r91'),'true');
+   await page.locator('#view-toggle').tap();
+   await page.locator('#r91-profile-entry').tap();
+   await page.locator('#cas-resident-details').waitFor({state:'visible'});
+   assert.equal(await page.locator('#view-panel').isHidden(),true);
+   assert.match(await page.locator('#cas-resident-details .cas-detail-heading strong').innerText(),/Вера/);
    await page.locator('#cas-resident-details').getByRole('button',{name:'Отношения · доступно',exact:true}).tap();
    const panel=page.locator('#social-menu-panel');
    await panel.locator('select[aria-label="С кем отношения"]').selectOption('resident_4');
