@@ -67,6 +67,8 @@ try{
     await tap('#pick-'+id);assert.equal((await status()).selected,id);
     const nav=await navState();c.phoneNav=nav;assert.equal(nav['career-phone-toggle'].expanded,'false');assert.equal(nav['career-phone-toggle'].background,nav['home-open'].background);assert.equal(nav['career-phone-toggle'].color,nav['view-toggle'].color);assert.ok(Object.values(nav).every(n=>n.hit),JSON.stringify(nav));
     await phoneTap();assert.equal(await phone.getAttribute('aria-label'),'Смартфон: главный экран');assert.equal(await phone.locator('.phone-platform-tile').count(),7);assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'true');
+    const residentName=await p.locator('#pick-'+id+' .r91-person-name').innerText();assert.ok(residentName);assert.equal(await phone.locator('.phone-platform-welcome p').innerText(),'ТЕЛЕФОН · '+residentName,'phone owner matches canonical HUD identity '+id);
+
     await tap('.career-phone-x');assert.ok(await phone.isHidden());assert.equal(await p.locator('#career-phone-toggle').getAttribute('aria-expanded'),'false');assert.equal((await status()).selected,id);
    }
    await tap('#home-open');await phoneTap();assert.ok(await home.isHidden());await tap('.career-phone-x');await tap('#pick-'+seed.ids[0]);
