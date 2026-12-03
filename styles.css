@@ -3127,3 +3127,10 @@ button.time-card:active {transform:translateY(1px);}
 #cas-create-dialog[data-r91-registry="true"] .cas-actions{border-top:1px solid #e1e3d8;padding-top:7px}
 #cas-create-dialog[data-r91-registry="true"] .cas-primary{min-height:46px;border-radius:13px;font-size:13px}
 }
+
+/* Document-local save uncertainty must remain visible independently of toasts. */
+.save-uncertainty[hidden]{display:none!important}
+.save-uncertainty{position:fixed;z-index:110;top:calc(max(8px,env(safe-area-inset-top)) + 48px);left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(320px,calc(100vw - max(12px,env(safe-area-inset-left)) - max(12px,env(safe-area-inset-right))));padding:8px 12px;border:1px solid #d5a367;border-radius:12px;background:#fff2db;color:#573416;box-shadow:0 3px 14px #3a251f26;pointer-events:none;font-size:12px;line-height:1.35;text-align:center;overflow-wrap:anywhere}
+.save-uncertainty strong,.save-uncertainty span{display:block}
+.save-uncertainty strong{font-size:13px;font-weight:700}
+.save-uncertainty.save-uncertainty-inline{position:static;transform:none;width:100%;flex:none;box-shadow:none}

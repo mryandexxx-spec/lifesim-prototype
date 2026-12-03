@@ -22,10 +22,10 @@ function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0,release=null;
- let revoked=0,adopted=0;
+ let revoked=0,adopted=0;const warning={hidden:true};
  const ctx={game,ownerReader:{revoke(){revoked++;},adopt(){adopted++;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,mobWriteLock:false,saveStorageLocked:false,v1WriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({addEventListener(){}}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
-  $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:{},
+  $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:id==='save-uncertainty'?warning:{},
   canWriteGameSave:()=>flags.write&&!ctx.saveStorageLocked&&!ctx.restoreReloadPending,dialogueNeedsDecision:()=>flags.dialogue,
   careerPhone:{interviewNeedsDecision:()=>flags.interview},shiftSummary:{isOpen:()=>flags.shift},
   setViewOpen:v=>{assert.equal(v,false);closedMenu++},residentDoubleTap:{clear(){}},
@@ -40,7 +40,7 @@ function harness(search='?cas=preview'){
  runInNewContext(source.slice(helpersStart,helpersEnd),ctx);
  runInNewContext(source.slice(writerStart,writerEnd),ctx);
  runInNewContext(block,ctx);
- return {ctx,game,flags,options,trigger,revoked:()=>revoked,adopted:()=>adopted,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
+ return {ctx,game,flags,options,trigger,warning,revoked:()=>revoked,adopted:()=>adopted,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
 test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
  const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');
@@ -143,6 +143,6 @@ test('actual CAS writer fences ambiguous commit, retains live library and preven
  assert.equal(JSON.stringify(h.game),original,'candidate-first memory rollback is not durable rollback');
  assert.notEqual(h.stored(),before);assert.equal(JSON.parse(h.stored()).characterLibrary.profilesById.resident_3.identity.firstName,'Вера');
  assert.equal(h.writes(),1);assert.equal(h.ctx.v1WriteUncertain,true);assert.equal(h.ctx.saveStorageLocked,true);
- assert.equal(h.revoked(),1);assert.equal(h.adopted(),0);assert.equal(h.active(),false);assert.equal(h.game.paused,false);
+ assert.equal(h.revoked(),1);assert.equal(h.adopted(),0);assert.equal(h.warning.hidden,false);assert.equal(h.active(),false);assert.equal(h.game.paused,false);
  h.flags.afterWrite=false;assert.equal(h.options.onCreate(draft()).ok,false);assert.equal(h.writes(),1);
 });

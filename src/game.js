@@ -543,7 +543,12 @@ function markOwnerStorageLocked(){saveStorageLocked=true;ownerReader.revoke();}
 function fenceUncertainV1Write(){
  if(v1WriteUncertain)return;
  v1WriteUncertain=true;markOwnerStorageLocked();
- toast('Результат сохранения не подтверждён. Запись заблокирована. Перезагрузите игру, чтобы проверить сохранение.');
+ // The authoritative warning is not a timed toast and cannot be replaced by one.
+ const warning=$('save-uncertainty');warning.hidden=false;
+ // A native modal is in the top layer; show the same warning inside CAS if
+ // a candidate-first profile write failed while the editor was open.
+ const modal=$('cas-create-dialog');
+ if(modal?.open){const copy=warning.cloneNode(true);copy.removeAttribute('id');copy.classList.add('save-uncertainty-inline');modal.querySelector('.cas-shell')?.prepend(copy);}
 }
 function replaceOwnerReadRoot(next){ownerReader.revoke();game=next;ownerReader.adopt();}
 function replaceOwnerReadLibrary(next){ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
@@ -6269,7 +6274,9 @@ function boot() {
       if(activationPending)return;
       activationPending=true;
       const fallback=reason=>{
-        activationPending=false;openLegacyOnce=true;
+        activationPending=false;
+        if(v1WriteUncertain){toast('Реестр недоступен: перезагрузите игру перед продолжением');return;}
+        openLegacyOnce=true;
         toast(reason==='quota'?'Недостаточно места для реестра. Прежняя игра сохранена.':'Реестр пока недоступен для этого сохранения. Открыта прежняя библиотека. Заверши текущие действия и попробуй снова.');
         trigger.click();
       };
