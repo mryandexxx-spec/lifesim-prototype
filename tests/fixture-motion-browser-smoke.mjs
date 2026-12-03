@@ -300,7 +300,7 @@ try{
     await page.locator('#pause-btn').tap();
     await held();
     // Real user cancellation via the plan panel and confirmation dialog.
-    await page.locator('#queue-toggle').tap();
+    await page.locator('#plan-peek').tap();
     page.once('dialog',d=>d.accept());
     await page.getByRole('button',{name:/Прервать текущее действие/}).tap();
     await page.waitForFunction(key=>!JSON.parse(localStorage.getItem(key)).socialAction,SAVE_KEY,{timeout:15000});
