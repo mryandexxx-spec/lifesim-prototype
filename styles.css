@@ -3128,6 +3128,13 @@ button.time-card:active {transform:translateY(1px);}
 #cas-create-dialog[data-r91-registry="true"] .cas-primary{min-height:46px;border-radius:13px;font-size:13px}
 }
 
+/* Document-local save uncertainty must remain visible independently of toasts. */
+.save-uncertainty[hidden]{display:none!important}
+.save-uncertainty{position:fixed;z-index:110;top:calc(max(8px,env(safe-area-inset-top)) + 48px);left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(320px,calc(100vw - max(12px,env(safe-area-inset-left)) - max(12px,env(safe-area-inset-right))));padding:8px 12px;border:1px solid #d5a367;border-radius:12px;background:#fff2db;color:#573416;box-shadow:0 3px 14px #3a251f26;pointer-events:none;font-size:12px;line-height:1.35;text-align:center;overflow-wrap:anywhere}
+.save-uncertainty strong,.save-uncertainty span{display:block}
+.save-uncertainty strong{font-size:13px;font-weight:700}
+.save-uncertainty.save-uncertainty-inline{position:static;transform:none;width:100%;flex:none;box-shadow:none}
+
 /* UX3-09 R2 — in-world smartphone. Scoped to device; underlying app renderers retained. */
 #career-phone-panel .phone-device-r2{font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;box-sizing:border-box;flex:0 1 350px;width:350px;max-width:100%;height:min(670px,100%);min-height:0;padding:7px;overflow:visible;border:1px solid #acb6ac;border-radius:38px;background:linear-gradient(112deg,#93a99a 0%,#394740 3%,#202c27 11%,#29332d 82%,#7d9282 100%);box-shadow:0 0 0 1px #34443a,inset 0 0 0 2px #55675c,0 13px 30px #152c2480}
 #career-phone-panel .phone-device-r2:before,#career-phone-panel .phone-device-r2:after{content:"";position:absolute;background:linear-gradient(90deg,#556a5e,#28392e);border-radius:3px;pointer-events:none}
