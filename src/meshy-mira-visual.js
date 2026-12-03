@@ -18,7 +18,7 @@ import {createMeshyMusicController} from './meshy-music-runtime.js';
 import {createMeshyPaintingController} from './meshy-painting-runtime.js';
 
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
-import {MESHY_SEAT_RIG_PROFILE} from './meshy-visual-policy.js?v=1.2q';
+import {MESHY_SEAT_RIG_PROFILE,playLegacyClipImmediately} from './meshy-visual-policy.js?v=1.2q';
 // Both GLBs use the same Mixamo bone names. These ankle-to-sole distances
 // come from Mira's skinned shoes in the last frame of Look_Back_and_Sit.
 const miraSeatProfile={...MESHY_SEAT_RIG_PROFILE,soleDrops:[.13940,.14058]};
@@ -86,7 +86,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
           'Look_Back_and_Sit','Sit_to_Stand_Transition_F',
           'Step_to_Sit_Transition','Wave_for_Help_1',MIRA_SLEEP_CLIP].includes(clip.name)
       );
-      model.anim.baseLayer.play('Idle_7');
+      playLegacyClipImmediately(model.anim.baseLayer,'Idle_7');
       model.anim.playing=false;
       rig.avatar.addChild(root);
       if(model.findByName)try{
@@ -362,7 +362,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         if(state.clip!==target){
           // Walking time is explicitly scrubbed at speed=0; NEVER leave a
           // timed crossfade pending (0.7j sitting-sleep regression).
-          if(gait)anim.baseLayer.play(target);
+          if(gait)playLegacyClipImmediately(anim.baseLayer,target);
           else{
             anim.speed=1;
             anim.baseLayer.transition(target,.16);
@@ -390,7 +390,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         });
         if(!pose)return true;
         if(state.clip!==pose.clip){
-          anim.baseLayer.play(pose.clip);
+          playLegacyClipImmediately(anim.baseLayer,pose.clip);
           state.clip=pose.clip;
         }
         state.sofaRelease=null;
@@ -405,7 +405,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       if(sofa){
         state.bedRuntime?.setFrame(null);
         if(state.clip!==MIRA_SOFA_CLIP){
-          anim.baseLayer.play(MIRA_SOFA_CLIP);
+          playLegacyClipImmediately(anim.baseLayer,MIRA_SOFA_CLIP);
           state.clip=MIRA_SOFA_CLIP;
           state.sofaRelease=null;
         }
@@ -437,7 +437,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
           // completes and leaves Mira visibly sitting during sleep.
           // End of Look_Back_and_Sit and start of sleep are adjacent seated
           // poses in the audited GLB, so switch them immediately, then sample.
-          anim.baseLayer.play(pose.clip);
+          playLegacyClipImmediately(anim.baseLayer,pose.clip);
           state.clip=pose.clip;
         }
         state.sofaRelease=null;
@@ -526,7 +526,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
     },
     reset(){
       if(!state.ready)return;
-      state.model.anim.baseLayer.play('Idle_7');
+      playLegacyClipImmediately(state.model.anim.baseLayer,'Idle_7');
       state.model.anim.playing=false;
       state.clip='Idle_7';
       state.sofaOffset={x:0,z:0};

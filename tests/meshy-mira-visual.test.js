@@ -1,4 +1,6 @@
 import {test} from 'node:test';
+import {AnimController,AnimComponentLayer,AnimEvaluator,AnimTrack,DefaultAnimBinder,GraphNode} from 'playcanvas';
+import {playLegacyClipImmediately} from '../src/meshy-visual-policy.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {bedTransitionPose} from '../src/bed-transition.js';
@@ -80,7 +82,7 @@ function fixture({loadError=false,missingClip=false,noStaticBounds=false,
       }
       assert.equal(type,'anim');
       this.anim={playing:false,assignAnimation:(name)=>events.push(['assign',name]),
-        baseLayer:{play:(name)=>events.push(['play',name]),
+        baseLayer:{reset(){},update(){},play:(name)=>events.push(['play',name]),
           transition:(name)=>events.push(['transition',name])}};
     }
   }
@@ -557,4 +559,40 @@ test('Mira keeps her authored skinned body at the toilet and restores idle after
   assert.equal(f.renderers[0].enabled,false);
   v.reset();
   assert.ok(f.events.some(e=>e[0]==='play'&&e[1]==='Idle_7'));
+});
+
+test('PlayCanvas 2.24.1: immediate sampled clip replaces an interrupted blend without stale evaluator clips',()=>{
+  function layerFixture(){
+    const evaluator=new AnimEvaluator(new DefaultAnimBinder(new GraphNode('test-root')));
+    const names=['Idle','Talk','Sit','Walk'];
+    const controller=new AnimController(evaluator,[{name:'START'},...names.map(name=>({name,speed:1,loop:name!=='Sit'}))],[],false,null,()=>null,()=>{});
+    for(const name of names)controller.assignAnimation(name,new AnimTrack(name,2,[],[],[]),1,name!=='Sit');
+    return {layer:new AnimComponentLayer('base',controller,null),evaluator};
+  }
+  // Exact engine reproduction without a GLB/WebGL dependency: interrupt a
+  // timed blend via raw play, freeze the sampled seat, then try to crossfade.
+  const bad=layerFixture();
+  bad.layer.play('Idle');bad.layer.update(.1);
+  bad.layer.transition('Talk',.2);bad.layer.update(.03);
+  bad.layer.play('Sit');bad.layer.activeStateCurrentTime=1;bad.layer.update(0);
+  assert.throws(()=>bad.layer.transition('Idle',.2),/name/);
+  const {layer,evaluator}=layerFixture();
+  playLegacyClipImmediately(layer,'Idle');
+  for(let i=0;i<8;i++){
+    layer.transition('Talk',.2);layer.update(.03);
+    playLegacyClipImmediately(layer,'Sit');
+    assert.equal(layer.transitioning,false);
+    assert.deepEqual(evaluator.clips.map(c=>c.name),['Sit']);
+    layer.activeStateCurrentTime=1.5;layer.update(0);
+    assert.equal(layer.activeStateCurrentTime,1.5);
+    layer.activeStateCurrentTime=0;layer.update(0);
+    layer.transition('Idle',.2);layer.update(.03);
+    playLegacyClipImmediately(layer,'Walk');
+    assert.equal(layer.transitioning,false);
+    assert.deepEqual(evaluator.clips.map(c=>c.name),['Walk']);
+    assert.equal(layer.activeStateCurrentTime,0);
+    layer.transition('Idle',.2);layer.update(.3);
+    assert.equal(layer.transitioning,false);
+    assert.deepEqual(evaluator.clips.map(c=>c.name),['Idle']);
+  }
 });

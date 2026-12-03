@@ -21,6 +21,7 @@ function fixture({loadError=false,missClip=false,alternateIdle=false}={}){
         playing:false,
         assignAnimation(name){events.push(['assigned',name]);},
         baseLayer:{
+          reset(){},update(){},
           play(name){events.push(['play',name]);},
           transition(name){events.push(['transition',name]);}
         }
