@@ -463,3 +463,91 @@ test('departure preflight rejects frozen peer FIFO without writing',()=>{
  const result=s.probeDepart(live,'alex');assert.equal(result.ok,false);assert.equal(result.reason,'nonwritable-queue');
  assert.equal(f.st.writes(),0);assert.equal(f.st.map.get('bound'),previous);assert.equal(JSON.stringify(live),before);
 });
+
+/* F1-E: existing checkpoint capability versus actual admitted sessions.
+ * The concurrent case is a negative baseline probe, never a request to
+ * weaken the reader, cancel activities, or write a partial checkpoint. */
+import {startPhoneCall} from '../src/phone-calls.js';
+import {queueAddressedSocial,dispatchAddressedSocial} from '../src/resident-social-runtime.js';
+import {withPopulation} from '../tests/lp-03-d2-fixture.mjs';
+function startSocialPair(root,a,b,others){
+ let spot;
+ for(let x=14;x<=20&&!spot;x+=.5)for(let z=6;z<=11&&!spot;z+=.5){
+  const p={x,z},q={x:x+1.05,z};
+  if([p,q].every(v=>isWalkable(v.x,v.z,root.world)&&others.every(who=>{
+   const w=savedResidentActor(root,who).position;return Math.hypot(w.x-v.x,w.z-v.z)>1.2;
+  }))&&isClearLine(p,q,root.world)&&findPath(p,q,root.world))spot=[p,q];
+ }
+ assert.ok(spot,'reachable disjoint social pair');
+ savedResidentActor(root,a).position=spot[0];savedResidentActor(root,b).position=spot[1];
+ assert.ok(queueAddressedSocial(root,a,b,'talk'),'native queue admission');
+ assert.equal(dispatchAddressedSocial(root),true,'native social dispatch');
+ assert.equal(root.additionalSocial.initiator,a);assert.equal(root.additionalSocial.partner,b);
+ return root.additionalSocial;
+}
+for(const type of ['social','phone']){
+ test('bound single live '+type+' allows native save and typed submission',()=>{
+  const {s,st,source}=probeBound(4),live=s.root,ids=activeResidenceIds(live),[a,b,c,d]=ids;
+  const social=type==='social'?startSocialPair(live,c,d,[a,b]):null;
+  if(type==='phone')ok(startPhoneCall(live,a,b));
+  const call=live.phoneCalls.active,owner=type==='social'?a:c;
+  st.arm('none');ok(s.write());assert.equal(st.writes(),1);
+  const expected=ok(probeModule.restoreIndependentCheckpointBytes(ok(probeModule.prepareIndependentCheckpointWrite(live)).bytes)).root;
+  apply(expected,owner);
+  st.arm('none');ok(s.probeSubmit(live,owner));assert.equal(st.writes(),1);assert.equal(st.map.get('v1'),source);
+  assert.equal(live.additionalSocial,social);assert.equal(live.phoneCalls.active,call);
+  assert.deepEqual(snapshotIndependentHousehold(live),snapshotIndependentHousehold(expected));
+  let finished=false;
+  for(let i=0;i<60;i++){
+   assert.equal(tickIndependentSoloHousehold(live,1),true);assert.equal(tickIndependentSoloHousehold(expected,1),true);
+   assert.deepEqual(snapshotIndependentHousehold(live),snapshotIndependentHousehold(expected));
+   if(!live.additionalSocial&&!live.phoneCalls.active){finished=true;break;}
+  }
+  assert.ok(finished);st.arm('none');ok(s.write());assert.equal(st.writes(),1);
+ });
+}
+for(const order of ['social-first','phone-first']){
+ test('bound disjoint concurrent sessions: existing unsupported checkpoint, zero writes / '+order,()=>{
+  const {s,st,source}=probeBound(4),live=s.root,[a,b,c,d]=activeResidenceIds(live);
+  if(order==='phone-first')ok(startPhoneCall(live,a,b));
+  const social=startSocialPair(live,c,d,[a,b]);
+  if(order==='social-first')ok(startPhoneCall(live,a,b));
+  const call=live.phoneCalls.active,seq=live.socialGraph.nextSeq;
+  assert.ok(call&&social);assert.equal(new Set([call.from,call.to,social.initiator,social.partner]).size,4);
+  const before=JSON.stringify(live),previous=st.map.get('bound');
+  const prepared=prepareIndependentCheckpointWrite(live);
+  assert.equal(prepared.ok,false);assert.equal(prepared.reason,'checkpoint-unsupported-session');
+  st.arm('none');const ordinary=s.write();assert.equal(ordinary.ok,false);assert.equal(ordinary.reason,prepared.reason);assert.equal(st.writes(),0);
+  st.arm('none');const typed=s.probeSubmit(live,a);assert.equal(typed.ok,false);assert.equal(typed.reason,ordinary.reason);assert.equal(st.writes(),0);
+  assert.equal(s.root,live);assert.equal(live.additionalSocial,social);assert.equal(live.phoneCalls.active,call);
+  assert.equal(JSON.stringify(live),before);assert.equal(st.map.get('bound'),previous);assert.equal(st.map.get('v1'),source);
+  assert.equal(s.locked,false);assert.equal(s.uncertain,false);
+  let finished=false;
+  for(let i=0;i<60;i++){
+   assert.equal(tickIndependentSoloHousehold(live,1),true);
+   if(!live.additionalSocial&&!live.phoneCalls.active){finished=true;break;}
+  }
+  assert.ok(finished,'both actual sessions naturally finish');
+  assert.equal(live.phoneCalls.receipts.filter(row=>row.id===call.id).length,1);
+  assert.equal(live.socialGraph.nextSeq,seq+2,'one receipt per session');
+  st.arm('none');ok(s.write());assert.equal(st.writes(),1);
+  st.arm('none');ok(s.probeSubmit(live,a));assert.equal(st.writes(),1);
+  const reopened=probeModule.openIndependentStorageSession(st,'v1','bound');assert.equal(reopened.status,'ready',reopened.reason);
+  assert.equal(reopened.root.phoneCalls.receipts.filter(row=>row.id===call.id).length,1);
+  assert.equal(reopened.root.socialGraph.nextSeq,seq+2);
+ });
+}
+test('legacy v1: native writer and bounded adoption retain concurrent session bytes and identities',()=>{
+ const live=withPopulation();setHouseholdAutonomy(live,false);live.paused=false;
+ const social=startSocialPair(live,'resident_3','resident_4',['alex','mira']);ok(startPhoneCall(live,'alex','mira'));
+ const call=live.phoneCalls.active,st=storage(JSON.stringify(live));
+ st.arm('none');ok(writeV1Save(st,'v1',live));assert.equal(st.writes(),1);
+ const candidate=copy(live);apply(candidate,'alex');const adopt=planSubmitPatch(live,candidate,'alex');
+ st.arm('none');ok(writeV1Save(st,'v1',candidate));adopt();
+ assert.equal(st.writes(),1);assert.equal(live.additionalSocial,social);assert.equal(live.phoneCalls.active,call);
+ assert.deepEqual(live,candidate);assert.equal(st.map.get('v1'),JSON.stringify(candidate));
+ const restored=loadHousehold(JSON.parse(st.map.get('v1')));
+ assert.deepEqual(restored.additionalSocial,candidate.additionalSocial);
+ assert.deepEqual(restored.phoneCalls,candidate.phoneCalls);
+ assert.deepEqual(restored.recruitmentSystem,candidate.recruitmentSystem);
+});
