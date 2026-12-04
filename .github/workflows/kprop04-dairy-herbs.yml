@@ -1,0 +1,42 @@
+name: KPROP04B2 — isolated dairy and herbs
+on:
+  push:
+    branches: ['diagnostic/kprop04-dairy-herbs']
+    paths:
+      - 'scripts/diagnostics/kprop04-dairy-herbs.py'
+      - '.github/workflows/kprop04-dairy-herbs.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  authoring:
+    if: github.repository == 'mryandexxx-spec/lifesim-prototype' && github.ref == 'refs/heads/diagnostic/kprop04-dairy-herbs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install bpy==4.5.0 Pillow==11.3.0
+      - name: Fetch exact prior approved context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47356263875 --jq .head_sha)" = d058d85b55a039d86e83bc7807a855e122a58f53
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47353569180 --jq .head_sha)" = 9f5f140104d44dd140e3ad0b10eb945cbedebcb5
+          gh run download 47356263875 --repo "$GITHUB_REPOSITORY" -n kprop04-grains-a1 -D kprop04-prior/grains
+          gh run download 47353569180 --repo "$GITHUB_REPOSITORY" -n kprop04-vegetables-a1 -D kprop04-prior/vegetables
+      - run: |
+          python scripts/stage-prep-oak.py
+          python scripts/diagnostics/kprop04-dairy-herbs.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kprop04-dairy-herbs-a1
+          path: kprop04-dairy-herbs-result/
+          retention-days: 7
+          if-no-files-found: warn
