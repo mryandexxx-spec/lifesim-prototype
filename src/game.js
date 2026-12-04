@@ -3510,6 +3510,8 @@ const careerPhone=createCareerPhoneUI({
   onBuyReadyMeal:buyReadyMeal,
   onBuyPantryDelivery:buyPantryDelivery,
   onBuyHomeDelivery:buyHomeDelivery,
+  onPayHouseholdBill:(root,id,cycle,anchor)=>root===game&&careerPhone.isOpen()?
+    executeLocalEconomy(id,{type:'bill',cycle,anchor}):{ok:false,reason:'stale-invoice'},
   onStartCall:(from,to)=>{
     const previous=structuredClone(game.phoneCalls);
     const result=startPhoneCall(game,from,to);

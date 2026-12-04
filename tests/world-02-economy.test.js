@@ -100,3 +100,36 @@ test('ECONOMY bill projection uses native cycle and anchor, rejects stale invoic
  const tx=ok(commitV1EconomyIntent(token,r,mapping,()=>({ok:true}),()=>assert.fail()));
  assert.equal(tx.cycle,bill.oldestCycle);assert.equal(r.householdBills.lastPaidCycle,bill.oldestCycle);
 });
+
+test('ECONOMY paid deliveries settle once at destination without a second debit or receipt',()=>{
+ const r=seed();
+ for(const cmd of intentsFor(r).filter(c=>c.type==='pantry'||c.type==='home'||c.type==='ready'&&c.channel==='phone')){
+  const token=captureEconomyIntent(r,'mira',mapping,cmd);
+  ok(commitV1EconomyIntent(token,r,mapping,()=>({ok:true}),()=>assert.fail()));
+ }
+ const money=copy(r.shop),history=copy(r.financialHistory);
+ r.minutes+=30;
+ assert.equal(settlePantryDeliveries(r).length,1);
+ assert.equal(settleReadyMealDeliveries(r).length,1);
+ assert.equal(settleHomeDeliveries(r).length,1);
+ assert.deepEqual(r.shop,money);assert.deepEqual(r.financialHistory,history);
+ const restored=loadHousehold(copy(r));
+ for(const settle of [settlePantryDeliveries,settleReadyMealDeliveries,settleHomeDeliveries]){
+  assert.equal(settle(r).length,0);assert.equal(settle(restored).length,0);
+ }
+ assert.deepEqual(restored.shop,money);assert.deepEqual(restored.financialHistory,history);
+});
+test('ECONOMY bound checkout uncertainty fences retry; reopen uses durable authoritative purchase',()=>{
+ const f=boundFixture('phone-only'),r=f.root;
+ ok(f.s.write());const before=copy(r),cmd={type:'pantry',itemId:'grains'};
+ const token=captureEconomyIntent(r,'resident_4',mapping,cmd);
+ const plan=ok(projectEconomyIntent(token,r,mapping));
+ f.st.arm('after-throw');
+ assert.equal(f.s.checkoutEconomy(r,token,mapping).reason,'uncertain-write');
+ assert.equal(f.s.uncertain,true);assert.equal(f.s.locked,true);
+ assert.deepEqual(copy(r),before);
+ f.st.arm('none');assert.equal(f.s.checkoutEconomy(r,token,mapping).ok,false);assert.equal(f.st.writes(),0);
+ const reopened=openIndependentStorageSession(f.st,f.key,f.bound);
+ assert.equal(reopened.status,'ready',reopened.reason);
+ assert.deepEqual(copy(reopened.root),copy({...before,...plan.changes}));
+});
