@@ -9,6 +9,7 @@ import {FRIDGE_LAYOUT,fridgeActionFrame} from './fridge-interaction.js';
 import {outdoorGrill} from './grill-r1.js';
 import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
+import {beginPrepBoardStroke,prepStrokePoint,prepBoardReceipt} from './prep-board-visual.mjs';
 // One immutable catalog resource per application; per-actor instances share it.
 const KNIFE_URL='./assets/props/chef-knife-a2-b7ca78a3.glb';
 const knifeAssets=new WeakMap();
@@ -223,6 +224,8 @@ export function createKitchenOverlay(pc,a,names){
    const item=prepFixture;
    if(!item?.enabled||!item.findByName('Meshy furniture prep.oak')?.enabled)
     return {prop:null,targetError:null,leftError:null};
+   const board=beginPrepBoardStroke(item);
+   if(board.waiting){reportPrep({phase:'settling',elapsed:f.elapsed,reason:'board-loading'});return {prop:null,targetError:null,leftError:null};}
    const world=item.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
    const toWorld=p=>world.transformPoint(new pc.Vec3(p.x,p.y,p.z));
@@ -264,7 +267,7 @@ export function createKitchenOverlay(pc,a,names){
    const knifeOffset=knifeRoot.getWorldTransform().transformVector(new pc.Vec3(0,-.0605,.20));
    grip=gripPlan(knifeRoot);
    const wristOffset=knifeOffset.clone().add(grip.rootOffset);
-   const tipAt=t=>({x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:legacy?-.38:-.355});
+   const tipAt=t=>prepStrokePoint(sign,Math.sin(t),Math.cos(t),legacy,board.layout);
    const tip=tipAt(t);
    const gripAt=t=>local(toWorld(tipAt(t)).sub(wristOffset));
    const targets=[gripAt(t),{x:-sign*.13,y:legacy?1.19:1.155,z:legacy?-.51:-.47}];
@@ -289,7 +292,8 @@ export function createKitchenOverlay(pc,a,names){
    if(legacy){
     envelope=Math.hypot(targets[1].x-before[1].shoulder.x,targets[1].y-before[1].shoulder.y,targets[1].z-before[1].shoulder.z-shift)-.985*before[1].length;
     for(const [sin,cos] of PREP_STROKE_SAMPLES){
-     const x=sign*(.17+.025*sin)-offset.x,y=.951+.065*(1+cos)/2-offset.y,z=-.38-offset.z;
+     const p=prepStrokePoint(sign,sin,cos,true,board.layout);
+     const x=p.x-offset.x,y=p.y-offset.y,z=p.z-offset.z;
      envelope=Math.max(envelope,Math.hypot(x-s.x,y-s.y,z-s.z-shift)-.985*before[0].length);
     }
    }
@@ -298,7 +302,7 @@ export function createKitchenOverlay(pc,a,names){
     return {prop:null,targetError:null,leftError:null};
    }
    right=toWorld(targets[0]);left=toWorld(targets[1]);
-   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps,envelope,sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
+   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps,envelope,sign,boardTop:board.layout?.top??null,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
   }
   const rightError=reach('R',right);
   const leftError=left?reach('L',left):null;
@@ -341,7 +345,7 @@ export function createKitchenOverlay(pc,a,names){
     const distance=(p,q)=>Math.hypot(p[0]-q.x,p[1]-q.y,p[2]-q.z);
     const wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
     const tip=local(tipWorld()),corners=geometry().map(local);
-    return {knifeModel:actual?'A1':'fallback',knifeVertices:actual?record.positions.length/3:0,targetId:f.targetId,wrists,tip,wristError:Math.max(...wrists.map((p,i)=>distance(p,trial.targets[i]))),tipError:distance(tip,trial.tip),gripDistance:gripReceipt(root).palmGripDistance,grip:gripReceipt(root),bladeMin:Math.min(...corners.map(p=>p[1]))};
+    return {board:prepBoardReceipt(pc,fixture),knifeModel:actual?'A1':'fallback',knifeVertices:actual?record.positions.length/3:0,targetId:f.targetId,wrists,tip,wristError:Math.max(...wrists.map((p,i)=>distance(p,trial.targets[i]))),tipError:distance(tip,trial.tip),gripDistance:gripReceipt(root).palmGripDistance,grip:gripReceipt(root),bladeMin:Math.min(...corners.map(p=>p[1]))};
    };
   }
   return {prop:root,targetError:rightError,leftError,palmGripDistance};

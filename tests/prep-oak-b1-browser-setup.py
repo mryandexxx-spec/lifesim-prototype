@@ -77,15 +77,17 @@ r4="""   if scope=='kitchen':
       const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
       const a=legacy?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
       const item=app.root.findByName('F2 purchased / '+fixture),model=__LifeSimFurnitureVisualQA()[fixture];
-      const props=['F4G chopped ingredients','F4G prep bowl'].map(name=>!!item?.findByName(name)?.enabled);
+      const board=window.__LifeSimPrepBoardQA?.(fixture)||null;
+      const props=['F4G chopped ingredients','F4G prep bowl','F4G cutting board'].map(name=>!!item?.findByName(name)?.enabled);
       const knives=[];function scan(n){if(n.name==='CAS kitchen prep'&&n.enabled)knives.push(n.name);for(const child of n.children||[])scan(child);}scan(app.root);
-      return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,knives:knives.length,trial:window.__PrepTrial||null,live:window.__PrepLiveContact?.()||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
+      return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,board,knives:knives.length,trial:window.__PrepTrial||null,live:window.__PrepLiveContact?.()||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
     }'''
     for case in cases:
      who=case['id'];legacy=who in ('alex','mira');label=who+'-'+str(case['yaw'])
      ctx,page=await fresh(case['journey'])
      await rows(page,2)
      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
+     await page.wait_for_function("(id)=>window.__LifeSimPrepBoardQA?.(id)?.ready===true",arg=fixture,timeout=30000)
      actual_vertices=await page.evaluate('''async id=>{const pc=await import('playcanvas'),node=pc.Application.getApplication().root.findByName('F2 purchased / '+id)?.findByName('Meshy furniture prep.oak');const meshes=node.findComponents('render').filter(c=>c.enabled&&c.entity.enabled).flatMap(c=>c.meshInstances);const p=[];if(meshes.length!==1)throw Error('wrong prep mesh');meshes[0].mesh.getPositions(p);return {vertices:p.length/3,top:Math.max(...p.filter((_,i)=>i%3===1))};}''',fixture)
      assert actual_vertices['vertices']==1289 and abs(actual_vertices['top']-.945)<1e-5,actual_vertices
      await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",fixture)
@@ -114,6 +116,8 @@ r4="""   if scope=='kitchen':
         if trial.get('phase')=='working':
          assert s['knives']==1 and trial['knifeModel']=='A1' and trial['knifeVertices']==123,(who,trial,s['knives'])
          g=trial['grip'];assert g['palmGripDistance']<=.002 and g['wristSeparation']>.025 and g['palmAlignment']>.98 and min(g['fingerCurls'])>.45,(who,g)
+         assert s['board']['ready'] and s['board']['visible'] and s['board']['vertices']==2313 and abs(s['board']['top']-.96235048)<1e-5,(who,s['board'])
+         assert trial['boardTop'] is not None and abs(trial['boardTop']-s['board']['top'])<1e-5,(who,trial)
          contacts.append(trial)
         elif trial.get('phase') in ('turning','settling'):
          assert not contacts,('tool lost after work began',who,trial)
@@ -133,6 +137,7 @@ r4="""   if scope=='kitchen':
         for snap in [held,still]:
          live=snap['live']
          assert live and live['knifeModel']=='A1' and live['knifeVertices']==123 and live['targetId']==fixture and live['wristError']<=.025 and live['tipError']<=.025 and live['gripDistance']<=.002 and live['bladeMin']>=.94,(who,live)
+         assert live['board']['visible'] and live['board']['vertices']==2313 and abs(live['board']['top']-.96235048)<1e-5 and live['bladeMin']>=live['board']['top']-.001,(who,live)
          g=live['grip'];assert g['wristSeparation']>.025 and g['palmAlignment']>.98 and min(g['fingerCurls'])>.45,(who,g)
         assert max(math.dist(a,b) for a,b in zip(held['live']['wrists'],still['live']['wrists']))<=.002,(held['live'],still['live'])
         assert math.dist(held['live']['tip'],still['live']['tip'])<=.002,(held['live'],still['live'])
@@ -149,6 +154,7 @@ r4="""   if scope=='kitchen':
          await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
          recovered=await read()
          assert recovered['paused'] and (recovered['action'] or {}).get('cookStage')=='preparing' and recovered['position']==held['position'],recovered
+         await page.wait_for_function("(id)=>window.__LifeSimPrepBoardQA?.(id)?.visible===true",arg=fixture,timeout=30000)
          identity=recovered['model']['modelId']
          await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
          await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
@@ -172,6 +178,7 @@ r4="""   if scope=='kitchen':
      assert max((x['lean']['footResidual'] for x in contacts if x['lean']),default=0)<=.001,contacts
      assert contacts[0]['elapsed']<=3.0,('excessive entry delay',who,contacts[0],transitions)
      assert max(max(x['errors']) for x in contacts)<=.025 and max(x['tipResidual'] for x in contacts)<=.025 and min(v['y'] for x in contacts for v in x['bladeCorners'])>=.94,contacts
+     assert min(v['y']-x['boardTop'] for x in contacts for v in x['bladeCorners'])>=-.001,contacts
      if legacy:
       assert all(x in stages for x in ['toStove','cooking','toFridgeStore','storing']),stages
       assert not done['action'] and not any(done['props']) and not done['knives'],done
