@@ -113,6 +113,7 @@ r4="""   if scope=='kitchen':
         last_seq=s['sequence']
         if trial.get('phase')=='working':
          assert s['knives']==1 and trial['knifeModel']=='A1' and trial['knifeVertices']==123,(who,trial,s['knives'])
+          g=trial['grip'];assert g['palmGripDistance']<=.002 and g['wristSeparation']>.025 and g['palmAlignment']>.98 and min(g['fingerCurls'])>.45,(who,g)
          contacts.append(trial)
         elif trial.get('phase') in ('turning','settling'):
          assert not contacts,('tool lost after work began',who,trial)
@@ -132,11 +133,17 @@ r4="""   if scope=='kitchen':
         for snap in [held,still]:
          live=snap['live']
          assert live and live['knifeModel']=='A1' and live['knifeVertices']==123 and live['targetId']==fixture and live['wristError']<=.025 and live['tipError']<=.025 and live['gripDistance']<=.002 and live['bladeMin']>=.94,(who,live)
+         g=live['grip'];assert g['wristSeparation']>.025 and g['palmAlignment']>.98 and min(g['fingerCurls'])>.45,(who,g)
         assert max(math.dist(a,b) for a,b in zip(held['live']['wrists'],still['live']['wrists']))<=.002,(held['live'],still['live'])
         assert math.dist(held['live']['tip'],still['live']['tip'])<=.002,(held['live'],still['live'])
         (out/('prep-pause-'+label+'.json')).write_text(json.dumps({'held':held['live'],'still':still['live']},indent=2))
         print('PREP_PAUSE_LIVE_PASS',who,json.dumps(still['live']),flush=True)
         await page.screenshot(path=str(out/('prep-integrated-held-'+label+'.png')))
+        for angle in [30,110]:
+         assert await page.evaluate('(yaw)=>__LifeSimFocusKnifeQA(yaw)',angle)
+         await page.wait_for_timeout(180)
+         await page.screenshot(path=str(out/('prep-grip-'+label+'-'+str(angle)+'.png')))
+        await page.evaluate('(id)=>__LifeSimFocusObjectQA(id,30)',fixture)
         if not legacy:
          await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
          await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)

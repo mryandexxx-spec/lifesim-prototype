@@ -23,6 +23,8 @@ function chefKnifeAsset(pc){
  app.assets.add(asset);app.assets.load(asset);
  return record;
 }
+// Actual adapted handle midpoint, in the unchanged A2 knife root frame.
+const KNIFE_HANDLE_CENTER=Object.freeze([0,.0064,-.018]);
 const PREP_STROKE_SAMPLES=Object.freeze(Array.from({length:48},(_,i)=>Object.freeze([Math.sin(i*2*Math.PI/48),Math.cos(i*2*Math.PI/48)])));
 const valid=p=>p&&[p.x,p.y,p.z].every(Number.isFinite);
 const point=(item,x,y,z)=>{const v=rotateLocal(x,z,item.yaw);return {x:item.x+v.x,y,z:item.z+v.z}};
@@ -66,6 +68,83 @@ export function createKitchenOverlay(pc,a,names){
  const qa=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('furniture')==='qa';
  const reportPrep=record=>{if(qa){window.__PrepTrial=record;window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;}};
  let prepFixture=null,prepFixtureId=null;
+ const legacyDigits=['Thumb','Index','Middle','Ring','Pinky'];
+ const digits=legacyDigits.map((label,i)=>Array.from({length:a.prepVisualRoot?4:3},(_,j)=>
+  a.prepVisualRoot?a.prepVisualRoot.findByName('mixamorig:RightHand'+label+(j+1)):names.get('finger'+(i+1)+'-'+(j+1)+'.R')));
+ const hand=names.get('wrist.R'),gripBones=[hand,...digits.flatMap(d=>d.slice(0,3))].filter(Boolean);
+ let gripWrites=null;
+ const qdot=(a,b)=>Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
+ function releaseGrip(){
+  if(!gripWrites)return;
+  // Do not overwrite a new animation sample that already owns the joint.
+  for(const [bone,{before,after}] of gripWrites)if(after&&qdot(bone.getLocalRotation(),after)>.999999)bone.setLocalRotation(before);
+  gripWrites=null;
+ }
+ function palmFrame(){
+  if(!hand||digits.some(d=>d.slice(0,3).some(b=>!b)))throw Error('prep grip: missing real finger chain');
+  const wrist=hand.getPosition().clone(),knuckles=digits.slice(1).map(d=>d[0].getPosition().clone());
+  const across=new pc.Vec3().sub2(knuckles[0],knuckles[3]),width=across.length();
+  const center=knuckles.reduce((sum,p)=>sum.add(p),new pc.Vec3()).mulScalar(.25);
+  const forward=center.sub(wrist);across.normalize();
+  forward.sub(across.clone().mulScalar(forward.dot(across)));
+  const length=forward.length();forward.normalize();
+  if(width<.015||length<.02||!Number.isFinite(width+length))throw Error('prep grip: degenerate actual palm');
+  const normal=new pc.Vec3().cross(forward,across).normalize();
+  return {wrist,across,forward,normal,width,length};
+ }
+ function palmCenter(frame){
+  // Palm surface plus the actual handle half thickness; size follows the rig.
+  return frame.wrist.clone().add(frame.forward.clone().mulScalar(frame.length*.72))
+   .add(frame.normal.clone().mulScalar(frame.width*.16+.01173));
+ }
+ function gripPlan(knifeRoot){
+  const palm=palmFrame(),matrix=knifeRoot.getWorldTransform();
+  // The actual knife's long axis (source +Y transformed in A1/A2).
+  const across=matrix.transformVector(new pc.Vec3(0,-.3428114,.9394039)).normalize();
+  // Forward along the working hand, perpendicular to the handle axis. The
+  // qualified fixed knife pitch makes this point up/forward, not backwards.
+  const forward=matrix.transformVector(new pc.Vec3(0,.9394039,.3428114)).normalize();
+  const normal=new pc.Vec3().cross(forward,across).normalize();
+  const first=new pc.Quat().setFromDirections(palm.across,across);
+  const second=new pc.Quat().setFromDirections(first.transformVector(palm.forward),forward);
+  const orientation=new pc.Quat().mul2(second,first).mul(hand.getRotation());
+  const desired={...palm,across,forward,normal};
+  const handleOffset=matrix.transformVector(new pc.Vec3(...KNIFE_HANDLE_CENTER));
+  const rootOffset=palmCenter(desired).sub(palm.wrist).sub(handleOffset);
+  return {orientation,rootOffset,across,forward,normal};
+ }
+ function closeGrip(plan){
+  const baseline=new Map(gripBones.map(b=>[b,{before:b.getLocalRotation().clone(),after:null}]));
+  hand.setRotation(plan.orientation);
+  // Bend around the handle, not along its length. Each target is an absolute
+  // world direction in the measured palm frame; no cumulative Euler offsets.
+  for(let i=1;i<digits.length;i++){
+   const chain=digits[i],angles=[52,112,155];
+   for(let j=0;j<3&&chain[j+1];j++){
+    const t=angles[j]*Math.PI/180;
+    const direction=plan.forward.clone().mulScalar(Math.cos(t)).add(plan.normal.clone().mulScalar(Math.sin(t)));
+    turn(chain[j],chain[j+1],chain[j].getPosition().clone().add(direction));
+   }
+  }
+  const thumb=digits[0];
+  const thumbDirs=[
+   plan.forward.clone().mulScalar(.35).add(plan.normal.clone().mulScalar(.65)).sub(plan.across.clone().mulScalar(.55)),
+   plan.normal.clone().mulScalar(.7).sub(plan.across.clone().mulScalar(.7)),
+   plan.forward.clone().mulScalar(-.55).sub(plan.across.clone().mulScalar(.65))
+  ];
+  for(let j=0;j<3&&thumb[j+1];j++)turn(thumb[j],thumb[j+1],thumb[j].getPosition().clone().add(thumbDirs[j]));
+  for(const [bone,record] of baseline)record.after=bone.getLocalRotation().clone();
+  gripWrites=baseline;
+ }
+ function gripReceipt(root){
+  const palm=palmFrame(),center=palmCenter(palm),matrix=root.getWorldTransform();
+  const handle=matrix.transformPoint(new pc.Vec3(...KNIFE_HANDLE_CENTER));
+  const axis=matrix.transformVector(new pc.Vec3(0,-.3428114,.9394039)).normalize();
+  const curls=digits.slice(1).map(d=>new pc.Vec3().sub2(d[1].getPosition(),d[0].getPosition()).normalize().dot(palm.normal));
+  return {palmGripDistance:center.distance(handle),wristSeparation:root.getPosition().distance(palm.wrist),
+   palmAlignment:palm.across.dot(axis),fingerCurls:curls,palmWidth:palm.width,palmLength:palm.length,
+   handleWorld:handle.toArray(),palmWorld:center.toArray(),fingerJoints:digits.map(d=>d.filter(Boolean).map(b=>b.getPosition().toArray()))};
+ }
  function prop(kind){
   if(tools.has(kind))return tools.get(kind);
   const root=new pc.Entity('CAS kitchen '+kind);a.wrapper.addChild(root);
@@ -112,7 +191,7 @@ export function createKitchenOverlay(pc,a,names){
   turn(upper,fore,result.knee);turn(fore,hand,result.ankle);
   const pos=hand.getPosition();return Math.hypot(pos.x-target.x,pos.y-target.y,pos.z-target.z);
  }
- function clear(){for(const root of tools.values())root.enabled=false;}
+ function clear(){releaseGrip();for(const root of tools.values())root.enabled=false;}
  function apply(s){
   clear();const kind=s.kind,f=s.frame;let right=f.right,left=f.left,yaw=f.yaw;
   if(kind==='meal'){
@@ -132,7 +211,7 @@ export function createKitchenOverlay(pc,a,names){
    right={x:rest.x+(mouth.x-rest.x)*bite,y:rest.y+(mouth.y-rest.y)*bite,z:rest.z+(mouth.z-rest.z)*bite};
    yaw=Math.atan2(front.x,front.z)*180/Math.PI;
   }
-  let trial=null;
+  let trial=null,grip=null;
   if(kind==='prep'&&f.sku==='prep.oak'){
    // The domain frame selects the SKU and instance; only the real render
    // root owns the fixture transform. Do not retain a detached instance.
@@ -182,9 +261,11 @@ export function createKitchenOverlay(pc,a,names){
    knifeRoot.setEulerAngles(45,yaw,0);
    // Qualified knife tip shares the existing grip-space witness, including inherited scale.
    const knifeOffset=knifeRoot.getWorldTransform().transformVector(new pc.Vec3(0,-.0605,.20));
+   grip=gripPlan(knifeRoot);
+   const wristOffset=knifeOffset.clone().add(grip.rootOffset);
    const tipAt=t=>({x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:legacy?-.38:-.355});
    const tip=tipAt(t);
-   const gripAt=t=>local(toWorld(tipAt(t)).sub(knifeOffset));
+   const gripAt=t=>local(toWorld(tipAt(t)).sub(wristOffset));
    const targets=[gripAt(t),{x:-sign*.13,y:legacy?1.19:1.155,z:legacy?-.51:-.47}];
    // Find the least additional visual stance displacement for both arms,
    // keeping a 2.5% reach margin. Bound it to .30m; if unreachable, report.
@@ -202,7 +283,7 @@ export function createKitchenOverlay(pc,a,names){
    // 48 samples of the .025/.0325m ellipse bound unsampled travel by .003m.
    // Convert the shared knife offset once. A rigid fixture frame preserves
    // the ellipse; no per-phase engine matrix allocation in the envelope.
-   const offset=inv.transformVector(knifeOffset),s=before[0].shoulder;
+   const offset=inv.transformVector(wristOffset),s=before[0].shoulder;
    let envelope=null;
    if(legacy){
     envelope=Math.hypot(targets[1].x-before[1].shoulder.x,targets[1].y-before[1].shoulder.y,targets[1].z-before[1].shoulder.z-shift)-.985*before[1].length;
@@ -221,7 +302,9 @@ export function createKitchenOverlay(pc,a,names){
   const rightError=reach('R',right);
   const leftError=left?reach('L',left):null;
   const root=prop(kind),wrist=names.get('wrist.R').getPosition();
-  root.setPosition(wrist);root.setEulerAngles(trial?45:kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
+  if(grip)closeGrip(grip);
+  root.setPosition(grip?wrist.clone().add(grip.rootOffset):wrist);root.setEulerAngles(trial?45:kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
+  const palmGripDistance=grip?gripReceipt(root).palmGripDistance:null;
   if(qa&&trial){
    const inv=new pc.Mat4().copy(prepFixture.getWorldTransform()).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
@@ -241,6 +324,7 @@ export function createKitchenOverlay(pc,a,names){
    };
    trial.knifeModel=actual?'A1':'fallback';
    trial.knifeVertices=actual?record.positions.length/3:0;
+   trial.grip=gripReceipt(root);
    trial.wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
    trial.errors=[rightError,leftError];
    trial.actualTip=local(tipWorld());
@@ -256,13 +340,13 @@ export function createKitchenOverlay(pc,a,names){
     const distance=(p,q)=>Math.hypot(p[0]-q.x,p[1]-q.y,p[2]-q.z);
     const wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
     const tip=local(tipWorld()),corners=geometry().map(local);
-    return {knifeModel:actual?'A1':'fallback',knifeVertices:actual?record.positions.length/3:0,targetId:f.targetId,wrists,tip,wristError:Math.max(...wrists.map((p,i)=>distance(p,trial.targets[i]))),tipError:distance(tip,trial.tip),gripDistance:root.getPosition().distance(names.get('wrist.R').getPosition()),bladeMin:Math.min(...corners.map(p=>p[1]))};
+    return {knifeModel:actual?'A1':'fallback',knifeVertices:actual?record.positions.length/3:0,targetId:f.targetId,wrists,tip,wristError:Math.max(...wrists.map((p,i)=>distance(p,trial.targets[i]))),tipError:distance(tip,trial.tip),gripDistance:gripReceipt(root).palmGripDistance,grip:gripReceipt(root),bladeMin:Math.min(...corners.map(p=>p[1]))};
    };
   }
-  return {prop:root,targetError:rightError,leftError};
+  return {prop:root,targetError:rightError,leftError,palmGripDistance};
  }
  function destroy(){clear();for(const root of tools.values())root.destroy();tools.clear();mat.destroy();metal.destroy();ceramic.destroy();}
- return {apply,clear,destroy};
+ return {apply,clear,destroy,gripBones};
 }
 
 /** The same choreography on the immutable Alex/Mira Mixamo skins. */
@@ -273,7 +357,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
  names.set('head',model.findByName('mixamorig:Head'));names.set('root',model.findByName('mixamorig:Hips'));
  if([...names.values()].some(b=>!b))return {ready:false,setFrame(){},apply(){}};
  const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false,held=null;
- const joints=[model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side)))].filter(Boolean);
+ const joints=[...new Set([model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side))),...overlay.gripBones].filter(Boolean))];
  const isOak=s=>s?.kind==='prep'&&s.frame?.sku==='prep.oak';
  function capture(prop){
   return {targetId:frame.frame.targetId,position:model.getLocalPosition().clone(),
@@ -289,7 +373,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
  return {ready:true,setFrame(s,freeze=false){
   frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;
   if(!isOak(frame)||held?.targetId!==frame.frame.targetId)held=null;
-  if(!frame)overlay.clear();
+  if(!frame||!isOak(frame))overlay.clear();
  },
  restorePaused(){if(paused&&isOak(frame)&&held)restore();},
  apply(){

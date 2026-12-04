@@ -97,7 +97,7 @@ export function createA5SpecialMotion(pc,a,bodyWeights){
   if(!s){clear();return null;}
   const heldBed=s.kind==='bed'&&s.sleeping===true&&s.progress===1;
   const before=heldBed?null:pose();
-  let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null,authored=null,transition=null;
+  let prop=null,kind=s.kind,targetError=null,leftError=null,eyes=null,authored=null,transition=null,palmGripDistance=null;
   if(kind!=='bed')sleepEyes?.sample(false);
   if(kind!=='fridge')fridge?.setFrame(null);
   if(kind!=='paint')painting?.setFrame(null);
@@ -149,7 +149,7 @@ export function createA5SpecialMotion(pc,a,bodyWeights){
   }else if(['prep','cook','grill','wash','meal'].includes(kind)){
    outdoor?.setFrame(null);reading?.setFrame(null);
    if(!kitchen)kitchen=createKitchenOverlay(pc,a,names);
-   ({prop,targetError,leftError}=kitchen.apply(s));
+   ({prop,targetError,leftError,palmGripDistance}=kitchen.apply(s));
   }else throw Error('Unknown CAS special motion');
   const after=pose(),finite=after.every(Number.isFinite);
   const position=prop?.enabled?prop.getPosition():null;
@@ -157,7 +157,7 @@ export function createA5SpecialMotion(pc,a,bodyWeights){
   const wristDistance=position?Math.hypot(wrist.x-position.x,wrist.y-position.y,wrist.z-position.z):null;
   info={kind,applied:heldBed?authored?.weight===1:after.some((v,i)=>Math.abs(v-before[i])>1e-5),finite,
    propVisible:!!prop?.enabled,spreadVisible:!!prop?.findByName('open green cover')?.enabled,
-   wristDistance,targetError,leftError,eyes,authored,transition};
+   wristDistance,palmGripDistance,targetError,leftError,eyes,authored,transition};
   if(!finite||position&&![position.x,position.y,position.z].every(Number.isFinite))throw Error('CAS nonfinite special pose');
   return info;
  }
