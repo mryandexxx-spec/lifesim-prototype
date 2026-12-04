@@ -1,0 +1,31 @@
+name: CAS Studio 04 R2 — live body and rig WebKit probe
+on:
+  push:
+    branches: [diagnostic/cas-studio-04-morph-r2]
+permissions:
+  contents: read
+jobs:
+  live-morph:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    timeout-minutes: 12
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm install --no-save --ignore-scripts playwright@1.56.1
+      - name: Verify pinned public inputs and compare live/canonical render
+        run: |
+          git rev-parse HEAD
+          node --check scripts/diagnostic-cas-studio-04-morph-r2.mjs
+          node --check scripts/diagnostic-cas-studio-04-morph-r2-page.mjs
+          python3 scripts/diagnostic-cas-studio-04-morph-r2.py
