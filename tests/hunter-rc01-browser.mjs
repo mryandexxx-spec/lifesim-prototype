@@ -106,9 +106,15 @@ async function arm(p,mode,fault){
 async function submit(p,mode,fault){await arm(p,mode,fault);await tap(p,p.locator(button));await p.waitForFunction(()=>window.__rcResult!==null);return p.evaluate(()=>window.__rcResult);}
 const status=p=>p.evaluate(()=>window.__LifeSimWorldReadQA.status());
 const currentBytes=(p,mode)=>p.evaluate(({key,bound,mode})=>({source:localStorage.getItem(key),stored:localStorage.getItem(mode==='bound'?bound:key)}),{key,bound,mode});
-async function pick(p,id){
- if((await status(p)).hud!==id)await tap(p,p.locator('#pick-'+id));
- assert.equal((await status(p)).hud,id);assert.equal((await status(p)).selected,id);
+async function pick(p,id,mode){
+ const prior=await status(p);
+ if(prior.hud!==id)await tap(p,p.locator('#pick-'+id));
+ const after=await status(p);
+ assert.equal(after.hud,id,'native phone owner is the HUD resident');
+ assert.equal(after.selected,mode==='bound'||['alex','mira'].includes(id)?id:prior.selected,
+  'legacy CAS HUD selection must not replace the legacy controlled actor');
+ assert.equal(await p.locator('#pick-'+id).getAttribute('aria-pressed'),'true');
+ console.log('RC01_OWNER_SELECTION',JSON.stringify({mode,hud:after.hud,selected:after.selected}));
 }
 function untouched(before,after){
  for(const k of ['careerSystem','actionQueues','shop','financialHistory','minutes','lifeBiography'])assert.deepEqual(after[k],before[k],k+' unexpectedly changed');
@@ -197,11 +203,11 @@ try{
   try{
    assert.equal((await p.evaluate(()=>window.__LifeSimWorldReadQA.read())).view.localIds.length,4);
    const [first,second]=four.ids;
-   await pick(p,first);await openOffer(p);
+   await pick(p,first,mode);await openOffer(p);
    const noWrite=await uncertain(p,mode,first,'noop');
-   await pick(p,first);await openOffer(p);
+   await pick(p,first,mode);await openOffer(p);
    const thrown=await uncertain(p,mode,first,'after-throw');
-   await pick(p,second);await openOffer(p);
+   await pick(p,second,mode);await openOffer(p);
    const denied=await uncertain(p,mode,second,'denied');
    assert.equal((await state(p)).recruitmentSystem.byResident[first].careerId,'editorial');
    assert.equal((await state(p)).recruitmentSystem.byResident[second].careerId,'editorial');
@@ -214,10 +220,10 @@ try{
   try{
    assert.equal((await q.evaluate(()=>window.__LifeSimWorldReadQA.read())).view.localIds.length,4);
    const [first,second]=four.ids;
-   await pick(q,first);await openOffer(q);
+   await pick(q,first,mode);await openOffer(q);
    const stale=await q.locator(button).elementHandle();
    await tap(q,q.locator('.career-phone-x'));
-   await pick(q,second);await openOffer(q);
+   await pick(q,second,mode);await openOffer(q);
    assert.equal(await stale.evaluate(el=>el.isConnected),false);
    const staleWrites=(await replay(q,stale,mode)).writes;
    const denied=await submit(q,mode,'quota');assert.equal(denied.writes,1);
