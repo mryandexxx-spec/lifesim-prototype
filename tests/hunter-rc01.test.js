@@ -202,19 +202,23 @@ for(const mode of ['v1','bound'])for(const kind of ['employed','dismissed','recr
   const candidate=ok(cloneCareerApplicationState(root)).candidate,plan=prepareCareerApplication(root,candidate,id,careerId,biographyFactKeys(root));
   if(!plan.ok)return plan;const saved=writeV1Save(st,'v1',candidate);if(saved.ok)plan.adopt();return saved;
  };
+ const nativeOracle=()=>session?ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(root)).bytes)).root:copy(root);
  const before=JSON.stringify(root),disk=[...st.map];
- assert.deepEqual(submitCareerApplication(copy(root),'alex','editorial'),{ok:false,reason});
+ const native=nativeOracle();assert.notEqual(native,root);assert.ok(activeResidenceIds(native).includes('alex'));
+ assert.deepEqual(submitCareerApplication(native,'alex','editorial'),{ok:false,reason});
  st.arm('none');assert.deepEqual(submit('alex','editorial'),{ok:false,reason});assert.equal(st.writes(),0);
  assert.equal(JSON.stringify(root),before);assert.deepEqual([...st.map],disk);
  if(session)assert.equal(session.s.locked,false);
- const owner=kind==='employed'?'mira':'alex',expected=copy(root);
+ const owner=kind==='employed'?'mira':'alex',expected=nativeOracle();
  oracle(expected,owner,'city-services',biographyFactKeys(root));
  st.arm('none');ok(submit(owner,'city-services'));assert.equal(st.writes(),1);
  assert.deepEqual(root.recruitmentSystem,expected.recruitmentSystem);assert.deepEqual(root.notificationHistory,expected.notificationHistory);
 });
 test('RC01 bound kitchen skill is independently pinned at level 3',()=>{
  const fixture=fresh();fixture.skills.xpById.cooking=100;
- const {s,st,source}=bound(2,loadHousehold(copy(fixture))),root=s.root,expected=copy(root);
+ const {s,st,source}=bound(2,loadHousehold(copy(fixture))),root=s.root;
+ const expected=ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(root)).bytes)).root;
+ assert.notEqual(expected,root);assert.ok(activeResidenceIds(expected).includes('alex'));
  oracle(expected,'alex','kitchen-studio',biographyFactKeys(root));
  st.arm('none');ok(s.submitCareerApplication(root,'alex','kitchen-studio',biographyFactKeys(root)));
  assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident.alex.kitchenSkill,3);
