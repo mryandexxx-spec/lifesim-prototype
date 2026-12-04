@@ -40,3 +40,63 @@ test('ECONOMY v1 stored actor in another dwelling cannot debit active wallet; ol
  assert.deepEqual(copy(r),before);
  assert.deepEqual(restoreFinancialHistory(r.financialHistory),r.financialHistory);
 });
+
+import {createLegacyLocalOwnerTopology} from '../src/city/live-owner-read.js';
+import {captureEconomyIntent,projectEconomyIntent,commitV1EconomyIntent} from '../src/city/economy-owner.js';
+import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+import {homeMarketListing,settleHomeDeliveries} from '../src/marketplace-home.js';
+import {settlePantryDeliveries} from '../src/kitchen-market.js';
+import {settleReadyMealDeliveries} from '../src/ready-food.js';
+import {READY_MEAL_IDS} from '../src/ready-meal-catalog.js';
+import {householdBillView} from '../src/household-bills.js';
+const mapping=createLegacyLocalOwnerTopology().mapping;
+const intentsFor=r=>[
+ {type:'restock',itemId:'vegetables'},
+ {type:'pantry',itemId:'grains'},
+ {type:'ready',itemId:READY_MEAL_IDS[0],channel:'fridge'},
+ {type:'ready',itemId:READY_MEAL_IDS[0],channel:'phone'},
+ {type:'home',itemId:homeMarketListing().find(x=>x.price<=r.shop.credits)?.itemId}
+];
+test('ECONOMY local checkout: native exact delta, V1 quota, single-use intent and durable reload',()=>{
+ for(const cmd of intentsFor(seed())){
+  const r=seed(),token=captureEconomyIntent(r,'mira',mapping,cmd),before=copy(r);
+  const plan=ok(projectEconomyIntent(token,r,mapping));
+  assert.equal(projectEconomyIntent(token,r,{...mapping}).ok,false);
+  assert.equal(projectEconomyIntent(token,seed(),mapping).ok,false);
+  assert.equal(commitV1EconomyIntent(token,r,mapping,()=>({ok:false,reason:'quota'}),()=>assert.fail()).reason,'quota');
+  assert.deepEqual(copy(r),before);
+  let persisted;
+  const tx=ok(commitV1EconomyIntent(token,r,mapping,x=>{persisted=copy(x);return {ok:true};},()=>assert.fail()));
+  assert.deepEqual(copy(r),persisted);
+  assert.equal(r.shop.credits,before.shop.credits-tx.price);
+  assert.deepEqual(loadHousehold(persisted).financialHistory,r.financialHistory);
+  assert.equal(commitV1EconomyIntent(token,r,mapping,()=>assert.fail(),()=>assert.fail()).ok,false);
+ }
+});
+test('ECONOMY bound checkout preserves non-economic actors and sessions, exact quota and reopen',()=>{
+ for(const cmd of intentsFor(seed())){
+  const f=boundFixture('phone-only'),r=f.root;
+  ok(f.s.write());const before=copy(r),bytes=f.st.map.get(f.bound);
+  const token=captureEconomyIntent(r,'resident_4',mapping,cmd);
+  const plan=ok(projectEconomyIntent(token,r,mapping));
+  f.st.arm('quota');assert.equal(f.s.checkoutEconomy(r,token,mapping).reason,'quota');
+  assert.deepEqual(copy(r),before);assert.equal(f.st.map.get(f.bound),bytes);
+  f.st.arm('none');ok(f.s.checkoutEconomy(r,token,mapping));
+  assert.equal(f.st.writes(),1);
+  assert.deepEqual(copy(r),copy({...before,...plan.changes}));
+  const reopened=openIndependentStorageSession(f.st,f.key,f.bound);
+  assert.equal(reopened.status,'ready',reopened.reason);
+  assert.deepEqual(copy(reopened.root),copy(r));
+  f.st.arm('none');assert.equal(f.s.checkoutEconomy(r,token,mapping).ok,false);assert.equal(f.st.writes(),0);
+ }
+});
+test('ECONOMY bill projection uses native cycle and anchor, rejects stale invoice',()=>{
+ const r=seed();r.minutes+=8*1440;
+ const bill=householdBillView(r);assert.ok(bill.unpaidCount>0);
+ const command={type:'bill',cycle:bill.oldestCycle,anchor:r.householdBills.activatedDayIndex};
+ const stale=captureEconomyIntent(r,'mira',mapping,{...command,cycle:command.cycle+1});
+ assert.equal(projectEconomyIntent(stale,r,mapping).reason,'stale-invoice');
+ const token=captureEconomyIntent(r,'mira',mapping,command);
+ const tx=ok(commitV1EconomyIntent(token,r,mapping,()=>({ok:true}),()=>assert.fail()));
+ assert.equal(tx.cycle,bill.oldestCycle);assert.equal(r.householdBills.lastPaidCycle,bill.oldestCycle);
+});

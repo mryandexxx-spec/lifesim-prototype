@@ -119,11 +119,10 @@ import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_
   paintingSeedFromSession} from './painting.js';
 import {COOKING_SKILL_ID,kitchenRecipe,KITCHEN_RECIPES,KITCHEN_QUALITIES,cookingQuality,canCookRecipe,kitchenSummary,
   preparedKitchenMeals,hasKitchenServing,chooseKitchenPlan} from './kitchen.js';
-import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,proposeKitchenRestock,
-  quoteCookingRecipe,proposePantryDelivery} from './kitchen-market.js';
+import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,quoteCookingRecipe} from './kitchen-market.js';
 import {READY_MEAL_IDS,readyMeal} from './ready-meal-catalog.js';
-import {quoteReadyMeal,proposeReadyMealPurchase} from './ready-food.js';
-import {proposeHomeDelivery} from './marketplace-home.js';
+import {quoteReadyMeal} from './ready-food.js';
+import {captureEconomyIntent,commitV1EconomyIntent} from './city/economy-owner.js';
 import {dirtyDishVisualPlan,DISH_VISUAL_CAP} from './dirty-dishes-visual.js';
 import {easelPaintingPose,studioArtworkPose} from './painting-visual.js';
 import {PAINT_WALL_SLOTS,availablePaintingWallSlots,artworkDisplayPose,
@@ -712,58 +711,36 @@ const ART_REASON={
  'invalid-market':'Рынок пока недоступен'
 };
 const artReason=reason=>ART_REASON[reason]||'Условия изменились — выберите действие заново';
-// FOOD-R1: both checkout channels share one snapshot commit. Failed storage
-// restores all three parts, so no meal or debit can survive alone.
-let readyFoodPurchaseLocked=false;
-function buyReadyMeal(recipeId,channel,actorId=game.selectedSim){
-  if(readyFoodPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  readyFoodPurchaseLocked=true;
-  try{
-    const tx=proposeReadyMealPurchase(game,recipeId,channel,actorId);
-    if(!tx.ok)return tx;
-    const old={kitchen:game.kitchen,shop:game.shop,financialHistory:game.financialHistory};
-    game.kitchen=tx.kitchen;game.shop=tx.shop;game.financialHistory=tx.financialHistory;
-    if(!save(true)){
-      Object.assign(game,old);
-      return {ok:false,reason:'save-failed'};
-    }
-    updateFamilyBalance();
-    return tx;
-  }finally{readyFoodPurchaseLocked=false;}
+// All local checkouts use native projections and the existing confirmed writer.
+let economyWriting=false;
+function executeLocalEconomy(actorId,command){
+ if(economyWriting||careerApplicationWriting||queueEditWriting||!canWriteGameSave()||
+    !legacyOwnerTopology.ok||activeHudResident()!==actorId||dialogueNeedsDecision(game)||
+    buildMode||furnishMode||outdoorMode)return {ok:false,reason:'economy-unavailable'};
+ const mapping=legacyOwnerTopology.mapping,token=captureEconomyIntent(game,actorId,mapping,command);
+ if(!token)return {ok:false,reason:'economy-unavailable'};
+ economyWriting=true;
+ try{
+  let result;
+  if(mobR4QA){
+   if(independentStorageSession?.root!==game||independentStorageSession.initial)return {ok:false,reason:'storage-locked'};
+   result=independentStorageSession.checkoutEconomy(game,token,mapping);
+   if(!result.ok&&!independentStorageSession.verify())propagateIndependentStorageLock();
+  }else result=commitV1EconomyIntent(token,game,mapping,next=>writeGameCandidate(next),fenceUncertainV1Write);
+  if(!result.ok)return result;
+  saveFailureNotified=false;
+  try{updateFamilyBalance();}catch(error){console.warn('Economy presentation failed after commit',error);}
+  return result;
+ }finally{economyWriting=false;}
 }
-// Batch2-E1: paid grocery orders use the same atomic snapshot/rollback
-// guarantees as ready meals. No purchase remains without its receipt.
-let pantryPurchaseLocked=false;
-function buyPantryDelivery(ingredientId,actorId=game.selectedSim){
-  if(pantryPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  pantryPurchaseLocked=true;
-  try{
-    const tx=proposePantryDelivery(game,ingredientId,actorId);
-    if(!tx.ok)return tx;
-    const old={kitchen:game.kitchen,shop:game.shop,financialHistory:game.financialHistory};
-    game.kitchen=tx.kitchen;game.shop=tx.shop;game.financialHistory=tx.financialHistory;
-    if(!save(true)){Object.assign(game,old);return {ok:false,reason:'save-failed'};}
-    updateFamilyBalance();
-    return tx;
-  }finally{pantryPurchaseLocked=false;}
+function buyReadyMeal(recipeId,channel,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'ready',itemId:recipeId,channel});
 }
-// STAVKA-R2: phone furniture purchases are paid once, then delivered into
-// existing owned warehouse via simulation; never directly placed in the room.
-let homeDeliveryPurchaseLocked=false;
-function buyHomeDelivery(itemId,actorId=game.selectedSim){
-  if(homeDeliveryPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  homeDeliveryPurchaseLocked=true;
-  try{
-    const tx=proposeHomeDelivery(game,itemId,actorId);
-    if(!tx.ok)return tx;
-    const old={homeMarket:game.homeMarket,shop:game.shop,
-      financialHistory:game.financialHistory};
-    game.homeMarket=tx.homeMarket;game.shop=tx.shop;
-    game.financialHistory=tx.financialHistory;
-    if(!save(true)){Object.assign(game,old);return {ok:false,reason:'save-failed'};}
-    updateFamilyBalance();
-    return tx;
-  }finally{homeDeliveryPurchaseLocked=false;}
+function buyPantryDelivery(ingredientId,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'pantry',itemId:ingredientId});
+}
+function buyHomeDelivery(itemId,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'home',itemId});
 }
 // Fix the epoch at first migration, not on some later autosave after a phone date change.
 // Save date/bill migrations only after graphics startup succeeds, never on a failed boot.
@@ -1587,16 +1564,8 @@ $('fridge-buy-button').addEventListener('click',()=>{
   const quote=quoteKitchenRestock(game,itemId);
   if(!quote.ok){renderKitchenRestock();toast('Покупка недоступна');return;}
   if(!window.confirm('Купить «'+quote.label+'» · +'+quote.units+' за '+quote.price+' кредитов?'))return;
-  const transaction=proposeKitchenRestock(game,itemId,activeHudResident());
-  if(!transaction.ok){renderKitchenRestock();toast('Баланс или запас изменились');return;}
-  const oldKitchen=game.kitchen,oldShop=game.shop,oldHistory=game.financialHistory;
-  game.kitchen=transaction.kitchen;game.shop=transaction.shop;
-  game.financialHistory=transaction.financialHistory;
-  // The whole monetary and stock state is committed as ONE localStorage snapshot.
-  if(!save(true)){
-    game.kitchen=oldKitchen;game.shop=oldShop;game.financialHistory=oldHistory;
-    toast('Не удалось сохранить покупку · списания нет');return;
-  }
+  const transaction=executeLocalEconomy(activeHudResident(),{type:'restock',itemId});
+  if(!transaction.ok){renderKitchenRestock();if(transaction.reason!=='uncertain-write')toast('Покупка не подтверждена');return;}
   updateFamilyBalance();select('fridge');
   $('fridge-staple-select').value=itemId;renderKitchenRestock();
   toast('Куплено: '+quote.label+' +'+quote.units+' · −'+quote.price+' кредитов');
