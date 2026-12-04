@@ -63,7 +63,7 @@ export function studioCreationPayload(draft,receipt){
  if(!Object.hasOwn(ASPIRATIONS,draft.aspirationId))throw Error('Выберите жизненную цель.');
  const personality=createProfile(draft.traits,draft.preferences);
  const r=receipt?.appearance;
- if(!receipt?.ready||receipt.pending!==null||receipt.error||!r||!qualifiedRuntimeAppearance(r)||receipt.lastRender?.recipeKey!==studioRecipeKey(r))throw Error('Дождитесь проверенного кадра персонажа.');
+ if(!receipt?.ready||receipt.liveDraft||receipt.pending!==null||receipt.error||!r||!qualifiedRuntimeAppearance(r)||receipt.lastRender?.recipeKey!==studioRecipeKey(r))throw Error('Дождитесь проверенного кадра персонажа.');
  const rows=receipt.rows??[];
  if(rows.length!==1||rows[0].status!=='ready'||rows[0].bones!==104||rows[0].visible!==true||rows[0].fallback!==false||studioRecipeKey(rows[0].recipe)!==studioRecipeKey(r))throw Error('Предпросмотр не подтверждён.');
  return {identity:{firstName,lastName,lifeStage:'adult'},personality,aspirationId:draft.aspirationId,appearance:restoreRecipe(r)};
