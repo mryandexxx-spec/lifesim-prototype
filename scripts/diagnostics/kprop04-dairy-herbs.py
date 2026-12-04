@@ -186,6 +186,20 @@ for name,id,expected,scale,x,z in SPECS:
         mod=o.modifiers.new('Mobile foliage reduction','DECIMATE');mod.ratio=1750/len(o.data.loop_triangles)
         bpy.ops.object.modifier_apply(modifier=mod.name)
     bpy.context.view_layer.update();o.data.calc_loop_triangles()
+    if name=='herbs':
+        # Decimation can remove the original lowest vertex. Rebase the final
+        # geometry, then compress only its lower 10 mm to seat the leaves
+        # naturally. Strictly increasing piecewise-linear map, no flat or
+        # collapsed triangles; preserve the upper silhouette and all materials.
+        low=min(v.co.z for v in o.data.vertices)
+        high=max(v.co.z for v in o.data.vertices)
+        span=high-low
+        assert span>.02
+        for v in o.data.vertices:
+            z0=v.co.z-low
+            v.co.z=.35*z0 if z0<=.01 else .0035+(z0-.01)*(span-.0035)/(span-.01)
+        o.data.update();bpy.context.view_layer.update()
+        report['herbContactCorrection']={'postDecimateOldMin':low,'span':span,'lowerBand':.01,'compression':.35,'maxDisplacement':.0065,'rebase':True}
     out=OUT/('prep-'+name+'-A1.glb')
     bpy.ops.export_scene.gltf(filepath=str(out),export_format='GLB',use_selection=True,export_image_format='AUTO',export_normals=True)
     b=out.read_bytes();doc=parse(b);nt=tris(doc)
@@ -203,13 +217,33 @@ for name,id,expected,scale,x,z in SPECS:
             assert top is not None,('overhang',name,xx,yy)
             d=top-bottom;samples.append(d);qs[(xx>=0)+2*(yy>=0)].append(d)
     assert len(samples)>50 and all(qs)
-    height=max(samples);qgap=[min(height-v for v in q) for q in qs]
+    height=max(samples)
+    vertexSamples=[]
+    if name=='herbs':
+        # The grid can miss small leaf tips. Include every final reimported
+        # mesh vertex and triangle centroid in the support envelope.
+        for obj in os:
+            obj.data.calc_loop_triangles()
+            vertices=[obj.matrix_world@v.co for v in obj.data.vertices]
+            probes=vertices+[(vertices[t.vertices[0]]+vertices[t.vertices[1]]+vertices[t.vertices[2]])/3 for t in obj.data.loop_triangles]
+            for v in probes:
+                top=hit(support,v.x+x,v.y-z)
+                assert top is not None,('herb tip overhang',list(v))
+                vertexSamples.append(top-v.z)
+        assert vertexSamples
+        height=max(height,max(vertexSamples))+.00005
+    qgap=[min(height-v for v in q) for q in qs]
     move(os,(x,-z,height));world=bounds(points(os))
     dims=[bb[1][k]-bb[0][k] for k in range(3)]
     limits=(.12,.105,.05) if name=='herbs' else (.10,.10,.19)
     gaps={key:gap(world,other) for key,other in [('board',boardBounds),('bowl',bowlBounds),('vegetables',vegBounds),*grainBounds.items()]}
     checks={'budget':len(b)<=160*1024,'bounds':all(v<=l+1e-5 for v,l in zip(dims,limits)) and abs(bb[0][2])<=.001,'support':.940<=height<=.950 and max(qgap)<=.003,'priorClearance':min(gaps.values())>=.01,'frontClear':world[1][1]<=-.07}
     rec={'name':name,'source':{'id':id,'url':url,'page':a['url'],'license':a['license']['slug'],'sha256':sha(raw),'bytes':len(raw),'triangles':ntris},'sha256':sha(b),'bytes':len(b),'triangles':nt,'materials':len(doc['materials']),'boundsBlender':bb,'centerGame':[x,height,z],'supportSamples':len(samples),'quadrantMinGaps':qgap,'gaps':gaps,'checks':checks,'status':'GEOMETRY_CANDIDATE_PASS' if all(checks.values()) else 'GEOMETRY_HOLD'}
+    if name=='herbs':
+        rec['supportVertexCentroidSamples']=len(vertexSamples)
+        rec['minimumSampledClearance']=height-max(max(samples),max(vertexSamples))
+        rec['checks']['tipClearance']=rec['minimumSampledClearance']>=0
+        rec['status']='GEOMETRY_CANDIDATE_PASS' if all(rec['checks'].values()) else 'GEOMETRY_HOLD'
     report['variants'].append(rec);boundsBy[name]=world;pathsBy[name]=(out,(x,-z,height));remove(os)
 report['dairyHerbGap']={name:gap(boundsBy[name],boundsBy['herbs']) for name in ['milk','cream']}
 def render(label,keys,grain=None,vegetables=False):
