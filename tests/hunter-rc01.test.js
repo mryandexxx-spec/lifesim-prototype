@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {cloneCareerApplicationState,prepareCareerApplication} from '../src/career-application-command.js';
 import {submitCareerApplication,RECRUITMENT_CAREERS,FAST_OFFER_CAREERS} from '../src/career-recruitment.js';
@@ -144,4 +145,20 @@ test('RC01 after-write identity change fences instead of retrying',()=>{
  assert.equal(result.reason,'uncertain-write');assert.equal(s.locked,true);assert.equal(s.uncertain,true);assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident.alex,null);
  st.arm('none');assert.equal(s.write().ok,false);assert.equal(st.writes(),0);
  const reopened=openIndependentStorageSession(st,'v1','bound');assert.equal(reopened.status,'ready',reopened.reason);assert.equal(reopened.root.recruitmentSystem.byResident.alex.careerId,'editorial');
+});
+
+test('RC01 production bridge is the only submit route and uses transient presentation',()=>{
+ const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const phone=readFileSync(new URL('../src/career-phone-ui.js',import.meta.url),'utf8');
+ const start=game.indexOf('function executeCareerApplication('),end=game.indexOf('const careerPhone=createCareerPhoneUI',start);
+ assert.ok(start>=0&&end>start);
+ const bridge=game.slice(start,end);
+ for(const s of ['expectedRoot!==game','canWriteGameSave()','activeHudResident()!==id','independentStorageSession.submitCareerApplication','writeGameCandidate(candidate,careerApplicationWriteToken)','plan.adopt()','fenceUncertainV1Write()','savedBiographyKeys=new Set(result.nextBiographyKeys)','toast(message,{record:false})'])assert.ok(bridge.includes(s),s);
+ assert.ok(game.includes('onSubmitCareerApplication:executeCareerApplication'));
+ const begin=phone.indexOf("const submit=action('Отправить отклик'"),finish=phone.indexOf('submit.dataset.careerSubmit',begin);
+ assert.ok(begin>=0&&finish>begin);
+ const offer=phone.slice(begin,finish);
+ for(const s of ['consumed','submit.isConnected','activeRoot!==root','getSelectedResident(root)!==owner','onSubmitCareerApplication(root,owner,careerId)','notify(message,{record:false})'])assert.ok(offer.includes(s),s);
+ assert.ok(!offer.includes('save(true)'));
+ assert.ok(!phone.includes('submitCareerApplication(live'));
 });
