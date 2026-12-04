@@ -79,7 +79,7 @@ r4="""   if scope=='kitchen':
       const item=app.root.findByName('F2 purchased / '+fixture),model=__LifeSimFurnitureVisualQA()[fixture];
       const props=['F4G chopped ingredients','F4G prep bowl'].map(name=>!!item?.findByName(name)?.enabled);
       const knives=[];function scan(n){if(n.name==='CAS kitchen prep'&&n.enabled)knives.push(n.name);for(const child of n.children||[])scan(child);}scan(app.root);
-      return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,knives:knives.length,trial:window.__PrepTrial||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
+      return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,knives:knives.length,trial:window.__PrepTrial||null,live:window.__PrepLiveContact?.()||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
     }'''
     for case in cases:
      who=case['id'];legacy=who in ('alex','mira');label=who+'-'+str(case['yaw'])
@@ -88,8 +88,7 @@ r4="""   if scope=='kitchen':
      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
      actual_vertices=await page.evaluate('''async id=>{const pc=await import('playcanvas'),node=pc.Application.getApplication().root.findByName('F2 purchased / '+id)?.findByName('Meshy furniture prep.oak');const meshes=node.findComponents('render').filter(c=>c.enabled&&c.entity.enabled).flatMap(c=>c.meshInstances);const p=[];if(meshes.length!==1)throw Error('wrong prep mesh');meshes[0].mesh.getPositions(p);return {vertices:p.length/3,top:Math.max(...p.filter((_,i)=>i%3===1))};}''',fixture)
      assert actual_vertices['vertices']==1289 and abs(actual_vertices['top']-.945)<1e-5,actual_vertices
-     if legacy:await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",fixture)
-     else:await page.evaluate("(id)=>__A5World.focusResident(id)",who)
+     await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",fixture)
      args={'who':who,'fixture':fixture}
      read=lambda:page.evaluate(probe,args)
      first=await read()
@@ -122,12 +121,21 @@ r4="""   if scope=='kitchen':
        if len(contacts)>=2 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=1.5 and not prepared:
         prepared=True
         await page.locator('#pause-btn').tap()
+        # Assert live world-space transforms after multiple paused render frames.
+        await page.wait_for_timeout(200)
         held=await read()
         assert held['paused'] and (held['action'] or {}).get('cookStage')=='preparing',held
-        await page.wait_for_timeout(200)
+        await page.wait_for_timeout(250)
         still=await read()
         assert still['minutes']==held['minutes'] and still['position']==held['position'],(held,still)
         assert any(still['props']) and still['knives']==1,still
+        for snap in [held,still]:
+         live=snap['live']
+         assert live and live['targetId']==fixture and live['wristError']<=.025 and live['tipError']<=.025 and live['gripDistance']<=.002 and live['bladeMin']>=.94,(who,live)
+        assert max(math.dist(a,b) for a,b in zip(held['live']['wrists'],still['live']['wrists']))<=.002,(held['live'],still['live'])
+        assert math.dist(held['live']['tip'],still['live']['tip'])<=.002,(held['live'],still['live'])
+        (out/('prep-pause-'+label+'.json')).write_text(json.dumps({'held':held['live'],'still':still['live']},indent=2))
+        print('PREP_PAUSE_LIVE_PASS',who,json.dumps(still['live']),flush=True)
         await page.screenshot(path=str(out/('prep-integrated-held-'+label+'.png')))
         if not legacy:
          await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
