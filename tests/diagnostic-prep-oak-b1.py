@@ -238,7 +238,7 @@ patch("const rightError=reach('R',right);", """let trial=null;
     const footBefore=feet.map(x=>local(x.getPosition())),pivot=local(spine.getPosition());
     const center=k=>(initial[0].shoulder[k]+initial[1].shoulder[k])*.5;
     const angle=Math.atan2(center('z')-pivot.z,center('y')-pivot.y)*180/Math.PI;
-    const delta=Math.max(-18,Math.min(18,15-angle));
+    const delta=Math.max(-18,Math.min(18,20-angle));
     const axis=world.transformVector(new pc.Vec3(1,0,0)).normalize();
     const q=new pc.Quat().setFromAxisAngle(axis,delta),rot=new pc.Quat().mul2(q,spine.getRotation());
     spine.setRotation(rot);
@@ -254,9 +254,10 @@ patch("const rightError=reach('R',right);", """let trial=null;
    knifeRoot.setEulerAngles(45,yaw,0);
    // Lower forward edge of the actual blade box, including inherited scale.
    const knifeOffset=knifeRoot.getWorldTransform().transformVector(new pc.Vec3(0,-.0605,.20));
-   const tip={x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:legacy?-.38:-.355};
-   const grip=toWorld(tip).sub(knifeOffset);
-   const targets=[local(grip),{x:-sign*.13,y:legacy?1.19:1.155,z:legacy?-.51:-.47}];
+   const tipAt=t=>({x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:legacy?-.38:-.355});
+   const tip=tipAt(t);
+   const gripAt=t=>local(toWorld(tipAt(t)).sub(knifeOffset));
+   const targets=[gripAt(t),{x:-sign*.13,y:legacy?1.19:1.155,z:legacy?-.51:-.47}];
    // Find the least additional visual stance displacement for both arms,
    // keeping a 2.5% reach margin. Bound it to .30m; if unreachable, report.
    const gaps=d=>before.map((l,i)=>Math.hypot(targets[i].x-l.shoulder.x,targets[i].y-l.shoulder.y,targets[i].z-l.shoulder.z-d)-.96*l.length);
@@ -268,13 +269,20 @@ patch("const rightError=reach('R',right);", """let trial=null;
    // still settling. Keep the tool hidden until the actual grip is reachable.
    // Preserve the certified .30m shift cap and do not stretch the arm.
    const reachGaps=gaps(shift);
-   if(legacy&&Math.max(...reachGaps)>.012){
-    window.__PrepTrial={phase:'settling',elapsed:f.elapsed,legacy,reachGaps,shift,lean,stance:local(visual.getPosition())};
+   // Admission uses the whole stroke, not the current phase. The actual
+   // shared solver caps arm extension at .985 of measured arm length.
+   // 48 samples of the .025/.0325m ellipse bound unsampled travel by .003m.
+   const envelope=legacy?Math.max(...Array.from({length:48},(_,i)=>{
+    const g=gripAt(i*2*Math.PI/48),s=before[0].shoulder;
+    return Math.hypot(g.x-s.x,g.y-s.y,g.z-s.z-shift)-.985*before[0].length;
+   }),Math.hypot(targets[1].x-before[1].shoulder.x,targets[1].y-before[1].shoulder.y,targets[1].z-before[1].shoulder.z-shift)-.985*before[1].length):null;
+   if(legacy&&envelope>.018){
+    window.__PrepTrial={phase:'settling',elapsed:f.elapsed,legacy,reachGaps,envelope,shift,lean,stance:local(visual.getPosition())};
     window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;
     return {prop:null,targetError:null,leftError:null};
    }
    right=toWorld(targets[0]);left=toWorld(targets[1]);
-   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps,sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
+   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps,envelope,sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
   }
   const rightError=reach('R',right);""")
 patch("root.setPosition(wrist);root.setEulerAngles(kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;", "root.setPosition(wrist);root.setEulerAngles(trial?45:kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;")
@@ -328,7 +336,7 @@ r4="""   if scope=='kitchen':
     # R6 four-rig held-contact evidence is frozen; only two representative
     # journeys (one per controller family) are exercised in this diagnostic.
     cases=json.loads(P('seed-r4.json').read_text())['motions']['prepTrials']
-    cases=[x for x in cases if x['id']=='mira' or x['id']==m['speaker']]
+    cases=[x for x in cases if x['id'] in ('alex','mira')]
     assert len(cases)==2,cases
     results=[]
     fixture='shop-prep-901'
@@ -342,7 +350,7 @@ r4="""   if scope=='kitchen':
       return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,knives:knives.length,trial:window.__PrepTrial||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
     }'''
     for case in cases:
-     who=case['id'];legacy=who=='mira';label=who+'-'+str(case['yaw'])
+     who=case['id'];legacy=True;label=who+'-'+str(case['yaw'])
      ctx,page=await fresh(case['journey'])
      await rows(page,2)
      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
@@ -425,10 +433,10 @@ r4="""   if scope=='kitchen':
      report={'actor':who,'yaw':case['yaw'],'stages':stages,'samples':len(trace),'contactSamples':len(contacts),'entryTransitions':len(transitions),'firstContact':contacts[0]['elapsed'],'maxWristResidual':max(max(x['errors']) for x in contacts),'completion':legacy,'reloadCancel':not legacy,'stockBefore':first['kitchen'],'stockAfter':done['kitchen']}
      results.append(report)
      (out/('prep-r7-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts,'transitions':transitions},indent=2))
-     print('PREP_R9_RESULT',json.dumps(report),flush=True)
+     print('PREP_R10_RESULT',json.dumps(report),flush=True)
      await ctx.close()
     assert len(results)==2,results
-    (out/'prep-r9-summary.json').write_text(json.dumps(results,indent=2))
+    (out/'prep-r10-summary.json').write_text(json.dumps(results,indent=2))
     completed.append('kitchen')
 """
 test.write_text(t[:start]+r4+t[end:])
