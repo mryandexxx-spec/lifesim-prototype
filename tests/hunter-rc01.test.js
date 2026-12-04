@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {cloneCareerApplicationState,prepareCareerApplication} from '../src/career-application-command.js';
+import {submitCareerApplication,RECRUITMENT_CAREERS,FAST_OFFER_CAREERS} from '../src/career-recruitment.js';
+import {careerDefinition} from '../src/career-catalog.js';
+import {residentDisplayName} from '../src/resident-hud.js';
+import {activeResidenceIds,savedResidentActor,snapshotIndependentHousehold} from '../src/resident-registry.js';
+import {appendNotification} from '../src/notification-history.js';
+import {biographyFactKeys,BIOGRAPHY_DEFINITIONS} from '../src/life-biography.js';
+import {openIndependentStorageSession,prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
+import {writeV1Save} from '../src/qsk-09-save-safety.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {enqueueAction} from '../src/action-queue.js';
+const copy=x=>JSON.parse(JSON.stringify(x));
+const ok=r=>{assert.equal(r?.ok,true,r?.reason);return r;};
+const sha=x=>createHash('sha256').update(x).digest('hex');
+function fresh(){const root=loadHousehold(copy(newHousehold('2026-11-21')));setHouseholdAutonomy(root,false);return root;}
+function storage(source){
+ const map=new Map([['v1',source]]);
+ let fault='none',writes=0,attempted=false,hook=null;
+ return {map,arm(f,h=null){fault=f;writes=0;attempted=false;hook=h;},writes:()=>writes,
+  getItem(k){if(attempted&&fault==='denied'&&k==='bound')throw Error('readback denied');return map.get(k)??null;},
+  setItem(k,v){writes++;attempted=true;if(hook)hook();
+   if(fault==='quota')throw Object.assign(Error('quota'),{name:'QuotaExceededError'});
+   if(fault==='noop')return;
+   map.set(k,v);
+   if(fault==='after-throw')throw Error('after storage write');
+  }};
+}
+function bound(count){
+ const source=JSON.stringify(fresh()),st=storage(source);
+ const s=openIndependentStorageSession(st,'v1','bound');
+ assert.equal(s.status,'ready',s.reason);ok(s.write());
+ const draft={identity:{firstName:'Test',lastName:'Resident',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
+ while(activeResidenceIds(s.root).length<count){const created=ok(s.profile({type:'create',draft}));ok(s.profile({type:'admit',id:created.id}));}
+ return {s,st,source};
+}
+function dirty(root,id){
+ assert.ok(appendNotification(root,'Uncommitted test notice'));
+ const a=savedResidentActor(root,id);assert.ok(enqueueAction(root.actionQueues,id,{type:'move',x:a.position.x,z:a.position.z}));
+}
+function oracle(root,id,careerId,known=[]){
+ const prior=root.recruitmentSystem.nextApplicationId,at=root.minutes;
+ const app=ok(submitCareerApplication(root,id,careerId)).app;
+ assert.deepEqual(app,{id:'a'+prior,residentId:id,careerId,appliedAt:at,
+  replyDueAt:Math.ceil(at+(FAST_OFFER_CAREERS.includes(careerId)?180:360)),
+  phase:'waiting_reply',unread:false,interview:null,decisionDueAt:null,
+  ...(careerId==='kitchen-studio'?{kitchenSkill:app.kitchenSkill}:{})});
+ if(careerId==='kitchen-studio')assert.ok(Number.isInteger(app.kitchenSkill)&&app.kitchenSkill>=0&&app.kitchenSkill<=10);
+ const keys=biographyFactKeys(root),added=keys.filter(k=>!known.includes(k)),messages=[];
+ if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
+ messages.push(residentDisplayName(root,id)+': отклик отправлен · '+careerDefinition(careerId).title);
+ for(const m of messages)assert.ok(appendNotification(root,m));
+ return {messages,nextBiographyKeys:keys};
+}
+for(const careerId of RECRUITMENT_CAREERS)test('RC01 V1 native oracle '+careerId,()=>{
+ const live=fresh(),st=storage(JSON.stringify(live)),peer=savedResidentActor(live,'mira'),q=live.actionQueues;
+ dirty(live,'mira');const before=JSON.stringify(live),known=biographyFactKeys(live),expected=copy(live);
+ const feedback=oracle(expected,'alex',careerId,known);
+ const candidate=ok(cloneCareerApplicationState(live)).candidate;
+ const plan=ok(prepareCareerApplication(live,candidate,'alex',careerId,known));
+ assert.equal(JSON.stringify(live),before);assert.deepEqual(candidate,expected);
+ assert.deepEqual(plan.messages,feedback.messages);
+ st.arm('none');ok(writeV1Save(st,'v1',candidate));plan.adopt();
+ assert.equal(st.writes(),1);assert.deepEqual(live,expected);assert.equal(st.map.get('v1'),JSON.stringify(candidate));
+ assert.equal(savedResidentActor(live,'mira'),peer);assert.equal(live.actionQueues,q);
+ assert.deepEqual(loadHousehold(JSON.parse(st.map.get('v1'))).recruitmentSystem,expected.recruitmentSystem);
+ assert.throws(()=>plan.adopt(),/stale/);
+});
+for(const count of [2,4])for(const fault of ['none','quota','noop','after-throw','denied'])test('RC01 bound '+count+' '+fault,()=>{
+ const {s,st,source}=bound(count),root=s.root,ids=activeResidenceIds(root),owner=ids.at(-1),peer=savedResidentActor(root,ids[0]);
+ dirty(root,ids[0]);
+ const before=JSON.stringify(root),prior=st.map.get('bound'),q=root.actionQueues,history=root.notificationHistory,rows=history.entries,notice=rows.at(-1);
+ const expected=ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(root)).bytes)).root;
+ const known=biographyFactKeys(root),feedback=oracle(expected,owner,'editorial',known);
+ console.log('RC01_FIXTURE',count,fault,sha(before),sha(prior));
+ st.arm(fault);const result=s.submitCareerApplication(root,owner,'editorial',known);
+ assert.equal(st.writes(),1);assert.equal(st.map.get('v1'),source);assert.equal(s.root,root);
+ assert.equal(savedResidentActor(root,ids[0]),peer);assert.equal(root.actionQueues,q);assert.equal(root.notificationHistory,history);assert.equal(history.entries,rows);assert.ok(rows.includes(notice));
+ if(fault==='none'){
+  ok(result);assert.deepEqual(result.messages,feedback.messages);assert.deepEqual(result.nextBiographyKeys,feedback.nextBiographyKeys);
+  assert.deepEqual(snapshotIndependentHousehold(root),snapshotIndependentHousehold(expected));
+  assert.equal(JSON.parse(st.map.get('bound')).checkpoint,ok(prepareIndependentCheckpointWrite(expected)).bytes);
+  st.arm('none');assert.equal(s.submitCareerApplication(root,owner,'editorial',known).ok,false);assert.equal(st.writes(),0);
+  st.arm('none');ok(s.write());assert.equal(st.writes(),1);
+ }else{
+  assert.equal(result.ok,false);assert.equal(result.reason,fault==='quota'?'quota':'uncertain-write');
+  assert.equal(JSON.stringify(root),before);assert.equal(s.locked,fault!=='quota');assert.equal(s.uncertain,fault!=='quota');
+  if(['quota','noop'].includes(fault))assert.equal(st.map.get('bound'),prior);
+  else assert.equal(JSON.parse(st.map.get('bound')).checkpoint,ok(prepareIndependentCheckpointWrite(expected)).bytes);
+ }
+ st.arm('none');const reopened=openIndependentStorageSession(st,'v1','bound');assert.equal(reopened.status,'ready',reopened.reason);
+ assert.equal(reopened.root.recruitmentSystem.byResident[owner]?.careerId??null,['none','after-throw','denied'].includes(fault)?'editorial':null);
+});
+for(const kind of ['invalid-career','duplicate','limit','frozen','alias'])test('RC01 preflight '+kind,()=>{
+ const live=fresh();
+ if(kind==='duplicate')ok(submitCareerApplication(live,'alex','editorial'));
+ if(kind==='limit')live.recruitmentSystem.nextApplicationId=1000000000;
+ if(kind==='frozen')Object.freeze(live.recruitmentSystem.byResident);
+ if(kind==='alias')live.extraAlias=live.recruitmentSystem.byResident;
+ const before=JSON.stringify(live),candidate=ok(cloneCareerApplicationState(live)).candidate;
+ const result=prepareCareerApplication(live,candidate,'alex',kind==='invalid-career'?'missing':'editorial',[]);
+ assert.equal(result.ok,false);assert.equal(JSON.stringify(live),before);
+});
+test('RC01 V1 history cap and rollover preserve surviving row identities',()=>{
+ const live=fresh();
+ for(let i=0;i<100;i++)assert.ok(appendNotification(live,'Notice '+i));
+ live.notificationHistory.nextId=Number.MAX_SAFE_INTEGER-1;
+ const history=live.notificationHistory,rows=history.entries,old=rows.slice(),expected=copy(live);
+ oracle(expected,'alex','editorial',[]);
+ const candidate=ok(cloneCareerApplicationState(live)).candidate,plan=ok(prepareCareerApplication(live,candidate,'alex','editorial',[]));
+ assert.equal(history.nextId,Number.MAX_SAFE_INTEGER-1);
+ plan.adopt();assert.equal(live.notificationHistory,history);assert.equal(history.entries,rows);
+ assert.equal(rows.length,100);assert.equal(rows[0],old[1]);assert.equal(rows[0].id,2);assert.deepEqual(live,expected);
+});
+test('RC01 coalesces native matching notice and keeps its identity',()=>{
+ const live=fresh(),message=residentDisplayName(live,'alex')+': отклик отправлен · '+careerDefinition('editorial').title;
+ assert.ok(appendNotification(live,message));const row=live.notificationHistory.entries.at(-1);row.read=true;
+ const candidate=ok(cloneCareerApplicationState(live)).candidate,plan=ok(prepareCareerApplication(live,candidate,'alex','editorial',[]));
+ plan.adopt();assert.equal(live.notificationHistory.entries.at(-1),row);assert.equal(row.read,false);assert.equal(row.repeat,2);
+});
+test('RC01 initial or stale bound session does not write',()=>{
+ const st=storage(JSON.stringify(fresh())),s=openIndependentStorageSession(st,'v1','bound');
+ assert.equal(s.status,'ready',s.reason);st.arm('none');
+ assert.equal(s.submitCareerApplication(s.root,'alex','editorial',[]).ok,false);assert.equal(st.writes(),0);
+ ok(s.write());st.arm('none');assert.equal(s.submitCareerApplication(copy(s.root),'alex','editorial',[]).ok,false);assert.equal(st.writes(),0);
+});
+test('RC01 reentrant bound writer is refused during commit',()=>{
+ const {s,st}=bound(2),root=s.root;
+ st.arm('none',()=>{assert.equal(s.write().ok,false);assert.equal(s.submitCareerApplication(root,'mira','editorial',[]).ok,false);});
+ ok(s.submitCareerApplication(root,'alex','editorial',[]));assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident.mira,null);
+});
+test('RC01 after-write identity change fences instead of retrying',()=>{
+ const {s,st}=bound(2),root=s.root;
+ st.arm('none',()=>{root.recruitmentSystem.byResident={...root.recruitmentSystem.byResident};});
+ const result=s.submitCareerApplication(root,'alex','editorial',[]);
+ assert.equal(result.reason,'uncertain-write');assert.equal(s.locked,true);assert.equal(s.uncertain,true);assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident.alex,null);
+ st.arm('none');assert.equal(s.write().ok,false);assert.equal(st.writes(),0);
+ const reopened=openIndependentStorageSession(st,'v1','bound');assert.equal(reopened.status,'ready',reopened.reason);assert.equal(reopened.root.recruitmentSystem.byResident.alex.careerId,'editorial');
+});
