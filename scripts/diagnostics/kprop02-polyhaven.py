@@ -74,6 +74,22 @@ for v in o.data.vertices:
     v.co.x=(v.co.x-(lo[0]+hi[0])/2)*.42/dim[0]
     v.co.y=(v.co.y-(lo[1]+hi[1])/2)*.26/dim[1]
     v.co.z=(v.co.z-lo[2])*.018/dim[2]
+# A2 R2 measured interior top at 15.17–16.53mm, below 18mm rim.
+# Bring only the interior working face to a bounded 17.5mm plane.
+# Keep the groove, rim, underside, UVs and outline intact.
+def taper(v,inner,outer):
+    t=max(0.,min(1.,(outer-abs(v))/(outer-inner)))
+    return t*t*(3-2*t)
+adjusted=0;max_lift=0.
+for v in o.data.vertices:
+    x,y,z=v.co
+    if z<.013:continue
+    weight=taper(x,.15,.18)*taper(y,.105,.113)
+    lift=max(0.,.0175-z)*weight
+    if lift>0:
+        v.co.z+=lift;adjusted+=1;max_lift=max(max_lift,lift)
+assert adjusted>0 and max_lift<=.0045
+report['workingFaceAdaptation']={'vertices':adjusted,'maxLift':max_lift,'targetHeight':.0175,'rimAndUndersideUnchanged':True}
 o.name='Cutting board';o.data.update()
 o.data.calc_loop_triangles();initial=len(o.data.loop_triangles)
 # Do not decimate this already small source unless strictly necessary.
