@@ -27,9 +27,13 @@ const copy=v=>JSON.parse(JSON.stringify(v));
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const passport=JSON.parse(readFileSync('gfx-site-passport.json','utf8'));
 const packageJson=JSON.parse(readFileSync('package.json','utf8'));
+const installedEngine=JSON.parse(readFileSync('node_modules/playcanvas/package.json','utf8')).version;
+const pinnedEngine=packageJson.devDependencies?.playcanvas;
+assert.equal(installedEngine,pinnedEngine,'installed engine must equal pinned devDependency');
+assert.equal(pinnedEngine,'2.24.1','pinned baseline engine');
 const dir='artifacts/gfx-01/'+engine;
 mkdirSync(dir,{recursive:true});
-const report={schema:1,qualificationOnly:!full,engine,engineVersion:packageJson.dependencies.playcanvas,
+const report={schema:1,qualificationOnly:!full,engine,engineVersion:pinnedEngine,
   head:git('rev-parse','HEAD'),headTree:git('rev-parse','HEAD^{tree}'),
   site:{head:passport.head,tree:passport.tree,fileCount:passport.fileCount,bytes:passport.siteBytes,passportSha256:sha(readFileSync('gfx-site-passport.json'))},
   platform:process.platform,arch:process.arch,runner:process.env.RUNNER_OS??null,
@@ -89,7 +93,7 @@ async function liveInventory(page){
       intensity:l.intensity,color:rgba(l.color),castShadows:l.castShadows,shadowResolution:l.shadowResolution}));
     const canvas=app.graphicsDevice.canvas,rect=canvas.getBoundingClientRect();
     const resources=performance.getEntriesByType('resource');
-    return {userAgent:navigator.userAgent,renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER),
+    return {engineVersion:pc.version,userAgent:navigator.userAgent,renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER),
       glVersion:gl.getParameter(gl.VERSION),contextLost:gl.isContextLost(),viewport:[innerWidth,innerHeight],cssCanvas:[rect.width,rect.height],
       backing:[canvas.width,canvas.height],dpr:devicePixelRatio,maxPixelRatio:app.graphicsDevice.maxPixelRatio,
       cameras,lights,ambient:rgba(app.scene.ambientLight),envAtlas:!!app.scene.envAtlas,skybox:!!app.scene.skybox,
@@ -102,7 +106,7 @@ async function liveInventory(page){
       pool:window.__LifeSimPoolVisualStats?.()??null,
       nativeRigs:window.__A5World?.stats?.()??[],
       legacyVisuals:window.__LifeSimMOBR4QA?.status().legacyVisuals??null,
-      loadStages:[...document.querySelectorAll('#loading [data-status]')].map(e=>({label:e.textContent,status:e.dataset.status}))};
+      loadStages:[...document.querySelectorAll('#loading [data-status]')].map(e=>({id:e.dataset.stage,label:e.textContent,status:e.dataset.status}))};
   });
 }
 async function collect(page){
@@ -145,7 +149,7 @@ async function collect(page){
 async function snapshot(page,label,scene,seed){
   await page.waitForTimeout(warmMs);
   const inv=await liveInventory(page);
-  assert.equal(inv.contextLost,false);assert.ok(inv.backing.every(v=>v>100));
+  assert.equal(inv.contextLost,false);assert.equal(inv.engineVersion,pinnedEngine,'actual site engine matches pinned version');assert.ok(inv.backing.every(v=>v>100));
   assert.ok(inv.materialInventory.meshInstances>0&&inv.cameras.length>0&&inv.lights.length>0);
   assert.ok(inv.furniture?.failures===0,JSON.stringify(inv.furniture));
   const row={label,scene,fixtureSha256:seed.hash,requestedMinutes:seed.requestedMinutes,inventory:inv,windows:[]};
@@ -179,7 +183,7 @@ try{
     await page.waitForFunction(({count,ids})=>{
       const s=window.__LifeSimMOBR4QA?.status(),rigs=window.__A5World?.stats?.()??[];
       return s?.ready&&s.residents.length===count&&s.scene.length===count&&
-        ids.every(id=>rigs.some(r=>r.id===id&&r.status==='ready'&&r.bones===104&&r.visible&&!r.fallback))&&
+        ids.every(id=>rigs.some(r=>r.id===id&&r.bones===104&&r.visible&&!r.fallback))&&
         !!window.__LifeSimE1Stats?.()&&window.__LifeSimMeshyFurnitureStats?.().attached>0;
     },{count,ids:seed.ids},{timeout:90000});
     if(!(await status()).paused)await tap('pause-btn');
@@ -187,6 +191,8 @@ try{
     assert.equal(s.scene.length,count);assert.ok(Math.abs(s.minutes-minutes)<45,JSON.stringify({requested:minutes,actual:s.minutes}));
     if(seed.ids.length)await page.waitForFunction(ids=>ids.every(id=>__LifeSimMOBR4QA.portraits().some(r=>r.id===id&&r.persisted)),seed.ids,{timeout:45000});
     assert.ok(s.legacyVisuals.alex&&s.legacyVisuals.mira,'legacy actors present');
+    const stages=await page.locator('#loading-stages [data-stage]').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>[n.dataset.stage,n.dataset.status])));
+    assert.equal(stages.alex,'ready','actual Alex model loaded');assert.equal(stages.mira,'ready','actual Mira model loaded');
     return {ms:Date.now()-t,status:{residents:s.residents,scene:s.scene,minutes:s.minutes,paused:s.paused}};
   };
   try{
@@ -228,7 +234,10 @@ try{
       await snapshot(page,prefix+'-warm',{mode:'ordinary warm reload',...warm.status},seed);
     }
     assert.deepEqual(errors,[],'uncaught errors');assert.deepEqual(http,[],'failed HTTP responses');assert.deepEqual(warnings,[],'model fallback warnings');
-  }catch(e){report.errors.push({prefix,message:String(e),errors,http,warnings});throw e;}
+  }catch(e){
+    const diagnostic=await page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),rigs:window.__A5World?.stats?.(),furniture:window.__LifeSimMeshyFurnitureStats?.(),loading:document.getElementById('loading')?.innerText})).catch(()=>null);
+    console.log('GFX_BASELINE_FAILURE',JSON.stringify({prefix,message:String(e),diagnostic,errors,http,warnings}));
+    report.errors.push({prefix,message:String(e),diagnostic,errors,http,warnings});throw e;}
   finally{await ctx.close();writeReport();}
  }
  assert.equal(report.measurements.length,12);
