@@ -116,7 +116,11 @@ try{
  }
  const f=await active('bound');
  try{
-  await tap(f.p,'#queue-close');await tap(f.p,'#pick-mira');await tap(f.p,'#mind-toggle');
+  await tap(f.p,'#queue-close');await tap(f.p,'#pick-mira');
+  // Portrait HUD R9.1 exposes the native profile through the actual menu.
+  assert.equal(await f.p.locator('.app-shell').getAttribute('data-ux3-r91'),'true');
+  await tap(f.p,'#view-toggle');await tap(f.p,'#r91-profile-entry');
+  await f.p.locator('#cas-resident-details').waitFor({state:'visible'});
   const before=await root(f.p);assert.equal(owner(before,'bound').action?.id,'bed');assert.equal((await status(f.p)).selected,'mira');
   assert.equal(await confirmStop(f.p,profileStop,'bound','none'),1);
   assert.deepEqual(await root(f.p),expected(before));assert.equal(savedResidentActor(restored('bound',await bytes(f.p)),'mira').action,null);
