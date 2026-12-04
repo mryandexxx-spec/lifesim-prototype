@@ -1,6 +1,6 @@
 """Stage the exact B1.3 authored instance-local worktop from the retained original asset."""
 from pathlib import Path
-import hashlib,struct,json,math
+import hashlib,struct,json,math,base64
 P=Path
 site=P(__file__).resolve().parents[1]
 asset=site/'assets/furniture/meshy-room-v2/microwave_counter.glb'
@@ -130,3 +130,13 @@ dest=site/'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb'
 if dest.is_symlink() or (dest.exists() and dest.read_bytes()!=data):raise RuntimeError('Conflicting prep oak payload')
 if not dest.exists():dest.write_bytes(data)
 print('PREP_OAK_B1_STAGE PASS',digest,len(data),len(ys),flush=True)
+
+# Store the exact reviewed WebKit render, not a second nondeterministic render.
+thumb=base64.b64decode(''.join((asset.parent/'prep.oak.b1-81b9e607.thumbnail.b64').read_text().split()),validate=True)
+assert len(thumb)==83057 and hashlib.sha256(thumb).hexdigest()=='c71c41e0ee6bc4bddb4d64429b8bf90b4fd432455da05750789b803c21289261'
+assert thumb[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack_from('>2I',thumb,16)==(384,384)
+thumb_dest=asset.parent/'thumbnails/prep.oak.b1-81b9e607.png'
+if thumb_dest.is_symlink() or (thumb_dest.exists() and thumb_dest.read_bytes()!=thumb):raise RuntimeError('Conflicting prep oak thumbnail')
+thumb_dest.parent.mkdir(parents=True,exist_ok=True)
+if not thumb_dest.exists():thumb_dest.write_bytes(thumb)
+print('PREP_OAK_B1_THUMB PASS',hashlib.sha256(thumb).hexdigest(),len(thumb),flush=True)
