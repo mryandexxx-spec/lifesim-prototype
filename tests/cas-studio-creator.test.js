@@ -81,5 +81,5 @@ test('studio drag follows direct manipulation and ships a fresh module URL',()=>
  const ui=readFileSync(new URL('../src/cas-studio-creator-ui.mjs',import.meta.url),'utf8');
  const entry=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.ok(ui.includes('yaw:pointer.yaw-(e.clientX-pointer.x)*.55'));
- assert.ok(entry.includes('./src/cas-studio-creator-ui.mjs?v=studio-safety3-swipe1'));
+ assert.ok(entry.includes('./src/cas-studio-creator-ui.mjs?v=studio-safety3-swipe1-morph1'));
 });
