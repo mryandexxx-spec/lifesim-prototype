@@ -182,7 +182,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
-  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,17,'existing protected writers plus local economy checkout');
+  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,19,'existing protected writers plus local economy checkout and editor money commits');
   assert.match(source,/commitV1EconomyIntent\(token,game,mapping,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/);
   assert.match(source,/commitV1LocalSpecialStop\(owner,game,mapping,expected,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,'special stop must use the existing protected writer and fence');
   assert.match(source,/commitV1PlayerPoolStop\(game,id,action,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,'pool stop must use the existing protected writer and post-confirmation fence');

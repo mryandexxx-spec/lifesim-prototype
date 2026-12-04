@@ -7544,26 +7544,55 @@ function boot() {
     shopPose=findMarketPlacement(game.world.furniture,game.shop,shopSelectedItemId,editorContext());
     shopSwipeRawPose=null;shopManualPose=false;renderMarket();
   });
+  // Monetary furniture edits keep the native editor timeline unadvanced until
+  // the existing protected writer confirms the complete native snapshot.
+  const currentFurnitureEconomy=()=>editSession?.matches(game.world.furniture,game.shop)&&
+    canWriteGameSave()&&legacyOwnerTopology.ok&&currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId;
+  function persistFurnitureEconomy(candidate,finance,transaction=null){
+    if(!currentFurnitureEconomy()||!finance?.ok)return false;
+    const old={furniture:game.world.furniture,shop:game.shop,history:game.financialHistory,biography:game.lifeBiography};
+    const restore=()=>{
+      game.world.furniture=old.furniture;game.shop=old.shop;game.financialHistory=old.history;
+      if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
+    };
+    let confirmed=false;
+    try{
+      game.world.furniture=candidate.world;game.shop=finance.shop;game.financialHistory=finance.financialHistory;
+      if(finance.recorded&&transaction?.amount<0){
+        const item=candidate.world.instances.find(i=>i.instanceId===candidate.instanceId);
+        if(item)recordBiographyHome(game,item,compatibleFurnitureProduct(item.prefabId,item.itemDefinitionId),finance.entry);
+      }
+      const result=writeGameCandidate(game);
+      if(!result.ok){restore();return false;}
+      confirmed=true;
+    }catch(error){
+      if(!confirmed){restore();if(mobR4QA)fenceUncertainBoundWrite();else fenceUncertainV1Write();return false;}
+    }
+    saveFailureNotified=false;
+    try{
+      const keys=new Set(biographyFactKeys(game)),added=[...keys].filter(k=>!savedBiographyKeys.has(k));
+      savedBiographyKeys=keys;
+      if(added.length)toast('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)],{record:false});
+    }catch(error){console.warn('Furniture payment presentation failed after commit',error);}
+    return true;
+  }
   const applyMarketTransaction=(transaction,success)=>{
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return false;}
     if(!transaction.ok){editorFeedback(editorMessage(transaction.reason),true);return false;}
     const finance=recordFinanceChange(game,transaction.shop,{
       kind:transaction.amount<0?'purchase':transaction.amount>0?'sale':'undo',
       sourceId:transaction.instanceId||'furniture',
       atGameMinute:Math.floor(game.minutes)});
     if(!finance.ok){editorFeedback('Финансовая операция отклонена',true);return false;}
-    const result=editSession.transactMarket(transaction);
+    const result=editSession.transactMarket(transaction,candidate=>persistFurnitureEconomy(candidate,finance,transaction));
     if(!result.ok){editorFeedback(editorMessage(result.reason),true);return false;}
-    game.world.furniture=result.world;game.shop=finance.shop;
-    game.financialHistory=finance.financialHistory;
-    if(finance.recorded&&transaction.amount<0){const item=result.world.instances.find(i=>i.instanceId===result.instanceId);
-      if(item)recordBiographyHome(game,item,compatibleFurnitureProduct(item.prefabId,item.itemDefinitionId),finance.entry);}
     updateFamilyBalance();refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
     updateDecorNodes();renderWarehouse();
     editSelectedId=result.world.instances.some(i=>i.instanceId===result.instanceId)
       ?result.instanceId:null;
     renderFurnitureSelection();renderMarket();
-    editorFeedback(success);save(true);return true;
+    editorFeedback(success);return true;
   };
   $('furnish-buy').addEventListener('click',()=>{
     if(!furnishMode||!shopOpen||!shopSelected)return;
@@ -7674,7 +7703,7 @@ function boot() {
       updateDecorNodes();renderFurnitureSelection();return false;
     }
     game.world.furniture=result.world;
-    if(result.shop)game.shop=result.shop;
+    // A free move must not copy the editor's historical wallet to the live root.
     // M5 is causal: moving an instance recalculates both residents' live mood.
     refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
@@ -7688,19 +7717,15 @@ function boot() {
   };
   const editorHistory=type=>{
     if(!editSession||!furnishMode)return;
-    const result=type==='undo'?editSession.undo():editSession.redo();
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return;}
+    const persist=candidate=>{
+      const finance=recordFinanceChange(game,candidate.shop,{
+        kind:type,sourceId:'furniture-revision-'+candidate.world.revision,
+        atGameMinute:Math.floor(game.minutes)});
+      return persistFurnitureEconomy(candidate,finance);
+    };
+    const result=type==='undo'?editSession.undo(persist):editSession.redo(persist);
     if(!result.ok){editorFeedback(editorMessage(result.reason),true);return;}
-    const finance=recordFinanceChange(game,result.shop,{
-      kind:type,sourceId:'furniture-revision-'+result.world.revision,
-      atGameMinute:Math.floor(game.minutes)});
-    if(!finance.ok){
-      // Editor history already moved; return to its previous snapshot.
-      if(type==='undo')editSession.redo();else editSession.undo();
-      editorFeedback('Не удалось сохранить финансовое изменение',true);return;
-    }
-    game.world.furniture=result.world;
-    if(result.shop)game.shop=finance.shop;
-    game.financialHistory=finance.financialHistory;
     updateFamilyBalance();renderWarehouse();
     // M5 is causal: moving an instance recalculates both residents' live mood.
     refreshLocalMoods();
@@ -7710,7 +7735,6 @@ function boot() {
     shopPose=null;shopManualPose=false;
     renderMarket();
     editorFeedback(type==='undo'?'Действие отменено':'Действие восстановлено');
-    save(true);
   };
   $('furnish-undo').addEventListener('click',()=>editorHistory('undo'));
   $('furnish-redo').addEventListener('click',()=>editorHistory('redo'));
@@ -9408,15 +9432,21 @@ function boot() {
       kind:direction<0?'undo':'redo',sourceId:'outdoors-history-'+revision,
       atGameMinute:Math.floor(game.minutes)});
     if(!finance.ok){outdoorFeedback('Ошибка записи финансовой операции',true);return;}
-    game.world.outdoors={...after.outdoors,revision};
-    game.shop=finance.shop;game.financialHistory=finance.financialHistory;
+    const next={...game,world:{...game.world,outdoors:{...after.outdoors,revision}},
+      shop:finance.shop,financialHistory:finance.financialHistory};
+    if(!canWriteGameSave()||!legacyOwnerTopology.ok||currentResidenceId(game)!==legacyOwnerTopology.mapping.dwellingId){
+      outdoorFeedback('Сохранение недоступно',true);return;
+    }
+    try{if(!writeGameCandidate(next).ok){outdoorFeedback('Изменение не сохранено',true);return;}}
+    catch{if(mobR4QA)fenceUncertainBoundWrite();else fenceUncertainV1Write();return;}
+    game.world=next.world;game.shop=next.shop;game.financialHistory=next.financialHistory;
     outdoorHistoryIndex=target;
     // Snapshot's revision tracks the latest canonical topology for the next
     // undo/redo, while credits and old states remain stable.
     outdoorTimeline[target]={...after,outdoors:JSON.parse(JSON.stringify(game.world.outdoors))};
     renderOutdoorGround();renderOutdoorFeatures();syncOutdoorOwned();updateFamilyBalance();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
-    save(true);clearOutdoorPending(true);
+    clearOutdoorPending(true);
     outdoorFeedback(direction<0?'Отменено: объект/покрытие и баланс восстановлены':
       'Повторено: объект/покрытие и баланс восстановлены');
     updateOutdoorPanel();

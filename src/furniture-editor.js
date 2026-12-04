@@ -50,27 +50,37 @@ export function createFurnitureEditor(initial,initialShop=null,validateCandidate
     remember(changed.world);
     return {ok:true,...results()};
   }
-  function traverse(direction){
+  function matches(world,wallet){
+    return world?.revision===current.revision&&wallet?.schema===shop?.schema&&
+      wallet?.credits===shop?.credits&&wallet?.nextId===shop?.nextId;
+  }
+  function traverse(direction,persist=null){
     const target=index+direction;
     if(target<0||target>=timeline.length)return {ok:false,reason:'empty-history',...results()};
     const safe=validateCandidate?.(timeline[target].world);
     if(safe&&!safe.ok)return {...safe,...results()};
+    const candidate={world:copy({...timeline[target].world,revision:revision+1}),
+      shop:timeline[target].shop?restoreFurnitureShop(timeline[target].shop):null};
+    if(persist&&!persist(candidate))return {ok:false,reason:'save-failed',...results()};
     index=target;revision++;
     current=copy({...timeline[index].world,revision});
     shop=timeline[index].shop?restoreFurnitureShop(timeline[index].shop):null;
     return {ok:true,...results()};
   }
-  function transactMarket(transaction){
+  function transactMarket(transaction,persist=null){
     if(!shop||!transaction?.ok||!transaction?.world||!transaction?.shop)
       return {ok:false,reason:'invalid-transaction',...results()};
     const safe=validateCandidate?.(transaction.world);
     if(safe&&!safe.ok)return {...safe,...results()};
+    const candidate={world:copy({...transaction.world,revision:revision+1}),shop:restoreFurnitureShop(transaction.shop),
+      instanceId:transaction.instanceId,amount:transaction.amount};
+    if(persist&&!persist(candidate))return {ok:false,reason:'save-failed',...results()};
     remember(transaction.world,transaction.shop);
     return {ok:true,instanceId:transaction.instanceId,amount:transaction.amount,...results()};
   }
-  return {state:results,commit,transactMarket,
+  return {state:results,commit,transactMarket,matches,
     setValidator(fn){validator=typeof fn==='function'?fn:null;},
-    undo:()=>traverse(-1),redo:()=>traverse(1)};
+    undo:persist=>traverse(-1,persist),redo:persist=>traverse(1,persist)};
 }
 /** Pure ray vs floor for drag gestures; CSS pixels are interpreted in game adapter. */
 export function furnitureFloorPoint(near,far){

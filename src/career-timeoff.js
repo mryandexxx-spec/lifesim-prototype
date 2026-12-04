@@ -4,6 +4,7 @@
 import {plannedCareerShift} from './career-scheduler.js';
 import {SHOP_MAX_CREDITS} from './furniture-shop.js';
 import {recordFinanceChange} from './finance-ledger.js';
+import {activeResidentActor} from './resident-registry.js';
 
 const DAY=1440,MAX_BOOKINGS=32;
 export const PAID_LEAVE_EVERY=5,PAID_LEAVE_CAP=3;
@@ -98,7 +99,7 @@ export function cancelCareerTimeOff(root,residentId,shiftId){
 /** Executes once at the scheduled end, not when booked; one saved receipt. */
 export function settleCareerTimeOff(root,residentId,after){
   const contract=root?.careerSystem?.byResident?.[residentId],state=contract?.timeOff;
-  if(!state||!Number.isFinite(after)||after<0||!root.shop)return [];
+  if(!state||!activeResidentActor(root,residentId)||!Number.isFinite(after)||after<0||!root.shop)return [];
   const events=[];
   for(const booking of state.bookings){
     if(booking.settled||after<booking.end)continue;

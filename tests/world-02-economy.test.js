@@ -133,3 +133,29 @@ test('ECONOMY bound checkout uncertainty fences retry; reopen uses durable autho
  assert.equal(reopened.status,'ready',reopened.reason);
  assert.deepEqual(copy(reopened.root),copy({...before,...plan.changes}));
 });
+
+import {createFurnitureEditor} from '../src/furniture-editor.js';
+import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
+import {settleCareerTimeOff} from '../src/career-timeoff.js';
+test('ECONOMY furniture timeline changes only after confirmation and refuses stale wallet',()=>{
+ const r=seed(),editor=createFurnitureEditor(r.world.furniture,r.shop),before=editor.state();
+ assert.ok(editor.matches(r.world.furniture,r.shop));
+ assert.equal(editor.matches(r.world.furniture,{...r.shop,credits:r.shop.credits+10}),false);
+ const pose=findMarketPlacement(r.world.furniture,r.shop,'easel.starter');
+ assert.ok(pose);const buy=ok(buyMarketItem(r.world.furniture,r.shop,'easel.starter',pose));
+ assert.equal(editor.transactMarket(buy,()=>false).reason,'save-failed');
+ assert.deepEqual(editor.state(),before);
+ let saved;const done=ok(editor.transactMarket(buy,next=>{saved=copy(next);return true;}));
+ assert.deepEqual(done.world,saved.world);assert.deepEqual(done.shop,saved.shop);
+ const after=editor.state();
+ assert.equal(editor.undo(()=>false).reason,'save-failed');assert.deepEqual(editor.state(),after);
+ const undo=ok(editor.undo(()=>true));assert.deepEqual(undo.shop,before.shop);
+ const undone=editor.state();assert.equal(editor.redo(()=>false).reason,'save-failed');assert.deepEqual(editor.state(),undone);
+ assert.deepEqual(ok(editor.redo(()=>true)).shop,after.shop);
+});
+test('ECONOMY leave settlement cannot change another dwelling or absent owner',()=>{
+ const r=seed(),id='resident_999';
+ r.careerSystem.byResident[id]={timeOff:{bookings:[{id:'foreign',type:'unpaid',start:0,end:60,settled:false}]}};
+ const before=copy(r);
+ assert.deepEqual(settleCareerTimeOff(r,id,100),[]);assert.deepEqual(copy(r),before);
+});
