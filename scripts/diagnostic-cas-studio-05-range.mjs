@@ -27,11 +27,11 @@ try{
  for(const sex of ['male','female']){
   const {report,sheets}=await page.evaluate(async sex=>(await import('/probe.mjs')).mixed(sex),sex);
   assert.equal(Object.keys(report.selectedTable).length,26);assert.equal(report.probes,49);
-  assert.equal(report.qualifiedGeometryCases,98);assert.equal(report.attempts.at(-1).bad,0);
+  assert.equal(report.qualifiedGeometryCases,98);assert.equal(report.attempts.at(-1).bad,0);assert.equal(report.heldValidation.cases,64);
   await writeFile('artifacts/cas-studio-05/'+sex+'-mixed.json',JSON.stringify(report,null,2));
   for(const s of sheets)await writeFile('artifacts/cas-studio-05/'+s.outfit+'-mixed.png',Buffer.from(s.png,'base64'));
-  console.log('RANGE_R2_RESULT',JSON.stringify({sex,table:report.selectedTable,alpha:report.alpha,attempts:report.attempts,probes:report.probes,visual:report.visual}));
+  console.log('RANGE_R3_RESULT',JSON.stringify({sex,table:report.selectedTable,enhanced:report.enhanced,heldValidation:report.heldValidation,attempts:report.attempts,probes:report.probes,visual:report.visual}));
   cases+=report.qualifiedGeometryCases;
  }
- assert.deepEqual(errors,[]);assert.equal(cases,196);console.log('RANGE_R2_COMPLETE',{cases,outfits:4,scope:'pre-skin geometry screen, no release admission'});
+ assert.deepEqual(errors,[]);assert.equal(cases,196);console.log('RANGE_R3_COMPLETE',{cases,outfits:4,blindCases:128,scope:'local repair and independent validation, no release admission'});
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
