@@ -323,8 +323,8 @@ r4="""   if scope=='kitchen':
      await page.wait_for_function("(legacy)=>window.__PrepTrial&&__PrepTrial.legacy===legacy",arg=who in ('alex','mira'),timeout=20000)
      samples=[];captured=False
      for i in range(30):
-      sample=await page.evaluate("(who)=>({sequence:window.__PrepTrialSequence,...window.__PrepTrial,action:__LifeSimGardenSessionQA().actors[who].action})",who)
-      if (sample.get('action') or {}).get('cookStage')!='preparing' or (sample.get('action') or {}).get('phase')!='using':break
+      sample=await page.evaluate("(who)=>{const a=__LifeSimGardenSessionQA().actors[who]?.action;const active=who==='alex'||who==='mira'?a?.cookStage==='preparing'&&a?.phase==='using':__A5World.stats().some(r=>r.id===who&&r.special?.kind==='prep'&&r.special.applied&&!r.specialError);return {sequence:window.__PrepTrialSequence,...window.__PrepTrial,active};}",who)
+      if not sample['active']:break
       if not samples or sample['sequence']!=samples[-1]['sequence']:samples.append(sample)
       if not captured and sample.get('phase')=='working' and sample['elapsed']>=2.0:
        await page.screenshot(path=str(out/('prep-r6-'+label+'.png')));captured=True
