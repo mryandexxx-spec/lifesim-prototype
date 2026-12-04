@@ -3,6 +3,7 @@
  * no old bytes are removed or overwritten and no browser activation occurs.
  * A normalized native v1 source and the detached inverse must agree exactly. */
 import {prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} from './career-application-command.js';
+import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
@@ -1197,6 +1198,31 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      checkpointLineage.delete(candidate);
      return saved;
     }catch(e){return committed?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-special-stop-unqualified');}
+   },
+   // Native checkout only: callers cannot submit arbitrary shared fields.
+   checkoutEconomy(expectedRoot,token,mapping){
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    let committed=false;
+    try{
+     const plan=projectEconomyIntent(token,root,mapping);
+     if(!plan.ok)return plan;
+     const expected=snapshotIndependentHousehold(root);
+     for(const [k,v] of Object.entries(plan.changes))expected.shared[k]=copy(v);
+     const candidate=restoreNativeCheckpoint(expected);
+     nativeEqual(snapshotIndependentHousehold(candidate),expected,'economy-checkout');
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
+     if(!adoptEconomyIntent(token,root,mapping,plan))return markUncertain();
+     nativeEqual(snapshotIndependentHousehold(root),expected,'economy-checkout-adopt');
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return plan.tx;
+    }catch(e){return committed?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-economy-unqualified');}
    },
    // Editors already return a detached whole-root preview. Accept only the
    // exact world/wallet/ledger edit; do not make a shallow clone a branded

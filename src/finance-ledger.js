@@ -51,7 +51,9 @@ export function restoreFinancialHistory(raw){
 function validFinanceActor(root,id){
  if(isIndependentSoloHousehold(root))return Boolean(activeResidentActor(root,id));
  if(root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND)return false;
- return ['alex','mira'].includes(id)||(extraId(id)&&Object.hasOwn(root?.population?.residentsById||{},id));
+ // The journal may retain departed people, but a new monetary effect must
+ // belong to an actual member of this native household, not just a saved ID.
+ return Boolean(activeResidentActor(root,id));
 }
 export function recordFinanceChange(root,nextShop,{
   kind,sourceId,actorId=null,atGameMinute=root?.minutes,receiptId=null
