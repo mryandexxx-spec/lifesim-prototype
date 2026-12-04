@@ -6,6 +6,7 @@ import {enqueueAction} from '../src/action-queue.js';
 import {createLegacyLocalOwnerTopology} from '../src/city/live-owner-read.js';
 import {captureLocalCommandOwner,qualifyLocalInteraction,applyLocalSpecialStop,applyLocalAutonomy,commitV1LocalSpecialStop} from '../src/city/command-owner.js';
 import {boundFixture,copy,ok} from './world-02-disjoint-sessions-fixture.mjs';
+import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 import {PAINT_ACTIVITY_ID} from '../src/painting.js';
 const mapping=createLegacyLocalOwnerTopology().mapping;
@@ -84,6 +85,8 @@ test('COMMAND-FINAL bound shared stop preserves disjoint phone and all queues; q
  f.st.arm('none');ok(f.s.stopLocalSpecialAction(r,token,mapping,session));
  const wanted=copy(before);wanted.additionalSocial=null;
  assert.deepEqual(copy(r),wanted);assert.equal(f.st.writes(),1);
+ const restored=openIndependentStorageSession(f.st,f.key,f.bound);assert.equal(restored.status,'ready',restored.reason);
+ assert.deepEqual(copy(restored.root),wanted);
  f.st.arm('none');assert.equal(f.s.stopLocalSpecialAction(r,token,mapping,session).ok,false);assert.equal(f.st.writes(),0);
 });
 test('COMMAND-FINAL V1 structured stop never adopts rejected write, exact confirmed root and replay',()=>{
