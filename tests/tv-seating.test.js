@@ -116,10 +116,11 @@ test('seated glance is a shoulder/head twist, not full avatar rotation',()=>{
 test('runtime routes to reserved sofa, animation targets and stores lock both ID resources',()=>{
   const g=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
   const w=readFileSync(new URL('../.github/workflows/pages.yml',import.meta.url),'utf8');
+  assert.match(g,/const alexAction=alexActor\?\.action\?\?null,miraAction=miraActor\?\.action\?\?null/);
   assert.match(g,/chooseTvSofa\(game,actorId/);
   assert.match(g,/watchSeatInstanceId\)\?paths\[residentId\]/);
-  assert.match(g,/sofaVisualTargets\.alex=alexDining\?game\.action\.diningSeatInstanceId:/);
-  assert.match(g,/sofaVisualTargets\.mira=miraDining\?game\.otherSim\.action\.diningSeatInstanceId:/);
+  assert.match(g,/sofaVisualTargets\.alex=alexDining\?alexAction\.diningSeatInstanceId:/);
+  assert.match(g,/sofaVisualTargets\.mira=miraDining\?miraAction\.diningSeatInstanceId:/);
   assert.match(g,/actor\.action\.watchSeatInstanceId\)\s*busy\.add\(actor\.action\.watchSeatInstanceId\)/);
   assert.match(g,/tvGazeYaw:alexWatchSeat/);
   assert.match(g,/tvGazeYaw:miraWatchSeat/);

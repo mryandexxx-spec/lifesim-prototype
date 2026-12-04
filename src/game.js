@@ -1,4 +1,4 @@
-import {residentVisualOwner,residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold} from './resident-registry.js';
+import {residentVisualOwner,residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold,currentResidenceId} from './resident-registry.js';
 import {sportsConversationReady} from './sports-fandom.js';
 import {rememberAutonomyReason,currentAutonomyReason} from './autonomy-reason.js';
 import {residentHobbyReason,acquiredHobbyInterests,removeAcquiredHobby} from './hobby-habits.js';
@@ -163,7 +163,7 @@ import {pairDynamic} from './social-dynamics.js';
 import {romanceStatus,romanceLoveDescription,romanceClimate,romanceAvailability,
   setRomancePreference,romancePreferenceSummary} from './romance.js';
 import {enqueueAction,pendingActions,removeQueuedAction,dispatchActionQueues,MAX_ACTION_QUEUE,
-  blockedActions,parkQueuedHead,parkInterruptedAction,retryBlockedAction,removeBlockedAction,
+  blockedActions,parkQueuedHead,parkInterruptedAction,prepareQueueEdit,queueMutationRevision,createQueueEditGate,
   MAX_BLOCKED_QUEUE} from './action-queue.js';
 import {newSocialWalkGuard,inspectSocialWalk,recoverableSocialCommand} from './queue-rescue.js';
 import {newQueuedHeadGuard,inspectQueuedHead} from './qsk-07-fairness.js';
@@ -553,8 +553,8 @@ const ownerReader=createLiveOwnerReader(()=>({
  ready:!ownerReadControl&&legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease,
  hudId:hudResidentId,queueActorId:queueVisible?queueInspectResident:null
 }));
-function retireOwnerReadForReload(){restoreReloadPending=true;ownerReader.revoke();}
-function markOwnerStorageLocked(){saveStorageLocked=true;ownerReader.revoke();}
+function retireOwnerReadForReload(){restoreReloadPending=true;queueGate.clear();ownerReader.revoke();}
+function markOwnerStorageLocked(){saveStorageLocked=true;queueGate.clear();ownerReader.revoke();}
 function fenceUncertainV1Write(){
  if(v1WriteUncertain)return;
  v1WriteUncertain=true;markOwnerStorageLocked();showSaveUncertainty();
@@ -576,8 +576,8 @@ function showSaveUncertainty(){
  const modal=$('cas-create-dialog');
  if(modal?.open){const copy=warning.cloneNode(true);copy.removeAttribute('id');copy.classList.add('save-uncertainty-inline');modal.querySelector('.cas-shell')?.prepend(copy);}
 }
-function replaceOwnerReadRoot(next){ownerReader.revoke();game=next;ownerReader.adopt();}
-function replaceOwnerReadLibrary(next){ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
+function replaceOwnerReadRoot(next){queueGate.clear();ownerReader.revoke();game=next;ownerReader.adopt();}
+function replaceOwnerReadLibrary(next){queueGate.clear();ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
 if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  status:()=>({requests:ownerReadRequestCount,last:ownerReadLast,ready:bootReadyToSave,
   locked:saveStorageLocked,lease:saveWriteLease,v1WriteUncertain,boundWriteUncertain,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
@@ -587,6 +587,16 @@ if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  rootBytes:()=>JSON.stringify(game)
 });
 const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease;
+// COMMAND uses the same native root, lease and explicit local mapping. The
+// inspected queue owner is independent of the currently controlled actor.
+const queueGate=createQueueEditGate(()=>{
+ const residentId=queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game));
+ const actor=activeResidentActor(game,residentId);
+ return {root:game,residentId,actor,ready:!!actor&&queueVisible&&canWriteGameSave()&&
+  !dialogueNeedsDecision(game)&&legacyOwnerTopology.ok&&
+  currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId&&
+  (!mobR4QA||independentStorageSession?.root===game&&!independentStorageSession.locked)};
+});
 function lockIndependentStorage(){
   markOwnerStorageLocked();independentStorageSession?.lock();
   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
@@ -2251,6 +2261,41 @@ function renderPersonalTaskCards(host,id){
     host.parentElement?.querySelector('summary')?.focus({preventScroll:true});
   });
 }
+function executeOwnerQueueEdit(token){
+ const reject=reason=>{
+  if(reason!=='uncertain-write')toast(reason==='work-blocked'?'Общение недоступно: участник на работе или в дороге':
+   reason==='queue-edit-rejected'?'Очередь заполнена. Убери ненужное задание.':
+   reason==='quota'?'Недостаточно места для сохранения':
+   reason==='stale-queue-command'?'План изменился. Выбери действие ещё раз.':'Не удалось подтвердить изменение плана',{record:false});
+  renderQueuePanel(true);
+  return {ok:false,reason};
+ };
+ const intent=queueGate.take(token);if(!intent.ok)return reject(intent.reason);
+ const command=intent.command;
+ if(command.type==='retry-blocked'){
+  const task=blockedActions(game.actionQueues,command.residentId).find(x=>x.seq===command.seq);
+  if(task&&socialCommandBlockedByWork(game,command.residentId,task))return reject('work-blocked');
+ }
+ let result;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.editQueue(game,command);
+   if(!result.ok)verifyIndependentStorage();
+  }else{
+   const edited=prepareQueueEdit(game.actionQueues,command,game.minutes);
+   if(!edited.ok)return reject(edited.reason);
+   result=writeGameCandidate({...game,actionQueues:edited.queues});
+   if(result.ok){game.actionQueues=edited.queues;result={...result,task:edited.task};}
+  }
+ }catch{result={ok:false,reason:'unavailable'};}
+ if(!result.ok)return reject(result.reason);
+ saveFailureNotified=false;
+ // A successful candidate-first write already persisted the current biography.
+ const nextKeys=new Set(biographyFactKeys(game));
+ const added=[...nextKeys].filter(k=>!savedBiographyKeys.has(k));savedBiographyKeys=nextKeys;
+ if(added.length)toast('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
+ return result;
+}
 function renderQueuePanel(force=true,ownerReadRequested=false){
   renderPlanPeek();
   const residentId=queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game));
@@ -2262,7 +2307,7 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
   const social=game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(residentId)?game.additionalSocial:game.socialAction;
   const socialInvolved=social&&(social.initiator===residentId||social.partner===residentId);
   const phase=socialInvolved?social.phase:actor.action?.phase;
-  const key=JSON.stringify([queueVisible,residentId,activeHudResident(),pending,blocked,active,headWait,
+  const key=JSON.stringify([queueVisible,residentId,activeHudResident(),canWriteGameSave(),queueMutationRevision(game.actionQueues,residentId),pending,blocked,active,headWait,
     actor.event,game.paused,residentIdsForSimulation(game).map(id=>[id,pendingActions(game.actionQueues,id).length]),
     game.socialAction?.phase,
     getActor(game,residentId).action?.phase,
@@ -2281,6 +2326,7 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     renderPersonalTaskCards($('queue-recurring-cards'),residentId);
   }
   if(!force&&!ownerReadRequested&&key===queueDisplayKey)return;
+  queueGate.clear();
   queueDisplayKey=key;
   $('queue-panel').hidden=!queueVisible;
   $('queue-toggle').setAttribute('aria-expanded',String(queueVisible));
@@ -2390,11 +2436,12 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     const remove=document.createElement('button');
     remove.type='button';remove.textContent='Убрать';
     remove.setAttribute('aria-label','Удалить из очереди: '+taskLabel({...task,residentId}));
+    const removeToken=queueGate.issue('remove-pending',task);
     remove.addEventListener('click',()=>{
-      if(removeQueuedAction(game.actionQueues,residentId,task.seq)){
+      if(executeOwnerQueueEdit(removeToken).ok){
         $('queue-feedback').textContent=residentDisplayName(game,residentId)+
           ': убрано будущее действие — '+taskLabel({...task,residentId});
-        renderQueuePanel(true);save(true);
+        renderQueuePanel(true);
         $('queue-'+residentId).focus({preventScroll:true});
       }
     });
@@ -2412,23 +2459,22 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     const retry=document.createElement('button');retry.type='button';
     retry.textContent='Повторить';
     retry.setAttribute('aria-label','Вернуть в очередь: '+taskLabel({...task,residentId}));
+    const retryToken=queueGate.issue('retry-blocked',task);
     retry.addEventListener('click',()=>{
-      if(['social','conversation','branch'].includes(task.type)&&socialCommandBlockedByWork(game,residentId,task)){
-        toast('Общение недоступно: участник на работе или в дороге');return;
-      }
-      const result=retryBlockedAction(game.actionQueues,residentId,task.seq,game.minutes);
-      if(!result){toast('Очередь заполнена. Убери ненужное задание.');return;}
+      const result=executeOwnerQueueEdit(retryToken);
+      if(!result.ok)return;
       $('queue-feedback').textContent='Задание возвращено в конец плана: '+
-        taskLabel({...result,residentId});
-      renderQueuePanel(true);save(true);
+        taskLabel({...result.task,residentId});
+      renderQueuePanel(true);
     });
     const remove=document.createElement('button');remove.type='button';
     remove.textContent='Убрать';
     remove.setAttribute('aria-label','Удалить отложенное: '+taskLabel({...task,residentId}));
+    const removeToken=queueGate.issue('remove-blocked',task);
     remove.addEventListener('click',()=>{
-      if(removeBlockedAction(game.actionQueues,residentId,task.seq)){
+      if(executeOwnerQueueEdit(removeToken).ok){
         $('queue-feedback').textContent='Отложенное задание удалено по твоей команде';
-        renderQueuePanel(true);save(true);
+        renderQueuePanel(true);
       }
     });
     li.append(name,retry,remove);list.append(li);
@@ -3396,7 +3442,7 @@ $('reset-btn').addEventListener('click', () => {
   const previous=game,previousHud=hudResidentId,enabled=game.autonomy.enabled;
   const fresh=newHousehold();
   setHouseholdAutonomy(fresh,enabled);
-  ownerReader.revoke();game=fresh;hudResidentId='alex';
+  queueGate.clear();ownerReader.revoke();game=fresh;hudResidentId='alex';
   enableArtMarketPilot(game);
   if(!save(true)){
     game=previous;hudResidentId=previousHud;ownerReader.adopt();
