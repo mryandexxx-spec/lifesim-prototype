@@ -493,7 +493,7 @@ jobs:
           cp assets/characters/cas-c3/c4c-*.json assets/characters/cas-c3/c4c-heel-source-LICENSE.txt site/assets/characters/cas-c3/
           cp assets/characters/cas-c3/mira-c4c-preview.jpg site/assets/characters/cas-c3/
           mkdir -p site/assets/props
-          cp assets/props/chef-knife-a1-838e50ba.glb assets/props/chef-knife-a1.NOTICE.txt site/assets/props/
+          cp assets/props/chef-knife-a2-b7ca78a3.glb assets/props/chef-knife-a1.NOTICE.txt site/assets/props/
           mkdir -p site/assets/furniture/meshy-room-v1
           cp assets/furniture/meshy-room-v1/*.glb site/assets/furniture/meshy-room-v1/
           cp assets/furniture/meshy-room-v1/manifest.json site/assets/furniture/meshy-room-v1/

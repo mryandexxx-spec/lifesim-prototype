@@ -10,7 +10,7 @@ import {outdoorGrill} from './grill-r1.js';
 import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 // One immutable catalog resource per application; per-actor instances share it.
-const KNIFE_URL='./assets/props/chef-knife-a1-838e50ba.glb';
+const KNIFE_URL='./assets/props/chef-knife-a2-b7ca78a3.glb';
 const knifeAssets=new WeakMap();
 function chefKnifeAsset(pc){
  const app=pc.Application?.getApplication?.();
