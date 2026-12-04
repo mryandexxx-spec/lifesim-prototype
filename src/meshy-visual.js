@@ -537,6 +537,9 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
       }
       anim.playing=!paused;
+      // The base-position writer runs even while paused. Restore the held
+      // prep pose here as well as after Anim; never depend on event order.
+      state.kitchenRuntime?.restorePaused?.();
       return true;
     },
     reset(){
