@@ -50,14 +50,43 @@ top=rec[top_groups[0]]['bounds'][1][1];assert .446<top<.447
 lift=.46/top
 image_view=j['bufferViews'][2]
 image=buf[image_view['byteOffset']:image_view['byteOffset']+image_view['byteLength']]
-def build(tris,scale_y):
+def build(tris,scale_y,clean_top=False):
  used=sorted({i for t in tris for i in t});remap={v:i for i,v in enumerate(used)}
  vv=[(fitted[i][0],fitted[i][1]*scale_y,fitted[i][2]) for i in used]
  nn=[]
  for i in used:
   x,y,z=nor[i];v=(x/sx,y/(sy*scale_y),z/sz);l=math.sqrt(sum(t*t for t in v));nn.append(tuple(t/l for t in v))
  ii=[tuple(remap[i] for i in t) for t in tris]
- stream_values=[b''.join(struct.pack('<3I',*t) for t in ii),b''.join(struct.pack('<3f',*p) for p in vv),image,b''.join(struct.pack('<2f',*uv[i]) for i in used),b''.join(struct.pack('<3f',*v) for v in nn)]
+ uvs=[uv[i] for i in used]
+ if clean_top:
+  # Source atlas unchanged. Remap only the upward-facing tabletop triangles
+  # to the verified clean wood patch (1024x1024 atlas; inner 72x34 pixels).
+  # Duplicate shared corners so side, shelf and leg UVs remain identical.
+  original=[[(vv[i],nn[i],uvs[i]) for i in t] for t in ii]
+  selected=[]
+  for k,t in enumerate(ii):
+   a,b,c=[vv[i] for i in t]
+   u=[b[i]-a[i] for i in range(3)];v=[c[i]-a[i] for i in range(3)]
+   cross=(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0])
+   length=math.sqrt(sum(q*q for q in cross))
+   if min(a[1],b[1],c[1])>.445 and length>0 and cross[1]/length>.5:selected.append(k)
+  assert len(selected)==29
+  chosen=set(selected);topids={i for k in chosen for i in ii[k]};rest={i for k,t in enumerate(ii) if k not in chosen for i in t}
+  assert len(topids)==64 and len(topids&rest)==19
+  replacement={}
+  for i in sorted(topids):
+   x,_,z=vv[i];u=(220+(x+.6975)/1.395*72)/1024;v=(929+(z+.3627)/.7254*34)/1024
+   assert 220/1024-1e-8<=u<=292/1024+1e-8 and 929/1024-1e-8<=v<=963/1024+1e-8
+   if i in rest:
+    replacement[i]=len(vv);vv.append(vv[i]);nn.append(nn[i]);uvs.append((u,v))
+   else:replacement[i]=i;uvs[i]=(u,v)
+  ii=[tuple(replacement[i] for i in t) if k in chosen else t for k,t in enumerate(ii)]
+  for k,t in enumerate(ii):
+   for c,i in enumerate(t):
+    assert (vv[i],nn[i])==original[k][c][:2]
+    if k not in chosen:assert uvs[i]==original[k][c][2]
+  assert len(vv)==1406
+ stream_values=[b''.join(struct.pack('<3I',*t) for t in ii),b''.join(struct.pack('<3f',*p) for p in vv),image,b''.join(struct.pack('<2f',*p) for p in uvs),b''.join(struct.pack('<3f',*v) for v in nn)]
  doc=json.loads(json.dumps(j));out=bytearray()
  for view,data in zip(doc['bufferViews'],stream_values):
   while len(out)%4:out.append(0)
@@ -65,14 +94,16 @@ def build(tris,scale_y):
  while len(out)%4:out.append(0)
  for k,fmt,data in [(1,'<3f',stream_values[1]),(2,'<2f',stream_values[3]),(3,'<3f',stream_values[4])]:
   values=list(struct.iter_unpack(fmt,data));ac=doc['accessors'][k]
-  ac.update(count=len(used),byteOffset=0,min=[min(v[i] for v in values) for i in range(len(values[0]))],max=[max(v[i] for v in values) for i in range(len(values[0]))])
- doc['accessors'][0].update(count=3*len(ii),min=[0],max=[len(used)-1])
+  ac.update(count=len(vv),byteOffset=0,min=[min(v[i] for v in values) for i in range(len(values[0]))],max=[max(v[i] for v in values) for i in range(len(values[0]))])
+ doc['accessors'][0].update(count=3*len(ii),min=[0],max=[len(vv)-1])
  doc['buffers'][0]['byteLength']=len(out)
  js=json.dumps(doc,separators=(',',':'),ensure_ascii=True).encode();js+=b' '*(-len(js)%4)
  return struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(out),len(js),0x4e4f534a)+js+struct.pack('<II',len(out),0x004e4942)+out,list(struct.iter_unpack('<3f',stream_values[1])),ii
 before,_,_=build(triangles,1.)
-after,actual,idx=build(keep,lift)
-(OUT/'coffee-table-before.glb').write_bytes(before);(OUT/'coffee-table-A1.glb').write_bytes(after)
+a1,_,_=build(keep,lift)
+assert sha(a1)=='159315f018abd5c9dd5dfee5c2c17e381bc49bf4e4a284f44d910219af37834e'
+after,actual,idx=build(keep,lift,clean_top=True)
+(OUT/'coffee-table-before.glb').write_bytes(before);(OUT/'coffee-table-A2.glb').write_bytes(after)
 bb=bounds(actual);assert abs(bb[0][1])<1e-6 and abs(bb[1][1]-.46)<1e-6
 assert bb[0][0]>=-.75 and bb[1][0]<=.75 and bb[0][2]>=-.39 and bb[1][2]<=.39
 projected=[]
@@ -114,5 +145,6 @@ def render(file,label):
  sc.render.resolution_x=800;sc.render.resolution_y=650;sc.render.resolution_percentage=100
  sc.render.image_settings.file_format='PNG';dest=OUT/(label+'.png');sc.render.filepath=str(dest.resolve());bpy.ops.render.render(write_still=True)
  return {'sha256':sha(dest.read_bytes()),'bytes':dest.stat().st_size}
-report['renders']={'before':render(OUT/'coffee-table-before.glb','before'),'after':render(OUT/'coffee-table-A1.glb','after')}
+report['uvCorrection']={'selectedTriangles':29,'duplicateVertices':19,'atlasPixels':[220,929,292,963],'exactCornerPositionsNormals':True,'nonTopUVsUnchanged':True}
+report['renders']={'before':render(OUT/'coffee-table-before.glb','before'),'after':render(OUT/'coffee-table-A2.glb','after')}
 (OUT/'report.json').write_text(json.dumps(report,indent=2));print('SURFACE_S2_AUTHORING '+json.dumps(report),flush=True)
