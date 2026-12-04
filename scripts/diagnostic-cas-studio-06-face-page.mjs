@@ -221,49 +221,48 @@ export async function run(sex,outfit){
   const baseline=frames(),ref=faceGeometry(g,original),refs=expressionCases.map(e=>faceGeometry(g,original,e)),baseFlags=refs.map(x=>flags(x,ref));
   const baselineExpr=refs.map(x=>flags(x,ref).size);
 
-  const reports=[],visual=[];
-  const sheet=document.createElement('canvas');sheet.width=1440;sheet.height=48+9*344;
-  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / '+outfit+' — original | candidate low | candidate high',12,26);
-  for(const [ci,candidate] of candidates.entries()){
-   const {id,ranges}=candidate,active=ranges.map((r,i)=>i).filter(i=>ranges[i][0]!==ranges[i][1]);
-   const fromUnit=u=>original.map((v,i)=>{const j=active.indexOf(i);return j<0?v:u[j]<0?v+(-u[j])*(ranges[i][0]-v):v+u[j]*(ranges[i][1]-v)});
-   const corners=Array.from({length:2**active.length},(_,n)=>original.map((v,i)=>active.includes(i)?ranges[i][(n>>active.indexOf(i))&1]:v));
-   const singles=active.flatMap(i=>ranges[i].map(v=>original.map((x,j)=>i===j?v:x)));
-   const middles=Array.from({length:2**active.length},(_,n)=>fromUnit(active.map((_,j)=>((n>>j)&1) ? .5 : -.5)));
-   // A separate frozen low-discrepancy interior set, not the R2 sample.
-   const held=Array.from({length:16},(_,n)=>fromUnit(active.map((_,i)=>2*((((n+1)*[.618033988749895,.414213562373095,.732050807568877,.23606797749979][i]+.137*(i+1))%1))-1)));
-   const samples=[];
-   for(const [set,points] of [['single',singles],['corner',corners],['mid',middles],['held',held]]){
-    for(const values of points){
-     const custom=faceGeometry(g,values);
-     const results=expressionCases.map((e,i)=>{
-      const geo=faceGeometry(g,values,e),all=flags(geo,ref),introduced=[...all].filter(k=>!baseFlags[i].has(k));
-      const exprOnly=flags(geo,custom),legacyExpr=baseFlags[i];
-      return {expression:i,newFlags:introduced.length,newExpressionFlags:[...exprOnly].filter(k=>!legacyExpr.has(k)).length,examples:introduced.slice(0,6)};
-     });
-     samples.push({set,values,results});
+  // R4: fixed R3 three-axis contract; investigate only the actual failing female triangle.
+  check(sex==='female','female-only residual review');
+  const offset=outfit.includes('casual')?71088:69156,primitive=0;
+  const ids=Array.from(ref[primitive].indices.subarray(offset,offset+3));
+  check(ids.length===3&&new Set(ids).size===3,'triangle identity');
+  const vertices=(row,ids)=>ids.map(i=>Array.from(row.pos.subarray(i*3,i*3+3)));
+  const area=(row,ids)=>Math.hypot(...cross(row.pos,...ids))/2;
+  const edge=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+  const stats=(row,ids,reference)=>{
+    const v=vertices(row,ids),a=area(row,ids),r=area(reference,ids);
+    const n=cross(row.pos,...ids),q=cross(reference.pos,...ids);
+    return {vertices:v,area:a,ratio:a/r,edges:[edge(v[0],v[1]),edge(v[1],v[2]),edge(v[2],v[0])],normalCos:n.reduce((s,x,i)=>s+x*q[i],0)/(Math.hypot(...n)*Math.hypot(...q))};
+  };
+  const topology=ref[primitive].indices,neighbors=[];
+  for(let i=0;i<topology.length;i+=3){const t=Array.from(topology.subarray(i,i+3));if(i!==offset&&t.filter(x=>ids.includes(x)).length>=2)neighbors.push({offset:i,ids:t})}
+  check(neighbors.length>0,'edge adjacency');
+  const targetPrimitive=g.j.meshes[0].primitives[primitive],names=g.j.meshes[0].extras.targetNames;
+  const uv=targetPrimitive.attributes.TEXCOORD_0===undefined?null:access(g,targetPrimitive.attributes.TEXCOORD_0);
+  const targetDeltas=Object.fromEntries(['jaw_neg','cheeks_neg','nose_pos','blink','jawopen'].map(n=>{
+    const t=targetPrimitive.targets[names.indexOf(n)];check(t&&t.POSITION!==undefined,'target '+n);
+    const a=access(g,t.POSITION);return [n,ids.map(i=>Array.from(a.subarray(i*3,i*3+3)))];
+  }));
+  const cases=[original,[-1,-.5,0,0,-.65],[-1,-.5,1,0,-.65]];
+  const timeline=Array.from({length:11},(_,i)=>i/10);
+  const receipts=[];
+  for(const values of cases){
+    const custom=faceGeometry(g,values);
+    for(const jawopen of [0,.6])for(const blink of timeline){
+      const expr={blink,jawopen},legacy=faceGeometry(g,original,expr),geo=faceGeometry(g,values,expr);
+      const all=flags(geo,ref),base=flags(legacy,ref),introduced=[...all].filter(k=>!base.has(k));
+      receipts.push({values,blink,jawopen,legacy:stats(legacy[primitive],ids,ref[primitive]),current:stats(geo[primitive],ids,ref[primitive]),relativeToIdentity:stats(geo[primitive],ids,custom[primitive]),neighbors:neighbors.map(n=>({offset:n.offset,legacy:stats(legacy[primitive],n.ids,ref[primitive]).ratio,current:stats(geo[primitive],n.ids,ref[primitive]).ratio})),introduced});
     }
-   }
-   const groups=['single','corner','mid','held'].map(set=>{
-    const rows=samples.filter(x=>x.set===set),failed=rows.filter(x=>x.results.some(r=>r.newFlags||r.newExpressionFlags));
-    return {set,cases:rows.length,failed:failed.length,maxNew:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newFlags))),maxNewExpression:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newExpressionFlags))),examples:failed.slice(0,3)};
-   });
-   reports.push({id,ranges,active,groups,samples,qualified:groups.every(g=>!g.failed)});
-   const pairs=[{name:'combined',values:[corners[0],corners.at(-1)],expression:{}},{name:'blink',values:[corners[0],corners.at(-1)],expression:{blink:1}},{name:'jaw',values:[corners[0],corners.at(-1)],expression:{jawopen:.6}}];
-   for(const [ri,pair] of pairs.entries()){
-    const y=48+(ci*3+ri)*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(id+' / '+pair.name,12,y+18);
-    setFace(a,bodyAxes,original,pair.expression);
-    const baselineExprFrames=frames();baselineExprFrames.forEach((p,j)=>frameTo(ctx,p,j*240,y+24,240,320));
-    for(const [i,values] of pair.values.entries()){
-     setFace(a,bodyAxes,values,pair.expression);
-     const images=frames();images.forEach((p,j)=>frameTo(ctx,p,(i+1)*480+j*240,y+24,240,320));
-     visual.push({id,name:pair.name,side:i,values,pixels:images.map((p,j)=>compare(p,baselineExprFrames[j]))});
-    }
-   }
+  }
+  const sheet=document.createElement('canvas');sheet.width=1440;sheet.height=48+6*344;
+  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(outfit+' / legacy | corner nose 0 | corner nose 1',12,26);
+  for(const [ri,expression] of [{blink:0},{blink:.5},{blink:.9},{blink:1},{blink:1,jawopen:.6},{blink:.5,jawopen:.6}].entries()){
+    const y=48+ri*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(JSON.stringify(expression),12,y+18);
+    for(const [i,values] of cases.entries()){setFace(a,bodyAxes,values,expression);frames().forEach((p,j)=>frameTo(ctx,p,i*480+j*240,y+24,240,320))}
   }
   setFace(a,bodyAxes,original);const restored=frames().map((p,i)=>compare(p,baseline[i]));
   check(restored.every(r=>r.differentPixelRatio===0),'exact visual rollback');
   check(a.meshes.every((m,i)=>m.skinInstance===a.skins[i]&&m.skinInstance.bones.every((b,j)=>b===a.bones[j])),'same rig and meshes');
-  return {report:{sex,outfit,baselineExpr,restored,candidates:reports,visual,scope:'fixed reduced identity contracts, matched expression stress; not contact or accessory admission'},png:sheet.toDataURL('image/png').split(',')[1]};
+  return {report:{sex,outfit,offset,ids,uv:uv?ids.map(i=>Array.from(uv.subarray(i*2,i*2+2))):null,targetDeltas,reference:stats(ref[primitive],ids,ref[primitive]),neighbors,receipts,restored,scope:'residual local pre-skin geometry and actual matched blink frames; no threshold waiver or release admission'},png:sheet.toDataURL('image/png').split(',')[1]};
  }finally{dispose(a)}
 }
