@@ -85,7 +85,9 @@ try{
   try{
    const panel=page.locator('#conversation-panel');await panel.locator('.sx-dialogue-tools').waitFor();
    assert.equal(await panel.getAttribute('aria-modal'),'true');assert.equal(await page.locator('#dashboard').evaluate(e=>getComputedStyle(e).visibility),'hidden');
-   const initial=await camera(page);await page.getByRole('button',{name:'Камерный ракурс',exact:true}).tap();await page.waitForTimeout(1000);assert.notDeepEqual(await camera(page),initial);await page.screenshot({path:out+'/'+width+'-dialogue-focus.png'});
+   const initial=await camera(page);await page.getByRole('button',{name:'Камерный ракурс',exact:true}).tap();await page.waitForTimeout(1000);assert.notDeepEqual(await camera(page),initial);
+   await page.waitForFunction(async()=>{const {Application}=await import('playcanvas'),app=Application.getApplication(),cam=app.root.findByName('Camera').camera;const top=document.querySelector('.conversation-head').getBoundingClientRect().bottom,bottom=document.querySelector('#conversation-options').getBoundingClientRect().top;return ['Meshy Alex visual','Meshy Mira visual'].every(name=>{const head=app.root.findByName(name)?.findByName('mixamorig:Head')?.getPosition();if(!head)return false;const p=cam.worldToScreen(head);return p.x>24&&p.x<innerWidth-24&&p.y>top+4&&p.y<bottom-20;});},null,{timeout:30000});
+   await page.screenshot({path:out+'/'+width+'-dialogue-focus.png'});
    await page.getByRole('button',{name:'Камерный ракурс',exact:true}).tap();const restored=await camera(page);restored.forEach((v,i)=>assert.ok(Math.abs(v-initial[i])<.0001,'camera restores exact view'));
    const before=await state(page);const choice=panel.locator('#conversation-options .conversation-options > button:not(:disabled)').first();await choice.tap();
    const after=await state(page);assert.equal(after.minutes,before.minutes);assert.equal(after.socialAction.conversation.turns.length,1);

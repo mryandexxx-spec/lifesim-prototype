@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {SOCIAL_TOPIC_GROUPS,SOCIAL_CATEGORIES,socialActionCategory,spatialSocialLayout,sameSocialPair} from '../src/social-ux-model.js';
+import {SOCIAL_TOPIC_GROUPS,SOCIAL_CATEGORIES,socialActionCategory,spatialSocialLayout,sameSocialPair,socialCameraFrame} from '../src/social-ux-model.js';
 import {CONVERSATION_TOPICS} from '../src/conversation-engine.js';
 import {BRANCH_ACTIONS} from '../src/social-graph.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
@@ -32,4 +32,15 @@ test('Social R8: gated production adapter uses canonical commands and real anima
  assert.ok(s.includes('renderNativeConversationPanel(force);'));
  assert.ok(ui.includes('isValid()||blocked()'));assert.ok(ui.includes('state.pending=null;const ok=dispatch'));
  assert.ok(!ui.includes('localStorage'));assert.ok(!ui.includes('Math.random'));
+});
+
+test('Social R8: cinematic framing uses horizontal FOV and reserved dialogue space',()=>{
+ for(const [width,height] of [[390,844],[320,568]])for(const span of [1,3,5]){
+  const a={x:-span/2,y:1.6,z:0},b={x:span/2,y:1.65,z:0};
+  const v=socialCameraFrame(a,b,{width,height,footY:-.5});
+  const horizontalHalf=v.distance*Math.tan(41*Math.PI/360)*width/height;
+  assert.ok(horizontalHalf>span/2+.5,'both real bodies have side margin');
+  assert.ok(v.centerY<.6,'bodies frame above the fixed answer region');
+  assert.ok(Number.isFinite(v.distance)&&v.distance>0);
+ }
 });

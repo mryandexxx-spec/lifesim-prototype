@@ -1,3 +1,4 @@
+import {socialCameraFrame} from './social-ux-model.js';
 import {COMMUNICATION_ACTIONS} from './social-graph.js';
 import {createSocialUX} from './social-ux-ui.js';
 import {residentVisualOwner,residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold,currentResidenceId} from './resident-registry.js';
@@ -6669,17 +6670,18 @@ function boot() {
    step(){
     if(!socialCameraPair)return;
     const [a,b]=socialCameraPair.map(socialHead);if(!a||!b){socialCameraRestore();return;}
-    const now=performance.now(),blend=1-Math.exp(-5*Math.min(.05,(now-socialCameraLast)/1000));socialCameraLast=now;
-    const span=Math.hypot(a.x-b.x,a.z-b.z),yaw=Math.atan2(b.x-a.x,b.z-a.z)*180/Math.PI+90;
-    const dest={centerX:(a.x+b.x)/2,centerZ:(a.z+b.z)/2,centerY:Math.max(.4,(a.y+b.y)/2-.8),pitch:28,distance:Math.max(5.5,span*2.7)};
-    const next=Object.fromEntries(Object.entries(dest).map(([k,v])=>[k,view[k]+(v-view[k])*blend]));next.yaw=view.yaw+((((yaw-view.yaw+540)%360)+360)%360-180)*blend;setView(next);
+    const now=performance.now(),blend=1-Math.exp(-5*Math.min(.2,(now-socialCameraLast)/1000));socialCameraLast=now;
+    const panel=$('conversation-panel'),headerBottom=panel.querySelector('.conversation-head').getBoundingClientRect().bottom,optionsTop=$('conversation-options').getBoundingClientRect().top;
+    const dest=socialCameraFrame(a,b,{width:canvas.clientWidth,height:canvas.clientHeight,fov:camera.camera.fov,footY:Math.min(lotActorHeight(game.world,a.x,a.z),lotActorHeight(game.world,b.x,b.z)),top:Math.max(150,headerBottom+68),bottom:Math.min(canvas.clientHeight*.56-8,optionsTop-12)});
+    const {yaw}=dest;
+    const next=Object.fromEntries(Object.entries(dest).filter(([k])=>k!=='yaw').map(([k,v])=>[k,view[k]+(v-view[k])*blend]));next.yaw=view.yaw+((((yaw-view.yaw+540)%360)+360)%360-180)*blend;setView(next);
    }
   }});
   app.on('prerender',()=>{
    socialUX?.frame();
    if(socialUX&&dialogueNeedsDecision(game)){
     const panel=$('conversation-panel'),speaker=panel.querySelector('#conversation-lines li:last-child')?.dataset.speaker;
-    const p=socialProject(speaker);if(p?.visible){panel.style.setProperty('--sx-speech-x',Math.max(14,Math.min(canvas.clientWidth-274,p.x-130))+'px');panel.style.setProperty('--sx-speech-y',Math.max(100,Math.min(canvas.clientHeight*.46,p.y-104))+'px');}
+    const p=socialProject(speaker);if(p?.visible){panel.style.setProperty('--sx-speech-x',Math.max(14,Math.min(canvas.clientWidth-274,p.x-130))+'px');panel.style.setProperty('--sx-speech-y',Math.max(panel.querySelector('.conversation-head').getBoundingClientRect().bottom+12,Math.min(canvas.clientHeight*.46,p.y-104))+'px');}
    }
   });
   $('reset-camera-btn').addEventListener('click',()=>{

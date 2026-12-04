@@ -47,3 +47,15 @@ export function spatialSocialLayout(anchor,{width,height,top=82,bottom=160},coun
  return [];
 }
 export function sameSocialPair(state,actorId,targetId){return state.actor===actorId&&state.target===targetId&&actorId!==targetId;}
+/** Fit actual participant bodies into the world area left by the dialogue UI. */
+export function socialCameraFrame(a,b,{width,height,fov=41,footY=0,top=150,bottom=height*.56-8}){
+ const pitch=28,radians=pitch*Math.PI/180,tangent=Math.tan(fov*Math.PI/360);
+ const span=Math.hypot(a.x-b.x,a.z-b.z),bodyHeight=Math.max(1.7,Math.max(a.y,b.y)-footY);
+ const usableHeight=Math.max(100,bottom-top),usableWidth=Math.max(100,width-40);
+ const horizontalDistance=(span+1.4)/(2*tangent*(width/height)*(usableWidth/width));
+ const verticalDistance=(bodyHeight+.5)*Math.cos(radians)/(2*tangent*(usableHeight/height));
+ const distance=Math.max(5.5,horizontalDistance,verticalDistance);
+ const bodyCentre=footY+bodyHeight/2,screenCentre=(top+bottom)/2;
+ const verticalShift=(height/2-screenCentre)/height*(2*tangent*distance)/Math.cos(radians);
+ return {centerX:(a.x+b.x)/2,centerZ:(a.z+b.z)/2,centerY:bodyCentre-verticalShift,pitch,distance,yaw:Math.atan2(b.x-a.x,b.z-a.z)*180/Math.PI+90};
+}
