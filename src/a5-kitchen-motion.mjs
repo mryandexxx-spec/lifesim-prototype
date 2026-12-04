@@ -9,6 +9,7 @@ import {FRIDGE_LAYOUT,fridgeActionFrame} from './fridge-interaction.js';
 import {outdoorGrill} from './grill-r1.js';
 import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
+const PREP_STROKE_SAMPLES=Object.freeze(Array.from({length:48},(_,i)=>Object.freeze([Math.sin(i*2*Math.PI/48),Math.cos(i*2*Math.PI/48)])));
 const valid=p=>p&&[p.x,p.y,p.z].every(Number.isFinite);
 const point=(item,x,y,z)=>{const v=rotateLocal(x,z,item.yaw);return {x:item.x+v.x,y,z:item.z+v.z}};
 const angle=(from,to)=>Math.atan2(to.x-from.x,to.z-from.z)*180/Math.PI;
@@ -39,7 +40,7 @@ export function kitchenMotionFrame(world,actor){
  const y=kind==='grill'?-.53+1.115:kind==='prep'?.98:kind==='wash'?1.00:1.04;
  const right=point(item,.13+(kind==='prep'?.045:.085)*Math.sin(t),y+.11+(kind==='prep'?.075:.03)*Math.cos(t),-.49+.045*Math.cos(t));
  const left=point(item,-.19,y+.09,-.48+.025*Math.sin(t));
- return {kind,yaw:angle(actor.position,item),frame:{elapsed:a.elapsed,right,left,targetId:item.instanceId,yaw:angle(actor.position,item)}};
+ return {kind,yaw:angle(actor.position,item),frame:{elapsed:a.elapsed,right,left,targetId:item.instanceId,sku:item.itemDefinitionId,yaw:angle(actor.position,item)}};
 }
 export function createKitchenOverlay(pc,a,names){
  const from=new pc.Vec3(),to=new pc.Vec3(),swing=new pc.Quat(),rotation=new pc.Quat();
@@ -47,6 +48,9 @@ export function createKitchenOverlay(pc,a,names){
  const metal=new pc.StandardMaterial();metal.diffuse=new pc.Color(.67,.70,.70);metal.update();
  const ceramic=new pc.StandardMaterial();ceramic.diffuse=new pc.Color(.93,.92,.84);ceramic.update();
  const tools=new Map();
+ const qa=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('furniture')==='qa';
+ const reportPrep=record=>{if(qa){window.__PrepTrial=record;window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;}};
+ let prepFixture=null,prepFixtureId=null;
  function prop(kind){
   if(tools.has(kind))return tools.get(kind);
   const root=new pc.Entity('CAS kitchen '+kind);a.wrapper.addChild(root);
@@ -92,10 +96,108 @@ export function createKitchenOverlay(pc,a,names){
    right={x:rest.x+(mouth.x-rest.x)*bite,y:rest.y+(mouth.y-rest.y)*bite,z:rest.z+(mouth.z-rest.z)*bite};
    yaw=Math.atan2(front.x,front.z)*180/Math.PI;
   }
+  let trial=null;
+  if(kind==='prep'&&f.sku==='prep.oak'){
+   // The domain frame selects the SKU and instance; only the real render
+   // root owns the fixture transform. Do not retain a detached instance.
+   if(prepFixtureId!==f.targetId||!prepFixture?.parent||!prepFixture.enabled){
+    prepFixture=pc.Application.getApplication().root.findByName('F2 purchased / '+f.targetId);
+    prepFixtureId=f.targetId;
+   }
+   const item=prepFixture;
+   if(!item?.enabled||!item.findByName('Meshy furniture prep.oak')?.enabled)
+    return {prop:null,targetError:null,leftError:null};
+   const world=item.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
+   const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
+   const toWorld=p=>world.transformPoint(new pc.Vec3(p.x,p.y,p.z));
+   const readLegs=()=>['R','L'].map(side=>{
+    const shoulder=names.get('upperarm01.'+side).getPosition().clone(),elbow=names.get('lowerarm01.'+side).getPosition().clone(),wrist=names.get('wrist.'+side).getPosition().clone();
+    return {side,shoulder,elbow,wrist,length:shoulder.distance(elbow)+elbow.distance(wrist)};
+   });
+   const snapshot=()=>readLegs().map(l=>({side:l.side,shoulder:local(l.shoulder),elbow:local(l.elbow),wrist:local(l.wrist),length:l.length}));
+   const initial=snapshot(),legacy=!!a.prepVisualRoot;
+   const shoulderDx=initial[1].shoulder.x-initial[0].shoulder.x,shoulderDz=initial[1].shoulder.z-initial[0].shoulder.z;
+   // Do not display a cutting stroke while the original avatar is still turning.
+   if(legacy&&(shoulderDx<.20||Math.abs(shoulderDz)>.12)){
+    reportPrep({phase:'turning',elapsed:f.elapsed,legacy:true,shoulderDx,shoulderDz});
+    return {prop:null,targetError:null,leftError:null};
+   }
+   let lean=null;
+   if(legacy){
+    const spine=a.prepVisualRoot.findByName('mixamorig:Spine');
+    const feet=['Left','Right'].map(side=>a.prepVisualRoot.findByName('mixamorig:'+side+'Foot'));
+    if(!spine||feet.some(x=>!x))throw Error('legacy prep spine/foot joints absent');
+    const footBefore=feet.map(x=>local(x.getPosition())),pivot=local(spine.getPosition());
+    const center=k=>(initial[0].shoulder[k]+initial[1].shoulder[k])*.5;
+    const angle=Math.atan2(center('z')-pivot.z,center('y')-pivot.y)*180/Math.PI;
+    const delta=Math.max(-18,Math.min(18,20-angle));
+    const axis=world.transformVector(new pc.Vec3(1,0,0)).normalize();
+    const q=new pc.Quat().setFromAxisAngle(axis,delta),rot=new pc.Quat().mul2(q,spine.getRotation());
+    spine.setRotation(rot);
+    const footAfter=feet.map(x=>local(x.getPosition()));
+    lean={angle,delta,footResidual:Math.max(...footBefore.map((p,i)=>Math.hypot(p.x-footAfter[i].x,p.y-footAfter[i].y,p.z-footAfter[i].z)))};
+   }
+   const before=snapshot();
+   const sign=before[0].shoulder.x>=before[1].shoulder.x?1:-1;
+   const t=f.elapsed*2*Math.PI/1.5;
+   const knifeRoot=prop(kind);
+   const facing=world.transformVector(new pc.Vec3(0,0,1));
+   yaw=Math.atan2(facing.x,facing.z)*180/Math.PI;
+   knifeRoot.setEulerAngles(45,yaw,0);
+   // Lower forward edge of the actual blade box, including inherited scale.
+   const knifeOffset=knifeRoot.getWorldTransform().transformVector(new pc.Vec3(0,-.0605,.20));
+   const tipAt=t=>({x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:legacy?-.38:-.355});
+   const tip=tipAt(t);
+   const gripAt=t=>local(toWorld(tipAt(t)).sub(knifeOffset));
+   const targets=[gripAt(t),{x:-sign*.13,y:legacy?1.19:1.155,z:legacy?-.51:-.47}];
+   // Find the least additional visual stance displacement for both arms,
+   // keeping a 2.5% reach margin. Bound it to .30m; if unreachable, report.
+   const gaps=d=>before.map((l,i)=>Math.hypot(targets[i].x-l.shoulder.x,targets[i].y-l.shoulder.y,targets[i].z-l.shoulder.z-d)-.96*l.length);
+   let shift=legacy?.30:0;while(shift<.30-1e-8&&Math.max(...gaps(shift))>0)shift=Math.min(.30,shift+.005);
+   const visual=a.prepVisualRoot||a.wrapper;
+   const base=visual.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
+   visual.setPosition(base.add(delta));
+   // During arrival the shoulders can be aligned while the display root is
+   // still settling. Keep the tool hidden until the actual grip is reachable.
+   // Preserve the certified .30m shift cap and do not stretch the arm.
+   const reachGaps=gaps(shift);
+   // Admission uses the whole stroke, not the current phase. The actual
+   // shared solver caps arm extension at .985 of measured arm length.
+   // 48 samples of the .025/.0325m ellipse bound unsampled travel by .003m.
+   // Convert the shared knife offset once. A rigid fixture frame preserves
+   // the ellipse; no per-phase engine matrix allocation in the envelope.
+   const offset=inv.transformVector(knifeOffset),s=before[0].shoulder;
+   let envelope=null;
+   if(legacy){
+    envelope=Math.hypot(targets[1].x-before[1].shoulder.x,targets[1].y-before[1].shoulder.y,targets[1].z-before[1].shoulder.z-shift)-.985*before[1].length;
+    for(const [sin,cos] of PREP_STROKE_SAMPLES){
+     const x=sign*(.17+.025*sin)-offset.x,y=.951+.065*(1+cos)/2-offset.y,z=-.38-offset.z;
+     envelope=Math.max(envelope,Math.hypot(x-s.x,y-s.y,z-s.z-shift)-.985*before[0].length);
+    }
+   }
+   if(legacy&&envelope>.018){
+    reportPrep({phase:'settling',elapsed:f.elapsed,legacy,reachGaps,envelope,shift,lean,stance:local(visual.getPosition())});
+    return {prop:null,targetError:null,leftError:null};
+   }
+   right=toWorld(targets[0]);left=toWorld(targets[1]);
+   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps,envelope,sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
+  }
   const rightError=reach('R',right);
   const leftError=left?reach('L',left):null;
   const root=prop(kind),wrist=names.get('wrist.R').getPosition();
-  root.setPosition(wrist);root.setEulerAngles(kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
+  root.setPosition(wrist);root.setEulerAngles(trial?45:kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
+  if(qa&&trial){
+   const inv=new pc.Mat4().copy(prepFixture.getWorldTransform()).invert();
+   const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
+   const knife=root.children[1];
+   trial.wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
+   trial.errors=[rightError,leftError];
+   trial.actualTip=local(root.getWorldTransform().transformPoint(new pc.Vec3(0,-.0605,.20)));
+   trial.tipResidual=Math.hypot(trial.actualTip.x-trial.tip.x,trial.actualTip.y-trial.tip.y,trial.actualTip.z-trial.tip.z);
+   trial.bladeCorners=[];
+   if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])trial.bladeCorners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
+   reportPrep(trial);
+  }
   return {prop:root,targetError:rightError,leftError};
  }
  function destroy(){clear();for(const root of tools.values())root.destroy();tools.clear();mat.destroy();metal.destroy();ceramic.destroy();}
@@ -109,7 +211,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
   names.set(key+'.'+suffix,model.findByName('mixamorig:'+side+part));
  names.set('head',model.findByName('mixamorig:Head'));names.set('root',model.findByName('mixamorig:Hips'));
  if([...names.values()].some(b=>!b))return {ready:false,setFrame(){},apply(){}};
- const overlay=createKitchenOverlay(pc,{wrapper:avatar},names);let frame=null,paused=false;
+ const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false;
  return {ready:true,setFrame(s,freeze=false){frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;if(!frame)overlay.clear();},
  apply(){if(frame&&!paused)overlay.apply(frame);},destroy(){overlay.destroy();}};
 }
