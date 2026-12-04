@@ -174,7 +174,7 @@ import {visibleActionPhase,queuedActionStatus,blockedActionMessage,
   interruptionQuestion,verifiedLastEvent} from './qsk-08-touch-ux.js';
 import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from './ux01-plan-ui.js';
 import {createLegacyLocalOwnerTopology,createLiveOwnerReader} from './city/live-owner-read.js';
-import {localNativeLot} from './city/native-lot.js';
+import {localNativeLot,captureNativeLotEdit,matchesNativeLotEdit} from './city/native-lot.js?v=lot2';
 import {captureLocalCommandOwner,qualifyLocalInteraction,localSpecialStopKind,commitV1LocalSpecialStop,applyLocalAutonomy} from './city/command-owner.js';
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,sharedDuration} from './gifts-leisure.js';
@@ -6817,6 +6817,8 @@ function boot() {
   // F1 edit mode: UI state is ephemeral; only confirmed domain transactions
   // change the optional v1 world.furniture save extension. No action is consumed.
   let editSession=null,editSelectedId=null,editDrag=null;
+  let furnitureLotEdit=null,buildLotEdit=null,outdoorLotEdit=null;
+  const lotEditCurrent=token=>matchesNativeLotEdit(token,game,legacyOwnerTopology);
   let buildSession=null,buildDrag=null,buildTool='camera',pendingBuild=null,buildPreviousView=null,selectedBuildWall=null;
   let selectedBuildRoom=null,selectedBuildRoomInfo=null,buildRoomRotation=0;
   let finishFloor='floor.oak',finishWall='wall.sage',finishCeiling='ceiling.chalk',
@@ -7557,7 +7559,7 @@ function boot() {
   // Monetary furniture edits keep the native editor timeline unadvanced until
   // the existing protected writer confirms the complete native snapshot.
   const currentFurnitureEconomy=()=>editSession?.matches(game.world.furniture,game.shop)&&
-    canWriteGameSave()&&legacyOwnerTopology.ok&&currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId;
+    canWriteGameSave()&&lotEditCurrent(furnitureLotEdit);
   function persistFurnitureEconomy(candidate,finance,transaction=null){
     if(!currentFurnitureEconomy()||!finance?.ok)return false;
     const old={furniture:game.world.furniture,shop:game.shop,history:game.financialHistory,biography:game.lifeBiography};
@@ -7763,7 +7765,7 @@ function boot() {
     if(ownedPlacement)cancelOwnedPlacement(false);
     editDrag=null;canvas.dataset.furnitureGrab='false';
     cameraGesture.clear();
-    furnishMode=false;editSelectedId=null;editSession=null;
+    furnishMode=false;editSelectedId=null;editSession=null;furnitureLotEdit=null;
     setCameraBuildBounds(CAMERA_LOT_BOUNDS);
     furnitureGhost.enabled=false;marketGhost.enabled=false;
     setEditorView('edit');
@@ -7787,6 +7789,8 @@ function boot() {
     if(dialogueNeedsDecision(game)){
       toast('Сначала выбери ответ или заверши разговор');return;
     }
+    furnitureLotEdit=captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!furnitureLotEdit)return;
     editSession=createFurnitureEditor(game.world.furniture,game.shop);
     editSession.setValidator(furniture=>{
       const guard=validateWindowMounts(game.world.construction,furniture);
@@ -7987,7 +7991,7 @@ function boot() {
     return true;
   };
   const buildEdit=cmd=>{
-    if(!buildSession)return false;
+    if(!buildSession||!lotEditCurrent(buildLotEdit)){buildFeedback('Участок изменился. Открой редактор заново.',true);return false;}
     const candidate=buildProposal(cmd);
     if(!candidate.ok){buildFeedback(buildingReason[candidate.reason]||candidate.reason,true);return false;}
     // Verify the essential pathways from BOTH residents after each transaction.
@@ -8375,7 +8379,7 @@ function boot() {
   });
   for(const type of ['undo','redo'])$('build-'+type).addEventListener('click',()=>{
     clearBuildPending();
-    if(!buildSession)return;
+    if(!buildSession||!lotEditCurrent(buildLotEdit)){buildFeedback('Участок изменился. Открой редактор заново.',true);return;}
     const result=buildSession[type]();
     applyBuildChange(result,type==='undo'?'Стройка отменена':'Стройка возвращена');
   });
@@ -8388,7 +8392,7 @@ function boot() {
       btn.setAttribute('aria-pressed',String(btn.dataset.buildWalls==='cut')));
     $('build-roof-toggle').setAttribute('aria-pressed','false');
     $('build-ceiling-toggle').setAttribute('aria-pressed','false');
-    buildDrag=null;buildSession=null;clearBuildPending();resetBuildWallSelection();
+    buildDrag=null;buildSession=null;buildLotEdit=null;clearBuildPending();resetBuildWallSelection();
     cameraGesture.clear();setCameraBuildBounds(CAMERA_LOT_BOUNDS);
     if(buildPreviousView)setView(buildPreviousView);
     buildPreviousView=null;
@@ -8407,6 +8411,8 @@ function boot() {
       toast('Сначала закончи текущее взаимодействие');return;
     }
     if(furnishMode)exitFurniture();
+    buildLotEdit=captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!buildLotEdit)return;
     buildSession=createHouseholdConstructionEditor(game.world.construction,game.world.furniture);
     buildSession.setValidator((construction,furniture)=>{
       const guard=validateWindowMounts(construction,furniture);
@@ -8988,6 +8994,7 @@ function boot() {
         'Установка оборудования '+(POOL_FIXTURE_PRICES[kind]||0)+' кр.');
   };
   const applyCommittedPool=(draft,{historyTarget=null}={})=>{
+    if(!lotEditCurrent(outdoorLotEdit)){outdoorFeedback('Участок изменился. Открой редактор заново.',true);return false;}
     // Commit domain revalidates exact revision, wallet and canonical anchors,
     // THEN attempts ONE localStorage write before any in-memory mutation.
     const result=commitPoolPreviewPersisted(game,draft,next=>{
@@ -9059,7 +9066,7 @@ function boot() {
   };
   const exitOutdoor=()=>{
     if(!outdoorMode)return;
-    outdoorMode=false;clearOutdoorPending(true);outdoorTimeline=[];
+    outdoorMode=false;outdoorLotEdit=null;clearOutdoorPending(true);outdoorTimeline=[];
     cameraGesture.clear();setCameraBuildBounds(CAMERA_LOT_BOUNDS);
     $('outdoor-editor').hidden=true;
     document.querySelector('.app-shell').dataset.outdoorMode='false';
@@ -9074,6 +9081,8 @@ function boot() {
     }
     if(buildMode)exitBuild();
     if(furnishMode)exitFurniture();
+    outdoorLotEdit=captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!outdoorLotEdit)return;
     outdoorMode=true;outdoorTool='paint';outdoorCategory='ground';
     poolHistory=[poolEditorSnapshot(game)];poolHistoryIndex=0;syncPoolOwned();
     $('outdoor-category').value='ground';syncOutdoorFeatureCatalog();syncOutdoorOwned();
@@ -9158,6 +9167,7 @@ function boot() {
   $('outdoor-cancel').addEventListener('click',()=>clearOutdoorPending());
   $('outdoor-apply').addEventListener('click',()=>{
     if(!outdoorMode||!outdoorPending?.ok)return;
+    if(!lotEditCurrent(outdoorLotEdit)){outdoorFeedback('Участок изменился. Открой редактор заново.',true);return;}
     if(poolMode()){applyCommittedPool(outdoorPending);return;}
     const feature=Boolean(outdoorPending.operation);
     const p=feature?previewOutdoorFeatureEdit(game,{
@@ -9416,6 +9426,7 @@ function boot() {
   });
   const navigateOutdoorHistory=direction=>{
     if(!outdoorMode)return;
+    if(!lotEditCurrent(outdoorLotEdit)){outdoorFeedback('Участок изменился. Открой редактор заново.',true);return;}
     if(poolMode()){
       const target=poolHistoryIndex+direction;
       if(target<0||target>=poolHistory.length)return;

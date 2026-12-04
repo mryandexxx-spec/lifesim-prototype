@@ -42,3 +42,15 @@ export function localNativeLot(root,topology){
  const mapped=resolveLegacyLot(c,m.sourceSchema);
  return mapped.ok&&mapped.lot.id===m.lotId?nativeLotView(c,m.lotId,root.world):null;
 }
+
+/** Ephemeral editor admission. A session is never transferred to a new root
+ * or catalog/mapping by a reused object ID. Native world components may be
+ * replaced by successful local edits; they are not independent owners. */
+export function captureNativeLotEdit(root,topology){
+ const lot=localNativeLot(root,topology);
+ return lot?Object.freeze({root,topology,lotId:lot.lotId}):null;
+}
+export function matchesNativeLotEdit(token,root,topology){
+ return Boolean(token&&token.root===root&&token.topology===topology&&
+  localNativeLot(root,topology)?.lotId===token.lotId);
+}

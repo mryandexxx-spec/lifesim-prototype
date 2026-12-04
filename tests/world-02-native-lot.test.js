@@ -6,7 +6,7 @@ import {BUILD_LOT,BUILD_STEP} from '../src/construction.js';
 import {findPath} from '../src/navigation.js';
 import {createCityCatalog,localToCity} from '../src/city/catalog.js';
 import {createLegacyLocalOwnerTopology} from '../src/city/live-owner-read.js';
-import {nativeLotView,localNativeLot} from '../src/city/native-lot.js';
+import {nativeLotView,localNativeLot,captureNativeLotEdit,matchesNativeLotEdit} from '../src/city/native-lot.js';
 const seed=()=>loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-26'))));
 const make=()=>{const r=createCityCatalog({schema:1,cityId:'town',revision:1,
  districts:[{id:'district',nameKey:'district.name',available:true,transform:{x:0,z:0,yaw:0}}],
@@ -51,4 +51,28 @@ test('LOT live game ingress uses the mapped native lot for editors and walk admi
  }
  assert.match(source,/!currentNativeLot\(\)\?\.localRoute\(person\.position,\{x:command\.x,z:command\.z\}\)/);
  assert.match(source,/!currentNativeLot\(\)\?\.localRoute\(actor\.position,nearest\)/);
+});
+
+test('LOT editor admission survives native component edits but denies reused IDs on another root or mapping',()=>{
+ const a=seed(),b=seed(),topology=createLegacyLocalOwnerTopology(),token=captureNativeLotEdit(a,topology);
+ assert.ok(token);assert.ok(matchesNativeLotEdit(token,a,topology));
+ a.world={...a.world,furniture:{...a.world.furniture}};
+ assert.ok(matchesNativeLotEdit(token,a,topology));
+ assert.equal(matchesNativeLotEdit(token,b,topology),false);
+ assert.equal(matchesNativeLotEdit(token,a,createLegacyLocalOwnerTopology()),false);
+ assert.equal(matchesNativeLotEdit(null,a,topology),false);
+ assert.equal(captureNativeLotEdit(a,{...topology,mapping:{...topology.mapping,dwellingId:'foreign'}}),null);
+});
+test('LOT commit and history ingress keep the opened editor owner',()=>{
+ const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ for(const name of ['furniture','build','outdoor']){
+  assert.ok(s.includes(name+'LotEdit=captureNativeLotEdit(game,legacyOwnerTopology)'));
+  assert.ok(s.includes(name+'LotEdit=null'));
+ }
+ assert.match(s,/const currentFurnitureEconomy=[\s\S]{0,250}lotEditCurrent\(furnitureLotEdit\)/);
+ assert.match(s,/const buildEdit=cmd=>\{\s*if\(!buildSession\|\|!lotEditCurrent\(buildLotEdit\)\)/);
+ assert.match(s,/!lotEditCurrent\(buildLotEdit\)[^\n]*\n\s*const result=buildSession\[type\]\(\)/);
+ assert.match(s,/const applyCommittedPool=[^\n]*\n\s*if\(!lotEditCurrent\(outdoorLotEdit\)\)/);
+ assert.match(s,/if\(!outdoorMode\|\|!outdoorPending\?\.ok\)return;\s*if\(!lotEditCurrent\(outdoorLotEdit\)\)/);
+ assert.match(s,/const navigateOutdoorHistory=direction=>\{\s*if\(!outdoorMode\)return;\s*if\(!lotEditCurrent\(outdoorLotEdit\)\)/);
 });
