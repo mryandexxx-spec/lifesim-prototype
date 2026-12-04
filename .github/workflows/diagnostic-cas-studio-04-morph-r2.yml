@@ -1,7 +1,7 @@
-name: CAS Studio 04 R2 — live body and rig WebKit probe
+name: CAS Studio 04 R3 — continuous native idle and body morph
 on:
   push:
-    branches: [diagnostic/cas-studio-04-morph-r2]
+    branches: [diagnostic/cas-studio-04-morph-r3]
 permissions:
   contents: read
 jobs:
