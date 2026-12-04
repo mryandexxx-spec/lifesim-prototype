@@ -141,6 +141,38 @@ replace_once(anchor,anchor+"\n     live=await page.evaluate("+repr(probe)+",{'id
 test.write_text(t)
 print('PREP_OAK_DIAGNOSTIC_READY',flush=True)
 
+
+# R4 broad rig test: exact prior geometry and technique. Build actual native
+# held prep states for each resident via the same seed's real queue and stages.
+seed_script=P('game/tests/a5-world-seed.mjs')
+seed_source=seed_script.read_text()
+seed_anchor='  motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};'
+assert seed_source.count(seed_anchor)==1
+extra="""  const prepTrials=[];
+  for(const [who,yaw] of [[dancer,0],[speaker,90],['alex',180],['mira',270]]){
+   const r=homeKitchen();
+   const table=r.world.furniture.instances.find(i=>i.instanceId==='shop-prep-901');
+   table.yaw=yaw;
+   // Position only at the canonical fixture approach, as the existing seed
+   // does; the queue and transitions remain native and reservation checked.
+   const actor=getActor(r,who);
+   const place=goal=>{check(goal&&residentCollisionFree(r,who,goal),'prep trial approach '+who+' '+yaw);actor.position={...goal};};
+   place(furnitureActionApproach(r.world,'fridge'));
+   check(enqueueAction(r.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}),'prep trial queue '+who);
+   tickHousehold(r,.1);tickHousehold(r,.1);tickHousehold(r,2.7);tickHousehold(r,5);
+   check(actor.action?.prepInstanceId===table.instanceId,'prep trial reserved '+who+' '+JSON.stringify(actor.action));
+   place(furnitureActionApproach(r.world,'prep',table.instanceId));
+   tickHousehold(r,.1);tickHousehold(r,1.1);
+   check(actor.action?.id==='cook'&&actor.action.phase==='using'&&actor.action.cookStage==='preparing','prep trial native stage '+who+' '+JSON.stringify(actor.action));
+   prepTrials.push({id:who,yaw,root:copy(r)});
+  }
+"""
+seed_script.write_text(seed_source.replace(seed_anchor,extra+seed_anchor.replace('finalStages,dancer','finalStages,prepTrials,dancer')))
+# Generate once with the already-qualified Node fixture code.
+import subprocess
+subprocess.run(['node','tests/a5-world-seed.mjs','../seed-r4.json'],cwd='game',check=True)
+seed_script.write_text(seed_source)
+
 # R2: diagnostic CAS-only trial. The native runtime resets wrapper local
 # position before special motion, so no accumulated translation. Do not patch
 # saved actor position, routes, other kitchen kinds or original-rig avatar.
@@ -150,7 +182,7 @@ def patch(old,new):
  global m
  assert m.count(old)==1,(old,m.count(old));m=m.replace(old,new,1)
 patch("const rightError=reach('R',right);", """let trial=null;
-  if(kind==='prep'&&a.wrapper.name.startsWith('Actor ')){
+  if(kind==='prep'&&f.targetId==='shop-prep-901'){
    const app=pc.Application.getApplication(),item=app.root.findByName('F2 purchased / '+f.targetId);
    if(!item)throw Error('prep trial fixture absent');
    const world=item.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
@@ -176,10 +208,11 @@ patch("const rightError=reach('R',right);", """let trial=null;
    // keeping a 2.5% reach margin. Bound it to .30m; if unreachable, report.
    const gaps=d=>before.map((l,i)=>Math.hypot(targets[i].x-l.shoulder.x,targets[i].y-l.shoulder.y,targets[i].z-l.shoulder.z-d)-.96*l.length);
    let shift=0;while(shift<.30-1e-8&&Math.max(...gaps(shift))>0)shift=Math.min(.30,shift+.005);
-   const base=a.wrapper.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
-   a.wrapper.setPosition(base.add(delta));
+   const visual=a.prepVisualRoot||a.wrapper;
+   const base=visual.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
+   visual.setPosition(base.add(delta));
    right=toWorld(targets[0]);left=toWorld(targets[1]);
-   trial={before,targets,tip,shift,reachGaps:gaps(shift),sign,stance:local(a.wrapper.getPosition()),elapsed:f.elapsed};
+   trial={before,targets,tip,shift,reachGaps:gaps(shift),sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy:!!a.prepVisualRoot,rig:a.wrapper.name};
   }
   const rightError=reach('R',right);""")
 patch("root.setPosition(wrist);root.setEulerAngles(kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;", "root.setPosition(wrist);root.setEulerAngles(trial?45:kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;")
@@ -195,8 +228,10 @@ patch("return {prop:root,targetError:rightError,leftError};","""if(trial){
    trial.bladeCorners=[];
    if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])trial.bladeCorners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
    window.__PrepTrial=trial;
+   window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;
   }
   return {prop:root,targetError:rightError,leftError};""")
+patch("createKitchenOverlay(pc,{wrapper:avatar},names)","createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names)")
 motion.write_text(m)
 # Bring food into the qualified, reachable front region. Use exact original
 # overlays; no permanent props or shared runtime changes in this trial.
@@ -220,3 +255,53 @@ anchor="     if furniture_id:\n      actual_visual=await page.evaluate("
 replace_once(anchor,"     samples=[]\n     for _ in range(20):\n      await page.wait_for_timeout(100)\n      sample=await page.evaluate('()=>window.__PrepTrial')\n      if sample:samples.append(sample)\n     (out/'prep-oak-reach-samples.json').write_text(json.dumps(samples,indent=2))\n     await page.screenshot(path=str(out/'prep-oak-trial-active.png'))\n"+anchor)
 test.write_text(t)
 print('PREP_OAK_REACH_TRIAL_READY',flush=True)
+
+# Replace the disposable browser test's kitchen branch with a strict multi-rig
+# witness. Existing fresh(), rows(), error collection and timeout retained.
+t=test.read_text()
+start=t.index("   if scope in ('all','kitchen'):")
+end=t.index("   if scope in ('all','care'):",start)
+r4="""   if scope=='kitchen':
+    cases=json.loads(P('seed-r4.json').read_text())['motions']['prepTrials']
+    results=[]
+    for case in cases:
+     who=case['id'];yaw=case['yaw'];label=who+'-'+str(yaw)
+     print('PREP_R4_START',label,flush=True)
+     ctx,page=await fresh(case['root'])
+     await rows(page,2)
+     fixture='shop-prep-901'
+     await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
+     before=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",fixture)
+     if who not in ('alex','mira'):await page.evaluate("(id)=>__A5World.focusResident(id)",who)
+     else:await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",fixture)
+     # Legacy only evaluates its overlay after an active frame. Start via
+     # native pause control, not a forced pose or direct controller invocation.
+     await page.locator('#pause-btn').tap()
+     await page.wait_for_function("(legacy)=>window.__PrepTrial&&__PrepTrial.legacy===legacy",arg=who in ('alex','mira'),timeout=20000)
+     samples=[]
+     for i in range(24):
+      sample=await page.evaluate("()=>({sequence:window.__PrepTrialSequence,...window.__PrepTrial})")
+      if not samples or sample['sequence']!=samples[-1]['sequence']:samples.append(sample)
+      await page.wait_for_timeout(75)
+     assert samples,label
+     await page.screenshot(path=str(out/('prep-r4-'+label+'.png')))
+     actual=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",fixture)
+     assert actual['modelId']==before['modelId'] and actual['modelMeshes']==1 and not actual['fallbackEnabled'],actual
+     assert all(x['legacy']==(who in ('alex','mira')) and len(x['bladeCorners'])==8 for x in samples),samples
+     max_error=max(max(x['errors']) for x in samples)
+     blade_min=min(p['y'] for x in samples for p in x['bladeCorners'])
+     max_tip=max(x['tipResidual'] for x in samples)
+     min_shift=min(x['shift'] for x in samples);max_shift=max(x['shift'] for x in samples)
+     report={'actor':who,'yaw':yaw,'samples':len(samples),'maxWristResidual':max_error,'maxTipResidual':max_tip,'bladeMin':blade_min,'shiftRange':[min_shift,max_shift],'trialPass':max_error<=.025 and max_tip<=.025 and blade_min>=.94 and max_shift-min_shift<=.015}
+     results.append(report)
+     (out/('prep-r4-'+label+'.json')).write_text(json.dumps({'report':report,'samples':samples},indent=2))
+     print('PREP_R4_RESULT',json.dumps(report),flush=True)
+     await ctx.close()
+    (out/'prep-r4-summary.json').write_text(json.dumps(results,indent=2))
+    assert len(results)==4,results
+    # Deliberately report numeric qualification independently; a diagnostic
+    # successfully measuring a bad rig is not a release PASS.
+    completed.append('kitchen')
+"""
+test.write_text(t[:start]+r4+t[end:])
+print('PREP_R4_MULTIRIG_READY',flush=True)
