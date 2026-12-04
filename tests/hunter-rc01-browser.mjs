@@ -20,6 +20,8 @@ import {biographyFactKeys,BIOGRAPHY_DEFINITIONS} from '../src/life-biography.js'
 import {startPhoneCall} from '../src/phone-calls.js';
 import {hireCareer,separateCareer} from '../src/career-state.js';
 import {enqueueAction} from '../src/action-queue.js';
+import {nextCareerShift} from '../src/career-scheduler.js';
+import {requestCareerDeparture} from '../src/career-work.js';
 const engine=process.argv[2];assert.ok(['chromium','webkit'].includes(engine));
 assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.HUNTER_EXPECTED_SHA);
 const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(seed,false);
@@ -121,7 +123,7 @@ async function arm(p,mode,fault,selector=button){
    const before=snapshot();let writes=0,attempted=false,presentationFaults=0;
    const toast=document.querySelector('#toast'),replace=toast.replaceChildren;
    if(fault==='presentation')toast.replaceChildren=function(...args){
-    if(attempted&&args.some(n=>n?.textContent?.includes('отклик отправлен'))){presentationFaults++;throw Error('RC01 QA presentation exception');}
+    if(attempted&&args.some(n=>(n?.textContent?.includes('отклик отправлен')||n?.textContent?.includes('идёт к выходу')))){presentationFaults++;throw Error('RC01 QA presentation exception');}
     return replace.apply(this,args);
    };
    Storage.prototype.getItem=function(k){if(this===localStorage&&k===selected&&attempted&&fault==='denied')throw Error('QA readback denied');return get.call(this,k);};
@@ -431,7 +433,83 @@ async function denialAndFast(mode){
   results.push(result);console.log('RC01_FAST_PASS',JSON.stringify(result));
  }finally{await fast.c.close();}
 }
-try{
+
+function wkSeed(){
+ const root=loadHousehold(copy(newHousehold('2026-11-16')));setHouseholdAutonomy(root,false);
+ root.careerSystem=hireCareer(root.careerSystem,'alex','editorial',root.minutes);
+ const contract=root.careerSystem.byResident.alex,shift=nextCareerShift(root.calendar,contract,root.minutes);
+ assert.ok(shift);
+ root.minutes=shift.start-10;root.otherSim.minutes=root.minutes;
+ contract.currentShift={id:shift.id,employmentId:shift.employmentId,careerId:shift.careerId,start:shift.start,end:shift.end,hourlyCredits:shift.hourlyCredits,
+  phase:'pending',warn60:false,warn15:false,departedAt:null,readiness:null,workMode:contract.workMode,incident:null};
+ root.paused=false;root.otherSim.paused=false;
+ assert.equal(chooseResidentAction(root,'bed',false,'mira','home-bed-1'),true);
+ assert.ok(enqueueAction(root.actionQueues,'mira',{type:'conversation',targetId:'alex',topicId:'daily'}));
+ assert.ok(enqueueAction(root.actionQueues,'mira',{type:'move',x:root.otherSim.position.x,z:root.otherSim.position.z}));
+ root.paused=true;root.otherSim.paused=true;
+ return pack(root);
+}
+function wkRestore(bytes,mode){
+ if(mode==='v1')return JSON.parse(bytes.stored);
+ const mem=new Map([[key,bytes.source],[bound,bytes.stored]]);
+ const session=openIndependentStorageSession({getItem:k=>mem.get(k)??null,setItem:()=>{throw Error('read only');}},key,bound);
+ assert.equal(session.status,'ready',session.reason);return session.root;
+}
+const wkDomain=r=>({careerSystem:r.careerSystem,actionQueues:r.actionQueues,notificationHistory:r.notificationHistory});
+async function wkPath(mode,surface){
+ const fixture=wkSeed(),{c,p,errors}=await boot(mode,390,844,fixture);
+ const selector='[data-career-departure="'+surface+'"]',warnings=[];
+ p.on('console',m=>{if(m.type()==='warning'&&m.text().includes('Career departure presentation failed after commit'))warnings.push(m.text());});
+ try{
+  const loaded=await state(p),shift=loaded.careerSystem.byResident.alex.currentShift;
+  assert.equal(shift.phase,'pending');assert.equal(loaded.minutes,shift.start-10);
+  assert.equal(savedResidentActor(loaded,'mira').action?.id,'bed');
+  await tap(p,p.locator('#career-phone-toggle'));await tap(p,p.locator('[data-phone-app="work"]'));
+  assert.equal(await p.locator('[data-career-departure]').count(),2);
+  const stale=await p.locator(selector).elementHandle();assert.ok(stale);
+  const rejected=await submit(p,mode,'quota',selector);
+  assert.equal(rejected.writes,1);assert.deepEqual(rejected.after,rejected.before);
+  assert.match(await p.locator('#toast').innerText(),/Недостаточно места/);
+  const staleCheck=await stale.evaluate((el,{key,bound})=>{
+   const set=Storage.prototype.setItem;let writes=0;Storage.prototype.setItem=function(k,v){if(this===localStorage&&(k===key||k===bound))writes++;return set.call(this,k,v);};
+   try{el.click();return writes;}finally{Storage.prototype.setItem=set;}
+  },{key,bound});assert.equal(staleCheck,0);await stale.dispose();
+  const accepted=await submit(p,mode,'presentation',selector);
+  assert.equal(accepted.writes,1);assert.equal(accepted.presentationFaults,1);assert.equal(warnings.length,1);
+  assert.equal((await status(p)).locked,false);
+  const expected=wkRestore(accepted.before,mode);
+  // Native oracle runs on a separate actual save restore; no command planner.
+  assert.deepEqual(wkDomain(expected),wkDomain(accepted.before.live));
+  const result=requestCareerDeparture(expected,'alex',expected.minutes);
+  assert.equal(result.ok,true,result.reason);assert.equal(result.canceledSocial,1);
+  const message='Алекс идёт к выходу · общение отменено (1)';
+  assert.ok(appendNotification(expected,message));
+  assert.deepEqual(wkDomain(accepted.after.live),wkDomain(expected));
+  assert.deepEqual(wkDomain(wkRestore(accepted.after,mode)),wkDomain(expected));
+  assert.deepEqual(savedResidentActor(accepted.after.live,'mira'),savedResidentActor(accepted.before.live,'mira'));
+  assert.equal(savedResidentActor(accepted.after.live,'alex').event,'Идёт к выходу на работу');
+  assert.equal(await p.locator('[data-career-departure]').count(),0);
+  if(mode==='bound')assert.equal(accepted.after.source,accepted.before.source);
+  await p.screenshot({path:dir+'/wk01-'+mode+'-'+surface+'.png'});
+  await reloadExact(p,{source:accepted.after.source,stored:accepted.after.stored});
+  const resumed=await state(p);assert.equal(resumed.careerSystem.byResident.alex.currentShift.phase,'departing');
+  assert.equal(savedResidentActor(resumed,'mira').action?.id,'bed');
+  assert.deepEqual(wkDomain(resumed),wkDomain(expected));
+  await tap(p,p.locator('#pause-btn'));
+  await p.waitForFunction(()=>['waiting','working'].includes(JSON.parse(__LifeSimWorldReadQA.rootBytes()).careerSystem.byResident.alex.currentShift?.phase),null,{timeout:45000});
+  if(!(await state(p)).paused)await tap(p,p.locator('#pause-btn'));
+  const settled=await state(p);assert.ok(settled.minutes>resumed.minutes);
+  assert.notDeepEqual(savedResidentActor(settled,'mira'),savedResidentActor(resumed,'mira'));
+  assert.equal(settled.careerSystem.byResident.alex.currentShift.id,shift.id);
+  assert.deepEqual(errors,[]);
+  const report={label:'wk01-'+mode+'-'+surface,quotaWrites:1,staleWrites:0,successWrites:1,presentationFaults:1,canceled:1,peerPreserved:true,reload:'pass',progression:settled.careerSystem.byResident.alex.currentShift.phase};
+  results.push(report);console.log('WK01_NATIVE_PASS',JSON.stringify(report));
+ }finally{await c.close();}
+}
+if(process.argv[3]==='wk01'){
+ try{await wkPath('v1','hero');await wkPath('bound','secondary');}
+ finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,phase:'wk01',results},null,2));await browser.close();}
+}else try{
  for(const [width,height] of [[390,844],[320,568]])for(const mode of ['v1','bound']){
   const {c,p,errors}=await boot(mode,width,height),label=mode+'-'+width;
   try{
