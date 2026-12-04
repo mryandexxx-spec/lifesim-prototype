@@ -37,7 +37,7 @@ try{
    const before=await state(page);await page.getByRole('button',{name:'История',exact:true}).tap();await page.getByRole('button',{name:'Что известно',exact:true}).tap();
    assert.equal((await state(page)).socialGraph.nextSeq,before.socialGraph.nextSeq);
    await page.getByRole('button',{name:'К персонажу',exact:true}).tap();
-   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:10000});
+   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:10000});await page.waitForTimeout(1500);
    const quick=await geometry(page,'.sx-controls .sx-action',width,height);assert.equal(quick.length,5,'all quick controls visible');
    await page.screenshot({path:out+'/'+width+'-'+actor+'-quick.png'});row.steps.push('real portrait album and five projected controls');
    // Actual scene ray selection after retiring optional UI.

@@ -1,11 +1,11 @@
 name: Social R8 — isolated scene review
 on:
-  pull_request:
-    paths:
-      - 'src/social-ux-*.js'
-      - 'social-ux.css'
-      - 'tests/social-ux-r8*'
-      - '.github/workflows/social-ux-review.yml'
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v4
@@ -50,7 +50,7 @@ jobs:
           node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
       - name: Real game social touch, camera, queue and reload
         env:
-          SOCIAL_EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          SOCIAL_EXPECTED_SHA: ${{ inputs.ref || github.sha }}
         run: |
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/social-http.log 2>&1 &
           node tests/social-ux-r8-browser.mjs ${{ matrix.engine }}

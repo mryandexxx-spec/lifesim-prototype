@@ -24,14 +24,14 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  function setSurface(surface,group=null){state.surface=surface;state.group=group;state.pending=null;clear();render();}
  function close(){if(dialogue)return false;state.surface='none';state.pending=null;spatial.hidden=true;sheet.hidden=true;host.classList.remove('sx-reading');camera?.restore();return true;}
  function open(target){if(blocked()||target===actor())return false;close();state.actor=actor();state.target=target;if(!isValid())return false;setSurface('quick');return true;}
- function request(item){if(blocked()||!sameSocialPair(state,actor(),state.target)||!isValid())return close();if(item.disabled){notify(item.reason||'Сейчас недоступно');return;}state.pending=item;state.surface='confirm';clear();render();}
- function submit(){const item=state.pending;if(!item||!isValid()||blocked())return false;state.pending=null;const ok=dispatch(state.actor,state.target,item.request);if(ok)close();else{notify('Действие сейчас недоступно — проверь участников и предмет');setSurface('quick');}return ok;}
+ function request(item,owner,target){if(blocked()||owner!==state.actor||target!==state.target||!sameSocialPair(state,actor(),target)||!isValid())return false;if(item.disabled){notify(item.reason||'Сейчас недоступно');return;}state.pending={...item,actor:owner,target};state.surface='confirm';clear();render();}
+ function submit(expected){const item=state.pending;if(item!==expected||!item||item.actor!==actor()||item.target!==state.target||!isValid()||blocked())return false;state.pending=null;const ok=dispatch(state.actor,state.target,item.request);if(ok)close();else{notify('Действие сейчас недоступно — проверь участников и предмет');setSurface('quick');}return ok;}
  function nativeAction(a){return {id:a.id,label:a.label,icon:'chat',request:{type:'branch',actionId:a.id},disabled:!a.enabled,reason:a.reason};}
  function topic(id,m){const t=m.topics[id];return {id,label:t.label,icon:'chat',request:{type:'conversation',topicId:id},disabled:id==='sports'&&!m.sportsReady,reason:'Сначала выберите спортивный клуб'};}
  function actions(m){
   const talk={id:'talk',label:'Поговорить',icon:'chat',request:{type:'social',actionId:'talk'}};
   const menu=(id,label,symbol,fn)=>({id,label,icon:symbol,run:fn});
-  if(state.surface==='confirm')return [menu('confirm','В очередь','chat',submit),menu('back','Назад','back',()=>setSurface('quick'))];
+  if(state.surface==='confirm'){const pending=state.pending;return [menu('confirm','В очередь','chat',()=>submit(pending)),menu('back','Назад','back',()=>setSurface('quick'))];}
   if(state.surface==='quick'){
    const suggestion=m.view?.suggestions?.[0];
    const contextual=suggestion?.actionId?m.view.actions.find(a=>a.id===suggestion.actionId&&a.enabled):null;
@@ -60,7 +60,8 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
    const visible=all.length<=5?all:all.slice(start,start+size);
    const key=JSON.stringify([state.surface,state.group,state.page,state.target,visible]);if(key===lastKey)return;lastKey=key;
    controls.replaceChildren();rendered=[];
-   for(const a of visible){const b=button(a.label,()=>a.run?a.run():request(a),'sx-action',a.icon);if(a.disabled){b.classList.add('sx-locked');b.setAttribute('aria-disabled','true');b.title=a.reason||'Недоступно';}if(a.hint)b.title=a.hint;controls.append(b);rendered.push(b);}
+   const owner=state.actor,target=state.target;
+   for(const a of visible){const b=button(a.label,()=>{if(owner!==state.actor||target!==state.target)return;return a.run?a.run():request(a,owner,target);},'sx-action',a.icon);if(a.disabled){b.classList.add('sx-locked');b.setAttribute('aria-disabled','true');b.title=a.reason||'Недоступно';}if(a.hint)b.title=a.hint;controls.append(b);rendered.push(b);}
    if(all.length>5){const b=button('Ещё · '+(state.page+1)+'/'+pages,()=>{state.page=(state.page+1)%pages;lastKey='';render();},'sx-action','more');controls.append(b);rendered.push(b);}
    if(state.surface!=='quick'&&state.surface!=='confirm'){const b=button('Назад',()=>setSurface(state.surface==='topic'?'topics':'quick'),'sx-action','back');controls.append(b);rendered.push(b);}
    message.textContent=state.pending?state.pending.reason||'Подтвердите действие для этой пары':m.blocked?'Личное общение сейчас недоступно':state.surface==='shared'&&!all.length?'Нет подходящих вещей или занятий':'';
@@ -121,7 +122,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
   if(actor()!==state.actor||blocked()){close();return;}
   if(state.surface==='people'||state.surface==='album')return;
   if(now-lastRead>400){lastRead=now;render();}
-  const a=project?.(state.target);const viewport={width:host.clientWidth,height:host.clientHeight,top:82,bottom:Math.max(150,host.clientHeight-(document.querySelector('#dashboard')?.getBoundingClientRect().top??host.clientHeight)+12)};
+  const a=project?.(state.target);const viewport={width:host.clientWidth,height:host.clientHeight,top:140,bottom:Math.max(90,host.clientHeight-(document.querySelector('#dashboard')?.getBoundingClientRect().top??host.clientHeight)+12)};
   const avoid=sceneIds().map(id=>project?.(id)).filter(p=>p?.visible&&p.body).map(p=>p.body);
   let boxes=spatialSocialLayout(a,viewport,rendered.length,avoid);
   // Keep the entire coherent group; if space is unavailable ask for a new view.

@@ -196,6 +196,7 @@ export function classifyIndex(before,after){
 }
 
 const SPECIALTY={
+ 'social-ux-r8':/^(?:src\/social-ux-[^/]+\.js|social-ux\.css|tests\/social-ux-r8[^/]*|\.github\/workflows\/social-ux-review\.yml)$/,
  'ci-lean-game-replay':/^(?:scripts\/ci-lean-fault-replay\.mjs|tests\/ci-lean-route\.test\.js|tests\/ci-lean-browser-smoke\.mjs)$/,
  'care-seam-parity':/^(?:src\/(?:care-context|care-capability|legacy-care-walk|qsk-06-utility-autonomy)\.js|tests\/care-baseline-parity\.test\.js)$/,
  'care-runtime-browser':/^(?:src\/(?:care-context|care-capability|legacy-care-walk|qsk-06-utility-autonomy)\.js|tests\/care-runtime-browser\.mjs)$/,

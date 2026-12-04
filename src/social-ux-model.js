@@ -27,16 +27,21 @@ export function spatialSocialLayout(anchor,{width,height,top=82,bottom=160},coun
   const boxes=offsets.slice(0,count).map(([x,y])=>({x:anchor.x+x-w/2,y:anchor.y+y-h/2,w,h}));
   if(count<=5&&valid(boxes))return boxes;
  }
- // A coherent two-column group near the head, not independently scattered icons.
- for(const columns of [2,1])for(const side of [1,-1]){
-  const rows=Math.ceil(count/columns),span=columns*(w+8)-8;
-  const x=clamp(anchor.x+(side===1?52:-52-span),minX,width-span-10);
-  for(const yy of [anchor.y-rows*(h+6)/2,minY,maxY-(rows-1)*(h+6)]){
-   const y=clamp(yy,minY,maxY-(rows-1)*(h+6));
-   const boxes=Array.from({length:count},(_,i)=>({x:x+(i%columns)*(w+8),y:y+Math.floor(i/columns)*(h+6),w,h}));
-   if(valid(boxes))return boxes;
+ // Try coherent side groups and 3+2 groups above/below the real silhouettes.
+ const candidates=[];
+ for(const columns of [2,3,1])for(const side of [1,-1]){
+  const rows=Math.ceil(count/columns),span=columns*(w+8)-8,total=rows*(h+6)-6;
+  if(span>width-20||total>height-bottom-top)continue;
+  const xs=[anchor.x+(side===1?52:-52-span),anchor.x-span/2];
+  for(const rawX of xs){const x=clamp(rawX,minX,width-span-10);
+   for(let y=minY;y+total<=height-bottom;y+=8){
+    const boxes=Array.from({length:count},(_,i)=>({x:x+(i%columns)*(w+8),y:y+Math.floor(i/columns)*(h+6),w,h}));
+    if(valid(boxes)){const centre={x:x+span/2,y:y+total/2};candidates.push({boxes,score:Math.hypot(centre.x-anchor.x,centre.y-anchor.y)+columns*3});}
+   }
   }
  }
+ candidates.sort((a,b)=>a.score-b.score);
+ if(candidates.length)return candidates[0].boxes;
  return [];
 }
 export function sameSocialPair(state,actorId,targetId){return state.actor===actorId&&state.target===targetId&&actorId!==targetId;}
