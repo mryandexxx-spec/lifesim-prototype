@@ -30,7 +30,11 @@ with tempfile.TemporaryDirectory() as td:
         for outfit in outfits:
             inputs.update([f'i2/{outfit}-opaque.glb',f'i2/{outfit}-coverage.json'])
         sources={n for n in manifest if '/' not in n and n.endswith('.mjs')}
-        for n in sorted(inputs|sources):
+        donors={n for n in manifest if n.startswith('models/') and (n.endswith('-base.glb') or n.endswith('-hat.glb') or n.startswith('models/facial-') and n.endswith('.glb'))}
+        assert donors,'donor catalog'
+        (dest/'donor-catalog.json').write_text(json.dumps(sorted(donors)))
+        print('FACE_R5_DONORS',sorted(donors),flush=True)
+        for n in sorted(inputs|sources|donors):
             assert n in manifest,n
             b=z.read(n);m=manifest[n]
             assert len(b)==m['bytes'] and hashlib.sha256(b).hexdigest()==m['sha256'],n
