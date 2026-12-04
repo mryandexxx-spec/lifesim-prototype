@@ -72,9 +72,20 @@ function fixture(n,minutes){
   for(const id of ids){
     const actor=root.population.residentsById[id].actor;
     assert.equal(actor.minutes,minutes,'fixture resident clock');
-    restoreMind(actor.mind,actor);
+    // Preserve all other personal fields (including recall and derived mood).
+    // Only the fresh synthetic wish is invalid when the clock precedes 08:00.
+    if(actor.mind.wish.since>minutes||actor.mind.wish.until<=minutes){
+      const shadow=copy(actor);
+      restoreMind(actor.mind,shadow);
+      actor.mind.wish=shadow.mind.wish;
+    }
     assert.ok(actor.mind.wish.since<=minutes&&actor.mind.wish.until>minutes,'fixture wish must be valid at scene time');
   }
+  // Serialize only after the actual canonical loader has recomputed dependent
+  // fields. Verify its fixed point before invoking the unchanged strict gate.
+  root=loadHousehold(copy(root));
+  const canonical=loadHousehold(copy(root));
+  assert.deepEqual(copy(canonical),copy(root),'synthetic fixture must round-trip exactly');
   const raw=JSON.stringify(root),prepared=prepareIndependentCheckpointMigration(raw);
   assert.ok(prepared.ok,`${n} residents at ${minutes}: ${prepared.reason}`);
   assert.deepEqual(residentIdsForSimulation(prepared.root),['alex','mira',...ids]);
