@@ -22,6 +22,49 @@ def parse(raw):
     magic,ver,total,n,t=struct.unpack_from('<4sIIII',raw)
     assert magic==b'glTF' and ver==2 and total==len(raw) and t==0x4e4f534a
     return json.loads(raw[20:20+n])
+
+def compact_exact(raw):
+    # Source is untextured, nonanimated and uses only float POSITION/NORMAL.
+    # Preserve every indexed corner byte for byte; share identical vertices.
+    doc=parse(raw);n=struct.unpack_from('<I',raw,12)[0];data=raw[28+n:]
+    assert len(doc['buffers'])==1 and not doc.get('images') and not doc.get('animations')
+    oldviews=doc['bufferViews'];newviews=[];out=bytearray();used=set();before=after=0
+    def read(idx,ctype,kind,width):
+        a=doc['accessors'][idx];v=oldviews[a['bufferView']]
+        assert idx not in used and a['componentType']==ctype and a['type']==kind and not a.get('sparse') and not a.get('normalized') and v.get('byteStride',width)==width
+        used.add(idx);off=v.get('byteOffset',0)+a.get('byteOffset',0)
+        return [data[off+i*width:off+(i+1)*width] for i in range(a['count'])]
+    def write(idx,items,target):
+        a=doc['accessors'][idx];payload=b''.join(items)
+        out.extend(b'\0'*(-len(out)%4))
+        a['bufferView']=len(newviews);a['byteOffset']=0;a['count']=len(items)
+        newviews.append({'buffer':0,'byteOffset':len(out),'byteLength':len(payload),'target':target})
+        out.extend(payload)
+    for m in doc['meshes']:
+        for p in m['primitives']:
+            assert set(p['attributes'])=={'POSITION','NORMAL'} and p.get('mode',4)==4
+            pi=p['attributes']['POSITION'];ni=p['attributes']['NORMAL'];ii=p['indices']
+            pos=read(pi,5126,'VEC3',12);norm=read(ni,5126,'VEC3',12);indices=[struct.unpack('<H',x)[0] for x in read(ii,5123,'SCALAR',2)]
+            assert len(pos)==len(norm) and set(indices)==set(range(len(pos)))
+            original=[(pos[i],norm[i]) for i in indices]
+            unique=[];lookup={};mapped=[]
+            for key in original:
+                if key not in lookup:lookup[key]=len(unique);unique.append(key)
+                mapped.append(lookup[key])
+            assert len(unique)<=65535 and [unique[i] for i in mapped]==original
+            before+=len(pos);after+=len(unique)
+            write(pi,[k[0] for k in unique],34962);write(ni,[k[1] for k in unique],34962)
+            write(ii,[struct.pack('<H',i) for i in mapped],34963)
+            a=doc['accessors'][ii]
+            if 'min'in a:a['min']=[min(mapped)]
+            if 'max'in a:a['max']=[max(mapped)]
+    assert used==set(range(len(doc['accessors'])))
+    out.extend(b'\0'*(-len(out)%4));doc['bufferViews']=newviews;doc['buffers'][0]['byteLength']=len(out)
+    js=json.dumps(doc,separators=(',',':'),ensure_ascii=True).encode();js+=b' '*(-len(js)%4)
+    packed=struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(out),len(js),0x4e4f534a)+js+struct.pack('<II',len(out),0x004e4942)+out
+    assert len(packed)<len(raw)
+    return packed,{'originalBytes':len(raw),'verticesBefore':before,'verticesAfter':after,'exactIndexedCorners':True}
+
 def tris(j):
     return sum(j['accessors'][p['indices']]['count']//3 if 'indices'in p else j['accessors'][p['attributes']['POSITION']]['count']//3 for m in j['meshes'] for p in m['primitives'])
 def meshes():return [o for o in bpy.context.scene.objects if o.type=='MESH']
@@ -89,7 +132,10 @@ for name,id,nbytes,ntris,scale in SPECS:
     o.data.transform(o.matrix_world);o.matrix_world=Matrix.Identity(4);bpy.context.view_layer.update()
     out=OUT/('prep-grain-'+name+'-A1.glb')
     bpy.ops.export_scene.gltf(filepath=str(out),export_format='GLB',use_selection=True,export_image_format='AUTO',export_normals=True)
-    b=out.read_bytes();doc=parse(b)
+    b=out.read_bytes();compaction=None
+    if name=='rice':
+        b,compaction=compact_exact(b);out.write_bytes(b)
+    doc=parse(b)
     assert tris(doc)==ntris and len(doc['meshes'])==1 and len(doc['materials'])<=4 and not doc.get('images')
     assert not set(doc.get('extensionsRequired',[]))&{'KHR_mesh_quantization','KHR_draco_mesh_compression','EXT_meshopt_compression'}
     remove([o]);os=load(out);assert len(os)==1
@@ -107,6 +153,7 @@ for name,id,nbytes,ntris,scale in SPECS:
     move(os,(-.17,-.16,height));world=bounds(points(os));gBoard=gap(world,boardBounds);gBowl=gap(world,bowlBounds)
     checks={'budget':len(b)<=160*1024 and ntris<=2500,'bounds':bb[1][0]-bb[0][0]<=.24 and bb[1][1]-bb[0][1]<=.12 and bb[1][2]-bb[0][2]<=.19 and abs(bb[0][2])<=.001,'support':.940<=height<=.950 and max(qgap)<=.003,'board':gBoard>=.12,'bowl':gBowl>=.10,'frontClear':world[1][1]<=-.07}
     rec={'name':name,'source':{'id':id,'url':url,'page':a['url'],'license':a['license']['slug'],'sha256':sha(raw),'bytes':len(raw),'triangles':ntris},'sha256':sha(b),'bytes':len(b),'triangles':tris(doc),'materials':len(doc['materials']),'boundsBlender':bb,'centerGame':[-.17,height,.16],'supportSamples':len(samples),'quadrantMinGaps':qgap,'boardGap':gBoard,'bowlGap':gBowl,'checks':checks,'status':'GEOMETRY_CANDIDATE_PASS' if all(checks.values()) else 'GEOMETRY_HOLD'}
+    if compaction:rec['compaction']=compaction
     cam.location=(.76,1.25,1.85);cam.rotation_euler=(Vector((0,0,.99))-cam.location).to_track_quat('-Z','Y').to_euler()
     render=OUT/(name+'.png');sc.render.filepath=str(render);bpy.ops.render.render(write_still=True)
     rec['render']={'sha256':sha(render.read_bytes()),'bytes':render.stat().st_size}
