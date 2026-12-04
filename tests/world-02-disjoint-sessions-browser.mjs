@@ -27,13 +27,28 @@ try{
    async function tap(selector){const l=p.locator(selector);await l.waitFor({state:'visible'});const n=await p.evaluate(()=>window.__sessionTouches);await l.tap();assert.ok(await p.evaluate(n=>window.__sessionTouches>n,n));}
    await p.goto('http://127.0.0.1:8765/?world-read=qa&furniture=qa&garden-start-paused=1',{waitUntil:'domcontentloaded'});
    await p.locator('#loading').waitFor({state:'hidden',timeout:110000});await verify();
-   if(!await p.locator('#save-btn').isVisible())await tap('#view-toggle');
-   await p.evaluate(k=>{const original=Storage.prototype.setItem;let writes=0;Storage.prototype.setItem=function(key,value){if(key===k)writes++;return original.call(this,key,value);};window.__sessionWrites=()=>{Storage.prototype.setItem=original;return writes;};},bound);
-   await tap('#save-btn');assert.ok(await p.evaluate(()=>window.__sessionWrites())>=1);
-   const values=await p.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
-   assert.equal(values[0],source);const reopened=openIndependentStorageSession(storage(source,key,bound,values[1]),key,bound);assert.equal(reopened.status,'ready',reopened.reason);
+   const bytes=()=>p.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
+   const before=await bytes(),initial=(await observe()).q.selected;
+   const target=initial==='alex'?'mira':'alex';
+   async function countWrites(){
+    await p.evaluate(k=>{const original=Storage.prototype.setItem;let writes=0;Storage.prototype.setItem=function(key,value){if(key===k)writes++;return original.call(this,key,value);};window.__sessionWrites=()=>{Storage.prototype.setItem=original;return writes;};},bound);
+   }
+   await countWrites();await tap('#pick-'+target);
+   assert.equal((await observe()).q.selected,target,'trusted resident change creates a dirty checkpoint');
+   assert.equal(await p.evaluate(()=>window.__sessionWrites()),1,'one actual bound write after owner selection');
+   const values=await bytes();assert.equal(values[0],source);assert.notEqual(values[1],before[1]);
+   const reopened=openIndependentStorageSession(storage(source,key,bound,values[1]),key,bound);assert.equal(reopened.status,'ready',reopened.reason);
+   assert.equal(reopened.root.selectedSim,target);
    assert.deepEqual(reopened.root.additionalSocial,expected.social);assert.deepEqual(reopened.root.phoneCalls,expected.phone);
+   // Manual save of an identical checkpoint must succeed without another
+   // physical write (commitIndependentCheckpoint skips equal bytes).
+   if(!await p.locator('#save-btn').isVisible())await tap('#view-toggle');
+   await countWrites();await tap('#save-btn');
+   assert.equal(await p.evaluate(()=>window.__sessionWrites()),0,'identical confirmed checkpoint is a no-op');
+   assert.match(await p.locator('#toast').innerText(),/Игра сохранена/);
+   assert.deepEqual(await bytes(),values);await verify();
    await p.reload({waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});await verify();
+   assert.equal((await observe()).q.selected,target,'selected owner persisted through actual reload');
    console.log('WORLD_DISJOINT_RELOAD_PASS',order);
   }finally{await c.close();}
  }
