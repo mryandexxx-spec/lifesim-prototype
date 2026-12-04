@@ -431,7 +431,17 @@ for(const mode of ['v1','bound'])for(const count of [2,4])test('WK01 native depa
  if(freeGate){assert.ok(freeToken);ok(freeGate.take(freeToken));}
  assert.deepEqual(root,expected);
  const restored=f.s?openIndependentStorageSession(st,'v1','bound').root:loadHousehold(JSON.parse(st.map.get('v1')));
- assert.ok(restored);assert.deepEqual(restored.careerSystem,expected.careerSystem);assert.deepEqual(restored.actionQueues,q);
+ assert.ok(restored);
+ // V1 fixture deliberately hires with the legacy catalog schedule. The native
+ // loader adds the next-Monday epoch once, without changing the saved shift.
+ // Keep the exact pre-load byte/state oracle as well as an explicit load oracle.
+ const expectedCareer=copy(expected.careerSystem);
+ if(!f.s){
+  assert.deepEqual(JSON.parse(st.map.get('v1')),expected);
+  assert.equal(expectedCareer.byResident[owner].shiftSchedule,undefined);
+  expectedCareer.byResident[owner].shiftSchedule={schema:1,effectiveDayIndex:7,levels:[{dayIndex:7,rank:0}]};
+ }
+ assert.deepEqual(restored.careerSystem,expectedCareer);assert.deepEqual(restored.actionQueues,q);
  assert.deepEqual(restored.notificationHistory,h);
  st.arm('none');assert.equal(wkCall(f,feedback.keys).ok,false);assert.equal(st.writes(),0);
 });
