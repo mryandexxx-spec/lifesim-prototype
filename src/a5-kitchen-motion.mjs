@@ -197,6 +197,19 @@ export function createKitchenOverlay(pc,a,names){
    trial.bladeCorners=[];
    if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])trial.bladeCorners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
    reportPrep(trial);
+   // Read the live scene after rendering/pausing, not the last IK receipt.
+   const fixture=prepFixture;
+   window.__PrepLiveContact=()=>{
+    if(!root.enabled||!fixture?.parent||!fixture.enabled)return null;
+    const inverse=new pc.Mat4().copy(fixture.getWorldTransform()).invert();
+    const local=p=>{const v=inverse.transformPoint(p);return [v.x,v.y,v.z];};
+    const distance=(p,q)=>Math.hypot(p[0]-q.x,p[1]-q.y,p[2]-q.z);
+    const wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
+    const tip=local(root.getWorldTransform().transformPoint(new pc.Vec3(0,-.0605,.20)));
+    const corners=[];
+    if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])corners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
+    return {targetId:f.targetId,wrists,tip,wristError:Math.max(...wrists.map((p,i)=>distance(p,trial.targets[i]))),tipError:distance(tip,trial.tip),gripDistance:root.getPosition().distance(names.get('wrist.R').getPosition()),bladeMin:Math.min(...corners.map(p=>p[1]))};
+   };
   }
   return {prop:root,targetError:rightError,leftError};
  }
@@ -211,7 +224,30 @@ export function createNativeKitchenMotion(pc,model,avatar){
   names.set(key+'.'+suffix,model.findByName('mixamorig:'+side+part));
  names.set('head',model.findByName('mixamorig:Head'));names.set('root',model.findByName('mixamorig:Hips'));
  if([...names.values()].some(b=>!b))return {ready:false,setFrame(){},apply(){}};
- const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false;
- return {ready:true,setFrame(s,freeze=false){frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;if(!frame)overlay.clear();},
- apply(){if(frame&&!paused)overlay.apply(frame);},destroy(){overlay.destroy();}};
+ const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false,held=null;
+ const joints=[model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side)))].filter(Boolean);
+ const isOak=s=>s?.kind==='prep'&&s.frame?.sku==='prep.oak';
+ function capture(prop){
+  return {targetId:frame.frame.targetId,position:model.getLocalPosition().clone(),
+   rotations:joints.map(b=>b.getLocalRotation().clone()),prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone()};
+ }
+ function restore(){
+  // Native adapters write their base pose even on pause. Reapply the last
+  // solved visual pose in local space, with no simulation or IK time advance.
+  model.setLocalPosition(held.position);
+  joints.forEach((b,i)=>b.setLocalRotation(held.rotations[i]));
+  held.prop.setLocalPosition(held.propPosition);held.prop.setLocalRotation(held.propRotation);held.prop.enabled=true;
+ }
+ return {ready:true,setFrame(s,freeze=false){
+  frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;
+  if(!isOak(frame)||held?.targetId!==frame.frame.targetId)held=null;
+  if(!frame)overlay.clear();
+ },
+ apply(){
+  if(!frame)return;
+  if(!isOak(frame)){if(!paused)overlay.apply(frame);return;}
+  if(paused&&held){restore();return;}
+  const result=overlay.apply(frame);
+  held=result?.prop?.enabled?capture(result.prop):null;
+ },destroy(){held=null;overlay.destroy();}};
 }
