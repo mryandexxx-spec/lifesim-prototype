@@ -194,7 +194,15 @@ function flags(rows,ref){
  }
  return found;
 }
-const expressionCases=[{}, {blink:1},{jawopen:.6},{blink:1,jawopen:.6}];
+
+const expressionCases=[{}, {blink:.5},{blink:1},{jawopen:.3},{jawopen:.6},{blink:.5,jawopen:.3},{blink:1,jawopen:.6}];
+// Fixed hierarchy, chosen from R2 isolated-axis evidence, not fitted to R3.
+// Each smaller contract freezes unsupported coordinates at their old value.
+const candidates=[
+ {id:'four',ranges:[[-1,1],[-.7,.6],[-.2,1],[-1,0],[-.65,-.65]]},
+ {id:'three',ranges:[[-1,1],[-.5,.6],[0,1],[0,0],[-.65,-.65]]},
+ {id:'two',ranges:[[-1,1],[-.5,.6],[0,0],[0,0],[-.65,-.65]]}
+];
 export async function run(sex,outfit){
  setup();
  const [body,lattice,garment,coverage,rig,meta,motion]=await Promise.all([glb('/i2/'+sex+'-d1.glb'),glb('/i2/'+sex+'-c.glb'),glb('/i2/'+outfit+'-opaque.glb'),json('/i2/'+outfit+'-coverage.json'),json('/i2/rig.json'),json('/runtime/'+sex+'-g2-motion.json'),get('/runtime/'+sex+'-g2-motion.bin')]);
@@ -212,47 +220,50 @@ export async function run(sex,outfit){
   const frames=()=>[0,65].map(yaw=>{const r=yaw*Math.PI/180;camera.setPosition(target.x+Math.sin(r)*distance,target.y,target.z+Math.cos(r)*distance);camera.lookAt(target);const blank=capture(),p=shot(a);check(compare(blank,p).differentPixelRatio>.01,'visible face');return p});
   const baseline=frames(),ref=faceGeometry(g,original),refs=expressionCases.map(e=>faceGeometry(g,original,e)),baseFlags=refs.map(x=>flags(x,ref));
   const baselineExpr=refs.map(x=>flags(x,ref).size);
-  // Fixed candidate, no blind-set tuning. Cheek maximum art cap; negative
-  // nose excludes the R1 collapsing extreme. Remaining endpoints authored.
-  const ranges=[[-1,1],[-1,.6],[-.35,1],[-1,1],[-1,1]];
-  const fromUnit=u=>u.map((v,i)=>v<0?original[i]+(-v)*(ranges[i][0]-original[i]):original[i]+v*(ranges[i][1]-original[i]));
-  const corners=Array.from({length:32},(_,n)=>ranges.map((r,i)=>r[(n>>i)&1]));
-  const singles=ranges.flatMap((r,i)=>r.map(v=>original.map((x,j)=>i===j?v:x)));
-  const held=Array.from({length:16},(_,n)=>fromUnit(Array.from({length:5},(_,i)=>((((n+1)*(i*4+7)+i*13)%31)/15)-1)));
-  const samples=[];
-  for(const [set,points] of [['single',singles],['corner',corners],['held',held]]){
-   for(const values of points){
-    const custom=faceGeometry(g,values);
-    const results=expressionCases.map((e,i)=>{
-     const geo=faceGeometry(g,values,e),all=flags(geo,ref),introduced=[...all].filter(k=>!baseFlags[i].has(k));
-     // Compare expression-induced deformation against the same expression on
-     // the unchanged identity, not against an unanimated legacy face.
-     const exprOnly=flags(geo,custom),legacyExpr=flags(refs[i],ref);
-     return {expression:i,flags:all.size,newFlags:introduced.length,newExpressionFlags:[...exprOnly].filter(k=>!legacyExpr.has(k)).length,examples:introduced.slice(0,8)};
-    });
-    samples.push({set,values,results});
-   }
-  }
-  // Real images of all bounded endpoints, both combined extremes, and
-  // blink/jaw coexistence on representative original and mixed identity.
+
+  const reports=[],visual=[];
   const sheet=document.createElement('canvas');sheet.width=1440;sheet.height=48+9*344;
-  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / '+outfit+' — original | negative | positive',12,26);
-  const pairs=axesNames.map((name,i)=>({name,values:[singles[2*i],singles[2*i+1]],expression:{}}));
-  pairs.push({name:'combined',values:[corners[0],corners[31]],expression:{}});
-  for(const [i,name] of [[1,'blink'],[2,'jawopen'],[3,'blink + jawopen']])pairs.push({name,values:[original,fromUnit([-.6,.5,-.5,.5,.5])],expression:expressionCases[i]});
-  const visual=[];
-  for(const [row,pair] of pairs.entries()){
-   const y=48+row*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(pair.name,12,y+18);
-   baseline.forEach((p,j)=>frameTo(ctx,p,j*240,y+24,240,320));
-   for(const [i,values] of pair.values.entries()){
-    setFace(a,bodyAxes,values,pair.expression);
-    const images=frames();images.forEach((p,j)=>frameTo(ctx,p,(i+1)*480+j*240,y+24,240,320));
-    visual.push({name:pair.name,side:i,values,pixels:images.map((p,j)=>compare(p,baseline[j]))});
+  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / '+outfit+' — original | candidate low | candidate high',12,26);
+  for(const [ci,candidate] of candidates.entries()){
+   const {id,ranges}=candidate,active=ranges.map((r,i)=>i).filter(i=>ranges[i][0]!==ranges[i][1]);
+   const fromUnit=u=>original.map((v,i)=>{const j=active.indexOf(i);return j<0?v:u[j]<0?v+(-u[j])*(ranges[i][0]-v):v+u[j]*(ranges[i][1]-v)});
+   const corners=Array.from({length:2**active.length},(_,n)=>original.map((v,i)=>active.includes(i)?ranges[i][(n>>active.indexOf(i))&1]:v));
+   const singles=active.flatMap(i=>ranges[i].map(v=>original.map((x,j)=>i===j?v:x)));
+   const middles=Array.from({length:2**active.length},(_,n)=>fromUnit(active.map((_,j)=>((n>>j)&1) ? .5 : -.5)));
+   // A separate frozen low-discrepancy interior set, not the R2 sample.
+   const held=Array.from({length:16},(_,n)=>fromUnit(active.map((_,i)=>2*((((n+1)*[.618033988749895,.414213562373095,.732050807568877,.23606797749979][i]+.137*(i+1))%1))-1)));
+   const samples=[];
+   for(const [set,points] of [['single',singles],['corner',corners],['mid',middles],['held',held]]){
+    for(const values of points){
+     const custom=faceGeometry(g,values);
+     const results=expressionCases.map((e,i)=>{
+      const geo=faceGeometry(g,values,e),all=flags(geo,ref),introduced=[...all].filter(k=>!baseFlags[i].has(k));
+      const exprOnly=flags(geo,custom),legacyExpr=baseFlags[i];
+      return {expression:i,newFlags:introduced.length,newExpressionFlags:[...exprOnly].filter(k=>!legacyExpr.has(k)).length,examples:introduced.slice(0,6)};
+     });
+     samples.push({set,values,results});
+    }
+   }
+   const groups=['single','corner','mid','held'].map(set=>{
+    const rows=samples.filter(x=>x.set===set),failed=rows.filter(x=>x.results.some(r=>r.newFlags||r.newExpressionFlags));
+    return {set,cases:rows.length,failed:failed.length,maxNew:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newFlags))),maxNewExpression:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newExpressionFlags))),examples:failed.slice(0,3)};
+   });
+   reports.push({id,ranges,active,groups,samples,qualified:groups.every(g=>!g.failed)});
+   const pairs=[{name:'combined',values:[corners[0],corners.at(-1)],expression:{}},{name:'blink',values:[corners[0],corners.at(-1)],expression:{blink:1}},{name:'jaw',values:[corners[0],corners.at(-1)],expression:{jawopen:.6}}];
+   for(const [ri,pair] of pairs.entries()){
+    const y=48+(ci*3+ri)*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(id+' / '+pair.name,12,y+18);
+    setFace(a,bodyAxes,original,pair.expression);
+    const baselineExprFrames=frames();baselineExprFrames.forEach((p,j)=>frameTo(ctx,p,j*240,y+24,240,320));
+    for(const [i,values] of pair.values.entries()){
+     setFace(a,bodyAxes,values,pair.expression);
+     const images=frames();images.forEach((p,j)=>frameTo(ctx,p,(i+1)*480+j*240,y+24,240,320));
+     visual.push({id,name:pair.name,side:i,values,pixels:images.map((p,j)=>compare(p,baselineExprFrames[j]))});
+    }
    }
   }
   setFace(a,bodyAxes,original);const restored=frames().map((p,i)=>compare(p,baseline[i]));
   check(restored.every(r=>r.differentPixelRatio===0),'exact visual rollback');
   check(a.meshes.every((m,i)=>m.skinInstance===a.skins[i]&&m.skinInstance.bones.every((b,j)=>b===a.bones[j])),'same rig and meshes');
-  return {report:{sex,outfit,ranges,baselineExpr,restored,samples,visual,scope:'bounded face range with baseline-relative triangle flags; contact and accessories not certified'},png:sheet.toDataURL('image/png').split(',')[1]};
+  return {report:{sex,outfit,baselineExpr,restored,candidates:reports,visual,scope:'fixed reduced identity contracts, matched expression stress; not contact or accessory admission'},png:sheet.toDataURL('image/png').split(',')[1]};
  }finally{dispose(a)}
 }
