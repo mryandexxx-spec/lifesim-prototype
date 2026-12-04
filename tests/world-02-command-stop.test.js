@@ -92,3 +92,13 @@ test('actual bound ordinary stop has one durable write, exact owner delta, retry
   assert.deepEqual(copy(reopened.root),expected);assert.equal(map.get('source'),f.source);
  }
 });
+
+import {readFileSync} from 'node:fs';
+test('native ordinary stop ingress uses both scoped gates and one confirmed persistence operation',()=>{
+ const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.ok(s.includes("executeOrdinaryStop(queueStopGate,stopToken,'queue')"));
+ assert.ok(s.includes("executeOrdinaryStop(profileStopGate,stopToken,'profile')"));
+ assert.match(s,/independentStorageSession\.stopOrdinaryPersonalAction\(game,id,action\)/);
+ assert.match(s,/result=writeGameCandidate\(candidate\.next\);\s*if\(result.ok&&!applyOrdinaryPersonalStop\(game,id,action\)\)/);
+ assert.match(s,/function clearStopGates\(\)\{queueStopGate\.clear\(\);profileStopGate\.clear\(\);\}/);
+});

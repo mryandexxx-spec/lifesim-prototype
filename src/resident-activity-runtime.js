@@ -160,6 +160,7 @@ export function cancelAdditionalResidentAction(root,id){
 // COMMAND / STOP: narrow ordinary personal stop. Shared sessions, water,
 // paid/structured activities and their receipts need their own contracts.
 const ordinaryStopIds=new Set([...ADDITIONAL_OBJECT_ACTIONS,'move','bench']);
+export const ordinaryPersonalStopKind=action=>Boolean(action&&ordinaryStopIds.has(action.id));
 function ordinaryStopOwner(root,id,expectedAction){
  if(!root||!expectedAction||!activeResidenceIds(root).includes(id)||
    residentUnavailableForHome(root,id)||dialogueNeedsDecision(root))return null;
