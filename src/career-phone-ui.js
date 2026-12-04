@@ -40,7 +40,7 @@ import {resolveWorkLifeConflict} from './career-worklife-conflict.js';
 import {MEMORY_TEXT} from './psychology.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {residentDisplayName} from './resident-hud.js';
-import {RECRUITMENT_CAREERS,INTERVIEW_QUESTIONS_BY_CAREER,CAREER_SKILL_LABELS,submitCareerApplication,
+import {RECRUITMENT_CAREERS,INTERVIEW_QUESTIONS_BY_CAREER,CAREER_SKILL_LABELS,
   startCareerInterview,answerCareerInterview,markRecruitmentRead,
   finishRecruitmentApplication,interviewScore,recruitmentRetry,interviewDialogueQuestion} from './career-recruitment.js';
 
@@ -57,6 +57,7 @@ function action(label,callback,kind=''){
 }
 export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,setCareerSystem,
   save,notify,onFundsChanged=()=>{},onOpenChange=()=>{},onIncidentChanged=()=>{},
+  onSubmitCareerApplication=()=>({ok:false,reason:'application-unavailable'}),
    onBuyReadyMeal=()=>({ok:false,reason:'unavailable'}),
   onBuyPantryDelivery=()=>({ok:false,reason:'unavailable'}),
   onBuyHomeDelivery=()=>({ok:false,reason:'unavailable'}),
@@ -969,13 +970,26 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     }
     body.append(element('p','career-phone-notice',
       'Сначала отправь отклик. Работодатель ответит через несколько игровых часов.'));
-    body.append(action('Отправить отклик',()=>{
-      const live=personRoot();if(!live)return;
-      const result=submitCareerApplication(live,who,chosen);
-      if(!result.ok){notify(result.reason);render();return;}
-      save(true);notify(NAMES[who]+': отклик отправлен · '+offer.title);
+    const owner=who,careerId=offer.id;
+    let consumed=false;
+    const submit=action('Отправить отклик',()=>{
+      if(consumed||!submit.isConnected||!body.contains(submit)||!opened()||overlay.inert||
+        !canOpen()||getRoot()!==root||activeRoot!==root||getSelectedResident(root)!==owner||
+        who!==owner||!residentIdsForSimulation(root).includes(owner)||app!=='work'||
+        section!=='vacancies'||view!=='details'||chosen!==careerId)return;
+      consumed=true;
+      const result=onSubmitCareerApplication(root,owner,careerId);
+      if(!result.ok){
+        const reason=result.reason;
+        const native=typeof reason==='string'&&/^(Недоступная вакансия|У персонажа уже есть работа|Сначала завершите текущий отклик|После увольнения повторный отклик через |Повторный отклик доступен через |Лимит заявок)/.test(reason);
+        const message=native?reason:reason==='quota'?'Недостаточно места для сохранения':
+          reason==='uncertain-write'?'Результат сохранения не подтверждён. Перезагрузите игру.':
+          'Не удалось сохранить отклик. Повторите попытку, когда сохранение доступно.';
+        notify(message,{record:false});render();return;
+      }
       section='applications';view='list';render();
-    },'career-phone-primary'));
+    },'career-phone-primary');
+    submit.dataset.careerSubmit=careerId;body.append(submit);
   }
   function renderMap(root){
     top('🗺 '+NAMES[who]+' · вся карьерная лестница');
@@ -1374,11 +1388,18 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     const header=element('section','career-phone-card');
     header.append(element('strong',null,'Журнал семьи · '+count+' новых'),
       element('small',null,'Последние 100 уведомлений · игровое время'));
+    // A detached journal control must not target an ID reused by a later
+    // canonical history rollover (including a committed career notice).
+    const owner=who;
+    const current=(button,entry=null,id=null)=>button.isConnected&&body.contains(button)&&
+      opened()&&!overlay.inert&&canOpen()&&app==='notifications'&&activeRoot===root&&
+      getRoot()===root&&who===owner&&getSelectedResident(root)===owner&&
+      root.notificationHistory===history&&(!entry||entry.id===id&&history.entries.includes(entry));
     const mark=id=>{
       if(markNotificationsRead(history,id))save(true);
       render({preserveScroll:true});
     };
-    const all=action('Прочитать все',()=>mark(null));
+    const all=action('Прочитать все',()=>{if(current(all))mark(null);});
     all.disabled=count===0;header.append(all);body.append(header);
     const labels={general:'Игра',work:'Работа',calendar:'Календарь',finance:'Финансы',delivery:'Доставка'};
     for(const entry of (history?.entries??[]).slice().reverse()){
@@ -1387,13 +1408,19 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       card.append(element('small',null,labels[entry.category]+' · '+date.iso+
         ' · '+date.time+(entry.read?'':' · Новое')),
         element('p','pf-notice-message',entry.message+(entry.repeat>1?' (×'+entry.repeat+')':'')));
-      if(!entry.read)card.append(action('Отметить прочитанным',()=>mark(entry.id)));
+      const entryId=entry.id;
+      if(!entry.read){
+        const read=action('Отметить прочитанным',()=>{if(current(read,entry,entryId))mark(entryId);});
+        card.append(read);
+      }
       if(notificationIncidentCurrent(entry,pendingWorkIncident(root,entry.incidentResidentId))){
-        card.append(action('Решить',()=>{
-          if(notificationIncidentCurrent(entry,pendingWorkIncident(getRoot(),entry.incidentResidentId))){
-            if(openIncident(entry.incidentResidentId)&&markNotificationsRead(history,entry.id))save(true);
+        const resolve=action('Решить',()=>{
+          if(!current(resolve,entry,entryId))return;
+          if(notificationIncidentCurrent(entry,pendingWorkIncident(root,entry.incidentResidentId))){
+            if(openIncident(entry.incidentResidentId)&&markNotificationsRead(history,entryId))save(true);
           }else render({preserveScroll:true});
-        },'career-phone-primary'));
+        },'career-phone-primary');
+        card.append(resolve);
       }
       body.append(card);
     }
