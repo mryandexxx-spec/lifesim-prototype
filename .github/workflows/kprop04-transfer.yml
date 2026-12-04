@@ -1,0 +1,75 @@
+name: KPROP04 — transfer seven exact approved ingredients
+on:
+  push:
+    branches: ['diagnostic/kprop04-dairy-herbs']
+    paths: ['.github/workflows/kprop04-transfer.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    if: github.repository == 'mryandexxx-spec/lifesim-prototype' && github.ref == 'refs/heads/diagnostic/kprop04-dairy-herbs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Transfer exact approved GLBs only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47353569180 --jq .head_sha)" = 9f5f140104d44dd140e3ad0b10eb945cbedebcb5
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47353569180 --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15850748183 --jq .workflow_run.id)" = 47353569180
+          gh run download 47353569180 --repo "$GITHUB_REPOSITORY" -n kprop04-vegetables-a1 -D "$tmp/vegetables"
+          python -c "import json; assert json.load(open('$tmp/vegetables/report.json'))['status']=='GEOMETRY_CANDIDATE_PASS'"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47356263875 --jq .head_sha)" = d058d85b55a039d86e83bc7807a855e122a58f53
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47356263875 --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15853455082 --jq .workflow_run.id)" = 47356263875
+          gh run download 47356263875 --repo "$GITHUB_REPOSITORY" -n kprop04-grains-a1 -D "$tmp/grains"
+          python -c "import json; assert json.load(open('$tmp/grains/report.json'))['status']=='GEOMETRY_CANDIDATE_PASS'"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47358247803 --jq .head_sha)" = 901bdc3573062e469167b094a5ae06f716216046
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47358247803 --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15852633475 --jq .workflow_run.id)" = 47358247803
+          gh run download 47358247803 --repo "$GITHUB_REPOSITORY" -n kprop04-dairy-herbs-a1 -D "$tmp/dairy"
+          python -c "import json; assert json.load(open('$tmp/dairy/report.json'))['status']=='GEOMETRY_CANDIDATE_PASS'"
+          echo "00d650fe49f50fd26ceb773dc376a0975480d1ad79a9744109534380c1f4f45d  $tmp/vegetables/prep-vegetables-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/vegetables/prep-vegetables-A1.glb")" = 87028
+          echo "ad45a511dfd3408ed086f8d24c37721ef51359dd405eaaf247479b8fbac5a0b7  $tmp/grains/prep-grain-flour-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/grains/prep-grain-flour-A1.glb")" = 110896
+          echo "93bd18261a99d24fa9983fa3a317ac3dcfa3137e673f99dde78031ba83dd6b07  $tmp/grains/prep-grain-rice-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/grains/prep-grain-rice-A1.glb")" = 122840
+          echo "045bfb28740d42f3c3352416835da0dc5ce2ffe266c83a5b12844de34327c990  $tmp/grains/prep-grain-spaghetti-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/grains/prep-grain-spaghetti-A1.glb")" = 147604
+          echo "354f087d7b1480d88c1e14e3c983d31914894e32a96d13871b219bba531fb6a0  $tmp/dairy/prep-milk-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/dairy/prep-milk-A1.glb")" = 21052
+          echo "be1d6ae4f3eacef196297fc1845d0b722877940283b19e599f91dcf07a77f05e  $tmp/dairy/prep-cream-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/dairy/prep-cream-A1.glb")" = 42564
+          echo "096892e9b39120f809af793969bb27c3ff99efabcb36f1761a33786b4bc1989f  $tmp/dairy/prep-herbs-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/dairy/prep-herbs-A1.glb")" = 137604
+          git fetch origin "refs/heads/fix/kprop-04-ingredients"
+          test "$(git rev-parse FETCH_HEAD)" = "e197323e07a45ed3e575304688600fb17344ff3f"
+          git checkout --detach FETCH_HEAD
+          test ! -e assets/props/prep-vegetables-00d650fe.glb
+          cp "$tmp/vegetables/prep-vegetables-A1.glb" assets/props/prep-vegetables-00d650fe.glb
+          test ! -e assets/props/prep-grain-flour-ad45a511.glb
+          cp "$tmp/grains/prep-grain-flour-A1.glb" assets/props/prep-grain-flour-ad45a511.glb
+          test ! -e assets/props/prep-grain-rice-93bd1826.glb
+          cp "$tmp/grains/prep-grain-rice-A1.glb" assets/props/prep-grain-rice-93bd1826.glb
+          test ! -e assets/props/prep-grain-spaghetti-045bfb28.glb
+          cp "$tmp/grains/prep-grain-spaghetti-A1.glb" assets/props/prep-grain-spaghetti-045bfb28.glb
+          test ! -e assets/props/prep-milk-354f087d.glb
+          cp "$tmp/dairy/prep-milk-A1.glb" assets/props/prep-milk-354f087d.glb
+          test ! -e assets/props/prep-cream-be1d6ae4.glb
+          cp "$tmp/dairy/prep-cream-A1.glb" assets/props/prep-cream-be1d6ae4.glb
+          test ! -e assets/props/prep-herbs-096892e9.glb
+          cp "$tmp/dairy/prep-herbs-A1.glb" assets/props/prep-herbs-096892e9.glb
+          git config user.name "lifesim-authoring[bot]"
+          git config user.email "lifesim-authoring[bot]@users.noreply.github.com"
+          git add -- assets/props/prep-vegetables-00d650fe.glb assets/props/prep-grain-flour-ad45a511.glb assets/props/prep-grain-rice-93bd1826.glb assets/props/prep-grain-spaghetti-045bfb28.glb assets/props/prep-milk-354f087d.glb assets/props/prep-cream-be1d6ae4.glb assets/props/prep-herbs-096892e9.glb
+          test "$(git diff --cached --name-only | wc -l)" = 7
+          git commit -m "art(kprop04): pin seven exact approved ingredient GLBs"
+          test "$(git rev-parse HEAD^)" = "e197323e07a45ed3e575304688600fb17344ff3f"
+          git push origin HEAD:refs/heads/fix/kprop-04-ingredients
+          echo "KPROP04_TRANSFER_PASS $(git rev-parse HEAD)"
