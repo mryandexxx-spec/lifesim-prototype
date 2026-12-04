@@ -517,14 +517,18 @@ test('WK01 both phone departure controls use the typed owner command and shared 
 
 
 // T1-B1 actual native invite, three questions and read in the existing writer.
-function invited(root,id){
- root.paused=false;
+function invited(root,id,session=null){
+ if(session)assert.ok(setIndependentHouseholdControls(root,{paused:false,autonomy:false}));
+ else{root.paused=false;root.otherSim.paused=false;}
  ok(submitCareerApplication(root,id,'editorial'));
- const app=root.recruitmentSystem.byResident[id],before=root.minutes;
- root.minutes=app.replyDueAt;
- if(root.otherSim)root.otherSim.minutes=root.minutes;
- progressCareerRecruitment(root,before,root.minutes);
- assert.equal(app.phase,'interview_invited');assert.equal(app.unread,true);return app;
+ const app=root.recruitmentSystem.byResident[id],due=app.replyDueAt;
+ // Advance the actual shared runtime so every actor and time-dependent
+ // domain agrees with the clock. Never hand-edit the source checkpoint.
+ while(root.minutes<due)advanceHouseholdRuntime(root,Math.min(15,due-root.minutes));
+ assert.equal(app.phase,'interview_invited');assert.equal(app.unread,true);
+ if(session)assert.ok(setIndependentHouseholdControls(root,{paused:true}));
+ else{root.paused=true;root.otherSim.paused=true;}
+ return app;
 }
 function stepOracle(root,id,cmd,known){
  const result=cmd.type==='start'?startCareerInterview(root,id):cmd.type==='answer'?answerCareerInterview(root,id,cmd.choiceId):{ok:markRecruitmentRead(root,id)};
@@ -536,9 +540,10 @@ function stepOracle(root,id,cmd,known){
 }
 for(const mode of ['v1','bound'])for(const count of [2,4])test('T1-B1 native read/start/answers '+mode+' '+count,()=>{
  const initial=count===2?fresh():withPopulation();setHouseholdAutonomy(initial,false);
- const owner=activeResidenceIds(initial).at(-1);
- invited(initial,owner);initial.paused=true;initial.otherSim.paused=true;
- const session=mode==='bound'?bound(count,initial):null,root=session?.s.root??initial,st=session?.st??storage(JSON.stringify(initial));
+ const session=mode==='bound'?bound(count):null,root=session?.s.root??initial,st=session?.st??storage(JSON.stringify(initial));
+ const owner=activeResidenceIds(root).at(-1);
+ invited(root,owner,session);
+ if(session)ok(session.s.write());else st.map.set('v1',JSON.stringify(root));
  const app=root.recruitmentSystem.byResident[owner],peer=activeResidenceIds(root)[0],peerActor=savedResidentActor(root,peer),q=root.actionQueues;
  assert.ok(app);let known=biographyFactKeys(root);
  dirty(root,peer);
@@ -578,8 +583,8 @@ for(const mode of ['v1','bound'])for(const count of [2,4])test('T1-B1 native rea
  assert.ok(['offer_ready','rejected'].includes(restored.recruitmentSystem.byResident[owner].phase));
 });
 for(const fault of ['quota','noop','after-throw','denied'])test('T1-B1 bound answer fault '+fault,()=>{
- const initial=fresh();invited(initial,'alex');ok(startCareerInterview(initial,'alex'));initial.paused=true;initial.otherSim.paused=true;
- const {s,st,source}=bound(2,initial),root=s.root,app=root.recruitmentSystem.byResident.alex;
+ const {s,st,source}=bound(2),root=s.root;
+ const app=invited(root,'alex',s);ok(startCareerInterview(root,'alex'));ok(s.write());
  const cmd={type:'answer',appId:app.id,phase:app.phase,index:0,choiceId:'verify'},before=JSON.stringify(root),prior=st.map.get('bound');
  st.arm(fault);const result=s.recruitmentStep(root,'alex',app,cmd,biographyFactKeys(root));
  assert.equal(result.ok,false);assert.equal(st.writes(),1);assert.equal(JSON.stringify(root),before);assert.equal(st.map.get('v1'),source);
@@ -589,8 +594,8 @@ for(const fault of ['quota','noop','after-throw','denied'])test('T1-B1 bound ans
  assert.deepEqual(reopened.root.recruitmentSystem.byResident.alex.interview.answers,['after-throw','denied'].includes(fault)?['verify']:[]);
 });
 test('T1-B1 frozen answers and stale app refuse before write; reentry blocked',()=>{
- const initial=fresh();invited(initial,'alex');ok(startCareerInterview(initial,'alex'));initial.paused=true;initial.otherSim.paused=true;
- const {s,st}=bound(2,initial),root=s.root,app=root.recruitmentSystem.byResident.alex;
+ const {s,st}=bound(2),root=s.root;
+ const app=invited(root,'alex',s);ok(startCareerInterview(root,'alex'));ok(s.write());
  const cmd={type:'answer',appId:app.id,phase:app.phase,index:0,choiceId:'verify'},known=biographyFactKeys(root);
  st.arm('none');assert.equal(s.recruitmentStep(root,'alex',copy(app),cmd,known).ok,false);assert.equal(st.writes(),0);
  st.arm('none',()=>{assert.equal(s.recruitmentStep(root,'alex',app,cmd,known).ok,false);assert.equal(s.write().ok,false);});
