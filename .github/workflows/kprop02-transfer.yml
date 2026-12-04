@@ -1,0 +1,46 @@
+name: KPROP02 — transfer exact accepted board only
+on:
+  push:
+    branches: ['diagnostic/kprop02-polyhaven-a2']
+    paths: ['.github/workflows/kprop02-transfer.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    if: github.repository == 'mryandexxx-spec/lifesim-prototype' && github.ref == 'refs/heads/diagnostic/kprop02-polyhaven-a2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Transfer exact approved R3 artifact to isolated integration branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47339212832 --jq .head_sha)" = "2306e5e3f6e8d34d95a1496d95663fc0ae69e032"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47339212832 --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15844485067 --jq .workflow_run.id)" = 47339212832
+          tmp="$(mktemp -d)"
+          gh run download 47339212832 --repo "$GITHUB_REPOSITORY" -n kprop02-polyhaven-a2 -D "$tmp"
+          echo "528c764a6e68ce6cb8cb6228f5ce2d96ffd6e9df7e69532a512fb7d4250a80eb  $tmp/cutting-board-A2.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/cutting-board-A2.glb")" = 261868
+          python - "$tmp/report.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert r['status']=='GEOMETRY_CANDIDATE_PASS' and r['sha256']=='528c764a6e68ce6cb8cb6228f5ce2d96ffd6e9df7e69532a512fb7d4250a80eb'
+          PY
+          git fetch origin "refs/heads/fix/kprop-02-cutting-board"
+          test "$(git rev-parse FETCH_HEAD)" = "75fe65cab5b7fc18e6a1f437fdf90ae948a53d5d"
+          git checkout --detach FETCH_HEAD
+          path=assets/props/cutting-board-a2-528c764a.glb
+          test ! -e "$path"
+          cp "$tmp/cutting-board-A2.glb" "$path"
+          git config user.name "lifesim-authoring[bot]"
+          git config user.email "lifesim-authoring[bot]@users.noreply.github.com"
+          git add -- "$path"
+          test "$(git diff --cached --name-only)" = "$path"
+          git commit -m "art(kprop02): pin exact approved Poly Haven board R3"
+          test "$(git rev-parse HEAD^)" = "75fe65cab5b7fc18e6a1f437fdf90ae948a53d5d"
+          git push origin HEAD:refs/heads/fix/kprop-02-cutting-board
+          echo "KPROP02_TRANSFER_PASS $(git rev-parse HEAD)"
