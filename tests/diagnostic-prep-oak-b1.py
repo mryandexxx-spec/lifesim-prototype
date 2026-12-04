@@ -163,8 +163,15 @@ patch("const rightError=reach('R',right);", """let trial=null;
    const before=legs.map(l=>({side:l.side,shoulder:local(l.shoulder),elbow:local(l.elbow),wrist:local(l.wrist),length:l.length}));
    const sign=before[0].shoulder.x>=before[1].shoulder.x?1:-1;
    const t=f.elapsed*2*Math.PI/1.5;
-   const targets=[{x:sign*(.17+.025*Math.sin(t)),y:1.060+.065*(1+Math.cos(t))/2,z:-.455},
-                  {x:-sign*.19,y:1.075,z:-.435}];
+   const knifeRoot=prop(kind);
+   const facing=world.transformVector(new pc.Vec3(0,0,1));
+   yaw=Math.atan2(facing.x,facing.z)*180/Math.PI;
+   knifeRoot.setEulerAngles(45,yaw,0);
+   // Lower forward edge of the actual blade box, including inherited scale.
+   const knifeOffset=knifeRoot.getWorldTransform().transformVector(new pc.Vec3(0,-.0605,.20));
+   const tip={x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:-.355};
+   const grip=toWorld(tip).sub(knifeOffset);
+   const targets=[local(grip),{x:-sign*.13,y:1.155,z:-.47}];
    // Find the least additional visual stance displacement for both arms,
    // keeping a 2.5% reach margin. Bound it to .30m; if unreachable, report.
    const gaps=d=>before.map((l,i)=>Math.hypot(targets[i].x-l.shoulder.x,targets[i].y-l.shoulder.y,targets[i].z-l.shoulder.z-d)-.96*l.length);
@@ -172,9 +179,10 @@ patch("const rightError=reach('R',right);", """let trial=null;
    const base=a.wrapper.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
    a.wrapper.setPosition(base.add(delta));
    right=toWorld(targets[0]);left=toWorld(targets[1]);
-   trial={before,targets,shift,reachGaps:gaps(shift),sign,stance:local(a.wrapper.getPosition()),elapsed:f.elapsed};
+   trial={before,targets,tip,shift,reachGaps:gaps(shift),sign,stance:local(a.wrapper.getPosition()),elapsed:f.elapsed};
   }
   const rightError=reach('R',right);""")
+patch("root.setPosition(wrist);root.setEulerAngles(kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;", "root.setPosition(wrist);root.setEulerAngles(trial?45:kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;")
 patch("return {prop:root,targetError:rightError,leftError};","""if(trial){
    const inv=new pc.Mat4().copy(pc.Application.getApplication().root.findByName('F2 purchased / '+f.targetId).getWorldTransform()).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
@@ -182,18 +190,33 @@ patch("return {prop:root,targetError:rightError,leftError};","""if(trial){
    const knife=root.children[1],bounds=knife?.render?.meshInstances?.[0]?.aabb;
    trial.wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
    trial.errors=[rightError,leftError];
+   trial.actualTip=local(root.getWorldTransform().transformPoint(new pc.Vec3(0,-.0605,.20)));
+   trial.tipResidual=Math.hypot(trial.actualTip.x-trial.tip.x,trial.actualTip.y-trial.tip.y,trial.actualTip.z-trial.tip.z);
    trial.bladeCorners=[];
    if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])trial.bladeCorners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
    window.__PrepTrial=trial;
   }
   return {prop:root,targetError:rightError,leftError};""")
 motion.write_text(m)
+# Bring food into the qualified, reachable front region. Use exact original
+# overlays; no permanent props or shared runtime changes in this trial.
+game=site/'src/game.js'
+g=game.read_text()
+old="chopped.setLocalPosition(-.17,1.0,-.12);"
+new="chopped.setLocalPosition(-.17,.9925,-.27);"
+assert g.count(old)==1
+# Only this SKU, never affect prep.stone or another fixture.
+g=g.replace(old,"if(item.itemDefinitionId==='prep.oak')chopped.setLocalPosition(-.17,.9925,-.27);else "+old)
+old="prepBowl.setLocalPosition(.26,1.035,-.21);"
+assert g.count(old)==1
+g=g.replace(old,"if(item.itemDefinitionId==='prep.oak')prepBowl.setLocalPosition(.26,.995,-.21);else "+old)
+game.write_text(g)
 # Measure paused and moving phases; retain ordinary native pause/identity
 # assertions and evidence. No arbitrary tolerance increase.
 t=test.read_text()
 anchor="     print('PREP_OAK_LIVE',json.dumps(live),flush=True)"
 replace_once(anchor,anchor+"\n     trial=await page.evaluate('()=>window.__PrepTrial')\n     assert trial and len(trial['bladeCorners'])==8,trial\n     (out/'prep-oak-reach-trial.json').write_text(json.dumps(trial,indent=2))\n     print('PREP_OAK_REACH_TRIAL',json.dumps(trial),flush=True)")
 anchor="     if furniture_id:\n      actual_visual=await page.evaluate("
-replace_once(anchor,"     samples=[]\n     for _ in range(12):\n      await page.wait_for_timeout(100)\n      sample=await page.evaluate('()=>window.__PrepTrial')\n      if sample:samples.append(sample)\n     (out/'prep-oak-reach-samples.json').write_text(json.dumps(samples,indent=2))\n     await page.screenshot(path=str(out/'prep-oak-trial-active.png'))\n"+anchor)
+replace_once(anchor,"     samples=[]\n     for _ in range(20):\n      await page.wait_for_timeout(100)\n      sample=await page.evaluate('()=>window.__PrepTrial')\n      if sample:samples.append(sample)\n     (out/'prep-oak-reach-samples.json').write_text(json.dumps(samples,indent=2))\n     await page.screenshot(path=str(out/'prep-oak-trial-active.png'))\n"+anchor)
 test.write_text(t)
 print('PREP_OAK_REACH_TRIAL_READY',flush=True)
