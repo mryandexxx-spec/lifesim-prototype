@@ -35,15 +35,21 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.
 const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
 try{
  const ctx=await browser.newContext({serviceWorkers:'block'}),page=await ctx.newPage();
- const digest=async path=>page.evaluate(async p=>{const res=await fetch(p);if(!res.ok)throw Error('engine HTTP '+res.status);const hash=await crypto.subtle.digest('SHA-256',await res.arrayBuffer());return Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')},path);
+ const digest=async (target,path,cache='default')=>target.evaluate(async ({path,cache})=>{const res=await fetch(path,{cache});if(!res.ok)throw Error('engine HTTP '+res.status);const hash=await crypto.subtle.digest('SHA-256',await res.arrayBuffer());return Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')},{path,cache});
  await page.goto(base+'/old');await page.waitForFunction(()=>window.ready===true);
- assert.equal(await digest('/vendor/playcanvas.mjs'),originalHash);const warmed=oldRequests;assert.ok(warmed>=1);
+ assert.equal(await digest(page,'/vendor/playcanvas.mjs','force-cache'),originalHash);const warmed=oldRequests;assert.ok(warmed>=1);
+ // Keep the old document alive: top-level navigation can evict WebKit's
+ // document memory cache. Test the actual stale HTTP cache, not its retention
+ // across navigation. The new entry is a separate document in the same context.
  changed=true;
- await page.goto(base+'/new');await page.waitForFunction(()=>window.ready===true);
- assert.equal(await page.evaluate(async a=>window.pc===await import(a),alias),true);
- assert.equal(await digest(alias),fixedHash);assert.ok(newRequests>=1);
- const oldCacheHash=await digest('/vendor/playcanvas.mjs'),oldCacheHit=oldRequests===warmed&&oldCacheHash===originalHash;
- assert.ok(oldCacheHit,'old immutable URL must remain cached in the same browser context');
+ const staleBefore=await digest(page,'/vendor/playcanvas.mjs','force-cache');
+ assert.equal(staleBefore,originalHash,'old bytes must really be cached after deployment');
+ assert.equal(oldRequests,warmed,'old cache hit must not contact the server');
+ const fresh=await ctx.newPage();await fresh.goto(base+'/new');await fresh.waitForFunction(()=>window.ready===true);
+ assert.equal(await fresh.evaluate(async a=>window.pc===await import(a),alias),true);
+ assert.equal(await digest(fresh,alias),fixedHash);assert.ok(newRequests>=1);
+ const oldCacheHash=await digest(page,'/vendor/playcanvas.mjs','force-cache'),oldCacheHit=oldRequests===warmed&&oldCacheHash===originalHash;
+ assert.ok(oldCacheHit,JSON.stringify({message:'old immutable cache must coexist with the new entry',warmed,oldRequests,oldCacheHash}));
  console.log('STUDIO_ENGINE_OLD_CACHE_NEW_ENTRY_PASS',engine,JSON.stringify({oldCacheHit,oldRequests,newRequests,originalHash,fixedHash,alias,sameModule:true}));
  await ctx.close();
 }finally{await browser.close();await new Promise(r=>server.close(r))}

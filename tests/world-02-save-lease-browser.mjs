@@ -37,8 +37,18 @@ try{
    const before=await read(first);await first.locator('#pick-mira').tap();const saved=await read(first);
    assert.notDeepEqual(saved,before);assert.equal((await status(first)).selected,'mira');
    assert.deepEqual(await read(second),saved);assert.equal(await second.evaluate(()=>window.__leaseWrites),0);
+   // A real pagehide/visibility change can legitimately autosave the live
+   // owner after the earlier selection snapshot. Capture the final committed
+   // bytes after the production pagehide handler has saved and retired it.
+   await first.evaluate(({key,bound})=>window.addEventListener('pagehide',e=>{
+    if(e.isTrusted)sessionStorage.setItem('lease-final-owner',JSON.stringify({bytes:[localStorage.getItem(key),localStorage.getItem(bound)],status:__LifeSimWorldReadQA.status()}));
+   }),{key,bound});
+   await first.goto('http://127.0.0.1:8765/__lease_lifecycle_blank__',{waitUntil:'domcontentloaded'});
+   const final=await first.evaluate(()=>JSON.parse(sessionStorage.getItem('lease-final-owner')));
+   assert.ok(final);assert.equal(final.status.lease,false);assert.equal(final.status.adopted,false);assert.equal(final.status.selected,'mira');
+   assert.deepEqual(await read(second),final.bytes);assert.equal(await second.evaluate(()=>window.__leaseWrites),0);
    await first.close();await second.reload({waitUntil:'domcontentloaded'});await ready(second);
-   assert.deepEqual(await second.evaluate(()=>window.__leaseBoot),saved);assert.equal((await status(second)).selected,'mira');await nameHeld(second);
+   assert.deepEqual(await second.evaluate(()=>window.__leaseBoot),final.bytes);assert.equal((await status(second)).selected,'mira');await nameHeld(second);
    console.log('WORLD_LEASE_PASS',JSON.stringify({mode,deniedWrites:0,ownerSaved:true,reopened:true}));
   }finally{await c.close();}
  }
