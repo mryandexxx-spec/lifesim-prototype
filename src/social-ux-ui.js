@@ -5,7 +5,7 @@ const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.classNa
 const button=(text,fn,cls='sx-button',symbol)=>{const b=node('button',cls);b.type='button';b.setAttribute('aria-label',text);if(symbol)b.append(icon(symbol));b.append(node('span','',text));b.addEventListener('click',fn);return b;};
 /** Adapter owns every native read and write. This module owns only presentation. */
 export function createSocialUX({host,actor,model,people,portrait,dispatch,blocked,notify,openNativeSettings}){
- const state={surface:'none',actor:null,target:null,group:null,page:0,pending:null};
+ const state={surface:'none',actor:null,target:null,group:null,page:0,capacity:5,pending:null};
  const layer=node('div','social-ux');layer.dataset.socialUx='r8';host.append(layer);
  const spatial=node('section','sx-spatial');spatial.setAttribute('aria-label','Взаимодействия с персонажем');spatial.hidden=true;
  const tether=document.createElementNS('http://www.w3.org/2000/svg','svg');tether.classList.add('sx-tether');const line=document.createElementNS(tether.namespaceURI,'path');tether.append(line);
@@ -22,7 +22,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  function snapshot(){return state.target?model(state.actor,state.target):null;}
  function isValid(){return actor()===state.actor&&state.target&&snapshot()?.exists;}
  function clear(){controls.replaceChildren();rendered=[];lastKey='';state.page=0;}
- function setSurface(surface,group=null){state.surface=surface;state.group=group;state.pending=null;clear();render();}
+ function setSurface(surface,group=null){state.surface=surface;state.group=group;state.pending=null;state.capacity=5;clear();render();}
  function close(){if(dialogue)return false;state.surface='none';state.pending=null;spatial.hidden=true;sheet.hidden=true;host.classList.remove('sx-reading');camera?.restore();return true;}
  function open(target){if(blocked()||target===actor())return false;close();state.actor=actor();state.target=target;if(!isValid())return false;setSurface('quick');return true;}
  function request(item,owner,target){if(blocked()||owner!==state.actor||target!==state.target||!sameSocialPair(state,actor(),target)||!isValid())return false;if(item.disabled){notify(item.reason||'Сейчас недоступно');return;}state.pending={...item,actor:owner,target};state.surface='confirm';clear();render();}
@@ -57,8 +57,8 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
    if(!isValid()){close();return;}
    const m=snapshot();spatial.hidden=false;sheet.hidden=true;host.classList.remove('sx-reading');
    title.replaceChildren(node('strong','',m.actorName+' → '+m.targetName),node('small','',state.pending?.label||m.relation.label));
-   const all=actions(m),size=3,pages=Math.ceil(all.length/size),start=state.page*size;
-   const capacity=['quick','confirm'].includes(state.surface)?5:4;
+   const all=actions(m),capacity=state.capacity-(['quick','confirm'].includes(state.surface)?0:1);
+   const size=Math.max(1,capacity-1),pages=Math.ceil(all.length/size),start=state.page*size;
    const visible=all.length<=capacity?all:all.slice(start,start+size);
    const key=JSON.stringify([state.surface,state.group,state.page,state.target,visible]);if(key===lastKey)return;lastKey=key;
    controls.replaceChildren();rendered=[];
@@ -129,6 +129,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
   const layoutKey=JSON.stringify([a&&[Math.round(a.x/2),Math.round(a.y/2),a.visible],viewport,rendered.length,avoid.map(b=>Object.values(b).map(v=>Math.round(v/2)))]);
   if(layoutKey!==layoutCache.key)layoutCache={key:layoutKey,boxes:spatialSocialLayout(a,viewport,rendered.length,avoid)};
   const boxes=layoutCache.boxes;
+  if(!boxes.length&&a?.visible&&rendered.length>3&&state.capacity>3){state.capacity--;clear();render();return;}
   // Keep the entire coherent group; if space is unavailable ask for a new view.
   controls.hidden=!boxes.length;marker.hidden=!a?.visible;tether.style.display=boxes.length?'':'none';
   if(a?.visible){marker.style.transform=`translate(${a.x}px,${a.y}px)`;if(boxes.length){line.setAttribute('d',`M${a.x} ${a.y} L${boxes[0].x+43} ${boxes[0].y+34}`);message.textContent=state.pending?'Подтвердите действие для этой пары':'';}else message.textContent='Приблизьте персонажа или измените ракурс';}
