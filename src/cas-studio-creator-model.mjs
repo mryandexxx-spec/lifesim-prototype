@@ -43,11 +43,13 @@ export function editStudioRecipe(raw,field,value){
 export function studioAppearanceFields(recipe){
  const {base,slots}=recipe,sex=base.sex,male=sex==='male';
  const labels={original:'Исходный',fair:'Очень светлый',light:'Светлый',medium:'Средний',tan:'Смуглый',deep:'Тёмный',black:'Чёрный',brown:'Каштановый',blond:'Светлый',copper:'Рыжий',grey:'Седой',hazel:'Ореховый',green:'Зелёный',blue:'Голубой',red:'Красный',none:'Нет',short02:'Короткие',afro01:'Афро',ponytail01:'Хвост',viking:'Викинг',faun:'Фавн',male_casualsuit02:'Повседневный',male_worksuit01:'Рабочий',female_casualsuit02:'Повседневный',female_sportsuit01:'Спортивный'};
+ // Authored CF-BODY lattice order: fullness/weight, muscle, proportions.
+ const axisLabels=['Полнота','Мускулатура','Пропорции'];
  const choices=(ids,slot)=>ids.map(id=>[id,slot==='iris'&&id==='brown'?'Карий':labels[id]??id]);
  const colors=slot=>listModels(slot,sex,{mode:'lab'}).find(v=>v.model===slots[slot]?.model)?.colors??[];
  const select=(id,label,values,value,slot)=>({id,label,options:choices(values,slot),value});
  return [
-  {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:'Ось тела '+(i+1),range:true,value})),select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId)]},
+  {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value})),select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId)]},
   {id:'hair',label:'Волосы',fields:[select('hair-model','Причёска',CAS_RUNTIME_HAIR[sex],slots.hair?.model),select('hair','Цвет волос',colors('hair'),slots.hair?.color),select('brows','Цвет бровей',colors('brows'),slots.brows?.color)]},
   {id:'face',label:'Лицо',fields:[select('skin','Тон кожи',colors('skin'),slots.skin?.color),select('iris','Цвет глаз',colors('iris'),slots.iris?.color,'iris')]},
   {id:'accessories',label:'Детали',fields:[select('headwear','Головной убор',['none',...listModels('headwear',sex,{mode:'lab'})[0].colors],slots.headwear?.color??'none'),...(male?[
