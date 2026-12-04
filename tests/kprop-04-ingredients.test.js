@@ -42,3 +42,22 @@ test('KPROP04 shared load, lazy admission, recipe switch, hide and fallback',()=
  syncPrepIngredients(a,fa,false,false,'cook.soup');assert.equal(root.enabled,false);assert.equal(fa.enabled,false);assert.ok(root.children.every(x=>!x.enabled));
  assert.equal(syncPrepIngredients({},fa,true,true,'cook.soup'),false);
 });
+
+test('KPROP04 actual runtime attaches only qualified oak and selects the fixture owner recipe',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(source,/import \{attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt\} from '\.\/prep-ingredients-visual\.mjs';/);
+ assert.match(source,/if\(item\.itemDefinitionId==='prep\.oak'&&furnitureVisualMode!=='legacy'\)attachPrepIngredients\(pc,app,node,chopped,markFurnitureOverlay\);/);
+ const start=source.indexOf('// F4G appliance animation is visual-only;');
+ assert.ok(start>=0);
+ const end=source.indexOf('// Every visible plate',start);
+ assert.ok(end>start);
+ const block=source.slice(start,end);
+ assert.match(block,/resident\?\.action\?\.id==='cook'&&resident\.action\.phase==='using'/);
+ assert.match(block,/resident\.action\.cookStage==='preparing'&&\s*resident\.action\.prepInstanceId===item\.instanceId/);
+ assert.match(block,/const active=Boolean\(actor\)&&item\.location==='home'&&!furnishMode;/);
+ assert.match(block,/a\?\.id==='prep'&&a\.phase==='using'&&a\.targetInstanceId===item\.instanceId/);
+ assert.match(block,/const board=syncPrepBoard\(node,active\|\|directPrep\);/);
+ assert.match(block,/syncPrepIngredients\(node,chopped,active\|\|directPrep,board,actor\?\.action\?\.recipeId,!active&&directPrep\)/);
+ assert.match(block,/if\(!handled\)chopped\.enabled=active\|\|directPrep;/);
+ assert.match(block,/syncPrepBowl\(node,bowl,active\)/);
+});
