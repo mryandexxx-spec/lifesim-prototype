@@ -125,7 +125,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
   if(state.surface==='people'||state.surface==='album')return;
   if(now-lastRead>400){lastRead=now;render();}
   if(camera?.moving()){controls.hidden=true;marker.hidden=true;tether.style.display='none';return;}
-  const a=project?.(state.target);const viewport={width:host.clientWidth,height:host.clientHeight,top:140,bottom:Math.max(90,host.clientHeight-(document.querySelector('#dashboard')?.getBoundingClientRect().top??host.clientHeight)+12)};
+  const a=project?.(state.target);const viewport={width:host.clientWidth,height:host.clientHeight,top:Math.max(140,heading.getBoundingClientRect().bottom+8),bottom:Math.max(90,host.clientHeight-(document.querySelector('#dashboard')?.getBoundingClientRect().top??host.clientHeight)+12)};
   const avoid=sceneIds().map(id=>project?.(id)).filter(p=>p?.visible&&p.body).map(p=>p.body);
   const layoutKey=JSON.stringify([a&&[Math.round(a.x/2),Math.round(a.y/2),a.visible],viewport,rendered.length,avoid.map(b=>Object.values(b).map(v=>Math.round(v/2)))]);
   if(layoutKey!==layoutCache.key)layoutCache={key:layoutKey,boxes:spatialSocialLayout(a,viewport,rendered.length,avoid)};
