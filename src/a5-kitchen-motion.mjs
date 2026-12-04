@@ -243,6 +243,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
   if(!isOak(frame)||held?.targetId!==frame.frame.targetId)held=null;
   if(!frame)overlay.clear();
  },
+ restorePaused(){if(paused&&isOak(frame)&&held)restore();},
  apply(){
   if(!frame)return;
   if(!isOak(frame)){if(!paused)overlay.apply(frame);return;}
