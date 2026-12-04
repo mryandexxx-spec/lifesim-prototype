@@ -88,6 +88,23 @@ try{
  await registry();await page.locator('#cas-registry-search').fill('Студия F3');
  const before=await saved(),rootBefore=(await state()).world.root,libBefore=await profile(),residents=(await status()).residents;
  await tap('cas-new');await ready();await page.locator('#studio-first-name').fill('Отмена F3');await tap('studio-creator-next');await tiles('female','outfit','female_sportsuit01');await tap('studio-category-hair');await tiles('female','hair-model','ponytail01');
+ // Direct manipulation: a rightward drag must orbit the camera left, and vice versa.
+ await tap('studio-creator-front');
+ const rotationBefore=(await state()).preview,stageBox=await page.locator('#studio-native-stage').boundingBox();
+ assert.ok(stageBox&&stageBox.width>=100&&stageBox.height>=100);
+ const sx=stageBox.x+stageBox.width*.5,sy=stageBox.y+stageBox.height*.35;
+ const distance=Math.min(60,stageBox.width*.2),expected=distance*.55;
+ const atYaw=async yaw=>page.waitForFunction(yaw=>{const p=__CASStudioQA.state().preview;return Math.abs(p.camera.yaw-yaw)<.01&&Math.abs(p.lastRender?.yaw-yaw)<.01},yaw,{timeout:20000});
+ await atYaw(0);
+ await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx+distance,sy,{steps:4});await atYaw(-expected);await page.mouse.up();
+ await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx-distance,sy,{steps:4});await atYaw(0);await page.mouse.up();
+ await page.mouse.move(sx+distance,sy);
+ const rotationAfter=(await state()).preview;
+ assert.equal(rotationAfter.camera.yaw,0);
+ assert.equal(rotationAfter.lastRender.recipeKey,rotationBefore.lastRender.recipeKey);
+ assert.equal(rotationAfter.history,rotationBefore.history);
+ assert.deepEqual(rotationAfter.appearance,rotationBefore.appearance);
+ report.swipe={rightYaw:-expected,leftYaw:rotationAfter.camera.yaw,recipeUnchanged:true};
  await choose('hair','copper',['slots','hair','color']);await choose('brows','brown',['slots','brows','color']);
  await tap('studio-category-accessories');await choose('headwear','blue',['slots','headwear','color']);
  await tap('studio-category-hair');assert.ok(await page.locator('#studio-tile-hair-model-short02').isDisabled());
