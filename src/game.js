@@ -112,6 +112,7 @@ import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
 import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
 import {attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
+import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
 import {A5_MOTION_CLIPS,a5WorldMotion,createA5DryTravel,standingSocialYaw} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
@@ -3811,6 +3812,7 @@ function boot() {
         prepBowl.setLocalScale(.27,.10,.27);
         if(item.itemDefinitionId==='prep.oak')prepBowl.setLocalPosition(.26,.995,-.21);else prepBowl.setLocalPosition(.26,1.035,-.21);
         node.addChild(markFurnitureOverlay(prepBowl));prepBowl.enabled=false;
+        if(item.itemDefinitionId==='prep.oak'&&furnitureVisualMode!=='legacy')attachPrepBowl(pc,app,node,prepBowl,markFurnitureOverlay);
       }
       if(item.prefabId==='mirror'){
         const glint=new pc.Entity('F4E mirror highlight');
@@ -10009,6 +10011,9 @@ function boot() {
     cameraFocus=null;setView({centerX:item.x,centerY:outdoor?0:.6,centerZ:item.z,yaw,pitch:outdoor?50:36,distance:outdoor?8:6.5});
     return true;
   };
+  if(furnitureVisualMode==='qa')window.__LifeSimPrepBowlQA=id=>{
+    const fixture=decorNodes.get(id);return fixture?prepBowlReceipt(pc,fixture):null;
+  };
   if(furnitureVisualMode==='qa')window.__LifeSimPrepBoardQA=id=>{
     const fixture=decorNodes.get(id);return fixture?prepBoardReceipt(pc,fixture):null;
   };
@@ -11451,7 +11456,7 @@ function boot() {
           }
         }
         const bowl=node.findByName('F4G prep bowl');
-        if(bowl)bowl.enabled=active;
+        syncPrepBowl(node,bowl,active);
       }
     }
     // Every visible plate is mapped to the canonical count and real home
