@@ -3756,12 +3756,12 @@ function boot() {
         const chopped=new pc.Entity('F4G chopped ingredients');
         chopped.addComponent('render',{type:'sphere',material:mat('#91ae67')});
         chopped.setLocalScale(.36,.095,.25);
-        chopped.setLocalPosition(-.17,1.0,-.12);
+        if(item.itemDefinitionId==='prep.oak')chopped.setLocalPosition(-.17,.9925,-.27);else chopped.setLocalPosition(-.17,1.0,-.12);
         node.addChild(markFurnitureOverlay(chopped));chopped.enabled=false;
         const prepBowl=new pc.Entity('F4G prep bowl');
         prepBowl.addComponent('render',{type:'cylinder',material:mat('#e6dfcb')});
         prepBowl.setLocalScale(.27,.10,.27);
-        prepBowl.setLocalPosition(.26,1.035,-.21);
+        if(item.itemDefinitionId==='prep.oak')prepBowl.setLocalPosition(.26,.995,-.21);else prepBowl.setLocalPosition(.26,1.035,-.21);
         node.addChild(markFurnitureOverlay(prepBowl));prepBowl.enabled=false;
       }
       if(item.prefabId==='mirror'){
