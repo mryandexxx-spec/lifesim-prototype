@@ -182,7 +182,10 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
-  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,9,'eight previous writers plus the common boundary');
+  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,10,'eight previous writers, RC01 and the common boundary');
+  const rc01=source.slice(source.indexOf('function executeCareerApplication('),source.indexOf('const careerPhone=createCareerPhoneUI'));
+  assert.match(rc01,/if\(expectedRoot!==game\|\|activeHudResident\(\)!==id\|\|!canWriteGameSave\(\)\)return rejected\('application-unavailable'\);\s*const saved=writeGameCandidate\(candidate,careerApplicationWriteToken\);\s*if\(!saved.ok\)return saved;\s*try\{plan.adopt\(\);\}/);
+  assert.match(boundary,/if\(careerApplicationWriting&&permit!==careerApplicationWriteToken\)return \{ok:false,reason:'storage-busy'\};/);
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
   const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
   assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeGameCandidate\(JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
