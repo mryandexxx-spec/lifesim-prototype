@@ -143,6 +143,61 @@ jobs:
           node tests/world-02-owner-live-browser.mjs
         env:
           WORLD_READ_SHA: ${{ github.sha }}
+  hunter-rc01-browser:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'feature/ux3-hunter-rc01' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble existing native module inventory
+        run: |
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          python3 scripts/cas-pages-layout.py --qa site
+      - name: Real native application touch and verified storage
+        run: |
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/hunter-rc01-http.log 2>&1 &
+          sleep 2
+          node tests/hunter-rc01-browser.mjs ${{ matrix.engine }}
+        env:
+          HUNTER_EXPECTED_SHA: ${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hunter-rc01-${{ matrix.engine }}
+          path: artifacts/hunter-rc01/
+          retention-days: 3
+          if-no-files-found: warn
   ux3-r91-candidate:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch' || github.head_ref == 'feat/ux3-phone-device-r2' || github.head_ref == 'feat/ux3-button-press') && github.event.pull_request.head.repo.full_name == github.repository }}
