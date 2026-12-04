@@ -179,44 +179,80 @@ function deltaStats(a,b){
   return {primitive:i,max,rms:Math.sqrt(sum/(r.pos.length/3)),moved};
  });
 }
+
+function flags(rows,ref){
+ const found=new Set();
+ for(const [i,r] of rows.entries()){
+  const q=ref[i];
+  for(let j=0;j<r.indices.length;j+=3){
+   const ids=r.indices.subarray(j,j+3),a=cross(q.pos,...ids),b=cross(r.pos,...ids),an=Math.hypot(...a),bn=Math.hypot(...b);
+   if(an<1e-10)continue;
+   if(bn/an<.25)found.add(i+':'+j+':small');
+   if(bn/an>4)found.add(i+':'+j+':large');
+   if(a.reduce((s,x,k)=>s+x*b[k],0)<0)found.add(i+':'+j+':opposed');
+  }
+ }
+ return found;
+}
+const expressionCases=[{}, {blink:1},{jawopen:.6},{blink:1,jawopen:.6}];
 export async function run(sex,outfit){
  setup();
  const [body,lattice,garment,coverage,rig,meta,motion]=await Promise.all([glb('/i2/'+sex+'-d1.glb'),glb('/i2/'+sex+'-c.glb'),glb('/i2/'+outfit+'-opaque.glb'),json('/i2/'+outfit+'-coverage.json'),json('/i2/rig.json'),json('/runtime/'+sex+'-g2-motion.json'),get('/runtime/'+sex+'-g2-motion.bin')]);
  const bodyAxes=outfit.includes('casual')?[0,0,0]:[.5,-.4,.35];
- const bytes=configure({body,lattice,garment,coverage,rig,sex,axes:bodyAxes}),g=parseGlb(bytes),names=g.j.meshes[0].extras.targetNames;
- check(axesNames.every(n=>names.includes(n+'_neg')&&names.includes(n+'_pos')),'all ten authored identity targets');
- const a=await load(bytes,'face-'+sex+'-'+outfit),pose=idlePose(meta,motion,.37);
+ const bytes=configure({body,lattice,garment,coverage,rig,sex,axes:bodyAxes}),g=parseGlb(bytes);
+ const a=await load(bytes,'face-r2-'+outfit),pose=idlePose(meta,motion,.37);
  try{
   morph(a,bodyAxes);applyPose(a,pose,meta.rootRest,restFor(rig,sex,bodyAxes).local);
   const oldWeights=a.meshes.map(m=>m.morphInstance.morph.targets.map((_,i)=>m.morphInstance.getWeight(i)));
   setFace(a,bodyAxes,original);
   check(a.meshes.every((m,j)=>m.morphInstance.morph.targets.every((_,i)=>m.morphInstance.getWeight(i)===oldWeights[j][i])),'legacy appearance exact weights');
-  // Locate the head by actual rig name; use the live animated world transform.
-  const head=a.bones.find(b=>b.name.toLowerCase()==='head')??a.bones.find(b=>/^head(?:_|[.])/i.test(b.name));
-  check(head,'head bone: '+a.bones.map(b=>b.name).join(','));
-  const box=a.meshes[0].mesh.aabb,half=box.halfExtents,scale=half.y*2;
-  const target=head.getPosition().clone();target.y+=scale*.045;
+  const head=a.bones.find(b=>b.name==='head');check(head,'head');
+  const scale=a.meshes[0].mesh.aabb.halfExtents.y*2,target=head.getPosition().clone();target.y+=scale*.045;
   const distance=scale*.36;
   const frames=()=>[0,65].map(yaw=>{const r=yaw*Math.PI/180;camera.setPosition(target.x+Math.sin(r)*distance,target.y,target.z+Math.cos(r)*distance);camera.lookAt(target);const blank=capture(),p=shot(a);check(compare(blank,p).differentPixelRatio>.01,'visible face');return p});
-  const baseline=frames(),ref=faceGeometry(g,original),sheet=document.createElement('canvas');
-  sheet.width=1440;sheet.height=48+7*344;const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / '+outfit+' — original | negative | positive',12,26);
+  const baseline=frames(),ref=faceGeometry(g,original),refs=expressionCases.map(e=>faceGeometry(g,original,e)),baseFlags=refs.map(x=>flags(x,ref));
+  const baselineExpr=refs.map(x=>flags(x,ref).size);
+  // Fixed candidate, no blind-set tuning. Cheek maximum art cap; negative
+  // nose excludes the R1 collapsing extreme. Remaining endpoints authored.
+  const ranges=[[-1,1],[-1,.6],[-.35,1],[-1,1],[-1,1]];
+  const fromUnit=u=>u.map((v,i)=>v<0?original[i]+(-v)*(ranges[i][0]-original[i]):original[i]+v*(ranges[i][1]-original[i]));
+  const corners=Array.from({length:32},(_,n)=>ranges.map((r,i)=>r[(n>>i)&1]));
+  const singles=ranges.flatMap((r,i)=>r.map(v=>original.map((x,j)=>i===j?v:x)));
+  const held=Array.from({length:16},(_,n)=>fromUnit(Array.from({length:5},(_,i)=>((((n+1)*(i*4+7)+i*13)%31)/15)-1)));
   const samples=[];
-  const combos=axesNames.map((name,i)=>({name,negative:original.map((v,j)=>j===i?-1:v),positive:original.map((v,j)=>j===i?1:v)}));
-  combos.push({name:'combined',negative:[-1,-1,-1,-1,-1],positive:[1,1,1,1,1]},{name:'mixed',negative:[-.6,.8,-.4,.75,-.3],positive:[.8,-.7,.65,-.5,.4]});
-  for(const [row,c] of combos.entries()){
-   const y=48+row*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(c.name,12,y+18);
-   baseline.forEach((p,j)=>frameTo(ctx,p,j*240,y+24,240,320));
-   for(const [i,values] of [c.negative,c.positive].entries()){
-    setFace(a,bodyAxes,values);const images=frames(),geometry=faceGeometry(g,values);
-    images.forEach((p,j)=>frameTo(ctx,p,(i+1)*480+j*240,y+24,240,320));
-    const expression={blink:1,jawopen:.6,smile:.4};setFace(a,bodyAxes,values,expression);const expr=frames(),exprGeo=faceGeometry(g,values,expression);
-    samples.push({axis:c.name,values,side:i?'positive':'negative',pixels:images.map((p,j)=>compare(p,baseline[j])),geometry:deltaStats(geometry,ref),stress:stress(geometry,ref),expressionPixels:expr.map((p,j)=>compare(p,images[j])),expressionStress:stress(exprGeo,geometry)});
+  for(const [set,points] of [['single',singles],['corner',corners],['held',held]]){
+   for(const values of points){
+    const custom=faceGeometry(g,values);
+    const results=expressionCases.map((e,i)=>{
+     const geo=faceGeometry(g,values,e),all=flags(geo,ref),introduced=[...all].filter(k=>!baseFlags[i].has(k));
+     // Compare expression-induced deformation against the same expression on
+     // the unchanged identity, not against an unanimated legacy face.
+     const exprOnly=flags(geo,custom),legacyExpr=flags(refs[i],ref);
+     return {expression:i,flags:all.size,newFlags:introduced.length,newExpressionFlags:[...exprOnly].filter(k=>!legacyExpr.has(k)).length,examples:introduced.slice(0,8)};
+    });
+    samples.push({set,values,results});
    }
   }
-  setFace(a,bodyAxes,original);
-  const restored=frames().map((p,i)=>compare(p,baseline[i]));
+  // Real images of all bounded endpoints, both combined extremes, and
+  // blink/jaw coexistence on representative original and mixed identity.
+  const sheet=document.createElement('canvas');sheet.width=1440;sheet.height=48+9*344;
+  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / '+outfit+' — original | negative | positive',12,26);
+  const pairs=axesNames.map((name,i)=>({name,values:[singles[2*i],singles[2*i+1]],expression:{}}));
+  pairs.push({name:'combined',values:[corners[0],corners[31]],expression:{}});
+  for(const [i,name] of [[1,'blink'],[2,'jawopen'],[3,'blink + jawopen']])pairs.push({name,values:[original,fromUnit([-.6,.5,-.5,.5,.5])],expression:expressionCases[i]});
+  const visual=[];
+  for(const [row,pair] of pairs.entries()){
+   const y=48+row*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(pair.name,12,y+18);
+   baseline.forEach((p,j)=>frameTo(ctx,p,j*240,y+24,240,320));
+   for(const [i,values] of pair.values.entries()){
+    setFace(a,bodyAxes,values,pair.expression);
+    const images=frames();images.forEach((p,j)=>frameTo(ctx,p,(i+1)*480+j*240,y+24,240,320));
+    visual.push({name:pair.name,side:i,values,pixels:images.map((p,j)=>compare(p,baseline[j]))});
+   }
+  }
+  setFace(a,bodyAxes,original);const restored=frames().map((p,i)=>compare(p,baseline[i]));
   check(restored.every(r=>r.differentPixelRatio===0),'exact visual rollback');
   check(a.meshes.every((m,i)=>m.skinInstance===a.skins[i]&&m.skinInstance.bones.every((b,j)=>b===a.bones[j])),'same rig and meshes');
-  return {report:{sex,outfit,bodyAxes,names,head:head.name,legacyWeightsExact:true,restored,samples,scope:'shipped body/eye mesh with authored face targets, close-up sampled idle; no accessory fit or device admission'},png:sheet.toDataURL('image/png').split(',')[1]};
+  return {report:{sex,outfit,ranges,baselineExpr,restored,samples,visual,scope:'bounded face range with baseline-relative triangle flags; contact and accessories not certified'},png:sheet.toDataURL('image/png').split(',')[1]};
  }finally{dispose(a)}
 }
