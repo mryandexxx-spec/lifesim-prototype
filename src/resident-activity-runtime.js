@@ -7,7 +7,7 @@ import {independentSocialEnabled,independentSocialCommand,independentSocialState
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
 import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
-import {progressCareerWork} from './career-work.js';
+import {progressCareerWork,residentUnavailableForHome} from './career-work.js';
 import {progressWorkNeeds} from './career-work-needs.js';
 import {applyWorkMoodContext} from './career-worklife.js';
 import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
@@ -156,6 +156,80 @@ export function cancelAdditionalResidentAction(root,id){
   actor.event='Действие прервано по команде игрока';
   resetWalkGuard(residentGuards(root,id).walk);
   return true;
+}
+// COMMAND / STOP: narrow ordinary personal stop. Shared sessions, water,
+// paid/structured activities and their receipts need their own contracts.
+const ordinaryStopIds=new Set([...ADDITIONAL_OBJECT_ACTIONS,'move','bench']);
+export const ordinaryPersonalStopKind=action=>Boolean(action&&ordinaryStopIds.has(action.id));
+function ordinaryStopOwner(root,id,expectedAction){
+ if(!root||!expectedAction||!activeResidenceIds(root).includes(id)||
+   residentUnavailableForHome(root,id)||dialogueNeedsDecision(root))return null;
+ const actor=savedResidentActor(root,id);
+ if(!actor||actor.action!==expectedAction||actor.activitySession!=null||
+   !ordinaryStopIds.has(expectedAction.id)||!validAdditionalAction(expectedAction)||
+   [root.socialAction,root.additionalSocial].some(s=>s&&[s.initiator,s.partner].includes(id)))return null;
+ return actor;
+}
+export function ordinaryPersonalStopAllowed(root,id,expectedAction){
+ return ordinaryStopOwner(root,id,expectedAction)!==null;
+}
+export function applyOrdinaryPersonalStop(root,id,expectedAction){
+ const actor=ordinaryStopOwner(root,id,expectedAction);
+ if(!actor)return false;
+ if(nativeSoloIds(root).includes(id))return cancelAdditionalResidentAction(root,id);
+ // Retain the established v1 Alex/Mira cancellation behavior.
+ actor.action=null;actor.activitySession=null;
+ actor.event='Действие прервано по команде игрока';
+ return true;
+}
+export function prepareV1OrdinaryPersonalStop(root,id,expectedAction){
+ if(root?.version!==1||isIndependentSoloHousehold(root)||
+   !ordinaryPersonalStopAllowed(root,id,expectedAction))return {ok:false,reason:'stale-or-unsupported-stop'};
+ try{
+  const next=JSON.parse(JSON.stringify(root));
+  if(!applyOrdinaryPersonalStop(next,id,savedResidentActor(next,id)?.action))return {ok:false,reason:'stop-unqualified'};
+  return {ok:true,next};
+ }catch{return {ok:false,reason:'stop-unqualified'};}
+}
+// V1 uses the existing confirmed writer. Once it reports success, neither
+// a rejected nor a throwing live adoption may leave that writer authorized.
+// Never roll the confirmed durable candidate back from the stale live root.
+export function commitV1OrdinaryPersonalStop(root,id,expectedAction,write,fence){
+ const candidate=prepareV1OrdinaryPersonalStop(root,id,expectedAction);
+ if(!candidate.ok)return candidate;
+ const saved=write(candidate.next);
+ if(!saved.ok)return saved;
+ try{
+  if(applyOrdinaryPersonalStop(root,id,expectedAction))return saved;
+ }catch{}
+ fence();
+ return {ok:false,reason:'uncertain-write'};
+}
+// A rendered handle is only usable on the same live action, local actor,
+// root and currently admitted surface. Time/phase progression is not a new
+// task; target or task replacement is. Clear when that surface is retired.
+export function createOrdinaryStopGate(current,now=()=>performance.now()){
+ const pending=new Map(),clear=()=>pending.clear();
+ const fingerprint=a=>JSON.stringify([a.id,a.automatic,a.targetInstanceId,a.goal,a.bedSlot]);
+ function issue(){
+  const c=current(),actor=c?.actor,a=actor?.action;
+  if(!c?.ready||!c.surface||pending.size>=4||
+    actor!==savedResidentActor(c.root,c.residentId)||
+    !ordinaryPersonalStopAllowed(c.root,c.residentId,a))return null;
+  const token=Object.freeze({});
+  pending.set(token,{root:c.root,id:c.residentId,actor,action:a,signature:fingerprint(a),surface:c.surface,at:now()});
+  return token;
+ }
+ function take(token){
+  const r=pending.get(token);pending.delete(token);
+  const c=current();
+  if(!r||!c?.ready||c.root!==r.root||c.residentId!==r.id||
+    c.actor!==r.actor||c.surface!==r.surface||now()-r.at>30000||
+    !ordinaryPersonalStopAllowed(r.root,r.id,r.action)||fingerprint(r.action)!==r.signature)
+    return {ok:false,reason:'stale-or-unsupported-stop'};
+  return {ok:true,residentId:r.id,action:r.action};
+ }
+ return Object.freeze({issue,take,clear});
 }
 function additionalHeadBlockReason(root,id,command){
   const actor=savedAdditionalActor(root,id);
