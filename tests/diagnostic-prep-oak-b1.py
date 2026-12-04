@@ -207,11 +207,35 @@ patch("const rightError=reach('R',right);", """let trial=null;
    const world=item.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
    const toWorld=p=>world.transformPoint(new pc.Vec3(p.x,p.y,p.z));
-   const legs=['R','L'].map(side=>{
+   const readLegs=()=>['R','L'].map(side=>{
     const shoulder=names.get('upperarm01.'+side).getPosition().clone(),elbow=names.get('lowerarm01.'+side).getPosition().clone(),wrist=names.get('wrist.'+side).getPosition().clone();
     return {side,shoulder,elbow,wrist,length:shoulder.distance(elbow)+elbow.distance(wrist)};
    });
-   const before=legs.map(l=>({side:l.side,shoulder:local(l.shoulder),elbow:local(l.elbow),wrist:local(l.wrist),length:l.length}));
+   const snapshot=()=>readLegs().map(l=>({side:l.side,shoulder:local(l.shoulder),elbow:local(l.elbow),wrist:local(l.wrist),length:l.length}));
+   const initial=snapshot(),legacy=!!a.prepVisualRoot;
+   const shoulderDx=initial[1].shoulder.x-initial[0].shoulder.x,shoulderDz=initial[1].shoulder.z-initial[0].shoulder.z;
+   // Do not display a cutting stroke while the original avatar is still turning.
+   if(legacy&&(shoulderDx<.20||Math.abs(shoulderDz)>.12)){
+    window.__PrepTrial={phase:'turning',elapsed:f.elapsed,legacy:true,shoulderDx,shoulderDz};
+    window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;
+    return {prop:null,targetError:null,leftError:null};
+   }
+   let lean=null;
+   if(legacy){
+    const spine=a.prepVisualRoot.findByName('mixamorig:Spine');
+    const feet=['Left','Right'].map(side=>a.prepVisualRoot.findByName('mixamorig:'+side+'Foot'));
+    if(!spine||feet.some(x=>!x))throw Error('legacy prep spine/foot joints absent');
+    const footBefore=feet.map(x=>local(x.getPosition())),pivot=local(spine.getPosition());
+    const center=k=>(initial[0].shoulder[k]+initial[1].shoulder[k])*.5;
+    const angle=Math.atan2(center('z')-pivot.z,center('y')-pivot.y)*180/Math.PI;
+    const delta=Math.max(-18,Math.min(18,15-angle));
+    const axis=world.transformVector(new pc.Vec3(1,0,0)).normalize();
+    const q=new pc.Quat().setFromAxisAngle(axis,delta),rot=new pc.Quat().mul2(q,spine.getRotation());
+    spine.setRotation(rot);
+    const footAfter=feet.map(x=>local(x.getPosition()));
+    lean={angle,delta,footResidual:Math.max(...footBefore.map((p,i)=>Math.hypot(p.x-footAfter[i].x,p.y-footAfter[i].y,p.z-footAfter[i].z)))};
+   }
+   const before=snapshot();
    const sign=before[0].shoulder.x>=before[1].shoulder.x?1:-1;
    const t=f.elapsed*2*Math.PI/1.5;
    const knifeRoot=prop(kind);
@@ -220,18 +244,18 @@ patch("const rightError=reach('R',right);", """let trial=null;
    knifeRoot.setEulerAngles(45,yaw,0);
    // Lower forward edge of the actual blade box, including inherited scale.
    const knifeOffset=knifeRoot.getWorldTransform().transformVector(new pc.Vec3(0,-.0605,.20));
-   const tip={x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:-.355};
+   const tip={x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:legacy?-.38:-.355};
    const grip=toWorld(tip).sub(knifeOffset);
-   const targets=[local(grip),{x:-sign*.13,y:1.155,z:-.47}];
+   const targets=[local(grip),{x:-sign*.13,y:legacy?1.19:1.155,z:legacy?-.51:-.47}];
    // Find the least additional visual stance displacement for both arms,
    // keeping a 2.5% reach margin. Bound it to .30m; if unreachable, report.
    const gaps=d=>before.map((l,i)=>Math.hypot(targets[i].x-l.shoulder.x,targets[i].y-l.shoulder.y,targets[i].z-l.shoulder.z-d)-.96*l.length);
-   let shift=0;while(shift<.30-1e-8&&Math.max(...gaps(shift))>0)shift=Math.min(.30,shift+.005);
+   let shift=legacy?.30:0;while(shift<.30-1e-8&&Math.max(...gaps(shift))>0)shift=Math.min(.30,shift+.005);
    const visual=a.prepVisualRoot||a.wrapper;
    const base=visual.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
    visual.setPosition(base.add(delta));
    right=toWorld(targets[0]);left=toWorld(targets[1]);
-   trial={before,targets,tip,shift,reachGaps:gaps(shift),sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy:!!a.prepVisualRoot,rig:a.wrapper.name};
+   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps:gaps(shift),sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
   }
   const rightError=reach('R',right);""")
 patch("root.setPosition(wrist);root.setEulerAngles(kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;", "root.setPosition(wrist);root.setEulerAngles(trial?45:kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;")
@@ -297,21 +321,28 @@ r4="""   if scope=='kitchen':
      # native pause control, not a forced pose or direct controller invocation.
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(legacy)=>window.__PrepTrial&&__PrepTrial.legacy===legacy",arg=who in ('alex','mira'),timeout=20000)
-     samples=[]
-     for i in range(24):
-      sample=await page.evaluate("()=>({sequence:window.__PrepTrialSequence,...window.__PrepTrial})")
+     samples=[];captured=False
+     for i in range(30):
+      sample=await page.evaluate("(who)=>({sequence:window.__PrepTrialSequence,...window.__PrepTrial,action:__LifeSimGardenSessionQA().actors[who].action})",who)
+      if (sample.get('action') or {}).get('cookStage')!='preparing' or (sample.get('action') or {}).get('phase')!='using':break
       if not samples or sample['sequence']!=samples[-1]['sequence']:samples.append(sample)
-      await page.wait_for_timeout(75)
-     assert len(samples)>=2,label
-     await page.screenshot(path=str(out/('prep-r4-'+label+'.png')))
+      if not captured and sample.get('phase')=='working' and sample['elapsed']>=2.0:
+       await page.screenshot(path=str(out/('prep-r6-'+label+'.png')));captured=True
+      await page.wait_for_timeout(50)
+     assert captured and len(samples)>=2,label
      actual=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",fixture)
      assert actual['modelId']==before['modelId'] and actual['modelMeshes']==1 and not actual['fallbackEnabled'],actual
-     assert all(x['legacy']==(who in ('alex','mira')) and len(x['bladeCorners'])==8 for x in samples),samples
-     max_error=max(max(x['errors']) for x in samples)
-     blade_min=min(p['y'] for x in samples for p in x['bladeCorners'])
-     max_tip=max(x['tipResidual'] for x in samples)
-     min_shift=min(x['shift'] for x in samples);max_shift=max(x['shift'] for x in samples)
-     report={'actor':who,'yaw':yaw,'samples':len(samples),'maxWristResidual':max_error,'maxTipResidual':max_tip,'bladeMin':blade_min,'shiftRange':[min_shift,max_shift],'trialPass':max_error<=.025 and max_tip<=.025 and blade_min>=.94 and max_shift-min_shift<=.015}
+     assert all(x['legacy']==(who in ('alex','mira')) and x['phase'] in ('working','turning') for x in samples),samples
+     working=[x for x in samples if x['phase']=='working']
+     turning=[x for x in samples if x['phase']=='turning']
+     assert len(working)>=2 and all(len(x['bladeCorners'])==8 for x in working),samples
+     span=max(x['elapsed'] for x in working)-min(x['elapsed'] for x in working)
+     max_error=max(max(x['errors']) for x in working)
+     blade_min=min(p['y'] for x in working for p in x['bladeCorners'])
+     max_tip=max(x['tipResidual'] for x in working)
+     min_shift=min(x['shift'] for x in working);max_shift=max(x['shift'] for x in working)
+     foot_residual=max((x['lean']['footResidual'] for x in working if x['lean']),default=0)
+     report={'actor':who,'yaw':yaw,'samples':len(samples),'workingSamples':len(working),'turningSamples':len(turning),'workingSpan':span,'maxWristResidual':max_error,'maxTipResidual':max_tip,'bladeMin':blade_min,'shiftRange':[min_shift,max_shift],'leanFootResidual':foot_residual,'trialPass':span>=1.5 and max_error<=.025 and max_tip<=.025 and blade_min>=.94 and max_shift-min_shift<=.015 and foot_residual<=.001}
      results.append(report)
      (out/('prep-r4-'+label+'.json')).write_text(json.dumps({'report':report,'samples':samples},indent=2))
      print('PREP_R4_RESULT',json.dumps(report),flush=True)
