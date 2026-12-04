@@ -1,3 +1,4 @@
+import {COMMUNICATION_ACTIONS} from './social-graph.js';
 import {createSocialUX} from './social-ux-ui.js';
 import {residentVisualOwner,residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold,currentResidenceId} from './resident-registry.js';
 import {sportsConversationReady} from './sports-fandom.js';
@@ -3093,7 +3094,7 @@ function socialUXModel(id,target){
  const present=residentIdsForSimulation(game).includes(target)&&!residentUnavailableForHome(game,target);
  const legacy=!independentRuntime()&&HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(target);
  const choices=present?(legacy?availableSocialActions(game.socialGraph,id,target,game.minutes):addressedBranchChoices(game,id,target)):[];
- const actions=choices.map(x=>legacy&&x.id==='romance.intimacy'&&!intimacyBedPlan(game,id,target)?{...x,enabled:false,reason:'Нужна свободная двуспальная кровать'}:x);
+ const actions=choices.map(x=>!legacy&&game.paused&&!COMMUNICATION_ACTIONS.includes(x.id)?{...x,enabled:false,reason:'Снимите паузу, чтобы начать общение'}:legacy&&x.id==='romance.intimacy'&&!intimacyBedPlan(game,id,target)?{...x,enabled:false,reason:'Нужна свободная двуспальная кровать'}:x);
  const view=relationshipPanelModel(game.socialGraph,id,target,game.minutes,actions);
  const nameFor=who=>{const p=directory.get(who);return p?[p.firstName,p.lastName].filter(Boolean).join(' '):'знакомого';};
  const shared=inventoryFor(game,id).map(item=>({id:'gift:'+item.id,label:'Подарить: '+GIFT_CATALOG[item.type].label,icon:'heart',request:{type:'shared',mode:'gift',choiceId:item.id}}));
@@ -3103,8 +3104,9 @@ function socialUXModel(id,target){
   if(!stations.length)shared.push({id:choiceId,label:LEISURE_CATALOG[choiceId].label,icon:choiceId==='books'?'book':'game',disabled:true,reason:'Нужен установленный подходящий предмет'});
   for(const item of stations)shared.push({id:choiceId+':'+item.instanceId,label:LEISURE_CATALOG[choiceId].label+(stations.length>1?' · '+item.instanceId:''),icon:choiceId==='books'?'book':'game',request:{type:'shared',mode:'leisure',choiceId,targetInstanceId:item.instanceId}});
  }
+ if(!legacy&&game.paused)for(const item of shared)if(!item.disabled){item.disabled=true;item.reason='Снимите паузу, чтобы предложить совместное занятие';}
  const family=familyPairFacts(game,id,target);
- return {exists:!!entry&&!!directory.get(id),actorName:nameFor(id),targetName:nameFor(target),present,blocked:!present||residentUnavailableForHome(game,id),view,relation:relationSummary(game.socialGraph,id,target),topics:CONVERSATION_TOPICS,sportsReady:sportsConversationReady(game,id,target),shared,
+ return {canQuickTalk:legacy||!game.paused,exists:!!entry&&!!directory.get(id),actorName:nameFor(id),targetName:nameFor(target),present,blocked:!present||residentUnavailableForHome(game,id),view,relation:relationSummary(game.socialGraph,id,target),topics:CONVERSATION_TOPICS,sportsReady:sportsConversationReady(game,id,target),shared,
   plans:(family?.plans||[]).map(p=>({label:FAMILY_ACTIVITIES[p.activity],detail:({proposed:'Ждёт согласия',agreed:'Согласован',running:'Идёт'})[p.status]+' · '+readableTime(p.start).day})),
   nameFor,timeLabel:at=>readableTime(at).day+' · '+readableTime(at).time};
 }

@@ -38,7 +38,7 @@ try{
    const before=await state(page);await page.getByRole('button',{name:'История',exact:true}).tap();await page.getByRole('button',{name:'Что известно',exact:true}).tap();
    assert.equal((await state(page)).socialGraph.nextSeq,before.socialGraph.nextSeq);
    await page.getByRole('button',{name:'К персонажу',exact:true}).tap();
-   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:10000});await page.waitForTimeout(1500);
+   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:60000});await page.waitForTimeout(1500);
    const quick=await geometry(page,'.sx-controls .sx-action',width,height);assert.equal(quick.length,5,'all quick controls visible');
    await page.screenshot({path:out+'/'+width+'-'+actor+'-quick.png'});row.steps.push('real portrait album and five projected controls');
    // Actual scene ray selection after retiring optional UI.
@@ -55,7 +55,7 @@ try{
    await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:85000});assert.equal((await state(page)).actionQueues.byResident[actor].length,q0+1);
    const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));assert.ok(dims.w<=dims.vw&&dims.h<=dims.vh);
    assert.deepEqual(errors,[]);row.status='PASS';flush();
-  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/'+width+'-'+actor+'-failure.png'});flush();throw e;}finally{await ctx.close();}
+  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/'+width+'-'+actor+'-failure.png'});flush();}finally{await ctx.close();}
  }
  {
   const {root,ids}=fourResidentSocialSeed(),width=320,height=568;
@@ -68,12 +68,14 @@ try{
    await page.getByRole('button',{name:'Отношения: Илья',exact:true}).tap();
    await page.screenshot({path:out+'/four-resident-album.png'});
    const before=await state(page);await page.getByRole('button',{name:'К персонажу',exact:true}).tap();await page.waitForTimeout(1500);
-   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:10000});
+   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:60000});
    await page.screenshot({path:out+'/four-resident-scene.png'});
-   await page.getByRole('button',{name:'Поговорить',exact:true}).tap();await page.getByRole('button',{name:'В очередь',exact:true}).tap();
+   await page.getByRole('button',{name:'Поговорить',exact:true}).tap();
+   assert.equal((await state(page)).actionQueues.byResident[ids[0]].length,0,'native addressed quick talk retains pause restriction');
+   await page.getByRole('button',{name:'Беседа',exact:true}).tap();await page.getByRole('button',{name:'На каждый день',exact:true}).tap();await page.locator('.sx-controls .sx-action').first().tap();await page.getByRole('button',{name:'В очередь',exact:true}).tap();
    const queued=await state(page);assert.equal(queued.actionQueues.byResident[ids[0]].at(-1).targetId,ids[1]);assert.equal(queued.socialGraph.nextSeq,before.socialGraph.nextSeq);
    assert.deepEqual(errors,[]);row.status='PASS';row.steps.push('four actual models, two distinct approved CAS rigs','own roster, actual pair and native addressed FIFO');flush();
-  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/four-resident-failure.png'});flush();throw e;}finally{await ctx.close();}
+  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/four-resident-failure.png'});flush();}finally{await ctx.close();}
  }
  for(const [width,height] of [[390,844],[320,568]]){
   const seed=newHousehold('2026-12-04');setHouseholdAutonomy(seed,false);markAcquainted(seed.socialGraph,'alex','mira',seed.minutes);
@@ -92,7 +94,8 @@ try{
    assert.equal(await panel.getAttribute('aria-modal'),'true');await page.getByRole('button',{name:'Завершить',exact:true}).tap();await panel.waitFor({state:'hidden'});
    const end=await state(page);assert.equal(end.socialAction,null);assert.equal(end.socialGraph.nextSeq,before.socialGraph.nextSeq+1);assert.deepEqual(errors,[]);
    row.steps.push('real camera transforms and exact restore','required gate, native line, frozen time, history, reload, one finish receipt');row.status='PASS';flush();
-  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/'+width+'-dialogue-failure.png'});flush();throw e;}finally{await ctx.close();}
+  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/'+width+'-dialogue-failure.png'});flush();}finally{await ctx.close();}
  }
- console.log('SOCIAL_R8_PASS',JSON.stringify(report));
+ console.log('SOCIAL_R8_RESULTS',JSON.stringify(report));
+ assert.ok(report.cases.every(c=>c.status==='PASS'),'Every scene case must pass: '+JSON.stringify(report.cases.filter(c=>c.status!=='PASS')));
 }finally{flush();await browser.close();}

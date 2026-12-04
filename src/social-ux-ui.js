@@ -30,7 +30,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  function nativeAction(a){return {id:a.id,label:a.label,icon:'chat',request:{type:'branch',actionId:a.id},disabled:!a.enabled,reason:a.reason};}
  function topic(id,m){const t=m.topics[id];return {id,label:t.label,icon:'chat',request:{type:'conversation',topicId:id},disabled:id==='sports'&&!m.sportsReady,reason:'Сначала выберите спортивный клуб'};}
  function actions(m){
-  const talk={id:'talk',label:'Поговорить',icon:'chat',request:{type:'social',actionId:'talk'}};
+  const talk={id:'talk',label:'Поговорить',icon:'chat',disabled:m.canQuickTalk===false,reason:'Снимите паузу, чтобы начать общение',request:{type:'social',actionId:'talk'}};
   const menu=(id,label,symbol,fn)=>({id,label,icon:symbol,run:fn});
   if(state.surface==='confirm'){const pending=state.pending;return [menu('confirm','В очередь','chat',()=>submit(pending)),menu('back','Назад','back',()=>setSurface('quick'))];}
   if(state.surface==='quick'){
