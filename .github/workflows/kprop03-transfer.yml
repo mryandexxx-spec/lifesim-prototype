@@ -1,0 +1,46 @@
+name: KPROP03 — transfer exact accepted bowl
+on:
+  push:
+    branches: ['diagnostic/kprop03-ceramic-bowl']
+    paths: ['.github/workflows/kprop03-transfer.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    if: github.repository == 'mryandexxx-spec/lifesim-prototype' && github.ref == 'refs/heads/diagnostic/kprop03-ceramic-bowl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Transfer exact approved A1 asset only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47345823711 --jq .head_sha)" = "49f3ad88a2a2b9f44e6d07854b0cb72838200095"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47345823711 --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15845823971 --jq .workflow_run.id)" = 47345823711
+          tmp="$(mktemp -d)"
+          gh run download 47345823711 --repo "$GITHUB_REPOSITORY" -n kprop03-ceramic-bowl-a1 -D "$tmp"
+          echo "0062fdf0b5a4796bb3e7868e3e0217f1fbeded5b90cb9a0870024fff2066b485  $tmp/prep-bowl-A1.glb" | sha256sum -c
+          test "$(stat -c %s "$tmp/prep-bowl-A1.glb")" = 138536
+          python - "$tmp/report.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert r['status']=='GEOMETRY_CANDIDATE_PASS' and r['sha256']=='0062fdf0b5a4796bb3e7868e3e0217f1fbeded5b90cb9a0870024fff2066b485'
+          PY
+          git fetch origin "refs/heads/fix/kprop-03-prep-bowl"
+          test "$(git rev-parse FETCH_HEAD)" = "a3a200bc426311e6f318da1ce96062ffd948fbf0"
+          git checkout --detach FETCH_HEAD
+          path=assets/props/prep-bowl-a1-0062fdf0.glb
+          test ! -e "$path"
+          cp "$tmp/prep-bowl-A1.glb" "$path"
+          git config user.name "lifesim-authoring[bot]"
+          git config user.email "lifesim-authoring[bot]@users.noreply.github.com"
+          git add -- "$path"
+          test "$(git diff --cached --name-only)" = "$path"
+          git commit -m "art(kprop03): pin exact approved ceramic bowl A1"
+          test "$(git rev-parse HEAD^)" = "a3a200bc426311e6f318da1ce96062ffd948fbf0"
+          git push origin HEAD:refs/heads/fix/kprop-03-prep-bowl
+          echo "KPROP03_TRANSFER_PASS $(git rev-parse HEAD)"
