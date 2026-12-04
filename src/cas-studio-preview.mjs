@@ -4,6 +4,7 @@ import {createStudioNativeScope} from './cas-studio-native-scope.mjs';
 import {createStudioAppearanceSession,studioAppearanceReduce as reduce} from './cas-studio-session.mjs';
 import {A5_MOTION_CLIPS} from './a5-world-motion-policy.mjs';
 import {studioRecipeKey} from './cas-studio-creator-model.mjs';
+import {faceAxes,FACE_RANGES} from './appearance-recipe.mjs';
 import {captureCasPortraitCanvas} from './cas-portrait-capture.mjs';
 import {createStudioReactionController} from './cas-studio-reactions.mjs';
 const components=n=>[...n.findComponents('render'),...n.findComponents('model')];
@@ -98,13 +99,13 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
  }
  function resetAxes(){
   if(disposed||scope.signal.aborted||!liveDraft||!active||candidate)return false;
-  if(!runtime.studioMorph(active.handle.id,active.recipe.base.axes))throw Error('Studio morph reset unavailable');
+  if(!(liveDraftAxis>=3?runtime.studioFace(active.handle.id,faceAxes(active.recipe.base)):runtime.studioMorph(active.handle.id,active.recipe.base.axes)))throw Error('Studio morph reset unavailable');
   liveDraft=null;liveDraftAxis=null;lastRender=null;app.renderNextFrame=true;notify();return true;
  }
  function previewAxis(index,value){
-  if(!enableMorph||disposed||scope.signal.aborted||!active||candidate||state.pending||state.error||reactions.state().busy||!Number.isInteger(index)||index<0||index>2||!Number.isFinite(value)||value< -1||value>1||(liveDraftAxis!==null&&liveDraftAxis!==index))return false;
-  const axes=state.committed.base.axes.slice();axes[index]=value;
-  try{if(!runtime.studioMorph(active.handle.id,axes))return false;liveDraft=axes;liveDraftAxis=index;lastRender=null;app.renderNextFrame=true;notify();return true}catch(e){onFault(e);return false}
+  if(!enableMorph||disposed||scope.signal.aborted||!active||candidate||state.pending||state.error||reactions.state().busy||!Number.isInteger(index)||index<0||index>5||!Number.isFinite(value)||value<(index>=3?FACE_RANGES[index-3][0]:-1)||value>(index>=3?FACE_RANGES[index-3][1]:1)||(liveDraftAxis!==null&&liveDraftAxis!==index))return false;
+  const face=index>=3,axes=face?faceAxes(state.committed.base):state.committed.base.axes.slice();axes[face?index-3:index]=value;
+  try{if(!(face?runtime.studioFace(active.handle.id,axes):runtime.studioMorph(active.handle.id,axes)))return false;liveDraft=axes;liveDraftAxis=index;lastRender=null;app.renderNextFrame=true;notify();return true}catch(e){onFault(e);return false}
  }
  const cancelHidden=()=>{if(doc.hidden)try{resetAxes()}catch(e){onFault(e)}};
  const cancelBlur=()=>{try{resetAxes()}catch(e){onFault(e)}};
