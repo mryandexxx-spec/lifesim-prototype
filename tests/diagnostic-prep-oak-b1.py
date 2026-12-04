@@ -264,8 +264,17 @@ patch("const rightError=reach('R',right);", """let trial=null;
    const visual=a.prepVisualRoot||a.wrapper;
    const base=visual.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
    visual.setPosition(base.add(delta));
+   // During arrival the shoulders can be aligned while the display root is
+   // still settling. Keep the tool hidden until the actual grip is reachable.
+   // Preserve the certified .30m shift cap and do not stretch the arm.
+   const reachGaps=gaps(shift);
+   if(legacy&&Math.max(...reachGaps)>.012){
+    window.__PrepTrial={phase:'settling',elapsed:f.elapsed,legacy,reachGaps,shift,lean,stance:local(visual.getPosition())};
+    window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;
+    return {prop:null,targetError:null,leftError:null};
+   }
    right=toWorld(targets[0]);left=toWorld(targets[1]);
-   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps:gaps(shift),sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
+   trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps,sign,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
   }
   const rightError=reach('R',right);""")
 patch("root.setPosition(wrist);root.setEulerAngles(kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;", "root.setPosition(wrist);root.setEulerAngles(trial?45:kind===\'prep\'?15:kind===\'wash\'?12:25,yaw||0,0);root.enabled=true;")
@@ -344,7 +353,7 @@ r4="""   if scope=='kitchen':
      first=await read()
      assert first['paused'] and first['model']['modelMeshes']==1 and not first['action'],first
      assert not any(first['props']) and not first['knives'],first
-     stages=[];trace=[];last_seq=-1;contacts=[];prepared=False
+     stages=[];trace=[];last_seq=-1;contacts=[];transitions=[];prepared=False
      def observe(s,identity):
       assert s['model']['modelId']==identity and s['model']['modelMeshes']==1 and not s['model']['fallbackEnabled'],s
       a=s['action'] or {};stage=a.get('cookStage')
@@ -359,9 +368,15 @@ r4="""   if scope=='kitchen':
       if a.get('cookStage')=='preparing' and a.get('phase')=='using':
        assert a.get('prepInstanceId')==fixture,a
        trial=s['trial']
-       if trial and trial.get('phase')=='working' and s['sequence']!=last_seq:
-        contacts.append(trial);last_seq=s['sequence']
-       if len(contacts)>=2 and not prepared:
+       if trial and s['sequence']!=last_seq:
+        last_seq=s['sequence']
+        if trial.get('phase')=='working':
+         assert s['knives']==1,(who,trial,s['knives'])
+         contacts.append(trial)
+        elif trial.get('phase') in ('turning','settling'):
+         assert s['knives']==0,(who,trial,s['knives'])
+         transitions.append(trial)
+       if len(contacts)>=2 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=1.5 and not prepared:
         prepared=True
         await page.locator('#pause-btn').tap()
         held=await read()
@@ -395,7 +410,9 @@ r4="""   if scope=='kitchen':
      else:raise AssertionError(('journey deadline',who,stages,trace[-8:]))
      assert prepared and 'taking' in stages and 'toPrep' in stages and 'preparing' in stages,(who,stages)
      assert max(math.dist([x['position']['x'],x['position']['z']],[first['position']['x'],first['position']['z']]) for x in trace)>.2,trace
-     assert max(max(x['errors']) for x in contacts)<=.025 and min(v['y'] for x in contacts for v in x['bladeCorners'])>=.94,contacts
+     assert len(contacts)>=2 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=1.5,contacts
+     assert contacts[0]['elapsed']<=3.0,('excessive entry delay',who,contacts[0],transitions)
+     assert max(max(x['errors']) for x in contacts)<=.025 and max(x['tipResidual'] for x in contacts)<=.025 and min(v['y'] for x in contacts for v in x['bladeCorners'])>=.94,contacts
      if legacy:
       assert all(x in stages for x in ['toStove','cooking','toFridgeStore','storing']),stages
       assert not done['action'] and not any(done['props']) and not done['knives'],done
@@ -403,9 +420,9 @@ r4="""   if scope=='kitchen':
       for k,n in recipe['requires'].items():assert first['kitchen']['pantry'][k]-done['kitchen']['pantry'][k]==n,(first['kitchen'],done['kitchen'],recipe)
       total=lambda k:sum(x['portions'] for x in k['prepared'] if x['recipeId']=='cook.soup')
       assert total(done['kitchen'])-total(first['kitchen'])==recipe['portions'],(first['kitchen'],done['kitchen'],recipe)
-     report={'actor':who,'yaw':case['yaw'],'stages':stages,'samples':len(trace),'contactSamples':len(contacts),'completion':legacy,'reloadCancel':not legacy,'stockBefore':first['kitchen'],'stockAfter':done['kitchen']}
+     report={'actor':who,'yaw':case['yaw'],'stages':stages,'samples':len(trace),'contactSamples':len(contacts),'entryTransitions':len(transitions),'firstContact':contacts[0]['elapsed'],'maxWristResidual':max(max(x['errors']) for x in contacts),'completion':legacy,'reloadCancel':not legacy,'stockBefore':first['kitchen'],'stockAfter':done['kitchen']}
      results.append(report)
-     (out/('prep-r7-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts},indent=2))
+     (out/('prep-r7-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts,'transitions':transitions},indent=2))
      print('PREP_R7_RESULT',json.dumps(report),flush=True)
      await ctx.close()
     assert len(results)==2,results
