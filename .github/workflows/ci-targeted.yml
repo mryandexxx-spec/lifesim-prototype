@@ -200,6 +200,7 @@ jobs:
           node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          if [[ '${{ matrix.engine }}' == 'webkit' ]]; then node tests/cas-studio-live-morph-parity.mjs a5-preview; fi
           grep -nE 'createWorldRuntime|new Worker|function dispose|function remove|async function build|rows.get\(row.id\)|queue=|whenIdle|\.destroy\(|\.unload\(|createObjectURL|revokeObjectURL|terminate\(' a5-preview/world-g2-runtime-phase.mjs
           node tests/mob-r4-browser-seed.mjs seed.json
           node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio

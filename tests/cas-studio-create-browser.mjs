@@ -50,8 +50,8 @@ const ready=()=>page.waitForFunction(()=>{const s=__CASStudioQA.state(),p=s.prev
 const select=(id,v)=>page.locator('#'+id).selectOption(v);
 const shot=label=>page.screenshot({path:dir+'/'+engine+'-F3-'+label+'.png'});
 const editEvidence=[];
-async function verifyEdit(field,value,operate,expected){
- const before=(await state()).preview,oldKey=before.lastRender.recipeKey;
+async function verifyEdit(field,value,operate,expected,priorKey){
+ const before=(await state()).preview,oldKey=priorKey??before.lastRender.recipeKey;
  await operate();
  await page.waitForFunction(({oldKey,expected})=>{
   const p=__CASStudioQA.state().preview,r=p?.appearance,rows=p?.rows;
@@ -66,6 +66,32 @@ async function verifyEdit(field,value,operate,expected){
 const choose=(field,value,path,expected=value)=>verifyEdit(field,value,()=>select('studio-field-'+field,value),{path,value:expected});
 const tile=(field,value,path)=>verifyEdit(field,value,()=>tap('studio-tile-'+field+'-'+value),{path,value});
 const axis=(n,value)=>verifyEdit('axis'+n,value,()=>page.locator('#studio-field-axis'+n).evaluate((e,v)=>{e.value=String(v);e.dispatchEvent(new Event('change',{bubbles:true}))},value),{path:['base','axes',n],value});
+async function liveAxis(n,values,{cancel=false}={}){
+ const before=(await state()).preview,id=before.rows[0].id,key=before.lastRender.recipeKey,original=before.appearance.base.axes[n];
+ const s=page.locator('#studio-field-axis'+n),storageBefore=await saved(),worldBefore=(await state()).world.root;
+ for(const v of values){
+  await s.evaluate((e,v)=>{e.value=String(v);e.dispatchEvent(new Event('input',{bubbles:true}))},v);
+  await page.waitForFunction(({id,n,v})=>{const p=__CASStudioQA.state().preview,r=p.rows[0];return p.liveDraft?.[n]===v&&p.liveDraftAxis===n&&r.id===id&&r.liveMorph?.axes[n]===v&&p.lastRender?.frame&&p.lastRender.recipeKey===null},{id,n,v},{timeout:20000});
+  const p=(await state()).preview;assert.equal(p.history,before.history);assert.deepEqual(p.appearance,before.appearance);assert.equal(p.rows[0].liveMorph.stable,true);assert.equal(p.rows[0].liveMorph.donorShared,true);assert.ok(p.rows[0].liveMorph.budget.extraBytes<3500000&&p.rows[0].liveMorph.budget.targets===9);assert.equal(p.rows[0].bones,104);
+  assert.ok(await page.locator('#studio-creator-next').isDisabled());assert.equal(await s.isEnabled(),true);assert.ok(await page.locator('#studio-field-axis'+((n+1)%3)).isDisabled());
+ }
+ const swept=(await state()).preview;assert.equal(swept.rows[0].liveMorph.updates-before.rows[0].liveMorph.updates,values.length);
+ assert.deepEqual(await saved(),storageBefore);assert.equal((await state()).world.root,worldBefore);
+ if(cancel){
+  await s.evaluate(e=>{e.dispatchEvent(new Event('pointercancel',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))});
+  await page.waitForFunction(k=>{const p=__CASStudioQA.state().preview;return !p.liveDraft&&p.lastRender?.recipeKey===k},key,{timeout:20000});
+  const p=(await state()).preview;assert.equal(p.history,before.history);assert.equal(p.rows[0].id,id);assert.deepEqual(p.appearance,before.appearance);assert.equal(await s.inputValue(),String(original));
+ }else{
+  // Use the original F4B verified-edit recorder for each completed drag.
+  // Cancelled gestures must never add a receipt.
+  const count=editEvidence.length,value=values.at(-1);
+  await verifyEdit('axis'+n,value,()=>s.evaluate(e=>e.dispatchEvent(new Event('change',{bubbles:true}))),{path:['base','axes',n],value},key);
+  const p=(await state()).preview;assert.equal(p.liveDraft,null);assert.equal(p.history,before.history+1);assert.deepEqual(p.rows[0].recipe,p.appearance);
+  assert.equal(editEvidence.length,count+1);
+ }
+ assert.deepEqual(await saved(),storageBefore);assert.equal((await state()).world.root,worldBefore);
+ console.log('STUDIO_LIVE_AXIS_PASS',engine,JSON.stringify({sex:before.appearance.base.sex,n,values,cancel,donors:swept.rows[0].liveMorph.donorDraws,budget:swept.rows[0].liveMorph.budget}));
+}
 async function tiles(sex,field,selected){
  const prefix='studio-tile-'+field+'-';
  await page.waitForFunction(({prefix,sex,field})=>{
@@ -107,6 +133,7 @@ try{
  report.swipe={rightYaw:-expected,leftYaw:rotationAfter.camera.yaw,recipeUnchanged:true};
  await choose('hair','copper',['slots','hair','color']);await choose('brows','brown',['slots','brows','color']);
  await tap('studio-category-accessories');await choose('headwear','blue',['slots','headwear','color']);
+ await tap('studio-category-body');await liveAxis(0,[-.85,-.4,.15,.65,1],{cancel:true});
  await tap('studio-category-hair');assert.ok(await page.locator('#studio-tile-hair-model-short02').isDisabled());
  await tap('studio-category-accessories');await choose('headwear','none',['slots','headwear'],null);
  await tap('studio-category-hair');await tile('hair-model','short02',['slots','hair','model']);
@@ -191,7 +218,7 @@ try{
  await tiles('male','outfit','male_worksuit01');await tap('studio-category-hair');await tiles('male','hair-model','short02');await tap('studio-tile-hair-model-afro01');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.slots.hair.model==='afro01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
  await tiles('male','hair-model','afro01');
- await tap('studio-category-body');await axis(0,-1);await axis(1,1);await axis(2,.5);
+ await tap('studio-category-body');await liveAxis(0,[-.2,-.55,-1]);await liveAxis(1,[.25,.7,1]);await liveAxis(2,[-.65,.15,.5]);
  await tap('studio-category-face');await choose('skin','tan',['slots','skin','color']);await choose('iris','grey',['slots','iris','color']);
  await tap('studio-category-accessories');await choose('beard','faun',['slots','beard','model']);await choose('moustache','viking',['slots','moustache','model']);await choose('stubble','black',['slots','stubble','color']);await choose('headwear','red',['slots','headwear','color']);
  await shot('F4B-male');await shot('appearance');

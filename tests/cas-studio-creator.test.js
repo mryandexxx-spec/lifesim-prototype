@@ -27,7 +27,7 @@ test('canonical creation requires exact rendered native recipe and valid persona
  const r=initialRecipe('female'),p=studioCreationPayload(draft,receipt(r));
  assert.deepEqual(Object.keys(p),['identity','personality','aspirationId','appearance']);assert.equal(p.identity.lifeStage,'adult');assert.deepEqual(p.appearance,r);assert.notEqual(p.appearance,r);
  for(const bad of [{...draft,firstName:'<x>'},{...draft,traits:['temperament.calm']},{...draft,aspirationId:'missing'}])assert.throws(()=>studioCreationPayload(bad,receipt(r)));
- for(const bad of [{...receipt(r),pending:2},{...receipt(r),error:'asset'},{...receipt(r),lastRender:{recipeKey:'old'}},{...receipt(r),rows:[{...receipt(r).rows[0],fallback:true}]},{...receipt(r),rows:[{...receipt(r).rows[0],recipe:initialRecipe('male')}]}])assert.throws(()=>studioCreationPayload(draft,bad));
+ for(const bad of [{...receipt(r),liveDraft:[.6,-.4,.35]},{...receipt(r),pending:2},{...receipt(r),error:'asset'},{...receipt(r),lastRender:{recipeKey:'old'}},{...receipt(r),rows:[{...receipt(r).rows[0],fallback:true}]},{...receipt(r),rows:[{...receipt(r).rows[0],recipe:initialRecipe('male')}]}])assert.throws(()=>studioCreationPayload(draft,bad));
 });
 
 test('all eight actual catalog tiles resolve to pinned compact pair atlases, only for matching sex and field',()=>{
@@ -81,5 +81,5 @@ test('studio drag follows direct manipulation and ships a fresh module URL',()=>
  const ui=readFileSync(new URL('../src/cas-studio-creator-ui.mjs',import.meta.url),'utf8');
  const entry=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.ok(ui.includes('yaw:pointer.yaw-(e.clientX-pointer.x)*.55'));
- assert.ok(entry.includes('./src/cas-studio-creator-ui.mjs?v=studio-safety3-swipe1'));
+ assert.ok(entry.includes('./src/cas-studio-creator-ui.mjs?v=studio-safety3-swipe1-morph1'));
 });
