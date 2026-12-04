@@ -50,8 +50,8 @@ const ready=()=>page.waitForFunction(()=>{const s=__CASStudioQA.state(),p=s.prev
 const select=(id,v)=>page.locator('#'+id).selectOption(v);
 const shot=label=>page.screenshot({path:dir+'/'+engine+'-F3-'+label+'.png'});
 const editEvidence=[];
-async function verifyEdit(field,value,operate,expected){
- const before=(await state()).preview,oldKey=before.lastRender.recipeKey;
+async function verifyEdit(field,value,operate,expected,priorKey){
+ const before=(await state()).preview,oldKey=priorKey??before.lastRender.recipeKey;
  await operate();
  await page.waitForFunction(({oldKey,expected})=>{
   const p=__CASStudioQA.state().preview,r=p?.appearance,rows=p?.rows;
@@ -82,9 +82,12 @@ async function liveAxis(n,values,{cancel=false}={}){
   await page.waitForFunction(k=>{const p=__CASStudioQA.state().preview;return !p.liveDraft&&p.lastRender?.recipeKey===k},key,{timeout:20000});
   const p=(await state()).preview;assert.equal(p.history,before.history);assert.equal(p.rows[0].id,id);assert.deepEqual(p.appearance,before.appearance);assert.equal(await s.inputValue(),String(original));
  }else{
-  await s.evaluate(e=>e.dispatchEvent(new Event('change',{bubbles:true})));
-  await page.waitForFunction(({key,n,v})=>{const p=__CASStudioQA.state().preview;return p?.ready&&!p.liveDraft&&p.lastRender?.recipeKey&&p.lastRender.recipeKey!==key&&p.appearance.base.axes[n]===v&&p.rows.length===1},{key,n,v:values.at(-1)},{timeout:120000});
-  const p=(await state()).preview;assert.equal(p.history,before.history+1);assert.deepEqual(p.rows[0].recipe,p.appearance);
+  // Use the original F4B verified-edit recorder for each completed drag.
+  // Cancelled gestures must never add a receipt.
+  const count=editEvidence.length,value=values.at(-1);
+  await verifyEdit('axis'+n,value,()=>s.evaluate(e=>e.dispatchEvent(new Event('change',{bubbles:true}))),{path:['base','axes',n],value},key);
+  const p=(await state()).preview;assert.equal(p.liveDraft,null);assert.equal(p.history,before.history+1);assert.deepEqual(p.rows[0].recipe,p.appearance);
+  assert.equal(editEvidence.length,count+1);
  }
  assert.deepEqual(await saved(),storageBefore);assert.equal((await state()).world.root,worldBefore);
  console.log('STUDIO_LIVE_AXIS_PASS',engine,JSON.stringify({sex:before.appearance.base.sex,n,values,cancel,donors:swept.rows[0].liveMorph.donorDraws,budget:swept.rows[0].liveMorph.budget}));
