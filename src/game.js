@@ -9547,8 +9547,10 @@ function boot() {
     if(dialogueNeedsDecision(game)||intimacyFrame(physicalSocialView(game)).active||careerPhone.interviewNeedsDecision()){
       toast('Сначала закончи текущее взаимодействие');return;
     }
+    const lotEdit=parcel?.lotEdit||captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!lotEditCurrent(lotEdit)){toast('Участок изменился. Открой редактор заново.');return;}
     const cameraBefore={...view},fresh=!parcel,previousSection=parcel?.section;
-    if(fresh)parcel={oldView:cameraBefore,oldFinger:oneFingerMode,
+    if(fresh)parcel={lotEdit,oldView:cameraBefore,oldFinger:oneFingerMode,
       oldCameraRect:camera.camera.rect.clone(),oldCanvasClip:canvas.style.clipPath,
       plan:section!=='furniture',journal:createParcelJournal()};
     // Furniture starts tilted, both on fresh entry and on tab transition.
@@ -9765,7 +9767,9 @@ function boot() {
     }
   }
   function navigateParcelJournal(direction){
-    const p=parcel,step=p.journal.preview(game,direction);
+    const p=parcel;
+    if(!p||!lotEditCurrent(p.lotEdit)){toast('Участок изменился. Открой редактор заново.');return;}
+    const step=p.journal.preview(game,direction);
     const fail=reason=>{
       p.message=({
         'balance-changed':'Семейный баланс изменился. Историю этой сессии больше нельзя применить.',
@@ -9836,6 +9840,7 @@ function boot() {
   function parcelAction(action){
     if(!parcel)return;
     const p=parcel,[verb,value]=action.split(':');
+    if(action!=='exit'&&!lotEditCurrent(p.lotEdit)){toast('Участок изменился. Открой редактор заново.');return;}
     if(verb==='section'){
       if(value!==p.section){
         if(p.stage==='draft'&&!window.confirm('Сменить раздел и отменить текущий черновик?'))return;
@@ -9927,6 +9932,7 @@ function boot() {
     }
   }
   function parcelTap(pos){
+    if(!parcel||!lotEditCurrent(parcel.lotEdit))return;
     const p=parcel;
     if(p.stage==='draft'){
       p.message='';

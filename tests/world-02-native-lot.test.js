@@ -113,3 +113,12 @@ test('LOT typed native targets distinguish identical plot, pool and fixture IDs 
  assert.equal(qualifyLocalInteraction(token,a,mapping,garden).reason,'foreign-outdoor-target');
  assert.ok(vb.target(plot('b')));
 });
+
+test('LOT unified parcel editor and cross-section history share the same native lot admission',()=>{
+ const s=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(s,/const lotEdit=parcel\?\.lotEdit\|\|captureNativeLotEdit\(game,legacyOwnerTopology\)/);
+ assert.match(s,/if\(fresh\)parcel=\{lotEdit,/);
+ assert.match(s,/function navigateParcelJournal\(direction\)\{\s*const p=parcel;\s*if\(!p\|\|!lotEditCurrent\(p.lotEdit\)\)[^\n]*\n\s*const step=p.journal.preview/);
+ assert.match(s,/if\(action!=='exit'&&!lotEditCurrent\(p.lotEdit\)\)/);
+ assert.match(s,/function parcelTap\(pos\)\{\s*if\(!parcel\|\|!lotEditCurrent\(parcel.lotEdit\)\)return/);
+});
