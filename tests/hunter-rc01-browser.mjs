@@ -109,7 +109,7 @@ async function ready(p){
 }
 async function openOffer(p){
  await tap(p,p.locator('#career-phone-toggle'));
- await tap(p,p.locator('[data-phone-app="work"]'));
+ await tap(p,p.locator('[data-phone-app="work"]'));await tap(p,p.locator('[data-work-section="vacancies"]'));
  const offer=p.locator('.career-phone-list .career-phone-card').filter({hasText:careerDefinition('editorial').title});
  if(!await p.locator(button).isVisible())await tap(p,offer);await p.locator(button).waitFor({state:'visible'});
 }
@@ -375,7 +375,7 @@ async function denialAndFast(mode){
  const {c,p,errors}=await boot(mode,390,844,fixture);
  const selector=id=>'[data-career-submit="'+id+'"]';
  const offer=id=>p.locator('.career-phone-list .career-phone-card').filter({hasText:careerDefinition(id).title});
- async function enterWork(){await tap(p,p.locator('#career-phone-toggle'));await tap(p,p.locator('[data-phone-app="work"]'));}
+ async function enterWork(){await tap(p,p.locator('#career-phone-toggle'));await tap(p,p.locator('[data-phone-app="work"]'));await tap(p,p.locator('[data-work-section="vacancies"]'));}
  async function showOffer(id){await tap(p,offer(id));}
  async function back(){await tap(p,p.getByRole('button',{name:'‹ К списку вакансий',exact:true}));}
  try{
@@ -416,7 +416,7 @@ async function denialAndFast(mode){
  }finally{await c.close();}
  const fast=await boot(mode,390,844),q=fast.p;
  try{
-  await tap(q,q.locator('#career-phone-toggle'));await tap(q,q.locator('[data-phone-app="work"]'));
+  await tap(q,q.locator('#career-phone-toggle'));await tap(q,q.locator('[data-phone-app="work"]'));await tap(q,q.locator('[data-work-section="vacancies"]'));
   await tap(q,q.locator('.career-phone-list .career-phone-card').filter({hasText:careerDefinition('city-services').title}));
   const accepted=await submit(q,mode,'none',selector('city-services'));
   assert.equal(accepted.writes,1);
@@ -543,14 +543,17 @@ async function interviewPath(mode){
   assert.equal(entry(await state(p)).unread,true);
   await tap(p,p.locator('#career-phone-toggle'));
   // RC07 is an automatic read on entering the visible applications route.
-  const refused=await submit(p,mode,'quota',work);
+  await tap(p,p.locator(work));await tap(p,p.locator('[data-work-section="resume"]'));
+  const refused=await submit(p,mode,'quota','[data-work-section="applications"]');
   assert.equal(refused.writes,1);assert.deepEqual(refused.after,refused.before);
   assert.equal(entry(await state(p)).unread,true);
-  const sameEntry=await submit(p,mode,'none','[data-work-section="applications"]');
-  assert.equal(sameEntry.writes,0);assert.deepEqual(sameEntry.after,sameEntry.before);
-  await tap(p,p.locator('[data-work-section="vacancies"]'));
+  // Refresh stays on the same entry and must not retry; leave and reenter via resume.
+  const sameBefore=await currentBytes(p,mode);
+  await p.waitForTimeout(500);assert.deepEqual(await currentBytes(p,mode),sameBefore);
+  await tap(p,p.locator('[data-work-section="resume"]'));
   const read=await submit(p,mode,'none','[data-work-section="applications"]');
   verifyStep(read,'read');assert.equal(entry(read.after.live).unread,false);
+  await tap(p,p.locator('[data-work-section="resume"]'));
   const reread=await submit(p,mode,'none','[data-work-section="applications"]');
   assert.equal(reread.writes,0);assert.deepEqual(reread.after,reread.before);
   const started=await submit(p,mode,'none',start);verifyStep(started,'start');

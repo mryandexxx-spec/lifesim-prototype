@@ -1,4 +1,10 @@
 import {recordChainTermination} from './life-chains.js';
+import {savedResidentActor} from './resident-registry.js';
+import {skillProfileRows} from './skill-presentation.js';
+import {HOBBY_SKILLS} from './hobby-reading.js';
+import {traitLabels,interestLabels} from './trait-catalog.js';
+import {acquiredHobbyInterests} from './hobby-habits.js';
+import {biographyRows} from './life-biography.js';
 import {renderFamilyPhone} from './family-plans-ui.js';
 /** W1-B.2a — accessible touch-first in-game smartphone and authentic job feed.
  * It is presentation only: game state changes solely through explicit contract actions.
@@ -69,7 +75,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   onWatchSportsMatch=()=>({ok:false,reason:'unavailable'}),
   onInviteSportsMatch=()=>({ok:false,reason:'unavailable'}),
   selectResident=()=>false,getSelectedResident=root=>root?.selectedSim,
-  beforeOpen=()=>{},canOpen=()=>true}){
+  beforeOpen=()=>{},canOpen=()=>true,portraitKey=()=>null,peekPortrait=()=>null,readPortrait=async()=>null,originalPortrait=()=>null}){
   // Match the HUD's canonical admitted identity in both legacy and independent saves.
   const NAMES=new Proxy(Object.create(null),{get(_names,id){
     return typeof id==='string'?residentDisplayName(getRoot(),id)??undefined:undefined;
@@ -142,7 +148,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   let app='home',sportsTab='club',streamInterval=null,sportsSignature=null;
 
   let who=null,view='list',chosen=null,lastFocus=null,lastInterviewFeedback='';
-  let section='vacancies',historyId=null;
+  let section='work',historyId=null,searchText='',hireFilter='all';
   // Context is presentation-only and bounded by the current admitted household.
   // Weak keys cannot retain a retired root or transfer views to a reused ID.
   const contextsByRoot=new WeakMap(),routes=createPhoneRoutes();
@@ -169,14 +175,15 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     if(root!==activeRoot||getSelectedResident(root)!==who||!residentIdsForSimulation(root).includes(who))return;
     const c=ownerContext();if(!c)return;
     c.views[app]={scrollTop:body.scrollTop,focus:lastBodyFocus};
-    if(app==='work')c.work={section,view,chosen,historyId};
+    if(app==='work')c.work={section,view,chosen,historyId,searchText,hireFilter};
     if(app==='sports')c.sport=sportsTab;
   }
   function loadWork(root,c){
     const remembered=c?.work,contract=root.careerSystem?.byResident?.[who],application=root.recruitmentSystem?.byResident?.[who];
-    section=remembered?.section??(!contract&&application?'applications':'vacancies');
+    section=remembered?.section??'work';
+    searchText=remembered?.searchText??'';hireFilter=remembered?.hireFilter??'all';
     view=remembered?.view??'list';chosen=remembered?.chosen??null;historyId=remembered?.historyId??null;
-    if(section==='map'&&!contract)section='vacancies';
+    if(section==='map'&&!contract)section='work';
     if(historyId&&!root.recruitmentSystem?.history?.[who]?.some(x=>x.id===historyId))historyId=null;
     if(!contract&&(view==='details'||view==='contract')&&!careerVacancies(root,who).some(x=>x.id===chosen)){view='list';chosen=null;}
     if(interviewActive(root)){section='applications';view='list';chosen=null;historyId=null;}
@@ -206,6 +213,11 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   }
   function backRoute(){
     const root=personRoot();if(!root||interviewActive(root))return;
+    if(app==='work'){
+      if(section==='applications'||section==='history'){section='resume';historyId=null;render();return;}
+      if(section==='map'||section==='worklog'){section='work';render();return;}
+      if(section==='vacancies'&&view!=='list'){view='list';chosen=null;render();return;}
+    }
     const from=app;rememberRoute();const prior=routes.back();
     if(prior===null){close();return;}
     app=prior;restoreRoute({from});
@@ -221,7 +233,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     routes.clear();
     body.replaceChildren();incidentNotice.replaceChildren();
     onOpenChange(null);
-    who=null;activeRoot=null;contexts=null;lastBodyFocus=null;lastInterviewFeedback='';readAttempt=null;
+    who=null;activeRoot=null;contexts=null;lastBodyFocus=null;lastInterviewFeedback='';readAttempt=null;searchText='';hireFilter='all';
     const origin=lastFocus;lastFocus=null;
     if(focus&&canOpen()&&!overlay.inert)focusElement(origin?.isConnected&&origin.getClientRects().length?origin:trigger);
   }
@@ -310,7 +322,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     const current=root.careerSystem?.byResident?.[who];
     const career=careerDefinition(current?.careerId);
     if(!career)return;
-    top('💼 '+NAMES[who]+' · трудовой договор');
+    top('HUNTER · '+NAMES[who]);
     body.append(element('h2','career-phone-section-title',career.title));
     body.append(element('p','career-phone-muted',careerRankForContract(current)?.title||'Должность'));
     const shift=nextCareerShift(root.calendar,current,root.minutes);
@@ -322,6 +334,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       canDepart:active?.phase==='pending'&&root.minutes>=active.start-15});
     const hero=element('section','career-phone-hero');
     hero.setAttribute('aria-label','Сводка работы · '+NAMES[who]);
+    hero.append(hunterArt(current.careerId),element('span','hunter-eyebrow','МОЯ РАБОТА'));
     hero.append(element('strong','career-phone-hero-headline',landing.headline));
     hero.append(element('p','career-phone-hero-description',landing.description));
     hero.append(element('p','career-phone-hero-rate',
@@ -951,7 +964,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         if(!result.ok){notify(result.reason);render();return;}
         setCareerSystem(live.careerSystem);save(true);
         notify(NAMES[who]+': подписан договор · '+careerDefinition(result.contract.careerId).title);
-        lastInterviewFeedback='';section='vacancies';render();
+        lastInterviewFeedback='';section='work';render();
       },'career-phone-primary'));
       body.append(action('Отклонить предложение',()=>{
         const live=personRoot();if(!live)return;
@@ -987,7 +1000,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     if(!offer){chosen=null;view='list';return render();}
     top(NAMES[who]+' · '+(view==='contract'?'ПРЕДЛОЖЕНИЕ':'ВАКАНСИЯ'));
     body.append(action('‹ К списку вакансий',()=>{view='list';render();},'career-phone-back'));
-    body.append(element('h2','career-phone-section-title',offer.title));
+    body.append(hunterArt(offer.id),element('h2','career-phone-section-title',offer.title));
     body.append(element('p','career-phone-muted',offer.description));
     const facts=element('div','career-phone-facts');
     for(const label of [
@@ -1038,7 +1051,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   function renderMap(root){
     top('🗺 '+NAMES[who]+' · вся карьерная лестница');
     const view=renderCareerMap({root,residentId:who,
-      onBack:()=>{section='vacancies';render();},
+      onBack:()=>{section='work';render();},
       onChooseTrack:trackId=>{
         const live=personRoot();if(!live)return;
         const progress=specializationReadiness(live,who);
@@ -1057,6 +1070,75 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     if(view)body.append(view);
     else body.append(element('p','career-phone-notice','Нет действующей карьеры'));
   }
+  function hunterMark(kind){
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 32 32');svg.setAttribute('aria-hidden','true');
+    const paths={work:'<rect x="4" y="11" width="24" height="17" rx="4" fill="#316551"/><path d="M11 11V7h10v4M4 17h24" stroke="#d7bb79" stroke-width="2.5" fill="none"/><rect x="14" y="16" width="4" height="5" rx="1" fill="#d7bb79"/>',vacancies:'<circle cx="13" cy="13" r="8" fill="#dce8d9" stroke="#316551" stroke-width="3"/><path d="m19 19 8 8" stroke="#b48b47" stroke-width="5" stroke-linecap="round"/>',resume:'<rect x="5" y="7" width="22" height="19" rx="3" fill="#e1cf9e" stroke="#316551" stroke-width="2"/><circle cx="12" cy="14" r="3" fill="#316551"/><path d="M8 22q4-7 8 0M18 13h6m-6 4h6m-6 4h5" stroke="#316551" stroke-width="2" fill="none"/>'};
+    svg.innerHTML=paths[kind]||paths.work;return svg;
+  }
+  function hunterLink(label,target,kind='career-phone-secondary'){
+    const button=action(label,()=>{section=target;view='list';chosen=null;historyId=null;render();},kind);
+    button.dataset.hunterLink=target;return button;
+  }
+  function hunterArt(kind){
+    const panel=element('div','hunter-art hunter-art-'+kind);
+    panel.append(hunterMark(kind==='cover'?'work':'vacancies'));panel.setAttribute('aria-hidden','true');return panel;
+  }
+  function renderHunterWork(root){
+    if(root.careerSystem?.byResident?.[who])return renderEmployed(root);
+    top('HUNTER · '+NAMES[who]);
+    const entry=root.recruitmentSystem?.byResident?.[who];
+    const hero=element('section','career-phone-hero hunter-welcome');
+    hero.append(hunterArt('cover'),element('span','hunter-eyebrow','КАРЬЕРА В ГОРОДЕ'),
+      element('strong','career-phone-hero-headline','Нет действующего договора'),
+      element('p','career-phone-hero-description',entry?'Ваш отклик находится в разделе «Резюме».':'Выберите профессию и познакомьтесь с условиями работы.'));
+    hero.append(hunterLink(entry?'Мой отклик':'Посмотреть вакансии',entry?'applications':'vacancies','career-phone-primary'));
+    body.append(hero,hunterLink('Моё резюме','resume'));
+  }
+  function renderResume(root){
+    top('HUNTER · РЕЗЮМЕ');
+    const owner=who,actor=savedResidentActor(root,owner),contract=root.careerSystem?.byResident?.[owner],entry=root.recruitmentSystem?.byResident?.[owner];
+    if(!actor)return;
+    const profile=element('section','hunter-profile'),portrait=element('div','hunter-portrait',NAMES[owner]?.slice(0,1)||'•');
+    const name=element('div','hunter-profile-name');
+    name.append(element('h2','career-phone-section-title',NAMES[owner]),
+      element('p','career-phone-muted',contract?(careerRankForContract(contract)?.title||'Должность'):'Нет действующего договора'));
+    profile.append(portrait,name);body.append(profile);
+    const key=portraitKey(owner);
+    const showPortrait=url=>{
+      if(!url||!portrait.isConnected||getRoot()!==root||who!==owner||section!=='resume'||app!=='work'||portraitKey(owner)!==key)return;
+      const image=element('img','hunter-portrait-image');image.alt='';
+      image.onload=()=>{if(portrait.isConnected&&getRoot()===root&&who===owner&&section==='resume'&&app==='work'&&portraitKey(owner)===key)portrait.replaceChildren(image);};
+      image.src=url;
+    };
+    const cached=key?peekPortrait(key):null;
+    if(cached)queueMicrotask(()=>showPortrait(cached));
+    else if(key)Promise.resolve(readPortrait(key)).then(showPortrait).catch(()=>{});
+    else{const original=originalPortrait(owner);if(original)queueMicrotask(()=>showPortrait(original));}
+    const labels={waiting_reply:'Ожидает ответа',interview_invited:'Приглашение на собеседование',interview_active:'Собеседование',waiting_decision:'Ожидает решения',offer_ready:'Предложение работы',rejected:'Отказ'};
+    const applications=hunterLink('Мои отклики'+(entry?.unread?' ●':''),'applications','career-phone-primary');
+    applications.dataset.workSection='applications';applications.setAttribute('aria-pressed','false');
+    body.append(applications,element('p','career-phone-muted',entry?labels[entry.phase]||'Активный отклик':'Активных откликов нет'));
+    function group(title,rows,empty){
+      const card=element('section','hunter-resume-group');
+      card.append(element('h3','career-phone-subtitle',title));
+      for(const row of rows)card.append(element('p','hunter-resume-row',row));
+      if(!rows.length)card.append(element('p','career-phone-muted',empty));
+      body.append(card);
+    }
+    const experience=contract?[careerDefinition(contract.careerId)?.title+' · '+(careerRankForContract(contract)?.title||'Должность'),
+      'С '+gameDueLabel(root,contract.hiredAt)+' · смен: '+(contract.workedShifts??0)]:[];
+    for(const ended of [...(root.careerSystem?.endedContracts?.[owner]||[])].reverse()){
+      experience.push((careerDefinition(ended.careerId)?.title||'Профессия')+' · ступень '+(ended.level+1)+' · до '+gameDueLabel(root,ended.at));
+    }
+    group('Опыт работы',experience,'Нет сохранённого опыта работы');
+    group('Навыки',skillProfileRows(actor.skills,HOBBY_SKILLS).filter(row=>row.level>0||row.xp>0).map(row=>row.label+' · '+row.level+'/'+row.maxLevel),'Навыки пока не развиты');
+    const declared=interestLabels(actor.personality),learned=acquiredHobbyInterests(actor,owner,root.minutes).map(x=>x.label).filter(x=>!declared.includes(x));
+    group('Интересы',[...new Set(declared),...new Set(learned)].map(x=>String(x)),'Нет отмеченных интересов');
+    group('Личные качества',traitLabels(actor.personality),'Нет данных');
+    group('Достижения',biographyRows(root,owner).filter(row=>row.owner===owner&&['artwork','sale','display','hire','promotion','specialization','ability'].includes(row.key)).map(row=>row.title+' · '+gameDueLabel(root,row.at)),'Нет профессиональных достижений');
+    const history=hunterLink('История откликов','history');history.dataset.workSection='history';body.append(history);
+  }
   function renderList(root){
     top('📱 '+NAMES[who]+' · открытые вакансии');
     const landing=phoneWorkLanding({residentName:NAMES[who]});
@@ -1073,16 +1155,26 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         ' · '+(last.reason==='dismissed'?'увольнение работодателем':'добровольный уход')+
         ' · '+(last.level+1)+'-я ступень. Заработанный опыт сохранён.'));
     }
-    body.append(element('h2','career-phone-section-title','Выбери направление'));
+    body.append(element('h2','career-phone-section-title','Вакансии'));
     body.append(element('p','career-phone-muted',
       'Шесть городских направлений. Каждая вакансия ведёт к настоящему договору и расписанию.'));
-    const list=element('div','career-phone-list');
+    if(root.careerSystem?.byResident?.[who]){body.append(element('p','career-phone-notice','У персонажа уже есть действующий договор.'),hunterLink('Моя работа','work'));return;}
+    const filter=element('div','hunter-filters'),query=element('input','hunter-search');query.type='search';query.placeholder='Поиск профессии';query.value=searchText;query.setAttribute('aria-label','Поиск вакансий');
+    const select=element('select','hunter-select');select.setAttribute('aria-label','Способ трудоустройства');
+    for(const [id,label] of [['all','Все'],['fast','Без собеседования'],['interview','Собеседование']]){const opt=element('option',null,label);opt.value=id;select.append(opt);}select.value=hireFilter;
+    filter.append(query,select);body.append(filter);
+    const list=element('div','career-phone-list hunter-vacancies');
+    function drawOffers(){list.replaceChildren();let count=0;
     for(const offer of careerVacancies(root,who)){
+      if(![offer.title,offer.rank,offer.description].join(' ').toLocaleLowerCase('ru').includes(searchText.trim().toLocaleLowerCase('ru')))continue;
+      const fast=['city-services','kitchen-studio'].includes(offer.id);
+      if(hireFilter!=='all'&&(hireFilter==='fast')!==fast)continue;count++;
       const card=action('',()=>{chosen=offer.id;view='details';render();},'career-phone-card');
       card.replaceChildren();
-      card.append(element('strong',null,offer.title));
-      card.append(element('span',null,offer.rank+' · '+offer.hourlyCredits+' кр./час'));
-      card.append(element('small',null,offer.workdays+' · '+offer.hours));
+      const info=element('span','hunter-vacancy-info');info.append(element('strong',null,offer.title));
+      card.append(hunterArt(offer.id),info);
+      info.append(element('span','hunter-rate',offer.rank+' · '+offer.hourlyCredits+' кр./час'));
+      info.append(element('small',null,offer.workdays+' · '+offer.hours));
       const retry=recruitmentRetry(root,who,offer.id);
       if(retry.blocked)card.append(element('small','career-phone-cooldown',
         'Повторный отклик: '+gameDueLabel(root,retry.retryAt)));
@@ -1091,7 +1183,9 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       card.setAttribute('aria-label','Вакансия '+offer.title+', '+offer.rank+', '+offer.hourlyCredits+' кредитов в час');
       list.append(card);
     }
-    body.append(list);
+    if(!count)list.append(element('p','career-phone-notice','Подходящих вакансий нет'));
+    }
+    query.addEventListener('input',()=>{searchText=query.value;drawOffers();});select.addEventListener('change',()=>{hireFilter=select.value;drawOffers();});drawOffers();body.append(list);
   }
   const HISTORY_LABELS={hired:'Подписанный договор',
     rejected:'Отказ работодателя',declined:'Предложение отклонено'};
@@ -1156,7 +1250,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   function renderWorklog(root){
     top('📖 '+NAMES[who]+' · ИСТОРИЯ РАБОЧИХ СИТУАЦИЙ');
     body.append(action('‹ Назад',()=>{
-      section=root.careerSystem?.byResident?.[who]?'vacancies':'history';render();
+      section=root.careerSystem?.byResident?.[who]?'work':'history';render();
     },'career-phone-back'));
     body.append(element('h2','career-phone-section-title','Решения на сменах'));
     body.append(element('p','career-phone-muted',
@@ -1193,11 +1287,15 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     body.append(list);
   }
   function renderApplications(root){
-    if(root.recruitmentSystem?.byResident?.[who])return renderRecruitment(root);
+    if(root.recruitmentSystem?.byResident?.[who]){
+      renderRecruitment(root);
+      if(!interviewActive(root)){body.append(hunterLink('‹ К резюме','resume','career-phone-back'),hunterLink('История откликов','history'));}
+      return;
+    }
     top('📨 '+NAMES[who]+' · МОИ ОТКЛИКИ');
     body.append(element('h2','career-phone-section-title','Активных откликов нет'));
     body.append(element('p','career-phone-muted','Завершённые отклики находятся в «Истории».'));
-    body.append(action('Посмотреть вакансии',()=>{section='vacancies';view='list';render();},'career-phone-primary'));
+    body.append(action('Посмотреть вакансии',()=>{section='vacancies';view='list';render();},'career-phone-primary'),hunterLink('‹ К резюме','resume','career-phone-back'),hunterLink('История откликов','history'));
   }
   function renderHistoryInterview(app){
     const bank=INTERVIEW_QUESTIONS_BY_CAREER[app.careerId];
@@ -1415,7 +1513,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         button.dataset.phoneApp=item.id;
         button.setAttribute('aria-label','Открыть '+item.label+' · '+item.caption);
         const icon=element('span','phone-platform-icon');
-        icon.append(deviceGlyph(item.id));button.append(icon,element('strong',null,DEVICE_LABELS[item.id]||item.label));
+        if(item.id==='work'){icon.classList.add('hunter-launcher');icon.append(hunterMark('vacancies'));}else icon.append(deviceGlyph(item.id));button.append(icon,element('strong',null,DEVICE_LABELS[item.id]||item.label));
         if(item.id==='notifications'){
           const count=unreadNotifications(root.notificationHistory);
           if(count){const badge=element('small','pf-notice-count',String(count));badge.setAttribute('aria-label','Новых: '+count);icon.append(badge);}
@@ -1805,7 +1903,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       app==='family'?'Семейные планы':
       app==='finance'?'Финансы · Семья':
       app==='food'?'Доставка · Блин’С':
-      app==='sports'?'Блин’С Спорт':'Работа · '+NAMES[who];
+      app==='sports'?'Блин’С Спорт':'Hunter · '+NAMES[who];
     overlay.setAttribute('aria-label',app==='home'?'Смартфон: главный экран':
       app==='notifications'?'Смартфон: уведомления':
       app==='calls'?'Смартфон: звонки':
@@ -1853,27 +1951,26 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     else if(section==='worklog')renderWorklog(root);
     else if(section==='history')renderHistory(root);
     else if(section==='applications')renderApplications(root);
-    else if(root.careerSystem?.byResident?.[who])renderEmployed(root);
-    else if(view==='details'||view==='contract')renderOffer(root);
-    else renderList(root);
-    const nav=element('nav','career-phone-tabs');
-    nav.setAttribute('aria-label','Разделы смартфона');
+    else if(section==='resume')renderResume(root);
+    else if(section==='vacancies'&&(view==='details'||view==='contract')&&!root.careerSystem?.byResident?.[who])renderOffer(root);
+    else if(section==='vacancies')renderList(root);
+    else renderHunterWork(root);
+    const nav=element('nav','career-phone-tabs hunter-tabs');
+    nav.setAttribute('aria-label','Разделы Hunter');
     const unread=Boolean(root.recruitmentSystem?.byResident?.[who]?.unread);
-    const hasContract=!!root.careerSystem?.byResident?.[who];
-    if(hasContract)nav.classList.add('career-phone-tabs-map');
-    const sections=[['vacancies',hasContract?'Моя работа':'Вакансии'],
-      ['applications','Мои отклики'],['history','История']];
-    if(hasContract)sections.push(['map','Карта']);
-    for(const [id,label] of sections){
-      const button=action(label+(id==='applications'&&unread?' ●':''),()=>{
-        section=id;historyId=null;if(id==='vacancies')view='list';render();
+    const active=['applications','history','resume'].includes(section)?'resume':section==='vacancies'?'vacancies':'work';
+    for(const [id,label] of [['work','Работа'],['vacancies','Вакансии'],['resume','Резюме']]){
+      const button=action('',()=>{
+        if(interviewActive(root))return;
+        section=id;historyId=null;view='list';chosen=null;render();
         focusElement(body.querySelector('[data-work-section="'+id+'"]'));
-      },'career-phone-tab'+(section===id?' career-phone-tab-active':'')+
-        (id==='map'?' career-phone-map-tab':''));
+      },'career-phone-tab'+(active===id?' career-phone-tab-active':''));
+      button.append(hunterMark(id),element('span',null,label));
       button.dataset.workSection=id;
-      button.disabled=interviewActive(root)&&id!=='applications';
-      button.setAttribute('aria-pressed',String(section===id));
-      if(id==='applications'&&unread)button.setAttribute('aria-label','Мои отклики: непрочитанный ответ');
+      button.disabled=interviewActive(root);
+      button.setAttribute('aria-pressed',String(active===id));
+      if(active===id)button.setAttribute('aria-current','page');
+      if(id==='resume'&&unread){button.append(element('small','hunter-unread','●'));button.setAttribute('aria-label','Резюме: непрочитанный ответ');}
       nav.append(button);
     }
     body.insertBefore(nav,body.children[1]??null);
@@ -1916,7 +2013,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       open('work');
     }
     if(!opened()||getSelectedResident(getRoot())!==residentId)return false;
-    app=routes.reset('work');section='vacancies';view='list';chosen=null;historyId=null;
+    app=routes.reset('work');section='work';view='list';chosen=null;historyId=null;
     render();
     const heading=body.querySelector('#career-pending-incident-title');
     if(!heading)return false;

@@ -146,9 +146,9 @@ try{
     assert.deepEqual(errors,[],'no browser errors at '+width+'x'+height);
     // Same live document, native reset reuses Alex ID; old History must not survive.
     await page.locator('#career-phone-toggle').tap();
-    await phone.locator('[data-phone-app="work"]').tap();await phone.locator('[data-work-section="history"]').tap();
+    await phone.locator('[data-phone-app="work"]').tap();await phone.locator('[data-work-section="resume"]').tap();await phone.locator('[data-work-section="history"]').tap();
     await phone.locator('.career-phone-x').tap();await page.locator('#view-toggle').tap();await page.locator('#reset-btn').tap();
-    await page.locator('#career-phone-toggle').tap();await phone.locator('[data-phone-app="work"]').tap();assert.equal(await phone.locator('[data-work-section="vacancies"]').getAttribute('aria-pressed'),'true','same ID new root must start on default screen');
+    await page.locator('#career-phone-toggle').tap();await phone.locator('[data-phone-app="work"]').tap();assert.equal(await phone.locator('[data-work-section="work"]').getAttribute('aria-pressed'),'true','same ID new root must start on default screen');
     assert.deepEqual(errors,[],'reset JS errors');await context.close();
 
     // Native, canonically seeded active recruitment interview; no artificial DOM or game-time commands.
@@ -162,7 +162,7 @@ try{
     await ip.goto('http://127.0.0.1:8765/?world-read=qa',{waitUntil:'domcontentloaded'});await ip.locator('#loading').waitFor({state:'hidden',timeout:65000});
     const iphone=ip.locator('#career-phone-panel'),iroot=()=>ip.evaluate(()=>JSON.parse(window.__LifeSimWorldReadQA.rootBytes()));
     await ip.locator('#career-phone-toggle').tap();assert.equal(await iphone.locator('.phone-device-r2').getAttribute('data-route'),'work');
-    assert.equal(await iphone.locator('[data-work-section="applications"]').getAttribute('aria-pressed'),'true');
+    assert.equal(await iphone.locator('[data-work-section="resume"]').getAttribute('aria-pressed'),'true');
     assert.ok(await iphone.locator('.phone-platform-back').isDisabled());assert.ok(await iphone.locator('.phone-platform-home').isDisabled());
     const activeInterview=await iroot();assert.equal(activeInterview.paused,false);
     await iphone.locator('.career-phone-app-tab[data-app="finance"]').tap();await iphone.locator('.career-phone-app-tab[data-app="food"]').tap();
