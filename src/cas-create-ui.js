@@ -244,7 +244,7 @@ export function mountCharacterCreation({document:doc,trigger,returnFocus,directo
   const back=button('Назад','cas-back',()=>void leave('identity'));
   const retry=button('Повторить загрузку','cas-preview-retry',()=>{discardPreview(session);busy=false;set('appearance')});retry.hidden=true;
   const defaults=draft.appearance?.base??{axes:draft.sex==='male'?[0,0,0]:[.5,-.4,.35],outfitId:draft.sex==='male'?'male_casualsuit02':'female_sportsuit01'};
-  const axisLabels=['Ось тела 1','Ось тела 2','Ось тела 3'];
+  const axisLabels=['Полнота','Мускулатура','Пропорции'];
   const axes=defaults.axes.map((v,i)=>{const label=el('label',axisLabels[i]),range=el('input');range.type='range';range.min='-1';range.max='1';range.step='.05';range.value=String(v);range.id='cas-axis-'+i;label.append(range);return [label,range]});
   const outfits=draft.sex==='male'?[['male_casualsuit02','Повседневный'],['male_worksuit01','Рабочий']]:[['female_sportsuit01','Спортивный'],['female_casualsuit02','Повседневный']];
   const [ol,outfit]=select('Комплект одежды','cas-outfit',outfits,defaults.outfitId);

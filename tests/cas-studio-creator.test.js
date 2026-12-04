@@ -9,7 +9,7 @@ const receipt=r=>({ready:true,pending:null,error:null,appearance:r,lastRender:{r
 test('existing complete appearance controls and sex-specific catalogue are retained',()=>{
  for(const sex of ['female','male']){
   const r=initialRecipe(sex),fields=studioAppearanceFields(r).flatMap(g=>g.fields);
-  assert.deepEqual(fields.filter(f=>f.range).map(f=>f.id),['axis0','axis1','axis2']);
+  assert.deepEqual(fields.filter(f=>f.range).map(f=>[f.id,f.label,f.value]),[['axis0','Полнота',r.base.axes[0]],['axis1','Мускулатура',r.base.axes[1]],['axis2','Пропорции',r.base.axes[2]]]);
   for(const id of ['outfit','hair-model','hair','brows','skin','iris','headwear'])assert.ok(fields.some(f=>f.id===id),id);
   for(const id of ['beard','moustache','stubble'])assert.equal(fields.some(f=>f.id===id),sex==='male');
   for(const f of fields)if(f.options)for(const [v] of f.options)assert.ok(qualifiedRuntimeAppearance(editStudioRecipe(r,f.id,v)),f.id+v);
@@ -82,4 +82,14 @@ test('studio drag follows direct manipulation and ships a fresh module URL',()=>
  const entry=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.ok(ui.includes('yaw:pointer.yaw-(e.clientX-pointer.x)*.55'));
  assert.ok(entry.includes('./src/cas-studio-creator-ui.mjs?v=studio-safety3-swipe1-morph1'));
+});
+
+// Both entry paths describe the original authored axes, without changing their values.
+test('legacy and native body axis names follow the original lattice order and versioned entries',()=>{
+ const legacy=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
+ const entry=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ assert.ok(legacy.includes("const axisLabels=['Полнота','Мускулатура','Пропорции'];"));
+ assert.ok(entry.includes('./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1'));
+ assert.ok(entry.includes('"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1"'));
+ assert.ok(entry.includes('./src/cas-studio-creator-model.mjs?v=studio-morph1-axislabels1'));
 });
