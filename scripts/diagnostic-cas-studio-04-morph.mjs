@@ -6,9 +6,11 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 const dir=process.argv[2];
-const {configure,weights}=await import(pathToFileURL(join(dir,'configure-avatar.mjs')).href);
+const {configure,weights,parseGlb}=await import(pathToFileURL(join(dir,'configure-avatar.mjs')).href);
 assert.equal(typeof configure,'function');assert.equal(typeof weights,'function');
-const raw=n=>new Uint8Array(readFileSync(join(dir,'i2',n)));
+assert.equal(typeof parseGlb,'function');
+// Match the original body-worker input contract exactly.
+const raw=n=>parseGlb(new Uint8Array(readFileSync(join(dir,'i2',n))));
 const json=n=>JSON.parse(readFileSync(join(dir,'i2',n),'utf8'));
 const rig=json('rig.json');
 const digest=a=>createHash('sha256').update(Buffer.from(a.buffer,a.byteOffset,a.byteLength)).digest('hex');
@@ -51,8 +53,10 @@ function inspect(g){
    const p=m.primitives[pi],pos=decode(g,p.attributes.POSITION),effective=pos.slice();
    const targets=(p.targets||[]).map((t,i)=>{
     const name=names[i]??String(i),a=t.POSITION===undefined?null:decode(g,t.POSITION);
-    if(a){assert.equal(a.length,pos.length);if(name==='body_baked')for(let k=0;k<a.length;k++)effective[k]+=a[k]}
-    return {name,count:a?.length/3||0,sparse:t.POSITION===undefined?null:j.accessors[t.POSITION].sparse?.count??null,hash:a?digest(a):null,normal:t.NORMAL!==undefined};
+    const weight=mi===1?(m.weights?.[i]??0):name==='body_baked'?1:({jaw_pos:.5,eyes_neg:.65,smile:.4,neck_pos:.3}[name]??0);
+    assert.ok(Number.isFinite(weight));
+    if(a){assert.equal(a.length,pos.length);if(weight!==0)for(let k=0;k<a.length;k++)effective[k]+=a[k]*weight}
+    return {name,weight,count:a?.length/3||0,sparse:t.POSITION===undefined?null:j.accessors[t.POSITION].sparse?.count??null,hash:a?digest(a):null,normal:t.NORMAL!==undefined};
    });
    const attributes={};for(const [k,id] of Object.entries(p.attributes)){
     const a=j.accessors[id];attributes[k]={count:a.count,type:a.type,component:a.componentType};
@@ -62,7 +66,10 @@ function inspect(g){
   }
  }
  const skin=JSON.stringify((j.skins||[]).map(s=>({joints:s.joints,skeleton:s.skeleton,bind:s.inverseBindMatrices===undefined?null:digest(decode(g,s.inverseBindMatrices)),nodes:s.joints.map(i=>{const n=j.nodes[i];return [n.name,n.translation,n.rotation,n.scale,n.matrix,n.children]})})));
- return {meshes,skinHash:createHash('sha256').update(skin).digest('hex')};
+ const jointNodes=j.skins.flatMap(s=>s.joints.map(i=>j.nodes[i]));
+ const rigLayoutHash=createHash('sha256').update(JSON.stringify(jointNodes.map(n=>[n.name,n.rotation,n.scale,n.children]))).digest('hex');
+ const translations=Float64Array.from(jointNodes.flatMap(n=>n.translation??[0,0,0]));
+ return {meshes,skinHash:createHash('sha256').update(skin).digest('hex'),rigLayoutHash,translations};
 }
 function difference(a,b){
  assert.equal(a.length,b.length);let max=0,sum=0;
@@ -78,18 +85,22 @@ for(const sex of ['male','female']){
   for(const axes of samples){
    const t=performance.now(),bytes=configure({body,lattice,garment,coverage,rig,sex,axes}),ms=performance.now()-t;
    const g=parse(bytes),summary=inspect(g);
+   assert.equal(g.j.skins.length,1);assert.equal(g.j.skins[0].joints.length,104);
+   assert.equal(g.j.meshes.length,2);const gm=g.j.meshes[1],w=weights(axes);
+   assert.equal(gm.weights.length,26);assert.ok(gm.extras.targetNames.every((n,i)=>Math.abs(gm.weights[i]-(w[n]||0))<1e-10));
    results.push({axes,ms,bytes:bytes.byteLength??bytes.length,summary});
    console.log('MORPH_R1_SAMPLE',JSON.stringify({sex,outfit,axes,ms,bytes:bytes.byteLength??bytes.length,skinHash:summary.skinHash,meshes:summary.meshes.map(({position,...m})=>({...m,positionHash:digest(position)}))}));
   }
   const base=results[0].summary,positive=results[2].summary,half=results[3].summary;
-  const comparisons=results.slice(1).map(r=>({axes:r.axes,skinSame:r.summary.skinHash===base.skinHash,meshes:r.summary.meshes.map(m=>{const b=base.meshes.find(x=>x.id===m.id);return {id:m.id,topologyAndStaticStreamsSame:!!b&&signature(m)===signature(b),effectiveBodyBakedDifference:b&&b.position.length===m.position.length?difference(b.position,m.position):null}})}));
+  const comparisons=results.slice(1).map(r=>({axes:r.axes,skinSame:r.summary.skinHash===base.skinHash,rigLayoutSame:r.summary.rigLayoutHash===base.rigLayoutHash,jointTranslationDifference:difference(base.translations,r.summary.translations),meshes:r.summary.meshes.map(m=>{const b=base.meshes.find(x=>x.id===m.id);return {id:m.id,topologyAndStaticStreamsSame:!!b&&signature(m)===signature(b),effectivePreSkinDifference:b&&b.position.length===m.position.length?difference(b.position,m.position):null}})}));
   const interpolation=half.meshes.map(m=>{
    const a=base.meshes.find(x=>x.id===m.id),b=positive.meshes.find(x=>x.id===m.id);
    if(!a||!b||a.position.length!==m.position.length||b.position.length!==m.position.length)return {id:m.id,comparable:false};
    return {id:m.id,comparable:true,neutralToHalfPositiveAxis0Error:difference(m.position,a.position.map((v,i)=>(v+b.position[i])/2))};
   });
-  // Effective body positions use only body_baked=1 (the actual native rule).
-  // Other morphs, garment weights, normals, rendering and device remain unqualified.
+  // Body uses body_baked=1 and existing fixed face weights; garment uses
+  // canonical mesh weights. This is pre-skin geometry, not animated output.
+  // Normals, bind-pose update, attachments, rendering and device remain unqualified.
   console.log('MORPH_R1_COMPARISON',JSON.stringify({sex,outfit,comparisons,interpolation,composerMs:results.map(r=>r.ms)}));
  }
 }
