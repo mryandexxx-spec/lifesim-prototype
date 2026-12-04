@@ -1,0 +1,62 @@
+name: Social R8 — isolated scene review
+on:
+  pull_request:
+    paths:
+      - 'src/social-ux-*.js'
+      - 'social-ux.css'
+      - 'tests/social-ux-r8*'
+      - '.github/workflows/social-ux-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: social-r8-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  scene:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Native social contracts and projection geometry
+        run: node --test tests/social-ux-r8.test.js tests/ui-contextual.test.js tests/dialogue-decision.test.js tests/ls-06-contextual-dialogue.test.js tests/lp-12-addressed-social.test.js
+      - name: Prepare pinned engine and browsers
+        run: |
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+      - name: Real game social touch, camera, queue and reload
+        env:
+          SOCIAL_EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/social-http.log 2>&1 &
+          node tests/social-ux-r8-browser.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: social-r8-${{ matrix.engine }}
+          path: artifacts/social-ux-r8/
+          retention-days: 7

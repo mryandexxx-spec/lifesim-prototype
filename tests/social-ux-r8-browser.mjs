@@ -1,0 +1,79 @@
+/** Actual PlayCanvas scene, native queues and saved sessions; no stand-in UI. */
+import assert from 'node:assert/strict';
+import {mkdirSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {chromium,webkit} from 'playwright';
+import {newHousehold,getActor,setHouseholdAutonomy} from '../src/household.js';
+import {SAVE_KEY} from '../src/simulation.js';
+import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
+import {markAcquainted} from '../src/social-graph.js';
+import {startConversation,arriveSocial} from '../src/relationships.js';
+const engine=process.argv[2]||'webkit',out='artifacts/social-ux-r8/'+engine;mkdirSync(out,{recursive:true});
+const report={sha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),engine,physicalIPhone:false,cases:[]};
+if(process.env.SOCIAL_EXPECTED_SHA)assert.equal(report.sha,process.env.SOCIAL_EXPECTED_SHA);
+const flush=()=>writeFileSync(out+'/report.json',JSON.stringify(report,null,2));
+const browser=await (engine==='webkit'?webkit.launch():chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}));
+const url=process.env.SOCIAL_URL||'http://127.0.0.1:8765/?social=r8&furniture=qa&garden-start-paused=1';
+async function fresh(width,height,seed){
+ const ctx=await browser.newContext({viewport:{width,height},hasTouch:true,isMobile:true,deviceScaleFactor:1,serviceWorkers:'block'});
+ await ctx.addInitScript(({key,tour,seed})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done');},{key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,seed});
+ const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log('SOCIAL_CONSOLE',m.text().slice(0,200));});
+ await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:85000});
+ return {ctx,page,errors};
+}
+const state=p=>p.evaluate(k=>JSON.parse(localStorage.getItem(k)),SAVE_KEY);
+async function rects(page,selector){return page.locator(selector).evaluateAll(els=>els.filter(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height).map(e=>{const r=e.getBoundingClientRect();return {text:e.getAttribute('aria-label')||e.textContent,x:r.x,y:r.y,w:r.width,h:r.height};}));}
+async function geometry(page,selector,width,height){const boxes=await rects(page,selector);for(const b of boxes)assert.ok(b.x>=-1&&b.y>=-1&&b.x+b.w<=width+1&&b.y+b.h<=height+1&&b.w>=43&&b.h>=43,JSON.stringify(b));return boxes;}
+async function camera(page){return page.evaluate(async()=>{const {Application}=await import('playcanvas');const c=Application.getApplication().root.findByName('Camera');return [...c.getWorldTransform().data];});}
+try{
+ for(const [width,height] of [[390,844],[320,568]])for(const actor of ['alex','mira']){
+  const seed=newHousehold('2026-12-04');setHouseholdAutonomy(seed,false);seed.selectedSim=actor;markAcquainted(seed.socialGraph,'alex','mira',seed.minutes);
+  const {ctx,page,errors}=await fresh(width,height,seed),row={width,height,actor,status:'OPEN',steps:[]};report.cases.push(row);flush();
+  try{
+   const target=actor==='alex'?'Мира':'Алекс';
+   await page.locator('.sx-people-entry').tap();await page.getByRole('button',{name:'Отношения: '+target,exact:true}).tap();
+   assert.equal(await page.locator('.sx-pair-hero img').count(),2,'actual existing portraits');
+   await page.screenshot({path:out+'/'+width+'-'+actor+'-album.png'});
+   const before=await state(page);await page.getByRole('button',{name:'История',exact:true}).tap();await page.getByRole('button',{name:'Что известно',exact:true}).tap();
+   assert.equal((await state(page)).socialGraph.nextSeq,before.socialGraph.nextSeq);
+   await page.getByRole('button',{name:'К персонажу',exact:true}).tap();
+   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:10000});
+   const quick=await geometry(page,'.sx-controls .sx-action',width,height);assert.equal(quick.length,5,'all quick controls visible');
+   await page.screenshot({path:out+'/'+width+'-'+actor+'-quick.png'});row.steps.push('real portrait album and five projected controls');
+   // Actual scene ray selection after retiring optional UI.
+   const head=await page.locator('.sx-target').evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+   await page.locator('.sx-scene-heading').getByRole('button',{name:'Закрыть',exact:true}).tap();
+   await page.touchscreen.tap(head.x,head.y+18);await page.locator('.sx-spatial:not([hidden])').waitFor({timeout:8000});
+   assert.match(await page.locator('.sx-pair-title').textContent(),new RegExp(target));row.steps.push('actual world ray preserves selected target');
+   await page.getByRole('button',{name:'Беседа',exact:true}).tap();await page.getByRole('button',{name:'На каждый день',exact:true}).tap();
+   await page.locator('.sx-controls .sx-action').first().tap();assert.match(await page.locator('.sx-pair-title').textContent(),/Алекс|Мира/);
+   const q0=(await state(page)).actionQueues.byResident[actor].length;
+   await page.getByRole('button',{name:'В очередь',exact:true}).tap();
+   const queued=await state(page);assert.equal(queued.actionQueues.byResident[actor].length,q0+1);assert.equal(queued.actionQueues.byResident[actor].at(-1).targetId,actor==='alex'?'mira':'alex');
+   assert.equal(queued.socialGraph.nextSeq,before.socialGraph.nextSeq);row.steps.push('native addressed FIFO, no preflight receipt');
+   await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:85000});assert.equal((await state(page)).actionQueues.byResident[actor].length,q0+1);
+   const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));assert.ok(dims.w<=dims.vw&&dims.h<=dims.vh);
+   assert.deepEqual(errors,[]);row.status='PASS';flush();
+  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/'+width+'-'+actor+'-failure.png'});flush();throw e;}finally{await ctx.close();}
+ }
+ for(const [width,height] of [[390,844],[320,568]]){
+  const seed=newHousehold('2026-12-04');setHouseholdAutonomy(seed,false);markAcquainted(seed.socialGraph,'alex','mira',seed.minutes);
+  assert.ok(startConversation(seed,'alex',{x:-.2,z:1.85},'daily'));assert.ok(arriveSocial(seed));
+  const {ctx,page,errors}=await fresh(width,height,seed),row={width,height,dialogue:true,status:'OPEN',steps:[]};report.cases.push(row);flush();
+  try{
+   const panel=page.locator('#conversation-panel');await panel.locator('.sx-dialogue-tools').waitFor();
+   assert.equal(await panel.getAttribute('aria-modal'),'true');assert.equal(await page.locator('#dashboard').evaluate(e=>getComputedStyle(e).visibility),'hidden');
+   const initial=await camera(page);await page.getByRole('button',{name:'Камерный ракурс',exact:true}).tap();await page.waitForTimeout(1000);assert.notDeepEqual(await camera(page),initial);
+   await page.getByRole('button',{name:'Камерный ракурс',exact:true}).tap();const restored=await camera(page);restored.forEach((v,i)=>assert.ok(Math.abs(v-initial[i])<.0001,'camera restores exact view'));
+   const before=await state(page);const choice=panel.locator('#conversation-options .conversation-options > button:not(:disabled)').first();await choice.tap();
+   const after=await state(page);assert.equal(after.minutes,before.minutes);assert.equal(after.socialAction.conversation.turns.length,1);
+   await page.screenshot({path:out+'/'+width+'-dialogue.png'});
+   await page.getByRole('button',{name:'История беседы',exact:true}).tap();assert.equal(await panel.locator('#conversation-lines li').count()>0,true);await page.getByRole('button',{name:'История беседы',exact:true}).tap();
+   await geometry(page,'.sx-dialogue-tools button',width,height);await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:85000});
+   assert.equal(await panel.getAttribute('aria-modal'),'true');await page.getByRole('button',{name:'Завершить',exact:true}).tap();await panel.waitFor({state:'hidden'});
+   const end=await state(page);assert.equal(end.socialAction,null);assert.equal(end.socialGraph.nextSeq,before.socialGraph.nextSeq+1);assert.deepEqual(errors,[]);
+   row.steps.push('real camera transforms and exact restore','required gate, native line, frozen time, history, reload, one finish receipt');row.status='PASS';flush();
+  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/'+width+'-dialogue-failure.png'});flush();throw e;}finally{await ctx.close();}
+ }
+ console.log('SOCIAL_R8_PASS',JSON.stringify(report));
+}finally{flush();await browser.close();}

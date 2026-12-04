@@ -1,0 +1,42 @@
+/** Read-only presentation helpers. No queues, clock, rewards or saved UI state. */
+export const SOCIAL_TOPIC_GROUPS=Object.freeze([
+ {id:'everyday',label:'На каждый день',icon:'chat',topics:['daily','hobbies','humor']},
+ {id:'care',label:'Поддержка и планы',icon:'care',topics:['support','plans','conflict']},
+ {id:'life',label:'Жизнь и цели',icon:'spark',topics:['career','dreams','money']},
+ {id:'people',label:'Люди и отношения',icon:'people',topics:['family','relationships','gossip']},
+ {id:'world',label:'Опыт и взгляды',icon:'book',topics:['memories','philosophy','sports']}
+]);
+export const SOCIAL_CATEGORIES=Object.freeze([
+ {id:'talk',label:'Общение',icon:'chat'}, {id:'friendship',label:'Дружба',icon:'people'},
+ {id:'romance',label:'Романтика',icon:'heart'}, {id:'conflict',label:'Разногласия',icon:'care'},
+ {id:'shared',label:'Вместе',icon:'game'}, {id:'boundaries',label:'Границы',icon:'shield'}
+]);
+export function socialActionCategory(action){
+ if(/^(boundary|expectation)\./.test(action.id))return 'boundaries';
+ return action.category==='acquaintance'?'talk':action.category;
+}
+const intersects=(a,b)=>a.x<b.x+b.w+6&&a.x+a.w+6>b.x&&a.y<b.y+b.h+6&&a.y+a.h+6>b.y;
+/** Ordered arcs, then compact groups. Coordinates always derive from live head. */
+export function spatialSocialLayout(anchor,{width,height,top=82,bottom=160},count,avoid=[]){
+ if(!anchor||anchor.visible===false||anchor.x<0||anchor.x>width||anchor.y<top||anchor.y>height-bottom)return [];
+ const w=86,h=68,minX=10,maxX=width-w-10,minY=top,maxY=height-bottom-h;
+ const valid=boxes=>boxes.every((r,i)=>r.x>=minX&&r.x<=maxX&&r.y>=minY&&r.y<=maxY&&!avoid.some(b=>intersects(r,b))&&!boxes.slice(0,i).some(b=>intersects(r,b)));
+ const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+ for(const sign of [anchor.x<width/2?1:-1,anchor.x<width/2?-1:1]){
+  const offsets=[[0,-102],[sign*96,-70],[sign*114,8],[sign*86,86],[0,112]];
+  const boxes=offsets.slice(0,count).map(([x,y])=>({x:anchor.x+x-w/2,y:anchor.y+y-h/2,w,h}));
+  if(count<=5&&valid(boxes))return boxes;
+ }
+ // A coherent two-column group near the head, not independently scattered icons.
+ for(const columns of [2,1])for(const side of [1,-1]){
+  const rows=Math.ceil(count/columns),span=columns*(w+8)-8;
+  const x=clamp(anchor.x+(side===1?52:-52-span),minX,width-span-10);
+  for(const yy of [anchor.y-rows*(h+6)/2,minY,maxY-(rows-1)*(h+6)]){
+   const y=clamp(yy,minY,maxY-(rows-1)*(h+6));
+   const boxes=Array.from({length:count},(_,i)=>({x:x+(i%columns)*(w+8),y:y+Math.floor(i/columns)*(h+6),w,h}));
+   if(valid(boxes))return boxes;
+  }
+ }
+ return [];
+}
+export function sameSocialPair(state,actorId,targetId){return state.actor===actorId&&state.target===targetId&&actorId!==targetId;}
