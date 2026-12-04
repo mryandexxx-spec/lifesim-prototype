@@ -8,7 +8,7 @@ import {activeResidenceIds} from '../resident-registry.js';
 import {residentUnavailableForHome} from '../career-work.js';
 import {dialogueNeedsDecision} from '../dialogue-decision.js';
 import {resolveActionFurniture} from '../furniture-catalog.js';
-import {scopedNativeLotTarget} from './native-lot.js?v=lot3';
+import {scopedNativeLotTarget} from './native-lot.js';
 import {getActivityDefinition} from '../activity-registry.js';
 import {HOBBY_ACTIVITIES} from '../hobby-reading.js';
 import {inventoryFor} from '../gifts-leisure.js';
