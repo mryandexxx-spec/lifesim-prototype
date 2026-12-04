@@ -279,29 +279,35 @@ for(const mode of ['v1','bound'])test('RC01 '+mode+' native social session survi
  finishSessions(root,seq,null);finishSessions(restored,seq,null);
  assert.deepEqual(root.recruitmentSystem,restored.recruitmentSystem);
 });
-for(const order of ['social-first','phone-first'])test('RC01 bound WORLD68 negative baseline '+order,()=>{
+// WORLD #516 now supports disjoint native sessions in bound storage.
+// Retain the old negative evidence in Git history; test the changed contract.
+for(const order of ['social-first','phone-first'])test('RC01 bound WORLD68 disjoint sessions survive typed write '+order,()=>{
  const {s,st,source}=bound(4),root=s.root,[a,b,c,d]=activeResidenceIds(root);
  root.paused=false;
  if(order==='phone-first')ok(startPhoneCall(root,a,b));
  const social=startSocialPair(root,c,d,[a,b]);
  if(order==='social-first')ok(startPhoneCall(root,a,b));
- const call=root.phoneCalls.active,seq=root.socialGraph.nextSeq;
+ const call=root.phoneCalls.active,seq=root.socialGraph.nextSeq,known=biographyFactKeys(root);
  assert.equal(new Set([call.from,call.to,social.initiator,social.partner]).size,4);
- const before=JSON.stringify(root),disk=[...st.map];
- const prepared=prepareIndependentCheckpointWrite(root);
- assert.deepEqual({ok:prepared.ok,reason:prepared.reason},{ok:false,reason:'checkpoint-unsupported-session'});
- st.arm('none');const ordinary=s.write();assert.equal(ordinary.ok,false);assert.equal(ordinary.reason,prepared.reason);assert.equal(st.writes(),0);
- st.arm('none');const typed=s.submitCareerApplication(root,a,'editorial',biographyFactKeys(root));
- assert.equal(typed.ok,false);assert.equal(typed.reason,ordinary.reason);assert.equal(st.writes(),0);
+ const actors=activeResidenceIds(root).map(id=>[id,savedResidentActor(root,id)]);
+ const before=snapshotIndependentHousehold(root);
+ const expected=ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(root)).bytes)).root;
+ assert.deepEqual(snapshotIndependentHousehold(expected),before);
+ oracle(expected,a,'editorial',known);
+ st.arm('none');ok(s.submitCareerApplication(root,a,'editorial',known));assert.equal(st.writes(),1);
  assert.equal(root.additionalSocial,social);assert.equal(root.phoneCalls.active,call);
- assert.equal(JSON.stringify(root),before);assert.deepEqual([...st.map],disk);
- assert.equal(s.locked,false);assert.equal(s.uncertain,false);
- finishSessions(root,seq,call);
- st.arm('none');ok(s.submitCareerApplication(root,a,'editorial',biographyFactKeys(root)));assert.equal(st.writes(),1);
- assert.equal(st.map.get('v1'),source);
+ for(const [id,actor] of actors)assert.equal(savedResidentActor(root,id),actor);
+ assert.deepEqual(snapshotIndependentHousehold(root),snapshotIndependentHousehold(expected));
+ assert.equal(st.map.get('v1'),source);assert.equal(s.locked,false);assert.equal(s.uncertain,false);
  const restored=openIndependentStorageSession(st,'v1','bound');assert.equal(restored.status,'ready',restored.reason);
- assert.equal(restored.root.socialGraph.nextSeq,seq+2);assert.equal(restored.root.phoneCalls.receipts.filter(row=>row.id===call.id).length,1);
+ assert.deepEqual(snapshotIndependentHousehold(restored.root),snapshotIndependentHousehold(expected));
+ finishSessions(root,seq,call);finishSessions(restored.root,seq,call);
+ assert.deepEqual(snapshotIndependentHousehold(restored.root),snapshotIndependentHousehold(root));
  assert.equal(restored.root.recruitmentSystem.byResident[a].careerId,'editorial');
+ st.arm('none');ok(restored.write());assert.equal(st.writes(),1);
+ assert.equal(st.map.get('v1'),source);
+ const again=openIndependentStorageSession(st,'v1','bound');assert.equal(again.status,'ready',again.reason);
+ assert.deepEqual(snapshotIndependentHousehold(again.root),snapshotIndependentHousehold(restored.root));
 });
 test('RC01 V1 supports both disjoint sessions without partial adoption',()=>{
  const root=withPopulation();setHouseholdAutonomy(root,false);root.paused=false;
