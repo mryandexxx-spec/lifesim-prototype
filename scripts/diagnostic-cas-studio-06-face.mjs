@@ -25,17 +25,16 @@ try{
  await page.goto('http://127.0.0.1:'+server.address().port);
  await mkdir('artifacts/cas-studio-06',{recursive:true});let cases=0;
  const summaries=[];
- for(const outfit of ['female_casualsuit02','female_sportsuit01']){
-  const {report,png}=await page.evaluate(async({outfit})=>(await import('/probe.mjs')).run('female',outfit),{outfit});
-  assert.equal(report.receipts.length,66);
-  assert.ok(report.receipts.every(r=>Number.isFinite(r.current.ratio)&&Number.isFinite(r.current.normalCos)));
+ for(const [sex,outfit] of [['male','male_casualsuit02'],['female','female_casualsuit02']]){
+  const {report,png}=await page.evaluate(async({sex,outfit})=>(await import('/probe.mjs')).run(sex,outfit),{sex,outfit});
+  assert.ok(report.profiles.length>0);
+  assert.equal(report.visual.length,report.profiles.length*25);
   assert.ok(report.restored.every(r=>r.differentPixelRatio===0));
-  await writeFile('artifacts/cas-studio-06/'+outfit+'-contact.png',Buffer.from(png,'base64'));
-  await writeFile('artifacts/cas-studio-06/'+outfit+'-contact.json',JSON.stringify(report,null,2));
-  const failures=report.receipts.filter(r=>r.introduced.length);
-  summaries.push({outfit,offset:report.offset,ids:report.ids,reference:report.reference,neighbors:report.neighbors,targetDeltas:report.targetDeltas,uv:report.uv,failures:failures.map(r=>({values:r.values,blink:r.blink,jawopen:r.jawopen,legacy:r.legacy,current:r.current,relativeToIdentity:r.relativeToIdentity,neighbors:r.neighbors,introduced:r.introduced}))});
-  console.log('FACE_R4_RESULT',JSON.stringify(summaries.at(-1)));cases+=report.receipts.length;
+  await writeFile('artifacts/cas-studio-06/'+sex+'-donors.png',Buffer.from(png,'base64'));
+  await writeFile('artifacts/cas-studio-06/'+sex+'-donors.json',JSON.stringify(report,null,2));
+  summaries.push({sex,profiles:report.profiles,restored:report.restored,visualCases:report.visual.length});
+  console.log('FACE_R5_RESULT',JSON.stringify(summaries.at(-1)));cases+=report.visual.length;
  }
- assert.deepEqual(errors,[]);assert.equal(cases,132);
- console.log('FACE_R4_COMPLETE',JSON.stringify({cases,outfits:2,scope:'local geometry and matched blink renders only; no release admission'}));
+ assert.deepEqual(errors,[]);
+ console.log('FACE_R5_COMPLETE',JSON.stringify({cases,profiles:summaries.reduce((n,r)=>n+r.profiles.length,0),scope:'rendered donor samples, not contact or production admission'}));
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
