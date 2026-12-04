@@ -111,6 +111,7 @@ import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
 import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
+import {attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {A5_MOTION_CLIPS,a5WorldMotion,createA5DryTravel,standingSocialYaw} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
@@ -3799,6 +3800,7 @@ function boot() {
         node.addChild(markFurnitureOverlay(spoon));spoon.enabled=false;
       }
       if(item.prefabId==='prep'){
+        if(item.itemDefinitionId==='prep.oak'&&furnitureVisualMode!=='legacy')attachPrepBoard(pc,app,node,markFurnitureOverlay);
         const chopped=new pc.Entity('F4G chopped ingredients');
         chopped.addComponent('render',{type:'sphere',material:mat('#91ae67')});
         chopped.setLocalScale(.36,.095,.25);
@@ -10007,6 +10009,9 @@ function boot() {
     cameraFocus=null;setView({centerX:item.x,centerY:outdoor?0:.6,centerZ:item.z,yaw,pitch:outdoor?50:36,distance:outdoor?8:6.5});
     return true;
   };
+  if(furnitureVisualMode==='qa')window.__LifeSimPrepBoardQA=id=>{
+    const fixture=decorNodes.get(id);return fixture?prepBoardReceipt(pc,fixture):null;
+  };
   if(furnitureVisualMode==='qa')window.__LifeSimFocusKnifeQA=(yaw)=>{
     const grip=window.__PrepLiveContact?.()?.grip;
     if(!grip?.handleWorld?.every(Number.isFinite))return false;
@@ -11433,7 +11438,18 @@ function boot() {
         // Never leave a cooked dish on the worktop: props exist only during
         // the real preparation stage, then disappear on walk/finish/cancel.
         const chopped=node.findByName('F4G chopped ingredients');
-        if(chopped)chopped.enabled=active;
+        const directPrep=item.itemDefinitionId==='prep.oak'&&residentIdsForSimulation(game).some(id=>{
+          const a=getActor(game,id)?.action;
+          return a?.id==='prep'&&a.phase==='using'&&a.targetInstanceId===item.instanceId;
+        })&&item.location==='home'&&!furnishMode;
+        const board=syncPrepBoard(node,active||directPrep);
+        if(chopped){
+          chopped.enabled=active||directPrep;
+          if(item.itemDefinitionId==='prep.oak'){
+            chopped.setLocalPosition(...(board?PREP_BOARD.ingredientPosition:[-.17,.9925,-.27]));
+            chopped.setLocalScale(...(board?PREP_BOARD.ingredientScale:[.36,.095,.25]));
+          }
+        }
         const bowl=node.findByName('F4G prep bowl');
         if(bowl)bowl.enabled=active;
       }

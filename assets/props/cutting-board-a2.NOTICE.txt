@@ -1,0 +1,4 @@
+Wooden Cutting Board by Kuutti Siitonen / Poly Haven
+https://polyhaven.com/a/wooden_cutting_board
+CC0 1.0: https://polyhaven.com/license
+Adapted by LifeSim: 0.42 x 0.26 x 0.018 m, interior working face correction, resized JPEG maps, source UV/material/topology retained. Original glTF SHA256 89fa89f6987c5087c0c7a8ac8ccbe451cfa8976ae46377d83a423e658cff9de4; original geometry BIN SHA256 d7fa7549afcae99eb4739dfb13039f1e56f03327c2936cb021bfd05c3afad839. Adapted GLB SHA256 528c764a6e68ce6cb8cb6228f5ce2d96ffd6e9df7e69532a512fb7d4250a80eb.
