@@ -153,6 +153,16 @@ seed_anchor='  motions={standing,carry,reading,watering,swimming,food,care,final
 assert seed_source.count(seed_anchor)==1
 extra="""  const prepTrials=[];
   for(const [who,yaw] of [[dancer,0],[speaker,90],['alex',180],['mira',270]]){
+   // R7: native queued journey starts at the fridge; no placement at prep.
+   const journey=homeKitchen();
+   journey.world.furniture.instances.find(i=>i.instanceId==='shop-prep-901').yaw=yaw;
+   const start=furnitureActionApproach(journey.world,'fridge');
+   check(start&&residentCollisionFree(journey,who,start),'journey fridge approach '+who);
+   getActor(journey,who).position={...start};
+   getActor(journey,who).needs.hunger=95;
+   check(enqueueAction(journey.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}),'journey native queue '+who);
+   const queued=loadHousehold(copy(journey));
+   check(queued.actionQueues.byResident[who].some(a=>a.actionId==='cook'),'journey restored queue '+who);
    const r=homeKitchen();
    const table=r.world.furniture.instances.find(i=>i.instanceId==='shop-prep-901');
    table.yaw=yaw;
@@ -183,7 +193,7 @@ extra="""  const prepTrials=[];
    check(actor.action?.id==='cook'&&actor.action.phase==='using'&&actor.action.cookStage==='preparing','prep trial native stage '+who+' '+JSON.stringify(actor.action));
    const restored=loadHousehold(copy(r)),held=getActor(restored,who).action;
    check(held?.id==='cook'&&held.phase==='using'&&held.cookStage==='preparing'&&held.prepInstanceId===table.instanceId,'prep trial restore '+who+' '+JSON.stringify(held));
-   prepTrials.push({id:who,yaw,root:copy(restored)});
+   prepTrials.push({id:who,yaw,root:copy(restored),journey:copy(queued)});
   }
 """
 seed_script.write_text(seed_source.replace(seed_anchor,extra+seed_anchor.replace('finalStages,dancer','finalStages,prepTrials,dancer')))
@@ -305,52 +315,101 @@ t=test.read_text()
 start=t.index("   if scope in ('all','kitchen'):")
 end=t.index("   if scope in ('all','care'):",start)
 r4="""   if scope=='kitchen':
+    # R7: real native FIFO, travel, held prep, completion or reload/cancel.
+    # R6 four-rig held-contact evidence is frozen; only two representative
+    # journeys (one per controller family) are exercised in this diagnostic.
     cases=json.loads(P('seed-r4.json').read_text())['motions']['prepTrials']
+    cases=[x for x in cases if x['id']=='alex' or x['id']==m['dancer']]
+    assert len(cases)==2,cases
     results=[]
+    fixture='shop-prep-901'
+    probe="""+'"""'+"""async ({who,fixture})=>{
+      const pc=await import('playcanvas'),app=pc.Application.getApplication();
+      const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
+      const a=legacy?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
+      const item=app.root.findByName('F2 purchased / '+fixture),model=__LifeSimFurnitureVisualQA()[fixture];
+      const props=['F4G chopped ingredients','F4G prep bowl'].map(name=>!!item?.findByName(name)?.enabled);
+      const knives=[];function scan(n){if(n.name==='CAS kitchen prep'&&n.enabled)knives.push(n.name);for(const child of n.children||[])scan(child);}scan(app.root);
+      return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,knives:knives.length,trial:window.__PrepTrial||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
+    }"""+'"""'+"""
     for case in cases:
-     who=case['id'];yaw=case['yaw'];label=who+'-'+str(yaw)
-     print('PREP_R4_START',label,flush=True)
-     ctx,page=await fresh(case['root'])
+     who=case['id'];legacy=who=='alex';label=who+'-'+str(case['yaw'])
+     ctx,page=await fresh(case['journey'])
      await rows(page,2)
-     fixture='shop-prep-901'
      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
-     before=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",fixture)
-     if who not in ('alex','mira'):await page.evaluate("(id)=>__A5World.focusResident(id)",who)
-     else:await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",fixture)
-     # Legacy only evaluates its overlay after an active frame. Start via
-     # native pause control, not a forced pose or direct controller invocation.
+     if legacy:await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",fixture)
+     else:await page.evaluate("(id)=>__A5World.focusResident(id)",who)
+     args={'who':who,'fixture':fixture}
+     read=lambda:page.evaluate(probe,args)
+     first=await read()
+     assert first['paused'] and first['model']['modelMeshes']==1 and not first['action'],first
+     assert not any(first['props']) and not first['knives'],first
+     stages=[];trace=[];last_seq=-1;contacts=[];prepared=False
+     def observe(s,identity):
+      assert s['model']['modelId']==identity and s['model']['modelMeshes']==1 and not s['model']['fallbackEnabled'],s
+      a=s['action'] or {};stage=a.get('cookStage')
+      if stage and (not stages or stages[-1]!=stage):stages.append(stage)
+      trace.append({'stage':stage,'phase':a.get('phase'),'position':s['position'],'minutes':s['minutes'],'props':s['props'],'knives':s['knives']})
+      return a
+     identity=first['model']['modelId']
      await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(legacy)=>window.__PrepTrial&&__PrepTrial.legacy===legacy",arg=who in ('alex','mira'),timeout=20000)
-     samples=[];captured=False
-     for i in range(30):
-      sample=await page.evaluate("(who)=>{const a=__LifeSimGardenSessionQA().actors[who]?.action;const active=who==='alex'||who==='mira'?a?.cookStage==='preparing'&&a?.phase==='using':__A5World.stats().some(r=>r.id===who&&r.special?.kind==='prep'&&r.special.applied&&!r.specialError);return {sequence:window.__PrepTrialSequence,...window.__PrepTrial,active};}",who)
-      if not sample['active']:break
-      if not samples or sample['sequence']!=samples[-1]['sequence']:samples.append(sample)
-      if not captured and sample.get('phase')=='working' and sample['elapsed']>=2.0:
-       await page.screenshot(path=str(out/('prep-r6-'+label+'.png')));captured=True
-      await page.wait_for_timeout(50)
-     assert captured and len(samples)>=2,label
-     actual=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",fixture)
-     assert actual['modelId']==before['modelId'] and actual['modelMeshes']==1 and not actual['fallbackEnabled'],actual
-     assert all(x['legacy']==(who in ('alex','mira')) and x['phase'] in ('working','turning') for x in samples),samples
-     working=[x for x in samples if x['phase']=='working']
-     turning=[x for x in samples if x['phase']=='turning']
-     assert len(working)>=2 and all(len(x['bladeCorners'])==8 for x in working),samples
-     span=max(x['elapsed'] for x in working)-min(x['elapsed'] for x in working)
-     max_error=max(max(x['errors']) for x in working)
-     blade_min=min(p['y'] for x in working for p in x['bladeCorners'])
-     max_tip=max(x['tipResidual'] for x in working)
-     min_shift=min(x['shift'] for x in working);max_shift=max(x['shift'] for x in working)
-     foot_residual=max((x['lean']['footResidual'] for x in working if x['lean']),default=0)
-     report={'actor':who,'yaw':yaw,'samples':len(samples),'workingSamples':len(working),'turningSamples':len(turning),'workingSpan':span,'maxWristResidual':max_error,'maxTipResidual':max_tip,'bladeMin':blade_min,'shiftRange':[min_shift,max_shift],'leanFootResidual':foot_residual,'trialPass':span>=1.5 and max_error<=.025 and max_tip<=.025 and blade_min>=.94 and max_shift-min_shift<=.015 and foot_residual<=.001}
+     deadline=time.monotonic()+80
+     while time.monotonic()<deadline:
+      s=await read();a=observe(s,identity)
+      if a.get('cookStage')=='preparing' and a.get('phase')=='using':
+       assert a.get('prepInstanceId')==fixture,a
+       trial=s['trial']
+       if trial and trial.get('phase')=='working' and s['sequence']!=last_seq:
+        contacts.append(trial);last_seq=s['sequence']
+       if len(contacts)>=2 and not prepared:
+        prepared=True
+        await page.locator('#pause-btn').tap()
+        held=await read()
+        assert held['paused'] and (held['action'] or {}).get('cookStage')=='preparing',held
+        await page.wait_for_timeout(200)
+        still=await read()
+        assert still['minutes']==held['minutes'] and still['position']==held['position'],(held,still)
+        assert any(still['props']) and still['knives']==1,still
+        await page.screenshot(path=str(out/('prep-r7-held-'+label+'.png')))
+        if not legacy:
+         await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
+         await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
+         recovered=await read()
+         assert recovered['paused'] and (recovered['action'] or {}).get('cookStage')=='preparing' and recovered['position']==held['position'],recovered
+         identity=recovered['model']['modelId']
+         await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
+         await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
+         await page.locator('#queue-close').tap()
+         await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=who)
+         await page.locator('#pause-btn').tap()
+         await page.wait_for_timeout(350)
+         done=await read();observe(done,identity)
+         assert not done['action'] and not any(done['props']) and not done['knives'],done
+         assert done['kitchen']['prepared']==first['kitchen']['prepared'] and done['kitchen']['pantry']==first['kitchen']['pantry'],(first['kitchen'],done['kitchen'])
+         break
+        await page.locator('#pause-btn').tap()
+      if legacy and prepared and not a and 'storing' in stages:
+       done=s
+       break
+      await page.wait_for_timeout(35)
+     else:raise AssertionError(('journey deadline',who,stages,trace[-8:]))
+     assert prepared and 'taking' in stages and 'toPrep' in stages and 'preparing' in stages,(who,stages)
+     assert max(math.dist([x['position']['x'],x['position']['z']],[first['position']['x'],first['position']['z']]) for x in trace)>.2,trace
+     assert max(max(x['errors']) for x in contacts)<=.025 and min(v['y'] for x in contacts for v in x['bladeCorners'])>=.94,contacts
+     if legacy:
+      assert all(x in stages for x in ['toStove','cooking','toFridgeStore','storing']),stages
+      assert not done['action'] and not any(done['props']) and not done['knives'],done
+      recipe=await page.evaluate("async()=>{const {kitchenRecipe}=await import('/src/kitchen.js');return kitchenRecipe('cook.soup')}")
+      for k,n in recipe['requires'].items():assert first['kitchen']['pantry'][k]-done['kitchen']['pantry'][k]==n,(first['kitchen'],done['kitchen'],recipe)
+      total=lambda k:sum(x['portions'] for x in k['prepared'] if x['recipeId']=='cook.soup')
+      assert total(done['kitchen'])-total(first['kitchen'])==recipe['portions'],(first['kitchen'],done['kitchen'],recipe)
+     report={'actor':who,'yaw':case['yaw'],'stages':stages,'samples':len(trace),'contactSamples':len(contacts),'completion':legacy,'reloadCancel':not legacy,'stockBefore':first['kitchen'],'stockAfter':done['kitchen']}
      results.append(report)
-     (out/('prep-r4-'+label+'.json')).write_text(json.dumps({'report':report,'samples':samples},indent=2))
-     print('PREP_R4_RESULT',json.dumps(report),flush=True)
+     (out/('prep-r7-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts},indent=2))
+     print('PREP_R7_RESULT',json.dumps(report),flush=True)
      await ctx.close()
-    (out/'prep-r4-summary.json').write_text(json.dumps(results,indent=2))
-    assert len(results)==4,results
-    # Deliberately report numeric qualification independently; a diagnostic
-    # successfully measuring a bad rig is not a release PASS.
+    assert len(results)==2,results
+    (out/'prep-r7-summary.json').write_text(json.dumps(results,indent=2))
     completed.append('kitchen')
 """
 test.write_text(t[:start]+r4+t[end:])
