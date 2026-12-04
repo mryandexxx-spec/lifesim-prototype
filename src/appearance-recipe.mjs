@@ -28,9 +28,17 @@ export const CATALOG=freeze([
 ]);
 const lookup=(slot,model)=>CATALOG.find(x=>x.slot===slot&&x.model===model);
 const noneAllowed=new Set(['beard','moustache','stubble','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
-function base(a){
- if(!exact(a,['sex','axes','outfitId'])||!['male','female'].includes(a.sex)||!Array.isArray(a.axes)||a.axes.length!==3||Object.keys(a.axes).length!==3||!a.axes.every(v=>Number.isFinite(v)&&v>=-1&&v<=1)||!id(a.outfitId)||a.outfitId.length<3||!a.outfitId.startsWith(a.sex+'_'))fail('legacy recipe');
- return copy(a);
+export const FACE_DEFAULT=Object.freeze([.5,0,0]);
+export const FACE_RANGES=Object.freeze([Object.freeze([-1,1]),Object.freeze([-.5,.6]),Object.freeze([0,1])]);
+export function validFaceAxes(a){return Array.isArray(a)&&a.length===3&&Object.keys(a).length===3&&a.every((v,i)=>Number.isFinite(v)&&v>=FACE_RANGES[i][0]&&v<=FACE_RANGES[i][1]);}
+export function faceAxes(b){return b.face===undefined?FACE_DEFAULT.slice():b.face.axes.slice()}
+export function withFaceAxes(b,axes){if(!validFaceAxes(axes))fail('face axes');const next=copy(b);if(axes.every((v,i)=>v===FACE_DEFAULT[i]))delete next.face;else next.face={version:1,axes:axes.slice()};return next;}
+export function identityWeights(axes){if(!validFaceAxes(axes))fail('face axes');const w={};['jaw','cheeks','nose'].forEach((n,i)=>{w[n+'_neg']=Math.max(0,-axes[i]);w[n+'_pos']=Math.max(0,axes[i])});return w;}
+export function appearanceFaceWeights(b){return {...identityWeights(faceAxes(b)),eyes_neg:.65,smile:.4,neck_pos:.3};}
+function base(a,extended=false){
+ if(!exact(a,extended&&own(a,'face')?['sex','axes','outfitId','face']:['sex','axes','outfitId'])||!['male','female'].includes(a.sex)||!Array.isArray(a.axes)||a.axes.length!==3||Object.keys(a.axes).length!==3||!a.axes.every(v=>Number.isFinite(v)&&v>=-1&&v<=1)||!id(a.outfitId)||a.outfitId.length<3||!a.outfitId.startsWith(a.sex+'_'))fail('legacy recipe');
+ if(own(a,'face')&&(!extended||!exact(a.face,['version','axes'])||a.face.version!==1||!validFaceAxes(a.face.axes)))fail('face version or axes');
+ return own(a,'face')?withFaceAxes(a,a.face.axes):copy(a);
 }
 function choice(s){
  if(s===null)return null; // explicit none; missing property means inherit legacy
@@ -42,7 +50,7 @@ export function migrateLegacy(a){return {schema:SCHEMA,base:base(a),slots:{}}}
 export function restoreRecipe(raw){
  if(!exact(raw,['schema','base','slots'])||raw.schema!==SCHEMA||!plain(raw.slots)||Object.keys(raw.slots).length>64)fail('schema');
  const entries=Object.entries(raw.slots).map(([k,v])=>{if(!slotId(k))fail('slot id');return [k,choice(v)]});
- return {schema:SCHEMA,base:base(raw.base),slots:Object.fromEntries(entries)};
+ return {schema:SCHEMA,base:base(raw.base,true),slots:Object.fromEntries(entries)};
 }
 const pair=(sex,hair)=>sex==='male'&&['short02','afro01'].includes(hair)||sex==='female'&&hair==='ponytail01';
 export function project(raw,{mode='production'}={}){

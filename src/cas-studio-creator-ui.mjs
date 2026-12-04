@@ -65,15 +65,15 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,reset
  function modelOK(){return !!receipt?.ready&&!receipt.liveDraft&&!receipt.error&&receipt.lastRender?.recipeKey===studioRecipeKey(receipt.appearance)}
  function validThrough(i){return (i<1||identityOK())&&(i<2||modelOK())&&(i<3||profileOK())}
  function go(i){if(i<0||i>3||working||closing||writeBlocked||receipt?.liveDraft)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
- function field(where,label,id,value,fn,options=null,range=false){
+ function field(where,label,id,value,fn,options=null,range=false,min=-1,max=1){
   const l=el('label',label),n=el(options?'select':'input');n.id=id;n.setAttribute('aria-label',label);
   if(options){for(const [v,t] of options){const o=el('option',t);o.value=v;n.append(o)}}
-  else if(range){n.type='range';n.min='-1';n.max='1';n.step='.05';}
+  else if(range){n.type='range';n.min=String(min);n.max=String(max);n.step='.05';}
   else{n.type='text';n.maxLength=40;n.autocomplete='off'}
   n.value=value??'';
-  if(range&&typeof previewAxis==='function'&&/^studio-field-axis[012]$/.test(id)){
+  if(range&&typeof previewAxis==='function'&&/^studio-field-axis[0-5]$/.test(id)){
    const i=Number(id.at(-1));let cancelled=false;
-   const rollback=()=>{if(!receipt?.liveDraft||receipt.liveDraftAxis!==i||working||closing)return;cancelled=true;resetAxes();n.value=String(receipt.appearance.base.axes[i]);};
+   const rollback=()=>{if(!receipt?.liveDraft||receipt.liveDraftAxis!==i||working||closing)return;cancelled=true;resetAxes();n.value=String(studioAppearanceFields(receipt.appearance).flatMap(c=>c.fields).find(f=>f.id==='axis'+i).value);};
    n.addEventListener('pointerdown',()=>{cancelled=false});n.addEventListener('keydown',()=>{cancelled=false});
    n.addEventListener('input',()=>{if(!n.isConnected||working||closing||writeBlocked||!receipt?.ready)return;cancelled=false;previewAxis(i,Number(n.value));});
    n.addEventListener('pointercancel',rollback);n.addEventListener('blur',rollback);
@@ -111,12 +111,12 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,reset
    field(body,'Пол','studio-sex',receipt?.appearance?.base.sex??'female',v=>edit('sex',v),[['female','Женщина'],['male','Мужчина']]);
   }else if(chapter===1&&receipt?.appearance){
    const cats=studioAppearanceFields(receipt.appearance),group=el('div','','studio-categories');
-   body.append(group);for(const c of cats){const b=button(group,'studio-category-'+c.id,c.label,()=>{interrupt();category=c.id;render();update()});b.setAttribute('aria-pressed',String(c.id===category))}
+   body.append(group);for(const c of cats){const b=button(group,'studio-category-'+c.id,c.label,()=>{interrupt();category=c.id;if(c.id==='face')view({focus:'face'});else if(c.id==='body')view({focus:'body'});render();update()});b.setAttribute('aria-pressed',String(c.id===category))}
    const g=el('div','','studio-field-grid');body.append(g);
    const fields=cats.find(c=>c.id===category).fields;
    const ordered=[...fields.filter(f=>f.id==='outfit'||f.id==='hair-model'),...fields.filter(f=>f.id!=='outfit'&&f.id!=='hair-model')];
    for(const f of ordered)if(!f.options||!catalog(g,f,receipt.appearance.base.sex)){
-    const n=field(g,f.label,'studio-field-'+f.id,f.value,v=>edit(f.id,v),f.options??null,f.range);
+    const n=field(g,f.label,'studio-field-'+f.id,f.value,v=>edit(f.id,v),f.options??null,f.range,f.min,f.max);
     if(f.id==='headwear'&&receipt.appearance.base.sex==='female'&&receipt.appearance.slots.hair?.model==='short02')for(const option of n.options)option.disabled=option.value!=='none';
    }
    if(receipt.appearance.base.sex==='female'&&((category==='hair'&&receipt.appearance.slots.headwear)||(category==='accessories'&&receipt.appearance.slots.hair?.model==='short02')))body.append(el('p',category==='hair'?'Чтобы выбрать короткую причёску, сначала снимите головной убор.':'Для головного убора выберите причёску «Хвост».','studio-tile-note'));
@@ -159,7 +159,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,reset
  render();update();
  return Object.freeze({snapshot:()=>JSON.parse(JSON.stringify({draft,chapter:restorePending?resume.chapter:chapter,category:restorePending?resume.category:category,scroll:restorePending?resume.scroll:body.scrollTop})),refresh(r,busy,closed){
   const wasDraft=!!receipt?.liveDraft;receipt=r;working=busy;closing=closed;
-  if(wasDraft&&!r?.liveDraft&&r?.appearance)for(let i=0;i<3;i++){const n=body.querySelector('#studio-field-axis'+i);if(n)n.value=String(r.appearance.base.axes[i])}
+  if(wasDraft&&!r?.liveDraft&&r?.appearance)for(const f of studioAppearanceFields(r.appearance).flatMap(c=>c.fields).filter(f=>f.range)){const n=body.querySelector('#studio-field-'+f.id);if(n)n.value=String(f.value)}
   const key=r?.appearance?studioRecipeKey(r.appearance):'',ready=!!r?.ready;
   if(restorePending&&!busy&&!closed&&modelOK()){
    restorePending=false;chapter=validThrough(resume.chapter)?resume.chapter:0;category=resume.category;renderedKey=key;renderedReady=ready;render();body.scrollTop=resume.scroll??0;

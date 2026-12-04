@@ -55,7 +55,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   controls.push(button('studio-native-undo','Отменить',()=>void work(sc=>preview.undo(sc))),button('studio-native-retry','Повторить',()=>void work(sc=>preview.retry(sc))));
   }
   const refresh=()=>{const r=preview?.receipt();if(creator)creator.refresh(r,working||lease?.state().phase!=='ready',closing||committed);else if(controls.length){for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending;controls.at(-3).disabled=closing||working||!r?.reactionsAllowed||!!r?.reaction?.busy}};
-  function showState(r){if(closing)return;status.textContent=r.error?'Не удалось примерить образ: '+r.error:r.liveDraft?'Примерка формы тела…':r.ready?'Модель готова':'Готовим персонажа…';refresh()}
+  function showState(r){if(closing)return;status.textContent=r.error?'Не удалось примерить образ: '+r.error:r.liveDraft?'Примерка внешности…':r.ready?'Модель готова':'Готовим персонажа…';refresh()}
   async function work(fn){if(closing||working||!lease||!preview)return;working=true;refresh();try{await lease.run(fn)}catch(e){if(!closing)void shutdown('preview-fault')}finally{working=false;refresh()}}
   async function submit(payload){
    if(writeBlocked)return {ok:false,writeState:'blocked',reason:'storage-locked'};

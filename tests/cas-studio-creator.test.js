@@ -4,12 +4,13 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {initialRecipe,editStudioRecipe,studioAppearanceFields,studioCreationPayload,studioRecipeKey,studioThumbnail} from '../src/cas-studio-creator-model.mjs';
 import {qualifiedRuntimeAppearance} from '../src/cas-runtime-catalog.mjs';
+import {restoreRecipe,migrateLegacy,faceAxes,appearanceFaceWeights,FACE_DEFAULT} from '../src/appearance-recipe.mjs';
 const draft={firstName:'Вера',lastName:'Тест',traits:['temperament.calm','habits.neat'],preferences:{likes:[],dislikes:[]},aspirationId:'career'};
 const receipt=r=>({ready:true,pending:null,error:null,appearance:r,lastRender:{recipeKey:studioRecipeKey(r)},rows:[{status:'ready',visible:true,fallback:false,bones:104,recipe:r}]});
 test('existing complete appearance controls and sex-specific catalogue are retained',()=>{
  for(const sex of ['female','male']){
   const r=initialRecipe(sex),fields=studioAppearanceFields(r).flatMap(g=>g.fields);
-  assert.deepEqual(fields.filter(f=>f.range).map(f=>[f.id,f.label,f.value]),[['axis0','Полнота',r.base.axes[0]],['axis1','Мускулатура',r.base.axes[1]],['axis2','Пропорции',r.base.axes[2]]]);
+  assert.deepEqual(fields.filter(f=>f.range).map(f=>[f.id,f.label,f.value]),[['axis0','Полнота',r.base.axes[0]],['axis1','Мускулатура',r.base.axes[1]],['axis2','Пропорции',r.base.axes[2]],['axis3','Челюсть',.5],['axis4','Щёки',0],['axis5','Нос',0]]);
   for(const id of ['outfit','hair-model','hair','brows','skin','iris','headwear'])assert.ok(fields.some(f=>f.id===id),id);
   for(const id of ['beard','moustache','stubble'])assert.equal(fields.some(f=>f.id===id),sex==='male');
   for(const f of fields)if(f.options)for(const [v] of f.options)assert.ok(qualifiedRuntimeAppearance(editStudioRecipe(r,f.id,v)),f.id+v);
@@ -49,7 +50,7 @@ test('legacy catalog parity and body axis endpoints across outfit/hair/hat permu
    skin:['original','fair','light','medium','tan','deep'],iris:['brown','hazel','green','blue','grey'],
    headwear:['none','original','blue','red'],...(male?{beard:['none','viking','faun'],moustache:['none','viking'],stubble:['none',...colors.slice(1)]}:{})};
   const fields=studioAppearanceFields(r).flatMap(g=>g.fields);
-  assert.deepEqual(fields.filter(f=>f.range).map(f=>f.id),['axis0','axis1','axis2']);
+  assert.deepEqual(fields.filter(f=>f.range).map(f=>f.id),['axis0','axis1','axis2','axis3','axis4','axis5']);
   assert.deepEqual(fields.filter(f=>f.options).map(f=>f.id).sort(),Object.keys(expected).sort());
   for(const [id,options] of Object.entries(expected))assert.deepEqual(fields.find(f=>f.id===id).options.map(([v])=>v).sort(),options.slice().sort(),id);
   for(const outfit of expected.outfit)for(const hair of expected['hair-model'])for(const axis0 of [-1,0,1])for(const axis1 of [-1,0,1])for(const axis2 of [-1,0,1]){
@@ -92,4 +93,18 @@ test('legacy and native body axis names follow the original lattice order and ve
  assert.ok(entry.includes('./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1'));
  assert.ok(entry.includes('"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1"'));
  assert.ok(entry.includes('./src/cas-studio-creator-model.mjs?v=studio-morph1-axislabels1'));
+});
+
+
+test('face v1 is optional, strictly bounded, detached and preserves exact historical defaults',()=>{
+ for(const sex of ['female','male']){
+  const old=initialRecipe(sex);assert.equal(Object.hasOwn(old.base,'face'),false);assert.deepEqual(restoreRecipe(old),old);assert.deepEqual(faceAxes(old.base),FACE_DEFAULT);
+  assert.deepEqual(appearanceFaceWeights(old.base),{jaw_neg:0,jaw_pos:.5,cheeks_neg:0,cheeks_pos:0,nose_neg:0,nose_pos:0,eyes_neg:.65,smile:.4,neck_pos:.3});
+  let r=old;for(const [f,v] of [['axis3',-1],['axis4',.6],['axis5',1]])r=editStudioRecipe(r,f,v);
+  assert.deepEqual(r.base.face,{version:1,axes:[-1,.6,1]});assert.deepEqual(restoreRecipe(JSON.parse(JSON.stringify(r))),r);assert.ok(qualifiedRuntimeAppearance(r));assert.deepEqual(studioCreationPayload(draft,receipt(r)).appearance,r);assert.notEqual(studioRecipeKey(r),studioRecipeKey(old));assert.deepEqual(old,initialRecipe(sex));
+  for(const [f,v] of [['axis3',-1.01],['axis4',-.51],['axis4',.61],['axis5',-.01],['axis5',1.01],['axis3',NaN]])assert.throws(()=>editStudioRecipe(r,f,v));
+  for(const face of [{version:2,axes:[0,0,0]},{version:1,axes:[0,0,-1]},{version:1,axes:[0,0]},{version:1,axes:[0,0,0],extra:1}])assert.throws(()=>restoreRecipe({...old,base:{...old.base,face}}));
+  assert.throws(()=>migrateLegacy({...old.base,face:r.base.face}));
+  for(const [f,v] of [['axis3',.5],['axis4',0],['axis5',0]])r=editStudioRecipe(r,f,v);assert.deepEqual(r,old);
+ }
 });
