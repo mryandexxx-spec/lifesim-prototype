@@ -39,7 +39,7 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native .studio-status{font-size:12px;max-height:36px;overflow:auto}
 @media (orientation:landscape){#cas-studio-native[data-creation][open]{grid-template-columns:minmax(0,1fr) min(48%,360px)}#cas-studio-native[data-creation] footer{max-height:none;min-height:0;height:100%} }
 `;
-export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel,view,wave,interrupt,submit,resume=null}){
+export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,resetAxes,undo,retry,cancel,view,wave,interrupt,submit,resume=null}){
  const draft=resume?JSON.parse(JSON.stringify(resume.draft)):{firstName:'',lastName:'',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};
  let chapter=0,category='body',receipt=null,working=true,closing=false,renderedKey='',lastCommitError='',renderedReady=false,restorePending=!!resume,writeBlocked=false;
  const el=(tag,text='',cls='')=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
@@ -57,20 +57,28 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
  const cameras=[button(viewbar,'studio-creator-front','Спереди',()=>view({yaw:0,focus:'body'})),button(viewbar,'studio-creator-backview','Сзади',()=>view({yaw:180,focus:'body'})),button(viewbar,'studio-creator-face','Лицо',()=>view({focus:'face'}))];
  const hint=el('p','','studio-hint');hint.id='studio-creator-hint';hint.setAttribute('role','status');
  let pointer=null;
- stage.addEventListener('pointerdown',e=>{if(e.target!==stage||working||closing||!receipt?.ready)return;pointer={id:e.pointerId,x:e.clientX,yaw:receipt.camera.yaw};stage.setPointerCapture?.(e.pointerId)});
+ stage.addEventListener('pointerdown',e=>{if(e.target!==stage||working||closing||receipt?.liveDraft||!receipt?.ready)return;pointer={id:e.pointerId,x:e.clientX,yaw:receipt.camera.yaw};stage.setPointerCapture?.(e.pointerId)});
  stage.addEventListener('pointermove',e=>{if(pointer?.id===e.pointerId&&!working&&!closing)view({yaw:pointer.yaw-(e.clientX-pointer.x)*.55})});
  for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,e=>{if(pointer?.id===e.pointerId)pointer=null});
  function identityOK(){return !!draft.firstName.trim()&&[draft.firstName,draft.lastName].every(v=>v.trim().length<=40&&!/[\u0000-\u001f\u007f<>]/.test(v))}
  function profileOK(){return validateSelection(draft.traits).valid&&Object.hasOwn(ASPIRATIONS,draft.aspirationId)}
- function modelOK(){return !!receipt?.ready&&!receipt.error&&receipt.lastRender?.recipeKey===studioRecipeKey(receipt.appearance)}
+ function modelOK(){return !!receipt?.ready&&!receipt.liveDraft&&!receipt.error&&receipt.lastRender?.recipeKey===studioRecipeKey(receipt.appearance)}
  function validThrough(i){return (i<1||identityOK())&&(i<2||modelOK())&&(i<3||profileOK())}
- function go(i){if(i<0||i>3||working||closing||writeBlocked)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
+ function go(i){if(i<0||i>3||working||closing||writeBlocked||receipt?.liveDraft)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
  function field(where,label,id,value,fn,options=null,range=false){
   const l=el('label',label),n=el(options?'select':'input');n.id=id;n.setAttribute('aria-label',label);
   if(options){for(const [v,t] of options){const o=el('option',t);o.value=v;n.append(o)}}
   else if(range){n.type='range';n.min='-1';n.max='1';n.step='.05';}
   else{n.type='text';n.maxLength=40;n.autocomplete='off'}
-  n.value=value??'';n.addEventListener(options||range?'change':'input',()=>fn(n.value,n));l.append(n);where.append(l);return n;
+  n.value=value??'';
+  if(range&&typeof previewAxis==='function'&&/^studio-field-axis[012]$/.test(id)){
+   const i=Number(id.at(-1));let cancelled=false;
+   const rollback=()=>{if(!receipt?.liveDraft||receipt.liveDraftAxis!==i||working||closing)return;cancelled=true;resetAxes();n.value=String(receipt.appearance.base.axes[i]);};
+   n.addEventListener('pointerdown',()=>{cancelled=false});n.addEventListener('keydown',()=>{cancelled=false});
+   n.addEventListener('input',()=>{if(!n.isConnected||working||closing||writeBlocked||!receipt?.ready)return;cancelled=false;previewAxis(i,Number(n.value));});
+   n.addEventListener('pointercancel',rollback);n.addEventListener('blur',rollback);
+   n.addEventListener('change',()=>{if(cancelled||!n.isConnected||working||closing||writeBlocked||!receipt?.ready)return;fn(n.value,n)});
+  }else n.addEventListener(options||range?'change':'input',()=>fn(n.value,n));l.append(n);where.append(l);return n;
  }
  function catalog(where,f,sex){
   const cards=f.options.map(([v,t])=>({v,t,art:studioThumbnail(sex,f.id,v)}));
@@ -127,20 +135,20 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
  }
  function update(){
   const locked=working||closing||writeBlocked||!receipt?.ready;
-  for(const n of body.querySelectorAll('button,input,select'))n.disabled=locked||n.dataset.allowed==='false';
-  tabButtons.forEach((b,i)=>{b.setAttribute('aria-pressed',String(i===chapter));b.disabled=locked||!validThrough(i)});
-  back.disabled=locked||chapter===0;
+  for(const n of body.querySelectorAll('button,input,select'))n.disabled=locked||n.dataset.allowed==='false'||(!!receipt?.liveDraft&&n.id!=='studio-field-axis'+receipt.liveDraftAxis);
+  tabButtons.forEach((b,i)=>{b.setAttribute('aria-pressed',String(i===chapter));b.disabled=locked||!!receipt?.liveDraft||!validThrough(i)});
+  back.disabled=locked||!!receipt?.liveDraft||chapter===0;
   next.textContent=chapter===3?'Создать персонажа':'Далее';
   next.disabled=locked||!validThrough(chapter+1)||!modelOK()||(chapter===3&&!!receipt?.reaction?.busy);
   const waveButton=body.querySelector('#studio-creator-wave');if(waveButton)waveButton.disabled=locked||!receipt?.reactionsAllowed||!!receipt?.reaction?.busy;
-  for(const b of cameras)b.disabled=locked;
-  undoButton.hidden=!(receipt?.history>0);undoButton.disabled=locked;
+  for(const b of cameras)b.disabled=locked||!!receipt?.liveDraft;
+  undoButton.hidden=!(receipt?.history>0);undoButton.disabled=locked||!!receipt?.liveDraft;
   retryButton.hidden=!receipt?.error;retryButton.disabled=working||closing;
-  cancelButton.hidden=!(receipt?.pending!==null&&receipt?.appearance||receipt?.error);cancelButton.disabled=closing;
+  cancelButton.hidden=!(receipt?.liveDraft||receipt?.pending!==null&&receipt?.appearance||receipt?.error);cancelButton.disabled=closing;
   hint.textContent=lastCommitError||(!identityOK()&&chapter===0?'Укажите имя.':!profileOK()&&chapter===2?'Выберите характер и жизненную цель.':'');
  }
  async function save(){
-  if(working||closing||writeBlocked)return;
+  if(working||closing||writeBlocked||receipt?.liveDraft)return;
   try{const payload=studioCreationPayload(draft,receipt);lastCommitError='';const result=await submit(payload);if(!result?.ok){
    writeBlocked=result?.writeState==='uncertain'||result?.writeState==='blocked';
    lastCommitError=result?.writeState==='uncertain'?'Результат сохранения не подтверждён. Повторная запись заблокирована. Перезагрузите игру без записи.':result?.writeState==='blocked'?'Запись недоступна. Перезагрузите игру без записи.':result?.writeState==='rejected'?'Не удалось сохранить. Черновик сохранён, повторите после устранения причины.':'Не удалось подтвердить сохранение. Проверьте состояние игры.';
@@ -150,7 +158,8 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
  }
  render();update();
  return Object.freeze({snapshot:()=>JSON.parse(JSON.stringify({draft,chapter:restorePending?resume.chapter:chapter,category:restorePending?resume.category:category,scroll:restorePending?resume.scroll:body.scrollTop})),refresh(r,busy,closed){
-  receipt=r;working=busy;closing=closed;
+  const wasDraft=!!receipt?.liveDraft;receipt=r;working=busy;closing=closed;
+  if(wasDraft&&!r?.liveDraft&&r?.appearance)for(let i=0;i<3;i++){const n=body.querySelector('#studio-field-axis'+i);if(n)n.value=String(r.appearance.base.axes[i])}
   const key=r?.appearance?studioRecipeKey(r.appearance):'',ready=!!r?.ready;
   if(restorePending&&!busy&&!closed&&modelOK()){
    restorePending=false;chapter=validThrough(resume.chapter)?resume.chapter:0;category=resume.category;renderedKey=key;renderedReady=ready;render();body.scrollTop=resume.scroll??0;
