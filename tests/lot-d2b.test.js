@@ -254,7 +254,7 @@ test('D2b missing pool and fixture commands are pruned on reload; D2a queue gain
   assert.equal(loadHousehold(removed).actionQueues.byResident.alex.length,0);
 });
 
-import {playerPoolStopAllowed,applyPlayerPoolStop,prepareV1PlayerPoolStop,commitV1PlayerPoolStop} from '../src/resident-activity-runtime.js';
+import {playerPoolStopAllowed,applyPlayerPoolStop,prepareV1PlayerPoolStop,commitV1PlayerPoolStop,createPlayerPoolStopIntent} from '../src/resident-activity-runtime.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 
 test('WORLD STOP-POOL A: genuine dry and wet player exits are detached, exact native owner edits',()=>{
@@ -403,4 +403,31 @@ test('WORLD STOP-POOL B: bound quota and uncertain write retain live swimmer, fe
   Object.assign(expected.people.alex.actor.action,{exitRequested:'cancelled',stage:'exiting',waitElapsed:0,exitWetPath:null,phase:'using'});
   assert.deepEqual(snapshotIndependentHousehold(reopened.root),expected);
  }
+});
+
+import {readFileSync} from 'node:fs';
+test('WORLD STOP-POOL C: rendered single-use swim intent refuses replaced run, owner, root, surface, expiry and replay',()=>{
+ const r=home();begin(r);reach(r);
+ let c={root:r,residentId:'alex',actor:r,surface:'queue',ready:true},clock=0;
+ const issue=()=>{const f=createPlayerPoolStopIntent(c,()=>clock);assert.ok(f);return f;};
+ let f=issue();assert.equal(f({...c,surface:'profile'}).ok,false);assert.equal(f(c).ok,false);
+ f=issue();assert.equal(f({...c,residentId:'mira'}).ok,false);
+ f=issue();assert.equal(f({...c,ready:false}).ok,false);
+ f=issue();assert.equal(f({...c,root:copy(r)}).ok,false);
+ f=issue();const a=r.action;r.action={...a};assert.equal(f(c).ok,false);r.action=a;
+ f=issue();a.runId+='x';assert.equal(f(c).ok,false);a.runId=a.runId.slice(0,-1);
+ f=issue();clock=30001;assert.equal(f(c).ok,false);clock=0;
+ f=issue();assert.equal(f(c).action,a);assert.equal(f(c).ok,false);
+ assert.equal(createPlayerPoolStopIntent({...c,ready:false}),null);
+});
+test('WORLD STOP-POOL C: native queue/profile/ground use common confirmed transaction, not direct exit and save',()=>{
+ const g=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ for(const surface of ['queue','profile','ground']){
+  assert.ok(g.includes("createPlayerPoolStopIntent(stopContext('"+surface+"'))"));
+  assert.ok(g.includes("executePlayerPoolStop(poolIntent,'"+surface+"',"));
+ }
+ assert.match(g,/independentStorageSession\.stopPlayerPoolAction\(game,id,action\)/);
+ assert.match(g,/commitV1PlayerPoolStop\(game,id,action,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/);
+ assert.doesNotMatch(g,/requestPoolExit\(game,/);
+ assert.match(g,/groundWalkOffer!==renderedOffer/);
 });

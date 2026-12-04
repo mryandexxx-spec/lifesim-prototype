@@ -215,6 +215,23 @@ export function playerPoolStopAllowed(root,id,expectedAction){
    actor?.action===expectedAction&&expectedAction.id==='swim'&&
    expectedAction.exitRequested===null&&validateCheckpointPoolSwim(root,id));
 }
+// Single-use rendered intent. The caller supplies the current actual surface
+// after confirmation; no lookup of a replacement swim by resident alone.
+export function createPlayerPoolStopIntent(context,now=()=>performance.now()){
+ const {root,residentId:id,actor,surface}=context||{},action=actor?.action;
+ if(!context?.ready||!surface||actor!==savedResidentActor(root,id)||
+    !playerPoolStopAllowed(root,id,action))return null;
+ const run=action.runId,pool=action.poolId,at=now();let consumed=false;
+ return current=>{
+  if(consumed)return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+  consumed=true;
+  if(!current?.ready||current.root!==root||current.residentId!==id||
+     current.actor!==actor||current.surface!==surface||now()-at>30000||
+     action.runId!==run||action.poolId!==pool||!playerPoolStopAllowed(root,id,action))
+    return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+  return {ok:true,residentId:id,action};
+ };
+}
 export function applyPlayerPoolStop(root,id,expectedAction){
  if(!playerPoolStopAllowed(root,id,expectedAction))return false;
  // An already planned natural exit needs no second path or wait reset.
