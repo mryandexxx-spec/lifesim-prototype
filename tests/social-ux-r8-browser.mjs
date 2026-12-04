@@ -7,6 +7,7 @@ import {newHousehold,getActor,setHouseholdAutonomy} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {markAcquainted} from '../src/social-graph.js';
+import {fourResidentSocialSeed} from './social-ux-r8-four-seed.mjs';
 import {startConversation,arriveSocial} from '../src/relationships.js';
 const engine=process.argv[2]||'webkit',out='artifacts/social-ux-r8/'+engine;mkdirSync(out,{recursive:true});
 const report={sha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),engine,physicalIPhone:false,cases:[]};
@@ -55,6 +56,24 @@ try{
    const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));assert.ok(dims.w<=dims.vw&&dims.h<=dims.vh);
    assert.deepEqual(errors,[]);row.status='PASS';flush();
   }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/'+width+'-'+actor+'-failure.png'});flush();throw e;}finally{await ctx.close();}
+ }
+ {
+  const {root,ids}=fourResidentSocialSeed(),width=320,height=568;
+  const {ctx,page,errors}=await fresh(width,height,root),row={width,height,residents:4,status:'OPEN',steps:[]};report.cases.push(row);flush();
+  try{
+   await page.waitForFunction(()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready'&&r.bones===104&&r.visible&&!r.fallback),null,{timeout:150000});
+   assert.equal(await page.evaluate(()=>__A5World.distinctBones()),208);
+   await page.locator('#pick-'+ids[0]).tap();await page.locator('.sx-people-entry').tap();
+   assert.equal(await page.locator('.sx-contact').count(),3);
+   await page.getByRole('button',{name:'Отношения: Илья',exact:true}).tap();
+   await page.screenshot({path:out+'/four-resident-album.png'});
+   const before=await state(page);await page.getByRole('button',{name:'К персонажу',exact:true}).tap();await page.waitForTimeout(1500);
+   await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:10000});
+   await page.screenshot({path:out+'/four-resident-scene.png'});
+   await page.getByRole('button',{name:'Поговорить',exact:true}).tap();await page.getByRole('button',{name:'В очередь',exact:true}).tap();
+   const queued=await state(page);assert.equal(queued.actionQueues.byResident[ids[0]].at(-1).targetId,ids[1]);assert.equal(queued.socialGraph.nextSeq,before.socialGraph.nextSeq);
+   assert.deepEqual(errors,[]);row.status='PASS';row.steps.push('four actual models, two distinct approved CAS rigs','own roster, actual pair and native addressed FIFO');flush();
+  }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/four-resident-failure.png'});flush();throw e;}finally{await ctx.close();}
  }
  for(const [width,height] of [[390,844],[320,568]]){
   const seed=newHousehold('2026-12-04');setHouseholdAutonomy(seed,false);markAcquainted(seed.socialGraph,'alex','mira',seed.minutes);

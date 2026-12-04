@@ -58,12 +58,13 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
    const m=snapshot();spatial.hidden=false;sheet.hidden=true;host.classList.remove('sx-reading');
    title.replaceChildren(node('strong','',m.actorName+' → '+m.targetName),node('small','',state.pending?.label||m.relation.label));
    const all=actions(m),size=3,pages=Math.ceil(all.length/size),start=state.page*size;
-   const visible=all.length<=5?all:all.slice(start,start+size);
+   const capacity=['quick','confirm'].includes(state.surface)?5:4;
+   const visible=all.length<=capacity?all:all.slice(start,start+size);
    const key=JSON.stringify([state.surface,state.group,state.page,state.target,visible]);if(key===lastKey)return;lastKey=key;
    controls.replaceChildren();rendered=[];
    const owner=state.actor,target=state.target;
    for(const a of visible){const b=button(a.label,()=>{if(owner!==state.actor||target!==state.target)return;return a.run?a.run():request(a,owner,target);},'sx-action',a.icon);if(a.disabled){b.classList.add('sx-locked');b.setAttribute('aria-disabled','true');b.title=a.reason||'Недоступно';}if(a.hint)b.title=a.hint;controls.append(b);rendered.push(b);}
-   if(all.length>5){const b=button('Ещё · '+(state.page+1)+'/'+pages,()=>{state.page=(state.page+1)%pages;lastKey='';render();},'sx-action','more');controls.append(b);rendered.push(b);}
+   if(all.length>capacity){const b=button('Ещё · '+(state.page+1)+'/'+pages,()=>{state.page=(state.page+1)%pages;lastKey='';render();},'sx-action','more');controls.append(b);rendered.push(b);}
    if(state.surface!=='quick'&&state.surface!=='confirm'){const b=button('Назад',()=>setSurface(state.surface==='topic'?'topics':'quick'),'sx-action','back');controls.append(b);rendered.push(b);}
    message.textContent=state.pending?state.pending.reason||'Подтвердите действие для этой пары':m.blocked?'Личное общение сейчас недоступно':state.surface==='shared'&&!all.length?'Нет подходящих вещей или занятий':'';
   }

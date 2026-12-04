@@ -38,6 +38,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Native social contracts and projection geometry
         run: node --test tests/social-ux-r8.test.js tests/ui-contextual.test.js tests/dialogue-decision.test.js tests/ls-06-contextual-dialogue.test.js tests/lp-12-addressed-social.test.js
       - name: Prepare pinned engine and browsers
@@ -48,6 +51,10 @@ jobs:
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
           node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+      - name: Stage existing approved CAS runtime for four-resident scene
+        run: |
+          timeout 90s python3 -m pip install Pillow==11.3.0
+          python3 scripts/stage-cas-runtime.py a5-preview
       - name: Real game social touch, camera, queue and reload
         env:
           SOCIAL_EXPECTED_SHA: ${{ inputs.ref || github.sha }}
