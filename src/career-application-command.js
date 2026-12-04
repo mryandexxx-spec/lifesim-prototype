@@ -19,7 +19,8 @@ function capture(root){
   if(++nodes>500000||depth>40)throw Error('state-bounds');
   if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return;
   if((!plain(v)&&!Array.isArray(v))||stack.has(v))throw Error('non-json-state');
-  if(Array.isArray(v)&&(Object.getPrototypeOf(v)!==Array.prototype||Object.keys(v).length!==v.length))throw Error('non-json-array');
+  if(Array.isArray(v)&&(Object.getPrototypeOf(v)!==Array.prototype||Object.keys(v).length!==v.length||Object.keys(v).some((k,i)=>k!==String(i))))throw Error('non-json-array');
+  if('toJSON' in v)throw Error('custom-json');
   counts.set(v,(counts.get(v)||0)+1);stack.add(v);
   for(const k of Object.keys(v)){
    const d=Object.getOwnPropertyDescriptor(v,k);
@@ -72,7 +73,7 @@ export function prepareCareerApplication(live,candidate,id,careerId,knownBiograp
    });
    ops.push(()=>Object.defineProperty(obj,key,d?{...d,value}:{value,writable:true,enumerable:true,configurable:true}));
   }
-  const rs=live.recruitmentSystem;
+  const rs=live.recruitmentSystem,slotsRoot=rs.byResident,priorRows=oldRows?.slice();
   field(rs,'nextApplicationId',next+1);
   field(rs.byResident,id,result.app);
   const history=candidate.notificationHistory;
@@ -106,7 +107,8 @@ export function prepareCareerApplication(live,candidate,id,careerId,knownBiograp
   }
   let used=false;
   return {ok:true,messages,nextBiographyKeys,adopt(){
-   if(used||capture(live).bytes!==before.bytes||live.recruitmentSystem!==rs||live.notificationHistory!==oldHistory)throw Error('application-adoption-stale');
+   if(used||capture(live).bytes!==before.bytes||live.recruitmentSystem!==rs||live.notificationHistory!==oldHistory||rs.byResident!==slotsRoot||
+    (oldHistory&&(oldHistory.entries!==oldRows||oldRows.some((row,i)=>row!==priorRows[i]))))throw Error('application-adoption-stale');
    used=true;
    for(const check of checks)check();
    for(const op of ops)op();
