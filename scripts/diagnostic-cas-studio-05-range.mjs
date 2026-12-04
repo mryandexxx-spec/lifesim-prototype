@@ -24,15 +24,14 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')console.log('BROWSER_CONSOLE',m.text())});
  await page.goto('http://127.0.0.1:'+server.address().port);
  await mkdir('artifacts/cas-studio-05',{recursive:true});let cases=0;
- for(const sex of ['male','female'])for(const outfit of sex==='male'?['male_casualsuit02','male_worksuit01']:['female_casualsuit02','female_sportsuit01']){
-  const {report,png}=await page.evaluate(async({sex,outfit})=>(await import('/probe.mjs')).run(sex,outfit),{sex,outfit});
-  assert.equal(report.samples.length,18);
-  assert.ok(report.samples.every(x=>x.gain===1||x.geometryVsOriginal.some(m=>m.maxDelta>1e-6)),'source amplification observed');
-  await writeFile('artifacts/cas-studio-05/'+outfit+'.png',Buffer.from(png,'base64'));
-  await writeFile('artifacts/cas-studio-05/'+outfit+'.json',JSON.stringify(report,null,2));
-  console.log('RANGE_R1_RESULT',JSON.stringify({sex,outfit,neutralBounds:report.neutralBounds,samples:report.samples.map(x=>({axis:x.axis,sign:x.sign,gain:x.gain,size:x.bounds.size,maxJointDelta:x.maxJointDelta,neutralPixels:x.neutralDifference.map(z=>z.differentPixelRatio),endpointPixels:x.endpointDifference.map(z=>z.differentPixelRatio),stress:x.geometryVsOriginal.map(({mesh,primitive,maxDelta,smallArea,largeArea,opposed,triangles})=>({mesh,primitive,maxDelta,smallArea,largeArea,opposed,triangles}))}))}));
-  cases+=report.samples.length;
+ for(const sex of ['male','female']){
+  const {report,sheets}=await page.evaluate(async sex=>(await import('/probe.mjs')).mixed(sex),sex);
+  assert.equal(Object.keys(report.selectedTable).length,26);assert.equal(report.probes,49);
+  assert.equal(report.qualifiedGeometryCases,98);assert.equal(report.attempts.at(-1).bad,0);
+  await writeFile('artifacts/cas-studio-05/'+sex+'-mixed.json',JSON.stringify(report,null,2));
+  for(const s of sheets)await writeFile('artifacts/cas-studio-05/'+s.outfit+'-mixed.png',Buffer.from(s.png,'base64'));
+  console.log('RANGE_R2_RESULT',JSON.stringify({sex,table:report.selectedTable,alpha:report.alpha,attempts:report.attempts,probes:report.probes,visual:report.visual}));
+  cases+=report.qualifiedGeometryCases;
  }
- assert.deepEqual(errors,[]);
- assert.equal(cases,72);console.log('RANGE_R1_COMPLETE',{engine:'webkit',outfits:4,cases,views:2,scope:'diagnostic only; no range admission'});
+ assert.deepEqual(errors,[]);assert.equal(cases,196);console.log('RANGE_R2_COMPLETE',{cases,outfits:4,scope:'pre-skin geometry screen, no release admission'});
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
