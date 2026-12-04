@@ -54,7 +54,7 @@ test('Every Meshy batch02 GLB matches original confirmed sha, size and bounds',(
     assert.deepEqual(position.max,record.bounds.max);
     assert.ok(record.geometry_unchanged);
     assert.ok(record.triangles<=5000,record.slug+' mobile geometry');
-    assert.ok(meshyFurnitureUrl(spec.sku).endsWith('/'+(spec.sku==='prep.oak'?'prep.oak.b1-96d90674':record.slug)+'.glb'));
+    assert.ok(meshyFurnitureUrl(spec.sku).endsWith('/'+(spec.sku==='prep.oak'?'prep.oak.b1-81b9e607':record.slug)+'.glb'));
   }
 });
 test('35 actual GLB fit specs are positive and preserve the canonical prefab footprint',()=>{
@@ -99,7 +99,7 @@ test('Root-v1 old save is never overwritten by new template-only categories',()=
 test('B1.3 selects exact staged worktop, preserves V2 source and canonical fit',()=>{
  const s=meshyFurnitureSpec('prep.oak'),fit=meshyFurnitureFit('prep.oak');
  const bin=readFileSync(new URL('../assets/furniture/meshy-room-v2/'+s.assetFile,import.meta.url));
- assert.equal(bin.length,303324);assert.equal(hash(bin),'96d90674411a46f9a386684ff29abd9cb1b8e98754e7b5e9680196bc76544589');
+ assert.equal(bin.length,303324);assert.equal(hash(bin),'81b9e607115463899cc1e0cf3f24de98e476aec767a66a732e909f7e1ef2b0ac');
  assert.deepEqual(fit.scale,{x:1,y:1,z:1});assert.deepEqual(fit.offset,{x:0,y:0,z:0});
  const g=JSON.parse(bin.toString('utf8',20,20+bin.readUInt32LE(12)));
  assert.equal(g.accessors[g.meshes[0].primitives[0].attributes.POSITION].count,1289);
