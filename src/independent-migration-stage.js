@@ -6,7 +6,7 @@ import {prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} 
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop} from './resident-activity-runtime.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions} from './action-queue.js';
 import {activeResidentActor} from './resident-registry.js';
 import {socialCommandBlockedByWork} from './career-work.js';
@@ -1118,6 +1118,42 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      return saved;
     }catch(e){return committed||attempt?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-stop-unqualified');}
     finally{applicationWriting=false;}
+   },
+   // STOP-POOL: native safe exit, never clear a wet actor or alter another owner.
+   stopPlayerPoolAction(expectedRoot,id,expectedAction){
+    if(expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    if(!playerPoolStopAllowed(root,id,expectedAction))return fail('stale-or-unsupported-pool-stop');
+    let committed=false;
+    try{
+     const layout=snapshotIndependentHousehold(root);
+     const candidate=restoreNativeCheckpoint(layout);
+     const actor=activeResidentActor(candidate,id);
+     if(!applyPlayerPoolStop(candidate,id,actor?.action))return fail('pool-stop-unqualified');
+     const expected=copy(layout),row=expected.people[id].actor,a=row.action;
+     if(['approaching','waiting'].includes(a.stage)){
+      row.action=null;
+      row.event='Плавание отменено до входа';
+      row.autonomy.nextAt=Math.max(row.autonomy.nextAt||0,root.minutes+7);
+     }else{
+      a.exitRequested='cancelled';
+      if(!['exiting','recovering'].includes(a.stage)){
+       a.stage='exiting';a.waitElapsed=0;a.exitWetPath=null;a.phase='using';
+      }
+     }
+     nativeEqual(snapshotIndependentHousehold(candidate),expected,'player-pool-stop');
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
+     if(!applyPlayerPoolStop(root,id,expectedAction))return markUncertain();
+     nativeEqual(snapshotIndependentHousehold(root),expected,'player-pool-stop-adopt');
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return saved;
+    }catch(e){return committed?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-pool-stop-unqualified');}
    },
    // Editors already return a detached whole-root preview. Accept only the
    // exact world/wallet/ledger edit; do not make a shallow clone a branded

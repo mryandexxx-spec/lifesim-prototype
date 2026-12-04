@@ -134,7 +134,8 @@ async function arm(p,mode,fault,selector=button){
     if(fault==='noop')return;
     set.call(this,k,v);if(fault==='after-throw')throw Error('QA after write');
    };
-   setTimeout(()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;if(fault==='presentation')delete toast.replaceChildren;window.__rcResult={before,after:snapshot(),writes,presentationFaults};},0);
+   // Measure the actual synchronous click, not a later periodic save.
+   window.addEventListener('click',()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;if(fault==='presentation')delete toast.replaceChildren;window.__rcResult={before,after:snapshot(),writes,presentationFaults};},{once:true});
   };
   window.__rcResult=null;document.addEventListener('click',listener,true);
  },{key,bound,mode,fault,button:selector});
@@ -517,6 +518,25 @@ function interviewSeed(){
  root.paused=true;root.otherSim.paused=true;
  return pack(root);
 }
+async function reloadInterview(p,mode,bytes){
+ const expected=wkRestore(bytes,mode);
+ await p.evaluate(({key,bound,mode})=>{
+  const selected=mode==='bound'?bound:key,set=Storage.prototype.setItem;
+  const capture=()=>sessionStorage.setItem('hunter-reload-final',JSON.stringify({source:localStorage.getItem(key),stored:localStorage.getItem(selected)}));
+  capture();
+  Storage.prototype.setItem=function(k,v){
+   const result=set.call(this,k,v);
+   if(this===localStorage&&(k===selected||k===key))capture();
+   return result;
+  };
+ },{key,bound,mode});
+ await p.reload({waitUntil:'domcontentloaded'});await ready(p);
+ const bootBytes=await p.evaluate(()=>window.__rcAtBoot),last=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('hunter-reload-final')));
+ assert.deepEqual(bootBytes,last,'reload adopts last actual lifecycle checkpoint');
+ if(mode==='bound')assert.equal(bootBytes.source,bytes.source);
+ const restored=wkRestore(bootBytes,mode);
+ for(const key of ['recruitmentSystem','careerSystem','actionQueues'])assert.deepEqual(restored[key],expected[key],key+' after reload');
+}
 async function interviewPath(mode){
  const fixture=interviewSeed(),{c,p,errors}=await boot(mode,390,844,fixture);
  const start='[data-recruitment-step="start"]',work='[data-phone-app="work"]';
@@ -566,14 +586,14 @@ async function interviewPath(mode){
   assert.equal((await replay(p,stale,mode)).writes,0);
   assert.deepEqual(entry(await state(p)).interview.answers,['verify']);
   const second=await submit(p,mode,'none',answer(1,'research'));verifyStep(second,'answer','research');
-  const bytes=await currentBytes(p,mode);await reloadExact(p,bytes);
+  const bytes=await currentBytes(p,mode);await reloadInterview(p,mode,bytes);
   assert.deepEqual(entry(await state(p)).interview.answers,['verify','research']);
   await tap(p,p.locator('#career-phone-toggle'));
   if(!await p.locator(answer(2,'correct')).isVisible())await tap(p,p.locator(work));
   const third=await submit(p,mode,'none',answer(2,'correct'));verifyStep(third,'answer','correct');
   const app=entry(third.after.live);
   assert.equal(app.phase,'waiting_decision');assert.equal(app.decisionDueAt,Math.ceil(third.after.live.minutes+120));
-  await reloadExact(p,{source:third.after.source,stored:third.after.stored});
+  await reloadInterview(p,mode,{source:third.after.source,stored:third.after.stored});
   assert.deepEqual(entry(await state(p)),app);assert.deepEqual(errors,[]);
   const report={label:'t1b1-'+mode,readQuota:1,readReentryWrites:0,readSuccess:1,noOpRead:0,start:1,answerQuota:1,staleWrites:0,answers:3,reload:'pass',phase:app.phase};
   results.push(report);console.log('T1B1_NATIVE_PASS',JSON.stringify(report));
