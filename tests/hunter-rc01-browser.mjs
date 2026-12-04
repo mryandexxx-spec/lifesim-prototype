@@ -11,7 +11,6 @@ import {openIndependentStorageSession} from '../src/independent-migration-stage.
 import {careerDefinition} from '../src/career-catalog.js';
 import {submitCareerApplication} from '../src/career-recruitment.js';
 import {appendNotification} from '../src/notification-history.js';
-import {residentDisplayName} from '../src/resident-hud.js';
 const engine=process.argv[2];assert.ok(['chromium','webkit'].includes(engine));
 assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.HUNTER_EXPECTED_SHA);
 const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(seed,false);
@@ -68,7 +67,7 @@ async function arm(p,mode,fault){
     if(fault==='noop')return;
     set.call(this,k,v);if(fault==='after-throw')throw Error('QA after write');
    };
-   queueMicrotask(()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;window.__rcResult={before,after:snapshot(),writes};});
+   setTimeout(()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;window.__rcResult={before,after:snapshot(),writes};},0);
   };
   window.__rcResult=null;document.addEventListener('click',listener,true);
  },{key,bound,mode,fault,button});
