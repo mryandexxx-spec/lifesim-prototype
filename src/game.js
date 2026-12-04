@@ -56,6 +56,7 @@ import {createDayNightRenderer} from './day-night-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
+import {cloneCareerApplicationState,prepareCareerApplication} from './career-application-command.js';
 import {startPhoneCall,cancelPhoneCall} from './phone-calls.js';
 import {selectSportsClub,readSportsNews} from './sports-fandom.js';
 import {pendingWorkIncident} from './career-incidents.js';
@@ -598,7 +599,10 @@ function propagateIndependentStorageLock(){
 }
 // All normal autosaves and detached editor transactions share this boundary.
 // A QA root cannot enter the v1 serializer even on an accidental old caller.
-function writeGameCandidate(next=game){
+let careerApplicationWriting=false;
+const careerApplicationWriteToken=Object.freeze({});
+function writeGameCandidate(next=game,permit=null){
+ if(careerApplicationWriting&&permit!==careerApplicationWriteToken)return {ok:false,reason:'storage-busy'};
  if(!canWriteGameSave())return {ok:false,reason:'storage-locked'};
  if(!mobR4QA){
   // A tab opened before activation must never overwrite the source of a
@@ -635,6 +639,7 @@ window.addEventListener('pageshow',event=>{
 });
 let saveFailureNotified=false;
 function save(silent = false) {
+  if(careerApplicationWriting)return false;
   if(!canWriteGameSave()){
     if(saveStorageLocked&&!silent)toast((v1WriteUncertain||boundWriteUncertain)?'Запись заблокирована: результат предыдущего сохранения не подтверждён. Перезагрузите игру.':'Сохранение заблокировано: исходный файл не будет перезаписан');
     return false;
@@ -3204,6 +3209,45 @@ updateResidentPicker();
  // Camera focus remains on the resident picker's deliberate double tap and
  // the explicit find-resident control; do not nest a second touch action.
 // W1-B.3a: the existing phone now shows live shift presence, pay and attendance.
+// RC01: this composition root remains the only browser save authority.
+// All live mutations happen after the existing writer verifies its bytes.
+function executeCareerApplication(expectedRoot,id,careerId){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('application-unavailable');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.submitCareerApplication(game,id,careerId,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareCareerApplication(game,candidate,id,careerId,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('application-unavailable');
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();
+  }catch(error){console.warn('Career application presentation failed after commit',error);}
+  return {ok:true};
+ }finally{careerApplicationWriting=false;}
+}
 const careerPhone=createCareerPhoneUI({
   host:document.querySelector('.app-shell'),trigger:$('career-phone-toggle'),
   financeTrigger:$('family-balance-chip'),getRoot:()=>game,
@@ -3212,6 +3256,7 @@ const careerPhone=createCareerPhoneUI({
     game.careerSystem=state;applyWorkMoodContext(game);calendarUI.refresh();
   },
   save,notify:toast,onFundsChanged:updateFamilyBalance,
+  onSubmitCareerApplication:executeCareerApplication,
   onBuyReadyMeal:buyReadyMeal,
   onBuyPantryDelivery:buyPantryDelivery,
   onBuyHomeDelivery:buyHomeDelivery,
