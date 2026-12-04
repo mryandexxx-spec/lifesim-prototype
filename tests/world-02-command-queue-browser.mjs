@@ -24,6 +24,13 @@ const mem=makeStorage(raw),initial=openIndependentStorageSession(mem,key,bound);
 const outer=mem.getItem(bound),browser=await webkit.launch(),errors=[];
 const url='http://127.0.0.1:8765/?world-read=qa&furniture=qa&garden-start-paused=1';
 const root=p=>p.evaluate(()=>JSON.parse(__LifeSimWorldReadQA.rootBytes()));
+// rootBytes is a serialized observation, not a branded native household.
+// The checkpoint restored below is still inspected through the native API.
+function observedMiraAction(snapshot,mode){
+ const actor=mode==='bound'?snapshot.people?.mira?.actor:snapshot.otherSim;
+ assert.ok(actor,'expected serialized Mira owner for '+mode);
+ return actor.action;
+}
 const status=p=>p.evaluate(()=>__LifeSimWorldReadQA.status());
 const bytes=p=>p.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
 const pendingRemove='#queue-items li:not([data-state="blocked"]) button[aria-label^="Удалить из очереди"]';
@@ -172,7 +179,7 @@ try{
     return a?.action?.id==='bed'&&r.actionQueues.byResident.mira.length===1&&r.actionQueues.byResident.mira[0].seq===seq;
    },future.seq,{timeout:20000});
    await tap(p,'#pause-btn');
-   const before=await root(p),saved=await bytes(p),active=savedResidentActor(before,'mira').action;
+   const before=await root(p),saved=await bytes(p),active=observedMiraAction(before,mode);
    assert.equal(before.paused,true);assert.equal(active?.id,'bed');assert.equal(active.automatic,false);
    assert.equal(before.actionQueues.byResident.mira.length,1);assert.equal(before.actionQueues.byResident.mira[0].seq,future.seq);
    assert.equal(before.actionQueues.blockedByResident.alex[0].seq,other.seq);
@@ -182,7 +189,7 @@ try{
    await arm(p,pendingRemove,mode==='v1'?key:bound,'none');await tap(p,pendingRemove);assert.equal(await finish(p),1);
    const after=await root(p),values=await bytes(p);
    assert.deepEqual(after,{...before,actionQueues:expected});
-   assert.deepEqual(savedResidentActor(after,'mira').action,active);
+   assert.deepEqual(observedMiraAction(after,mode),active);
    assert.deepEqual(after.actionQueues.blockedByResident.alex,before.actionQueues.blockedByResident.alex);
    assert.deepEqual(durable(mode,values),expected);
    const persisted=mode==='v1'?JSON.parse(values[0]):openIndependentStorageSession(makeStorage(...values),key,bound).root;
