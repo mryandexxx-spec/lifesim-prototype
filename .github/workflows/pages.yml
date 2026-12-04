@@ -343,6 +343,7 @@ jobs:
           mkdir -p site/src site/vendor
           test -s node_modules/playcanvas/build/playcanvas.mjs
           cp node_modules/playcanvas/build/playcanvas.mjs site/vendor/
+          node scripts/patch-playcanvas-skin.mjs site/vendor/playcanvas.mjs
           mkdir -p site/src
           cp index.html character-lab.html character-lab-mira.html cas-modular-lab.html cas-alex-wardrobe-lab.html cas-resident-footwear-lab.html cas-cc0-shoe-fit-lab.html cas-cc0-shoe-rig-lab.html cas-f2-footwear-lab.html cas-f2-c3-lab.html cas-f2-c4b-lab.html cas-02-2-lab.html styles.css favicon.svg manifest.webmanifest sw.js .nojekyll site/
           mkdir -p site/src
@@ -360,6 +361,7 @@ jobs:
           cp src/household-clock.js src/independent-migration-stage.js site/src/
           cp src/population-directory.js src/resident-eviction.mjs site/src/
           cp src/resident-history-ids.js src/resident-population.js src/character-library.js src/cas-create-ui.js src/cas-portrait-capture.mjs src/trait-picker.js src/resident-membership.js src/resident-registry.js src/resident-activity-runtime.js src/resident-social-runtime.js src/resident-hud.js site/src
+          cp src/cas-studio-lifecycle.mjs src/cas-studio-session.mjs src/cas-studio-native-scope.mjs src/cas-studio-room.mjs src/cas-studio-preview.mjs src/cas-studio-host.mjs src/cas-studio-creator-model.mjs src/cas-studio-creator-ui.mjs src/cas-studio-reactions.mjs src/cas-studio-reaction-bank.mjs site/src/
           cp src/appearance-recipe.mjs src/a5-admission.mjs src/cas-runtime-catalog.mjs src/cas-release.mjs src/a5-care-presentation.mjs src/a5-physical-social.mjs src/a5-world-motion-policy.mjs src/a5-world-special-motion.mjs src/a5-bed-sleep.mjs src/a5-bed-transition-core.mjs src/a5-kitchen-motion.mjs src/a5-g2-phase.mjs src/a5-g2-marker.mjs src/a5-mixamo-policy.mjs src/a5-mixamo-standing.mjs src/a5-mixamo-walk.mjs src/a5-mixamo-seat.mjs src/a5-mixamo-dance.mjs src/a5-mixamo-transitions.mjs src/a5-locomotion-transitions.mjs site/src/
           cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt site/vendor/PlayCanvas-LICENSE.txt
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
@@ -414,6 +416,8 @@ jobs:
           cp src/activity-registry.js site/src/
           mkdir -p site/assets/paintings
           cp assets/paintings/*.webp site/assets/paintings/
+          mkdir -p site/assets/cas-studio-v1
+          cp assets/cas-studio-v1/*.webp assets/cas-studio-v1/manifest.json site/assets/cas-studio-v1/
           cp src/painted-canvas.js site/src/
           cp src/painting.js site/src/
           cp src/painting-gallery.js site/src/

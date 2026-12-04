@@ -1,0 +1,63 @@
+{
+  "source": {
+    "run": 47049505118,
+    "head": "c996be0aafc60ee007f856ef81ee55de14b7d682",
+    "artifact": 15692233923,
+    "archiveSHA256": "4b5483547c2301a7290afc8b30273d28de708e6eb942a09eae3ed3c1c2918a9d",
+    "derivative": "Verified source WebP tiles, Lanczos half-size, sorted pair atlas, WebP quality 72, method 6. Illustrative canonical baseline recipes, not live appearance."
+  },
+  "atlases": [
+    {
+      "file": "female-outfit.webp",
+      "sex": "female",
+      "field": "outfit",
+      "options": [
+        "female_casualsuit02",
+        "female_sportsuit01"
+      ],
+      "width": 112,
+      "height": 72,
+      "bytes": 1296,
+      "sha256": "53180ae65f69de7f45829a1b9b837b89cd09449e00c46a464dd7ed36d591ce48"
+    },
+    {
+      "file": "female-hair.webp",
+      "sex": "female",
+      "field": "hair-model",
+      "options": [
+        "ponytail01",
+        "short02"
+      ],
+      "width": 112,
+      "height": 56,
+      "bytes": 874,
+      "sha256": "3f1ae190822595dd8d57ffc975d1b35da88dad8385ca47ddc30058f421e25259"
+    },
+    {
+      "file": "male-outfit.webp",
+      "sex": "male",
+      "field": "outfit",
+      "options": [
+        "male_casualsuit02",
+        "male_worksuit01"
+      ],
+      "width": 112,
+      "height": 72,
+      "bytes": 1370,
+      "sha256": "d03c0adffe1bc812db4fc1d7101bd831080f210957d2b248d8789aa255151218"
+    },
+    {
+      "file": "male-hair.webp",
+      "sex": "male",
+      "field": "hair-model",
+      "options": [
+        "afro01",
+        "short02"
+      ],
+      "width": 112,
+      "height": 56,
+      "bytes": 892,
+      "sha256": "0ff80cf6d91dd9095331a93e2115921d22b417e0fa799af1bc4af14221127a2a"
+    }
+  ]
+}
