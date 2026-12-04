@@ -112,8 +112,8 @@ function compare(a,b){
  return {differentPixelRatio:changed/(a.length/4),meanChannelError:sum/(a.length/4*3)};
 }
 
-function scaleKey(g,key,gain){
- const copy={j:g.j,b:g.b.slice()},m=g.j.meshes[0],ix=m.extras.targetNames.indexOf(key);check(ix>=0,'source key '+key);
+function scaleKey(g,key,gain,copy={j:g.j,b:g.b.slice()}){
+ const m=g.j.meshes[0],ix=m.extras.targetNames.indexOf(key);check(ix>=0,'source key '+key);
  for(const p of m.primitives)for(const kind of ['POSITION','NORMAL']){
   const a=g.j.accessors[p.targets[ix][kind]],v=g.j.bufferViews[a.bufferView];
   check(a.componentType===5126&&a.type==='VEC3'&&!a.sparse&&!v.byteStride&&!a.normalized,'dense float morph');
@@ -206,4 +206,84 @@ export async function run(sex,outfit){
   }
  }
  return {report:{sex,outfit,engine:pc.version,neutralBounds:bounds(neutralGeometry),samples,scope:'fixed native idle pose, original source scaled at one endpoint, visible mesh pre-skin stress and fixed front/side pixels; not clipping/collision or device admission'},png:sheet.toDataURL('image/png').split(',')[1]};
+}
+
+
+// Select common per-sex limits across both outfits, including all 26 knots.
+// This screen is deliberately conservative, not a garment collision proof.
+const knots=[];for(const x of [-1,0,1])for(const y of [-1,0,1])for(const z of [-1,0,1])if(x||y||z)knots.push([x,y,z]);
+const keyFor=a=>Object.keys(weights(a))[0];
+const failures=rows=>rows.reduce((s,m)=>s+m.smallArea+m.largeArea+m.opposed,0);
+function scaleAll(g,table){
+ const copy={j:g.j,b:g.b.slice()};
+ for(const [key,gain] of Object.entries(table))if(gain!==1)scaleKey(g,key,gain,copy);
+ return copy;
+}
+function rigAll(rig,sex,table){
+ let r=rig;for(const [key,gain] of Object.entries(table))if(gain!==1)r=scaleRig(r,sex,key,gain);return r;
+}
+export async function mixed(sex){
+ setup();
+ const [body,lattice,rig,meta,motion]=await Promise.all([glb('/i2/'+sex+'-d1.glb'),glb('/i2/'+sex+'-c.glb'),json('/i2/rig.json'),json('/runtime/'+sex+'-g2-motion.json'),get('/runtime/'+sex+'-g2-motion.bin')]);
+ const outfits=sex==='male'?['male_casualsuit02','male_worksuit01']:['female_casualsuit02','female_sportsuit01'];
+ const inputs=await Promise.all(outfits.map(async outfit=>({outfit,garment:await glb('/i2/'+outfit+'-opaque.glb'),coverage:await json('/i2/'+outfit+'-coverage.json')})));
+ const make=(input,axes,l=lattice,g=input.garment,r=rig)=>configure({body,lattice:l,garment:g,coverage:input.coverage,rig:r,sex,axes});
+ const limits={},knotReports=[];
+ for(const axes of knots){
+  const key=keyFor(axes),ref=inputs.map(o=>geometry(make(o,axes))),attempts=[];
+  // Larger limits admitted only if both outfits meet identical pre-skin stress gate.
+  for(const gain of [2,1.75,1.5,1.25,1.125,1]){
+   const l=gain===1?lattice:scaleKey(lattice,key,gain),rr=gain===1?rig:scaleRig(rig,sex,key,gain);
+   const report=inputs.map((o,i)=>({outfit:o.outfit,stress:stress(geometry(make(o,axes,l,gain===1?o.garment:scaleKey(o.garment,key,gain),rr)),ref[i])}));
+   const bad=report.reduce((s,x)=>s+failures(x.stress),0);
+   attempts.push({gain,bad,report});
+   if(bad===0){limits[key]=gain;break}
+  }
+  check(limits[key]>=1,'canonical fallback');
+  knotReports.push({key,axes,gain:limits[key],attempts:attempts.map(({gain,bad,report})=>({gain,bad,outfits:report.map(x=>({outfit:x.outfit,stress:x.stress}))}))});
+ }
+ // Probe off-grid midpoints, cell centers, and asymmetric held-out interior.
+ const held=[];
+ for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])held.push([x,y,z]);
+ held.push([-1,.5,-.5],[1,-.5,.5],[-.5,1,-1],[.5,-1,1],[.25,-.75,.9],[-.9,.15,-.45],[.8,.65,-.2],[-.25,-.6,.85],[.5,-.4,.35],[-1,1,.5],[1,-1,-.5],[.6,0,-.8],[0,-.7,.3],[-.45,.8,0]);
+ const probes=[...knots,...held, [0,0,0]],refs=inputs.map(o=>probes.map(a=>geometry(make(o,a))));
+ const attempts=[];let selected;
+ for(const alpha of [1,.75,.5,.25,0]){
+  const table=Object.fromEntries(Object.entries(limits).map(([k,v])=>[k,1+(v-1)*alpha]));
+  const l=scaleAll(lattice,table),rr=rigAll(rig,sex,table),garments=inputs.map(o=>scaleAll(o.garment,table));
+  const results=inputs.flatMap((o,i)=>probes.map((axes,j)=>({outfit:o.outfit,axes,stress:stress(geometry(make(o,axes,l,garments[i],rr)),refs[i][j])})));
+  const bad=results.reduce((s,r)=>s+failures(r.stress),0);
+  attempts.push({alpha,bad,cases:results.length,failures:results.filter(x=>failures(x.stress)>0).map(x=>({outfit:x.outfit,axes:x.axes,bad:failures(x.stress)}))});
+  if(bad===0){selected={alpha,table,l,rr,garments,results};break}
+ }
+ check(selected,'selected canonical fallback');
+ // Render a concise sheet of all six isolated endpoints and four mixed corners.
+ const viewAxes=[[-1,0,0],[1,0,0],[0,-1,0],[0,1,0],[0,0,-1],[0,0,1],[-1,-1,-1],[1,1,1],[-1,1,-1],[1,-1,1]];
+ const sheets=[],pose=idlePose(meta,motion,.37),neutral=[0,0,0];
+ for(const [i,o] of inputs.entries()){
+  const n=await load(make(o,neutral),'neutral'),box=n.meshes[0].mesh.aabb,center=box.center.clone(),half=box.halfExtents.clone(),distance=Math.max(half.y,half.x)*3.9;
+  dispose(n);
+  const sheet=document.createElement('canvas');sheet.width=960;sheet.height=48+viewAxes.length*264;
+  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / '+o.outfit+' — original left / selected right',12,25);
+  const visual=[];
+  for(const [row,axes] of viewAxes.entries()){
+   const variants=[{bytes:make(o,axes),rig},{bytes:make(o,axes,selected.l,selected.garments[i],selected.rr),rig:selected.rr}],frames=[];
+   for(const [col,v] of variants.entries()){
+    const a=await load(v.bytes,'mixed-'+row+'-'+col),imgs=[];
+    try{
+     morph(a,axes);applyPose(a,pose,meta.rootRest,restFor(v.rig,sex,axes).local);
+     for(const [view,yaw] of [0,90].entries()){
+      const angle=yaw*Math.PI/180;camera.setPosition(center.x+Math.sin(angle)*distance,center.y,center.z+Math.cos(angle)*distance);camera.lookAt(center);
+      const blank=capture(),p=shot(a);check(compare(blank,p).differentPixelRatio>.01,'visible render');imgs.push(p);
+      frameTo(ctx,p,col*480+view*240,48+row*264+24,240,240);
+     }
+    }finally{dispose(a)}
+    frames.push(imgs);
+   }
+   ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(axes.join(', ')+' / '+selected.table[keyFor(axes)]+'x',12,48+row*264+18);
+   visual.push({axes,gain:selected.table[keyFor(axes)],difference:frames[0].map((p,j)=>compare(p,frames[1][j]))});
+  }
+  sheets.push({outfit:o.outfit,png:sheet.toDataURL('image/png').split(',')[1],visual});
+ }
+ return {report:{sex,limits,selectedTable:selected.table,alpha:selected.alpha,knotReports,attempts,heldOut:held.length,probes:probes.length,qualifiedGeometryCases:selected.results.length,visual:sheets.map(({png,...s})=>s),scope:'pre-skin stress vs original, both outfits, mixed axes; visual review and physical fit/animation/save contract remain open'},sheets:sheets.map(({outfit,png})=>({outfit,png}))};
 }
