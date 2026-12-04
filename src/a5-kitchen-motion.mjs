@@ -9,6 +9,20 @@ import {FRIDGE_LAYOUT,fridgeActionFrame} from './fridge-interaction.js';
 import {outdoorGrill} from './grill-r1.js';
 import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
+// One immutable catalog resource per application; per-actor instances share it.
+const KNIFE_URL='./assets/props/chef-knife-a1-838e50ba.glb';
+const knifeAssets=new WeakMap();
+function chefKnifeAsset(pc){
+ const app=pc.Application?.getApplication?.();
+ if(!app?.assets||!pc.Asset)return null;
+ if(knifeAssets.has(app))return knifeAssets.get(app);
+ const asset=new pc.Asset('LifeSim chef knife A1','container',{url:KNIFE_URL});
+ const record={asset,failed:false};
+ knifeAssets.set(app,record);
+ asset.once('error',()=>{record.failed=true;});
+ app.assets.add(asset);app.assets.load(asset);
+ return record;
+}
 const PREP_STROKE_SAMPLES=Object.freeze(Array.from({length:48},(_,i)=>Object.freeze([Math.sin(i*2*Math.PI/48),Math.cos(i*2*Math.PI/48)])));
 const valid=p=>p&&[p.x,p.y,p.z].every(Number.isFinite);
 const point=(item,x,y,z)=>{const v=rotateLocal(x,z,item.yaw);return {x:item.x+v.x,y,z:item.z+v.z}};
@@ -48,6 +62,7 @@ export function createKitchenOverlay(pc,a,names){
  const metal=new pc.StandardMaterial();metal.diffuse=new pc.Color(.67,.70,.70);metal.update();
  const ceramic=new pc.StandardMaterial();ceramic.diffuse=new pc.Color(.93,.92,.84);ceramic.update();
  const tools=new Map();
+ const knifeAsset=chefKnifeAsset(pc),knifeRecords=new WeakMap();
  const qa=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('furniture')==='qa';
  const reportPrep=record=>{if(qa){window.__PrepTrial=record;window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;}};
  let prepFixture=null,prepFixtureId=null;
@@ -57,7 +72,28 @@ export function createKitchenOverlay(pc,a,names){
   function piece(type,material,pos,scale){const e=new pc.Entity(kind+' piece');root.addChild(e);e.addComponent('render',{type,material});e.setLocalPosition(...pos);e.setLocalScale(...scale);}
   if(kind==='wash'){piece('cylinder',ceramic,[0,0,0],[.25,.025,.25]);}
   else if(kind==='meal'){piece('box',metal,[0,0,.07],[.022,.025,.19]);piece('sphere',ceramic,[0,0,.18],[.065,.026,.10]);}
-  else if(kind==='prep'){piece('box',mat,[0,0,-.045],[.035,.035,.12]);piece('box',metal,[0,-.028,.105],[.028,.065,.19]);}
+  else if(kind==='prep'){
+   piece('box',mat,[0,0,-.045],[.035,.035,.12]);piece('box',metal,[0,-.028,.105],[.028,.065,.19]);
+   const fallback=[...root.children],record={model:null,meshNode:null,positions:null,tip:null,disposed:false};
+   knifeRecords.set(root,record);root.once('destroy',()=>{record.disposed=true;});
+   const admit=()=>{
+    if(record.disposed||record.model||knifeAsset?.failed||!root.parent)return;
+    let model=null;
+    try{
+     model=knifeAsset.asset.resource.instantiateRenderEntity();
+     const renders=model.findComponents('render'),instances=renders.flatMap(c=>c.meshInstances||[]);
+     if(instances.length!==1)throw Error('chef knife mesh count');
+     const positions=[];instances[0].mesh.getPositions(positions);
+     if(positions.length!==369||positions.some(v=>!Number.isFinite(v)))throw Error('chef knife vertex stream');
+     let tip=0;
+     for(let i=3;i<positions.length;i+=3)if(positions[i+2]>positions[tip+2])tip=i;
+     record.positions=positions;record.tip=positions.slice(tip,tip+3);record.meshNode=instances[0].node;
+     model.name='LifeSim chef knife A1 mesh';root.addChild(model);
+     record.model=model;for(const child of fallback)child.enabled=false;
+    }catch(error){model?.destroy();console.warn('Chef knife admission failed',error);}
+   };
+   if(knifeAsset&&!knifeAsset.failed)knifeAsset.asset.ready(admit);
+  }
   else{piece('box',mat,[0,0,.07],[.035,.035,.24]);piece('box',metal,[0,-.025,.22],[.055,.035,.13]);}
   root.enabled=false;tools.set(kind,root);return root;
  }
@@ -144,7 +180,7 @@ export function createKitchenOverlay(pc,a,names){
    const facing=world.transformVector(new pc.Vec3(0,0,1));
    yaw=Math.atan2(facing.x,facing.z)*180/Math.PI;
    knifeRoot.setEulerAngles(45,yaw,0);
-   // Lower forward edge of the actual blade box, including inherited scale.
+   // Qualified knife tip shares the existing grip-space witness, including inherited scale.
    const knifeOffset=knifeRoot.getWorldTransform().transformVector(new pc.Vec3(0,-.0605,.20));
    const tipAt=t=>({x:sign*(.17+.025*Math.sin(t)),y:.951+.065*(1+Math.cos(t))/2,z:legacy?-.38:-.355});
    const tip=tipAt(t);
@@ -189,13 +225,27 @@ export function createKitchenOverlay(pc,a,names){
   if(qa&&trial){
    const inv=new pc.Mat4().copy(prepFixture.getWorldTransform()).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
-   const knife=root.children[1];
+   const knife=root.children[1],record=knifeRecords.get(root);
+   const actual=!!record?.model?.enabled&&!!record.meshNode;
+   const tipWorld=()=>actual?record.meshNode.getWorldTransform().transformPoint(new pc.Vec3(...record.tip)):
+    root.getWorldTransform().transformPoint(new pc.Vec3(0,-.0605,.20));
+   const geometry=()=>{
+    if(actual){
+     const result=[],matrix=record.meshNode.getWorldTransform(),point=new pc.Vec3();
+     for(let i=0;i<record.positions.length;i+=3)result.push(matrix.transformPoint(point.set(record.positions[i],record.positions[i+1],record.positions[i+2]),new pc.Vec3()));
+     return result;
+    }
+    const result=[];
+    if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])result.push(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z)));
+    return result;
+   };
+   trial.knifeModel=actual?'A1':'fallback';
+   trial.knifeVertices=actual?record.positions.length/3:0;
    trial.wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
    trial.errors=[rightError,leftError];
-   trial.actualTip=local(root.getWorldTransform().transformPoint(new pc.Vec3(0,-.0605,.20)));
+   trial.actualTip=local(tipWorld());
    trial.tipResidual=Math.hypot(trial.actualTip.x-trial.tip.x,trial.actualTip.y-trial.tip.y,trial.actualTip.z-trial.tip.z);
-   trial.bladeCorners=[];
-   if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])trial.bladeCorners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
+   trial.bladeCorners=geometry().map(local);
    reportPrep(trial);
    // Read the live scene after rendering/pausing, not the last IK receipt.
    const fixture=prepFixture;
@@ -205,10 +255,8 @@ export function createKitchenOverlay(pc,a,names){
     const local=p=>{const v=inverse.transformPoint(p);return [v.x,v.y,v.z];};
     const distance=(p,q)=>Math.hypot(p[0]-q.x,p[1]-q.y,p[2]-q.z);
     const wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
-    const tip=local(root.getWorldTransform().transformPoint(new pc.Vec3(0,-.0605,.20)));
-    const corners=[];
-    if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])corners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
-    return {targetId:f.targetId,wrists,tip,wristError:Math.max(...wrists.map((p,i)=>distance(p,trial.targets[i]))),tipError:distance(tip,trial.tip),gripDistance:root.getPosition().distance(names.get('wrist.R').getPosition()),bladeMin:Math.min(...corners.map(p=>p[1]))};
+    const tip=local(tipWorld()),corners=geometry().map(local);
+    return {knifeModel:actual?'A1':'fallback',knifeVertices:actual?record.positions.length/3:0,targetId:f.targetId,wrists,tip,wristError:Math.max(...wrists.map((p,i)=>distance(p,trial.targets[i]))),tipError:distance(tip,trial.tip),gripDistance:root.getPosition().distance(names.get('wrist.R').getPosition()),bladeMin:Math.min(...corners.map(p=>p[1]))};
    };
   }
   return {prop:root,targetError:rightError,leftError};

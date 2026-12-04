@@ -112,7 +112,7 @@ r4="""   if scope=='kitchen':
        if trial and s['sequence']!=last_seq:
         last_seq=s['sequence']
         if trial.get('phase')=='working':
-         assert s['knives']==1,(who,trial,s['knives'])
+         assert s['knives']==1 and trial['knifeModel']=='A1' and trial['knifeVertices']==123,(who,trial,s['knives'])
          contacts.append(trial)
         elif trial.get('phase') in ('turning','settling'):
          assert not contacts,('tool lost after work began',who,trial)
@@ -131,7 +131,7 @@ r4="""   if scope=='kitchen':
         assert any(still['props']) and still['knives']==1,still
         for snap in [held,still]:
          live=snap['live']
-         assert live and live['targetId']==fixture and live['wristError']<=.025 and live['tipError']<=.025 and live['gripDistance']<=.002 and live['bladeMin']>=.94,(who,live)
+         assert live and live['knifeModel']=='A1' and live['knifeVertices']==123 and live['targetId']==fixture and live['wristError']<=.025 and live['tipError']<=.025 and live['gripDistance']<=.002 and live['bladeMin']>=.94,(who,live)
         assert max(math.dist(a,b) for a,b in zip(held['live']['wrists'],still['live']['wrists']))<=.002,(held['live'],still['live'])
         assert math.dist(held['live']['tip'],still['live']['tip'])<=.002,(held['live'],still['live'])
         (out/('prep-pause-'+label+'.json')).write_text(json.dumps({'held':held['live'],'still':still['live']},indent=2))
