@@ -221,48 +221,77 @@ export async function run(sex,outfit){
   const baseline=frames(),ref=faceGeometry(g,original),refs=expressionCases.map(e=>faceGeometry(g,original,e)),baseFlags=refs.map(x=>flags(x,ref));
   const baselineExpr=refs.map(x=>flags(x,ref).size);
 
-  // R4: fixed R3 three-axis contract; investigate only the actual failing female triangle.
-  check(sex==='female','female-only residual review');
-  const offset=outfit.includes('casual')?71088:69156,primitive=0;
-  const ids=Array.from(ref[primitive].indices.subarray(offset,offset+3));
-  check(ids.length===3&&new Set(ids).size===3,'triangle identity');
-  const vertices=(row,ids)=>ids.map(i=>Array.from(row.pos.subarray(i*3,i*3+3)));
-  const area=(row,ids)=>Math.hypot(...cross(row.pos,...ids))/2;
-  const edge=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
-  const stats=(row,ids,reference)=>{
-    const v=vertices(row,ids),a=area(row,ids),r=area(reference,ids);
-    const n=cross(row.pos,...ids),q=cross(reference.pos,...ids);
-    return {vertices:v,area:a,ratio:a/r,edges:[edge(v[0],v[1]),edge(v[1],v[2]),edge(v[2],v[0])],normalCos:n.reduce((s,x,i)=>s+x*q[i],0)/(Math.hypot(...n)*Math.hypot(...q))};
-  };
-  const topology=ref[primitive].indices,neighbors=[];
-  for(let i=0;i<topology.length;i+=3){const t=Array.from(topology.subarray(i,i+3));if(i!==offset&&t.filter(x=>ids.includes(x)).length>=2)neighbors.push({offset:i,ids:t})}
-  check(neighbors.length>0,'edge adjacency');
-  const targetPrimitive=g.j.meshes[0].primitives[primitive],names=g.j.meshes[0].extras.targetNames;
-  const uv=targetPrimitive.attributes.TEXCOORD_0===undefined?null:access(g,targetPrimitive.attributes.TEXCOORD_0);
-  const targetDeltas=Object.fromEntries(['jaw_neg','cheeks_neg','nose_pos','blink','jawopen'].map(n=>{
-    const t=targetPrimitive.targets[names.indexOf(n)];check(t&&t.POSITION!==undefined,'target '+n);
-    const a=access(g,t.POSITION);return [n,ids.map(i=>Array.from(a.subarray(i*3,i*3+3)))];
-  }));
-  const cases=[original,[-1,-.5,0,0,-.65],[-1,-.5,1,0,-.65]];
-  const timeline=Array.from({length:11},(_,i)=>i/10);
-  const receipts=[];
-  for(const values of cases){
-    const custom=faceGeometry(g,values);
-    for(const jawopen of [0,.6])for(const blink of timeline){
-      const expr={blink,jawopen},legacy=faceGeometry(g,original,expr),geo=faceGeometry(g,values,expr);
-      const all=flags(geo,ref),base=flags(legacy,ref),introduced=[...all].filter(k=>!base.has(k));
-      receipts.push({values,blink,jawopen,legacy:stats(legacy[primitive],ids,ref[primitive]),current:stats(geo[primitive],ids,ref[primitive]),relativeToIdentity:stats(geo[primitive],ids,custom[primitive]),neighbors:neighbors.map(n=>({offset:n.offset,legacy:stats(legacy[primitive],n.ids,ref[primitive]).ratio,current:stats(geo[primitive],n.ids,ref[primitive]).ratio})),introduced});
+  // Match native donor selection and joint-name rebinding; do not include donor skin/eyes.
+  const catalog=await json('/donor-catalog.json'),basePaths=catalog.filter(p=>p.startsWith('models/'+sex+'_')&&p.endsWith('-base.glb'));
+  check(basePaths.length>0,'base donors');
+  const byName=new Map(a.bones.map(b=>[b.name,b]));
+  const attached=[];
+  async function attach(path,kind){
+    const bytes=await get('/'+path),url=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'})),asset=new pc.Asset(path,'container',{url,filename:path.split('/').at(-1)});
+    app.assets.add(asset);let model;
+    try{
+      await new Promise((ok,no)=>{asset.ready(ok);asset.once('error',no);app.assets.load(asset)});
+      model=asset.resource.instantiateRenderEntity();app.root.addChild(model);
+      const all=model.findComponents('render').flatMap(c=>c.meshInstances);
+      const selected=all.filter(m=>kind==='base'?!['skin','eyes'].includes(m.material.name):kind==='facial'?/beard_viking|faun_beard|moustache_viking/.test(m.material.name):true);
+      check(selected.length===(kind==='base'?3:2),'selected donor count '+path+' '+selected.length);
+      for(const m of all){m.visible=false;if(selected.includes(m)){const old=m.skinInstance?.bones;check(old?.length===104&&old.every(b=>byName.has(b.name)),'donor joints '+path);m.skinInstance.bones=old.map(b=>byName.get(b.name));}}
+      const d={path,kind,asset,url,model,selected};attached.push(d);return d;
+    }catch(e){model?.destroy();asset.unload();app.assets.remove(asset);URL.revokeObjectURL(url);throw e}
+  }
+  function release(d){d.model.destroy();d.asset.unload();app.assets.remove(d.asset);URL.revokeObjectURL(d.url);attached.splice(attached.indexOf(d),1);}
+  function donorWeights(ds,values,expression,wear){
+    const w=faceWeights(values,expression);
+    for(const d of ds)for(const m of d.selected){
+      check(m.morphInstance,'native donor morph '+d.path);
+      for(const [i,t] of m.morphInstance.morph.targets.entries()){
+        const v=t.name==='UMA diagnostic hat fit'?(wear?1:0):w[t.name]??0;
+        m.morphInstance.setWeight(i,v);check(Math.abs(m.morphInstance.getWeight(i)-v)<1e-6,'donor weight '+t.name);
+      }
     }
   }
-  const sheet=document.createElement('canvas');sheet.width=1440;sheet.height=48+6*344;
-  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(outfit+' / legacy | corner nose 0 | corner nose 1',12,26);
-  for(const [ri,expression] of [{blink:0},{blink:.5},{blink:.9},{blink:1},{blink:1,jawopen:.6},{blink:.5,jawopen:.6}].entries()){
-    const y=48+ri*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(JSON.stringify(expression),12,y+18);
-    for(const [i,values] of cases.entries()){setFace(a,bodyAxes,values,expression);frames().forEach((p,j)=>frameTo(ctx,p,i*480+j*240,y+24,240,320))}
+  const profiles=[],visual=[],cases=[original,[-1,-.5,0,0,-.65],[1,.6,1,0,-.65],[-1,-.5,1,0,-.65],[1,-.5,0,0,-.65]];
+  const expressions=[{}, {blink:.5},{blink:1},{jawopen:.6},{blink:1,jawopen:.6}];
+  const facialPaths=sex==='male'?catalog.filter(p=>/^models\/facial-.*\.glb$/.test(p)):[];
+  // Render each hair profile, its hat if supplied, and every male facial donor at least once.
+  const combinations=basePaths.flatMap((p,i)=>{
+    const hat=p.replace(/-base\.glb$/,'-hat.glb'),face=facialPaths[i%Math.max(1,facialPaths.length)]??null;
+    return [{base:p,hat:null,face},{base:p,hat:catalog.includes(hat)?hat:null,face}].filter((c,j)=>j===0||c.hat);
+  });
+  for(const face of facialPaths)if(!combinations.some(c=>c.face===face))combinations.push({base:basePaths[0],hat:null,face});
+  const sheet=document.createElement('canvas');sheet.width=1440;sheet.height=48+combinations.length*3*344;
+  const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / actual attached donors: original | low | high',12,26);
+  for(const [ci,c] of combinations.entries()){
+    const ds=[];
+    try{
+      ds.push(await attach(c.base,'base'));
+      if(c.hat)ds.push(await attach(c.hat,'hat'));
+      if(c.face)ds.push(await attach(c.face,'facial'));
+      const wear=!!c.hat;
+      const draws=ds.flatMap(d=>d.selected.map(m=>({path:d.path,material:m.material.name,targets:m.morphInstance.morph.targets.map(t=>t.name)})));
+      const baseHair=ds[0].selected.find(m=>!/(brow|lash)/i.test(m.material.name));
+      check(baseHair&&ds[0].selected.filter(m=>/(brow|lash)/i.test(m.material.name)).length===2,'base donor hair selection '+c.base+' '+draws.map(x=>x.material));
+      for(const d of ds)for(const m of d.selected)m.visible=!(wear&&d.kind==='base'&&m===baseHair);
+      function pose(values,e){setFace(a,bodyAxes,values,e);donorWeights(ds,values,e,wear)}
+      pose(original,{});const initial=frames();
+      for(const [ei,e] of expressions.entries()){
+        pose(original,e);const reference=frames();
+        for(const [vi,values] of cases.entries()){
+          pose(values,e);const current=frames();
+          visual.push({combination:ci,expression:ei,values,pixels:current.map((p,j)=>compare(p,reference[j]))});
+          if([0,2,4].includes(ei)&&vi<=2){
+            const row=[0,2,4].indexOf(ei),y=48+(ci*3+row)*344;ctx.fillStyle='#fff';ctx.font='16px sans-serif';if(vi===0)ctx.fillText(c.base.split('/').at(-1)+' '+(wear?'hat ':'')+(c.face??'')+' '+JSON.stringify(e),12,y+18);
+            current.forEach((p,j)=>frameTo(ctx,p,vi*480+j*240,y+24,240,320));
+          }
+        }
+      }
+      pose(original,{});const rollback=frames().map((p,j)=>compare(p,initial[j]));check(rollback.every(x=>x.differentPixelRatio===0),'donor exact rollback');
+      check(ds.every(d=>d.selected.every(m=>m.skinInstance.bones.every(b=>byName.get(b.name)===b))),'donor shared joints');
+      profiles.push({combination:c,draws,rollback});
+    }finally{for(const d of ds.reverse())release(d)}
   }
   setFace(a,bodyAxes,original);const restored=frames().map((p,i)=>compare(p,baseline[i]));
-  check(restored.every(r=>r.differentPixelRatio===0),'exact visual rollback');
-  check(a.meshes.every((m,i)=>m.skinInstance===a.skins[i]&&m.skinInstance.bones.every((b,j)=>b===a.bones[j])),'same rig and meshes');
-  return {report:{sex,outfit,offset,ids,uv:uv?ids.map(i=>Array.from(uv.subarray(i*2,i*2+2))):null,targetDeltas,reference:stats(ref[primitive],ids,ref[primitive]),neighbors,receipts,restored,scope:'residual local pre-skin geometry and actual matched blink frames; no threshold waiver or release admission'},png:sheet.toDataURL('image/png').split(',')[1]};
+  check(restored.every(r=>r.differentPixelRatio===0),'base exact visual rollback');
+  return {report:{sex,outfit,profiles,visual,restored,scope:'matched native donor selection/rebinding and actual rendered sampled combinations; visual inspection required, not exhaustive contact admission'},png:sheet.toDataURL('image/png').split(',')[1]};
  }finally{dispose(a)}
 }
