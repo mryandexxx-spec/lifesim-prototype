@@ -1,0 +1,38 @@
+name: CAS Studio 05 R1 — body range comparison
+on:
+  push:
+    branches: [diagnostic/cas-studio-05-range-r1]
+permissions:
+  contents: read
+jobs:
+  range:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm install --no-save --ignore-scripts playwright@1.56.1
+      - name: Compare original and amplified endpoints with verified sources
+        run: |
+          git rev-parse HEAD
+          node --check scripts/diagnostic-cas-studio-05-range.mjs
+          node --check scripts/diagnostic-cas-studio-05-range-page.mjs
+          python3 scripts/diagnostic-cas-studio-05-range.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-studio-05-range-comparison
+          path: artifacts/cas-studio-05/
+          retention-days: 7
+          if-no-files-found: warn
