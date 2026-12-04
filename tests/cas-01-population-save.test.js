@@ -174,15 +174,15 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   const boundary=source.slice(source.indexOf('function writeGameCandidate('),source.indexOf('function verifyIndependentStorage('));
   assert.match(boundary,/if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-locked'\};\s*if\(!mobR4QA\)\{/);
   assert.match(boundary,/if\(localStorage.getItem\(registryReleaseKey\)!==null\)\{markOwnerStorageLocked\(\);return \{ok:false,reason:'registry-active-in-another-tab'\};\}/);
-  assert.match(source,/function markOwnerStorageLocked\(\)\{saveStorageLocked=true;queueGate\.clear\(\);ownerReader\.revoke\(\);\}/);
+  assert.match(source,/function markOwnerStorageLocked\(\)\{saveStorageLocked=true;queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);\}/);
   assert.match(boundary,/catch\{markOwnerStorageLocked\(\);return \{ok:false,reason:'storage-locked'\};\}/);
-  assert.match(source,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;queueGate\.clear\(\);ownerReader\.revoke\(\);\}/);
-  assert.match(source,/function replaceOwnerReadLibrary\(next\)\{queueGate\.clear\(\);ownerReader\.revoke\(\);game\.characterLibrary=next;ownerReader\.adopt\(\);\}/);
+  assert.match(source,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);\}/);
+  assert.match(source,/function replaceOwnerReadLibrary\(next\)\{queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);game\.characterLibrary=next;ownerReader\.adopt\(\);\}/);
   assert.match(boundary,/const result=writeV1Save\(localStorage,SAVE_KEY,next\);\s*if\(result.reason==='uncertain-write'\)fenceUncertainV1Write\(\);\s*return result;/);
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
-  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,10,'previous writers plus the candidate-first queue edit and common boundary');
+  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,11,'previous writers plus candidate-first queue edit, ordinary stop and common boundary');
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
   const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
   assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeGameCandidate\(JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
