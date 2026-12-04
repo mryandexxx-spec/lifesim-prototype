@@ -4,6 +4,9 @@ import {execFileSync} from 'node:child_process';
 import {webkit} from 'playwright';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {enqueueAction,parkQueuedHead} from '../src/action-queue.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {proposeCharacterCreation} from '../src/character-library.js';
+import {proposeResidentAdmission} from '../src/a5-admission.mjs';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {savedResidentActor} from '../src/resident-registry.js';
@@ -127,5 +130,37 @@ try{
   assert.equal(await f.p.evaluate(()=>document.activeElement?.id),'cas-details-close');assert.match(await f.p.locator('#toast').innerText(),/Текущее действие остановлено/);
   console.log('WORLD_STOP_PROFILE_PASS',JSON.stringify({mode:'bound',oneWrite:true,ownerOnly:true,durable:true,focus:true}));
  }finally{await f.c.close();}
+ // V1 uses the same profile surface for native extra residents only.
+ // Create/admit a genuine resident, start the actual native queued task.
+ {
+  let fixture=blank();
+  const created=proposeCharacterCreation(fixture,{identity:{firstName:'Вера',lastName:'Тест',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
+  assert.equal(created.ok,true,created.reason);const id=created.id;
+  const admitted=proposeResidentAdmission(created.root,id);assert.equal(admitted.ok,true,admitted.reason);
+  fixture=loadHousehold(copy(admitted.root));setHouseholdAutonomy(fixture,false);
+  const other=enqueueAction(fixture.actionQueues,'alex',object('shower'));assert.ok(other);assert.ok(parkQueuedHead(fixture.actionQueues,'alex',other.seq,'resource-busy',fixture.minutes));
+  assert.ok(enqueueAction(fixture.actionQueues,id,object('bed')));
+  const future=enqueueAction(fixture.actionQueues,id,object('sofa'));assert.ok(future);
+  const {c,p}=await bootFixture('v1',fixture);
+  try{
+   await tap(p,'#pause-btn');
+   await p.waitForFunction(({id,seq})=>{const r=JSON.parse(__LifeSimWorldReadQA.rootBytes()),a=r.population?.residentsById?.[id]?.actor;return a?.action?.id==='bed'&&r.actionQueues.byResident[id]?.[0]?.seq===seq;},{id,seq:future.seq},{timeout:20000});
+   await tap(p,'#pause-btn');await tap(p,'#queue-close');await tap(p,'#pick-'+id);
+   await tap(p,'#view-toggle');await tap(p,'#r91-profile-entry');
+   await p.locator('#cas-resident-details').waitFor({state:'visible'});
+   const before=await root(p),a=before.population.residentsById[id].actor;
+   assert.equal(before.paused,true);assert.equal(a.action?.id,'bed');assert.equal((await status(p)).hud,id);
+   const desired=copy(before),stopped=desired.population.residentsById[id].actor;
+   stopped.action=null;stopped.activitySession=null;stopped.event='Действие прервано по команде игрока';
+   assert.equal(await confirmStop(p,profileStop,'v1','none'),1);
+   assert.deepEqual(await root(p),desired);
+   const persisted=restored('v1',await bytes(p));
+   assert.equal(savedResidentActor(persisted,id).action,null);
+   assert.deepEqual(persisted.actionQueues,before.actionQueues);
+   assert.equal(await p.evaluate(()=>document.activeElement?.id),'cas-details-close');
+   assert.match(await p.locator('#toast').innerText(),/Текущее действие остановлено/);
+   console.log('WORLD_STOP_PROFILE_PASS',JSON.stringify({mode:'v1',owner:id,oneWrite:true,ownerOnly:true,durable:true,focus:true}));
+  }finally{await c.close();}
+ }
  assert.deepEqual(errors,[]);console.log('WORLD_STOP_COMPLETE',JSON.stringify({head,webkit:browser.version(),errors}));
 }finally{await browser.close();}
