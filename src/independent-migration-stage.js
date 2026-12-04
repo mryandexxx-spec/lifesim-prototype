@@ -2,6 +2,7 @@
  * v1 key. This isolated preflight may write a separate explicit staging key;
  * no old bytes are removed or overwritten and no browser activation occurs.
  * A normalized native v1 source and the detached inverse must agree exactly. */
+import {prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} from './career-application-command.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
@@ -931,8 +932,9 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
   };
   if(!verify())return {status:'locked',reason:'stale-bound-save'};
   const backupPreviews=new WeakMap();
+  let applicationWriting=false;
   function replaceCheckpoint(candidate){
-   if(!verify()||previous===null)return fail('stale-bound-save');
+   if(applicationWriting||!verify()||previous===null)return fail('stale-bound-save');
    checkpointLineage.set(candidate,checkpointLineage.get(root));
    const proposal=prepareIndependentCheckpointWrite(candidate);
    if(!proposal.ok)return proposal;
@@ -946,15 +948,100 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    status:'ready',get locked(){return locked;},get uncertain(){return uncertain;},get root(){return root;},get initial(){return previous===null;},verify,
    lock(){locked=true;},
    write(expectedRoot=root){
-    if(expectedRoot!==root||!verify())return fail('stale-bound-save');
+    if(applicationWriting||expectedRoot!==root||!verify())return fail('stale-bound-save');
     const proposal=prepareIndependentCheckpointWrite(root);
     if(!proposal.ok)return proposal;
     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
     if(!saved.ok)return failed(saved);
     return accept(saved.bytes)?saved:readbackFailure();
    },
+   // Narrow career command; reuse the existing bound authority and readback.
+   submitCareerApplication(expectedRoot,id,careerId,knownBiographyKeys){
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    applicationWriting=true;
+    let committed=false;
+    try{
+     const base=prepareIndependentCheckpointWrite(root);
+     if(!base.ok)return base;
+     const restored=restoreIndependentCheckpointBytes(base.bytes);
+     if(!restored.ok)return restored;
+     const candidate=restored.root;
+     const plan=prepareCareerApplication(root,candidate,id,careerId,knownBiographyKeys);
+     if(!plan.ok)return plan;
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
+     plan.adopt();
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return {ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys};
+    }catch{
+     return committed||attempt?markUncertain():fail('checkpoint-application-unqualified');
+    }finally{applicationWriting=false;}
+   },
+   // WK01 shares the same exclusive native writer and verified adoption fence.
+   requestCareerDeparture(expectedRoot,id,employmentId,shiftId,knownBiographyKeys){
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    applicationWriting=true;
+    let committed=false;
+    try{
+     const base=prepareIndependentCheckpointWrite(root);
+     if(!base.ok)return base;
+     const restored=restoreIndependentCheckpointBytes(base.bytes);
+     if(!restored.ok)return restored;
+     const candidate=restored.root;
+     const plan=prepareCareerDeparture(root,candidate,id,employmentId,shiftId,knownBiographyKeys);
+     if(!plan.ok)return plan;
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     plan.validate();
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
+     plan.adopt();
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return {ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys,canceledSocial:plan.canceledSocial};
+    }catch{
+     return committed||attempt?markUncertain():fail('checkpoint-departure-unqualified');
+    }finally{applicationWriting=false;}
+   },
+   recruitmentStep(expectedRoot,id,expectedApp,command,knownBiographyKeys){
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    applicationWriting=true;
+    let committed=false;
+    try{
+     const base=prepareIndependentCheckpointWrite(root);
+     if(!base.ok)return base;
+     const restored=restoreIndependentCheckpointBytes(base.bytes);
+     if(!restored.ok)return restored;
+     const candidate=restored.root;
+     const plan=prepareRecruitmentStep(root,candidate,id,expectedApp,command,knownBiographyKeys);
+     if(!plan.ok)return plan;
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     plan.validate();
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
+     plan.adopt();
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return {ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys,feedback:plan.feedback};
+    }catch{
+     return committed||attempt?markUncertain():fail('checkpoint-recruitment-unqualified');
+    }finally{applicationWriting=false;}
+   },
    residence(command){
-    if(!verify()||previous===null)return fail('stale-bound-save');
+    if(applicationWriting||!verify()||previous===null)return fail('stale-bound-save');
     const archived=command?.type==='readmit'&&root.characterLibrary?.profilesById?.[command.id]?.lifeArchive;
     const prepared=archived?prepareIndependentProfileCommand(root,{type:'admit',id:command.id}):prepareIndependentResidenceCommand(root,command);
     if(!prepared.ok)return prepared;
@@ -964,7 +1051,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     root=saved.root;return saved;
    },
    profile(command){
-    if(!verify()||previous===null)return fail('stale-bound-save');
+    if(applicationWriting||!verify()||previous===null)return fail('stale-bound-save');
     const prepared=prepareIndependentProfileCommand(root,command);
     if(!prepared.ok)return prepared;
     const saved=commitIndependentResidenceCommand(root,prepared,adapter,sourceKey,key);
@@ -974,12 +1061,13 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    },
    // COMMAND: exactly three existing queue operations, not a generic root edit.
    editQueue(expectedRoot,command){
-    if(expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
     if(!activeResidentActor(root,command?.residentId))return fail('foreign-queue-owner');
     if(command.type==='retry-blocked'){
      const row=blockedActions(root.actionQueues,command.residentId).find(x=>x.seq===command.seq);
      if(row&&socialCommandBlockedByWork(root,command.residentId,row))return fail('work-blocked');
     }
+    applicationWriting=true;
     try{
      const edited=prepareQueueEdit(root.actionQueues,command,root.minutes);
      if(!edited.ok)return edited;
@@ -998,12 +1086,14 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      checkpointLineage.delete(candidate);
      return {...saved,task:edited.task};
     }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-queue-edit-unqualified');}
+    finally{applicationWriting=false;}
    },
    // COMMAND / STOP: one exact native personal action; no generic write
    // facade and no changes to queue, wallet, shared session or other actors.
    stopOrdinaryPersonalAction(expectedRoot,id,expectedAction){
-    if(expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
     if(!ordinaryPersonalStopAllowed(root,id,expectedAction))return fail('stale-or-unsupported-stop');
+    applicationWriting=true;
     let committed=false;
     try{
      const layout=snapshotIndependentHousehold(root);
@@ -1026,7 +1116,8 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      checkpointLineage.set(root,checkpointLineage.get(candidate));
      checkpointLineage.delete(candidate);
      return saved;
-    }catch(e){return committed?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-stop-unqualified');}
+    }catch(e){return committed||attempt?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-stop-unqualified');}
+    finally{applicationWriting=false;}
    },
    // STOP-POOL: native safe exit, never clear a wet actor or alter another owner.
    stopPlayerPoolAction(expectedRoot,id,expectedAction){
@@ -1068,7 +1159,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    // exact world/wallet/ledger edit; do not make a shallow clone a branded
    // actor or allow a legacy transport to discard independent identities.
    writeSharedEdit(expectedRoot,next){
-    if(expectedRoot!==root||!verify()||!record(next)||previous===null)return fail('stale-bound-save');
+    if(applicationWriting||expectedRoot!==root||!verify()||!record(next)||previous===null)return fail('stale-bound-save');
     try{
      const allowed=['world','shop','financialHistory'];
      assert(exact(next,Object.keys(root)),'checkpoint-edit-root-shape');

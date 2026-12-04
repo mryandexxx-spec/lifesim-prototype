@@ -120,7 +120,7 @@ test('CAS-only active residence can edit its queue; moved-out residents cannot',
 test('production queue UI routes all three actions through one gate, and direct addressed FIFO shifts use native tracked removal',()=>{
  const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8'),social=readFileSync(new URL('../src/resident-social-runtime.js',import.meta.url),'utf8');
  for(const type of ['remove-pending','remove-blocked','retry-blocked'])assert.ok(game.includes("queueGate.issue('"+type+"',task)"));
- assert.match(game,/result=writeGameCandidate\(\{\.\.\.game,actionQueues:edited\.queues\}\);\s*if\(result.ok\)\{game.actionQueues=edited.queues/);
+ assert.match(game,/result=writeGameCandidate\(\{\.\.\.game,actionQueues:edited\.queues\},queueEditWriteToken\);\s*if\(result.ok\)\{game.actionQueues=edited.queues/);
  assert.match(game,/result=independentStorageSession\.editQueue\(game,command\)/);
  const rejection=game.slice(game.indexOf('function executeOwnerQueueEdit(token)'),game.indexOf('const intent=queueGate.take(token)'));
  assert.match(rejection,/\{record:false\}/,'rejected commands show transient feedback without adding a durable notice');

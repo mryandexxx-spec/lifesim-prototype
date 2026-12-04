@@ -182,9 +182,11 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
-  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,12,'previous writers plus candidate-first queue edit, ordinary stop, pool stop and common boundary');
-  assert.match(source,/commitV1PlayerPoolStop\(game,id,action,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,
-    'pool stop must use the existing protected writer and post-confirmation fence');
+  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,15,'eight previous writers, queue edit, ordinary stop, RC01, WK01, recruitment steps and the pool stop and common boundary');
+  assert.match(source,/commitV1PlayerPoolStop\(game,id,action,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,'pool stop must use the existing protected writer and post-confirmation fence');
+  const rc01=source.slice(source.indexOf('function executeCareerApplication('),source.indexOf('const careerPhone=createCareerPhoneUI'));
+  assert.match(rc01,/if\(expectedRoot!==game\|\|activeHudResident\(\)!==id\|\|!canWriteGameSave\(\)\)return rejected\('application-unavailable'\);\s*const saved=writeGameCandidate\(candidate,careerApplicationWriteToken\);\s*if\(!saved.ok\)return saved;\s*try\{plan.adopt\(\);\}/);
+  assert.match(boundary,/if\(careerApplicationWriting&&permit!==careerApplicationWriteToken\)return \{ok:false,reason:'storage-busy'\};/);
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
   const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
   const create=cas.slice(cas.indexOf('onCreate:draft=>{'));
