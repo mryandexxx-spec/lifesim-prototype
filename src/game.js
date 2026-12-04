@@ -6681,7 +6681,10 @@ function boot() {
    socialUX?.frame();
    if(socialUX&&dialogueNeedsDecision(game)){
     const panel=$('conversation-panel'),speaker=panel.querySelector('#conversation-lines li:last-child')?.dataset.speaker;
-    const p=socialProject(speaker);if(p?.visible){panel.style.setProperty('--sx-speech-x',Math.max(14,Math.min(canvas.clientWidth-274,p.x-130))+'px');panel.style.setProperty('--sx-speech-y',Math.max(panel.querySelector('.conversation-head').getBoundingClientRect().bottom+12,Math.min(canvas.clientHeight*.46,p.y-$('conversation-lines').getBoundingClientRect().height-18))+'px');}
+    const p=socialProject(speaker),conversation=activeConversationAction(game);
+    const heads=[conversation?.initiator,conversation?.partner].map(socialProject).filter(h=>h?.visible);
+    const speechHeadY=heads.length?Math.min(...heads.map(h=>h.y)):p?.y;
+    if(p?.visible){panel.style.setProperty('--sx-speech-x',Math.max(14,Math.min(canvas.clientWidth-274,p.x-130))+'px');panel.style.setProperty('--sx-speech-y',Math.max(panel.querySelector('.conversation-head').getBoundingClientRect().bottom+12,Math.min(canvas.clientHeight*.46,speechHeadY-$('conversation-lines').getBoundingClientRect().height-18))+'px');}
    }
   });
   $('reset-camera-btn').addEventListener('click',()=>{
