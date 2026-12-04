@@ -66,8 +66,15 @@ export const MESHY_ROOM_V3_SPECS=Object.freeze(Object.fromEntries(
 export const MESHY_ROOM_V3_SKUS=Object.freeze(Object.keys(MESHY_ROOM_V3_SPECS));
 
 
+// Preserve the original V2 source manifest. Only the live prep.oak spec selects
+// the exact derived, versioned and hash-checked staged asset.
+const PREP_OAK_B1=Object.freeze({...MESHY_ROOM_V2_SPECS['prep.oak'],
+  assetFile:'prep.oak.b1-96d90674.glb',height:.9449999928474426,rotationY:0,
+  bounds:Object.freeze({min:Object.freeze([-.5737688541412354,0,-.39989998936653137]),max:Object.freeze([.6044999957084656,.9449999928474426,.39989998936653137])}),
+  sha256:'96d90674411a46f9a386684ff29abd9cb1b8e98754e7b5e9680196bc76544589',bytes:303324,authoredSpace:'instance-local'});
 export function meshyFurnitureSpec(sku){
   if(typeof sku!=='string')return null;
+  if(sku==='prep.oak')return PREP_OAK_B1;
   if(ofInteriorSpec(sku))return ofInteriorSpec(sku);
   if(Object.hasOwn(MESHY_FURNITURE_SPECS,sku))return MESHY_FURNITURE_SPECS[sku];
   if(Object.hasOwn(MESHY_ROOM_V2_SPECS,sku))return MESHY_ROOM_V2_SPECS[sku];
@@ -76,6 +83,7 @@ export function meshyFurnitureSpec(sku){
 export function meshyFurnitureUrl(sku){
   if(ofInteriorSpec(sku))return OF_INTERIOR_DIR+sku+'.glb';
   if(!meshyFurnitureSpec(sku))return null;
+  if(sku==='prep.oak')return './assets/furniture/meshy-room-v2/'+PREP_OAK_B1.assetFile;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
     return './assets/furniture/meshy-room-v3/'+(MESHY_ROOM_V3_SPECS[sku].assetFile??sku+'.glb');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
