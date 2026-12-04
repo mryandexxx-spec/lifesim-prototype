@@ -323,7 +323,7 @@ r4="""   if scope=='kitchen':
     assert len(cases)==2,cases
     results=[]
     fixture='shop-prep-901'
-    probe="""+'"""'+"""async ({who,fixture})=>{
+    probe='''async ({who,fixture})=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication();
       const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
       const a=legacy?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
@@ -331,7 +331,7 @@ r4="""   if scope=='kitchen':
       const props=['F4G chopped ingredients','F4G prep bowl'].map(name=>!!item?.findByName(name)?.enabled);
       const knives=[];function scan(n){if(n.name==='CAS kitchen prep'&&n.enabled)knives.push(n.name);for(const child of n.children||[])scan(child);}scan(app.root);
       return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,knives:knives.length,trial:window.__PrepTrial||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
-    }"""+'"""'+"""
+    }'''
     for case in cases:
      who=case['id'];legacy=who=='alex';label=who+'-'+str(case['yaw'])
      ctx,page=await fresh(case['journey'])
