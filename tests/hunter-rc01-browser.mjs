@@ -18,6 +18,7 @@ import {residentDisplayName} from '../src/resident-hud.js';
 import {activeResidenceIds,savedResidentActor} from '../src/resident-registry.js';
 import {biographyFactKeys,BIOGRAPHY_DEFINITIONS} from '../src/life-biography.js';
 import {startPhoneCall} from '../src/phone-calls.js';
+import {hireCareer,separateCareer} from '../src/career-state.js';
 import {enqueueAction} from '../src/action-queue.js';
 const engine=process.argv[2];assert.ok(['chromium','webkit'].includes(engine));
 assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.HUNTER_EXPECTED_SHA);
@@ -110,7 +111,7 @@ async function openOffer(p){
  const offer=p.locator('.career-phone-list .career-phone-card').filter({hasText:careerDefinition('editorial').title});
  if(!await p.locator(button).isVisible())await tap(p,offer);await p.locator(button).waitFor({state:'visible'});
 }
-async function arm(p,mode,fault){
+async function arm(p,mode,fault,selector=button){
  await p.evaluate(({key,bound,mode,fault,button})=>{
   const listener=e=>{
    if(!e.target.closest?.(button))return;
@@ -134,9 +135,9 @@ async function arm(p,mode,fault){
    setTimeout(()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;if(fault==='presentation')delete toast.replaceChildren;window.__rcResult={before,after:snapshot(),writes,presentationFaults};},0);
   };
   window.__rcResult=null;document.addEventListener('click',listener,true);
- },{key,bound,mode,fault,button});
+ },{key,bound,mode,fault,button:selector});
 }
-async function submit(p,mode,fault){await arm(p,mode,fault);await tap(p,p.locator(button));await p.waitForFunction(()=>window.__rcResult!==null);return p.evaluate(()=>window.__rcResult);}
+async function submit(p,mode,fault,selector=button){await arm(p,mode,fault,selector);await tap(p,p.locator(selector));await p.waitForFunction(()=>window.__rcResult!==null);return p.evaluate(()=>window.__rcResult);}
 const status=p=>p.evaluate(()=>window.__LifeSimWorldReadQA.status());
 const currentBytes=(p,mode)=>p.evaluate(({key,bound,mode})=>({source:localStorage.getItem(key),stored:localStorage.getItem(mode==='bound'?bound:key)}),{key,bound,mode});
 async function pick(p,id,mode){
@@ -360,6 +361,76 @@ async function activePeer(mode){
   results.push(result);console.log('RC01_ACTIVE_PEER_PASS',JSON.stringify(result));
  }finally{await c.close();}
 }
+async function denialAndFast(mode){
+ const root=loadHousehold(copy(newHousehold('2026-11-21')));setHouseholdAutonomy(root,false);
+ root.skills.xpById.cooking=100;
+ root.careerSystem=hireCareer(root.careerSystem,'alex','editorial',root.minutes);
+ const ended=separateCareer(root.careerSystem,'alex','dismissed',root.minutes);assert.equal(ended.ok,true);
+ root.careerSystem=hireCareer(ended.careerSystem,'mira','art-studio',root.minutes);
+ root.recruitmentSystem.cooldowns.alex['business-center']=root.minutes+1440;
+ const fixture=pack(root);
+ console.log('RC01_DENIAL_FIXTURE',JSON.stringify({mode,v1:sha(fixture.raw),bound:sha(fixture.checkpoint)}));
+ const {c,p,errors}=await boot(mode,390,844,fixture);
+ const selector=id=>'[data-career-submit="'+id+'"]';
+ const offer=id=>p.locator('.career-phone-list .career-phone-card').filter({hasText:careerDefinition(id).title});
+ async function enterWork(){await tap(p,p.locator('#career-phone-toggle'));await tap(p,p.locator('[data-phone-app="work"]'));}
+ async function showOffer(id){await tap(p,offer(id));}
+ async function back(){await tap(p,p.getByRole('button',{name:'‹ К списку вакансий',exact:true}));}
+ try{
+  await pick(p,'mira',mode);await enterWork();
+  assert.ok((await state(p)).careerSystem.byResident.mira);
+  assert.equal(await p.locator('[data-career-submit]').count(),0);
+  assert.equal(await offer('editorial').count(),0);
+  await tap(p,p.locator('.career-phone-x'));await pick(p,'alex',mode);await enterWork();
+  await showOffer('editorial');
+  const stale=await p.locator(selector('editorial')).elementHandle();
+  assert.ok(stale);
+  const denied=await submit(p,mode,'none',selector('editorial'));
+  assert.equal(denied.writes,0);assert.deepEqual(denied.after,denied.before);
+  assert.match(await p.locator('#toast').innerText(),/После увольнения повторный отклик через 4320 игровых мин/);
+  assert.equal(await p.locator(selector('editorial')).isVisible(),true);
+  assert.equal(await p.locator('[data-work-section="vacancies"]').getAttribute('aria-pressed'),'true');
+  await back();await showOffer('business-center');
+  assert.equal(await p.locator(selector('business-center')).count(),0);
+  assert.match(await p.locator('.career-phone-notice').innerText(),/После отказа повторный отклик доступен/);
+  const unchanged={live:await state(p),bytes:await currentBytes(p,mode)};
+  assert.equal((await replay(p,stale,mode)).writes,0);
+  assert.deepEqual(await state(p),unchanged.live);assert.deepEqual(await currentBytes(p,mode),unchanged.bytes);
+  await back();await showOffer('kitchen-studio');
+  const accepted=await submit(p,mode,'none',selector('kitchen-studio'));
+  assert.equal(accepted.writes,1);
+  const expected=copy(accepted.before.live),rs=expected.recruitmentSystem,prior=rs.nextApplicationId;
+  assert.equal(rs.byResident.alex,null);rs.nextApplicationId++;
+  rs.byResident.alex={id:'a'+prior,residentId:'alex',careerId:'kitchen-studio',appliedAt:expected.minutes,replyDueAt:Math.ceil(expected.minutes+180),phase:'waiting_reply',unread:false,interview:null,decisionDueAt:null,kitchenSkill:3};
+  assert.ok(appendNotification(expected,'Алекс: отклик отправлен · '+careerDefinition('kitchen-studio').title));
+  assert.deepEqual(domain(accepted.after.live),domain(expected));assert.deepEqual(domain(disk(accepted.after.stored,mode)),domain(expected));
+  untouched(accepted.before.live,accepted.after.live);
+  if(mode==='bound')assert.equal(accepted.after.source,accepted.before.source);
+  await reloadExact(p,{source:accepted.after.source,stored:accepted.after.stored});
+  assert.deepEqual((await state(p)).recruitmentSystem,expected.recruitmentSystem);
+  assert.deepEqual(errors,[]);
+  const result={label:mode+'-390-denial-kitchen',employedUnavailable:true,cooldownExcluded:true,dismissalWrites:0,staleWrites:0,kitchenSkill:3,replyMinutes:180,writes:1,reload:'pass'};
+  results.push(result);console.log('RC01_DENIAL_KITCHEN_PASS',JSON.stringify(result));
+ }finally{await c.close();}
+ const fast=await boot(mode,390,844),q=fast.p;
+ try{
+  await tap(q,q.locator('#career-phone-toggle'));await tap(q,q.locator('[data-phone-app="work"]'));
+  await tap(q,q.locator('.career-phone-list .career-phone-card').filter({hasText:careerDefinition('city-services').title}));
+  const accepted=await submit(q,mode,'none',selector('city-services'));
+  assert.equal(accepted.writes,1);
+  const expected=copy(accepted.before.live),rs=expected.recruitmentSystem,prior=rs.nextApplicationId;
+  assert.equal(rs.byResident.alex,null);rs.nextApplicationId++;
+  rs.byResident.alex={id:'a'+prior,residentId:'alex',careerId:'city-services',appliedAt:expected.minutes,replyDueAt:Math.ceil(expected.minutes+180),phase:'waiting_reply',unread:false,interview:null,decisionDueAt:null};
+  assert.ok(appendNotification(expected,'Алекс: отклик отправлен · '+careerDefinition('city-services').title));
+  assert.deepEqual(domain(accepted.after.live),domain(expected));assert.deepEqual(domain(disk(accepted.after.stored,mode)),domain(expected));
+  untouched(accepted.before.live,accepted.after.live);
+  if(mode==='bound')assert.equal(accepted.after.source,accepted.before.source);
+  await reloadExact(q,{source:accepted.after.source,stored:accepted.after.stored});
+  assert.deepEqual((await state(q)).recruitmentSystem,expected.recruitmentSystem);assert.deepEqual(fast.errors,[]);
+  const result={label:mode+'-390-fast',career:'city-services',replyMinutes:180,writes:1,reload:'pass'};
+  results.push(result);console.log('RC01_FAST_PASS',JSON.stringify(result));
+ }finally{await fast.c.close();}
+}
 try{
  for(const [width,height] of [[390,844],[320,568]])for(const mode of ['v1','bound']){
   const {c,p,errors}=await boot(mode,width,height),label=mode+'-'+width;
@@ -444,4 +515,5 @@ try{
  for(const mode of ['v1','bound'])await dirtyBiography(mode);
  activeSeed=activeFixture();
  for(const mode of ['v1','bound'])await activePeer(mode);
+ for(const mode of ['v1','bound'])await denialAndFast(mode);
 }finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,results},null,2));await browser.close();}

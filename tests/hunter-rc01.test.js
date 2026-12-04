@@ -14,6 +14,7 @@ import {openIndependentStorageSession,prepareIndependentCheckpointWrite,restoreI
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {enqueueAction} from '../src/action-queue.js';
+import {hireCareer,separateCareer} from '../src/career-state.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=r=>{assert.equal(r?.ok,true,r?.reason);return r;};
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -30,8 +31,8 @@ function storage(source){
    if(fault==='after-throw')throw Error('after storage write');
   }};
 }
-function bound(count){
- const source=JSON.stringify(fresh()),st=storage(source);
+function bound(count,fixture=fresh()){
+ const source=JSON.stringify(fixture),st=storage(source);
  const s=openIndependentStorageSession(st,'v1','bound');
  assert.equal(s.status,'ready',s.reason);ok(s.write());
  const draft={identity:{firstName:'Test',lastName:'Resident',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
@@ -48,7 +49,7 @@ function oracle(root,id,careerId,known=[]){
  assert.deepEqual(app,{id:'a'+prior,residentId:id,careerId,appliedAt:at,
   replyDueAt:Math.ceil(at+(FAST_OFFER_CAREERS.includes(careerId)?180:360)),
   phase:'waiting_reply',unread:false,interview:null,decisionDueAt:null,
-  ...(careerId==='kitchen-studio'?{kitchenSkill:app.kitchenSkill}:{})});
+  ...(careerId==='kitchen-studio'?{kitchenSkill:3}:{})});
  if(careerId==='kitchen-studio')assert.ok(Number.isInteger(app.kitchenSkill)&&app.kitchenSkill>=0&&app.kitchenSkill<=10);
  const keys=biographyFactKeys(root),added=keys.filter(k=>!known.includes(k)),messages=[];
  if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
@@ -57,7 +58,8 @@ function oracle(root,id,careerId,known=[]){
  return {messages,nextBiographyKeys:keys};
 }
 for(const careerId of RECRUITMENT_CAREERS)test('RC01 V1 native oracle '+careerId,()=>{
- const live=fresh(),st=storage(JSON.stringify(live)),peer=savedResidentActor(live,'mira'),q=live.actionQueues;
+ const live=fresh();if(careerId==='kitchen-studio')live.skills.xpById.cooking=100;
+ const st=storage(JSON.stringify(live)),peer=savedResidentActor(live,'mira'),q=live.actionQueues;
  dirty(live,'mira');const before=JSON.stringify(live),known=biographyFactKeys(live),expected=copy(live);
  const feedback=oracle(expected,'alex',careerId,known);
  const candidate=ok(cloneCareerApplicationState(live)).candidate;
@@ -178,4 +180,44 @@ test('RC01 production bridge is the only submit route and uses transient present
  for(const s of ['consumed','submit.isConnected','activeRoot!==root','getSelectedResident(root)!==owner','onSubmitCareerApplication(root,owner,careerId)','notify(message,{record:false})'])assert.ok(offer.includes(s),s);
  assert.ok(!offer.includes('save(true)'));
  assert.ok(!phone.includes('submitCareerApplication(live'));
+});
+
+/** RC8-01: actual native denial reasons, persistence attempts, and eligible retry. */
+for(const mode of ['v1','bound'])for(const kind of ['employed','dismissed','recruitment-cooldown'])test('RC01 '+mode+' native denial '+kind,()=>{
+ const fixture=fresh();let reason;
+ if(kind==='employed'||kind==='dismissed'){
+  fixture.careerSystem=hireCareer(fixture.careerSystem,'alex','editorial',fixture.minutes);
+  if(kind==='dismissed'){
+   fixture.careerSystem=ok(separateCareer(fixture.careerSystem,'alex','dismissed',fixture.minutes)).careerSystem;
+   reason='После увольнения повторный отклик через 4320 игровых мин.';
+  }else reason='У персонажа уже есть работа';
+ }else{
+  fixture.recruitmentSystem.cooldowns.alex.editorial=fixture.minutes+1440;
+  reason='Повторный отклик доступен через 1440 игровых мин.';
+ }
+ const canonical=loadHousehold(copy(fixture)),session=mode==='bound'?bound(2,canonical):null;
+ const root=session?.s.root??canonical,st=session?.st??storage(JSON.stringify(canonical));
+ const submit=(id,careerId)=>{
+  if(session)return session.s.submitCareerApplication(root,id,careerId,biographyFactKeys(root));
+  const candidate=ok(cloneCareerApplicationState(root)).candidate,plan=prepareCareerApplication(root,candidate,id,careerId,biographyFactKeys(root));
+  if(!plan.ok)return plan;const saved=writeV1Save(st,'v1',candidate);if(saved.ok)plan.adopt();return saved;
+ };
+ const before=JSON.stringify(root),disk=[...st.map];
+ assert.deepEqual(submitCareerApplication(copy(root),'alex','editorial'),{ok:false,reason});
+ st.arm('none');assert.deepEqual(submit('alex','editorial'),{ok:false,reason});assert.equal(st.writes(),0);
+ assert.equal(JSON.stringify(root),before);assert.deepEqual([...st.map],disk);
+ if(session)assert.equal(session.s.locked,false);
+ const owner=kind==='employed'?'mira':'alex',expected=copy(root);
+ oracle(expected,owner,'city-services',biographyFactKeys(root));
+ st.arm('none');ok(submit(owner,'city-services'));assert.equal(st.writes(),1);
+ assert.deepEqual(root.recruitmentSystem,expected.recruitmentSystem);assert.deepEqual(root.notificationHistory,expected.notificationHistory);
+});
+test('RC01 bound kitchen skill is independently pinned at level 3',()=>{
+ const fixture=fresh();fixture.skills.xpById.cooking=100;
+ const {s,st,source}=bound(2,loadHousehold(copy(fixture))),root=s.root,expected=copy(root);
+ oracle(expected,'alex','kitchen-studio',biographyFactKeys(root));
+ st.arm('none');ok(s.submitCareerApplication(root,'alex','kitchen-studio',biographyFactKeys(root)));
+ assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident.alex.kitchenSkill,3);
+ assert.deepEqual(root.recruitmentSystem,expected.recruitmentSystem);assert.equal(st.map.get('v1'),source);
+ assert.deepEqual(ok(restoreIndependentCheckpointBytes(JSON.parse(st.map.get('bound')).checkpoint)).root.recruitmentSystem,expected.recruitmentSystem);
 });
