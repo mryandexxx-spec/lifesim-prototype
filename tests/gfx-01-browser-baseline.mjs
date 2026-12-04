@@ -9,6 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {webkit,chromium} from 'playwright';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {createProfile} from '../src/trait-catalog.js';
+import {restoreMind} from '../src/psychology.js';
 import {proposeCharacterCreation} from '../src/character-library.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
 import {prepareIndependentCheckpointMigration} from '../src/independent-migration-stage.js';
@@ -39,8 +40,6 @@ const report={schema:1,qualificationOnly:!full,engine,engineVersion:pinnedEngine
   platform:process.platform,arch:process.arch,runner:process.env.RUNNER_OS??null,
   warmMs,windowMs,repeats,serviceWorkers:'blocked; warm reload is browser-cache-only',
   physicalDevice:false,measurements:[],errors:[]};
-const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
-report.browserVersion=browser.version();
 const writeReport=()=>writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));
 function fixture(n,minutes){
   let root=loadHousehold(copy(newHousehold('2026-11-21')));
@@ -67,8 +66,17 @@ function fixture(n,minutes){
     assert.ok(admitted.ok,admitted.reason);root=admitted.root;ids.push(created.id);
   }
   setHouseholdAutonomy(root,false);root=loadHousehold(copy(root));
+  // Fresh synthetic residents inherit the default 08:00 wish from newGame.
+  // Canonicalize their minds at the chosen scene time, including 01:00.
+  // Never apply this to real saves or relax the checkpoint validator.
+  for(const id of ids){
+    const actor=root.population.residentsById[id].actor;
+    assert.equal(actor.minutes,minutes,'fixture resident clock');
+    restoreMind(actor.mind,actor);
+    assert.ok(actor.mind.wish.since<=minutes&&actor.mind.wish.until>minutes,'fixture wish must be valid at scene time');
+  }
   const raw=JSON.stringify(root),prepared=prepareIndependentCheckpointMigration(raw);
-  assert.ok(prepared.ok,prepared.reason);
+  assert.ok(prepared.ok,`${n} residents at ${minutes}: ${prepared.reason}`);
   assert.deepEqual(residentIdsForSimulation(prepared.root),['alex','mira',...ids]);
   return {key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,raw,ids,hash:sha(raw),requestedMinutes:minutes};
 }
@@ -162,9 +170,18 @@ async function snapshot(page,label,scene,seed){
   return row;
 }
 const url='http://127.0.0.1:8765/?mob=qa&furniture=qa&cas-studio=qa&lot-e1=qa&pool=qa';
+// Qualify every fixture before spending any browser time.
+let fixtures;
 try{
- for(const [count,minutes,phase] of [[2,720,'day'],[2,60,'night'],[4,720,'day'],[4,60,'night']]){
-  const seed=fixture(count,minutes),ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
+  fixtures=[[2,720,'day'],[2,60,'night'],[4,720,'day'],[4,60,'night']].map(([count,minutes,phase])=>({count,minutes,phase,seed:fixture(count,minutes)}));
+  report.fixtures=fixtures.map(({count,minutes,phase,seed})=>({count,minutes,phase,sha256:seed.hash}));
+  console.log('GFX_FIXTURE_PREFLIGHT_PASS',JSON.stringify(report.fixtures));writeReport();
+}catch(e){report.errors.push({phase:'fixture-preflight',message:String(e)});writeReport();throw e;}
+const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
+report.browserVersion=browser.version();
+try{
+ for(const {count,minutes,phase,seed} of fixtures){
+  const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
   const page=await ctx.newPage(),errors=[],http=[],warnings=[];
   const prefix=count+'-'+phase;
   page.on('pageerror',e=>errors.push(String(e)));
