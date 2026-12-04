@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {chromium,webkit} from 'playwright';
-import {newHousehold,loadHousehold,setHouseholdAutonomy,chooseResidentAction} from '../src/household.js';
+import {newHousehold,loadHousehold,setHouseholdAutonomy,chooseResidentAction,advanceHouseholdRuntime} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
@@ -507,7 +507,79 @@ async function wkPath(mode,surface){
   results.push(report);console.log('WK01_NATIVE_PASS',JSON.stringify(report));
  }finally{await c.close();}
 }
-if(process.argv[3]==='wk01'){
+function interviewSeed(){
+ const root=loadHousehold(copy(newHousehold('2026-11-21')));setHouseholdAutonomy(root,false);
+ root.paused=false;root.otherSim.paused=false;
+ assert.equal(submitCareerApplication(root,'alex','editorial').ok,true);
+ const app=root.recruitmentSystem.byResident.alex;
+ while(root.minutes<app.replyDueAt)advanceHouseholdRuntime(root,Math.min(15,app.replyDueAt-root.minutes));
+ assert.equal(app.phase,'interview_invited');assert.equal(app.unread,true);
+ root.paused=true;root.otherSim.paused=true;
+ return pack(root);
+}
+async function interviewPath(mode){
+ const fixture=interviewSeed(),{c,p,errors}=await boot(mode,390,844,fixture);
+ const start='[data-recruitment-step="start"]',work='[data-phone-app="work"]';
+ const answer=(i,id)=>'[data-recruitment-step="answer"][data-question-index="'+i+'"][data-choice-id="'+id+'"]';
+ const entry=r=>r.recruitmentSystem.byResident.alex;
+ function verifyStep(result,type,choice){
+  assert.equal(result.writes,1);
+  const expected=wkRestore(result.before,mode);
+  // Compare only the canonical recruitment data: the live save may also
+  // contain previously dirty household state. The independent native helper
+  // produces the app transition, not the new typed planner.
+  assert.deepEqual(expected.recruitmentSystem,result.before.live.recruitmentSystem);
+  const native=type==='read'?{ok:markRecruitmentRead(expected,'alex')}:
+    type==='start'?startCareerInterview(expected,'alex'):answerCareerInterview(expected,'alex',choice);
+  assert.equal(native.ok,true,native.reason);
+  assert.deepEqual(result.after.live.recruitmentSystem,expected.recruitmentSystem);
+  assert.deepEqual(wkRestore(result.after,mode).recruitmentSystem,expected.recruitmentSystem);
+  assert.deepEqual(result.after.live.actionQueues,result.before.live.actionQueues);
+  assert.deepEqual(result.after.live.careerSystem,result.before.live.careerSystem);
+  assert.equal(result.after.live.minutes,result.before.live.minutes);
+  if(mode==='bound')assert.equal(result.after.source,result.before.source);
+ }
+ try{
+  assert.equal(entry(await state(p)).unread,true);
+  await tap(p,p.locator('#career-phone-toggle'));
+  // RC07 is an automatic read on entering the visible applications route.
+  const refused=await submit(p,mode,'quota',work);
+  assert.equal(refused.writes,1);assert.deepEqual(refused.after,refused.before);
+  assert.equal(entry(await state(p)).unread,true);
+  const sameEntry=await submit(p,mode,'none','[data-work-section="applications"]');
+  assert.equal(sameEntry.writes,0);assert.deepEqual(sameEntry.after,sameEntry.before);
+  await tap(p,p.locator('[data-work-section="vacancies"]'));
+  const read=await submit(p,mode,'none','[data-work-section="applications"]');
+  verifyStep(read,'read');assert.equal(entry(read.after.live).unread,false);
+  const reread=await submit(p,mode,'none','[data-work-section="applications"]');
+  assert.equal(reread.writes,0);assert.deepEqual(reread.after,reread.before);
+  const started=await submit(p,mode,'none',start);verifyStep(started,'start');
+  assert.equal(entry(started.after.live).phase,'interview_active');
+  const stale=await p.locator(answer(0,'verify')).elementHandle();assert.ok(stale);
+  const denied=await submit(p,mode,'quota',answer(0,'verify'));
+  assert.equal(denied.writes,1);assert.deepEqual(denied.after,denied.before);
+  assert.match(await p.locator('#toast').innerText(),/Недостаточно места/);
+  const first=await submit(p,mode,'none',answer(0,'verify'));verifyStep(first,'answer','verify');
+  assert.equal((await replay(p,stale,mode)).writes,0);
+  assert.deepEqual(entry(await state(p)).interview.answers,['verify']);
+  const second=await submit(p,mode,'none',answer(1,'research'));verifyStep(second,'answer','research');
+  const bytes=await currentBytes(p,mode);await reloadExact(p,bytes);
+  assert.deepEqual(entry(await state(p)).interview.answers,['verify','research']);
+  await tap(p,p.locator('#career-phone-toggle'));
+  if(!await p.locator(answer(2,'correct')).isVisible())await tap(p,p.locator(work));
+  const third=await submit(p,mode,'none',answer(2,'correct'));verifyStep(third,'answer','correct');
+  const app=entry(third.after.live);
+  assert.equal(app.phase,'waiting_decision');assert.equal(app.decisionDueAt,Math.ceil(third.after.live.minutes+120));
+  await reloadExact(p,{source:third.after.source,stored:third.after.stored});
+  assert.deepEqual(entry(await state(p)),app);assert.deepEqual(errors,[]);
+  const report={label:'t1b1-'+mode,readQuota:1,readReentryWrites:0,readSuccess:1,noOpRead:0,start:1,answerQuota:1,staleWrites:0,answers:3,reload:'pass',phase:app.phase};
+  results.push(report);console.log('T1B1_NATIVE_PASS',JSON.stringify(report));
+ }finally{await c.close();}
+}
+if(process.argv[3]==='t1b1'){
+ try{await interviewPath('v1');await interviewPath('bound');}
+ finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,phase:'t1b1',results},null,2));await browser.close();}
+}else if(process.argv[3]==='wk01'){
  try{await wkPath('v1','hero');await wkPath('bound','secondary');}
  finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,phase:'wk01',results},null,2));await browser.close();}
 }else try{
