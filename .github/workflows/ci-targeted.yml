@@ -11,7 +11,7 @@ concurrency:
 jobs:
   prep-oak-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && ((github.head_ref == 'fix/furniture-visual-ownership-b0' && needs.targeted.outputs.domain_phase == 'true') || github.head_ref == 'fix/kprop-01-chef-knife') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.

@@ -10007,6 +10007,13 @@ function boot() {
     cameraFocus=null;setView({centerX:item.x,centerY:outdoor?0:.6,centerZ:item.z,yaw,pitch:outdoor?50:36,distance:outdoor?8:6.5});
     return true;
   };
+  if(furnitureVisualMode==='qa')window.__LifeSimFocusKnifeQA=(yaw)=>{
+    const grip=window.__PrepLiveContact?.()?.grip;
+    if(!grip?.handleWorld?.every(Number.isFinite))return false;
+    const [x,y,z]=grip.handleWorld;
+    cameraFocus=null;setView({centerX:x,centerY:y,centerZ:z,yaw,pitch:25,distance:.85});
+    return true;
+  };
   let tapCueTimeout=null;
   const confirmWorldTap=pos=>{
     const cue=$('world-tap-cue');

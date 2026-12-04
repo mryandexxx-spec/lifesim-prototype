@@ -348,7 +348,7 @@ async def main():
      first=await stat()
      assert first['special']['propVisible'],first['special']
      if kind!='fridge':
-      assert first['special']['wristDistance']<.02,first['special']
+      assert (first['special']['palmGripDistance'] if kind=='prep' and first['special'].get('palmGripDistance') is not None else first['special']['wristDistance'])<.02,first['special']
       assert first['special']['targetError']<.45,first['special']
      await page.wait_for_timeout(250);again=await stat()
      assert max(abs(a-b) for a,b in zip(first['pose'],again['pose']))<.0001,'kitchen pause '+kind

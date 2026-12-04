@@ -17,7 +17,8 @@ const MODEL_FILES=new Set([
   ...["bed.canopy","music.starter","plant.amber","sofa.classic","table.round","bookcase.open","chair.cross","stove.copper","prep.stone","sink.steel","easel.starter","fixture.counter","wardrobe.open"].map(sku=>'assets/furniture/meshy-room-v3/'+sku+'.glb'),
   'assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb',
   'assets/furniture/meshy-room-v3/chair.cross.b1-eaf8d0a9.glb',
-  'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb'
+  'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb',
+  'assets/props/chef-knife-a2-b7ca78a3.glb'
 ]);
 self.addEventListener('install',event=>{
   event.waitUntil(self.skipWaiting());
