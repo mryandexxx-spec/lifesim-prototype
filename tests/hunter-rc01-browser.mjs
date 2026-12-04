@@ -61,9 +61,11 @@ async function boot(mode,width,height,fixture={raw,checkpoint}){
  const c=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
  await c.addInitScript(s=>{
   if(location.protocol!=='http:'||window.top!==window)return;
-  if(!sessionStorage.getItem('rc01-seeded')){localStorage.setItem(s.key,s.raw);if(s.checkpoint)localStorage.setItem(s.bound,s.checkpoint);sessionStorage.setItem('rc01-seeded','1');}
+  if(!localStorage.getItem('rc01-seeded')){localStorage.setItem(s.key,s.raw);if(s.checkpoint)localStorage.setItem(s.bound,s.checkpoint);localStorage.setItem('rc01-seeded','1');}
   window.__rcAtBoot={source:localStorage.getItem(s.key),stored:localStorage.getItem(s.selected)};
-  localStorage.setItem(s.tour,'done');window.__rcTaps=0;document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__rcTaps++;},true);
+  localStorage.setItem(s.tour,'done');window.__rcWrites=0;const set=Storage.prototype.setItem;
+  Storage.prototype.setItem=function(k,v){if(this===localStorage&&(k===s.key||k===s.bound))window.__rcWrites++;return set.call(this,k,v);};
+  window.__rcTaps=0;document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__rcTaps++;},true);
  },{key,bound,raw:fixture.raw,checkpoint:mode==='bound'?fixture.checkpoint:null,selected:mode==='bound'?bound:key,tour:UI_TOUR_STORAGE_KEY});
  const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));p.on('crash',()=>errors.push('page crash'));p.on('dialog',d=>d.accept());
  await p.goto(url,{waitUntil:'domcontentloaded'});await ready(p);
@@ -89,7 +91,12 @@ async function arm(p,mode,fault){
    document.removeEventListener('click',listener,true);
    const get=Storage.prototype.getItem,set=Storage.prototype.setItem,selected=mode==='bound'?bound:key;
    const snapshot=()=>({live:JSON.parse(window.__LifeSimWorldReadQA.rootBytes()),source:get.call(localStorage,key),stored:get.call(localStorage,selected)});
-   const before=snapshot();let writes=0,attempted=false;
+   const before=snapshot();let writes=0,attempted=false,presentationFaults=0;
+   const toast=document.querySelector('#toast'),replace=toast.replaceChildren;
+   if(fault==='presentation')toast.replaceChildren=function(...args){
+    if(attempted&&args.some(n=>n?.textContent?.includes('отклик отправлен'))){presentationFaults++;throw Error('RC01 QA presentation exception');}
+    return replace.apply(this,args);
+   };
    Storage.prototype.getItem=function(k){if(this===localStorage&&k===selected&&attempted&&fault==='denied')throw Error('QA readback denied');return get.call(this,k);};
    Storage.prototype.setItem=function(k,v){
     if(this!==localStorage||k!==selected)return set.call(this,k,v);
@@ -98,7 +105,7 @@ async function arm(p,mode,fault){
     if(fault==='noop')return;
     set.call(this,k,v);if(fault==='after-throw')throw Error('QA after write');
    };
-   setTimeout(()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;window.__rcResult={before,after:snapshot(),writes};},0);
+   setTimeout(()=>{Storage.prototype.getItem=get;Storage.prototype.setItem=set;if(fault==='presentation')delete toast.replaceChildren;window.__rcResult={before,after:snapshot(),writes,presentationFaults};},0);
   };
   window.__rcResult=null;document.addEventListener('click',listener,true);
  },{key,bound,mode,fault,button});
@@ -162,6 +169,71 @@ async function uncertain(p,mode,id,fault){
  assert.deepEqual((await state(p)).recruitmentSystem,expected.recruitmentSystem);
  assert.equal((await status(p)).locked,false);
  return {fault,owner:id,writes:result.writes,fencedWrites:fenced.writes,freshControlPresent:fenced.fresh,stored:fault==='noop'?'unchanged':'committed',reload:'pass'};
+}
+async function deniedTab(p){
+ await p.locator('#startup-retry').waitFor({timeout:30000});
+ assert.match(await p.locator('.startup-error-details').innerText(),/save-lease-busy/);
+ const st=await status(p);assert.equal(st.lease,false);assert.equal(st.adopted,false);assert.equal(st.ready,false);
+ assert.equal(await p.evaluate(()=>window.__rcWrites),0);
+}
+async function leaseAndPresentation(mode){
+ const {c,p,errors}=await boot(mode,390,844);
+ const lease='lifesim:'+bound,held=q=>q.evaluate(name=>navigator.locks.request(name,{ifAvailable:true,mode:'exclusive'},lock=>Boolean(lock)),lease);
+ try{
+  assert.equal((await status(p)).lease,true);assert.equal(await held(p),false);
+  await openOffer(p);
+  const second=await c.newPage(),warnings=[];
+  second.on('pageerror',e=>errors.push(e.message));second.on('crash',()=>errors.push('second page crash'));second.on('dialog',d=>d.accept());
+  second.on('console',m=>{if(m.type()==='warning'&&m.text().includes('Career application presentation failed after commit'))warnings.push(m.text());});
+  await second.goto(url,{waitUntil:'domcontentloaded'});await deniedTab(second);
+  assert.equal((await state(p)).recruitmentSystem.byResident.alex,null);
+  await p.evaluate(({key,bound,button})=>{
+   const retained=document.querySelector(button);if(!retained)throw Error('missing current native submit');
+   const snapshot=()=>JSON.stringify({live:JSON.parse(__LifeSimWorldReadQA.rootBytes()),source:localStorage.getItem(key),bound:localStorage.getItem(bound)});
+   function probe(event,slot){
+    const status=__LifeSimWorldReadQA.status(),before=snapshot(),writes=window.__rcWrites;
+    const present=retained.isConnected;
+    retained.click();
+    sessionStorage.setItem(slot,JSON.stringify({trusted:event.isTrusted,persisted:event.persisted,lease:status.lease,
+     adopted:status.adopted,reloading:status.reloading,present,unchanged:snapshot()===before,writes:window.__rcWrites-writes}));
+   }
+   window.addEventListener('pagehide',e=>{if(e.isTrusted&&!sessionStorage.getItem('rc01-real-hide'))probe(e,'rc01-real-hide');});
+   window.addEventListener('pageshow',e=>{if(e.isTrusted&&e.persisted)probe(e,'rc01-real-show');});
+  },{key,bound,button});
+  await p.goto('http://127.0.0.1:8765/__hunter_rc01_lifecycle_blank__',{waitUntil:'domcontentloaded'});
+  const hidden=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('rc01-real-hide')));
+  assert.ok(hidden?.trusted);assert.equal(hidden.lease,false);assert.equal(hidden.adopted,false);assert.equal(hidden.reloading,true);
+  assert.equal(hidden.present,true);assert.equal(hidden.unchanged,true);assert.equal(hidden.writes,0);
+  await second.reload({waitUntil:'domcontentloaded'});await ready(second);
+  assert.equal((await status(second)).lease,true);assert.equal(await held(second),false);
+  await openOffer(second);
+  const retained=await second.locator(button).elementHandle();
+  const accepted=await submit(second,mode,'presentation');
+  assert.equal(accepted.writes,1);assert.equal(accepted.presentationFaults,1);
+  assert.equal(warnings.length,1);assert.equal((await status(second)).locked,false);
+  const expected=copy(accepted.before.live),rs=expected.recruitmentSystem,prior=rs.nextApplicationId;
+  assert.equal(rs.byResident.alex,null);rs.nextApplicationId++;
+  rs.byResident.alex={id:'a'+prior,residentId:'alex',careerId:'editorial',appliedAt:expected.minutes,
+   replyDueAt:Math.ceil(expected.minutes+360),phase:'waiting_reply',unread:false,interview:null,decisionDueAt:null};
+  assert.ok(appendNotification(expected,'Алекс: отклик отправлен · '+careerDefinition('editorial').title));
+  assert.deepEqual(domain(accepted.after.live),domain(expected));assert.deepEqual(domain(disk(accepted.after.stored,mode)),domain(expected));
+  untouched(accepted.before.live,accepted.after.live);
+  if(mode==='bound')assert.equal(accepted.after.source,accepted.before.source);
+  assert.equal(await second.locator(button).count(),0);
+  assert.equal((await replay(second,retained,mode)).writes,0);
+  await p.goBack({waitUntil:'commit'});await deniedTab(p);
+  const shown=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('rc01-real-show')));
+  if(shown){assert.equal(shown.trusted,true);assert.equal(shown.persisted,true);assert.equal(shown.lease,false);
+   assert.equal(shown.adopted,false);assert.equal(shown.reloading,true);assert.equal(shown.unchanged,true);assert.equal(shown.writes,0);}
+  const durable=await currentBytes(second,mode);assert.deepEqual(await currentBytes(p,mode),durable);
+  assert.deepEqual(disk(durable.stored,mode).recruitmentSystem,expected.recruitmentSystem);
+  await reloadExact(second,durable);assert.deepEqual((await state(second)).recruitmentSystem,expected.recruitmentSystem);
+  assert.deepEqual(errors,[]);
+  const result={label:mode+'-390-lease-presentation',busyTabWrites:0,retiredWrites:hidden.writes,trustedHide:hidden.trusted,
+   hidePersisted:hidden.persisted,actualBFCacheRestore:!!shown,backDenied:true,presentationFaults:accepted.presentationFaults,
+   successWrites:accepted.writes,staleWrites:0,reload:'pass'};
+  results.push(result);console.log('RC01_LEASE_PRESENTATION_PASS',JSON.stringify(result));
+ }finally{await c.close();}
 }
 try{
  for(const [width,height] of [[390,844],[320,568]])for(const mode of ['v1','bound']){
@@ -242,4 +314,5 @@ try{
    console.log('RC01_FOUR_OWNER_PASS',JSON.stringify(results.at(-1)));
   }finally{await small.c.close();}
  }
+ for(const mode of ['v1','bound'])await leaseAndPresentation(mode);
 }finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,results},null,2));await browser.close();}
