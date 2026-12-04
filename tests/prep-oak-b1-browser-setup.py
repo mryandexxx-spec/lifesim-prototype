@@ -113,7 +113,7 @@ r4="""   if scope=='kitchen':
         last_seq=s['sequence']
         if trial.get('phase')=='working':
          assert s['knives']==1 and trial['knifeModel']=='A1' and trial['knifeVertices']==123,(who,trial,s['knives'])
-          g=trial['grip'];assert g['palmGripDistance']<=.002 and g['wristSeparation']>.025 and g['palmAlignment']>.98 and min(g['fingerCurls'])>.45,(who,g)
+         g=trial['grip'];assert g['palmGripDistance']<=.002 and g['wristSeparation']>.025 and g['palmAlignment']>.98 and min(g['fingerCurls'])>.45,(who,g)
          contacts.append(trial)
         elif trial.get('phase') in ('turning','settling'):
          assert not contacts,('tool lost after work began',who,trial)

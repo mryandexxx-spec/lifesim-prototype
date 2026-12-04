@@ -136,9 +136,10 @@ export function createKitchenOverlay(pc,a,names){
   for(const [bone,record] of baseline)record.after=bone.getLocalRotation().clone();
   gripWrites=baseline;
  }
- function gripReceipt(root){
+ function gripReceipt(root,details=true){
   const palm=palmFrame(),center=palmCenter(palm),matrix=root.getWorldTransform();
   const handle=matrix.transformPoint(new pc.Vec3(...KNIFE_HANDLE_CENTER));
+  if(!details)return {palmGripDistance:center.distance(handle)};
   const axis=matrix.transformVector(new pc.Vec3(0,-.3428114,.9394039)).normalize();
   const curls=digits.slice(1).map(d=>new pc.Vec3().sub2(d[1].getPosition(),d[0].getPosition()).normalize().dot(palm.normal));
   return {palmGripDistance:center.distance(handle),wristSeparation:root.getPosition().distance(palm.wrist),
@@ -304,7 +305,7 @@ export function createKitchenOverlay(pc,a,names){
   const root=prop(kind),wrist=names.get('wrist.R').getPosition();
   if(grip)closeGrip(grip);
   root.setPosition(grip?wrist.clone().add(grip.rootOffset):wrist);root.setEulerAngles(trial?45:kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
-  const palmGripDistance=grip?gripReceipt(root).palmGripDistance:null;
+  const palmGripDistance=grip?gripReceipt(root,false).palmGripDistance:null;
   if(qa&&trial){
    const inv=new pc.Mat4().copy(prepFixture.getWorldTransform()).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
@@ -373,7 +374,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
  return {ready:true,setFrame(s,freeze=false){
   frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;
   if(!isOak(frame)||held?.targetId!==frame.frame.targetId)held=null;
-  if(!frame||!isOak(frame))overlay.clear();
+  if(!frame)overlay.clear();
  },
  restorePaused(){if(paused&&isOak(frame)&&held)restore();},
  apply(){
