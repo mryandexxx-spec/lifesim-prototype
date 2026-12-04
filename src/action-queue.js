@@ -18,6 +18,17 @@ import {validPoolFixtureId} from './pool-equipment.js';
 import {validOutdoorId} from './outdoor-catalog.js';
 import {grillRecipe} from './grill-catalog.js';
 
+// Ephemeral per-resident mutation witness; never serialized or retained beyond
+// the actual queue object. Every native in-place edit marks the affected owner.
+const queueMutations=new WeakMap();
+export function queueMutationRevision(queues,residentId){
+ return queueMutations.get(queues)?.get(residentId)||0;
+}
+function markQueueMutation(queues,residentId){
+ let revisions=queueMutations.get(queues);
+ if(!revisions){revisions=new Map();queueMutations.set(queues,revisions);}
+ revisions.set(residentId,queueMutationRevision(queues,residentId)+1);
+}
 export const ACTION_QUEUE_SCHEMA=1;
 export const MAX_ACTION_QUEUE=12;
 export const MAX_BLOCKED_QUEUE=12;
@@ -211,6 +222,7 @@ export function parkQueuedHead(queues,residentId,seq,reason,at=0){
   if(!count(seq)||!BLOCKED_REASONS.includes(reason)||
     !Array.isArray(active)||!Array.isArray(parked)||
     !active.length||active[0].seq!==seq||parked.length>=MAX_BLOCKED_QUEUE)return false;
+  markQueueMutation(queues,residentId);
   const task=active.shift();
   parked.push({...task,blockedReason:reason,
     blockedAt:Number.isFinite(at)&&at>=0?Math.min(at,1000000000):0});
@@ -228,6 +240,7 @@ export function parkInterruptedAction(queues,residentId,request,reason,at=0){
   if(!command)return null;
   const task={seq:queues.nextSeq++,...command,blockedReason:reason,
     blockedAt:Number.isFinite(at)&&at>=0?Math.min(at,1000000000):0};
+  markQueueMutation(queues,residentId);
   parked.push(task);
   return task;
 }
@@ -243,6 +256,7 @@ export function retryBlockedAction(queues,residentId,seq,at=0){
   if(!command)return null;
   if(command.type==='pool')command.queuedAt=Number.isFinite(at)&&at>=0?at:0;
   const task={seq:queues.nextSeq++,...command};
+  markQueueMutation(queues,residentId);
   active.push(task);parked.splice(index,1);
   return task;
 }
@@ -251,6 +265,7 @@ export function removeBlockedAction(queues,residentId,seq){
   if(!count(seq)||!Array.isArray(items))return false;
   const index=items.findIndex(task=>task.seq===seq);
   if(index<0)return false;
+  markQueueMutation(queues,residentId);
   items.splice(index,1);return true;
 }
 export function enqueueAction(queues,residentId,request){
@@ -260,6 +275,7 @@ export function enqueueAction(queues,residentId,request){
   const task=sanitizeQueueCommand(residentId,request,persons);
   if(!task||pendingActions(queues,residentId).length>=MAX_ACTION_QUEUE)return null;
   const result={seq:queues.nextSeq++,...task};
+  markQueueMutation(queues,residentId);
   queues.byResident[residentId].push(result);
   return result;
 }
@@ -267,6 +283,7 @@ export function removeQueuedAction(queues,residentId,seq){
   if(!count(seq)||!Object.hasOwn(queues?.byResident||{},residentId))return false;
   const items=queues.byResident[residentId],index=items.findIndex(x=>x.seq===seq);
   if(index<0)return false;
+  markQueueMutation(queues,residentId);
   items.splice(index,1);return true;
 }
 export function queueHeads(queues){
@@ -292,16 +309,62 @@ export function dispatchActionQueues(queues,{canStart,start,beforeStart,onRefuse
     if(typeof refusal==='string'&&refusal.length>0){
       const current=pendingActions(queues,residentId);
       if(current[0]?.seq===command.seq){
-        current.shift();
+        markQueueMutation(queues,residentId);current.shift();
         if(typeof onRefused==='function')onRefused(residentId,command,refusal);
       }
       continue;
     }
     if(start(residentId,command)===true){
       const current=pendingActions(queues,residentId);
-      if(current[0]?.seq===command.seq)current.shift();
+      if(current[0]?.seq===command.seq){markQueueMutation(queues,residentId);current.shift();}
       started.push({residentId,command});
     }
   }
   return started;
+}
+
+/** A UI edit is only one of these three existing synchronous operations.
+ * Stage the native operation on bounded detached queue data; never mutate the
+ * live root before its existing storage boundary confirms the write. */
+const editLane=type=>type==='remove-pending'?'pending':
+ ['remove-blocked','retry-blocked'].includes(type)?'blocked':null;
+const editRows=(q,id,lane)=>lane==='pending'?q?.byResident?.[id]:q?.blockedByResident?.[id];
+export function prepareQueueEdit(queues,command,minutes){
+ const lane=editLane(command?.type),id=command?.residentId,seq=command?.seq;
+ if(!lane||!record(command)||Object.keys(command).length!==3||
+    !validPersonId(id)||!count(seq)||!Object.hasOwn(queues?.byResident||{},id)||
+    !Object.hasOwn(queues?.blockedByResident||{},id)||
+    !Array.isArray(editRows(queues,id,lane))||!editRows(queues,id,lane).some(x=>x.seq===seq))
+  return {ok:false,reason:'stale-queue-command'};
+ const next=JSON.parse(JSON.stringify(queues));
+ const task=command.type==='retry-blocked'?retryBlockedAction(next,id,seq,minutes):
+  command.type==='remove-pending'?removeQueuedAction(next,id,seq):removeBlockedAction(next,id,seq);
+ return task?{ok:true,queues:next,task}: {ok:false,reason:'queue-edit-rejected'};
+}
+/** Trusted render host; tokens are opaque, single-use, bounded to one visible
+ * panel and one actual native row/revision. No callback or root in a token.
+ * The current closure is owned by the game, not a public command input. */
+export function createQueueEditGate(current,now=()=>performance.now()){
+ const pending=new Map(),limit=MAX_ACTION_QUEUE+2*MAX_BLOCKED_QUEUE;
+ const clear=()=>pending.clear();
+ function issue(type,row){
+  const c=current(),lane=editLane(type),id=c?.residentId,q=c?.root?.actionQueues;
+  if(!c?.ready||!lane||!row||pending.size>=limit||
+     !Array.isArray(editRows(q,id,lane))||!editRows(q,id,lane).includes(row))return null;
+  const token=Object.freeze({});
+  pending.set(token,{type,id,root:c.root,actor:c.actor,q,lane,row,payload:JSON.stringify(row),
+   revision:queueMutationRevision(q,id),at:now()});
+  return token;
+ }
+ function take(token){
+  const r=pending.get(token);pending.delete(token);
+  if(!r)return {ok:false,reason:'stale-queue-command'};
+  const c=current(),q=c?.root?.actionQueues,rows=editRows(q,r.id,r.lane);
+  if(!c?.ready||c.root!==r.root||c.residentId!==r.id||c.actor!==r.actor||q!==r.q||
+     now()-r.at>30000||queueMutationRevision(q,r.id)!==r.revision||
+     !Array.isArray(rows)||!rows.includes(r.row)||JSON.stringify(r.row)!==r.payload)
+   return {ok:false,reason:'stale-queue-command'};
+  return {ok:true,command:Object.freeze({type:r.type,residentId:r.id,seq:r.row.seq})};
+ }
+ return Object.freeze({issue,take,clear});
 }

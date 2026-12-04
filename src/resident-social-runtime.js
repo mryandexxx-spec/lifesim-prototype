@@ -12,7 +12,7 @@ import {moodActionPolicy} from './mood-action-policy.js';
  * automatic intimacy, private NPC identity inference or free social rewards.
  */
 import {residentIdsForSimulation,savedAdditionalActor,residentSegmentClear,advanceExtraPosition} from './resident-activity-runtime.js';
-import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction,parkQueuedHead} from './action-queue.js';
+import {enqueueAction,pendingActions,queueHeads,parkInterruptedAction,parkQueuedHead,removeQueuedAction} from './action-queue.js';
 import {RESOURCE_WAIT_MINUTES} from './qsk-07-fairness.js';
 import {findPath,isWalkable,isClearLine} from './navigation.js';
 import {registerPerson,setLifeStage,addFamilyLink,restoreSocialGraph,
@@ -311,7 +311,7 @@ export function dispatchAddressedSocial(root){
       ...(command.type==='conversation'?{conversation:createConversation(command.topicId)}:{}),
       ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
     if(independent)independentSessionOwners.set(root.additionalSocial,root);
-    head.shift();
+    removeQueuedAction(root.actionQueues,residentId,command.seq);
     actor(root,residentId).event='Идёт к собеседнику';
     actor(root,command.targetId).event='Ожидает разговора';
     return true; // only one shared social lock
@@ -345,7 +345,7 @@ export function startFamilyAddressedSocial(root){
   if(!task)continue;
   const head=pendingActions(root.actionQueues,id);
   if(head[0]?.seq!==task.seq)continue;
-  head.shift();
+  removeQueuedAction(root.actionQueues,id,task.seq);
   root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:task.seq,initiator:id,partner:peer,actionId:'talk',phase:'walking',elapsed:0,createdAt:root.minutes,automatic:true,familyIntent:choice.familyPlan,
     ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
   if(isIndependentIntegratedHousehold(root))independentSessionOwners.set(root.additionalSocial,root);
@@ -418,7 +418,7 @@ export function startDiscretionaryAddressedSocial(root){
    const {command,plan}=selected,peer=choice.targetId;
    const task=enqueueAction(root.actionQueues,id,command);if(!task)continue;
    const head=pendingActions(root.actionQueues,id);if(head[0]?.seq!==task.seq)continue;
-   head.shift();
+   removeQueuedAction(root.actionQueues,id,task.seq);
    root.additionalSocial={schema:ADDRESSED_SOCIAL_SCHEMA,seq:task.seq,initiator:id,partner:peer,
      actionId:command.actionId||'talk',phase:'walking',elapsed:0,createdAt:now,automatic:true,companyIntent:true,
      ...(command.type==='shared'?{shared:sharedIntent(command)}:{}),...(plan?{pairPlan:plan}:{})};
