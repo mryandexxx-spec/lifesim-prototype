@@ -64,3 +64,4 @@ if __name__=='__main__':
     if args.archive is None:
         stage(sku='chair.cross',url=CHAIR_URL,archive_sha=CHAIR_ARCHIVE_SHA,archive_bytes=CHAIR_ARCHIVE_BYTES,manifest_sha=CHAIR_MANIFEST_SHA,files=CHAIR_FILES)
         subprocess.run([sys.executable,str(ROOT/'scripts/stage-prep-oak.py')],check=True)
+        subprocess.run([sys.executable,str(ROOT/'scripts/stage-coffee-table-s2.py')],check=True)

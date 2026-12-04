@@ -9,6 +9,8 @@ import {FURNITURE_CATALOG,furnitureActionApproach,restoreFurnitureWorld} from '.
 import {PREP_BOARD} from '../src/prep-board-visual.mjs';
 import {PREP_BOWL} from '../src/prep-bowl-visual.mjs';
 import {INGREDIENT_PROPS} from '../src/prep-ingredients-visual.mjs';
+import {meshyFurnitureSpec,meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureThumbnailUrl,meshyStarterFurnitureSku,meshyFurnitureDisplaySku} from '../src/meshy-furniture-policy.js';
+import {buyMarketItem,storeMarketItem,restoreMarketItem,sellMarketItem,newFurnitureShop} from '../src/furniture-shop.js';
 const oak=Object.freeze({instanceId:'shop-prep-901',prefabId:'prep',itemDefinitionId:'prep.oak',x:3,z:-2,yaw:0,location:'home'});
 const surface=supportSurfaceFor(oak,'worktop'),pos=Object.freeze({x:-.39,z:.14,yaw:0}),small=Object.freeze({width:.13,depth:.25,height:.20});
 const query=(p=pos,f=small,occupied=[],i=oak,y=0)=>querySupportPlacement(i,'worktop',p,f,occupied,y);
@@ -94,14 +96,18 @@ function readAccessor(g,i,components){
   return a.componentType===5126?g.buf.readFloatLE(p):a.componentType===5125?g.buf.readUInt32LE(p):g.buf.readUInt16LE(p);
  }));
 }
-test('B1.5 exact staged oak triangles support entire declared patch at 10mm spacing',()=>{
+for(const spec of [
+ {sku:'prep.oak',id:'worktop',prefabId:'prep',script:'stage-prep-oak.py',vertices:1289,triangles:1046,nx:100,nz:68},
+ {sku:'legacy.table',id:'tabletop',prefabId:'table',script:'stage-coffee-table-s2.py',vertices:1406,triangles:1023,nx:130,nz:64}
+])test('B1.5 exact staged '+spec.sku+' triangles support entire declared patch at 10mm spacing',()=>{
+ const surface=supportSurfaceFor({...oak,prefabId:spec.prefabId,itemDefinitionId:spec.sku},spec.id);
  const path=new URL('../'+surface.assetPath,import.meta.url);
- if(!existsSync(path))execFileSync('python3',[fileURLToPath(new URL('../scripts/stage-prep-oak.py',import.meta.url))],{stdio:'pipe'});
+ if(!existsSync(path))execFileSync('python3',[fileURLToPath(new URL('../scripts/'+spec.script,import.meta.url))],{stdio:'pipe'});
  const g=glb(surface.assetPath);
  assert.equal(createHash('sha256').update(g.b).digest('hex'),surface.assetSHA256);
  assert.deepEqual(g.j.nodes,[{name:'geometry_0',mesh:0}]);
  const p=g.j.meshes[0].primitives[0],vertices=readAccessor(g,p.attributes.POSITION,3),ids=readAccessor(g,p.indices,1).flat();
- assert.equal(vertices.length,1289);assert.equal(ids.length/3,1046);
+ assert.equal(vertices.length,spec.vertices);assert.equal(ids.length/3,spec.triangles);
  const tris=[];
  for(let i=0;i<ids.length;i+=3){
   const [a,b,c]=ids.slice(i,i+3).map(id=>vertices[id]);
@@ -111,8 +117,8 @@ test('B1.5 exact staged oak triangles support entire declared patch at 10mm spac
  }
  let low=Infinity,high=-Infinity,count=0;
  const [x0,x1,z0,z1]=surface.region;
- for(let ix=0;ix<=100;ix++)for(let iz=0;iz<=68;iz++){
-  const x=x0+(x1-x0)*ix/100,z=z0+(z1-z0)*iz/68;
+ for(let ix=0;ix<=spec.nx;ix++)for(let iz=0;iz<=spec.nz;iz++){
+  const x=x0+(x1-x0)*ix/spec.nx,z=z0+(z1-z0)*iz/spec.nz;
   let top=-Infinity;
   for(const t of tris){
    if(x<t.xmin-1e-7||x>t.xmax+1e-7||z<t.zmin-1e-7||z>t.zmax+1e-7)continue;
@@ -122,10 +128,10 @@ test('B1.5 exact staged oak triangles support entire declared patch at 10mm spac
   assert.ok(Number.isFinite(top)&&top<=surface.planeY+1e-6&&surface.planeY-top<=surface.supportTolerance,{x,z,top});
   low=Math.min(low,top);high=Math.max(high,top);count++;
  }
- assert.equal(count,6969);
+ assert.equal(count,(spec.nx+1)*(spec.nz+1));
  // No part of the actual base mesh protrudes above the declared plane.
  assert.ok(vertices.every(v=>v[1]<=surface.planeY+1e-6));
- console.log('SUPPORT_OAK_GEOMETRY_PASS',JSON.stringify({sha256:surface.assetSHA256,rays:count,minY:low,maxY:high,maxGap:surface.planeY-low}));
+ console.log('SUPPORT_GEOMETRY_PASS',JSON.stringify({sku:spec.sku,sha256:surface.assetSHA256,rays:count,minY:low,maxY:high,maxGap:surface.planeY-low}));
 });
 test('B1.5 reservations contain actual accepted kitchen prop projections, not only recipe names',()=>{
  const zone=id=>surface.reserved.find(z=>z.id===id).rect;
@@ -148,4 +154,51 @@ test('B1.5 module included in normal Pages inventory, no active placement wiring
  const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  assert.match(pages,/^\s*cp src\/furniture-support-surfaces\.js site\/src\/\s*$/m);
  assert.ok(!game.includes('querySupportPlacement'));
+});
+test('S2 original v1 table and purchased legacy SKU resolve the same exact A2 without mutating saves',()=>{
+ const starter={instanceId:'home-table-1',prefabId:'table',x:1.34,z:-.26,yaw:0,location:'home'};
+ const original=structuredClone(starter),s=supportSurfaceFor(starter,'tabletop');
+ assert.ok(s);assert.equal(meshyStarterFurnitureSku('table'),'legacy.table');
+ assert.equal(meshyFurnitureDisplaySku('legacy.table'),'legacy.table');
+ assert.equal(s.assetSHA256,meshyFurnitureSpec('legacy.table').sha256);
+ assert.deepEqual(meshyFurnitureFit('legacy.table').scale,{x:1,y:1,z:1});
+ assert.equal(meshyFurnitureUrl('legacy.table'),'./'+s.assetPath);
+ const thumbnail=readFileSync(new URL('../'+meshyFurnitureThumbnailUrl('legacy.table'),import.meta.url));
+ assert.equal(createHash('sha256').update(thumbnail).digest('hex'),meshyFurnitureSpec('legacy.table').thumbnailSha256);
+ assert.deepEqual(starter,original);
+ for(const patch of [{instanceId:'shop-table-42'},{itemDefinitionId:'table.round'},{itemDefinitionId:'__proto__'},{location:'storage'},{prefabId:'prep'}])
+  assert.equal(supportSurfaceFor({...starter,...patch},'tabletop'),null);
+});
+test('S2 tableware stays protected at every rotation and explicit occupant context is required',()=>{
+ const tiny={width:.08,depth:.08,height:.15};
+ for(const yaw of [0,90,180,270]){
+  const table={instanceId:'shop-table-901',prefabId:'table',itemDefinitionId:'legacy.table',x:3,z:-2,yaw,location:'home'};
+  const query=(pose,occupants=[])=>querySupportPlacement(table,'tabletop',pose,tiny,occupants,0);
+  for(const [x,z] of [[0,0],[-.35,.09],[.35,.09],[0,-.19]])assert.equal(query({x,z,yaw:0}).reason,'reserved-zone');
+  const pose={x:.55,z:0,yaw:90},q=query(pose);assert.ok(q.ok,JSON.stringify(q));
+  assert.equal(q.worldPose.y,.46);assert.equal(q.worldPose.yaw,(yaw+90)%360);
+  const peer={id:'shop-prop-911',localPose:pose,footprint:tiny};
+  assert.equal(query(pose,[peer]).reason,'occupied');
+  assert.equal(query({...pose,x:.64}).reason,'outside-support');
+  assert.equal(querySupportPlacement(table,'tabletop',pose,tiny,undefined,0).reason,'invalid-context');
+ }
+});
+test('S2 native buy, rotate, store, restore, v1 reload and sale retain ownership and exact geometry identity',()=>{
+ let world={schema:1,revision:0,instances:[]},shop=newFurnitureShop();
+ const bought=buyMarketItem(world,shop,'legacy.table',{x:0,z:0,yaw:90});
+ assert.ok(bought.ok,bought.reason);const id=bought.instanceId;
+ world=bought.world;shop=bought.shop;
+ const source=world.instances[0];assert.equal(source.purchasePriceCredits,250);
+ assert.ok(supportSurfaceFor(source,'tabletop'));
+ const stored=storeMarketItem(world,shop,id);assert.ok(stored.ok);
+ assert.equal(supportSurfaceFor(stored.world.instances[0],'tabletop'),null);
+ const restored=restoreMarketItem(stored.world,stored.shop,id,{x:1,z:1,yaw:270});assert.ok(restored.ok,restored.reason);
+ const reload=restoreFurnitureWorld(JSON.parse(JSON.stringify(restored.world)));
+ assert.deepEqual(reload,restored.world);assert.equal(reload.instances[0].instanceId,id);
+ assert.equal(reload.instances[0].itemDefinitionId,source.itemDefinitionId);
+ assert.equal(reload.instances[0].purchasePriceCredits,source.purchasePriceCredits);
+ assert.ok(supportSurfaceFor(reload.instances[0],'tabletop'));
+ const sold=sellMarketItem(reload,restored.shop,id);assert.ok(sold.ok);
+ assert.equal(sold.amount,175);assert.equal(sold.world.instances.length,0);
+ assert.equal(restored.shop.credits,4750);
 });

@@ -12,3 +12,7 @@ node_modules/
 /assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb
 
 /assets/furniture/meshy-room-v2/thumbnails/prep.oak.b1-81b9e607.png
+
+# Reproducible, accepted S2 A2 from retained public source and reviewed render.
+/assets/furniture/meshy-room-v2/legacy.table.s2-75f55ddc.glb
+/assets/furniture/meshy-room-v2/thumbnails/legacy.table.s2-75f55ddc.png

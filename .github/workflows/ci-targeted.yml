@@ -1879,6 +1879,8 @@ jobs:
       npm_config_fetch_timeout: '30000'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Trust only this runner's checked-out repository
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -1899,13 +1901,25 @@ jobs:
           sleep 3
       - name: Real PlayCanvas boot, touch, HUD, v1 save and reload (60s budget)
         run: timeout 60s node tests/ci-lean-browser-smoke.mjs
+      - name: Qualify changed support geometry through native WebKit table lifecycle
+        if: github.event_name == 'pull_request'
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$CI_BASE_SHA^{commit}"
+          if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-support-surfaces.js scripts/stage-coffee-table-s2.py tests/furniture-surfaces-browser.mjs; then
+            BROWSER_ENGINE=webkit timeout 180s node tests/furniture-surfaces-browser.mjs
+          fi
       - name: Preserve short smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           retention-days: ${{ job.status == 'failure' && 3 || 1 }}
           name: ci-boot-390x844
-          path: artifacts/ci-boot/
+          path: |
+            artifacts/ci-boot/
+            artifacts/furniture-surfaces/
           if-no-files-found: ignore
   mobile-domain-qa:
     needs: targeted
