@@ -100,7 +100,9 @@ function fixture(extra=false){
  assert.ok(enqueueAction(r.actionQueues,id,{type:'pool',poolId:'pool-1',actionId:'swim'}));
  assert.ok(enqueueAction(r.actionQueues,id,object('sofa')));
  const other=enqueueAction(r.actionQueues,'alex',object('shower'));assert.ok(other);assert.ok(parkQueuedHead(r.actionQueues,'alex',other.seq,'resource-busy',r.minutes));
- return {r,id};
+ // Strict bound migration accepts only canonical V1 bytes. Normalize the
+ // authored pool/queue fixture using the same native loader as production.
+ return {r:loadHousehold(copy(r)),id};
 }
 async function active(mode,extra=false){
  const {r,id}=fixture(extra),{c,p}=await bootFixture(mode,r);
