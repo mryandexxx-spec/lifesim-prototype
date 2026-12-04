@@ -26,10 +26,11 @@ try{
  await mkdir('artifacts/cas-studio-06',{recursive:true});let cases=0;
  for(const sex of ['male','female'])for(const outfit of sex==='male'?['male_casualsuit02','male_worksuit01']:['female_casualsuit02','female_sportsuit01']){
   const {report,png}=await page.evaluate(async({sex,outfit})=>(await import('/probe.mjs')).run(sex,outfit),{sex,outfit});
-  assert.equal(report.samples.length,14);assert.ok(report.legacyWeightsExact);
-  await writeFile('artifacts/cas-studio-06/'+outfit+'.png',Buffer.from(png,'base64'));
-  await writeFile('artifacts/cas-studio-06/'+outfit+'.json',JSON.stringify(report,null,2));
-  console.log('FACE_R1_RESULT',JSON.stringify(report));cases+=report.samples.length;
+  assert.equal(report.samples.length,58);assert.ok(report.samples.every(x=>x.results.length===4));
+  await writeFile('artifacts/cas-studio-06/'+outfit+'-bounded.png',Buffer.from(png,'base64'));
+  await writeFile('artifacts/cas-studio-06/'+outfit+'-bounded.json',JSON.stringify(report,null,2));
+  console.log('FACE_R2_RESULT',JSON.stringify({sex,outfit,ranges:report.ranges,baselineExpr:report.baselineExpr,restored:report.restored,groups:['single','corner','held'].map(set=>{const rows=report.samples.filter(x=>x.set===set);return {set,cases:rows.length,failed:rows.filter(x=>x.results.some(r=>r.newFlags||r.newExpressionFlags)).map(x=>({values:x.values,results:x.results})),maxNew:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newFlags))),maxNewExpression:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newExpressionFlags)))}}),visual:report.visual}));
+  cases+=report.samples.length*4;
  }
- assert.deepEqual(errors,[]);assert.equal(cases,56);console.log('FACE_R1_COMPLETE',{cases,outfits:4,views:2,scope:'source feasibility only, no release admission'});
+ assert.deepEqual(errors,[]);assert.equal(cases,928);console.log('FACE_R2_COMPLETE',{cases,identities:232,outfits:4,scope:'fixed bounded range, baseline-relative expression screen, no release admission'});
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
