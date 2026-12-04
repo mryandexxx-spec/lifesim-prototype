@@ -205,6 +205,66 @@ export function commitV1OrdinaryPersonalStop(root,id,expectedAction,write,fence)
  fence();
  return {ok:false,reason:'uncertain-write'};
 }
+// COMMAND / STOP-POOL A: explicit player intent for one native swim.
+// The dry cancel may clear the actor; a wet cancel must keep the native
+// action and its resources until the existing safe-exit state machine ends.
+export function playerPoolStopAllowed(root,id,expectedAction){
+ const actor=savedResidentActor(root,id);
+ return Boolean(root&&expectedAction&&activeResidenceIds(root).includes(id)&&
+   !residentUnavailableForHome(root,id)&&!dialogueNeedsDecision(root)&&
+   actor?.action===expectedAction&&expectedAction.id==='swim'&&
+   expectedAction.exitRequested===null&&validateCheckpointPoolSwim(root,id));
+}
+// Single-use rendered intent. The caller supplies the current actual surface
+// after confirmation; no lookup of a replacement swim by resident alone.
+export function createPlayerPoolStopIntent(context,now=()=>performance.now()){
+ const {root,residentId:id,actor,surface}=context||{},action=actor?.action;
+ if(!context?.ready||!surface||actor!==savedResidentActor(root,id)||
+    !playerPoolStopAllowed(root,id,action))return null;
+ const run=action.runId,pool=action.poolId,at=now();let consumed=false;
+ return current=>{
+  if(consumed)return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+  consumed=true;
+  if(!current?.ready||current.root!==root||current.residentId!==id||
+     current.actor!==actor||current.surface!==surface||now()-at>30000||
+     action.runId!==run||action.poolId!==pool||!playerPoolStopAllowed(root,id,action))
+    return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+  return {ok:true,residentId:id,action};
+ };
+}
+export function applyPlayerPoolStop(root,id,expectedAction){
+ if(!playerPoolStopAllowed(root,id,expectedAction))return false;
+ // An already planned natural exit needs no second path or wait reset.
+ // Mark it as player cancellation, retaining the native route and progress.
+ if(['exiting','recovering'].includes(expectedAction.stage)){
+  expectedAction.exitRequested='cancelled';
+  return true;
+ }
+ return requestPoolExit(root,id,'cancelled');
+}
+export function prepareV1PlayerPoolStop(root,id,expectedAction){
+ if(root?.version!==1||isIndependentSoloHousehold(root)||
+   !playerPoolStopAllowed(root,id,expectedAction))return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+ try{
+  const next=JSON.parse(JSON.stringify(root));
+  if(!applyPlayerPoolStop(next,id,savedResidentActor(next,id)?.action))return {ok:false,reason:'pool-stop-unqualified'};
+  const actor=savedResidentActor(next,id);
+  if(actor.action!==null&&!validateCheckpointPoolSwim(next,id))return {ok:false,reason:'pool-stop-unqualified'};
+  return {ok:true,next};
+ }catch{return {ok:false,reason:'pool-stop-unqualified'};}
+}
+export function commitV1PlayerPoolStop(root,id,expectedAction,write,fence){
+ const candidate=prepareV1PlayerPoolStop(root,id,expectedAction);
+ if(!candidate.ok)return candidate;
+ const saved=write(candidate.next);
+ if(!saved.ok)return saved;
+ try{
+  if(applyPlayerPoolStop(root,id,expectedAction)&&
+     JSON.stringify(root)===JSON.stringify(candidate.next))return saved;
+ }catch{}
+ fence();
+ return {ok:false,reason:'uncertain-write'};
+}
 // A rendered handle is only usable on the same live action, local actor,
 // root and currently admitted surface. Time/phase progression is not a new
 // task; target or task replacement is. Clear when that surface is retired.

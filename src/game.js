@@ -73,7 +73,7 @@ import {OUTDOOR_PRODUCTS,OUTDOOR_CATALOG,outdoorFeatureRect} from './outdoor-cat
 import {poolBoundaryEdges,poolCellBounds} from './pool-topology.js';
 import {protectPoolFromWorldEdit} from './pool-cross-editor.js';
 import {canBeginPoolSwim,beginPoolSwim,arrivePoolApproach,
-  requestPoolExit,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
+  SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {poolSwimVisualFrame} from './pool-swim-visual.js';
 import {poolActionStatus,poolActivityLabel,poolWishCommand} from './pool-touch-policy.js';
 import {POOL_FIXTURE_PRICES,poolHasExit} from './pool-equipment.js';
@@ -223,7 +223,7 @@ import {SHOWER_LAYOUT,createShowerTransition,advanceShowerTransition} from './sh
 import {TOILET_LAYOUT,createToiletTransition,advanceToiletTransition} from './toilet-interaction.js';
 import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
-import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls,ordinaryPersonalStopKind,createOrdinaryStopGate,commitV1OrdinaryPersonalStop} from './resident-activity-runtime.js';
+import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls,ordinaryPersonalStopKind,createOrdinaryStopGate,commitV1OrdinaryPersonalStop,createPlayerPoolStopIntent,commitV1PlayerPoolStop} from './resident-activity-runtime.js';
 import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
 import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
@@ -602,7 +602,7 @@ const queueGate=createQueueEditGate(()=>{
 function stopContext(surface){
  const residentId=surface==='queue'?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):activeHudResident();
  const actor=activeResidentActor(game,residentId);
- const visible=surface==='queue'?queueVisible:casDetailsOpenId===residentId&&!casDetails.hidden;
+ const visible=surface==='queue'?queueVisible:surface==='ground'?!$('ground-walk-menu').hidden:casDetailsOpenId===residentId&&!casDetails.hidden;
  return {root:game,residentId,actor,surface,ready:!!actor&&visible&&canWriteGameSave()&&
   !dialogueNeedsDecision(game)&&legacyOwnerTopology.ok&&
   currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId&&
@@ -2341,6 +2341,34 @@ function executeOrdinaryStop(gate,token,surface){
  }else $('cas-details-close')?.focus({preventScroll:true});
  return true;
 }
+function executePlayerPoolStop(intent,surface,button){
+ const refresh=()=>{renderQueuePanel(true);if(surface==='profile')renderCasDetails(true);};
+ const reject=reason=>{
+  if(reason!=='uncertain-write')toast(reason==='quota'?'Недостаточно места для сохранения':
+    reason==='stale-or-unsupported-pool-stop'?'Плавание изменилось. Выбери действие ещё раз.':'Не удалось подтвердить отмену плавания',{record:false});
+  refresh();return false;
+ };
+ const context=stopContext(surface);
+ const command=intent?.({...context,ready:context.ready&&button.isConnected});
+ if(!command?.ok)return reject(command?.reason||'stale-or-unsupported-pool-stop');
+ const {residentId:id,action}=command;
+ let result;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.stopPlayerPoolAction(game,id,action);
+   if(!result.ok)verifyIndependentStorage();
+  }else result=commitV1PlayerPoolStop(game,id,action,next=>writeGameCandidate(next),fenceUncertainV1Write);
+ }catch{result={ok:false,reason:'unavailable'};}
+ if(!result.ok)return reject(result.reason);
+ saveFailureNotified=false;savedBiographyKeys=new Set(biographyFactKeys(game));
+ const message=getActor(game,id).action?.id==='swim'?'Запрошен безопасный выход из бассейна':'Плавание отменено до входа';
+ refresh();toast(message,{record:false});
+ if(surface==='queue'){
+  $('queue-feedback').textContent=residentDisplayName(game,id)+': '+message;
+  $('queue-'+id)?.focus({preventScroll:true});
+ }else if(surface==='profile')$('cas-details-close')?.focus({preventScroll:true});
+ return true;
+}
 function renderQueuePanel(force=true,ownerReadRequested=false){
   renderPlanPeek();
   const residentId=queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game));
@@ -2446,6 +2474,9 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     const renderedRoot=game,renderedAction=actor.action,renderedSocial=socialInvolved?social:null;
     const ordinary=!renderedSocial&&ordinaryPersonalStopKind(renderedAction);
     const stopToken=ordinary?queueStopGate.issue():null;
+    const poolStop=!renderedSocial&&renderedAction?.id==='swim';
+    const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('queue')):null;
+    if(poolStop&&!poolIntent)stop.disabled=true;
     stop.addEventListener('click',()=>{
       // A detached old special-action callback must never fall through and
       // cancel a newly running ordinary action or a different resident.
@@ -2457,6 +2488,10 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
         if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active)))return;
         executeOrdinaryStop(queueStopGate,stopToken,'queue');return;
       }
+      if(poolStop){
+        if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active)))return;
+        executePlayerPoolStop(poolIntent,'queue',stop);return;
+      }
       const addressed=game.additionalSocial;
       const social=addressed&&[addressed.initiator,addressed.partner].includes(residentId)?addressed:game.socialAction;
       const shared=Boolean(social&&(social.initiator===residentId||social.partner===residentId));
@@ -2465,12 +2500,8 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
         if(social===addressed){if(!cancelAddressedSocial(game,residentId))return;}
         else cancelSocial(game);
       }
-      else if(getActor(game,residentId).action?.id==='swim'){
-        requestPoolExit(game,residentId,'cancelled');
-        renderQueuePanel(true);save(true);
-        toast('Запрошен безопасный выход из бассейна');
-        return;
-      }else if(independentRuntime()||!HOUSEHOLD_IDS.includes(residentId)){
+      else if(getActor(game,residentId).action?.id==='swim')return;
+      else if(independentRuntime()||!HOUSEHOLD_IDS.includes(residentId)){
         if(!cancelAdditionalResidentAction(game,residentId))return;
       }else {
         getActor(game,residentId).action=null;
@@ -3239,17 +3270,21 @@ function renderCasDetails(force=false){
  if(activeExtra&&!row.away){
    const renderedRoot=game,ordinary=ordinaryPersonalStopKind(activeExtra);
    const stopToken=ordinary?profileStopGate.issue():null;
+   const poolStop=activeExtra.id==='swim';
+   const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('profile')):null;
    const stop=add('Прервать',()=>{
      const current=stopContext('profile');
      if(!stop.isConnected||!current.ready||current.root!==renderedRoot||current.residentId!==id||
         current.actor!==currentActor||currentActor.action!==activeExtra)return;
      if(!window.confirm(interruptionQuestion(row.name,extraLabel)))return;
      if(ordinary){executeOrdinaryStop(profileStopGate,stopToken,'profile');return;}
+     if(poolStop){executePlayerPoolStop(poolIntent,'profile',stop);return;}
      if(cancelAdditionalResidentAction(game,id)){
        save(true);renderCasDetails(true);
        toast(row.name+': действие прервано по твоей команде');
      }
    });
+   if(poolStop&&!poolIntent)stop.disabled=true;
  }
  const portfolio=document.createElement('div');portfolio.className='mind-painting-works';
  renderPaintingPortfolio(portfolio,currentActor,id,!blocked,()=>renderCasDetails(true));
@@ -9013,6 +9048,8 @@ function boot() {
     progress.hidden=!Number.isFinite(options.progress);
     if(Number.isFinite(options.progress))progress.value=options.progress;
     const more=$('ground-walk-more');more.replaceChildren();
+    groundWalkPanel.hidden=false;
+    const renderedOffer=groundWalkOffer;
     for(const choice of options.choices||[]){
       const button=document.createElement('button');
       button.type='button';button.className='garden-choice';
@@ -9021,15 +9058,18 @@ function boot() {
       const title=document.createElement('span');title.textContent=choice.label;
       const note=document.createElement('small');
       note.textContent=choice.available?'Добавить в очередь':choice.reason;
+      const poolStop=choice.actionId==='cancel-swim';
+      const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('ground')):null;
+      if(poolStop){
+        button.disabled=!poolIntent;
+        note.textContent=poolIntent?'Запросить безопасный выход':'Выход уже запрошен или недоступен';
+      }
       button.append(title,note);
       button.addEventListener('click',()=>{
-        if(choice.actionId==='cancel-swim'&&groundWalkOffer){
-          const residentId=groundWalkOffer.residentId;
-          closeGroundWalkMenu();
-          if(requestPoolExit(game,residentId,'cancelled')){
-            renderQueuePanel(true);save(true);
-            toast('Персонаж безопасно выходит из бассейна');
-          }
+        if(poolStop){
+          if(!button.isConnected||groundWalkOffer!==renderedOffer)return;
+          if(executePlayerPoolStop(poolIntent,'ground',button))closeGroundWalkMenu();
+          else closeGroundWalkMenu();
           return;
         }
         confirmWorldOffer(groundWalkOffer,choice.command);
