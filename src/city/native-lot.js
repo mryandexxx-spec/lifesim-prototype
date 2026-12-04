@@ -1,0 +1,40 @@
+/** Native residential lot adapter. World data stays in its native owner;
+ * no duplicate save, remote simulation, or alternate construction solver.
+ * First neighborhood uses the already supported native residential footprint.
+ */
+import {BUILD_LOT,BUILD_STEP} from '../construction.js';
+import {currentResidenceId} from '../resident-registry.js';
+import {findPath} from '../navigation.js';
+import {getLot,getDistrict,resolveLegacyLot,localToCity,cityToLocal} from './catalog.js';
+const nativeFootprint=lot=>lot?.kind==='residential'&&lot.available&&lot.step===BUILD_STEP&&
+ Object.keys(BUILD_LOT).every(k=>lot.bounds[k]===BUILD_LOT[k]);
+export function nativeLotView(catalog,lotId,world){
+ const lot=getLot(catalog,lotId);
+ if(!nativeFootprint(lot)||!getDistrict(catalog,lot.districtId)?.available||
+    !world?.construction||!world?.outdoors||!Array.isArray(world?.furniture?.instances))return null;
+ return Object.freeze({
+  lotId:lot.id,bounds:lot.bounds,step:lot.step,
+  object(ref){
+   if(ref?.lotId!==lot.id||typeof ref.instanceId!=='string')return null;
+   const item=world.furniture.instances.find(x=>x.instanceId===ref.instanceId)||
+     world.outdoors.features?.find(x=>x.instanceId===ref.instanceId);
+   return item?Object.freeze({lotId:lot.id,instanceId:item.instanceId,x:item.x,z:item.z,
+    location:item.location??'outdoors'}):null;
+  },
+  localRoute(from,to){return findPath(from,to,world);},
+  cityRoute(from,to){
+   const a=cityToLocal(catalog,lot.id,from),b=cityToLocal(catalog,lot.id,to);
+   if(!a.ok||!b.ok)return null;
+   const path=findPath(a.point,b.point,world);
+   if(!path)return null;
+   const mapped=path.map(p=>localToCity(catalog,lot.id,p));
+   return mapped.every(p=>p.ok)?mapped.map(p=>p.point):null;
+  }
+ });
+}
+export function localNativeLot(root,topology){
+ const m=topology?.mapping,c=topology?.catalog;
+ if(!topology?.ok||!m||currentResidenceId(root)!==m.dwellingId)return null;
+ const mapped=resolveLegacyLot(c,m.sourceSchema);
+ return mapped.ok&&mapped.lot.id===m.lotId?nativeLotView(c,m.lotId,root.world):null;
+}

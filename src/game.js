@@ -174,6 +174,7 @@ import {visibleActionPhase,queuedActionStatus,blockedActionMessage,
   interruptionQuestion,verifiedLastEvent} from './qsk-08-touch-ux.js';
 import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from './ux01-plan-ui.js';
 import {createLegacyLocalOwnerTopology,createLiveOwnerReader} from './city/live-owner-read.js';
+import {localNativeLot} from './city/native-lot.js';
 import {captureLocalCommandOwner,qualifyLocalInteraction,localSpecialStopKind,commitV1LocalSpecialStop,applyLocalAutonomy} from './city/command-owner.js';
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,sharedDuration} from './gifts-leisure.js';
@@ -544,6 +545,7 @@ let casStartupPending=false;
 let restoreReloadPending=false;
 // READ-P2: observation only, never a new save authority.
 const legacyOwnerTopology=createLegacyLocalOwnerTopology();
+const currentNativeLot=()=>localNativeLot(game,legacyOwnerTopology);
 const ownerReadQA=new URLSearchParams(location.search).get('world-read')==='qa';
 // QA-only matched control: same native game and UI, no adopted owner or projection.
 const ownerReadControl=ownerReadQA&&new URLSearchParams(location.search).get('world-read-control')==='1';
@@ -840,7 +842,7 @@ function scheduleCommand(command,residentId=activeHudResident()){
     const person=getActor(game,residentId);
     if(!person||residentUnavailableForHome(game,residentId)||
       !isWalkable(command.x,command.z,game.world)||
-      !findPath(person.position,{x:command.x,z:command.z},game.world)){
+      !currentNativeLot()?.localRoute(person.position,{x:command.x,z:command.z})){
       toast('Путь к этой точке недоступен');return false;
     }
   }
@@ -7776,6 +7778,8 @@ function boot() {
     save(true);
   };
   const enterFurniture=()=>{
+    const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
+    const lotBounds=lot.bounds;
     if(furnishMode)return;
     if(intimacyFrame(physicalSocialView(game)).active){
       toast('Сначала завершите личное время вдвоём');return;
@@ -7789,8 +7793,8 @@ function boot() {
       return guard.ok?protectPoolFromWorldEdit(game,{furniture}):guard;
     });
     // F5-D.2: reach built rooms across the 32×24 lot while arranging items.
-    setCameraBuildBounds({minX:BUILD_LOT.minX+1,maxX:BUILD_LOT.maxX-1,
-      minZ:BUILD_LOT.minZ+1,maxZ:BUILD_LOT.maxZ-1,maxDistance:100});
+    setCameraBuildBounds({minX:lotBounds.minX+1,maxX:lotBounds.maxX-1,
+      minZ:lotBounds.minZ+1,maxZ:lotBounds.maxZ-1,maxDistance:100});
     furnishMode=true;
     document.querySelector('.app-shell').dataset.furnishMode='true';
     $('furniture-editor').hidden=false;
@@ -8396,6 +8400,8 @@ function boot() {
     syncConstructionRender(true);updateDecorNodes();renderPauseButton();save(true);
   };
   const enterBuild=()=>{
+    const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
+    const lotBounds=lot.bounds;
     if(buildMode)return;
     if(intimacyFrame(physicalSocialView(game)).active||dialogueNeedsDecision(game)){
       toast('Сначала закончи текущее взаимодействие');return;
@@ -8418,8 +8424,8 @@ function boot() {
     // entering Build explicitly selects pan, without altering shop VM listeners.
     oneFingerMode='pan';showCameraMode();
     buildPreviousView={...view};
-    buildMode=true;setCameraBuildBounds({minX:BUILD_LOT.minX+1,maxX:BUILD_LOT.maxX-1,
-      minZ:BUILD_LOT.minZ+1,maxZ:BUILD_LOT.maxZ-1,maxDistance:100});
+    buildMode=true;setCameraBuildBounds({minX:lotBounds.minX+1,maxX:lotBounds.maxX-1,
+      minZ:lotBounds.minZ+1,maxZ:lotBounds.maxZ-1,maxDistance:100});
     // Show the eastern expansion area within the narrow portrait viewport.
     setView({...view,centerX:14.5,centerZ:0,distance:36,pitch:64});
     document.querySelector('.app-shell').dataset.buildMode='true';
@@ -9060,6 +9066,8 @@ function boot() {
     renderPauseButton();save(true);
   };
   const enterOutdoor=()=>{
+    const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
+    const lotBounds=lot.bounds;
     if(intimacyFrame(physicalSocialView(game)).active||dialogueNeedsDecision(game)||
       careerPhone.interviewNeedsDecision()){
       toast('Сначала закончи текущее взаимодействие');return;
@@ -9070,8 +9078,8 @@ function boot() {
     poolHistory=[poolEditorSnapshot(game)];poolHistoryIndex=0;syncPoolOwned();
     $('outdoor-category').value='ground';syncOutdoorFeatureCatalog();syncOutdoorOwned();
     setView({...view,centerX:7,centerZ:0,distance:43,pitch:60});
-    setCameraBuildBounds({minX:BUILD_LOT.minX+1,maxX:BUILD_LOT.maxX-1,
-      minZ:BUILD_LOT.minZ+1,maxZ:BUILD_LOT.maxZ-1,maxDistance:100});
+    setCameraBuildBounds({minX:lotBounds.minX+1,maxX:lotBounds.maxX-1,
+      minZ:lotBounds.minZ+1,maxZ:lotBounds.maxZ-1,maxDistance:100});
     document.querySelector('.app-shell').dataset.outdoorMode='true';
     $('outdoor-editor').hidden=false;
     setHomeOpen(false);setViewOpen(false);
@@ -9317,7 +9325,7 @@ function boot() {
     if(!nearest||(!valid&&Math.hypot(nearest.x-requested.x,nearest.z-requested.z)>.35)){
       closeGroundWalkMenu();toast('Здесь нельзя пройти — выбери свободное место');return;
     }
-    if(!findPath(actor.position,nearest,game.world)){
+    if(!currentNativeLot()?.localRoute(actor.position,nearest)){
       closeGroundWalkMenu();toast('Путь к этой точке недоступен');return;
     }
     offerWorldAction(point,'Действия на земле','↗ Идти сюда',
