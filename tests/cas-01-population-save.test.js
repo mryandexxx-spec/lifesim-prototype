@@ -182,7 +182,8 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
-  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,12,'previous writers plus candidate-first queue edit, ordinary stop, pool stop and common boundary');
+  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,13,'previous writers plus candidate-first queue edit, ordinary stop, pool stop, special stop and common boundary');
+  assert.match(source,/commitV1LocalSpecialStop\(owner,game,mapping,expected,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,'special stop must use the existing protected writer and fence');
   assert.match(source,/commitV1PlayerPoolStop\(game,id,action,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,
     'pool stop must use the existing protected writer and post-confirmation fence');
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.

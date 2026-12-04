@@ -4,7 +4,7 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy,chooseResidentAction,ena
 import {activeResidentActor,activeResidenceIds} from '../src/resident-registry.js';
 import {enqueueAction} from '../src/action-queue.js';
 import {createLegacyLocalOwnerTopology} from '../src/city/live-owner-read.js';
-import {captureLocalCommandOwner,qualifyLocalInteraction,applyLocalSpecialStop,applyLocalAutonomy} from '../src/city/command-owner.js';
+import {captureLocalCommandOwner,qualifyLocalInteraction,applyLocalSpecialStop,applyLocalAutonomy,commitV1LocalSpecialStop} from '../src/city/command-owner.js';
 import {boundFixture,copy,ok} from './world-02-disjoint-sessions-fixture.mjs';
 import {findMarketPlacement,buyMarketItem} from '../src/furniture-shop.js';
 import {PAINT_ACTIVITY_ID} from '../src/painting.js';
@@ -74,4 +74,32 @@ test('COMMAND-FINAL local autonomy changes only current household; manual activi
  assert.equal(ok(applyLocalAutonomy(t,r,mapping,true)).enabled,true);
  assert.equal(ok(applyLocalAutonomy(t,r,mapping,false)).enabled,false);
  assert.equal(r.otherSim.action,action);assert.deepEqual(r.actionQueues,queue);
+});
+
+test('COMMAND-FINAL bound shared stop preserves disjoint phone and all queues; quota, replay, reload',()=>{
+ const f=boundFixture('social-first'),r=f.root,session=r.additionalSocial,id=session.partner;
+ ok(f.s.write());const before=copy(r),bytes=f.st.map.get(f.bound),token=captureLocalCommandOwner(r,id,mapping);
+ f.st.arm('quota');assert.equal(f.s.stopLocalSpecialAction(r,token,mapping,session).reason,'quota');
+ assert.deepEqual(copy(r),before);assert.equal(f.st.map.get(f.bound),bytes);assert.equal(f.st.writes(),1);
+ f.st.arm('none');ok(f.s.stopLocalSpecialAction(r,token,mapping,session));
+ const wanted=copy(before);wanted.additionalSocial=null;
+ assert.deepEqual(copy(r),wanted);assert.equal(f.st.writes(),1);
+ f.st.arm('none');assert.equal(f.s.stopLocalSpecialAction(r,token,mapping,session).ok,false);assert.equal(f.st.writes(),0);
+});
+test('COMMAND-FINAL V1 structured stop never adopts rejected write, exact confirmed root and replay',()=>{
+ const r=seed();assert.ok(chooseResidentAction(r,'bed',false,'mira','home-bed-1'));
+ // Native bed remains an ordinary stop, not an overlapping special command.
+ const token=captureLocalCommandOwner(r,'mira',mapping),action=r.otherSim.action;
+ let writes=0;assert.equal(commitV1LocalSpecialStop(token,r,mapping,action,()=>{writes++;return {ok:true};},()=>assert.fail()).ok,false);
+ assert.equal(writes,0);assert.equal(r.otherSim.action,action);
+ const pose=findMarketPlacement(r.world.furniture,r.shop,'easel.starter');assert.ok(pose);
+ const buy=buyMarketItem(r.world.furniture,r.shop,'easel.starter',pose);assert.ok(buy.ok);
+ r.world.furniture=buy.world;r.shop=buy.shop;r.otherSim.action=null;assert.ok(enableArtMarketPilot(r));
+ assert.ok(chooseResidentAction(r,'paint',false,'mira',buy.instanceId,PAINT_ACTIVITY_ID,'painting.hills',null,null,null,false,false,'commission',20));
+ const a=r.otherSim.action,t=captureLocalCommandOwner(r,'mira',mapping),before=copy(r);
+ assert.equal(commitV1LocalSpecialStop(t,r,mapping,a,()=>({ok:false,reason:'quota'}),()=>assert.fail()).reason,'quota');
+ assert.deepEqual(copy(r),before);
+ let saved;ok(commitV1LocalSpecialStop(t,r,mapping,a,x=>{saved=copy(x);return {ok:true};},()=>assert.fail()));
+ assert.deepEqual(copy(r),saved);assert.equal(r.artMarket.byResident.mira.order.status,'cancelled');
+ assert.equal(commitV1LocalSpecialStop(t,r,mapping,a,()=>assert.fail(),()=>assert.fail()).ok,false);
 });
