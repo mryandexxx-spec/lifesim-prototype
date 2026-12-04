@@ -579,7 +579,54 @@ async function interviewPath(mode){
   results.push(report);console.log('T1B1_NATIVE_PASS',JSON.stringify(report));
  }finally{await c.close();}
 }
-if(process.argv[3]==='t1b1'){
+async function hunterUI(){
+ const {c,p,errors}=await boot('v1',390,844);
+ const phone=p.locator('#career-phone-panel');
+ async function decoded(locator){await locator.scrollIntoViewIfNeeded();await locator.evaluate(async img=>{await img.decode();if(!img.naturalWidth)throw Error('art decode');});}
+ try{
+  await tap(p,p.locator('#career-phone-toggle'));await decoded(phone.locator('[data-phone-app="work"] img'));
+  await tap(p,phone.locator('[data-phone-app="work"]'));
+  assert.equal(await phone.locator('[data-work-section="work"]').getAttribute('aria-pressed'),'true');
+  await decoded(phone.locator('.hunter-art-cover img'));
+  for(const image of await phone.locator('.hunter-tabs img').all())await decoded(image);
+  await p.screenshot({path:dir+'/hunter-work.png'});
+  const before=await state(p),bytes=await currentBytes(p,'v1');
+  await tap(p,phone.locator('[data-work-section="vacancies"]'));
+  assert.equal(await phone.locator('.hunter-vacancies .career-phone-card').count(),6);
+  for(const image of await phone.locator('.hunter-vacancies img').all())await decoded(image);
+  await p.screenshot({path:dir+'/hunter-vacancies.png'});
+  await phone.locator('.hunter-search').fill('zzzzzz');assert.equal(await phone.locator('.hunter-vacancies .career-phone-card').count(),0);
+  await phone.locator('.hunter-search').fill('');assert.equal(await phone.locator('.hunter-vacancies .career-phone-card').count(),6);
+  await phone.locator('.hunter-select').selectOption('fast');assert.equal(await phone.locator('.hunter-vacancies .career-phone-card').count(),2);
+  await phone.locator('.hunter-select').selectOption('all');
+  await tap(p,phone.locator('[data-work-section="resume"]'));
+  assert.ok(await phone.locator('.hunter-profile').isVisible());assert.match(await phone.locator('.hunter-profile').innerText(),/Алекс/);
+  assert.equal(await phone.locator('.hunter-resume-group').count(),5);
+  await p.screenshot({path:dir+'/hunter-resume.png'});
+  await tap(p,phone.locator('[data-work-section="applications"]'));
+  await tap(p,phone.locator('.phone-platform-back'));
+  assert.ok(await phone.locator('.hunter-profile').isVisible());
+  assert.deepEqual((await state(p)).recruitmentSystem,before.recruitmentSystem);
+  assert.deepEqual((await state(p)).careerSystem,before.careerSystem);
+  assert.deepEqual(await currentBytes(p,'v1'),bytes);
+  const layout=await phone.locator('.career-phone-body').evaluate(el=>({width:el.clientWidth,scrollWidth:el.scrollWidth}));assert.ok(layout.scrollWidth<=layout.width+1,JSON.stringify(layout));
+  await tap(p,phone.locator('[data-work-section="vacancies"]'));
+  await tap(p,phone.locator('.hunter-vacancies .career-phone-card').filter({hasText:careerDefinition('editorial').title}));
+  await decoded(phone.locator('.hunter-art img'));
+  const accepted=await submit(p,'v1','none');assert.equal(accepted.writes,1);
+  assert.equal(accepted.after.live.recruitmentSystem.byResident.alex.careerId,'editorial');
+  assert.equal(await phone.locator('[data-work-section="resume"]').getAttribute('aria-pressed'),'true');
+  await reloadExact(p,{source:accepted.after.source,stored:accepted.after.stored});
+  assert.equal((await state(p)).recruitmentSystem.byResident.alex.careerId,'editorial');
+  assert.deepEqual(errors,[]);
+  const report={art:11,filter:'pass',resume:'pass',readOnly:'pass',submit:1,reload:'pass',layout};
+  results.push(report);console.log('HUNTER_N1_NATIVE_PASS',JSON.stringify(report));
+ }finally{await c.close();}
+}
+if(process.argv[3]==='n1'){
+ try{await hunterUI();await interviewPath('v1');await interviewPath('bound');}
+ finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,phase:'n1',results},null,2));await browser.close();}
+}else if(process.argv[3]==='t1b1'){
  try{await interviewPath('v1');await interviewPath('bound');}
  finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,phase:'t1b1',results},null,2));await browser.close();}
 }else if(process.argv[3]==='wk01'){

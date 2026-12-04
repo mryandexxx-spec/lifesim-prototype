@@ -1070,11 +1070,9 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     if(view)body.append(view);
     else body.append(element('p','career-phone-notice','Нет действующей карьеры'));
   }
-  function hunterMark(kind){
-    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-    svg.setAttribute('viewBox','0 0 32 32');svg.setAttribute('aria-hidden','true');
-    const paths={work:'<rect x="4" y="11" width="24" height="17" rx="4" fill="#316551"/><path d="M11 11V7h10v4M4 17h24" stroke="#d7bb79" stroke-width="2.5" fill="none"/><rect x="14" y="16" width="4" height="5" rx="1" fill="#d7bb79"/>',vacancies:'<circle cx="13" cy="13" r="8" fill="#dce8d9" stroke="#316551" stroke-width="3"/><path d="m19 19 8 8" stroke="#b48b47" stroke-width="5" stroke-linecap="round"/>',resume:'<rect x="5" y="7" width="22" height="19" rx="3" fill="#e1cf9e" stroke="#316551" stroke-width="2"/><circle cx="12" cy="14" r="3" fill="#316551"/><path d="M8 22q4-7 8 0M18 13h6m-6 4h6m-6 4h5" stroke="#316551" stroke-width="2" fill="none"/>'};
-    svg.innerHTML=paths[kind]||paths.work;return svg;
+  function hunterImage(name,klass='hunter-image'){
+    const img=element('img',klass);img.alt='';img.decoding='async';
+    img.src='./assets/hunter-art-v1/'+name+'.webp';return img;
   }
   function hunterLink(label,target,kind='career-phone-secondary'){
     const button=action(label,()=>{section=target;view='list';chosen=null;historyId=null;render();},kind);
@@ -1082,7 +1080,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   }
   function hunterArt(kind){
     const panel=element('div','hunter-art hunter-art-'+kind);
-    panel.append(hunterMark(kind==='cover'?'work':'vacancies'));panel.setAttribute('aria-hidden','true');return panel;
+    const image=hunterImage(kind);image.loading='lazy';panel.append(image);panel.setAttribute('aria-hidden','true');return panel;
   }
   function renderHunterWork(root){
     if(root.careerSystem?.byResident?.[who])return renderEmployed(root);
@@ -1113,7 +1111,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     };
     const cached=key?peekPortrait(key):null;
     if(cached)queueMicrotask(()=>showPortrait(cached));
-    else if(key)Promise.resolve(readPortrait(key)).then(showPortrait).catch(()=>{});
+    else if(key)Promise.resolve(readPortrait(key)).then(url=>showPortrait(url||originalPortrait(owner))).catch(()=>showPortrait(originalPortrait(owner)));
     else{const original=originalPortrait(owner);if(original)queueMicrotask(()=>showPortrait(original));}
     const labels={waiting_reply:'Ожидает ответа',interview_invited:'Приглашение на собеседование',interview_active:'Собеседование',waiting_decision:'Ожидает решения',offer_ready:'Предложение работы',rejected:'Отказ'};
     const applications=hunterLink('Мои отклики'+(entry?.unread?' ●':''),'applications','career-phone-primary');
@@ -1140,7 +1138,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     const history=hunterLink('История откликов','history');history.dataset.workSection='history';body.append(history);
   }
   function renderList(root){
-    top('📱 '+NAMES[who]+' · открытые вакансии');
+    top('HUNTER · ВАКАНСИИ');
     const landing=phoneWorkLanding({residentName:NAMES[who]});
     const hero=element('section','career-phone-hero career-phone-looking');
     hero.setAttribute('aria-label','Поиск работы · '+NAMES[who]);
@@ -1513,7 +1511,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         button.dataset.phoneApp=item.id;
         button.setAttribute('aria-label','Открыть '+item.label+' · '+item.caption);
         const icon=element('span','phone-platform-icon');
-        if(item.id==='work'){icon.classList.add('hunter-launcher');icon.append(hunterMark('vacancies'));}else icon.append(deviceGlyph(item.id));button.append(icon,element('strong',null,DEVICE_LABELS[item.id]||item.label));
+        if(item.id==='work'){icon.classList.add('hunter-launcher');icon.append(hunterImage('hunt','hunter-launch-image'));}else icon.append(deviceGlyph(item.id));button.append(icon,element('strong',null,DEVICE_LABELS[item.id]||item.label));
         if(item.id==='notifications'){
           const count=unreadNotifications(root.notificationHistory);
           if(count){const badge=element('small','pf-notice-count',String(count));badge.setAttribute('aria-label','Новых: '+count);icon.append(badge);}
@@ -1904,6 +1902,9 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       app==='finance'?'Финансы · Семья':
       app==='food'?'Доставка · Блин’С':
       app==='sports'?'Блин’С Спорт':'Hunter · '+NAMES[who];
+    if(app==='work'){
+      const mark=element('span','hunter-header-mark','H');mark.setAttribute('aria-hidden','true');title.prepend(mark);
+    }
     overlay.setAttribute('aria-label',app==='home'?'Смартфон: главный экран':
       app==='notifications'?'Смартфон: уведомления':
       app==='calls'?'Смартфон: звонки':
@@ -1965,7 +1966,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         section=id;historyId=null;view='list';chosen=null;render();
         focusElement(body.querySelector('[data-work-section="'+id+'"]'));
       },'career-phone-tab'+(active===id?' career-phone-tab-active':''));
-      button.append(hunterMark(id),element('span',null,label));
+      button.append(hunterImage({work:'work',vacancies:'search',resume:'inbox'}[id],'hunter-tab-image'),element('span',null,label));
       button.dataset.workSection=id;
       button.disabled=interviewActive(root);
       button.setAttribute('aria-pressed',String(active===id));
