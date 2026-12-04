@@ -37,6 +37,8 @@ jobs:
           node-version: '22'
       - name: Reject automatic historical workflow reactivation
         run: node scripts/ci-guard.mjs
+      - name: Restore exact rights-qualified sofa release
+        run: python3 scripts/stage-furniture-a2.py
       - name: Check game rules and browser source syntax
         run: |
           npm ci
@@ -502,6 +504,8 @@ jobs:
           mkdir -p site/assets/furniture/meshy-room-v3/thumbnails
           cp assets/furniture/meshy-room-v3/*.glb site/assets/furniture/meshy-room-v3/
           cp assets/furniture/meshy-room-v3/manifest.json site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.NOTICE.txt site/assets/furniture/meshy-room-v3/
+          cp assets/furniture/meshy-room-v3/chair.cross.b1-eaf8d0a9.NOTICE.txt site/assets/furniture/meshy-room-v3/
           cp assets/furniture/meshy-room-v3/thumbnails/*.png site/assets/furniture/meshy-room-v3/thumbnails/
           mkdir -p site/assets/furniture/of-r2/thumbnails
           cp assets/furniture/of-r2/*.glb site/assets/furniture/of-r2/

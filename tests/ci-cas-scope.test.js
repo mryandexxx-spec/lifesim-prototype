@@ -8,7 +8,7 @@ test('CAS affected lane planning is conservative and retains milestone coverage'
  assert.deepEqual(planCasScopes(['src/camera-gestures.js']),[]);
  for(const p of ['src/a5-admission.mjs','src/character-library.js','src/resident-population.js','src/resident-registry.js'])
   assert.deepEqual(planCasScopes([p]),['admission'],p);
- assert.deepEqual(planCasScopes(['tests/a5-seat-browser.py']),['seat']);
+ assert.deepEqual(planCasScopes(['tests/a5-seat-browser.py']),['seat','chair']);
  assert.deepEqual(planCasScopes(['tests/a5-f3c-pool.test.js']),['overlays','final']);
  assert.deepEqual(planCasScopes(['tests/a5-f3b-utility.test.js']),['kitchen','care']);
  for(const p of ['src/a5-admission.mjs','tests/a5-seat-browser.py','tests/a5-f3b-utility.test.js','licenses/cas-a5/notice.txt'])
@@ -32,7 +32,7 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  assert.ok(target.includes('git diff --name-only --no-renames -z "$CI_BASE_SHA" HEAD'));
  assert.ok(target.includes('scopes: ${{ needs.targeted.outputs.cas_world_scopes }}'));
  assert.ok(target.includes("needs.targeted.outputs.cas_world_qa == 'true'"));
- for(const lane of CAS_SCOPES.filter(s=>s!=='seat')){
+ for(const lane of CAS_SCOPES.filter(s=>!['seat','chair'].includes(s))){
   assert.ok(browser.includes("if scope in ('all','"+lane+"'):"),lane);
   assert.ok(browser.includes("completed.append('"+lane+"')"),lane);
  }

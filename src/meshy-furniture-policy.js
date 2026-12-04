@@ -66,8 +66,15 @@ export const MESHY_ROOM_V3_SPECS=Object.freeze(Object.fromEntries(
 export const MESHY_ROOM_V3_SKUS=Object.freeze(Object.keys(MESHY_ROOM_V3_SPECS));
 
 
+// Preserve the original V2 source manifest. Only the live prep.oak spec selects
+// the exact derived, versioned and hash-checked staged asset.
+const PREP_OAK_B1=Object.freeze({...MESHY_ROOM_V2_SPECS['prep.oak'],
+  assetFile:'prep.oak.b1-81b9e607.glb',thumbnailFile:'prep.oak.b1-81b9e607.png',thumbnailSha256:'c71c41e0ee6bc4bddb4d64429b8bf90b4fd432455da05750789b803c21289261',height:.9449999928474426,rotationY:0,
+  bounds:Object.freeze({min:Object.freeze([-.5737688541412354,0,-.39989998936653137]),max:Object.freeze([.6044999957084656,.9449999928474426,.39989998936653137])}),
+  sha256:'81b9e607115463899cc1e0cf3f24de98e476aec767a66a732e909f7e1ef2b0ac',bytes:303324,authoredSpace:'instance-local'});
 export function meshyFurnitureSpec(sku){
   if(typeof sku!=='string')return null;
+  if(sku==='prep.oak')return PREP_OAK_B1;
   if(ofInteriorSpec(sku))return ofInteriorSpec(sku);
   if(Object.hasOwn(MESHY_FURNITURE_SPECS,sku))return MESHY_FURNITURE_SPECS[sku];
   if(Object.hasOwn(MESHY_ROOM_V2_SPECS,sku))return MESHY_ROOM_V2_SPECS[sku];
@@ -76,8 +83,9 @@ export function meshyFurnitureSpec(sku){
 export function meshyFurnitureUrl(sku){
   if(ofInteriorSpec(sku))return OF_INTERIOR_DIR+sku+'.glb';
   if(!meshyFurnitureSpec(sku))return null;
+  if(sku==='prep.oak')return './assets/furniture/meshy-room-v2/'+PREP_OAK_B1.assetFile;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
-    return './assets/furniture/meshy-room-v3/'+sku+'.glb';
+    return './assets/furniture/meshy-room-v3/'+(MESHY_ROOM_V3_SPECS[sku].assetFile??sku+'.glb');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
     ?'./assets/furniture/meshy-room-v2/'+MESHY_ROOM_V2_SPECS[sku].slug+'.glb'
     :MESHY_FURNITURE_DIR+sku+'.glb';
@@ -88,9 +96,9 @@ export function meshyFurnitureThumbnailUrl(sku){
   const spec=meshyFurnitureSpec(sku);
   if(!spec)return null;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
-    return './assets/furniture/meshy-room-v3/thumbnails/'+sku+'.png';
+    return './assets/furniture/meshy-room-v3/thumbnails/'+(spec.thumbnailFile??sku+'.png');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
-    ?'./assets/furniture/meshy-room-v2/thumbnails/'+spec.slug+'.png'
+    ?'./assets/furniture/meshy-room-v2/thumbnails/'+(spec.thumbnailFile??spec.slug+'.png')
     :'./assets/furniture/meshy-room-v1/thumbnails/'+sku+'.png';
 }
 
@@ -106,6 +114,18 @@ export function meshyFurnitureFit(sku){
   if(!spec)return null;
   const def=FURNITURE_CATALOG[spec.prefabId];
   if(!def)throw Error('Missing footprint for '+sku);
+  // Authored instance-local geometry must not be normalized into a generic box.
+  if(spec.authoredSpace==='instance-local'){
+    const {min,max}=spec.bounds,fp=def.footprint,eps=.00001;
+    const size=max.map((v,i)=>v-min[i]);
+    if(spec.mount!=='floor'||spec.rotationY!==0||spec.orientation!=='upright'||
+      size.some(v=>!Number.isFinite(v)||v<=0)||Math.abs(min[1])>eps||
+      min[0]<fp.minX-eps||max[0]>fp.maxX+eps||min[2]<fp.minZ-eps||max[2]>fp.maxZ+eps)
+      throw Error('Invalid authored instance-local bounds: '+sku);
+    return Object.freeze({sku,prefabId:spec.prefabId,rotationX:0,rotationY:0,
+      scale:Object.freeze({x:1,y:1,z:1}),offset:Object.freeze({x:0,y:0,z:0}),
+      footprint:Object.freeze({width:size[0],height:size[1],depth:size[2]}),mount:spec.mount});
+  }
   const width=(def.footprint.maxX-def.footprint.minX)*.93;
   const fullDepth=(def.footprint.maxZ-def.footprint.minZ)*.93;
   // Collision includes the front skirt and padding of the old prefab. Keep

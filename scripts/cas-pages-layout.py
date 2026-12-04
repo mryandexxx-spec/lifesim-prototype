@@ -2,7 +2,7 @@
 """Verify CAS module closure in the actual Pages tree, and exercise the same
 source-module allowlist in PR browser QA. QA symlinks only assets and the
 already verified staged CAS bundle; no source or test directory is exposed."""
-import pathlib, posixpath, re, shlex, shutil, sys
+import pathlib, posixpath, re, shlex, shutil, subprocess, sys
 from cas_html_modules import module_entries,test_html_modules
 P=pathlib.Path
 ROOT=P(__file__).resolve().parents[1]
@@ -38,6 +38,7 @@ def verify(site):
     print('CAS_PAGES_MODULE_CLOSURE PASS',len(seen),'modules',flush=True)
 def qa(site):
     if site.exists(): raise RuntimeError('QA site must be new')
+    subprocess.run([sys.executable,str(ROOT/'scripts/stage-furniture-a2.py')],check=True)
     workflow=(ROOT/'.github/workflows/pages.yml').read_text()
     block=workflow.split('      - name: Assemble static website\n',1)[1].split('\n      - name:',1)[0]
     (site/'src').mkdir(parents=True)

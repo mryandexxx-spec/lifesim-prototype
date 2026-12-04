@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON(inputs.scopes || '["admission","locomotion","overlays","kitchen","care","final","seat"]') }}
+        scope: ${{ fromJSON(inputs.scopes || '["admission","locomotion","overlays","kitchen","care","final","seat","chair"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,22 +73,23 @@ jobs:
           else
             (cd game && node tests/a5-world-seed.mjs ../seed.json)
           fi
-          if [ "$SCOPE" = seat ]; then
-            (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph)
+          if [ "$SCOPE" = seat ] || [ "$SCOPE" = chair ]; then
+            extra=(); if [ "$SCOPE" = chair ]; then extra=(--chair); fi
+            (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json "${extra[@]}" && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph "${extra[@]}")
           fi
           (cd game && python -u scripts/cas-pages-layout.py --qa site)
       - name: Real configured-body marker correspondence
-        if: matrix.scope == 'admission' || matrix.scope == 'seat'
+        if: matrix.scope == 'admission' || matrix.scope == 'seat' || matrix.scope == 'chair'
         run: (cd game && node tests/a5-g2-marker-probe.mjs)
       - name: Execute isolated WebKit lane
-        timeout-minutes: 8
+        timeout-minutes: 10
         env:
           SCOPE: ${{ matrix.scope }}
         run: |
           set -euo pipefail
           echo "CAS_LANE_START $SCOPE $(date -u +%FT%TZ)"
-          if [ "$SCOPE" = seat ]; then
-            timeout --kill-after=15s 450s python -u game/tests/a5-seat-browser.py
+          if [ "$SCOPE" = seat ] || [ "$SCOPE" = chair ]; then
+            timeout --kill-after=15s 555s python -u game/tests/a5-seat-browser.py
           elif [ "$SCOPE" = mob-r4 ]; then
             timeout --kill-after=15s 450s python -u game/tests/mob-r4-browser.py
           else
@@ -107,6 +108,9 @@ jobs:
             evidence/world-motion-*.json
             evidence/world-motion-r4-*.webm
             evidence/*-seated.png
+            evidence/*-normal-camera.png
+            evidence/*-completed-camera.png
+            evidence/*-normal-camera.webm
             evidence/*-contact.json
             evidence/a5f2-seat.json
             evidence/mob-r4-*.json

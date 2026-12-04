@@ -35,19 +35,27 @@ export function purchasedSeatPose(world,instanceId,sofaMotion){
     y:sofaMotion.y+profile.rootLift*t
   },instanceId);
 }
-export function purchasedSeatSurface(world,instanceId){
+/** CAS chair contact is forward of the standard seat center; physical edge,
+ * approach, height and legacy visual poses remain unchanged. The bounded
+ * G2 support/ankle solver owns the remaining per-rig correction. */
+export const CAS_CHAIR_CONTACT_FORWARD=.28;
+export function purchasedSeatSurface(world,instanceId,{casContact=false}={}){
   const prefabId=purchasedSeatPrefab(world,instanceId);
   const profile=PURCHASED_SEAT_PROFILES[prefabId];
   if(!profile)return null;
   const center=furniturePoint(world,prefabId,{x:0,z:profile.seatZ},instanceId);
   const item=furnitureInstance(world,prefabId,instanceId);
   if(!center||!item)return null;
-  return seatSlot(createSeatSurface({
+  const slot=seatSlot(createSeatSurface({
     id:instanceId,origin:{x:center.x,y:0,z:center.z},
     yaw:180-item.yaw,width:profile.width,depth:profile.depth,
     seatHeight:profile.seatHeight,floorY:0,
     slots:1,sideMargin:.17,backClearance:.12,approachGap:.45
   }),0);
+  if(!casContact||item.itemDefinitionId!=='chair.cross')return slot;
+  const a=slot.yaw*Math.PI/180,forward=CAS_CHAIR_CONTACT_FORWARD;
+  return Object.freeze({...slot,contact:Object.freeze({...slot.contact,
+    x:slot.contact.x+Math.sin(a)*forward,z:slot.contact.z+Math.cos(a)*forward})});
 }
 
 /** F4F.1: a diner passes around the side of a tucked chair, draws it back,

@@ -21,6 +21,7 @@ function fixture({loadError=false,missClip=false,alternateIdle=false}={}){
         playing:false,
         assignAnimation(name){events.push(['assigned',name]);},
         baseLayer:{
+          reset(){},update(){},
           play(name){events.push(['play',name]);},
           transition(name){events.push(['transition',name]);}
         }
@@ -206,10 +207,12 @@ test('optional idle is a safe fallback if older animation asset lacks Idle_4',()
 test('game supplies saved simulation clock and preserves walk during pause',()=>{
   const source=readFileSync(
     new URL('../src/game.js',import.meta.url),'utf8');
+  assert.match(source,/const alexActor=sceneActor\('alex'\),miraActor=sceneActor\('mira'\)/);
+  assert.match(source,/const alexAction=alexActor\?\.action\?\?null,miraAction=miraActor\?\.action\?\?null/);
   assert.match(source,/worldMinutes:game\.minutes/);
-  assert.match(source,/mood:game\.mind\?\.mood\?\.value/);
-  assert.match(source,/energy:game\.needs\.energy/);
-  assert.match(source,/walking:\(\(game\.action\?\.phase==='walking'/);
+  assert.match(source,/mood:alexActor\?\.mind\?\.mood\?\.value/);
+  assert.match(source,/energy:alexActor\?\.needs\?\.energy/);
+  assert.match(source,/walking:\(\(alexAction\?\.phase==='walking'/);
 });
 
 test('Alex Meshy stays attached to toilet during authored walk, sit, frozen pause and exit',()=>{

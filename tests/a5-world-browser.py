@@ -338,6 +338,10 @@ async def main():
     for kind in ['fridge','prep','cook','wash','meal','grill']:
      ctx,page=await fresh(m['food'][kind]);await rows(page,2)
      await page.wait_for_function("(x)=>__A5World.stats().some(r=>r.id===x.id&&r.visible&&!r.fallback&&r.special?.kind===x.kind&&r.special.finite&&r.special.applied&&!r.specialError)",arg={'id':m['dancer'],'kind':kind},timeout=30000)
+     furniture_id={'fridge':'home-fridge-1','prep':'shop-prep-901','cook':'shop-stove-902','wash':'shop-sink-903','meal':'shop-diningtable-904'}.get(kind)
+     if furniture_id:
+      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.modelMeshes>0&&!s.fallbackEnabled}",arg=furniture_id,timeout=30000)
+      visual_before=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",furniture_id)
      if kind=='meal':await page.evaluate("(id)=>__A5World.focusSeat(id)",m['dancer'])
      else:await page.evaluate("(id)=>__A5World.focusResident(id)",m['dancer'])
      stat=lambda:page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
@@ -351,6 +355,10 @@ async def main():
      await page.screenshot(path=str(out/('world-motion-kitchen-'+kind+'.png')))
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.special?.kind===x.kind&&r.special.applied&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'kind':kind,'pose':again['pose']},timeout=15000)
+     if furniture_id:
+      actual_visual=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",furniture_id)
+      assert actual_visual['modelId']==visual_before['modelId'] and actual_visual['modelMeshes']>0 and not actual_visual['fallbackEnabled'],actual_visual
+      print('FURNITURE_ACTIVE_KITCHEN',kind,json.dumps(actual_visual),flush=True)
      await ctx.close()
     completed.append('kitchen');print('CAS_PHASE_PASS kitchen',round(time.monotonic()-stage_started,2),flush=True)
    if scope in ('all','care'):
@@ -610,7 +618,11 @@ async def main():
      await page.wait_for_timeout(250)
      second=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
      assert max(abs(a-b) for a,b in zip(first['pose'],second['pose']))<.0001,'final pause '+name
-     if kind=='paint':assert first['special']['propVisible'],first
+     if kind=='paint':
+      assert first['special']['propVisible'],first
+      target=await page.evaluate("(id)=>__A5World.snapshot().population.residentsById[id].actor.action.targetInstanceId",m['dancer'])
+      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.modelMeshes>0&&!s.fallbackEnabled&&s.overlays.some(o=>o.role==='paint-canvas'&&o.visible)}",arg=target,timeout=30000)
+      print('FURNITURE_ACTIVE_PAINT',json.dumps(await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",target)),flush=True)
      await page.screenshot(path=str(out/('world-motion-final-'+name+'.png')))
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.visible&&!r.fallback&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'pose':second['pose']},timeout=15000)
