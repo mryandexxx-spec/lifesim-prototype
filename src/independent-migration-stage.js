@@ -338,7 +338,16 @@ function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null){
  assert(exact(layout,['kind','schema','clock','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','people','shared','runtimeClockByResident']),'checkpoint-layout');
  const index=createDetachedHouseholdIndex(layout),ids=index.activeIds,s=layout.shared;
  assert(exact(layout.runtimeClockByResident,index.ids),'checkpoint-clocks');
- assert(!s.socialAction&&!(s.additionalSocial&&s.phoneCalls?.active)&&
+ // A native addressed session and a native call may coexist only for
+ // four distinct, currently admitted residents. Each session still passes
+ // its own strict native restorer, receipt checks and exact roundtrip below.
+ // Legacy socialAction is not admitted by this checkpoint.
+ const social=s.additionalSocial,call=s.phoneCalls?.active;
+ if(social&&call){
+  const endpoints=[social.initiator,social.partner,call.from,call.to];
+  assert(new Set(endpoints).size===4&&endpoints.every(id=>ids.includes(id)),'checkpoint-unsupported-session');
+ }
+ assert(!s.socialAction&&
    index.ids.every(id=>ids.includes(id)||!s.careerSystem?.byResident?.[id]?.currentShift)&&
    index.ids.every(id=>ids.includes(id)||
      (layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession)),'checkpoint-unsupported-session');
