@@ -131,6 +131,18 @@ def phase_runtime(stage):
     feet:a.bones.filter(b=>/ankle|foot|toe/i.test(b.name)).map(b=>({name:b.name,world:xyz(b.getPosition())}))};
   },
   distinctBones()''')
+ # Observe the existing serialized build queue, not a second runtime.
+ runtime=replace_exact(runtime,"  remove,carryAnchor,\n","  remove,carryAnchor,\n  whenIdle(){return queue;},\n")
+ # F3B2: additional authored states only on owned studio rows; world bank and
+ # all world motion policy remain at the recovery baseline. Lazy import is
+ # reached only from the isolated studio creation path.
+ runtime=replace_exact(runtime,"async function create(spec,x,configured=null,selected=null){","async function create(spec,x,configured=null,selected=null,studio=false){")
+ runtime=replace_exact(runtime,"const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mapped={...bank,tracks:bank.tracks.map","const bank=await bankFor(p.sex,receipt.banks[p.sex]);const studioBank=studio?await (await import('../src/cas-studio-reaction-bank.mjs')).prepareStudioReactionBank(pc,bank):null;const selectedBank=studioBank?.bank??bank;const mapped={...selectedBank,tracks:selectedBank.tracks.map")
+ runtime=replace_exact(runtime,"for(const name of clips){const track=tracks.find(t=>t.name===name);check(track,'clip');model.anim.assignAnimation(name,track,undefined,1,name!==CLIP)}","const assigned=studioBank?[...clips,...studioBank.clips]:clips;for(const name of assigned){const track=tracks.find(t=>t.name===name);check(track,'clip');model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&!studioBank?.clips.includes(name))}")
+ runtime=replace_exact(runtime,"const a={p,wrapper,owner,model,bones,","const a={p,wrapper,owner,model,bones,studioReactions:studioBank?.clips??null,")
+ runtime=replace_exact(runtime,"candidate=await create([p.name,p.sex==='male'?(r.slots.beard?.model||'viking'):null,'brown',null],0,p,r);","const studio=typeof row.id==='string'&&/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(row.id)&&row.motion?.studioPreview===true;\n   candidate=await create([p.name,p.sex==='male'?(r.slots.beard?.model||'viking'):null,'brown',null],0,p,r,studio);")
+ runtime=replace_exact(runtime,"const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);","const mode=a.studioReactions?.includes(row.motion?.studioReaction)?row.motion.studioReaction:(row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle));")
+ runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,carry:","...(row.current?.studioReactions?{studioReactions:row.current.studioReactions}:{}),mode:row.current?.worldMode||null,carry:")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):
@@ -561,13 +573,13 @@ self.onmessage=async""",1)
   # per-document import-map resolution after iframe recreation. The shared
   # editor modules imported by world runtime must use that SAME engine URL.
   if module!=world:
-   source=source.replace("'playcanvas'","'../vendor/playcanvas.mjs'").replace('"playcanvas"','"../vendor/playcanvas.mjs"')
+   source=source.replace("'playcanvas'","'../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b'").replace('"playcanvas"','"../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b"')
    require(not re.search(r'''(?:from\s*|import\s*\(\s*)['"]playcanvas['"]''',source),'bare editor engine import '+module.name)
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12-portrait3'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12-portrait3"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r13-skin1'").replace('"./'+target+'"','"./'+target+'?mob=2e-r13-skin1"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12-portrait3'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r13-skin1'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

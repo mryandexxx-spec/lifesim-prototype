@@ -22,11 +22,11 @@ function harness(search='?cas=preview'){
  const game=newHousehold('2026-11-21');
  const flags={write:true,dialogue:false,interview:false,shift:false,parcel:false,fail:false,open:false};
  let options,trigger,stored=JSON.stringify(game),writes=0,closedMenu=0,release=null;
- let revoked=0,adopted=0;const warning={hidden:true};
- const ctx={game,queueGate:{clear(){}},ownerReader:{revoke(){revoked++;},adopt(){adopted++;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,v1WriteUncertain:false,boundWriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
+ let revoked=0,adopted=0;const warning={hidden:true},ownerEvents=[],authorityEvents=[];
+ const ctx={game,queueGate:{clear(){authorityEvents.push('queue-clear');}},queueStopGate:{clear(){authorityEvents.push('queue-stop-clear');}},profileStopGate:{clear(){authorityEvents.push('profile-stop-clear');}},ownerReader:{revoke(){revoked++;ownerEvents.push('revoke');authorityEvents.push('revoke');},adopt(){adopted++;ownerEvents.push('adopt');authorityEvents.push('adopt');return true;}},toast(){},r91Candidate:new URLSearchParams(search).get('ux3')!=='legacy',mobR4QA:false,mobDiagnostic:false,legacyDiagnostic:true,registryReleaseKey:SAVE_KEY+'.population-v1',bootReadyToSave:true,saveWriteLease:true,saveStorageLocked:false,v1WriteUncertain:false,boundWriteUncertain:false,restoreReloadPending:false,URLSearchParams,casCreationEnabled,location:{search},casCreation:null,studioHost:null,studioQA:false,studioSuspended:false,casStartupPending:false,buildMode:false,furnishMode:false,outdoorMode:false,cameraFocus:{},SAVE_KEY,
   document:{hidden:false,createElement:()=>({addEventListener(){}}),querySelector:()=>({dataset:flags.parcel?{parcel:'home'}:{}})},
   $:id=>id==='menu-find-resident-btn'?{after:e=>{trigger=e}}:id==='save-uncertainty'?warning:{},
-  canWriteGameSave:()=>flags.write&&!ctx.saveStorageLocked&&!ctx.restoreReloadPending,dialogueNeedsDecision:()=>flags.dialogue,
+  canWriteGameSave:()=>flags.write&&ctx.saveWriteLease&&!ctx.saveStorageLocked&&!ctx.restoreReloadPending,dialogueNeedsDecision:()=>flags.dialogue,
   careerPhone:{interviewNeedsDecision:()=>flags.interview},shiftSummary:{isOpen:()=>flags.shift},
   setViewOpen:v=>{assert.equal(v,false);closedMenu++},residentDoubleTap:{clear(){}},
   mountCharacterCreation:o=>{options=o;return {isOpen:()=>flags.open}},
@@ -37,13 +37,15 @@ function harness(search='?cas=preview'){
  assert.ok(writerStart>=0&&writerEnd>writerStart);
  const helpersStart=source.indexOf('function retireOwnerReadForReload()'),helpersEnd=source.indexOf('if(ownerReadQA)window.__LifeSimWorldReadQA=',helpersStart);
  assert.ok(helpersStart>=0&&helpersEnd>helpersStart);
+ const stopClear=source.match(/function clearStopGates\(\)\{[^}]+\}/)?.[0];assert.ok(stopClear,'live stop token retirement helper');
+ runInNewContext(stopClear,ctx);
  runInNewContext(source.slice(helpersStart,helpersEnd),ctx);
  runInNewContext(source.slice(writerStart,writerEnd),ctx);
  runInNewContext(block,ctx);
- return {ctx,game,flags,options,trigger,warning,revoked:()=>revoked,adopted:()=>adopted,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
+ return {ctx,game,flags,options,trigger,warning,ownerEvents,authorityEvents,revoked:()=>revoked,adopted:()=>adopted,setRelease:v=>{release=v},stored:()=>stored,writes:()=>writes,closedMenu:()=>closedMenu,active:()=>runInNewContext(active,ctx)};
 }
 test('real game entry is gated, modal open respects existing editor and save blockers',()=>{
- const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');
+ const normal=harness('');assert.equal(normal.trigger.id,'menu-cas-create-btn');assert.equal(normal.options.onStudioPreview,null);assert.equal(normal.options.onStudioCreate,null); // VM fixture deliberately has no graphics host; actual normal entry is browser-qualified.
  const off=harness('?cas=off');assert.equal(off.trigger,undefined);assert.equal(off.ctx.casCreation,null);assert.equal(off.game.characterLibrary,undefined);
  const h=harness();assert.equal(h.trigger.id,'menu-cas-create-btn');assert.ok(h.options.mayOpen());
  for(const key of ['dialogue','interview','shift','parcel']){h.flags[key]=true;assert.equal(h.options.mayOpen(),false,key);h.flags[key]=false}
@@ -57,13 +59,13 @@ test('real onCreate writes once then updates only live library, preserves househ
  assert.equal(h.ctx.game,h.game);const {characterLibrary,...rest}=h.game;assert.equal(JSON.stringify(rest),before);
  const saved=JSON.parse(h.stored());assert.deepEqual(saved.population,expected.population);
  assert.deepEqual(saved.characterLibrary,characterLibrary);assert.deepEqual(h.options.directory().getUnassignedProfile(result.id).appearance,draft().appearance);
- assert.equal(characterLibrary.nextResidentSerial,4);
+ assert.equal(characterLibrary.nextResidentSerial,4);assert.deepEqual(h.ownerEvents,['revoke','adopt']);assert.deepEqual(h.authorityEvents,['queue-clear','queue-stop-clear','profile-stop-clear','revoke','adopt']);
 });
 test('actual live adapter fails closed for locked or failed writes and retries without consuming serial',()=>{
  const h=harness(),before=JSON.stringify(h.game),stored=h.stored();
  h.flags.write=false;assert.equal(h.options.onCreate(draft()).ok,false);
  h.flags.write=true;h.flags.fail=true;assert.equal(h.options.onCreate(draft()).ok,false);
- assert.equal(JSON.stringify(h.game),before);assert.equal(h.stored(),stored);assert.equal(h.writes(),0);
+ assert.equal(JSON.stringify(h.game),before);assert.equal(h.stored(),stored);assert.equal(h.writes(),0);assert.deepEqual(h.ownerEvents,[]);
  h.flags.fail=false;assert.equal(h.options.onCreate(draft()).id,'resident_3');assert.equal(h.writes(),1);
 });
 test('real frame gate suspends simulation only while CAS is open, without altering saved pause',()=>{
@@ -77,9 +79,9 @@ test('real frame gate suspends simulation only while CAS is open, without alteri
 test('CAS production wiring exposes the versioned cancellable asset editor',()=>{
  const ui=readFileSync(new URL('../src/cas-create-ui.js',import.meta.url),'utf8');
  const staged=readFileSync(new URL('../scripts/stage-cas-runtime.py',import.meta.url),'utf8');
- assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-save-p2b-r3'/);
+ assert.match(source,/from '\.\/cas-create-ui\.js\?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9'/);
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2b-r3"'),'direct and importmap cache versions agree');
+ assert.ok(html.includes('"./src/cas-create-ui.js":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9"'),'direct and importmap cache versions agree');
  assert.match(ui,/beforeOpen\(\);if\(!mayOpen\(\)\)return;draft=null;/);
  assert.ok(ui.includes('editor.html?cas-session=')&&ui.includes('session.controller.abort()')&&ui.includes('close.disabled=false;back.disabled=false'));
  assert.ok(ui.includes('data.type')&&ui.includes('cas-asset-list')&&ui.includes('cas-load-status'));
@@ -119,7 +121,8 @@ test('CAS startup recovery separates accessible controls and never treats cache 
 test('pre-activation tab refuses to write once a production registry exists',()=>{
  const h=harness(),before=h.stored();h.setRelease('new registry');
  assert.equal(h.options.onCreate(draft()).ok,false);
- assert.equal(h.ctx.saveStorageLocked,true);assert.equal(h.stored(),before);assert.equal(h.writes(),0);
+ assert.equal(h.ctx.saveStorageLocked,true);assert.equal(h.stored(),before);assert.equal(h.writes(),0);assert.deepEqual(h.ownerEvents,['revoke']);assert.deepEqual(h.authorityEvents,['queue-clear','queue-stop-clear','profile-stop-clear','revoke']);
+ assert.equal(h.options.onCreate(draft()).ok,false);assert.equal(h.writes(),0);assert.deepEqual(h.ownerEvents,['revoke']);assert.deepEqual(h.authorityEvents,['queue-clear','queue-stop-clear','profile-stop-clear','revoke']);
 });
 test('Registry portrait identity follows exact visual owner and canonical recipe, never another character',()=>{
  const a={kind:'cas',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}};
@@ -143,9 +146,9 @@ test('actual CAS writer fences ambiguous commit, retains live library and preven
  const result=h.options.onCreate(draft());assert.equal(result.ok,false);
  assert.equal(JSON.stringify(h.game),original,'candidate-first memory rollback is not durable rollback');
  assert.notEqual(h.stored(),before);assert.equal(JSON.parse(h.stored()).characterLibrary.profilesById.resident_3.identity.firstName,'Вера');
- assert.equal(h.writes(),1);assert.equal(h.ctx.v1WriteUncertain,true);assert.equal(h.ctx.saveStorageLocked,true);
- assert.equal(h.revoked(),1);assert.equal(h.adopted(),0);assert.equal(h.warning.hidden,false);assert.equal(h.active(),false);assert.equal(h.game.paused,false);
- h.flags.afterWrite=false;assert.equal(h.options.onCreate(draft()).ok,false);assert.equal(h.writes(),1);
+ assert.equal(h.writes(),1);assert.equal(result.writeState,'uncertain');assert.equal(h.ctx.v1WriteUncertain,true);assert.equal(h.ctx.saveStorageLocked,true);
+ assert.equal(h.revoked(),1);assert.equal(h.adopted(),0);assert.deepEqual(h.authorityEvents,['queue-clear','queue-stop-clear','profile-stop-clear','revoke']);assert.equal(h.warning.hidden,false);assert.equal(h.active(),false);assert.equal(h.game.paused,false);
+ h.flags.afterWrite=false;const blocked=h.options.onCreate(draft());assert.equal(blocked.ok,false);assert.equal(blocked.writeState,'blocked');assert.equal(h.writes(),1);
 });
 
 test('common lease retirement stops the real simulation gate for V1',()=>{const h=harness();h.game.paused=false;assert.equal(h.active(),true);h.ctx.saveWriteLease=false;assert.equal(h.active(),false);h.ctx.saveWriteLease=true;h.ctx.restoreReloadPending=true;assert.equal(h.active(),false);});

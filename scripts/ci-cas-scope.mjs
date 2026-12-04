@@ -3,7 +3,7 @@ import {readFileSync,appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 export const CAS_SCOPES=Object.freeze(["admission","locomotion","overlays","kitchen","care","final","seat"]);
 const all=()=>[...CAS_SCOPES];
-const oldTrigger=p=>/^(?:src\/(?:a5-admission\.mjs|appearance-recipe\.mjs|cas-create-ui\.js|character-library\.js|resident-population\.js)|scripts\/stage-cas-runtime\.py|tests\/a5-.*|licenses\/cas-a5(?:\/.*)?|\.github\/workflows\/cas-a5-world\.yml)$/.test(p);
+const oldTrigger=p=>/^(?:src\/(?:a5-admission\.mjs|appearance-recipe\.mjs|cas-create-ui\.js|character-library\.js|resident-population\.js)|scripts\/(?:stage-cas-runtime\.py|patch-playcanvas-skin\.mjs)|tests\/a5-.*|licenses\/cas-a5(?:\/.*)?|\.github\/workflows\/cas-a5-world\.yml)$/.test(p);
 const specific=p=>oldTrigger(p)||/^(?:a5-preview\/|src\/(?:a5-|cas-runtime-|resident-activity-runtime\.js$|resident-registry\.js$)|scripts\/(?:cas-pages-layout\.py$|ci-cas-scope\.mjs$)|tests\/ci-cas-scope\.test\.js$)/.test(p);
 const shared=/^(?:src\/(?:game|household|simulation|navigation|action-queue)\.js|index\.html|styles\.css|sw\.js|package(?:-lock)?\.json)$/;
 export function planCasScopes(paths,{milestone=false,knownBase=true}={}){
