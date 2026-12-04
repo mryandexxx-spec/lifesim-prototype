@@ -1,0 +1,32 @@
+name: KPROP03 — isolated ceramic bowl authoring
+on:
+  push:
+    branches: ['diagnostic/kprop03-ceramic-bowl']
+    paths:
+      - 'scripts/diagnostics/kprop03-ceramic-bowl.py'
+      - '.github/workflows/kprop03-ceramic-bowl.yml'
+permissions:
+  contents: read
+jobs:
+  authoring:
+    if: github.repository == 'mryandexxx-spec/lifesim-prototype' && github.ref == 'refs/heads/diagnostic/kprop03-ceramic-bowl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install bpy==4.5.0 Pillow==11.3.0
+      - run: |
+          python scripts/stage-prep-oak.py
+          python scripts/diagnostics/kprop03-ceramic-bowl.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kprop03-ceramic-bowl-a1
+          path: kprop03-result/
+          retention-days: 7
+          if-no-files-found: warn
