@@ -6671,8 +6671,8 @@ function boot() {
     if(!socialCameraPair)return;
     const [a,b]=socialCameraPair.map(socialHead);if(!a||!b){socialCameraRestore();return;}
     const now=performance.now(),blend=1-Math.exp(-5*Math.min(.2,(now-socialCameraLast)/1000));socialCameraLast=now;
-    const panel=$('conversation-panel'),headerBottom=panel.querySelector('.conversation-head').getBoundingClientRect().bottom,optionsTop=$('conversation-options').getBoundingClientRect().top;
-    const dest=socialCameraFrame(a,b,{width:canvas.clientWidth,height:canvas.clientHeight,fov:camera.camera.fov,footY:Math.min(lotActorHeight(game.world,a.x,a.z),lotActorHeight(game.world,b.x,b.z)),top:Math.max(150,headerBottom+68),bottom:Math.min(canvas.clientHeight*.56-8,optionsTop-12)});
+    const panel=$('conversation-panel'),headerBottom=panel.querySelector('.conversation-head').getBoundingClientRect().bottom,optionsTop=$('conversation-options').getBoundingClientRect().top,speechHeight=Math.min(canvas.clientHeight*.2,$('conversation-lines').getBoundingClientRect().height);
+    const dest=socialCameraFrame(a,b,{width:canvas.clientWidth,height:canvas.clientHeight,fov:camera.camera.fov,footY:Math.min(lotActorHeight(game.world,a.x,a.z),lotActorHeight(game.world,b.x,b.z)),top:Math.max(150,headerBottom+speechHeight+24),bottom:Math.min(canvas.clientHeight*.56-8,optionsTop-12)});
     const {yaw}=dest;
     const next=Object.fromEntries(Object.entries(dest).filter(([k])=>k!=='yaw').map(([k,v])=>[k,view[k]+(v-view[k])*blend]));next.yaw=view.yaw+((((yaw-view.yaw+540)%360)+360)%360-180)*blend;setView(next);
    }
@@ -6681,7 +6681,7 @@ function boot() {
    socialUX?.frame();
    if(socialUX&&dialogueNeedsDecision(game)){
     const panel=$('conversation-panel'),speaker=panel.querySelector('#conversation-lines li:last-child')?.dataset.speaker;
-    const p=socialProject(speaker);if(p?.visible){panel.style.setProperty('--sx-speech-x',Math.max(14,Math.min(canvas.clientWidth-274,p.x-130))+'px');panel.style.setProperty('--sx-speech-y',Math.max(panel.querySelector('.conversation-head').getBoundingClientRect().bottom+12,Math.min(canvas.clientHeight*.46,p.y-104))+'px');}
+    const p=socialProject(speaker);if(p?.visible){panel.style.setProperty('--sx-speech-x',Math.max(14,Math.min(canvas.clientWidth-274,p.x-130))+'px');panel.style.setProperty('--sx-speech-y',Math.max(panel.querySelector('.conversation-head').getBoundingClientRect().bottom+12,Math.min(canvas.clientHeight*.46,p.y-$('conversation-lines').getBoundingClientRect().height-18))+'px');}
    }
   });
   $('reset-camera-btn').addEventListener('click',()=>{
