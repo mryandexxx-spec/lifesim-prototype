@@ -5,19 +5,57 @@
 import {BUILD_LOT,BUILD_STEP} from '../construction.js';
 import {currentResidenceId} from '../resident-registry.js';
 import {findPath} from '../navigation.js';
+import {OUTDOOR_CATALOG} from '../outdoor-catalog.js';
 import {getLot,getDistrict,resolveLegacyLot,localToCity,cityToLocal} from './catalog.js';
 const nativeFootprint=lot=>lot?.kind==='residential'&&lot.available&&lot.step===BUILD_STEP&&
  Object.keys(BUILD_LOT).every(k=>lot.bounds[k]===BUILD_LOT[k]);
+/** Read a target only from the caller's already admitted native lot.
+ * Typed namespaces prevent a pool fixture, garden plot or furniture ID
+ * from resolving to an unrelated object. Never returns mutable save data. */
+export function scopedNativeLotTarget(world,lotId,ref){
+ if(!world||typeof lotId!=='string'||ref?.lotId!==lotId||typeof ref.id!=='string')return null;
+ const out=world.outdoors;
+ const find=rows=>Array.isArray(rows)?rows.filter(row=>row?.instanceId===ref.id):[];
+ let row;
+ switch(ref.kind){
+  case 'furniture':{
+   const matches=find(world.furniture?.instances).filter(i=>i.location==='home');
+   if(matches.length!==1)return null;row=matches[0];break;
+  }
+  case 'outdoor':
+  case 'garden':{
+   const matches=find(out?.features);
+   if(matches.length!==1)return null;row=matches[0];
+   if(ref.kind==='garden'&&(OUTDOOR_CATALOG[row.itemId]?.category!=='garden'||!Object.hasOwn(out.gardens||{},ref.id)||!out.gardens[ref.id]))return null;
+   break;
+  }
+  case 'pool':{
+   const matches=(out?.pools||[]).filter(p=>p.poolId===ref.id);
+   if(matches.length!==1)return null;
+   return Object.freeze({lotId,kind:ref.kind,id:ref.id});
+  }
+  case 'poolFixture':{
+   const matches=(out?.poolFixtures||[]).filter(f=>f.fixtureId===ref.id);
+   if(matches.length!==1||matches[0].poolId!==ref.poolId||
+      !scopedNativeLotTarget(world,lotId,{lotId,kind:'pool',id:ref.poolId}))return null;
+   return Object.freeze({lotId,kind:ref.kind,id:ref.id,poolId:ref.poolId});
+  }
+  default:return null;
+ }
+ return Object.freeze({lotId,kind:ref.kind,id:ref.id,x:row.x,z:row.z});
+}
 export function nativeLotView(catalog,lotId,world){
  const lot=getLot(catalog,lotId);
  if(!nativeFootprint(lot)||!getDistrict(catalog,lot.districtId)?.available||
     !world?.construction||!world?.outdoors||!Array.isArray(world?.furniture?.instances))return null;
  return Object.freeze({
   lotId:lot.id,bounds:lot.bounds,step:lot.step,
+  target(ref){return scopedNativeLotTarget(world,lot.id,ref);},
   object(ref){
    if(ref?.lotId!==lot.id||typeof ref.instanceId!=='string')return null;
-   const item=world.furniture.instances.find(x=>x.instanceId===ref.instanceId)||
-     world.outdoors.features?.find(x=>x.instanceId===ref.instanceId);
+   const items=[...world.furniture.instances,...(world.outdoors.features||[])].filter(x=>x.instanceId===ref.instanceId);
+   if(items.length!==1)return null;
+   const item=items[0];
    return item?Object.freeze({lotId:lot.id,instanceId:item.instanceId,x:item.x,z:item.z,
     location:item.location??'outdoors'}):null;
   },

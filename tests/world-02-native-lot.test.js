@@ -1,3 +1,6 @@
+import {captureLocalCommandOwner,qualifyLocalInteraction} from '../src/city/command-owner.js';
+import {newGardenRecord} from '../src/gardening.js';
+import {outdoorCellAt} from '../src/lot-surface.js';
 import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold} from '../src/household.js';
 import test from 'node:test';
@@ -75,4 +78,36 @@ test('LOT commit and history ingress keep the opened editor owner',()=>{
  assert.match(s,/const applyCommittedPool=[^\n]*\n\s*if\(!lotEditCurrent\(outdoorLotEdit\)\)/);
  assert.match(s,/if\(!outdoorMode\|\|!outdoorPending\?\.ok\)return;\s*if\(!lotEditCurrent\(outdoorLotEdit\)\)/);
  assert.match(s,/const navigateOutdoorHistory=direction=>\{\s*if\(!outdoorMode\)return;\s*if\(!lotEditCurrent\(outdoorLotEdit\)\)/);
+});
+
+test('LOT typed native targets distinguish identical plot, pool and fixture IDs on separate lots',()=>{
+ const c=make(),a=seed(),b=seed();
+ for(const [root,x] of [[a,18.25],[b,20.25]]){
+  const cell=outdoorCellAt(x,8.25),out=root.world.outdoors;
+  out.features=[{instanceId:'outdoor-1',itemId:'garden.herb.mint',x,z:5,yaw:0}];
+  out.gardens={'outdoor-1':newGardenRecord(root.minutes)};
+  out.pools=[{poolId:'pool-1',cells:[cell]},{poolId:'pool-2',cells:[cell+64]}];
+  out.poolFixtures=[{fixtureId:'fixture-1',poolId:'pool-1',kind:'ladder',edgeCell:cell,side:'west'}];
+ }
+ const before=JSON.stringify([a,b]),va=nativeLotView(c,'a',a.world),vb=nativeLotView(c,'b',b.world);
+ const plot=lotId=>({lotId,kind:'garden',id:'outdoor-1'});
+ assert.equal(va.target(plot('a')).x,18.25);assert.equal(vb.target(plot('b')).x,20.25);
+ assert.equal(va.target(plot('b')),null);
+ for(const view of [va,vb]){
+  const lotId=view.lotId;
+  assert.ok(view.target({lotId,kind:'pool',id:'pool-1'}));
+  assert.ok(view.target({lotId,kind:'poolFixture',id:'fixture-1',poolId:'pool-1'}));
+  assert.equal(view.target({lotId,kind:'poolFixture',id:'fixture-1',poolId:'pool-2'}),null);
+  assert.equal(view.target({lotId,kind:'furniture',id:'outdoor-1'}),null);
+  assert.ok(Object.isFrozen(view.target(plot(lotId))));
+ }
+ assert.equal(JSON.stringify([a,b]),before);
+ const mapping=createLegacyLocalOwnerTopology().mapping;
+ const token=captureLocalCommandOwner(a,'mira',mapping);
+ const garden={type:'garden',actionId:'water',instanceId:'outdoor-1'};
+ assert.ok(qualifyLocalInteraction(token,a,mapping,garden).ok);
+ assert.equal(qualifyLocalInteraction(token,b,mapping,garden).ok,false);
+ delete a.world.outdoors.gardens['outdoor-1'];
+ assert.equal(qualifyLocalInteraction(token,a,mapping,garden).ok,false);
+ assert.ok(vb.target(plot('b')));
 });
