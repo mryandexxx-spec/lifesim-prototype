@@ -140,3 +140,60 @@ anchor="     await page.screenshot(path=str(out/('world-motion-kitchen-'+kind+'.
 replace_once(anchor,anchor+"\n     live=await page.evaluate("+repr(probe)+",{'id':furniture_id,'expected':"+str(len(used))+"})\n     assert live['visual']['sku']=='prep.oak' and not live['visual']['fallbackEnabled'],live\n     (out/'prep-oak-live.json').write_text(json.dumps({'live':live,'actor':first,'candidateSha256':"+repr(digest)+"},indent=2))\n     print('PREP_OAK_LIVE',json.dumps(live),flush=True)")
 test.write_text(t)
 print('PREP_OAK_DIAGNOSTIC_READY',flush=True)
+
+# R2: diagnostic CAS-only trial. The native runtime resets wrapper local
+# position before special motion, so no accumulated translation. Do not patch
+# saved actor position, routes, other kitchen kinds or original-rig avatar.
+motion=site/'src/a5-kitchen-motion.mjs'
+m=motion.read_text()
+def patch(old,new):
+ global m
+ assert m.count(old)==1,(old,m.count(old));m=m.replace(old,new,1)
+patch("const rightError=reach('R',right);", """let trial=null;
+  if(kind==='prep'&&a.wrapper.name.startsWith('Actor ')){
+   const app=pc.Application.getApplication(),item=app.root.findByName('F2 purchased / '+f.targetId);
+   if(!item)throw Error('prep trial fixture absent');
+   const world=item.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
+   const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
+   const toWorld=p=>world.transformPoint(new pc.Vec3(p.x,p.y,p.z));
+   const legs=['R','L'].map(side=>{
+    const shoulder=names.get('upperarm01.'+side).getPosition().clone(),elbow=names.get('lowerarm01.'+side).getPosition().clone(),wrist=names.get('wrist.'+side).getPosition().clone();
+    return {side,shoulder,elbow,wrist,length:shoulder.distance(elbow)+elbow.distance(wrist)};
+   });
+   const before=legs.map(l=>({side:l.side,shoulder:local(l.shoulder),elbow:local(l.elbow),wrist:local(l.wrist),length:l.length}));
+   const sign=before[0].shoulder.x>=before[1].shoulder.x?1:-1;
+   const t=f.elapsed*2*Math.PI/1.5;
+   const targets=[{x:sign*(.17+.025*Math.sin(t)),y:1.060+.065*(1+Math.cos(t))/2,z:-.455},
+                  {x:-sign*.19,y:1.075,z:-.435}];
+   // Find the least additional visual stance displacement for both arms,
+   // keeping a 2.5% reach margin. Bound it to .30m; if unreachable, report.
+   const gaps=d=>before.map((l,i)=>Math.hypot(targets[i].x-l.shoulder.x,targets[i].y-l.shoulder.y,targets[i].z-l.shoulder.z-d)-.96*l.length);
+   let shift=0;while(shift<.30-1e-8&&Math.max(...gaps(shift))>0)shift=Math.min(.30,shift+.005);
+   const base=a.wrapper.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
+   a.wrapper.setPosition(base.add(delta));
+   right=toWorld(targets[0]);left=toWorld(targets[1]);
+   trial={before,targets,shift,reachGaps:gaps(shift),sign,stance:local(a.wrapper.getPosition()),elapsed:f.elapsed};
+  }
+  const rightError=reach('R',right);""")
+patch("return {prop:root,targetError:rightError,leftError};","""if(trial){
+   const inv=new pc.Mat4().copy(pc.Application.getApplication().root.findByName('F2 purchased / '+f.targetId).getWorldTransform()).invert();
+   const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
+   const blade=root.findByName('prep piece'); // exact knife child mesh is the second piece
+   const knife=root.children[1],bounds=knife?.render?.meshInstances?.[0]?.aabb;
+   trial.wrists=['R','L'].map(side=>local(names.get('wrist.'+side).getPosition()));
+   trial.errors=[rightError,leftError];
+   trial.bladeCorners=[];
+   if(knife)for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])trial.bladeCorners.push(local(knife.getWorldTransform().transformPoint(new pc.Vec3(x,y,z))));
+   window.__PrepTrial=trial;
+  }
+  return {prop:root,targetError:rightError,leftError};""")
+motion.write_text(m)
+# Measure paused and moving phases; retain ordinary native pause/identity
+# assertions and evidence. No arbitrary tolerance increase.
+t=test.read_text()
+anchor="     print('PREP_OAK_LIVE',json.dumps(live),flush=True)"
+replace_once(anchor,anchor+"\n     trial=await page.evaluate('()=>window.__PrepTrial')\n     assert trial and len(trial['bladeCorners'])==8,trial\n     (out/'prep-oak-reach-trial.json').write_text(json.dumps(trial,indent=2))\n     print('PREP_OAK_REACH_TRIAL',json.dumps(trial),flush=True)")
+anchor="     if furniture_id:\n      actual_visual=await page.evaluate("
+replace_once(anchor,"     samples=[]\n     for _ in range(12):\n      await page.wait_for_timeout(100)\n      sample=await page.evaluate('()=>window.__PrepTrial')\n      if sample:samples.append(sample)\n     (out/'prep-oak-reach-samples.json').write_text(json.dumps(samples,indent=2))\n     await page.screenshot(path=str(out/'prep-oak-trial-active.png'))\n"+anchor)
+test.write_text(t)
+print('PREP_OAK_REACH_TRIAL_READY',flush=True)
