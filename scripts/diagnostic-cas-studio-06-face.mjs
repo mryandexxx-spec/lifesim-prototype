@@ -24,13 +24,17 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')console.log('BROWSER_CONSOLE',m.text())});
  await page.goto('http://127.0.0.1:'+server.address().port);
  await mkdir('artifacts/cas-studio-06',{recursive:true});let cases=0;
+ const summaries=[];
  for(const sex of ['male','female'])for(const outfit of sex==='male'?['male_casualsuit02','male_worksuit01']:['female_casualsuit02','female_sportsuit01']){
   const {report,png}=await page.evaluate(async({sex,outfit})=>(await import('/probe.mjs')).run(sex,outfit),{sex,outfit});
-  assert.equal(report.samples.length,58);assert.ok(report.samples.every(x=>x.results.length===4));
-  await writeFile('artifacts/cas-studio-06/'+outfit+'-bounded.png',Buffer.from(png,'base64'));
-  await writeFile('artifacts/cas-studio-06/'+outfit+'-bounded.json',JSON.stringify(report,null,2));
-  console.log('FACE_R2_RESULT',JSON.stringify({sex,outfit,ranges:report.ranges,baselineExpr:report.baselineExpr,restored:report.restored,groups:['single','corner','held'].map(set=>{const rows=report.samples.filter(x=>x.set===set);return {set,cases:rows.length,failed:rows.filter(x=>x.results.some(r=>r.newFlags||r.newExpressionFlags)).map(x=>({values:x.values,results:x.results})),maxNew:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newFlags))),maxNewExpression:Math.max(...rows.flatMap(x=>x.results.map(r=>r.newExpressionFlags)))}}),visual:report.visual}));
-  cases+=report.samples.length*4;
+  assert.deepEqual(report.candidates.map(c=>c.samples.length),[56,38,28]);
+  assert.ok(report.candidates.every(c=>c.samples.every(s=>s.results.length===7)));
+  await writeFile('artifacts/cas-studio-06/'+outfit+'-reduced.png',Buffer.from(png,'base64'));
+  await writeFile('artifacts/cas-studio-06/'+outfit+'-reduced.json',JSON.stringify(report,null,2));
+  const summary={sex,outfit,baselineExpr:report.baselineExpr,restored:report.restored,candidates:report.candidates.map(({samples,...c})=>c),visual:report.visual};
+  summaries.push(summary);console.log('FACE_R3_RESULT',JSON.stringify(summary));cases+=report.candidates.reduce((n,c)=>n+c.samples.length*7,0);
  }
- assert.deepEqual(errors,[]);assert.equal(cases,928);console.log('FACE_R2_COMPLETE',{cases,identities:232,outfits:4,scope:'fixed bounded range, baseline-relative expression screen, no release admission'});
+ assert.deepEqual(errors,[]);assert.equal(cases,3416);
+ const selected=['four','three','two'].find(id=>summaries.every(r=>r.candidates.find(c=>c.id===id).qualified))??null;
+ console.log('FACE_R3_COMPLETE',JSON.stringify({cases,outfits:4,selected,scope:'geometry screening only, no release admission'}));
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
