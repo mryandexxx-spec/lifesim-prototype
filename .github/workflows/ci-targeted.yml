@@ -167,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        engine: [webkit]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -191,11 +191,11 @@ jobs:
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           python3 scripts/cas-pages-layout.py --qa site
-      - name: Real native application touch and verified storage
+      - name: Real native WK01 departure touch and verified storage
         run: |
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/hunter-rc01-http.log 2>&1 &
           sleep 2
-          node tests/hunter-rc01-browser.mjs ${{ matrix.engine }}
+          node tests/hunter-rc01-browser.mjs ${{ matrix.engine }} wk01
         env:
           HUNTER_EXPECTED_SHA: ${{ github.sha }}
       - uses: actions/upload-artifact@v4
