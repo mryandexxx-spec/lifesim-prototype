@@ -57,7 +57,7 @@ import {createDayNightRenderer} from './day-night-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
-import {cloneCareerApplicationState,prepareCareerApplication,prepareCareerDeparture} from './career-application-command.js';
+import {cloneCareerApplicationState,prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} from './career-application-command.js';
 import {startPhoneCall,cancelPhoneCall} from './phone-calls.js';
 import {selectSportsClub,readSportsNews} from './sports-fandom.js';
 import {pendingWorkIncident} from './career-incidents.js';
@@ -3411,6 +3411,46 @@ function executeCareerDeparture(expectedRoot,id,employmentId,shiftId){
   return {ok:true};
  }finally{careerApplicationWriting=false;}
 }
+function executeRecruitmentStep(expectedRoot,id,expectedApp,command){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||queueEditWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('recruitment-unavailable');
+ if(game.recruitmentSystem?.byResident?.[id]!==expectedApp)return rejected('stale-recruitment');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.recruitmentStep(game,id,expectedApp,command,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareRecruitmentStep(game,candidate,id,expectedApp,command,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('recruitment-unavailable');
+   if(game.recruitmentSystem?.byResident?.[id]!==expectedApp)return rejected('stale-recruitment');
+   try{plan.validate();}catch{return rejected('stale-recruitment');}
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys,feedback:plan.feedback};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();
+  }catch(error){console.warn('Recruitment step presentation failed after commit',error);}
+  return {ok:true,feedback:result.feedback};
+ }finally{careerApplicationWriting=false;}
+}
 const careerPhone=createCareerPhoneUI({
   host:document.querySelector('.app-shell'),trigger:$('career-phone-toggle'),
   financeTrigger:$('family-balance-chip'),getRoot:()=>game,
@@ -3421,6 +3461,7 @@ const careerPhone=createCareerPhoneUI({
   save,notify:toast,onFundsChanged:updateFamilyBalance,
   onSubmitCareerApplication:executeCareerApplication,
   onRequestCareerDeparture:executeCareerDeparture,
+  onRecruitmentStep:executeRecruitmentStep,
   onBuyReadyMeal:buyReadyMeal,
   onBuyPantryDelivery:buyPantryDelivery,
   onBuyHomeDelivery:buyHomeDelivery,

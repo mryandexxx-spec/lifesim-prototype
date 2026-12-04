@@ -41,7 +41,6 @@ import {MEMORY_TEXT} from './psychology.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {residentDisplayName} from './resident-hud.js';
 import {RECRUITMENT_CAREERS,INTERVIEW_QUESTIONS_BY_CAREER,CAREER_SKILL_LABELS,
-  startCareerInterview,answerCareerInterview,markRecruitmentRead,
   finishRecruitmentApplication,interviewScore,recruitmentRetry,interviewDialogueQuestion} from './career-recruitment.js';
 
 function element(tag,className,text){
@@ -59,6 +58,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   save,notify,onFundsChanged=()=>{},onOpenChange=()=>{},onIncidentChanged=()=>{},
   onSubmitCareerApplication=()=>({ok:false,reason:'application-unavailable'}),
   onRequestCareerDeparture=()=>({ok:false,reason:'departure-unavailable'}),
+  onRecruitmentStep=()=>({ok:false,reason:'recruitment-unavailable'}),
    onBuyReadyMeal=()=>({ok:false,reason:'unavailable'}),
   onBuyPantryDelivery=()=>({ok:false,reason:'unavailable'}),
   onBuyHomeDelivery=()=>({ok:false,reason:'unavailable'}),
@@ -146,7 +146,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   // Context is presentation-only and bounded by the current admitted household.
   // Weak keys cannot retain a retired root or transfer views to a reused ID.
   const contextsByRoot=new WeakMap(),routes=createPhoneRoutes();
-  let activeRoot=null,contexts=null,lastBodyFocus=null;
+  let activeRoot=null,contexts=null,lastBodyFocus=null,readAttempt=null,readingRecruitment=false;
   const interviewActive=root=>root?.recruitmentSystem?.byResident?.[who]?.phase==='interview_active';
   const controls=()=>[...frame.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,a[href],[tabindex="0"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[inert]'));
   const focusElement=el=>{if(el?.isConnected&&el.getClientRects().length&&!el.disabled&&!el.closest('[hidden],[inert]'))el.focus({preventScroll:true});};
@@ -221,7 +221,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     routes.clear();
     body.replaceChildren();incidentNotice.replaceChildren();
     onOpenChange(null);
-    who=null;activeRoot=null;contexts=null;lastBodyFocus=null;lastInterviewFeedback='';
+    who=null;activeRoot=null;contexts=null;lastBodyFocus=null;lastInterviewFeedback='';readAttempt=null;
     const origin=lastFocus;lastFocus=null;
     if(focus&&canOpen()&&!overlay.inert)focusElement(origin?.isConnected&&origin.getClientRects().length?origin:trigger);
   }
@@ -866,6 +866,34 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       body.append(element('p','career-phone-muted','Подробные ответы доступны в истории после завершения отклика.'));
     }
   }
+  function recruitmentRoute(root,owner,entry,phase){
+    return opened()&&!overlay.inert&&overlay.isConnected&&document.visibilityState!=='hidden'&&canOpen()&&
+      getRoot()===root&&activeRoot===root&&getSelectedResident(root)===owner&&who===owner&&
+      residentIdsForSimulation(root).includes(owner)&&app==='work'&&section==='applications'&&
+      root.recruitmentSystem?.byResident?.[owner]===entry&&entry.phase===phase;
+  }
+  function recruitmentFailure(reason){
+    notify(reason==='quota'?'Недостаточно места для сохранения':
+      reason==='uncertain-write'?'Результат сохранения не подтверждён. Перезагрузите игру.':
+      'Не удалось сохранить собеседование. Повторите попытку, когда сохранение доступно.',{record:false});
+  }
+  function recruitmentButton(root,entry,label,type,kind,index,choiceId){
+    const owner=who,phase=entry.phase,appId=entry.id,interview=entry.interview,answers=interview?.answers;
+    const renderedView=view;let consumed=false;
+    const button=action(label,()=>{
+      if(consumed||!button.isConnected||!body.contains(button)||view!==renderedView||
+         !recruitmentRoute(root,owner,entry,phase)||entry.id!==appId||entry.interview!==interview||
+         interview?.answers!==answers||(type==='answer'&&answers?.length!==index))return;
+      consumed=true;
+      const result=onRecruitmentStep(root,owner,entry,{type,appId,phase,index,choiceId});
+      if(!result.ok){recruitmentFailure(result.reason);render();return;}
+      lastInterviewFeedback=type==='answer'?result.feedback:'';
+      try{render();}catch(error){console.warn('Recruitment redraw failed after commit',error);}
+    },kind);
+    button.dataset.recruitmentStep=type;
+    if(type==='answer'){button.dataset.questionIndex=String(index);button.dataset.choiceId=choiceId;}
+    return button;
+  }
   function renderRecruitment(root){
     const app=root.recruitmentSystem?.byResident?.[who];
     if(!app)return render();
@@ -893,12 +921,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       body.append(element('p','career-phone-muted',
         'Три профессиональные ситуации. Ответы, характер и настроение влияют на решение работодателя.'+
         (CAREER_SKILL_LABELS[app.careerId]?' Учитывается реальный навык: '+CAREER_SKILL_LABELS[app.careerId]+'.':'')));
-      body.append(action('Начать собеседование',()=>{
-        const live=personRoot();if(!live)return;
-        const result=startCareerInterview(live,who);
-        if(!result.ok){notify(result.reason);render();return;}
-        lastInterviewFeedback='';save(true);render();
-      },'career-phone-primary'));
+      body.append(recruitmentButton(root,app,'Начать собеседование','start','career-phone-primary'));
     }
     if(app.phase==='interview_active'){
       const index=app.interview?.answers?.length||0;
@@ -910,13 +933,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         body.append(element('p','career-phone-notice',lastInterviewFeedback||preceding));
       body.append(element('h3','career-phone-section-title',interviewDialogueQuestion(app)??question.text));
       for(const option of question.answers){
-        body.append(action(option.text,()=>{
-          const live=personRoot();if(!live)return;
-          const result=answerCareerInterview(live,who,option.id);
-          if(!result.ok){notify(result.reason);render();return;}
-          lastInterviewFeedback=result.feedback;
-          save(true);render();
-        },'career-phone-secondary'));
+        body.append(recruitmentButton(root,app,option.text,'answer','career-phone-secondary',index,option.id));
       }
     }
     if(['offer_ready','rejected'].includes(app.phase)&&app.interview)
@@ -955,7 +972,15 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
         save(true);section='vacancies';view='list';lastInterviewFeedback='';render();
       },'career-phone-primary'));
     }
-    if(markRecruitmentRead(root,who))save(true);
+    // A visible route gets one read attempt per app/phase, not one per frame.
+    if(app.unread&&recruitmentRoute(root,who,app,app.phase)&&!readingRecruitment&&
+       !(readAttempt?.root===root&&readAttempt.owner===who&&readAttempt.entry===app&&readAttempt.phase===app.phase)){
+      readAttempt={root,owner:who,entry:app,phase:app.phase};readingRecruitment=true;
+      try{
+        const result=onRecruitmentStep(root,who,app,{type:'read',appId:app.id,phase:app.phase});
+        if(!result.ok)recruitmentFailure(result.reason);
+      }finally{readingRecruitment=false;}
+    }
   }
   function renderOffer(root){
     const offer=careerVacancies(root,who).find(x=>x.id===chosen);
@@ -1756,6 +1781,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   }
 
   function render(options={}){
+    if(readingRecruitment)return;
     const focused=document.activeElement,key=focusKey(focused);
     renderApp(options);
     if(opened()&&!overlay.inert&&canOpen()&&(!frame.contains(document.activeElement)||document.activeElement.closest('[hidden]')||document.activeElement.disabled)){
@@ -1771,6 +1797,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       if(app!=='work'){rememberRoute();app=routes.reset('work');}
       section='applications';view='list';chosen=null;historyId=null;
     }
+    if(app!=='work'||section!=='applications')readAttempt=null;
     frame.dataset.route=app;header.hidden=app==='home';homeButton.disabled=app==='home'||interviewActive(root);backButton.disabled=interviewActive(root);updateDeviceStatus(root);
     title.textContent=app==='home'?'Главный экран':
       app==='notifications'?'Уведомления':

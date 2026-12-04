@@ -1,7 +1,7 @@
 /** RC01 and WK01: prepare bounded native career commands + notice effects on a detached
  * candidate. Persistence is owned by the existing game/session writer.
  * No general mutation API, storage key, clock or gameplay policy here. */
-import {submitCareerApplication} from './career-recruitment.js';
+import {submitCareerApplication,startCareerInterview,answerCareerInterview,markRecruitmentRead} from './career-recruitment.js';
 import {careerDefinition} from './career-catalog.js';
 import {residentDisplayName} from './resident-hud.js';
 import {activeResidentActor,activeResidenceIds,savedResidentActor,isIndependentSoloHousehold} from './resident-registry.js';
@@ -220,6 +220,74 @@ export function prepareCareerDeparture(live,candidate,id,employmentId,shiftId,kn
        rows.length!==retained.length||rows.some((row,i)=>row!==retained[i]))throw Error('departure-queue-mismatch');
    }
    if(!equal(capture(live).data,final.data))throw Error('departure-adoption-mismatch');
+  }};
+ }catch{return invalid();}
+}
+
+
+/** RC02/03/07: fixed native recruitment operations, never arbitrary patches. */
+export function prepareRecruitmentStep(live,candidate,id,expectedApp,command,knownBiographyKeys){
+ const invalid=()=>reject('recruitment-state-unqualified');
+ try{
+  if(live===candidate||!activeResidentActor(live,id)||!activeResidentActor(candidate,id)||
+     !Array.isArray(knownBiographyKeys)||knownBiographyKeys.some(k=>typeof k!=='string')||
+     !equal(activeResidenceIds(live),activeResidenceIds(candidate)))return invalid();
+  const rs=live.recruitmentSystem,by=rs?.byResident,app=by?.[id];
+  const type=command?.type,interview=app?.interview,answers=interview?.answers;
+  if(!app||app!==expectedApp||app.id!==command?.appId||app.phase!==command.phase||
+     !['start','answer','read'].includes(type))return reject('stale-recruitment');
+  if(type==='answer'&&(!Array.isArray(answers)||!Number.isInteger(command.index)||
+     command.index<0||command.index>2||answers.length!==command.index||typeof command.choiceId!=='string'))
+   return reject('stale-question');
+  const before=capture(live),detached=capture(candidate);
+  if(!equal(before.data,detached.data)||[...detached.counts.keys()].some(o=>before.counts.has(o)))return invalid();
+  const oldHistory=live.notificationHistory,oldRows=oldHistory?.entries,priorRows=oldRows?.slice();
+  const originalCandidateRows=candidate.notificationHistory?.entries?.slice()??[];
+  const result=type==='start'?startCareerInterview(candidate,id):
+   type==='answer'?answerCareerInterview(candidate,id,command.choiceId):
+   markRecruitmentRead(candidate,id)?{ok:true}:reject('already-read');
+  if(!result.ok)return result;
+  const next=candidate.recruitmentSystem.byResident[id],shadow=before.data,shadowApp=shadow.recruitmentSystem.byResident[id];
+  const fields=adoptionFields(before),{ops,checks,unique,field}=fields;
+  unique(rs);unique(by);unique(app);
+  if(type==='start'){
+   field(app,'interview',next.interview);field(app,'phase','interview_active');field(app,'unread',false);
+   shadowApp.interview=next.interview;shadowApp.phase='interview_active';shadowApp.unread=false;
+  }else if(type==='answer'){
+   unique(interview);unique(answers);
+   if(!Object.isExtensible(answers)||!Object.getOwnPropertyDescriptor(answers,'length')?.writable||
+      answers.some((v,i)=>{const d=Object.getOwnPropertyDescriptor(answers,String(i));return !d||!d.writable||!d.configurable;}))return invalid();
+   const index=command.index,slots=answers.map((_,i)=>Object.getOwnPropertyDescriptor(answers,String(i)));
+   checks.push(()=>{
+    if(answers.length!==index||!Object.isExtensible(answers)||!Object.getOwnPropertyDescriptor(answers,'length')?.writable||
+       slots.some((d,i)=>{const n=Object.getOwnPropertyDescriptor(answers,String(i));return !n||n.value!==d.value||!n.writable||!n.configurable;}))throw Error('changed-answers');
+   });
+   field(answers,String(index),command.choiceId,true);shadowApp.interview.answers.push(command.choiceId);
+   if(index===2){
+    field(app,'phase','waiting_decision');field(app,'decisionDueAt',Math.ceil(candidate.minutes+120));
+    shadowApp.phase='waiting_decision';shadowApp.decisionDueAt=Math.ceil(candidate.minutes+120);
+   }
+  }else{
+   field(app,'unread',false);shadowApp.unread=false;
+  }
+  const nextBiographyKeys=biographyFactKeys(candidate),known=new Set(knownBiographyKeys);
+  const added=nextBiographyKeys.filter(k=>!known.has(k)),messages=[];
+  if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
+  for(const message of messages)if(!appendNotification(candidate,message))return invalid();
+  const final=capture(candidate);shadow.notificationHistory=final.data.notificationHistory;
+  if(!equal(shadow,final.data))return invalid();
+  planCareerNotices(live,candidate,oldHistory,oldRows,originalCandidateRows,fields);
+  function validate(){
+   if(capture(live).bytes!==before.bytes||live.recruitmentSystem!==rs||rs.byResident!==by||by[id]!==app||
+      app.interview!==interview||interview?.answers!==answers||live.notificationHistory!==oldHistory||
+      (oldHistory&&(oldHistory.entries!==oldRows||oldRows.some((row,i)=>row!==priorRows[i]))))throw Error('recruitment-adoption-stale');
+   for(const check of checks)check();
+  }
+  validate();let used=false;
+  return {ok:true,messages,nextBiographyKeys,feedback:result.feedback,validate,adopt(){
+   if(used)throw Error('recruitment-adoption-stale');validate();used=true;
+   for(const op of ops)op();
+   if(!equal(capture(live).data,final.data))throw Error('recruitment-adoption-mismatch');
   }};
  }catch{return invalid();}
 }

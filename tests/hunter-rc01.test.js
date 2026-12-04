@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from '../src/household.js';
-import {cloneCareerApplicationState,prepareCareerApplication,prepareCareerDeparture} from '../src/career-application-command.js';
-import {submitCareerApplication,RECRUITMENT_CAREERS,FAST_OFFER_CAREERS} from '../src/career-recruitment.js';
+import {cloneCareerApplicationState,prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} from '../src/career-application-command.js';
+import {submitCareerApplication,RECRUITMENT_CAREERS,FAST_OFFER_CAREERS,startCareerInterview,answerCareerInterview,markRecruitmentRead,progressCareerRecruitment} from '../src/career-recruitment.js';
 import {careerDefinition} from '../src/career-catalog.js';
 import {residentDisplayName} from '../src/resident-hud.js';
 import {activeResidenceIds,savedResidentActor,snapshotIndependentHousehold} from '../src/resident-registry.js';
@@ -513,4 +513,87 @@ test('WK01 both phone departure controls use the typed owner command and shared 
  assert.ok(bridge.includes('writeGameCandidate(candidate,careerApplicationWriteToken)'));
  assert.ok(bridge.includes('catch{fenceUncertainV1Write();return rejected(\'uncertain-write\');}'));
  assert.ok(bridge.includes('toast(message,{record:false})'));
+});
+
+
+// T1-B1 actual native invite, three questions and read in the existing writer.
+function invited(root,id){
+ root.paused=false;
+ ok(submitCareerApplication(root,id,'editorial'));
+ const app=root.recruitmentSystem.byResident[id],before=root.minutes;
+ root.minutes=app.replyDueAt;
+ if(root.otherSim)root.otherSim.minutes=root.minutes;
+ progressCareerRecruitment(root,before,root.minutes);
+ assert.equal(app.phase,'interview_invited');assert.equal(app.unread,true);return app;
+}
+function stepOracle(root,id,cmd,known){
+ const result=cmd.type==='start'?startCareerInterview(root,id):cmd.type==='answer'?answerCareerInterview(root,id,cmd.choiceId):{ok:markRecruitmentRead(root,id)};
+ ok(result);
+ const keys=biographyFactKeys(root),added=keys.filter(k=>!known.includes(k)),messages=[];
+ if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
+ for(const m of messages)assert.ok(appendNotification(root,m));
+ return {feedback:result.feedback,messages,keys};
+}
+for(const mode of ['v1','bound'])for(const count of [2,4])test('T1-B1 native read/start/answers '+mode+' '+count,()=>{
+ const initial=count===2?fresh():withPopulation();setHouseholdAutonomy(initial,false);
+ const owner=activeResidenceIds(initial).at(-1);
+ invited(initial,owner);initial.paused=true;initial.otherSim.paused=true;
+ const session=mode==='bound'?bound(count,initial):null,root=session?.s.root??initial,st=session?.st??storage(JSON.stringify(initial));
+ const app=root.recruitmentSystem.byResident[owner],peer=activeResidenceIds(root)[0],peerActor=savedResidentActor(root,peer),q=root.actionQueues;
+ assert.ok(app);let known=biographyFactKeys(root);
+ dirty(root,peer);
+ function step(type,index,choiceId){
+  const cmd={type,appId:app.id,phase:app.phase,index,choiceId};
+  const expected=session?ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(root)).bytes)).root:copy(root);
+  const oracle=stepOracle(expected,owner,cmd,known);
+  const before=JSON.stringify(root),priorInterview=app.interview,priorAnswers=priorInterview?.answers;
+  st.arm('none');let result;
+  if(session)result=ok(session.s.recruitmentStep(root,owner,app,cmd,known));
+  else{
+   const candidate=ok(cloneCareerApplicationState(root)).candidate,plan=ok(prepareRecruitmentStep(root,candidate,owner,app,cmd,known));
+   assert.equal(JSON.stringify(root),before);plan.validate();ok(writeV1Save(st,'v1',candidate));plan.adopt();result=plan;
+  }
+  assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident[owner],app);
+  assert.equal(savedResidentActor(root,peer),peerActor);assert.equal(root.actionQueues,q);
+  if(type==='answer'){assert.equal(app.interview,priorInterview);assert.equal(app.interview.answers,priorAnswers);}
+  assert.deepEqual(result.messages,oracle.messages);assert.equal(result.feedback,oracle.feedback);
+  known=result.nextBiographyKeys;
+  if(session){assert.equal(st.map.get('v1'),session.source);assert.deepEqual(snapshotIndependentHousehold(root),snapshotIndependentHousehold(expected));}
+  else assert.deepEqual(root,expected);
+  const restored=session?openIndependentStorageSession(st,'v1','bound').root:loadHousehold(JSON.parse(st.map.get('v1')));
+  assert.ok(restored);assert.deepEqual(restored.recruitmentSystem,expected.recruitmentSystem);
+  assert.deepEqual(restored.notificationHistory,expected.notificationHistory);
+ }
+ step('read');assert.equal(app.unread,false);
+ const rejectStep=cmd=>session?session.s.recruitmentStep(root,owner,app,cmd,known):prepareRecruitmentStep(root,ok(cloneCareerApplicationState(root)).candidate,owner,app,cmd,known);
+ st.arm('none');const before=JSON.stringify(root);assert.equal(rejectStep({type:'read',appId:app.id,phase:app.phase}).ok,false);assert.equal(st.writes(),0);assert.equal(JSON.stringify(root),before);
+ step('start');assert.equal(app.phase,'interview_active');
+ step('answer',0,'verify');
+ st.arm('none');const at=JSON.stringify(root);assert.equal(rejectStep({type:'answer',appId:app.id,phase:app.phase,index:0,choiceId:'research'}).ok,false);assert.equal(st.writes(),0);assert.equal(JSON.stringify(root),at);
+ step('answer',1,'research');step('answer',2,'correct');
+ assert.equal(app.phase,'waiting_decision');assert.equal(app.decisionDueAt,Math.ceil(root.minutes+120));
+ const restored=session?openIndependentStorageSession(st,'v1','bound').root:loadHousehold(JSON.parse(st.map.get('v1')));
+ const prior=restored.minutes;restored.paused=false;
+ progressCareerRecruitment(restored,prior,app.decisionDueAt);
+ assert.ok(['offer_ready','rejected'].includes(restored.recruitmentSystem.byResident[owner].phase));
+});
+for(const fault of ['quota','noop','after-throw','denied'])test('T1-B1 bound answer fault '+fault,()=>{
+ const initial=fresh();invited(initial,'alex');ok(startCareerInterview(initial,'alex'));initial.paused=true;initial.otherSim.paused=true;
+ const {s,st,source}=bound(2,initial),root=s.root,app=root.recruitmentSystem.byResident.alex;
+ const cmd={type:'answer',appId:app.id,phase:app.phase,index:0,choiceId:'verify'},before=JSON.stringify(root),prior=st.map.get('bound');
+ st.arm(fault);const result=s.recruitmentStep(root,'alex',app,cmd,biographyFactKeys(root));
+ assert.equal(result.ok,false);assert.equal(st.writes(),1);assert.equal(JSON.stringify(root),before);assert.equal(st.map.get('v1'),source);
+ assert.equal(s.locked,fault!=='quota');assert.equal(s.uncertain,fault!=='quota');
+ if(['quota','noop'].includes(fault))assert.equal(st.map.get('bound'),prior);
+ st.arm('none');const reopened=openIndependentStorageSession(st,'v1','bound');assert.equal(reopened.status,'ready',reopened.reason);
+ assert.deepEqual(reopened.root.recruitmentSystem.byResident.alex.interview.answers,['after-throw','denied'].includes(fault)?['verify']:[]);
+});
+test('T1-B1 frozen answers and stale app refuse before write; reentry blocked',()=>{
+ const initial=fresh();invited(initial,'alex');ok(startCareerInterview(initial,'alex'));initial.paused=true;initial.otherSim.paused=true;
+ const {s,st}=bound(2,initial),root=s.root,app=root.recruitmentSystem.byResident.alex;
+ const cmd={type:'answer',appId:app.id,phase:app.phase,index:0,choiceId:'verify'},known=biographyFactKeys(root);
+ st.arm('none');assert.equal(s.recruitmentStep(root,'alex',copy(app),cmd,known).ok,false);assert.equal(st.writes(),0);
+ st.arm('none',()=>{assert.equal(s.recruitmentStep(root,'alex',app,cmd,known).ok,false);assert.equal(s.write().ok,false);});
+ ok(s.recruitmentStep(root,'alex',app,cmd,known));assert.equal(st.writes(),1);
+ Object.freeze(app.interview.answers);st.arm('none');assert.equal(s.recruitmentStep(root,'alex',app,{...cmd,index:1,choiceId:'research'},known).ok,false);assert.equal(st.writes(),0);
 });
