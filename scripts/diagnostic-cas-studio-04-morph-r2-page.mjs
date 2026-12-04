@@ -141,3 +141,81 @@ export async function run(sex,outfit){
   return {sex,outfit,engine:pc.version,samples:results,scope:'isolated body+outfit, sampled idle pose, no donors/production or physical phone'};
  }finally{dispose(a)}
 }
+
+
+// R3 uses the actual frozen native animation adapter, not synthetic joint poses.
+export async function continuous(sex,outfit){
+ setup();
+ const [body,lattice,garment,coverage,rig,meta,motion,rawMeta]=await Promise.all([glb('/i2/'+sex+'-d1.glb'),glb('/i2/'+sex+'-c.glb'),glb('/i2/'+outfit+'-opaque.glb'),json('/i2/'+outfit+'-coverage.json'),json('/i2/rig.json'),json('/runtime/'+sex+'-g2-motion.json'),get('/runtime/'+sex+'-g2-motion.bin'),get('/runtime/'+sex+'-g2-motion.json')]);
+ const sha=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
+ const {bankFor,adapt}=await import('/world-g2-motion.mjs');
+ const bank=await bankFor(sex,{metadataSHA256:await sha(rawMeta),sha256:await sha(motion),bytes:motion.byteLength});
+ const make=axes=>configure({body,lattice,garment,coverage,rig,sex,axes});
+ const zero=[0,0,0],target=[.35,-.4,.65],neutral=make(zero),final=make(target),prepared=liveBytes(neutral,lattice);
+ const j=parseGlb(neutral).j,parents=new Map(j.nodes.flatMap((n,i)=>(n.children||[]).map(c=>[c,i]))),path=i=>parents.has(i)?[...path(parents.get(i)),j.nodes[i].name]:[j.nodes[i].name];
+ const paths=Object.fromEntries(j.skins[0].joints.map(i=>[j.nodes[i].name,path(i)]));
+ const mapped={...bank,tracks:bank.tracks.map(t=>({...t,channels:t.channels.map(c=>({...c,path:paths[c.bone]}))}))};
+ const name='Toyxyz_Idle_relaxed',source=mapped.tracks.find(t=>t.name===name),rootIndex=source.channels.findIndex(c=>c.property==='translation');
+ check(rootIndex>=0&&source.channels[rootIndex].bone==='root','native root channel');
+ const rawRoot=source.channels[rootIndex].outputData.data,rawRootCopy=rawRoot.slice();
+ let live,ref;
+ try{
+  live=await load(prepared,'continuous-live');ref=await load(final,'continuous-reference');
+  function animate(a){
+   const track=adapt(mapped,a.bones).find(t=>t.name===name);check(track,'adapted idle');
+   a.model.addComponent('anim',{activate:true});a.model.anim.assignAnimation(name,track,undefined,1,true);
+   const layer=a.model.anim.baseLayer;layer.play(name);a.model.anim.playing=true;a.model.anim.speed=1;
+   return {track,layer,rootData:track.outputs[rootIndex].data};
+  }
+  const a=animate(live),b=animate(ref),root=live.bones.findIndex(b=>b.name==='root');
+  check(root>=0&&a.rootData!==b.rootData&&a.rootData!==rawRoot,'per-avatar root buffer');
+  const box=live.meshes[0].mesh.aabb,center=box.center,half=box.halfExtents;
+  camera.setPosition(center.x,center.y,center.z+Math.max(half.y,half.x)*4.1);camera.lookAt(center);
+  const blank=capture();
+  morph(ref,target);
+  const skins=new Set(live.meshes.map(m=>m.skinInstance.skin)),baseLocal=restFor(rig,sex,zero).local[root],baseRoot=a.rootData.slice();
+  const stableBones=live.bones.slice(),stableMeshes=live.meshes.slice();
+  const samples=[],cost=[],poseSamples=[],frames=90,dt=1/60;
+  let previous=a.layer.activeStateCurrentTime,travel=0,prevPose=null,rotationTravel=0;
+  // Synchronous sequence advances the actual engine, not a sampled substitute.
+  // Automatic RAF cannot interleave with this sequence. Both actors share dt.
+  for(let i=1;i<=frames;i++){
+   const k=i%30,phase=k<=15?k/15:(30-k)/15;
+   // At steps 15,45,75 the live recipe exactly matches the held-out reference.
+   const axes=target.map(x=>x*phase),start=performance.now(),rest=restFor(rig,sex,axes);
+   morph(live,axes);
+   for(let j=0;j<104;j++)if(j!==root)live.bones[j].setLocalPosition(...rest.local[j]);
+   for(const skin of skins)for(let j=0;j<104;j++)skin.inverseBindPose[j].data.set(rest.bind[j]);
+   for(let j=0;j<a.rootData.length;j+=3)for(let d=0;d<3;d++)a.rootData[j+d]=baseRoot[j+d]+rest.local[root][d]-baseLocal[d];
+   cost.push(performance.now()-start);
+   app.update(dt);
+   const time=a.layer.activeStateCurrentTime;
+   check(a.layer.activeState===name&&a.layer.playing&&live.model.anim.speed===1,'idle stopped or changed');
+   let delta=time-previous;if(delta<0)delta+=a.layer.activeStateDuration;
+   check(delta>0&&Math.abs(delta-dt)<1e-4,'idle time discontinuity '+delta);
+   travel+=delta;previous=time;
+   const q=live.bones.find(x=>x.name==='head').getLocalRotation(),values=[q.x,q.y,q.z,q.w];
+   if(prevPose)rotationTravel+=Math.min(Math.hypot(...values.map((v,k)=>v-prevPose[k])),Math.hypot(...values.map((v,k)=>v+prevPose[k])));
+   prevPose=values;
+   check(live.meshes.every((m,j)=>m.skinInstance===live.skins[j]&&m.skinInstance.bones.every((b,k)=>b===stableBones[k])),'live rig changed');
+   check(live.model.findComponents('render').flatMap(c=>c.meshInstances).every((m,j)=>m===stableMeshes[j]),'live mesh changed');
+   if(k===15){
+    let maxJointError=0,maxRotationError=0,maxBindError=0;
+    for(let j=0;j<104;j++){
+     const x=live.bones[j],y=ref.bones[j],q=x.getLocalRotation(),r=y.getLocalRotation();
+     maxJointError=Math.max(maxJointError,x.getLocalPosition().distance(y.getLocalPosition()));
+     maxRotationError=Math.max(maxRotationError,Math.min(Math.hypot(q.x-r.x,q.y-r.y,q.z-r.z,q.w-r.w),Math.hypot(q.x+r.x,q.y+r.y,q.z+r.z,q.w+r.w)));
+     const ib=live.meshes[0].skinInstance.skin.inverseBindPose[j].data,rb=ref.meshes[0].skinInstance.skin.inverseBindPose[j].data;
+     for(let k=0;k<16;k++)maxBindError=Math.max(maxBindError,Math.abs(ib[k]-rb[k]));
+    }
+    const l=shot(live),r=shot(ref);
+    check(compare(blank,l).differentPixelRatio>.01&&compare(blank,r).differentPixelRatio>.01,'empty animated render');
+    samples.push({frame:i,time,referenceTime:b.layer.activeStateCurrentTime,maxJointError,maxRotationError,maxBindError,...compare(l,r)});
+   }else{visibility(live,true);try{app.render()}finally{visibility(live,false)}}
+  }
+  check(rawRoot.every((x,i)=>x===rawRootCopy[i]),'shared immutable bank mutated');
+  check(Math.abs(travel-frames*dt)<1e-4&&rotationTravel>1e-5,'native animation not advancing');
+  const sorted=cost.slice().sort((a,b)=>a-b);
+  return {sex,outfit,frames,travel,rotationTravel,samples,updateMs:{median:sorted[Math.floor(sorted.length/2)],p95:sorted[Math.floor(sorted.length*.95)],max:sorted.at(-1)},glbBytes:{canonical:neutral.byteLength,live:prepared.byteLength},scope:'actual native idle track, manually advanced engine frames, no donors or physical device'};
+ }finally{if(ref)dispose(ref);if(live)dispose(live)}
+}
