@@ -89,9 +89,55 @@ for im in bpy.data.images:
     report['textureResize'].append({'name':im.name,'source':[w,h],'output':list(im.size)})
 glb=OUT/'cutting-board-A2.glb'
 select([o]);bpy.ops.export_scene.gltf(filepath=str(glb),export_format='GLB',use_selection=True,export_image_format='AUTO',export_texcoords=True,export_normals=True)
-raw=glb.read_bytes()
-assert raw[:4]==b'glTF' and len(raw)<=650_000,('payload',len(raw))
-n=struct.unpack_from('<I',raw,12)[0];doc=json.loads(raw[20:20+n])
+# Blender's exporter may retain original packed 1k JPEG bytes even after
+# Image.scale()/pack(). Enforce actual embedded texture budget on the GLB,
+# preserving every non-image buffer view verbatim.
+from PIL import Image
+import io
+original=glb.read_bytes()
+assert original[:4]==b'glTF'
+magic,version,total,n,jtype=struct.unpack_from('<4sIIII',original)
+assert version==2 and total==len(original) and jtype==0x4e4f534a
+doc=json.loads(original[20:20+n])
+bn,bt=struct.unpack_from('<II',original,20+n)
+assert bt==0x004e4942 and 28+n+bn==len(original)
+data=original[28+n:]
+assert len(doc['buffers'])==1 and all(v.get('buffer',0)==0 for v in doc['bufferViews'])
+image_views={im['bufferView']:im for im in doc['images']}
+assert len(image_views)==len(doc['images'])
+assert not set(image_views)&{a['bufferView'] for a in doc['accessors']}
+out=bytearray();report['actualTextureOptimization']=[]
+for i,v in enumerate(doc['bufferViews']):
+    start=v.get('byteOffset',0);old=data[start:start+v['byteLength']]
+    assert len(old)==v['byteLength']
+    payload=old
+    if i in image_views:
+        im=image_views[i];name=im.get('name','')
+        assert im.get('mimeType')=='image/jpeg',im
+        if '_nor_' in name:cap,quality=512,92
+        elif '_diff_' in name:cap,quality=512,88
+        elif '_arm_' in name:cap,quality=256,90
+        else:raise AssertionError(('unknown image role',name))
+        with Image.open(io.BytesIO(old)) as src:
+            assert src.mode=='RGB',src.mode
+            w,h=src.size
+            size=(max(1,round(w*min(1,cap/max(w,h)))),max(1,round(h*min(1,cap/max(w,h)))))
+            resized=src.resize(size,Image.Resampling.LANCZOS)
+            dest=io.BytesIO();resized.save(dest,format='JPEG',quality=quality,subsampling=0,optimize=True)
+            payload=dest.getvalue()
+        with Image.open(io.BytesIO(payload)) as verify:assert verify.size==size
+        report['actualTextureOptimization'].append({'name':name,'sourceSize':[w,h],'outputSize':list(size),'sourceBytes':len(old),'outputBytes':len(payload),'jpegQuality':quality})
+    out.extend(b'\0'*(-len(out)%4))
+    v['byteOffset']=len(out);v['byteLength']=len(payload);out.extend(payload)
+    if i not in image_views:assert bytes(out[v['byteOffset']:])==old
+assert len(report['actualTextureOptimization'])==3
+out.extend(b'\0'*(-len(out)%4));doc['buffers'][0]['byteLength']=len(out)
+js=json.dumps(doc,separators=(',',':'),ensure_ascii=True).encode();js+=b' '*(-len(js)%4)
+raw=struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(out),len(js),0x4e4f534a)+js+struct.pack('<II',len(out),0x004e4942)+out
+assert len(raw)<=650_000,('payload',len(raw))
+glb.write_bytes(raw)
+n=len(js)
+report['originalExportBytes']=len(original)
 assert len(doc['meshes'])==1 and len(doc['materials'])<=2
 triangles=sum(doc['accessors'][p['indices']]['count']//3 for m in doc['meshes'] for p in m['primitives'])
 assert triangles<=6000
