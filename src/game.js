@@ -113,6 +113,7 @@ import {createA5CarePresentation} from './a5-care-presentation.mjs';
 import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
 import {attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
+import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
 import {A5_MOTION_CLIPS,a5WorldMotion,createA5DryTravel,standingSocialYaw} from './a5-world-motion-policy.mjs';
 import {createPaintSurface} from './painted-canvas.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_COMPOSITION_SHAPES,canPaintContent,
@@ -3807,6 +3808,7 @@ function boot() {
         chopped.setLocalScale(.36,.095,.25);
         if(item.itemDefinitionId==='prep.oak')chopped.setLocalPosition(-.17,.9925,-.27);else chopped.setLocalPosition(-.17,1.0,-.12);
         node.addChild(markFurnitureOverlay(chopped));chopped.enabled=false;
+        if(item.itemDefinitionId==='prep.oak'&&furnitureVisualMode!=='legacy')attachPrepIngredients(pc,app,node,chopped,markFurnitureOverlay);
         const prepBowl=new pc.Entity('F4G prep bowl');
         prepBowl.addComponent('render',{type:'cylinder',material:mat('#e6dfcb')});
         prepBowl.setLocalScale(.27,.10,.27);
@@ -10011,6 +10013,9 @@ function boot() {
     cameraFocus=null;setView({centerX:item.x,centerY:outdoor?0:.6,centerZ:item.z,yaw,pitch:outdoor?50:36,distance:outdoor?8:6.5});
     return true;
   };
+  if(furnitureVisualMode==='qa')window.__LifeSimPrepIngredientsQA=id=>{
+    const fixture=decorNodes.get(id);return fixture?prepIngredientsReceipt(pc,fixture):null;
+  };
   if(furnitureVisualMode==='qa')window.__LifeSimPrepBowlQA=id=>{
     const fixture=decorNodes.get(id);return fixture?prepBowlReceipt(pc,fixture):null;
   };
@@ -11449,7 +11454,8 @@ function boot() {
         })&&item.location==='home'&&!furnishMode;
         const board=syncPrepBoard(node,active||directPrep);
         if(chopped){
-          chopped.enabled=active||directPrep;
+          const handled=syncPrepIngredients(node,chopped,active||directPrep,board,actor?.action?.recipeId,!active&&directPrep);
+          if(!handled)chopped.enabled=active||directPrep;
           if(item.itemDefinitionId==='prep.oak'){
             chopped.setLocalPosition(...(board?PREP_BOARD.ingredientPosition:[-.17,.9925,-.27]));
             chopped.setLocalScale(...(board?PREP_BOARD.ingredientScale:[.36,.095,.25]));

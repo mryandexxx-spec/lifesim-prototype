@@ -13,16 +13,17 @@ assert seed_source.count(seed_anchor)==1
 extra="""  const prepTrials=[];
   for(const [who,yaw] of [[dancer,0],[speaker,90],['alex',180],['mira',270]]){
    // R7: native queued journey starts at the fridge; no placement at prep.
-   const journey=homeKitchen();
+   const recipeId=who===dancer?'cook.herb-soup':who===speaker?'cook.pancakes':'cook.soup';
+   const journey=homeKitchen();journey.kitchen.pantry.herbs=4;
    journey.world.furniture.instances.find(i=>i.instanceId==='shop-prep-901').yaw=yaw;
    const start=furnitureActionApproach(journey.world,'fridge');
    check(start&&residentCollisionFree(journey,who,start),'journey fridge approach '+who);
    getActor(journey,who).position={...start};
    getActor(journey,who).needs.hunger=95;
-   check(enqueueAction(journey.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}),'journey native queue '+who);
+   check(enqueueAction(journey.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId}),'journey native queue '+who);
    const queued=loadHousehold(copy(journey));
    check(queued.actionQueues.byResident[who].some(a=>a.actionId==='cook'),'journey restored queue '+who);
-   const r=homeKitchen();
+   const r=homeKitchen();r.kitchen.pantry.herbs=4;
    const table=r.world.furniture.instances.find(i=>i.instanceId==='shop-prep-901');
    table.yaw=yaw;
    // Seed canonical arrival points, not full-route evidence. CAS queue dispatch
@@ -34,13 +35,13 @@ extra="""  const prepTrials=[];
    const legacy=who==='alex'||who==='mira';
    const detail=()=>JSON.stringify({action:actor.action,event:actor.event,position:actor.position});
    if(legacy){
-    check(chooseResidentAction(r,'cook',false,who,'shop-stove-902',null,null,null,null,'cook.soup'),'prep trial legacy admission '+who+' '+detail());
+    check(chooseResidentAction(r,'cook',false,who,'shop-stove-902',null,null,null,null,recipeId),'prep trial legacy admission '+who+' '+detail());
     check(actor.action?.phase==='walking'&&actor.action.cookStage==='toFridge','prep trial legacy fridge '+who+' '+detail());
     // Same arrival transition as game.js at the verified fridge approach.
     arrive(actor);actor.action.cookStage='taking';
     tickHousehold(r,5);
    }else{
-    check(enqueueAction(r.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}),'prep trial queue '+who);
+    check(enqueueAction(r.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId}),'prep trial queue '+who);
     tickHousehold(r,.1);tickHousehold(r,.1);tickHousehold(r,2.7);tickHousehold(r,5);
    }
    check(actor.action?.prepInstanceId===table.instanceId,'prep trial reserved '+who+' '+detail());
@@ -52,7 +53,7 @@ extra="""  const prepTrials=[];
    check(actor.action?.id==='cook'&&actor.action.phase==='using'&&actor.action.cookStage==='preparing','prep trial native stage '+who+' '+JSON.stringify(actor.action));
    const restored=loadHousehold(copy(r)),held=getActor(restored,who).action;
    check(held?.id==='cook'&&held.phase==='using'&&held.cookStage==='preparing'&&held.prepInstanceId===table.instanceId,'prep trial restore '+who+' '+JSON.stringify(held));
-   prepTrials.push({id:who,yaw,root:copy(restored),journey:copy(queued)});
+   prepTrials.push({id:who,yaw,recipeId,root:copy(restored),journey:copy(queued)});
   }
 """
 seed_script.write_text(seed_source.replace(seed_anchor,extra+seed_anchor.replace('finalStages,dancer','finalStages,prepTrials,dancer')))
@@ -79,9 +80,10 @@ r4="""   if scope=='kitchen':
       const item=app.root.findByName('F2 purchased / '+fixture),model=__LifeSimFurnitureVisualQA()[fixture];
       const board=window.__LifeSimPrepBoardQA?.(fixture)||null;
       const bowl=window.__LifeSimPrepBowlQA?.(fixture)||null;
-      const props=['F4G chopped ingredients','F4G prep bowl','F4G cutting board','LifeSim prep bowl A1'].map(name=>!!item?.findByName(name)?.enabled);
+      const ingredients=window.__LifeSimPrepIngredientsQA?.(fixture)||null;
+      const props=['F4G chopped ingredients','F4G prep bowl','F4G cutting board','LifeSim prep bowl A1','LifeSim prep ingredients'].map(name=>!!item?.findByName(name)?.enabled);
       const knives=[];function scan(n){if(n.name==='CAS kitchen prep'&&n.enabled)knives.push(n.name);for(const child of n.children||[])scan(child);}scan(app.root);
-      return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,board,bowl,knives:knives.length,trial:window.__PrepTrial||null,live:window.__PrepLiveContact?.()||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
+      return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,board,bowl,ingredients,knives:knives.length,trial:window.__PrepTrial||null,live:window.__PrepLiveContact?.()||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
     }'''
     for case in cases:
      who=case['id'];legacy=who in ('alex','mira');label=who+'-'+str(case['yaw'])
@@ -90,6 +92,8 @@ r4="""   if scope=='kitchen':
      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
      await page.wait_for_function("(id)=>window.__LifeSimPrepBoardQA?.(id)?.ready===true",arg=fixture,timeout=30000)
      await page.wait_for_function("(id)=>window.__LifeSimPrepBowlQA?.(id)?.ready===true",arg=fixture,timeout=30000)
+     await page.wait_for_function("(id)=>window.__LifeSimPrepIngredientsQA?.(id)?.ready===true",arg=fixture,timeout=30000)
+     expected={'cook.soup':{'vegetables'},'cook.herb-soup':{'vegetables','herbs'},'cook.pancakes':{'flour','milk'}}[case['recipeId']]
      actual_vertices=await page.evaluate('''async id=>{const pc=await import('playcanvas'),node=pc.Application.getApplication().root.findByName('F2 purchased / '+id)?.findByName('Meshy furniture prep.oak');const meshes=node.findComponents('render').filter(c=>c.enabled&&c.entity.enabled).flatMap(c=>c.meshInstances);const p=[];if(meshes.length!==1)throw Error('wrong prep mesh');meshes[0].mesh.getPositions(p);return {vertices:p.length/3,top:Math.max(...p.filter((_,i)=>i%3===1))};}''',fixture)
      assert actual_vertices['vertices']==1289 and abs(actual_vertices['top']-.945)<1e-5,actual_vertices
      await page.evaluate("(id)=>__LifeSimFocusObjectQA(id,30)",fixture)
@@ -126,7 +130,12 @@ r4="""   if scope=='kitchen':
          def boxgap(p):return math.sqrt(sum(max(l-v,0,v-h)**2 for v,l,h in zip(p,b['lo'],b['hi'])))
          assert all(boxgap([p['x'],p['y'],p['z']])>=.025 for p in trial['wrists']), (who,trial,b)
          assert all(boxgap([p['x'],p['y'],p['z']])>=.005 for p in trial['bladeCorners']), (who,trial,b)
-         contacts.append(trial)
+         ing=s['ingredients'];assert ing and ing['ready'] and not ing['failed'] and not ing['fallbackVisible'] and set(ing['plan'])==expected and {v['key'] for v in ing['props']}==expected,(who,ing,expected)
+         for prop in ing['props']:
+          assert prop['vertices']>0 and all(math.isfinite(x) for x in prop['lo']+prop['hi']),prop
+          assert all(math.sqrt(sum(max(l-v,0,v-h)**2 for v,l,h in zip([point['x'],point['y'],point['z']],prop['lo'],prop['hi'])))>=.003 for point in trial['bladeCorners']),(who,prop,trial)
+          assert all(math.sqrt(sum(max(l-v,0,v-h)**2 for v,l,h in zip([point['x'],point['y'],point['z']],prop['lo'],prop['hi'])))>=.015 for point in trial['wrists']),(who,prop,trial)
+         contacts.append({**trial,'ingredients':ing})
         elif trial.get('phase') in ('turning','settling'):
          assert not contacts,('tool lost after work began',who,trial)
          assert s['knives']==0,(who,trial,s['knives'])
@@ -142,7 +151,9 @@ r4="""   if scope=='kitchen':
         still=await read()
         assert still['minutes']==held['minutes'] and still['position']==held['position'],(held,still)
         assert any(still['props']) and still['knives']==1,still
-        for snap in [held,still]:assert snap['bowl']['visible'] and not snap['bowl']['fallbackVisible'],snap
+        for snap in [held,still]:
+         assert snap['bowl']['visible'] and not snap['bowl']['fallbackVisible'],snap
+         assert {p['key'] for p in snap['ingredients']['props']}==expected and not snap['ingredients']['fallbackVisible'],snap
         for snap in [held,still]:
          live=snap['live']
          assert live and live['knifeModel']=='A1' and live['knifeVertices']==123 and live['targetId']==fixture and live['wristError']<=.025 and live['tipError']<=.025 and live['gripDistance']<=.002 and live['bladeMin']>=.94,(who,live)
@@ -165,6 +176,7 @@ r4="""   if scope=='kitchen':
          assert recovered['paused'] and (recovered['action'] or {}).get('cookStage')=='preparing' and recovered['position']==held['position'],recovered
          await page.wait_for_function("(id)=>window.__LifeSimPrepBoardQA?.(id)?.visible===true",arg=fixture,timeout=30000)
          await page.wait_for_function("(id)=>window.__LifeSimPrepBowlQA?.(id)?.visible===true",arg=fixture,timeout=30000)
+         await page.wait_for_function("(a)=>{const s=window.__LifeSimPrepIngredientsQA?.(a.id);return s?.ready&&!s.fallbackVisible&&s.props.map(p=>p.key).sort().join(',')===a.keys}",arg={'id':fixture,'keys':','.join(sorted(expected))},timeout=30000)
          identity=recovered['model']['modelId']
          await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
          await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
@@ -196,7 +208,7 @@ r4="""   if scope=='kitchen':
       for k,n in recipe['requires'].items():assert first['kitchen']['pantry'][k]-done['kitchen']['pantry'][k]==n,(first['kitchen'],done['kitchen'],recipe)
       total=lambda k:sum(x['portions'] for x in k['prepared'] if x['recipeId']=='cook.soup')
       assert total(done['kitchen'])-total(first['kitchen'])==recipe['portions'],(first['kitchen'],done['kitchen'],recipe)
-     report={'actor':who,'yaw':case['yaw'],'stages':stages,'samples':len(trace),'contactSamples':len(contacts),'entryTransitions':len(transitions),'firstContact':contacts[0]['elapsed'],'maxWristResidual':max(max(x['errors']) for x in contacts),'completion':legacy,'reloadCancel':not legacy,'stockBefore':first['kitchen'],'stockAfter':done['kitchen']}
+     report={'actor':who,'yaw':case['yaw'],'recipeId':case['recipeId'],'ingredientKeys':sorted(expected),'stages':stages,'samples':len(trace),'contactSamples':len(contacts),'entryTransitions':len(transitions),'firstContact':contacts[0]['elapsed'],'maxWristResidual':max(max(x['errors']) for x in contacts),'completion':legacy,'reloadCancel':not legacy,'stockBefore':first['kitchen'],'stockAfter':done['kitchen']}
      results.append(report)
      (out/('prep-integrated-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts,'transitions':transitions},indent=2))
      print('PREP_INTEGRATED_RESULT',json.dumps(report),flush=True)
