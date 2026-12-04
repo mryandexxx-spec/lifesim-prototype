@@ -9,6 +9,7 @@ import {hireCareer} from '../src/career-state.js';
 import {socialCommandBlockedByWork,requestCareerDeparture} from '../src/career-work.js';
 import {plannedCareerShift} from '../src/career-scheduler.js';
 import {SAVE_KEY} from '../src/simulation.js';
+import {savedResidentActor} from '../src/resident-registry.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert.equal(head,process.env.WORLD_BOUND_SHA);
 const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(seed,false);
@@ -154,6 +155,44 @@ try{
     await p.locator('#loading').waitFor({state:'hidden',timeout:110000});assert.equal((await root(p)).actionQueues.byResident.mira.length,0);
    }
    console.log('WORLD_QUEUE_LIFETIME_PASS',JSON.stringify({mode,closeReopen:true,nativePark:true,freshSeq:true,staleWrites:0,rootReset:true}));
+  }finally{await c.close();}
+ }
+ // P1-2: a native current action must survive a successful fresh touch,
+ // not just an idle queue edit. The real runtime starts the queued task.
+ for(const mode of ['v1','bound']){
+  const fixture=blank(),q=fixture.actionQueues;
+  const other=enqueueAction(q,'alex',object('shower'));assert.ok(other);assert.ok(parkQueuedHead(q,'alex',other.seq,'resource-busy',fixture.minutes));
+  assert.ok(enqueueAction(q,'mira',object('bed')));
+  const future=enqueueAction(q,'mira',object('sofa'));assert.ok(future);
+  const {c,p}=await bootFixture(mode,loadHousehold(JSON.parse(JSON.stringify(fixture))));
+  try{
+   await tap(p,'#pause-btn');
+   await p.waitForFunction(seq=>{
+    const r=JSON.parse(__LifeSimWorldReadQA.rootBytes()),a=r.people?.mira?.actor??r.otherSim;
+    return a?.action?.id==='bed'&&r.actionQueues.byResident.mira.length===1&&r.actionQueues.byResident.mira[0].seq===seq;
+   },future.seq,{timeout:20000});
+   await tap(p,'#pause-btn');
+   const before=await root(p),saved=await bytes(p),active=savedResidentActor(before,'mira').action;
+   assert.equal(before.paused,true);assert.equal(active?.id,'bed');assert.equal(active.automatic,false);
+   assert.equal(before.actionQueues.byResident.mira.length,1);assert.equal(before.actionQueues.byResident.mira[0].seq,future.seq);
+   assert.equal(before.actionQueues.blockedByResident.alex[0].seq,other.seq);
+   assert.ok(await p.locator('#queue-active button[aria-label^="Прервать текущее действие"]').isVisible());
+   assert.equal((await status(p)).selected,'alex');assert.equal((await status(p)).queue,'mira');
+   const expected=edited(before.actionQueues,'remove-pending',future.seq,before.minutes);
+   await arm(p,pendingRemove,mode==='v1'?key:bound,'none');await tap(p,pendingRemove);assert.equal(await finish(p),1);
+   const after=await root(p),values=await bytes(p);
+   assert.deepEqual(after,{...before,actionQueues:expected});
+   assert.deepEqual(savedResidentActor(after,'mira').action,active);
+   assert.deepEqual(after.actionQueues.blockedByResident.alex,before.actionQueues.blockedByResident.alex);
+   assert.deepEqual(durable(mode,values),expected);
+   const persisted=mode==='v1'?JSON.parse(values[0]):openIndependentStorageSession(makeStorage(...values),key,bound).root;
+   assert.deepEqual(savedResidentActor(persisted,'mira').action,active);
+   if(mode==='bound')assert.equal(values[0],saved[0]);
+   assert.equal((await status(p)).selected,'alex');assert.equal((await status(p)).queue,'mira');
+   assert.match(await p.locator('#queue-feedback').innerText(),/Мира: убрано будущее действие/);
+   assert.equal(await p.evaluate(()=>document.activeElement?.id),'queue-mira');
+   assert.ok(await p.locator('#queue-active button[aria-label^="Прервать текущее действие"]').isVisible());
+   console.log('WORLD_QUEUE_ACTIVE_FOCUS_PASS',JSON.stringify({mode,peer:'mira',controlled:'alex',active:active.id,activeUnchanged:true,otherOwnerUnchanged:true,durable:true,writes:1,focus:'queue-mira',feedback:true}));
   }finally{await c.close();}
  }
  assert.deepEqual(errors,[]);console.log('WORLD_QUEUE_COMMAND_COMPLETE',JSON.stringify({head,webkit:browser.version(),errors}));

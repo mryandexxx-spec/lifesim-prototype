@@ -13,7 +13,9 @@ import {openIndependentStorageSession} from '../src/independent-migration-stage.
 import {hireCareer} from '../src/career-state.js';
 import {socialCommandBlockedByWork,requestCareerDeparture} from '../src/career-work.js';
 import {plannedCareerShift} from '../src/career-scheduler.js';
-import {dispatchAddressedSocial} from '../src/resident-social-runtime.js';
+import {dispatchAddressedSocial,queueAddressedSocial} from '../src/resident-social-runtime.js';
+import {setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
+import {isWalkable,isClearLine} from '../src/navigation.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 const copy=x=>JSON.parse(JSON.stringify(x)),ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const object=actionId=>({type:'object',actionId,targetInstanceId:'home-'+actionId+'-1'});
@@ -160,4 +162,24 @@ test('native addressed dispatch parks missing gift and invalidates an actual ren
  const retried=retryBlockedAction(q,'mira',task.seq,root.minutes);assert.ok(retried);assert.notEqual(retried.seq,task.seq);assert.equal(gate.take(retry).ok,false);
  const old=gate.issue('remove-pending',pendingActions(q,'mira')[0]);assert.ok(old);
  dispatchAddressedSocial(root);assert.equal(blockedActions(q,'mira')[0].seq,retried.seq);assert.equal(gate.take(old).ok,false);
+});
+
+test('successful native addressed talk consumes its actual row and retires the issued owner token',()=>{
+ const source=native();setHouseholdAutonomy(source,false);
+ const {session}=storage(source),root=session.root;
+ assert.ok(setIndependentHouseholdControls(root,{paused:false,autonomy:false}));
+ const alex=activeResidentActor(root,'alex'),mira=activeResidentActor(root,'mira');
+ // Deterministic unobstructed conversation fixture, using native navigation.
+ const peer=Array.from({length:16},(_,i)=>({x:alex.position.x+Math.cos(i*Math.PI/8)*1.1,z:alex.position.z+Math.sin(i*Math.PI/8)*1.1}))
+  .find(p=>isWalkable(p.x,p.z,root.world)&&isClearLine(p,alex.position,root.world));
+ assert.ok(peer,'walkable conversation approach');mira.position=peer;
+ const q=root.actionQueues,task=queueAddressedSocial(root,'mira','alex','talk');assert.ok(task);
+ const gate=createQueueEditGate(()=>({root,residentId:'mira',actor:mira,ready:true}));
+ const token=gate.issue('remove-pending',pendingActions(q,'mira')[0]);assert.ok(token);
+ const before=queueMutationRevision(q,'mira'),other=queueMutationRevision(q,'alex');
+ assert.equal(dispatchAddressedSocial(root),true);
+ assert.equal(root.additionalSocial.seq,task.seq);assert.equal(root.additionalSocial.initiator,'mira');assert.equal(root.additionalSocial.partner,'alex');
+ assert.equal(queueMutationRevision(q,'mira'),before+1);assert.equal(queueMutationRevision(q,'alex'),other);
+ assert.equal(pendingActions(q,'mira').length,0);assert.equal(gate.take(token).ok,false);
+ assert.equal(root.additionalSocial.seq,task.seq,'stale token cannot acknowledge or interrupt the active conversation');
 });
