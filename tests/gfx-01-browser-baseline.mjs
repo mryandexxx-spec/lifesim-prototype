@@ -211,6 +211,8 @@ try{
       assert.deepEqual((await liveInventory(page)).cameras,indoor.inventory.cameras,'reset through visible menu restores ordinary home camera');
       await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor();
       const before=await page.evaluate(()=>__CASStudioQA.state().world.root);
+      const saved=()=>page.evaluate(key=>Object.fromEntries(Object.keys(localStorage).filter(k=>k===key||k.startsWith(key+'.')).sort().map(k=>[k,localStorage.getItem(k)])),seed.key);
+      const savedBefore=await saved();
       await tap('cas-new');
       await page.waitForFunction(()=>{const s=__CASStudioQA.state(),p=s.preview;
         return s.lease?.phase==='ready'&&p?.ready&&p.lastRender?.recipeKey&&p.rows.length===1&&p.rows[0].bones===104&&p.rows[0].visible&&!p.rows[0].fallback&&!p.error;
@@ -224,9 +226,21 @@ try{
       const p=await page.evaluate(()=>__CASStudioQA.state().preview);
       assert.ok(p.ready&&p.rows[0].bones===104&&!p.rows[0].fallback);
       studio.preview={bones:p.rows[0].bones,ready:p.ready,recipeKey:p.lastRender.recipeKey};
-      await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+      writeReport();
+      // Playwright dismisses native confirms by default. Accept only the actual
+      // creation-cancel prompt, and require it to have occurred exactly once.
+      let confirmation=null;
+      const onCancel=async d=>{confirmation={type:d.type(),message:d.message()};
+        if(d.type()==='confirm'&&d.message()==='Отменить создание персонажа? Черновик не сохранится.')await d.accept();
+        else await d.dismiss();};
+      page.once('dialog',onCancel);
+      try{await tap('studio-native-close');
+        assert.deepEqual(confirmation,{type:'confirm',message:'Отменить создание персонажа? Черновик не сохранится.'});
+        await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
+      }finally{page.off('dialog',onCancel);}
       const after=await page.evaluate(()=>__CASStudioQA.state());
       assert.equal(after.world.root,before,'draft preview must not mutate authoritative world');
+      assert.deepEqual(await saved(),savedBefore,'cancel must preserve exact saved bytes');
       assert.ok(after.last?.exactRoots&&after.last?.exactLayers&&after.last?.sameCanvas&&after.last?.previewRows===0);
       await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();
       const resume=await snapshot(page,prefix+'-after-cas',{mode:'ordinary restored world after native studio cancellation'},seed);
