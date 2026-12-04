@@ -7,7 +7,9 @@ import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions} from './resident-activity-runtime.js';
-import {newActionQueues,restoreActionQueues} from './action-queue.js';
+import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions} from './action-queue.js';
+import {activeResidentActor} from './resident-registry.js';
+import {socialCommandBlockedByWork} from './career-work.js';
 import {restoreIndependentOrdinarySocial,restoreIndependentSavedSocial} from './resident-social-runtime.js';
 import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
 import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
@@ -990,6 +992,35 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     if(!saved.ok)return failed(saved);
     if(!accept(saved.bytes))return readbackFailure();
     root=saved.root;return saved;
+   },
+   // COMMAND: exactly three existing queue operations, not a generic root edit.
+   editQueue(expectedRoot,command){
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    if(!activeResidentActor(root,command?.residentId))return fail('foreign-queue-owner');
+    if(command.type==='retry-blocked'){
+     const row=blockedActions(root.actionQueues,command.residentId).find(x=>x.seq===command.seq);
+     if(row&&socialCommandBlockedByWork(root,command.residentId,row))return fail('work-blocked');
+    }
+    applicationWriting=true;
+    try{
+     const edited=prepareQueueEdit(root.actionQueues,command,root.minutes);
+     if(!edited.ok)return edited;
+     const layout=snapshotIndependentHousehold(root);
+     layout.shared.actionQueues=copy(edited.queues);
+     const candidate=restoreNativeCheckpoint(layout);
+     nativeEqual(candidate.actionQueues,edited.queues,'queue-edit');
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     root.actionQueues=edited.queues;
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return {...saved,task:edited.task};
+    }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-queue-edit-unqualified');}
+    finally{applicationWriting=false;}
    },
    // Editors already return a detached whole-root preview. Accept only the
    // exact world/wallet/ledger edit; do not make a shallow clone a branded

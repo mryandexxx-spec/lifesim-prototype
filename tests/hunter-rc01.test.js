@@ -138,6 +138,23 @@ test('RC01 reentrant bound writer is refused during commit',()=>{
  st.arm('none',()=>{assert.equal(s.write().ok,false);assert.equal(s.submitCareerApplication(root,'mira','editorial',[]).ok,false);});
  ok(s.submitCareerApplication(root,'alex','editorial',[]));assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident.mira,null);
 });
+test('RC01 and native queue edits exclude reentrant commands in both directions',()=>{
+ for(const careerFirst of [true,false]){
+  const {s,st}=bound(2),root=s.root,peer=savedResidentActor(root,'mira');
+  const row=enqueueAction(root.actionQueues,'mira',{type:'move',x:peer.position.x,z:peer.position.z});
+  assert.ok(row);
+  const command={type:'remove-pending',residentId:'mira',seq:row.seq};
+  let nested;
+  st.arm('none',()=>{nested=careerFirst?s.editQueue(root,command):s.submitCareerApplication(root,'alex','editorial',[]);assert.equal(nested.ok,false);});
+  ok(careerFirst?s.submitCareerApplication(root,'alex','editorial',[]):s.editQueue(root,command));
+  assert.equal(st.writes(),1);assert.equal(nested.ok,false);
+  assert.equal(!!root.recruitmentSystem.byResident.alex,careerFirst);
+  st.arm('none');
+  ok(careerFirst?s.editQueue(root,command):s.submitCareerApplication(root,'alex','editorial',[]));
+  assert.equal(st.writes(),1);
+  assert.equal(root.recruitmentSystem.byResident.alex.careerId,'editorial');
+ }
+});
 test('RC01 after-write identity change fences instead of retrying',()=>{
  const {s,st}=bound(2),root=s.root;
  st.arm('none',()=>{root.recruitmentSystem.byResident={...root.recruitmentSystem.byResident};});

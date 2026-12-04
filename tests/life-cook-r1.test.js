@@ -232,9 +232,14 @@ test('COOK-R1: Safari source, stable IDs and no duplicate finance plumbing',()=>
   for(const id of Object.keys(KITCHEN_RECIPES))
     assert.match(html,new RegExp('value="'+id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'"'));
   assert.match(html,/id="cook-recipe-quote"/);
+  // Check effective module URLs, not a historical release suffix.
+  const importMap=JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
   for(const path of ['kitchen.js','kitchen-market.js','household.js',
-    'hobby-reading.js','simulation.js'])
-    assert.match(html,new RegExp('"\\./src/'+path.replace('.','\\.')+'\\?v=[^"\\n]*-cook-r1'));
+    'hobby-reading.js','simulation.js']){
+    const url=new URL(importMap['./src/'+path],'https://test.invalid/');
+    assert.equal(url.pathname,'/src/'+path);
+    assert.ok(url.searchParams.get('v'),'versioned '+path);
+  }
   assert.match(html,/styles[.]css[?]v=[^"\n]*-cook-r1/);
   assert.match(html,/src[/]game[.]js[?]v=[^"\n]*-cook-r1/);
   assert.match(ui,/KITCHEN_QUALITIES\[meal.quality\]/);
