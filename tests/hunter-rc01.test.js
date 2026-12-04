@@ -84,6 +84,11 @@ for(const count of [2,4])for(const fault of ['none','quota','noop','after-throw'
   assert.deepEqual(snapshotIndependentHousehold(root),snapshotIndependentHousehold(expected));
   assert.equal(JSON.parse(st.map.get('bound')).checkpoint,ok(prepareIndependentCheckpointWrite(expected)).bytes);
   st.arm('none');assert.equal(s.submitCareerApplication(root,owner,'editorial',known).ok,false);assert.equal(st.writes(),0);
+  st.arm('none');ok(s.write());assert.deepEqual(snapshotIndependentHousehold(root),snapshotIndependentHousehold(expected));
+  // The native writer may canonicalize property order once, but it never
+  // needs to write identical bytes. A new real notice must be saved once.
+  const settled=st.map.get('bound');st.arm('none');ok(s.write());assert.equal(st.writes(),0);assert.equal(st.map.get('bound'),settled);
+  assert.ok(appendNotification(root,'New notice after successful submission'));
   st.arm('none');ok(s.write());assert.equal(st.writes(),1);
  }else{
   assert.equal(result.ok,false);assert.equal(result.reason,fault==='quota'?'quota':'uncertain-write');
