@@ -253,3 +253,78 @@ test('D2b missing pool and fixture commands are pruned on reload; D2a queue gain
   removed.world.outdoors.pools=[];
   assert.equal(loadHousehold(removed).actionQueues.byResident.alex.length,0);
 });
+
+import {playerPoolStopAllowed,applyPlayerPoolStop,prepareV1PlayerPoolStop,commitV1PlayerPoolStop} from '../src/resident-activity-runtime.js';
+import {writeV1Save} from '../src/qsk-09-save-safety.js';
+
+test('WORLD STOP-POOL A: genuine dry and wet player exits are detached, exact native owner edits',()=>{
+ for(const id of ['alex','mira'])for(const stage of ['approaching','waiting','swimming']){
+  const root=home(),actor=id==='alex'?root:root.otherSim;
+  if(stage==='approaching')assert.ok(beginPoolSwim(root,id,{poolId:'pool-1',actionId:'swim'}));
+  else{begin(root,id);if(stage==='swimming')reach(root,id);}
+  const action=actor.action,old=copy(root),expected=copy(root);
+  assert.equal(action.stage,stage);
+  assert.equal(playerPoolStopAllowed(root,id,action),true);
+  assert.equal(playerPoolStopAllowed(root,id==='alex'?'mira':'alex',action),false);
+  assert.equal(playerPoolStopAllowed(root,id,{...action}),false);
+  assert.equal(playerPoolStopAllowed(root,'resident_999',action),false);
+  assert.equal(requestPoolExit(expected,id,'cancelled'),true);
+  const proposed=prepareV1PlayerPoolStop(root,id,action);
+  assert.equal(proposed.ok,true,proposed.reason);
+  assert.deepEqual(proposed.next,expected);assert.deepEqual(copy(root),old);
+  assert.equal(applyPlayerPoolStop(root,id,action),true);
+  assert.deepEqual(copy(root),expected);
+  assert.equal(applyPlayerPoolStop(root,id,action),false);
+  if(stage==='swimming'){
+   assert.equal(actor.action.stage,'exiting');assert.equal(actor.action.exitRequested,'cancelled');
+   assert.equal(actor.action.waterCell,action.waterCell);
+   const reloaded=loadHousehold(copy(root)),reloadedActor=id==='alex'?reloaded:reloaded.otherSim;
+   assert.equal(reloadedActor.action.stage,'exiting');
+   assert.equal(reloadedActor.action.exitRequested,'cancelled');
+   const fun=reloadedActor.needs.fun;finish(reloaded,id);
+   assert.ok(isWalkable(reloadedActor.position.x,reloadedActor.position.z,reloaded.world));
+   assert.ok(reloadedActor.needs.fun<=fun);
+  }else assert.equal(actor.action,null);
+ }
+});
+test('WORLD STOP-POOL A: confirmed V1 write precedes adoption; quota and stale identity cannot mutate the live root',()=>{
+ for(const fault of ['none','quota','after-throw','adopt']){
+  const root=home();begin(root);reach(root);
+  const action=root.action,old=copy(root),candidate=prepareV1PlayerPoolStop(root,'alex',action);
+  assert.equal(candidate.ok,true,candidate.reason);
+  let bytes=JSON.stringify(root),writes=0,fences=0;
+  const adapter={getItem:()=>bytes,setItem(k,v){
+   writes++;if(fault==='quota')throw Object.assign(Error('quota'),{name:'QuotaExceededError'});
+   bytes=v;if(fault==='after-throw')throw Error('after write');
+  }};
+  const commit=next=>{
+   const saved=writeV1Save(adapter,'source',next);
+   if(saved.ok&&fault==='adopt')root.action={...action};
+   return saved;
+  };
+  assert.equal(commitV1PlayerPoolStop(root,'mira',action,commit,()=>fences++).ok,false);
+  assert.equal(writes,0);assert.deepEqual(copy(root),old);
+  const result=commitV1PlayerPoolStop(root,'alex',action,commit,()=>fences++);
+  assert.equal(writes,1);
+  if(fault==='quota'){
+   assert.equal(result.reason,'quota');assert.deepEqual(JSON.parse(bytes),old);assert.deepEqual(copy(root),old);
+  }else{
+   assert.deepEqual(JSON.parse(bytes),candidate.next);
+   if(fault==='none'){assert.equal(result.ok,true);assert.deepEqual(copy(root),candidate.next);}
+   else{assert.equal(result.reason,'uncertain-write');assert.deepEqual(copy(root),old);}
+   const reopened=loadHousehold(JSON.parse(bytes));
+   assert.equal(reopened.action.stage,'exiting');assert.equal(reopened.action.exitRequested,'cancelled');
+  }
+  assert.equal(fences,fault==='adopt'?1:0);
+ }
+});
+test('WORLD STOP-POOL A: natural safe exit is not restarted by a player cancellation',()=>{
+ const root=home();begin(root);reach(root);tickHousehold(root,SWIM_MINUTES);
+ const a=root.action;assert.equal(a.stage,'exiting');assert.equal(a.exitRequested,null);
+ const expected=copy(root);expected.action.exitRequested='cancelled';
+ const p=prepareV1PlayerPoolStop(root,'alex',a);
+ assert.equal(p.ok,true,p.reason);assert.deepEqual(p.next,expected);
+ assert.equal(applyPlayerPoolStop(root,'alex',a),true);
+ assert.deepEqual(copy(root),expected);
+ assert.equal(applyPlayerPoolStop(root,'alex',a),false);
+});
