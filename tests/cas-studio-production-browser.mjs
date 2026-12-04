@@ -12,7 +12,10 @@ const results=[];
 try{
  for(const mode of ['activation','legacy-quota']){
   const ctx=await browser.newContext({viewport:mode==='activation'?{width:390,height:844}:{width:320,height:568},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
-  const errors=[],http=[],page=await ctx.newPage();
+  const errors=[],http=[],engineRequests=[],page=await ctx.newPage();
+  const engineURL='./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';
+  const expectedEngine=new URL(engineURL,url).href;
+  page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/vendor/playcanvas.mjs'))engineRequests.push(r.url())});
   page.on('pageerror',e=>errors.push(String(e)));page.on('response',r=>{if(r.status()>=400)http.push(r.url())});
   page.on('dialog',d=>void d.accept());
   await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
@@ -22,6 +25,7 @@ try{
    await route.fulfill({response,body:source.replace(anchor,"if(window.__ordinaryCleanupFault){window.__ordinaryCleanupThrows++;throw Error('QA native cleanup rejection')}"+anchor)});
   });
   await ctx.addInitScript(({key,bound,raw,tour,mode})=>{
+   performance.setResourceTimingBufferSize(2048);
    if(!localStorage.getItem(key))localStorage.setItem(key,raw);
    localStorage.setItem(tour,'done');
    window.__ordinaryQuotaAttempts=0;window.__ordinaryV1Quota=false;window.__ordinaryV1AfterWrite=false;window.__ordinaryV1Writes=0;window.__ordinaryV1Attempts=0;window.__ordinaryCleanupFault=false;window.__ordinaryCleanupThrows=0;
@@ -39,14 +43,23 @@ try{
    };
   },{key,bound,raw,tour:seed.tour,mode});
   const tap=id=>page.locator('#'+id).tap();
+  let boots=0;
   const boot=async()=>{
    await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
    const receipt=await page.evaluate(async()=>{
     const bare=await import('playcanvas'),direct=await import('./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b');
-    return {sameModule:bare===direct,app:!!bare.Application.getApplication(),urls:performance.getEntriesByType('resource').map(e=>e.name).filter(u=>new URL(u).pathname.endsWith('/vendor/playcanvas.mjs'))};
+    const map=JSON.parse(document.querySelector('script[type="importmap"]').textContent);
+    return {sameModule:bare===direct,app:!!bare.Application.getApplication(),alias:new URL(map.imports.playcanvas,document.baseURI).href,urls:performance.getEntriesByType('resource').map(e=>e.name).filter(u=>new URL(u).pathname.endsWith('/vendor/playcanvas.mjs'))};
    });
    assert.equal(receipt.sameModule,true);assert.equal(receipt.app,true);
-   assert.ok(receipt.urls.length&&receipt.urls.every(u=>new URL(u).search==='?v=2.24.1-skin-93350c8b'),JSON.stringify(receipt));
+   assert.equal(receipt.alias,expectedEngine);
+   // WebKit can omit ResourceTiming entries on a warm reload. Require a
+   // positive request/timing witness on the cold boot, reject every observed
+   // unexpected engine URL throughout this context, and retain exact live
+   // module identity + application ownership on every boot.
+   const observed=[...engineRequests,...receipt.urls];
+   assert.ok(observed.length>0&&observed.every(u=>u===expectedEngine),JSON.stringify({receipt,engineRequests}));
+   console.log('STUDIO_PRODUCTION_ENGINE_BOOT_PASS',engine,JSON.stringify({mode,boot:++boots,alias:receipt.alias,sameModule:receipt.sameModule,app:receipt.app,timingEntries:receipt.urls.length,requestWitnesses:engineRequests.length}));
   };
   const bytes=()=>page.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
   const read=async()=>{const [source,outer]=await bytes();if(outer===null)return JSON.parse(source);
@@ -167,6 +180,7 @@ try{
     assert.equal((await bytes())[1],null);
     console.log('STUDIO_R2_01_02_LEGACY_FAULT_PASS',engine,JSON.stringify({quotaRejected:true,terminalCleanup:true,recoverySaveFailed:true,noExtraWrites:true,uncertainRecovered:1,noUnconfirmedPortrait:true}));
    }
+   assert.ok(engineRequests.every(u=>u===expectedEngine),JSON.stringify(engineRequests));
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
   }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}
  }
