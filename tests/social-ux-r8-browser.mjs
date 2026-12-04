@@ -70,7 +70,8 @@ try{
    const before=await state(page);await page.getByRole('button',{name:'К персонажу',exact:true}).tap();await page.waitForTimeout(1500);
    await page.locator('.sx-controls:not([hidden])').waitFor({state:'visible',timeout:60000});
    await page.screenshot({path:out+'/four-resident-scene.png'});
-   await page.getByRole('button',{name:'Поговорить',exact:true}).tap();
+   const lockedTalk=page.getByRole('button',{name:'Поговорить',exact:true});assert.equal(await lockedTalk.isEnabled(),false);
+   const lockedRect=await lockedTalk.boundingBox();await page.touchscreen.tap(lockedRect.x+lockedRect.width/2,lockedRect.y+22);
    assert.equal((await state(page)).actionQueues.byResident[ids[0]].length,0,'native addressed quick talk retains pause restriction');
    await page.getByRole('button',{name:'Беседа',exact:true}).tap();await page.getByRole('button',{name:'На каждый день',exact:true}).tap();await page.locator('.sx-controls .sx-action').first().tap();await page.getByRole('button',{name:'В очередь',exact:true}).tap();
    const queued=await state(page);assert.equal(queued.actionQueues.byResident[ids[0]].at(-1).targetId,ids[1]);assert.equal(queued.socialGraph.nextSeq,before.socialGraph.nextSeq);
