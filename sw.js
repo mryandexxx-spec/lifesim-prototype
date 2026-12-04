@@ -20,7 +20,14 @@ const MODEL_FILES=new Set([
   'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb',
   'assets/props/chef-knife-a2-b7ca78a3.glb',
   'assets/props/cutting-board-a2-528c764a.glb',
-  'assets/props/prep-bowl-a1-0062fdf0.glb'
+  'assets/props/prep-bowl-a1-0062fdf0.glb',
+  'assets/props/prep-vegetables-00d650fe.glb',
+  'assets/props/prep-grain-flour-ad45a511.glb',
+  'assets/props/prep-grain-rice-93bd1826.glb',
+  'assets/props/prep-grain-spaghetti-045bfb28.glb',
+  'assets/props/prep-milk-354f087d.glb',
+  'assets/props/prep-cream-be1d6ae4.glb',
+  'assets/props/prep-herbs-096892e9.glb'
 ]);
 self.addEventListener('install',event=>{
   event.waitUntil(self.skipWaiting());
