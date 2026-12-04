@@ -34,9 +34,27 @@ async function tap(p,selector){const l=p.locator(selector).first();await l.waitF
 async function arm(p,selector,target,fault){
  await p.evaluate(({selector,target,fault})=>{
   const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);
-   const set=Storage.prototype.setItem;let writes=0;
-   Storage.prototype.setItem=function(k,v){if(k!==target)return set.call(this,k,v);writes++;if(fault==='quota')throw new DOMException('test quota','QuotaExceededError');set.call(this,k,v);if(fault==='after-throw')throw Error('test post-write wrapper');};
-   window.__queueEnd=()=>{Storage.prototype.setItem=set;delete window.__queueEnd;return writes;};
+   const set=Storage.prototype.setItem;let writes=0;const stacks=[];
+   Storage.prototype.setItem=function(k,v){
+    if(k!==target)return set.call(this,k,v);
+    writes++;stacks.push(new Error('storage write caller').stack);
+    if(fault==='quota')throw new DOMException('test quota','QuotaExceededError');
+    set.call(this,k,v);if(fault==='after-throw')throw Error('test post-write wrapper');
+   };
+   // Stop measuring at the end of the synchronous click dispatch. Playwright
+   // tap may finish later than the handler; ordinary 8s autosave is independent.
+   // Do not disable autosave or exclude any writer inside the actual command.
+   let restored=false;
+   const restore=()=>{if(!restored){restored=true;Storage.prototype.setItem=set;}};
+   const end=()=>{window.removeEventListener('click',end);restore();};
+   window.addEventListener('click',end,{once:true});
+   // Fallback if another listener stops propagation; runs before later tap completion.
+   setTimeout(end,0);
+   window.__queueEnd=()=>{
+    delete window.__queueEnd;
+    if(writes!==1)throw Error('WORLD_POOL_STOP_WRITE_TRACE '+JSON.stringify({writes,stacks}));
+    return writes;
+   };
   };document.addEventListener('click',listener,true);
  },{selector,target,fault});
 }
