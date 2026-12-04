@@ -223,7 +223,7 @@ import {SHOWER_LAYOUT,createShowerTransition,advanceShowerTransition} from './sh
 import {TOILET_LAYOUT,createToiletTransition,advanceToiletTransition} from './toilet-interaction.js';
 import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
-import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls} from './resident-activity-runtime.js';
+import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls,ordinaryPersonalStopKind,createOrdinaryStopGate,commitV1OrdinaryPersonalStop} from './resident-activity-runtime.js';
 import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
 import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
@@ -553,8 +553,8 @@ const ownerReader=createLiveOwnerReader(()=>({
  ready:!ownerReadControl&&legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease,
  hudId:hudResidentId,queueActorId:queueVisible?queueInspectResident:null
 }));
-function retireOwnerReadForReload(){restoreReloadPending=true;queueGate.clear();ownerReader.revoke();}
-function markOwnerStorageLocked(){saveStorageLocked=true;queueGate.clear();ownerReader.revoke();}
+function retireOwnerReadForReload(){restoreReloadPending=true;queueGate.clear();clearStopGates();ownerReader.revoke();}
+function markOwnerStorageLocked(){saveStorageLocked=true;queueGate.clear();clearStopGates();ownerReader.revoke();}
 function fenceUncertainV1Write(){
  if(v1WriteUncertain)return;
  v1WriteUncertain=true;markOwnerStorageLocked();showSaveUncertainty();
@@ -576,8 +576,8 @@ function showSaveUncertainty(){
  const modal=$('cas-create-dialog');
  if(modal?.open){const copy=warning.cloneNode(true);copy.removeAttribute('id');copy.classList.add('save-uncertainty-inline');modal.querySelector('.cas-shell')?.prepend(copy);}
 }
-function replaceOwnerReadRoot(next){queueGate.clear();ownerReader.revoke();game=next;ownerReader.adopt();}
-function replaceOwnerReadLibrary(next){queueGate.clear();ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
+function replaceOwnerReadRoot(next){queueGate.clear();clearStopGates();ownerReader.revoke();game=next;ownerReader.adopt();}
+function replaceOwnerReadLibrary(next){queueGate.clear();clearStopGates();ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
 if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  status:()=>({requests:ownerReadRequestCount,last:ownerReadLast,ready:bootReadyToSave,
   locked:saveStorageLocked,lease:saveWriteLease,v1WriteUncertain,boundWriteUncertain,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
@@ -597,6 +597,20 @@ const queueGate=createQueueEditGate(()=>{
   currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId&&
   (!mobR4QA||independentStorageSession?.root===game&&!independentStorageSession.locked)};
 });
+// Two existing presentation surfaces share the same operation, not a new
+// independent owner or save writer. Retire each handle set on its own redraw.
+function stopContext(surface){
+ const residentId=surface==='queue'?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):activeHudResident();
+ const actor=activeResidentActor(game,residentId);
+ const visible=surface==='queue'?queueVisible:casDetailsOpenId===residentId&&!casDetails.hidden;
+ return {root:game,residentId,actor,surface,ready:!!actor&&visible&&canWriteGameSave()&&
+  !dialogueNeedsDecision(game)&&legacyOwnerTopology.ok&&
+  currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId&&
+  (!mobR4QA||independentStorageSession?.root===game&&!independentStorageSession.locked)};
+}
+const queueStopGate=createOrdinaryStopGate(()=>stopContext('queue'));
+const profileStopGate=createOrdinaryStopGate(()=>stopContext('profile'));
+function clearStopGates(){queueStopGate.clear();profileStopGate.clear();}
 function lockIndependentStorage(){
   markOwnerStorageLocked();independentStorageSession?.lock();
   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
@@ -1327,6 +1341,7 @@ function updateReadingContentChoice(){
 }
 updateReadingContentChoice();
 function closeMindPanel() {
+  profileStopGate.clear();
   $('mind-panel').hidden = true;
   casDetailsOpenId=null;
   const extra=$('cas-resident-details');if(extra)extra.hidden=true;
@@ -2305,6 +2320,39 @@ function executeOwnerQueueEdit(token){
  if(added.length)toast('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
  return result;
 }
+function executeOrdinaryStop(gate,token,surface){
+ const refresh=()=>{renderQueuePanel(true);if(surface==='profile')renderCasDetails(true);};
+ const reject=reason=>{
+  if(reason!=='uncertain-write')toast(reason==='quota'?'Недостаточно места для сохранения':
+    reason==='stale-or-unsupported-stop'?'Действие изменилось. Выбери его ещё раз.':'Не удалось подтвердить отмену',{record:false});
+  refresh();return false;
+ };
+ // Share the existing exclusive owner-command writer with queue edits.
+ if(careerApplicationWriting||queueEditWriting)return false;
+ const intent=gate.take(token);if(!intent.ok)return reject(intent.reason);
+ const {residentId:id,action}=intent;
+ let result;queueEditWriting=true;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.stopOrdinaryPersonalAction(game,id,action);
+   if(!result.ok)verifyIndependentStorage();
+  }else{
+   result=commitV1OrdinaryPersonalStop(game,id,action,next=>writeGameCandidate(next,queueEditWriteToken),fenceUncertainV1Write);
+  }
+ }catch{result={ok:false,reason:'unavailable'};}
+ finally{queueEditWriting=false;}
+ if(!result.ok)return reject(result.reason);
+ saveFailureNotified=false;
+ const nextKeys=new Set(biographyFactKeys(game));
+ savedBiographyKeys=nextKeys;
+ refresh();
+ toast('Текущее действие остановлено по твоей команде',{record:false});
+ if(surface==='queue'){
+  $('queue-feedback').textContent=residentDisplayName(game,id)+': текущее действие остановлено';
+  $('queue-'+id)?.focus({preventScroll:true});
+ }else $('cas-details-close')?.focus({preventScroll:true});
+ return true;
+}
 function renderQueuePanel(force=true,ownerReadRequested=false){
   renderPlanPeek();
   const residentId=queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game));
@@ -2335,6 +2383,7 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     renderPersonalTaskCards($('queue-recurring-cards'),residentId);
   }
   if(!force&&!ownerReadRequested&&key===queueDisplayKey)return;
+  queueStopGate.clear();
   queueGate.clear();
   queueDisplayKey=key;
   $('queue-panel').hidden=!queueVisible;
@@ -2406,7 +2455,20 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     const stop=document.createElement('button');stop.type='button';
     stop.textContent='Прервать текущее действие';
     stop.setAttribute('aria-label','Прервать текущее действие: '+active);
+    const renderedRoot=game,renderedAction=actor.action,renderedSocial=socialInvolved?social:null;
+    const ordinary=!renderedSocial&&ordinaryPersonalStopKind(renderedAction);
+    const stopToken=ordinary?queueStopGate.issue():null;
     stop.addEventListener('click',()=>{
+      // A detached old special-action callback must never fall through and
+      // cancel a newly running ordinary action or a different resident.
+      const current=stopContext('queue');
+      if(!stop.isConnected||!current.ready||current.root!==renderedRoot||current.actor!==actor||
+         current.residentId!==residentId||actor.action!==renderedAction||
+         (renderedSocial&&renderedSocial!==game.additionalSocial&&renderedSocial!==game.socialAction))return;
+      if(ordinary){
+        if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active)))return;
+        executeOrdinaryStop(queueStopGate,stopToken,'queue');return;
+      }
       const addressed=game.additionalSocial;
       const social=addressed&&[addressed.initiator,addressed.partner].includes(residentId)?addressed:game.socialAction;
       const shared=Boolean(social&&(social.initiator===residentId||social.partner===residentId));
@@ -3105,7 +3167,7 @@ function renderCasDetails(force=false){
  const id=activeHudResident(),row=residentRoster(game,id).find(x=>x.id===id);
  casDetails.hidden=!row||!independentRuntime()&&row.legacy||casDetailsOpenId!==id;
  if(independentRuntime()||!row?.legacy)$('mind-toggle').setAttribute('aria-expanded',String(!casDetails.hidden));
- if(casDetails.hidden){lastCasDetailsKey='';return;}
+ if(casDetails.hidden){profileStopGate.clear();lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
  const reason=currentAutonomyReason(game,id,getActor(game,id));
  extraLearnedReason.hidden=!reason;
@@ -3125,6 +3187,7 @@ function renderCasDetails(force=false){
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
     document.activeElement?.tagName==='SELECT')return;
+ profileStopGate.clear();
  lastCasDetailsKey=key;
  const heading=document.createElement('div');heading.className='cas-detail-heading';
  const name=document.createElement('strong');name.textContent=row.name;
@@ -3186,8 +3249,14 @@ function renderCasDetails(force=false){
    add('Прервать общение',()=>{if(window.confirm('Прервать общение?')&&cancelAddressedSocial(game,id)){save(true);renderCasDetails(true);}});
  }
  if(activeExtra&&!row.away){
-   add('Прервать',()=>{
+   const renderedRoot=game,ordinary=ordinaryPersonalStopKind(activeExtra);
+   const stopToken=ordinary?profileStopGate.issue():null;
+   const stop=add('Прервать',()=>{
+     const current=stopContext('profile');
+     if(!stop.isConnected||!current.ready||current.root!==renderedRoot||current.residentId!==id||
+        current.actor!==currentActor||currentActor.action!==activeExtra)return;
      if(!window.confirm(interruptionQuestion(row.name,extraLabel)))return;
+     if(ordinary){executeOrdinaryStop(profileStopGate,stopToken,'profile');return;}
      if(cancelAdditionalResidentAction(game,id)){
        save(true);renderCasDetails(true);
        toast(row.name+': действие прервано по твоей команде');
@@ -3491,7 +3560,7 @@ $('reset-btn').addEventListener('click', () => {
   const previous=game,previousHud=hudResidentId,enabled=game.autonomy.enabled;
   const fresh=newHousehold();
   setHouseholdAutonomy(fresh,enabled);
-  queueGate.clear();ownerReader.revoke();game=fresh;hudResidentId='alex';
+  queueGate.clear();clearStopGates();ownerReader.revoke();game=fresh;hudResidentId='alex';
   enableArtMarketPilot(game);
   if(!save(true)){
     game=previous;hudResidentId=previousHud;ownerReader.adopt();

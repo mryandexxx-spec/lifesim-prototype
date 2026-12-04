@@ -337,3 +337,26 @@ test('RC01 rollover reuses numeric notice ID, not row identity; native journal c
  const code=phone.slice(phone.indexOf('function renderNotifications('),phone.indexOf('function renderNotifications(')+3500);
  for(const check of ['getRoot()===root','root.notificationHistory===history','entry.id===id','history.entries.includes(entry)','if(current(read,entry,entryId))mark(entryId)'])assert.ok(code.includes(check),check);
 });
+
+// Combined WORLD STOP / queue / career authority: no nested owner writer can
+// change the confirmed candidate while another synchronous commit is pending.
+import {dispatchAdditionalResidentQueues,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
+test('RC01 and WORLD ordinary stop/queue writers exclude nested owner commands',()=>{
+ for(const [first,second] of [['career','stop'],['stop','career'],['queue','stop'],['stop','queue']]){
+  const {s,st}=bound(2),r=s.root;
+  assert.ok(setIndependentHouseholdControls(r,{paused:false,autonomy:false}));
+  assert.ok(enqueueAction(r.actionQueues,'mira',{type:'object',actionId:'bed',targetInstanceId:'home-bed-1'}));
+  dispatchAdditionalResidentQueues(r);
+  const a=savedResidentActor(r,'mira').action;assert.equal(a?.id,'bed');
+  const row=enqueueAction(r.actionQueues,'alex',{type:'object',actionId:'shower',targetInstanceId:'home-shower-1'});assert.ok(row);
+  assert.ok(setIndependentHouseholdControls(r,{paused:true}));
+  const commands={career:()=>s.submitCareerApplication(r,'alex','editorial',biographyFactKeys(r)),
+   queue:()=>s.editQueue(r,{type:'remove-pending',residentId:'alex',seq:row.seq}),
+   stop:()=>s.stopOrdinaryPersonalAction(r,'mira',a)};
+  let nested;
+  st.arm('none',()=>{nested=commands[second]();assert.equal(nested.ok,false);});
+  ok(commands[first]());assert.equal(st.writes(),1);assert.equal(nested.ok,false);
+  st.arm('none');ok(commands[second]());assert.equal(st.writes(),1);
+  assert.equal(s.locked,false);assert.equal(s.uncertain,false);
+ }
+});
