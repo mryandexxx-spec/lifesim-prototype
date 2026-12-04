@@ -41,8 +41,9 @@ test('UX-01 real DOM and handlers target inspected queues, not a resident switch
  assert.match(html,/id="queue-panel"[^>]*hidden/);
  assert.match(html,/id="plan-peek"[^>]*aria-controls="queue-panel"/);
  assert.match(game,/const residentId=queueViewerResident\(activeHudResident\(\),queueInspectResident,residentIdsForSimulation\(game\)\)/);
- assert.match(game,/queueInspectResident=id;\s*renderQueuePanel\(true\)/);
- assert.match(game,/removeQueuedAction\(game.actionQueues,residentId,task.seq\)/);
+ assert.match(game,/queueInspectResident=id;\s*renderQueuePanel\(true,true\)/);
+ assert.match(game,/queueGate\.issue\('remove-pending',task\)/);
+ assert.match(game,/executeOwnerQueueEdit\(removeToken\)\.ok/);
  assert.match(game,/if\(dialogueNeedsDecision\(game\)\)return;/);
  assert.match(game,/preemptAutomaticForManual\(game,residentId\)/);
  assert.match(game,/function scheduleCommand\(command,residentId=activeHudResident\(\)\)/);

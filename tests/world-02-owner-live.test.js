@@ -66,10 +66,10 @@ test('game production boundary consumes owner read on explicit view requests onl
  assert.match(source,/if\(ownerReadRequested&&!ownerReadControl\)\{\s*const observed=ownerReader\.read\(\)/);
  assert.match(source,/renderQueuePanel\(false\);/);
  assert.equal(source.match(/restoreReloadPending=true;/g)?.length,1,'native reload paths routed through revoke');
- assert.match(source,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;ownerReader\.revoke\(\);\}/);
+ assert.match(source,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;queueGate\.clear\(\);ownerReader\.revoke\(\);\}/);
  assert.match(source,/ownerReader\.adopt\(\);\s*\$\('loading'\)\.hidden=true/);
  assert.match(source,/ownerReader\.revoke\(\);game=fresh/);
- assert.match(source,/function replaceOwnerReadRoot\(next\)\{ownerReader\.revoke\(\);game=next;ownerReader\.adopt\(\);\}/);
+ assert.match(source,/function replaceOwnerReadRoot\(next\)\{queueGate\.clear\(\);ownerReader\.revoke\(\);game=next;ownerReader\.adopt\(\);\}/);
 });
 
 test('native inner lock rejects and releases adoption without storage or RNG on read; harmless preview failures stay ready',()=>{
