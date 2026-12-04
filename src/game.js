@@ -7067,6 +7067,7 @@ function boot() {
   $('furnish-commands').append(lightControl);
   lightModeSelect.addEventListener('change',()=>{
     if(!furnishMode||!editSession)return;
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return;}
     const item=game.world.furniture.instances.find(x=>x.instanceId===editSelectedId);
     if(!item||!MOUNTED_LIGHTS[item.itemDefinitionId])return;
     const changed=setMountedLightMode(game.world.furniture,item.instanceId,lightModeSelect.value);
@@ -7697,6 +7698,7 @@ function boot() {
   });
   const commitFurniture=(instanceId,pose)=>{
     if(!editSession||!furnishMode)return false;
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return false;}
     const result=editSession.commit(instanceId,pose,editorContext(true));
     if(!result.ok){
       editorFeedback(editorMessage(result.reason),true);
