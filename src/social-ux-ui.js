@@ -16,6 +16,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  spatial.append(tether,marker,heading,controls,message);layer.append(spatial);
  const sheet=node('section','sx-sheet');sheet.hidden=true;sheet.setAttribute('role','dialog');sheet.setAttribute('aria-label','Социальная жизнь');layer.append(sheet);
  const entry=button('Люди',()=>directory(),'sx-people-entry','people');host.append(entry);
+ let layoutCache={key:'',boxes:[]};
  let camera=null,project=null,sceneIds=()=>[],lastKey='',lastRead=0,rendered=[],filter='all',search='',tab='connection',directoryOrigin=null,dialogue=false;
  function attachScene(adapter){project=adapter.project;camera=adapter.camera;sceneIds=adapter.ids;}
  function snapshot(){return state.target?model(state.actor,state.target):null;}
@@ -124,7 +125,9 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
   if(now-lastRead>400){lastRead=now;render();}
   const a=project?.(state.target);const viewport={width:host.clientWidth,height:host.clientHeight,top:140,bottom:Math.max(90,host.clientHeight-(document.querySelector('#dashboard')?.getBoundingClientRect().top??host.clientHeight)+12)};
   const avoid=sceneIds().map(id=>project?.(id)).filter(p=>p?.visible&&p.body).map(p=>p.body);
-  let boxes=spatialSocialLayout(a,viewport,rendered.length,avoid);
+  const layoutKey=JSON.stringify([a&&[Math.round(a.x/2),Math.round(a.y/2),a.visible],viewport,rendered.length,avoid.map(b=>Object.values(b).map(v=>Math.round(v/2)))]);
+  if(layoutKey!==layoutCache.key)layoutCache={key:layoutKey,boxes:spatialSocialLayout(a,viewport,rendered.length,avoid)};
+  const boxes=layoutCache.boxes;
   // Keep the entire coherent group; if space is unavailable ask for a new view.
   controls.hidden=!boxes.length;marker.hidden=!a?.visible;tether.style.display=boxes.length?'':'none';
   if(a?.visible){marker.style.transform=`translate(${a.x}px,${a.y}px)`;if(boxes.length){line.setAttribute('d',`M${a.x} ${a.y} L${boxes[0].x+43} ${boxes[0].y+34}`);message.textContent=state.pending?'Подтвердите действие для этой пары':'';}else message.textContent='Приблизьте персонажа или измените ракурс';}

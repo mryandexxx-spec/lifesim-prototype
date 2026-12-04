@@ -24,7 +24,7 @@ test('UI4: View exposes old controls in a single optional popover, not permanent
 });
 test('UI4: social categories anchor to clicked world resident and reuse placement for submenu',()=>{
  assert.match(src,/function openSocialContext\(pos\)/);
- assert.match(src,/if\(target\?\.kind==='resident'\)\{\s*if\(!independentRuntime\(\)&&HOUSEHOLD_IDS.includes\(activeHudResident\(\)\)&&HOUSEHOLD_IDS.includes\(target.id\)\)openSocialContext\(pos\);\s*else openRelationshipCard\(target.id\);/);
+ assert.match(src,/if\(target\?\.kind==='resident'\)\{\s*if\(socialUX\)\{socialUX.open\(target.id\);return;\}\s*if\(!independentRuntime\(\)&&HOUSEHOLD_IDS.includes\(activeHudResident\(\)\)&&HOUSEHOLD_IDS.includes\(target.id\)\)openSocialContext\(pos\);\s*else openRelationshipCard\(target.id\);/);
  assert.match(src,/socialAnchor=pos\?\{x:pos.x-rect.left,y:pos.y-rect.top\}:null/);
  assert.match(src,/function placeSocialPopover\(panel\)/);
  assert.match(src,/const pos=contextualPlacement\(/);
