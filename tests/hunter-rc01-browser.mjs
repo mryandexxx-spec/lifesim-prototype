@@ -456,6 +456,7 @@ function wkRestore(bytes,mode){
  assert.equal(session.status,'ready',session.reason);return session.root;
 }
 const wkDomain=r=>({careerSystem:r.careerSystem,actionQueues:r.actionQueues,notificationHistory:r.notificationHistory});
+const wkActor=(r,id)=>r.people?.[id]?.actor??(id==='alex'?r:r.otherSim);
 async function wkPath(mode,surface){
  const fixture=wkSeed(),{c,p,errors}=await boot(mode,390,844,fixture);
  const selector='[data-career-departure="'+surface+'"]',warnings=[];
@@ -463,7 +464,7 @@ async function wkPath(mode,surface){
  try{
   const loaded=await state(p),shift=loaded.careerSystem.byResident.alex.currentShift;
   assert.equal(shift.phase,'pending');assert.equal(loaded.minutes,shift.start-10);
-  assert.equal(savedResidentActor(loaded,'mira').action?.id,'bed');
+  assert.equal(wkActor(loaded,'mira').action?.id,'bed');
   await tap(p,p.locator('#career-phone-toggle'));await tap(p,p.locator('[data-phone-app="work"]'));
   assert.equal(await p.locator('[data-career-departure]').count(),2);
   const stale=await p.locator(selector).elementHandle();assert.ok(stale);
@@ -486,20 +487,20 @@ async function wkPath(mode,surface){
   assert.ok(appendNotification(expected,message));
   assert.deepEqual(wkDomain(accepted.after.live),wkDomain(expected));
   assert.deepEqual(wkDomain(wkRestore(accepted.after,mode)),wkDomain(expected));
-  assert.deepEqual(savedResidentActor(accepted.after.live,'mira'),savedResidentActor(accepted.before.live,'mira'));
-  assert.equal(savedResidentActor(accepted.after.live,'alex').event,'Идёт к выходу на работу');
+  assert.deepEqual(wkActor(accepted.after.live,'mira'),wkActor(accepted.before.live,'mira'));
+  assert.equal(wkActor(accepted.after.live,'alex').event,'Идёт к выходу на работу');
   assert.equal(await p.locator('[data-career-departure]').count(),0);
   if(mode==='bound')assert.equal(accepted.after.source,accepted.before.source);
   await p.screenshot({path:dir+'/wk01-'+mode+'-'+surface+'.png'});
   await reloadExact(p,{source:accepted.after.source,stored:accepted.after.stored});
   const resumed=await state(p);assert.equal(resumed.careerSystem.byResident.alex.currentShift.phase,'departing');
-  assert.equal(savedResidentActor(resumed,'mira').action?.id,'bed');
+  assert.equal(wkActor(resumed,'mira').action?.id,'bed');
   assert.deepEqual(wkDomain(resumed),wkDomain(expected));
   await tap(p,p.locator('#pause-btn'));
   await p.waitForFunction(()=>['waiting','working'].includes(JSON.parse(__LifeSimWorldReadQA.rootBytes()).careerSystem.byResident.alex.currentShift?.phase),null,{timeout:45000});
   if(!(await state(p)).paused)await tap(p,p.locator('#pause-btn'));
   const settled=await state(p);assert.ok(settled.minutes>resumed.minutes);
-  assert.notDeepEqual(savedResidentActor(settled,'mira'),savedResidentActor(resumed,'mira'));
+  assert.notDeepEqual(wkActor(settled,'mira'),wkActor(resumed,'mira'));
   assert.equal(settled.careerSystem.byResident.alex.currentShift.id,shift.id);
   assert.deepEqual(errors,[]);
   const report={label:'wk01-'+mode+'-'+surface,quotaWrites:1,staleWrites:0,successWrites:1,presentationFaults:1,canceled:1,peerPreserved:true,reload:'pass',progression:settled.careerSystem.byResident.alex.currentShift.phase};
