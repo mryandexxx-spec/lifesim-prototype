@@ -11,7 +11,7 @@ concurrency:
 jobs:
   save-p2b-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'fix/world-02-save-p2b' || github.head_ref == 'fix/world-02-save-p2c' || github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'feature/world-02-command-stop' || github.head_ref == 'fix/world-02-disjoint-sessions') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.cas_studio_native == 'true' || (needs.targeted.outputs.domain_phase == 'true' && (github.head_ref == 'fix/world-02-save-p2b' || github.head_ref == 'fix/world-02-save-p2c' || github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'feature/world-02-command-stop' || github.head_ref == 'fix/world-02-disjoint-sessions'))) && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -19,7 +19,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 12
+    timeout-minutes: 20
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -42,6 +42,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           python3 scripts/cas-pages-layout.py --qa site
@@ -50,20 +51,20 @@ jobs:
           set -euo pipefail
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/world-read-http.log 2>&1 &
           sleep 2
-          if [[ "$DISJOINT_SESSION_PROBE" == "true" ]]; then
-            node tests/world-02-disjoint-sessions-browser.mjs
-          elif [[ "$STOP_COMMAND_PROBE" == "true" ]]; then
-            node tests/world-02-command-stop-browser.mjs
-          else
+          if [[ "$STOP_ONLY" != "true" && "$DISJOINT_ONLY" != "true" ]]; then
             node tests/world-02-save-bound-browser.mjs
             if [[ "$SAVE_LEASE_PROBE" == "true" ]]; then node tests/world-02-save-lease-browser.mjs; fi
             if [[ "$QUEUE_COMMAND_PROBE" == "true" ]]; then node tests/world-02-command-queue-browser.mjs; fi
           fi
+          if [[ "$STOP_COMMAND_PROBE" == "true" ]]; then node tests/world-02-command-stop-browser.mjs; fi
+          if [[ "$DISJOINT_SESSION_PROBE" == "true" ]]; then node tests/world-02-disjoint-sessions-browser.mjs; fi
         env:
-          SAVE_LEASE_PROBE: ${{ github.head_ref == 'fix/world-02-save-p2c' }}
-          QUEUE_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-queue' }}
-          STOP_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-stop' }}
-          DISJOINT_SESSION_PROBE: ${{ github.head_ref == 'fix/world-02-disjoint-sessions' }}
+          SAVE_LEASE_PROBE: ${{ github.head_ref == 'fix/world-02-save-p2c' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          QUEUE_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-queue' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          STOP_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-stop' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          STOP_ONLY: ${{ github.head_ref == 'feature/world-02-command-stop' && needs.targeted.outputs.cas_studio_native != 'true' }}
+          DISJOINT_SESSION_PROBE: ${{ github.head_ref == 'fix/world-02-disjoint-sessions' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          DISJOINT_ONLY: ${{ github.head_ref == 'fix/world-02-disjoint-sessions' && needs.targeted.outputs.cas_studio_native != 'true' }}
           WORLD_BOUND_SHA: ${{ github.sha }}
   save-p2a-webkit:
     needs: targeted
@@ -98,6 +99,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           python3 scripts/cas-pages-layout.py --qa site
@@ -142,6 +144,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           python3 scripts/cas-pages-layout.py --qa site
@@ -153,6 +156,121 @@ jobs:
           node tests/world-02-owner-live-browser.mjs
         env:
           WORLD_READ_SHA: ${{ github.sha }}
+  cas-studio-native:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    # Includes one real ten-minute studio soak in each existing browser lane.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, chromium]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble verified runtime and actual game
+        run: |
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          node tests/cas-studio-engine-patch-negative.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          grep -nE 'createWorldRuntime|new Worker|function dispose|function remove|async function build|rows.get\(row.id\)|queue=|whenIdle|\.destroy\(|\.unload\(|createObjectURL|revokeObjectURL|terminate\(' a5-preview/world-g2-runtime-phase.mjs
+          node tests/mob-r4-browser-seed.mjs seed.json
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 scripts/cas-pages-layout.py --qa site
+      - name: Actual same-document studio and world restore
+        run: |
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-native-http.log 2>&1 &
+          sleep 2
+          node tests/cas-studio-host-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-create-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-cold-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-engine-cache-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-production-browser.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-studio-native-${{ matrix.engine }}
+          path: artifacts/cas-studio-host/
+          retention-days: 3
+          if-no-files-found: warn
+  cas-studio-pages-candidate:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact production Pages assembly without deployment or full regression
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/cas-studio-pages-candidate.py
+      - name: Actual ordinary entry on production assembly
+        run: |
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-pages-http.log 2>&1 &
+          sleep 2
+          node tests/cas-studio-engine-cache-browser.mjs webkit
+          node tests/cas-studio-production-browser.mjs webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-studio-pages-candidate
+          path: |
+            artifacts/cas-studio-host/
+            artifacts/ci-cd-r1-c/site-passport.json
+          retention-days: 7
+          if-no-files-found: warn
   ux3-r91-candidate:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch' || github.head_ref == 'feat/ux3-phone-device-r2' || github.head_ref == 'feat/ux3-button-press') && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -190,6 +308,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           node tests/mob-r4-browser-seed.mjs seed.json
@@ -246,6 +365,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls14-http.log 2>&1 &
           sleep 3
           node tests/ls-14-reputation-browser.mjs
@@ -355,6 +475,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           test -s vendor/playcanvas.mjs
       - uses: actions/setup-python@v5
         with:
@@ -471,6 +592,7 @@ jobs:
           echo "CI_LEAN_C1 scoped_node_seconds=$SECONDS"
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-lean-replay-http.log 2>&1 &
           sleep 3
           node tests/ci-lean-pilot-only.mjs
@@ -571,7 +693,8 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor frozen-care-baseline/vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
-          cp vendor/playcanvas.mjs frozen-care-baseline/vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          cp node_modules/playcanvas/build/playcanvas.mjs frozen-care-baseline/vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/care-candidate-http.log 2>&1 &
           python3 -m http.server 8766 --bind 127.0.0.1 --directory frozen-care-baseline >/tmp/care-baseline-http.log 2>&1 &
           sleep 3
@@ -624,6 +747,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls06-http.log 2>&1 &
           sleep 3
           node tests/ls-06-dialogue-browser.mjs
@@ -673,6 +797,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc08-http.log 2>&1 &
           sleep 3
           node tests/gc-08-life-biography-browser.mjs
@@ -727,6 +852,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc07-http.log 2>&1 &
           sleep 3
       - name: Execute independent UI or matched motive pair
@@ -788,6 +914,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc06-http.log 2>&1 &
           sleep 3
           node tests/gc-06-recurring-tasks-browser.mjs
@@ -944,6 +1071,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-c4-http.log 2>&1 &
           sleep 3
           node tests/gc-04-09-c4-browser.mjs
@@ -1094,6 +1222,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-06-http.log 2>&1 &
           sleep 3
           node tests/ux3-06-browser.mjs
@@ -1144,6 +1273,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-15-http.log 2>&1 &
           sleep 3
           node tests/ux3-15-browser.mjs
@@ -1194,6 +1324,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-food-http.log 2>&1 &
           sleep 3
           node tests/gc-04-09-food-browser.mjs
@@ -1246,6 +1377,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pf-14-http.log 2>&1 &
           sleep 3
           node tests/pf-14-browser-smoke.mjs
@@ -1312,6 +1444,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor artifacts/lot-d2c
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-e-http.log 2>&1 &
           sleep 3
           node tests/of-e-browser-smoke.mjs
@@ -1367,6 +1500,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-d-http.log 2>&1 &
           sleep 3
           node tests/of-d-browser-smoke.mjs
@@ -1415,6 +1549,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-c-http.log 2>&1 &
           sleep 3
           node tests/of-c-browser-smoke.mjs
@@ -1465,6 +1600,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-b-http.log 2>&1 &
           sleep 3
           node tests/of-b-browser-smoke.mjs
@@ -1526,6 +1662,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-a-http.log 2>&1 &
           sleep 3
           node tests/of-a-browser-smoke.mjs
@@ -1554,6 +1691,7 @@ jobs:
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       lp02_picker: ${{ steps.lp02_plan.outputs.required }}
       cas_create_qa: ${{ steps.cas_create_plan.outputs.required }}
+      cas_studio_native: ${{ steps.cas_studio_plan.outputs.required }}
       cas_world_qa: ${{ steps.cas_world_plan.outputs.required }}
       cas_world_scopes: ${{ steps.cas_world_plan.outputs.scopes }}
       lp03_probes: ${{ steps.lp03_plan.outputs.probes }}
@@ -1659,6 +1797,23 @@ jobs:
           required=false
           if test -f tests/cas-create-browser.mjs && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
             if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js scripts/stage-cas-runtime.py scripts/cas-pages-layout.py; then
+              required=true
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: Resolve affected native CAS Studio qualification
+        id: cas_studio_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}
+        run: |
+          required=false
+          if test -f tests/cas-studio-host-browser.mjs; then
+            if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
+              required=true
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js scripts/stage-cas-runtime.py scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+              required=true
+            elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true
             fi
           fi
@@ -1784,6 +1939,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
       - name: Real PlayCanvas boot, touch, HUD, v1 save and reload (60s budget)
@@ -1835,6 +1991,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
       - name: LP-03 affected hobby browser qualification

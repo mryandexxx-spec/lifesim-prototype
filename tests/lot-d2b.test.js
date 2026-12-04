@@ -328,3 +328,79 @@ test('WORLD STOP-POOL A: natural safe exit is not restarted by a player cancella
  assert.deepEqual(copy(root),expected);
  assert.equal(applyPlayerPoolStop(root,'alex',a),false);
 });
+
+import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+import {snapshotIndependentHousehold,activeResidentActor} from '../src/resident-registry.js';
+import {setHouseholdAutonomy} from '../src/household.js';
+import {setIndependentHouseholdControls,tickIndependentSoloHousehold} from '../src/resident-activity-runtime.js';
+function boundPoolFixture(id,stage){
+ const seed=loadHousehold(copy(home()));setHouseholdAutonomy(seed,false);
+ const source=JSON.stringify(seed),map=new Map([['source',source]]);
+ let fault='none',writes=0;
+ const st={getItem:k=>map.get(k)??null,setItem(k,v){
+  assert.equal(k,'bound');writes++;
+  if(fault==='quota')throw Object.assign(Error('quota'),{name:'QuotaExceededError'});
+  map.set(k,v);if(fault==='after-throw')throw Error('after write');
+ }};
+ const s=openIndependentStorageSession(st,'source','bound');assert.equal(s.status,'ready',s.reason);
+ assert.equal(s.write().ok,true);
+ const root=s.root;assert.ok(setIndependentHouseholdControls(root,{paused:false,autonomy:false}));
+ const actor=activeResidentActor(root,id),plan=beginPoolSwim(root,id,{poolId:'pool-1',actionId:'swim'});
+ assert.ok(plan);
+ if(stage!=='approaching'){
+  actor.position={...plan.action.dryApproach};assert.ok(arrivePoolApproach(root,id));
+  for(let i=0;i<100&&actor.action?.stage!==stage;i++)assert.equal(tickIndependentSoloHousehold(root,1),true);
+ }
+ assert.equal(actor.action?.stage,stage);
+ assert.ok(setIndependentHouseholdControls(root,{paused:true}));
+ const saved=s.write();assert.equal(saved.ok,true,saved.reason);
+ return {s,st,root,actor,map,source,arm(f){fault=f;writes=0;},writes:()=>writes};
+}
+test('WORLD STOP-POOL B: exact native bound owner delta and safe reload in dry and wet phases',()=>{
+ for(const id of ['alex','mira'])for(const stage of ['approaching','waiting','swimming']){
+  const f=boundPoolFixture(id,stage),{s,root,actor,st}=f,a=actor.action;
+  const before=snapshotIndependentHousehold(root),expected=copy(before),row=expected.people[id].actor;
+  if(stage==='swimming'){
+   Object.assign(row.action,{exitRequested:'cancelled',stage:'exiting',waitElapsed:0,exitWetPath:null,phase:'using'});
+  }else{
+   row.action=null;row.event='Плавание отменено до входа';row.autonomy.nextAt=Math.max(row.autonomy.nextAt||0,root.minutes+7);
+  }
+  f.arm('none');
+  assert.equal(s.stopPlayerPoolAction(root,id==='alex'?'mira':'alex',a).ok,false);
+  assert.equal(s.stopPlayerPoolAction(root,id,{...a}).ok,false);
+  assert.equal(f.writes(),0);assert.deepEqual(snapshotIndependentHousehold(root),before);
+  const saved=s.stopPlayerPoolAction(root,id,a);assert.equal(saved.ok,true,saved.reason);
+  assert.equal(f.writes(),1);assert.deepEqual(snapshotIndependentHousehold(root),expected);
+  assert.equal(s.stopPlayerPoolAction(root,id,a).ok,false);assert.equal(f.writes(),1);
+  assert.equal(st.getItem('source'),f.source);
+  const reopened=openIndependentStorageSession(st,'source','bound');assert.equal(reopened.status,'ready',reopened.reason);
+  assert.deepEqual(snapshotIndependentHousehold(reopened.root),expected);
+  if(stage==='swimming'){
+   const restored=activeResidentActor(reopened.root,id);
+   assert.ok(setIndependentHouseholdControls(reopened.root,{paused:false,autonomy:false}));
+   const fun=restored.needs.fun;
+   for(let i=0;i<160&&restored.action;i++)assert.equal(tickIndependentSoloHousehold(reopened.root,1),true);
+   assert.equal(restored.action,null);assert.ok(isWalkable(restored.position.x,restored.position.z,reopened.root.world));assert.ok(restored.needs.fun<=fun);
+  }
+ }
+});
+test('WORLD STOP-POOL B: bound quota and uncertain write retain live swimmer, fence and reopen',()=>{
+ for(const fault of ['quota','after-throw']){
+  const f=boundPoolFixture('alex','swimming'),{s,root,actor,st}=f;
+  const before=snapshotIndependentHousehold(root),prior=st.getItem('bound'),a=actor.action;
+  f.arm(fault);const result=s.stopPlayerPoolAction(root,'alex',a);
+  assert.equal(result.ok,false);assert.equal(f.writes(),1);assert.deepEqual(snapshotIndependentHousehold(root),before);
+  assert.equal(st.getItem('source'),f.source);
+  if(fault==='quota'){
+   assert.equal(result.reason,'quota');assert.equal(s.locked,false);assert.equal(st.getItem('bound'),prior);
+   f.arm('none');const retry=s.stopPlayerPoolAction(root,'alex',a);assert.equal(retry.ok,true,retry.reason);assert.equal(f.writes(),1);
+  }else{
+   assert.equal(result.reason,'uncertain-write');assert.equal(s.locked,true);assert.equal(s.uncertain,true);
+   f.arm('none');assert.equal(s.stopPlayerPoolAction(root,'alex',a).ok,false);assert.equal(s.write().ok,false);assert.equal(f.writes(),0);
+  }
+  const reopened=openIndependentStorageSession(st,'source','bound');assert.equal(reopened.status,'ready',reopened.reason);
+  const expected=copy(before);
+  Object.assign(expected.people.alex.actor.action,{exitRequested:'cancelled',stage:'exiting',waitElapsed:0,exitWetPath:null,phase:'using'});
+  assert.deepEqual(snapshotIndependentHousehold(reopened.root),expected);
+ }
+});

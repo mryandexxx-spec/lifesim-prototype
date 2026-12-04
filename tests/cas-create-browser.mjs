@@ -44,13 +44,17 @@ try{
    }
  }await page.locator('#cas-next').tap({timeout:150000});await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();assert.equal(await page.locator('[data-trait="habits.untidy"]').isDisabled(),true);await page.locator('.trait-confirm').tap();await page.locator('#cas-aspiration').selectOption('career');await page.locator('#cas-pref-books').selectOption('likes');await tap('cas-next')};
  await boot('http://127.0.0.1:8765/?cas=off');assert.equal(await page.locator('#menu-cas-create-btn').count(),0,'creation disabled without a save mutation');
- await boot('http://127.0.0.1:8765/');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'ordinary menu entry');
+ // F4D makes native Studio the ordinary editor. This suite intentionally
+ // exercises the retained legacy editor, including iframe fault injection,
+ // asset budgets, portraits, save rollback and admission. Ordinary native
+ // entry without query flags is covered by cas-studio-production-browser.mjs.
+ await boot('http://127.0.0.1:8765/?cas-studio=legacy');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'legacy editor menu entry');
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
  await tap('view-toggle');await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:90000}),tap('menu-cas-create-btn')]);
- await page.locator('#loading').waitFor({state:'hidden',timeout:90000});const original=await source();
+ await page.locator('#loading').waitFor({state:'hidden',timeout:90000});assert.equal(new URL(page.url()).searchParams.get('cas-studio'),'legacy','legacy selection survives activation reload');const original=await source();
  await open();const before=await checkpoint();
  const previewRoute='**/a5-preview/editor.html?*';
- const beginAppearance=async (name,sex='female')=>{await tap('cas-new');await page.locator('#cas-first-name').fill(name);await page.locator('#cas-sex').selectOption(sex);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
+ const beginAppearance=async (name,sex='female')=>{await tap('cas-new');await page.locator('#cas-first-name').waitFor({state:'visible'});assert.equal(await page.locator('#cas-studio-native').count(),0,'legacy editor, not native Studio');await page.locator('#cas-first-name').fill(name);await page.locator('#cas-sex').selectOption(sex);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
  const closeEditor=()=>page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap({timeout:5000});
  // Reproduce a live iframe whose model promise never settles. Navigation
  // and close must remain usable; no profile can be committed without receipt.
@@ -123,5 +127,5 @@ try{
   assert.deepEqual(errors,[]);
  }
  assert.equal(await source(),original);
- console.log('G3A_CREATE_QA',JSON.stringify({engine,ordinaryMenu:true,safeFeatureDisable:true,smallViewportCreate:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
+ console.log('G3A_CREATE_QA',JSON.stringify({engine,legacyMenu:true,safeFeatureDisable:true,smallViewportCreate:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
 }finally{await browser.close()}
