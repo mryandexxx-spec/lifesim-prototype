@@ -4,18 +4,20 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {chromium,webkit} from 'playwright';
-import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {newHousehold,loadHousehold,setHouseholdAutonomy,chooseResidentAction} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {careerDefinition} from '../src/career-catalog.js';
-import {submitCareerApplication} from '../src/career-recruitment.js';
+import {submitCareerApplication,progressCareerRecruitment,startCareerInterview,answerCareerInterview,markRecruitmentRead} from '../src/career-recruitment.js';
 import {appendNotification} from '../src/notification-history.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {proposeCharacterCreation} from '../src/character-library.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
 import {residentDisplayName} from '../src/resident-hud.js';
-import {activeResidenceIds} from '../src/resident-registry.js';
+import {activeResidenceIds,savedResidentActor} from '../src/resident-registry.js';
+import {biographyFactKeys,BIOGRAPHY_DEFINITIONS} from '../src/life-biography.js';
+import {startPhoneCall} from '../src/phone-calls.js';
 import {enqueueAction} from '../src/action-queue.js';
 const engine=process.argv[2];assert.ok(['chromium','webkit'].includes(engine));
 assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.HUNTER_EXPECTED_SHA);
@@ -48,6 +50,30 @@ function fourFixture(){
  return {raw:source,checkpoint:mem.get(bound),ids,names:Object.fromEntries(ids.map(id=>[id,residentDisplayName(root,id)]))};
 }
 const four=fourFixture();
+function pack(root){
+ root=loadHousehold(copy(root));const source=JSON.stringify(root),mem=new Map([[key,source]]);
+ const session=openIndependentStorageSession({getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v)},key,bound);
+ assert.equal(session.status,'ready',session.reason);assert.equal(session.write().ok,true);
+ return {raw:source,checkpoint:mem.get(bound)};
+}
+function dirtyFixture(){
+ const root=loadHousehold(copy(newHousehold('2026-11-18')));setHouseholdAutonomy(root,false);
+ assert.equal(submitCareerApplication(root,'alex','editorial').ok,true);
+ const app=root.recruitmentSystem.byResident.alex;
+ function advance(at){const before=root.minutes;root.minutes=at;root.otherSim.minutes=at;progressCareerRecruitment(root,before,at);}
+ advance(app.replyDueAt);assert.equal(startCareerInterview(root,'alex').ok,true);
+ for(const answer of ['verify','research','correct'])assert.equal(answerCareerInterview(root,'alex',answer).ok,true);
+ advance(app.decisionDueAt);assert.equal(app.phase,'offer_ready');
+ markRecruitmentRead(root,'alex');assert.deepEqual(biographyFactKeys(root),[]);
+ const fixture=pack(root);console.log('RC01_DIRTY_FIXTURE',JSON.stringify({v1:sha(fixture.raw),bound:sha(fixture.checkpoint)}));return fixture;
+}
+function activeFixture(){
+ const root=loadHousehold(JSON.parse(four.raw));root.paused=false;root.otherSim.paused=false;
+ assert.equal(chooseResidentAction(root,'bed',false,'mira','home-bed-1'),true);
+ const call=startPhoneCall(root,...four.ids);assert.equal(call.ok,true,call.reason);
+ const fixture=pack(root);console.log('RC01_ACTIVE_FIXTURE',JSON.stringify({v1:sha(fixture.raw),bound:sha(fixture.checkpoint),callId:call.id}));return {...fixture,callId:call.id};
+}
+let dirtySeed,activeSeed;
 console.log('RC01_FOUR_FIXTURE',JSON.stringify({v1:sha(four.raw),bound:sha(four.checkpoint),ids:four.ids,notices:100}));
 const dir='artifacts/hunter-rc01';mkdirSync(dir,{recursive:true});
 const browser=await ({chromium,webkit}[engine]).launch(engine==='chromium'?{args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{});const results=[];
@@ -235,6 +261,105 @@ async function leaseAndPresentation(mode){
   results.push(result);console.log('RC01_LEASE_PRESENTATION_PASS',JSON.stringify(result));
  }finally{await c.close();}
 }
+async function dirtyBiography(mode){
+ const {c,p,errors}=await boot(mode,390,844,dirtySeed);
+ try{
+  // Exercise an existing native career command, not a QA mutation of the root.
+  // Leave the actual hire fact dirty by refusing ordinary writes until RC01.
+  await p.evaluate(({key,bound})=>{
+   const set=Storage.prototype.setItem;window.__rcDirtyRefusals=0;
+   Storage.prototype.setItem=function(k,v){
+    if(this===localStorage&&(k===key||k===bound)){window.__rcDirtyRefusals++;throw new DOMException('QA pending ordinary save','QuotaExceededError');}
+    return set.call(this,k,v);
+   };
+   window.__rcReleaseDirty=()=>{Storage.prototype.setItem=set;delete window.__rcReleaseDirty;};
+  },{key,bound});
+  const old=await currentBytes(p,mode);
+  await tap(p,p.locator('#career-phone-toggle'));await tap(p,p.locator('[data-phone-app="work"]'));
+  await tap(p,p.getByRole('button',{name:'Подписать договор',exact:true}));
+  const hired=await state(p);assert.ok(hired.careerSystem.byResident.alex);
+  assert.deepEqual(biographyFactKeys(hired),['alex:hire']);
+  assert.deepEqual(await currentBytes(p,mode),old);
+  assert.ok(await p.evaluate(()=>window.__rcDirtyRefusals)>0);
+  await tap(p,p.locator('.career-phone-x'));await pick(p,'mira',mode);await openOffer(p);
+  const rejected=await submit(p,mode,'quota');assert.equal(rejected.writes,1);
+  assert.deepEqual(domain(rejected.before.live),domain(rejected.after.live));
+  assert.deepEqual(rejected.after.live.lifeBiography,hired.lifeBiography);assert.equal(rejected.after.stored,old.stored);
+  // Release the persistent fault in the same real click capture, before the
+  // regular RC01 storage probe, so an autosave cannot advance the watermark.
+  await p.evaluate(sel=>{
+   const release=e=>{if(!e.target.closest?.(sel))return;document.removeEventListener('click',release,true);window.__rcReleaseDirty();};
+   document.addEventListener('click',release,true);
+  },button);
+  const accepted=await submit(p,mode,'none');assert.equal(accepted.writes,1);
+  const before=accepted.before.live,expected=copy(before),rs=expected.recruitmentSystem,prior=rs.nextApplicationId;
+  assert.equal(accepted.before.stored,old.stored);
+  assert.deepEqual(biographyFactKeys(before),['alex:hire']);
+  assert.deepEqual(biographyFactKeys(disk(accepted.before.stored,mode)),[]);
+  assert.notDeepEqual(before.notificationHistory,disk(accepted.before.stored,mode).notificationHistory);
+  assert.equal(rs.byResident.mira,null);rs.nextApplicationId++;
+  rs.byResident.mira={id:'a'+prior,residentId:'mira',careerId:'editorial',appliedAt:before.minutes,replyDueAt:Math.ceil(before.minutes+360),phase:'waiting_reply',unread:false,interview:null,decisionDueAt:null};
+  const biography='Биография · '+BIOGRAPHY_DEFINITIONS.hire;
+  assert.ok(appendNotification(expected,biography));
+  assert.ok(appendNotification(expected,'Мира: отклик отправлен · '+careerDefinition('editorial').title));
+  assert.deepEqual(domain(accepted.after.live),domain(expected));assert.deepEqual(domain(disk(accepted.after.stored,mode)),domain(expected));
+  assert.deepEqual(disk(accepted.after.stored,mode).lifeBiography,before.lifeBiography);
+  untouched(before,accepted.after.live);
+  if(mode==='bound')assert.equal(accepted.after.source,old.source);
+  const count=r=>r.notificationHistory.entries.filter(e=>e.message===biography).reduce((n,e)=>n+e.repeat,0);
+  assert.equal(count(accepted.after.live),count(before)+1);
+  await tap(p,p.locator('.career-phone-x'));await tap(p,p.locator('#view-toggle'));await tap(p,p.locator('#save-btn'));
+  assert.equal(count(await state(p)),count(accepted.after.live),'ordinary save must not reissue the biography notice');
+  // Manual save shows its own ordinary notice after serialization. The
+  // production pagehide handler may persist it; observe that exact final
+  // payload, rather than incorrectly requiring pre-hide bytes.
+  await p.evaluate(({key,bound,mode})=>{
+   window.addEventListener('pagehide',e=>{
+    if(e.isTrusted)sessionStorage.setItem('rc01-dirty-pagehide',JSON.stringify({source:localStorage.getItem(key),stored:localStorage.getItem(mode==='bound'?bound:key)}));
+   },{once:true});
+  },{key,bound,mode});
+  await p.reload({waitUntil:'domcontentloaded'});await ready(p);
+  assert.deepEqual(await p.evaluate(()=>window.__rcAtBoot),await p.evaluate(()=>JSON.parse(sessionStorage.getItem('rc01-dirty-pagehide'))));
+  assert.deepEqual((await state(p)).lifeBiography,before.lifeBiography);
+  assert.deepEqual((await state(p)).recruitmentSystem,expected.recruitmentSystem);
+  assert.equal(count(await state(p)),count(accepted.after.live));assert.deepEqual(errors,[]);
+  const result={label:mode+'-390-dirty-biography',ordinaryRefusal:true,dirtyFact:'alex:hire',dirtyNotice:true,quotaWrites:1,successWrites:1,biographyOnce:true,reload:'pass'};
+  results.push(result);console.log('RC01_DIRTY_BIOGRAPHY_PASS',JSON.stringify(result));
+ }finally{await c.close();}
+}
+async function activePeer(mode){
+ const {c,p,errors}=await boot(mode,390,844,activeSeed);
+ const actor=r=>r.people?.mira?.actor??r.otherSim;
+ try{
+  const before=await state(p);assert.equal(actor(before).action?.id,'bed');assert.equal(before.phoneCalls.active?.id,activeSeed.callId);
+  assert.equal((await p.evaluate(()=>__LifeSimWorldReadQA.read())).view.localIds.length,4);
+  await openOffer(p);const accepted=await submit(p,mode,'none');assert.equal(accepted.writes,1);
+  assert.deepEqual(actor(accepted.after.live),actor(accepted.before.live));
+  assert.deepEqual(accepted.after.live.phoneCalls,accepted.before.live.phoneCalls);untouched(accepted.before.live,accepted.after.live);
+  const store=accepted.after.stored,source=accepted.after.source;
+  let durable;
+  if(mode==='v1')durable=JSON.parse(store);
+  else{
+   const mem=new Map([[key,source],[bound,store]]),ss=openIndependentStorageSession({getItem:k=>mem.get(k)??null,setItem:()=>{throw Error('read only');}},key,bound);
+   assert.equal(ss.status,'ready',ss.reason);durable=ss.root;
+   assert.equal(source,accepted.before.source);
+  }
+  assert.deepEqual(savedResidentActor(durable,'mira').action,actor(accepted.before.live).action);
+  assert.deepEqual(durable.phoneCalls,accepted.before.live.phoneCalls);
+  assert.equal(durable.recruitmentSystem.byResident.alex.careerId,'editorial');
+  await reloadExact(p,{source,stored:store});
+  const resumed=await state(p);assert.equal(actor(resumed).action?.id,'bed');assert.equal(resumed.phoneCalls.active?.id,activeSeed.callId);
+  await tap(p,p.locator('#pause-btn'));
+  await p.waitForFunction(id=>JSON.parse(__LifeSimWorldReadQA.rootBytes()).phoneCalls.receipts.some(x=>x.id===id),activeSeed.callId,{timeout:30000});
+  await tap(p,p.locator('#pause-btn'));
+  const settled=await state(p);assert.equal(settled.phoneCalls.receipts.filter(x=>x.id===activeSeed.callId).length,1);
+  assert.equal(settled.phoneCalls.active,null);assert.ok(settled.minutes>resumed.minutes);
+  assert.notDeepEqual(actor(settled),actor(resumed),'peer runtime progressed after resume');
+  assert.equal(settled.recruitmentSystem.byResident.alex.careerId,'editorial');assert.deepEqual(errors,[]);
+  const result={label:mode+'-390-active-peer',motionUnchanged:true,callUnchanged:true,write:1,reload:'pass',singleCallReceipt:true,peerProgress:true};
+  results.push(result);console.log('RC01_ACTIVE_PEER_PASS',JSON.stringify(result));
+ }finally{await c.close();}
+}
 try{
  for(const [width,height] of [[390,844],[320,568]])for(const mode of ['v1','bound']){
   const {c,p,errors}=await boot(mode,width,height),label=mode+'-'+width;
@@ -315,4 +440,8 @@ try{
   }finally{await small.c.close();}
  }
  for(const mode of ['v1','bound'])await leaseAndPresentation(mode);
+ dirtySeed=dirtyFixture();
+ for(const mode of ['v1','bound'])await dirtyBiography(mode);
+ activeSeed=activeFixture();
+ for(const mode of ['v1','bound'])await activePeer(mode);
 }finally{writeFileSync(dir+'/report.json',JSON.stringify({engine,head:process.env.HUNTER_EXPECTED_SHA,results},null,2));await browser.close();}
