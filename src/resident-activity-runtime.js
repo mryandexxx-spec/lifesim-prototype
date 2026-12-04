@@ -157,6 +157,37 @@ export function cancelAdditionalResidentAction(root,id){
   resetWalkGuard(residentGuards(root,id).walk);
   return true;
 }
+// Remaining structured personal stops use the existing native semantics.
+// Resolve paid-art cancellation before deleting the action: a mismatched
+// market/session must not leave a ghost order or erase another owner's work.
+const specialStopIds=new Set(['dining','cook','grill','garden','music','hobby','paint']);
+export function playerSpecialPersonalStopAllowed(root,id,expectedAction){
+ if(!root||!expectedAction||!activeResidenceIds(root).includes(id)||
+   residentUnavailableForHome(root,id)||dialogueNeedsDecision(root))return false;
+ const actor=savedResidentActor(root,id);
+ if(!actor||actor.action!==expectedAction||!specialStopIds.has(expectedAction.id))return false;
+ if(expectedAction.id==='paint'){
+  const active=root.artMarket?.byResident?.[id]?.active;
+  if(active)return actor.activitySession?.sessionId===active.sessionId&&
+    actor.activitySession?.actorId===id&&projectArtCancellation(root,id,active.sessionId).ok;
+  if(['speculative','commission'].includes(expectedAction.paintMode))return false;
+ }
+ return true;
+}
+export function applyPlayerSpecialPersonalStop(root,id,expectedAction){
+ if(!playerSpecialPersonalStopAllowed(root,id,expectedAction))return false;
+ const actor=savedResidentActor(root,id);
+ const active=expectedAction.id==='paint'?root.artMarket?.byResident?.[id]?.active:null;
+ if(active){
+  const next=projectArtCancellation(root,id,active.sessionId);
+  if(!next.ok)return false;
+  root.artMarket=next.artMarket;
+ }
+ actor.action=null;actor.activitySession=null;
+ actor.event='Действие прервано по команде игрока';
+ if(nativeSoloIds(root).includes(id))resetWalkGuard(residentGuards(root,id).walk);
+ return true;
+}
 // COMMAND / STOP: narrow ordinary personal stop. Shared sessions, water,
 // paid/structured activities and their receipts need their own contracts.
 const ordinaryStopIds=new Set([...ADDITIONAL_OBJECT_ACTIONS,'move','bench']);

@@ -175,6 +175,7 @@ import {visibleActionPhase,queuedActionStatus,blockedActionMessage,
   interruptionQuestion,verifiedLastEvent} from './qsk-08-touch-ux.js';
 import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from './ux01-plan-ui.js';
 import {createLegacyLocalOwnerTopology,createLiveOwnerReader} from './city/live-owner-read.js';
+import {captureLocalCommandOwner,qualifyLocalInteraction,localSpecialStopKind,commitV1LocalSpecialStop,applyLocalAutonomy} from './city/command-owner.js';
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,sharedDuration} from './gifts-leisure.js';
 import {CONVERSATION_TOPICS,conversationOptions,conversationTranscript,
@@ -793,6 +794,26 @@ $('calendar-anchor-apply').addEventListener('click',()=>{
   }catch{toast('Дату нельзя менять после планирования событий.');}
 });
 const taskLabel=task=>labelQueuedTask(game,task);
+function localCommandOwner(id){
+ if(!legacyOwnerTopology.ok||!canWriteGameSave()||buildMode||furnishMode||outdoorMode||
+    (mobR4QA&&(independentStorageSession?.root!==game||independentStorageSession.locked)))return null;
+ return captureLocalCommandOwner(game,id,legacyOwnerTopology.mapping);
+}
+function qualifiedLocalCommand(id,command){
+ return qualifyLocalInteraction(localCommandOwner(id),game,legacyOwnerTopology.mapping,command);
+}
+function queueLocalSocial(id,target,actionId){
+ const request={type:['talk','argue'].includes(actionId)?'social':'branch',targetId:target,actionId};
+ return qualifiedLocalCommand(id,request).ok?queueAddressedSocial(game,id,target,actionId):null;
+}
+function queueLocalConversation(id,target,topicId){
+ return qualifiedLocalCommand(id,{type:'conversation',targetId:target,topicId}).ok?
+  queueAddressedConversation(game,id,target,topicId):null;
+}
+function queueLocalShared(id,target,mode,choiceId,targetInstanceId=null){
+ const request={type:'shared',targetId:target,mode,choiceId,...(targetInstanceId?{targetInstanceId}:{})};
+ return qualifiedLocalCommand(id,request).ok?queueAddressedShared(game,id,target,mode,choiceId,targetInstanceId):null;
+}
 function scheduleCommand(command,residentId=activeHudResident()){
   if(!residentIdsForSimulation(game).includes(residentId)||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return false;
   if(['social','conversation','branch'].includes(command.type)&&socialCommandBlockedByWork(game,residentId,command)){
@@ -912,8 +933,9 @@ function scheduleCommand(command,residentId=activeHudResident()){
     toast('Этот подарок уже ожидает передачи');return false;
   }
   const queued=command.type==='pool'?{...command,queuedAt:game.minutes}:command;
-  if(mobR4QA&&!canWriteGameSave())return false;
-  const task=enqueueAction(game.actionQueues,residentId,queued);
+  const admitted=qualifiedLocalCommand(residentId,queued);
+  if(!admitted.ok){toast('Действие недоступно: проверь персонажа и цель',{record:false});return false;}
+  const task=enqueueAction(game.actionQueues,admitted.residentId,admitted.command);
   if(!task){
     toast(pendingActions(game.actionQueues,residentId).length>=MAX_ACTION_QUEUE
       ?'План заполнен: убери ненужное задание в «Плане»'
@@ -1298,7 +1320,7 @@ function handleOpportunity(id,key,mode){
  }else if(HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(o.target)){
   accepted=scheduleCommand({type:o.kind==='intro'?'social':'branch',targetId:o.target,actionId:o.kind==='intro'?'talk':'rival.truce'},id);
  }else{
-  accepted=!!queueAddressedSocial(game,id,o.target,o.kind==='intro'?'talk':'rival.truce');
+  accepted=!!queueLocalSocial(id,o.target,o.kind==='intro'?'talk':'rival.truce');
   if(accepted){save(true);renderQueuePanel(true);}
  }
  if(accepted){rememberOpportunity(game,o,'queued');if(!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}}
@@ -1938,7 +1960,7 @@ function renderRelationshipCard(force=false){
    if(request.type==='shared'&&request.mode==='leisure'&&request.choiceId==='music'&&!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
      void musicAudio.enable().then(()=>refreshMusicAudioButton());
    if(legacy)return scheduleCommand({targetId:target,...request},id);
-   let result=request.type==='conversation'?queueAddressedConversation(game,id,target,request.topicId):request.type==='shared'?queueAddressedShared(game,id,target,request.mode,request.choiceId,request.targetInstanceId):queueAddressedSocial(game,id,target,request.actionId);
+   let result=request.type==='conversation'?queueLocalConversation(id,target,request.topicId):request.type==='shared'?queueLocalShared(id,target,request.mode,request.choiceId,request.targetInstanceId):queueLocalSocial(id,target,request.actionId);
    if(result){save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');}
    return Boolean(result);
  };
@@ -2354,6 +2376,31 @@ function executeOrdinaryStop(gate,token,surface){
  }else $('cas-details-close')?.focus({preventScroll:true});
  return true;
 }
+function executeLocalSpecialStop(owner,expected,surface,button){
+ const refresh=()=>{renderQueuePanel(true);if(surface==='profile')renderCasDetails(true);};
+ const current=stopContext(surface),mapping=legacyOwnerTopology.mapping;
+ const intent=current.ready&&button.isConnected?localSpecialStopKind(owner,game,mapping,expected):null;
+ if(!intent||intent.residentId!==current.residentId){refresh();return false;}
+ let result;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.stopLocalSpecialAction(game,owner,mapping,expected);
+   if(!result.ok)verifyIndependentStorage();
+  }else result=commitV1LocalSpecialStop(owner,game,mapping,expected,next=>writeGameCandidate(next),fenceUncertainV1Write);
+ }catch{result={ok:false,reason:'unavailable'};}
+ refresh();
+ if(!result.ok){
+  if(result.reason!=='uncertain-write')toast(result.reason==='quota'?'Недостаточно места для сохранения':'Не удалось подтвердить отмену',{record:false});
+  return false;
+ }
+ saveFailureNotified=false;savedBiographyKeys=new Set(biographyFactKeys(game));
+ toast('Текущее действие остановлено по твоей команде',{record:false});
+ if(surface==='queue'){
+  $('queue-feedback').textContent=residentDisplayName(game,intent.residentId)+': текущее действие остановлено';
+  $('queue-'+intent.residentId)?.focus({preventScroll:true});
+ }else $('cas-details-close')?.focus({preventScroll:true});
+ return true;
+}
 function executePlayerPoolStop(intent,surface,button){
  const refresh=()=>{renderQueuePanel(true);if(surface==='profile')renderCasDetails(true);};
  const reject=reason=>{
@@ -2489,7 +2536,9 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     const stopToken=ordinary?queueStopGate.issue():null;
     const poolStop=!renderedSocial&&renderedAction?.id==='swim';
     const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('queue')):null;
-    if(poolStop&&!poolIntent)stop.disabled=true;
+    const specialOwner=!ordinary&&!poolStop?localCommandOwner(residentId):null;
+    const specialTarget=renderedSocial||renderedAction;
+    if(poolStop&&!poolIntent||!ordinary&&!poolStop&&!localSpecialStopKind(specialOwner,game,legacyOwnerTopology.mapping,specialTarget))stop.disabled=true;
     stop.addEventListener('click',()=>{
       // A detached old special-action callback must never fall through and
       // cancel a newly running ordinary action or a different resident.
@@ -2505,24 +2554,8 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
         if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active)))return;
         executePlayerPoolStop(poolIntent,'queue',stop);return;
       }
-      const addressed=game.additionalSocial;
-      const social=addressed&&[addressed.initiator,addressed.partner].includes(residentId)?addressed:game.socialAction;
-      const shared=Boolean(social&&(social.initiator===residentId||social.partner===residentId));
-      if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active,{shared})))return;
-      if(social&&(social.initiator===residentId||social.partner===residentId)){
-        if(social===addressed){if(!cancelAddressedSocial(game,residentId))return;}
-        else cancelSocial(game);
-      }
-      else if(getActor(game,residentId).action?.id==='swim')return;
-      else if(independentRuntime()||!HOUSEHOLD_IDS.includes(residentId)){
-        if(!cancelAdditionalResidentAction(game,residentId))return;
-      }else {
-        getActor(game,residentId).action=null;
-        getActor(game,residentId).activitySession=null;
-      }
-      getActor(game,residentId).event='Действие прервано по команде игрока';
-      renderQueuePanel(true);save(true);
-      toast('Текущее действие остановлено по твоей команде');
+      if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active,{shared:Boolean(renderedSocial)})))return;
+      executeLocalSpecialStop(specialOwner,specialTarget,'queue',stop);
     });
     activeEl.append(stop);
   }
@@ -2983,7 +3016,9 @@ function updateAutoButton() {
 }
 function toggleAutonomy(){
   if(furnishMode||buildMode||outdoorMode)return;
-  const enabled = setHouseholdAutonomy(game, !game.autonomy.enabled);
+  const changed=applyLocalAutonomy(localCommandOwner(activeHudResident()),game,legacyOwnerTopology.mapping,!game.autonomy.enabled);
+  if(!changed.ok)return;
+  const enabled=changed.enabled;
   restartAutonomyWait();
   if(enabled){const actor=contextActor();if(actor&&!actor.action)actor.event='Свободное время';}
   updateAutoButton();
@@ -3101,7 +3136,7 @@ function appendAddressedSharedPicker(host,id,peers,existingPeer=null){
  const label=document.createElement('strong');label.textContent='Подарки и совместный досуг';panel.append(label);
  const queue=(mode,choiceId,targetInstanceId=null)=>{
    if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return;
-   if(!queueAddressedShared(game,id,peer.value,mode,choiceId,targetInstanceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
+   if(!queueLocalShared(id,peer.value,mode,choiceId,targetInstanceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
    save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');
  };
  for(const item of inventoryFor(game,id))panel.append(conversationButton('Подарить: '+GIFT_CATALOG[item.type].label,()=>queue('gift',item.id)));
@@ -3145,7 +3180,7 @@ function appendAddressedBranchPicker(host,id,peers,existingPeer=null,category=nu
      const action=addressedBranchChoices(game,id,target).find(x=>x.id===select.value&&x.enabled);
      if(!action){toast('Условия общения изменились');refresh();return false;}
      if(['romance.date','romance.propose','romance.marry','romance.breakup','romance.divorce'].includes(action.id)&&!window.confirm(action.label+'?'))return false;
-     if(!queueAddressedSocial(game,id,target,action.id)){toast('Действие сейчас недоступно');refresh();return false;}
+     if(!queueLocalSocial(id,target,action.id)){toast('Действие сейчас недоступно');refresh();return false;}
      save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');return true;
    });
    const sync=()=>{const selected=choices.find(x=>x.id===select.value);button.disabled=!selected?.enabled;
@@ -3187,7 +3222,7 @@ function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
  }
  const button=conversationButton('В очередь · беседа',()=>{
    if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return false;
-   const task=queueAddressedConversation(game,id,peer.value,topic.value);
+   const task=queueLocalConversation(id,peer.value,topic.value);
    if(!task){toast('Беседа недоступна: собеседник отсутствует или занят');return false;}
    save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);
    toast('Беседа добавлена в очередь');return true;
@@ -3278,13 +3313,18 @@ function renderCasDetails(force=false){
    },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
  }
  if(game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(id)&&!game.additionalSocial.conversation){
-   add('Прервать общение',()=>{if(window.confirm('Прервать общение?')&&cancelAddressedSocial(game,id)){save(true);renderCasDetails(true);}});
+   const session=game.additionalSocial,owner=localCommandOwner(id);
+   const stop=add('Прервать общение',()=>{
+     if(stop.isConnected&&window.confirm('Прервать общение?'))executeLocalSpecialStop(owner,session,'profile',stop);
+   });
+   if(!localSpecialStopKind(owner,game,legacyOwnerTopology.mapping,session))stop.disabled=true;
  }
  if(activeExtra&&!row.away){
    const renderedRoot=game,ordinary=ordinaryPersonalStopKind(activeExtra);
    const stopToken=ordinary?profileStopGate.issue():null;
    const poolStop=activeExtra.id==='swim';
    const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('profile')):null;
+   const specialOwner=!ordinary&&!poolStop?localCommandOwner(id):null;
    const stop=add('Прервать',()=>{
      const current=stopContext('profile');
      if(!stop.isConnected||!current.ready||current.root!==renderedRoot||current.residentId!==id||
@@ -3292,12 +3332,9 @@ function renderCasDetails(force=false){
      if(!window.confirm(interruptionQuestion(row.name,extraLabel)))return;
      if(ordinary){executeOrdinaryStop(profileStopGate,stopToken,'profile');return;}
      if(poolStop){executePlayerPoolStop(poolIntent,'profile',stop);return;}
-     if(cancelAdditionalResidentAction(game,id)){
-       save(true);renderCasDetails(true);
-       toast(row.name+': действие прервано по твоей команде');
-     }
+     executeLocalSpecialStop(specialOwner,activeExtra,'profile',stop);
    });
-   if(poolStop&&!poolIntent)stop.disabled=true;
+   if(poolStop&&!poolIntent||!ordinary&&!poolStop&&!localSpecialStopKind(specialOwner,game,legacyOwnerTopology.mapping,activeExtra))stop.disabled=true;
  }
  const portfolio=document.createElement('div');portfolio.className='mind-painting-works';
  renderPaintingPortfolio(portfolio,currentActor,id,!blocked,()=>renderCasDetails(true));

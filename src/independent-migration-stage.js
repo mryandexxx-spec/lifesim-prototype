@@ -10,6 +10,7 @@ import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,valida
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions} from './action-queue.js';
 import {activeResidentActor} from './resident-registry.js';
 import {socialCommandBlockedByWork} from './career-work.js';
+import {captureLocalCommandOwner,localSpecialStopKind,localSpecialStopTarget,applyLocalSpecialStop} from './city/command-owner.js';
 import {restoreIndependentOrdinarySocial,restoreIndependentSavedSocial} from './resident-social-runtime.js';
 import {restorePhoneCalls,phoneContactStatus} from './phone-calls.js';
 import {residentHistoryIds,archivedResidentIds,deletedResidentIds} from './resident-history-ids.js';
@@ -49,7 +50,7 @@ import {restoreNotificationHistory} from './notification-history.js';
 import {restoreSportsWorld} from './sports-league.js';
 import {restoreSportsSharedWatch} from './sports-shared-watch.js';
 import {restoreInventory} from './gifts-leisure.js';
-import {restoreArtMarket,newArtMarket} from './art-market.js';
+import {restoreArtMarket,newArtMarket,projectArtCancellation} from './art-market.js';
 import {restoreSocialGraph} from './social-graph.js';
 import {loadRelationship} from './relationships.js';
 import {setHistoryOnlyPeople,validateRetiredRomance,retireRomanceForDeletion} from './romance.js';
@@ -1154,6 +1155,48 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      checkpointLineage.delete(candidate);
      return saved;
     }catch(e){return committed?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-pool-stop-unqualified');}
+   },
+   // COMMAND-FINAL: exact special personal/shared cancellation; no generic
+   // writable-root API or additional storage authority.
+   stopLocalSpecialAction(expectedRoot,token,mapping,expectedAction){
+    if(expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    const intent=localSpecialStopKind(token,root,mapping,expectedAction);
+    if(!intent||intent.kind==='legacy')return fail('stale-local-stop');
+    const {residentId:id,kind}=intent;
+    let committed=false;
+    try{
+     const layout=snapshotIndependentHousehold(root),expected=copy(layout);
+     const candidate=restoreNativeCheckpoint(layout);
+     if(kind==='personal'){
+      const row=expected.people[id].actor,active=expected.shared.artMarket?.byResident?.[id]?.active;
+      if(row.action.id==='paint'&&active){
+       const art=projectArtCancellation(root,id,active.sessionId);
+       if(!art.ok)return fail('special-stop-unqualified');
+       expected.shared.artMarket=art.artMarket;
+      }
+      row.action=null;row.activitySession=null;row.event='Действие прервано по команде игрока';
+     }else{
+      const session=expected.shared.additionalSocial,watch=expected.shared.sportsSharedWatch?.active?.pairIds;
+      if(Array.isArray(watch)&&watch.length===2&&watch.every(who=>[session.initiator,session.partner].includes(who)))
+       expected.shared.sportsSharedWatch.active=null;
+      expected.shared.additionalSocial=null;
+     }
+     if(!applyLocalSpecialStop(captureLocalCommandOwner(candidate,id,mapping),candidate,mapping,
+       localSpecialStopTarget(candidate,id,kind)).ok)return fail('special-stop-unqualified');
+     nativeEqual(snapshotIndependentHousehold(candidate),expected,'local-special-stop');
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
+     if(!applyLocalSpecialStop(token,root,mapping,expectedAction).ok)return markUncertain();
+     nativeEqual(snapshotIndependentHousehold(root),expected,'local-special-stop-adopt');
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return saved;
+    }catch(e){return committed?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-special-stop-unqualified');}
    },
    // Editors already return a detached whole-root preview. Accept only the
    // exact world/wallet/ledger edit; do not make a shallow clone a branded
