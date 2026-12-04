@@ -27,7 +27,7 @@ test('canonical creation requires exact rendered native recipe and valid persona
  const r=initialRecipe('female'),p=studioCreationPayload(draft,receipt(r));
  assert.deepEqual(Object.keys(p),['identity','personality','aspirationId','appearance']);assert.equal(p.identity.lifeStage,'adult');assert.deepEqual(p.appearance,r);assert.notEqual(p.appearance,r);
  for(const bad of [{...draft,firstName:'<x>'},{...draft,traits:['temperament.calm']},{...draft,aspirationId:'missing'}])assert.throws(()=>studioCreationPayload(bad,receipt(r)));
- for(const bad of [{...receipt(r),pending:2},{...receipt(r),error:'asset'},{...receipt(r),lastRender:{recipeKey:'old'}},{...receipt(r),rows:[{...receipt(r).rows[0],fallback:true}]},{...receipt(r),rows:[{...receipt(r).rows[0],recipe:initialRecipe('male')}]}])assert.throws(()=>studioCreationPayload(draft,bad));
+ for(const bad of [{...receipt(r),liveDraft:[.6,-.4,.35]},{...receipt(r),pending:2},{...receipt(r),error:'asset'},{...receipt(r),lastRender:{recipeKey:'old'}},{...receipt(r),rows:[{...receipt(r).rows[0],fallback:true}]},{...receipt(r),rows:[{...receipt(r).rows[0],recipe:initialRecipe('male')}]}])assert.throws(()=>studioCreationPayload(draft,bad));
 });
 
 test('all eight actual catalog tiles resolve to pinned compact pair atlases, only for matching sex and field',()=>{
