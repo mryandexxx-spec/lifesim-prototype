@@ -21,7 +21,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  function attachScene(adapter){project=adapter.project;camera=adapter.camera;sceneIds=adapter.ids;}
  function snapshot(){return state.target?model(state.actor,state.target):null;}
  function isValid(){return actor()===state.actor&&state.target&&snapshot()?.exists;}
- function clear(){controls.replaceChildren();rendered=[];lastKey='';state.page=0;}
+ function clear(){controls.hidden=true;controls.replaceChildren();rendered=[];lastKey='';state.page=0;}
  function setSurface(surface,group=null){state.surface=surface;state.group=group;state.pending=null;state.capacity=5;clear();render();}
  function close(){if(dialogue)return false;state.surface='none';state.pending=null;spatial.hidden=true;sheet.hidden=true;host.classList.remove('sx-reading');camera?.restore();return true;}
  function open(target){if(blocked()||target===actor())return false;close();state.actor=actor();state.target=target;if(!isValid())return false;setSurface('quick');return true;}
@@ -69,7 +69,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
    message.textContent=state.pending?state.pending.reason||'Подтвердите действие для этой пары':m.blocked?'Личное общение сейчас недоступно':state.surface==='shared'&&!all.length?'Нет подходящих вещей или занятий':'';
   }
  }
- async function addPortrait(parent,id){const img=node('img','sx-portrait');img.alt='';parent.append(img);const url=await portrait(id);if(img.isConnected){if(url)img.src=url;else{img.remove();parent.prepend(node('span','sx-portrait sx-initial',people().find(p=>p.id===id)?.name?.[0]||'?'));}}}
+ async function addPortrait(parent,id){const img=node('img','sx-portrait');img.alt='';img.loading='lazy';img.decoding='async';parent.append(img);const url=await portrait(id);if(img.isConnected){if(url)img.src=url;else{img.remove();parent.prepend(node('span','sx-portrait sx-initial',people().find(p=>p.id===id)?.name?.[0]||'?'));}}}
  function shell(label,back){sheet.replaceChildren();sheet.hidden=false;spatial.hidden=true;host.classList.add('sx-reading');const h=node('header','sx-sheet-heading');h.append(button('Назад',back,'sx-icon','back'),node('div','',label),button('Закрыть',close,'sx-icon','close'));sheet.append(h);const body=node('div','sx-sheet-body');sheet.append(body);return body;}
  function directory(){if(blocked())return;directoryOrigin=state.target;state.actor=actor();state.surface='people';state.pending=null;camera?.restore();renderDirectory();}
  function renderDirectory(){
@@ -124,6 +124,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
   if(actor()!==state.actor||blocked()){close();return;}
   if(state.surface==='people'||state.surface==='album')return;
   if(now-lastRead>400){lastRead=now;render();}
+  if(camera?.moving()){controls.hidden=true;marker.hidden=true;tether.style.display='none';return;}
   const a=project?.(state.target);const viewport={width:host.clientWidth,height:host.clientHeight,top:140,bottom:Math.max(90,host.clientHeight-(document.querySelector('#dashboard')?.getBoundingClientRect().top??host.clientHeight)+12)};
   const avoid=sceneIds().map(id=>project?.(id)).filter(p=>p?.visible&&p.body).map(p=>p.body);
   const layoutKey=JSON.stringify([a&&[Math.round(a.x/2),Math.round(a.y/2),a.visible],viewport,rendered.length,avoid.map(b=>Object.values(b).map(v=>Math.round(v/2)))]);

@@ -6661,6 +6661,7 @@ function boot() {
   const socialCameraRestore=()=>{if(socialCameraSaved){setView(socialCameraSaved);socialCameraSaved=null;}socialCameraPair=null;};
   socialUX?.attachScene({project:socialProject,ids:()=>residentIdsForSimulation(game),camera:{
    restore:socialCameraRestore,
+   moving:()=>Boolean(cameraFocus),
    locate:id=>focusSelectedCamera(id,{reveal:true}),
    toggle(a,b){if(socialCameraSaved){socialCameraRestore();return false;}if(!socialHead(a)||!socialHead(b))return false;cameraFocus=null;socialCameraSaved={...view};socialCameraPair=[a,b];socialCameraLast=performance.now();return true;},
    step(){
