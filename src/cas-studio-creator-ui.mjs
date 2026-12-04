@@ -58,7 +58,7 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,undo,retry,cancel
  const hint=el('p','','studio-hint');hint.id='studio-creator-hint';hint.setAttribute('role','status');
  let pointer=null;
  stage.addEventListener('pointerdown',e=>{if(e.target!==stage||working||closing||!receipt?.ready)return;pointer={id:e.pointerId,x:e.clientX,yaw:receipt.camera.yaw};stage.setPointerCapture?.(e.pointerId)});
- stage.addEventListener('pointermove',e=>{if(pointer?.id===e.pointerId&&!working&&!closing)view({yaw:pointer.yaw+(e.clientX-pointer.x)*.55})});
+ stage.addEventListener('pointermove',e=>{if(pointer?.id===e.pointerId&&!working&&!closing)view({yaw:pointer.yaw-(e.clientX-pointer.x)*.55})});
  for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,e=>{if(pointer?.id===e.pointerId)pointer=null});
  function identityOK(){return !!draft.firstName.trim()&&[draft.firstName,draft.lastName].every(v=>v.trim().length<=40&&!/[\u0000-\u001f\u007f<>]/.test(v))}
  function profileOK(){return validateSelection(draft.traits).valid&&Object.hasOwn(ASPIRATIONS,draft.aspirationId)}
