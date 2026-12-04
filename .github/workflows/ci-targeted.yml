@@ -11,7 +11,7 @@ concurrency:
 jobs:
   save-p2b-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.cas_studio_native == 'true' || (needs.targeted.outputs.domain_phase == 'true' && (github.head_ref == 'fix/world-02-save-p2b' || github.head_ref == 'fix/world-02-save-p2c' || github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'feature/world-02-command-stop'))) && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.cas_studio_native == 'true' || (needs.targeted.outputs.domain_phase == 'true' && (github.head_ref == 'fix/world-02-save-p2b' || github.head_ref == 'fix/world-02-save-p2c' || github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'feature/world-02-command-stop' || github.head_ref == 'fix/world-02-disjoint-sessions'))) && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -51,17 +51,20 @@ jobs:
           set -euo pipefail
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/world-read-http.log 2>&1 &
           sleep 2
-          if [[ "$STOP_ONLY" != "true" ]]; then
+          if [[ "$STOP_ONLY" != "true" && "$DISJOINT_ONLY" != "true" ]]; then
             node tests/world-02-save-bound-browser.mjs
             if [[ "$SAVE_LEASE_PROBE" == "true" ]]; then node tests/world-02-save-lease-browser.mjs; fi
             if [[ "$QUEUE_COMMAND_PROBE" == "true" ]]; then node tests/world-02-command-queue-browser.mjs; fi
           fi
           if [[ "$STOP_COMMAND_PROBE" == "true" ]]; then node tests/world-02-command-stop-browser.mjs; fi
+          if [[ "$DISJOINT_SESSION_PROBE" == "true" ]]; then node tests/world-02-disjoint-sessions-browser.mjs; fi
         env:
           SAVE_LEASE_PROBE: ${{ github.head_ref == 'fix/world-02-save-p2c' || needs.targeted.outputs.cas_studio_native == 'true' }}
           QUEUE_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-queue' || needs.targeted.outputs.cas_studio_native == 'true' }}
           STOP_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-stop' || needs.targeted.outputs.cas_studio_native == 'true' }}
           STOP_ONLY: ${{ github.head_ref == 'feature/world-02-command-stop' && needs.targeted.outputs.cas_studio_native != 'true' }}
+          DISJOINT_SESSION_PROBE: ${{ github.head_ref == 'fix/world-02-disjoint-sessions' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          DISJOINT_ONLY: ${{ github.head_ref == 'fix/world-02-disjoint-sessions' && needs.targeted.outputs.cas_studio_native != 'true' }}
           WORLD_BOUND_SHA: ${{ github.sha }}
   save-p2a-webkit:
     needs: targeted
