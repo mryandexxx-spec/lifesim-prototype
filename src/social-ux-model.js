@@ -23,8 +23,10 @@ export function spatialSocialLayout(anchor,{width,height,top=82,bottom=160},coun
  const valid=boxes=>boxes.every((r,i)=>r.x>=minX&&r.x<=maxX&&r.y>=minY&&r.y<=maxY&&!avoid.some(b=>intersects(r,b))&&!boxes.slice(0,i).some(b=>intersects(r,b)));
  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
  for(const sign of [anchor.x<width/2?1:-1,anchor.x<width/2?-1:1]){
-  const offsets=[[0,-102],[sign*96,-70],[sign*114,8],[sign*86,86],[0,112]];
-  const boxes=offsets.slice(0,count).map(([x,y])=>({x:anchor.x+x-w/2,y:anchor.y+y-h/2,w,h}));
+  const offsets=[[0,-102],[sign*96,-70],[sign*114,8],[sign*100,86],[0,112]];
+  let boxes=offsets.slice(0,count).map(([x,y])=>({x:Math.max(minX,Math.min(maxX,anchor.x+x-w/2)),y:anchor.y+y-h/2,w,h}));
+  const shift=Math.max(0,minY-Math.min(...boxes.map(b=>b.y)));boxes=boxes.map(b=>({...b,y:b.y+shift}));
+  const excess=Math.max(0,Math.max(...boxes.map(b=>b.y))-maxY);boxes=boxes.map(b=>({...b,y:b.y-excess}));
   if(count<=5&&valid(boxes))return boxes;
  }
  // Try coherent side groups and 3+2 groups above/below the real silhouettes.
