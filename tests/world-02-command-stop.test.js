@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {newHousehold,loadHousehold,setHouseholdAutonomy,chooseResidentAction} from '../src/household.js';
 import {activeResidentActor} from '../src/resident-registry.js';
 import {enqueueAction} from '../src/action-queue.js';
-import {ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,prepareV1OrdinaryPersonalStop,createOrdinaryStopGate,dispatchAdditionalResidentQueues,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
+import {ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,prepareV1OrdinaryPersonalStop,commitV1OrdinaryPersonalStop,createOrdinaryStopGate,dispatchAdditionalResidentQueues,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -99,6 +99,46 @@ test('native ordinary stop ingress uses both scoped gates and one confirmed pers
  assert.ok(s.includes("executeOrdinaryStop(queueStopGate,stopToken,'queue')"));
  assert.ok(s.includes("executeOrdinaryStop(profileStopGate,stopToken,'profile')"));
  assert.match(s,/independentStorageSession\.stopOrdinaryPersonalAction\(game,id,action\)/);
- assert.match(s,/result=writeGameCandidate\(candidate\.next\);\s*if\(result.ok&&!applyOrdinaryPersonalStop\(game,id,action\)\)/);
+ assert.match(s,/result=commitV1OrdinaryPersonalStop\(game,id,action,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/);
+ assert.match(s,/function fenceUncertainV1Write\(\)\{\s*if\(v1WriteUncertain\)return;\s*v1WriteUncertain=true;markOwnerStorageLocked\(\);showSaveUncertainty\(\);/);
+ assert.match(s,/function markOwnerStorageLocked\(\)\{saveStorageLocked=true;queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);\}/);
+ assert.match(s,/const canWriteGameSave=\(\)=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease/);
  assert.match(s,/function clearStopGates\(\)\{queueStopGate\.clear\(\);profileStopGate\.clear\(\);\}/);
+});
+
+// Faults are injected only by this test's writer wrapper AFTER real confirmed
+// V1 persistence. Production uses the native adoption, not a QA mutation API.
+test('confirmed V1 stop fences both false and throwing native live adoption, preserving exact durable candidate',()=>{
+ for(const fault of ['none','false','throw','quota']){
+  const root=activeV1(),actor=activeResidentActor(root,'mira'),action=actor.action,original=copy(root);
+  const desired=ok(prepareV1OrdinaryPersonalStop(root,'mira',action)).next;
+  let bytes=JSON.stringify(root),writes=0,locked=false,fences=0,adoptionFaults=0;
+  const store={getItem:()=>bytes,setItem(k,v){writes++;if(fault==='quota')throw Object.assign(Error('quota'),{name:'QuotaExceededError'});bytes=v;}};
+  const guardedWrite=next=>locked?{ok:false,reason:'storage-locked'}:writeV1Save(store,'source',next);
+  const result=commitV1OrdinaryPersonalStop(root,'mira',action,next=>{
+   const saved=guardedWrite(next);
+   if(saved.ok&&fault==='false'){actor.action={...action};adoptionFaults++;}
+   if(saved.ok&&fault==='throw'){
+    Object.defineProperty(actor,'action',{configurable:true,enumerable:true,get:()=>action,set(){adoptionFaults++;throw Error('live adoption fault');}});
+   }
+   return saved;
+  },()=>{fences++;locked=true;});
+  assert.equal(writes,1);
+  if(fault==='quota'){
+   assert.equal(result.reason,'quota');assert.equal(fences,0);assert.equal(adoptionFaults,0);assert.deepEqual(JSON.parse(bytes),original);assert.deepEqual(copy(root),original);
+  }else if(fault==='none'){
+   ok(result);assert.equal(fences,0);assert.deepEqual(copy(root),desired);assert.deepEqual(JSON.parse(bytes),desired);
+  }else{
+   assert.equal(result.ok,false);assert.equal(result.reason,'uncertain-write');assert.equal(fences,1);assert.equal(adoptionFaults,1);assert.equal(locked,true);
+   assert.deepEqual(copy(root),original);const confirmed=bytes;assert.deepEqual(JSON.parse(confirmed),desired);
+   // Both subsequent caller intents share this guarded writer; neither can
+   // overwrite the already confirmed candidate from the unchanged live root.
+   assert.equal(guardedWrite(root).reason,'storage-locked');
+   assert.equal(guardedWrite({...root}).reason,'storage-locked');
+   assert.equal(writes,1);assert.equal(bytes,confirmed);
+   const reloaded=loadHousehold(JSON.parse(confirmed));
+   assert.equal(activeResidentActor(reloaded,'mira').action,null);
+   assert.deepEqual(reloaded.actionQueues,desired.actionQueues);
+  }
+ }
 });

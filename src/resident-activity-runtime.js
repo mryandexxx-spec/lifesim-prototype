@@ -191,6 +191,20 @@ export function prepareV1OrdinaryPersonalStop(root,id,expectedAction){
   return {ok:true,next};
  }catch{return {ok:false,reason:'stop-unqualified'};}
 }
+// V1 uses the existing confirmed writer. Once it reports success, neither
+// a rejected nor a throwing live adoption may leave that writer authorized.
+// Never roll the confirmed durable candidate back from the stale live root.
+export function commitV1OrdinaryPersonalStop(root,id,expectedAction,write,fence){
+ const candidate=prepareV1OrdinaryPersonalStop(root,id,expectedAction);
+ if(!candidate.ok)return candidate;
+ const saved=write(candidate.next);
+ if(!saved.ok)return saved;
+ try{
+  if(applyOrdinaryPersonalStop(root,id,expectedAction))return saved;
+ }catch{}
+ fence();
+ return {ok:false,reason:'uncertain-write'};
+}
 // A rendered handle is only usable on the same live action, local actor,
 // root and currently admitted surface. Time/phase progression is not a new
 // task; target or task replacement is. Clear when that surface is retired.

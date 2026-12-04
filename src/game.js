@@ -222,7 +222,7 @@ import {SHOWER_LAYOUT,createShowerTransition,advanceShowerTransition} from './sh
 import {TOILET_LAYOUT,createToiletTransition,advanceToiletTransition} from './toilet-interaction.js';
 import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
-import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls,ordinaryPersonalStopKind,createOrdinaryStopGate,prepareV1OrdinaryPersonalStop,applyOrdinaryPersonalStop} from './resident-activity-runtime.js';
+import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls,ordinaryPersonalStopKind,createOrdinaryStopGate,commitV1OrdinaryPersonalStop} from './resident-activity-runtime.js';
 import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
 import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
@@ -2325,12 +2325,7 @@ function executeOrdinaryStop(gate,token,surface){
    result=independentStorageSession.stopOrdinaryPersonalAction(game,id,action);
    if(!result.ok)verifyIndependentStorage();
   }else{
-   const candidate=prepareV1OrdinaryPersonalStop(game,id,action);
-   if(!candidate.ok)return reject(candidate.reason);
-   result=writeGameCandidate(candidate.next);
-   if(result.ok&&!applyOrdinaryPersonalStop(game,id,action)){
-    fenceUncertainV1Write();return reject('uncertain-write');
-   }
+   result=commitV1OrdinaryPersonalStop(game,id,action,next=>writeGameCandidate(next),fenceUncertainV1Write);
   }
  }catch{result={ok:false,reason:'unavailable'};}
  if(!result.ok)return reject(result.reason);
