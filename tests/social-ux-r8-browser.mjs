@@ -8,7 +8,8 @@ import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {markAcquainted} from '../src/social-graph.js';
 import {fourResidentSocialSeed} from './social-ux-r8-four-seed.mjs';
-import {startConversation,arriveSocial} from '../src/relationships.js';
+import {conversationOptions,switchConversationTopic} from '../src/conversation-engine.js';
+import {startConversation,arriveSocial,chooseSocialLine,nextSocialLine} from '../src/relationships.js';
 const engine=process.argv[2]||'webkit',out='artifacts/social-ux-r8/'+engine;mkdirSync(out,{recursive:true});
 const report={sha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),engine,physicalIPhone:false,cases:[]};
 if(process.env.SOCIAL_EXPECTED_SHA)assert.equal(report.sha,process.env.SOCIAL_EXPECTED_SHA);
@@ -81,18 +82,24 @@ try{
  for(const [width,height] of [[390,844],[320,568]]){
   const seed=newHousehold('2026-12-04');setHouseholdAutonomy(seed,false);markAcquainted(seed.socialGraph,'alex','mira',seed.minutes);
   assert.ok(startConversation(seed,'alex',{x:-.2,z:1.85},'daily'));assert.ok(arriveSocial(seed));
+  if(width===390)for(let i=0;i<36;i++){const topic=i%12<6?'daily':'hobbies',c=seed.socialAction.conversation;if(c.topic!==topic)assert.ok(switchConversationTopic(seed,topic));else if(c.phase==='response')assert.ok(nextSocialLine(seed));const option=conversationOptions(c,seed).find(o=>!o.locked);assert.ok(option);assert.ok(chooseSocialLine(seed,option.id));}
   const {ctx,page,errors}=await fresh(width,height,seed),row={width,height,dialogue:true,status:'OPEN',steps:[]};report.cases.push(row);flush();
   try{
    const panel=page.locator('#conversation-panel');await panel.locator('.sx-dialogue-tools').waitFor();
    assert.equal(await panel.getAttribute('aria-modal'),'true');assert.equal(await page.locator('#dashboard').evaluate(e=>getComputedStyle(e).visibility),'hidden');
+   const proceed=panel.getByRole('button',{name:'Продолжить беседу',exact:true});if(await proceed.count())await proceed.tap();
    const initial=await camera(page);await page.getByRole('button',{name:'Камерный ракурс',exact:true}).tap();await page.waitForTimeout(1000);assert.notDeepEqual(await camera(page),initial);
    await page.waitForFunction(async()=>{const {Application}=await import('playcanvas'),app=Application.getApplication(),cam=app.root.findByName('Camera').camera;const top=document.querySelector('#conversation-panel .conversation-head').getBoundingClientRect().bottom,bottom=document.querySelector('#conversation-options').getBoundingClientRect().top,speechBottom=document.querySelector('#conversation-lines').getBoundingClientRect().bottom;return ['Meshy Alex visual','Meshy Mira visual'].every(name=>{const head=app.root.findByName(name)?.findByName('mixamorig:Head')?.getPosition();if(!head)return false;const p=cam.worldToScreen(head);return p.x>24&&p.x<innerWidth-24&&p.y>Math.max(top+4,speechBottom+10)&&p.y<bottom-20;});},null,{timeout:30000});
    await page.screenshot({path:out+'/'+width+'-dialogue-focus.png'});
    await page.getByRole('button',{name:'Камерный ракурс',exact:true}).tap();const restored=await camera(page);restored.forEach((v,i)=>assert.ok(Math.abs(v-initial[i])<.0001,'camera restores exact view'));
    const before=await state(page);const choice=panel.locator('#conversation-options .conversation-options > button:not(:disabled)').first();await choice.tap();
-   const after=await state(page);assert.equal(after.minutes,before.minutes);assert.equal(after.socialAction.conversation.turns.length,1);
+   const after=await state(page);assert.equal(after.minutes,before.minutes);assert.equal(after.socialAction.conversation.turns.length,before.socialAction.conversation.turns.length+1);
    await page.screenshot({path:out+'/'+width+'-dialogue.png'});
-   await page.getByRole('button',{name:'История беседы',exact:true}).tap();assert.equal(await panel.locator('#conversation-lines li').count()>0,true);await page.getByRole('button',{name:'История беседы',exact:true}).tap();
+   const latest=await panel.locator('#conversation-lines li').last().textContent();
+   await page.getByRole('button',{name:'История беседы',exact:true}).tap();assert.equal(await panel.locator('#conversation-lines li').count()>0,true);
+   if(width===390){const previous=panel.getByRole('button',{name:'Предыдущие реплики',exact:true});await previous.tap();assert.equal(await panel.getByRole('button',{name:'К последним репликам',exact:true}).isEnabled(),true);}
+   await page.getByRole('button',{name:'История беседы',exact:true}).tap();assert.equal(await panel.locator('#conversation-lines li').last().textContent(),latest,'closing history restores the actual latest speech');
+   if(width===390)assert.equal(await panel.getByRole('button',{name:'Предыдущие реплики',exact:true}).isVisible(),false);
    await geometry(page,'.sx-dialogue-tools button',width,height);await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:85000});
    assert.equal(await panel.getAttribute('aria-modal'),'true');await page.getByRole('button',{name:'Завершить',exact:true}).tap();await panel.waitFor({state:'hidden'});
    const end=await state(page);assert.equal(end.socialAction,null);assert.equal(end.socialGraph.nextSeq,before.socialGraph.nextSeq+1);assert.deepEqual(errors,[]);

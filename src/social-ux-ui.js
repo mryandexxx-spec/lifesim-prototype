@@ -107,10 +107,17 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  }
  function decorateConversation(panel,action,required){
   dialogue=required;host.classList.toggle('sx-dialogue',required);
-  if(!required){panel.classList.remove('sx-live-dialogue');if(state.surface==='none')camera?.restore();return;}
+  if(!required){panel.classList.remove('sx-live-dialogue','sx-history-open');for(const b of panel.querySelectorAll('.sx-dialogue-tools .sx-icon'))b.setAttribute('aria-pressed','false');if(state.surface==='none')camera?.restore();return;}
   state.surface='none';state.pending=null;spatial.hidden=true;sheet.hidden=true;host.classList.remove('sx-reading');
   panel.classList.add('sx-live-dialogue');
-  let tools=panel.querySelector('.sx-dialogue-tools');if(!tools){tools=node('div','sx-dialogue-tools');const history=button('История беседы',()=>{panel.classList.toggle('sx-history-open');history.setAttribute('aria-pressed',String(panel.classList.contains('sx-history-open')));},'sx-icon','history');const focus=button('Камерный ракурс',()=>{},'sx-icon','focus');focus.dataset.sxFocus='true';tools.append(history,focus,button('Завершить',()=>{},'sx-button'));panel.append(tools);}
+  let tools=panel.querySelector('.sx-dialogue-tools');if(!tools){tools=node('div','sx-dialogue-tools');const history=button('История беседы',()=>{},'sx-icon','history');const focus=button('Камерный ракурс',()=>{},'sx-icon','focus');focus.dataset.sxFocus='true';tools.append(history,focus,button('Завершить',()=>{},'sx-button'));panel.append(tools);}
+  const history=tools.firstElementChild;
+  const historyButtons=[...panel.querySelectorAll('#conversation-options > button')].filter(b=>['Предыдущие реплики','К последним репликам'].includes(b.textContent));
+  const tagLatest=()=>{const last=panel.querySelector('#conversation-lines')?.lastElementChild;if(last)last.dataset.speaker=last.classList.contains('conversation-speaker')?action.initiator:action.partner;};
+  const showHistory=open=>{for(const b of historyButtons)b.hidden=!open;history.setAttribute('aria-pressed',String(open));};
+  showHistory(panel.classList.contains('sx-history-open'));
+  history.onclick=()=>{const open=!panel.classList.contains('sx-history-open');if(!open)historyButtons.find(b=>b.textContent==='К последним репликам')?.click();panel.classList.toggle('sx-history-open',open);showHistory(open);tagLatest();};
+  if(historyButtons.includes(document.activeElement)&&document.activeElement.hidden)panel.querySelector('#conversation-options button:not([hidden]):not(:disabled)')?.focus({preventScroll:true});
   // Use native End by explicit identity, never an index of a changing action list.
   const focus=tools.querySelector('[data-sx-focus]');focus.onclick=()=>{const on=camera?.toggle(action.initiator,action.partner);focus.setAttribute('aria-pressed',String(!!on));};
   const end=[...panel.querySelectorAll('#conversation-options > button')].find(b=>b.textContent==='Завершить разговор');const proxy=tools.lastElementChild;proxy.onclick=()=>end?.click();
