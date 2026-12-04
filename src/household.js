@@ -902,9 +902,20 @@ export function chooseResidentAction(root,itemId,automatic=false,residentId='ale
  */
 export function preemptAutomaticForManual(root,residentId){
   if(!root?.actionQueues||!residentIdsForSimulation(root).includes(residentId))return null;
-  cancelAddressedSocial(root,residentId);
   const resident=getActor(root,residentId);
   const removed={residentId,objectId:null,objectPhase:null,socialInitiator:null};
+  // A queued manual instruction outranks spontaneous work, not an already
+  // admitted manual rendezvous. Addressed and legacy sessions obey one rule.
+  const addressed=root.additionalSocial;
+  if(addressed?.automatic===true&&
+    [addressed.initiator,addressed.partner].includes(residentId)&&
+    cancelAddressedSocial(root,residentId)){
+    removed.socialInitiator=addressed.initiator;
+    for(const id of [addressed.initiator,addressed.partner]){
+      const actor=getActor(root,id);
+      if(actor)actor.event=id===residentId?'Выполняет поручение игрока':'Свободное время';
+    }
+  }
   if(resident?.action?.automatic===true){
     removed.objectId=resident.action.id;
     removed.objectPhase=resident.action.phase;
