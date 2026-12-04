@@ -47,8 +47,14 @@ async function load(bytes,label){
   const model=asset.resource.instantiateRenderEntity();app.root.addChild(model);
   const meshes=model.findComponents('render').flatMap(c=>c.meshInstances),bones=meshes[0].skinInstance.bones;
   check(meshes.length===3&&bones.length===104&&meshes.every(m=>m.skinInstance.bones.every((b,i)=>b===bones[i])),'shared rig');
-  return {model,meshes,bones,asset,url};
+  const skins=meshes.map(m=>m.skinInstance);
+  const a={model,meshes,bones,skins,asset,url};visibility(a,false);return a;
  }catch(e){app.assets.remove(asset);URL.revokeObjectURL(url);throw e}
+}
+// Disabling RenderComponent entities releases their SkinInstances. Hide only draws.
+function visibility(a,visible){
+ for(const m of a.meshes)m.visible=visible;
+ check(a.meshes.every((m,i)=>m.skinInstance&&m.skinInstance===a.skins[i]),'skin instances preserved across visibility');
 }
 function dispose(a){a.model.destroy();a.asset.unload();app.assets.remove(a.asset);URL.revokeObjectURL(a.url)}
 function morph(a,axes){
@@ -95,10 +101,11 @@ function update(a,rest,axes,pose,rootRest){
  for(const skin of skins)for(let i=0;i<104;i++)skin.inverseBindPose[i].data.set(rest.bind[i]);
  applyPose(a,pose,rootRest,rest.local);
 }
-function shot(a){
- a.model.enabled=true;app.render();const gl=app.graphicsDevice.gl,w=gl.drawingBufferWidth,h=gl.drawingBufferHeight,b=new Uint8Array(w*h*4);
- gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,b);check(gl.getError()===gl.NO_ERROR,'GL error');a.model.enabled=false;return b;
+function capture(){
+ app.render();const gl=app.graphicsDevice.gl,w=gl.drawingBufferWidth,h=gl.drawingBufferHeight,b=new Uint8Array(w*h*4);
+ gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,b);check(gl.getError()===gl.NO_ERROR,'GL error');return b;
 }
+function shot(a){visibility(a,true);try{return capture()}finally{visibility(a,false)}}
 function compare(a,b){
  let changed=0,sum=0;
  for(let i=0;i<a.length;i+=4){let d=0;for(let k=0;k<3;k++){const x=Math.abs(a[i+k]-b[i+k]);d=Math.max(d,x);sum+=x}if(d>4)changed++}
@@ -108,15 +115,16 @@ export async function run(sex,outfit){
  setup();const [body,lattice,garment,coverage,rig,meta,motion]=await Promise.all([glb('/i2/'+sex+'-d1.glb'),glb('/i2/'+sex+'-c.glb'),glb('/i2/'+outfit+'-opaque.glb'),json('/i2/'+outfit+'-coverage.json'),json('/i2/rig.json'),json('/runtime/'+sex+'-g2-motion.json'),get('/runtime/'+sex+'-g2-motion.bin')]);
  const make=axes=>configure({body,lattice,garment,coverage,rig,sex,axes}),neutral=make([0,0,0]);
  const pose=idlePose(meta,motion,.37),a=await load(liveBytes(neutral,lattice),'live'),bones=a.bones.slice(),meshes=a.meshes.slice();
- a.model.enabled=false;const box=a.meshes[0].mesh.aabb,center=box.center,half=box.halfExtents;
+ const box=a.meshes[0].mesh.aabb,center=box.center,half=box.halfExtents;
  camera.setPosition(center.x,center.y,center.z+Math.max(half.y,half.x)*4.1);camera.lookAt(center);
- let baseImage=null,results=[];
+ const blank=capture();let baseImage=null,results=[];
  try{
-  update(a,restFor(rig,sex,[0,0,0]),[0,0,0],pose,meta.rootRest);baseImage=shot(a);
+  update(a,restFor(rig,sex,[0,0,0]),[0,0,0],pose,meta.rootRest);baseImage=shot(a);check(compare(blank,baseImage).differentPixelRatio>.01,'neutral foreground missing');
   for(const axes of [[.5,0,0],[0,-.8,.7],[.35,-.4,.65],[-1,1,-1]]){
-   const ref=await load(make(axes),'reference');ref.model.enabled=false;
+   const ref=await load(make(axes),'reference');
    try{
-    const rest=restFor(rig,sex,axes),local=ref.bones.map(b=>b.getLocalPosition().toArray());
+    check(a.meshes.every(m=>ref.meshes.every(r=>m.skinInstance.skin!==r.skinInstance.skin)),'reference skins must not share mutable live state');
+    const rest=restFor(rig,sex,axes),local=ref.bones.map(b=>{const p=b.getLocalPosition();return [p.x,p.y,p.z]});
     morph(ref,axes);applyPose(ref,pose,meta.rootRest,local);
     const start=performance.now();update(a,rest,axes,pose,meta.rootRest);const updateMs=performance.now()-start;
     let maxJointError=0,maxBindError=0;
@@ -126,7 +134,8 @@ export async function run(sex,outfit){
      for(let k=0;k<16;k++)maxBindError=Math.max(maxBindError,Math.abs(x[k]-y[k]));
     }
     const live=shot(a),expected=shot(ref);
-    results.push({axes,updateMs,maxJointError,maxBindError,sameRig:a.bones.every((b,i)=>b===bones[i]),sameMesh:a.meshes.every((m,i)=>m===meshes[i]),changedFromNeutral:compare(live,baseImage).differentPixelRatio,...compare(live,expected)});
+    check(compare(blank,live).differentPixelRatio>.01&&compare(blank,expected).differentPixelRatio>.01,'nonempty live/reference frames');
+    results.push({axes,updateMs,maxJointError,maxBindError,sameRig:a.meshes.every((m,i)=>m.skinInstance===a.skins[i]&&m.skinInstance.bones.every((b,j)=>b===bones[j])),sameMesh:a.model.findComponents('render').flatMap(c=>c.meshInstances).every((m,i)=>m===meshes[i]),changedFromNeutral:compare(live,baseImage).differentPixelRatio,...compare(live,expected)});
    }finally{dispose(ref)}
   }
   return {sex,outfit,engine:pc.version,samples:results,scope:'isolated body+outfit, sampled idle pose, no donors/production or physical phone'};
