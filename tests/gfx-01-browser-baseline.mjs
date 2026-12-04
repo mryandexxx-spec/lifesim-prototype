@@ -183,7 +183,7 @@ try{
     await page.waitForFunction(({count,ids})=>{
       const s=window.__LifeSimMOBR4QA?.status(),rigs=window.__A5World?.stats?.()??[];
       return s?.ready&&s.residents.length===count&&s.scene.length===count&&
-        ids.every(id=>rigs.some(r=>r.id===id&&r.bones===104&&r.visible&&!r.fallback))&&
+        ids.every(id=>rigs.some(r=>r.id===id&&r.status==='ready'&&r.bones===104&&r.visible&&r.fallback===false))&&
         !!window.__LifeSimE1Stats?.()&&window.__LifeSimMeshyFurnitureStats?.().attached>0;
     },{count,ids:seed.ids},{timeout:90000});
     if(!(await status()).paused)await tap('pause-btn');
@@ -206,8 +206,10 @@ try{
     assert.ok(exterior.inventory.pool?.hasPool===true,'real pool render required');
     assert.notDeepEqual(exterior.inventory.cameras,indoor.inventory.cameras,'distinct lot camera');
     if(count===4&&phase==='day'){
-      await tap('reset-camera-btn');
-      await tap('view-toggle');await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor();
+      await tap('view-toggle');await tap('menu-reset-camera-btn');
+      if(!await page.locator('#menu-cas-create-btn').isVisible())await tap('view-toggle');
+      assert.deepEqual((await liveInventory(page)).cameras,indoor.inventory.cameras,'reset through visible menu restores ordinary home camera');
+      await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor();
       const before=await page.evaluate(()=>__CASStudioQA.state().world.root);
       await tap('cas-new');
       await page.waitForFunction(()=>{const s=__CASStudioQA.state(),p=s.preview;
@@ -235,8 +237,9 @@ try{
     }
     assert.deepEqual(errors,[],'uncaught errors');assert.deepEqual(http,[],'failed HTTP responses');assert.deepEqual(warnings,[],'model fallback warnings');
   }catch(e){
-    const diagnostic=await page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),rigs:window.__A5World?.stats?.(),furniture:window.__LifeSimMeshyFurnitureStats?.(),loading:document.getElementById('loading')?.innerText})).catch(()=>null);
+    const diagnostic=await page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),rigs:window.__A5World?.stats?.().map(({id,status,bones,visible,fallback,mode,error})=>({id,status,bones,visible,fallback,mode,error})),furniture:window.__LifeSimMeshyFurnitureStats?.(),loading:document.getElementById('loading')?.innerText})).catch(()=>null);
     console.log('GFX_BASELINE_FAILURE',JSON.stringify({prefix,message:String(e),diagnostic,errors,http,warnings}));
+    await page.screenshot({path:dir+'/'+prefix+'-failure.png',timeout:15000}).catch(()=>{});
     report.errors.push({prefix,message:String(e),diagnostic,errors,http,warnings});throw e;}
   finally{await ctx.close();writeReport();}
  }
