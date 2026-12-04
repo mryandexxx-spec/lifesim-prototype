@@ -1148,6 +1148,7 @@ function renderSkillsTab(force=false){
   renderPaintingPortfolio($('mind-painting-works'),actor,mindInspectResident,mindInspectResident===game.selectedSim,()=>renderSkillsTab(true));
 }
 function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
+  const renderedRoot=game;
   const works=Array.isArray(actor.createdWorks)?actor.createdWorks:[];
   portfolio.replaceChildren();
   const heading=document.createElement('strong');
@@ -1171,12 +1172,17 @@ function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
     const command=(label,operation,slot=null,offer=null)=>{
       const button=document.createElement('button');
       button.type='button';button.textContent=label;
+      const currentOwner=()=>button.isConnected&&game===renderedRoot&&canWriteGameSave()&&
+        activeHudResident()===ownerId&&activeResidentActor(game,ownerId)===actor&&
+        legacyOwnerTopology.ok&&currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId;
       button.addEventListener('click',()=>{
+        if(!currentOwner())return;
         if(operation==='sell'&&game.artMarket){
           const owner=ownerId;
           if(owner!==work.ownerId||!offer?.ok)return;
           if(!window.confirm((offer.kind==='commission'?'Выполнить заказ за ':'Продать картину за ')+
             offer.amount+' кр.?'+(offer.belowMaterialCost?' Цена ниже стоимости материалов.':'')))return;
+          if(!currentOwner())return;
           const tx=projectArtSale(game,owner,work.id,offer);
           if(!tx.ok){toast(artReason(tx.reason));refresh();return;}
           const a=getActor(game,owner),old={shop:game.shop,financialHistory:game.financialHistory,artMarket:game.artMarket,works:a.createdWorks,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
@@ -1196,6 +1202,7 @@ function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
         }
         if(operation==='sell'&&!window.confirm('Продать картину за '+
           paintingResaleCredits(work)+' пробных кредитов?'))return;
+        if(!currentOwner())return;
         const result=transactPainting(game,ownerId,work.id,operation,slot===null
           ?null:Number(slot.value));
         if(!result.ok){toast('Картина: действие недоступно ('+result.reason+')');return;}
