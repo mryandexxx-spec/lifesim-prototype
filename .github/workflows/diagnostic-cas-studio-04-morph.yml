@@ -1,0 +1,22 @@
+name: CAS Studio 04 R1 — pinned body morph feasibility
+on:
+  push:
+    branches: [diagnostic/cas-studio-04-morph-r1]
+permissions:
+  contents: read
+jobs:
+  source-geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit immutable runtime and measure canonical composer
+        run: |
+          git rev-parse HEAD
+          node --check scripts/diagnostic-cas-studio-04-morph.mjs
+          python3 scripts/diagnostic-cas-studio-04-morph.py
