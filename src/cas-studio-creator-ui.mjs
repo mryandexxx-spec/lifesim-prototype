@@ -1,4 +1,4 @@
-/** Four chapters on the existing studio surface, no save writer. */
+/** Five chapters on the existing studio surface, no save writer. */
 import {studioAppearanceFields,editStudioRecipe,studioCreationPayload,studioRecipeKey,studioThumbnail} from './cas-studio-creator-model.mjs';
 import {traitDraftOptions,toggleTraitDraft} from './trait-picker.js';
 import {PREFERENCE_CATALOG,validateSelection,traitLabels,createProfile} from './trait-catalog.js';
@@ -7,9 +7,11 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native[data-creation] header{background:#f7f3e8}
 #cas-studio-native[data-creation] header strong{font-size:16px;letter-spacing:.01em}
 #cas-studio-native[data-creation] footer{display:grid;grid-template-rows:auto minmax(0,1fr);gap:6px;height:46dvh;min-height:180px;padding:8px 10px max(8px,env(safe-area-inset-bottom));background:#f7f3e8;border-top:1px solid #c8cbbb;overflow:hidden}
-#cas-studio-native .studio-creator{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;min-height:0;width:100%;height:100%}
+#cas-studio-native .studio-creator{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:6px;min-height:0;width:100%;height:100%}
 #cas-studio-native .studio-chapters,#cas-studio-native .studio-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#cas-studio-native .studio-chapters{grid-template-columns:repeat(5,minmax(0,1fr))}
 #cas-studio-native .studio-chapters button,#cas-studio-native .studio-categories button{min-width:0;padding:5px 2px;font-size:12px;border-color:#c5ccbe;background:#edeedf}
+#cas-studio-native .studio-chapters button{font-size:clamp(10px,2.8vw,12px);min-height:44px;overflow-wrap:anywhere}
 #cas-studio-native button[aria-pressed=true]{background:#d6e0cb;border-color:#71896c;color:#263a2d;font-weight:650}
 #cas-studio-native .studio-editor-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:3px 1px;display:grid;align-content:start;gap:8px}
 #cas-studio-native .studio-editor-scroll h3,#cas-studio-native .studio-editor-scroll p{margin:0}
@@ -34,8 +36,9 @@ export const STUDIO_CREATOR_CSS=`
 #cas-studio-native .studio-nextbar{display:flex;gap:6px;align-items:center}
 #cas-studio-native .studio-nextbar button{flex:1}
 #cas-studio-native .studio-primary{background:#607e65;color:white;border-color:#607e65;font-weight:650}
-#cas-studio-native .studio-viewbar{position:absolute;bottom:8px;left:8px;right:8px;display:flex;gap:5px;justify-content:center;pointer-events:none}
-#cas-studio-native .studio-viewbar button{pointer-events:auto;background:#fffdf2e8;font-size:12px;box-shadow:0 2px 6px #0001}
+#cas-studio-native .studio-editbar{display:flex;gap:5px;justify-content:center;min-height:0}
+#cas-studio-native .studio-editbar[hidden]{display:none}
+#cas-studio-native .studio-editbar button{flex:1;background:#fffdf2;font-size:12px;min-height:44px}
 #cas-studio-native .studio-status{font-size:12px;max-height:36px;overflow:auto}
 @media (orientation:landscape){#cas-studio-native[data-creation][open]{grid-template-columns:minmax(0,1fr) min(48%,360px)}#cas-studio-native[data-creation] footer{max-height:none;min-height:0;height:100%} }
 `;
@@ -43,18 +46,20 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,reset
  const draft=resume?JSON.parse(JSON.stringify(resume.draft)):{firstName:'',lastName:'',traits:[],preferences:{likes:[],dislikes:[]},aspirationId:''};
  let chapter=0,category='body',receipt=null,working=true,closing=false,renderedKey='',lastCommitError='',renderedReady=false,restorePending=!!resume,writeBlocked=false;
  const el=(tag,text='',cls='')=>{const n=doc.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
- const root=el('div','','studio-creator'),tabs=el('nav','','studio-chapters'),body=el('div','','studio-editor-scroll'),nav=el('div','','studio-nextbar'),viewbar=el('div','','studio-viewbar');
+ const root=el('div','','studio-creator'),tabs=el('nav','','studio-chapters'),body=el('div','','studio-editor-scroll'),nav=el('div','','studio-nextbar'),editbar=el('div','','studio-editbar');
  tabs.setAttribute('aria-label','Разделы редактора');body.setAttribute('aria-label','Настройки персонажа');
- root.append(tabs,body,nav);foot.append(root);stage.append(viewbar);
+ root.append(tabs,body,editbar,nav);foot.append(root);editbar.hidden=true;
  const button=(where,id,label,fn,cls='')=>{const b=el('button',label,cls);b.id=id;b.type='button';b.addEventListener('click',fn);where.append(b);return b};
- const labels=['Основа','Внешность','Характер','Обзор'];
- const tabButtons=labels.map((label,i)=>button(tabs,'studio-chapter-'+i,label,()=>go(i)));
- const back=button(nav,'studio-creator-back','Назад',()=>go(chapter-1));
- const next=button(nav,'studio-creator-next','Далее',()=>chapter===3?void save():go(chapter+1),'studio-primary');
- const undoButton=button(viewbar,'studio-creator-undo','Отменить',()=>void undo());
- const retryButton=button(viewbar,'studio-creator-retry','Повторить',()=>void retry());
- const cancelButton=button(viewbar,'studio-creator-cancel','Отменить примерку',()=>cancel());
- const cameras=[button(viewbar,'studio-creator-front','Спереди',()=>view({yaw:0,focus:'body'})),button(viewbar,'studio-creator-backview','Сзади',()=>view({yaw:180,focus:'body'})),button(viewbar,'studio-creator-face','Лицо',()=>view({focus:'face'}))];
+ // Preserve the established chapter IDs for recovery; clothing is a peer between appearance and character.
+ const chapters=[[0,'Основа'],[1,'Внешность'],[4,'Одежда'],[2,'Характер'],[3,'Обзор']];
+ const order=chapters.map(([id])=>id);
+ const tabButtons=chapters.map(([id,label])=>({id,b:button(tabs,'studio-chapter-'+id,label,()=>go(id))}));
+ const adjacent=delta=>order[order.indexOf(chapter)+delta];
+ const back=button(nav,'studio-creator-back','Назад',()=>go(adjacent(-1)));
+ const next=button(nav,'studio-creator-next','Далее',()=>chapter===3?void save():go(adjacent(1)),'studio-primary');
+ const undoButton=button(editbar,'studio-creator-undo','Отменить',()=>void undo());
+ const retryButton=button(editbar,'studio-creator-retry','Повторить',()=>void retry());
+ const cancelButton=button(editbar,'studio-creator-cancel','Отменить примерку',()=>cancel());
  const hint=el('p','','studio-hint');hint.id='studio-creator-hint';hint.setAttribute('role','status');
  let pointer=null;
  stage.addEventListener('pointerdown',e=>{if(e.target!==stage||working||closing||receipt?.liveDraft||!receipt?.ready)return;pointer={id:e.pointerId,x:e.clientX,yaw:receipt.camera.yaw};stage.setPointerCapture?.(e.pointerId)});
@@ -63,8 +68,9 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,reset
  function identityOK(){return !!draft.firstName.trim()&&[draft.firstName,draft.lastName].every(v=>v.trim().length<=40&&!/[\u0000-\u001f\u007f<>]/.test(v))}
  function profileOK(){return validateSelection(draft.traits).valid&&Object.hasOwn(ASPIRATIONS,draft.aspirationId)}
  function modelOK(){return !!receipt?.ready&&!receipt.liveDraft&&!receipt.error&&receipt.lastRender?.recipeKey===studioRecipeKey(receipt.appearance)}
- function validThrough(i){return (i<1||identityOK())&&(i<2||modelOK())&&(i<3||profileOK())}
- function go(i){if(i<0||i>3||working||closing||writeBlocked||receipt?.liveDraft)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';render();body.scrollTop=0;update()}
+ function validThrough(i){const position=order.indexOf(i);return position>=0&&(position<1||identityOK())&&(position<2||modelOK())&&(i!==3||profileOK())}
+ function focusForChapter(){view({focus:chapter===1&&category!=='body'?'face':'body'})}
+ function go(i){if(!order.includes(i)||working||closing||writeBlocked||receipt?.liveDraft)return;if(!validThrough(i)){hint.textContent='Заполните обязательные поля предыдущего раздела.';return}interrupt();chapter=i;lastCommitError='';focusForChapter();render();body.scrollTop=0;update()}
  function field(where,label,id,value,fn,options=null,range=false,min=-1,max=1){
   const l=el('label',label),n=el(options?'select':'input');n.id=id;n.setAttribute('aria-label',label);
   if(options){for(const [v,t] of options){const o=el('option',t);o.value=v;n.append(o)}}
@@ -109,17 +115,20 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,reset
    field(grid,'Имя','studio-first-name',draft.firstName,v=>{draft.firstName=v;update()});
    field(grid,'Фамилия (необязательно)','studio-last-name',draft.lastName,v=>{draft.lastName=v;update()});
    field(body,'Пол','studio-sex',receipt?.appearance?.base.sex??'female',v=>edit('sex',v),[['female','Женщина'],['male','Мужчина']]);
-  }else if(chapter===1&&receipt?.appearance){
-   const cats=studioAppearanceFields(receipt.appearance),group=el('div','','studio-categories');
-   body.append(group);for(const c of cats){const b=button(group,'studio-category-'+c.id,c.label,()=>{interrupt();category=c.id;if(c.id==='face')view({focus:'face'});else if(c.id==='body')view({focus:'body'});render();update()});b.setAttribute('aria-pressed',String(c.id===category))}
+  }else if((chapter===1||chapter===4)&&receipt?.appearance){
+   const all=studioAppearanceFields(receipt.appearance),cats=all.filter(c=>c.id!=='clothing');
+   if(chapter===1){
+    const group=el('div','','studio-categories');body.append(group);
+    for(const c of cats){const b=button(group,'studio-category-'+c.id,c.label,()=>{interrupt();category=c.id;focusForChapter();render();update()});b.setAttribute('aria-pressed',String(c.id===category))}
+   }
    const g=el('div','','studio-field-grid');body.append(g);
-   const fields=cats.find(c=>c.id===category).fields;
+   const fields=(chapter===4?all.find(c=>c.id==='clothing'):cats.find(c=>c.id===category)??cats[0]).fields;
    const ordered=[...fields.filter(f=>f.id==='outfit'||f.id==='hair-model'),...fields.filter(f=>f.id!=='outfit'&&f.id!=='hair-model')];
    for(const f of ordered)if(!f.options||!catalog(g,f,receipt.appearance.base.sex)){
     const n=field(g,f.label,'studio-field-'+f.id,f.value,v=>edit(f.id,v),f.options??null,f.range,f.min,f.max);
     if(f.id==='headwear'&&receipt.appearance.base.sex==='female'&&receipt.appearance.slots.hair?.model==='short02')for(const option of n.options)option.disabled=option.value!=='none';
    }
-   if(receipt.appearance.base.sex==='female'&&((category==='hair'&&receipt.appearance.slots.headwear)||(category==='accessories'&&receipt.appearance.slots.hair?.model==='short02')))body.append(el('p',category==='hair'?'Чтобы выбрать короткую причёску, сначала снимите головной убор.':'Для головного убора выберите причёску «Хвост».','studio-tile-note'));
+   if(chapter===1&&receipt.appearance.base.sex==='female'&&((category==='hair'&&receipt.appearance.slots.headwear)||(category==='accessories'&&receipt.appearance.slots.hair?.model==='short02')))body.append(el('p',category==='hair'?'Чтобы выбрать короткую причёску, сначала снимите головной убор.':'Для головного убора выберите причёску «Хвост».','studio-tile-note'));
   }else if(chapter===2){
    body.append(el('h3','Характер и интересы'),el('p','Выбрано '+draft.traits.length+' из 3. Необходимо 2–3 совместимые черты.'));
    const traits=el('div','','studio-traits');body.append(traits);
@@ -136,15 +145,15 @@ export function mountStudioCreator({doc,dlg,foot,stage,request,previewAxis,reset
  function update(){
   const locked=working||closing||writeBlocked||!receipt?.ready;
   for(const n of body.querySelectorAll('button,input,select'))n.disabled=locked||n.dataset.allowed==='false'||(!!receipt?.liveDraft&&n.id!=='studio-field-axis'+receipt.liveDraftAxis);
-  tabButtons.forEach((b,i)=>{b.setAttribute('aria-pressed',String(i===chapter));b.disabled=locked||!!receipt?.liveDraft||!validThrough(i)});
+  tabButtons.forEach(({id,b})=>{b.setAttribute('aria-pressed',String(id===chapter));b.disabled=locked||!!receipt?.liveDraft||!validThrough(id)});
   back.disabled=locked||!!receipt?.liveDraft||chapter===0;
   next.textContent=chapter===3?'Создать персонажа':'Далее';
-  next.disabled=locked||!validThrough(chapter+1)||!modelOK()||(chapter===3&&!!receipt?.reaction?.busy);
+  next.disabled=locked||!validThrough(chapter===3?3:adjacent(1))||!modelOK()||(chapter===3&&!!receipt?.reaction?.busy);
   const waveButton=body.querySelector('#studio-creator-wave');if(waveButton)waveButton.disabled=locked||!receipt?.reactionsAllowed||!!receipt?.reaction?.busy;
-  for(const b of cameras)b.disabled=locked||!!receipt?.liveDraft;
   undoButton.hidden=!(receipt?.history>0);undoButton.disabled=locked||!!receipt?.liveDraft;
   retryButton.hidden=!receipt?.error;retryButton.disabled=working||closing;
   cancelButton.hidden=!(receipt?.liveDraft||receipt?.pending!==null&&receipt?.appearance||receipt?.error);cancelButton.disabled=closing;
+  editbar.hidden=undoButton.hidden&&retryButton.hidden&&cancelButton.hidden;
   hint.textContent=lastCommitError||(!identityOK()&&chapter===0?'Укажите имя.':!profileOK()&&chapter===2?'Выберите характер и жизненную цель.':'');
  }
  async function save(){
