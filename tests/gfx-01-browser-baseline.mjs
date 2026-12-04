@@ -189,11 +189,15 @@ try{
     if(!(await status()).paused)await tap('pause-btn');
     const s=await status();assert.ok(s.paused&&s.ready&&!s.locked);
     assert.equal(s.scene.length,count);assert.ok(Math.abs(s.minutes-minutes)<45,JSON.stringify({requested:minutes,actual:s.minutes}));
-    if(seed.ids.length)await page.waitForFunction(ids=>ids.every(id=>__LifeSimMOBR4QA.portraits().some(r=>r.id===id&&r.persisted)),seed.ids,{timeout:45000});
+    // A cache hit is a successful hydration, not a new persistent write.
+    // The hydrator reports source=cache with persisted=null by design.
+    if(seed.ids.length)await page.waitForFunction(({ids,reload})=>ids.every(id=>__LifeSimMOBR4QA.portraits().some(r=>r.id===id&&(r.source==='cache'||(!reload&&r.source==='captured'&&r.persisted===true)))),{ids:seed.ids,reload},{timeout:45000});
+    const portraits=await page.evaluate(()=>__LifeSimMOBR4QA.portraits());
+    console.log('GFX_PORTRAIT_READY',prefix,reload?'warm':'cold',JSON.stringify(portraits));
     assert.ok(s.legacyVisuals.alex&&s.legacyVisuals.mira,'legacy actors present');
     const stages=await page.locator('#loading-stages [data-stage]').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>[n.dataset.stage,n.dataset.status])));
     assert.equal(stages.alex,'ready','actual Alex model loaded');assert.equal(stages.mira,'ready','actual Mira model loaded');
-    return {ms:Date.now()-t,status:{residents:s.residents,scene:s.scene,minutes:s.minutes,paused:s.paused}};
+    return {ms:Date.now()-t,status:{residents:s.residents,scene:s.scene,minutes:s.minutes,paused:s.paused,portraits}};
   };
   try{
     const cold=await boot(false);
@@ -251,7 +255,7 @@ try{
     }
     assert.deepEqual(errors,[],'uncaught errors');assert.deepEqual(http,[],'failed HTTP responses');assert.deepEqual(warnings,[],'model fallback warnings');
   }catch(e){
-    const diagnostic=await page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),rigs:window.__A5World?.stats?.().map(({id,status,bones,visible,fallback,mode,error})=>({id,status,bones,visible,fallback,mode,error})),furniture:window.__LifeSimMeshyFurnitureStats?.(),loading:document.getElementById('loading')?.innerText})).catch(()=>null);
+    const diagnostic=await page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),portraits:window.__LifeSimMOBR4QA?.portraits(),rigs:window.__A5World?.stats?.().map(({id,status,bones,visible,fallback,mode,error})=>({id,status,bones,visible,fallback,mode,error})),furniture:window.__LifeSimMeshyFurnitureStats?.(),loading:document.getElementById('loading')?.innerText})).catch(()=>null);
     console.log('GFX_BASELINE_FAILURE',JSON.stringify({prefix,message:String(e),diagnostic,errors,http,warnings}));
     await page.screenshot({path:dir+'/'+prefix+'-failure.png',timeout:15000}).catch(()=>{});
     report.errors.push({prefix,message:String(e),diagnostic,errors,http,warnings});throw e;}
