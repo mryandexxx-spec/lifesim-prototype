@@ -1,7 +1,7 @@
-name: CAS Studio 06 R3 — reduced identity contract screen
+name: CAS Studio 06 R4 — residual female triangle contact review
 on:
   push:
-    branches: [diagnostic/cas-studio-06-face-r3]
+    branches: [diagnostic/cas-studio-06-face-r4-contact]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci && npm install --no-save --ignore-scripts playwright@1.56.1
-      - name: Verify actual face targets, identity endpoints and expression coexistence
+      - name: Inspect exact residual triangle and matched blink frames
         run: |
           git rev-parse HEAD
           node --check scripts/diagnostic-cas-studio-06-face.mjs
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-studio-06-face-r3
+          name: cas-studio-06-face-r4-contact
           path: artifacts/cas-studio-06/
           retention-days: 7
           if-no-files-found: warn
