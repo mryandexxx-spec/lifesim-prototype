@@ -2,7 +2,7 @@
 """Stage only exact, rights-qualified sofa.classic A2 and chair.cross B1 runtime releases.
 No private repository access, archive extraction, or credentials.
 """
-import argparse, hashlib, io, json, pathlib, stat, urllib.request, zipfile
+import argparse, hashlib, io, json, pathlib, stat, urllib.request, zipfile, subprocess, sys
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 DEST=ROOT/'assets/furniture/meshy-room-v3'
@@ -63,3 +63,4 @@ if __name__=='__main__':
     stage(args.archive.read_bytes() if args.archive else None)
     if args.archive is None:
         stage(sku='chair.cross',url=CHAIR_URL,archive_sha=CHAIR_ARCHIVE_SHA,archive_bytes=CHAIR_ARCHIVE_BYTES,manifest_sha=CHAIR_MANIFEST_SHA,files=CHAIR_FILES)
+        subprocess.run([sys.executable,str(ROOT/'scripts/stage-prep-oak.py')],check=True)
