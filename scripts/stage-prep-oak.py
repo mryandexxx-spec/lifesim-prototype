@@ -102,7 +102,31 @@ data=struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(out),len(js),0x4e4f534a)+js+
 assert len(data)<650000
 digest=hashlib.sha256(data).hexdigest()
 assert digest=='96d90674411a46f9a386684ff29abd9cb1b8e98754e7b5e9680196bc76544589' and len(data)==303324, (digest,len(data))
-dest=site/'assets/furniture/meshy-room-v2/prep.oak.b1-96d90674.glb'
+# ART1: original atlas has black/missing paint on the large rear panel.
+# Remap only the isolated rear triangles to a measured painted-green region
+# of the same original atlas; all index, position, normal, texture bytes stay.
+back=(206,382,528,804,946,947,948,949,996,997,998,999)
+verts=sorted({i for k in back for i in tri[k]})
+assert len(verts)==30 and not set(verts)&{i for k,t in enumerate(tri) if k not in back for i in t}
+lo=[min(actual[i][k] for i in verts) for k in (0,1)]
+hi=[max(actual[i][k] for i in verts) for k in (0,1)]
+off=j['bufferViews'][3]['byteOffset']
+before=bytes(out)
+for i in verts:
+ x,y,z=actual[i]
+ u=(140+24*(x-lo[0])/(hi[0]-lo[0]))/1024
+ v=(980-24*(y-lo[1])/(hi[1]-lo[1]))/1024
+ struct.pack_into('<2f',out,off+8*i,u,v)
+assert out[:off]==before[:off] and out[off+len(uv_stream):]==before[off+len(uv_stream):]
+assert all(out[off+8*i:off+8*i+8]==before[off+8*i:off+8*i+8] for i in range(len(used)) if i not in verts)
+uv=list(struct.iter_unpack('<2f',out[off:off+len(uv_stream)]))
+j['accessors'][2]['min']=[min(q[k] for q in uv) for k in range(2)]
+j['accessors'][2]['max']=[max(q[k] for q in uv) for k in range(2)]
+js=json.dumps(j,separators=(',',':'),ensure_ascii=True).encode();js+=b' '*(-len(js)%4)
+data=struct.pack('<4sIIII',b'glTF',2,28+len(js)+len(out),len(js),0x4e4f534a)+js+struct.pack('<II',len(out),0x004e4942)+out
+digest=hashlib.sha256(data).hexdigest()
+assert digest=='81b9e607115463899cc1e0cf3f24de98e476aec767a66a732e909f7e1ef2b0ac' and len(data)==303324,(digest,len(data))
+dest=site/'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb'
 if dest.is_symlink() or (dest.exists() and dest.read_bytes()!=data):raise RuntimeError('Conflicting prep oak payload')
 if not dest.exists():dest.write_bytes(data)
 print('PREP_OAK_B1_STAGE PASS',digest,len(data),len(ys),flush=True)
