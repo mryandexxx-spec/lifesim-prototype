@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from '../src/household.js';
-import {cloneCareerApplicationState,prepareCareerApplication} from '../src/career-application-command.js';
+import {cloneCareerApplicationState,prepareCareerApplication,prepareCareerDeparture} from '../src/career-application-command.js';
 import {submitCareerApplication,RECRUITMENT_CAREERS,FAST_OFFER_CAREERS} from '../src/career-recruitment.js';
 import {careerDefinition} from '../src/career-catalog.js';
 import {residentDisplayName} from '../src/resident-hud.js';
@@ -13,7 +13,7 @@ import {biographyFactKeys,BIOGRAPHY_DEFINITIONS} from '../src/life-biography.js'
 import {openIndependentStorageSession,prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
 import {writeV1Save} from '../src/qsk-09-save-safety.js';
 import {createProfile} from '../src/trait-catalog.js';
-import {enqueueAction} from '../src/action-queue.js';
+import {enqueueAction,queueMutationRevision,createQueueEditGate,parkQueuedHead} from '../src/action-queue.js';
 import {hireCareer,separateCareer} from '../src/career-state.js';
 import {startPhoneCall} from '../src/phone-calls.js';
 import {queueAddressedSocial,dispatchAddressedSocial} from '../src/resident-social-runtime.js';
@@ -22,7 +22,7 @@ import {withPopulation} from './lp-03-d2-fixture.mjs';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=r=>{assert.equal(r?.ok,true,r?.reason);return r;};
 const sha=x=>createHash('sha256').update(x).digest('hex');
-function fresh(){const root=loadHousehold(copy(newHousehold('2026-11-21')));setHouseholdAutonomy(root,false);return root;}
+function fresh(date='2026-11-21'){const root=loadHousehold(copy(newHousehold(date)));setHouseholdAutonomy(root,false);return root;}
 function storage(source){
  const map=new Map([['v1',source]]);
  let fault='none',writes=0,attempted=false,hook=null;
@@ -359,4 +359,142 @@ test('RC01 and WORLD ordinary stop/queue writers exclude nested owner commands',
   st.arm('none');ok(commands[second]());assert.equal(st.writes(),1);
   assert.equal(s.locked,false);assert.equal(s.uncertain,false);
  }
+});
+
+import {requestCareerDeparture} from '../src/career-work.js';
+import {nextCareerShift} from '../src/career-scheduler.js';
+function pendingWork(root,id){
+ root.careerSystem=hireCareer(root.careerSystem,id,'editorial',root.minutes);
+ const c=root.careerSystem.byResident[id],p=nextCareerShift(root.calendar,c,root.minutes);
+ assert.ok(p&&root.minutes>=p.start-60&&root.minutes<p.start,'pending time window');
+ c.currentShift={id:p.id,employmentId:p.employmentId,careerId:p.careerId,start:p.start,end:p.end,hourlyCredits:p.hourlyCredits,
+  phase:'pending',warn60:false,warn15:false,departedAt:null,readiness:null,workMode:c.workMode,incident:null};
+ return c;
+}
+function wkFixture(mode,count){
+ const seed=fresh('2026-11-16'),f=mode==='bound'?bound(count,seed):null;
+ const root=f?.s.root??(count===2?seed:loadHousehold({...seed,population:withPopulation().population}));
+ setHouseholdAutonomy(root,false);
+ const ids=activeResidenceIds(root);assert.equal(ids.length,count);
+ const [owner,peer,other,extra]=ids,c=pendingWork(root,owner),q=root.actionQueues;
+ const append=(who,command)=>{const row=enqueueAction(q,who,command);assert.ok(row);return row;};
+ const blocked=append(peer,{type:'object',actionId:'shower',targetInstanceId:'home-shower-1'});
+ assert.ok(parkQueuedHead(q,peer,blocked.seq,'resource-busy',root.minutes));
+ append(peer,{type:'conversation',targetId:owner,topicId:'daily'});
+ append(peer,{type:'social',targetId:owner,actionId:'talk'});
+ const retained=append(peer,{type:'object',actionId:'fridge',targetInstanceId:'home-fridge-1'});
+ append(owner,{type:'conversation',targetId:peer,topicId:'daily'});
+ const personal=append(owner,{type:'object',actionId:'shower',targetInstanceId:'home-shower-1'});
+ let unaffected=null;
+ if(count===4){
+  unaffected=append(other,{type:'move',x:savedResidentActor(root,other).position.x,z:savedResidentActor(root,other).position.z});
+  append(extra,{type:'conversation',targetId:owner,topicId:'daily'});
+ }
+ assert.ok(appendNotification(root,'Dirty pre-departure notice'));
+ return {root,ids,c,q,owner,peer,other,extra,retained,personal,unaffected,st:f?.st??storage(JSON.stringify(root)),s:f?.s,source:f?.source};
+}
+function wkOracle(root,id,known){
+ const result=ok(requestCareerDeparture(root,id,root.minutes)),keys=biographyFactKeys(root),added=keys.filter(k=>!known.includes(k)),messages=[];
+ if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
+ messages.push(residentDisplayName(root,id)+' идёт к выходу'+(result.canceledSocial?' · общение отменено ('+result.canceledSocial+')':''));
+ for(const m of messages)assert.ok(appendNotification(root,m));
+ return {messages,keys,canceled:result.canceledSocial??0};
+}
+function wkDetach(f){return f.s?ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(f.root)).bytes)).root:copy(f.root);}
+function wkCall(f,known,employment=f.c.employmentId,shift=f.c.currentShift.id){
+ if(f.s)return f.s.requestCareerDeparture(f.root,f.owner,employment,shift,known);
+ const candidate=ok(cloneCareerApplicationState(f.root)).candidate;
+ const plan=prepareCareerDeparture(f.root,candidate,f.owner,employment,shift,known);
+ if(!plan.ok)return plan;
+ plan.validate();const saved=writeV1Save(f.st,'v1',candidate);if(!saved.ok)return saved;
+ plan.adopt();return {ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys,canceledSocial:plan.canceledSocial};
+}
+for(const mode of ['v1','bound'])for(const count of [2,4])test('WK01 native departure preserves exact owner queue and revision '+mode+' '+count,()=>{
+ const f=wkFixture(mode,count),{root,st,q,ids,owner,peer,other,c}=f,known=[],expected=wkDetach(f),feedback=wkOracle(expected,owner,known);
+ const refs=ids.map(id=>({id,actor:savedResidentActor(root,id),rows:q.byResident[id],rev:queueMutationRevision(q,id)}));
+ const shift=c.currentShift,h=root.notificationHistory,oldRows=h.entries,notice=oldRows.at(-1),nextSeq=q.nextSeq;
+ const gate=id=>createQueueEditGate(()=>({ready:true,root,residentId:id,actor:savedResidentActor(root,id)}),()=>0);
+ const changedGate=gate(peer),oldToken=changedGate.issue('remove-pending',f.retained);assert.ok(oldToken);
+ const freeGate=other?gate(other):null,freeToken=freeGate?.issue('remove-pending',f.unaffected);
+ const before=JSON.stringify(root);st.arm('none');const result=ok(wkCall(f,known));
+ assert.equal(st.writes(),1);assert.notEqual(JSON.stringify(root),before);assert.equal(q.nextSeq,nextSeq);
+ assert.equal(root.careerSystem.byResident[owner],c);assert.equal(c.currentShift,shift);assert.equal(shift.phase,'departing');
+ assert.equal(root.actionQueues,q);assert.equal(root.notificationHistory,h);assert.equal(h.entries,oldRows);assert.ok(oldRows.includes(notice));
+ assert.equal(result.canceledSocial,count===4?4:3);assert.equal(result.canceledSocial,feedback.canceled);
+ assert.deepEqual(result.messages,feedback.messages);assert.deepEqual(result.nextBiographyKeys,feedback.keys);
+ for(const {id,actor,rows,rev} of refs){
+  assert.equal(savedResidentActor(root,id),actor);assert.equal(q.byResident[id],rows);
+  assert.equal(queueMutationRevision(q,id),rev+(id===owner?1:id===peer?2:id===f.extra?1:0));
+ }
+ assert.ok(q.byResident[peer].includes(f.retained));assert.ok(q.byResident[owner].includes(f.personal));
+ assert.equal(changedGate.take(oldToken).ok,false);
+ if(freeGate){assert.ok(freeToken);ok(freeGate.take(freeToken));}
+ assert.deepEqual(root,expected);
+ const restored=f.s?openIndependentStorageSession(st,'v1','bound').root:loadHousehold(JSON.parse(st.map.get('v1')));
+ assert.ok(restored);assert.deepEqual(restored.careerSystem,expected.careerSystem);assert.deepEqual(restored.actionQueues,q);
+ assert.deepEqual(restored.notificationHistory,h);
+ st.arm('none');assert.equal(wkCall(f,feedback.keys).ok,false);assert.equal(st.writes(),0);
+});
+for(const fault of ['quota','noop','after-throw','denied'])test('WK01 bound write refusal/fence '+fault,()=>{
+ const f=wkFixture('bound',2),{root,st,s,q,ids,owner}=f,known=biographyFactKeys(root);
+ const expected=wkDetach(f);wkOracle(expected,owner,known);
+ const before=JSON.stringify(root),old=st.map.get('bound'),revs=ids.map(id=>queueMutationRevision(q,id));
+ st.arm(fault);const result=wkCall(f,known);assert.equal(st.writes(),1);
+ assert.equal(result.reason,fault==='quota'?'quota':'uncertain-write');
+ assert.equal(JSON.stringify(root),before);assert.deepEqual(ids.map(id=>queueMutationRevision(q,id)),revs);
+ assert.equal(s.locked,fault!=='quota');assert.equal(s.uncertain,fault!=='quota');
+ if(['quota','noop'].includes(fault))assert.equal(st.map.get('bound'),old);
+ else assert.equal(JSON.parse(st.map.get('bound')).checkpoint,ok(prepareIndependentCheckpointWrite(expected)).bytes);
+ st.arm('none');if(fault==='quota'){ok(wkCall(f,known));assert.equal(st.writes(),1);}
+ else{assert.equal(wkCall(f,known).ok,false);assert.equal(st.writes(),0);}
+});
+test('WK01 stale shift, frozen queue and reentrant bound save reject without adoption',()=>{
+ const f=wkFixture('bound',2),{s,st,root,q,peer,c}=f,known=biographyFactKeys(root);
+ const before=JSON.stringify(root),disk=[...st.map];st.arm('none');
+ assert.equal(wkCall(f,known,c.employmentId,'stale-shift').ok,false);
+ assert.equal(st.writes(),0);assert.deepEqual([...st.map],disk);assert.equal(JSON.stringify(root),before);
+ Object.freeze(q.byResident[peer]);assert.equal(wkCall(f,known).ok,false);assert.equal(st.writes(),0);
+ const fresh=wkFixture('bound',2),keys=biographyFactKeys(fresh.root);
+ fresh.st.arm('none',()=>{assert.equal(fresh.s.write().ok,false);assert.equal(fresh.s.submitCareerApplication(fresh.root,fresh.peer,'editorial',keys).ok,false);});
+ ok(wkCall(fresh,keys));assert.equal(fresh.st.writes(),1);
+});
+
+test('WK01 native global sweep includes pre-existing unrelated work-invalid pending command',()=>{
+ const f=wkFixture('v1',4),{root,owner,other,extra,q,st}=f;
+ const away=pendingWork(root,other);ok(requestCareerDeparture(root,other,root.minutes));
+ assert.equal(away.currentShift.phase,'departing');
+ f.c=root.careerSystem.byResident[owner];
+ const stale=enqueueAction(q,extra,{type:'social',targetId:other,actionId:'talk'});assert.ok(stale);
+ const refs=q.byResident[extra],rev=queueMutationRevision(q,extra),before=JSON.stringify(root);
+ const expected=copy(root),feedback=wkOracle(expected,owner,[]);assert.equal(feedback.canceled,5);
+ st.arm('none');const result=ok(wkCall(f,[]));assert.equal(result.canceledSocial,5);
+ assert.equal(st.writes(),1);assert.notEqual(JSON.stringify(root),before);assert.deepEqual(root,expected);
+ assert.equal(q.byResident[extra],refs);assert.equal(queueMutationRevision(q,extra),rev+2);
+ assert.ok(!refs.includes(stale));assert.equal(root.careerSystem.byResident[other].currentShift.phase,'departing');
+});
+test('WK01 aliased affected queue and non-writable shift are rejected before V1 write',()=>{
+ for(const fault of ['alias','frozen-shift']){
+  const f=wkFixture('v1',2),{root,q,peer,st,c}=f;
+  if(fault==='alias')root.extraAlias=q.byResident[peer];
+  else Object.freeze(c.currentShift);
+  const old=JSON.stringify(root),disk=[...st.map],rev=queueMutationRevision(q,peer);
+  st.arm('none');assert.equal(wkCall(f,[]).ok,false);assert.equal(st.writes(),0);
+  assert.equal(JSON.stringify(root),old);assert.deepEqual([...st.map],disk);assert.equal(queueMutationRevision(q,peer),rev);
+ }
+});
+
+test('WK01 both phone departure controls use the typed owner command and shared writer',()=>{
+ const phone=readFileSync(new URL('../src/career-phone-ui.js',import.meta.url),'utf8'),game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.equal((phone.match(/departureButton\(root,current,active,/g)||[]).length,2);
+ assert.ok(phone.includes('onRequestCareerDeparture(root,owner,employmentId,shiftId)'));
+ assert.ok(!phone.includes('requestCareerDeparture(live,who'));
+ assert.ok(phone.includes('current?.currentShift!==shift'));
+ assert.ok(phone.includes('section!==renderedSection||view!==renderedView'));
+ assert.ok(game.includes('onRequestCareerDeparture:executeCareerDeparture'));
+ const bridge=game.slice(game.indexOf('function executeCareerDeparture('),game.indexOf('const careerPhone=createCareerPhoneUI'));
+ assert.ok(bridge.includes('independentStorageSession.requestCareerDeparture(game,id,employmentId,shiftId,known)'));
+ assert.ok(bridge.includes('plan.validate()'));
+ assert.ok(bridge.includes('writeGameCandidate(candidate,careerApplicationWriteToken)'));
+ assert.ok(bridge.includes('catch{fenceUncertainV1Write();return rejected(\'uncertain-write\');}'));
+ assert.ok(bridge.includes('toast(message,{record:false})'));
 });

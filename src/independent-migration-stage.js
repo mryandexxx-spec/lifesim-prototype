@@ -2,7 +2,7 @@
  * v1 key. This isolated preflight may write a separate explicit staging key;
  * no old bytes are removed or overwritten and no browser activation occurs.
  * A normalized native v1 source and the detached inverse must agree exactly. */
-import {prepareCareerApplication} from './career-application-command.js';
+import {prepareCareerApplication,prepareCareerDeparture} from './career-application-command.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
@@ -972,6 +972,35 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      return {ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys};
     }catch{
      return committed||attempt?markUncertain():fail('checkpoint-application-unqualified');
+    }finally{applicationWriting=false;}
+   },
+   // WK01 shares the same exclusive native writer and verified adoption fence.
+   requestCareerDeparture(expectedRoot,id,employmentId,shiftId,knownBiographyKeys){
+    if(applicationWriting||expectedRoot!==root||!verify()||previous===null)return fail('stale-bound-save');
+    applicationWriting=true;
+    let committed=false;
+    try{
+     const base=prepareIndependentCheckpointWrite(root);
+     if(!base.ok)return base;
+     const restored=restoreIndependentCheckpointBytes(base.bytes);
+     if(!restored.ok)return restored;
+     const candidate=restored.root;
+     const plan=prepareCareerDeparture(root,candidate,id,employmentId,shiftId,knownBiographyKeys);
+     if(!plan.ok)return plan;
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);
+     if(!proposal.ok)return proposal;
+     plan.validate();
+     const saved=commitIndependentCheckpoint(adapter,sourceKey,key,source,previous,proposal);
+     if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
+     plan.adopt();
+     checkpointLineage.set(root,checkpointLineage.get(candidate));
+     checkpointLineage.delete(candidate);
+     return {ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys,canceledSocial:plan.canceledSocial};
+    }catch{
+     return committed||attempt?markUncertain():fail('checkpoint-departure-unqualified');
     }finally{applicationWriting=false;}
    },
    residence(command){

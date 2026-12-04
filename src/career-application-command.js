@@ -1,12 +1,14 @@
-/** RC01 only: prepare native application + canonical notice effects on a detached
+/** RC01 and WK01: prepare bounded native career commands + notice effects on a detached
  * candidate. Persistence is owned by the existing game/session writer.
  * No general mutation API, storage key, clock or gameplay policy here. */
 import {submitCareerApplication} from './career-recruitment.js';
 import {careerDefinition} from './career-catalog.js';
 import {residentDisplayName} from './resident-hud.js';
-import {activeResidentActor,activeResidenceIds} from './resident-registry.js';
+import {activeResidentActor,activeResidenceIds,savedResidentActor,isIndependentSoloHousehold} from './resident-registry.js';
 import {biographyFactKeys,BIOGRAPHY_DEFINITIONS} from './life-biography.js';
 import {appendNotification} from './notification-history.js';
+import {requestCareerDeparture,socialCommandBlockedByWork,residentUnavailableForHome} from './career-work.js';
+import {removeQueuedAction,queueMutationRevision} from './action-queue.js';
 const reject=reason=>({ok:false,reason});
 const own=(o,k)=>Object.hasOwn(o,k);
 const plain=o=>o&&typeof o==='object'&&[Object.prototype,null].includes(Object.getPrototypeOf(o));
@@ -33,33 +35,7 @@ function capture(root){
  const bytes=JSON.stringify(root);
  return {bytes,data:JSON.parse(bytes),counts};
 }
-export function cloneCareerApplicationState(root){
- try{return {ok:true,candidate:capture(root).data};}catch{return reject('application-state-unqualified');}
-}
-export function prepareCareerApplication(live,candidate,id,careerId,knownBiographyKeys){
- try{
-  if(live===candidate||!activeResidentActor(live,id)||!activeResidentActor(candidate,id)||
-    !Array.isArray(knownBiographyKeys)||knownBiographyKeys.some(k=>typeof k!=='string')||
-    !equal(activeResidenceIds(live),activeResidenceIds(candidate)))return reject('application-state-unqualified');
-  const before=capture(live),detached=capture(candidate);
-  if(!equal(before.data,detached.data)||[...detached.counts.keys()].some(o=>before.counts.has(o)))return reject('application-state-unqualified');
-  const next=live.recruitmentSystem?.nextApplicationId;
-  const oldHistory=live.notificationHistory,oldRows=oldHistory?.entries;
-  const originalCandidateRows=candidate.notificationHistory?.entries?.slice()??[];
-  const result=submitCareerApplication(candidate,id,careerId);
-  if(!result.ok)return result;
-  const name=residentDisplayName(candidate,id),title=careerDefinition(careerId)?.title;
-  if(!name||!title||live.recruitmentSystem.byResident[id]!==null||result.app!==candidate.recruitmentSystem.byResident[id])return reject('application-state-unqualified');
-  const nextBiographyKeys=biographyFactKeys(candidate),known=new Set(knownBiographyKeys);
-  const added=nextBiographyKeys.filter(k=>!known.has(k)),messages=[];
-  if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
-  messages.push(name+': отклик отправлен · '+title);
-  for(const message of messages)if(!appendNotification(candidate,message))return reject('application-state-unqualified');
-  const final=capture(candidate),shadow=before.data;
-  shadow.recruitmentSystem.nextApplicationId=next+1;
-  shadow.recruitmentSystem.byResident[id]=final.data.recruitmentSystem.byResident[id];
-  shadow.notificationHistory=final.data.notificationHistory;
-  if(!equal(shadow,final.data))return reject('application-state-unqualified');
+function adoptionFields(before){
   const ops=[],checks=[];
   const unique=obj=>{if(before.counts.get(obj)!==1)throw Error('aliased-target');};
   function field(obj,key,value,allowMissing=false){
@@ -73,9 +49,10 @@ export function prepareCareerApplication(live,candidate,id,careerId,knownBiograp
    });
    ops.push(()=>Object.defineProperty(obj,key,d?{...d,value}:{value,writable:true,enumerable:true,configurable:true}));
   }
-  const rs=live.recruitmentSystem,slotsRoot=rs.byResident,priorRows=oldRows?.slice();
-  field(rs,'nextApplicationId',next+1);
-  field(rs.byResident,id,result.app);
+
+ return {ops,checks,unique,field};
+}
+function planCareerNotices(live,candidate,oldHistory,oldRows,originalCandidateRows,{ops,checks,unique,field}){
   const history=candidate.notificationHistory;
   if(oldHistory==null){
    field(live,'notificationHistory',history,true);
@@ -105,6 +82,39 @@ export function prepareCareerApplication(live,candidate,id,careerId,knownBiograp
     ops.push(()=>{for(let i=0;i<retained.length;i++)Object.defineProperty(oldRows,String(i),{value:retained[i],writable:true,enumerable:true,configurable:true});oldRows.length=retained.length;});
    }
   }
+}
+export function cloneCareerApplicationState(root){
+ try{return {ok:true,candidate:capture(root).data};}catch{return reject('application-state-unqualified');}
+}
+export function prepareCareerApplication(live,candidate,id,careerId,knownBiographyKeys){
+ try{
+  if(live===candidate||!activeResidentActor(live,id)||!activeResidentActor(candidate,id)||
+    !Array.isArray(knownBiographyKeys)||knownBiographyKeys.some(k=>typeof k!=='string')||
+    !equal(activeResidenceIds(live),activeResidenceIds(candidate)))return reject('application-state-unqualified');
+  const before=capture(live),detached=capture(candidate);
+  if(!equal(before.data,detached.data)||[...detached.counts.keys()].some(o=>before.counts.has(o)))return reject('application-state-unqualified');
+  const next=live.recruitmentSystem?.nextApplicationId;
+  const oldHistory=live.notificationHistory,oldRows=oldHistory?.entries;
+  const originalCandidateRows=candidate.notificationHistory?.entries?.slice()??[];
+  const result=submitCareerApplication(candidate,id,careerId);
+  if(!result.ok)return result;
+  const name=residentDisplayName(candidate,id),title=careerDefinition(careerId)?.title;
+  if(!name||!title||live.recruitmentSystem.byResident[id]!==null||result.app!==candidate.recruitmentSystem.byResident[id])return reject('application-state-unqualified');
+  const nextBiographyKeys=biographyFactKeys(candidate),known=new Set(knownBiographyKeys);
+  const added=nextBiographyKeys.filter(k=>!known.has(k)),messages=[];
+  if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
+  messages.push(name+': отклик отправлен · '+title);
+  for(const message of messages)if(!appendNotification(candidate,message))return reject('application-state-unqualified');
+  const final=capture(candidate),shadow=before.data;
+  shadow.recruitmentSystem.nextApplicationId=next+1;
+  shadow.recruitmentSystem.byResident[id]=final.data.recruitmentSystem.byResident[id];
+  shadow.notificationHistory=final.data.notificationHistory;
+  if(!equal(shadow,final.data))return reject('application-state-unqualified');
+  const {ops,checks,unique,field}=adoptionFields(before);
+  const rs=live.recruitmentSystem,slotsRoot=rs.byResident,priorRows=oldRows?.slice();
+  field(rs,'nextApplicationId',next+1);
+  field(rs.byResident,id,result.app);
+  planCareerNotices(live,candidate,oldHistory,oldRows,originalCandidateRows,{ops,checks,unique,field});
   let used=false;
   return {ok:true,messages,nextBiographyKeys,adopt(){
    if(used||capture(live).bytes!==before.bytes||live.recruitmentSystem!==rs||live.notificationHistory!==oldHistory||rs.byResident!==slotsRoot||
@@ -115,4 +125,101 @@ export function prepareCareerApplication(live,candidate,id,careerId,knownBiograp
    if(!equal(capture(live).data,final.data))throw Error('application-adoption-mismatch');
   }};
  }catch{return reject('application-state-unqualified');}
+}
+
+/** WK01: same native eligibility and global pending-social sweep as the
+ * established manual departure. The only postcommit queue mutation is
+ * removeQueuedAction, so live owner revisions and surviving rows stay native. */
+export function prepareCareerDeparture(live,candidate,id,employmentId,shiftId,knownBiographyKeys){
+ const invalid=()=>reject('departure-state-unqualified');
+ try{
+  if(live===candidate||!activeResidentActor(live,id)||!activeResidentActor(candidate,id)||
+    !Array.isArray(knownBiographyKeys)||knownBiographyKeys.some(k=>typeof k!=='string')||
+    !equal(activeResidenceIds(live),activeResidenceIds(candidate)))return invalid();
+  const contract=live.careerSystem?.byResident?.[id],shift=contract?.currentShift;
+  if(!contract||!shift||typeof employmentId!=='string'||typeof shiftId!=='string'||
+     contract.employmentId!==employmentId||shift.id!==shiftId)return reject('stale-departure');
+  const before=capture(live),detached=capture(candidate);
+  if(!equal(before.data,detached.data)||[...detached.counts.keys()].some(o=>before.counts.has(o)))return invalid();
+  const oldHistory=live.notificationHistory,oldRows=oldHistory?.entries,priorRows=oldRows?.slice();
+  const originalCandidateRows=candidate.notificationHistory?.entries?.slice()??[];
+  const result=requestCareerDeparture(candidate,id,candidate.minutes);
+  if(!result.ok)return result;
+  const name=residentDisplayName(candidate,id);
+  if(!name)return invalid();
+  const nextBiographyKeys=biographyFactKeys(candidate),known=new Set(knownBiographyKeys);
+  const added=nextBiographyKeys.filter(k=>!known.has(k)),messages=[];
+  if(added.length)messages.push('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
+  messages.push(name+' идёт к выходу'+(result.canceledSocial?' · общение отменено ('+result.canceledSocial+')':''));
+  for(const message of messages)if(!appendNotification(candidate,message))return invalid();
+  const final=capture(candidate),shadow=before.data,fields=adoptionFields(before),{ops,checks,unique,field}=fields;
+  const system=live.careerSystem,by=system.byResident,queues=live.actionQueues,pending=queues.byResident;
+  unique(system);unique(by);unique(contract);unique(queues);unique(pending);
+  field(shift,'phase','departing');shadow.careerSystem.byResident[id].currentShift.phase='departing';
+  const actorFor=(root,who)=>isIndependentSoloHousehold(root)?activeResidentActor(root,who):savedResidentActor(root,who);
+  const shadowActor=who=>isIndependentSoloHousehold(live)?shadow.people[who]?.actor:
+    who==='alex'?shadow:who==='mira'?shadow.otherSim:shadow.population?.residentsById?.[who]?.actor;
+  const actors=new Map();
+  function event(who,value){
+   const actor=actorFor(live,who),copy=shadowActor(who);
+   if(!actor||!copy)throw Error('missing-actor');
+   actors.set(who,actor);field(actor,'event',value);copy.event=value;
+  }
+  event(id,'Идёт к выходу на работу');
+  const witnesses=[],seqs=new Set();let canceled=0;
+  for(const [who,rows] of Object.entries(pending)){
+   if(!Array.isArray(rows))return invalid();
+   const removed=rows.filter(row=>socialCommandBlockedByWork(candidate,who,row));
+   if(!removed.length)continue;
+   unique(rows);
+   if(!Object.isExtensible(rows)||Object.getOwnPropertyDescriptor(rows,'length')?.writable!==true)throw Error('nonwritable-queue');
+   const slots=rows.map((row,i)=>{
+    const d=Object.getOwnPropertyDescriptor(rows,String(i));
+    if(!d||!own(d,'value')||!d.writable||!d.configurable)throw Error('nonwritable-queue-row');
+    return d;
+   });
+   for(const row of removed){
+    unique(row);
+    if(!Number.isSafeInteger(row.seq)||row.seq<1||seqs.has(row.seq)||rows.filter(v=>v.seq===row.seq).length!==1)throw Error('ambiguous-queue-row');
+    seqs.add(row.seq);
+   }
+   const revision=queueMutationRevision(queues,who),retained=rows.filter(row=>!removed.includes(row));
+   witnesses.push({who,rows,revision,slots,removed,retained});
+   shadow.actionQueues.byResident[who]=shadow.actionQueues.byResident[who].filter(row=>!removed.some(v=>v.seq===row.seq));
+   canceled+=removed.length;
+   const actor=actorFor(candidate,who);
+   if(actor&&!actor.action&&!residentUnavailableForHome(candidate,who)&&!candidate.socialAction&&
+      ![candidate.additionalSocial?.initiator,candidate.additionalSocial?.partner].includes(who)){
+    event(who,'Общение отменено: участник на работе или в дороге ('+removed.length+')');
+   }
+  }
+  if((result.canceledSocial??0)!==canceled)return invalid();
+  shadow.notificationHistory=final.data.notificationHistory;
+  if(!equal(shadow,final.data))return invalid();
+  planCareerNotices(live,candidate,oldHistory,oldRows,originalCandidateRows,fields);
+  const allRevisions=Object.keys(pending).map(who=>[who,pending[who],queueMutationRevision(queues,who)]);
+  function checkLive(){
+   if(capture(live).bytes!==before.bytes||live.careerSystem!==system||system.byResident!==by||by[id]!==contract||contract.currentShift!==shift||
+    live.actionQueues!==queues||queues.byResident!==pending||live.notificationHistory!==oldHistory||
+    (oldHistory&&(oldHistory.entries!==oldRows||oldRows.some((row,i)=>row!==priorRows[i])))||
+    [...actors].some(([who,actor])=>actorFor(live,who)!==actor))throw Error('departure-adoption-stale');
+   for(const [who,rows,revision] of allRevisions)if(pending[who]!==rows||queueMutationRevision(queues,who)!==revision)throw Error('departure-queue-stale');
+   for(const {rows,slots} of witnesses){
+    if(!Object.isExtensible(rows)||!Object.getOwnPropertyDescriptor(rows,'length').writable||rows.length!==slots.length||
+      slots.some((d,i)=>{const n=Object.getOwnPropertyDescriptor(rows,String(i));return !n||!own(n,'value')||n.value!==d.value||!n.writable||!n.configurable;}))throw Error('departure-queue-stale');
+   }
+   for(const check of checks)check();
+  }
+  checkLive();let used=false;
+  return {ok:true,messages,nextBiographyKeys,canceledSocial:canceled,validate:checkLive,adopt(){
+   if(used)throw Error('departure-adoption-stale');checkLive();used=true;
+   for(const op of ops)op();
+   for(const {who,rows,revision,removed,retained} of witnesses){
+    for(const row of removed)if(!rows.includes(row)||!removeQueuedAction(queues,who,row.seq))throw Error('departure-remove-failed');
+    if(queueMutationRevision(queues,who)!==revision+removed.length||
+       rows.length!==retained.length||rows.some((row,i)=>row!==retained[i]))throw Error('departure-queue-mismatch');
+   }
+   if(!equal(capture(live).data,final.data))throw Error('departure-adoption-mismatch');
+  }};
+ }catch{return invalid();}
 }

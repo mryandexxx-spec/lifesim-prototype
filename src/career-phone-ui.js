@@ -15,7 +15,7 @@ import {careerRankForContract,specializationReadiness,chooseCareerSpecialization
 import {seniorTrack} from './career-seniority.js';
 import {renderCareerMap} from './career-map-ui.js';
 import {phoneWorkLanding} from './ux06-phone-state.js';
-import {residentWorkStatus,requestCareerDeparture,skipCareerShift,clockAt,selectCareerWorkMode} from './career-work.js';
+import {residentWorkStatus,skipCareerShift,clockAt,selectCareerWorkMode} from './career-work.js';
 import {WORK_MODES,WORK_MODE_IDS,cleanWorkMode,workNeedsReport,currentWorkNeeds} from './career-work-needs.js';
 
 import {createFinancePhoneUI} from './finance-phone-ui.js?v=ux3-device-bill1';
@@ -58,6 +58,7 @@ function action(label,callback,kind=''){
 export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,setCareerSystem,
   save,notify,onFundsChanged=()=>{},onOpenChange=()=>{},onIncidentChanged=()=>{},
   onSubmitCareerApplication=()=>({ok:false,reason:'application-unavailable'}),
+  onRequestCareerDeparture=()=>({ok:false,reason:'departure-unavailable'}),
    onBuyReadyMeal=()=>({ok:false,reason:'unavailable'}),
   onBuyPantryDelivery=()=>({ok:false,reason:'unavailable'}),
   onBuyHomeDelivery=()=>({ok:false,reason:'unavailable'}),
@@ -278,6 +279,33 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     }
     incidentNotice.append(card);
   }
+  // WK01: both existing departure controls are scoped to one render and
+  // one employment/shift identity. No direct mutation or second save here.
+  function departureButton(root,contract,shift,label,kind,surface){
+    const owner=who,employmentId=contract.employmentId,shiftId=shift?.id;
+    const renderedSection=section,renderedView=view;let consumed=false;
+    const button=action(label,()=>{
+      if(consumed||!button.isConnected||!body.contains(button)||!opened()||overlay.inert||
+        !canOpen()||getRoot()!==root||activeRoot!==root||getSelectedResident(root)!==owner||
+        who!==owner||!residentIdsForSimulation(root).includes(owner)||app!=='work'||
+        section!==renderedSection||view!==renderedView)return;
+      const current=root.careerSystem?.byResident?.[owner];
+      if(current!==contract||current?.employmentId!==employmentId||current?.currentShift!==shift||
+         shift?.id!==shiftId||shift?.phase!=='pending')return;
+      consumed=true;
+      const result=onRequestCareerDeparture(root,owner,employmentId,shiftId);
+      if(!result.ok){
+        const reason=result.reason;
+        const message=reason==='Сначала заверши текущее действие или дождись начала смены'?reason:
+          reason==='quota'?'Недостаточно места для сохранения':
+          reason==='uncertain-write'?'Результат сохранения не подтверждён. Перезагрузите игру.':
+          'Не удалось сохранить уход на работу. Повторите попытку, когда сохранение доступно.';
+        notify(message,{record:false});render();return;
+      }
+      try{render();}catch(error){console.warn('Career departure redraw failed after commit',error);}
+    },kind);
+    button.dataset.careerDeparture=surface;return button;
+  }
   function renderEmployed(root){
     const current=root.careerSystem?.byResident?.[who];
     const career=careerDefinition(current?.careerId);
@@ -299,16 +327,12 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
     hero.append(element('p','career-phone-hero-rate',
       (careerRankForContract(current)?.title||'Должность')+' · '+
       careerRankForContract(current)?.hourlyCredits+' кр./час'));
-    hero.append(action(landing.actionLabel,()=>{
-      if(landing.action==='incident'){openIncident(who);return;}
-      if(landing.action==='depart'){
-        const live=personRoot();if(!live)return;
-        const result=requestCareerDeparture(live,who,live.minutes);
-        if(!result.ok){notify(result.reason);return;}
-        save(true);notify(NAMES[who]+' идёт к выходу'+(result.canceledSocial?' · общение отменено ('+result.canceledSocial+')':''));render();return;
-      }
-      section='map';render();body.querySelector('#career-map-title')?.focus({preventScroll:true});
-    },'career-phone-primary career-phone-hero-main'));
+    hero.append(landing.action==='depart'
+      ?departureButton(root,current,active,landing.actionLabel,'career-phone-primary career-phone-hero-main','hero')
+      :action(landing.actionLabel,()=>{
+        if(landing.action==='incident'){openIncident(who);return;}
+        section='map';render();body.querySelector('#career-map-title')?.focus({preventScroll:true});
+      },'career-phone-primary career-phone-hero-main'));
     const shortcuts=element('nav','career-phone-shortcuts');
     shortcuts.setAttribute('aria-label','Быстрые разделы работы');
     for(const [id,label] of [['map','Карта'],['contract','Договор'],
@@ -783,12 +807,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
       }
     }
     if(active?.phase==='pending'&&root.minutes>=active.start-15){
-      body.append(action('Отправиться на работу',()=>{
-        const live=personRoot();if(!live)return;
-        const result=requestCareerDeparture(live,who,live.minutes);
-        if(!result.ok){notify(result.reason);return;}
-        save(true);notify(NAMES[who]+' идёт к выходу'+(result.canceledSocial?' · общение отменено ('+result.canceledSocial+')':''));render();
-      },'career-phone-primary'));
+      body.append(departureButton(root,current,active,'Отправиться на работу','career-phone-primary','secondary'));
     }
     if(['pending','departing'].includes(active?.phase)&&root.minutes>=active.start-15){
       body.append(action('Пропустить эту смену',()=>{
