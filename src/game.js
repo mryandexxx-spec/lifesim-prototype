@@ -3847,6 +3847,8 @@ function boot() {
   // cannot silence the watchdog while ordinary HTML controls still function.
   window.setInterval(refreshViewportPanel,2600);
 
+  // GFX-02 candidate; ?gfx=legacy is a render-only fallback with no save impact.
+  const enhancedWorldLighting=new URLSearchParams(location.search).get('gfx')!=='legacy';
   const mat = (hex, opts = {}) => {
     const color = new pc.Color().fromString(hex);
     const m = new pc.StandardMaterial();
@@ -4117,7 +4119,7 @@ function boot() {
   };
   const primitive = (type,name,x,y,z,sx,sy,sz,material,parent=app.root) => {
     const entity = new pc.Entity(name);
-    entity.addComponent('render',{ type, material });
+    entity.addComponent('render',{ type, material,...(enhancedWorldLighting&&material.opacity<1?{castShadows:false}:{}) });
     // Authored world-space geometry is converted once to a stable prefab-local
     // scene transform. Existing animation roots remain unchanged and fixed.
     const grouped=decorDrawing&&parent===app.root;
@@ -6539,9 +6541,12 @@ function boot() {
   const camera = new pc.Entity('Camera');
   camera.addComponent('camera',{ clearColor:new pc.Color(0.85,0.91,0.86), fov:41, nearClip:.1, farClip:180 });
   app.root.addChild(camera);
-  // W1-A.2: physically varying environment uses ONLY the existing two
-  // non-shadow directional lights and one camera. Saved lamp states stay manual.
-  const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color});
+  // GFX-02: the existing Sun is the sole world shadow source, with one
+  // bounded map. Fill/lamps stay shadow-free; CAS owns its separate layer.
+  const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color,
+    profile:enhancedWorldLighting?'enhanced':'legacy',shadowType:pc.SHADOW_PCF5_32F});
+  if(new URLSearchParams(location.search).get('gfx')==='qa')
+    window.__LifeSimWorldLighting=()=>dayNightRenderer.lightingStatus();
   currentOutdoorDaylight=dayNightRenderer.update(game.calendar,game.minutes);
   syncOutdoorLights(currentOutdoorDaylight);
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
@@ -6554,6 +6559,7 @@ function boot() {
       view.centerY+Math.sin(p)*view.distance,
       view.centerZ+Math.cos(y)*Math.cos(p)*view.distance);
     camera.lookAt(cameraTarget);
+    dayNightRenderer.setViewDistance(view.distance);
   }
   function setView(next){Object.assign(view,next);cameraUpdate();}
   let cameraFocus=null;
