@@ -573,13 +573,13 @@ self.onmessage=async""",1)
   # per-document import-map resolution after iframe recreation. The shared
   # editor modules imported by world runtime must use that SAME engine URL.
   if module!=world:
-   source=source.replace("'playcanvas'","'../vendor/playcanvas.mjs'").replace('"playcanvas"','"../vendor/playcanvas.mjs"')
+   source=source.replace("'playcanvas'","'../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b'").replace('"playcanvas"','"../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b"')
    require(not re.search(r'''(?:from\s*|import\s*\(\s*)['"]playcanvas['"]''',source),'bare editor engine import '+module.name)
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12-portrait3'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12-portrait3"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r13-skin1'").replace('"./'+target+'"','"./'+target+'?mob=2e-r13-skin1"')
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12-portrait3'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r13-skin1'))
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

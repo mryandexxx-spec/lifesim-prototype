@@ -199,6 +199,7 @@ jobs:
           node tests/cas-studio-host-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-create-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-cold-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-engine-cache-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-production-browser.mjs ${{ matrix.engine }}
       - uses: actions/upload-artifact@v4
         if: always()
@@ -249,6 +250,7 @@ jobs:
           node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-pages-http.log 2>&1 &
           sleep 2
+          node tests/cas-studio-engine-cache-browser.mjs webkit
           node tests/cas-studio-production-browser.mjs webkit
       - uses: actions/upload-artifact@v4
         if: always()

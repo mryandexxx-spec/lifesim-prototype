@@ -39,7 +39,15 @@ try{
    };
   },{key,bound,raw,tour:seed.tour,mode});
   const tap=id=>page.locator('#'+id).tap();
-  const boot=()=>page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+  const boot=async()=>{
+   await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+   const receipt=await page.evaluate(async()=>{
+    const bare=await import('playcanvas'),direct=await import('./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b');
+    return {sameModule:bare===direct,app:!!bare.Application.getApplication(),urls:performance.getEntriesByType('resource').map(e=>e.name).filter(u=>new URL(u).pathname.endsWith('/vendor/playcanvas.mjs'))};
+   });
+   assert.equal(receipt.sameModule,true);assert.equal(receipt.app,true);
+   assert.ok(receipt.urls.length&&receipt.urls.every(u=>new URL(u).search==='?v=2.24.1-skin-93350c8b'),JSON.stringify(receipt));
+  };
   const bytes=()=>page.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
   const read=async()=>{const [source,outer]=await bytes();if(outer===null)return JSON.parse(source);
    const storage={getItem:k=>k===key?source:k===bound?outer:null,setItem(){throw Error('read only')}};
