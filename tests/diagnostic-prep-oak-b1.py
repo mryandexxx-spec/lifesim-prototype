@@ -146,6 +146,9 @@ print('PREP_OAK_DIAGNOSTIC_READY',flush=True)
 # held prep states for each resident via the same seed's real queue and stages.
 seed_script=P('game/tests/a5-world-seed.mjs')
 seed_source=seed_script.read_text()
+# Legacy queue dispatch and arrival are driven by game.js, not tickHousehold.
+# For a held-stage diagnostic use the same domain admission/arrival helpers.
+seed_source="import {chooseResidentAction} from '../src/household.js';\nimport {arrive} from '../src/simulation.js';\n"+seed_source
 seed_anchor='  motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};'
 assert seed_source.count(seed_anchor)==1
 extra="""  const prepTrials=[];
@@ -153,18 +156,34 @@ extra="""  const prepTrials=[];
    const r=homeKitchen();
    const table=r.world.furniture.instances.find(i=>i.instanceId==='shop-prep-901');
    table.yaw=yaw;
-   // Position only at the canonical fixture approach, as the existing seed
-   // does; the queue and transitions remain native and reservation checked.
+   // Seed canonical arrival points, not full-route evidence. CAS queue dispatch
+   // is in tickHousehold; legacy dispatch and arrival are owned by game.js.
+   // Use the same native admission/arrival helpers for the legacy held fixture.
    const actor=getActor(r,who);
    const place=goal=>{check(goal&&residentCollisionFree(r,who,goal),'prep trial approach '+who+' '+yaw);actor.position={...goal};};
    place(furnitureActionApproach(r.world,'fridge'));
-   check(enqueueAction(r.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}),'prep trial queue '+who);
-   tickHousehold(r,.1);tickHousehold(r,.1);tickHousehold(r,2.7);tickHousehold(r,5);
-   check(actor.action?.prepInstanceId===table.instanceId,'prep trial reserved '+who+' '+JSON.stringify(actor.action));
+   const legacy=who==='alex'||who==='mira';
+   const detail=()=>JSON.stringify({action:actor.action,event:actor.event,position:actor.position});
+   if(legacy){
+    check(chooseResidentAction(r,'cook',false,who,'shop-stove-902',null,null,null,null,'cook.soup'),'prep trial legacy admission '+who+' '+detail());
+    check(actor.action?.phase==='walking'&&actor.action.cookStage==='toFridge','prep trial legacy fridge '+who+' '+detail());
+    // Same arrival transition as game.js at the verified fridge approach.
+    arrive(actor);actor.action.cookStage='taking';
+    tickHousehold(r,5);
+   }else{
+    check(enqueueAction(r.actionQueues,who,{type:'object',actionId:'cook',targetInstanceId:'shop-stove-902',recipeId:'cook.soup'}),'prep trial queue '+who);
+    tickHousehold(r,.1);tickHousehold(r,.1);tickHousehold(r,2.7);tickHousehold(r,5);
+   }
+   check(actor.action?.prepInstanceId===table.instanceId,'prep trial reserved '+who+' '+detail());
+   if(legacy)check(actor.action.phase==='walking'&&actor.action.cookStage==='toPrep','legacy native toPrep '+who+' '+detail());
    place(furnitureActionApproach(r.world,'prep',table.instanceId));
-   tickHousehold(r,.1);tickHousehold(r,1.1);
+   if(legacy){arrive(actor);actor.action.cookStage='preparing';}
+   else tickHousehold(r,.1);
+   tickHousehold(r,1.1);
    check(actor.action?.id==='cook'&&actor.action.phase==='using'&&actor.action.cookStage==='preparing','prep trial native stage '+who+' '+JSON.stringify(actor.action));
-   prepTrials.push({id:who,yaw,root:copy(r)});
+   const restored=loadHousehold(copy(r)),held=getActor(restored,who).action;
+   check(held?.id==='cook'&&held.phase==='using'&&held.cookStage==='preparing'&&held.prepInstanceId===table.instanceId,'prep trial restore '+who+' '+JSON.stringify(held));
+   prepTrials.push({id:who,yaw,root:copy(restored)});
   }
 """
 seed_script.write_text(seed_source.replace(seed_anchor,extra+seed_anchor.replace('finalStages,dancer','finalStages,prepTrials,dancer')))
@@ -283,7 +302,7 @@ r4="""   if scope=='kitchen':
       sample=await page.evaluate("()=>({sequence:window.__PrepTrialSequence,...window.__PrepTrial})")
       if not samples or sample['sequence']!=samples[-1]['sequence']:samples.append(sample)
       await page.wait_for_timeout(75)
-     assert samples,label
+     assert len(samples)>=2,label
      await page.screenshot(path=str(out/('prep-r4-'+label+'.png')))
      actual=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",fixture)
      assert actual['modelId']==before['modelId'] and actual['modelMeshes']==1 and not actual['fallbackEnabled'],actual
