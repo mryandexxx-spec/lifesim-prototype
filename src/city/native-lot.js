@@ -24,7 +24,11 @@ export function nativeLotView(catalog,lotId,world){
   localRoute(from,to){return findPath(from,to,world);},
   cityRoute(from,to){
    const a=cityToLocal(catalog,lot.id,from),b=cityToLocal(catalog,lot.id,to);
-   if(!a.ok||!b.ok)return null;
+   const inside=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z)&&
+     p.x>=lot.bounds.minX&&p.x<=lot.bounds.maxX&&p.z>=lot.bounds.minZ&&p.z<=lot.bounds.maxZ;
+   // Native pathfinding can snap a start outside its grid to a free cell.
+   // That is not valid admission to a different residential lot.
+   if(!a.ok||!b.ok||!inside(a.point)||!inside(b.point))return null;
    const path=findPath(a.point,b.point,world);
    if(!path)return null;
    const mapped=path.map(p=>localToCity(catalog,lot.id,p));

@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {newHousehold,loadHousehold} from '../src/household.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,10 +28,27 @@ test('LOT uses independent native layouts with scoped duplicate object ids and t
  const route=vb.cityRoute(city(from),city(to));assert.ok(route);
  assert.equal(route.length,expected.length);
  for(let i=0;i<route.length;i++)assert.ok(Math.hypot(route[i].x-city(expected[i]).x,route[i].z-city(expected[i]).z)<1e-8);
+ const foreign=p=>localToCity(c,'a',p).point;
+ assert.equal(vb.cityRoute(foreign(from),city(to)),null);
+ assert.equal(vb.cityRoute(city(from),foreign(to)),null);
  assert.equal(nativeLotView(c,'missing',a.world),null);
 });
 test('LOT legacy mapping retains actual native bounds and rejects a different residence',()=>{
  const r=seed(),topology=createLegacyLocalOwnerTopology(),v=localNativeLot(r,topology);
  assert.ok(v);assert.deepEqual(v.bounds,BUILD_LOT);
  assert.equal(localNativeLot(r,{...topology,mapping:{...topology.mapping,dwellingId:'foreign'}}),null);
+});
+
+test('LOT live game ingress uses the mapped native lot for editors and walk admission',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(source,/const currentNativeLot=\(\)=>localNativeLot\(game,legacyOwnerTopology\)/);
+ for(const name of ['enterFurniture','enterBuild','enterOutdoor']){
+   const start=source.indexOf('const '+name+'=()=>{');
+   assert.ok(start>=0,name);
+   const body=source.slice(start,start+2800);
+   assert.match(body,/const lot=currentNativeLot\(\);if\(!lot\)\{[^}]*return;\}/);
+   assert.match(body,/setCameraBuildBounds\(\{minX:lotBounds\.minX\+1,maxX:lotBounds\.maxX-1,\s*minZ:lotBounds\.minZ\+1,maxZ:lotBounds\.maxZ-1/);
+ }
+ assert.match(source,/!currentNativeLot\(\)\?\.localRoute\(person\.position,\{x:command\.x,z:command\.z\}\)/);
+ assert.match(source,/!currentNativeLot\(\)\?\.localRoute\(actor\.position,nearest\)/);
 });
