@@ -69,7 +69,7 @@ test('35 actual GLB fit specs are positive and preserve the canonical prefab foo
     assert.ok(fit.footprint.width<=width+.01&&fit.footprint.depth<=depth+.01);
     assert.ok([0,90,-90,180].includes(fit.rotationY));
     assert.equal(meshyFurnitureThumbnailUrl(item.sku),
-      './assets/furniture/meshy-room-v2/thumbnails/'+item.slug+'.png');
+      './assets/furniture/meshy-room-v2/thumbnails/'+(item.sku==='prep.oak'?'prep.oak.b1-81b9e607.png':item.slug+'.png'));
   }
 });
 test('All 35 true-GLB storefront PNGs are present after ingestion',()=>{
@@ -105,4 +105,12 @@ test('B1.3 selects exact staged worktop, preserves V2 source and canonical fit',
  assert.equal(g.accessors[g.meshes[0].primitives[0].attributes.POSITION].count,1289);
  assert.equal(g.accessors[g.meshes[0].primitives[0].indices].count,3138);
  assert.equal(meshyFurnitureSpec('prep.stone').authoredSpace,undefined);
+});
+
+test('B1.3 storefront image is the exact reviewed final model render',()=>{
+ const s=meshyFurnitureSpec('prep.oak');
+ const thumb=readFileSync(new URL('../assets/furniture/meshy-room-v2/thumbnails/'+s.thumbnailFile,import.meta.url));
+ assert.equal(thumb.length,83057);assert.equal(hash(thumb),s.thumbnailSha256);
+ assert.equal(thumb.readUInt32BE(16),384);assert.equal(thumb.readUInt32BE(20),384);
+ assert.equal(meshyFurnitureThumbnailUrl('prep.oak'),'./assets/furniture/meshy-room-v2/thumbnails/'+s.thumbnailFile);
 });
