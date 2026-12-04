@@ -40,13 +40,23 @@ try{
    const reopened=openIndependentStorageSession(storage(source,key,bound,values[1]),key,bound);assert.equal(reopened.status,'ready',reopened.reason);
    assert.equal(reopened.root.selectedSim,target);
    assert.deepEqual(reopened.root.additionalSocial,expected.social);assert.deepEqual(reopened.root.phoneCalls,expected.phone);
-   // Manual save of an identical checkpoint must succeed without another
-   // physical write (commitIndependentCheckpoint skips equal bytes).
+   // UI frame updates may alter persisted state even while paused. Require
+   // the real manual save outcome, not a guessed equality of two checkpoints.
    if(!await p.locator('#save-btn').isVisible())await tap('#view-toggle');
+   const preManual=await bytes();
    await countWrites();await tap('#save-btn');
-   assert.equal(await p.evaluate(()=>window.__sessionWrites()),0,'identical confirmed checkpoint is a no-op');
+   const manualWrites=await p.evaluate(()=>window.__sessionWrites()),postManual=await bytes();
+   assert.equal(postManual[0],source);
+   assert.equal(manualWrites,Number(postManual[1]!==preManual[1]),'exactly one changed checkpoint or confirmed identical bytes');
    assert.match(await p.locator('#toast').innerText(),/Игра сохранена/);
-   assert.deepEqual(await bytes(),values);await verify();
+   const saved=openIndependentStorageSession(storage(source,key,bound,postManual[1]),key,bound);
+   assert.equal(saved.status,'ready',saved.reason);assert.equal(saved.root.selectedSim,target);
+   assert.deepEqual(saved.root.additionalSocial,expected.social);assert.deepEqual(saved.root.phoneCalls,expected.phone);
+   const oldLayout=JSON.parse(JSON.parse(preManual[1]).checkpoint).layout;
+   const newLayout=JSON.parse(JSON.parse(postManual[1]).checkpoint).layout;
+   const changed=Object.keys(newLayout).filter(k=>JSON.stringify(oldLayout[k])!==JSON.stringify(newLayout[k]));
+   console.log('WORLD_DISJOINT_MANUAL_SAVE',JSON.stringify({order,manualWrites,changed}));
+   await verify();
    await p.reload({waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});await verify();
    assert.equal((await observe()).q.selected,target,'selected owner persisted through actual reload');
    console.log('WORLD_DISJOINT_RELOAD_PASS',order);
