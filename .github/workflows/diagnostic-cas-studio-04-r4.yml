@@ -1,0 +1,60 @@
+name: CAS Studio 04 R4 — actual Studio slider diagnostic
+on:
+  push:
+    branches: [diagnostic/cas-studio-04-morph-r4]
+permissions:
+  contents: read
+jobs:
+  studio-morph:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 18
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble verified actual game and temporary QA morph adapter
+        run: |
+          git rev-parse HEAD
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          node tests/mob-r4-browser-seed.mjs seed.json
+          python3 scripts/cas-pages-layout.py --qa site
+          python3 scripts/diagnostic-cas-studio-04-r4-patch.py site
+          node --check site/a5-preview/world-g2-runtime-phase.mjs
+          node --check site/a5-preview/studio-morph-probe.mjs
+          node --check site/src/cas-studio-preview.mjs
+          node --check site/src/cas-studio-creator-ui.mjs
+      - name: Actual native slider draft, commit, undo, cancel and cleanup
+        run: |
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-morph-http.log 2>&1 &
+          sleep 2
+          node tests/diagnostic-cas-studio-04-r4-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-morph-r4
+          path: artifacts/cas-morph-r4/
+          retention-days: 3
+          if-no-files-found: warn
