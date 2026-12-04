@@ -2,7 +2,7 @@ name: B1.3 prep oak integrated runtime
 on:
   push:
     branches: [fix/prep-oak-b1-integration]
-    paths: ['.github/workflows/prep-oak-b1-integration.yml', 'tests/prep-oak-b1-browser-setup.py', 'src/a5-kitchen-motion.mjs', 'src/meshy-furniture-policy.js', 'src/game.js', 'scripts/stage-prep-oak.py', 'scripts/stage-furniture-a2.py', 'tests/meshy-v2-integration.test.js', '.gitignore', 'src/meshy-visual.js', 'src/meshy-mira-visual.js']
+    paths: ['.github/workflows/prep-oak-b1-integration.yml', 'tests/prep-oak-b1-browser-setup.py', 'src/a5-kitchen-motion.mjs', 'src/meshy-furniture-policy.js', 'src/game.js', 'scripts/stage-prep-oak.py', 'scripts/stage-furniture-a2.py', 'tests/meshy-v2-integration.test.js', '.gitignore', 'src/meshy-visual.js', 'src/meshy-mira-visual.js', 'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.thumbnail.b64']
 permissions:
   contents: read
 jobs:
