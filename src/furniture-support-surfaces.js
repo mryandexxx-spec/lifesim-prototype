@@ -3,6 +3,7 @@
  * furniture catalog convention. Only explicitly qualified SKU geometry exists.
  * No save data, renderer dependency, simulation writes, or implicit fallback.
  */
+import {LEGACY_FURNITURE_IDS} from './furniture-catalog.js';
 const rect=(...coords)=>Object.freeze(coords);
 const zone=(id,...coords)=>Object.freeze({id,rect:rect(...coords)});
 export const SUPPORT_SURFACE_VERSION=1;
@@ -21,6 +22,14 @@ export const FURNITURE_SUPPORT_SURFACES=Object.freeze({
    zone('prep-herbs',.018,.122,.112,.212),
    zone('prep-dairy',.240,.360,.096,.224)
   ])
+ })]),
+ 'legacy.table':Object.freeze([Object.freeze({
+  id:'tabletop',version:SUPPORT_SURFACE_VERSION,sku:'legacy.table',prefabId:'table',
+  assetPath:'assets/furniture/meshy-room-v2/legacy.table.s2-75f55ddc.glb',
+  assetSHA256:'75f55ddca9fc98d4e0ab3790fa39efb17952c3b29f5fd155dacb2e0469c89897',
+  planeY:.46,supportTolerance:.003,region:rect(-.65,.65,-.32,.32),
+  edgeInset:.025,maxHeight:.30,
+  reserved:Object.freeze([zone('romantic-tableware',-.46,.46,-.30,.20)])
  })])
 });
 const EMPTY=Object.freeze([]),CARDINAL=Object.freeze([0,90,180,270]),EPS=1e-9;
@@ -30,8 +39,12 @@ const validPose=p=>p&&finite(p.x)&&finite(p.z)&&CARDINAL.includes(p.yaw);
 const validFootprint=f=>f&&[f.width,f.depth,f.height].every(n=>finite(n)&&n>0);
 export function supportSurfacesFor(instance){
  if(!instance||instance.location!=='home'||!validId(instance.instanceId)||!validPose(instance))return EMPTY;
- if(!Object.hasOwn(FURNITURE_SUPPORT_SURFACES,instance.itemDefinitionId))return EMPTY;
- const surfaces=FURNITURE_SUPPORT_SURFACES[instance.itemDefinitionId];
+ // Original v1 tables have no SKU field; only the canonical starter identity
+ // may resolve that alias. Do not silently classify arbitrary missing SKUs.
+ const sku=instance.itemDefinitionId??(instance.prefabId==='table'&&
+  instance.instanceId===LEGACY_FURNITURE_IDS.table?'legacy.table':null);
+ if(!Object.hasOwn(FURNITURE_SUPPORT_SURFACES,sku))return EMPTY;
+ const surfaces=FURNITURE_SUPPORT_SURFACES[sku];
  return surfaces[0].prefabId===instance.prefabId?surfaces:EMPTY;
 }
 export function supportSurfaceFor(instance,id){

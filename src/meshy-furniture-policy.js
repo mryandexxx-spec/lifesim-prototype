@@ -72,9 +72,16 @@ const PREP_OAK_B1=Object.freeze({...MESHY_ROOM_V2_SPECS['prep.oak'],
   assetFile:'prep.oak.b1-81b9e607.glb',thumbnailFile:'prep.oak.b1-81b9e607.png',thumbnailSha256:'c71c41e0ee6bc4bddb4d64429b8bf90b4fd432455da05750789b803c21289261',height:.9449999928474426,rotationY:0,
   bounds:Object.freeze({min:Object.freeze([-.5737688541412354,0,-.39989998936653137]),max:Object.freeze([.6044999957084656,.9449999928474426,.39989998936653137])}),
   sha256:'81b9e607115463899cc1e0cf3f24de98e476aec767a66a732e909f7e1ef2b0ac',bytes:303324,authoredSpace:'instance-local'});
+const COFFEE_TABLE_S2=Object.freeze({...MESHY_ROOM_V2_SPECS['legacy.table'],
+  assetFile:'legacy.table.s2-75f55ddc.glb',thumbnailFile:'legacy.table.s2-75f55ddc.png',
+  thumbnailSha256:'c4ad22e4416a2398402b361a2289881e64eee25a4b9a0096195d7d44e526f731',
+  height:.46000000834465027,rotationY:0,authoredSpace:'instance-local',
+  bounds:Object.freeze({min:Object.freeze([-.6974999904632568,0,-.3626999855041504]),max:Object.freeze([.6974999904632568,.46000000834465027,.3626999855041504])}),
+  sha256:'75f55ddca9fc98d4e0ab3790fa39efb17952c3b29f5fd155dacb2e0469c89897',bytes:296652});
 export function meshyFurnitureSpec(sku){
   if(typeof sku!=='string')return null;
   if(sku==='prep.oak')return PREP_OAK_B1;
+  if(sku==='legacy.table')return COFFEE_TABLE_S2;
   if(ofInteriorSpec(sku))return ofInteriorSpec(sku);
   if(Object.hasOwn(MESHY_FURNITURE_SPECS,sku))return MESHY_FURNITURE_SPECS[sku];
   if(Object.hasOwn(MESHY_ROOM_V2_SPECS,sku))return MESHY_ROOM_V2_SPECS[sku];
@@ -84,6 +91,7 @@ export function meshyFurnitureUrl(sku){
   if(ofInteriorSpec(sku))return OF_INTERIOR_DIR+sku+'.glb';
   if(!meshyFurnitureSpec(sku))return null;
   if(sku==='prep.oak')return './assets/furniture/meshy-room-v2/'+PREP_OAK_B1.assetFile;
+  if(sku==='legacy.table')return './assets/furniture/meshy-room-v2/'+COFFEE_TABLE_S2.assetFile;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
     return './assets/furniture/meshy-room-v3/'+(MESHY_ROOM_V3_SPECS[sku].assetFile??sku+'.glb');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
