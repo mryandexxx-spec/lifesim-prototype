@@ -92,6 +92,28 @@ async function liveAxis(n,values,{cancel=false}={}){
  assert.deepEqual(await saved(),storageBefore);assert.equal((await state()).world.root,worldBefore);
  console.log('STUDIO_LIVE_AXIS_PASS',engine,JSON.stringify({sex:before.appearance.base.sex,n,values,cancel,donors:swept.rows[0].liveMorph.donorDraws,budget:swept.rows[0].liveMorph.budget}));
 }
+async function liveFace(n,values,{cancel=false}={}){
+ const before=(await state()).preview,id=before.rows[0].id,key=before.lastRender.recipeKey,original=(before.appearance.base.face?.axes??[.5,0,0])[n];
+ const s=page.locator('#studio-field-axis'+(n+3)),storageBefore=await saved(),worldBefore=(await state()).world.root;
+ for(const v of values){
+  await s.evaluate((e,v)=>{e.value=String(v);e.dispatchEvent(new Event('input',{bubbles:true}))},v);
+  await page.waitForFunction(({id,n,v})=>{const p=__CASStudioQA.state().preview,r=p.rows[0];return p.liveDraft?.[n]===v&&p.liveDraftAxis===n+3&&r.id===id&&r.faceIdentity?.axes[n]===v&&p.lastRender?.frame&&p.lastRender.recipeKey===null},{id,n,v},{timeout:20000});
+  const p=(await state()).preview;assert.equal(p.history,before.history);assert.deepEqual(p.appearance,before.appearance);assert.equal(p.rows[0].bones,104);
+  assert.ok(await page.locator('#studio-creator-next').isDisabled());assert.equal(await s.isEnabled(),true);assert.ok(await page.locator('#studio-field-axis'+(3+(n+1)%3)).isDisabled());
+ }
+ assert.deepEqual(await saved(),storageBefore);assert.equal((await state()).world.root,worldBefore);
+ if(cancel){
+  await s.evaluate(e=>{e.dispatchEvent(new Event('pointercancel',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))});
+  await page.waitForFunction(k=>{const p=__CASStudioQA.state().preview;return !p.liveDraft&&p.lastRender?.recipeKey===k},key,{timeout:20000});
+  const p=(await state()).preview;assert.equal(p.history,before.history);assert.equal(p.rows[0].id,id);assert.deepEqual(p.appearance,before.appearance);assert.equal(await s.inputValue(),String(original));
+ }else{
+  const value=values.at(-1);
+  await verifyEdit('axis'+(n+3),value,()=>s.evaluate(e=>e.dispatchEvent(new Event('change',{bubbles:true}))),{path:['base','face','axes',n],value},key);
+  const p=(await state()).preview;assert.equal(p.liveDraft,null);assert.equal(p.history,before.history+1);assert.deepEqual(p.rows[0].recipe,p.appearance);assert.equal(p.rows[0].faceIdentity.axes[n],value);
+ }
+ assert.deepEqual(await saved(),storageBefore);assert.equal((await state()).world.root,worldBefore);
+ console.log('STUDIO_LIVE_FACE_PASS',engine,JSON.stringify({sex:before.appearance.base.sex,n,values,cancel}));
+}
 async function tiles(sex,field,selected){
  const prefix='studio-tile-'+field+'-';
  await page.waitForFunction(({prefix,sex,field})=>{
@@ -142,7 +164,7 @@ try{
  // native option-selection contract. All forbidden colors must be disabled.
  const hatOptions=await page.locator('#studio-field-headwear').evaluate(n=>({value:n.value,disabled:n.disabled,options:[...n.options].map(o=>({value:o.value,disabled:o.disabled,pseudo:o.matches(':disabled')}))}));
  assert.deepEqual(hatOptions,{value:'none',disabled:false,options:[{value:'none',disabled:false,pseudo:false},...['original','blue','red'].map(value=>({value,disabled:true,pseudo:true}))]});
- await tap('studio-category-face');await choose('skin','deep',['slots','skin','color']);await choose('iris','hazel',['slots','iris','color']);
+ await tap('studio-category-face');await liveFace(0,[-1,0,1],{cancel:true});await choose('skin','deep',['slots','skin','color']);await choose('iris','hazel',['slots','iris','color']);
  await shot('F4B-female');await shot('cancel');
  await tap('studio-native-close');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
  assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,rootBefore);assert.equal(await page.locator('#cas-registry-search').inputValue(),'Студия F3');
@@ -219,7 +241,7 @@ try{
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.slots.hair.model==='afro01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
  await tiles('male','hair-model','afro01');
  await tap('studio-category-body');await liveAxis(0,[-.2,-.55,-1]);await liveAxis(1,[.25,.7,1]);await liveAxis(2,[-.65,.15,.5]);
- await tap('studio-category-face');await choose('skin','tan',['slots','skin','color']);await choose('iris','grey',['slots','iris','color']);
+ await tap('studio-category-face');await liveFace(0,[-.5,-1]);await liveFace(1,[.25,.6]);await liveFace(2,[.5,1]);await choose('skin','tan',['slots','skin','color']);await choose('iris','grey',['slots','iris','color']);
  await tap('studio-category-accessories');await choose('beard','faun',['slots','beard','model']);await choose('moustache','viking',['slots','moustache','model']);await choose('stubble','black',['slots','stubble','color']);await choose('headwear','red',['slots','headwear','color']);
  await shot('F4B-male');await shot('appearance');
  await tap('studio-creator-next');
@@ -391,6 +413,6 @@ try{
  console.log('STUDIO_R2_02_STALE_PASS',engine,JSON.stringify({blocked:true,noWrite:true,oldDocumentWrites:0,liveUnchangedBeforeReload:true,externalCheckpointRecovered:true}));
  assert.deepEqual(errors,[]);assert.deepEqual(http,[]);Object.assign(report,{pass:true,id,verified,quota:true,oneWrite:true,portraitReload:true,residents});
  console.log('STUDIO_F3_CREATION_PASS',engine,JSON.stringify(report));
- assert.equal(editEvidence.length,16);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;
+ assert.equal(editEvidence.length,19);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;
 }catch(e){report.error=String(e.stack||e);report.errors=errors;report.http=http;console.error('STUDIO_F3_CREATION_FAILURE',report.error);try{const s=await state();report.preview=s.preview;report.lease=s.lease;await shot('failure')}catch{};throw e}
 finally{writeFileSync(dir+'/report-F3-'+engine+'.json',JSON.stringify(report,null,2));await ctx.close();await browser.close()}
