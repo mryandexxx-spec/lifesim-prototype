@@ -146,6 +146,6 @@ test('B1.5 reservations contain actual accepted kitchen prop projections, not on
 test('B1.5 module included in normal Pages inventory, no active placement wiring',()=>{
  const pages=readFileSync(new URL('../.github/workflows/pages.yml',import.meta.url),'utf8');
  const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.match(pages,/cp src\/furniture-catalog\.js .*src\/furniture-support-surfaces\.js .*site\/src\//);
+ assert.match(pages,/^\s*cp src\/furniture-support-surfaces\.js site\/src\/\s*$/m);
  assert.ok(!game.includes('querySupportPlacement'));
 });
