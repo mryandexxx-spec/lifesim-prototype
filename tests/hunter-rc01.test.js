@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {newHousehold,loadHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from '../src/household.js';
 import {cloneCareerApplicationState,prepareCareerApplication} from '../src/career-application-command.js';
 import {submitCareerApplication,RECRUITMENT_CAREERS,FAST_OFFER_CAREERS} from '../src/career-recruitment.js';
 import {careerDefinition} from '../src/career-catalog.js';
@@ -15,6 +15,10 @@ import {writeV1Save} from '../src/qsk-09-save-safety.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {enqueueAction} from '../src/action-queue.js';
 import {hireCareer,separateCareer} from '../src/career-state.js';
+import {startPhoneCall} from '../src/phone-calls.js';
+import {queueAddressedSocial,dispatchAddressedSocial} from '../src/resident-social-runtime.js';
+import {isWalkable,isClearLine,findPath} from '../src/navigation.js';
+import {withPopulation} from './lp-03-d2-fixture.mjs';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=r=>{assert.equal(r?.ok,true,r?.reason);return r;};
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -224,4 +228,112 @@ test('RC01 bound kitchen skill is independently pinned at level 3',()=>{
  assert.equal(st.writes(),1);assert.equal(root.recruitmentSystem.byResident.alex.kitchenSkill,3);
  assert.deepEqual(root.recruitmentSystem,expected.recruitmentSystem);assert.equal(st.map.get('v1'),source);
  assert.deepEqual(ok(restoreIndependentCheckpointBytes(JSON.parse(st.map.get('bound')).checkpoint)).root.recruitmentSystem,expected.recruitmentSystem);
+});
+
+/** GQ-STAGES prototype residual: production RC01 against actual concurrent
+ * native sessions. Reuse F1-E admission geometry; no diagnostic writer. */
+function startSocialPair(root,a,b,others){
+ let spot;
+ for(let x=14;x<=20&&!spot;x+=.5)for(let z=6;z<=11&&!spot;z+=.5){
+  const p={x,z},q={x:x+1.05,z};
+  if([p,q].every(v=>isWalkable(v.x,v.z,root.world)&&others.every(who=>{
+   const w=savedResidentActor(root,who).position;return Math.hypot(w.x-v.x,w.z-v.z)>1.2;
+  }))&&isClearLine(p,q,root.world)&&findPath(p,q,root.world))spot=[p,q];
+ }
+ assert.ok(spot,'reachable disjoint pair');
+ savedResidentActor(root,a).position=spot[0];savedResidentActor(root,b).position=spot[1];
+ assert.ok(queueAddressedSocial(root,a,b,'talk'));
+ assert.equal(dispatchAddressedSocial(root),true);
+ assert.equal(root.additionalSocial.initiator,a);assert.equal(root.additionalSocial.partner,b);
+ return root.additionalSocial;
+}
+function finishSessions(root,receiptSeq,call){
+ for(let i=0;i<60&&(root.additionalSocial||root.phoneCalls.active);i++)advanceHouseholdRuntime(root,1);
+ assert.equal(root.additionalSocial,null);assert.equal(root.phoneCalls.active,null);
+ assert.equal(root.socialGraph.nextSeq,receiptSeq+(call?2:1));
+ if(call)assert.equal(root.phoneCalls.receipts.filter(row=>row.id===call.id).length,1);
+}
+for(const mode of ['v1','bound'])test('RC01 '+mode+' native social session survives submission and completion',()=>{
+ const session=mode==='bound'?bound(4):null,root=session?.s.root??withPopulation();
+ setHouseholdAutonomy(root,false);root.paused=false;
+ const st=session?.st??storage(JSON.stringify(root)),[a,b,c,d]=activeResidenceIds(root);
+ const social=startSocialPair(root,c,d,[a,b]),peer=savedResidentActor(root,c),other=savedResidentActor(root,d),seq=root.socialGraph.nextSeq;
+ const before=JSON.stringify(root),known=biographyFactKeys(root);
+ const expected=session?ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(root)).bytes)).root:copy(root);
+ oracle(expected,a,'editorial',known);
+ st.arm('none');
+ if(session)ok(session.s.submitCareerApplication(root,a,'editorial',known));
+ else{
+  const candidate=ok(cloneCareerApplicationState(root)).candidate,plan=ok(prepareCareerApplication(root,candidate,a,'editorial',known));
+  assert.equal(JSON.stringify(root),before);ok(writeV1Save(st,'v1',candidate));plan.adopt();
+ }
+ assert.equal(st.writes(),1);assert.equal(root.additionalSocial,social);
+ assert.equal(savedResidentActor(root,c),peer);assert.equal(savedResidentActor(root,d),other);
+ if(session){
+  assert.deepEqual(snapshotIndependentHousehold(root),snapshotIndependentHousehold(expected));
+  assert.equal(st.map.get('v1'),session.source);
+ }else assert.deepEqual(root,expected);
+ const restored=session?openIndependentStorageSession(st,'v1','bound').root:loadHousehold(JSON.parse(st.map.get('v1')));
+ assert.ok(restored);assert.deepEqual(restored.additionalSocial,root.additionalSocial);
+ assert.deepEqual(restored.recruitmentSystem,expected.recruitmentSystem);
+ finishSessions(root,seq,null);finishSessions(restored,seq,null);
+ assert.deepEqual(root.recruitmentSystem,restored.recruitmentSystem);
+});
+for(const order of ['social-first','phone-first'])test('RC01 bound WORLD68 negative baseline '+order,()=>{
+ const {s,st,source}=bound(4),root=s.root,[a,b,c,d]=activeResidenceIds(root);
+ root.paused=false;
+ if(order==='phone-first')ok(startPhoneCall(root,a,b));
+ const social=startSocialPair(root,c,d,[a,b]);
+ if(order==='social-first')ok(startPhoneCall(root,a,b));
+ const call=root.phoneCalls.active,seq=root.socialGraph.nextSeq;
+ assert.equal(new Set([call.from,call.to,social.initiator,social.partner]).size,4);
+ const before=JSON.stringify(root),disk=[...st.map];
+ const prepared=prepareIndependentCheckpointWrite(root);
+ assert.deepEqual({ok:prepared.ok,reason:prepared.reason},{ok:false,reason:'checkpoint-unsupported-session'});
+ st.arm('none');const ordinary=s.write();assert.equal(ordinary.ok,false);assert.equal(ordinary.reason,prepared.reason);assert.equal(st.writes(),0);
+ st.arm('none');const typed=s.submitCareerApplication(root,a,'editorial',biographyFactKeys(root));
+ assert.equal(typed.ok,false);assert.equal(typed.reason,ordinary.reason);assert.equal(st.writes(),0);
+ assert.equal(root.additionalSocial,social);assert.equal(root.phoneCalls.active,call);
+ assert.equal(JSON.stringify(root),before);assert.deepEqual([...st.map],disk);
+ assert.equal(s.locked,false);assert.equal(s.uncertain,false);
+ finishSessions(root,seq,call);
+ st.arm('none');ok(s.submitCareerApplication(root,a,'editorial',biographyFactKeys(root)));assert.equal(st.writes(),1);
+ assert.equal(st.map.get('v1'),source);
+ const restored=openIndependentStorageSession(st,'v1','bound');assert.equal(restored.status,'ready',restored.reason);
+ assert.equal(restored.root.socialGraph.nextSeq,seq+2);assert.equal(restored.root.phoneCalls.receipts.filter(row=>row.id===call.id).length,1);
+ assert.equal(restored.root.recruitmentSystem.byResident[a].careerId,'editorial');
+});
+test('RC01 V1 supports both disjoint sessions without partial adoption',()=>{
+ const root=withPopulation();setHouseholdAutonomy(root,false);root.paused=false;
+ const social=startSocialPair(root,'resident_3','resident_4',['alex','mira']);ok(startPhoneCall(root,'alex','mira'));
+ const call=root.phoneCalls.active,seq=root.socialGraph.nextSeq,st=storage(JSON.stringify(root));
+ const candidate=ok(cloneCareerApplicationState(root)).candidate,expected=copy(root),known=biographyFactKeys(root);
+ oracle(expected,'alex','editorial',known);
+ const plan=ok(prepareCareerApplication(root,candidate,'alex','editorial',known));
+ st.arm('none');ok(writeV1Save(st,'v1',candidate));plan.adopt();
+ assert.equal(st.writes(),1);assert.equal(root.additionalSocial,social);assert.equal(root.phoneCalls.active,call);assert.deepEqual(root,expected);
+ const restored=loadHousehold(JSON.parse(st.map.get('v1')));
+ assert.deepEqual(restored.additionalSocial,root.additionalSocial);assert.deepEqual(restored.phoneCalls,root.phoneCalls);
+ finishSessions(restored,seq,call);assert.equal(restored.recruitmentSystem.byResident.alex.careerId,'editorial');
+});
+test('RC01 same resident ID after actual bound reset never revives old root',()=>{
+ const {s,st}=bound(2),old=s.root;st.arm('none');ok(s.reset({confirmed:true}));
+ assert.notEqual(s.root,old);assert.deepEqual(activeResidenceIds(s.root),activeResidenceIds(old));
+ const root=s.root,before=JSON.stringify(root),disk=[...st.map],oldBytes=JSON.stringify(old);
+ st.arm('none');assert.equal(s.submitCareerApplication(old,'alex','editorial',[]).reason,'stale-bound-save');
+ assert.equal(st.writes(),0);assert.deepEqual([...st.map],disk);assert.equal(JSON.stringify(root),before);assert.equal(JSON.stringify(old),oldBytes);
+ st.arm('none');ok(s.submitCareerApplication(root,'alex','editorial',biographyFactKeys(root)));assert.equal(st.writes(),1);
+ assert.equal(root.recruitmentSystem.byResident.alex.careerId,'editorial');
+});
+test('RC01 rollover reuses numeric notice ID, not row identity; native journal checks both',()=>{
+ const root=fresh();assert.ok(appendNotification(root,'Old row'));assert.ok(appendNotification(root,'Other row'));
+ const h=root.notificationHistory,old=h.entries[0],other=h.entries[1];
+ old.id=2;other.id=3;h.nextId=Number.MAX_SAFE_INTEGER-1;
+ const capturedId=old.id,expected=copy(root),known=biographyFactKeys(root);oracle(expected,'alex','editorial',known);
+ const candidate=ok(cloneCareerApplicationState(root)).candidate,plan=ok(prepareCareerApplication(root,candidate,'alex','editorial',known));
+ plan.adopt();assert.equal(h.entries[0],old);assert.equal(old.id,1);assert.equal(h.entries[1],other);assert.equal(other.id,capturedId);
+ assert.equal(old.read,false);assert.equal(other.read,false);assert.deepEqual(root,expected);
+ const phone=readFileSync(new URL('../src/career-phone-ui.js',import.meta.url),'utf8');
+ const code=phone.slice(phone.indexOf('function renderNotifications('),phone.indexOf('function renderNotifications(')+3500);
+ for(const check of ['getRoot()===root','root.notificationHistory===history','entry.id===id','history.entries.includes(entry)','if(current(read,entry,entryId))mark(entryId)'])assert.ok(code.includes(check),check);
 });
