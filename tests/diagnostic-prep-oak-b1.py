@@ -328,7 +328,7 @@ r4="""   if scope=='kitchen':
     # R6 four-rig held-contact evidence is frozen; only two representative
     # journeys (one per controller family) are exercised in this diagnostic.
     cases=json.loads(P('seed-r4.json').read_text())['motions']['prepTrials']
-    cases=[x for x in cases if x['id']=='alex' or x['id']==m['dancer']]
+    cases=[x for x in cases if x['id']=='mira' or x['id']==m['speaker']]
     assert len(cases)==2,cases
     results=[]
     fixture='shop-prep-901'
@@ -342,7 +342,7 @@ r4="""   if scope=='kitchen':
       return {minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,model,props,knives:knives.length,trial:window.__PrepTrial||null,sequence:window.__PrepTrialSequence||0,kitchen:root.kitchen};
     }'''
     for case in cases:
-     who=case['id'];legacy=who=='alex';label=who+'-'+str(case['yaw'])
+     who=case['id'];legacy=who=='mira';label=who+'-'+str(case['yaw'])
      ctx,page=await fresh(case['journey'])
      await rows(page,2)
      await page.wait_for_function("(id)=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='prep.oak'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=fixture,timeout=30000)
@@ -374,6 +374,7 @@ r4="""   if scope=='kitchen':
          assert s['knives']==1,(who,trial,s['knives'])
          contacts.append(trial)
         elif trial.get('phase') in ('turning','settling'):
+         assert not contacts,('tool lost after work began',who,trial)
          assert s['knives']==0,(who,trial,s['knives'])
          transitions.append(trial)
        if len(contacts)>=2 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=1.5 and not prepared:
@@ -411,6 +412,7 @@ r4="""   if scope=='kitchen':
      assert prepared and 'taking' in stages and 'toPrep' in stages and 'preparing' in stages,(who,stages)
      assert max(math.dist([x['position']['x'],x['position']['z']],[first['position']['x'],first['position']['z']]) for x in trace)>.2,trace
      assert len(contacts)>=2 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=1.5,contacts
+     assert max((x['lean']['footResidual'] for x in contacts if x['lean']),default=0)<=.001,contacts
      assert contacts[0]['elapsed']<=3.0,('excessive entry delay',who,contacts[0],transitions)
      assert max(max(x['errors']) for x in contacts)<=.025 and max(x['tipResidual'] for x in contacts)<=.025 and min(v['y'] for x in contacts for v in x['bladeCorners'])>=.94,contacts
      if legacy:
@@ -423,10 +425,10 @@ r4="""   if scope=='kitchen':
      report={'actor':who,'yaw':case['yaw'],'stages':stages,'samples':len(trace),'contactSamples':len(contacts),'entryTransitions':len(transitions),'firstContact':contacts[0]['elapsed'],'maxWristResidual':max(max(x['errors']) for x in contacts),'completion':legacy,'reloadCancel':not legacy,'stockBefore':first['kitchen'],'stockAfter':done['kitchen']}
      results.append(report)
      (out/('prep-r7-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts,'transitions':transitions},indent=2))
-     print('PREP_R7_RESULT',json.dumps(report),flush=True)
+     print('PREP_R9_RESULT',json.dumps(report),flush=True)
      await ctx.close()
     assert len(results)==2,results
-    (out/'prep-r7-summary.json').write_text(json.dumps(results,indent=2))
+    (out/'prep-r9-summary.json').write_text(json.dumps(results,indent=2))
     completed.append('kitchen')
 """
 test.write_text(t[:start]+r4+t[end:])
