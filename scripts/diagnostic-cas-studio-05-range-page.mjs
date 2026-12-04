@@ -246,24 +246,42 @@ export async function mixed(sex){
  const held=[];
  for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5])held.push([x,y,z]);
  held.push([-1,.5,-.5],[1,-.5,.5],[-.5,1,-1],[.5,-1,1],[.25,-.75,.9],[-.9,.15,-.45],[.8,.65,-.2],[-.25,-.6,.85],[.5,-.4,.35],[-1,1,.5],[1,-1,-.5],[.6,0,-.8],[0,-.7,.3],[-.45,.8,0]);
- const probes=[...knots,...held, [0,0,0]],refs=inputs.map(o=>probes.map(a=>geometry(make(o,a))));
- const attempts=[];let selected;
- for(const alpha of [1,.75,.5,.25,0]){
-  const table=Object.fromEntries(Object.entries(limits).map(([k,v])=>[k,1+(v-1)*alpha]));
+ const probes=[...knots,...held,[0,0,0]];
+ const validation=[];
+ // Independent off-grid points, four per cell. Do not tune against these.
+ for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])
+ for(const [a,b,c] of [[.25,.25,.25],[.75,.25,.75],[.25,.75,.75],[.75,.75,.25]])
+ validation.push([x*a,y*b,z*c]);
+ const refs=inputs.map(o=>probes.map(a=>geometry(make(o,a))));
+ const attempts=[];let selected,table={...limits};
+ function evaluate(table,points,refs){
   const l=scaleAll(lattice,table),rr=rigAll(rig,sex,table),garments=inputs.map(o=>scaleAll(o.garment,table));
-  const results=inputs.flatMap((o,i)=>probes.map((axes,j)=>({outfit:o.outfit,axes,stress:stress(geometry(make(o,axes,l,garments[i],rr)),refs[i][j])})));
+  const results=inputs.flatMap((o,i)=>points.map((axes,j)=>({outfit:o.outfit,axes,stress:stress(geometry(make(o,axes,l,garments[i],rr)),refs[i][j])})));
   const bad=results.reduce((s,r)=>s+failures(r.stress),0);
-  attempts.push({alpha,bad,cases:results.length,failures:results.filter(x=>failures(x.stress)>0).map(x=>({outfit:x.outfit,axes:x.axes,bad:failures(x.stress)}))});
-  if(bad===0){selected={alpha,table,l,rr,garments,results};break}
+  return {table:{...table},l,rr,garments,results,bad,failed:results.filter(x=>failures(x.stress)>0).map(x=>({outfit:x.outfit,axes:x.axes,bad:failures(x.stress)}))};
  }
- check(selected,'selected canonical fallback');
+ // Freeze only the support of failing interpolation cells, rather than reducing
+ // the whole lattice. Each repair removes at least one enhanced knot.
+ for(let iteration=0;iteration<=26;iteration++){
+  const result=evaluate(table,probes,refs);
+  attempts.push({iteration,bad:result.bad,cases:result.results.length,enhanced:Object.values(table).filter(v=>v>1).length,failures:result.failed});
+  if(!result.bad){selected=result;break}
+  const keys=new Set(result.failed.flatMap(r=>Object.keys(weights(r.axes))).filter(k=>k!=='grid_111'&&table[k]>1));
+  check(keys.size>0,'unamplified cell differs from canonical');
+  for(const key of keys)table[key]=1;
+ }
+ check(selected,'bounded local repair failed');
+ const validationRefs=inputs.map(o=>validation.map(a=>geometry(make(o,a))));
+ const blind=evaluate(selected.table,validation,validationRefs);
+ const heldValidation={cases:blind.results.length,bad:blind.bad,failures:blind.failed};
+ const enhanced=Object.values(selected.table).filter(v=>v>1).length;
  // Render a concise sheet of all six isolated endpoints and four mixed corners.
  const viewAxes=[[-1,0,0],[1,0,0],[0,-1,0],[0,1,0],[0,0,-1],[0,0,1],[-1,-1,-1],[1,1,1],[-1,1,-1],[1,-1,1]];
  const sheets=[],pose=idlePose(meta,motion,.37),neutral=[0,0,0];
  for(const [i,o] of inputs.entries()){
   const n=await load(make(o,neutral),'neutral'),box=n.meshes[0].mesh.aabb,center=box.center.clone(),half=box.halfExtents.clone(),distance=Math.max(half.y,half.x)*3.9;
   dispose(n);
-  const sheet=document.createElement('canvas');sheet.width=960;sheet.height=48+viewAxes.length*264;
+  const sheet=document.createElement('canvas');sheet.width=960;sheet.height=48+viewAxes.length*344;
   const ctx=sheet.getContext('2d');ctx.fillStyle='#19212a';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText(sex+' / '+o.outfit+' — original left / selected right',12,25);
   const visual=[];
   for(const [row,axes] of viewAxes.entries()){
@@ -275,15 +293,15 @@ export async function mixed(sex){
      for(const [view,yaw] of [0,90].entries()){
       const angle=yaw*Math.PI/180;camera.setPosition(center.x+Math.sin(angle)*distance,center.y,center.z+Math.cos(angle)*distance);camera.lookAt(center);
       const blank=capture(),p=shot(a);check(compare(blank,p).differentPixelRatio>.01,'visible render');imgs.push(p);
-      frameTo(ctx,p,col*480+view*240,48+row*264+24,240,240);
+      frameTo(ctx,p,col*480+view*240,48+row*344+24,240,320);
      }
     }finally{dispose(a)}
     frames.push(imgs);
    }
-   ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(axes.join(', ')+' / '+selected.table[keyFor(axes)]+'x',12,48+row*264+18);
+   ctx.fillStyle='#fff';ctx.font='16px sans-serif';ctx.fillText(axes.join(', ')+' / '+selected.table[keyFor(axes)]+'x',12,48+row*344+18);
    visual.push({axes,gain:selected.table[keyFor(axes)],difference:frames[0].map((p,j)=>compare(p,frames[1][j]))});
   }
   sheets.push({outfit:o.outfit,png:sheet.toDataURL('image/png').split(',')[1],visual});
  }
- return {report:{sex,limits,selectedTable:selected.table,alpha:selected.alpha,knotReports,attempts,heldOut:held.length,probes:probes.length,qualifiedGeometryCases:selected.results.length,visual:sheets.map(({png,...s})=>s),scope:'pre-skin stress vs original, both outfits, mixed axes; visual review and physical fit/animation/save contract remain open'},sheets:sheets.map(({outfit,png})=>({outfit,png}))};
+ return {report:{sex,limits,selectedTable:selected.table,enhanced,knotReports,attempts,heldValidation,heldOut:held.length,probes:probes.length,qualifiedGeometryCases:selected.results.length,visual:sheets.map(({png,...s})=>s),scope:'pre-skin stress vs original, both outfits, mixed axes; visual review and physical fit/animation/save contract remain open'},sheets:sheets.map(({outfit,png})=>({outfit,png}))};
 }
