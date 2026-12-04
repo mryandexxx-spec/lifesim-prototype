@@ -513,6 +513,14 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  world_patch("const q=await configureBody(base.sex,base.axes,base.outfitId);", """const exact=profiles.find(p=>p.sex===base.sex&&p.outfit===base.outfitId&&p.axes.every((v,i)=>v===base.axes[i]));
    const q=exact?{bytes:new Uint8Array(await (await verifiedFetch('./models/'+exact.name+'-body.glb')).arrayBuffer()),bodyPaths:exact.bodyPaths,garmentWeights:exact.garmentWeights}:await configureBody(base.sex,base.axes,base.outfitId);""")
  w=w.replace("},45000);","},240000);")
+ # Studio-only verified live morph derivative. Original archive remains immutable.
+ (stage/'studio-live-morph.mjs').write_bytes(P(__file__).with_name('cas-studio-live-morph.mjs').read_bytes())
+ world_patch("const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',q.bytes)))","const morphStudio=/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(row.id)&&row.motion?.studioPreview===true&&row.motion?.studioMorph===true;\n   const liveModule=morphStudio?await import('./studio-live-morph.mjs?v=studio-morph1'):null;\n   const live=liveModule?await liveModule.prepare(q,base,verifiedFetch):null;\n   if(rows.get(row.id)!==row)return;\n   const renderBytes=live?.bytes??q.bytes;\n   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',renderBytes)))")
+ world_patch("body:{sha256:digest,bytes:q.bytes.byteLength},bodyPaths:q.bodyPaths,garmentWeights:q.garmentWeights,generated:{id:'configured-'+digest,bytes:q.bytes}","body:{sha256:digest,bytes:renderBytes.byteLength},bodyPaths:q.bodyPaths,garmentWeights:q.garmentWeights,generated:{id:live?'studio-live-'+row.id+'-'+digest:'configured-'+digest,bytes:renderBytes},liveMorph:live?{module:liveModule,rig:live.rig,budget:live.budget}:null")
+ world_patch("await apply(a);return a;","await apply(a);if(p.liveMorph)a.liveMorph=p.liveMorph.module.attach(a,mapped,tracks,p.liveMorph.rig,p.liveMorph.budget);return a;")
+ world_patch("try{\n    if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter","if(!live)try{\n    if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter")
+ world_patch("  whenIdle(){return queue;},","  whenIdle(){return queue;},\n  studioMorph(id,axes){const row=rows.get(id),a=row?.current;if(typeof id!=='string'||!/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(id)||!row?.motion?.studioPreview||!row.motion.studioMorph||!a?.liveMorph||!a.wrapper.enabled)return null;return a.liveMorph.set(axes);},")
+ world_patch("...(row.current?.studioReactions?","...(row.current?.liveMorph?{liveMorph:row.current.liveMorph.state()}:{}),...(row.current?.studioReactions?")
  world.write_text(w)
  # Cache the actual composed body bytes, not a second GPU entity. A bounded
  # pair of entries per outfit separates canonical contact-reference builds

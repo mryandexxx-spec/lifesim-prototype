@@ -57,6 +57,7 @@ import {createDayNightRenderer} from './day-night-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
+import {cloneCareerApplicationState,prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} from './career-application-command.js';
 import {startPhoneCall,cancelPhoneCall} from './phone-calls.js';
 import {selectSportsClub,readSportsNews} from './sports-fandom.js';
 import {pendingWorkIncident} from './career-incidents.js';
@@ -624,7 +625,12 @@ function propagateIndependentStorageLock(){
 }
 // All normal autosaves and detached editor transactions share this boundary.
 // A QA root cannot enter the v1 serializer even on an accidental old caller.
-function writeGameCandidate(next=game){
+let careerApplicationWriting=false,queueEditWriting=false;
+const queueEditWriteToken=Object.freeze({});
+const careerApplicationWriteToken=Object.freeze({});
+function writeGameCandidate(next=game,permit=null){
+ if(careerApplicationWriting&&permit!==careerApplicationWriteToken)return {ok:false,reason:'storage-busy'};
+ if(queueEditWriting&&permit!==queueEditWriteToken)return {ok:false,reason:'storage-busy'};
  if(!canWriteGameSave())return {ok:false,reason:'storage-locked'};
  if(!mobR4QA){
   // A tab opened before activation must never overwrite the source of a
@@ -661,6 +667,7 @@ window.addEventListener('pageshow',event=>{
 });
 let saveFailureNotified=false;
 function save(silent = false) {
+  if(careerApplicationWriting||queueEditWriting)return false;
   if(!canWriteGameSave()){
     if(saveStorageLocked&&!silent)toast((v1WriteUncertain||boundWriteUncertain)?'Запись заблокирована: результат предыдущего сохранения не подтверждён. Перезагрузите игру.':'Сохранение заблокировано: исходный файл не будет перезаписан');
     return false;
@@ -2307,6 +2314,7 @@ function executeOwnerQueueEdit(token){
   renderQueuePanel(true);
   return {ok:false,reason};
  };
+ if(careerApplicationWriting||queueEditWriting)return {ok:false,reason:'storage-busy'};
  const intent=queueGate.take(token);if(!intent.ok)return reject(intent.reason);
  const command=intent.command;
  if(command.type==='retry-blocked'){
@@ -2314,6 +2322,7 @@ function executeOwnerQueueEdit(token){
   if(task&&socialCommandBlockedByWork(game,command.residentId,task))return reject('work-blocked');
  }
  let result;
+ queueEditWriting=true;
  try{
   if(mobR4QA){
    result=independentStorageSession.editQueue(game,command);
@@ -2321,10 +2330,11 @@ function executeOwnerQueueEdit(token){
   }else{
    const edited=prepareQueueEdit(game.actionQueues,command,game.minutes);
    if(!edited.ok)return reject(edited.reason);
-   result=writeGameCandidate({...game,actionQueues:edited.queues});
+   result=writeGameCandidate({...game,actionQueues:edited.queues},queueEditWriteToken);
    if(result.ok){game.actionQueues=edited.queues;result={...result,task:edited.task};}
   }
  }catch{result={ok:false,reason:'unavailable'};}
+ finally{queueEditWriting=false;}
  if(!result.ok)return reject(result.reason);
  saveFailureNotified=false;
  // A successful candidate-first write already persisted the current biography.
@@ -2340,17 +2350,20 @@ function executeOrdinaryStop(gate,token,surface){
     reason==='stale-or-unsupported-stop'?'Действие изменилось. Выбери его ещё раз.':'Не удалось подтвердить отмену',{record:false});
   refresh();return false;
  };
+ // Share the existing exclusive owner-command writer with queue edits.
+ if(careerApplicationWriting||queueEditWriting)return false;
  const intent=gate.take(token);if(!intent.ok)return reject(intent.reason);
  const {residentId:id,action}=intent;
- let result;
+ let result;queueEditWriting=true;
  try{
   if(mobR4QA){
    result=independentStorageSession.stopOrdinaryPersonalAction(game,id,action);
    if(!result.ok)verifyIndependentStorage();
   }else{
-   result=commitV1OrdinaryPersonalStop(game,id,action,next=>writeGameCandidate(next),fenceUncertainV1Write);
+   result=commitV1OrdinaryPersonalStop(game,id,action,next=>writeGameCandidate(next,queueEditWriteToken),fenceUncertainV1Write);
   }
  }catch{result={ok:false,reason:'unavailable'};}
+ finally{queueEditWriting=false;}
  if(!result.ok)return reject(result.reason);
  saveFailureNotified=false;
  const nextKeys=new Set(biographyFactKeys(game));
@@ -3389,6 +3402,127 @@ updateResidentPicker();
  // Camera focus remains on the resident picker's deliberate double tap and
  // the explicit find-resident control; do not nest a second touch action.
 // W1-B.3a: the existing phone now shows live shift presence, pay and attendance.
+// RC01: this composition root remains the only browser save authority.
+// All live mutations happen after the existing writer verifies its bytes.
+function executeCareerApplication(expectedRoot,id,careerId){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||queueEditWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('application-unavailable');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.submitCareerApplication(game,id,careerId,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareCareerApplication(game,candidate,id,careerId,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('application-unavailable');
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();
+  }catch(error){console.warn('Career application presentation failed after commit',error);}
+  return {ok:true};
+ }finally{careerApplicationWriting=false;}
+}
+// WK01 uses the same exclusive career/queue/STOP writer.
+function executeCareerDeparture(expectedRoot,id,employmentId,shiftId){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||queueEditWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('departure-unavailable');
+ const contract=game.careerSystem?.byResident?.[id],shift=contract?.currentShift;
+ if(!contract||!shift||contract.employmentId!==employmentId||shift.id!==shiftId)return rejected('stale-departure');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.requestCareerDeparture(game,id,employmentId,shiftId,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareCareerDeparture(game,candidate,id,employmentId,shiftId,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('departure-unavailable');
+   if(game.careerSystem?.byResident?.[id]!==contract||contract.currentShift!==shift)return rejected('stale-departure');
+   try{plan.validate();}catch{return rejected('stale-departure');}
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();renderQueuePanel(true);
+  }catch(error){console.warn('Career departure presentation failed after commit',error);}
+  return {ok:true};
+ }finally{careerApplicationWriting=false;}
+}
+function executeRecruitmentStep(expectedRoot,id,expectedApp,command){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||queueEditWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('recruitment-unavailable');
+ if(game.recruitmentSystem?.byResident?.[id]!==expectedApp)return rejected('stale-recruitment');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.recruitmentStep(game,id,expectedApp,command,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareRecruitmentStep(game,candidate,id,expectedApp,command,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('recruitment-unavailable');
+   if(game.recruitmentSystem?.byResident?.[id]!==expectedApp)return rejected('stale-recruitment');
+   try{plan.validate();}catch{return rejected('stale-recruitment');}
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys,feedback:plan.feedback};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();
+  }catch(error){console.warn('Recruitment step presentation failed after commit',error);}
+  return {ok:true,feedback:result.feedback};
+ }finally{careerApplicationWriting=false;}
+}
 const careerPhone=createCareerPhoneUI({
   host:document.querySelector('.app-shell'),trigger:$('career-phone-toggle'),
   financeTrigger:$('family-balance-chip'),getRoot:()=>game,
@@ -3397,6 +3531,13 @@ const careerPhone=createCareerPhoneUI({
     game.careerSystem=state;applyWorkMoodContext(game);calendarUI.refresh();
   },
   save,notify:toast,onFundsChanged:updateFamilyBalance,
+  onSubmitCareerApplication:executeCareerApplication,
+  onRequestCareerDeparture:executeCareerDeparture,
+  onRecruitmentStep:executeRecruitmentStep,
+  portraitKey:id=>registryPortraitKey(id,(!HOUSEHOLD_IDS.includes(id)||meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready'))?residentVisualOwner(game,id):null),
+  peekPortrait:key=>sharedRegistryPortraitCache(window).peek(key),
+  readPortrait:key=>sharedRegistryPortraitCache(window).read(key),
+  originalPortrait:id=>HOUSEHOLD_IDS.includes(id)&&meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready')?r91Hud?.originalPortrait(id):null,
   onBuyReadyMeal:buyReadyMeal,
   onBuyPantryDelivery:buyPantryDelivery,
   onBuyHomeDelivery:buyHomeDelivery,

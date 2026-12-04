@@ -112,6 +112,7 @@ jobs:
           node --check src/ux06-phone-state.js
           node --check src/career-shift-summary-ui.js
           node --check src/career-recruitment.js
+          node --check src/career-application-command.js
           node --check src/career-interview-content.js
           node --check src/career-work-needs.js
           node --check src/career-work.js
@@ -441,7 +442,7 @@ jobs:
           cp src/career-rank-schedules.js site/src/
           cp src/career-catalog.js src/career-scheduler.js src/career-state.js src/career-job-board.js src/career-phone-ui.js src/career-shift-summary-ui.js site/src/
           cp src/career-discipline.js src/career-timeoff.js src/career-worklife.js src/career-worklife-conflict.js site/src/
-          cp src/career-work-needs.js src/career-work.js src/career-r1-scenes.js src/career-r2-scenes.js src/career-pf09b-scenes.js src/career-incidents.js src/career-progression.js src/career-recruitment.js src/career-interview-content.js src/finance-ledger.js src/finance-presentation.js src/finance-phone-ui.js src/household-bills.js site/src/
+          cp src/career-work-needs.js src/career-work.js src/career-r1-scenes.js src/career-r2-scenes.js src/career-pf09b-scenes.js src/career-incidents.js src/career-progression.js src/career-recruitment.js src/career-application-command.js src/career-interview-content.js src/finance-ledger.js src/finance-presentation.js src/finance-phone-ui.js src/household-bills.js site/src/
           cp src/career-goals.js src/career-specializations.js src/career-seniority.js src/career-map.js src/career-map-ui.js site/src/
           cp src/ux06-phone-state.js site/src/
           cp src/ux07-finance-summary.js site/src/
@@ -526,6 +527,8 @@ jobs:
           name: qsk-04-pinned-asset-passport-pages
           path: artifacts/qsk-04/asset-passport.json
           if-no-files-found: warn
+      - name: Stage verified Hunter artwork
+        run: python3 scripts/stage-hunter-art.py site/assets/hunter-art-v1
       - name: Verify actual published CAS module closure
         run: python3 scripts/cas-pages-layout.py --verify site
       - name: Record exact site file SHA-256 passport
