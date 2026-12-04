@@ -522,6 +522,9 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       }
       anim.speed=1;
       anim.playing=!paused;
+      // The base-position writer runs even while paused. Restore the held
+      // prep pose here as well as after Anim; never depend on event order.
+      state.kitchenRuntime?.restorePaused?.();
       return true;
     },
     reset(){
