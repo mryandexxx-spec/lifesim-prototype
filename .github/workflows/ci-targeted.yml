@@ -1739,6 +1739,7 @@ jobs:
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cf-cpu-portability') && (github.event_name == 'pull_request' && github.head_ref == 'infra/cf-infra-01-cpu-pilot' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/cf-cpu-portability.yml
   targeted:
+    if: github.head_ref != 'diagnostic/gfx-01c-baseline'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
@@ -2514,4 +2515,87 @@ jobs:
           retention-days: 90
           name: cas-c4-female-source-evidence
           path: artifacts/cas-02-1-f2-c4/source-audit.json
+          if-no-files-found: warn
+
+  gfx-01-baseline:
+    # Diagnostic branch only. Never deploy or merge this laboratory workflow.
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'diagnostic/gfx-01c-baseline' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 40
+    env:
+      GFX_BASELINE: d80f664e4a89878626a341d7f2a98aeafe91c24c
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify isolation and qualify measurement math
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git merge-base --is-ancestor "$GFX_BASELINE" HEAD
+          diff -u <(printf '%s\n' .github/workflows/ci-targeted.yml scripts/gfx-01-verify-pages.py tests/gfx-01-browser-baseline.mjs tests/gfx-01-metrics.mjs tests/gfx-01-metrics.test.js | sort) <(git diff --name-only "$GFX_BASELINE" HEAD | sort)
+          node scripts/ci-guard.mjs
+          node --check tests/gfx-01-browser-baseline.mjs
+          node --test tests/gfx-01-metrics.test.js
+      - name: Retrieve exact previously deployed Pages package
+        id: site_download
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 47436218881
+          github-token: ${{ github.token }}
+          path: gfx-download/site
+      - name: Retrieve exact release file passport
+        id: passport_download
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-cd-release-site-passport
+          run-id: 47436218881
+          github-token: ${{ github.token }}
+          path: gfx-download/passport
+      - name: Verify every file of archived Pages package
+        run: |
+          set -euo pipefail
+          cp gfx-download/passport/site-passport.json gfx-site-passport.json
+          python3 scripts/gfx-01-verify-pages.py "$GFX_BASELINE" gfx-download/site/artifact.tar gfx-site-passport.json site
+          python3 scripts/cas-pages-layout.py --verify site
+      - name: Start exact site and measure actual postrender in WebKit
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p artifacts/gfx-01
+          cp gfx-site-passport.json artifacts/gfx-01/
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/gfx-01/http.log 2>&1 &
+          sleep 2
+          node tests/gfx-01-browser-baseline.mjs webkit --full
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gfx-01c-webkit-baseline
+          path: artifacts/gfx-01/
+          retention-days: 7
           if-no-files-found: warn
