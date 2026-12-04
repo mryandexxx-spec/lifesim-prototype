@@ -1,0 +1,30 @@
+name: B1.5 S2 — coffee table isolated surface evidence
+on:
+  push:
+    branches: ['diagnostic/surface-s2-coffee-table']
+    paths:
+      - 'scripts/diagnostics/surface-s2-coffee-table.py'
+      - '.github/workflows/surface-s2-coffee-table.yml'
+permissions:
+  contents: read
+jobs:
+  authoring:
+    if: github.repository == 'mryandexxx-spec/lifesim-prototype' && github.ref == 'refs/heads/diagnostic/surface-s2-coffee-table'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install bpy==4.5.0
+      - run: python -u scripts/diagnostics/surface-s2-coffee-table.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: surface-s2-coffee-table-a1
+          path: surface-s2-result/
+          retention-days: 7
+          if-no-files-found: warn
