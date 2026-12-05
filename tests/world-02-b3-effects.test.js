@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
+import {readFileSync} from 'node:fs';
+import {createContext,runInContext} from 'node:vm';
 import {newHousehold,loadHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from '../src/household.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {savedResidentActor,activeResidentActor,currentResidenceId} from '../src/resident-registry.js';
@@ -117,6 +119,40 @@ function armNativeSalary(f,lead=3.15){
  assert.equal(residentWorkPhase(root,id),'working');clocks(root,shift.end-lead);
  return {root,id,shift};
 }
+
+test('B3 actual game checkout and .30 ingress supply the native owner through both writers',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const start=source.indexOf('function executeLocalEconomy('),end=source.indexOf('function buyReadyMeal(',start);
+ assert.ok(start>=0&&end>start,'actual economy ingress');
+ const checkout=source.slice(start,end);
+ const call=source.match(/const careerEvents=advanceHouseholdRuntime\([^;]+;/)?.[0];
+ assert.ok(call,'actual fixed-step runtime ingress');
+ for(const mode of ['v1','bound'])for(const type of types){
+  const f=fixture(mode),root=f.root,top=topology(),actorId=residentIdsForSimulation(root).at(-1);
+  let writes=0,canWrite=true;
+  const context=createContext({
+   game:root,legacyOwnerTopology:top,captureNativeEffectOwner,captureEconomyIntent,commitV1EconomyIntent,advanceHouseholdRuntime,
+   economyWriting:false,careerApplicationWriting:false,queueEditWriting:false,buildMode:false,furnishMode:false,outdoorMode:false,
+   canWriteGameSave:()=>canWrite,activeHudResident:()=>actorId,dialogueNeedsDecision:()=>false,mobR4QA:mode==='bound',
+   independentStorageSession:mode==='bound'?f.s:null,writeGameCandidate:next=>{writes++;f.persisted=bytes(next);return {ok:true};},
+   fenceUncertainV1Write:()=>assert.fail('unexpected uncertain adoption'),propagateIndependentStorageLock:()=>assert.fail('unexpected lock'),
+   updateFamilyBalance:()=>{},saveFailureNotified:true,console,actorId,command:command(root,type),automaticMealReceipts:[]
+  });
+  const balance=root.shop.credits,tx=ok(runInContext(checkout+'\nexecuteLocalEconomy(actorId,command);',context));
+  const order=copy(queues[type](root)[0]),owner=requireNativeEffectOwner(root,captureNativeEffectOwner(root,top));
+  verifyAddress(order,domain(type),owner);verifyAddress(root.financialHistory.entries.at(-1),'finance',owner);
+  assert.equal(root.shop.credits,balance-tx.price);assert.equal(context.economyWriting,false);
+  assert.equal(mode==='bound'?f.st.writes():writes,1);
+  if(mode==='v1')assert.equal(bytes(root),f.persisted);
+  clocks(root,order.dueAt-.15);const at=root.minutes,before=quantity(root,type,order),paid=bytes(root.financialHistory);
+  runInContext(call+'\ncareerEvents;',context);
+  assert.ok(Math.abs(root.minutes-at-.30)<1e-8);assert.equal(queues[type](root).length,0);
+  assert.equal(quantity(root,type,order),before+deliveredUnits(type,order));assert.equal(bytes(root.financialHistory),paid);
+  canWrite=false;const stopped=bytes(root);
+  assert.equal(runInContext('executeLocalEconomy(actorId,command);',context).reason,'economy-unavailable');
+  assert.equal(bytes(root),stopped);assert.equal(mode==='bound'?f.st.writes():writes,1);sourceUntouched(f);
+ }
+});
 
 test('B3 canonical namespace keeps local IDs, long owners and destination separate from retry identity',()=>{
  const f=fixture(),top=topology({cityId:'c'+'x'.repeat(95),householdId:'h'+'y'.repeat(95),targetId:'l'+'z'.repeat(95)});
