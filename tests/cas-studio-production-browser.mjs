@@ -107,6 +107,7 @@ try{
    const sourceBefore=(await bytes())[0],prior=before.characterLibrary?.profilesById??{};
    await tap('cas-new');await ready();await noDiagnostics();
    const portrait=await layout();await page.locator('#studio-first-name').fill('Обычная студия');
+   if(mode==='legacy-quota'){await page.locator('#studio-sex').selectOption('male');await ready();}
    await tap('studio-creator-next');assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-category-face');
    await page.setViewportSize({width:844,height:390});await page.waitForTimeout(600);const landscape=await layout();await shot('landscape');
    await page.setViewportSize(mode==='activation'?{width:390,height:844}:{width:320,height:568});await page.waitForTimeout(600);await layout();
@@ -118,14 +119,19 @@ try{
     await page.waitForFunction(({i,v})=>{const n=document.getElementById('studio-field-axis'+(i+3)),next=document.getElementById('studio-creator-next'),status=document.querySelector('#cas-studio-native .studio-status');return n&&Number(n.value)===v&&next&&!next.disabled&&status?.textContent==='Модель готова'},{i,v},{timeout:120000});
    }
    await shot('custom-face');
-   await tap('studio-creator-next');assert.equal(await page.locator('#studio-chapter-4').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[id^="studio-tile-outfit-"]').count(),2);assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-creator-next');
+   await tap('studio-creator-next');assert.equal(await page.locator('#studio-chapter-4').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[id^="studio-tile-outfit-"]').count(),2);assert.equal(await page.locator('#studio-native-stage button').count(),0);
+   const shoes=mode==='activation'?['ballet','mary_jane']:['sneakers','sneakers'];
+   for(const shoe of [...shoes,'none',shoes[1]]){await page.locator('#studio-field-footwear').selectOption(shoe);await ready();assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoe);}
+   const outfits=mode==='activation'?['female_casualsuit02','female_sportsuit01']:['male_worksuit01','male_casualsuit02'];
+   for(const outfit of outfits){await tap('studio-tile-outfit-'+outfit);await ready();assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoes[1]);}
+   await shot('independent-footwear');await tap('studio-creator-next');
    await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();
    await page.locator('#studio-aspiration').selectOption('career');await tap('studio-creator-next');await shot('review');
    await tap('studio-creator-next');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
    await page.locator('#cas-create-dialog[open]').waitFor();await noDiagnostics();
    const after=await read(),added=Object.keys(after.characterLibrary?.profilesById??{}).filter(id=>!Object.hasOwn(prior,id));
    assert.equal(added.length,1);const id=added[0],created=after.characterLibrary.profilesById[id];
-   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});
+   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});
    if(mode==='activation'){assert.deepEqual(residentIdsForSimulation(after),idsBefore);assert.equal((await bytes())[0],sourceBefore);}else assert.equal((await bytes())[1],null);
    await findCreated(id);
    await shot('registry');
@@ -150,10 +156,13 @@ try{
      const materials=await handle.jsonValue();await handle.dispose();
      assert.ok(materials.includes('skin'));assert.ok(materials.some(m=>/brow/i.test(m)));assert.ok(materials.some(m=>/lash/i.test(m)));return materials;
     };
-    const first=await rendered();await shot('admitted');
+    const footwearDraws=async()=>{
+     const h=await page.waitForFunction(async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();const shoe=app.root.findComponents('render').filter(c=>c.entity.name==='Ready_footwear'&&c.entity.enabledInHierarchy).flatMap(c=>c.meshInstances??[]);return shoe.length===1&&shoe.every(m=>m.visible&&m.skinInstance.bones.length===104&&m.morphInstance.morph.targets.length===26)?shoe.map(m=>m.material.name):false},{},{timeout:120000});const r=await h.jsonValue();await h.dispose();return r;
+    };
+    const first=await rendered(),shoeFirst=await footwearDraws();await shot('admitted');
     await page.reload({waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
     assert.deepEqual((await read()).people[id].visual.appearance,created.appearance);
-    const reloaded=await rendered();await shot('admitted-reload');
+    const reloaded=await rendered(),shoeReloaded=await footwearDraws();assert.deepEqual(shoeReloaded,shoeFirst);await shot('admitted-reload');
     console.log('STUDIO_FACE_WORLD_PASS',engine,JSON.stringify({id,faceValues,first,reloaded}));
    }
    if(mode==='legacy-quota'){

@@ -604,6 +604,10 @@ self.onmessage=async""",1)
   source=source.replace("./editor-recipe.mjs?mob=2e-r13-skin1", "./editor-recipe.mjs?mob=2e-r13-skin1-face1")
   module.write_text(source)
  html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r13-skin1-face1'))
+ # Independently versioned, allowlisted footwear assets; same composer in every view.
+ import importlib.util
+ spec=importlib.util.spec_from_file_location('cas_footwear',P(__file__).with_name('stage-cas-footwear.py'))
+ footwear=importlib.util.module_from_spec(spec);spec.loader.exec_module(footwear);footwear.install(stage)
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
