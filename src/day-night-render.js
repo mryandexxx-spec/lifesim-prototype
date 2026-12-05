@@ -6,6 +6,55 @@
  */
 import {sampleWorldLighting} from './day-night-cycle.js';
 
+// Count meshes, not entities: a multi-material character can submit several
+// shadow draws. Restrict only the world layer, never a borrowed CAS layer.
+export const WORLD_SHADOW_MESH_BUDGET=24;
+function shadowPriority(component,meshes){
+  if(meshes.some(m=>m.skinInstance))return 0;
+  let furniture=false,important=false;
+  for(let n=component.entity;n;n=n.parent){
+    const name=n.name||'';
+    if(/^(?:Meshy (?:Alex|Mira) visual|CAS resident )/.test(name))return 0;
+    if(/^(?:back wall|left wall|F5(?:-B\.3 original)? structural wall|F5 (?:starter|legacy) (?:front|right) up)$/.test(name))return 1;
+    if(/^(?:F1 furniture \/ |Meshy furniture )/.test(name)){
+      furniture=true;if(/sofa|bed|table|chair|seat/i.test(name))important=true;
+    }
+  }
+  return furniture?(important?2:3):Infinity;
+}
+export function createWorldShadowBudget(worldLayer,limit=WORLD_SHADOW_MESH_BUDGET){
+  if(!Number.isInteger(worldLayer)||!Number.isInteger(limit)||limit<1)
+    throw new TypeError('Expected world layer and positive mesh budget');
+  const originals=new WeakMap();
+  let status={limit,selected:0,eligible:0};
+  function apply(components){
+    const rows=[];
+    for(const c of components){
+      if(!c.enabled||!c.entity?.enabled||!c.layers?.includes(worldLayer))continue;
+      const meshes=c.meshInstances??c.model?.meshInstances??[];
+      if(!meshes.length)continue;
+      if(!originals.has(c))originals.set(c,c.castShadows===true&&meshes.every(m=>m.castShadow===true));
+      // Do not turn originally excluded meshes into casters.
+      const priority=originals.get(c)?shadowPriority(c,meshes):Infinity;
+      rows.push({c,count:meshes.length,priority});
+    }
+    const candidates=rows.filter(r=>Number.isFinite(r.priority)).sort((a,b)=>a.priority-b.priority);
+    const chosen=new Set();let selected=0;
+    for(const r of candidates){
+      if(selected+r.count>limit)continue;
+      chosen.add(r.c);selected+=r.count;
+    }
+    for(const {c} of rows){
+      const enabled=chosen.has(c);
+      if(c.castShadows!==enabled)c.castShadows=enabled;
+    }
+    status={limit,selected,eligible:candidates.reduce((n,r)=>n+r.count,0)};
+    return status;
+  }
+  return Object.freeze({apply,status:()=>({...status})});
+}
+
+
 export function createDayNightRenderer({scene,sun,fill,camera,Color,profile='legacy',shadowType=null}){
   if(!scene||!sun?.light||!fill?.light||!camera?.camera||typeof Color!=='function')
     throw new TypeError('Expected existing scene, Sun, Fill, camera, and Color constructor');
