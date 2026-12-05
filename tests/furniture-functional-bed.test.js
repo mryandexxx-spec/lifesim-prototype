@@ -86,11 +86,11 @@ test('invalid bed location never charges, and unsuitable 3D preview cannot be fi
 
 test('3D bed picks, visual targets, transition poses and individual quilts all use instance ID',()=>{
   const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
-  assert.match(source,/selectedFurnitureInstanceId=\['sofa','seat','dining','cook','prep','wash','bed','tv','hobby','music','paint',\.\.\.UTILITY_ACTION_IDS\]\.includes\(id\)/);
+  assert.match(source,/selectedFurnitureInstanceId=id&&typeof instanceId==='string'\?instanceId:null/);
   assert.match(source,/const bedCopies=game\.world\.furniture\.instances/);
   assert.match(source,/id:'bed',instanceId:item\.instanceId/);
-  assert.match(source,/bedVisualTargets\.alex=game\.action\?\.targetInstanceId/);
-  assert.match(source,/bedVisualTargets\.mira=game\.otherSim\.action\?\.targetInstanceId/);
+  assert.match(source,/bedVisualTargets\.alex=alexAction\?\.targetInstanceId/);
+  assert.match(source,/bedVisualTargets\.mira=miraAction\?\.targetInstanceId/);
   assert.match(source,/bedTransitionPose\(bedStates\.alex\),bedVisualTargets\.alex/);
   assert.match(source,/bedTransitionPose\(bedStates\.mira\),bedVisualTargets\.mira/);
   assert.match(source,/bedVisualTargets\[id\]===item\.instanceId/);

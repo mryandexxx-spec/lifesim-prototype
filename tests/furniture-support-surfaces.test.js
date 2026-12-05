@@ -44,7 +44,7 @@ test('B1.5 asymmetric footprint cardinal rotation and edge inset',()=>{
  assert.deepEqual(q,[-.15,.15,-.05,.05]);
  assert.equal(query({...pos,yaw:90}).reason,'outside-support');
  assert.equal(query({...pos,x:-.42}).reason,'outside-support');
- assert.equal(query(pos,{...small,height:.301}).reason,'height-limit');
+ assert.equal(query(pos,{...small,height:surface.maxHeight+.001}).reason,'height-limit');
 });
 test('B1.5 every existing prep role remains permanently protected',()=>{
  const f={width:.02,depth:.02,height:.05};

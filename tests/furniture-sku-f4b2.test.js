@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {isWindowPanel} from '../src/window-mount.js';
+import {furnitureSupportModel,supportAncestors} from '../src/furniture-attachments.js';
 import {runInNewContext} from 'node:vm';
 import {FURNITURE_PRODUCTS,FURNITURE_LEGACY_OFFERS,FURNITURE_APPEARANCES,
   furnitureProduct,compatibleFurnitureProduct} from '../src/furniture-products.js';
@@ -183,7 +184,7 @@ test('F4b2 product appearance is applied only on the bought clone, not every pla
   let clones=0,style=[];
   const node=()=>({enabled:true,setPosition(){},setEulerAngles(){},destroy(){}});
   const nodes=new Map([[originalId,node()]]);
-  const ctx={game:{world:{furniture:{instances:[
+  const ctx={furnitureSupportModel,supportAncestors,supportDisplayWorld:null,refreshSupportVisibility:()=>{},game:{world:{furniture:{instances:[
     {instanceId:originalId,prefabId:'plant',location:'home',x:4.175,z:3.22,yaw:0},
     {instanceId:variantId,prefabId:'plant',itemDefinitionId:'plant.amber',
       location:'home',x:0,z:0,yaw:0}]}}},

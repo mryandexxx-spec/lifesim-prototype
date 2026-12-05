@@ -28,49 +28,59 @@ export function createFurnitureEditor(initial,initialShop=null,validateCandidate
   let timeline=[{world:valid,shop}],index=0,revision=valid.revision,current=valid;
   const results=()=>({world:copy(current),shop:shop?restoreFurnitureShop(shop):null,
     canUndo:index>0,canRedo:index<timeline.length-1});
-  const remember=(nextWorld,nextShop=shop)=>{
-    revision+=1;
-    current=copy({...nextWorld,revision});
-    shop=nextShop?restoreFurnitureShop(nextShop):null;
+  const persisted=(options,world,shop)=>{
+    if(!options?.beforeCommit)return true;
+    try{return options.beforeCommit(world,shop)===true;}catch{return false;}
+  };
+  const remember=(nextWorld,nextShop=shop,options={})=>{
+    const candidate=copy({...nextWorld,revision:revision+1}),candidateShop=nextShop?restoreFurnitureShop(nextShop):null;
+    if(!persisted(options,candidate,candidateShop))return false;
+    revision+=1;current=candidate;shop=candidateShop;
     timeline=timeline.slice(0,index+1);
     timeline.push({world:current,shop});index++;
     if(timeline.length>50){timeline.shift();index--;}
+    return true;
   };
-  function commit(instanceId,pose,context={}){
+  function commit(instanceId,pose,context={},options={}){
     const source=current.instances.find(i=>i.instanceId===instanceId);
     if(!canMoveFurniture(source))return {ok:false,reason:'fixed-or-missing',...results()};
     if(!pose||!Number.isFinite(pose.x)||!Number.isFinite(pose.z)||
        ![0,90,180,270].includes(pose.yaw))return {ok:false,reason:'invalid-pose',...results()};
-    if(source.x===pose.x&&source.z===pose.z&&source.yaw===pose.yaw)
+    if(source.x===pose.x&&source.z===pose.z&&source.yaw===pose.yaw&&
+      JSON.stringify(source.support??null)===JSON.stringify(pose.support??null))
       return {ok:false,reason:'unchanged',...results()};
     const changed=proposeFurnitureMove(current,instanceId,pose,context);
     if(!changed.ok)return {...changed,...results()};
     const safe=validator?.(changed.world);
     if(safe&&!safe.ok)return {...safe,...results()};
-    remember(changed.world);
+    if(!remember(changed.world,shop,options))return {ok:false,reason:'save-failed',...results()};
     return {ok:true,...results()};
   }
-  function traverse(direction){
+  function previewHistory(direction){
     const target=index+direction;
     if(target<0||target>=timeline.length)return {ok:false,reason:'empty-history',...results()};
-    const safe=validateCandidate?.(timeline[target].world);
+    const safe=validator?.(timeline[target].world);
     if(safe&&!safe.ok)return {...safe,...results()};
-    index=target;revision++;
-    current=copy({...timeline[index].world,revision});
-    shop=timeline[index].shop?restoreFurnitureShop(timeline[index].shop):null;
+    return {ok:true,world:copy({...timeline[target].world,revision:revision+1}),
+      shop:timeline[target].shop?restoreFurnitureShop(timeline[target].shop):null};
+  }
+  function traverse(direction,options={}){
+    const next=previewHistory(direction);if(!next.ok)return next;
+    if(!persisted(options,next.world,next.shop))return {ok:false,reason:'save-failed',...results()};
+    index+=direction;revision++;current=next.world;shop=next.shop;
     return {ok:true,...results()};
   }
-  function transactMarket(transaction){
+  function transactMarket(transaction,options={}){
     if(!shop||!transaction?.ok||!transaction?.world||!transaction?.shop)
       return {ok:false,reason:'invalid-transaction',...results()};
-    const safe=validateCandidate?.(transaction.world);
+    const safe=validator?.(transaction.world);
     if(safe&&!safe.ok)return {...safe,...results()};
-    remember(transaction.world,transaction.shop);
+    if(!remember(transaction.world,transaction.shop,options))return {ok:false,reason:'save-failed',...results()};
     return {ok:true,instanceId:transaction.instanceId,amount:transaction.amount,...results()};
   }
-  return {state:results,commit,transactMarket,
+  return {state:results,commit,transactMarket,previewHistory,
     setValidator(fn){validator=typeof fn==='function'?fn:null;},
-    undo:()=>traverse(-1),redo:()=>traverse(1)};
+    undo:options=>traverse(-1,options),redo:options=>traverse(1,options)};
 }
 /** Pure ray vs floor for drag gestures; CSS pixels are interpreted in game adapter. */
 export function furnitureFloorPoint(near,far){

@@ -56,7 +56,7 @@ test('F1 static deploy includes module and retains critical needs/assets',()=>{
   assert.match(workflow,/cp src\/need-balance\.js site\/src\//);
   const household=read('../src/household.js');
   assert.match(household,/const restoredConstruction=restoreConstructionWorld\(raw\.world\?\.construction\)/);
-  assert.match(household,/root\.world=\{furniture:migrateWindowMounts\(restoredConstruction,restoreFurnitureWorld\(raw\.world\?\.furniture\)\)/);
+  assert.match(household,/root\.world=\{furniture:migrateWindowMounts\(restoredConstruction,restoreFurnitureWorld\(raw\.world\?\.furniture,\{\s*ceilingY:BUILD_WALL_HEIGHTS\[restoredConstruction.wallHeightClass\|\|\x27normal\x27\]\.value\s*\}\)\)/);
   assert.match(household,/construction:restoredConstruction/);
   assert.ok(read('../src/toilet-interaction.js').includes('TOILET_LAYOUT'));
 });

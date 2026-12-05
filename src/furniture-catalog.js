@@ -7,6 +7,7 @@ import {SHOWER_LAYOUT} from './shower-interaction.js';
 import {TOILET_LAYOUT} from './toilet-interaction.js';
 import {TV_APPROACH} from './tv-interaction.js';
 import {compatibleFurnitureProduct} from './furniture-products.js';
+import {recoverFurnitureSupports,recoverSupportHeight,placeableObstacle} from './furniture-attachments.js';
 
 export const FURNITURE_SCHEMA=1;
 const finite=(n)=>typeof n==='number'&&Number.isFinite(n);
@@ -181,18 +182,20 @@ export function newFurnitureWorld(){
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const poseValid=v=>finite(v.x)&&finite(v.z)&&v.x>=limits.minX&&v.x<=limits.maxX&&
   v.z>=limits.minZ&&v.z<=limits.maxZ&&[0,90,180,270].includes(v.yaw);
-export function restoreFurnitureWorld(raw){
+export function restoreFurnitureWorld(raw,{ceilingY=null}={}){
   if(!record(raw)||raw.schema!==FURNITURE_SCHEMA||!Array.isArray(raw.instances)||
     raw.instances.length>128)return newFurnitureWorld();
   const seen=new Set(),instances=[];
   for(const item of raw.instances){
+    const supported=record(item)&&Object.hasOwn(item,'support')&&item.support!==undefined;
     if(!record(item)||!validFurnitureInstanceId(item.instanceId)||
-      !Object.hasOwn(FURNITURE_CATALOG,item.prefabId)||!poseValid(item)||
+      !Object.hasOwn(FURNITURE_CATALOG,item.prefabId)||(!poseValid(item)&&!supported)||
       !['home','storage'].includes(item.location)||seen.has(item.instanceId))
       return newFurnitureWorld();
     seen.add(item.instanceId);
     const restored={instanceId:item.instanceId,prefabId:item.prefabId,
-      x:item.x,z:item.z,yaw:item.yaw,location:item.location};
+      ...(poseValid(item)?{x:item.x,z:item.z,yaw:item.yaw}:{x:0,z:0,yaw:0}),location:item.location};
+    if(Object.hasOwn(item,'support'))restored.support=item.support;
     // Additive optional v1 fields: old homes retain their exact shape. Unknown
     // variants or a mismatched prefab fall back to the existing 3D object,
     // never reset an otherwise healthy household or grant unverified refunds.
@@ -225,7 +228,7 @@ export function restoreFurnitureWorld(raw){
   }
   return {schema:FURNITURE_SCHEMA,
     revision:Number.isSafeInteger(raw.revision)&&raw.revision>=0&&raw.revision<=1e9
-      ?raw.revision:0,instances};
+      ?raw.revision:0,instances:ceilingY===null?recoverFurnitureSupports(instances):recoverSupportHeight(recoverFurnitureSupports(instances),ceilingY)};
 }
 export function rotateLocal(x,z,yaw){
   switch(yaw){
@@ -254,7 +257,7 @@ export function furnitureObstacles(world){
     if(definition.walkThrough)continue;
     if(!definition||definition.walkThrough)continue;
     result.push({id:item.prefabId,instanceId:item.instanceId,
-      ...instanceRect(item,definition.footprint)});
+      ...instanceRect(item,placeableObstacle(item)||definition.footprint)});
     for(const extra of definition.extras)
       result.push({id:extra.name,instanceId:item.instanceId,...instanceRect(item,extra.footprint)});
   }

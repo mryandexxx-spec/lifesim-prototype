@@ -330,7 +330,7 @@ test('H1 browser boot builds hidden bookcase prefab without an installed origin.
   }
   const factory=runInNewContext(gameSource.slice(start,end)+
     '\n({withDecor,decorNodes,decorTemplates})',{
-      pc:{Entity},app:{root:{addChild:node=>added.push(node)}},
+      furnitureVisualMode:'legacy',pc:{Entity},app:{root:{addChild:node=>added.push(node)}},
       game:{world:{furniture:world}},furnitureRenderOrigin,
        meshyStarterFurnitureSku:()=>null,meshyFurniture:{attach(){}},
     });

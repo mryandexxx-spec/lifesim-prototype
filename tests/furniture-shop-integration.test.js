@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {isWindowPanel} from '../src/window-mount.js';
+import {furnitureSupportModel,supportAncestors} from '../src/furniture-attachments.js';
 import {runInNewContext} from 'node:vm';
 import {newHousehold,loadHousehold} from '../src/household.js';
 import {createFurnitureEditor} from '../src/furniture-editor.js';
@@ -110,7 +111,7 @@ test('F2.1 / OF-C startup pause requires both explicit QA parameters and never m
     for(const initial of [false,true]){
       const state={paused:initial,otherSim:{paused:initial},minutes:9360,shop:{credits:5000}};
       const before=copy(state);
-      runInNewContext(startup,{game:state,location:{search},URLSearchParams},{timeout:1000});
+      runInNewContext(startup,{isIndependentIntegratedHousehold:()=>false,game:state,location:{search},URLSearchParams},{timeout:1000});
       if(expected){before.paused=true;before.otherSim.paused=true;}
       assert.deepEqual(state,before,search+' initial='+initial);
     }
@@ -135,7 +136,7 @@ test('F2.1 PlayCanvas runtime creates, stores and removes real independent prefa
   const original=fakeNode();
   const nodes=new Map([[plant,original]]);
   const template={clone(){clones++;return fakeNode();}};
-  const ctx={game,decorNodes:nodes,decorTemplates:new Map([['plant',template]]),
+  const ctx={furnitureSupportModel,supportAncestors,supportDisplayWorld:null,refreshSupportVisibility:()=>{},game,decorNodes:nodes,decorTemplates:new Map([['plant',template]]),
     MARKET_OFFERS:[{prefabId:'plant'}],app:{root:{addChild(){}}},
     applySkuModel(){},meshyFurnitureDisplaySku:()=>null,meshyFurniture:{attach(){}},PROCEDURAL_DEFAULT_SKU:{},MOUNTED_LIGHTS:{},isWindowPanel,refreshSofaSeat(){refreshes++;}};
   assert.doesNotThrow(()=>runInNewContext(updateCode,ctx,{timeout:1000}));

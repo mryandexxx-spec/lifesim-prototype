@@ -182,7 +182,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
-  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,10,'previous writers plus the candidate-first queue edit and common boundary');
+  assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,13,'guarded writers include candidate-first furniture move, market and history commits');
   // CAS creation and admission are additional guarded writers, not bypasses of the original five.
   const cas=source.slice(source.indexOf("  if(casCreationEnabled(location.search)){"),source.indexOf("  $('menu-find-resident-btn').addEventListener",source.indexOf("  if(casCreationEnabled(location.search)){")));
   assert.match(cas,/onCreate:draft=>\{\s*if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-failed'\};\s*if\(mobR4QA\)\{const result=independentStorageSession\.profile\([^\n]+return result;\}\s*const proposal=proposeCharacterCreation\(game,draft,loadHousehold\);\s*const result=commitCharacterCreation\(game,proposal,bytes=>\{\s*if\(!canWriteGameSave\(\)\)return false;\s*return writeGameCandidate\(JSON.parse\(bytes\)\).ok;\s*\}\);\s*if\(!result.ok\)return result;/,
@@ -200,7 +200,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
     'flower payment and placement must be fail-closed before publishing the committed root');
   assert.doesNotMatch(source,/localStorage\.setItem\(SAVE_KEY,/,
     'bypassing protected save writer risks corruption or quota loss');
-  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,10,
+  assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,13,
     'original guards plus common writer and activation recheck; short-circuit persistence guards separately checked');
   assert.match(cas,/profile\(\{type:'create',draft\}\)/);
   assert.match(cas,/profile\(\{type:'admit',id\}\)/);

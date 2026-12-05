@@ -31,7 +31,7 @@ export function romanticEveningVignette(social,world,positions,clock=0,{eligible
   let table=null,best=Infinity;
   if(Array.isArray(data?.instances)){
     for(const item of data.instances){
-      if(item?.prefabId!=='table'||item.location!=='home'||!finitePoint(item)||
+      if(item?.prefabId!=='table'||item.location!=='home'||item.support||!finitePoint(item)||
         typeof item.instanceId!=='string')continue;
       const near=distance(center,item);
       // Both adults must actually be near the table. Never light an

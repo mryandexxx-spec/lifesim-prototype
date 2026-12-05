@@ -12,6 +12,7 @@ import {FURNITURE_PRODUCTS,FURNITURE_LEGACY_OFFERS,
   compatibleFurnitureProduct,legacyProductId} from './furniture-products.js';
 
 import {isWindowPanel,windowPlacementCandidates} from './window-mount.js';
+import {supportResourceLocked,supportDescendants,storeSupportComposition,sellSupportComposition} from './furniture-attachments.js';
 
 export const SHOP_SCHEMA=1;
 export const SHOP_START_CREDITS=5000; // Provisional, NOT a signed-off economy.
@@ -50,8 +51,8 @@ export function marketListing(){
   }));
 }
 function reject(reason){return {ok:false,reason};}
-function context({lockedInstanceIds=[],residents=[],construction=null,outdoors=null}={}){
-  return {lockedInstanceIds,residents,construction,outdoors};
+function context({lockedInstanceIds=[],residents=[],construction=null,outdoors=null,readySupportInstanceIds=null,ceilingY=2.9}={}){
+  return {lockedInstanceIds,residents,construction,outdoors,readySupportInstanceIds,ceilingY};
 }
 function normalized(world,shop){
   return {world:restoreFurnitureWorld(world),shop:restoreFurnitureShop(shop)};
@@ -173,18 +174,19 @@ export function storeMarketItem(world,shop,instanceId,opts={}){
   const current=normalized(world,shop),item=tradeable(current.world,instanceId);
   if(!item)return reject('protected-item');
   if(item.location!=='home')return reject('already-stored');
-  if((opts.lockedInstanceIds||[]).includes(instanceId))return reject('reserved');
+  if(supportResourceLocked(current.world,instanceId,opts.lockedInstanceIds||[]))return reject('reserved');
   const necessity=essentialRemovalGuard(current.world,item,opts);
   if(necessity)return reject(necessity);
   return {ok:true,world:{...current.world,revision:current.world.revision+1,
-    instances:current.world.instances.map(x=>x.instanceId===instanceId
-      ?{...x,location:'storage'}:x)},shop:current.shop,instanceId,amount:0};
+    instances:storeSupportComposition(current.world,instanceId)},shop:current.shop,instanceId,amount:0};
 }
 export function restoreMarketItem(world,shop,instanceId,pose,opts={}){
   const current=normalized(world,shop),item=tradeable(current.world,instanceId);
   if(!item)return reject('protected-item');
   if(item.location!=='storage')return reject('not-stored');
   if(!validPosition(pose))return reject('invalid-pose');
+  if(supportResourceLocked(current.world,instanceId,opts.lockedInstanceIds||[]))return reject('reserved');
+  const members=supportDescendants(current.world,instanceId);
   const sku=MOUNTED_LIGHTS[item.itemDefinitionId];
   const mount=sku?mountedAnchorAt(opts.construction,item.itemDefinitionId,pose.x,pose.z):null;
   if(sku&&!mount)return reject('missing-light-mount');
@@ -194,9 +196,13 @@ export function restoreMarketItem(world,shop,instanceId,pose,opts={}){
     Math.hypot(x.x-mountedPose.x,x.z-mountedPose.z)<.55))
     return reject('light-mount-occupied');
   const candidate={...current.world,
-    instances:current.world.instances.map(x=>x.instanceId===instanceId
-      ?{...x,location:'home',...(sku?{
-        x:mountedPose.x,z:mountedPose.z,yaw:mountedPose.yaw,mount}:{} )}:x)};
+    instances:current.world.instances.map(x=>{
+      if(!members.has(x.instanceId))return x;
+      const restored={...x,location:'home'};
+      if(x.instanceId===instanceId){delete restored.support;
+        if(sku)Object.assign(restored,{x:mountedPose.x,z:mountedPose.z,yaw:mountedPose.yaw,mount});}
+      return restored;
+    })};
   const valid=sku?{ok:true,world:restoreFurnitureWorld({...candidate,revision:candidate.revision+1})}
     :placement(candidate,instanceId,pose,opts);
   if(!valid.ok)return valid;
@@ -213,7 +219,7 @@ export function restoreMarketItem(world,shop,instanceId,pose,opts={}){
 export function sellMarketItem(world,shop,instanceId,opts={}){
   const current=normalized(world,shop),item=tradeable(current.world,instanceId);
   if(!item)return reject('protected-item');
-  if((opts.lockedInstanceIds||[]).includes(instanceId))
+  if(supportResourceLocked(current.world,instanceId,opts.lockedInstanceIds||[]))
     return reject('reserved');
   const necessity=essentialRemovalGuard(current.world,item,opts);
   if(necessity)return reject(necessity);
@@ -231,7 +237,7 @@ export function sellMarketItem(world,shop,instanceId,opts={}){
   const amount=Math.floor(value*(starter?STARTER_SELL_PERCENT:SHOP_SELL_PERCENT)/100);
   if(current.shop.credits+amount>cap)return reject('wallet-limit');
   return {ok:true,world:{...current.world,revision:current.world.revision+1,
-    instances:current.world.instances.filter(x=>x.instanceId!==instanceId)},
+    instances:sellSupportComposition(current.world,instanceId)},
     shop:{...current.shop,credits:current.shop.credits+amount},
     instanceId,amount};
 }

@@ -59,9 +59,9 @@ test('F4G.1: no permanent food bowl left on the kitchen worktop',()=>{
   }
   const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
   assert.match(game,/const prepBowl=new pc\.Entity\('F4G prep bowl'\)/);
-  assert.match(game,/node\.addChild\(prepBowl\);prepBowl\.enabled=false/);
+  assert.match(game,/node\.addChild\(markFurnitureOverlay\(prepBowl\)\);prepBowl\.enabled=false/);
   assert.match(game,/item\.prefabId==='prep'&&resident\.action\.cookStage==='preparing'/);
-  assert.match(game,/const bowl=node\.findByName\('F4G prep bowl'\);\s*if\(bowl\)bowl\.enabled=active/);
+  assert.match(game,/const bowl=node\.findByName\('F4G prep bowl'\);\s*syncPrepBowl\(node,bowl,active\)/);
   // Kitchen portions are a separate saved inventory; no persisted countertop food.
   const h=home();assert.ok(finishKitchenRecipe(h.kitchen,'cook.soup',0));
   const restored=loadHousehold(structuredClone(h));

@@ -31,7 +31,7 @@ import {restoreCalendar} from './calendar-core.js';
 import {restoreEventRecords} from './calendar-events.js';
 import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
-import {restoreConstructionWorld} from './construction.js';
+import {restoreConstructionWorld,BUILD_WALL_HEIGHTS} from './construction.js';
 import {restoreFurnitureWorld} from './furniture-catalog.js';
 import {migrateWindowMounts} from './window-mount.js';
 import {restoreOutdoorsWorld} from './lot-surface.js';
@@ -283,7 +283,7 @@ function validateSharedOwners(root,layout,index){
   holidays:Array.isArray(c?.holidays)?holidayDefinitions({holidays:c.holidays}).filter(h=>c.holidays.some(saved=>saved?.id===h.id)):[],
   reminderReceipts:restoreReminderReceipts(c?.reminderReceipts),weekendDays:restoreWeekendDays(c?.weekendDays)});
  const construction=restoreConstructionWorld(s.world?.construction);
- compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture)),
+ compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture,{ceilingY:BUILD_WALL_HEIGHTS[construction.wallHeightClass||'normal'].value})),
   outdoors:restoreOutdoorsWorld(s.world?.outdoors,construction,at)});
  compare('shop',restoreFurnitureShop(s.shop));
  compare('financialHistory',restoreFinancialHistory(s.financialHistory));

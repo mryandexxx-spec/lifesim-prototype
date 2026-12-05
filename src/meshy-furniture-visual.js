@@ -131,7 +131,7 @@ export function casQuiltGeometry(slot,unfold,points,holdMargin=0){
   return {positions,indices,inside,points:points.length,minClearance:inside?minClearance:null,maxHeight};
 }
 
-export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true}){
+export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{},enabled=true}){
   const assets=new Map(),instances=new WeakMap();
   let failures=0,attached=0;
   // Two independent covers share one small cloth mesh. In bed coordinates
@@ -312,6 +312,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},enabled=true})
         for(const component of fallback)component.enabled=false;
         record.modelId=++attached;
         record.phase='ready';
+        queueMicrotask(()=>{if(record.phase==='ready'&&node.parent&&instances.get(node)===record)onReady(node);});
       }catch(error){
         if(pivot)pivot.destroy();else renderEntity?.destroy();
         record.visual=null;

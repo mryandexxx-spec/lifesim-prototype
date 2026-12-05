@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {isWindowPanel} from '../src/window-mount.js';
+import {furnitureSupportModel} from '../src/furniture-attachments.js';
 import {runInNewContext} from 'node:vm';
 import {cameraPlacementPose} from '../src/furniture-placement-preview.js';
 import {newFurnitureWorld,FURNITURE_CATALOG,instanceRect} from '../src/furniture-catalog.js';
@@ -33,7 +34,7 @@ test('actual PlayCanvas prefab staging fragment enables a real clone at known no
     destroy(){destroyCalls++;}
   });
   const template={clone(){cloneCalls++;return obj();}};
-  const context={isWindowPanel,shopOpen:true,shopPlacing:true,shopSelected:'plant',shopSelectedItemId:'legacy.plant',
+  const context={furnitureSupportModel,game:{world:{furniture:{instances:[]}}},isWindowPanel,shopOpen:true,shopPlacing:true,shopSelected:'plant',shopSelectedItemId:'legacy.plant',
     shopPose:cameraPlacementPose({centerX:0,centerZ:0}),
     shopPreviewEntity:null,shopPreviewType:null,marketGhost:{enabled:false},
     decorTemplates:new Map([['plant',template]]),app:{root:{addChild(){added++;}}},applySkuModel(){},
@@ -129,7 +130,8 @@ test('shop selection and placement guidance is clear even when card list collaps
 test('all literal DOM selectors in live game code resolve to real HTML IDs',()=>{
   const ids=[...new Set([...game.matchAll(/\$\('([^']+)'\)/g)].map(match=>match[1]))];
   assert.ok(ids.length>80,'guard must cover the full running UI, not just shop stubs');
-  for(const id of ids)assert.ok(html.includes('id="'+id+'"'),
+  const dynamic=[game,source('../src/cas-create-ui.js'),source('../src/hud-panel.js')].join('\n');
+  for(const id of ids)assert.ok((html+dynamic).includes('id="'+id+'"')||dynamic.includes(".id='"+id+"'")||dynamic.includes("button('"+id+"'"),
     'Missing live DOM target #'+id+' (JavaScript would throw and abort the editor)');
   assert.match(html,/id="furnish-placement-controls" class="furnish-placement-controls"/);
 });

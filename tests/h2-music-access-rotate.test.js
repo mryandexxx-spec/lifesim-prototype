@@ -152,7 +152,7 @@ test('iPhone code wires a visible turn control and unlocks music only on direct 
   assert.match(ui,/!musicMutedByPlayer/);
   assert.match(ui,/const lockedFurnitureIds=\(includePending=true\)/);
   assert.match(ui,/lockedInstanceIds:lockedFurnitureIds\(!allowQueuedReposition\)/);
-  assert.match(ui,/editSession\.commit\(instanceId,pose,editorContext\(true\)\)/);
+  assert.match(ui,/editSession\.commit\(instanceId,pose,editorContext\(true\),\{beforeCommit:/);
   assert.match(ui,/storeMarketItem\(game\.world\.furniture,game\.shop,[\s\S]*?editSelectedId,editorContext\(\)\)/);
 
   assert.match(css,/\.furnish-room-tools\[hidden\]\{display:none!important;/);
