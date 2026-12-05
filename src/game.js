@@ -53,7 +53,7 @@ import {appendNotification} from './notification-history.js';
 import {createToastUI} from './qsk-11-toast-ui.js';
 import { ACTIONS, NEEDS, SAVE_KEY, AUTONOMY_WAIT_SECONDS, newGame, loadGame, chooseAction, arrive, actionDuration, mirrorActionLabel, showerActionLabel, tick, autonomousChoice, setAutonomyEnabled, advanceAutonomyWait, readableTime } from './simulation.js';
 import {calendarAt,formatCalendarDay,setCurrentCalendarDate,toISODate,parseCivilDate,DEFAULT_CIVIL_DATE} from './calendar-core.js';
-import {createDayNightRenderer} from './day-night-render.js';
+import {createDayNightRenderer,createWorldShadowBudget} from './day-night-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
@@ -3850,6 +3850,11 @@ function boot() {
   // cannot silence the watchdog while ordinary HTML controls still function.
   window.setInterval(refreshViewportPanel,2600);
 
+  // GFX-02: enhanced colors are the default mobile profile. Real shadow maps
+  // remain explicitly opt-in until physical iPhone cost is established.
+  const worldLightingMode=new URLSearchParams(location.search).get('gfx');
+  const enhancedWorldLighting=worldLightingMode!=='legacy';
+  const experimentalWorldShadows=worldLightingMode==='shadows';
   const mat = (hex, opts = {}) => {
     const color = new pc.Color().fromString(hex);
     const m = new pc.StandardMaterial();
@@ -4120,7 +4125,7 @@ function boot() {
   };
   const primitive = (type,name,x,y,z,sx,sy,sz,material,parent=app.root) => {
     const entity = new pc.Entity(name);
-    entity.addComponent('render',{ type, material });
+    entity.addComponent('render',{ type, material,...(experimentalWorldShadows&&material.opacity<1?{castShadows:false}:{}) });
     // Authored world-space geometry is converted once to a stable prefab-local
     // scene transform. Existing animation roots remain unchanged and fixed.
     const grouped=decorDrawing&&parent===app.root;
@@ -6542,9 +6547,27 @@ function boot() {
   const camera = new pc.Entity('Camera');
   camera.addComponent('camera',{ clearColor:new pc.Color(0.85,0.91,0.86), fov:41, nearClip:.1, farClip:180 });
   app.root.addChild(camera);
-  // W1-A.2: physically varying environment uses ONLY the existing two
-  // non-shadow directional lights and one camera. Saved lamp states stay manual.
-  const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color});
+  // GFX-02: the existing Sun is the sole world shadow source, with one
+  // bounded map. Fill/lamps stay shadow-free; CAS owns its separate layer.
+  const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color,
+    profile:enhancedWorldLighting?'enhanced':'legacy',shadowType:experimentalWorldShadows?pc.SHADOW_PCF5_32F:null});
+  const worldShadowBudget=experimentalWorldShadows&&Number.isInteger(pc.LAYERID_WORLD)
+    ?createWorldShadowBudget(pc.LAYERID_WORLD):null;
+  // Refresh only while the world sun casts shadows. No full traversal on
+  // every frame, and no mutations during the separate borrowed CAS scene.
+  if(worldShadowBudget){
+    let lastBudget=-Infinity,wasActive=false;
+    app.on('prerender',()=>{
+      const active=!studioSuspended&&dayNightRenderer.lightingStatus().shadowEnabled;
+      if(!active){wasActive=false;return;}
+      const now=performance.now();
+      if(wasActive&&now-lastBudget<250)return;
+      wasActive=true;lastBudget=now;
+      worldShadowBudget.apply([...app.root.findComponents('render'),...app.root.findComponents('model')]);
+    });
+  }
+  if(worldLightingMode==='qa')
+    window.__LifeSimWorldLighting=()=>({...dayNightRenderer.lightingStatus(),budget:worldShadowBudget?.status()??null});
   currentOutdoorDaylight=dayNightRenderer.update(game.calendar,game.minutes);
   syncOutdoorLights(currentOutdoorDaylight);
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
@@ -6557,6 +6580,7 @@ function boot() {
       view.centerY+Math.sin(p)*view.distance,
       view.centerZ+Math.cos(y)*Math.cos(p)*view.distance);
     camera.lookAt(cameraTarget);
+    dayNightRenderer.setViewDistance(view.distance);
   }
   function setView(next){Object.assign(view,next);cameraUpdate();}
   let cameraFocus=null;
