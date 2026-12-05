@@ -56,6 +56,7 @@ import {calendarAt,formatCalendarDay,setCurrentCalendarDate,toISODate,parseCivil
 import {createDayNightRenderer,createWorldShadowBudget} from './day-night-render.js';
 import {createInteriorMaterialPack} from './world-material-render.js';
 import {createWorldContactShadows} from './world-contact-render.js';
+import {createWorldColorProfile} from './world-color-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
@@ -6554,6 +6555,12 @@ function boot() {
   const camera = new pc.Entity('Camera');
   camera.addComponent('camera',{ clearColor:new pc.Color(0.85,0.91,0.86), fov:41, nearClip:.1, farClip:180 });
   app.root.addChild(camera);
+  // GFX-05 owns only this world camera. Studio/portrait cameras keep their
+  // existing color settings; legacy lighting also preserves its original output.
+  const colorMode=new URLSearchParams(location.search).get('color');
+  const worldColorProfile=createWorldColorProfile({pc,camera:camera.camera,
+    enabled:enhancedWorldLighting&&colorMode!=='legacy'});
+  if(colorMode==='qa')window.__LifeSimWorldColor=worldColorProfile.status;
   // GFX-02: the existing Sun is the sole world shadow source, with one
   // bounded map. Fill/lamps stay shadow-free; CAS owns its separate layer.
   const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color,
@@ -6576,6 +6583,7 @@ function boot() {
   if(worldLightingMode==='qa')
     window.__LifeSimWorldLighting=()=>({...dayNightRenderer.lightingStatus(),budget:worldShadowBudget?.status()??null});
   currentOutdoorDaylight=dayNightRenderer.update(game.calendar,game.minutes);
+  worldColorProfile.update(currentOutdoorDaylight.normalizedDaylight);
   syncOutdoorLights(currentOutdoorDaylight);
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
   const view={...CAMERA_INITIAL};
@@ -12223,6 +12231,7 @@ function boot() {
     // Apply scene colors after the authoritative fixed-step clock tick.
     // No visual time advancement while paused, hidden or in Build/Furnish.
     const daylight=dayNightRenderer.update(game.calendar,game.minutes);
+    worldColorProfile.update(daylight.normalizedDaylight);
     currentOutdoorDaylight=daylight;syncOutdoorLights(daylight);
     uiTimer+=dt;autosaveTime+=dt;
     if(uiTimer>.14){
