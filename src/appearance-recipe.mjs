@@ -28,7 +28,7 @@ export const CATALOG=freeze([
  candidate('footwear','mary_jane',['female'],['original'],['footwear-v1']),candidate('footwear','ballet',['female'],['original'],['footwear-v1']),candidate('footwear','sneakers',['male'],['original'],['footwear-v1']),hold('footwear','boots','trouser intersection'),hold('footwear','heels','heel stance gate open'),hold('socks','ankle','independent sock gate open')
 ]);
 export const WARDROBE_SOURCES=freeze({male:['male_casualsuit02'],female:['female_casualsuit02','female_sportsuit01']});
-export const WARDROBE_MIXES=freeze({female_casualsuit02__female_sportsuit01:'female_mix_casual_sport',female_sportsuit01__female_casualsuit02:'female_mix_sport_casual'});
+export const WARDROBE_MIXES=freeze({female_sportsuit01__female_casualsuit02:'female_mix_sport_casual'});
 export function wardrobeKey(r){const u=r.slots.upper?.model,l=r.slots.lower?.model;return u&&l&&u!==l?WARDROBE_MIXES[u+'__'+l]??null:null;}
 const lookup=(slot,model)=>CATALOG.find(x=>x.slot===slot&&x.model===model);
 const noneAllowed=new Set(['footwear','beard','moustache','stubble','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);

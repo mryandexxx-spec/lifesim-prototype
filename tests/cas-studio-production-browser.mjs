@@ -126,7 +126,7 @@ try{
    for(const outfit of outfits){await tap('studio-tile-outfit-'+outfit);await ready();assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoes[1]);}
    await shot('independent-footwear');
    if(mode==='activation'){
-    for(const [field,value,label] of [['upper','female_casualsuit02','casual-sport'],['lower','female_casualsuit02','same-casual'],['upper','female_sportsuit01','sport-casual'],['lower','female_sportsuit01','same-sport'],['upper','female_casualsuit02','final-mixed']]){
+    for(const [field,value,label] of [['lower','female_casualsuit02','sport-casual'],['upper','female_casualsuit02','same-casual'],['upper','female_sportsuit01','sport-casual-again'],['lower','female_sportsuit01','same-sport'],['lower','female_casualsuit02','final-mixed']]){
      await page.locator('#studio-field-'+field).selectOption(value);await ready();assert.equal(await page.locator('#studio-field-'+field).inputValue(),value);assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoes[1]);await shot(label);
     }
    }else{await page.locator('#studio-field-upper').selectOption('male_casualsuit02');await ready();assert.equal(await page.locator('#studio-field-lower').inputValue(),'male_casualsuit02');}
@@ -137,7 +137,7 @@ try{
    await page.locator('#cas-create-dialog[open]').waitFor();await noDiagnostics();
    const after=await read(),added=Object.keys(after.characterLibrary?.profilesById??{}).filter(id=>!Object.hasOwn(prior,id));
    assert.equal(added.length,1);const id=added[0],created=after.characterLibrary.profilesById[id];
-   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});assert.deepEqual(created.appearance.slots.upper,{model:mode==='activation'?'female_casualsuit02':'male_casualsuit02',color:'original'});assert.deepEqual(created.appearance.slots.lower,{model:mode==='activation'?'female_sportsuit01':'male_casualsuit02',color:'original'});
+   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});assert.deepEqual(created.appearance.slots.upper,{model:mode==='activation'?'female_sportsuit01':'male_casualsuit02',color:'original'});assert.deepEqual(created.appearance.slots.lower,{model:mode==='activation'?'female_casualsuit02':'male_casualsuit02',color:'original'});
    if(mode==='activation'){assert.deepEqual(residentIdsForSimulation(after),idsBefore);assert.equal((await bytes())[0],sourceBefore);}else assert.equal((await bytes())[1],null);
    await findCreated(id);
    await shot('registry');
@@ -165,8 +165,21 @@ try{
     const footwearDraws=async()=>{
      const h=await page.waitForFunction(async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();const shoe=app.root.findComponents('render').filter(c=>c.entity.name==='Ready_footwear'&&c.entity.enabledInHierarchy).flatMap(c=>c.meshInstances??[]);return shoe.length===1&&shoe.every(m=>m.visible&&m.skinInstance.bones.length===104&&m.morphInstance.morph.targets.length===26)?shoe.map(m=>m.material.name):false},{},{timeout:120000});const r=await h.jsonValue();await h.dispose();return r;
     };
-    const mixDraws=async()=>{const h=await page.waitForFunction(async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();const c=app.root.findComponents('render').find(c=>c.entity.name==='Ready_outfit'&&c.entity.enabledInHierarchy&&c.meshInstances?.length===2&&c.meshInstances.every(m=>m.visible&&m.skinInstance?.bones.length===104&&m.morphInstance?.morph.targets.length===26));return c?c.meshInstances.map(m=>m.material.name):false},{},{timeout:120000});const value=await h.jsonValue();await h.dispose();return value};
-    const mixFirst=await mixDraws(),first=await rendered(),shoeFirst=await footwearDraws();await shot('admitted');
+    // Do not accept a false/empty async wait result or merely echo saved recipe.
+    const mixDraws=async()=>{
+     const deadline=Date.now()+120000;let witness=[];
+     do{
+      witness=await page.evaluate(async()=>{
+       const pc=await import('playcanvas'),app=pc.Application.getApplication();
+       return app.root.findComponents('render').filter(c=>c.entity.enabledInHierarchy&&c.entity.name==='Ready_outfit').flatMap(c=>c.meshInstances??[]).filter(m=>m.visible&&m.skinInstance?.bones.length===104&&m.morphInstance?.morph.targets.length===26).map(m=>({material:m.material.name,count:m.mesh.primitive[0]?.count??0}));
+      });
+      const top=witness.find(m=>m.count===1724*3),bottom=witness.find(m=>m.count===2964*3);
+      if(top&&bottom)return [top,bottom];
+      await page.waitForTimeout(250);
+     }while(Date.now()<deadline);
+     assert.fail('missing positive mixed geometry witness: '+JSON.stringify(witness));
+    };
+    const mixFirst=await mixDraws();assert.equal(mixFirst.length,2);const first=await rendered(),shoeFirst=await footwearDraws();await shot('admitted');
     await page.reload({waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
     assert.deepEqual((await read()).people[id].visual.appearance,created.appearance);
     const reloaded=await rendered(),shoeReloaded=await footwearDraws();assert.deepEqual(shoeReloaded,shoeFirst);assert.deepEqual(await mixDraws(),mixFirst);console.log('STUDIO_WARDROBE_WORLD_PASS',engine,JSON.stringify({id,upper:created.appearance.slots.upper,lower:created.appearance.slots.lower,draws:mixFirst}));await shot('admitted-reload');

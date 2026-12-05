@@ -103,7 +103,7 @@ def build(stage):
   bounds[name]=[y_bounds(g,part,idx) for part in [u,l]];sources[name]=g;masks[name]=json.loads((i2/(name+'-coverage.json')).read_text())
  body=parse((i2/'female-d1.glb').read_bytes());lattice=parse((i2/'female-c.glb').read_bytes());bp=body[0]['meshes'][0]['primitives'];lm=lattice[0]['meshes'][0];grids=['grid_111']+[n for n in lm['extras']['targetNames'] if n.startswith('grid_')];need(len(grids)==27,'body grid')
  result={}
- for upper,lower,name in [('female_casualsuit02','female_sportsuit01','female_mix_casual_sport'),('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')]:
+ for upper,lower,name in [('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')]:
   kept=[];counts=[]
   for pi,p in enumerate(bp):
    idx=dense(body,p['indices']);full=[tuple(idx[k:k+3]) for k in range(0,len(idx),3)];need(len(set(full))==len(full),'unique body triangle IDs')
