@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createDayNightRenderer} from '../src/day-night-render.js';
 import {sampleWorldLighting} from '../src/day-night-cycle.js';
 import {createCalendar} from '../src/calendar-core.js';
@@ -60,4 +61,16 @@ test('zoom hysteresis and memoization do not enable extra shadow maps',()=>{
 test('unavailable shadow API keeps enhanced colors without requesting a shadow map',()=>{
  const h=harness('enhanced',null);h.r.update(calendar,720);
  assert.equal(h.sun.light.castShadows,false);assert.equal(h.r.lightingStatus().shadowAvailable,false);
+});
+
+test('live src/game.js wires only the world Sun profile and camera distance',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(source,/const enhancedWorldLighting=new URLSearchParams\(location.search\)\.get\('gfx'\)!=='legacy';/);
+ assert.match(source,/const dayNightRenderer=createDayNightRenderer\(\{scene:app\.scene,sun,fill,camera,Color:pc\.Color,\s*profile:enhancedWorldLighting\?'enhanced':'legacy',shadowType:pc\.SHADOW_PCF5_32F\}\);/);
+ const start=source.indexOf('function cameraUpdate(){'),end=source.indexOf('function setView(next)',start);
+ assert.ok(start>=0&&end>start);
+ assert.match(source.slice(start,end),/dayNightRenderer\.setViewDistance\(view\.distance\);/);
+ assert.match(source,/const daylight=dayNightRenderer\.update\(game\.calendar,game\.minutes\);/);
+ const fill=source.slice(source.indexOf("const fill = new pc.Entity('Fill')"),source.indexOf("const camera = new pc.Entity('Camera')"));
+ assert.match(fill,/castShadows:false/);
 });
