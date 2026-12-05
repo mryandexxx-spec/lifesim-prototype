@@ -84,12 +84,13 @@ function prepare(mode,configure=()=>{}){
  return {r,ids:f.ids};
 }
 function runner(r){
- const ticks=[],events=[],stages=new Set();let heapMax=0,activeTicks=0;
+ const ticks=[],events=[],stages=new Set(),trace=createHash('sha256');let heapMax=0,activeTicks=0;
  function step(n=1){
   for(let i=0;i<n;i++){
    const before=r.minutes,t=performance.now(),ev=advanceHouseholdRuntime(r,.30);
    ticks.push(performance.now()-t);
    if(Array.isArray(ev))events.push(...ev);
+   trace.update(bytes([snapshot(r),ev??null]));trace.update('\n');
    assert.ok(Math.abs(r.minutes-before-.30)<1e-7,'one shared clock');
    let active=Boolean(r.additionalSocial||r.socialAction);
    for(const id of residentIdsForSimulation(r)){
@@ -103,7 +104,7 @@ function runner(r){
   }
  }
  function until(pred,max,label){for(let i=0;i<max&&!pred();i++)step();assert.ok(pred(),label+' did not complete');}
- function result(){return {events,stages:[...stages],activeTicks,ticks:ticks.length,metrics:{coldMs:ticks[0],medianMs:pct(ticks,.5),p95Ms:pct(ticks,.95),maxMs:Math.max(...ticks),heapMaxSample:heapMax,rss:process.memoryUsage().rss}};}
+ function result(){return {events,trace:trace.copy().digest('hex'),stages:[...stages],activeTicks,ticks:ticks.length,metrics:{coldMs:ticks[0],medianMs:pct(ticks,.5),p95Ms:pct(ticks,.95),maxMs:Math.max(...ticks),heapMaxSample:heapMax,rss:process.memoryUsage().rss}};}
  return {step,until,result};
 }
 function deterministic(label,scenario){
@@ -112,6 +113,7 @@ function deterministic(label,scenario){
   const {metrics,...x}=a.result,{metrics:ignored,...y}=b.result;
   assert.deepEqual(x,y,label+' deterministic actual native trace '+mode);
   assert.equal(a.count,b.count);
+  print('B2_EXACT_TRACE',{label,mode,seed,randomCalls:a.count,...x});
   print('active-reference',{label,mode,seed,randomCalls:a.count,initial:x.initial,final:x.final,events:x.events.length,stages:x.stages,activeTicks:x.activeTicks,ticks:x.ticks,summary:x.summary,...metrics});
  }
 }
@@ -169,6 +171,7 @@ test('full native warehouse defers paid delivery then retries exactly once',()=>
   const full=r.world.furniture;r.world.furniture={...full,revision:full.revision+1,instances:full.instances.slice(0,-1)};
   run.step(4);assert.equal(r.homeMarket.orders.length,0);assert.equal(r.world.furniture.instances.filter(x=>x.instanceId===p.order.instanceId).length,1);
   assert.equal(r.shop.credits,balance);
+  const {metrics,...trace}=run.result();print('B2_EXACT_TRACE',{label:'delivery-capacity',mode,...trace,final:metric(snapshot(r))});
   print('delivery-capacity',{mode,capacity:128,deferred:true,arrivedOnce:true,ledger:r.financialHistory.entries.length});
  }
 });
@@ -224,3 +227,29 @@ test('native addressed talk with actual rendezvous and graph receipt observation
  });
 });
 
+
+import {sportsFixtures} from '../src/sports-league.js';
+import {selectSportsClub} from '../src/sports-fandom.js';
+import {chooseAction,arrive} from '../src/simulation.js';
+test('one league result and one verified watcher reaction, idle fan receives none',()=>{
+ deterministic('sports',mode=>{
+  const {r}=prepare(mode),match=sportsFixtures(r.sportsWorld).find(m=>m.kickoff>=r.minutes);
+  assert.ok(match);
+  ok(selectSportsClub(r,'alex',match.home));ok(selectSportsClub(r,'mira',match.home));
+  const viewer=actor(r,'alex');
+  clocks(r,match.end-.15);
+  place(r,'alex',furnitureActionApproach(r.world,'tv','home-tv-1'));
+  // Explicit fixture positioning, native action creation and arrival.
+  assert.ok(chooseAction(viewer,'tv',false));viewer.action.targetInstanceId='home-tv-1';arrive(viewer);
+  assert.equal(viewer.action.phase,'using');
+  const initial=snapshot(r),run=runner(r);
+  run.step(1);
+  assert.equal(r.sportsWorld.results.filter(x=>x.id===match.id).length,1);
+  assert.deepEqual(viewer.sportsFan.lastReactedMatchIds,[match.id]);
+  assert.deepEqual(actor(r,'mira').sportsFan.lastReactedMatchIds,[]);
+  run.step(4);
+  assert.equal(r.sportsWorld.results.filter(x=>x.id===match.id).length,1);
+  assert.deepEqual(viewer.sportsFan.lastReactedMatchIds,[match.id]);
+  return result(r,initial,run,{matchId:match.id,watcher:'alex',idleFan:'mira'});
+ });
+});
