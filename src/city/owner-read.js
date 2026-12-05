@@ -139,3 +139,30 @@ export function readLocalOwners(context){
   return Object.freeze({ok:true,view});
  }catch{return fail('invalid-native-context');}
 }
+
+/** Admission at a native registry intent, not another lifecycle executor.
+ * Keep the native proposal, capacity, confirmation, archive, safe-position
+ * and persistence checks authoritative. Called only on explicit commands.
+ */
+export function qualifyNativePopulationIntent(root,topology,command){
+ try{
+  if(!topology?.ok||!record(command)||!['admit','move-out','readmit'].includes(command.type)||!id(command.id))
+   return fail('invalid-residence-command');
+  const {catalog,mapping}=topology;
+  const local=residentIdsForSimulation(root);
+  const observed=readLocalOwners({root,catalog,mapping,expectedRevision:catalog.revision,
+   worldRef:root.world,localActorRefs:local.map(id=>({id,actor:savedResidentActor(root,id)})),
+   hudId:root.selectedSim,queueActorId:null});
+  if(!observed.ok)return fail('foreign-residence-owner');
+  const person=observed.view.people.find(p=>p.id===command.id);
+  if(command.type==='admit'){
+   if(!person||person.source!=='library'||!['unassigned','unhoused'].includes(person.status))
+    return fail('unknown-profile');
+  }else if(command.type==='move-out'){
+   if(!person?.localSimulation||person.mappedHouseholdId!==mapping.householdId)
+    return fail('not-active-resident');
+  }else if(person?.status!=='unhoused'||!savedResidentActor(root,command.id))
+   return fail('not-independent-former-resident');
+  return Object.freeze({ok:true,id:command.id,householdId:mapping.householdId,dwellingId:mapping.dwellingId,lotId:mapping.lotId});
+ }catch{return fail('foreign-residence-owner');}
+}

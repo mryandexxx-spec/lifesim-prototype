@@ -13,7 +13,8 @@ import {savedResidentActor,isIndependentIntegratedHousehold,snapshotIndependentH
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {createCityCatalog} from '../src/city/catalog.js';
-import {readLocalOwners,indexCityPopulationOwners} from '../src/city/owner-read.js';
+import {readLocalOwners,indexCityPopulationOwners,qualifyNativePopulationIntent} from '../src/city/owner-read.js';
+import {createLegacyLocalOwnerTopology} from '../src/city/live-owner-read.js';
 const copy=x=>JSON.parse(JSON.stringify(x)),bytes=x=>JSON.stringify(x);
 const ok=r=>{assert.equal(r?.ok,true,r?.reason??'expected ok');return r;};
 const input=readFileSync(new URL('./fixtures/world-02-b0.json',import.meta.url));
@@ -205,4 +206,36 @@ test('POPULATION explicit household, residence, location and control remain inde
  assert.equal(run(homes,[...locations,{personId:'historical',kind:'work'}]).reason,'unknown-location-person');
  assert.equal(run(homes,locations,{householdId:'h-east',selectedId:'gamma'}).reason,'foreign-control');
  assert.equal(run(homes,locations.map(x=>x.personId==='beta'?{...x,lotId:'missing'}:x)).reason,'invalid-location');
+});
+
+test('POPULATION native admission targets explicit local home, retains identity through native lifecycle and rejects history',()=>{
+ const f=fixture(3,1),topology=createLegacyLocalOwnerTopology(),id=f.drafts[0];
+ const admit={type:'admit',id},before=snapshot(f.root);
+ const admitted=ok(qualifyNativePopulationIntent(f.root,topology,admit));
+ assert.equal(admitted.householdId,topology.mapping.householdId);assert.equal(admitted.lotId,topology.mapping.lotId);
+ assert.equal(qualifyNativePopulationIntent(f.root,topology,{type:'move-out',id}).reason,'not-active-resident');
+ assert.equal(qualifyNativePopulationIntent(f.root,topology,{type:'admit',id:'historical_person'}).reason,'unknown-profile');
+ assert.equal(qualifyNativePopulationIntent(f.root,{...topology,mapping:{...topology.mapping,dwellingId:'foreign'}},admit).reason,'foreign-residence-owner');
+ assert.equal(snapshot(f.root),before);
+ const b=bound(f),root=b.session.root,prior=b.stored(),counts=b.counters();
+ assert.ok(qualifyNativePopulationIntent(root,topology,admit).ok);
+ assert.deepEqual(b.counters(),counts);assert.equal(b.stored(),prior);
+ ok(b.session.profile(admit));
+ const active=b.session.root,moveOut={type:'move-out',id,confirmed:true};
+ assert.ok(qualifyNativePopulationIntent(active,topology,moveOut).ok);
+ assert.equal(qualifyNativePopulationIntent(active,topology,admit).reason,'unknown-profile');
+ const identity=bytes(createPopulationDirectory(active).get(id));
+ ok(b.session.residence(moveOut));
+ const waiting=b.session.root,readmit={type:'readmit',id};
+ assert.equal(qualifyNativePopulationIntent(waiting,topology,moveOut).reason,'not-active-resident');
+ assert.ok(qualifyNativePopulationIntent(waiting,topology,readmit).ok);
+ ok(b.session.residence(readmit));
+ assert.equal(bytes(createPopulationDirectory(b.session.root).get(id)),identity);
+ assert.equal(qualifyNativePopulationIntent(b.session.root,topology,readmit).reason,'not-independent-former-resident');
+});
+test('POPULATION actual selection, admission and residence ingress use explicit native mapping',()=>{
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.match(source,/function chooseHudResident\(id,\{focus=true\}=\{\}\)\{\s*if\(!residentIdsForSimulation\(game\).includes\(id\)\|\|!currentNativeLot\(\)/);
+ assert.match(source,/const admission=qualifyNativePopulationIntent\(game,legacyOwnerTopology,command\);\s*if\(!admission.ok\)return admission;\s*const result=independentStorageSession.residence\(command\)/);
+ assert.match(source,/onAdmit:id=>\{[\s\S]{0,350}qualifyNativePopulationIntent\(game,legacyOwnerTopology,\{type:'admit',id\}\);\s*if\(!admission.ok\)return admission;/);
 });
