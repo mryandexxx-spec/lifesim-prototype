@@ -6,13 +6,85 @@
 import {createPopulationDirectory} from '../population-directory.js';
 import {currentResidenceId,isIndependentIntegratedHousehold,savedResidentActor} from '../resident-registry.js';
 import {residentIdsForSimulation} from '../resident-activity-runtime.js';
-import {resolveLegacyLot,getDistrict} from './catalog.js';
+import {resolveLegacyLot,getDistrict,getLot,getPortal} from './catalog.js';
 
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v,keys)=>record(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const id=v=>typeof v==='string'&&/^[a-z][a-z0-9._-]{0,95}$/.test(v);
 const fail=reason=>Object.freeze({ok:false,reason});
 const same=(a,b)=>a.length===b.length&&new Set(a).size===a.length&&a.every(x=>b.includes(x));
+
+/** POPULATION: a detached structural index over already validated identity
+ * directory rows, explicit homes and explicit locations. Family is not an
+ * economic household; current physical presence is not permanent residence.
+ * The caller supplies reference metadata, never an additional live actor,
+ * writer, scheduler or authorization to visit a foreign lot.
+ */
+export function indexCityPopulationOwners(catalog,directory,homes,locations,control){
+ try{
+  if(!Array.isArray(homes)||!Array.isArray(locations)||
+    !exact(control,['householdId','selectedId'])||!id(control.householdId)||!id(control.selectedId))
+   return fail('invalid-population-context');
+  const byDwelling=new Map(),households=new Map(),lotIds=new Set(),counts=new Map();
+  for(const h of homes){
+   if(!exact(h,['householdId','dwellingId','lotId'])||!id(h.householdId)||!id(h.dwellingId)||!id(h.lotId)||
+      byDwelling.has(h.dwellingId)||households.has(h.householdId)||lotIds.has(h.lotId))
+    return fail('duplicate-or-invalid-home');
+   const lot=getLot(catalog,h.lotId);
+   if(!lot?.available||lot.kind!=='residential'||!getDistrict(catalog,lot.districtId)?.available)
+    return fail('unavailable-residence');
+   const home=Object.freeze({...h});
+   byDwelling.set(h.dwellingId,home);households.set(h.householdId,home);lotIds.add(h.lotId);
+  }
+  const controlled=households.get(control.householdId);
+  if(!controlled||directory.activeDwellingId!==controlled.dwellingId)return fail('foreign-control');
+  const byPerson=new Map();
+  for(const l of locations){
+   if(!record(l)||!id(l.personId)||byPerson.has(l.personId))return fail('invalid-location');
+   let position;
+   if(['unknown','work'].includes(l.kind)&&exact(l,['personId','kind']))position={kind:l.kind};
+   else if(l.kind==='lot'&&exact(l,['personId','kind','lotId'])){
+    const lot=getLot(catalog,l.lotId);
+    if(!lot?.available||!getDistrict(catalog,lot.districtId)?.available)return fail('invalid-location');
+    position={kind:l.kind,lotId:l.lotId};
+   }else if(l.kind==='street'&&exact(l,['personId','kind','districtId'])){
+    if(!getDistrict(catalog,l.districtId)?.available)return fail('invalid-location');
+    position={kind:l.kind,districtId:l.districtId};
+   }else if(l.kind==='transit'&&exact(l,['personId','kind','portalId'])){
+    const portal=getPortal(catalog,l.portalId),lot=portal?.lotId?getLot(catalog,portal.lotId):null;
+    if(!portal||!getDistrict(catalog,portal.districtId??lot?.districtId)?.available||
+      (portal.lotId&&!lot?.available))return fail('invalid-location');
+    position={kind:l.kind,portalId:l.portalId};
+   }else return fail('invalid-location');
+   byPerson.set(l.personId,Object.freeze(position));
+  }
+  const people=[],seen=new Set();let selected=false;
+  for(const p of directory.list()){
+   if(seen.has(p.id))return fail('duplicate-person');
+   seen.add(p.id);
+   const housed=p.status==='resident'||p.status==='neighbor';
+   const home=housed?byDwelling.get(p.dwellingId):null;
+   if(housed&&!home||!housed&&(p.dwellingId!==null||!['unassigned','unhoused','deleted'].includes(p.status)))
+    return fail('unmapped-residence');
+   const location=byPerson.get(p.id)??null;
+   if(housed!==Boolean(location))return fail('missing-or-inactive-location');
+   const controlMember=Boolean(home&&home.householdId===control.householdId);
+   if(controlMember!==(p.status==='resident'))return fail('foreign-control');
+   if(home){
+    const count=(counts.get(home.dwellingId)??0)+1;
+    if(count>4)return fail('dwelling-capacity');
+    counts.set(home.dwellingId,count);
+   }
+   if(controlMember&&p.id===control.selectedId)selected=true;
+   people.push(Object.freeze({id:p.id,displayName:p.displayName,status:p.status,source:p.source,
+    familyId:p.familyId,dwellingId:p.dwellingId,householdId:home?.householdId??null,
+    homeLotId:home?.lotId??null,controlled:controlMember,location}));
+  }
+  if([...byPerson.keys()].some(who=>!seen.has(who)))return fail('unknown-location-person');
+  if(!selected)return fail('foreign-control');
+  return Object.freeze({ok:true,people:Object.freeze(people)});
+ }catch{return fail('invalid-population-context');}
+}
 
 /** One observation per explicit request. No retained root, actor, world,
  * catalog or directory references; no callbacks or methods in the result.
@@ -46,15 +118,19 @@ export function readLocalOwners(context){
   }
   if(!local.includes(root.selectedSim)||!local.includes(hudId)||
     (queueActorId!==null&&!local.includes(queueActorId)))return fail('foreign-view');
-  const people=[];
+  // This native session has one admitted home only; never manufacture a
+  // second household or infer a physical location from residence.
   for(const p of directory.list()){
    const active=p.status==='resident';
    if(active!==refs.has(p.id))return fail('local-membership');
    if(!active&&!['unassigned','unhoused','deleted'].includes(p.status))return fail('unsupported-remote-residence');
-   people.push(Object.freeze({id:p.id,displayName:p.displayName,status:p.status,source:p.source,
-    familyId:p.familyId,dwellingId:p.dwellingId,mappedHouseholdId:active?m.householdId:null,
-    lotId:active?m.lotId:null,localSimulation:active,presence:active?'unknown':null}));
   }
+  const indexed=indexCityPopulationOwners(catalog,directory,[{dwellingId:m.dwellingId,householdId:m.householdId,lotId:m.lotId}],
+   local.map(personId=>({personId,kind:'unknown'})),{householdId:m.householdId,selectedId:root.selectedSim});
+  if(!indexed.ok)return indexed;
+  const people=indexed.people.map(p=>Object.freeze({id:p.id,displayName:p.displayName,status:p.status,source:p.source,
+   familyId:p.familyId,dwellingId:p.dwellingId,mappedHouseholdId:p.householdId,
+   lotId:p.homeLotId,localSimulation:refs.has(p.id),presence:p.location?.kind??null}));
   const view=Object.freeze({mode:integrated?'integrated-native':'legacy-v1',
    mapping:Object.freeze({sourceSchema:1,cityId:catalog.cityId,catalogRevision:catalog.revision,
     householdId:m.householdId,dwellingId:m.dwellingId,lotId:m.lotId}),

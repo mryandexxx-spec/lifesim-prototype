@@ -8,12 +8,12 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.
 import {createProfile} from '../src/trait-catalog.js';
 import {proposeCharacterCreation,normalizeLibrarySchema} from '../src/character-library.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
-import {createPopulationDirectory} from '../src/population-directory.js';
+import {createPopulationDirectory,indexPopulationIdentities} from '../src/population-directory.js';
 import {savedResidentActor,isIndependentIntegratedHousehold,snapshotIndependentHousehold,detachLoadedV1Household} from '../src/resident-registry.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {createCityCatalog} from '../src/city/catalog.js';
-import {readLocalOwners} from '../src/city/owner-read.js';
+import {readLocalOwners,indexCityPopulationOwners} from '../src/city/owner-read.js';
 const copy=x=>JSON.parse(JSON.stringify(x)),bytes=x=>JSON.stringify(x);
 const ok=r=>{assert.equal(r?.ok,true,r?.reason??'expected ok');return r;};
 const input=readFileSync(new URL('./fixtures/world-02-b0.json',import.meta.url));
@@ -160,4 +160,49 @@ test('owner read module imports directly in a fresh native module graph',()=>{
   'const m=await import('+JSON.stringify(url.href)+');if(typeof m.readLocalOwners!=="function")throw Error("missing adapter");const r=m.readLocalOwners(null);if(r.ok||r.reason!=="invalid-context")throw Error("invalid context");'],
   {cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:15000});
  assert.ifError(child.error);assert.equal(child.status,0,child.stderr);
+});
+
+test('POPULATION explicit household, residence, location and control remain independent across three districts',()=>{
+ const rows=[
+  ['alpha','kin_a','dwelling_east',true,'world'],
+  ['beta','kin_b','dwelling_east',true,'world'],
+  ['gamma','kin_a','dwelling_west',true,'world'],
+  ['delta','kin_c','dwelling_west',true,'world'],
+  ['epsilon','kin_a','dwelling_third',true,'world'],
+  ['waiting','kin_a',null,false,'library'],
+  ['former','kin_a',null,true,'library']
+ ].map(([id,familyId,dwellingId,hasLived,source])=>({id,firstName:id,lastName:'',familyId,dwellingId,hasLived,source,origin:'world'}));
+ const homes=[
+  {householdId:'h-west',dwellingId:'dwelling_west',lotId:'lot-z'},
+  {householdId:'h-east',dwellingId:'dwelling_east',lotId:'lot-a'},
+  {householdId:'h-third',dwellingId:'dwelling_third',lotId:'lot-third'}];
+ const locations=[
+  {personId:'alpha',kind:'work'},
+  {personId:'beta',kind:'lot',lotId:'lot-z'},
+  {personId:'gamma',kind:'street',districtId:'d-a'},
+  {personId:'delta',kind:'transit',portalId:'p-third'},
+  {personId:'epsilon',kind:'unknown'}];
+ const dir=indexPopulationIdentities(rows,{activeDwellingId:'dwelling_east',referenceIds:['historical']});
+ const control={householdId:'h-east',selectedId:'alpha'};
+ const before=bytes([rows,homes,locations,control]);
+ const result=ok(indexCityPopulationOwners(catalog,dir,homes,locations,control));frozen(result);
+ const lookup=id=>result.people.find(p=>p.id===id);
+ assert.equal(lookup('alpha').controlled,true);assert.equal(lookup('alpha').location.kind,'work');
+ assert.equal(lookup('beta').homeLotId,'lot-a');assert.equal(lookup('beta').location.lotId,'lot-z');
+ assert.equal(lookup('gamma').familyId,lookup('alpha').familyId);assert.notEqual(lookup('gamma').householdId,lookup('alpha').householdId);
+ assert.equal(lookup('gamma').controlled,false);assert.equal(lookup('delta').location.portalId,'p-third');
+ assert.equal(lookup('epsilon').homeLotId,'lot-third');
+ for(const id of ['waiting','former']){const p=lookup(id);assert.equal(p.householdId,null);assert.equal(p.homeLotId,null);assert.equal(p.location,null);assert.equal(p.controlled,false);}
+ assert.equal(lookup('historical'),undefined);assert.equal(bytes([rows,homes,locations,control]),before);
+ const remapped=indexPopulationIdentities([...rows].reverse(),{activeDwellingId:'dwelling_third'});
+ const switched=ok(indexCityPopulationOwners(catalog,remapped,[...homes].reverse(),[...locations].reverse(),{householdId:'h-third',selectedId:'epsilon'}));
+ assert.deepEqual(switched.people.filter(p=>p.controlled).map(p=>p.id),['epsilon']);
+ const run=(h,l,c=control)=>indexCityPopulationOwners(catalog,dir,h,l,c);
+ assert.equal(run(homes.slice(0,2),locations).reason,'unmapped-residence');
+ assert.equal(run([...homes,{...homes[0],dwellingId:'duplicate'}],locations).reason,'duplicate-or-invalid-home');
+ assert.equal(run(homes,[...locations,{personId:'waiting',kind:'work'}]).reason,'missing-or-inactive-location');
+ assert.equal(run(homes,locations.slice(1)).reason,'missing-or-inactive-location');
+ assert.equal(run(homes,[...locations,{personId:'historical',kind:'work'}]).reason,'unknown-location-person');
+ assert.equal(run(homes,locations,{householdId:'h-east',selectedId:'gamma'}).reason,'foreign-control');
+ assert.equal(run(homes,locations.map(x=>x.personId==='beta'?{...x,lotId:'missing'}:x)).reason,'invalid-location');
 });
