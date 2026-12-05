@@ -59,3 +59,5 @@ def install(stage,archive=None):
    import re
    s=re.sub(r'([\'\"]\./'+re.escape(n)+r')(\?[^\'\"]*)?([\'\"])',lambda m:m[1]+(m[2]+'&' if m[2] else '?')+'footwear=1'+m[3],s)
   p.write_text(s)
+
+ html=stage/'editor.html';s=html.read_text();s=patch(s,'editor-browser_lab.mjs?mob=2e-r13-skin1-face1','editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1');html.write_text(s)
