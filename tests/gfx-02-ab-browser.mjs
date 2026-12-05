@@ -238,7 +238,15 @@ try{
     if(mode==='qa'&&phase==='day'){
       assert.equal(sun.shadowResolution,1024);assert.equal(sun.numCascades,1);assert.equal(sun.shadowDistance,32);
       assert.ok(indoor.inventory.materialInventory.shadowCasters>0,'actual shadow-casting mesh instances');
-      assert.ok(await page.evaluate(()=>__LifeSimWorldLighting().shadowEnabled));
+      const lighting=await page.evaluate(()=>__LifeSimWorldLighting());
+      assert.ok(lighting.shadowEnabled);
+      assert.equal(lighting.budget?.limit,24,'mobile world caster budget');
+      assert.ok(lighting.budget.selected>0&&lighting.budget.selected<=24,JSON.stringify(lighting));
+      indoor.lighting=lighting;
+      assert.ok(indoor.inventory.materialInventory.shadowCasters<=24,'active caster mesh count is bounded');
+      const old=report.measurements.find(r=>r.label==='legacy-day-home');
+      const extra=indoor.windows[0].appStats.drawCallCount.p50-old.windows[0].appStats.drawCallCount.p50;
+      assert.ok(extra<=28,'shadow submission overhead exceeds 24-mesh budget + small tolerance: '+extra);
     }
     const compare=report.measurements.find(r=>r.label==='legacy-'+phase+'-home');
     if(mode==='qa'){
