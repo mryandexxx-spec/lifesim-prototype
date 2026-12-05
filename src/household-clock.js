@@ -1,10 +1,12 @@
 /** Native shared household time phases. Actor execution is deliberately not
  * here: stock, deliveries, plant time and bill receipts belong to the home,
  * not to an arbitrary resident or an actor's number of simulation ticks. */
-import {replenishKitchen} from './kitchen.js';
+import {replenishKitchen,restoreKitchen} from './kitchen.js';
 import {settleReadyMealDeliveries} from './ready-food.js';
 import {settlePantryDeliveries} from './kitchen-market.js';
-import {settleHomeDeliveries} from './marketplace-home.js';
+import {settleHomeDeliveries,restoreHomeMarket} from './marketplace-home.js';
+import {requireNativeEffectOwner} from './city/native-effect-owner.js';
+import {hasOwnedRows} from './city/effect-address.js';
 import {advanceGardens} from './gardening.js';
 import {progressHouseholdBills} from './household-bills.js';
 import {progressWorkNeeds} from './career-work-needs.js';
@@ -40,14 +42,23 @@ export function settleHouseholdSportsTime(root,before,minutes,watching,ids=null)
  }
 }
 
+/** Reject new ownership errors before career, stock or clock can change. */
+export function prepareHouseholdEffectStep(root,ownerToken){
+ if(requireNativeEffectOwner(root,ownerToken)===undefined)return;
+ if(hasOwnedRows(root.kitchen?.deliveries)||hasOwnedRows(root.kitchen?.pantryDeliveries))
+  restoreKitchen(root.kitchen);
+ if(hasOwnedRows(root.homeMarket?.orders))restoreHomeMarket(root.homeMarket);
+}
+
 export function beginHouseholdStockTime(root){
  replenishKitchen(root.kitchen,root.minutes);
 }
-export function settleHouseholdStockTime(root){
+export function settleHouseholdStockTime(root,ownerToken=undefined){
+ prepareHouseholdEffectStep(root,ownerToken);
  replenishKitchen(root.kitchen,root.minutes);
- settleReadyMealDeliveries(root);
- settlePantryDeliveries(root);
- settleHomeDeliveries(root);
+ settleReadyMealDeliveries(root,ownerToken);
+ settlePantryDeliveries(root,ownerToken);
+ settleHomeDeliveries(root,ownerToken);
 }
 export function settleHouseholdGardenTime(root){
  advanceGardens(root.world.outdoors,root.minutes);

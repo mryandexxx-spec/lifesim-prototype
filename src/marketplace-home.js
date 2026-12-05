@@ -1,3 +1,4 @@
+import {ownedDeliveryTargets,requireNativeEffectOwner} from './city/native-effect-owner.js';
 /** STAVKA-R2: canonical furniture marketplace; paid orders reach the existing
  * furniture warehouse, NEVER spawn in-room. Independent of PlayCanvas and DOM.
  * Root-v1 optional field; wallet/shop/furniture state stay in their old schemas.
@@ -6,6 +7,7 @@ import {marketListing,SHOP_SCHEMA,SHOP_MAX_CREDITS} from './furniture-shop.js';
 import {validFurnitureInstanceId} from './furniture-catalog.js';
 import {recordFinanceChange} from './finance-ledger.js';
 import {DELIVERY_GAME_MINUTES} from './ready-food.js';
+import {hasOwnedRows,readOwnedEffect} from './city/effect-address.js';
 
 export const HOME_MARKET_SCHEMA=1;
 export const HOME_MARKET_ORDER_LIMIT=24;
@@ -15,10 +17,17 @@ const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const listing=id=>typeof id==='string'?homeMarketListing().find(x=>x.itemId===id):null;
 export function restoreHomeMarket(raw){
   const restored=newHomeMarket();
+  const owned=hasOwnedRows(raw?.orders);
+  if(owned&&(!raw||typeof raw!=='object'||Array.isArray(raw)))
+    throw new Error('invalid-owned-effect');
   if(raw?.schema!==HOME_MARKET_SCHEMA||!Array.isArray(raw.orders)||
-     raw.orders.length>HOME_MARKET_ORDER_LIMIT)return restored;
+     raw.orders.length>HOME_MARKET_ORDER_LIMIT){
+    if(owned)throw new Error('invalid-owned-effect');
+    return restored;
+  }
   const seen=new Set(),instanceIds=new Set();
   for(const row of raw.orders){
+    const ownedEffect=readOwnedEffect(row,'delivery.home');
     const offer=listing(row?.itemId);
     if(!offer||typeof row.id!=='string'||!/^home-order-[1-9][0-9]*$/.test(row.id)||
        !validFurnitureInstanceId(row.instanceId)||
@@ -26,11 +35,15 @@ export function restoreHomeMarket(raw){
        seen.has(row.id)||instanceIds.has(row.instanceId)||
        !integer(row.price)||row.price>1_000_000||
        !integer(row.orderedAt)||!integer(row.dueAt)||
-       row.dueAt<row.orderedAt||row.dueAt>2_000_000_000)continue;
+       row.dueAt<row.orderedAt||row.dueAt>2_000_000_000){
+      if(owned)throw new Error('invalid-owned-effect');
+      continue;
+    }
     seen.add(row.id);instanceIds.add(row.instanceId);
     restored.orders.push({id:row.id,itemId:row.itemId,
       instanceId:row.instanceId,price:row.price,
-      orderedAt:row.orderedAt,dueAt:row.dueAt});
+      orderedAt:row.orderedAt,dueAt:row.dueAt,
+      ...(ownedEffect?{ownedEffect}:{})});
   }
   return restored;
 }
@@ -86,12 +99,15 @@ export function proposeHomeDelivery(root,itemId,actorId=null){
 /** Arrival only creates existing canonical warehouse inventory after paid time.
  * Storage shortages defer paid orders; one-way dequeuing makes retries safe.
  */
-export function settleHomeDeliveries(root){
+export function settleHomeDeliveries(root,ownerToken=undefined){
+  requireNativeEffectOwner(root,ownerToken);
   const market=root?.homeMarket,world=root?.world?.furniture;
   if(!Array.isArray(market?.orders)||!Array.isArray(world?.instances)||
      !Number.isFinite(root?.minutes))return [];
+  const targets=ownedDeliveryTargets(root,market.orders,'delivery.home',ownerToken);
   const ready=[],waiting=[],instances=[...world.instances];
   for(const order of market.orders){
+    if(!targets.has(order)){waiting.push(order);continue;}
     const offer=listing(order.itemId);
     if(!offer||!integer(order.dueAt)||order.dueAt>root.minutes||
        instances.length>=128||

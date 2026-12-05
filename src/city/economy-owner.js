@@ -6,12 +6,15 @@ import {proposeKitchenRestock,proposePantryDelivery} from '../kitchen-market.js'
 import {proposeReadyMealPurchase} from '../ready-food.js';
 import {proposeHomeDelivery} from '../marketplace-home.js';
 import {payHouseholdBill} from '../household-bills.js';
+import {requireNativeEffectOwner} from './native-effect-owner.js';
+import {createOwnedEffect} from './effect-address.js';
 
 const intents=new WeakMap(),fail=reason=>({ok:false,reason});
 const fields=Object.freeze({
  restock:['kitchen'],pantry:['kitchen'],ready:['kitchen'],home:['homeMarket'],bill:['householdBills']
 });
-export function captureEconomyIntent(root,actorId,mapping,raw){
+export function captureEconomyIntent(root,actorId,mapping,raw,ownerToken=undefined){
+ try{if(ownerToken!==undefined)requireNativeEffectOwner(root,ownerToken,mapping);}catch{return null;}
  const actor=activeResidentActor(root,actorId),type=raw?.type;
  if(!actor||!mapping||currentResidenceId(root)!==mapping.dwellingId||
     !mapping.householdId||!mapping.lotId||!root.world||!Object.hasOwn(fields,type))return null;
@@ -21,17 +24,41 @@ export function captureEconomyIntent(root,actorId,mapping,raw){
  if(type==='ready'&&!['phone','fridge'].includes(raw.channel))return null;
  const keys=['shop','financialHistory',...fields[type]],cmd=Object.freeze({type,itemId:raw.itemId,channel:raw.channel,cycle:raw.cycle,anchor:raw.anchor});
  const token=Object.freeze({});
- intents.set(token,{root,actorId,actor,mapping,dwellingId:mapping.dwellingId,householdId:mapping.householdId,
+ intents.set(token,{root,actorId,actor,mapping,ownerToken,dwellingId:mapping.dwellingId,householdId:mapping.householdId,
    lotId:mapping.lotId,world:root.world,keys,cmd,refs:keys.map(k=>root[k]),bytes:JSON.stringify(keys.map(k=>root[k]))});
  return token;
 }
 function currentIntent(token,root,mapping){
  const s=intents.get(token);
+ try{if(s?.ownerToken!==undefined)requireNativeEffectOwner(root,s.ownerToken,mapping);}catch{return null;}
  if(!s||s.root!==root||s.mapping!==mapping||s.world!==root.world||
     s.actor!==activeResidentActor(root,s.actorId)||s.dwellingId!==currentResidenceId(root)||
     s.dwellingId!==mapping.dwellingId||s.householdId!==mapping.householdId||s.lotId!==mapping.lotId||
     s.keys.some((k,i)=>root[k]!==s.refs[i])||JSON.stringify(s.keys.map(k=>root[k]))!==s.bytes)return null;
  return s;
+}
+function scopeProjection(tx,s){
+ const owner=requireNativeEffectOwner(s.root,s.ownerToken,s.mapping);
+ let result={...tx};
+ if(tx.entry){
+  const entry={...tx.entry,ownedEffect:createOwnedEffect(owner,'finance',tx.entry.id)};
+  if(tx.financialHistory.entries.filter(e=>e.id===entry.id).length!==1)throw new Error('invalid-economy-projection');
+  result.entry=entry;
+  result.financialHistory={...tx.financialHistory,entries:tx.financialHistory.entries.map(e=>e.id===entry.id?entry:e)};
+ }
+ const {type,channel}=s.cmd;
+ if(type==='home'||type==='pantry'||type==='ready'&&channel==='phone'){
+  const domain=type==='home'?'delivery.home':type==='pantry'?'delivery.pantry':'delivery.ready';
+  const id=type==='ready'?tx.orderId:tx.order.id;
+  const container=type==='home'?'homeMarket':'kitchen';
+  const field=type==='home'?'orders':type==='pantry'?'pantryDeliveries':'deliveries';
+  const rows=tx[container][field];
+  if(rows.filter(row=>row.id===id).length!==1)throw new Error('invalid-economy-projection');
+  const order={...rows.find(row=>row.id===id),ownedEffect:createOwnedEffect(owner,domain,id)};
+  result[container]={...tx[container],[field]:rows.map(row=>row.id===id?order:row)};
+  if(type!=='ready')result.order=order;
+ }
+ return result;
 }
 export function projectEconomyIntent(token,root,mapping){
  const s=currentIntent(token,root,mapping);
@@ -50,6 +77,9 @@ export function projectEconomyIntent(token,root,mapping){
    break;
  }
  if(!tx?.ok)return tx??fail('invalid-economy-intent');
+ if(s.ownerToken!==undefined){
+  try{tx=scopeProjection(tx,s);}catch{return fail('invalid-economy-projection');}
+ }
  const changes=Object.fromEntries(s.keys.map(k=>[k,tx[k]]));
  if(s.keys.some(k=>!changes[k]))return fail('invalid-economy-projection');
  return {ok:true,tx,changes};

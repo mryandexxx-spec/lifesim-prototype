@@ -1,3 +1,4 @@
+import {ownedDeliveryTargets,requireNativeEffectOwner} from './city/native-effect-owner.js';
 /** FOOD-R1: immutable meal purchase projection, single wallet/ledger, delayed receipt.
  * No DOM, no rendering, no second balance. Persist kitchen/shop/history atomically.
  */
@@ -68,14 +69,17 @@ export function proposeReadyMealPurchase(root,recipeId,channel,actorId=null){
 /** Called once per actual simulation tick, after time advances. Idempotent on replay.
  * Keep pending if the fridge is temporarily unavailable; never lose paid food.
  */
-export function settleReadyMealDeliveries(root){
+export function settleReadyMealDeliveries(root,ownerToken=undefined){
+  requireNativeEffectOwner(root,ownerToken);
   const kitchen=root?.kitchen;
   if(!Array.isArray(kitchen?.deliveries)||!Array.isArray(kitchen?.prepared)||
      !Number.isFinite(root?.minutes)||
      !furnitureActionApproach(root.world,'fridge'))return [];
+  const targets=ownedDeliveryTargets(root,kitchen.deliveries,'delivery.ready',ownerToken);
   const delivered=[],remaining=[];
   let stored=portions(kitchen);
   for(const order of kitchen.deliveries){
+    if(!targets.has(order)){remaining.push(order);continue;}
     if(!readyMeal(order?.recipeId)||!safe(order.dueAt)){
       remaining.push(order);continue;
     }
