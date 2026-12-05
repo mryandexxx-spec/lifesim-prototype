@@ -6,7 +6,10 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,copyFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-const base='80f240500ddb862eedc81993d91885f04a581c28',path='tests/world-02-b2-phases.test.js';
+// R5 proved parity against 80f240500ddb862eedc81993d91885f04a581c28 (CI 47561647831).
+// Wardrobe changes alter the fixture input schema: isolate B2 against the
+// exact current main, retaining the original R5 evidence in its frozen run.
+const base='ee519be91b0d5bb0f27b42cab28e7129b6dba359',path='tests/world-02-b2-phases.test.js';
 const temp=mkdtempSync(join(tmpdir(),'world-b2-exact-'));
 const run=cwd=>{
  const raw=execFileSync(process.execPath,['--test',path],{cwd,encoding:'utf8',maxBuffer:16*1024*1024,timeout:120000});

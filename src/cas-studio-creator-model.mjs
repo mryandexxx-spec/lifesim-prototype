@@ -1,5 +1,5 @@
 /** Canonical creation draft adapter; no storage or renderer ownership. */
-import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES} from './appearance-recipe.mjs';
+import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES,WARDROBE_SOURCES,WARDROBE_MIXES} from './appearance-recipe.mjs';
 import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS,CAS_RUNTIME_FOOTWEAR} from './cas-runtime-catalog.mjs';
 import {createProfile,PREFERENCE_CATALOG} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
@@ -24,7 +24,12 @@ export function editStudioRecipe(raw,field,value){
   if(!['male','female'].includes(value))throw Error('Недопустимый пол');
   return value===sex?r:initialRecipe(value);
  }
- if(field==='outfit'){r.base.outfitId=value}
+ if(field==='outfit'){r.base.outfitId=value;delete slots.upper;delete slots.lower}
+ else if(field==='upper'||field==='lower'){
+  const sources=WARDROBE_SOURCES[sex];
+  if(value==='none'){delete slots.upper;delete slots.lower;}
+  else{if(!sources.includes(value))throw Error('Предмет одежды недоступен');const other=field==='upper'?'lower':'upper';slots[field]={model:value,color:'original'};if(!slots[other])slots[other]={model:sources.includes(r.base.outfitId)?r.base.outfitId:value,color:'original'};r.base.outfitId=slots.lower.model;}
+ }
  else if(/^axis[012]$/.test(field)){r.base.axes[Number(field.at(-1))]=Number(value)}
  else if(/^axis[345]$/.test(field)){const a=faceAxes(r.base);a[Number(field.at(-1))-3]=Number(value);r.base=withFaceAxes(r.base,a)}
  else if(field==='hair-model'){
@@ -51,9 +56,13 @@ export function studioAppearanceFields(recipe){
  const choices=(ids,slot)=>ids.map(id=>[id,slot==='iris'&&id==='brown'?'Карий':labels[id]??id]);
  const colors=slot=>listModels(slot,sex,{mode:'lab'}).find(v=>v.model===slots[slot]?.model)?.colors??[];
  const select=(id,label,values,value,slot)=>({id,label,options:choices(values,slot),value});
+ const garments=WARDROBE_SOURCES[sex],compatible=(u,l)=>u===l||Object.hasOwn(WARDROBE_MIXES,u+'__'+l);
+ // Retain the selected partner; do not silently substitute another garment.
+ const partner=field=>slots[field]?.model??(garments.includes(base.outfitId)?base.outfitId:null);
+ const upperChoices=garments.filter(u=>!partner('lower')||compatible(u,partner('lower'))),lowerChoices=garments.filter(l=>!partner('upper')||compatible(partner('upper'),l));
  return [
   {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value}))]},
-  {id:'clothing',label:'Одежда',fields:[select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId),{id:'footwear',label:'Обувь',options:[['none','Босиком'],...choices(CAS_RUNTIME_FOOTWEAR[sex])],value:slots.footwear?.model??'none'}]},
+  {id:'clothing',label:'Одежда',fields:[select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],slots.upper?null:base.outfitId),{id:'upper',label:'Верх',value:slots.upper?.model??'none',options:[['none','Из комплекта'],...upperChoices.map(id=>[id,id==='female_sportsuit01'?'Спортивный топ':id==='female_casualsuit02'?'Повседневный топ':'Свитер'])]},{id:'lower',label:'Низ',value:slots.lower?.model??'none',options:[['none','Из комплекта'],...lowerChoices.map(id=>[id,id==='female_sportsuit01'?'Спортивные брюки':id==='female_casualsuit02'?'Шорты':'Джинсы'])]},{id:'footwear',label:'Обувь',options:[['none','Босиком'],...choices(CAS_RUNTIME_FOOTWEAR[sex])],value:slots.footwear?.model??'none'}]},
   {id:'hair',label:'Волосы',fields:[select('hair-model','Причёска',CAS_RUNTIME_HAIR[sex],slots.hair?.model),select('hair','Цвет волос',colors('hair'),slots.hair?.color),select('brows','Цвет бровей',colors('brows'),slots.brows?.color)]},
   {id:'face',label:'Лицо',fields:[...faceAxes(base).map((value,i)=>({id:'axis'+(i+3),label:['Челюсть','Щёки','Нос'][i],range:true,value,min:FACE_RANGES[i][0],max:FACE_RANGES[i][1]})),select('skin','Тон кожи',colors('skin'),slots.skin?.color),select('iris','Цвет глаз',colors('iris'),slots.iris?.color,'iris')]},
   {id:'accessories',label:'Детали',fields:[select('headwear','Головной убор',['none',...listModels('headwear',sex,{mode:'lab'})[0].colors],slots.headwear?.color??'none'),...(male?[
