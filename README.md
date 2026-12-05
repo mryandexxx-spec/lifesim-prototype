@@ -34,6 +34,8 @@ python3 -m http.server 8765
 
 Актуальное состояние игры определяется успешным GitHub Pages Deploy на точный коммит main, а не наличием кода в feature-ветке. Автоматизированные проверки и физическая приёмка на iPhone — разные этапы.
 
+При squash-слиянии релизного PR используйте чистое сообщение итогового коммита: служебные маркеры пропуска CI из промежуточных коммитов не должны попадать в main. После слияния обязательно подтвердите запуск и завершение Pages.
+
 [GitHub Actions](https://github.com/mryandexxx-spec/lifesim-prototype/actions) · [История коммитов](https://github.com/mryandexxx-spec/lifesim-prototype/commits/main/)
 
 ## История обновлений
