@@ -4,6 +4,7 @@
  * No live callers until the separate adoption/revocation gate is qualified.
  */
 import {createPopulationDirectory} from '../population-directory.js';
+import {validPersonId} from '../social-graph.js';
 import {currentResidenceId,isIndependentIntegratedHousehold,savedResidentActor} from '../resident-registry.js';
 import {residentIdsForSimulation} from '../resident-activity-runtime.js';
 import {resolveLegacyLot,getDistrict,getLot,getPortal} from './catalog.js';
@@ -23,7 +24,7 @@ const same=(a,b)=>a.length===b.length&&new Set(a).size===a.length&&a.every(x=>b.
 export function indexCityPopulationOwners(catalog,directory,homes,locations,control){
  try{
   if(!Array.isArray(homes)||!Array.isArray(locations)||
-    !exact(control,['householdId','selectedId'])||!id(control.householdId)||!id(control.selectedId))
+    !exact(control,['householdId','selectedId'])||!id(control.householdId)||!validPersonId(control.selectedId))
    return fail('invalid-population-context');
   const byDwelling=new Map(),households=new Map(),lotIds=new Set(),counts=new Map();
   for(const h of homes){
@@ -40,7 +41,7 @@ export function indexCityPopulationOwners(catalog,directory,homes,locations,cont
   if(!controlled||directory.activeDwellingId!==controlled.dwellingId)return fail('foreign-control');
   const byPerson=new Map();
   for(const l of locations){
-   if(!record(l)||!id(l.personId)||byPerson.has(l.personId))return fail('invalid-location');
+   if(!record(l)||!validPersonId(l.personId)||byPerson.has(l.personId))return fail('invalid-location');
    let position;
    if(['unknown','work'].includes(l.kind)&&exact(l,['personId','kind']))position={kind:l.kind};
    else if(l.kind==='lot'&&exact(l,['personId','kind','lotId'])){
@@ -60,7 +61,7 @@ export function indexCityPopulationOwners(catalog,directory,homes,locations,cont
   }
   const people=[],seen=new Set();let selected=false;
   for(const p of directory.list()){
-   if(seen.has(p.id))return fail('duplicate-person');
+   if(!validPersonId(p.id)||seen.has(p.id))return fail('duplicate-person');
    seen.add(p.id);
    const housed=p.status==='resident'||p.status==='neighbor';
    const home=housed?byDwelling.get(p.dwellingId):null;
@@ -146,7 +147,7 @@ export function readLocalOwners(context){
  */
 export function qualifyNativePopulationIntent(root,topology,command){
  try{
-  if(!topology?.ok||!record(command)||!['admit','move-out','readmit'].includes(command.type)||!id(command.id))
+  if(!topology?.ok||!record(command)||!['admit','move-out','readmit'].includes(command.type)||!validPersonId(command.id))
    return fail('invalid-residence-command');
   const {catalog,mapping}=topology;
   const local=residentIdsForSimulation(root);
