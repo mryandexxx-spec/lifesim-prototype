@@ -50,7 +50,8 @@ export function studioAppearanceFields(recipe){
  const colors=slot=>listModels(slot,sex,{mode:'lab'}).find(v=>v.model===slots[slot]?.model)?.colors??[];
  const select=(id,label,values,value,slot)=>({id,label,options:choices(values,slot),value});
  return [
-  {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value})),select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId)]},
+  {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value}))]},
+  {id:'clothing',label:'Одежда',fields:[select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId)]},
   {id:'hair',label:'Волосы',fields:[select('hair-model','Причёска',CAS_RUNTIME_HAIR[sex],slots.hair?.model),select('hair','Цвет волос',colors('hair'),slots.hair?.color),select('brows','Цвет бровей',colors('brows'),slots.brows?.color)]},
   {id:'face',label:'Лицо',fields:[...faceAxes(base).map((value,i)=>({id:'axis'+(i+3),label:['Челюсть','Щёки','Нос'][i],range:true,value,min:FACE_RANGES[i][0],max:FACE_RANGES[i][1]})),select('skin','Тон кожи',colors('skin'),slots.skin?.color),select('iris','Цвет глаз',colors('iris'),slots.iris?.color,'iris')]},
   {id:'accessories',label:'Детали',fields:[select('headwear','Головной убор',['none',...listModels('headwear',sex,{mode:'lab'})[0].colors],slots.headwear?.color??'none'),...(male?[

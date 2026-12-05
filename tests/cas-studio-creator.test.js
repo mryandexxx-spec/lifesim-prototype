@@ -108,3 +108,5 @@ test('face v1 is optional, strictly bounded, detached and preserves exact histor
   for(const [f,v] of [['axis3',.5],['axis4',0],['axis5',0]])r=editStudioRecipe(r,f,v);assert.deepEqual(r,old);
  }
 });
+
+test('wardrobe is a separate category and no camera shortcuts remain on the creation stage',()=>{for(const sex of ['female','male']){const cats=studioAppearanceFields(initialRecipe(sex));assert.deepEqual(cats.find(c=>c.id==='clothing').fields.map(f=>f.id),['outfit']);assert.ok(!cats.filter(c=>c.id!=='clothing').flatMap(c=>c.fields).some(f=>f.id==='outfit'));}const ui=readFileSync(new URL('../src/cas-studio-creator-ui.mjs',import.meta.url),'utf8');assert.ok(ui.includes("[4,'Одежда']"));for(const id of ['studio-creator-front','studio-creator-backview','studio-creator-face','stage.append(viewbar)'])assert.ok(!ui.includes(id));});
