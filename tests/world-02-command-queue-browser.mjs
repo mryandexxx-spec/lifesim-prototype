@@ -145,7 +145,31 @@ try{
    await tap(p,'#pause-btn');await p.locator(retry).first().waitFor({state:'visible',timeout:20000});await tap(p,'#pause-btn');
    const parked=await root(p),parkedBytes=await bytes(p);assert.equal(parked.paused,true);
    assert.equal(parked.actionQueues.blockedByResident.mira[0].seq,task.seq);assert.equal(await staleClick(p),0);assert.deepEqual(await root(p),parked);assert.deepEqual(await bytes(p),parkedBytes);
-   await retain(p,retry);await arm(p,retry,mode==='v1'?key:bound,'none');await tap(p,retry);assert.equal(await finish(p),1);
+   await retain(p,retry);
+   // Periodic saves may occur between the trusted click and automation's
+   // next evaluation. Attribute writes and verify the actual queue payload.
+   await p.evaluate(({selector,target})=>{
+    const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);
+     const set=Storage.prototype.setItem,rows=[];
+     Storage.prototype.setItem=function(k,v){
+      if(k===target)rows.push({stack:String(new Error().stack),value:String(v)});
+      return set.call(this,k,v);
+     };
+     window.__queueWriteTrace=()=>{Storage.prototype.setItem=set;delete window.__queueWriteTrace;return rows;};
+    };document.addEventListener('click',listener,true);
+   },{selector:retry,target:mode==='v1'?key:bound});
+   await tap(p,retry);
+   const writes=await p.evaluate(()=>window.__queueWriteTrace());
+   const commandWrites=writes.filter(w=>/executeOwnerQueueEdit@|executeOwnerQueueEdit\s*\(/.test(w.stack));
+   const autosaves=writes.filter(w=>!commandWrites.includes(w));
+   assert.equal(commandWrites.length,1,JSON.stringify(writes.map(w=>w.stack)));
+   const expectedQueues=edited(parked.actionQueues,'retry-blocked',task.seq,parked.minutes);
+   for(const w of writes){
+    if(!commandWrites.includes(w))assert.match(w.stack,/(?:^|\n)save@|\bat save\s*\(/,'unexpected extra writer: '+w.stack);
+    const values=mode==='v1'?[w.value,null]:[parkedBytes[0],w.value];
+    assert.deepEqual(durable(mode,values),expectedQueues,'every captured write preserves exactly one retry');
+   }
+   console.log('WORLD_QUEUE_RETRY_WRITE_TRACE',JSON.stringify({mode,commandWrites:commandWrites.length,autosaves:autosaves.length}));
    const retried=await root(p),retriedBytes=await bytes(p);assert.equal(retried.actionQueues.byResident.mira[0].seq,parked.actionQueues.nextSeq);assert.notEqual(retried.actionQueues.byResident.mira[0].seq,task.seq);
    assert.deepEqual(retried.actionQueues.byResident.alex,parked.actionQueues.byResident.alex);assert.deepEqual(durable(mode,retriedBytes),retried.actionQueues);
    assert.equal(await staleClick(p),0);assert.deepEqual(await root(p),retried);assert.deepEqual(await bytes(p),retriedBytes);

@@ -15,7 +15,12 @@ let root=newHousehold('2026-11-26');
 root.minutes=7*1440-.15;root.otherSim.minutes=root.minutes;
 root=loadHousehold(JSON.parse(JSON.stringify(root)));
 setHouseholdAutonomy(root,false);
-root.paused=true;root.otherSim.paused=true;
+// V1 loading resumes time; seed canonical unpaused bytes, then use the existing
+// explicit browser QA pause boundary. Do not feed a noncanonical paused V1
+// transport into the strict migration reader.
+root=loadHousehold(JSON.parse(JSON.stringify(root)));
+assert.equal(root.paused,false);assert.equal(root.otherSim.paused,false);
+assert.deepEqual(loadHousehold(JSON.parse(JSON.stringify(root))),root);
 assert.equal(root.householdBills.lastIssuedCycle,0);
 const source=JSON.stringify(root),mem=new Map([[key,source]]);
 const storage={getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v)};
