@@ -1,150 +1,165 @@
-name: B2.1 cooker CC0 source intake (diagnostic only)
+name: B2.1 cooker A2 actual art and cookware support
 on:
   push:
     branches:
       - diagnostic/furniture-b2-1-cooker-source
 permissions:
   contents: read
+  actions: read
 jobs:
-  source:
+  preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - name: Fetch exact published CC0 GLB and inspect structure
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
         shell: bash
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: b2-1-cooker-source-intake
+          run-id: 47563816248
+          github-token: ${{ github.token }}
+          path: input
+      - name: Produce exact copper finish without modifying geometry
         run: |
           set -euo pipefail
           mkdir -p evidence
           python3 - <<'PY'
-          import hashlib, json, pathlib, struct, urllib.request
-          p=pathlib.Path('evidence')
-          url='https://tevy.dev/models/cooker/v2/lod0.glb'
-          sha='02e160d2b302fbdebe82785c16115b988574222690afbfabd0ea2aab0a0a45d9'
-          size=319492
-          req=urllib.request.Request(url,headers={'User-Agent':'LifeSim asset qualification'})
-          with urllib.request.urlopen(req,timeout=30) as r:
-              data=r.read(size+1)
-          assert len(data)==size and hashlib.sha256(data).hexdigest()==sha,'source size/hash mismatch'
-          magic,version,total=struct.unpack_from('<4sII',data)
-          assert magic==b'glTF' and version==2 and total==len(data)
-          n,kind=struct.unpack_from('<I4s',data,12)
-          assert kind==b'JSON' and 20+n<=total
-          g=json.loads(data[20:20+n])
-          accessors=g['accessors']
-          primitives=[q for m in g['meshes'] for q in m['primitives']]
-          assert all(q.get('mode',4)==4 for q in primitives)
-          tris=sum(accessors[q['indices']]['count']//3 if 'indices' in q else accessors[q['attributes']['POSITION']]['count']//3 for q in primitives)
-          assert tris==2852,(tris,'catalog triangle mismatch')
-          assert any(n.get('name')=='oven_door' for n in g['nodes']),'missing catalog oven door'
-          assert not any('uri' in b for b in g.get('buffers',[])),'external buffer'
-          assert not any('uri' in i for i in g.get('images',[])),'external image'
-          report={'url':url,'license':'CC0-1.0','licenseSource':'https://tevy.dev/models/cooker','sha256':sha,'bytes':size,'declaredTriangles':tris,'extensionsUsed':g.get('extensionsUsed',[]),'extensionsRequired':g.get('extensionsRequired',[]),'scene':g.get('scene',0),'scenes':g['scenes'],'nodes':g['nodes'],'meshes':g['meshes'],'materials':g.get('materials',[]),'accessors':accessors,'bufferViews':g.get('bufferViews',[]),'images':g.get('images',[]),'qualification':'SOURCE-INTAKE ONLY; not native-space geometry/contact or artistic approval'}
-          (p/'cooker-v2-lod0.glb').write_bytes(data)
-          (p/'source-report.json').write_text(json.dumps(report,indent=2))
-          print('SOURCE_INTAKE_PASS',json.dumps({k:report[k] for k in ['sha256','bytes','declaredTriangles','extensionsRequired','qualification']}),flush=True)
+          import json,struct,hashlib,pathlib
+          src=pathlib.Path('input/cooker-native-candidate.glb').read_bytes()
+          assert len(src)==266180 and hashlib.sha256(src).hexdigest()=='d5c6d9bb864f2112962d64df73dee6eb5233ad3fed1fa77b1044d812fee03689'
+          n,tag=struct.unpack_from('<I4s',src,12)
+          assert tag==b'JSON'
+          j=json.loads(src[20:20+n]); tail=src[20+n:]
+          m={x['name']:x for x in j['materials']}
+          m['cooker_0']['pbrMetallicRoughness']['baseColorFactor']=[.90,.57,.34,1]
+          glass=m['oven_glass_0'];glass.pop('extensions')
+          glass['pbrMetallicRoughness'].update(baseColorFactor=[.055,.043,.037,1],roughnessFactor=.16,metallicFactor=.1)
+          j['extensionsUsed']=[x for x in j['extensionsUsed'] if x!='KHR_materials_transmission']
+          header=json.dumps(j,separators=(',',':'),ensure_ascii=True).encode()
+          header+=b' '*(-len(header)%4)
+          out=struct.pack('<4sII',b'glTF',2,20+len(header)+len(tail))+struct.pack('<I4s',len(header),b'JSON')+header+tail
+          assert len(out)==266080 and hashlib.sha256(out).hexdigest()=='30c26bc725abb0f3aef5eb2b0ae3da0e2e47eb1370e2e1004e74302c4bed67ae'
+          pathlib.Path('evidence/cooker-copper-candidate.glb').write_bytes(out)
+          print('COPPER_FINISH_PASS: exact pinned candidate; unchanged mesh and texture buffer')
           PY
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Offline decode and native-space fit candidate
-        shell: bash
+      - name: Install existing pinned PlayCanvas and WebKit harness
         run: |
           set -euo pipefail
-          mkdir -p codec
-          curl --fail --location --max-time 60 --output codec/ktx.tar.bz2 https://github.com/KhronosGroup/KTX-Software/releases/download/v4.4.2/KTX-Software-4.4.2-Linux-x86_64.tar.bz2
-          echo 'a8781bad05f9624edbf910b7f258cd0a4ba7d3e63b49ecc0a0ab440bf6a0a245  codec/ktx.tar.bz2' | sha256sum -c -
-          tar -xjf codec/ktx.tar.bz2 -C codec
-          KTX="$(find "$PWD/codec" -type f -name ktx -print -quit)"
-          test -x "$KTX"
-          export KTX
-          export LD_LIBRARY_PATH="$(dirname "$KTX")/../lib:${LD_LIBRARY_PATH:-}"
-          "$KTX" --version
-          (cd codec && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund --save-exact @gltf-transform/core@4.5.1 @gltf-transform/extensions@4.5.1 @gltf-transform/functions@4.5.1 meshoptimizer@1.3.0 sharp@0.34.3)
-          cat > codec/convert.mjs <<'JS'
-          import assert from 'node:assert/strict';
-          import {readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
-          import {createHash} from 'node:crypto';
-          import {execFileSync} from 'node:child_process';
-          import {NodeIO} from '@gltf-transform/core';
-          import {ALL_EXTENSIONS} from '@gltf-transform/extensions';
-          import {dequantize} from '@gltf-transform/functions';
-          import {MeshoptDecoder} from 'meshoptimizer';
-          import sharp from 'sharp';
-          const sha=b=>createHash('sha256').update(b).digest('hex');
-          const source='evidence/cooker-v2-lod0.glb';
-          assert.equal(sha(readFileSync(source)),'02e160d2b302fbdebe82785c16115b988574222690afbfabd0ea2aab0a0a45d9');
-          await MeshoptDecoder.ready;
-          const io=new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'meshopt.decoder':MeshoptDecoder});
-          const doc=await io.read(source),root=doc.getRoot();
-          await doc.transform(dequantize());
-          root.listExtensionsUsed().find(e=>e.extensionName==='EXT_meshopt_compression')?.dispose();
-          function geometry(document){
-            const triangles=[],nodes=[];
-            for(const node of document.getRoot().listNodes()){
-              const mesh=node.getMesh();if(!mesh)continue;
-              const m=node.getWorldMatrix(),pts=[];
-              for(const p of mesh.listPrimitives()){
-                const a=p.getAttribute('POSITION'),ix=p.getIndices();
-                assert.equal(a.getComponentType(),5126,'dequantized float POSITION');
-                assert.ok(ix,'indexed primitive');
-                const vertices=[];
-                for(let i=0;i<a.getCount();i++){
-                  const [x,y,z]=a.getElement(i,[]);
-                  const q=[m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14]];
-                  assert.ok(q.every(Number.isFinite));vertices.push(q);pts.push(q);
-                }
-                for(let i=0;i<ix.getCount();i+=3)triangles.push([0,1,2].map(j=>vertices[ix.getScalar(i+j)]));
-              }
-              nodes.push({name:node.getName()||'body',bounds:bounds(pts),vertices:pts.length});
+          npm ci
+          python -m pip install playwright==1.57.0
+      - name: Render actual model and verify supported cookware on real triangles
+        run: |
+          set -euo pipefail
+          cat > evidence/preview.html <<'HTML'
+          <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+          <style>html,body{margin:0;width:300px;height:225px;background:#eeeae2;overflow:hidden}canvas{display:block;width:300px;height:225px}</style>
+          <canvas id="canvas" width="300" height="225"></canvas>
+          <script type="module">
+          import * as pc from '/node_modules/playcanvas/build/playcanvas.mjs';
+          (async()=>{
+            const app=new pc.Application(document.getElementById('canvas'),{graphicsDeviceOptions:{antialias:true,alpha:false,preserveDrawingBuffer:true}});
+            app.setCanvasFillMode(pc.FILLMODE_NONE,300,225);app.setCanvasResolution(pc.RESOLUTION_FIXED,300,225);
+            app.scene.ambientLight=new pc.Color(.52,.52,.52);
+            const camera=new pc.Entity('Preview camera');
+            camera.addComponent('camera',{clearColor:new pc.Color(.933,.918,.886),projection:pc.PROJECTION_ORTHOGRAPHIC,orthoHeight:.86,nearClip:.01,farClip:20});
+            app.root.addChild(camera);camera.setPosition(2.4,1.9,-3.3);camera.lookAt(0,.49,0);
+            for(const [name,intensity,rotation] of [['Key',2.2,[45,-25,0]],['Fill',.8,[30,135,0]]]){
+              const light=new pc.Entity(name);light.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false});
+              app.root.addChild(light);light.setEulerAngles(...rotation);
             }
-            return {triangles,nodes,bounds:bounds(triangles.flat())};
-          }
-          function bounds(pts){return {min:[0,1,2].map(i=>Math.min(...pts.map(p=>p[i]))),max:[0,1,2].map(i=>Math.max(...pts.map(p=>p[i])))};}
-          const before=geometry(doc);
-          assert.equal(before.triangles.length,2852);
-          const hob=before.nodes.find(n=>n.name==='hob_zones');
-          assert.ok(hob);assert.ok(hob.bounds.max[1]-hob.bounds.min[1]<.002);
-          const textures=[];
-          for(const [i,t] of root.listTextures().entries()){
-            const name=t.getName(),color=root.listMaterials().some(m=>m.getBaseColorTexture()===t);
-            assert.equal(t.getMimeType(),'image/ktx2');
-            const input='codec/tex-'+i+'.ktx2',output='codec/tex-'+i+'.png';
-            writeFileSync(input,t.getImage());
-            execFileSync(process.env.KTX,['extract','--transcode','rgba8',input,output],{stdio:'inherit'});
-            const im=sharp(output),meta=await im.metadata();
-            const resized=im.resize({width:512,height:512,fit:'inside',withoutEnlargement:true});
-            const data=await (color?resized.removeAlpha().jpeg({quality:90,chromaSubsampling:'4:4:4'}):resized.removeAlpha().png({compressionLevel:9})).toBuffer();
-            t.setImage(data).setMimeType(color?'image/jpeg':'image/png');
-            textures.push({name,color,source:[meta.width,meta.height],bytes:data.length});
-          }
-          root.listExtensionsUsed().find(e=>e.extensionName==='KHR_texture_basisu')?.dispose();
-          // Fit the cooker, not the resident. Door faces the existing negative-Z approach.
-          // Original stock pot bottom is 1.075-.18/2=.985m; preserve its contact plane.
-          const {min,max}=before.bounds, sx=1.0974/(max[0]-min[0]),sz=.8184/(max[2]-min[2]),sy=.985/(hob.bounds.max[1]-min[1]);
-          const scene=root.listScenes()[0],children=scene.listChildren().slice();
-          const parent=doc.createNode('LifeSim copper stove native fit').setScale([sx,sy,sz]).setRotation([0,1,0,0]).setTranslation([sx*(min[0]+max[0])/2,-sy*min[1],sz*(min[2]+max[2])/2]);
-          for(const n of children){scene.removeChild(n);parent.addChild(n);}scene.addChild(parent);
-          const out='evidence/cooker-native-candidate.glb';
-          await io.write(out,doc);
-          // Independent re-read of actual exported GLB, not only pre-export parameters.
-          const reread=await io.read(out),after=geometry(reread),asset=readFileSync(out);
-          assert.equal(after.triangles.length,2852);
-          assert.ok(after.bounds.min[0]>=-.59&&after.bounds.max[0]<=.59&&after.bounds.min[2]>=-.44&&after.bounds.max[2]<=.44);
-          assert.ok(Math.abs(after.bounds.min[1])<1e-5);
-          assert.ok(Math.abs(after.nodes.find(n=>n.name==='hob_zones').bounds.max[1]-.985)<1e-5);
-          assert.ok(reread.getRoot().listNodes().some(n=>n.getName()==='oven_door'));
-          const required=reread.getRoot().listExtensionsRequired().map(e=>e.extensionName);
-          assert.deepEqual(required,[],'no required runtime codecs');
-          const report={source:before.nodes,sourceBounds:before.bounds,native:after.nodes,nativeBounds:after.bounds,fit:[sx,sy,sz],textures,triangles:after.triangles.length,bytes:asset.length,sha256:sha(asset),required,mobileByteBudgetPass:asset.length<650000,qualification:'geometry/codec candidate only; pot support, hand contact, visual and lifecycle not tested'};
-          writeFileSync('evidence/native-fit-report.json',JSON.stringify(report,null,2));
-          console.log('NATIVE_FIT',JSON.stringify(report));
-          assert.ok(report.mobileByteBudgetPass,'650k asset budget');
-          JS
-          node codec/convert.mjs
-          cp codec/package-lock.json evidence/codec-package-lock.json
+            const asset=new pc.Asset('exact cooker A2','container',{url:'/evidence/cooker-copper-candidate.glb'});
+            app.assets.add(asset);await new Promise((ok,fail)=>{asset.ready(ok);asset.on('error',fail);app.assets.load(asset)});
+            const model=asset.resource.instantiateRenderEntity();app.root.addChild(model);
+            const meshes=model.findComponents('render').flatMap(c=>c.meshInstances);
+            if(meshes.length!==4||!model.findByName('oven_door'))throw Error('Missing native meshes or oven pivot');
+            const triangles=[];
+            for(const mi of meshes){
+              const p=[],indices=[];mi.mesh.getPositions(p);mi.mesh.getIndices(indices);
+              if(!p.length||!indices.length||indices.length%3)throw Error('Invalid indexed mesh');
+              const points=[];for(let i=0;i<p.length;i+=3)points.push(mi.node.getWorldTransform().transformPoint(new pc.Vec3(p[i],p[i+1],p[i+2])));
+              for(let i=0;i<indices.length;i+=3)triangles.push(indices.slice(i,i+3).map(k=>points[k]));
+            }
+            if(triangles.length!==2852)throw Error('Wrong triangle count '+triangles.length);
+            function top(x,z){
+              let y=-Infinity;
+              for(const [a,b,c] of triangles){
+                const dx=b.x-a.x,dz=b.z-a.z,ex=c.x-a.x,ez=c.z-a.z,det=dx*ez-ex*dz;
+                if(Math.abs(det)<1e-10)continue;
+                const u=((x-a.x)*ez-(z-a.z)*ex)/det,v=(dx*(z-a.z)-dz*(x-a.x))/det;
+                if(u>=-1e-7&&v>=-1e-7&&u+v<=1.0000001)y=Math.max(y,a.y+u*(b.y-a.y)+v*(c.y-a.y));
+              }
+              return y;
+            }
+            const center=[.256038538104774,-.10038538609],scale=[.44,.18,.36],ys=[];
+            for(let r=0;r<=15;r++)for(let a=0;a<128;a++){
+              const t=a*2*Math.PI/128;
+              ys.push(top(center[0]+scale[0]*.5*r/15*Math.cos(t),center[1]+scale[2]*.5*r/15*Math.sin(t)));
+            }
+            const min=Math.min(...ys),max=Math.max(...ys);
+            if(!Number.isFinite(min)||min<.9827||max>.9851||.985-min>.0023)throw Error('Unsupported pot base '+min+' '+max);
+            const pot=new pc.Entity('existing gameplay cookware preview');const mat=new pc.StandardMaterial();mat.diffuse=new pc.Color(.475,.435,.408);mat.update();
+            pot.addComponent('render',{type:'cylinder',material:mat});pot.setLocalPosition(center[0],1.075,center[1]);pot.setLocalScale(...scale);app.root.addChild(pot);pot.enabled=false;
+            app.start();
+            const nextFrames=()=>new Promise(resolve=>{let frames=0;const cb=()=>{if(++frames===5){app.off('postrender',cb);resolve()}};app.on('postrender',cb)});
+            window.__showPot=async()=>{pot.enabled=true;await nextFrames();return true};
+            await nextFrames();
+            window.__thumbReady={triangles:triangles.length,meshCount:meshes.length,pot:{center:[center[0],1.075,center[1]],scale,bottom:.985,rays:ys.length,min,max,maxGap:.985-min},sha:'30c26bc725abb0f3aef5eb2b0ae3da0e2e47eb1370e2e1004e74302c4bed67ae'};
+          })().catch(e=>{window.__thumbError=String(e);console.error(e)});
+          </script>
+          HTML
+          python - <<'PY'
+          import base64,hashlib,http.server,json,pathlib,threading,struct
+          from playwright.sync_api import sync_playwright
+          p=pathlib.Path('evidence')
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),http.server.SimpleHTTPRequestHandler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          try:
+            with sync_playwright() as pw:
+              browser=pw.webkit.launch(timeout=30000)
+              page=browser.new_page(viewport={'width':300,'height':225},device_scale_factor=1)
+              errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+              page.goto(f'http://127.0.0.1:{server.server_port}/evidence/preview.html')
+              page.wait_for_function('window.__thumbReady||window.__thumbError',timeout=60000)
+              assert not page.evaluate('window.__thumbError||null'),page.evaluate('window.__thumbError')
+              report=page.evaluate('window.__thumbReady')
+              (p/'stove-copper-thumbnail.png').write_bytes(page.locator('canvas').screenshot())
+              assert page.evaluate('window.__showPot()')
+              (p/'stove-copper-pot-preview.png').write_bytes(page.locator('canvas').screenshot())
+              assert not errors,errors
+              browser.close()
+            files={}
+            for name in ['cooker-copper-candidate.glb','stove-copper-thumbnail.png','stove-copper-pot-preview.png']:
+              b=(p/name).read_bytes()
+              if name.endswith('.png'):assert b[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack_from('>II',b,16)==(300,225) and len(b)>1500
+              files[name]={'sha256':hashlib.sha256(b).hexdigest(),'bytes':len(b)}
+            report.update(files=files,status='GEOMETRY/STATIC SUPPORT PASS only; actual cooking and ART admission pending')
+            (p/'preview-receipt.json').write_text(json.dumps(report,indent=2))
+            print('COPPER_PREVIEW_RECEIPT',json.dumps(report),flush=True)
+            # Transfer ONLY exact rights-qualified candidate GLB and matching thumbnail.
+            # No write-enabled runner, raw source archive or secret in payload.
+            for key,name in [('GLB','cooker-copper-candidate.glb'),('PNG','stove-copper-thumbnail.png')]:
+              encoded=base64.b64encode((p/name).read_bytes()).decode()
+              for i in range(0,len(encoded),2048):print('COPPER_PAYLOAD',key,i//2048,encoded[i:i+2048],flush=True)
+          finally:server.shutdown()
+          PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: b2-1-cooker-source-intake
-          path: evidence/
+          name: b2-1-copper-a2-preview
+          path: |
+            evidence/cooker-copper-candidate.glb
+            evidence/stove-copper-thumbnail.png
+            evidence/stove-copper-pot-preview.png
+            evidence/preview-receipt.json
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn
