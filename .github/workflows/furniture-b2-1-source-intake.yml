@@ -1,0 +1,51 @@
+name: B2.1 cooker CC0 source intake (diagnostic only)
+on:
+  push:
+    branches:
+      - diagnostic/furniture-b2-1-cooker-source
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Fetch exact published CC0 GLB and inspect structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib, json, pathlib, struct, urllib.request
+          p=pathlib.Path('evidence')
+          url='https://tevy.dev/models/cooker/v2/lod0.glb'
+          sha='02e160d2b302fbdebe82785c16115b988574222690afbfabd0ea2aab0a0a45d9'
+          size=319492
+          req=urllib.request.Request(url,headers={'User-Agent':'LifeSim asset qualification'})
+          with urllib.request.urlopen(req,timeout=30) as r:
+              data=r.read(size+1)
+          assert len(data)==size and hashlib.sha256(data).hexdigest()==sha,'source size/hash mismatch'
+          magic,version,total=struct.unpack_from('<4sII',data)
+          assert magic==b'glTF' and version==2 and total==len(data)
+          n,kind=struct.unpack_from('<I4s',data,12)
+          assert kind==b'JSON' and 20+n<=total
+          g=json.loads(data[20:20+n])
+          accessors=g['accessors']
+          primitives=[q for m in g['meshes'] for q in m['primitives']]
+          assert all(q.get('mode',4)==4 for q in primitives)
+          tris=sum(accessors[q['indices']]['count']//3 if 'indices' in q else accessors[q['attributes']['POSITION']]['count']//3 for q in primitives)
+          assert tris==2852,(tris,'catalog triangle mismatch')
+          assert any(n.get('name')=='oven_door' for n in g['nodes']),'missing catalog oven door'
+          assert not any('uri' in b for b in g.get('buffers',[])),'external buffer'
+          assert not any('uri' in i for i in g.get('images',[])),'external image'
+          report={'url':url,'license':'CC0-1.0','licenseSource':'https://tevy.dev/models/cooker','sha256':sha,'bytes':size,'declaredTriangles':tris,'extensionsUsed':g.get('extensionsUsed',[]),'extensionsRequired':g.get('extensionsRequired',[]),'scene':g.get('scene',0),'scenes':g['scenes'],'nodes':g['nodes'],'meshes':g['meshes'],'materials':g.get('materials',[]),'accessors':accessors,'bufferViews':g.get('bufferViews',[]),'images':g.get('images',[]),'qualification':'SOURCE-INTAKE ONLY; not native-space geometry/contact or artistic approval'}
+          (p/'cooker-v2-lod0.glb').write_bytes(data)
+          (p/'source-report.json').write_text(json.dumps(report,indent=2))
+          print('SOURCE_INTAKE_PASS',json.dumps({k:report[k] for k in ['sha256','bytes','declaredTriangles','extensionsRequired','qualification']}),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b2-1-cooker-source-intake
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
