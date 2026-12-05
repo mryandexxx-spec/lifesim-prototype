@@ -17,12 +17,13 @@ jobs:
           mkdir -p evidence
           python3 - <<'PY'
           import hashlib, io, json, pathlib, re, struct, urllib.request, zipfile
-          url='https://kenney.nl/media/pages/assets/food-kit/83086fa91c-1719418518/kenney_food-kit.zip'
+          url='https://github.com/WaviestSun/atelier-packs/releases/download/packs-2/kenney_food-kit.zip'
           req=urllib.request.Request(url,headers={'User-Agent':'LifeSim asset qualification'})
           with urllib.request.urlopen(req,timeout=45) as r:
               data=r.read(20_000_001)
           assert 0<len(data)<=20_000_000,'archive budget'
           digest=hashlib.sha256(data).hexdigest()
+          assert len(data)==4606270 and digest=='cdad90853682499b94c9fda2f87678b24bfd8f3264e0ed323f6b6a27fd7c6f6f','pinned original archive mismatch'
           out=pathlib.Path('evidence')
           report={'url':url,'licenseSource':'https://kenney.nl/assets/food-kit','archiveBytes':len(data),'archiveSha256':digest,'assets':[]}
           with zipfile.ZipFile(io.BytesIO(data)) as z:
