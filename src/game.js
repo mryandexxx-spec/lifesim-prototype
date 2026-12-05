@@ -3847,8 +3847,11 @@ function boot() {
   // cannot silence the watchdog while ordinary HTML controls still function.
   window.setInterval(refreshViewportPanel,2600);
 
-  // GFX-02 candidate; ?gfx=legacy is a render-only fallback with no save impact.
-  const enhancedWorldLighting=new URLSearchParams(location.search).get('gfx')!=='legacy';
+  // GFX-02: enhanced colors are the default mobile profile. Real shadow maps
+  // remain explicitly opt-in until physical iPhone cost is established.
+  const worldLightingMode=new URLSearchParams(location.search).get('gfx');
+  const enhancedWorldLighting=worldLightingMode!=='legacy';
+  const experimentalWorldShadows=worldLightingMode==='shadows';
   const mat = (hex, opts = {}) => {
     const color = new pc.Color().fromString(hex);
     const m = new pc.StandardMaterial();
@@ -4119,7 +4122,7 @@ function boot() {
   };
   const primitive = (type,name,x,y,z,sx,sy,sz,material,parent=app.root) => {
     const entity = new pc.Entity(name);
-    entity.addComponent('render',{ type, material,...(enhancedWorldLighting&&material.opacity<1?{castShadows:false}:{}) });
+    entity.addComponent('render',{ type, material,...(experimentalWorldShadows&&material.opacity<1?{castShadows:false}:{}) });
     // Authored world-space geometry is converted once to a stable prefab-local
     // scene transform. Existing animation roots remain unchanged and fixed.
     const grouped=decorDrawing&&parent===app.root;
@@ -6544,8 +6547,8 @@ function boot() {
   // GFX-02: the existing Sun is the sole world shadow source, with one
   // bounded map. Fill/lamps stay shadow-free; CAS owns its separate layer.
   const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color,
-    profile:enhancedWorldLighting?'enhanced':'legacy',shadowType:pc.SHADOW_PCF5_32F});
-  const worldShadowBudget=enhancedWorldLighting&&Number.isInteger(pc.LAYERID_WORLD)
+    profile:enhancedWorldLighting?'enhanced':'legacy',shadowType:experimentalWorldShadows?pc.SHADOW_PCF5_32F:null});
+  const worldShadowBudget=experimentalWorldShadows&&Number.isInteger(pc.LAYERID_WORLD)
     ?createWorldShadowBudget(pc.LAYERID_WORLD):null;
   // Refresh only while the world sun casts shadows. No full traversal on
   // every frame, and no mutations during the separate borrowed CAS scene.
@@ -6560,7 +6563,7 @@ function boot() {
       worldShadowBudget.apply([...app.root.findComponents('render'),...app.root.findComponents('model')]);
     });
   }
-  if(new URLSearchParams(location.search).get('gfx')==='qa')
+  if(worldLightingMode==='qa')
     window.__LifeSimWorldLighting=()=>({...dayNightRenderer.lightingStatus(),budget:worldShadowBudget?.status()??null});
   currentOutdoorDaylight=dayNightRenderer.update(game.calendar,game.minutes);
   syncOutdoorLights(currentOutdoorDaylight);
