@@ -72,8 +72,10 @@ INSTALL=r'''async ({who,fixtureId})=>{
  window.__CopperCookProbe=()=>{
   const root=__A5World.snapshot(),actor=who==='alex'||who==='mira'?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
   const fixture=app.root.findByName('F2 purchased / '+fixtureId),model=fixture?.findByName('Meshy furniture stove.copper');
+  const nativeModel=who==='alex'||who==='mira'?app.root.findByName(who==='alex'?'Meshy Alex visual':'Meshy Mira visual')?.children?.[0]:null;
   const pots=scan(app.root,'LifeSim copper cooking pot'),spoons=scan(app.root,'LifeSim copper cooking spoon'),props=scan(app.root,'CAS kitchen cook');
   const state={who,minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,kitchen:root.kitchen,nativeFacing:__A5World.facingFrame(who),
+   nativeModelLocalPosition:nativeModel?xyz(nativeModel.getLocalPosition()):null,nativeModelWorldPosition:nativeModel?xyz(nativeModel.getPosition()):null,
    visual:window.__LifeSimFurnitureVisualQA?.()[fixtureId],potCount:pots.length,spoonCount:spoons.length,propCount:props.length,ready:false};
   if(actor.action?.id!=='cook'||actor.action.cookStage!=='cooking'||actor.action.phase!=='using')return state;
   if(!fixture||!visible(model)||pots.length!==1||spoons.length!==1||props.length!==1)return state;
@@ -129,12 +131,17 @@ INSTALL=r'''async ({who,fixtureId})=>{
   const fingerDistances=fingerPoints.map(d=>Math.min(...d.slice(1).map((p,i)=>distSegments(d[i],p,handleA,handleB))));
   const across=fingerPoints[1][0].clone().sub(fingerPoints[4][0]).normalize();
   const palmAlignment=Math.abs(across.dot(shaft));
+  // Both vectors use actual world joints, independently of planned targets.
+  const palmForward=fingerPoints.slice(1).reduce((sum,d)=>sum.add(d[0]),new pc.Vec3()).mulScalar(.25).sub(arms[0].wrist);
+  palmForward.sub(across.clone().mulScalar(palmForward.dot(across)));
+  const forearm=arms[0].wrist.clone().sub(arms[0].elbow),wristDenominator=forearm.length()*palmForward.length();
+  const wristAngle=wristDenominator>1e-12?Math.acos(Math.max(-1,Math.min(1,forearm.dot(palmForward)/wristDenominator)))*180/Math.PI:null;
   const jointPoints=[...arms.flatMap(a=>[a.shoulder,a.elbow,a.wrist]),...fingerPoints.flat(),...['R','L'].map(s=>joint(s,'foot'))];
   if(jointPoints.some(p=>![p.x,p.y,p.z].every(Number.isFinite)))throw Error('Nonfinite actual joints');
   return {...state,ready:true,family,meshCounts:[stoveFaces.length,potFaces.length,spoonFaces.length],
    pot:{center:xyz(center),scale:xyz(scale),bottom,rim,cavity:top(center.x,center.z,potFaces),support:supportCache},
    contact:{stoveGap,potGap,intersections,bowlInside:bowl.filter(inside).length,bowlCount:bowl.length,centerInside:inside(bowlCenter),dipped:dipped.length,bowlCenter:xyz(bowlCenter),scale:xyz(mi.node.getWorldTransform().getScale())},
-   grip:{bends,fingerDistances,palmAlignment,handle:xyz(handle),fingers:fingerPoints.map(d=>d.map(xyz)),intersections:fingerIntersections,jointCounts:digits.map(d=>d.length),distalTipObserved:family==='legacy'},
+   grip:{bends,fingerDistances,palmAlignment,wristAngle,handle:xyz(handle),fingers:fingerPoints.map(d=>d.map(xyz)),intersections:fingerIntersections,jointCounts:digits.map(d=>d.length),distalTipObserved:family==='legacy'},
    arms:arms.map(a=>({side:a.side,shoulder:xyz(local(a.shoulder)),elbow:xyz(local(a.elbow)),wrist:xyz(local(a.wrist)),elbowSide:side(a.elbow),wristSide:side(a.wrist)})),
    forearmGap:distSegments(arms[0].elbow,arms[0].wrist,arms[1].elbow,arms[1].wrist),
    freeze:[...jointPoints.flatMap(xyz),...xyz(handle),...xyz(bowlCenter)],diagnostic:window.__CopperCookLive?.()??null};
@@ -156,6 +163,37 @@ CLOSEUP=r'''async ({fixtureId,yaw})=>{
  return {localYaw:yaw,pitch:20,distance:.75,target:s.grip.handle,camera:[actual.x,actual.y,actual.z],minutes:s.minutes};
 }'''
 
+def actual_thumb_bend(s):
+ points=s['grip']['fingers'][0][:3]
+ assert len(points)==3,('missing actual thumb joints',points)
+ first=[b-a for a,b in zip(points[0],points[1])]
+ second=[c-b for b,c in zip(points[1],points[2])]
+ denominator=math.hypot(*first)*math.hypot(*second)
+ assert math.isfinite(denominator) and denominator>1e-12,('degenerate actual thumb segments',points)
+ cosine=sum(a*b for a,b in zip(first,second))/denominator
+ return math.degrees(math.acos(max(-1,min(1,cosine))))
+
+def finite_xyz(value):
+ return isinstance(value,list) and len(value)==3 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in value)
+
+def qualify_native_stance(s,label):
+ if s['family']!='legacy':return
+ stance=s['diagnostic']['planned'].get('stance') or {}
+ assert stance.get('applied') is True,(label,'native stance not applied',stance)
+ assert all(finite_xyz(stance.get(key)) for key in ('beforeLocal','afterLocal','beforeWorld','afterWorld','worldDelta')),(label,'invalid native stance vectors',stance)
+ actual_local=s.get('nativeModelLocalPosition');actual_world=s.get('nativeModelWorldPosition')
+ assert finite_xyz(actual_local) and finite_xyz(actual_world),(label,'missing actual native model position',s)
+ assert math.dist(actual_local,stance['afterLocal'])<.0002 and math.dist(actual_world,stance['afterWorld'])<.0002,(label,'native stance does not match model',actual_local,actual_world,stance)
+ shift=stance.get('worldShift');delta=[a-b for a,b in zip(actual_world,stance['beforeWorld'])]
+ assert isinstance(shift,(int,float)) and math.isfinite(shift) and 0<=shift<=.15,(label,'native stance shift limit',stance)
+ assert math.hypot(*delta)<=.15 and abs(delta[1])<.0002,(label,'actual native stance is not bounded horizontal motion',delta,stance)
+ assert math.dist(delta,stance['worldDelta'])<.0002 and abs(math.hypot(*delta)-shift)<.0002,(label,'native stance delta receipt differs from model',delta,stance)
+
+def assert_native_stance_restored(s,cold,label):
+ if cold['family']!='legacy':return
+ before=cold['diagnostic']['planned']['stance']['beforeLocal'];actual=s.get('nativeModelLocalPosition')
+ assert finite_xyz(actual) and math.dist(actual,before)<.0002,(label,'native model stance not restored',actual,before)
+
 def qualify(s,label):
  assert s['ready'] and s['action']['cookStage']=='cooking',(label,'not ready',s)
  assert s['potCount']==s['spoonCount']==s['propCount']==1,(label,'duplicate/missing',s)
@@ -176,11 +214,18 @@ def qualify(s,label):
  assert s['diagnostic'] and s['diagnostic']['planned']['rightError']<=.02,(label,'unreachable working wrist',s['diagnostic'])
  fits=s['diagnostic']['planned'].get('fingerFits',[])
  assert len(fits)==4 and all(fit.get('applied') is True for fit in fits),(label,'cook finger fit fallback',fits)
+ thumb_fit=s['diagnostic']['planned'].get('thumbFit') or {}
+ assert thumb_fit.get('applied') is True and thumb_fit.get('ready') is True,(label,'thumb fit fallback/not ready',thumb_fit)
+ # Observed joint bend is an art proxy, not complete skinned-mesh contact proof.
+ thumb_bend=actual_thumb_bend(s)
+ assert thumb_bend>=35,(label,'insufficient actual thumb bend',thumb_bend,g['fingers'][0][:3])
  # Actual joint geometry: an open hand at a computed palm anchor must fail.
  assert sum(x>=25 for x in g['bends'])>=3,(label,'open fingers',g)
  assert sum(x<=.035 for x in g['fingerDistances'][1:])>=3 and g['fingerDistances'][0]<=.045,(label,'fingers do not reach real handle',g)
  assert g['intersections']['testedPairs']==sum((len(d)-1)*56 for d in g['fingers']) and g['intersections']['count']==0,(label,'actual finger joints cross spoon surface',g['intersections'])
  assert g['palmAlignment']>=.80,(label,'handle lies along rather than across palm',g)
+ assert isinstance(g['wristAngle'],(int,float)) and math.isfinite(g['wristAngle']) and 0<=g['wristAngle']<=55,(label,'excess actual wrist angle',g['wristAngle'])
+ qualify_native_stance(s,label)
 
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
@@ -195,7 +240,7 @@ async def main():
     ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script='const s='+json.dumps({'root':case['root'],'key':seed['key'],'tour':seed['tour']})+';if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,"done");')
     page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
-    samples=[];closeups=[];phase='boot';last=None;errorStart=len(errors)
+    samples=[];closeups=[];wristAngles=[];phase='boot';last=None;errorStart=len(errors)
     async def focus(fixture_id=None):
      changed=await page.evaluate('(arg)=>window.__LifeSimFocusObjectQA?.(arg.id,arg.yaw)??false',{'id':fixture_id or case['stove'],'yaw':30-case['yaw']})
      if changed:await page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
@@ -211,18 +256,21 @@ async def main():
      await page.evaluate(INSTALL,{'who':case['id'],'fixtureId':case['stove']})
      await page.wait_for_function('()=>window.__CopperCookProbe?.().ready',timeout=30000)
     async def read():return await page.evaluate('()=>__CopperCookProbe()')
+    def check(s,label):
+     qualify(s,label);wristAngles.append(s['grip']['wristAngle'])
     try:
-     await boot();phase='cold-paused';last=await read();qualify(last,label+' '+phase)
+     await boot();phase='cold-paused';last=await read();check(last,label+' '+phase)
      assert last['paused'],last
+     cold=last
      identity=last['visual']['modelId'];startKitchen=copy.deepcopy(last['kitchen'])
-     await page.wait_for_timeout(250);still=await read();qualify(still,label+' cold-still')
+     await page.wait_for_timeout(250);still=await read();check(still,label+' cold-still')
      assert still['minutes']==last['minutes'] and still['position']==last['position'],(last,still)
      assert max(abs(a-b) for a,b in zip(last['freeze'],still['freeze']))<.002,(label,'cold pose drift',last,still)
      await page.screenshot(path=str(out/('copper-cold-'+label+'.png')))
      await page.locator('#pause-btn').tap();phase='active'
      started=time.monotonic()
      while time.monotonic()-started<40:
-      last=await read();qualify(last,label+' active')
+      last=await read();check(last,label+' active')
       assert last['visual']['modelId']==identity and not last['visual']['fallbackEnabled'],last
       if not samples or last['action']['elapsed']>samples[-1]['action']['elapsed']:samples.append(last)
       if len(samples)>=8 and samples[-1]['action']['elapsed']-samples[0]['action']['elapsed']>=3.2:break
@@ -230,8 +278,8 @@ async def main():
      assert len(samples)>=8 and samples[-1]['action']['elapsed']-samples[0]['action']['elapsed']>=3.2,(label,'insufficient cycle',samples)
      assert max(math.dist(s['grip']['handle'],samples[0]['grip']['handle']) for s in samples)>.003,(label,'no stirring motion')
      await page.locator('#pause-btn').tap();phase='paused';await page.wait_for_timeout(200)
-     held=await read();qualify(held,label+' held');await page.wait_for_timeout(250)
-     still=await read();qualify(still,label+' held-still')
+     held=await read();check(held,label+' held');await page.wait_for_timeout(250)
+     still=await read();check(still,label+' held-still')
      assert held['paused'] and still['paused'] and held['minutes']==still['minutes'],(held,still)
      assert held['position']==still['position'] and max(abs(a-b) for a,b in zip(held['freeze'],still['freeze']))<.002,(label,'paused pose drift',held,still)
      await page.screenshot(path=str(out/('copper-active-'+label+'.png')))
@@ -243,7 +291,7 @@ async def main():
        await page.screenshot(path=str(out/filename))
        closeups.append({**receipt,'screenshot':filename})
      finally:await focus()
-     phase='reload';await boot(reload=True);reloaded=await read();qualify(reloaded,label+' reload')
+     phase='reload';await boot(reload=True);reloaded=await read();check(reloaded,label+' reload')
      assert reloaded['paused'] and reloaded['position']==held['position'],(label,'reload position',held,reloaded)
      assert abs(reloaded['action']['elapsed']-held['action']['elapsed'])<=.31,(label,'reload time',held['action'],reloaded['action'])
      await page.screenshot(path=str(out/('copper-reload-'+label+'.png')))
@@ -268,16 +316,21 @@ async def main():
       await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap();await page.locator('#queue-close').tap()
       await page.wait_for_function('()=>{const s=__CopperCookProbe();return !s.action&&s.potCount===0&&s.spoonCount===0&&s.propCount===0}',timeout=10000)
       done=await read();assert done['paused'] and done['kitchen']['prepared']==startKitchen['prepared'] and done['kitchen']['pantry']==startKitchen['pantry'],(label,'cancel changed recipe stock',startKitchen,done)
+      assert_native_stance_restored(done,cold,label+' cancel-paused')
       await page.locator('#pause-btn').tap();await page.wait_for_timeout(350);done=await read()
       assert not done['action'] and done['potCount']==done['spoonCount']==done['propCount']==0,done
+     assert_native_stance_restored(done,cold,label+' completion' if natural else label+' cancel-resumed')
      await focus('home-fridge-1' if natural else None)
      await page.screenshot(path=str(out/('copper-finished-'+label+'.png')))
      report={'id':case['id'],'yaw':case['yaw'],'family':last['family'],'samples':len(samples),'span':samples[-1]['action']['elapsed']-samples[0]['action']['elapsed'],
       'minForearmGap':min(s['forearmGap'] for s in samples),'minFingerBend':min(min(s['grip']['bends']) for s in samples),'maxFingerDistance':max(max(s['grip']['fingerDistances']) for s in samples),
+      'minThumbBend':min(actual_thumb_bend(s) for s in [cold,*samples,held,reloaded]),
+      'maxWristAngle':max(wristAngles),
+      'nativeStance':{'maxWorldShift':max(s['diagnostic']['planned']['stance']['worldShift'] for s in [cold,*samples,held,reloaded]),'restored':True} if cold['family']=='legacy' else None,
       'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in samples),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
       'coldPause':True,'pause':True,'reload':True,'cancel':not natural,'naturalCompletion':natural,'exitStages':exitStages,'fullSkinnedMeshCollisionProof':False}
      results.append(report)
-     (out/('copper-pose-'+label+'.json')).write_text(json.dumps({'report':report,'samples':samples,'held':held,'reloaded':reloaded,'finished':done,'closeups':closeups},indent=2))
+     (out/('copper-pose-'+label+'.json')).write_text(json.dumps({'report':report,'cold':cold,'samples':samples,'held':held,'reloaded':reloaded,'finished':done,'closeups':closeups},indent=2))
      print('COPPER_CASE_PASS',json.dumps(report),flush=True)
     except Exception as error:
      failure={'id':case['id'],'yaw':case['yaw'],'phase':phase,'error':str(error),'traceback':traceback.format_exc()}
@@ -289,6 +342,24 @@ async def main():
       await asyncio.wait_for(focus(),timeout=5)
       await page.screenshot(path=str(out/('copper-failure-'+label+'.png')),timeout=5000)
      except Exception:pass
+     failed_grip=last.get('grip') if isinstance(last,dict) else None
+     handle=failed_grip.get('handle') if isinstance(failed_grip,dict) else None
+     if phase=='cold-paused' and isinstance(handle,list) and len(handle)==3 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in handle) and last.get('ready') and last.get('paused'):
+      # Preserve the qualification failure and normal screenshot. These two
+      # camera-only views must not replace the original error or move actors.
+      try:
+       for view_yaw in (30,110):
+        try:
+         receipt=await asyncio.wait_for(page.evaluate(CLOSEUP,{'fixtureId':case['stove'],'yaw':view_yaw}),timeout=5)
+         filename='copper-failure-grip-'+str(view_yaw)+'-'+label+'.png'
+         await page.screenshot(path=str(out/filename),timeout=5000)
+         closeups.append({**receipt,'screenshot':filename,'failureEvidence':True})
+        except Exception as capture_error:
+         failure.setdefault('evidenceErrors',[]).append({'stage':'grip-closeup','yaw':view_yaw,'error':str(capture_error)})
+      finally:
+       try:await asyncio.wait_for(focus(),timeout=5)
+       except Exception as restore_error:failure.setdefault('evidenceErrors',[]).append({'stage':'restore-camera','error':str(restore_error)})
+      (out/('copper-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'closeups':closeups,'pageErrors':errors[errorStart:]},indent=2))
      print('COPPER_CASE_FAILURE',label,phase,json.dumps(last),flush=True)
      # Cases own independent browser contexts; preserve failure and inspect
      # the remaining rigs in this same bounded run. Overall verdict stays FAIL.

@@ -13,7 +13,7 @@ import {beginPrepBoardStroke,prepStrokePoint,prepBoardReceipt} from './prep-boar
 // One immutable catalog resource per application; per-actor instances share it.
 
 /** B2.1 cookware and bounded render-only cooking pose/grip repair.
- * Actor roots, fixture dimensions, navigation and native action timing stay
+ * Navigation roots, fixture dimensions and native action timing stay
  * authoritative. Per-app GLBs and per-owner transient visual instances.
  */
 export const COPPER_COOKWARE=Object.freeze({
@@ -54,7 +54,7 @@ function cookSegmentSectionDistance(a,b,width,thickness){
   result=Math.min(result,cookPointSegmentDistance([x,y],a,b));
  return result;
 }
-function fitCookFingerSection(base,upper,lower){
+function fitCookFingerSection(base,upper,lower,tipLength=null){
  const {width:w,thickness:h,pad}=COOK_HANDLE_SECTION;
  if(![...base,upper,lower].every(Number.isFinite)||upper<.005||lower<.005)return null;
  // Longer fingers reach the top. Shorter fingers close around the front
@@ -62,7 +62,11 @@ function fitCookFingerSection(base,upper,lower){
  const candidates=[
   [w*.45,h+pad],[w*.60,h+1.6*pad],[w+.70*pad,h+1.2*pad],
   [w*.25,h+1.5*pad],[w*.85,h+1.5*pad],[w+1.25*pad,h+1.5*pad],
-  [w*.45,h+2*pad],[w+1.25*pad,h+2*pad]
+  [w*.45,h+2*pad],[w+1.25*pad,h+2*pad],
+  // Short native pinkies use their real terminal child to complete the
+  // wrap. Earlier candidates retain their exact order and geometry.
+  // Candidate 9 keeps .5 mm above the gate for Float32 world transforms.
+  [w+2.5*pad,h+pad+.0005],[w+2*pad,h-.5*pad]
  ];
  for(let i=0;i<candidates.length;i++){
   const end=candidates[i],dx=end[0]-base[0],dy=end[1]-base[1],d=Math.hypot(dx,dy);
@@ -75,11 +79,55 @@ function fitCookFingerSection(base,upper,lower){
   const second=Math.atan2(end[1]-middle[1],end[0]-middle[0])*180/Math.PI;
   const bend=Math.abs(((second-first+540)%360)-180);
   if(first<-5||first>105||bend<35||bend>130)continue;
-  const clearance=Math.min(cookSegmentSectionDistance(base,middle,w,h),cookSegmentSectionDistance(middle,end,w,h));
+  let clearance=Math.min(cookSegmentSectionDistance(base,middle,w,h),cookSegmentSectionDistance(middle,end,w,h));
+  const terminal=i===9?135:180;
+  // A DIP below the top face is safe only when a real measured terminal
+  // segment reaches over the front corner without crossing the shaft.
+  // Never invent a CAS tip to qualify this shorter three-segment wrap.
+  if(i===9&&(!Number.isFinite(tipLength)||tipLength<.005))continue;
+  if(i>=8&&Number.isFinite(tipLength)&&tipLength>=.005){
+   const angle=terminal*Math.PI/180;
+   const tip=[end[0]+Math.cos(angle)*tipLength,end[1]+Math.sin(angle)*tipLength];
+   if(i===9&&tip[1]<h+pad)continue;
+   clearance=Math.min(clearance,cookSegmentSectionDistance(end,tip,w,h));
+  }
   if(clearance<pad-1e-7)continue;
-  // The terminal phalanx runs across the top face, never down through the
-  // handle before reaching its far edge. Every target stays above h+pad.
-  return {middle,end,candidate:i+1,clearance,angles:[first,second,180],bend};
+  // Earlier candidates keep the terminal phalanx across the top face.
+  // Candidate 10 raises the actual short terminal segment around its edge.
+  return {middle,end,candidate:i+1,clearance,angles:[first,second,terminal],bend};
+ }
+ return null;
+}
+
+function fitCookThumbSection(base,upper,lower){
+ const {width:w,thickness:h,pad}=COOK_HANDLE_SECTION;
+ if(base.length!==3||![...base,upper,lower].every(Number.isFinite)||upper<.005||lower<.005)return null;
+ // Oppose the four fingers at the back/top corner of the actual shaft.
+ // A is along the handle toward its bowl; F/N span its cross-section.
+ // Short native thumbs cannot reach the top corner. The third candidate
+ // opposes the back/lower corner while keeping the same clearance gate.
+ const candidates=[[-.010,-.020,h+pad],[0,-.020,h+pad],[.005,-.024,-.010]];
+ for(let i=0;i<candidates.length;i++){
+  const end=candidates[i],delta=end.map((v,k)=>v-base[k]),distance=Math.hypot(...delta);
+  if(distance<=Math.abs(upper-lower)+1e-6||distance>=(upper+lower)*.985)continue;
+  const direction=delta.map(v=>v/distance);
+  const along=(upper*upper-lower*lower+distance*distance)/(2*distance);
+  const height=Math.sqrt(Math.max(0,upper*upper-along*along));
+  // The positive palm normal chooses the outside knee, independently of
+  // an idle clip's thumb orientation. No cumulative Euler curl is used.
+  const pole=direction.map((v,k)=>(k===2?1:0)-v*direction[2]),poleLength=Math.hypot(...pole);
+  if(poleLength<1e-6)continue;
+  const middle=base.map((v,k)=>v+direction[k]*along+pole[k]*height/poleLength);
+  const first=middle.map((v,k)=>(v-base[k])/upper),second=end.map((v,k)=>(v-middle[k])/lower);
+  const degrees=dot=>Math.acos(Math.max(-1,Math.min(1,dot)))*180/Math.PI;
+  const bend=degrees(first.reduce((sum,v,k)=>sum+v*second[k],0)),terminalBend=degrees(-second[0]);
+  if(bend<25||bend>110||terminalBend>75)continue;
+  const clearance=Math.min(cookSegmentSectionDistance(base.slice(1),middle.slice(1),w,h),
+   cookSegmentSectionDistance(middle.slice(1),end.slice(1),w,h));
+  if(clearance<pad-1e-7)continue;
+  // The terminal direction is -A: it continues the opposition across the
+  // back face. +A would reverse the terminal phalanx into an acute fold.
+  return {middle,end,candidate:i+1,clearance,bend,terminalBend,reachRatio:distance/(upper+lower)};
  }
  return null;
 }
@@ -219,7 +267,9 @@ export function createKitchenOverlay(pc,a,names){
   a.prepVisualRoot?a.prepVisualRoot.findByName('mixamorig:RightHand'+label+(j+1)):names.get('finger'+(i+1)+'-'+(j+1)+'.R')));
  const hand=names.get('wrist.R'),gripBones=[hand,...digits.flatMap(d=>d.slice(0,3))].filter(Boolean);
  let gripWrites=null,cookLean=null,cookPose=null,cookArmWrites=null;
+ let cookStance=null;
  const cookFingerFits=new WeakMap();
+ const cookThumbFits=new WeakMap();
  const cookLeafAxes=new WeakMap();
  const qdot=(a,b)=>Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
  function releaseGrip(){
@@ -286,9 +336,10 @@ export function createKitchenOverlay(pc,a,names){
   const points=chain.slice(0,3).map(b=>b.getPosition().clone());
   const offset=points[0].clone().sub(handle),base=[offset.dot(plan.forward),offset.dot(plan.normal)];
   const along=offset.dot(plan.across),upper=points[0].distance(points[1]),lower=points[1].distance(points[2]);
-  const signature=[...base,upper,lower];let cached=cookFingerFits.get(chain[0]);
+  const tipLength=chain[3]?points[2].distance(chain[3].getPosition()):null;
+  const signature=[...base,upper,lower,tipLength??0];let cached=cookFingerFits.get(chain[0]);
   if(!cached||signature.some((v,i)=>Math.abs(v-cached.signature[i])>1e-4)){
-   cached={signature,fit:fitCookFingerSection(base,upper,lower)};cookFingerFits.set(chain[0],cached);
+   cached={signature,fit:fitCookFingerSection(base,upper,lower,tipLength)};cookFingerFits.set(chain[0],cached);
   }
   const fit=cached.fit;
   if(!fit)return {applied:false,reason:'no-safe-contact',base,upper,lower};
@@ -297,7 +348,9 @@ export function createKitchenOverlay(pc,a,names){
   const world=p=>handle.clone().add(plan.across.clone().mulScalar(along))
    .add(plan.forward.clone().mulScalar(p[0])).add(plan.normal.clone().mulScalar(p[1]));
   turn(chain[0],chain[1],world(fit.middle));turn(chain[1],chain[2],world(fit.end));
-  const direction=plan.forward.clone().mulScalar(-1);
+  const terminalAngle=fit.angles[2]*Math.PI/180;
+  const direction=fit.angles[2]===180?plan.forward.clone().mulScalar(-1):
+   plan.forward.clone().mulScalar(Math.cos(terminalAngle)).add(plan.normal.clone().mulScalar(Math.sin(terminalAngle)));
   if(chain[3])turn(leaf,chain[3],leaf.getPosition().clone().add(direction));
   else{
    // CAS has no terminal child. Its incoming segment is reconstructed
@@ -306,8 +359,65 @@ export function createKitchenOverlay(pc,a,names){
    const current=leaf.getWorldTransform().transformVector(leafLocalAxis,new pc.Vec3()).normalize();
    swing.setFromDirections(current,direction);rotation.mul2(swing,leaf.getRotation());leaf.setRotation(rotation);
   }
-  return {applied:true,candidate:fit.candidate,clearance:fit.clearance,angles:fit.angles,bend:fit.bend,
+  const result={applied:true,candidate:fit.candidate,clearance:fit.clearance,angles:fit.angles,bend:fit.bend,
    terminal:chain[3]?'actual-tip':'bind-segment-axis'};
+  if(qa&&fit.candidate>=9){
+   const actual=chain.filter(Boolean).map(b=>b.getPosition().clone());
+   const projected=actual.map(p=>{const v=p.clone().sub(handle);return [v.dot(plan.across),v.dot(plan.forward),v.dot(plan.normal)];});
+   const sections=projected.slice(1).map((p,i)=>cookSegmentSectionDistance(projected[i].slice(1),p.slice(1),
+    COOK_HANDLE_SECTION.width,COOK_HANDLE_SECTION.thickness));
+   const target=world(fit.end),terminalTarget=tipLength===null?null:target.clone().add(direction.clone().mulScalar(tipLength));
+   result.after={joints:actual.map(p=>p.toArray()),handleCoordinates:projected,
+    lengths:actual.slice(1).map((p,i)=>p.distance(actual[i])),targetError:actual[2].distance(target),
+    tipError:terminalTarget?actual[3].distance(terminalTarget):null,sectionClearance:Math.min(...sections)};
+   result.ready=Number.isFinite(result.after.targetError)&&Number.isFinite(result.after.sectionClearance)&&
+    result.after.targetError<.001&&result.after.sectionClearance>=COOK_HANDLE_SECTION.pad-1e-7&&
+    (result.after.tipError===null||Number.isFinite(result.after.tipError)&&result.after.tipError<.001);
+  }
+  return result;
+ }
+ function closeCookThumb(chain,plan){
+  if(chain.length<3||chain.slice(0,3).some(b=>!b))return {applied:false,ready:false,reason:'missing-chain'};
+  const handle=palmCenter(palmFrame(),COPPER_COOKWARE.spoon.handleRadius);
+  const points=chain.slice(0,3).map(b=>b.getPosition().clone());
+  const offset=points[0].clone().sub(handle);
+  const base=[offset.dot(plan.across),offset.dot(plan.forward),offset.dot(plan.normal)];
+  const upper=points[0].distance(points[1]),lower=points[1].distance(points[2]),signature=[...base,upper,lower];
+  let cached=cookThumbFits.get(chain[0]);
+  if(!cached||signature.some((v,i)=>Math.abs(v-cached.signature[i])>1e-4)){
+   cached={signature,fit:fitCookThumbSection(base,upper,lower)};cookThumbFits.set(chain[0],cached);
+  }
+  const fit=cached.fit;
+  if(!fit)return {applied:false,ready:false,reason:'no-safe-contact',base,upper,lower};
+  const leaf=chain[2],leafLocalAxis=chain[3]?null:cookLeafBindAxis(leaf,chain[1]);
+  if(!chain[3]&&!leafLocalAxis)return {applied:false,ready:false,reason:'missing-bind-axis'};
+  const world=p=>handle.clone().add(plan.across.clone().mulScalar(p[0]))
+   .add(plan.forward.clone().mulScalar(p[1])).add(plan.normal.clone().mulScalar(p[2]));
+  const target=world(fit.end);
+  turn(chain[0],chain[1],world(fit.middle));turn(chain[1],chain[2],target);
+  const direction=plan.across.clone().mulScalar(-1);
+  if(chain[3])turn(leaf,chain[3],leaf.getPosition().clone().add(direction));
+  else{
+   const current=leaf.getWorldTransform().transformVector(leafLocalAxis,new pc.Vec3()).normalize();
+   swing.setFromDirections(current,direction);rotation.mul2(swing,leaf.getRotation());leaf.setRotation(rotation);
+  }
+  // These are actual post-write joint positions, not the fit's target
+  // coordinates. The live scene probe remains the independent QA witness.
+  const actual=chain.filter(Boolean).map(b=>b.getPosition().clone());
+  const projected=actual.map(p=>{const v=p.clone().sub(handle);return [v.dot(plan.across),v.dot(plan.forward),v.dot(plan.normal)];});
+  const sections=projected.slice(1).map((p,i)=>cookSegmentSectionDistance(projected[i].slice(1),p.slice(1),
+   COOK_HANDLE_SECTION.width,COOK_HANDLE_SECTION.thickness));
+  const first=actual[1].clone().sub(actual[0]).normalize(),second=actual[2].clone().sub(actual[1]).normalize();
+  const terminal=chain[3]?actual[3].clone().sub(actual[2]).normalize():
+   leaf.getWorldTransform().transformVector(leafLocalAxis,new pc.Vec3()).normalize();
+  const after={joints:actual.map(p=>p.toArray()),handleCoordinates:projected,
+   lengths:actual.slice(1).map((p,i)=>p.distance(actual[i])),targetError:actual[2].distance(target),
+   sectionClearance:Math.min(...sections),bend:Math.acos(Math.max(-1,Math.min(1,first.dot(second))))*180/Math.PI,
+   terminalAlignment:terminal.dot(direction)};
+  const ready=[after.targetError,after.sectionClearance,after.bend,after.terminalAlignment].every(Number.isFinite)&&
+   after.targetError<.001&&after.sectionClearance>=COOK_HANDLE_SECTION.pad-1e-7&&after.terminalAlignment>.999;
+  return {applied:true,ready,candidate:fit.candidate,clearance:fit.clearance,bend:fit.bend,terminalBend:fit.terminalBend,
+   reachRatio:fit.reachRatio,terminal:chain[3]?'actual-tip':'bind-segment-axis',after};
  }
  function closeGrip(plan){
   const baseline=new Map(gripBones.map(b=>[b,{before:b.getLocalRotation().clone(),after:null}]));
@@ -327,12 +437,15 @@ export function createKitchenOverlay(pc,a,names){
    }
   }
   const thumb=digits[0];
-  const thumbDirs=[
-   plan.forward.clone().mulScalar(.35).add(plan.normal.clone().mulScalar(.65)).sub(plan.across.clone().mulScalar(.55)),
-   plan.normal.clone().mulScalar(.7).sub(plan.across.clone().mulScalar(.7)),
-   plan.forward.clone().mulScalar(-.55).sub(plan.across.clone().mulScalar(.65))
-  ];
-  for(let j=0;j<3&&thumb[j+1];j++)turn(thumb[j],thumb[j+1],thumb[j].getPosition().clone().add(thumbDirs[j]));
+  if(plan.cook)plan.thumbFit=closeCookThumb(thumb,plan);
+  if(!plan.cook||!plan.thumbFit.applied){
+   const thumbDirs=[
+    plan.forward.clone().mulScalar(.35).add(plan.normal.clone().mulScalar(.65)).sub(plan.across.clone().mulScalar(.55)),
+    plan.normal.clone().mulScalar(.7).sub(plan.across.clone().mulScalar(.7)),
+    plan.forward.clone().mulScalar(-.55).sub(plan.across.clone().mulScalar(.65))
+   ];
+   for(let j=0;j<3&&thumb[j+1];j++)turn(thumb[j],thumb[j+1],thumb[j].getPosition().clone().add(thumbDirs[j]));
+  }
   for(const [bone,record] of baseline)record.after=bone.getLocalRotation().clone();
   gripWrites=baseline;
  }
@@ -394,7 +507,8 @@ export function createKitchenOverlay(pc,a,names){
  }
 
  // Cooking is an explicitly approved repair of the old crossed-arm/open-hand
- // pose. Fixtures, actor roots, feet, native actions and the shared IK stay put.
+ // pose. Navigation roots, fixtures and native actions stay authoritative;
+ // the native skin owns a bounded horizontal working stance during cooking.
  function findCopperFixture(f){
   if(copperFixtureId!==f.targetId||!copperFixture?.parent||!copperFixture.enabled){
    copperFixture=pc.Application.getApplication()?.root.findByName('F2 purchased / '+f.targetId)||null;
@@ -402,35 +516,100 @@ export function createKitchenOverlay(pc,a,names){
   }
   return copperFixture;
  }
+ function copperElbowPose(shoulder, otherShoulder, target, forward, upper, lower){
+  const axis=target.clone().sub(shoulder),distance=axis.length();
+  if(distance<1e-8||upper<1e-8||lower<1e-8)throw Error('copper cook: degenerate actual arm');
+  axis.mulScalar(1/distance);
+  const along=(upper*upper-lower*lower+distance*distance)/(2*distance);
+  const radius=Math.sqrt(Math.max(0,upper*upper-along*along));
+  const center=shoulder.clone().add(axis.clone().mulScalar(along));
+  const middle=shoulder.clone().add(otherShoulder).mulScalar(.5);
+  const lateral=shoulder.clone().sub(otherShoulder);lateral.y=0;lateral.normalize();
+  const projected=forward.clone().sub(axis.clone().mulScalar(forward.dot(axis)));
+  const sideAxis=lateral.clone().sub(axis.clone().mulScalar(lateral.dot(axis))),sideLength=sideAxis.length();
+  if(sideLength>1e-8)sideAxis.mulScalar(1/sideLength);
+  let radial=projected.lengthSq()>1e-12?projected.clone().normalize().mulScalar(-1):sideAxis.clone();
+  let elbow=center.clone().add(radial.clone().mulScalar(radius));
+  let sideReachable=true;
+  // The arm circle preserves both measured bone lengths. On that circle,
+  // choose the elbow nearest target - lower * palm-forward. A half-plane
+  // keeps the working elbow on its anatomical side of the torso.
+  const sideMinimum=.030001;
+  if(elbow.clone().sub(middle).dot(lateral)<sideMinimum&&radius>1e-8&&sideLength>1e-8){
+   const required=(sideMinimum-center.clone().sub(middle).dot(lateral))/(radius*sideLength);
+   sideReachable=required<=1;
+   const k=Math.max(-1,Math.min(1,required));
+   const tangent=projected.clone().sub(sideAxis.clone().mulScalar(projected.dot(sideAxis)));
+   if(tangent.lengthSq()>1e-12)tangent.normalize().mulScalar(-1);
+   else tangent.cross(axis,sideAxis).normalize();
+   radial=sideAxis.clone().mulScalar(k).add(tangent.mulScalar(Math.sqrt(Math.max(0,1-k*k))));
+   elbow=center.clone().add(radial.mulScalar(radius));
+  }
+  const forearm=target.clone().sub(elbow).normalize();
+  const wristAngle=Math.acos(Math.max(-1,Math.min(1,forearm.dot(forward))))*180/Math.PI;
+  return {elbow,pole:elbow.clone().sub(shoulder),wristAngle,
+   elbowSide:elbow.clone().sub(middle).dot(lateral),wristSide:target.clone().sub(middle).dot(lateral),
+   upper,lower,distance,reachMargin:.985*(upper+lower)-distance,
+   reachable:distance<=.985*(upper+lower)&&distance>Math.abs(upper-lower)+.001&&sideReachable};
+ }
+
  function copperCookingPose(f,root){
   ensureCopperSpoon(pc,root);
-  const fixture=findCopperFixture(f),spine=a.prepVisualRoot?.findByName('mixamorig:Spine')||names.get('spine05');
+  const fixture=findCopperFixture(f),native=!!a.prepVisualRoot;
+  const spine=a.prepVisualRoot?.findByName('mixamorig:Spine')||names.get('spine05');
   if(!fixture?.enabled||!copperPots.has(fixture)||!spine||!hand||digits.some(d=>d.slice(0,3).some(b=>!b)))return null;
   const world=fixture.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
   const shoulders=()=>['R','L'].map(side=>names.get('upperarm01.'+side).getPosition().clone());
   let [r,l]=shoulders();
-  const localR=inv.transformPoint(r),localL=inv.transformPoint(l);
-  // A native avatar may still be turning on arrival. Do not solve a side-on
-  // torso against the hob; the normal base animation finishes that turn.
+  let localR=inv.transformPoint(r),localL=inv.transformPoint(l);
   if(localL.x-localR.x<.20||Math.abs(localR.z-localL.z)>.15)return {waiting:true};
-  const pivot=inv.transformPoint(spine.getPosition()),center=localR.clone().add(localL).mulScalar(.5);
-  const current=Math.atan2(center.z-pivot.z,center.y-pivot.y)*180/Math.PI;
-  const delta=Math.max(-24,Math.min(24,16-current)),before=spine.getLocalRotation().clone();
-  const axis=world.transformVector(new pc.Vec3(1,0,0)).normalize();
-  spine.setRotation(new pc.Quat().setFromAxisAngle(axis,delta).mul(spine.getRotation()));
+
+  // A constant 12cm render-only stance covers the full stirring orbit of both
+  // native source rigs with the unchanged .985 arm bound. It is not keyed by
+  // actor ID or the instantaneous bowl phase; domain/navigation roots stay put.
+  // CAS retains its current stance. applyCookStance owns/restores model.position.
+  const stance=native?applyCookStance(fixture,.12):null;
+  [r,l]=shoulders();localR=inv.transformPoint(r);localL=inv.transformPoint(l);
+  const pivot=inv.transformPoint(spine.getPosition());
+  const measureLean=()=>{
+   const [right,left]=shoulders().map(p=>inv.transformPoint(p));
+   const center=right.add(left).mulScalar(.5);
+   return Math.atan2(center.z-pivot.z,center.y-pivot.y)*180/Math.PI;
+  };
+  const current=measureLean(),targetLean=native?25:16;
+  const delta=Math.max(native?-45:-24,Math.min(native?45:24,targetLean-current));
+  const before=spine.getLocalRotation().clone();
+  const pitchAxis=world.transformVector(new pc.Vec3(1,0,0)).normalize();
+  const yawAxis=world.transformVector(new pc.Vec3(0,1,0)).normalize();
+  const rotateSpine=(axis,angle)=>spine.setRotation(new pc.Quat().setFromAxisAngle(axis,angle).mul(spine.getRotation()));
+  rotateSpine(pitchAxis,delta);
+  let torsoYaw=0,leanTrim=0;
+  if(native){
+   // Align the already-pitched shoulder line with the hob. Correcting yaw
+   // before pitch leaves Idle_7's shoulder tilt as a false crossing midline.
+   const [right,left]=shoulders().map(p=>inv.transformPoint(p));
+   torsoYaw=Math.max(-18,Math.min(18,Math.atan2(left.z-right.z,left.x-right.x)*180/Math.PI));
+   rotateSpine(yawAxis,torsoYaw);
+   leanTrim=Math.max(-3,Math.min(3,targetLean-measureLean()));
+   rotateSpine(pitchAxis,leanTrim);
+  }
+  const lean=measureLean();
   cookLean={spine,before,after:spine.getLocalRotation().clone()};
   [r,l]=shoulders();
   const lateral=r.clone().sub(l);lateral.y=0;const width=lateral.length();lateral.normalize();
   const spec=COPPER_COOKWARE.spoon,t=f.elapsed*2*Math.PI/3.2;
   const bowl=world.transformPoint(new pc.Vec3(COPPER_COOKWARE.pot.center[0]+.018*Math.sin(t),1.13,COPPER_COOKWARE.pot.center[2]-.035+.018*Math.cos(t)));
-  // A slight anatomical outward bias keeps the working wrist on its own
-  // side. Its size follows the measured shoulder width, not an avatar ID.
-  const aim=r.clone().add(lateral.clone().mulScalar(width*.8));
+  const shaftLength=Math.hypot(...spec.bowl.map((v,i)=>(v-spec.handle[i])*spec.scale[i]));
+  // The prop-length floor protects the same-side wrist on narrower shoulders;
+  // the measured CAS shoulders continue to use 1.1 * their actual width.
+  const aimOffset=Math.max(width*1.1,shaftLength*.8);
+  const aim=r.clone().add(lateral.clone().mulScalar(aimOffset));
   const across=bowl.clone().sub(aim).normalize();
-  const forward=world.transformVector(new pc.Vec3(0,-1,0));
-  forward.sub(across.clone().mulScalar(forward.dot(across))).normalize();
+  const down=world.transformVector(new pc.Vec3(0,-1,0));
+  down.sub(across.clone().mulScalar(down.dot(across))).normalize();
+  const gripRoll=-75;
+  const forward=new pc.Quat().setFromAxisAngle(across,gripRoll).transformVector(down).normalize();
   const normal=new pc.Vec3().cross(forward,across).normalize();
-  // Actual source axes: bowl -X, handle thickness +Y, hand-forward -Z.
   const first=new pc.Quat().setFromDirections(new pc.Vec3(-1,0,0),across);
   const second=new pc.Quat().setFromDirections(first.transformVector(new pc.Vec3(0,0,-1)),forward);
   const utensilRotation=new pc.Quat().mul2(second,first);
@@ -442,8 +621,10 @@ export function createKitchenOverlay(pc,a,names){
   const handle=bowl.clone().sub(handleToBowl);
   const offset=forward.clone().mulScalar(palm.length*.72).add(normal.clone().mulScalar(palm.width*.16+spec.handleRadius));
   const wrist=handle.clone().sub(offset);
-  const pole=lateral.clone().mulScalar(.30).add(world.transformVector(new pc.Vec3(0,-.35,-.12)));
-  return {fixture,bowl,wrist,utensilRotation,pole,lean:current+delta,leanBefore:current,leanDelta:delta,shoulders:[r,l],
+  const fore=names.get('lowerarm01.R').getPosition(),actualWrist=hand.getPosition();
+  const elbowPlan=copperElbowPose(r,l,wrist,forward,r.distance(fore),fore.distance(actualWrist));
+  return {fixture,bowl,wrist,utensilRotation,pole:elbowPlan.pole,lean,leanBefore:current,leanDelta:delta,
+   leanTrim,torsoYaw,spinePivotLocal:pivot,stance,gripRoll,aimOffset,elbowPlan,shoulders:[r,l],
    grip:{orientation,rootOffset:new pc.Vec3(),across,forward,normal,cook:true}};
  }
  function refreshCookProps(f){
@@ -457,12 +638,47 @@ export function createKitchenOverlay(pc,a,names){
   }
   syncCopperSpoon(pc,root,fixture,contact,cookPose?.utensilRotation);
  }
+ function releaseCookStance(){
+  const owned=cookStance;cookStance=null;
+  if(!owned||owned.model.parent!==owned.parent)return;
+  // A base-position writer or another controller may already own this node.
+  // Local coordinates stay comparable when the authoritative avatar moves.
+  if(owned.model.getLocalPosition().distance(owned.afterLocal)<=1e-6)
+   owned.model.setLocalPosition(owned.beforeLocal);
+ }
+ function applyCookStance(fixture,shift){
+  const model=a.prepVisualRoot;
+  if(!model?.parent)return {applied:false,reason:'native-model-required'};
+  if(!Number.isFinite(shift)||shift<0||shift>.20)
+   return {applied:false,reason:'invalid-stance-shift',shift};
+  if(!fixture?.getWorldTransform)return {applied:false,reason:'fixture-unavailable'};
+  const forward=fixture.getWorldTransform().transformVector(new pc.Vec3(0,0,1));
+  forward.y=0;
+  if(![forward.x,forward.z].every(Number.isFinite)||forward.length()<1e-6)
+   return {applied:false,reason:'invalid-fixture-forward'};
+  forward.normalize();
+  // Applying another candidate in the same frame starts from the same
+  // owned baseline, never from the previous candidate's displaced model.
+  releaseCookStance();
+  const parent=model.parent,beforeLocal=model.getLocalPosition().clone(),beforeWorld=model.getPosition().clone();
+  if(![beforeWorld.x,beforeWorld.y,beforeWorld.z].every(Number.isFinite))
+   return {applied:false,reason:'invalid-model-position'};
+  const target=beforeWorld.clone().add(forward.mulScalar(shift));
+  model.setPosition(target);
+  const afterLocal=model.getLocalPosition().clone(),afterWorld=model.getPosition().clone();
+  cookStance={model,parent,beforeLocal,afterLocal};
+  const delta=afterWorld.clone().sub(beforeWorld);
+  return {applied:true,shift,beforeLocal:beforeLocal.toArray(),afterLocal:afterLocal.toArray(),
+   beforeWorld:beforeWorld.toArray(),afterWorld:afterWorld.toArray(),
+   worldDelta:delta.toArray(),worldShift:delta.length()};
+ }
  function clear(){
   releaseGrip();
   if(cookArmWrites)for(const [bone,record] of cookArmWrites)if(record.after&&qdot(bone.getLocalRotation(),record.after)>.999999)bone.setLocalRotation(record.before);
   cookArmWrites=null;
   if(cookLean&&qdot(cookLean.spine.getLocalRotation(),cookLean.after)>.999999)cookLean.spine.setLocalRotation(cookLean.before);
   cookLean=null;cookPose=null;
+  releaseCookStance();
   for(const root of tools.values())root.enabled=false;
  }
 
@@ -594,11 +810,21 @@ export function createKitchenOverlay(pc,a,names){
    refreshCookProps(f);
    if(qa&&cookPose){
     const fixture=cookPose.fixture;
-    const planned={fingerFits:cookPose.grip.fingerFits,bowl:cookPose.bowl.toArray(),wrist:cookPose.wrist.toArray(),rightError,lean:cookPose.lean,leanBefore:cookPose.leanBefore,leanDelta:cookPose.leanDelta};
+    const planned={fingerFits:cookPose.grip.fingerFits,thumbFit:cookPose.grip.thumbFit,stance:cookPose.stance,
+     bowl:cookPose.bowl.toArray(),wrist:cookPose.wrist.toArray(),rightError,
+     lean:cookPose.lean,leanBefore:cookPose.leanBefore,leanDelta:cookPose.leanDelta,
+     spinePivotLocal:cookPose.spinePivotLocal.toArray(),torsoYaw:cookPose.torsoYaw,leanTrim:cookPose.leanTrim,
+     gripRoll:cookPose.gripRoll,aimOffset:cookPose.aimOffset,elbow:cookPose.elbowPlan.elbow.toArray(),
+     predictedWristAngle:cookPose.elbowPlan.wristAngle,predictedWristSide:cookPose.elbowPlan.wristSide,
+     predictedElbowSide:cookPose.elbowPlan.elbowSide,armLengths:[cookPose.elbowPlan.upper,cookPose.elbowPlan.lower],
+     reachMargin:cookPose.elbowPlan.reachMargin,armReachable:cookPose.elbowPlan.reachable};
     window.__CopperCookLive=()=>{
      if(!root.enabled||!fixture?.parent||!fixture.enabled)return null;
-     return {targetId:f.targetId,elapsed:f.elapsed,legacy:!!a.prepVisualRoot,planned,
-      actualWrist:hand.getPosition().toArray(),actualPalm:palmCenter(palmFrame(),COPPER_COOKWARE.spoon.handleRadius).toArray(),
+     const actualFrame=palmFrame();
+     const actualForearm=hand.getPosition().clone().sub(names.get('lowerarm01.R').getPosition()).normalize();
+     const actualWristAngle=Math.acos(Math.max(-1,Math.min(1,actualForearm.dot(actualFrame.forward))))*180/Math.PI;
+     return {targetId:f.targetId,elapsed:f.elapsed,legacy:!!a.prepVisualRoot,planned,actualWristAngle,
+      actualWrist:hand.getPosition().toArray(),actualPalm:palmCenter(actualFrame,COPPER_COOKWARE.spoon.handleRadius).toArray(),
       shoulders:['R','L'].map(side=>names.get('upperarm01.'+side).getPosition().toArray()),
       fingers:digits.map(d=>d.filter(Boolean).map(b=>b.getPosition().toArray()))};
     };
@@ -659,6 +885,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
  const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false,held=null;
  const joints=[...new Set([model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side))),...overlay.gripBones].filter(Boolean))];
  const isHeld=s=>s?.kind==='prep'&&s.frame?.sku==='prep.oak'||s?.kind==='cook'&&s.frame?.sku==='stove.copper';
+ const isCopper=s=>s?.kind==='cook'&&s.frame?.sku==='stove.copper';
  function capture(prop){
   return {targetId:frame.frame.targetId,kind:frame.kind,position:model.getLocalPosition().clone(),
    rotations:joints.map(b=>b.getLocalRotation().clone()),prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone()};
@@ -672,9 +899,13 @@ export function createNativeKitchenMotion(pc,model,avatar){
   if(frame?.kind==='cook')overlay.refreshCookProps(frame.frame);
  }
  return {ready:true,setFrame(s,freeze=false){
+  const previous=frame;
   frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;
   if(!isHeld(frame)||held?.targetId!==frame.frame.targetId||held?.kind!==frame.kind)held=null;
-  if(!frame)overlay.clear();
+  // Leaving copper also releases its owned stance on a non-null paused
+  // kitchen frame, whose normal apply path intentionally does not advance.
+  const copperChanged=isCopper(previous)&&(!isCopper(frame)||previous.frame.targetId!==frame.frame.targetId);
+  if(!frame||copperChanged)overlay.clear();
  },
  restorePaused(){if(paused&&isHeld(frame)&&held)restore();},
  apply(){
@@ -685,4 +916,3 @@ export function createNativeKitchenMotion(pc,model,avatar){
   held=result?.prop?.enabled&&(frame.kind!=='cook'||result.cookingReady)?capture(result.prop):null;
  },destroy(){held=null;overlay.destroy();}};
 }
-
