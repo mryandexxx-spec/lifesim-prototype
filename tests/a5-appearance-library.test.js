@@ -98,3 +98,5 @@ test('independent footwear survives outfit changes and actual library save/reloa
 });
 
 test('mixed separates preserve exact recipe through actual registry persistence',async()=>{const {initialRecipe,editStudioRecipe}=await import('../src/cas-studio-creator-model.mjs');let r=initialRecipe('female');r=editStudioRecipe(r,'lower','female_casualsuit02');const created=create(full(),draft(r));assert.deepEqual(characterDirectory(created.root).getUnassignedProfile(created.id).appearance,r);const invalid=copy(r);delete invalid.slots.lower;assert.equal(proposeCharacterCreation(created.root,draft(invalid),loadHousehold).ok,false);});
+
+test('male independent upper-only variant persists through actual library creation',async()=>{const {initialRecipe,editStudioRecipe}=await import('../src/cas-studio-creator-model.mjs');const r=editStudioRecipe(initialRecipe('male'),'upper','male_elegantsuit01');const created=create(full(),draft(r));assert.deepEqual(characterDirectory(created.root).getUnassignedProfile(created.id).appearance,r);});
