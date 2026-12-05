@@ -18,9 +18,8 @@ import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
 import {newCareerSystem,restoreCareerSystem} from './career-state.js';
 import {migrateLegacyCareerSchedules} from './career-rank-schedules.js';
-import {newRecruitmentSystem,restoreRecruitmentSystem,assertRecruitmentArchiveOwnership,progressCareerRecruitment} from './career-recruitment.js';
-import {progressCareerWork,residentUnavailableForHome,residentAwayAtWork,cancelUnavailableSocialCommands} from './career-work.js';
-import {progressWorkNeeds} from './career-work-needs.js';
+import {newRecruitmentSystem,restoreRecruitmentSystem,assertRecruitmentArchiveOwnership} from './career-recruitment.js';
+import {residentUnavailableForHome,residentAwayAtWork,cancelUnavailableSocialCommands} from './career-work.js';
 import {applyWorkMoodContext} from './career-worklife.js';
 import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,restoreKitchen,
   KITCHEN_RECIPES,preparedKitchenMeals,canCookRecipe,chooseKitchenPlan,cookingSourceValid,finishKitchenRecipe,
@@ -28,13 +27,13 @@ import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,resto
   recordDirtyDish,settlePhysicalDishWash} from './kitchen.js';
 import {currentSkillLevel,scaleSkillXP} from './skills-engine.js';
 import {creditGardenPractice} from './garden-skill.js';
-import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
+import {beginHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
 import {newHomeMarket,restoreHomeMarket} from './marketplace-home.js';
 import {newNotificationHistory,restoreNotificationHistory} from './notification-history.js';
 import {residentHistoryIds,archivedResidentIds} from './resident-history-ids.js';
 import {newPhoneCalls,restorePhoneCalls,progressPhoneCalls} from './phone-calls.js';
-import {newSportsWorld,restoreSportsWorld,advanceSportsWorld,sportsFixtures} from './sports-league.js';
-import {newSportsFan,restoreSportsFan,readSportsNews} from './sports-fandom.js';
+import {newSportsWorld,restoreSportsWorld} from './sports-league.js';
+import {newSportsFan,restoreSportsFan} from './sports-fandom.js';
 import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
@@ -1090,9 +1089,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   const other=root.otherSim;
   if (!other) return tick(root,minutes);
   // Care must run BEFORE settlement if this tick crosses the end of a shift.
-  progressWorkNeeds(root,root.minutes,root.minutes+minutes);
-  const careerEvents=[...progressCareerWork(root,root.minutes,root.minutes+minutes),
-    ...progressCareerRecruitment(root,root.minutes,root.minutes+minutes)];
+  const careerEvents=beginHouseholdCareerTime(root,root.minutes,root.minutes+minutes);
   other.minutes=root.minutes;
   other.paused=root.paused;
   other.speed=root.speed;
@@ -1484,20 +1481,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   reconcileFamilySocial(root);
   const phoneEvents=progressPhoneCalls(root,root.minutes);
   // One sports timeline for the whole household; UI and both residents only read it.
-  const sportsCompleted=advanceSportsWorld(root);
-  if(sportsCompleted.length){
-    const fixtureById=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
-    for(const matchId of sportsCompleted){
-      const match=fixtureById.get(matchId);
-      if(!match)continue;
-      for(const id of residentIdsForSimulation(root)){
-        const watching=sportsViewing[id];
-        if(watching>0&&match.end>previousSportMinute&&
-          match.end<=previousSportMinute+Math.min(minutes,watching))
-          readSportsNews(root,id,matchId);
-      }
-    }
-  }
+  settleHouseholdSportsTime(root,previousSportMinute,minutes,sportsViewing);
   applyWorkMoodContext(root,{additional:true});
   refreshGardenWishes(root);
   // One family calendar, one weekly bill cycle, never one charge per resident.
