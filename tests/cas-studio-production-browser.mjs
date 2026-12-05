@@ -165,19 +165,31 @@ try{
     const footwearDraws=async()=>{
      const h=await page.waitForFunction(async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();const shoe=app.root.findComponents('render').filter(c=>c.entity.name==='Ready_footwear'&&c.entity.enabledInHierarchy).flatMap(c=>c.meshInstances??[]);return shoe.length===1&&shoe.every(m=>m.visible&&m.skinInstance.bones.length===104&&m.morphInstance.morph.targets.length===26)?shoe.map(m=>m.material.name):false},{},{timeout:120000});const r=await h.jsonValue();await h.dispose();return r;
     };
-    // Do not accept a false/empty async wait result or merely echo saved recipe.
+    // Identify the exact admitted resident by its nondefault face weights,
+    // then require both actual visible garment meshes on that very skeleton.
+    // Runtime scene entities can be reparented/renamed; don't rely on GLB node names.
     const mixDraws=async()=>{
-     const deadline=Date.now()+120000;let witness=[];
+     const deadline=Date.now()+120000;let witness=null;
      do{
-      witness=await page.evaluate(async()=>{
+      witness=await page.evaluate(async expected=>{
        const pc=await import('playcanvas'),app=pc.Application.getApplication();
-       return app.root.findComponents('render').filter(c=>c.entity.enabledInHierarchy&&c.entity.name==='Ready_outfit').flatMap(c=>c.meshInstances??[]).filter(m=>m.visible&&m.skinInstance?.bones.length===104&&m.morphInstance?.morph.targets.length===26).map(m=>({material:m.material.name,count:m.mesh.primitive[0]?.count??0}));
-      });
-      const top=witness.find(m=>m.count===1724*3),bottom=witness.find(m=>m.count===2964*3);
-      if(top&&bottom)return [top,bottom];
+       const draws=app.root.findComponents('render').flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m})=>m.visible&&m.node?.enabled!==false&&m.morphInstance);
+       const matches=draws.filter(({m})=>m.material.name==='skin'&&Object.entries(expected).every(([name,v])=>{
+        const i=m.morphInstance.morph.targets.findIndex(t=>t.name===name);return i>=0&&Math.abs(m.morphInstance.getWeight(i)-v)<1e-5;
+       }));
+       const bones=matches[0]?.m.skinInstance?.bones;
+       const details=({m,entity})=>({entity:entity.name,node:m.node?.name??null,material:m.material.name,count:m.mesh.primitive[0]?.count??0,bones:m.skinInstance?.bones?.length??0,targets:m.morphInstance.morph.targets.length,grid:m.morphInstance.morph.targets.map(t=>t.name).filter(n=>/^grid_[012]{3}$/.test(n)).length});
+       const same=bones?.length===104?draws.filter(({m})=>m.skinInstance?.bones?.length===104&&m.skinInstance.bones.every((b,i)=>b===bones[i])):[];
+       return {skinMatches:matches.length,actor:same.map(details),all:draws.map(details)};
+      },expected);
+      const top=witness.actor.find(m=>m.count===1724*3&&m.targets===26&&m.grid===26),bottom=witness.actor.find(m=>m.count===2964*3&&m.targets===26&&m.grid===26);
+      if(witness.skinMatches===1&&top&&bottom){
+       const stable=({material,count,bones,targets,grid})=>({material,count,bones,targets,grid});
+       return [stable(top),stable(bottom)];
+      }
       await page.waitForTimeout(250);
      }while(Date.now()<deadline);
-     assert.fail('missing positive mixed geometry witness: '+JSON.stringify(witness));
+     assert.fail('missing positive mixed geometry witness on admitted resident: '+JSON.stringify(witness));
     };
     const mixFirst=await mixDraws();assert.equal(mixFirst.length,2);const first=await rendered(),shoeFirst=await footwearDraws();await shot('admitted');
     await page.reload({waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
