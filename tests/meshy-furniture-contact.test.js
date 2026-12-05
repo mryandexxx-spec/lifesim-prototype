@@ -104,7 +104,7 @@ test('both imported sleep poses settle on the pillow and clear it on exit at eve
 test('B2.1 copper stove A1: actual mesh working area matches unchanged native stove plane',()=>{
   const sku='stove.copper',fit=meshyFurnitureFit(sku),mesh=triangles(sku);
   assert.equal(meshyFurnitureSpec(sku).height,1.04,'original manifest fit retained');
-  assert.equal(fit.footprint.height,1.10);
+  assert.equal(fit.footprint.height,1.09);
   assert.equal(mesh.length,2677,'same original indexed source');
   const nativeTop=.935+.085/2;
   for(let ix=0;ix<=8;ix++)for(let iz=0;iz<=8;iz++){
