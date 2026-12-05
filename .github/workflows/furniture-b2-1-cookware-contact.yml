@@ -1,4 +1,4 @@
-name: B2.1 cookware actual cooking contact pilot
+name: B2.1 cooking pose and real grasp qualification
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 12
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,13 +69,20 @@ jobs:
           (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
           node --check game/src/a5-kitchen-motion.mjs
           node --check game/src/game.js
-          python -m py_compile game/tests/a5-world-browser.py
-          (cd game && node tests/a5-world-seed.mjs ../seed.json && python -u scripts/cas-pages-layout.py --qa site)
+          python -m py_compile game/tests/a5-world-browser.py game/tests/copper-cooking-browser.py
+          node --check game/tests/copper-cooking-seed.mjs
+          (cd game && node --test tests/a5-f3b-cooking.test.js)
+          (cd game && node tests/a5-world-seed.mjs ../seed.json && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json && python -u scripts/cas-pages-layout.py --qa site)
       - name: Existing real native kitchen lane, actual pot and utensil contact
         timeout-minutes: 8
         run: |
           set -euo pipefail
           timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit kitchen
+      - name: Real cooking pose, grip, four rigs and bounded pause lifecycle
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
