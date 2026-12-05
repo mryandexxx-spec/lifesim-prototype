@@ -253,3 +253,43 @@ test('one league result and one verified watcher reaction, idle fan receives non
   return result(r,initial,run,{matchId:match.id,watcher:'alex',idleFan:'mira'});
  });
 });
+
+test('CAS-only home: one or two active owners, waiting and archived profiles frozen across midnight',()=>{
+ for(const count of [2,1]){
+  const f=fixture(4,{waiting:true}),b=casOnly(f);
+  if(count===1)move(b.session,f.ids[1]);
+  const r=b.session.root,directory=createPopulationDirectory(r);
+  const local=f.ids.slice(0,count);
+  assert.deepEqual(actors(r),local);
+  const waiting=directory.ids.filter(id=>directory.get(id).status==='unassigned');
+  assert.equal(waiting.length,1);
+  if(count===1)assert.equal(directory.get(f.ids[1]).status,'unhoused');
+  const inactive=bytes(r.characterLibrary);
+  assert.ok(r.characterLibrary.profilesById[waiting[0]]);
+  if(count===1)assert.ok(r.characterLibrary.profilesById[f.ids[1]].lifeArchive);
+  const stored=bytes([...b.s.map]),balance=r.shop.credits;
+  clocks(r,7*1440-.15);
+  for(const minutes of [0,-.3,NaN,Infinity]){
+   const before=snapshot(r);advanceHouseholdRuntime(r,minutes);assert.equal(snapshot(r),before);
+  }
+  r.paused=true;const stopped=snapshot(r);advanceHouseholdRuntime(r,.30);assert.equal(snapshot(r),stopped);r.paused=false;
+  const initial=snapshot(r),run=runner(r);run.step(8);
+  assert.equal(r.householdBills.lastIssuedCycle,1);
+  assert.equal(run.result().events.filter(e=>e.type==='bill-issued').length,1);
+  assert.equal(r.shop.credits,balance);
+  assert.equal(bytes(r.characterLibrary),inactive);
+  assert.equal(bytes([...b.s.map]),stored,'native tick cannot write storage');
+  assert.deepEqual(actors(r),local);
+  const final=result(r,initial,run,{local,waiting,library:metric(inactive)});
+  const {metrics,...trace}=final;
+  ok(b.session.write());
+  const reopened=openIndependentStorageSession(b.s,'source','candidate');
+  assert.equal(reopened.status,'ready',reopened.reason);
+  assert.deepEqual(actors(reopened.root),local);
+  assert.equal(bytes(reopened.root.characterLibrary),inactive);
+  assert.equal(reopened.root.householdBills.lastIssuedCycle,1);
+  assert.equal(reopened.root.minutes,r.minutes);
+  assert.equal(b.s.getItem('source'),f.raw);
+  print('B2_EXACT_TRACE',{label:'cas-only-'+count,mode:'bound',...trace});
+ }
+});

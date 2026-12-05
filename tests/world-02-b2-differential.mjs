@@ -11,8 +11,8 @@ const temp=mkdtempSync(join(tmpdir(),'world-b2-exact-'));
 const run=cwd=>{
  const raw=execFileSync(process.execPath,['--test',path],{cwd,encoding:'utf8',maxBuffer:16*1024*1024,timeout:120000});
  const rows=raw.split('\n').filter(l=>l.startsWith('# {"kind":"B2_EXACT_TRACE"')).map(l=>JSON.parse(l.slice(2)));
- assert.equal(rows.length,14,'all seven scenarios in both modes');
- assert.equal(new Set(rows.map(r=>r.label+':'+r.mode)).size,14);
+ assert.equal(rows.length,16,'seven paired scenarios and two CAS-only homes');
+ assert.equal(new Set(rows.map(r=>r.label+':'+r.mode)).size,16);
  return rows;
 };
 try{
