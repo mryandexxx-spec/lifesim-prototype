@@ -54,6 +54,7 @@ import {createToastUI} from './qsk-11-toast-ui.js';
 import { ACTIONS, NEEDS, SAVE_KEY, AUTONOMY_WAIT_SECONDS, newGame, loadGame, chooseAction, arrive, actionDuration, mirrorActionLabel, showerActionLabel, tick, autonomousChoice, setAutonomyEnabled, advanceAutonomyWait, readableTime } from './simulation.js';
 import {calendarAt,formatCalendarDay,setCurrentCalendarDate,toISODate,parseCivilDate,DEFAULT_CIVIL_DATE} from './calendar-core.js';
 import {createDayNightRenderer,createWorldShadowBudget} from './day-night-render.js';
+import {createInteriorMaterialPack} from './world-material-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
@@ -3929,6 +3930,11 @@ function boot() {
   // DISH-R1 porcelain: fixed 32-plate renderer pool for the entire scene.
   // No plate is allocated by simulation ticks, saves or bought item clones.
   const dishPorcelain=mat('#eee1ca'),dishLeftovers=mat('#aa7958');
+  const materialMode=new URLSearchParams(location.search).get('materials');
+  const starterFloorMaterial=materialMode==='legacy'?M.floor:mat('#e4cdb4');
+  const interiorMaterials=createInteriorMaterialPack({pc,device:app.graphicsDevice,
+    materials:M,starterFloor:starterFloorMaterial,porcelain:dishPorcelain,enabled:materialMode!=='legacy'});
+  if(materialMode==='qa')window.__LifeSimInteriorMaterials=()=>interiorMaterials;
   const dirtyDishNodes=Array.from({length:DISH_VISUAL_CAP},(_,i)=>{
     const plate=new pc.Entity('DISH-R1 porcelain '+i);
     const rim=new pc.Entity('DISH-R1 ceramic rim '+i);
@@ -4216,7 +4222,7 @@ function boot() {
   // Room platform: visible cutaway walls, planks, and sunlight accents.
   // F4D: double the navigable area eastward; never move legacy furnishings.
   // Old floor starts at x=-5; the new wing ends at x=14.25.  box('foundation',4.65,-0.28,0,19.8,.47,9.2,M.edge);
-  const starterFloorSurface=box('floor',4.625,-0.032,0,19.25,.12,8.65,M.floor);
+  const starterFloorSurface=box('floor',4.625,-0.032,0,19.25,.12,8.65,interiorMaterials.enabled?starterFloorMaterial:M.floor);
   for (let i=0;i<19;i++) box('floor plank',-4.45+i*.99,.034,0,.021,.008,8.6,M.line);
 
   const starterBackDecor=new pc.Entity('Starter back-wall art anchor');
