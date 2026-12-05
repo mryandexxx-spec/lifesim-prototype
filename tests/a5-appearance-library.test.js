@@ -77,3 +77,22 @@ test('failed or stale persistence never replaces live root or consumes ID',()=>{
  root.minutes++;assert.deepEqual(commitCharacterCreation(root,p,()=>{writes++;}),{ok:false,reason:'stale-state'});root.minutes--;assert.equal(writes,1);
  assert.equal(proposeCharacterCreation(root,draft(extended()),loadHousehold).id,p.id)
 });
+
+test('independent footwear survives outfit changes and actual library save/reload; barefoot legacy stays unchanged',async()=>{
+ const {initialRecipe,editStudioRecipe}=await import('../src/cas-studio-creator-model.mjs');
+ const {CAS_RUNTIME_FOOTWEAR,CAS_RUNTIME_OUTFITS}=await import('../src/cas-runtime-catalog.mjs');
+ let root=full();
+ for(const sex of ['female','male'])for(const shoe of [...CAS_RUNTIME_FOOTWEAR[sex],null]){
+  let r=editStudioRecipe(initialRecipe(sex),'footwear',shoe??'none');
+  const selected=copy(r.slots.footwear);
+  for(const outfit of CAS_RUNTIME_OUTFITS[sex]){
+   r=editStudioRecipe(r,'outfit',outfit);assert.deepEqual(r.slots.footwear,selected);
+   const created=create(root,draft(r));root=created.root;
+   assert.deepEqual(characterDirectory(root).getUnassignedProfile(created.id).appearance,r);
+  }
+  assert.throws(()=>editStudioRecipe(r,'footwear',sex==='female'?'sneakers':'ballet'));
+  assert.throws(()=>editStudioRecipe(r,'footwear','heels'));
+ }
+ const original=legacy();assert.deepEqual(migrateLegacy(original),{schema:2,base:original,slots:{}});
+ assert.equal(loadHousehold(copy(root)).version,1);
+});

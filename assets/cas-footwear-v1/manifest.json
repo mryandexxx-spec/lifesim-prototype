@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "files": {
+    "footwear/female_ballet-coverage.json": {
+      "bytes": 367968,
+      "sha256": "404f8c879bc384168d27bf2c44983e6c5106dbf95da38c16bd0ac5d7114223d0"
+    },
+    "footwear/female_ballet.glb": {
+      "bytes": 5140836,
+      "sha256": "baf1f340b1a7c44f56a7e6aaa05b5d5817be52ff25133ca1a95339dca7bcd3a9"
+    },
+    "footwear/female_mary_jane-coverage.json": {
+      "bytes": 376904,
+      "sha256": "3e1c9a6cc639cb89a4b5e79037d0125923c24907779f0948d755298ab7afd6e5"
+    },
+    "footwear/female_mary_jane.glb": {
+      "bytes": 1754372,
+      "sha256": "692a2cdff0c53bba5b135203e5c75d29ca8f99b9dc6c16348da29108cc7a6f6a"
+    },
+    "footwear/male_sneakers-coverage.json": {
+      "bytes": 358559,
+      "sha256": "5634feae0d4a99cf324aee17d139e8bdd5b2d5b6fd69f2c8898dada9b235e48c"
+    },
+    "footwear/male_sneakers.glb": {
+      "bytes": 15231816,
+      "sha256": "718258333f73f0c5f9fbc6b2b91d196cd70829c2cdc0f2a811a9081e26572a99"
+    },
+    "licenses/CC0-1.0.txt": {
+      "bytes": 6962,
+      "sha256": "f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c"
+    },
+    "licenses/FOOTWEAR-NOTICES.txt": {
+      "bytes": 606,
+      "sha256": "88a86df7a53577925062799ce100a1afd56d3e54db197c44397a3f4220b67b36"
+    }
+  }
+}
