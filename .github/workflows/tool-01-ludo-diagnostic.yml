@@ -1,0 +1,64 @@
+name: TOOL-01 — isolated Ludo read-only comparison
+on:
+  push:
+    branches: [diagnostic/tool-01-ludo-20261205]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pinned package, no install hooks
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ludo-lab"
+          cd "$RUNNER_TEMP/ludo-lab"
+          npm pack @ludoai/cli@0.4.4 --ignore-scripts --json > package-receipt.json
+          cat package-receipt.json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const p=JSON.parse(s)[0];if(p.version!=="0.4.4")process.exit(1);console.log(JSON.stringify({version:p.version,integrity:p.integrity,shasum:p.shasum,filename:p.filename}))})'
+          tar -xzf ludoai-cli-0.4.4.tgz
+          node -e 'const p=require("./package/package.json");if(p.version!=="0.4.4"||Object.keys(p.dependencies||{}).length)process.exit(1)'
+      - name: Offline comparison against existing validator
+        run: |
+          set -euo pipefail
+          LAB="$RUNNER_TEMP/ludo-lab"
+          mkdir -p "$LAB/home" "$LAB/inputs"
+          cp scripts/qsk-04-asset-qa.mjs "$LAB/qa.mjs"
+          cp assets/characters/meshy-casual-v1.glb assets/characters/meshy-mira-mobile-v1.glb assets/furniture/meshy-room-v1/dresser.reed.glb assets/furniture/meshy-room-v3/chair.cross.glb assets/furniture/meshy-room-v3/sofa.classic.glb "$LAB/inputs/"
+          cd "$LAB"
+          cat > compare.mjs <<'EOF'
+          import fs from 'node:fs';
+          import {spawnSync} from 'node:child_process';
+          import {createHash} from 'node:crypto';
+          import {inspectGlb} from './qa.mjs';
+          import assert from 'node:assert/strict';
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          const run=(file)=>spawnSync(process.execPath,['package/dist/cli.js','toolbox','model','info',file,'--json','--quiet'],{encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024});
+          let mismatches=0;
+          for(const name of fs.readdirSync('inputs').sort()){
+            const file='inputs/'+name, bytes=fs.readFileSync(file), h=hash(bytes), expected=inspectGlb(bytes);
+            const t=performance.now(), p=run(file), elapsed=Math.round(performance.now()-t);
+            assert.equal(p.status,0,p.stderr);
+            const v=JSON.parse(p.stdout);
+            const pairs={triangles:[expected.triangles,v.triangles],vertices:[expected.vertices,v.vertices],primitives:[expected.primitiveCount,v.primitives],materials:[expected.materials,v.materials],textures:[expected.textures,v.textures],skins:[expected.skinCount,v.skins.length],clips:[expected.animationClips,v.animations.length],images:[expected.images.map(i=>[i.width,i.height]),v.images.map(i=>[i.width,i.height])]};
+            const differences=Object.entries(pairs).filter(([,a])=>JSON.stringify(a[0])!==JSON.stringify(a[1]));
+            mismatches+=differences.length;
+            assert.equal(hash(fs.readFileSync(file)),h,'asset modified');
+            console.log(JSON.stringify({name,sha256:h,bytes:bytes.length,elapsed_ms:elapsed,metrics:pairs,differences,nodes:v.nodes,bounds:v.bounds,facing:v.facing,clips:v.animations.map(a=>({name:a.name,seconds:a.seconds,returns:a.returns_to_first_pose,move_speed:a.move_speed,not_read:a.not_read,still:a.still}))}));
+          }
+          const good=fs.readFileSync('inputs/sofa.classic.glb');
+          fs.writeFileSync('truncated.glb',good.subarray(0,good.length-1));
+          let referenceReject=false;try{inspectGlb(fs.readFileSync('truncated.glb'))}catch{referenceReject=true}
+          const bad=run('truncated.glb');
+          console.log(JSON.stringify({negative:'truncated GLB',referenceReject,ludoReject:bad.status!==0,status:bad.status,stderr:bad.stderr.slice(0,300)}));
+          console.log(JSON.stringify({summary:'TOOL-01',samples:5,mismatches,negativeReject:bad.status!==0}));
+          assert.equal(mismatches,0,'structural metrics differ');
+          assert.ok(referenceReject&&bad.status!==0,'negative control failed');
+          EOF
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups env -i PATH="$PATH" HOME="$LAB/home" LUDO_CONFIG_DIR="$LAB/home" LUDO_TELEMETRY=0 LUDO_AUTO_UPDATE=0 DO_NOT_TRACK=1 node compare.mjs
