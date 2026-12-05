@@ -1,6 +1,3 @@
-import {socialCameraFrame} from './social-ux-model.js';
-import {COMMUNICATION_ACTIONS} from './social-graph.js';
-import {createSocialUX} from './social-ux-ui.js';
 import {residentVisualOwner,residentCasSceneIds,residentCasAppearance,activeResidentActor,activeResidentEntries,isIndependentIntegratedHousehold,currentResidenceId} from './resident-registry.js';
 import {sportsConversationReady} from './sports-fandom.js';
 import {rememberAutonomyReason,currentAutonomyReason} from './autonomy-reason.js';
@@ -510,8 +507,6 @@ let sharedPicker=false;
 let sharedDisplayKey='';
 let branchPicker=false;
 let branchDisplayKey='';
-let socialUX=null;
-const socialUXEnabled=new URLSearchParams(location.search).get('social')!=='legacy';
 let socialMenuCategory=null;
 let socialContextVisible=false; // UI-only: no changes to the saved simulation.
 let socialAnchor=null; // CSS position from tapped world resident, never serialized.
@@ -2809,10 +2804,6 @@ function endPlayerConversation(){
  * Replacing buttons every game frame would swallow iPhone touch clicks.
  */
 function renderConversationPanel(force=true){
-  renderNativeConversationPanel(force);
-  socialUX?.decorateConversation($('conversation-panel'),activeConversationAction(game),dialogueNeedsDecision(game));
-}
-function renderNativeConversationPanel(force=true){
   const s=activeConversationAction(game),session=s?.conversation;
   const required=dialogueNeedsDecision(game);
   $('conversation-btn').textContent=session?'Продолжить беседу':'Беседа';
@@ -3065,52 +3056,6 @@ if(r91Candidate)r91Hud=mountR91Hud({document,element:$,
  peekPortrait:key=>sharedRegistryPortraitCache(window).peek(key),
  legacyPortraitAllowed:id=>HOUSEHOLD_IDS.includes(id)&&meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready')
 });
-// Default social presentation; all simulation writers and admissions remain native.
-function socialUXModel(id,target){
- const directory=createPopulationDirectory(game),entry=directory.get(target);
- const present=residentIdsForSimulation(game).includes(target)&&!residentUnavailableForHome(game,target);
- const legacy=!independentRuntime()&&HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(target);
- const choices=present?(legacy?availableSocialActions(game.socialGraph,id,target,game.minutes):addressedBranchChoices(game,id,target)):[];
- const actions=choices.map(x=>!legacy&&game.paused&&!COMMUNICATION_ACTIONS.includes(x.id)?{...x,enabled:false,reason:'Снимите паузу, чтобы начать общение'}:legacy&&x.id==='romance.intimacy'&&!intimacyBedPlan(game,id,target)?{...x,enabled:false,reason:'Нужна свободная двуспальная кровать'}:x);
- const view=relationshipPanelModel(game.socialGraph,id,target,game.minutes,actions);
- const nameFor=who=>{const p=directory.get(who);return p?[p.firstName,p.lastName].filter(Boolean).join(' '):'знакомого';};
- const shared=inventoryFor(game,id).map(item=>({id:'gift:'+item.id,label:'Подарить: '+GIFT_CATALOG[item.type].label,icon:'heart',request:{type:'shared',mode:'gift',choiceId:item.id}}));
- shared.push({id:'games',label:LEISURE_CATALOG.games.label,icon:'game',request:{type:'shared',mode:'leisure',choiceId:'games'}});
- for(const choiceId of ['books','music','tv']){
-  const stations=game.world.furniture.instances.filter(item=>resolveActionFurniture(game.world,choiceId==='books'?'hobby':choiceId,item.instanceId));
-  if(!stations.length)shared.push({id:choiceId,label:LEISURE_CATALOG[choiceId].label,icon:choiceId==='books'?'book':'game',disabled:true,reason:'Нужен установленный подходящий предмет'});
-  for(const item of stations)shared.push({id:choiceId+':'+item.instanceId,label:LEISURE_CATALOG[choiceId].label+(stations.length>1?' · '+item.instanceId:''),icon:choiceId==='books'?'book':'game',request:{type:'shared',mode:'leisure',choiceId,targetInstanceId:item.instanceId}});
- }
- if(!legacy&&game.paused)for(const item of shared)if(!item.disabled){item.disabled=true;item.reason='Снимите паузу, чтобы предложить совместное занятие';}
- const family=familyPairFacts(game,id,target);
- return {canQuickTalk:legacy||!game.paused,exists:!!entry&&!!directory.get(id),actorName:nameFor(id),targetName:nameFor(target),present,blocked:!present||residentUnavailableForHome(game,id),view,relation:relationSummary(game.socialGraph,id,target),topics:CONVERSATION_TOPICS,sportsReady:sportsConversationReady(game,id,target),shared,
-  plans:(family?.plans||[]).map(p=>({label:FAMILY_ACTIVITIES[p.activity],detail:({proposed:'Ждёт согласия',agreed:'Согласован',running:'Идёт'})[p.status]+' · '+readableTime(p.start).day})),
-  nameFor,timeLabel:at=>readableTime(at).day+' · '+readableTime(at).time};
-}
-function dispatchSocialUX(id,target,request){
- if(!canWriteGameSave()||activeHudResident()!==id||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode||residentUnavailableForHome(game,id)||residentUnavailableForHome(game,target)||!residentIdsForSimulation(game).includes(target))return false;
- const legacy=!independentRuntime()&&HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(target);
- if(request.type==='branch'){
-  const live=legacy?availableSocialActions(game.socialGraph,id,target,game.minutes):addressedBranchChoices(game,id,target);
-  if(!live.some(x=>x.id===request.actionId&&x.enabled))return false;
- }
- if(request.type==='conversation'&&request.topicId==='sports'&&!sportsConversationReady(game,id,target))return false;
- if(request.type==='branch'&&request.actionId==='romance.intimacy'&&!intimacyBedPlan(game,id,target))return false;
- if(request.type==='shared'&&request.mode==='leisure'&&request.choiceId==='music'&&!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))void musicAudio.enable().then(()=>refreshMusicAudioButton());
- if(legacy)return scheduleCommand({...request,targetId:target},id);
- const result=request.type==='conversation'?queueLocalConversation(id,target,request.topicId):request.type==='shared'?queueLocalShared(id,target,request.mode,request.choiceId,request.targetInstanceId):queueLocalSocial(id,target,request.actionId);
- if(result){save(true);renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');}
- return !!result;
-}
-if(socialUXEnabled){
- const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('../social-ux.css?v=r8-direct1',import.meta.url).href;document.head.append(css);
- socialUX=createSocialUX({host:document.querySelector('.app-shell'),actor:activeHudResident,model:socialUXModel,
-  blocked:()=>dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode||!canWriteGameSave()||casCreation?.isOpen(),
-  people:()=>createPopulationDirectory(game).list().filter(p=>p.source!=='deleted').map(p=>{const relation=relationSummary(game.socialGraph,activeHudResident(),p.id);return {id:p.id,name:[p.firstName,p.lastName].filter(Boolean).join(' '),known:p.id===activeHudResident()||relation.met||residentIdsForSimulation(game).includes(p.id),present:residentIdsForSimulation(game).includes(p.id)&&!residentUnavailableForHome(game,p.id),close:['friends','close'].includes(relation.friendship),relation:relation.label};}),
-  portrait:async id=>{const key=registryPortraitKey(id,residentVisualOwner(game,id));return (key&&(sharedRegistryPortraitCache(window).peek(key)||await sharedRegistryPortraitCache(window).read(key)))||r91Hud?.originalPortrait(id)||null;},
-  dispatch:dispatchSocialUX,notify:toast,openNativeSettings:openRelationshipCard});
-}
-
 const casDetails=document.createElement('section');
 const extraLearnedInterests=document.createElement('div');extraLearnedInterests.id='extra-learned-interests';extraLearnedInterests.className='mind-preferences';
 const extraLearnedReason=document.createElement('p');extraLearnedReason.className='cas-detail-job';
@@ -5654,7 +5599,7 @@ function boot() {
         tag.dataset.residentId=id;
         tag.append($('mood-orbit').querySelector('svg').cloneNode(true));
         tag.setAttribute('aria-label','Взаимодействовать с '+residentDisplayName(game,id)+' в 3D-сцене');
-        tag.addEventListener('click',()=>{if(activeHudResident()===id)return;if(socialUX)socialUX.open(id);else openRelationshipCard(id);});
+        tag.addEventListener('click',()=>{if(activeHudResident()===id)return;openRelationshipCard(id);});
         casSceneTags.append(tag);casTags.set(id,tag);
         // Same lightweight, noninteractive glyph and CSS as the originals.
         const zzz=document.createElement('span');zzz.id='sleep-zzz-'+id;
@@ -6626,45 +6571,6 @@ function boot() {
     return true;
   };
   cameraUpdate();
-  let socialCameraSaved=null,socialCameraPair=null,socialCameraLast=0;
-  const socialHead=id=>{
-   if(!sceneActor(id)||residentUnavailableForHome(game,id)||showerStates[id]?.active||toiletStates[id]?.active||casCareFrames.get(id)?.private)return null;
-   if(HOUSEHOLD_IDS.includes(id)){const mesh=id==='alex'?meshyAlex:meshyMira;return mesh.moodHead?.getPosition?.()??reactionRigs[id]?.head?.getPosition?.()??null;}
-   const actual=a5World?.headPosition(id);return actual?.visible?actual.position:null;
-  };
-  const socialProject=id=>{
-   const h=socialHead(id);if(!h)return null;
-   const head=new pc.Vec3(h.x,h.y,h.z),p=camera.camera.worldToScreen(head),depth=camera.camera.viewMatrix.transformPoint(head).z;
-   const feet=camera.camera.worldToScreen(new pc.Vec3(h.x,lotActorHeight(game.world,h.x,h.z),h.z));
-   const w=Math.min(60,Math.max(28,Math.abs(feet.y-p.y)*.32));
-   return {x:p.x,y:p.y,visible:depth<0&&p.x>=0&&p.x<=canvas.clientWidth&&p.y>=0&&p.y<=canvas.clientHeight,body:{x:p.x-w/2,y:p.y+12,w,h:Math.max(24,feet.y-p.y-12)}};
-  };
-  const socialCameraRestore=()=>{if(socialCameraSaved){setView(socialCameraSaved);socialCameraSaved=null;}socialCameraPair=null;};
-  socialUX?.attachScene({project:socialProject,ids:()=>residentIdsForSimulation(game),camera:{
-   restore:socialCameraRestore,
-   moving:()=>Boolean(cameraFocus),
-   locate:id=>focusSelectedCamera(id,{reveal:true}),
-   toggle(a,b){if(socialCameraSaved){socialCameraRestore();return false;}if(!socialHead(a)||!socialHead(b))return false;cameraFocus=null;socialCameraSaved={...view};socialCameraPair=[a,b];socialCameraLast=performance.now();return true;},
-   step(){
-    if(!socialCameraPair)return;
-    const [a,b]=socialCameraPair.map(socialHead);if(!a||!b){socialCameraRestore();return;}
-    const now=performance.now(),blend=1-Math.exp(-5*Math.min(.2,(now-socialCameraLast)/1000));socialCameraLast=now;
-    const panel=$('conversation-panel'),headerBottom=panel.querySelector('.conversation-head').getBoundingClientRect().bottom,optionsTop=$('conversation-options').getBoundingClientRect().top,speechHeight=Math.min(canvas.clientHeight*.2,$('conversation-lines').getBoundingClientRect().height);
-    const dest=socialCameraFrame(a,b,{width:canvas.clientWidth,height:canvas.clientHeight,fov:camera.camera.fov,footY:Math.min(lotActorHeight(game.world,a.x,a.z),lotActorHeight(game.world,b.x,b.z)),top:Math.max(150,headerBottom+speechHeight+24),bottom:Math.min(canvas.clientHeight*.56-8,optionsTop-12)});
-    const {yaw}=dest;
-    const next=Object.fromEntries(Object.entries(dest).filter(([k])=>k!=='yaw').map(([k,v])=>[k,view[k]+(v-view[k])*blend]));next.yaw=view.yaw+((((yaw-view.yaw+540)%360)+360)%360-180)*blend;setView(next);
-   }
-  }});
-  app.on('prerender',()=>{
-   socialUX?.frame();
-   if(socialUX&&dialogueNeedsDecision(game)){
-    const panel=$('conversation-panel'),speaker=panel.querySelector('#conversation-lines li:last-child')?.dataset.speaker;
-    const p=socialProject(speaker),conversation=activeConversationAction(game);
-    const heads=[conversation?.initiator,conversation?.partner].map(socialProject).filter(h=>h?.visible);
-    const speechHeadY=heads.length?Math.min(...heads.map(h=>h.y)):p?.y;
-    if(p?.visible){panel.style.setProperty('--sx-speech-x',Math.max(14,Math.min(canvas.clientWidth-274,p.x-130))+'px');panel.style.setProperty('--sx-speech-y',Math.max(panel.querySelector('.conversation-head').getBoundingClientRect().bottom+12,Math.min(canvas.clientHeight*.46,speechHeadY-$('conversation-lines').getBoundingClientRect().height-18))+'px');}
-   }
-  });
   $('reset-camera-btn').addEventListener('click',()=>{
     cameraFocus=null;setView(CAMERA_INITIAL);
     // Camera reset must not teleport a pending shop object.
@@ -10476,7 +10382,7 @@ function boot() {
     if(furnishMode&&holdGesture.pointerId===event.pointerId)
       cancelPendingGrab();
     const pos=cameraGesture.end(gesturePoint(event),performance.now());
-    const hadOptionalMenu=selected!==null||socialContextVisible||!groundWalkPanel.hidden||!!(socialUX&&!['none','people','album'].includes(socialUX.state.surface));
+    const hadOptionalMenu=selected!==null||socialContextVisible||!groundWalkPanel.hidden;
     shopSwipeRawPose=null; // next gesture starts from last snapped object pose
     ownedSwipeRawPose=null;
     if(!pos||dialogueNeedsDecision(game))return;
@@ -10507,10 +10413,9 @@ function boot() {
     // A tap accepted by the gesture classifier retires the previous optional
     // context before dispatching a new 3D target (resident, object, outdoors).
     // Never run this on pointerdown/swipe or while a required modal is open.
-    if(hadOptionalMenu){socialUX?.close();closeSocialContext();select(null);}
+    if(hadOptionalMenu){closeSocialContext();select(null);}
     if(target)confirmWorldTap(pos);
     if(target?.kind==='resident'){
-      if(socialUX){socialUX.open(target.id);return;}
       if(!independentRuntime()&&HOUSEHOLD_IDS.includes(activeHudResident())&&HOUSEHOLD_IDS.includes(target.id))openSocialContext(pos);
       else openRelationshipCard(target.id);
     }

@@ -120,7 +120,7 @@ test('1.0o: running gift/leisure interaction does not automatically open its pan
 });
 test('1.0q: a walking conversation stays nonblocking until choices are actually required',()=>{
   const $=elements(),scope={
-    $,socialUX:null,game:{selectedSim:'alex',socialAction:{
+    $,game:{selectedSim:'alex',socialAction:{
       phase:'walking',conversation:{topic:'daily',phase:'opening',turns:[]}
     },paused:false},
     dialogueNeedsDecision:()=>false,activeConversationAction,conversationTopicPicker:false,

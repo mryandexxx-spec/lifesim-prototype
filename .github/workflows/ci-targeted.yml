@@ -774,7 +774,7 @@ jobs:
           if-no-files-found: warn
   ls06-dialogue:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'ls06-dialogue') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && (github.head_ref == 'revert/social-ux-r8-20261205' || (needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'ls06-dialogue'))) && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -2517,10 +2517,3 @@ jobs:
           name: cas-c4-female-source-evidence
           path: artifacts/cas-02-1-f2-c4/source-audit.json
           if-no-files-found: warn
-
-  social-ux-review:
-    needs: targeted
-    if: ${{ needs.targeted.result == 'success' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'social-ux-r8') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: ./.github/workflows/social-ux-review.yml
-    with:
-      ref: ${{ github.event.pull_request.head.sha }}
