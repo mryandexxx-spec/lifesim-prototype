@@ -11,6 +11,90 @@ import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 import {beginPrepBoardStroke,prepStrokePoint,prepBoardReceipt} from './prep-board-visual.mjs';
 // One immutable catalog resource per application; per-actor instances share it.
+
+/** B2.1 cookware: asset-only fit to the existing native wrist motion.
+ * No joint, actor-root, navigation or action-time changes. Per-app GLBs,
+ * per-owner transient visuals; geometry is validated once at admission.
+ */
+export const COPPER_COOKWARE=Object.freeze({
+ pot:Object.freeze({url:'./assets/props/copper-pot-a1-f8886e25.glb',vertices:328,triangles:228,
+  center:Object.freeze([.256038538104774,.985,-.10038538609]),scale:Object.freeze([.60,.50,.60])}),
+ spoon:Object.freeze({url:'./assets/props/copper-spoon-a1-73510947.glb',vertices:100,triangles:56,
+  scale:Object.freeze([1.10,.70,.55]),handle:Object.freeze([.28,.0144,0]),
+  target:Object.freeze([.25,1.165,-.14]),handleRadius:.008})
+});
+const copperResources=new WeakMap(),copperPots=new WeakMap(),copperSpoons=new WeakMap();
+function copperResource(pc,app,spec){
+ let bank=copperResources.get(app);
+ if(!bank){bank=new Map();copperResources.set(app,bank);}
+ if(bank.has(spec.url))return bank.get(spec.url);
+ const asset=new pc.Asset(spec.url,'container',{url:spec.url}),r={asset,failed:false};
+ bank.set(spec.url,r);asset.once('error',()=>{r.failed=true;});
+ app.assets.add(asset);app.assets.load(asset);return r;
+}
+function copperVisual(pc,app,owner,name,spec,mark=null){
+ const root=new pc.Entity(name);owner.addChild(mark?mark(root):root);root.enabled=false;
+ const record={root,model:null,disposed:false};root.once('destroy',()=>{record.disposed=true;});
+ const res=copperResource(pc,app,spec);
+ res.asset.ready(()=>{
+  if(record.disposed||record.model||res.failed||!root.parent)return;
+  let model;
+  try{
+   model=res.asset.resource.instantiateRenderEntity();
+   const mi=model.findComponents('render').flatMap(c=>c.meshInstances||[]);
+   if(mi.length!==1)throw Error('cookware mesh count');
+   const p=[],indices=[];mi[0].mesh.getPositions(p);mi[0].mesh.getIndices(indices);
+   if(p.length!==spec.vertices*3||indices.length!==spec.triangles*3||p.some(x=>!Number.isFinite(x)))throw Error('cookware geometry');
+   root.addChild(model);record.model=model;
+  }catch(e){model?.destroy();console.warn('Copper cookware admission failed',e);}
+ });
+ return record;
+}
+export function attachCopperPot(pc,app,fixture,fallback,mark){
+ if(copperPots.has(fixture))return;
+ const r=copperVisual(pc,app,fixture,'LifeSim copper cooking pot',COPPER_COOKWARE.pot,mark);
+ r.root.setLocalPosition(...COPPER_COOKWARE.pot.center);
+ r.root.setLocalScale(...COPPER_COOKWARE.pot.scale);
+ r.root.setLocalEulerAngles(0,90,0);
+ r.fallback=fallback;copperPots.set(fixture,r);
+}
+export function syncCopperPot(fixture,fallback,active,useA2){
+ const r=copperPots.get(fixture),selected=!!(active&&useA2&&r?.model&&!r.disposed);
+ if(r)r.root.enabled=selected;
+ if(fallback)fallback.enabled=!!active&&!selected;
+ return selected;
+}
+function ensureCopperSpoon(pc,root){
+ if(copperSpoons.has(root))return;
+ const app=pc.Application?.getApplication?.();if(!app?.assets||!pc.Asset)return;
+ const fallback=[...root.children];
+ const r=copperVisual(pc,app,root,'LifeSim copper cooking spoon',COPPER_COOKWARE.spoon);
+ r.fallback=fallback;copperSpoons.set(root,r);
+}
+function syncCopperSpoon(pc,root,fixture,grip){
+ const r=copperSpoons.get(root);if(!r)return false;
+ const pot=fixture&&copperPots.get(fixture),spec=COPPER_COOKWARE.spoon;
+ let selected=false;
+ if(grip&&pot?.root.enabled&&r.model&&!r.disposed){
+  const ws=root.getWorldTransform().getScale(),target=fixture.getWorldTransform().transformPoint(new pc.Vec3(...spec.target));
+  const d=target.sub(grip);
+  // Fixed utensil dimensions and handle anchor. Only its prop orientation
+  // follows the measured palm toward the pot; no IK or per-frame stretching.
+  if([ws.x,ws.y,ws.z].every(v=>Number.isFinite(v)&&v>0)&&Math.max(ws.x,ws.y,ws.z)-Math.min(ws.x,ws.y,ws.z)<.005&&d.length()>.05){
+   d.normalize();
+   const yaw=Math.atan2(d.x,d.z)*180/Math.PI,pitch=-Math.asin(Math.max(-1,Math.min(1,d.y)))*180/Math.PI;
+   const q=new pc.Quat().setFromEulerAngles(pitch,yaw,0).mul(new pc.Quat().setFromEulerAngles(0,90,0));
+   const offset=q.transformVector(new pc.Vec3(...spec.handle.map((v,i)=>v*spec.scale[i])));
+   r.root.setLocalScale(spec.scale[0]/ws.x,spec.scale[1]/ws.y,spec.scale[2]/ws.z);
+   r.root.setRotation(q);r.root.setPosition(grip.clone().sub(offset));
+   selected=true;
+  }
+ }
+ r.root.enabled=selected;
+ for(const child of r.fallback)child.enabled=!selected;
+ return selected;
+}
+
 const KNIFE_URL='./assets/props/chef-knife-a2-b7ca78a3.glb';
 const knifeAssets=new WeakMap();
 function chefKnifeAsset(pc){
@@ -68,7 +152,7 @@ export function createKitchenOverlay(pc,a,names){
  const knifeAsset=chefKnifeAsset(pc),knifeRecords=new WeakMap();
  const qa=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('furniture')==='qa';
  const reportPrep=record=>{if(qa){window.__PrepTrial=record;window.__PrepTrialSequence=(window.__PrepTrialSequence||0)+1;}};
- let prepFixture=null,prepFixtureId=null;
+ let prepFixture=null,prepFixtureId=null,copperFixture=null,copperFixtureId=null;
  const legacyDigits=['Thumb','Index','Middle','Ring','Pinky'];
  const digits=legacyDigits.map((label,i)=>Array.from({length:a.prepVisualRoot?4:3},(_,j)=>
   a.prepVisualRoot?a.prepVisualRoot.findByName('mixamorig:RightHand'+label+(j+1)):names.get('finger'+(i+1)+'-'+(j+1)+'.R')));
@@ -93,10 +177,10 @@ export function createKitchenOverlay(pc,a,names){
   const normal=new pc.Vec3().cross(forward,across).normalize();
   return {wrist,across,forward,normal,width,length};
  }
- function palmCenter(frame){
+ function palmCenter(frame,handleRadius=.01173){
   // Palm surface plus the actual handle half thickness; size follows the rig.
   return frame.wrist.clone().add(frame.forward.clone().mulScalar(frame.length*.72))
-   .add(frame.normal.clone().mulScalar(frame.width*.16+.01173));
+   .add(frame.normal.clone().mulScalar(frame.width*.16+handleRadius));
  }
  function gripPlan(knifeRoot){
   const palm=palmFrame(),matrix=knifeRoot.getWorldTransform();
@@ -309,6 +393,21 @@ export function createKitchenOverlay(pc,a,names){
   const root=prop(kind),wrist=names.get('wrist.R').getPosition();
   if(grip)closeGrip(grip);
   root.setPosition(grip?wrist.clone().add(grip.rootOffset):wrist);root.setEulerAngles(trial?45:kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
+  if(kind==='cook'){
+   const copper=f.sku==='stove.copper';
+   if(copper){
+    ensureCopperSpoon(pc,root);
+    if(copperFixtureId!==f.targetId||!copperFixture?.parent||!copperFixture.enabled){
+     copperFixture=pc.Application.getApplication()?.root.findByName('F2 purchased / '+f.targetId)||null;
+     copperFixtureId=f.targetId;
+    }
+   }
+   let contact=null;
+   if(copper&&copperFixture&&copperPots.get(copperFixture)?.root.enabled&&hand&&digits.every(d=>d.slice(0,3).every(Boolean))){
+    try{contact=palmCenter(palmFrame(),COPPER_COOKWARE.spoon.handleRadius);}catch{/* keep old prop if the actual palm is degenerate */}
+   }
+   syncCopperSpoon(pc,root,copper?copperFixture:null,contact);
+  }
   const palmGripDistance=grip?gripReceipt(root,false).palmGripDistance:null;
   if(qa&&trial){
    const inv=new pc.Mat4().copy(prepFixture.getWorldTransform()).invert();

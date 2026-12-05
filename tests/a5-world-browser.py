@@ -356,7 +356,15 @@ async def main():
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.special?.kind===x.kind&&r.special.applied&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'kind':kind,'pose':again['pose']},timeout=15000)
      if kind=='cook':
-      # QA only: actual indexed stove mesh and real displayed tool/rig joints.
+      # Wait for the real admitted cookware, never qualify the primitive fallback.
+      await page.wait_for_function("""async(id)=>{
+        const pc=await import('playcanvas'),app=pc.Application.getApplication(),fixture=app.root.findByName('F2 purchased / '+id);
+        const pot=fixture?.findByName('LifeSim copper cooking pot');
+        const visible=n=>{if(!n)return false;for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true};
+        const spoons=[];function scan(n){if(n.name==='LifeSim copper cooking spoon'&&visible(n))spoons.push(n);for(const c of n.children||[])scan(c);}scan(app.root);
+        return visible(pot)&&pot.findComponents('render').some(c=>c.enabled)&&spoons.length===1;
+      }""",arg=furniture_id,timeout=30000)
+      # QA only: actual indexed stove, cookware and utensil meshes, and real joints.
       # Sample a whole native cooking cycle; do not infer contact from IK target error.
       await page.evaluate("""async(id)=>{
         const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -374,7 +382,7 @@ async def main():
         });
         const triangles=geometry(model);
         if(triangles.length!==2852||!model.findByName('oven_door'))throw Error('Unexpected A2 stove mesh/door '+triangles.length);
-        const top=(x,z)=>{let y=-Infinity;for(const [a,b,c] of triangles){
+        const top=(x,z,mesh=triangles)=>{let y=-Infinity;for(const [a,b,c] of mesh){
           const dx=b.x-a.x,dz=b.z-a.z,ex=c.x-a.x,ez=c.z-a.z,det=dx*ez-ex*dz;
           if(Math.abs(det)<1e-10)continue;
           const u=((x-a.x)*ez-(z-a.z)*ex)/det,v=(dx*(z-a.z)-dz*(x-a.x))/det;
@@ -387,20 +395,26 @@ async def main():
           if(a?.id!=='cook'||a.cookStage!=='cooking'||a.phase!=='using')return {stage:a?.cookStage??null};
           const props=[];function scan(n){if(n.name==='CAS kitchen cook'&&visible(n))props.push(n);for(const c of n.children||[])scan(c);}scan(app.root);
           if(props.length!==1)throw Error('Expected one visible cooking tool '+props.length);
-          const prop=props[0],faces=geometry(prop),points=[];
-          for(const [a,b,c] of faces){
-            points.push(a,b,c);
-            for(const [u,v] of [[a,b],[b,c],[c,a]])points.push(u.clone().add(v).mulScalar(.5));
-            points.push(a.clone().add(b).add(c).mulScalar(1/3));
+          const prop=props[0],spoonModel=prop.findByName('LifeSim copper cooking spoon'),points=[];
+          if(!visible(spoonModel))throw Error('Missing admitted spoon');
+          const faces=geometry(spoonModel);
+          if(faces.length!==56||geometry(prop).length!==56)throw Error('Wrong utensil mesh or duplicate representation');
+          for(const [a,b,c] of faces)for(let i=0;i<=4;i++)for(let j=0;j<=4-i;j++){
+            points.push(a.clone().add(b.clone().sub(a).mulScalar(i/4)).add(c.clone().sub(a).mulScalar(j/4)));
           }
           const hits=points.map(p=>({p:xyz(p),surface:top(p.x,p.z)})).filter(p=>Number.isFinite(p.surface));
           const gaps=hits.map(p=>p.p[1]-p.surface);
-          const pot=fixture.findByName('F4G cooking pot'),spoon=fixture.findByName('F4G stirring spoon');
-          if(!pot||!visible(pot)||!pot.findComponents('render').some(c=>c.enabled&&c.meshInstances.length))throw Error('A2 actual cookware missing');
-          if(spoon&&visible(spoon))throw Error('duplicate fixture spoon');
+          const pot=fixture.findByName('LifeSim copper cooking pot'),oldPot=fixture.findByName('F4G cooking pot'),spoon=fixture.findByName('F4G stirring spoon');
+          if(!pot||!visible(pot)||!pot.findComponents('render').some(c=>c.enabled&&c.meshInstances.length))throw Error('Actual cookware missing');
+          if(oldPot&&visible(oldPot)||spoon&&visible(spoon))throw Error('Duplicate fixture cookware');
+          const potFaces=geometry(pot);
+          if(potFaces.length!==228)throw Error('Wrong actual cookware geometry');
           const center=inv.transformPoint(pot.getPosition()),scale=pot.getLocalScale();
-          if(Math.hypot(center.x-.256038538104774,center.y-1.075,center.z+.10038538609)>.0001||
-            Math.hypot(scale.x-.44,scale.y-.18,scale.z-.36)>.0001)throw Error('A2 wrong live pot transform');
+          if(Math.hypot(center.x-.256038538104774,center.y-.985,center.z+.10038538609)>.0001||
+            Math.hypot(scale.x-.60,scale.y-.50,scale.z-.60)>.0001)throw Error('Wrong live pot transform');
+          const potVertices=potFaces.flat(),rim=Math.max(...potVertices.map(p=>p.y));
+          const cavity=top(center.x,center.z,potFaces);
+          if(rim-cavity<.12||Math.abs(rim-1.1654)>.0002)throw Error('Pot is not hollow or has wrong scale');
           // Match the independently qualified 2048-ray support grid and
           // barycentric edge convention. Keep the actual clearance limits.
           // Measure once per unchanged rigid fixture/pot pose, QA only.
@@ -408,35 +422,55 @@ async def main():
           if(window.__CopperSupport?.key!==supportKey){
             const samples=[];
             for(let r=0;r<=15;r++)for(let i=0;i<128;i++){
-              const t=i*Math.PI/64,x=center.x+scale.x*.5*r/15*Math.cos(t),z=center.z+scale.z*.5*r/15*Math.sin(t);
+              const t=i*Math.PI/64,x=center.x+.162*r/15*Math.cos(t),z=center.z+.162*r/15*Math.sin(t);
               const y=top(x,z);samples.push({x,z,y:Number.isFinite(y)?y:null});
             }
-            const bottom=center.y-scale.y*.5,finite=samples.filter(p=>p.y!==null);
+            const bottom=Math.min(...potVertices.map(p=>p.y)),finite=samples.filter(p=>p.y!==null);
             const min=finite.length?Math.min(...finite.map(p=>p.y)):null,max=finite.length?Math.max(...finite.map(p=>p.y)):null;
             const failures=samples.filter(p=>p.y===null||bottom-p.y>.0023||p.y-bottom>.0002);
             const verts=triangles.flat();
             window.__CopperSupport={key:supportKey,center:xyz(center),scale:xyz(scale),bottom,min,max,rays:samples.length,failures:failures.length,examples:failures.slice(0,12),bounds:[['x','y','z'].map(k=>Math.min(...verts.map(p=>p[k]))),['x','y','z'].map(k=>Math.max(...verts.map(p=>p[k])))]};
           }
           const support=window.__CopperSupport,bottom=support.bottom,minSupport=support.min;
-          const toolToPot=Math.min(...points.map(p=>Math.hypot(Math.max(0,Math.hypot((p.x-center.x)/(scale.x*.5),(p.z-center.z)/(scale.z*.5))-1)*Math.min(scale.x,scale.z)*.5,p.y-(center.y+scale.y*.5))));
-          const toolProjectedIntoPot=points.filter(p=>Math.hypot((p.x-center.x)/(scale.x*.5),(p.z-center.z)/(scale.z*.5))<=1).length;
+          const potGaps=points.map(p=>p.y-top(p.x,p.z,potFaces)).filter(Number.isFinite);
+          const minPotGap=potGaps.length?Math.min(...potGaps):null;
+          const sm=spoonModel.findComponents('render').flatMap(c=>c.meshInstances||[])[0];
+          const raw=[];sm.mesh.getPositions(raw);
+          const bowl=[];for(let i=0;i<raw.length;i+=3)if(raw[i]<=-.11804)bowl.push(local(sm.node,raw[i],raw[i+1],raw[i+2]));
+          const bowlCenter=local(sm.node,-.19288,.0144,0);
+          const floorAt=p=>top(p.x,p.z,potFaces);
+          const inside=p=>Number.isFinite(floorAt(p))&&floorAt(p)<rim-.10;
+          const dipped=bowl.filter(p=>inside(p)&&p.y<rim-.005&&p.y>=floorAt(p)-.001);
+          const bowlInside=bowl.filter(inside).length;
+          const handle=sm.node.getWorldTransform().transformPoint(new pc.Vec3(.28,.0144,0));
+          const hand=prop.parent.findByName('wrist.R'),knuckles=[2,3,4,5].map(i=>prop.parent.findByName('finger'+i+'-1.R')?.getPosition().clone());
+          if(!hand||knuckles.some(p=>!p))throw Error('Missing actual palm joints');
+          const wrist=hand.getPosition().clone(),across=knuckles[0].clone().sub(knuckles[3]),width=across.length();across.normalize();
+          const forward=knuckles.reduce((p,k)=>p.add(k),new pc.Vec3()).mulScalar(.25).sub(wrist);
+          forward.sub(across.clone().mulScalar(forward.dot(across)));const length=forward.length();forward.normalize();
+          const normal=new pc.Vec3().cross(forward,across).normalize();
+          const palm=wrist.clone().add(forward.mulScalar(length*.72)).add(normal.mulScalar(width*.16+.008));
+          const gripGap=handle.distance(palm),toolScale=sm.node.getWorldTransform().getScale();
+          const toolProjectedIntoPot=dipped.length;
+          const toolToPot=bowlCenter.y-rim;
           const joints=['wrist.R','lowerarm01.R','wrist.L','lowerarm01.L'].map(name=>{
             const bone=prop.parent.findByName(name);if(!bone)throw Error('Missing live joint '+name);
             const p=inv.transformPoint(bone.getPosition()),y=top(p.x,p.z);return {name,p:xyz(p),surface:Number.isFinite(y)?y:null};
           });
           return {stage:a.cookStage,elapsed:a.elapsed,toolTriangles:faces.length,projected: hits.length,
-            minGap:gaps.length?Math.min(...gaps):null,maxGap:gaps.length?Math.max(...gaps):null,joints,pot:{center:xyz(center),scale:xyz(scale),minSupport,bottom,toolToPot,toolProjectedIntoPot,support}};
+            minGap:gaps.length?Math.min(...gaps):null,maxGap:gaps.length?Math.max(...gaps):null,joints,pot:{center:xyz(center),scale:xyz(scale),minSupport,bottom,rim,cavity,toolToPot,toolProjectedIntoPot,support,minPotGap,bowlInside,bowlCount:bowl.length,bowlCenter:xyz(bowlCenter),centerInside:inside(bowlCenter),gripGap,toolScale:xyz(toolScale),palm:xyz(inv.transformPoint(palm)),handle:xyz(inv.transformPoint(handle))}};
         };
       }""",furniture_id)
       samples=[];started=time.monotonic()
       while time.monotonic()-started<40:
        s=await page.evaluate("(id)=>window.__CopperStoveQA(id)",m['dancer'])
        assert s['stage']=='cooking',s
-       if s['pot']['support']['failures']:
+       v=s['pot']
+       if v['support']['failures'] or not v['centerInside'] or not v['toolProjectedIntoPot'] or v['minPotGap'] is None or v['minPotGap']<-.002 or v['gripGap']>.004 or max(abs(a-b) for a,b in zip(v['toolScale'],[1.10,.70,.55]))>.003:
         (out/'world-motion-stove-copper-support-failure.json').write_text(json.dumps(s,indent=2))
         await page.screenshot(path=str(out/'world-motion-stove-copper-support-failure.png'))
-        print('COPPER_SUPPORT_FAILURE',json.dumps(s['pot']['support']),flush=True)
-        raise AssertionError('A2 unsupported live pot: '+json.dumps(s['pot']['support']))
+        print('COPPER_COOKWARE_FAILURE',json.dumps(s),flush=True)
+        raise AssertionError('Actual cookware contact failed: '+json.dumps(s))
        if not samples or s['elapsed']>samples[-1]['elapsed']:
         samples.append(s)
        if len(samples)>=8 and samples[-1]['elapsed']-samples[0]['elapsed']>=3.2:break
@@ -444,7 +478,7 @@ async def main():
       report={'sku':'stove.copper','samples':samples,'minGap':min((s['minGap'] for s in samples if s['minGap'] is not None),default=None)}
       (out/'world-motion-stove-copper-contact.json').write_text(json.dumps(report,indent=2))
       await page.screenshot(path=str(out/'world-motion-stove-copper-active.png'))
-      print('COPPER_STOVE_CONTACT',json.dumps({'samples':len(samples),'minGap':report['minGap'],'minToolToPot':min(s['pot']['toolToPot'] for s in samples),'potProjectedSamples':sum(s['pot']['toolProjectedIntoPot']>0 for s in samples)}),flush=True)
+      print('COPPER_COOKWARE_CONTACT',json.dumps({'samples':len(samples),'minStoveGap':report['minGap'],'minPotGap':min(s['pot']['minPotGap'] for s in samples),'maxGripGap':max(s['pot']['gripGap'] for s in samples),'dippedSamples':sum(s['pot']['toolProjectedIntoPot']>0 for s in samples)}),flush=True)
       assert len(samples)>=8 and samples[-1]['elapsed']-samples[0]['elapsed']>=3.2,report
       assert report['minGap'] is not None,'No actual tool projection over stove'
       assert report['minGap']>=-.01,report

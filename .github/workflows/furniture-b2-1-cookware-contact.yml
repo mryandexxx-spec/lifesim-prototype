@@ -1,0 +1,88 @@
+name: B2.1 cookware actual cooking contact pilot
+on:
+  push:
+    branches:
+      - diagnostic/furniture-b2-1-cookware-contact
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kitchen:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: b2-1-cookware-source
+          run-id: 47570503110
+          github-token: ${{ github.token }}
+          path: input
+      - name: Stage only two exact CC0 assets, preserve source identities
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY'
+          import base64,hashlib,json,pathlib
+          p=pathlib.Path('input');dest=pathlib.Path('game/assets/props');e=pathlib.Path('evidence')
+          license=(p/'source-license.txt').read_text()
+          assert 'Kenney' in license and 'Creative Commons Zero, CC0' in license
+          specs=[
+            ('POT','candidate-ba84c5ebd769-pot.glb','copper-pot-a1-f8886e25.glb',29668,'f8886e25bce9406dcc2d1144fde9453fca5c324e105f4d2d5533383ca17c1065'),
+            ('SPOON','candidate-113270dd61d3-cooking-spoon.glb','copper-spoon-a1-73510947.glb',17568,'7351094795579e3e1393823ad48ba45d49745852cabf9aeb03c49c8d004b77d3')]
+          report={}
+          for key,source,name,size,sha in specs:
+              b=(p/source).read_bytes()
+              assert len(b)==size and hashlib.sha256(b).hexdigest()==sha
+              target=dest/name
+              assert not target.exists(),'unexpected existing candidate'
+              target.write_bytes(b)
+              report[key]={'file':name,'sha256':sha,'bytes':size}
+              enc=base64.b64encode(b).decode()
+              for i in range(0,len(enc),2048):
+                  print('COOKWARE_PAYLOAD',key,i//2048,enc[i:i+2048],flush=True)
+          (e/'cookware-source-receipt.json').write_text(json.dumps(report,indent=2))
+          (e/'cookware-NOTICE.txt').write_text('Kenney Food Kit 2.0; CC0-1.0; https://kenney.nl/assets/food-kit\nOnly the named pot and cooking spoon; texture embedded from the original archive. No LifeSim code license.\n')
+          print('COOKWARE_STAGE_PASS',json.dumps(report),flush=True)
+          PY
+      - name: Restore pinned existing native runtime and exact furniture
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
+          node --check game/src/a5-kitchen-motion.mjs
+          node --check game/src/game.js
+          python -m py_compile game/tests/a5-world-browser.py
+          (cd game && node tests/a5-world-seed.mjs ../seed.json && python -u scripts/cas-pages-layout.py --qa site)
+      - name: Existing real native kitchen lane, actual pot and utensil contact
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit kitchen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b2-1-cookware-native-contact
+          path: |
+            evidence/
+            game/assets/props/copper-pot-a1-f8886e25.glb
+            game/assets/props/copper-spoon-a1-73510947.glb
+          retention-days: 7
+          if-no-files-found: warn

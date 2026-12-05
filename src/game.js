@@ -114,7 +114,7 @@ import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
-import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
+import {kitchenMotionFrame,attachCopperPot,syncCopperPot} from './a5-kitchen-motion.mjs';
 import {attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
 import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
@@ -3800,6 +3800,7 @@ function boot() {
         pot.addComponent('render',{type:'cylinder',material:mat('#796f68')});
         pot.setLocalPosition(0,1.075,-.09);
         pot.setLocalScale(.51,.18,.47);node.addChild(markFurnitureOverlay(pot));pot.enabled=false;
+        if(item.itemDefinitionId==='stove.copper'&&furnitureVisualMode!=='legacy')attachCopperPot(pc,app,node,pot,markFurnitureOverlay);
         for(let i=0;i<3;i++){
           const steam=new pc.Entity('F4G cooking steam '+i);
           steam.addComponent('render',{type:'sphere',material:mat('#e8f4ee',{opacity:.50})});
@@ -11508,7 +11509,7 @@ function boot() {
             pot.setLocalPosition(copperA2 ? .256038538104774 : 0,1.075,copperA2 ? -.10038538609 : -.09);
             pot.setLocalScale(copperA2 ? .44 : .51,.18,copperA2 ? .36 : .47);
           }
-          pot.enabled=active;
+          syncCopperPot(node,pot,active,copperA2);
         }
         const spoon=node.findByName('F4G stirring spoon');
         if(spoon){
