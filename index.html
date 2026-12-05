@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./styles.css?v=1.2u-ux06-20261120-ux02b-20261120-h4-h5-h5b-f4g2-f5b3-f5b4-f5c1-f5c2-f5d1-f5d2-f5d3a-starter-join-w1a1-safari-gesture1-w1a2-w1a3-w1b2a-phone-w1b3a-work-w1b2b3-w1b3b2-w1b3b3-w2a1-w2a2-w2a3-w2a4-comfort-c1-comfort-c2-c3-w4b-w4c-shift-summary-w3a-w3b-lotb1-lotb2-lotb3-q0-q1q4-lotc1-q5-20261120-ux01-20261120-ux02a-20261120-lot-c3b-20261120-ux03-20261120-ux04-20261120-lot-d1c-ux05-20261120-ux07-20261121-lotd2c-20261121-ux08-20261121-hud-r1-v2-20261121-dish-r1-20261121-food-r1-cook-r1-charisma-r1-micro-ux-r1-load-truth-r1-fridge-ux-r2-fandom-r1-a-phone-platform-r1-fandom-r2-a-fandom-r2-b-fandom-r2-c-batch2-rotate-ux-parcel-editor-1-build-ux-uxfix1-category-tabs-restore-cas-01-7-qsk-08-pf-01-pf-06-pf-07-pf-14-ux3-06-gc-04-09-c4-polish-gc-06-hud-touch-gc-07-gc-08-lp11-cas-recovery-7-cas-context-1-ux3-parcel-list-1-ux3-r92-home-fit1-phone1-save-p2a-r3-ux3-device1-fit1-hunter-n1-art1" />
   <script type="importmap">
-    {"imports":{"playcanvas":"./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b",
+    {"imports":{"./src/social-ux-ui.js":"./src/social-ux-ui.js?v=r8-direct1","./src/social-ux-model.js":"./src/social-ux-model.js?v=r8-direct1","playcanvas":"./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b",
       "./src/mood-presentation.js":"./src/mood-presentation.js?v=cas-fix-02",
       "./src/autonomy-reason.js":"./src/autonomy-reason.js?v=lp10-lp11",
       "./src/hobby-habits.js":"./src/hobby-habits.js?v=lp11",
@@ -35,7 +35,7 @@
       "./src/resident-hud.js":"./src/resident-hud.js?v=cas-01-7",
       "./src/resident-activity-runtime.js":"./src/resident-activity-runtime.js?v=cas-final-motion-1-sleep-route-2-pool-dry-1-stop-p1b-r5",
       "./src/resident-social-runtime.js":"./src/resident-social-runtime.js?v=cas-final-motion-1-queue-p1-r1",
-      "./src/independent-migration-stage.js":"./src/independent-migration-stage.js?v=queue-p1-r1-stop-p1b-disjoint-r1-hunter-rc01-wk01-core-t1b1",
+      "./src/independent-migration-stage.js":"./src/independent-migration-stage.js?v=queue-p1-r1-stop-p1b-disjoint-r1-hunter-rc01-wk01-core-t1b1-economy-r4",
       "./src/simulation.js":"./src/simulation.js?v=grill-r1-improvements-batch2-c-qsk-06-pf-04a-pf-04b-pf-05a-gc-04-09-food-gc-03-lp03a",
       "./src/action-queue.js":"./src/action-queue.js?v=grill-r1-fandom-r2-c-qsk-07-pf-14-gc-04-09-c2a-queue-p1-r1",
       "./src/qsk-08-touch-ux.js":"./src/qsk-08-touch-ux.js?v=qsk-08-pf-05a-gc-05",
@@ -116,7 +116,7 @@
       "./src/meshy-visual.js":"./src/meshy-visual.js?v=cas-final-motion-1",
       "./src/meshy-mira-visual.js":"./src/meshy-mira-visual.js?v=cas-final-motion-1",
       "./src/furniture-layout.js":"./src/furniture-layout.js?v=1.2v-f4d-f4e-f4f1-f5a-c3-pf-03-pf-07",
-      "./src/furniture-editor.js":"./src/furniture-editor.js?v=1.2u-h2fix1-f4c-f4g-c3",
+      "./src/furniture-editor.js":"./src/furniture-editor.js?v=1.2u-h2fix1-f4c-f4g-c3-economy-r4",
       "./src/furniture-shop.js":"./src/furniture-shop.js?v=1.2v-f4d-f4e-f5a-w1b3a-c3-q2-starter-trade-20261119-pf-03-pf-07",
       "./src/career-catalog.js":"./src/career-catalog.js?v=w2a1-20261118",
       "./src/career-goals.js":"./src/career-goals.js?v=w2a2-20261118-cas-01-6",
@@ -124,14 +124,14 @@
       "./src/career-seniority.js":"./src/career-seniority.js?v=w2a4-20261118-cas-01-6",
       "./src/career-scheduler.js":"./src/career-scheduler.js?v=w2a3-20261118-career-shifts-r1",
       "./src/career-rank-schedules.js":"./src/career-rank-schedules.js?v=career-shifts-r1-20261122-cas-01-6",
-      "./src/career-timeoff.js":"./src/career-timeoff.js?v=w3a-20261119",
+      "./src/career-timeoff.js":"./src/career-timeoff.js?v=w3a-20261119-economy-r4",
       "./src/career-work-needs.js":"./src/career-work-needs.js?v=w3b-20261119-q3b-20261120-cas-01-6",
       "./src/career-state.js":"./src/career-state.js?v=w1b3a-w1b3b1-w1b3b2-w1b3b3-w2a1-w2a2-w2a3-w2a4-w3a-career-shifts-r1-improvements-batch2-b-cas-01-6-pf09a-pf09b",
       "./src/career-progression.js":"./src/career-progression.js?v=w1b3b1-w2a1-w2a3-w2a4-q5-cas-01-6-gc-08",
       "./src/career-job-board.js":"./src/career-job-board.js?v=w1b3a-w3a-career-shifts-r1-cas-01-6",
       "./src/career-map.js":"./src/career-map.js?v=q5-20261120",
       "./src/career-map-ui.js":"./src/career-map-ui.js?v=q5-20261120-hunter-n1-art1",
-      "./src/career-phone-ui.js":"./src/career-phone-ui.js?v=w1b3a-w1b3b1-w1b2b2-w1b2b3-w1b3b2-w1b3b3-w2a1-w2a2-w2a3-w2a4-w4b-w4c-w3a-q4-q5-ux06-food-r1-career-shifts-r1-fandom-r1-a-phone-platform-r1-fandom-r1-d-fandom-r2-a-fandom-r2-b-fandom-r2-c-batch2-e1-batch2-e2-pf-02-cas-01-7-pf-06-pf-11-gc-04-09-food-ux3-phone-owner1-ux3-device1-context2-hunter-rc01-wk01-t1b1-hunter-n1-art1",
+      "./src/career-phone-ui.js":"./src/career-phone-ui.js?v=w1b3a-w1b3b1-w1b2b2-w1b2b3-w1b3b2-w1b3b3-w2a1-w2a2-w2a3-w2a4-w4b-w4c-w3a-q4-q5-ux06-food-r1-career-shifts-r1-fandom-r1-a-phone-platform-r1-fandom-r1-d-fandom-r2-a-fandom-r2-b-fandom-r2-c-batch2-e1-batch2-e2-pf-02-cas-01-7-pf-06-pf-11-gc-04-09-food-ux3-phone-owner1-ux3-device1-context2-hunter-rc01-wk01-t1b1-hunter-n1-art1-economy-r4",
       "./src/career-application-command.js":"./src/career-application-command.js?v=hunter-rc01-wk01-core-t1b1",
       "./src/sports-tv.js":"./src/sports-tv.js?v=fandom-r2-a",
       "./src/sports-calendar.js":"./src/sports-calendar.js?v=fandom-r2-a",
@@ -153,9 +153,9 @@
       "./src/recurring-tasks-ui.js":"./src/recurring-tasks-ui.js?v=gc-07",
       "./src/career-work.js":"./src/career-work.js?v=w1b3a-w1b3b1-w1b3b2-w1b3b3-w2a2-w4a-w3a-improvements-batch2-b-cas-01-6-pf09a-pf-11-gc-06-gc-07",
       "./src/work-presence-ui.js":"./src/work-presence-ui.js?v=improvements-batch2-a-20261122",
-      "./src/finance-ledger.js":"./src/finance-ledger.js?v=w4a-20261118-w4c-w3a-cas-01-6",
+      "./src/finance-ledger.js":"./src/finance-ledger.js?v=w4a-20261118-w4c-w3a-cas-01-6-economy-r4",
       "./src/finance-presentation.js":"./src/finance-presentation.js?v=w4b-20261118-w4c-w3a",
-      "./src/finance-phone-ui.js":"./src/finance-phone-ui.js?v=w4b-20261118-w4c",
+      "./src/finance-phone-ui.js":"./src/finance-phone-ui.js?v=w4b-20261118-w4c-economy-r4",
       "./src/household-bills.js":"./src/household-bills.js?v=w4c-20261118",
       "./src/career-incidents.js":"./src/career-incidents.js?v=w1b3b2-w1b3b3-w2a2-w2a3-w2a4-cas-01-6-pf09a-pf09b-lp02c-lp02d3-d4",
       "./src/career-pf09b-scenes.js":"./src/career-pf09b-scenes.js?v=pf09b",
@@ -187,18 +187,19 @@
       "./src/meshy-hug-runtime.js":"./src/meshy-hug-runtime.js?v=cas-final-motion-1",
       "./src/a5-kitchen-motion.mjs":"./src/a5-kitchen-motion.mjs?v=cas-final-motion-1",
       "./a5-preview/world-g2-runtime-phase.mjs?mob=2e":"./a5-preview/world-g2-runtime-phase.mjs?v=mob-2e-cas-fix-02-04-sleep-mixamo-1-quilt-1-transitions-t2-editor-r12-hold-2-recovery1",
-      "./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1":"./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1-studio2-morph1",
-      "./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1":"./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1-studio2-morph1",
-      "./src/cas-studio-host.mjs":"./src/cas-studio-host.mjs?v=studio-safety3-morph1",
-      "./src/cas-studio-session.mjs":"./src/cas-studio-session.mjs?v=studio-recovery1",
-      "./src/cas-studio-preview.mjs":"./src/cas-studio-preview.mjs?v=studio-recovery1-morph1",
-      "./src/cas-studio-creator-ui.mjs":"./src/cas-studio-creator-ui.mjs?v=studio-safety3-swipe1-morph1",
-      "./src/cas-studio-creator-model.mjs":"./src/cas-studio-creator-model.mjs?v=studio-morph1-axislabels1",
+      "./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1":"./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1-studio2-morph1-face1",
+      "./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1":"./a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1-studio2-morph1-face1",
+      "./src/cas-studio-host.mjs":"./src/cas-studio-host.mjs?v=studio-safety3-morph1-face1",
+      "./src/cas-studio-session.mjs":"./src/cas-studio-session.mjs?v=studio-recovery1-face1",
+      "./src/cas-studio-preview.mjs":"./src/cas-studio-preview.mjs?v=studio-recovery1-morph1-face1",
+      "./src/cas-studio-creator-ui.mjs":"./src/cas-studio-creator-ui.mjs?v=studio-safety3-swipe1-morph1-face1-wardrobe1",
+      "./src/cas-studio-creator-model.mjs":"./src/cas-studio-creator-model.mjs?v=studio-morph1-axislabels1-face1-wardrobe1",
       "./src/a5-mixamo-standing.mjs":"./src/a5-mixamo-standing.mjs?v=studio-reactions1",
       "./src/a5-world-motion-policy.mjs":"./src/a5-world-motion-policy.mjs?v=cas-final-motion-1-cas-fix-02-04-sleep-mixamo-1-transitions-t2-hold-2-recovery1",
       "./src/a5-world-special-motion.mjs":"./src/a5-world-special-motion.mjs?v=cas-final-motion-1-cas-fix-02-04-sleep-mixamo-1-transitions-t2-sleep-perf-2",
       "./src/a5-bed-sleep.mjs":"./src/a5-bed-sleep.mjs?v=sleep-mixamo-1-native-hold-2",
       "./src/a5-bed-transition-core.mjs":"./src/a5-bed-transition-core.mjs?v=sleep-transitions-t2",
+      "./src/appearance-recipe.mjs":"./src/appearance-recipe.mjs?v=face1",
       "./src/cas-runtime-catalog.mjs":"./src/cas-runtime-catalog.mjs?v=cas-final-release-1",
       "./src/cas-release.mjs":"./src/cas-release.mjs?v=cas-final-release-1",
       "./src/a5-care-presentation.mjs":"./src/a5-care-presentation.mjs?v=cas-final-motion-1-cas-fix-02-04-sleep-mixamo-1-transitions-t2",
@@ -972,7 +973,7 @@
       <ol id="loading-stages" class="loading-stages" aria-label="Этапы готовности" aria-live="off"></ol>
     </div>
   </div>
-  <script type="module" src="./src/game.js?v=1.2u-h2-music-fix1-cache-f4c-h5b-20261117-f4g2-h5c-f5b3-f5b4-f5c1-f5c2-f5d1-f5d2-f5d3a-starter-join-w1a1-safari-gesture1-w1a2-w1a3-w1a4-w1b2a-phone-w1b3a-work-w1b3b1-growth-w1b2b1-recruitment-w1b3b2-w2a1-w2a4-comfort-c1-comfort-c2-comfort-c3-w4a-w4b-w4c-shift-summary-lotb1-q0-outdoor-context-q0-q1q4-q2-20261119-lotc1-q3b-20261120-q5-20261120-lot-c2a-20261120-ux00-20261120-lot-c2b-20261120-ux01-20261120-lot-c2c-20261120-ux02a-20261120-meshy-room-20261120-meshystarterthumb-20261120-ux02b-20261120-lot-c3a-20261120-lot-c3b-20261120-meshy-batch02-ux03-20261120-ux04-20261120-roomcontact1-ux05-20261120-meshyv3-20261120-ux06-20261120-lotd2b-20261120-lotd2c-20261121-romance-touchfix-20261121-ux08-20261121-hud-r1-v2-20261121-book-r1-20261121-dish-r1-20261121-food-r1-lot-e3-20261121-cook-r1-charisma-r1-garden-r1-action-motion-micro-ux-r1-gesture3-load-truth-r1-fridge-ux-r2-postwork-r1-grill-r1-career-shifts-r1-fandom-r1-a-phone-platform-r1-fandom-r1-c-fandom-r1-d-fandom-r1-e-fandom-r2-a-fandom-r2-b-fandom-r2-c-improvements-batch2-a-improvements-batch2-b-batch2-rotate-ux-improvements-batch2-c-batch2-e1-batch2-e2-parcel-editor-1-parcel-journal-1-build-ux-uxfix1-cas-01-3-cas-01-4-cas-01-5-cas-01-5-social-cas-01-7-social-queue-r1-qsk-06-qsk-07-qsk-07-b-qsk-08-qsk-09-qsk-09-backup-qsk-11a-qsk-11b-qsk-11c-qsk-11d-qsk-11e-qsk-11f-pf-01-pf-04a-qa1-pf-04b-pf-05a-qa1-pf-06-pf-07-qa1-resident-double-tap-pf-08-pf-10a-pf-10b-pf-11-of-a-of-b-instancing-of-c-qa2-of-d-r3-of-e-r3-pf-12-pf-15-pf-13-pf-14-ux3-06-ux3-15-gc-04-09-c2b-gc-04-09-food-gc-03-gc-05-r3-gc-06-hud-touch-life-qol-r1c-gc-07-gc-08-legacy-care-walk-lp03c2-lp03c3-lp03c4-lp09-g3a-create-qa-lp09b-lp10-lp11-cas-final-motion-1-cas-final-release-1-cas-iphone-recovery-6-cas-recovery-7-cas-pages-8-cas-context-1-cas-fix-01-cas-fix-02-04-r3-sleep-mixamo-2-quilt-1-transitions-t2-mob-registry-12-sleep-perf-1-bedding-fit-1-live-sleep-2-camera-diagnostics-1-mixamo-standing1-pool-dry-1-mixamo-walk2-seat3-ux3-r92-portrait3-locomotion4-recovery1-save-p2a-r3-save-p2b-r3-save-p2c-r3-queue-p1-r1-ui-press1-queue-p1-r5-stop-p1b-r5-disjoint-r1-studio12-r21-hunter-rc01-wk01-t1b1-hunter-n1-stop-pool-c1-command-final-r4"></script>
+  <script type="module" src="./src/game.js?v=1.2u-h2-music-fix1-cache-f4c-h5b-20261117-f4g2-h5c-f5b3-f5b4-f5c1-f5c2-f5d1-f5d2-f5d3a-starter-join-w1a1-safari-gesture1-w1a2-w1a3-w1a4-w1b2a-phone-w1b3a-work-w1b3b1-growth-w1b2b1-recruitment-w1b3b2-w2a1-w2a4-comfort-c1-comfort-c2-comfort-c3-w4a-w4b-w4c-shift-summary-lotb1-q0-outdoor-context-q0-q1q4-q2-20261119-lotc1-q3b-20261120-q5-20261120-lot-c2a-20261120-ux00-20261120-lot-c2b-20261120-ux01-20261120-lot-c2c-20261120-ux02a-20261120-meshy-room-20261120-meshystarterthumb-20261120-ux02b-20261120-lot-c3a-20261120-lot-c3b-20261120-meshy-batch02-ux03-20261120-ux04-20261120-roomcontact1-ux05-20261120-meshyv3-20261120-ux06-20261120-lotd2b-20261120-lotd2c-20261121-romance-touchfix-20261121-ux08-20261121-hud-r1-v2-20261121-book-r1-20261121-dish-r1-20261121-food-r1-lot-e3-20261121-cook-r1-charisma-r1-garden-r1-action-motion-micro-ux-r1-gesture3-load-truth-r1-fridge-ux-r2-postwork-r1-grill-r1-career-shifts-r1-fandom-r1-a-phone-platform-r1-fandom-r1-c-fandom-r1-d-fandom-r1-e-fandom-r2-a-fandom-r2-b-fandom-r2-c-improvements-batch2-a-improvements-batch2-b-batch2-rotate-ux-improvements-batch2-c-batch2-e1-batch2-e2-parcel-editor-1-parcel-journal-1-build-ux-uxfix1-cas-01-3-cas-01-4-cas-01-5-cas-01-5-social-cas-01-7-social-queue-r1-qsk-06-qsk-07-qsk-07-b-qsk-08-qsk-09-qsk-09-backup-qsk-11a-qsk-11b-qsk-11c-qsk-11d-qsk-11e-qsk-11f-pf-01-pf-04a-qa1-pf-04b-pf-05a-qa1-pf-06-pf-07-qa1-resident-double-tap-pf-08-pf-10a-pf-10b-pf-11-of-a-of-b-instancing-of-c-qa2-of-d-r3-of-e-r3-pf-12-pf-15-pf-13-pf-14-ux3-06-ux3-15-gc-04-09-c2b-gc-04-09-food-gc-03-gc-05-r3-gc-06-hud-touch-life-qol-r1c-gc-07-gc-08-legacy-care-walk-lp03c2-lp03c3-lp03c4-lp09-g3a-create-qa-lp09b-lp10-lp11-cas-final-motion-1-cas-final-release-1-cas-iphone-recovery-6-cas-recovery-7-cas-pages-8-cas-context-1-cas-fix-01-cas-fix-02-04-r3-sleep-mixamo-2-quilt-1-transitions-t2-mob-registry-12-sleep-perf-1-bedding-fit-1-live-sleep-2-camera-diagnostics-1-mixamo-standing1-pool-dry-1-mixamo-walk2-seat3-ux3-r92-portrait3-locomotion4-recovery1-save-p2a-r3-save-p2b-r3-save-p2c-r3-queue-p1-r1-ui-press1-queue-p1-r5-stop-p1b-r5-disjoint-r1-studio12-r21-hunter-rc01-wk01-t1b1-hunter-n1-stop-pool-c1-command-final-r4-economy-r2-r3-r4-r5-social-r8-direct1"></script>
   <script>
     window.addEventListener('error', function (event) {
       const el = document.getElementById('loading');

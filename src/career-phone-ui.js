@@ -39,7 +39,6 @@ import {KITCHEN_RESTOCK_LABELS,quotePantryDelivery} from './kitchen-market.js';
 import {homeMarketListing,quoteHomeDelivery} from './marketplace-home.js';
 import {upcomingCareerTimeOff,bookCareerTimeOff,cancelCareerTimeOff,
   claimPortableCareerLeave} from './career-timeoff.js';
-import {payHouseholdBill} from './household-bills.js';
 import {workScenario,decideWorkIncident,workIncidentChoiceDescription,pendingWorkIncident,workStoryFollowUp,workIncidentDialogue} from './career-incidents.js';
 import {jobSatisfaction,workLoadLabel,workLifeConflict} from './career-worklife.js';
 import {resolveWorkLifeConflict} from './career-worklife-conflict.js';
@@ -68,6 +67,7 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
    onBuyReadyMeal=()=>({ok:false,reason:'unavailable'}),
   onBuyPantryDelivery=()=>({ok:false,reason:'unavailable'}),
   onBuyHomeDelivery=()=>({ok:false,reason:'unavailable'}),
+  onPayHouseholdBill=()=>({ok:false,reason:'unavailable'}),
   onStartCall=()=>({ok:false,reason:'unavailable'}),
   onCancelCall=()=>({ok:false,reason:'unavailable'}),
   onSelectSportsClub=()=>({ok:false,reason:'unavailable'}),
@@ -132,16 +132,10 @@ export function createCareerPhoneUI({host,trigger,financeTrigger=null,getRoot,se
   const createFinanceApp=()=>createFinancePhoneUI({body,payBill:(root,cycle,anchor)=>{
     const live=personRoot();
     if(!live||live!==root||app!=='finance'||live.householdBills?.activatedDayIndex!==anchor)return {ok:false,reason:'stale-invoice'};
-    const payment=payHouseholdBill(live);
+    const payment=onPayHouseholdBill(live,who,cycle,anchor);
     if(!payment.ok)return payment;
-    if(payment.cycle!==cycle)return {ok:false,reason:'stale-invoice'};
-    const previous={shop:live.shop,financialHistory:live.financialHistory,householdBills:live.householdBills};
-    live.shop=payment.shop;
-    live.financialHistory=payment.financialHistory;
-    live.householdBills=payment.householdBills;
-    if(!save(true)){Object.assign(live,previous);return {ok:false,reason:'save-failed'};}
-    onFundsChanged();
-    notify('🧾 Семейный счёт оплачен · −'+payment.amount+' кр.');
+    // Confirmation is final; a presentation failure cannot make it retryable.
+    try{notify('🧾 Семейный счёт оплачен · −'+payment.amount+' кр.');}catch(error){console.warn('Bill presentation failed after commit',error);}
     return payment;
   }});
   let financeUI=createFinanceApp();

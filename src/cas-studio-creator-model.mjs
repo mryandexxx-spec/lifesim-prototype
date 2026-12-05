@@ -1,5 +1,5 @@
 /** Canonical creation draft adapter; no storage or renderer ownership. */
-import {migrateLegacy,restoreRecipe,proposeSelection,listModels} from './appearance-recipe.mjs';
+import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES} from './appearance-recipe.mjs';
 import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS} from './cas-runtime-catalog.mjs';
 import {createProfile,PREFERENCE_CATALOG} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
@@ -25,6 +25,7 @@ export function editStudioRecipe(raw,field,value){
  }
  if(field==='outfit'){r.base.outfitId=value}
  else if(/^axis[012]$/.test(field)){r.base.axes[Number(field.at(-1))]=Number(value)}
+ else if(/^axis[345]$/.test(field)){const a=faceAxes(r.base);a[Number(field.at(-1))-3]=Number(value);r.base=withFaceAxes(r.base,a)}
  else if(field==='hair-model'){
   if(!CAS_RUNTIME_HAIR[sex].includes(value))throw Error('Причёска недоступна');
   slots.hair={model:value,color:slots.hair?.color??'original'};
@@ -49,9 +50,10 @@ export function studioAppearanceFields(recipe){
  const colors=slot=>listModels(slot,sex,{mode:'lab'}).find(v=>v.model===slots[slot]?.model)?.colors??[];
  const select=(id,label,values,value,slot)=>({id,label,options:choices(values,slot),value});
  return [
-  {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value})),select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId)]},
+  {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value}))]},
+  {id:'clothing',label:'Одежда',fields:[select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId)]},
   {id:'hair',label:'Волосы',fields:[select('hair-model','Причёска',CAS_RUNTIME_HAIR[sex],slots.hair?.model),select('hair','Цвет волос',colors('hair'),slots.hair?.color),select('brows','Цвет бровей',colors('brows'),slots.brows?.color)]},
-  {id:'face',label:'Лицо',fields:[select('skin','Тон кожи',colors('skin'),slots.skin?.color),select('iris','Цвет глаз',colors('iris'),slots.iris?.color,'iris')]},
+  {id:'face',label:'Лицо',fields:[...faceAxes(base).map((value,i)=>({id:'axis'+(i+3),label:['Челюсть','Щёки','Нос'][i],range:true,value,min:FACE_RANGES[i][0],max:FACE_RANGES[i][1]})),select('skin','Тон кожи',colors('skin'),slots.skin?.color),select('iris','Цвет глаз',colors('iris'),slots.iris?.color,'iris')]},
   {id:'accessories',label:'Детали',fields:[select('headwear','Головной убор',['none',...listModels('headwear',sex,{mode:'lab'})[0].colors],slots.headwear?.color??'none'),...(male?[
     select('beard','Борода',['none',...listModels('beard',sex,{mode:'lab'}).map(v=>v.model)],slots.beard?.model??'none'),
     select('moustache','Усы',['none',...listModels('moustache',sex,{mode:'lab'}).map(v=>v.model)],slots.moustache?.model??'none'),

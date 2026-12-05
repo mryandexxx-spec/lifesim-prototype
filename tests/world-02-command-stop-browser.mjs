@@ -35,7 +35,12 @@ async function arm(p,selector,target,fault){
   const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);
    const set=Storage.prototype.setItem;let writes=0;
    Storage.prototype.setItem=function(k,v){if(k!==target)return set.call(this,k,v);writes++;if(fault==='quota')throw new DOMException('test quota','QuotaExceededError');set.call(this,k,v);if(fault==='after-throw')throw Error('test post-write wrapper');};
-   window.__queueEnd=()=>{Storage.prototype.setItem=set;delete window.__queueEnd;return writes;};
+   // Count the synchronous trusted click transaction, not an unrelated
+   // eight-second autosave between Playwright's tap and evaluate calls.
+   let restored=false;
+   const end=()=>{if(!restored){restored=true;Storage.prototype.setItem=set;}window.removeEventListener('click',end);};
+   window.addEventListener('click',end,{once:true});setTimeout(end,0);
+   window.__queueEnd=()=>{end();delete window.__queueEnd;return writes;};
   };document.addEventListener('click',listener,true);
  },{selector,target,fault});
 }

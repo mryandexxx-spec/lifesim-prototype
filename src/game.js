@@ -122,11 +122,10 @@ import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_
   paintingSeedFromSession} from './painting.js';
 import {COOKING_SKILL_ID,kitchenRecipe,KITCHEN_RECIPES,KITCHEN_QUALITIES,cookingQuality,canCookRecipe,kitchenSummary,
   preparedKitchenMeals,hasKitchenServing,chooseKitchenPlan} from './kitchen.js';
-import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,proposeKitchenRestock,
-  quoteCookingRecipe,proposePantryDelivery} from './kitchen-market.js';
+import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,quoteCookingRecipe} from './kitchen-market.js';
 import {READY_MEAL_IDS,readyMeal} from './ready-meal-catalog.js';
-import {quoteReadyMeal,proposeReadyMealPurchase} from './ready-food.js';
-import {proposeHomeDelivery} from './marketplace-home.js';
+import {quoteReadyMeal} from './ready-food.js';
+import {captureEconomyIntent,commitV1EconomyIntent} from './city/economy-owner.js';
 import {dirtyDishVisualPlan,DISH_VISUAL_CAP} from './dirty-dishes-visual.js';
 import {easelPaintingPose,studioArtworkPose} from './painting-visual.js';
 import {PAINT_WALL_SLOTS,availablePaintingWallSlots,artworkDisplayPose,
@@ -512,7 +511,7 @@ let sharedDisplayKey='';
 let branchPicker=false;
 let branchDisplayKey='';
 let socialUX=null;
-const socialUXEnabled=new URLSearchParams(location.search).get('social')==='r8';
+const socialUXEnabled=new URLSearchParams(location.search).get('social')!=='legacy';
 let socialMenuCategory=null;
 let socialContextVisible=false; // UI-only: no changes to the saved simulation.
 let socialAnchor=null; // CSS position from tapped world resident, never serialized.
@@ -717,58 +716,36 @@ const ART_REASON={
  'invalid-market':'Рынок пока недоступен'
 };
 const artReason=reason=>ART_REASON[reason]||'Условия изменились — выберите действие заново';
-// FOOD-R1: both checkout channels share one snapshot commit. Failed storage
-// restores all three parts, so no meal or debit can survive alone.
-let readyFoodPurchaseLocked=false;
-function buyReadyMeal(recipeId,channel,actorId=game.selectedSim){
-  if(readyFoodPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  readyFoodPurchaseLocked=true;
-  try{
-    const tx=proposeReadyMealPurchase(game,recipeId,channel,actorId);
-    if(!tx.ok)return tx;
-    const old={kitchen:game.kitchen,shop:game.shop,financialHistory:game.financialHistory};
-    game.kitchen=tx.kitchen;game.shop=tx.shop;game.financialHistory=tx.financialHistory;
-    if(!save(true)){
-      Object.assign(game,old);
-      return {ok:false,reason:'save-failed'};
-    }
-    updateFamilyBalance();
-    return tx;
-  }finally{readyFoodPurchaseLocked=false;}
+// All local checkouts use native projections and the existing confirmed writer.
+let economyWriting=false;
+function executeLocalEconomy(actorId,command){
+ if(economyWriting||careerApplicationWriting||queueEditWriting||!canWriteGameSave()||
+    !legacyOwnerTopology.ok||activeHudResident()!==actorId||dialogueNeedsDecision(game)||
+    buildMode||furnishMode||outdoorMode)return {ok:false,reason:'economy-unavailable'};
+ const mapping=legacyOwnerTopology.mapping,token=captureEconomyIntent(game,actorId,mapping,command);
+ if(!token)return {ok:false,reason:'economy-unavailable'};
+ economyWriting=true;
+ try{
+  let result;
+  if(mobR4QA){
+   if(independentStorageSession?.root!==game||independentStorageSession.initial)return {ok:false,reason:'storage-locked'};
+   result=independentStorageSession.checkoutEconomy(game,token,mapping);
+   if(!result.ok&&!independentStorageSession.verify())propagateIndependentStorageLock();
+  }else result=commitV1EconomyIntent(token,game,mapping,next=>writeGameCandidate(next),fenceUncertainV1Write);
+  if(!result.ok)return result;
+  saveFailureNotified=false;
+  try{updateFamilyBalance();}catch(error){console.warn('Economy presentation failed after commit',error);}
+  return result;
+ }finally{economyWriting=false;}
 }
-// Batch2-E1: paid grocery orders use the same atomic snapshot/rollback
-// guarantees as ready meals. No purchase remains without its receipt.
-let pantryPurchaseLocked=false;
-function buyPantryDelivery(ingredientId,actorId=game.selectedSim){
-  if(pantryPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  pantryPurchaseLocked=true;
-  try{
-    const tx=proposePantryDelivery(game,ingredientId,actorId);
-    if(!tx.ok)return tx;
-    const old={kitchen:game.kitchen,shop:game.shop,financialHistory:game.financialHistory};
-    game.kitchen=tx.kitchen;game.shop=tx.shop;game.financialHistory=tx.financialHistory;
-    if(!save(true)){Object.assign(game,old);return {ok:false,reason:'save-failed'};}
-    updateFamilyBalance();
-    return tx;
-  }finally{pantryPurchaseLocked=false;}
+function buyReadyMeal(recipeId,channel,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'ready',itemId:recipeId,channel});
 }
-// STAVKA-R2: phone furniture purchases are paid once, then delivered into
-// existing owned warehouse via simulation; never directly placed in the room.
-let homeDeliveryPurchaseLocked=false;
-function buyHomeDelivery(itemId,actorId=game.selectedSim){
-  if(homeDeliveryPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  homeDeliveryPurchaseLocked=true;
-  try{
-    const tx=proposeHomeDelivery(game,itemId,actorId);
-    if(!tx.ok)return tx;
-    const old={homeMarket:game.homeMarket,shop:game.shop,
-      financialHistory:game.financialHistory};
-    game.homeMarket=tx.homeMarket;game.shop=tx.shop;
-    game.financialHistory=tx.financialHistory;
-    if(!save(true)){Object.assign(game,old);return {ok:false,reason:'save-failed'};}
-    updateFamilyBalance();
-    return tx;
-  }finally{homeDeliveryPurchaseLocked=false;}
+function buyPantryDelivery(ingredientId,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'pantry',itemId:ingredientId});
+}
+function buyHomeDelivery(itemId,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'home',itemId});
 }
 // Fix the epoch at first migration, not on some later autosave after a phone date change.
 // Save date/bill migrations only after graphics startup succeeds, never on a failed boot.
@@ -1176,6 +1153,7 @@ function renderSkillsTab(force=false){
   renderPaintingPortfolio($('mind-painting-works'),actor,mindInspectResident,mindInspectResident===game.selectedSim,()=>renderSkillsTab(true));
 }
 function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
+  const renderedRoot=game;
   const works=Array.isArray(actor.createdWorks)?actor.createdWorks:[];
   portfolio.replaceChildren();
   const heading=document.createElement('strong');
@@ -1199,12 +1177,17 @@ function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
     const command=(label,operation,slot=null,offer=null)=>{
       const button=document.createElement('button');
       button.type='button';button.textContent=label;
+      const currentOwner=()=>button.isConnected&&game===renderedRoot&&canWriteGameSave()&&
+        activeHudResident()===ownerId&&activeResidentActor(game,ownerId)===actor&&
+        legacyOwnerTopology.ok&&currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId;
       button.addEventListener('click',()=>{
+        if(!currentOwner())return;
         if(operation==='sell'&&game.artMarket){
           const owner=ownerId;
           if(owner!==work.ownerId||!offer?.ok)return;
           if(!window.confirm((offer.kind==='commission'?'Выполнить заказ за ':'Продать картину за ')+
             offer.amount+' кр.?'+(offer.belowMaterialCost?' Цена ниже стоимости материалов.':'')))return;
+          if(!currentOwner())return;
           const tx=projectArtSale(game,owner,work.id,offer);
           if(!tx.ok){toast(artReason(tx.reason));refresh();return;}
           const a=getActor(game,owner),old={shop:game.shop,financialHistory:game.financialHistory,artMarket:game.artMarket,works:a.createdWorks,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
@@ -1224,6 +1207,7 @@ function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
         }
         if(operation==='sell'&&!window.confirm('Продать картину за '+
           paintingResaleCredits(work)+' пробных кредитов?'))return;
+        if(!currentOwner())return;
         const result=transactPainting(game,ownerId,work.id,operation,slot===null
           ?null:Number(slot.value));
         if(!result.ok){toast('Картина: действие недоступно ('+result.reason+')');return;}
@@ -1592,16 +1576,8 @@ $('fridge-buy-button').addEventListener('click',()=>{
   const quote=quoteKitchenRestock(game,itemId);
   if(!quote.ok){renderKitchenRestock();toast('Покупка недоступна');return;}
   if(!window.confirm('Купить «'+quote.label+'» · +'+quote.units+' за '+quote.price+' кредитов?'))return;
-  const transaction=proposeKitchenRestock(game,itemId,activeHudResident());
-  if(!transaction.ok){renderKitchenRestock();toast('Баланс или запас изменились');return;}
-  const oldKitchen=game.kitchen,oldShop=game.shop,oldHistory=game.financialHistory;
-  game.kitchen=transaction.kitchen;game.shop=transaction.shop;
-  game.financialHistory=transaction.financialHistory;
-  // The whole monetary and stock state is committed as ONE localStorage snapshot.
-  if(!save(true)){
-    game.kitchen=oldKitchen;game.shop=oldShop;game.financialHistory=oldHistory;
-    toast('Не удалось сохранить покупку · списания нет');return;
-  }
+  const transaction=executeLocalEconomy(activeHudResident(),{type:'restock',itemId});
+  if(!transaction.ok){renderKitchenRestock();if(transaction.reason!=='uncertain-write')toast('Покупка не подтверждена');return;}
   updateFamilyBalance();select('fridge');
   $('fridge-staple-select').value=itemId;renderKitchenRestock();
   toast('Куплено: '+quote.label+' +'+quote.units+' · −'+quote.price+' кредитов');
@@ -3089,7 +3065,7 @@ if(r91Candidate)r91Hud=mountR91Hud({document,element:$,
  peekPortrait:key=>sharedRegistryPortraitCache(window).peek(key),
  legacyPortraitAllowed:id=>HOUSEHOLD_IDS.includes(id)&&meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready')
 });
-// Opt-in review surface. The normal entry and all simulation writers remain native.
+// Default social presentation; all simulation writers and admissions remain native.
 function socialUXModel(id,target){
  const directory=createPopulationDirectory(game),entry=directory.get(target);
  const present=residentIdsForSimulation(game).includes(target)&&!residentUnavailableForHome(game,target);
@@ -3127,7 +3103,7 @@ function dispatchSocialUX(id,target,request){
  return !!result;
 }
 if(socialUXEnabled){
- const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('../social-ux.css',import.meta.url).href;document.head.append(css);
+ const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('../social-ux.css?v=r8-direct1',import.meta.url).href;document.head.append(css);
  socialUX=createSocialUX({host:document.querySelector('.app-shell'),actor:activeHudResident,model:socialUXModel,
   blocked:()=>dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode||!canWriteGameSave()||casCreation?.isOpen(),
   people:()=>createPopulationDirectory(game).list().filter(p=>p.source!=='deleted').map(p=>{const relation=relationSummary(game.socialGraph,activeHudResident(),p.id);return {id:p.id,name:[p.firstName,p.lastName].filter(Boolean).join(' '),known:p.id===activeHudResident()||relation.met||residentIdsForSimulation(game).includes(p.id),present:residentIdsForSimulation(game).includes(p.id)&&!residentUnavailableForHome(game,p.id),close:['friends','close'].includes(relation.friendship),relation:relation.label};}),
@@ -3596,6 +3572,8 @@ const careerPhone=createCareerPhoneUI({
   onBuyReadyMeal:buyReadyMeal,
   onBuyPantryDelivery:buyPantryDelivery,
   onBuyHomeDelivery:buyHomeDelivery,
+  onPayHouseholdBill:(root,id,cycle,anchor)=>root===game&&careerPhone.isOpen()?
+    executeLocalEconomy(id,{type:'bill',cycle,anchor}):{ok:false,reason:'stale-invoice'},
   onStartCall:(from,to)=>{
     const previous=structuredClone(game.phoneCalls);
     const result=startPhoneCall(game,from,to);
@@ -7190,6 +7168,7 @@ function boot() {
   $('furnish-commands').append(lightControl);
   lightModeSelect.addEventListener('change',()=>{
     if(!furnishMode||!editSession)return;
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return;}
     const item=game.world.furniture.instances.find(x=>x.instanceId===editSelectedId);
     if(!item||!MOUNTED_LIGHTS[item.itemDefinitionId])return;
     const changed=setMountedLightMode(game.world.furniture,item.instanceId,lightModeSelect.value);
@@ -7667,26 +7646,55 @@ function boot() {
     shopPose=findMarketPlacement(game.world.furniture,game.shop,shopSelectedItemId,editorContext());
     shopSwipeRawPose=null;shopManualPose=false;renderMarket();
   });
+  // Monetary furniture edits keep the native editor timeline unadvanced until
+  // the existing protected writer confirms the complete native snapshot.
+  const currentFurnitureEconomy=()=>editSession?.matches(game.world.furniture,game.shop)&&
+    canWriteGameSave()&&legacyOwnerTopology.ok&&currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId;
+  function persistFurnitureEconomy(candidate,finance,transaction=null){
+    if(!currentFurnitureEconomy()||!finance?.ok)return false;
+    const old={furniture:game.world.furniture,shop:game.shop,history:game.financialHistory,biography:game.lifeBiography};
+    const restore=()=>{
+      game.world.furniture=old.furniture;game.shop=old.shop;game.financialHistory=old.history;
+      if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
+    };
+    let confirmed=false;
+    try{
+      game.world.furniture=candidate.world;game.shop=finance.shop;game.financialHistory=finance.financialHistory;
+      if(finance.recorded&&transaction?.amount<0){
+        const item=candidate.world.instances.find(i=>i.instanceId===candidate.instanceId);
+        if(item)recordBiographyHome(game,item,compatibleFurnitureProduct(item.prefabId,item.itemDefinitionId),finance.entry);
+      }
+      const result=writeGameCandidate(game);
+      if(!result.ok){restore();return false;}
+      confirmed=true;
+    }catch(error){
+      if(!confirmed){restore();if(mobR4QA)fenceUncertainBoundWrite();else fenceUncertainV1Write();return false;}
+    }
+    saveFailureNotified=false;
+    try{
+      const keys=new Set(biographyFactKeys(game)),added=[...keys].filter(k=>!savedBiographyKeys.has(k));
+      savedBiographyKeys=keys;
+      if(added.length)toast('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)],{record:false});
+    }catch(error){console.warn('Furniture payment presentation failed after commit',error);}
+    return true;
+  }
   const applyMarketTransaction=(transaction,success)=>{
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return false;}
     if(!transaction.ok){editorFeedback(editorMessage(transaction.reason),true);return false;}
     const finance=recordFinanceChange(game,transaction.shop,{
       kind:transaction.amount<0?'purchase':transaction.amount>0?'sale':'undo',
       sourceId:transaction.instanceId||'furniture',
       atGameMinute:Math.floor(game.minutes)});
     if(!finance.ok){editorFeedback('Финансовая операция отклонена',true);return false;}
-    const result=editSession.transactMarket(transaction);
+    const result=editSession.transactMarket(transaction,candidate=>persistFurnitureEconomy(candidate,finance,transaction));
     if(!result.ok){editorFeedback(editorMessage(result.reason),true);return false;}
-    game.world.furniture=result.world;game.shop=finance.shop;
-    game.financialHistory=finance.financialHistory;
-    if(finance.recorded&&transaction.amount<0){const item=result.world.instances.find(i=>i.instanceId===result.instanceId);
-      if(item)recordBiographyHome(game,item,compatibleFurnitureProduct(item.prefabId,item.itemDefinitionId),finance.entry);}
     updateFamilyBalance();refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
     updateDecorNodes();renderWarehouse();
     editSelectedId=result.world.instances.some(i=>i.instanceId===result.instanceId)
       ?result.instanceId:null;
     renderFurnitureSelection();renderMarket();
-    editorFeedback(success);save(true);return true;
+    editorFeedback(success);return true;
   };
   $('furnish-buy').addEventListener('click',()=>{
     if(!furnishMode||!shopOpen||!shopSelected)return;
@@ -7791,13 +7799,14 @@ function boot() {
   });
   const commitFurniture=(instanceId,pose)=>{
     if(!editSession||!furnishMode)return false;
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return false;}
     const result=editSession.commit(instanceId,pose,editorContext(true));
     if(!result.ok){
       editorFeedback(editorMessage(result.reason),true);
       updateDecorNodes();renderFurnitureSelection();return false;
     }
     game.world.furniture=result.world;
-    if(result.shop)game.shop=result.shop;
+    // A free move must not copy the editor's historical wallet to the live root.
     // M5 is causal: moving an instance recalculates both residents' live mood.
     refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
@@ -7811,19 +7820,15 @@ function boot() {
   };
   const editorHistory=type=>{
     if(!editSession||!furnishMode)return;
-    const result=type==='undo'?editSession.undo():editSession.redo();
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return;}
+    const persist=candidate=>{
+      const finance=recordFinanceChange(game,candidate.shop,{
+        kind:type,sourceId:'furniture-revision-'+candidate.world.revision,
+        atGameMinute:Math.floor(game.minutes)});
+      return persistFurnitureEconomy(candidate,finance);
+    };
+    const result=type==='undo'?editSession.undo(persist):editSession.redo(persist);
     if(!result.ok){editorFeedback(editorMessage(result.reason),true);return;}
-    const finance=recordFinanceChange(game,result.shop,{
-      kind:type,sourceId:'furniture-revision-'+result.world.revision,
-      atGameMinute:Math.floor(game.minutes)});
-    if(!finance.ok){
-      // Editor history already moved; return to its previous snapshot.
-      if(type==='undo')editSession.redo();else editSession.undo();
-      editorFeedback('Не удалось сохранить финансовое изменение',true);return;
-    }
-    game.world.furniture=result.world;
-    if(result.shop)game.shop=finance.shop;
-    game.financialHistory=finance.financialHistory;
     updateFamilyBalance();renderWarehouse();
     // M5 is causal: moving an instance recalculates both residents' live mood.
     refreshLocalMoods();
@@ -7833,7 +7838,6 @@ function boot() {
     shopPose=null;shopManualPose=false;
     renderMarket();
     editorFeedback(type==='undo'?'Действие отменено':'Действие восстановлено');
-    save(true);
   };
   $('furnish-undo').addEventListener('click',()=>editorHistory('undo'));
   $('furnish-redo').addEventListener('click',()=>editorHistory('redo'));
@@ -9531,15 +9535,21 @@ function boot() {
       kind:direction<0?'undo':'redo',sourceId:'outdoors-history-'+revision,
       atGameMinute:Math.floor(game.minutes)});
     if(!finance.ok){outdoorFeedback('Ошибка записи финансовой операции',true);return;}
-    game.world.outdoors={...after.outdoors,revision};
-    game.shop=finance.shop;game.financialHistory=finance.financialHistory;
+    const next={...game,world:{...game.world,outdoors:{...after.outdoors,revision}},
+      shop:finance.shop,financialHistory:finance.financialHistory};
+    if(!canWriteGameSave()||!legacyOwnerTopology.ok||currentResidenceId(game)!==legacyOwnerTopology.mapping.dwellingId){
+      outdoorFeedback('Сохранение недоступно',true);return;
+    }
+    try{if(!writeGameCandidate(next).ok){outdoorFeedback('Изменение не сохранено',true);return;}}
+    catch{if(mobR4QA)fenceUncertainBoundWrite();else fenceUncertainV1Write();return;}
+    game.world=next.world;game.shop=next.shop;game.financialHistory=next.financialHistory;
     outdoorHistoryIndex=target;
     // Snapshot's revision tracks the latest canonical topology for the next
     // undo/redo, while credits and old states remain stable.
     outdoorTimeline[target]={...after,outdoors:JSON.parse(JSON.stringify(game.world.outdoors))};
     renderOutdoorGround();renderOutdoorFeatures();syncOutdoorOwned();updateFamilyBalance();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
-    save(true);clearOutdoorPending(true);
+    clearOutdoorPending(true);
     outdoorFeedback(direction<0?'Отменено: объект/покрытие и баланс восстановлены':
       'Повторено: объект/покрытие и баланс восстановлены');
     updateOutdoorPanel();

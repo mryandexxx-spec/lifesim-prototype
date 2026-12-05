@@ -17,7 +17,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  const sheet=node('section','sx-sheet');sheet.hidden=true;sheet.setAttribute('role','dialog');sheet.setAttribute('aria-label','Социальная жизнь');layer.append(sheet);
  const entry=button('Люди',()=>directory(),'sx-people-entry','people');host.append(entry);
  let layoutCache={key:'',boxes:[]};
- let camera=null,project=null,sceneIds=()=>[],lastKey='',lastRead=0,rendered=[],filter='all',search='',tab='connection',directoryOrigin=null,dialogue=false;
+ let camera=null,project=null,sceneIds=()=>[],lastKey='',lastRead=0,rendered=[],filter='all',search='',tab='connection',directoryOrigin=null,dialogue=false,dispatching=false;
  function attachScene(adapter){project=adapter.project;camera=adapter.camera;sceneIds=adapter.ids;}
  function snapshot(){return state.target?model(state.actor,state.target):null;}
  function isValid(){return actor()===state.actor&&state.target&&snapshot()?.exists;}
@@ -25,14 +25,13 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
  function setSurface(surface,group=null){state.surface=surface;state.group=group;state.pending=null;state.capacity=5;clear();render();}
  function close(){if(dialogue)return false;state.surface='none';state.pending=null;spatial.hidden=true;sheet.hidden=true;host.classList.remove('sx-reading');camera?.restore();return true;}
  function open(target){if(blocked()||target===actor())return false;close();state.actor=actor();state.target=target;if(!isValid())return false;setSurface('quick');return true;}
- function request(item,owner,target){if(blocked()||owner!==state.actor||target!==state.target||!sameSocialPair(state,actor(),target)||!isValid())return false;if(item.disabled){notify(item.reason||'Сейчас недоступно');return;}state.pending={...item,actor:owner,target};state.surface='confirm';clear();render();}
- function submit(expected){const item=state.pending;if(item!==expected||!item||item.actor!==actor()||item.target!==state.target||!isValid()||blocked())return false;state.pending=null;const ok=dispatch(state.actor,state.target,item.request);if(ok)close();else{notify('Действие сейчас недоступно — проверь участников и предмет');setSurface('quick');}return ok;}
+ function request(item,owner,target){if(dispatching||['none','people','album'].includes(state.surface)||blocked()||owner!==state.actor||target!==state.target||!sameSocialPair(state,actor(),target)||!isValid())return false;if(item.disabled){notify(item.reason||'Сейчас недоступно');return false;}state.pending={...item,actor:owner,target};return submit(state.pending);}
+ function submit(expected){const item=state.pending;if(item!==expected||!item||item.actor!==actor()||item.target!==state.target||!isValid()||blocked())return false;state.pending=null;let ok;dispatching=true;try{ok=dispatch(state.actor,state.target,item.request);}finally{dispatching=false;}if(ok)close();else{notify('Действие сейчас недоступно — проверь участников и предмет');setSurface('quick');}return ok;}
  function nativeAction(a){return {id:a.id,label:a.label,icon:'chat',request:{type:'branch',actionId:a.id},disabled:!a.enabled,reason:a.reason};}
  function topic(id,m){const t=m.topics[id];return {id,label:t.label,icon:'chat',request:{type:'conversation',topicId:id},disabled:id==='sports'&&!m.sportsReady,reason:'Сначала выберите спортивный клуб'};}
  function actions(m){
   const talk={id:'talk',label:'Поговорить',icon:'chat',disabled:m.canQuickTalk===false,reason:'Снимите паузу, чтобы начать общение',request:{type:'social',actionId:'talk'}};
   const menu=(id,label,symbol,fn)=>({id,label,icon:symbol,run:fn});
-  if(state.surface==='confirm'){const pending=state.pending;return [menu('confirm','В очередь','chat',()=>submit(pending)),menu('back','Назад','back',()=>setSurface('quick'))];}
   if(state.surface==='quick'){
    const suggestion=m.view?.suggestions?.[0];
    const contextual=suggestion?.actionId?m.view.actions.find(a=>a.id===suggestion.actionId&&a.enabled):null;
@@ -56,17 +55,17 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
   if(!['none','people','album'].includes(state.surface)){
    if(!isValid()){close();return;}
    const m=snapshot();spatial.hidden=false;sheet.hidden=true;host.classList.remove('sx-reading');
-   title.replaceChildren(node('strong','',m.actorName+' → '+m.targetName),node('small','',state.pending?.label||m.relation.label));
-   const all=actions(m),capacity=state.capacity-(['quick','confirm'].includes(state.surface)?0:1);
+   title.replaceChildren(node('strong','',m.actorName+' → '+m.targetName),node('small','',m.relation.label));
+   const all=actions(m),capacity=state.capacity-(state.surface==='quick'?0:1);
    const size=Math.max(1,capacity-1),pages=Math.ceil(all.length/size),start=state.page*size;
    const visible=all.length<=capacity?all:all.slice(start,start+size);
    const key=JSON.stringify([state.surface,state.group,state.page,state.target,visible]);if(key===lastKey)return;lastKey=key;
    controls.replaceChildren();rendered=[];
    const owner=state.actor,target=state.target;
-   for(const a of visible){const b=button(a.label,()=>{if(owner!==state.actor||target!==state.target)return;return a.run?a.run():request(a,owner,target);},'sx-action',a.icon);if(a.disabled){b.classList.add('sx-locked');b.setAttribute('aria-disabled','true');b.title=a.reason||'Недоступно';}if(a.hint)b.title=a.hint;controls.append(b);rendered.push(b);}
+   for(const a of visible){const b=button(a.label,()=>{if(!b.isConnected||owner!==state.actor||target!==state.target)return;return a.run?a.run():request(a,owner,target);},'sx-action',a.icon);if(a.disabled){b.classList.add('sx-locked');b.setAttribute('aria-disabled','true');b.title=a.reason||'Недоступно';}if(a.hint)b.title=a.hint;controls.append(b);rendered.push(b);}
    if(all.length>capacity){const b=button('Ещё · '+(state.page+1)+'/'+pages,()=>{state.page=(state.page+1)%pages;lastKey='';render();},'sx-action','more');controls.append(b);rendered.push(b);}
-   if(state.surface!=='quick'&&state.surface!=='confirm'){const b=button('Назад',()=>setSurface(state.surface==='topic'?'topics':'quick'),'sx-action','back');controls.append(b);rendered.push(b);}
-   message.textContent=state.pending?state.pending.reason||'Подтвердите действие для этой пары':m.blocked?'Личное общение сейчас недоступно':state.surface==='shared'&&!all.length?'Нет подходящих вещей или занятий':'';
+   if(state.surface!=='quick'){const b=button('Назад',()=>setSurface(state.surface==='topic'?'topics':'quick'),'sx-action','back');controls.append(b);rendered.push(b);}
+   message.textContent=m.blocked?'Личное общение сейчас недоступно':state.surface==='shared'&&!all.length?'Нет подходящих вещей или занятий':'';
   }
  }
  async function addPortrait(parent,id){const img=node('img','sx-portrait');img.alt='';img.loading='lazy';img.decoding='async';parent.append(img);const url=await portrait(id);if(img.isConnected){if(url)img.src=url;else{img.remove();parent.prepend(node('span','sx-portrait sx-initial',people().find(p=>p.id===id)?.name?.[0]||'?'));}}}
@@ -140,7 +139,7 @@ export function createSocialUX({host,actor,model,people,portrait,dispatch,blocke
   if(!boxes.length&&a?.visible&&rendered.length>3&&state.capacity>3){state.capacity--;clear();render();return;}
   // Keep the entire coherent group; if space is unavailable ask for a new view.
   controls.hidden=!boxes.length;marker.hidden=!a?.visible;tether.style.display=boxes.length?'':'none';
-  if(a?.visible){marker.style.transform=`translate(${a.x}px,${a.y}px)`;if(boxes.length){line.setAttribute('d',`M${a.x} ${a.y} L${boxes[0].x+43} ${boxes[0].y+34}`);message.textContent=state.pending?'Подтвердите действие для этой пары':'';}else message.textContent='Приблизьте персонажа или измените ракурс';}
+  if(a?.visible){marker.style.transform=`translate(${a.x}px,${a.y}px)`;if(boxes.length){line.setAttribute('d',`M${a.x} ${a.y} L${boxes[0].x+43} ${boxes[0].y+34}`);message.textContent='';}else message.textContent='Приблизьте персонажа или измените ракурс';}
   else message.textContent='Персонаж вне кадра — измените ракурс';
   boxes.forEach((b,i)=>{rendered[i].style.transform=`translate(${Math.round(b.x)}px,${Math.round(b.y)}px)`;});
  }

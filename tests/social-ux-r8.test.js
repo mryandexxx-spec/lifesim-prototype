@@ -23,14 +23,14 @@ test('Social R8: menu remains tethered, bounded and outside character silhouette
  assert.deepEqual(spatialSocialLayout({x:-10,y:100,visible:false},{width:390,height:844},5),[]);
  assert.equal(sameSocialPair({actor:'a',target:'b'},'c','b'),false);
 });
-test('Social R8: gated production adapter uses canonical commands and real animated head',()=>{
+test('Social R8: default production adapter uses canonical commands and real animated head',()=>{
  const s=read('../src/game.js'),ui=read('../src/social-ux-ui.js');
- assert.ok(s.includes("get('social')==='r8'"));
+ assert.ok(s.includes("get('social')!=='legacy'"));
  assert.ok(s.includes('mesh.moodHead?.getPosition?.()'));assert.ok(s.includes('a5World?.headPosition(id)'));
  assert.ok(s.includes('camera.camera.worldToScreen(head)'));
  assert.match(s,/function dispatchSocialUX[^]*activeHudResident\(\)!==id[^]*queueLocalConversation\(id,target,request.topicId\)/);
  assert.ok(s.includes('renderNativeConversationPanel(force);'));
- assert.ok(ui.includes('isValid()||blocked()'));assert.ok(ui.includes('state.pending=null;const ok=dispatch'));
+ assert.ok(ui.includes('isValid()||blocked()'));assert.ok(ui.includes('state.pending=null;let ok;dispatching=true;try{ok=dispatch'));assert.ok(ui.includes('!b.isConnected'));assert.ok(!ui.includes('В очередь'));assert.ok(!ui.includes("state.surface='confirm'"));
  assert.ok(!ui.includes('localStorage'));assert.ok(!ui.includes('Math.random'));
 });
 

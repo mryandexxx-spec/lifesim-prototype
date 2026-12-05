@@ -15,7 +15,7 @@ const report={sha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).tri
 if(process.env.SOCIAL_EXPECTED_SHA)assert.equal(report.sha,process.env.SOCIAL_EXPECTED_SHA);
 const flush=()=>writeFileSync(out+'/report.json',JSON.stringify(report,null,2));
 const browser=await (engine==='webkit'?webkit.launch():chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}));
-const url=process.env.SOCIAL_URL||'http://127.0.0.1:8765/?social=r8&furniture=qa&garden-start-paused=1';
+const url=process.env.SOCIAL_URL||'http://127.0.0.1:8765/?furniture=qa&garden-start-paused=1';
 async function fresh(width,height,seed){
  const ctx=await browser.newContext({viewport:{width,height},hasTouch:true,isMobile:true,deviceScaleFactor:1,serviceWorkers:'block'});
  await ctx.addInitScript(({key,tour,seed})=>{if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(seed));localStorage.setItem(tour,'done');},{key:SAVE_KEY,tour:UI_TOUR_STORAGE_KEY,seed});
@@ -48,11 +48,14 @@ try{
    await page.touchscreen.tap(head.x,head.y+18);await page.locator('.sx-spatial:not([hidden])').waitFor({timeout:8000});
    assert.match(await page.locator('.sx-pair-title').textContent(),new RegExp(target));row.steps.push('actual world ray preserves selected target');
    await page.getByRole('button',{name:'Беседа',exact:true}).tap();await page.getByRole('button',{name:'На каждый день',exact:true}).tap();
-   await page.locator('.sx-controls .sx-action').first().tap();assert.match(await page.locator('.sx-pair-title').textContent(),/Алекс|Мира/);
    const q0=(await state(page)).actionQueues.byResident[actor].length;
-   await page.getByRole('button',{name:'В очередь',exact:true}).tap();
+   const selectedTopic=await page.locator('.sx-controls .sx-action').first().elementHandle();
+   await page.locator('.sx-controls .sx-action').first().tap();
+   assert.equal(await page.getByRole('button',{name:'В очередь',exact:true}).count(),0,'no queue confirmation');
+   assert.equal(await page.locator('.sx-spatial').isVisible(),false,'one tap submits and closes');
+   await selectedTopic.evaluate(el=>el.click()); // stale duplicate event must not enqueue again
    const queued=await state(page);assert.equal(queued.actionQueues.byResident[actor].length,q0+1);assert.equal(queued.actionQueues.byResident[actor].at(-1).targetId,actor==='alex'?'mira':'alex');
-   assert.equal(queued.socialGraph.nextSeq,before.socialGraph.nextSeq);row.steps.push('native addressed FIFO, no preflight receipt');
+   assert.equal(queued.socialGraph.nextSeq,before.socialGraph.nextSeq);row.steps.push('one-tap native addressed FIFO, stale duplicate rejected, no preflight receipt');
    await page.reload({waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:85000});assert.equal((await state(page)).actionQueues.byResident[actor].length,q0+1);
    const dims=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,vw:innerWidth,vh:innerHeight}));assert.ok(dims.w<=dims.vw&&dims.h<=dims.vh);
    assert.deepEqual(errors,[]);row.status='PASS';flush();
@@ -74,7 +77,7 @@ try{
    const lockedTalk=page.getByRole('button',{name:'Поговорить',exact:true});assert.equal(await lockedTalk.isEnabled(),false);
    const lockedRect=await lockedTalk.boundingBox();await page.touchscreen.tap(lockedRect.x+lockedRect.width/2,lockedRect.y+22);
    assert.equal((await state(page)).actionQueues.byResident[ids[0]].length,0,'native addressed quick talk retains pause restriction');
-   await page.getByRole('button',{name:'Беседа',exact:true}).tap();await page.getByRole('button',{name:'На каждый день',exact:true}).tap();await page.locator('.sx-controls .sx-action').first().tap();await page.getByRole('button',{name:'В очередь',exact:true}).tap();
+   await page.getByRole('button',{name:'Беседа',exact:true}).tap();await page.getByRole('button',{name:'На каждый день',exact:true}).tap();await page.locator('.sx-controls .sx-action').first().tap();
    const queued=await state(page);assert.equal(queued.actionQueues.byResident[ids[0]].at(-1).targetId,ids[1]);assert.equal(queued.socialGraph.nextSeq,before.socialGraph.nextSeq);
    assert.deepEqual(errors,[]);row.status='PASS';row.steps.push('four actual models, two distinct approved CAS rigs','own roster, actual pair and native addressed FIFO');flush();
   }catch(e){row.status='FAIL';row.error=String(e);await page.screenshot({path:out+'/four-resident-failure.png'});flush();}finally{await ctx.close();}

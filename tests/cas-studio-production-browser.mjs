@@ -107,17 +107,25 @@ try{
    const sourceBefore=(await bytes())[0],prior=before.characterLibrary?.profilesById??{};
    await tap('cas-new');await ready();await noDiagnostics();
    const portrait=await layout();await page.locator('#studio-first-name').fill('Обычная студия');
-   await tap('studio-creator-next');await tap('studio-creator-backview');await tap('studio-creator-face');
+   await tap('studio-creator-next');assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-category-face');
    await page.setViewportSize({width:844,height:390});await page.waitForTimeout(600);const landscape=await layout();await shot('landscape');
    await page.setViewportSize(mode==='activation'?{width:390,height:844}:{width:320,height:568});await page.waitForTimeout(600);await layout();
-   await tap('studio-creator-front');await tap('studio-creator-next');
+   await tap('studio-category-face');
+   const faceValues=[-.8,.45,.75];
+   for(const [i,v] of faceValues.entries()){
+    const slider=page.locator('#studio-field-axis'+(i+3));
+    await slider.evaluate((n,value)=>{n.value=String(value);n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}))},v);
+    await page.waitForFunction(({i,v})=>{const n=document.getElementById('studio-field-axis'+(i+3)),next=document.getElementById('studio-creator-next'),status=document.querySelector('#cas-studio-native .studio-status');return n&&Number(n.value)===v&&next&&!next.disabled&&status?.textContent==='Модель готова'},{i,v},{timeout:120000});
+   }
+   await shot('custom-face');
+   await tap('studio-creator-next');assert.equal(await page.locator('#studio-chapter-4').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[id^="studio-tile-outfit-"]').count(),2);assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-creator-next');
    await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();
    await page.locator('#studio-aspiration').selectOption('career');await tap('studio-creator-next');await shot('review');
    await tap('studio-creator-next');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
    await page.locator('#cas-create-dialog[open]').waitFor();await noDiagnostics();
    const after=await read(),added=Object.keys(after.characterLibrary?.profilesById??{}).filter(id=>!Object.hasOwn(prior,id));
    assert.equal(added.length,1);const id=added[0],created=after.characterLibrary.profilesById[id];
-   assert.equal(created.identity.firstName,'Обычная студия');
+   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});
    if(mode==='activation'){assert.deepEqual(residentIdsForSimulation(after),idsBefore);assert.equal((await bytes())[0],sourceBefore);}else assert.equal((await bytes())[1],null);
    await findCreated(id);
    await shot('registry');
@@ -129,12 +137,29 @@ try{
    if(mode==='activation'){
     await tap('cas-profile-'+id);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:120000}),tap('cas-admit-'+id)]);await boot();
     const admitted=await read();assert.deepEqual(residentIdsForSimulation(admitted),[...idsBefore,id]);assert.equal(Object.hasOwn(admitted.characterLibrary?.profilesById??{},id),false);
-    assert.deepEqual(admitted.people[id].visual.appearance,created.appearance);await noDiagnostics();await shot('admitted');
+    assert.deepEqual(admitted.people[id].visual.appearance,created.appearance);await noDiagnostics();
+    // Read actual visible GPU morph weights, not a recipe echo or QA endpoint.
+    const expected={jaw_neg:.8,jaw_pos:0,cheeks_neg:0,cheeks_pos:.45,nose_neg:0,nose_pos:.75,eyes_neg:.65};
+    const rendered=async()=>{
+     const handle=await page.waitForFunction(async expected=>{
+      const pc=await import('playcanvas'),app=pc.Application.getApplication();
+      const draws=app.root.findComponents('render').flatMap(c=>c.meshInstances??[]).filter(m=>m.visible&&m.node?.enabled!==false&&m.morphInstance);
+      const matching=draws.filter(m=>{const t=m.morphInstance.morph.targets;return Object.entries(expected).every(([name,v])=>{const i=t.findIndex(x=>x.name===name);return i>=0&&Math.abs(m.morphInstance.getWeight(i)-v)<1e-5})});
+      return matching.some(m=>m.material.name==='skin')?matching.map(m=>m.material.name):false;
+     },expected,{timeout:120000});
+     const materials=await handle.jsonValue();await handle.dispose();
+     assert.ok(materials.includes('skin'));assert.ok(materials.some(m=>/brow/i.test(m)));assert.ok(materials.some(m=>/lash/i.test(m)));return materials;
+    };
+    const first=await rendered();await shot('admitted');
+    await page.reload({waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
+    assert.deepEqual((await read()).people[id].visual.appearance,created.appearance);
+    const reloaded=await rendered();await shot('admitted-reload');
+    console.log('STUDIO_FACE_WORLD_PASS',engine,JSON.stringify({id,faceValues,first,reloaded}));
    }
    if(mode==='legacy-quota'){
     const draftToReview=async name=>{
      await tap('cas-new');await ready();await page.locator('#studio-first-name').fill(name);
-     await tap('studio-creator-next');await tap('studio-creator-next');
+     await tap('studio-creator-next');await tap('studio-creator-next');await tap('studio-creator-next');
      await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();
      await page.locator('#studio-aspiration').selectOption('career');await tap('studio-creator-next');
     };

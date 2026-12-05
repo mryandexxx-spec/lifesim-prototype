@@ -27,25 +27,43 @@ try{
    async function tap(selector){const l=p.locator(selector);await l.waitFor({state:'visible'});const n=await p.evaluate(()=>window.__sessionTouches);await l.tap();assert.ok(await p.evaluate(n=>window.__sessionTouches>n,n));}
    await p.goto('http://127.0.0.1:8765/?world-read=qa&furniture=qa&garden-start-paused=1',{waitUntil:'domcontentloaded'});
    await p.locator('#loading').waitFor({state:'hidden',timeout:110000});await verify();
-   const bytes=()=>p.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
-   const before=await bytes(),initial=(await observe()).q.selected;
+   const initial=(await observe()).q.selected;
    const target=initial==='alex'?'mira':'alex';
-   async function countWrites(){
-    await p.evaluate(k=>{const original=Storage.prototype.setItem;let writes=0;Storage.prototype.setItem=function(key,value){if(key===k)writes++;return original.call(this,key,value);};window.__sessionWrites=()=>{Storage.prototype.setItem=original;return writes;};},bound);
+   async function countWrites(selector){
+    await p.evaluate(({key,bound,selector})=>{
+     const listener=e=>{
+      if(!e.isTrusted||!e.target.closest?.(selector))return;
+      document.removeEventListener('click',listener,true);
+      const original=Storage.prototype.setItem;
+      const snapshot=()=>[localStorage.getItem(key),localStorage.getItem(bound)];
+      const before=snapshot();let writes=0,report=null;
+      Storage.prototype.setItem=function(k,value){if(k===bound)writes++;return original.call(this,k,value);};
+      const end=()=>{
+       if(report)return;
+       Storage.prototype.setItem=original;
+       window.removeEventListener('click',end);
+       report={writes,before,after:snapshot()};
+      };
+      window.addEventListener('click',end,{once:true});setTimeout(end,0);
+      window.__sessionWrites=()=>{end();delete window.__sessionWrites;return report;};
+     };
+     document.addEventListener('click',listener,true);
+    },{key,bound,selector});
    }
-   await countWrites();await tap('#pick-'+target);
+   await countWrites('#pick-'+target);await tap('#pick-'+target);
    assert.equal((await observe()).q.selected,target,'trusted resident change creates a dirty checkpoint');
-   assert.equal(await p.evaluate(()=>window.__sessionWrites()),1,'one actual bound write after owner selection');
-   const values=await bytes();assert.equal(values[0],source);assert.notEqual(values[1],before[1]);
+   const selection=await p.evaluate(()=>window.__sessionWrites());
+   assert.equal(selection.writes,1,'one actual bound write after owner selection');
+   const values=selection.after;assert.equal(values[0],source);assert.equal(selection.before[0],source);assert.notEqual(values[1],selection.before[1]);
    const reopened=openIndependentStorageSession(storage(source,key,bound,values[1]),key,bound);assert.equal(reopened.status,'ready',reopened.reason);
    assert.equal(reopened.root.selectedSim,target);
    assert.deepEqual(reopened.root.additionalSocial,expected.social);assert.deepEqual(reopened.root.phoneCalls,expected.phone);
    // UI frame updates may alter persisted state even while paused. Require
    // the real manual save outcome, not a guessed equality of two checkpoints.
    if(!await p.locator('#save-btn').isVisible())await tap('#view-toggle');
-   const preManual=await bytes();
-   await countWrites();await tap('#save-btn');
-   const manualWrites=await p.evaluate(()=>window.__sessionWrites()),postManual=await bytes();
+   await countWrites('#save-btn');await tap('#save-btn');
+   const manual=await p.evaluate(()=>window.__sessionWrites());
+   const manualWrites=manual.writes,preManual=manual.before,postManual=manual.after;
    assert.equal(postManual[0],source);
    assert.equal(manualWrites,Number(postManual[1]!==preManual[1]),'exactly one changed checkpoint or confirmed identical bytes');
    assert.match(await p.locator('#toast').innerText(),/Игра сохранена/);
