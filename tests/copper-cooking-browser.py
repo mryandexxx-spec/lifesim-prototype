@@ -10,6 +10,134 @@ seed=json.loads(P('seed-copper.json').read_text())
 
 INSTALL=r'''async ({who,fixtureId})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
+ // Native-only, actual loaded skin vertices. No animation/skin update calls.
+ // PC 2.24.1: modelWorld * inv(modelWorld) * boneWorld * inverseBind cancels.
+ const makeNativeTerminalReader=pc=>{
+  const cache=new WeakMap(),array=p=>[p.x,p.y,p.z];
+  const finite=p=>[p.x,p.y,p.z].every(Number.isFinite);
+  const pointSegmentSquared=(p,a,b)=>{
+   const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z,length=x*x+y*y+z*z;
+   const t=length?Math.max(0,Math.min(1,((p.x-a.x)*x+(p.y-a.y)*y+(p.z-a.z)*z)/length)):0;
+   return (p.x-a.x-t*x)**2+(p.y-a.y-t*y)**2+(p.z-a.z-t*z)**2;
+  };
+  const pointTriangleSquared=(p,a,b,c)=>{
+   const abx=b.x-a.x,aby=b.y-a.y,abz=b.z-a.z,acx=c.x-a.x,acy=c.y-a.y,acz=c.z-a.z;
+   const apx=p.x-a.x,apy=p.y-a.y,apz=p.z-a.z,nx=aby*acz-abz*acy,ny=abz*acx-abx*acz,nz=abx*acy-aby*acx;
+   if(nx*nx+ny*ny+nz*nz<1e-20)return Math.min(pointSegmentSquared(p,a,b),pointSegmentSquared(p,b,c),pointSegmentSquared(p,c,a));
+   const d1=abx*apx+aby*apy+abz*apz,d2=acx*apx+acy*apy+acz*apz;
+   if(d1<=0&&d2<=0)return apx*apx+apy*apy+apz*apz;
+   const bpx=p.x-b.x,bpy=p.y-b.y,bpz=p.z-b.z,d3=abx*bpx+aby*bpy+abz*bpz,d4=acx*bpx+acy*bpy+acz*bpz;
+   if(d3>=0&&d4<=d3)return bpx*bpx+bpy*bpy+bpz*bpz;
+   const vc=d1*d4-d3*d2;
+   if(vc<=0&&d1>=0&&d3<=0){const t=d1/(d1-d3);return (apx-t*abx)**2+(apy-t*aby)**2+(apz-t*abz)**2;}
+   const cpx=p.x-c.x,cpy=p.y-c.y,cpz=p.z-c.z,d5=abx*cpx+aby*cpy+abz*cpz,d6=acx*cpx+acy*cpy+acz*cpz;
+   if(d6>=0&&d5<=d6)return cpx*cpx+cpy*cpy+cpz*cpz;
+   const vb=d5*d2-d1*d6;
+   if(vb<=0&&d2>=0&&d6<=0){const t=d2/(d2-d6);return (apx-t*acx)**2+(apy-t*acy)**2+(apz-t*acz)**2;}
+   const va=d3*d6-d5*d4;
+   if(va<=0&&d4-d3>=0&&d5-d6>=0){const t=(d4-d3)/((d4-d3)+(d5-d6));return (bpx-t*(c.x-b.x))**2+(bpy-t*(c.y-b.y))**2+(bpz-t*(c.z-b.z))**2;}
+   const reciprocal=1/(va+vb+vc),v=vb*reciprocal,w=vc*reciprocal;
+   return (apx-v*abx-w*acx)**2+(apy-v*aby-w*acy)**2+(apz-v*abz-w*acz)**2;
+  };
+  // Small controls for the new distance primitive, including a zero-area face.
+  const v=(x,y,z)=>new pc.Vec3(x,y,z),control=[v(0,0,0),v(1,0,0),v(0,0,1)];
+  const distanceControls=[
+   {name:'on-face',actual:pointTriangleSquared(v(.25,0,.25),...control),expected:0},
+   {name:'above-face',actual:pointTriangleSquared(v(.25,1,.25),...control),expected:1},
+   {name:'outside-edge',actual:pointTriangleSquared(v(.5,0,-1),...control),expected:1},
+   {name:'degenerate-segment',actual:pointTriangleSquared(v(.5,1,0),v(0,0,0),v(1,0,0),v(2,0,0)),expected:1}
+  ];
+  if(distanceControls.some(c=>!Number.isFinite(c.actual)||Math.abs(c.actual-c.expected)>1e-12))throw Error('Terminal skin point-to-triangle distance controls');
+  const prepare=model=>{
+   const records={Thumb:[],Pinky:[]};let instanceIndex=0;
+   for(const component of model.findComponents('render'))for(const mi of component.meshInstances||[]){
+    const index=instanceIndex++,skin=mi.skinInstance,names=skin?.skin?.boneNames,binds=skin?.skin?.inverseBindPose;
+    if(!names||!binds||!skin.bones)continue;
+    if(!['Thumb','Pinky'].some(d=>names.includes('mixamorig:RightHand'+d+'3')))continue;
+    if(mi.morphInstance||mi.mesh.morph)throw Error('Native terminal skin cap does not support morphing');
+    const positions=[],joints=[],weights=[];
+    mi.mesh.getPositions(positions);mi.mesh.getVertexStream(pc.SEMANTIC_BLENDINDICES,joints);mi.mesh.getVertexStream(pc.SEMANTIC_BLENDWEIGHT,weights);
+    const count=positions.length/3;
+    if(!Number.isInteger(count)||joints.length!==count*4||weights.length!==count*4)throw Error('Missing native skin vertex influences');
+    for(const digit of ['Thumb','Pinky']){
+     const prefix='mixamorig:RightHand'+digit,third=names.indexOf(prefix+'3'),fourth=names.indexOf(prefix+'4');
+     if(third<0||fourth<0)continue;
+     const p3=new pc.Mat4().copy(binds[third]).invert().getTranslation(),p4=new pc.Mat4().copy(binds[fourth]).invert().getTranslation();
+     const axis=p4.clone().sub(p3),jointLength=axis.length();if(jointLength<1e-8||!Number.isFinite(jointLength))throw Error('Degenerate native terminal bind axis');axis.normalize();
+     const eligible=[];
+     for(let i=0;i<count;i++){
+      let membership=0,sum=0;const influences=[];
+      for(let k=0;k<4;k++){
+       const joint=joints[i*4+k],weight=weights[i*4+k];sum+=weight;
+       if(!Number.isFinite(weight)||weight<0||!Number.isInteger(joint)||!skin.bones[joint]||!binds[joint])throw Error('Invalid native skin influence');
+       if(joint===third||joint===fourth)membership+=weight;
+       if(weight>0)influences.push({joint,weight});
+      }
+      if(Math.abs(sum-1)>1e-4)throw Error('Native skin weights do not sum to one');
+      if(membership<.8)continue;
+      const point=new pc.Vec3(...positions.slice(i*3,i*3+3)),longitudinal=point.clone().sub(p3).dot(axis);
+      eligible.push({vertexId:i,point,longitudinal,influences});
+     }
+     if(!eligible.length)continue;
+     const maximum=Math.max(...eligible.map(v=>v.longitudinal));if(!(maximum>0))continue;
+     const vertices=eligible.filter(v=>v.longitudinal>=maximum*.8);
+     if(vertices.length<4)throw Error('Insufficient actual native terminal cap vertices');
+     records[digit].push({mi,skin,binds,index,third,vertices,maximum,jointLength,threshold:maximum*.8});
+    }
+   }
+   if(Object.values(records).some(parts=>!parts.length))throw Error('Actual native thumb/pinky skin cap unavailable');
+   cache.set(model,records);return records;
+  };
+  return (model,spoonWorldFaces,toolMi)=>{
+   if(!model)throw Error('Native terminal skin requires the actual model');
+   const records=cache.get(model)||prepare(model),matrices=new Map();
+   const matrix=(part,joint)=>{
+    let byJoint=matrices.get(part.skin);if(!byJoint){byJoint=new Map();matrices.set(part.skin,byJoint);}
+    if(!byJoint.has(joint))byJoint.set(joint,new pc.Mat4().mul2(part.skin.bones[joint].getWorldTransform(),part.binds[joint]));
+    return byJoint.get(joint);
+   };
+   const tool=toolMi.node.getWorldTransform(),handle=tool.transformPoint(new pc.Vec3(.28,.0144,0));
+   const axes=[[-1,0,0],[0,0,-1],[0,1,0]].map(v=>tool.transformVector(new pc.Vec3(...v)).normalize());
+   const coordinates=p=>{const d=p.clone().sub(handle);return axes.map(axis=>d.dot(axis));};
+   const separation=p=>Math.sqrt(Math.min(...spoonWorldFaces.map(face=>pointTriangleSquared(p,...face))));
+   // Measure the loaded shaft width from the same real source handle region
+   // already used by the joint-to-handle gate; do not use an actor-specific gap.
+   const source=[],shaftPoints=[];toolMi.mesh.getPositions(source);
+   for(let i=0;i<source.length;i+=3)if(source[i]>=.13)shaftPoints.push(coordinates(tool.transformPoint(new pc.Vec3(...source.slice(i,i+3)))));
+   if(shaftPoints.length<4||shaftPoints.some(p=>!p.every(Number.isFinite)))throw Error('Missing actual shaft vertices');
+   const shaftBounds={min:[0,1,2].map(i=>Math.min(...shaftPoints.map(p=>p[i]))),max:[0,1,2].map(i=>Math.max(...shaftPoints.map(p=>p[i])))};
+   const shaft={sourceMinimumX:.13,sourceVertexCount:shaftPoints.length,boundsAFN:shaftBounds,halfWidth:(shaftBounds.max[1]-shaftBounds.min[1])/2,halfThickness:(shaftBounds.max[2]-shaftBounds.min[2])/2};
+   if(!(shaft.halfWidth>0)||!Number.isFinite(shaft.halfWidth))throw Error('Invalid actual shaft width');
+   const digits=[];
+   for(const [digit,parts] of Object.entries(records)){
+    const points=[],rendered=[],sources=[];let extremeWorld=null,extremeLongitudinal=-Infinity,paletteAvailable=true;
+    for(const part of parts){
+     sources.push({meshInstance:part.index,node:part.mi.node.name,vertexIds:part.vertices.map(v=>v.vertexId),bindMaximum:part.maximum,bindThreshold:part.threshold,bindJointLength:part.jointLength});
+     for(const vertex of part.vertices){
+      const actual=new pc.Vec3(),palette=new pc.Vec3();
+      for(const influence of vertex.influences){
+       actual.add(matrix(part,influence.joint).transformPoint(vertex.point).mulScalar(influence.weight));
+       const lastMatrix=part.skin.matrices?.[influence.joint];
+       if(lastMatrix)palette.add(lastMatrix.transformPoint(vertex.point).mulScalar(influence.weight));else paletteAvailable=false;
+      }
+      if(!finite(actual))throw Error('Nonfinite actual native terminal skin vertex');
+      points.push(actual);rendered.push(part.mi.node.getWorldTransform().transformPoint(palette));
+      if(vertex.longitudinal>extremeLongitudinal){extremeLongitudinal=vertex.longitudinal;extremeWorld=actual;}
+     }
+    }
+    const centroid=points.reduce((sum,p)=>sum.add(p),new pc.Vec3()).mulScalar(1/points.length);
+    const renderedCentroid=rendered.reduce((sum,p)=>sum.add(p),new pc.Vec3()).mulScalar(1/rendered.length);
+    const local=points.map(coordinates),center=coordinates(centroid),third=parts[0].skin.bones[parts[0].third].getPosition();
+    const axis=centroid.clone().sub(third).normalize(),distances=points.map(separation);
+    digits.push({digit,vertexCount:points.length,sources,world:points.map(array),centroidWorld:array(centroid),extremeWorld:array(extremeWorld),
+     centroidAFN:center,boundsAFN:{min:[0,1,2].map(i=>Math.min(...local.map(p=>p[i]))),max:[0,1,2].map(i=>Math.max(...local.map(p=>p[i])))},
+     axisAFN:axes.map(a=>axis.dot(a)),thirdWorld:array(third),thirdToolSeparation:separation(third),toolSeparation:{min:Math.min(...distances),max:Math.max(...distances),centroid:separation(centroid)},
+     renderedCentroidWorld:paletteAvailable?array(renderedCentroid):null,paletteCentroidDelta:paletteAvailable?centroid.distance(renderedCentroid):null});
+   }
+   return {engine:'playcanvas@2.24.1',selection:{terminalWeightMin:.8,distalFraction:.8,observedDigits:['Thumb','Pinky']},distanceControls,shaft,ready:true,digits};
+  };
+ };
+ const readNativeTerminal=makeNativeTerminalReader(pc);
  const visible=n=>{if(!n)return false;for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true;};
  const xyz=p=>[p.x,p.y,p.z];
  const scan=(root,name)=>{const a=[];function go(n){if(n.name===name&&visible(n))a.push(n);for(const c of n.children||[])go(c);}go(root);return a;};
@@ -138,13 +266,15 @@ INSTALL=r'''async ({who,fixtureId})=>{
   const wristAngle=wristDenominator>1e-12?Math.acos(Math.max(-1,Math.min(1,forearm.dot(palmForward)/wristDenominator)))*180/Math.PI:null;
   const jointPoints=[...arms.flatMap(a=>[a.shoulder,a.elbow,a.wrist]),...fingerPoints.flat(),...['R','L'].map(s=>joint(s,'foot'))];
   if(jointPoints.some(p=>![p.x,p.y,p.z].every(Number.isFinite)))throw Error('Nonfinite actual joints');
+  const nativeTerminalSkin=family==='legacy'?readNativeTerminal(nativeModel,spoonFaces.map(face=>face.map(p=>fixture.getWorldTransform().transformPoint(p))),mi):null;
   return {...state,ready:true,family,meshCounts:[stoveFaces.length,potFaces.length,spoonFaces.length],
    pot:{center:xyz(center),scale:xyz(scale),bottom,rim,cavity:top(center.x,center.z,potFaces),support:supportCache},
    contact:{stoveGap,potGap,intersections,bowlInside:bowl.filter(inside).length,bowlCount:bowl.length,centerInside:inside(bowlCenter),dipped:dipped.length,bowlCenter:xyz(bowlCenter),scale:xyz(mi.node.getWorldTransform().getScale())},
    grip:{bends,fingerDistances,palmAlignment,wristAngle,handle:xyz(handle),fingers:fingerPoints.map(d=>d.map(xyz)),intersections:fingerIntersections,jointCounts:digits.map(d=>d.length),distalTipObserved:family==='legacy'},
    arms:arms.map(a=>({side:a.side,shoulder:xyz(local(a.shoulder)),elbow:xyz(local(a.elbow)),wrist:xyz(local(a.wrist)),elbowSide:side(a.elbow),wristSide:side(a.wrist)})),
    forearmGap:distSegments(arms[0].elbow,arms[0].wrist,arms[1].elbow,arms[1].wrist),
-   freeze:[...jointPoints.flatMap(xyz),...xyz(handle),...xyz(bowlCenter)],diagnostic:window.__CopperCookLive?.()??null};
+   nativeTerminalSkin,
+   freeze:[...jointPoints.flatMap(xyz),...xyz(handle),...xyz(bowlCenter),...(nativeTerminalSkin?.digits.flatMap(cap=>cap.world.flat())||[])],diagnostic:window.__CopperCookLive?.()??null};
  };
 }'''
 
@@ -159,8 +289,18 @@ CLOSEUP=r'''async ({fixtureId,yaw})=>{
  // Camera-only evidence view. Actor, hand, props, lighting and effects stay live.
  camera.setPosition(target.clone().add(offset));camera.lookAt(target);
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
- const actual=camera.getPosition();
- return {localYaw:yaw,pitch:20,distance:.75,target:s.grip.handle,camera:[actual.x,actual.y,actual.z],minutes:s.minutes};
+ const actual=camera.getPosition(),rect=app.graphicsDevice.canvas.getBoundingClientRect();
+ const screen=p=>{const v=camera.camera.worldToScreen(new pc.Vec3(...p));return [v.x+rect.left,v.y+rect.top,v.z];};
+ const terminalCaps=(s.nativeTerminalSkin?.digits||[]).map(cap=>{
+  const points=cap.world.map(screen);
+  return {digit:cap.digit,vertexCount:cap.vertexCount,centroidWorld:cap.centroidWorld,extremeWorld:cap.extremeWorld,
+   centroidScreenCss:screen(cap.centroidWorld),extremeScreenCss:screen(cap.extremeWorld),
+   boundsScreenCss:{min:[0,1,2].map(i=>Math.min(...points.map(p=>p[i]))),max:[0,1,2].map(i=>Math.max(...points.map(p=>p[i])))}};
+ });
+ return {localYaw:yaw,pitch:20,distance:.75,target:s.grip.handle,camera:[actual.x,actual.y,actual.z],minutes:s.minutes,terminalCaps,
+  projection:{fov:camera.camera.fov,horizontalFov:camera.camera.horizontalFov,aspectRatio:camera.camera.aspectRatio,mode:camera.camera.projection,
+   viewport:{width:innerWidth,height:innerHeight,devicePixelRatio},canvas:{x:rect.left,y:rect.top,width:rect.width,height:rect.height},
+   drawingBuffer:{width:app.graphicsDevice.width,height:app.graphicsDevice.height}}};
 }'''
 
 def actual_thumb_bend(s):
@@ -175,6 +315,39 @@ def actual_thumb_bend(s):
 
 def finite_xyz(value):
  return isinstance(value,list) and len(value)==3 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in value)
+
+def qualify_native_terminal(s,label):
+ if s.get('family')!='legacy':return
+ skin=s.get('nativeTerminalSkin') or {}
+ assert skin.get('ready') is True,(label,'native terminal skin unavailable',skin)
+ shaft=skin.get('shaft') or {};radius=shaft.get('halfWidth')
+ assert isinstance(radius,(int,float)) and math.isfinite(radius) and radius>0,(label,'invalid measured shaft half-width',shaft)
+ digits=skin.get('digits') or []
+ assert len(digits)==2 and {d.get('digit') for d in digits}=={'Thumb','Pinky'},(label,'missing native terminal caps',skin)
+ for cap in digits:
+  assert cap.get('vertexCount',0)>=4 and len(cap.get('world',[]))==cap['vertexCount'] and all(finite_xyz(p) for p in cap['world']),(label,'invalid actual terminal vertices',cap)
+  assert finite_xyz(cap.get('centroidWorld')) and finite_xyz(cap.get('thirdWorld')),(label,'invalid terminal centroid/joint',cap)
+  gap=cap.get('toolSeparation') or {};third_gap=cap.get('thirdToolSeparation')
+  values=[gap.get('min'),gap.get('max'),gap.get('centroid'),third_gap]
+  assert all(isinstance(v,(int,float)) and math.isfinite(v) and v>=0 for v in values),(label,'invalid actual terminal distances',cap)
+  # A source-sized enclosure proxy. The real distal skin must approach the
+  # actual tool and must not retreat by more than one shaft half-width from
+  # its terminal joint. It is not a claim of skin contact or full collision.
+  assert gap['min']<=radius,(label,'native terminal cap misses handle envelope',cap['digit'],radius,cap)
+  assert gap['centroid']-third_gap<=radius,(label,'native terminal skin extends away from handle',cap['digit'],radius,cap)
+
+def native_terminal_report(states):
+ if states[0].get('family')!='legacy':return None
+ skins=[s['nativeTerminalSkin'] for s in states]
+ result={'scope':'native Thumb/Pinky source-selected distal caps; enclosure proxy only','shaftHalfWidthRange':[min(s['shaft']['halfWidth'] for s in skins),max(s['shaft']['halfWidth'] for s in skins)],'digits':[]}
+ for digit in ('Thumb','Pinky'):
+  caps=[next(c for c in s['digits'] if c['digit']==digit) for s in skins]
+  palette=[c['paletteCentroidDelta'] for c in caps if c.get('paletteCentroidDelta') is not None]
+  result['digits'].append({'digit':digit,'vertexCounts':sorted({c['vertexCount'] for c in caps}),
+   'maxCapMinToolGap':max(c['toolSeparation']['min'] for c in caps),
+   'maxCentroidRetreat':max(c['toolSeparation']['centroid']-c['thirdToolSeparation'] for c in caps),
+   'maxPaletteCentroidDelta':max(palette) if palette else None})
+ return result
 
 def qualify_native_stance(s,label):
  if s['family']!='legacy':return
@@ -226,6 +399,7 @@ def qualify(s,label):
  assert g['palmAlignment']>=.80,(label,'handle lies along rather than across palm',g)
  assert isinstance(g['wristAngle'],(int,float)) and math.isfinite(g['wristAngle']) and 0<=g['wristAngle']<=55,(label,'excess actual wrist angle',g['wristAngle'])
  qualify_native_stance(s,label)
+ qualify_native_terminal(s,label)
 
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
@@ -326,6 +500,7 @@ async def main():
       'minForearmGap':min(s['forearmGap'] for s in samples),'minFingerBend':min(min(s['grip']['bends']) for s in samples),'maxFingerDistance':max(max(s['grip']['fingerDistances']) for s in samples),
       'minThumbBend':min(actual_thumb_bend(s) for s in [cold,*samples,held,reloaded]),
       'maxWristAngle':max(wristAngles),
+      'nativeTerminalSkin':native_terminal_report([cold,*samples,held,reloaded]),
       'nativeStance':{'maxWorldShift':max(s['diagnostic']['planned']['stance']['worldShift'] for s in [cold,*samples,held,reloaded]),'restored':True} if cold['family']=='legacy' else None,
       'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in samples),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
       'coldPause':True,'pause':True,'reload':True,'cancel':not natural,'naturalCompletion':natural,'exitStages':exitStages,'fullSkinnedMeshCollisionProof':False}
@@ -365,7 +540,7 @@ async def main():
      # the remaining rigs in this same bounded run. Overall verdict stays FAIL.
     finally:await ctx.close()
    passed=len(results)==4 and not failures and not errors
-   summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','cases':results,'failures':failures,'pageErrors':errors,'limitations':['Joint-based grasp evidence; complete skinned-mesh collision is not claimed.','CAS has three real joints per digit and no observed distal tip; no inferred tip is used for collision evidence.','Triangle-edge surface crossing excludes coplanar contact; no continuous swept-volume proof.','Four distributed actor/yaw cases, not a Cartesian product.','Physical iPhone acceptance remains separate.']}
+   summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','cases':results,'failures':failures,'pageErrors':errors,'limitations':['Joint-chain evidence plus native thumb/pinky terminal skin caps; complete skinned-mesh collision is not claimed.','CAS has three real joints per digit and no observed distal tip; no inferred tip is used for collision evidence.','Triangle-edge surface crossing excludes coplanar contact; no continuous swept-volume proof.','Four distributed actor/yaw cases, not a Cartesian product.','Physical iPhone acceptance remains separate.']}
    (out/'copper-pose-summary.json').write_text(json.dumps(summary,indent=2))
    print('COPPER_POSE_RESULT',json.dumps({'status':summary['status'],'passed':len(results),'failed':len(failures),'pageErrors':len(errors)}),flush=True)
    assert passed,summary
