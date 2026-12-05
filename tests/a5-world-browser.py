@@ -378,7 +378,7 @@ async def main():
           const dx=b.x-a.x,dz=b.z-a.z,ex=c.x-a.x,ez=c.z-a.z,det=dx*ez-ex*dz;
           if(Math.abs(det)<1e-10)continue;
           const u=((x-a.x)*ez-(z-a.z)*ex)/det,v=(dx*(z-a.z)-dz*(x-a.x))/det;
-          if(u>=0&&v>=0&&u+v<=1)y=Math.max(y,a.y+u*(b.y-a.y)+v*(c.y-a.y));
+          if(u>=-1e-7&&v>=-1e-7&&u+v<=1.0000001)y=Math.max(y,a.y+u*(b.y-a.y)+v*(c.y-a.y));
         }return y;};
         const visible=n=>{for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true;};
         const xyz=p=>[p.x,p.y,p.z];
@@ -401,13 +401,23 @@ async def main():
           const center=inv.transformPoint(pot.getPosition()),scale=pot.getLocalScale();
           if(Math.hypot(center.x-.256038538104774,center.y-1.075,center.z+.10038538609)>.0001||
             Math.hypot(scale.x-.44,scale.y-.18,scale.z-.36)>.0001)throw Error('A2 wrong live pot transform');
-          const support=[];
-          for(let r=0;r<=5;r++)for(let i=0;i<32;i++){
-            const t=i*Math.PI/16,x=center.x+scale.x*.5*r/5*Math.cos(t),z=center.z+scale.z*.5*r/5*Math.sin(t);
-            support.push(top(x,z));
+          // Match the independently qualified 2048-ray support grid and
+          // barycentric edge convention. Keep the actual clearance limits.
+          // Measure once per unchanged rigid fixture/pot pose, QA only.
+          const supportKey=JSON.stringify([xyz(center),xyz(scale)]);
+          if(window.__CopperSupport?.key!==supportKey){
+            const samples=[];
+            for(let r=0;r<=15;r++)for(let i=0;i<128;i++){
+              const t=i*Math.PI/64,x=center.x+scale.x*.5*r/15*Math.cos(t),z=center.z+scale.z*.5*r/15*Math.sin(t);
+              const y=top(x,z);samples.push({x,z,y:Number.isFinite(y)?y:null});
+            }
+            const bottom=center.y-scale.y*.5,finite=samples.filter(p=>p.y!==null);
+            const min=finite.length?Math.min(...finite.map(p=>p.y)):null,max=finite.length?Math.max(...finite.map(p=>p.y)):null;
+            const failures=samples.filter(p=>p.y===null||bottom-p.y>.0023||p.y-bottom>.0002);
+            const verts=triangles.flat();
+            window.__CopperSupport={key:supportKey,center:xyz(center),scale:xyz(scale),bottom,min,max,rays:samples.length,failures:failures.length,examples:failures.slice(0,12),bounds:[['x','y','z'].map(k=>Math.min(...verts.map(p=>p[k]))),['x','y','z'].map(k=>Math.max(...verts.map(p=>p[k])))]};
           }
-          const bottom=center.y-scale.y*.5,minSupport=Math.min(...support);
-          if(!Number.isFinite(minSupport)||bottom-minSupport>.0023||Math.max(...support)-bottom>.0002)throw Error('A2 unsupported live pot');
+          const support=window.__CopperSupport,bottom=support.bottom,minSupport=support.min;
           const toolToPot=Math.min(...points.map(p=>Math.hypot(Math.max(0,Math.hypot((p.x-center.x)/(scale.x*.5),(p.z-center.z)/(scale.z*.5))-1)*Math.min(scale.x,scale.z)*.5,p.y-(center.y+scale.y*.5))));
           const toolProjectedIntoPot=points.filter(p=>Math.hypot((p.x-center.x)/(scale.x*.5),(p.z-center.z)/(scale.z*.5))<=1).length;
           const joints=['wrist.R','lowerarm01.R','wrist.L','lowerarm01.L'].map(name=>{
@@ -415,13 +425,18 @@ async def main():
             const p=inv.transformPoint(bone.getPosition()),y=top(p.x,p.z);return {name,p:xyz(p),surface:Number.isFinite(y)?y:null};
           });
           return {stage:a.cookStage,elapsed:a.elapsed,toolTriangles:faces.length,projected: hits.length,
-            minGap:gaps.length?Math.min(...gaps):null,maxGap:gaps.length?Math.max(...gaps):null,joints,pot:{center:xyz(center),scale:xyz(scale),minSupport,bottom,toolToPot,toolProjectedIntoPot}};
+            minGap:gaps.length?Math.min(...gaps):null,maxGap:gaps.length?Math.max(...gaps):null,joints,pot:{center:xyz(center),scale:xyz(scale),minSupport,bottom,toolToPot,toolProjectedIntoPot,support}};
         };
       }""",furniture_id)
       samples=[];started=time.monotonic()
       while time.monotonic()-started<40:
        s=await page.evaluate("(id)=>window.__CopperStoveQA(id)",m['dancer'])
        assert s['stage']=='cooking',s
+       if s['pot']['support']['failures']:
+        (out/'world-motion-stove-copper-support-failure.json').write_text(json.dumps(s,indent=2))
+        await page.screenshot(path=str(out/'world-motion-stove-copper-support-failure.png'))
+        print('COPPER_SUPPORT_FAILURE',json.dumps(s['pot']['support']),flush=True)
+        raise AssertionError('A2 unsupported live pot: '+json.dumps(s['pot']['support']))
        if not samples or s['elapsed']>samples[-1]['elapsed']:
         samples.append(s)
        if len(samples)>=8 and samples[-1]['elapsed']-samples[0]['elapsed']>=3.2:break
