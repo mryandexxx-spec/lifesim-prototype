@@ -5,6 +5,8 @@ import copy,hashlib,json,math,pathlib,struct
 P=pathlib.Path
 sha=lambda b:hashlib.sha256(b).hexdigest()
 SOURCE={
+ 'male_casualsuit02':('886282b3d53bdad5eb781e6ca59148f5a37c6fbf41977b44bed06120fb52fdcf',(2408,1712)),
+ 'male_worksuit01':('e0e364ccb61b07c37192129e1dff3866a36488b129a938aee614613403f06b72',(2096,4890)),
  'female_casualsuit02':('c1d8af4ae7b06a0ce0e8cb338733aa955d9f0fd118f48ba9eedc15aa0213cfb8',(2524,2964)),
  'female_sportsuit01':('eff0b093a1e5fae594320234fd6db5aeb292c3ec88747d60a0bb4d08824f0271',(1724,1712))
 }
@@ -93,17 +95,18 @@ def merged(a,b,au,bl,name):
  need(all(j['materials'][p['material']].get('alphaMode','OPAQUE')=='OPAQUE' for p in m['primitives']),'opaque')
  raw=pack(j,bytes(data));out=parse(raw);need(dense(out,m['primitives'][0]['indices'])==tuple(au) and dense(out,m['primitives'][1]['indices'])==tuple(bl),'exact triangle subset')
  return raw
-def build(stage):
+def build_sex(stage,sex):
  i2=stage/'i2';sources={};bounds={};parts={};masks={}
  for name,(expected,counts) in SOURCE.items():
+  if not name.startswith(sex+'_'):continue
   raw=(i2/(name+'-opaque.glb')).read_bytes();need(sha(raw)==expected,'source hash '+name)
-  g=parse(raw);rows,idx=groups(g);u=rows[0];l=[t for row in rows[1:] for t in row]
+  g=parse(raw);rows,idx=groups(g);top=1 if name=='male_worksuit01' else 0;u=rows[top];l=[t for i,row in enumerate(rows) if i!=top for t in row]
   need((len(u),len(l))==counts and len(u)+len(l)==len(idx)//3,'exact source partition')
   parts[name]=[tuple(idx[3*t+k] for t in sorted(part) for k in range(3)) for part in [u,l]]
   bounds[name]=[y_bounds(g,part,idx) for part in [u,l]];sources[name]=g;masks[name]=json.loads((i2/(name+'-coverage.json')).read_text())
- body=parse((i2/'female-d1.glb').read_bytes());lattice=parse((i2/'female-c.glb').read_bytes());bp=body[0]['meshes'][0]['primitives'];lm=lattice[0]['meshes'][0];grids=['grid_111']+[n for n in lm['extras']['targetNames'] if n.startswith('grid_')];need(len(grids)==27,'body grid')
+ body=parse((i2/(sex+'-d1.glb')).read_bytes());lattice=parse((i2/(sex+'-c.glb')).read_bytes());bp=body[0]['meshes'][0]['primitives'];lm=lattice[0]['meshes'][0];grids=['grid_111']+[n for n in lm['extras']['targetNames'] if n.startswith('grid_')];need(len(grids)==27,'body grid')
  result={}
- for upper,lower,name in [('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')]:
+ for upper,lower,name in ([('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')] if sex=='female' else [('male_worksuit01','male_casualsuit02','male_mix_work_casual')]):
   kept=[];counts=[]
   for pi,p in enumerate(bp):
    idx=dense(body,p['indices']);full=[tuple(idx[k:k+3]) for k in range(0,len(idx),3)];need(len(set(full))==len(full),'unique body triangle IDs')
@@ -129,3 +132,7 @@ def build(stage):
    path='i2/'+name+suffix;(stage/path).write_bytes(data);result[path]={'bytes':len(data),'sha256':sha(data)}
   print('CAS_WARDROBE_MIX',name,json.dumps(counts,separators=(',',':')),len(raw),flush=True)
  return result
+
+
+def build(stage):
+ return {**build_sex(stage,'female'),**build_sex(stage,'male')}

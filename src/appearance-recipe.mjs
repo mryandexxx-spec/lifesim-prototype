@@ -18,6 +18,7 @@ export const CATALOG=freeze([
  ...['eyebrow001','eyebrow005'].map(m=>candidate('brows',m,['male','female'],['original','black','brown','blond','copper','grey'],['brow-male','brow-female'])),
  ...['eyelashes01','eyelashes02'].map(m=>candidate('lashes',m,['male','female'],['original'],['hair-1','hair-2','hair-female','hair-male'])),
  ...['upper','lower'].flatMap(slot=>['male_casualsuit02','female_casualsuit02','female_sportsuit01'].map(model=>candidate(slot,model,[model.startsWith('female_')?'female':'male'],['original'],['wardrobe-original-parts']))),
+ candidate('upper','male_worksuit01',['male'],['original'],['wardrobe-original-parts']),
  hold('hair','long01','unqualified long hair'),
  candidate('beard','viking',['male'],['original'],['viking']),
  candidate('beard','faun',['male'],['original'],['faun']),
@@ -28,7 +29,8 @@ export const CATALOG=freeze([
  candidate('footwear','mary_jane',['female'],['original'],['footwear-v1']),candidate('footwear','ballet',['female'],['original'],['footwear-v1']),candidate('footwear','sneakers',['male'],['original'],['footwear-v1']),hold('footwear','boots','trouser intersection'),hold('footwear','heels','heel stance gate open'),hold('socks','ankle','independent sock gate open')
 ]);
 export const WARDROBE_SOURCES=freeze({male:['male_casualsuit02'],female:['female_casualsuit02','female_sportsuit01']});
-export const WARDROBE_MIXES=freeze({female_sportsuit01__female_casualsuit02:'female_mix_sport_casual'});
+export const WARDROBE_SLOT_SOURCES=freeze({male:{upper:['male_casualsuit02','male_worksuit01'],lower:['male_casualsuit02']},female:{upper:WARDROBE_SOURCES.female,lower:WARDROBE_SOURCES.female}});
+export const WARDROBE_MIXES=freeze({male_worksuit01__male_casualsuit02:'male_mix_work_casual',female_sportsuit01__female_casualsuit02:'female_mix_sport_casual'});
 export function wardrobeKey(r){const u=r.slots.upper?.model,l=r.slots.lower?.model;return u&&l&&u!==l?WARDROBE_MIXES[u+'__'+l]??null:null;}
 const lookup=(slot,model)=>CATALOG.find(x=>x.slot===slot&&x.model===model);
 const noneAllowed=new Set(['footwear','beard','moustache','stubble','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);

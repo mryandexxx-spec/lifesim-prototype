@@ -273,6 +273,9 @@ jobs:
           sleep 2
           node tests/cas-studio-engine-cache-browser.mjs webkit
           node tests/cas-studio-production-browser.mjs webkit
+          if [[ "$GITHUB_HEAD_REF" == 'feature/cas-wardrobe-02-male-shirt' ]]; then
+            node tests/cas-studio-production-browser.mjs webkit --male-wardrobe
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
