@@ -239,3 +239,27 @@ test('POPULATION actual selection, admission and residence ingress use explicit 
  assert.match(source,/const admission=qualifyNativePopulationIntent\(game,legacyOwnerTopology,command\);\s*if\(!admission.ok\)return admission;\s*const result=independentStorageSession.residence\(command\)/);
  assert.match(source,/onAdmit:id=>\{[\s\S]{0,350}qualifyNativePopulationIntent\(game,legacyOwnerTopology,\{type:'admit',id\}\);\s*if\(!admission.ok\)return admission;/);
 });
+
+
+test('INTEGRATION canonical person IDs retain case and reject catalog-only person syntax',()=>{
+ const rows=['Case_A','case_a','Neighbor_B'].map((id,i)=>({id,firstName:id,lastName:'',familyId:'kin_a',dwellingId:i===2?'dwelling_west':'dwelling_east',hasLived:true,source:'world',origin:'world'}));
+ const directory=indexPopulationIdentities(rows,{activeDwellingId:'dwelling_east'});
+ const homes=[{householdId:'h-east',dwellingId:'dwelling_east',lotId:'lot-a'},{householdId:'h-west',dwellingId:'dwelling_west',lotId:'lot-z'}];
+ const locations=rows.map(({id:personId})=>({personId,kind:'unknown'}));
+ const control={householdId:'h-east',selectedId:'Case_A'};
+ const before=bytes([rows,homes,locations,control]);
+ const run=(l=locations,c=control,h=homes,d=directory)=>indexCityPopulationOwners(catalog,d,h,l,c);
+ const result=ok(run());frozen(result);assert.deepEqual(result.people.map(p=>p.id),rows.map(p=>p.id));
+ assert.equal(result.people.find(p=>p.id==='Neighbor_B').controlled,false);
+ assert.ok(run(locations,{...control,selectedId:'case_a'}).ok);
+ assert.equal(run(locations,{...control,selectedId:'CASE_A'}).reason,'foreign-control');
+ assert.equal(run(locations,{...control,selectedId:'case.a'}).reason,'invalid-population-context');
+ assert.equal(run([{personId:'case.a',kind:'unknown'},...locations.slice(1)]).reason,'invalid-location');
+ assert.equal(run([{personId:'A'.repeat(49),kind:'unknown'},...locations.slice(1)]).reason,'invalid-location');
+ assert.equal(run(locations,control,[{...homes[0],householdId:'H-east'},homes[1]]).reason,'duplicate-or-invalid-home');
+ assert.equal(bytes([rows,homes,locations,control]),before);
+ const f=fixture(2),topology=createLegacyLocalOwnerTopology(),nativeBefore=snapshot(f.root);
+ assert.equal(qualifyNativePopulationIntent(f.root,topology,{type:'admit',id:'Unknown_A'}).reason,'unknown-profile');
+ assert.equal(qualifyNativePopulationIntent(f.root,topology,{type:'admit',id:'unknown.a'}).reason,'invalid-residence-command');
+ assert.equal(snapshot(f.root),nativeBefore);
+});
