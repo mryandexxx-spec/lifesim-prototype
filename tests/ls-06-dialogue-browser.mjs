@@ -115,8 +115,10 @@ try{
    const ready=async()=>page.locator('#loading').waitFor({state:'hidden',timeout:85000});
    const tap=async(el)=>{await el.scrollIntoViewIfNeeded();await el.tap({timeout:15000});};
    const open=async()=>{
-    if(extra){await tap(page.locator('#pick-resident_3'));await tap(page.locator('#cas-resident-details').getByRole('button',{name:'Отношения · доступно',exact:true}));}
-    else{await tap(page.locator('#mind-toggle'));await tap(page.locator('#mind-relationship-card-btn'));}
+    if(extra)await tap(page.locator('#pick-resident_3'));
+    await tap(page.locator('#view-toggle'));await tap(page.locator('#r91-profile-entry'));
+    if(extra)await tap(page.locator('#cas-resident-details').getByRole('button',{name:'Отношения · доступно',exact:true}));
+    else await tap(page.locator('#mind-relationship-card-btn'));
     await panel.waitFor({state:'visible',timeout:10000});
    };
    await page.goto(url,{waitUntil:'domcontentloaded'});await ready();await open();

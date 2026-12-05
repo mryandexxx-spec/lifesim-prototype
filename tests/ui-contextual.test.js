@@ -10,8 +10,7 @@ test('1.0s: social controls are not permanently visible on the 3D scene',()=>{
 });
 test('1.0s: tapping ONLY the inactive resident opens social categories',()=>{
   assert.match(src,/return pickWorldRayTarget\(near,far,\s*\[\.\.\.residents,\.\.\.finishedArt,\.\.\.sofaCopies,\.\.\.bedCopies,\.\.\.tvCopies,\.\.\.bookshelves,\.\.\.diningTables,\.\.\.chairSeats,\.\.\.musicStations,\.\.\.kitchenAppliances,\.\.\.easels,\.\.\.outdoorTargets,\.\.\.poolTargets,\.\.\.movedVolumes,\.\.\.blockers\]\)/);
-  assert.match(src,/if\(target\?\.kind==='resident'\)\{\s*if\(socialUX\)\{socialUX.open\(target.id\);return;\}/);
-  assert.ok(src.includes("HOUSEHOLD_IDS.includes(target.id))openSocialContext(pos);"));
+  assert.match(src,/if\(target\?\.kind==='resident'\)\{\s*if\(!independentRuntime\(\)&&HOUSEHOLD_IDS.includes\(activeHudResident\(\)\)&&HOUSEHOLD_IDS.includes\(target.id\)\)openSocialContext\(pos\);\s*else openRelationshipCard\(target.id\);/);
   assert.match(src,/if\(dialogueNeedsDecision\(game\)\)return;/);
   assert.match(src,/\$\('social-context-close'\).addEventListener\('click',closeSocialContext\)/);
 });
