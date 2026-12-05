@@ -1,6 +1,6 @@
 /** Canonical creation draft adapter; no storage or renderer ownership. */
 import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES} from './appearance-recipe.mjs';
-import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS} from './cas-runtime-catalog.mjs';
+import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS,CAS_RUNTIME_FOOTWEAR} from './cas-runtime-catalog.mjs';
 import {createProfile,PREFERENCE_CATALOG} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
 export function initialRecipe(sex){
@@ -9,6 +9,7 @@ export function initialRecipe(sex){
  const set=(slot,model,color='original')=>{r=proposeSelection(r,slot,model===null?null:{model,color},{mode:'lab'})};
  set('hair',hair);set('brows',hair==='short02'?'eyebrow001':'eyebrow005');set('lashes',hair==='short02'?'eyelashes01':'eyelashes02');set('skin','reference_skin');set('iris','reference_iris',sex==='male'?'green':'blue');
  for(const s of ['headwear','beard','moustache','stubble'])set(s,null);
+ set('footwear',sex==='male'?'sneakers':'ballet');
  return r;
 }
 
@@ -31,7 +32,8 @@ export function editStudioRecipe(raw,field,value){
   slots.hair={model:value,color:slots.hair?.color??'original'};
   slots.brows={model:value==='short02'?'eyebrow001':'eyebrow005',color:slots.brows?.color??'original'};
   slots.lashes={model:value==='short02'?'eyelashes01':'eyelashes02',color:'original'};
- }else if(field==='headwear')slots.headwear=value==='none'?null:{model:'cloche',color:value};
+ }else if(field==='footwear')slots.footwear=value==='none'?null:{model:value,color:'original'};
+ else if(field==='headwear')slots.headwear=value==='none'?null:{model:'cloche',color:value};
  else if(field==='beard'||field==='moustache')slots[field]=value==='none'?null:{model:value,color:'original'};
  else if(field==='stubble')slots.stubble=value==='none'?null:{model:'reference_stubble',color:value};
  else if(['skin','iris','hair','brows'].includes(field)){
@@ -43,7 +45,7 @@ export function editStudioRecipe(raw,field,value){
 }
 export function studioAppearanceFields(recipe){
  const {base,slots}=recipe,sex=base.sex,male=sex==='male';
- const labels={original:'Исходный',fair:'Очень светлый',light:'Светлый',medium:'Средний',tan:'Смуглый',deep:'Тёмный',black:'Чёрный',brown:'Каштановый',blond:'Светлый',copper:'Рыжий',grey:'Седой',hazel:'Ореховый',green:'Зелёный',blue:'Голубой',red:'Красный',none:'Нет',short02:'Короткие',afro01:'Афро',ponytail01:'Хвост',viking:'Викинг',faun:'Фавн',male_casualsuit02:'Повседневный',male_worksuit01:'Рабочий',female_casualsuit02:'Повседневный',female_sportsuit01:'Спортивный'};
+ const labels={mary_jane:'Туфли с ремешком',ballet:'Балетки',sneakers:'Кроссовки',boots:'Ботинки',original:'Исходный',fair:'Очень светлый',light:'Светлый',medium:'Средний',tan:'Смуглый',deep:'Тёмный',black:'Чёрный',brown:'Каштановый',blond:'Светлый',copper:'Рыжий',grey:'Седой',hazel:'Ореховый',green:'Зелёный',blue:'Голубой',red:'Красный',none:'Нет',short02:'Короткие',afro01:'Афро',ponytail01:'Хвост',viking:'Викинг',faun:'Фавн',male_casualsuit02:'Повседневный',male_worksuit01:'Рабочий',female_casualsuit02:'Повседневный',female_sportsuit01:'Спортивный'};
  // Authored CF-BODY lattice order: fullness/weight, muscle, proportions.
  const axisLabels=['Полнота','Мускулатура','Пропорции'];
  const choices=(ids,slot)=>ids.map(id=>[id,slot==='iris'&&id==='brown'?'Карий':labels[id]??id]);
@@ -51,7 +53,7 @@ export function studioAppearanceFields(recipe){
  const select=(id,label,values,value,slot)=>({id,label,options:choices(values,slot),value});
  return [
   {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value}))]},
-  {id:'clothing',label:'Одежда',fields:[select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId)]},
+  {id:'clothing',label:'Одежда',fields:[select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],base.outfitId),{id:'footwear',label:'Обувь',options:[['none','Босиком'],...choices(CAS_RUNTIME_FOOTWEAR[sex])],value:slots.footwear?.model??'none'}]},
   {id:'hair',label:'Волосы',fields:[select('hair-model','Причёска',CAS_RUNTIME_HAIR[sex],slots.hair?.model),select('hair','Цвет волос',colors('hair'),slots.hair?.color),select('brows','Цвет бровей',colors('brows'),slots.brows?.color)]},
   {id:'face',label:'Лицо',fields:[...faceAxes(base).map((value,i)=>({id:'axis'+(i+3),label:['Челюсть','Щёки','Нос'][i],range:true,value,min:FACE_RANGES[i][0],max:FACE_RANGES[i][1]})),select('skin','Тон кожи',colors('skin'),slots.skin?.color),select('iris','Цвет глаз',colors('iris'),slots.iris?.color,'iris')]},
   {id:'accessories',label:'Детали',fields:[select('headwear','Головной убор',['none',...listModels('headwear',sex,{mode:'lab'})[0].colors],slots.headwear?.color??'none'),...(male?[

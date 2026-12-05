@@ -45,7 +45,7 @@ test('legacy catalog parity and body axis endpoints across outfit/hair/hat permu
  let accepted=0,rejected=0;
  for(const sex of ['female','male']){
   const male=sex==='male',r=initialRecipe(sex);
-  const expected={outfit:male?['male_casualsuit02','male_worksuit01']:['female_sportsuit01','female_casualsuit02'],
+  const expected={footwear:male?['none','sneakers']:['none','mary_jane','ballet'],outfit:male?['male_casualsuit02','male_worksuit01']:['female_sportsuit01','female_casualsuit02'],
    'hair-model':male?['short02','afro01']:['ponytail01','short02'],hair:colors,brows:colors,
    skin:['original','fair','light','medium','tan','deep'],iris:['brown','hazel','green','blue','grey'],
    headwear:['none','original','blue','red'],...(male?{beard:['none','viking','faun'],moustache:['none','viking'],stubble:['none',...colors.slice(1)]}:{})};
@@ -109,4 +109,4 @@ test('face v1 is optional, strictly bounded, detached and preserves exact histor
  }
 });
 
-test('wardrobe is a separate category and no camera shortcuts remain on the creation stage',()=>{for(const sex of ['female','male']){const cats=studioAppearanceFields(initialRecipe(sex));assert.deepEqual(cats.find(c=>c.id==='clothing').fields.map(f=>f.id),['outfit']);assert.ok(!cats.filter(c=>c.id!=='clothing').flatMap(c=>c.fields).some(f=>f.id==='outfit'));}const ui=readFileSync(new URL('../src/cas-studio-creator-ui.mjs',import.meta.url),'utf8');assert.ok(ui.includes("[4,'Одежда']"));for(const id of ['studio-creator-front','studio-creator-backview','studio-creator-face','stage.append(viewbar)'])assert.ok(!ui.includes(id));});
+test('wardrobe is a separate category and no camera shortcuts remain on the creation stage',()=>{for(const sex of ['female','male']){const cats=studioAppearanceFields(initialRecipe(sex));assert.deepEqual(cats.find(c=>c.id==='clothing').fields.map(f=>f.id),['outfit','footwear']);assert.ok(!cats.filter(c=>c.id!=='clothing').flatMap(c=>c.fields).some(f=>f.id==='outfit'));}const ui=readFileSync(new URL('../src/cas-studio-creator-ui.mjs',import.meta.url),'utf8');assert.ok(ui.includes("[4,'Одежда']"));for(const id of ['studio-creator-front','studio-creator-backview','studio-creator-face','stage.append(viewbar)'])assert.ok(!ui.includes(id));});
