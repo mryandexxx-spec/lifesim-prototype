@@ -608,6 +608,8 @@ self.onmessage=async""",1)
  import importlib.util
  spec=importlib.util.spec_from_file_location('cas_footwear',P(__file__).with_name('stage-cas-footwear.py'))
  footwear=importlib.util.module_from_spec(spec);spec.loader.exec_module(footwear);footwear.install(stage)
+ spec=importlib.util.spec_from_file_location('cas_wardrobe',P(__file__).with_name('stage-cas-wardrobe.py'))
+ wardrobe=importlib.util.module_from_spec(spec);spec.loader.exec_module(wardrobe);wardrobe.install(stage)
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')
