@@ -1,7 +1,7 @@
 """B2.1: actual cooking pose/grip and bounded pause lifecycle on four native rigs.
 Run only against the staged real build. No production hooks or actor mutations.
 """
-import asyncio, copy, functools, http.server, json, math, pathlib, threading, time
+import asyncio, copy, functools, http.server, json, math, pathlib, threading, time, traceback
 from playwright.async_api import async_playwright
 P=pathlib.Path
 game=P('game/site').resolve()
@@ -26,6 +26,49 @@ INSTALL=r'''async ({who,fixtureId})=>{
   }}
   return p1.clone().add(d1.mulScalar(s)).distance(p2.clone().add(d2.mulScalar(t)));
  };
+ // Actual surface crossing, including vertical pot walls. The micrometre
+ // plane epsilon excludes touching/coplanar edges; it is not clearance.
+ const segmentTriangle=(p,q,a,b,c)=>{
+  const dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z;
+  const ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z,vx=c.x-a.x,vy=c.y-a.y,vz=c.z-a.z;
+  const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,normal=Math.hypot(nx,ny,nz);
+  if(normal<1e-12)return null;
+  const sp=(nx*(p.x-a.x)+ny*(p.y-a.y)+nz*(p.z-a.z))/normal;
+  const sq=(nx*(q.x-a.x)+ny*(q.y-a.y)+nz*(q.z-a.z))/normal;
+  if(!(sp>1e-6&&sq< -1e-6||sp< -1e-6&&sq>1e-6))return null;
+  const hx=dy*vz-dz*vy,hy=dz*vx-dx*vz,hz=dx*vy-dy*vx,det=ux*hx+uy*hy+uz*hz;
+  if(Math.abs(det)<1e-12)return null;
+  const sx=p.x-a.x,sy=p.y-a.y,sz=p.z-a.z,u=(sx*hx+sy*hy+sz*hz)/det;
+  if(u< -1e-8||u>1.00000001)return null;
+  const qx=sy*uz-sz*uy,qy=sz*ux-sx*uz,qz=sx*uy-sy*ux,v=(dx*qx+dy*qy+dz*qz)/det;
+  if(v< -1e-8||u+v>1.00000001)return null;
+  const t=(vx*qx+vy*qy+vz*qz)/det;
+  return t>1e-7&&t<.9999999?{t,point:[p.x+t*dx,p.y+t*dy,p.z+t*dz]}:null;
+ };
+ const surfaceCrossings=(spoon,pot)=>{
+  const result={count:0,examples:[],testedPairs:0};
+  for(const [name,source,target] of [['spoon-to-pot',spoon,pot],['pot-to-spoon',pot,spoon]])
+   for(let f=0;f<source.length;f++)for(let e=0;e<3;e++)for(let t=0;t<target.length;t++){
+    result.testedPairs++;
+    const hit=segmentTriangle(source[f][e],source[f][(e+1)%3],...target[t]);
+    if(hit){result.count++;if(result.examples.length<6)result.examples.push({direction:name,face:f,edge:e,targetFace:t,...hit});}
+   }
+  return result;
+ };
+ const fingerCrossings=(digits,spoon)=>{
+  const result={count:0,examples:[],testedPairs:0};
+  for(let d=0;d<digits.length;d++)for(let s=0;s<digits[d].length-1;s++)for(let f=0;f<spoon.length;f++){
+   result.testedPairs++;
+   const hit=segmentTriangle(digits[d][s],digits[d][s+1],...spoon[f]);
+   if(hit){result.count++;if(result.examples.length<6)result.examples.push({digit:['Thumb','Index','Middle','Ring','Pinky'][d],segment:s,spoonFace:f,...hit});}
+  }
+  return result;
+ };
+ const v=(x,y,z)=>new pc.Vec3(x,y,z),control=[v(0,0,0),v(1,0,0),v(0,0,1)];
+ if(!segmentTriangle(v(.25,1,.25),v(.25,-1,.25),...control)||
+    segmentTriangle(v(1.5,1,1.5),v(1.5,-1,1.5),...control)||
+    segmentTriangle(v(.25,1,.25),v(.25,0,.25),...control)||
+    segmentTriangle(v(.1,0,.1),v(.2,0,.2),...control))throw Error('Surface crossing positive/negative controls');
  window.__CopperCookProbe=()=>{
   const root=__A5World.snapshot(),actor=who==='alex'||who==='mira'?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
   const fixture=app.root.findByName('F2 purchased / '+fixtureId),model=fixture?.findByName('Meshy furniture stove.copper');
@@ -63,6 +106,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
   const points=[];for(const [a,b,c] of spoonFaces)for(let i=0;i<=4;i++)for(let j=0;j<=4-i;j++)points.push(a.clone().add(b.clone().sub(a).mulScalar(i/4)).add(c.clone().sub(a).mulScalar(j/4)));
   const finiteMin=a=>{const b=a.filter(Number.isFinite);return b.length?Math.min(...b):null;};
   const stoveGap=finiteMin(points.map(p=>p.y-top(p.x,p.z,stoveFaces))),potGap=finiteMin(points.map(p=>p.y-top(p.x,p.z,potFaces)));
+  const intersections=surfaceCrossings(spoonFaces,potFaces);
   const mi=spoon.findComponents('render').flatMap(c=>c.meshInstances||[])[0],raw=[];mi.mesh.getPositions(raw);
   const bowl=[];for(let i=0;i<raw.length;i+=3)if(raw[i]<=-.11804)bowl.push(meshPoint(mi.node,raw.slice(i,i+3)));
   const floor=p=>top(p.x,p.z,potFaces),inside=p=>Number.isFinite(floor(p))&&floor(p)<rim-.10;
@@ -76,6 +120,9 @@ INSTALL=r'''async ({who,fixtureId})=>{
   const digits=['Thumb','Index','Middle','Ring','Pinky'].map((name,i)=>Array.from({length:family==='legacy'?4:3},(_,j)=>skeleton.findByName(family==='legacy'?'mixamorig:RightHand'+name+(j+1):'finger'+(i+1)+'-'+(j+1)+'.R')).filter(Boolean));
   if(digits.some(d=>d.length<3))throw Error('Missing real finger chain');
   const fingerPoints=digits.map(d=>d.map(b=>b.getPosition().clone()));
+  // Use only segments between real joints. CAS has no serialized distal tip;
+  // extrapolating one would not establish actual skin or bone-tail contact.
+  const fingerIntersections=fingerCrossings(fingerPoints.map(d=>d.map(local)),spoonFaces);
   const handleA=mi.node.getWorldTransform().transformPoint(new pc.Vec3(.13,.0144,0)),handleB=mi.node.getWorldTransform().transformPoint(new pc.Vec3(.33279842138290405,.0144,0));
   const handle=mi.node.getWorldTransform().transformPoint(new pc.Vec3(.28,.0144,0)),shaft=handleB.clone().sub(handleA).normalize();
   const bends=fingerPoints.slice(1).map(d=>Math.acos(Math.max(-1,Math.min(1,d[1].clone().sub(d[0]).normalize().dot(d[2].clone().sub(d[1]).normalize()))))*180/Math.PI);
@@ -86,8 +133,8 @@ INSTALL=r'''async ({who,fixtureId})=>{
   if(jointPoints.some(p=>![p.x,p.y,p.z].every(Number.isFinite)))throw Error('Nonfinite actual joints');
   return {...state,ready:true,family,meshCounts:[stoveFaces.length,potFaces.length,spoonFaces.length],
    pot:{center:xyz(center),scale:xyz(scale),bottom,rim,cavity:top(center.x,center.z,potFaces),support:supportCache},
-   contact:{stoveGap,potGap,bowlInside:bowl.filter(inside).length,bowlCount:bowl.length,centerInside:inside(bowlCenter),dipped:dipped.length,bowlCenter:xyz(bowlCenter),scale:xyz(mi.node.getWorldTransform().getScale())},
-   grip:{bends,fingerDistances,palmAlignment,handle:xyz(handle),fingers:fingerPoints.map(d=>d.map(xyz))},
+   contact:{stoveGap,potGap,intersections,bowlInside:bowl.filter(inside).length,bowlCount:bowl.length,centerInside:inside(bowlCenter),dipped:dipped.length,bowlCenter:xyz(bowlCenter),scale:xyz(mi.node.getWorldTransform().getScale())},
+   grip:{bends,fingerDistances,palmAlignment,handle:xyz(handle),fingers:fingerPoints.map(d=>d.map(xyz)),intersections:fingerIntersections,jointCounts:digits.map(d=>d.length),distalTipObserved:family==='legacy'},
    arms:arms.map(a=>({side:a.side,shoulder:xyz(local(a.shoulder)),elbow:xyz(local(a.elbow)),wrist:xyz(local(a.wrist)),elbowSide:side(a.elbow),wristSide:side(a.wrist)})),
    forearmGap:distSegments(arms[0].elbow,arms[0].wrist,arms[1].elbow,arms[1].wrist),
    freeze:[...jointPoints.flatMap(xyz),...xyz(handle),...xyz(bowlCenter)],diagnostic:window.__CopperCookLive?.()??null};
@@ -104,6 +151,7 @@ def qualify(s,label):
  assert v['rim']-v['cavity']>.12,(label,'hollow volume',v)
  assert c['stoveGap'] is not None and c['stoveGap']>=-.01,(label,'stove collision sample',c)
  assert c['potGap'] is not None and c['potGap']>=-.002,(label,'pot collision sample',c)
+ assert c['intersections']['testedPairs']==76608 and c['intersections']['count']==0,(label,'actual spoon/pot surface crossing',c['intersections'])
  assert c['centerInside'] and c['dipped']>0 and c['bowlInside']==c['bowlCount'],(label,'bowl contact',c)
  assert max(abs(a-b) for a,b in zip(c['scale'],[1.10,.70,.55]))<=.003,(label,'utensil dimensions',c)
  # Anatomical sides come from the actual shoulders, independent of target naming.
@@ -111,16 +159,19 @@ def qualify(s,label):
  assert right['elbowSide']>.015 and left['elbowSide']<-.015,(label,'crossed elbows',s['arms'])
  assert s['forearmGap']>.035,(label,'forearm overlap',s['forearmGap'])
  assert s['diagnostic'] and s['diagnostic']['planned']['rightError']<=.02,(label,'unreachable working wrist',s['diagnostic'])
+ fits=s['diagnostic']['planned'].get('fingerFits',[])
+ assert len(fits)==4 and all(fit.get('applied') is True for fit in fits),(label,'cook finger fit fallback',fits)
  # Actual joint geometry: an open hand at a computed palm anchor must fail.
  assert sum(x>=25 for x in g['bends'])>=3,(label,'open fingers',g)
  assert sum(x<=.035 for x in g['fingerDistances'][1:])>=3 and g['fingerDistances'][0]<=.045,(label,'fingers do not reach real handle',g)
+ assert g['intersections']['testedPairs']==sum((len(d)-1)*56 for d in g['fingers']) and g['intersections']['count']==0,(label,'actual finger joints cross spoon surface',g['intersections'])
  assert g['palmAlignment']>=.80,(label,'handle lies along rather than across palm',g)
 
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
  url=f'http://127.0.0.1:{server.server_port}/?furniture=qa&garden-start-paused=1'
- errors=[];results=[]
+ errors=[];results=[];failures=[]
  async with async_playwright() as pw:
   browser=await pw.webkit.launch()
   try:
@@ -129,12 +180,18 @@ async def main():
     ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script='const s='+json.dumps({'root':case['root'],'key':seed['key'],'tour':seed['tour']})+';if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,"done");')
     page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
-    samples=[];phase='boot';last=None
+    samples=[];phase='boot';last=None;errorStart=len(errors)
+    async def focus(fixture_id=None):
+     changed=await page.evaluate('(arg)=>window.__LifeSimFocusObjectQA?.(arg.id,arg.yaw)??false',{'id':fixture_id or case['stove'],'yaw':case['yaw']+30})
+     if changed:await page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+     return changed
     async def boot(reload=False):
      if reload:await page.reload(wait_until='domcontentloaded',timeout=60000)
      else:await page.goto(url,wait_until='domcontentloaded',timeout=60000)
      await page.locator('#loading').wait_for(state='hidden',timeout=90000)
      await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready'&&r.bones===104&&r.visible&&!r.fallback)",timeout=120000)
+     # The fixture camera hook also works for legacy actors outside population.
+     assert await focus(),('working fixture camera focus',case['stove'])
      await page.wait_for_function("id=>{const v=window.__LifeSimFurnitureVisualQA?.()[id];return v?.phase==='ready'&&v.modelMeshes>0&&!v.fallbackEnabled}",arg=case['stove'],timeout=30000)
      await page.evaluate(INSTALL,{'who':case['id'],'fixtureId':case['stove']})
      await page.wait_for_function('()=>window.__CopperCookProbe?.().ready',timeout=30000)
@@ -143,7 +200,6 @@ async def main():
      await boot();phase='cold-paused';last=await read();qualify(last,label+' '+phase)
      assert last['paused'],last
      identity=last['visual']['modelId'];startKitchen=copy.deepcopy(last['kitchen'])
-     await page.evaluate('(id)=>__A5World.focusResident(id)',case['id'])
      await page.wait_for_timeout(250);still=await read();qualify(still,label+' cold-still')
      assert still['minutes']==last['minutes'] and still['position']==last['position'],(last,still)
      assert max(abs(a-b) for a,b in zip(last['freeze'],still['freeze']))<.002,(label,'cold pose drift',last,still)
@@ -167,7 +223,6 @@ async def main():
      phase='reload';await boot(reload=True);reloaded=await read();qualify(reloaded,label+' reload')
      assert reloaded['paused'] and reloaded['position']==held['position'],(label,'reload position',held,reloaded)
      assert abs(reloaded['action']['elapsed']-held['action']['elapsed'])<=.31,(label,'reload time',held['action'],reloaded['action'])
-     await page.evaluate('(id)=>__A5World.focusResident(id)',case['id'])
      await page.screenshot(path=str(out/('copper-reload-'+label+'.png')))
      natural=case['id']=='mira';exitStages=[]
      if natural:
@@ -192,24 +247,34 @@ async def main():
       done=await read();assert done['paused'] and done['kitchen']['prepared']==startKitchen['prepared'] and done['kitchen']['pantry']==startKitchen['pantry'],(label,'cancel changed recipe stock',startKitchen,done)
       await page.locator('#pause-btn').tap();await page.wait_for_timeout(350);done=await read()
       assert not done['action'] and done['potCount']==done['spoonCount']==done['propCount']==0,done
-     await page.evaluate('(id)=>__A5World.focusResident(id)',case['id'])
+     await focus('home-fridge-1' if natural else None)
      await page.screenshot(path=str(out/('copper-finished-'+label+'.png')))
      report={'id':case['id'],'yaw':case['yaw'],'family':last['family'],'samples':len(samples),'span':samples[-1]['action']['elapsed']-samples[0]['action']['elapsed'],
       'minForearmGap':min(s['forearmGap'] for s in samples),'minFingerBend':min(min(s['grip']['bends']) for s in samples),'maxFingerDistance':max(max(s['grip']['fingerDistances']) for s in samples),
+      'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in samples),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
       'coldPause':True,'pause':True,'reload':True,'cancel':not natural,'naturalCompletion':natural,'exitStages':exitStages,'fullSkinnedMeshCollisionProof':False}
      results.append(report)
      (out/('copper-pose-'+label+'.json')).write_text(json.dumps({'report':report,'samples':samples,'held':held,'reloaded':reloaded,'finished':done},indent=2))
      print('COPPER_CASE_PASS',json.dumps(report),flush=True)
-    except Exception:
-     try:last=await read()
+    except Exception as error:
+     failure={'id':case['id'],'yaw':case['yaw'],'phase':phase,'error':str(error),'traceback':traceback.format_exc()}
+     failures.append(failure)
+     try:last=await asyncio.wait_for(read(),timeout=5)
      except Exception as e:last={'probeError':str(e)}
-     (out/('copper-failure-'+label+'.json')).write_text(json.dumps({'phase':phase,'last':last,'samples':samples,'pageErrors':errors},indent=2))
-     try:await page.screenshot(path=str(out/('copper-failure-'+label+'.png')))
+     (out/('copper-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'pageErrors':errors[errorStart:]},indent=2))
+     try:
+      await asyncio.wait_for(focus(),timeout=5)
+      await page.screenshot(path=str(out/('copper-failure-'+label+'.png')),timeout=5000)
      except Exception:pass
      print('COPPER_CASE_FAILURE',label,phase,json.dumps(last),flush=True)
-     raise
+     # Cases own independent browser contexts; preserve failure and inspect
+     # the remaining rigs in this same bounded run. Overall verdict stays FAIL.
     finally:await ctx.close()
-   assert len(results)==4 and not errors,(results,errors)
-   (out/'copper-pose-summary.json').write_text(json.dumps({'status':'PASS','engine':'webkit','cases':results,'limitations':['Joint-based grasp evidence; complete skinned-mesh collision is not claimed.','Four distributed actor/yaw cases, not a Cartesian product.','Physical iPhone acceptance remains separate.']},indent=2))
+   passed=len(results)==4 and not failures and not errors
+   summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','cases':results,'failures':failures,'pageErrors':errors,'limitations':['Joint-based grasp evidence; complete skinned-mesh collision is not claimed.','CAS has three real joints per digit and no observed distal tip; no inferred tip is used for collision evidence.','Triangle-edge surface crossing excludes coplanar contact; no continuous swept-volume proof.','Four distributed actor/yaw cases, not a Cartesian product.','Physical iPhone acceptance remains separate.']}
+   (out/'copper-pose-summary.json').write_text(json.dumps(summary,indent=2))
+   print('COPPER_POSE_RESULT',json.dumps({'status':summary['status'],'passed':len(results),'failed':len(failures),'pageErrors':len(errors)}),flush=True)
+   assert passed,summary
   finally:await browser.close();server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=420))
+
