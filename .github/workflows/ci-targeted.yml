@@ -2596,7 +2596,7 @@ jobs:
           timeout 120s npm ci
           timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
           node scripts/ci-browser-ready.mjs
-          mkdir -p artifacts/gfx-01
+          mkdir -p artifacts/gfx-02
           cp gfx-site-passport.json artifacts/gfx-02/
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/gfx-02/http.log 2>&1 &
           sleep 2
