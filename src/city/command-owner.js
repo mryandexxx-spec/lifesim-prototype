@@ -8,6 +8,7 @@ import {activeResidenceIds} from '../resident-registry.js';
 import {residentUnavailableForHome} from '../career-work.js';
 import {dialogueNeedsDecision} from '../dialogue-decision.js';
 import {resolveActionFurniture} from '../furniture-catalog.js';
+import {scopedNativeLotTarget} from './native-lot.js';
 import {getActivityDefinition} from '../activity-registry.js';
 import {HOBBY_ACTIVITIES} from '../hobby-reading.js';
 import {inventoryFor} from '../gifts-leisure.js';
@@ -48,14 +49,15 @@ export function qualifyLocalInteraction(token,root,mapping,raw){
     residentUnavailableForHome(root,s.id))return fail('owner-away');
  if(task.targetId&&(!localActor(root,task.targetId)||
     residentUnavailableForHome(root,task.targetId)))return fail('target-away-or-foreign');
- const world=s.world,out=world.outdoors;
+ const world=s.world;
+ const target=(kind,id,extra={})=>scopedNativeLotTarget(world,s.lotId,{lotId:s.lotId,kind,id,...extra});
  if(task.type==='pool'){
-  if(!out?.pools?.some(p=>p.poolId===task.poolId)||
-     task.fixtureId&&!out?.poolFixtures?.some(f=>f.fixtureId===task.fixtureId&&f.poolId===task.poolId))
+  if(!target('pool',task.poolId)||
+     task.fixtureId&&!target('poolFixture',task.fixtureId,{poolId:task.poolId}))
    return fail('foreign-pool-target');
  }
  if(['garden','outdoor','grill'].includes(task.type)&&
-    !out?.features?.some(f=>f.instanceId===task.instanceId))return fail('foreign-outdoor-target');
+    !target(task.type==='garden'?'garden':'outdoor',task.instanceId))return fail('foreign-outdoor-target');
  let capability=null;
  if(task.type==='object'&&task.targetInstanceId)capability=task.actionId;
  if(task.type==='activity'){
