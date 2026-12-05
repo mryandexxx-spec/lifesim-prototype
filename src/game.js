@@ -53,7 +53,7 @@ import {appendNotification} from './notification-history.js';
 import {createToastUI} from './qsk-11-toast-ui.js';
 import { ACTIONS, NEEDS, SAVE_KEY, AUTONOMY_WAIT_SECONDS, newGame, loadGame, chooseAction, arrive, actionDuration, mirrorActionLabel, showerActionLabel, tick, autonomousChoice, setAutonomyEnabled, advanceAutonomyWait, readableTime } from './simulation.js';
 import {calendarAt,formatCalendarDay,setCurrentCalendarDate,toISODate,parseCivilDate,DEFAULT_CIVIL_DATE} from './calendar-core.js';
-import {createDayNightRenderer} from './day-night-render.js';
+import {createDayNightRenderer,createWorldShadowBudget} from './day-night-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
@@ -6545,8 +6545,23 @@ function boot() {
   // bounded map. Fill/lamps stay shadow-free; CAS owns its separate layer.
   const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color,
     profile:enhancedWorldLighting?'enhanced':'legacy',shadowType:pc.SHADOW_PCF5_32F});
+  const worldShadowBudget=enhancedWorldLighting&&Number.isInteger(pc.LAYERID_WORLD)
+    ?createWorldShadowBudget(pc.LAYERID_WORLD):null;
+  // Refresh only while the world sun casts shadows. No full traversal on
+  // every frame, and no mutations during the separate borrowed CAS scene.
+  if(worldShadowBudget){
+    let lastBudget=-Infinity,wasActive=false;
+    app.on('prerender',()=>{
+      const active=!studioSuspended&&dayNightRenderer.lightingStatus().shadowEnabled;
+      if(!active){wasActive=false;return;}
+      const now=performance.now();
+      if(wasActive&&now-lastBudget<250)return;
+      wasActive=true;lastBudget=now;
+      worldShadowBudget.apply([...app.root.findComponents('render'),...app.root.findComponents('model')]);
+    });
+  }
   if(new URLSearchParams(location.search).get('gfx')==='qa')
-    window.__LifeSimWorldLighting=()=>dayNightRenderer.lightingStatus();
+    window.__LifeSimWorldLighting=()=>({...dayNightRenderer.lightingStatus(),budget:worldShadowBudget?.status()??null});
   currentOutdoorDaylight=dayNightRenderer.update(game.calendar,game.minutes);
   syncOutdoorLights(currentOutdoorDaylight);
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
