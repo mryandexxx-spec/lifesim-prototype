@@ -2560,9 +2560,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git merge-base --is-ancestor "$GFX_BASELINE" HEAD
-          diff -u <(printf '%s\n' .github/workflows/ci-targeted.yml .github/workflows/pages.yml scripts/gfx-01-verify-pages.py src/game.js src/world-contact-render.js tests/gfx-01-metrics.mjs tests/gfx-04-ab-browser.mjs tests/gfx-04-contact.test.js | sort) <(git diff --name-only "$GFX_BASELINE" HEAD | sort)
+          diff -u <(printf '%s\n' .github/workflows/ci-targeted.yml .github/workflows/pages.yml scripts/gfx-01-verify-pages.py src/game.js src/world-contact-render.js tests/gfx-01-metrics.mjs tests/gfx-04-ab-browser.mjs tests/gfx-04-contact.test.js tests/gfx-04-dynamic-browser.mjs | sort) <(git diff --name-only "$GFX_BASELINE" HEAD | sort)
           node scripts/ci-guard.mjs
           node --check tests/gfx-04-ab-browser.mjs
+          node --check tests/gfx-04-dynamic-browser.mjs
           node --test tests/gfx-04-contact.test.js
       - name: Retrieve exact previously deployed Pages package
         id: site_download
@@ -2597,7 +2598,7 @@ jobs:
           cmp src/world-contact-render.js site/src/world-contact-render.js
           python3 scripts/cas-pages-layout.py --verify site
           echo GFX04_CANDIDATE_OVERLAY_VERIFIED
-      - name: Compare legacy and candidate contact shadows on exact asset inventory
+      - name: Qualify moving and seated resident contact on exact asset inventory
         run: |
           set -euo pipefail
           timeout 120s npm ci
@@ -2607,7 +2608,7 @@ jobs:
           cp gfx-site-passport.json artifacts/gfx-04/
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/gfx-04/http.log 2>&1 &
           sleep 2
-          node tests/gfx-04-ab-browser.mjs webkit
+          node tests/gfx-04-dynamic-browser.mjs webkit
       - uses: actions/upload-artifact@v4
         if: always()
         with:
