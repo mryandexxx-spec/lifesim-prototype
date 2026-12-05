@@ -7,6 +7,7 @@ import {SHOWER_LAYOUT} from './shower-interaction.js';
 import {TOILET_LAYOUT} from './toilet-interaction.js';
 import {TV_APPROACH} from './tv-interaction.js';
 import {compatibleFurnitureProduct} from './furniture-products.js';
+import {recoverFurnitureSupports,placeableObstacle} from './furniture-attachments.js';
 
 export const FURNITURE_SCHEMA=1;
 const finite=(n)=>typeof n==='number'&&Number.isFinite(n);
@@ -193,6 +194,7 @@ export function restoreFurnitureWorld(raw){
     seen.add(item.instanceId);
     const restored={instanceId:item.instanceId,prefabId:item.prefabId,
       x:item.x,z:item.z,yaw:item.yaw,location:item.location};
+    if(Object.hasOwn(item,'support'))restored.support=item.support;
     // Additive optional v1 fields: old homes retain their exact shape. Unknown
     // variants or a mismatched prefab fall back to the existing 3D object,
     // never reset an otherwise healthy household or grant unverified refunds.
@@ -225,7 +227,7 @@ export function restoreFurnitureWorld(raw){
   }
   return {schema:FURNITURE_SCHEMA,
     revision:Number.isSafeInteger(raw.revision)&&raw.revision>=0&&raw.revision<=1e9
-      ?raw.revision:0,instances};
+      ?raw.revision:0,instances:recoverFurnitureSupports(instances)};
 }
 export function rotateLocal(x,z,yaw){
   switch(yaw){
@@ -254,7 +256,7 @@ export function furnitureObstacles(world){
     if(definition.walkThrough)continue;
     if(!definition||definition.walkThrough)continue;
     result.push({id:item.prefabId,instanceId:item.instanceId,
-      ...instanceRect(item,definition.footprint)});
+      ...instanceRect(item,placeableObstacle(item)||definition.footprint)});
     for(const extra of definition.extras)
       result.push({id:extra.name,instanceId:item.instanceId,...instanceRect(item,extra.footprint)});
   }

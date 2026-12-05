@@ -41,7 +41,8 @@ export function createFurnitureEditor(initial,initialShop=null,validateCandidate
     if(!canMoveFurniture(source))return {ok:false,reason:'fixed-or-missing',...results()};
     if(!pose||!Number.isFinite(pose.x)||!Number.isFinite(pose.z)||
        ![0,90,180,270].includes(pose.yaw))return {ok:false,reason:'invalid-pose',...results()};
-    if(source.x===pose.x&&source.z===pose.z&&source.yaw===pose.yaw)
+    if(source.x===pose.x&&source.z===pose.z&&source.yaw===pose.yaw&&
+      JSON.stringify(source.support??null)===JSON.stringify(pose.support??null))
       return {ok:false,reason:'unchanged',...results()};
     const changed=proposeFurnitureMove(current,instanceId,pose,context);
     if(!changed.ok)return {...changed,...results()};

@@ -10,18 +10,21 @@ import {diningSeatMatches,diningSeatApproach,isPermittedDiningTuck} from './dini
 import {MOUNTED_LIGHTS,mountedAnchorAt,lightingMountPose} from './mounted-lighting.js';
 
 import {isWindowPanel,quoteWindowMount} from './window-mount.js';
+import {furnitureSupportModel,supportDescendants,supportAncestors} from './furniture-attachments.js';
 
 const validPose=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&[0,90,180,270].includes(p.yaw);
 const overlap=(a,b)=>Math.max(0,Math.min(a.maxX,b.maxX)-Math.max(a.minX,b.minX))*
   Math.max(0,Math.min(a.maxZ,b.maxZ)-Math.max(a.minZ,b.minZ));
 /** Atomic and nonmutating. Busy/queued resources are supplied by the caller. */
-export function proposeFurnitureMove(world,instanceId,pose,{lockedInstanceIds=[],residents=[],construction=null,outdoors=null}={}){
+export function proposeFurnitureMove(world,instanceId,pose,options={}){
+  const {lockedInstanceIds=[],residents=[],construction=null,outdoors=null}=options;
   const source=world?.furniture?.instances?world.furniture:world;
   if(!source||!Array.isArray(source.instances)||!validPose(pose))
     return {ok:false,reason:'invalid-pose'};
   const index=source.instances.findIndex(i=>i.instanceId===instanceId&&i.location==='home');
   if(index<0)return {ok:false,reason:'missing-instance'};
-  if(lockedInstanceIds.includes(instanceId))return {ok:false,reason:'reserved'};
+  const supported=furnitureSupportModel.move(source,instanceId,pose,options);
+  if(!supported.ok)return supported;
   const original=source.instances[index];
   if(isWindowPanel(original.itemDefinitionId)){
     const q=quoteWindowMount(construction,source,original.itemDefinitionId,pose,instanceId);
@@ -42,16 +45,15 @@ export function proposeFurnitureMove(world,instanceId,pose,{lockedInstanceIds=[]
       instances:source.instances.map((x,i)=>i===index?{...x,mount,
         x:lightPose.x,z:lightPose.z,yaw:lightPose.yaw}:x)})};
   }
-  const candidate=restoreFurnitureWorld({...source,revision:source.revision+1,
-    instances:source.instances.map((item,i)=>i===index
-      ?{...item,x:pose.x,z:pose.z,yaw:pose.yaw}:item)});
+  const candidate=restoreFurnitureWorld({...supported.world,revision:source.revision+1});
   if(candidate.instances[index]?.x!==pose.x||
     candidate.instances[index]?.z!==pose.z||
     candidate.instances[index]?.yaw!==pose.yaw)return {ok:false,reason:'invalid-pose'};
   const target=candidate.instances[index];
   const nav=construction?{furniture:candidate,construction,...(outdoors?{outdoors}:{})}:candidate;
   const boxes=furnitureObstacles(candidate);
-  const mine=boxes.filter(box=>box.instanceId===instanceId);
+  const members=supportDescendants(candidate,instanceId),ancestors=supportAncestors(candidate,instanceId);
+  const mine=boxes.filter(box=>members.has(box.instanceId));
   // Existing original shower/tables can have tiny legacy wall/footprint overlaps.
   for(const b of mine){
     if(construction?.legacy===false
@@ -60,7 +62,8 @@ export function proposeFurnitureMove(world,instanceId,pose,{lockedInstanceIds=[]
       :(b.minX<ROOM.minX-.05||b.maxX>ROOM.maxX+.05||
       b.minZ<ROOM.minZ-.05||b.maxZ>ROOM.maxZ+.05))
       return {ok:false,reason:'room-bounds'};
-    if(boxes.some(other=>other.instanceId!==instanceId&&overlap(b,other)>.025&&
+    if(boxes.some(other=>!members.has(other.instanceId)&&!ancestors.has(other.instanceId)&&
+      !(candidate.instances.find(i=>i.instanceId===b.instanceId)?.support&&candidate.instances.find(i=>i.instanceId===other.instanceId)?.support)&&overlap(b,other)>.025&&
       !isPermittedDiningTuck(candidate,b.instanceId,other.instanceId)))
       return {ok:false,reason:'collision'};
   }

@@ -3,17 +3,16 @@
  * furniture catalog convention. Only explicitly qualified SKU geometry exists.
  * No save data, renderer dependency, simulation writes, or implicit fallback.
  */
-import {LEGACY_FURNITURE_IDS} from './furniture-catalog.js';
 const rect=(...coords)=>Object.freeze(coords);
 const zone=(id,...coords)=>Object.freeze({id,rect:rect(...coords)});
-export const SUPPORT_SURFACE_VERSION=1;
+export const SUPPORT_SURFACE_VERSION=2;
 export const FURNITURE_SUPPORT_SURFACES=Object.freeze({
  'prep.oak':Object.freeze([Object.freeze({
   id:'worktop',version:SUPPORT_SURFACE_VERSION,sku:'prep.oak',prefabId:'prep',
   assetPath:'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb',
   assetSHA256:'81b9e607115463899cc1e0cf3f24de98e476aec767a66a732e909f7e1ef2b0ac',
   planeY:.945,supportTolerance:.0015,region:rect(-.50,.50,-.34,.34),
-  edgeInset:.025,maxHeight:.30,
+  edgeInset:.025,maxHeight:3.4,
   // Permanent reservations for transient existing prep roles, not occupancy
   // depending on the selected recipe or whether cooking is currently active.
   reserved:Object.freeze([
@@ -28,8 +27,33 @@ export const FURNITURE_SUPPORT_SURFACES=Object.freeze({
   assetPath:'assets/furniture/meshy-room-v2/legacy.table.s2-75f55ddc.glb',
   assetSHA256:'75f55ddca9fc98d4e0ab3790fa39efb17952c3b29f5fd155dacb2e0469c89897',
   planeY:.46,supportTolerance:.003,region:rect(-.65,.65,-.32,.32),
-  edgeInset:.025,maxHeight:.30,
-  reserved:Object.freeze([zone('romantic-tableware',-.46,.46,-.30,.20)])
+  edgeInset:.025,maxHeight:3.4,
+  reserved:Object.freeze([
+   Object.freeze({...zone('candle',-.15,.15,-.15,.15),height:.30}),
+   Object.freeze({...zone('cup-left',-.455,-.245,-.015,.195),height:.16}),
+   Object.freeze({...zone('cup-right',.245,.455,-.015,.195),height:.16}),
+   Object.freeze({...zone('flowers',-.16,.16,-.28,-.10),height:.34})
+  ])
+ })]),
+ 'diningtable.farm':Object.freeze([Object.freeze({
+  id:'tabletop',version:SUPPORT_SURFACE_VERSION,sku:'diningtable.farm',prefabId:'diningtable',
+  assetPath:'assets/furniture/of-r2/diningtable.farm.glb',assetSHA256:'7a2910b7a0e6d7bfc2765b4edd98d42aa7482543d7e125fa9e89299c8422f645',
+  // Authored plank bevels have a measured 3.551mm maximum gap; no holes.
+  planeY:.8600000143051147,supportTolerance:.004,region:rect(-1,1,-.55,.55),edgeInset:.025,maxHeight:3.4,
+  reserved:Object.freeze([Object.freeze({...zone('dining-service',-.70,.70,-.70,.70),height:.30})])
+ })]),
+ 'diningtable.oval':Object.freeze([Object.freeze({
+  id:'tabletop',version:SUPPORT_SURFACE_VERSION,sku:'diningtable.oval',prefabId:'diningtable',
+  assetPath:'assets/furniture/of-r2/diningtable.oval.glb',assetSHA256:'c62d80e446707fec81d5374762c8d7013a8ff30a96f1758cf56527b429da2fdc',
+  planeY:.8550000190734863,supportTolerance:.001,region:rect(-.85,.85,-.32,.32),
+  regions:Object.freeze([rect(-.85,.85,-.32,.32),rect(-1,1,-.15,.15)]),edgeInset:.025,maxHeight:3.4,
+  reserved:Object.freeze([Object.freeze({...zone('dining-service',-.70,.70,-.70,.70),height:.30})])
+ })]),
+ 'dresser.arch':Object.freeze([Object.freeze({
+  id:'top',version:SUPPORT_SURFACE_VERSION,sku:'dresser.arch',prefabId:'dresser',
+  assetPath:'assets/furniture/of-r2/dresser.arch.glb',assetSHA256:'27414c4f07224a9205db4bf94c723babda65f8cb205330e2c5e593b6bec80c2b',
+  planeY:1.097499966621399,supportTolerance:.001,region:rect(-.78,.78,-.38,.38),edgeInset:.025,maxHeight:3.4,
+  reserved:Object.freeze([zone('front-access',-.94,.94,-.55,-.42)])
  })])
 });
 const EMPTY=Object.freeze([]),CARDINAL=Object.freeze([0,90,180,270]),EPS=1e-9;
@@ -42,7 +66,7 @@ export function supportSurfacesFor(instance){
  // Original v1 tables have no SKU field; only the canonical starter identity
  // may resolve that alias. Do not silently classify arbitrary missing SKUs.
  const sku=instance.itemDefinitionId??(instance.prefabId==='table'&&
-  instance.instanceId===LEGACY_FURNITURE_IDS.table?'legacy.table':null);
+  instance.instanceId==='home-table-1'?'legacy.table':null);
  if(!Object.hasOwn(FURNITURE_SUPPORT_SURFACES,sku))return EMPTY;
  const surfaces=FURNITURE_SUPPORT_SURFACES[sku];
  return surfaces[0].prefabId===instance.prefabId?surfaces:EMPTY;
@@ -80,7 +104,7 @@ function fits(surface,localPose,footprint){
  const bounds=supportFootprintRect(localPose,footprint);
  if(!bounds)return fail('invalid-footprint-or-pose');
  if(footprint.height>surface.maxHeight+EPS)return fail('height-limit');
- if(!contains(surface.region,bounds,surface.edgeInset))return fail('outside-support');
+ if(!(surface.regions||[surface.region]).some(region=>contains(region,bounds,surface.edgeInset)))return fail('outside-support');
  const zone=surface.reserved.find(z=>intersects(bounds,z.rect));
  if(zone)return fail('reserved-zone',zone.id);
  return {ok:true,rect:bounds};
@@ -93,12 +117,21 @@ function fits(surface,localPose,footprint){
 export function querySupportPlacement(instance,surfaceId,localPose,footprint,occupants,floorY){
  const surface=supportSurfaceFor(instance,surfaceId);
  if(!surface)return fail('unsupported-surface');
- if(!Array.isArray(occupants)||occupants.length>128||!finite(floorY))return fail('invalid-context');
+ if(!finite(floorY))return fail('invalid-context');
+ const result=queryLocalSupport(surface,localPose,footprint,occupants,instance.instanceId);
+ if(!result.ok)return result;
+ const worldPose=supportWorldPose(instance,surfaceId,localPose,floorY);
+ if(!worldPose)return fail('invalid-context');
+ return {...result,surfaceId:surface.id,supportInstanceId:instance.instanceId,worldPose};
+}
+/** Shared geometric validator for the persistent graph and S1 read-only API. */
+export function queryLocalSupport(surface,localPose,footprint,occupants,parentId=null){
+ if(!surface||!Array.isArray(occupants)||occupants.length>128)return fail('invalid-context');
  const candidate=fits(surface,localPose,footprint);
  if(!candidate.ok)return candidate;
  const ids=new Set(),existing=[];
  for(const occupant of occupants){
-  if(!occupant||!validId(occupant.id)||ids.has(occupant.id)||occupant.id===instance.instanceId)return fail('invalid-occupancy');
+  if(!occupant||!validId(occupant.id)||ids.has(occupant.id)||occupant.id===parentId)return fail('invalid-occupancy');
   ids.add(occupant.id);
   const peer=fits(surface,occupant.localPose,occupant.footprint);
   if(!peer.ok||existing.some(p=>intersects(p.rect,peer.rect)))return fail('invalid-occupancy',occupant.id);
@@ -106,7 +139,5 @@ export function querySupportPlacement(instance,surfaceId,localPose,footprint,occ
  }
  const conflict=existing.find(p=>intersects(candidate.rect,p.rect));
  if(conflict)return fail('occupied',conflict.id);
- const worldPose=supportWorldPose(instance,surfaceId,localPose,floorY);
- if(!worldPose)return fail('invalid-context');
- return {ok:true,surfaceId:surface.id,supportInstanceId:instance.instanceId,rect:candidate.rect,worldPose};
+ return {ok:true,rect:candidate.rect};
 }
