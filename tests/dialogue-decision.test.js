@@ -184,7 +184,7 @@ test('LS06C2: long conversation keeps mandatory choice and can end',()=>{
 test('1.0s: actual browser panel is compact, modal, unclosable and has end action',()=>{
   const $=fakeDom();
   const scope={
-    $,socialUX:null,game:{selectedSim:'alex',paused:false,socialAction:{
+    $,game:{selectedSim:'alex',paused:false,socialAction:{
       phase:'using',initiator:'alex',partner:'mira',
       conversation:{topic:'daily',phase:'opening',turns:[]}}},
     dialogueNeedsDecision:()=>true,conversationTopicPicker:false,
