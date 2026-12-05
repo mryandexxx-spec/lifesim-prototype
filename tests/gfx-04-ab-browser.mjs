@@ -247,7 +247,7 @@ try{
       assert.ok(shadow.status.active>=2&&shadow.status.active<=4,JSON.stringify(shadow));
       assert.equal(shadow.slots.filter(s=>s.visible).length,shadow.status.active);
       assert.ok(shadow.slots.every(s=>!s.cast&&!s.receive&&s.texture==='LifeSim GFX04 contact alpha'));
-      assert.ok(shadow.slots.filter(s=>s.visible).every(s=>Math.abs(s.position[1]-.035)<.001));
+      assert.ok(shadow.slots.filter(s=>s.visible).every(s=>Math.abs(s.position[1]-.057)<.001));
       const compare=report.measurements.find(r=>r.label==='legacy-'+phase+'-home');
       assert.ok(compare);assert.equal(indoor.fixtureSha256,compare.fixtureSha256);
       assert.deepEqual(indoor.inventory.cameras,compare.inventory.cameras,'same home camera');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {CONTACT_LIMIT,CONTACT_SIZE,CONTACT_TEXTURE_BYTES,contactPixels,contactPose,createWorldContactShadows} from '../src/world-contact-render.js';
+import {CONTACT_LIMIT,CONTACT_SIZE,CONTACT_TEXTURE_BYTES,CONTACT_PLANE_Y,contactPixels,contactPose,createWorldContactShadows} from '../src/world-contact-render.js';
 const floor=()=>({kind:'floor',y:0,walkable:true});
 const row={id:'a',visible:true,blocked:false,action:null,position:{x:1,y:0,z:2}};
 test('GFX04 alpha is symmetric, deterministic, zero at edges and smoothly fades',()=>{
@@ -9,10 +9,10 @@ test('GFX04 alpha is symmetric, deterministic, zero at edges and smoothly fades'
  const alpha=(x,y)=>a[(y*CONTACT_SIZE+x)*4+3];
  assert.equal(alpha(0,0),0);assert.equal(alpha(0,32),0);
  assert.ok(alpha(31,31)>250);assert.ok(alpha(31,31)>alpha(16,31));assert.ok(alpha(16,31)>alpha(3,31));
- assert.equal(alpha(11,25),alpha(52,38));assert.equal(CONTACT_TEXTURE_BYTES,21844);assert.equal(CONTACT_LIMIT,4);
+ assert.equal(alpha(11,25),alpha(52,38));assert.equal(CONTACT_TEXTURE_BYTES,21844);assert.equal(CONTACT_LIMIT,4);assert.ok(CONTACT_PLANE_Y>.045+.012/2&&CONTACT_PLANE_Y<.06);
 });
 test('GFX04 admits finite ground idle and walk, excludes privacy, height, pool, edges and other actions',()=>{
- assert.deepEqual(contactPose(row,floor),{x:1,y:.035,z:2});
+ assert.deepEqual(contactPose(row,floor),{x:1,y:.057,z:2});
  assert.ok(contactPose({...row,action:'move',position:{...row.position,y:.08}},floor));
  for(const patch of [{visible:false},{blocked:true},{action:'swim'},{action:'seat'},{action:'bed'},{action:'shower'},{position:{x:1,y:.5,z:2}},{position:{x:NaN,y:0,z:2}}])
    assert.equal(contactPose({...row,...patch},floor),null);

@@ -6,6 +6,9 @@ export const CONTACT_LIMIT=4;
 export const CONTACT_SIZE=64;
 export const CONTACT_TEXTURE_BYTES=4*Array.from({length:7},(_,i)=>(CONTACT_SIZE>>i)**2).reduce((a,b)=>a+b,0);
 export const CONTACT_RADIUS=.58;
+// Starter floor top .028, authored living rug top .051. A 6mm margin
+// clears that thin surface without changing the actor or any furniture.
+export const CONTACT_PLANE_Y=.057;
 export function contactPixels(){
   const data=new Uint8Array(CONTACT_SIZE*CONTACT_SIZE*4);
   for(let y=0;y<CONTACT_SIZE;y++)for(let x=0;x<CONTACT_SIZE;x++){
@@ -18,7 +21,8 @@ export function contactPixels(){
   return data;
 }
 // Fail closed for non-floor surfaces and the entire projected footprint.
-// Plane sits just above the actual authored floor top (~.029), not the rig.
+// Plane clears the authored thin starter rug as well as the floor; this is
+// still a floor approximation, not a general receiver for raised objects.
 export function contactPose(row,surfaceAt){
   const p=row?.position;
   if(!row?.visible||row.blocked||!p||![p.x,p.y,p.z].every(Number.isFinite)||
@@ -28,7 +32,7 @@ export function contactPose(row,surfaceAt){
     const s=surfaceAt(p.x+dx,p.z+dz);
     if(s?.kind!=='floor'||s.y!==0||s.walkable!==true)return null;
   }
-  return {x:p.x,y:.035,z:p.z};
+  return {x:p.x,y:CONTACT_PLANE_Y,z:p.z};
 }
 export function createWorldContactShadows({pc,app,enabled=false,surfaceAt}){
   const off=reason=>Object.freeze({update(){},status:()=>({enabled:false,reason,active:0,textureBytes:0,slots:[]})});
