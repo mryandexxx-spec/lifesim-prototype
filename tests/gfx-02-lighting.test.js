@@ -65,8 +65,11 @@ test('unavailable shadow API keeps enhanced colors without requesting a shadow m
 
 test('live src/game.js wires only the world Sun profile and camera distance',()=>{
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
- assert.match(source,/const enhancedWorldLighting=new URLSearchParams\(location.search\)\.get\('gfx'\)!=='legacy';/);
- assert.match(source,/const dayNightRenderer=createDayNightRenderer\(\{scene:app\.scene,sun,fill,camera,Color:pc\.Color,\s*profile:enhancedWorldLighting\?'enhanced':'legacy',shadowType:pc\.SHADOW_PCF5_32F\}\);/);
+ assert.match(source,/const worldLightingMode=new URLSearchParams\(location.search\)\.get\('gfx'\);/);
+ assert.match(source,/const enhancedWorldLighting=worldLightingMode!=='legacy';/);
+ assert.match(source,/const experimentalWorldShadows=worldLightingMode==='shadows';/);
+ assert.match(source,/const worldShadowBudget=experimentalWorldShadows&&Number\.isInteger\(pc\.LAYERID_WORLD\)/);
+ assert.match(source,/const dayNightRenderer=createDayNightRenderer\(\{scene:app\.scene,sun,fill,camera,Color:pc\.Color,\s*profile:enhancedWorldLighting\?'enhanced':'legacy',shadowType:experimentalWorldShadows\?pc\.SHADOW_PCF5_32F:null\}\);/);
  const start=source.indexOf('function cameraUpdate(){'),end=source.indexOf('function setView(next)',start);
  assert.ok(start>=0&&end>start);
  assert.match(source.slice(start,end),/dayNightRenderer\.setViewDistance\(view\.distance\);/);
