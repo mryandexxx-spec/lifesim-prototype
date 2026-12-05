@@ -4,11 +4,24 @@ export function graphicsLost(device){
  return !device||device.contextLost===true||device.gl?.isContextLost?.()===true;
 }
 export function portraitBusy(app){return portraitFlights.has(app);}
+/** Hold automatic submissions until the caller has settled the real read and
+ * released its temporary GPU objects. The pinned AppBase tick fires
+ * framerender after update/input callbacks and before checking these flags;
+ * a resize or preview callback therefore cannot enqueue another normal frame.
+ * The capture's explicit app.render() does not fire framerender. */
 export function claimPortrait(app){
  if(!app?.graphicsDevice?.isWebGPU)return ()=>{};
  if(portraitFlights.has(app))return null;
- portraitFlights.add(app);let released=false;
- return ()=>{if(!released){released=true;portraitFlights.delete(app);}};
+ const autoRender=app.autoRender,renderNextFrame=app.renderNextFrame;
+ const hold=()=>{app.autoRender=false;app.renderNextFrame=false;};
+ app.on('framerender',hold);
+ portraitFlights.add(app);let released=false;hold();
+ return ()=>{
+  if(released)return;
+  released=true;app.off('framerender',hold);
+  app.autoRender=autoRender;app.renderNextFrame=renderNextFrame;
+  portraitFlights.delete(app);
+ };
 }
 /** Keep the submitted target alive until mapAsync really settles. No timeout race. */
 export async function readWebgpuPortrait({device,color,target,camera,data,size}){

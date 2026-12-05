@@ -213,10 +213,11 @@ async function boot(page,seed,scenario,{reload=false,mode,expected,fault}){
     seeding:await page.evaluate(()=>window.__gfx09SeedEvidence)};
 }
 
-async function worldProgress(page){
+async function worldProgress(page,{deferFenceToCapture=false}={}){
   const before=await page.evaluate(()=>__CASStudioQA.counts());
   await page.waitForFunction(n=>__CASStudioQA.counts().worldFrames>=n+3,before.worldFrames,{timeout:45000});
-  await bounded(page.evaluate(async()=>{if(window.__GFX09WaitGpu)await __GFX09WaitGpu()}),45000,'submitted GPU work');
+  if(!deferFenceToCapture)
+    await bounded(page.evaluate(async()=>{if(window.__GFX09WaitGpu)await __GFX09WaitGpu()}),45000,'submitted GPU work');
   const after=await page.evaluate(()=>__CASStudioQA.counts());
   assert.ok(after.worldFrames>=before.worldFrames+3,'actual world postrender progress');
   return {before,after};
@@ -267,32 +268,195 @@ async function inventory(page){
       receipt:window.__GFX09?.()??null,native:window.__gfx09NativeEvidence??null};
   });
 }
-function imageStats(bytes,rect){
-  const im=jpeg.decode(bytes,{useTArray:true}),sum=[0,0,0],sq=[0,0,0];let pixels=0;
-  // Central world region; keep the HUD in the original screenshot. This is a
-  // coarse nonuniform-frame witness, not a semantic or pixel-equivalence test.
-  const x0=Math.max(0,Math.floor(rect.x+rect.width*.12)),x1=Math.min(im.width,Math.floor(rect.x+rect.width*.88));
-  const y0=Math.max(0,Math.floor(rect.y+rect.height*.20)),y1=Math.min(im.height,Math.floor(rect.y+rect.height*.62));
-  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-    pixels++;const k=(y*im.width+x)*4;
+function imageStats(bytes){
+  const im=jpeg.decode(bytes,{useTArray:true}),sum=[0,0,0],sq=[0,0,0];
+  const pixels=im.width*im.height;let nonblack=0;
+  // Every pixel belongs to the canvas-only compositor capture. HUD portraits,
+  // buttons and world DOM markers cannot supply a false variance witness.
+  for(let k=0;k<im.data.length;k+=4){
+    if(Math.max(im.data[k],im.data[k+1],im.data[k+2])>12)nonblack++;
     for(let c=0;c<3;c++){sum[c]+=im.data[k+c];sq[c]+=im.data[k+c]**2;}
   }
-  assert.ok(pixels>1000,'nonempty world sample');
-  const mean=sum.map(v=>v/pixels),spread=mean.map((v,c)=>Math.sqrt(Math.max(0,sq[c]/pixels-v*v)));
-  assert.ok(spread.reduce((a,b)=>a+b)/3>3,'world screenshot must be nonuniform');
-  return {image:[im.width,im.height],rect:[x0,y0,x1,y1],pixels,mean,spread};
+  const mean=sum.map(v=>v/Math.max(1,pixels));
+  const spread=mean.map((v,c)=>Math.sqrt(Math.max(0,sq[c]/Math.max(1,pixels)-v*v)));
+  return {scope:'full canvas with all other DOM hidden; real compositor pixels',
+    image:[im.width,im.height],pixels,mean,spread,nonblack,nonblackFraction:nonblack/Math.max(1,pixels),
+    thresholds:{channelAbove:12,minNonblackFraction:.10,minAverageSpread:3}};
+}
+function assertCaptureStable(before,after,label){
+  assert.equal(after.autoRender,false,label+': automatic rendering remains held');
+  assert.equal(after.renderNextFrame,false,label+': no unowned frame request');
+  assert.deepEqual(after.violations,[],label+': no external render flag writer');
+  for(const key of ['worldFrames','renderVersion','submitVersion'])
+    assert.equal(after[key],before[key],label+': stable '+key);
+}
+const captureState=page=>bounded(page.evaluate(()=>window.__gfx09CaptureOwner.sample()),10000,'capture state');
+async function captureFence(page,label){
+  return bounded(page.evaluate(async()=>{
+    const owner=window.__gfx09CaptureOwner,before=owner.sample(),device=owner.app.graphicsDevice;
+    if(device.isWebGPU)await device.wgpu.queue.onSubmittedWorkDone();
+    else device.gl.finish();
+    return {backend:device.deviceType,kind:device.isWebGPU?'queue.onSubmittedWorkDone':'WebGL.finish',
+      before,after:owner.sample()};
+  }),45000,label);
+}
+async function captureCompositorFrames(page){
+  return bounded(page.evaluate(async()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    return window.__gfx09CaptureOwner.sample();
+  }),15000,'bounded compositor presentation opportunity');
 }
 async function snapshot(page,label){
-  const progress=await worldProgress(page),inv=await inventory(page);
-  assert.equal(inv.contextLost,false);assert.equal(inv.engineVersion,'2.24.1');assert.equal(inv.secureContext,true);
-  assert.ok(inv.backing.every(n=>n>100)&&inv.materials.meshInstances>0&&inv.cameras.length&&inv.lights.length);
-  assert.ok(Number.isFinite(inv.drawCallCount)&&inv.drawCallCount>0,'nonzero actual renderer draws');
-  assert.equal(inv.furniture?.failures,0,'no procedural furniture fallback');
-  assert.deepEqual(inv.native?.lost??[],[],'no unexpected native GPU device loss');
-  if(inv.receipt)assert.deepEqual(inv.receipt.gpuErrors,[],'clean native GPU validation');
-  const rect=await page.locator('#game-canvas').boundingBox();assert.ok(rect);
-  const path=OUT+'/'+label+'.jpg',bytes=await page.screenshot({path,type:'jpeg',quality:92,timeout:45000});
-  return {inventory:inv,progress,screenshot:{path,sha256:sha(bytes),bytes:bytes.length,pixels:imageStats(bytes,rect)}};
+  const capture={label,status:'running',scope:'temporary software capture quiescence for fixed-scene correctness',
+    performanceQualification:false,globalRuntimePacingChange:false,fences:[]};
+  (report.captures??=[]).push(capture);saveReport();
+  let owned=false,primaryError=null;
+  try{
+    // Pause before a native queue wait. Waiting with autoRender still enabled
+    // only fences an older prefix while hundreds of later frames can queue.
+    const progress=await worldProgress(page,{deferFenceToCapture:true});capture.progress=progress;
+    await page.waitForFunction(async()=>{
+      const pc=await import('playcanvas'),app=pc.Application.getApplication();
+      if(window.__CASStudioQA.state().active)return false;
+      return !app.graphicsDevice.isWebGPU||!(await import('/gfx09/runtime.mjs')).portraitBusy(app);
+    },null,{timeout:45000});
+    capture.claim=await bounded(page.evaluate(async label=>{
+      const pc=await import('playcanvas'),app=pc.Application.getApplication(),d=app.graphicsDevice;
+      if(window.__gfx09CaptureOwner)throw Error('capture already owned');
+      if(document.hidden||window.__CASStudioQA.state().active)throw Error('world capture is hidden or Studio owns presentation');
+      if(d.isWebGPU&&(await import('/gfx09/runtime.mjs')).portraitBusy(app))throw Error('portrait still owns the render flags');
+      const owner={label,app,previous:{autoRender:app.autoRender,renderNextFrame:app.renderNextFrame},
+        violations:[],allowNext:false,allowedFrames:0,style:null,frameHandler:null,
+        publishedFrameHandler:null,frameTimer:null};
+      owner.sample=()=>({t:performance.now(),autoRender:app.autoRender,renderNextFrame:app.renderNextFrame,
+        appFrame:app.frame,worldFrames:__CASStudioQA.counts().worldFrames,
+        renderVersion:d.renderVersion??null,submitVersion:d.submitVersion??null,
+        drawCallCount:app.stats.drawCallCount,allowedFrames:owner.allowedFrames,
+        visibility:document.visibilityState,violations:owner.violations.slice()});
+      const before=owner.sample();
+      owner.guard=()=>{
+        if(app.autoRender!==false||(!owner.allowNext&&app.renderNextFrame!==false))
+          owner.violations.push({autoRender:app.autoRender,renderNextFrame:app.renderNextFrame,
+            worldFrames:__CASStudioQA.counts().worldFrames,allowedNext:owner.allowNext});
+        app.autoRender=false;
+        // The guard runs after update writers and before the normal render
+        // condition. Unowned writes are recorded and fail; never silently pass.
+        app.renderNextFrame=owner.allowNext;
+        if(owner.allowNext){owner.allowNext=false;owner.allowedFrames++;}
+      };
+      window.__gfx09CaptureOwner=owner;
+      app.autoRender=false;app.renderNextFrame=false;app.on('framerender',owner.guard);
+      return {backend:d.deviceType,previous:owner.previous,before,held:owner.sample()};
+    },label),10000,'capture ownership');
+    owned=true;saveReport();
+    const prior=await captureFence(page,'prior world queue drain');capture.fences.push(prior);saveReport();
+    assertCaptureStable(capture.claim.held,prior.after,'prior queue drain');
+    capture.frame=await bounded(page.evaluate(async()=>{
+      const owner=window.__gfx09CaptureOwner,app=owner.app;
+      const before=owner.sample();let atPostrender,atNextFrameUpdate;
+      await new Promise((resolve,reject)=>{
+        owner.frameHandler=()=>{
+          atPostrender=owner.sample();owner.frameHandler=null;
+          // Public AppStats publishes this completed render at the start of
+          // the next tick, before frameupdate. That next tick stays held.
+          owner.publishedFrameHandler=()=>{
+            clearTimeout(owner.frameTimer);owner.frameTimer=null;
+            atNextFrameUpdate=owner.sample();owner.publishedFrameHandler=null;resolve();
+          };
+          app.once('frameupdate',owner.publishedFrameHandler);
+        };
+        app.once('postrender',owner.frameHandler);
+        owner.frameTimer=setTimeout(()=>{
+          if(owner.frameHandler)app.off('postrender',owner.frameHandler);
+          owner.frameHandler=null;owner.frameTimer=null;
+          if(owner.publishedFrameHandler)app.off('frameupdate',owner.publishedFrameHandler);
+          owner.publishedFrameHandler=null;
+          reject(Error('one normal world render did not complete'));
+        },45000);
+        owner.allowNext=true;app.renderNextFrame=true;
+      });
+      // postrender precedes frameEnd/submit. Resolve only on the next tick's
+      // frameupdate; this continuation runs after that held tick has finished.
+      return {before,atPostrender,atNextFrameUpdate,afterTick:owner.sample()};
+    }),50000,'one scheduled normal world frame');saveReport();
+    const rendered=capture.frame.afterTick;
+    assert.equal(rendered.allowedFrames,1);assert.equal(rendered.worldFrames,prior.after.worldFrames+1);
+    assert.equal(rendered.autoRender,false);assert.equal(rendered.renderNextFrame,false);
+    assert.deepEqual(rendered.violations,[]);
+    assert.ok(Number.isFinite(capture.frame.atNextFrameUpdate.drawCallCount)&&
+      capture.frame.atNextFrameUpdate.drawCallCount>0,
+      'nonzero actual draws in the captured normal frame');
+    if(capture.claim.backend==='webgpu')assert.ok(rendered.submitVersion>prior.after.submitVersion,'captured frame submitted to native GPU');
+    const completed=await captureFence(page,'captured world frame GPU completion');capture.fences.push(completed);saveReport();
+    assertCaptureStable(rendered,completed.after,'captured frame GPU completion');
+    capture.presented=await captureCompositorFrames(page);saveReport();
+    assertCaptureStable(rendered,capture.presented,'presentation opportunity');
+    const inv=await inventory(page);capture.inventory=inv;saveReport();
+    assert.equal(inv.contextLost,false);assert.equal(inv.engineVersion,'2.24.1');assert.equal(inv.secureContext,true);
+    assert.ok(inv.backing.every(n=>n>100)&&inv.materials.meshInstances>0&&inv.cameras.length&&inv.lights.length);
+    assert.equal(inv.furniture?.failures,0,'no procedural furniture fallback');
+    assert.deepEqual(inv.native?.lost??[],[],'no unexpected native GPU device loss');
+    if(inv.receipt)assert.deepEqual(inv.receipt.gpuErrors,[],'clean native GPU validation');
+    const rect=await page.locator('#game-canvas').boundingBox();assert.ok(rect);
+    assert.deepEqual([rect.x,rect.y,rect.width,rect.height],[0,0,...inv.viewport],'full viewport canvas evidence');
+    const path=OUT+'/'+label+'.jpg',bytes=await page.screenshot({path,type:'jpeg',quality:92,timeout:45000});
+    capture.hudScreenshot={path,sha256:sha(bytes),bytes:bytes.length};
+    capture.afterHud=await captureState(page);saveReport();assertCaptureStable(rendered,capture.afterHud,'HUD screenshot');
+    capture.domMask=await bounded(page.evaluate(()=>{
+      const owner=window.__gfx09CaptureOwner,canvas=document.getElementById('game-canvas');
+      const style=document.createElement('style');owner.style=style;
+      style.textContent='body *,body *::before,body *::after{visibility:hidden!important}#game-canvas{visibility:visible!important}';
+      document.head.append(style);
+      const visibleOthers=[...document.body.querySelectorAll('*')].filter(e=>e!==canvas&&
+        getComputedStyle(e).visibility==='visible'&&getComputedStyle(e).display!=='none'&&
+        e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0).map(e=>({tag:e.tagName,id:e.id}));
+      return {kind:'temporary CSS visibility only; layout preserved',visibleOthers,
+        canvasVisibility:getComputedStyle(canvas).visibility};
+    }),10000,'canvas-only DOM mask');saveReport();
+    assert.deepEqual(capture.domMask.visibleOthers,[],'only main canvas remains visible');
+    assert.equal(capture.domMask.canvasVisibility,'visible');
+    capture.maskPresented=await captureCompositorFrames(page);saveReport();
+    assertCaptureStable(rendered,capture.maskPresented,'canvas-only compositor presentation');
+    assert.deepEqual(await page.locator('#game-canvas').boundingBox(),rect,'DOM visibility did not change canvas layout');
+    const canvasPath=OUT+'/'+label+'-canvas.jpg';
+    const canvasBytes=await page.screenshot({path:canvasPath,type:'jpeg',quality:95,timeout:45000});
+    capture.canvasScreenshot={path:canvasPath,sha256:sha(canvasBytes),bytes:canvasBytes.length,pixels:imageStats(canvasBytes)};
+    capture.afterCanvas=await captureState(page);saveReport();
+    assertCaptureStable(rendered,capture.afterCanvas,'canvas-only screenshot');
+    const pixels=capture.canvasScreenshot.pixels;
+    assert.deepEqual(pixels.image,inv.viewport,'canvas-only capture keeps the declared viewport');
+    assert.ok(pixels.pixels>1000&&pixels.spread.reduce((a,b)=>a+b)/3>pixels.thresholds.minAverageSpread,
+      'actual canvas must contain nonuniform world pixels');
+    assert.ok(pixels.nonblackFraction>=pixels.thresholds.minNonblackFraction,
+      'actual canvas needs meaningful nonblack coverage: '+JSON.stringify(pixels));
+    capture.status='passed';saveReport();
+    return {inventory:inv,progress,capture,screenshot:capture.hudScreenshot,canvasScreenshot:capture.canvasScreenshot};
+  }catch(error){primaryError=error;capture.status='failed';capture.failure=String(error?.stack??error);saveReport();throw error;}
+  finally{
+    try{
+      capture.restoration=await bounded(page.evaluate(label=>{
+        const owner=window.__gfx09CaptureOwner;
+        if(!owner||owner.label!==label)return {owned:false};
+        const app=owner.app,before=owner.sample();
+        if(owner.frameHandler)app.off('postrender',owner.frameHandler);
+        if(owner.publishedFrameHandler)app.off('frameupdate',owner.publishedFrameHandler);
+        clearTimeout(owner.frameTimer);app.off('framerender',owner.guard);owner.style?.remove();
+        app.autoRender=owner.previous.autoRender;app.renderNextFrame=owner.previous.renderNextFrame;
+        const after=owner.sample(),styleRemoved=!owner.style?.isConnected;
+        delete window.__gfx09CaptureOwner;
+        return {owned:true,before,expected:owner.previous,after,styleRemoved};
+      },label),10000,'restore exact capture ownership');saveReport();
+      if(owned){
+        assert.equal(capture.restoration.owned,true);assert.equal(capture.restoration.styleRemoved,true);
+        for(const key of ['autoRender','renderNextFrame'])
+          assert.equal(capture.restoration.after[key],capture.restoration.expected[key],'restore exact '+key);
+      }
+    }catch(error){
+      capture.status='failed';capture.restorationFailure=String(error?.stack??error);saveReport();
+      if(primaryError)throw new AggregateError([primaryError,error],'Snapshot and exact restoration failed',{cause:primaryError});
+      throw error;
+    }
+  }
 }
 function compareWorld(control,candidate){
   assert.equal(control.fixtureSha256,candidate.fixtureSha256);
@@ -305,6 +469,7 @@ function compareWorld(control,candidate){
   report.comparisons.push({scenario:control.scenario,original:control.id,candidate:candidate.id,
     sameFixture:true,sameSceneClock:true,sameWorldPolicyAndResources:true,
     screenshots:[control.world.screenshot.path,candidate.world.screenshot.path],
+    canvasScreenshots:[control.world.canvasScreenshot.path,candidate.world.canvasScreenshot.path],
     pixelEquivalenceClaim:false});saveReport();
 }
 

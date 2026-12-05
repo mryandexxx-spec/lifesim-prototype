@@ -44,6 +44,25 @@ function gpuDevice() {
   };
 }
 
+// Model the pinned AppBase tick boundary: update/input work, framerender,
+// then the ordinary render decision. Explicit render() bypasses that boundary.
+function renderApplication({device = gpuDevice(), autoRender = true, renderNextFrame = false} = {}) {
+  return {
+    ...events(), graphicsDevice: device, autoRender, renderNextFrame,
+    updates: 0, renders: 0,
+    render() { this.renders += 1; },
+    tick(update = () => {}) {
+      this.updates += 1;
+      update(this);
+      this.fire('framerender');
+      if (this.autoRender || this.renderNextFrame) {
+        this.render();
+        this.renderNextFrame = false;
+      }
+    }
+  };
+}
+
 function portraitFixture() {
   const device = gpuDevice();
   let targetDestroys = 0, colorDestroys = 0;
@@ -108,26 +127,108 @@ test('graphics loss recognizes unavailable, engine-lost and actual WebGL-lost de
 });
 
 test('portrait leases serialize one app and cannot release a later owner', () => {
-  const a = { graphicsDevice: gpuDevice() }, b = { graphicsDevice: gpuDevice() };
+  const a = renderApplication(), b = renderApplication();
   const releaseA = claimPortrait(a), releaseB = claimPortrait(b);
   assert.equal(portraitBusy(a), true);
   assert.equal(portraitBusy(b), true);
   assert.equal(claimPortrait(a), null);
+  assert.equal(a.count('framerender'), 1, 'a rejected overlapping claim adds no listener');
   releaseA();
   const nextOwner = claimPortrait(a);
   assert.equal(typeof nextOwner, 'function');
   releaseA();
   assert.equal(portraitBusy(a), true, 'an old idempotent release must not unlock a new read');
+  assert.equal(a.count('framerender'), 1, 'the later owner retains its render guard');
+  assert.deepEqual([a.autoRender, a.renderNextFrame], [false, false],
+    'an old release must not restore flags over the later owner');
   assert.equal(portraitBusy(b), true, 'different apps keep independent leases');
   nextOwner(); releaseB();
   assert.equal(portraitBusy(a), false);
   assert.equal(portraitBusy(b), false);
-  const glApp = { graphicsDevice: { isWebGPU: false } };
+  assert.equal(a.count('framerender'), 0);
+  assert.equal(b.count('framerender'), 0);
+  assert.deepEqual([a.autoRender, a.renderNextFrame], [true, false]);
+  assert.deepEqual([b.autoRender, b.renderNextFrame], [true, false]);
+});
+
+test('WebGL portrait claims do not mutate render flags or register listeners', () => {
+  const glApp = Object.freeze({
+    graphicsDevice: Object.freeze({ isWebGPU: false }),
+    autoRender: true, renderNextFrame: true,
+    on() { assert.fail('WebGL must not register a portrait render guard'); },
+    off() { assert.fail('WebGL must not remove application listeners'); }
+  });
   const glRelease = claimPortrait(glApp);
   assert.equal(typeof glRelease, 'function');
   assert.equal(portraitBusy(glApp), false);
   assert.equal(typeof claimPortrait(glApp), 'function');
   glRelease(); glRelease();
+  assert.deepEqual([glApp.autoRender, glApp.renderNextFrame], [true, true]);
+});
+
+test('WebGPU portrait holds normal frames and restores all prior render-flag combinations', async t => {
+  for (const autoRender of [false, true]) for (const renderNextFrame of [false, true]) {
+    await t.test(JSON.stringify({autoRender, renderNextFrame}), () => {
+      const app = renderApplication({autoRender, renderNextFrame});
+      const release = claimPortrait(app);
+      assert.deepEqual([app.autoRender, app.renderNextFrame], [false, false],
+        'the hold starts synchronously, before the next tick');
+      assert.equal(app.count('framerender'), 1);
+      app.tick(current => {
+        current.autoRender = true;
+        current.renderNextFrame = true;
+      });
+      assert.equal(app.updates, 1, 'ordinary update callbacks still run');
+      assert.equal(app.renders, 0, 'update/resize writers cannot admit another ordinary frame');
+      assert.deepEqual([app.autoRender, app.renderNextFrame], [false, false]);
+      app.render();
+      assert.equal(app.renders, 1, 'the one explicit owned portrait render remains available');
+      release(); release();
+      assert.equal(app.count('framerender'), 0);
+      assert.equal(portraitBusy(app), false);
+      assert.deepEqual([app.autoRender, app.renderNextFrame], [autoRender, renderNextFrame],
+        'release restores the exact state, without forcing a follow-up render');
+      app.tick(current => { current.renderNextFrame = true; });
+      assert.equal(app.renders, 2, 'normal frame requests work again after release');
+    });
+  }
+});
+
+test('WebGPU render hold survives pending reads and loss until caller-owned cleanup', async t => {
+  for (const mode of ['success', 'map AbortError', 'device loss']) await t.test(mode, async () => {
+    const f = portraitFixture(), app = renderApplication({device: f.args.device});
+    const release = claimPortrait(app);
+    const pending = observe(readWebgpuPortrait(f.args));
+    if (mode === 'device loss') f.args.device.fire('devicelost');
+    await microtasks();
+    assert.equal(pending.state.settled, false);
+    assert.equal(portraitBusy(app), true);
+    app.tick(current => { current.renderNextFrame = true; });
+    assert.equal(app.renders, 0, 'a pending map keeps normal submissions held');
+    f.assertResourcesOwnedByCaller();
+    if (mode === 'map AbortError') {
+      const failure = Object.assign(new Error('mapping interrupted'), {name: 'AbortError'});
+      f.map.reject(failure);
+      await assert.rejects(pending.result, error => error === failure);
+    } else {
+      f.map.resolve(f.args.data);
+      if (mode === 'device loss') await assert.rejects(pending.result, /device changed/i);
+      else assert.equal(await pending.result, f.args.data);
+    }
+    assert.equal(portraitBusy(app), true, 'settlement alone does not release the caller lease');
+    assert.equal(app.count('framerender'), 1);
+    assert.deepEqual([app.autoRender, app.renderNextFrame], [false, false]);
+    f.assertResourcesOwnedByCaller();
+    assertReadListenersRemoved(f.args.device);
+    // This is the staged capture's finally ordering: owned objects first,
+    // render admission last. No timeout or loss event performs this release.
+    f.args.target.destroy();
+    f.args.color.destroy();
+    release();
+    assert.equal(portraitBusy(app), false);
+    assert.equal(app.count('framerender'), 0);
+    assert.deepEqual([app.autoRender, app.renderNextFrame], [true, false]);
+  });
 });
 
 test('portrait waits for real map completion with camera disabled and target unbound', async () => {
