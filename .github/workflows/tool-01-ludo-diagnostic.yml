@@ -20,10 +20,10 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ludo-lab"
           cd "$RUNNER_TEMP/ludo-lab"
-          npm pack @ludoai/cli@0.4.4 --ignore-scripts --json > package-receipt.json
-          cat package-receipt.json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const p=JSON.parse(s)[0];if(p.version!=="0.4.4")process.exit(1);console.log(JSON.stringify({version:p.version,integrity:p.integrity,shasum:p.shasum,filename:p.filename}))})'
-          tar -xzf ludoai-cli-0.4.4.tgz
-          node -e 'const p=require("./package/package.json");if(p.version!=="0.4.4"||Object.keys(p.dependencies||{}).length)process.exit(1)'
+          npm pack @ludoai/cli@0.4.3 --ignore-scripts --json > package-receipt.json
+          cat package-receipt.json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const p=JSON.parse(s)[0];if(p.version!=="0.4.3")process.exit(1);console.log(JSON.stringify({version:p.version,integrity:p.integrity,shasum:p.shasum,filename:p.filename}))})'
+          tar -xzf ludoai-cli-0.4.3.tgz
+          node -e 'const p=require("./package/package.json");if(p.version!=="0.4.3"||Object.keys(p.dependencies||{}).length)process.exit(1)'
       - name: Offline comparison against existing validator
         run: |
           set -euo pipefail
