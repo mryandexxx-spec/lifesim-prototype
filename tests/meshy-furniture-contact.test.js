@@ -100,3 +100,21 @@ test('both imported sleep poses settle on the pillow and clear it on exit at eve
     }
   }
 });
+
+test('B2.1 copper stove A1: actual mesh working area matches unchanged native stove plane',()=>{
+  const sku='stove.copper',fit=meshyFurnitureFit(sku),mesh=triangles(sku);
+  assert.equal(meshyFurnitureSpec(sku).height,1.04,'original manifest fit retained');
+  assert.equal(fit.footprint.height,1.10);
+  assert.equal(mesh.length,2677,'same original indexed source');
+  const nativeTop=.935+.085/2;
+  for(let ix=0;ix<=8;ix++)for(let iz=0;iz<=8;iz++){
+    const x=.045+ix*.17/8,z=-.30+iz*.15/8;
+    const y=surface(mesh,x,z);
+    assert.ok(Number.isFinite(y)&&Math.abs(y-nativeTop)<.014,
+      'working patch '+x+','+z+' y='+y);
+  }
+  for(const tri of mesh)for(const v of tri){
+    assert.ok(v.x>=-.59&&v.x<=.59&&v.z>=-.44&&v.z<=.44&&v.y>=-1e-6);
+  }
+  assert.equal(surface(mesh,0,-1.08),-Infinity,'native approach remains free');
+});

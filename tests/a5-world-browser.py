@@ -355,6 +355,69 @@ async def main():
      await page.screenshot(path=str(out/('world-motion-kitchen-'+kind+'.png')))
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.special?.kind===x.kind&&r.special.applied&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'kind':kind,'pose':again['pose']},timeout=15000)
+     if kind=='cook':
+      # QA only: actual indexed stove mesh and real displayed tool/rig joints.
+      # Sample a whole native cooking cycle; do not infer contact from IK target error.
+      await page.evaluate("""async(id)=>{
+        const pc=await import('playcanvas'),app=pc.Application.getApplication();
+        const fixture=app.root.findByName('F2 purchased / '+id);
+        const model=fixture?.findByName('Meshy furniture stove.copper');
+        if(!model?.enabled)throw Error('Missing admitted copper stove');
+        const inv=new pc.Mat4().copy(fixture.getWorldTransform()).invert();
+        const local=(node,x,y,z)=>inv.transformPoint(node.getWorldTransform().transformPoint(new pc.Vec3(x,y,z)));
+        const geometry=root=>root.findComponents('render').filter(c=>c.enabled&&c.entity.enabled).flatMap(c=>c.meshInstances||[]).flatMap(mi=>{
+          const p=[],indices=[];mi.mesh.getPositions(p);mi.mesh.getIndices(indices);
+          if(!p.length||!indices.length||indices.length%3)throw Error('Missing real indexed mesh '+mi.node.name);
+          const points=[];for(let i=0;i<p.length;i+=3)points.push(local(mi.node,p[i],p[i+1],p[i+2]));
+          const triangles=[];for(let i=0;i<indices.length;i+=3)triangles.push(indices.slice(i,i+3).map(k=>points[k]));
+          return triangles;
+        });
+        const triangles=geometry(model);
+        if(triangles.length!==2677)throw Error('Unexpected stove triangle count '+triangles.length);
+        const top=(x,z)=>{let y=-Infinity;for(const [a,b,c] of triangles){
+          const dx=b.x-a.x,dz=b.z-a.z,ex=c.x-a.x,ez=c.z-a.z,det=dx*ez-ex*dz;
+          if(Math.abs(det)<1e-10)continue;
+          const u=((x-a.x)*ez-(z-a.z)*ex)/det,v=(dx*(z-a.z)-dz*(x-a.x))/det;
+          if(u>=0&&v>=0&&u+v<=1)y=Math.max(y,a.y+u*(b.y-a.y)+v*(c.y-a.y));
+        }return y;};
+        const visible=n=>{for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true;};
+        const xyz=p=>[p.x,p.y,p.z];
+        window.__CopperStoveQA=(actorId)=>{
+          const a=__A5World.snapshot().population.residentsById[actorId].actor.action;
+          if(a?.id!=='cook'||a.cookStage!=='cooking'||a.phase!=='using')return {stage:a?.cookStage??null};
+          const props=[];function scan(n){if(n.name==='CAS kitchen cook'&&visible(n))props.push(n);for(const c of n.children||[])scan(c);}scan(app.root);
+          if(props.length!==1)throw Error('Expected one visible cooking tool '+props.length);
+          const prop=props[0],faces=geometry(prop),points=[];
+          for(const [a,b,c] of faces){
+            points.push(a,b,c);
+            for(const [u,v] of [[a,b],[b,c],[c,a]])points.push(u.clone().add(v).mulScalar(.5));
+            points.push(a.clone().add(b).add(c).mulScalar(1/3));
+          }
+          const hits=points.map(p=>({p:xyz(p),surface:top(p.x,p.z)})).filter(p=>Number.isFinite(p.surface));
+          const gaps=hits.map(p=>p.p[1]-p.surface);
+          const joints=['wrist.R','lowerarm01.R','wrist.L','lowerarm01.L'].map(name=>{
+            const bone=prop.parent.findByName(name);if(!bone)throw Error('Missing live joint '+name);
+            const p=inv.transformPoint(bone.getPosition()),y=top(p.x,p.z);return {name,p:xyz(p),surface:Number.isFinite(y)?y:null};
+          });
+          return {stage:a.cookStage,elapsed:a.elapsed,toolTriangles:faces.length,projected: hits.length,
+            minGap:gaps.length?Math.min(...gaps):null,maxGap:gaps.length?Math.max(...gaps):null,joints};
+        };
+      }""",furniture_id)
+      samples=[];started=time.monotonic()
+      while time.monotonic()-started<40:
+       s=await page.evaluate("(id)=>window.__CopperStoveQA(id)",m['dancer'])
+       assert s['stage']=='cooking',s
+       if not samples or s['elapsed']>samples[-1]['elapsed']:
+        samples.append(s)
+       if len(samples)>=8 and samples[-1]['elapsed']-samples[0]['elapsed']>=3.2:break
+       await page.wait_for_timeout(80)
+      report={'sku':'stove.copper','samples':samples,'minGap':min((s['minGap'] for s in samples if s['minGap'] is not None),default=None)}
+      (out/'world-motion-stove-copper-contact.json').write_text(json.dumps(report,indent=2))
+      await page.screenshot(path=str(out/'world-motion-stove-copper-active.png'))
+      print('COPPER_STOVE_CONTACT',json.dumps({'samples':len(samples),'minGap':report['minGap']}),flush=True)
+      assert len(samples)>=8 and samples[-1]['elapsed']-samples[0]['elapsed']>=3.2,report
+      assert report['minGap'] is not None,'No actual tool projection over stove'
+      assert report['minGap']>=-.01,report
      if furniture_id:
       actual_visual=await page.evaluate("(id)=>__LifeSimFurnitureVisualQA()[id]",furniture_id)
       assert actual_visual['modelId']==visual_before['modelId'] and actual_visual['modelMeshes']>0 and not actual_visual['fallbackEnabled'],actual_visual
