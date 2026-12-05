@@ -1,0 +1,27 @@
+name: CAS wardrobe — existing source topology only
+on:
+  push:
+    branches: [diagnostic/cas-wardrobe-01-components]
+permissions:
+  contents: read
+jobs:
+  components:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact published runtime garment sources
+        run: |
+          set -euo pipefail
+          echo "CHECKED_SHA: $(git rev-parse HEAD)"
+          echo "CHECKED_TREE: $(git rev-parse HEAD^{tree})"
+          curl --fail --location --retry 2 --max-time 180 'https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip' -o "$RUNNER_TEMP/cas-runtime.zip"
+          python3 scripts/diagnostics/cas-wardrobe-components.py "$RUNNER_TEMP/cas-runtime.zip" evidence/components.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wardrobe-source-components
+          path: evidence/components.json
+          if-no-files-found: error
+          retention-days: 7
