@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {furnitureTriangles} from '../scripts/furniture-support-geometry.mjs';
 import {MESHY_ROOM_V3_ENTRIES} from '../src/meshy-room-v3-data.js';
 import {MESHY_ROOM_V3_SKUS,meshyFurnitureSpec,meshyFurnitureFit,
   meshyFurnitureDisplaySku,meshyStarterFurnitureSku,
@@ -58,8 +59,20 @@ test('V3 GLB actual mesh POSITION bounds, optimized bytes and hashes all agree',
       assert.ok(accessor.min&&accessor.max);
       for(let i=0;i<3;i++){mins[i]=Math.min(mins[i],accessor.min[i]);maxs[i]=Math.max(maxs[i],accessor.max[i]);}
     }
-    assert.deepEqual(item.bounds.min,mins,item.sku+' real min');
-    assert.deepEqual(item.bounds.max,maxs,item.sku+' real max');
+    if(item.boundsSpace==='scene'){
+      assert.equal(item.sku,'stove.copper','explicit scene-space authored hierarchy');
+      assert.deepEqual(meshyFurnitureFit(item.sku).scale,{x:1,y:1,z:1});
+      const {triangles,assetSHA256}=furnitureTriangles(item.sku);
+      assert.equal(assetSHA256,record.sha256);assert.equal(triangles.length,record.triangles);
+      for(const [i,k] of ['x','y','z'].entries()){
+        const coordinates=triangles.flat().map(p=>p[k]);
+        assert.ok(Math.abs(Math.min(...coordinates)-item.bounds.min[i])<1e-6,item.sku+' scene min '+k);
+        assert.ok(Math.abs(Math.max(...coordinates)-item.bounds.max[i])<1e-6,item.sku+' scene max '+k);
+      }
+    }else{
+      assert.deepEqual(item.bounds.min,mins,item.sku+' real min');
+      assert.deepEqual(item.bounds.max,maxs,item.sku+' real max');
+    }
     assert.ok(record.triangles<=5000,item.sku+' mobile triangle budget');
     assert.ok(record.bytes<650000,item.sku+' mobile download budget');
   }
@@ -273,4 +286,18 @@ test('B1 chair storage and restore preserve native SKU, credits and rotated reac
  let restored;for(const pose of poses.filter(p=>p.yaw!==first.yaw)){const p=restoreMarketItem(saved.world.furniture,saved.shop,id,pose,opts);if(p.ok&&reachable(saved,{...p,instanceId:id})){restored=p;break;}}
  assert.ok(restored,'native rotated chair restoration');saved.world.furniture=restored.world;saved.shop=restored.shop;saved=loadHousehold(structuredClone(saved));
  const item=saved.world.furniture.instances.find(i=>i.instanceId===id);assert.equal(item.location,'home');assert.equal(item.itemDefinitionId,sku);assert.notEqual(item.yaw,first.yaw);assert.equal(item.purchasePriceCredits,125);assert.equal(saved.shop.credits,4875);
+});
+
+test('B2.1 copper A2 keeps original source rollback and exact native candidate provenance',()=>{
+ const sku='stove.copper',spec=meshyFurnitureSpec(sku),fit=meshyFurnitureFit(sku);
+ assert.equal(spec.assetFile,'stove.copper.a2-30c26bc7.glb');
+ assert.equal(spec.authoredSpace,'instance-local');assert.equal(spec.boundsSpace,'scene');
+ assert.deepEqual(fit.scale,{x:1,y:1,z:1});assert.deepEqual(fit.offset,{x:0,y:0,z:0});assert.equal(fit.rotationY,0);
+ assert.equal(hash(readFileSync('assets/furniture/meshy-room-v3/stove.copper.glb')),'f64794046369c63f4fb03b25b6f741c4abcb4330999d3907a10c975a8ba3347c');
+ const raw=readFileSync('assets/furniture/meshy-room-v3/'+spec.assetFile),n=raw.readUInt32LE(12),g=JSON.parse(raw.toString('utf8',20,20+n));
+ assert.equal(hash(raw),'30c26bc725abb0f3aef5eb2b0ae3da0e2e47eb1370e2e1004e74302c4bed67ae');assert.equal(g.meshes.length,4);assert.ok(g.nodes.some(n=>n.name==='oven_door'));
+ assert.deepEqual(g.extensionsRequired??[],[]);
+ assert.match(readFileSync('assets/furniture/meshy-room-v3/'+spec.noticeFile,'utf8'),/CC0-1.0/);
+ assert.ok(readFileSync('index.html','utf8').includes(spec.noticeFile));
+ assert.ok(readFileSync('sw.js','utf8').includes(spec.assetFile));
 });

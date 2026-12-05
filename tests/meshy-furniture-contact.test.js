@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Mat4,Quat,Vec3} from 'playcanvas';
+import {furnitureTriangles,topAt} from '../scripts/furniture-support-geometry.mjs';
 import {MESHY_FURNITURE_SKUS,MESHY_ROOM_V2_SKUS,meshyFurnitureUrl,meshyFurnitureSpec,meshyFurnitureFit} from '../src/meshy-furniture-policy.js';
 import {FURNITURE_CATALOG,furnitureRenderOrigin} from '../src/furniture-catalog.js';
 import {SOFA_LAYOUT,SOFA_POSE} from '../src/pose-config.js';
@@ -11,6 +12,7 @@ import {PURCHASED_SEAT_PROFILES} from '../src/seat-furniture.js';
 // Decode the actual indexed triangles, including accessor and view offsets.
 // Accessor AABBs cannot distinguish a backrest or pillow from a support surface.
 function triangles(sku){
+  if(meshyFurnitureSpec(sku).boundsSpace==='scene')return furnitureTriangles(sku).triangles;
   const bytes=readFileSync(new URL('../'+meshyFurnitureUrl(sku),import.meta.url));
   const length=bytes.readUInt32LE(12);
   const gltf=JSON.parse(bytes.toString('utf8',20,20+length));
@@ -101,21 +103,20 @@ test('both imported sleep poses settle on the pillow and clear it on exit at eve
   }
 });
 
-test('B2.1 copper stove A1: actual mesh working area matches unchanged native stove plane',()=>{
-  const sku='stove.copper',fit=meshyFurnitureFit(sku),mesh=triangles(sku);
-  assert.equal(meshyFurnitureSpec(sku).height,1.09,'single authored display height');
-  assert.equal(meshyFurnitureSpec(sku).sha256,'f64794046369c63f4fb03b25b6f741c4abcb4330999d3907a10c975a8ba3347c','original source identity retained');
-  assert.equal(fit.footprint.height,1.09);
-  assert.equal(mesh.length,2677,'same original indexed source');
-  const nativeTop=.935+.085/2;
-  for(let ix=0;ix<=8;ix++)for(let iz=0;iz<=8;iz++){
-    const x=.045+ix*.17/8,z=-.30+iz*.15/8;
-    const y=surface(mesh,x,z);
-    assert.ok(Number.isFinite(y)&&Math.abs(y-nativeTop)<.014,
-      'working patch '+x+','+z+' y='+y);
+test('B2.1 copper stove A2: indexed scene geometry and supported cookware footprint',()=>{
+  const sku='stove.copper',fit=meshyFurnitureFit(sku),{triangles,assetSHA256}=furnitureTriangles(sku);
+  assert.equal(meshyFurnitureSpec(sku).height,.985);
+  assert.equal(assetSHA256,'30c26bc725abb0f3aef5eb2b0ae3da0e2e47eb1370e2e1004e74302c4bed67ae');
+  assert.equal(fit.footprint.height,.985);
+  assert.equal(triangles.length,2852);
+  const center=[.256038538104774,-.10038538609],radius=[.22,.18];
+  for(let r=0;r<=15;r++)for(let a=0;a<128;a++){
+    const t=a*2*Math.PI/128,x=center[0]+radius[0]*r/15*Math.cos(t),z=center[1]+radius[1]*r/15*Math.sin(t);
+    const y=topAt(triangles,x,z);
+    assert.ok(Number.isFinite(y)&&y>=.9827&&y<=.9851&&.985-y<=.0023,'pot support '+x+','+z+' y='+y);
   }
-  for(const tri of mesh)for(const v of tri){
+  for(const tri of triangles)for(const v of tri){
     assert.ok(v.x>=-.59&&v.x<=.59&&v.z>=-.44&&v.z<=.44&&v.y>=-1e-6);
   }
-  assert.equal(surface(mesh,0,-1.08),-Infinity,'native approach remains free');
+  assert.equal(topAt(triangles,0,-1.08),-Infinity,'native approach remains free');
 });

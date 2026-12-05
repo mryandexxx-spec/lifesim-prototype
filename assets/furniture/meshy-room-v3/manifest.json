@@ -139,22 +139,22 @@
     },
     {
       "sku": "stove.copper",
-      "glb": "stove.copper.glb",
-      "bytes": 384828,
-      "sha256": "f64794046369c63f4fb03b25b6f741c4abcb4330999d3907a10c975a8ba3347c",
-      "source_bytes": 1742208,
-      "saved_percent": 77.91,
-      "triangles": 2677,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 1599080,
-          "new_bytes": 241637,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "stove.copper.a2-30c26bc7.glb",
+      "bytes": 266080,
+      "sha256": "30c26bc725abb0f3aef5eb2b0ae3da0e2e47eb1370e2e1004e74302c4bed67ae",
+      "source_bytes": 319492,
+      "saved_percent": 16.72,
+      "triangles": 2852,
+      "texture_changes": [],
+      "status": "native-space-a2-integration-candidate",
+      "source": "tevy Electric Cooker v2 lod0",
+      "source_url": "https://tevy.dev/models/cooker",
+      "source_sha256": "02e160d2b302fbdebe82785c16115b988574222690afbfabd0ea2aab0a0a45d9",
+      "license": "CC0-1.0",
+      "replaces_sha256": "f64794046369c63f4fb03b25b6f741c4abcb4330999d3907a10c975a8ba3347c",
+      "thumbnail": "stove.copper.a2-30c26bc7.png",
+      "thumbnail_sha256": "3ecbd034ef2b50eefa9475c24bca4c82f7e21058ec8942b42778b08162f1a63b",
+      "notice": "stove.copper.a2-30c26bc7.NOTICE.txt"
     },
     {
       "sku": "prep.stone",

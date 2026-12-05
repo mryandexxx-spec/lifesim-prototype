@@ -373,7 +373,7 @@ async def main():
           return triangles;
         });
         const triangles=geometry(model);
-        if(triangles.length!==2677)throw Error('Unexpected stove triangle count '+triangles.length);
+        if(triangles.length!==2852||!model.findByName('oven_door'))throw Error('Unexpected A2 stove mesh/door '+triangles.length);
         const top=(x,z)=>{let y=-Infinity;for(const [a,b,c] of triangles){
           const dx=b.x-a.x,dz=b.z-a.z,ex=c.x-a.x,ez=c.z-a.z,det=dx*ez-ex*dz;
           if(Math.abs(det)<1e-10)continue;
@@ -395,12 +395,27 @@ async def main():
           }
           const hits=points.map(p=>({p:xyz(p),surface:top(p.x,p.z)})).filter(p=>Number.isFinite(p.surface));
           const gaps=hits.map(p=>p.p[1]-p.surface);
+          const pot=fixture.findByName('F4G cooking pot'),spoon=fixture.findByName('F4G stirring spoon');
+          if(!pot||!visible(pot)||!pot.findComponents('render').some(c=>c.enabled&&c.meshInstances.length))throw Error('A2 actual cookware missing');
+          if(spoon&&visible(spoon))throw Error('duplicate fixture spoon');
+          const center=inv.transformPoint(pot.getPosition()),scale=pot.getLocalScale();
+          if(Math.hypot(center.x-.256038538104774,center.y-1.075,center.z+.10038538609)>.0001||
+            Math.hypot(scale.x-.44,scale.y-.18,scale.z-.36)>.0001)throw Error('A2 wrong live pot transform');
+          const support=[];
+          for(let r=0;r<=5;r++)for(let i=0;i<32;i++){
+            const t=i*Math.PI/16,x=center.x+scale.x*.5*r/5*Math.cos(t),z=center.z+scale.z*.5*r/5*Math.sin(t);
+            support.push(top(x,z));
+          }
+          const bottom=center.y-scale.y*.5,minSupport=Math.min(...support);
+          if(!Number.isFinite(minSupport)||bottom-minSupport>.0023||Math.max(...support)-bottom>.0002)throw Error('A2 unsupported live pot');
+          const toolToPot=Math.min(...points.map(p=>Math.hypot(Math.max(0,Math.hypot((p.x-center.x)/(scale.x*.5),(p.z-center.z)/(scale.z*.5))-1)*Math.min(scale.x,scale.z)*.5,p.y-(center.y+scale.y*.5))));
+          const toolProjectedIntoPot=points.filter(p=>Math.hypot((p.x-center.x)/(scale.x*.5),(p.z-center.z)/(scale.z*.5))<=1).length;
           const joints=['wrist.R','lowerarm01.R','wrist.L','lowerarm01.L'].map(name=>{
             const bone=prop.parent.findByName(name);if(!bone)throw Error('Missing live joint '+name);
             const p=inv.transformPoint(bone.getPosition()),y=top(p.x,p.z);return {name,p:xyz(p),surface:Number.isFinite(y)?y:null};
           });
           return {stage:a.cookStage,elapsed:a.elapsed,toolTriangles:faces.length,projected: hits.length,
-            minGap:gaps.length?Math.min(...gaps):null,maxGap:gaps.length?Math.max(...gaps):null,joints};
+            minGap:gaps.length?Math.min(...gaps):null,maxGap:gaps.length?Math.max(...gaps):null,joints,pot:{center:xyz(center),scale:xyz(scale),minSupport,bottom,toolToPot,toolProjectedIntoPot}};
         };
       }""",furniture_id)
       samples=[];started=time.monotonic()
@@ -414,7 +429,7 @@ async def main():
       report={'sku':'stove.copper','samples':samples,'minGap':min((s['minGap'] for s in samples if s['minGap'] is not None),default=None)}
       (out/'world-motion-stove-copper-contact.json').write_text(json.dumps(report,indent=2))
       await page.screenshot(path=str(out/'world-motion-stove-copper-active.png'))
-      print('COPPER_STOVE_CONTACT',json.dumps({'samples':len(samples),'minGap':report['minGap']}),flush=True)
+      print('COPPER_STOVE_CONTACT',json.dumps({'samples':len(samples),'minGap':report['minGap'],'minToolToPot':min(s['pot']['toolToPot'] for s in samples),'potProjectedSamples':sum(s['pot']['toolProjectedIntoPot']>0 for s in samples)}),flush=True)
       assert len(samples)>=8 and samples[-1]['elapsed']-samples[0]['elapsed']>=3.2,report
       assert report['minGap'] is not None,'No actual tool projection over stove'
       assert report['minGap']>=-.01,report

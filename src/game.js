@@ -11501,11 +11501,20 @@ function boot() {
       const active=Boolean(actor)&&item.location==='home'&&!furnishMode;
       // Washing and cooking may update props, never the base representation.
       if(item.prefabId==='stove'){
+        const copperA2=item.itemDefinitionId==='stove.copper'&&meshyFurniture.hasModel(node);
         const pot=node.findByName('F4G cooking pot');
-        if(pot)pot.enabled=active;
+        if(pot){
+          if(active){
+            pot.setLocalPosition(copperA2 ? .256038538104774 : 0,1.075,copperA2 ? -.10038538609 : -.09);
+            pot.setLocalScale(copperA2 ? .44 : .51,.18,copperA2 ? .36 : .47);
+          }
+          pot.enabled=active;
+        }
         const spoon=node.findByName('F4G stirring spoon');
         if(spoon){
-          spoon.enabled=active;
+          // A2 uses the existing hand-held tool, not a second floating spoon.
+          // Preserve the procedural fallback and all other SKU behavior.
+          spoon.enabled=active&&!copperA2;
           if(active){
             spoon.setLocalPosition(.12+Math.sin(effectTime*4)*.075,
               1.26+Math.sin(effectTime*6)*.03,-.05);
@@ -11516,9 +11525,9 @@ function boot() {
           const steam=node.findByName('F4G cooking steam '+i);
           if(!steam)continue;
           steam.enabled=active;
-          if(active)steam.setLocalPosition((i-1)*.12+
+          if(active)steam.setLocalPosition((copperA2 ? .256038538104774 : 0)+(i-1)*.12+
             Math.sin(effectTime*2.0+i)*.035,
-            1.32+i*.13+Math.sin(effectTime*1.8+i)*.065,-.10);
+            1.32+i*.13+Math.sin(effectTime*1.8+i)*.065,copperA2 ? -.10038538609 : -.10);
         }
       }else if(item.prefabId==='prep'){
         // Never leave a cooked dish on the worktop: props exist only during
