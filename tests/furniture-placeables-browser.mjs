@@ -18,8 +18,8 @@ try{
   const parentId='shop-dresser-100',parent={instanceId:parentId,prefabId:'dresser',itemDefinitionId:'dresser.arch',purchasePriceCredits:340,x:8,z:0,yaw:0,location:'home'};
   root.world.furniture.instances.push(parent);
   let tx=null;
-  for(const pose of surfacePlacementCandidates(root.world.furniture,parentId,'top',0,{prefabId:d.prefabId,itemDefinitionId:d.sku})){
-   const candidate=buyMarketItem(root.world.furniture,root.shop,d.sku,pose,{readySupportInstanceIds:[parentId],ceilingY:3.4});if(candidate.ok){tx=candidate;break;}
+  findPlacement:for(const yaw of [0,90,180,270])for(const pose of surfacePlacementCandidates(root.world.furniture,parentId,'top',yaw,{prefabId:d.prefabId,itemDefinitionId:d.sku})){
+   const candidate=buyMarketItem(root.world.furniture,root.shop,d.sku,pose,{readySupportInstanceIds:[parentId],ceilingY:3.4});if(candidate.ok){tx=candidate;break findPlacement;}
   }
   assert.ok(tx,'no qualified fixture for '+d.sku);root.world.furniture=tx.world;root.shop=tx.shop;
   const childId=tx.instanceId,context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:1,serviceWorkers:'block'});
@@ -33,12 +33,14 @@ try{
    const first=await receipt();assert.equal(first.sku,d.sku);assert.equal(first.fallbackEnabled,0);
    const actualY=await page.evaluate(async id=>{const {Application}=await import('playcanvas');return Application.getApplication().root.findByName('F2 purchased / '+id).getPosition().y;},childId);
    assert.ok(Math.abs(actualY-(1.097499966621399-d.bottomY))<1e-5,d.sku+' actual elevation');
+   await page.evaluate(async id=>{__LifeSimFocusObjectQA(id,30);await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));},parentId);
+   await page.screenshot({path:`${out}/${d.sku}-contact.png`});
    const action=id=>page.locator(`[data-parcel-action="${id}"]`);
    await page.locator('#home-open').tap();await page.locator('#home-furnish').tap();
    await action('group:owned').tap();await action('select:'+parentId).tap();await action('rotate').tap();
    assert.ok(await action('apply').isEnabled(),d.sku+' '+await page.locator('#parcel-editor').innerText());await action('apply').tap();
    const rotated=await saved(),item=rotated.world.furniture.instances.find(i=>i.instanceId===childId);
-   assert.equal(item.yaw,90);assert.equal(item.itemDefinitionId,d.sku);assert.equal(item.support.parentInstanceId,parentId);
+   assert.equal(item.yaw,(root.world.furniture.instances.find(i=>i.instanceId===childId).yaw+90)%360);assert.equal(item.itemDefinitionId,d.sku);assert.equal(item.support.parentInstanceId,parentId);
    assert.equal((await receipt()).modelId,first.modelId);
    await action('group:owned').tap();await action('select:'+parentId).tap();await action('store').tap();
    assert.equal((await receipt()).modelMeshes,0);await action('undo').tap();

@@ -14,7 +14,7 @@ const parent={instanceId:'shop-dresser-100',prefabId:'dresser',itemDefinitionId:
 const world=()=>({schema:1,revision:0,instances:[{...parent}]}),opts={readySupportInstanceIds:[parent.instanceId],ceilingY:3.4};
 function buy(world,shop,sku,parentId=parent.instanceId,surfaceId='top',extraOpts={}){
  const d=FURNITURE_PLACEABLES[sku];
- for(const pose of surfacePlacementCandidates(world,parentId,surfaceId,0,{prefabId:d.prefabId,itemDefinitionId:sku})){
+ for(const yaw of [0,90,180,270])for(const pose of surfacePlacementCandidates(world,parentId,surfaceId,yaw,{prefabId:d.prefabId,itemDefinitionId:sku})){
   const tx=buyMarketItem(world,shop,sku,pose,{...opts,readySupportInstanceIds:[parentId],...extraOpts});if(tx.ok)return tx;
  }
  assert.fail('No admitted placement for '+sku);
@@ -24,7 +24,7 @@ test('B1.5 every admitted placeable retains SKU, price, identity and contact thr
   const tx=buy(world(),newFurnitureShop(),d.sku),id=tx.instanceId,local=tx.world.instances[1].support;
   for(const yaw of [0,90,180,270]){
    const turned=proposeFurnitureMove(tx.world,parent.instanceId,{x:8,z:0,yaw},opts);assert.ok(turned.ok,d.sku+': '+turned.reason);
-   assert.deepEqual(turned.world.instances[1].support,local);assert.equal(turned.world.instances[1].yaw,yaw);
+   assert.deepEqual(turned.world.instances[1].support,local);assert.equal(turned.world.instances[1].yaw,(local.yaw+yaw)%360);
   }
   const stored=storeMarketItem(tx.world,tx.shop,parent.instanceId);assert.ok(stored.ok);assert.ok(stored.world.instances.every(i=>i.location==='storage'));
   const restored=restoreMarketItem(stored.world,stored.shop,parent.instanceId,{x:8,z:0,yaw:90},opts);assert.ok(restored.ok,d.sku+': '+restored.reason);
