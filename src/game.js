@@ -55,6 +55,7 @@ import { ACTIONS, NEEDS, SAVE_KEY, AUTONOMY_WAIT_SECONDS, newGame, loadGame, cho
 import {calendarAt,formatCalendarDay,setCurrentCalendarDate,toISODate,parseCivilDate,DEFAULT_CIVIL_DATE} from './calendar-core.js';
 import {createDayNightRenderer,createWorldShadowBudget} from './day-night-render.js';
 import {createInteriorMaterialPack} from './world-material-render.js';
+import {createWorldContactShadows} from './world-contact-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
@@ -68,7 +69,7 @@ import {residentWorkPhase,residentUnavailableForHome,residentAwayAtWork,
   residentWorkStatus,arriveCareerPortal,finishCareerReturn,socialCommandBlockedByWork} from './career-work.js';
 import {workPresenceView} from './work-presence-ui.js';
 import { findPath, nearestWalkable, isWalkable } from './navigation.js';
-import {lotRaySurface,lotActorHeight,outdoorCellAt,OUTDOOR_GRID_WIDTH} from './lot-surface.js';
+import {lotRaySurface,lotActorHeight,lotSurfaceAt,outdoorCellAt,OUTDOOR_GRID_WIDTH} from './lot-surface.js';
 import {previewOutdoorPaint,commitOutdoorPreview,
   previewOutdoorFeatureEdit,commitOutdoorFeatureEdit,flowerBatchQuote} from './outdoor-proposals.js';
 import {OUTDOOR_PRODUCTS,OUTDOOR_CATALOG,outdoorFeatureRect} from './outdoor-catalog.js';
@@ -6578,6 +6579,28 @@ function boot() {
   syncOutdoorLights(currentOutdoorDaylight);
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
   const view={...CAMERA_INITIAL};
+  // GFX-04: bounded floor contacts; legacy query or real shadow map disables them.
+  const contactMode=new URLSearchParams(location.search).get('contact');
+  const contactShadows=createWorldContactShadows({pc,app,enabled:contactMode!=='legacy'&&enhancedWorldLighting&&!experimentalWorldShadows,
+    surfaceAt:(x,z)=>lotSurfaceAt(game.world,x,z)});
+  if(contactMode==='qa')window.__LifeSimContactShadows=contactShadows.status;
+  if(contactShadows.status().enabled){
+    app.on('prerender',()=>{
+      if(studioSuspended||document.hidden||buildMode||furnishMode||outdoorMode||view.distance>30){
+        contactShadows.update([],true);return;
+      }
+      const rows=residentIdsForSimulation(game).map(id=>{
+        const actor=getActor(game,id),legacy=id==='alex'||id==='mira';
+        const node=legacy?(id==='alex'?avatar:miraAvatar):casFigures.get(id);
+        const care=legacy?(sofaStates[id]?.progress>0||bedStates[id]?.progress>0||
+          showerStates[id]?.active||toiletStates[id]?.active):casCareFrames.has(id);
+        return {id,visible:!!actor&&!!node?.enabled&&!residentAwayAtWork(game,id),
+          blocked:!!care||!!physicalPairFrame(game,id)||!!addressedTvVisualAction(id)||sleepZzzVisible(actor),
+          action:actor?.action?.id??null,position:node?.getPosition()};
+      });
+      contactShadows.update(rows);
+    });
+  }
   const cameraTarget=new pc.Vec3(view.centerX,view.centerY,view.centerZ);
   function cameraUpdate(){
     const y=view.yaw*Math.PI/180,p=view.pitch*Math.PI/180;
