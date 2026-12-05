@@ -174,6 +174,7 @@ import {visibleActionPhase,queuedActionStatus,blockedActionMessage,
   interruptionQuestion,verifiedLastEvent} from './qsk-08-touch-ux.js';
 import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from './ux01-plan-ui.js';
 import {createLegacyLocalOwnerTopology,createLiveOwnerReader} from './city/live-owner-read.js';
+import {qualifyNativePopulationIntent} from './city/owner-read.js';
 import {localNativeLot,captureNativeLotEdit,matchesNativeLotEdit} from './city/native-lot.js';
 import {captureLocalCommandOwner,qualifyLocalInteraction,localSpecialStopKind,commitV1LocalSpecialStop,applyLocalAutonomy} from './city/command-owner.js';
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
@@ -3346,7 +3347,7 @@ function updateResidentPicker(){
  renderCasDetails(true);
 }
 function chooseHudResident(id,{focus=true}={}){
- if(!residentIdsForSimulation(game).includes(id)||dialogueNeedsDecision(game))return false;
+ if(!residentIdsForSimulation(game).includes(id)||!currentNativeLot()||dialogueNeedsDecision(game))return false;
  careerPhone.close({focus:false});setHomeOpen(false);setViewOpen(false);
  if(independentRuntime()||HOUSEHOLD_IDS.includes(id))selectResident(game,id);
  hudResidentId=id;casDetailsOpenId=null;queueVisible=false;
@@ -6605,6 +6606,8 @@ function boot() {
   const performIndependentResidence=command=>{
     if(!mobR4QA||!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)
       return {ok:false,reason:'storage-or-modal-locked'};
+    const admission=qualifyNativePopulationIntent(game,legacyOwnerTopology,command);
+    if(!admission.ok)return admission;
     const result=independentStorageSession.residence(command);
     if(!result.ok){verifyIndependentStorage();return result;}
     retireOwnerReadForReload();window.location.reload();return {ok:true,id:result.id};
@@ -6743,6 +6746,8 @@ function boot() {
       },
       onAdmit:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        const admission=qualifyNativePopulationIntent(game,legacyOwnerTopology,{type:'admit',id});
+        if(!admission.ok)return admission;
         if(mobR4QA){const result=independentStorageSession.profile({type:'admit',id});if(result.ok){retireOwnerReadForReload();window.location.reload();}else verifyIndependentStorage();return result;}
         const proposal=proposeResidentAdmission(game,id);
         const result=commitResidentAdmission(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
