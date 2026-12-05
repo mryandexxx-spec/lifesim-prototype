@@ -117,7 +117,7 @@ test('C3b Safari interface and Pages bundle require confirmed atomic transaction
   assert.match(html,/id="fridge-buy-button"/);
   assert.match(html,/lot-c3b-20261120/);
   assert.match(game,/window\.confirm\(/);
-  assert.match(game,/proposeKitchenRestock\(game,itemId,game.selectedSim\)/);
+  assert.match(game,/proposeKitchenRestock\(game,itemId,activeHudResident\(\)\)/);
   assert.match(game,/if\(!save\(true\)\)/);
   assert.match(pages,/cp src\/kitchen\.js src\/kitchen-market\.js/);
   assert.match(css,/#fridge-staple-select\{min-height:46px;\}/);

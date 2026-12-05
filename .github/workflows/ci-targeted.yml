@@ -1862,7 +1862,7 @@ jobs:
   mobile-webgl-smoke:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
-    timeout-minutes: 7
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -1910,6 +1910,17 @@ jobs:
           git cat-file -e "$CI_BASE_SHA^{commit}"
           if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-support-surfaces.js scripts/stage-coffee-table-s2.py tests/furniture-surfaces-browser.mjs; then
             BROWSER_ENGINE=webkit timeout 180s node tests/furniture-surfaces-browser.mjs
+          fi
+      - name: Qualify changed attachment graph and every admitted SKU in native WebKit
+        if: github.event_name == 'pull_request'
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$CI_BASE_SHA^{commit}"
+          if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-attachments.js src/furniture-placeables.js src/furniture-support-picking.js src/furniture-support-surfaces.js src/furniture-shop.js src/furniture-editor.js src/furniture-layout.js src/meshy-furniture-visual.js tests/furniture-attachments-browser.mjs tests/furniture-placeables-browser.mjs; then
+            BROWSER_ENGINE=webkit timeout 300s node tests/furniture-attachments-browser.mjs
+            timeout 900s node tests/furniture-placeables-browser.mjs
           fi
       - name: Preserve short smoke evidence
         if: always()

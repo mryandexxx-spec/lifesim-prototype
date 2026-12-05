@@ -53,7 +53,7 @@ export const FURNITURE_SUPPORT_SURFACES=Object.freeze({
   id:'top',version:SUPPORT_SURFACE_VERSION,sku:'dresser.arch',prefabId:'dresser',
   assetPath:'assets/furniture/of-r2/dresser.arch.glb',assetSHA256:'27414c4f07224a9205db4bf94c723babda65f8cb205330e2c5e593b6bec80c2b',
   planeY:1.097499966621399,supportTolerance:.001,region:rect(-.78,.78,-.38,.38),edgeInset:.025,maxHeight:3.4,
-  reserved:Object.freeze([zone('front-access',-.94,.94,-.55,-.42)])
+  reserved:Object.freeze([Object.freeze({...zone('front-access',-.94,.94,-.55,-.42),height:.30})])
  })])
 });
 const EMPTY=Object.freeze([]),CARDINAL=Object.freeze([0,90,180,270]),EPS=1e-9;

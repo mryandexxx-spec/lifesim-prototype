@@ -88,8 +88,13 @@ export function createFurnitureSupportModel({surfacesFor=supportSurfacesFor,plac
    const candidate=contact(row,d),others=rows.filter(i=>i.instanceId!==row.instanceId&&i.support?.parentInstanceId===parent.instanceId&&i.support.surfaceId===region.id).map(i=>contact(i,placeable(i)));
    const fit=queryLocalSupport(region,candidate.localPose,candidate.footprint,others,parent.instanceId);
    if(!fit.ok){invalid.add(row.instanceId);continue;}
-   const parentPose=poses.get(parent.instanceId);
-   const protection=region.reserved.map(z=>boxAt(parentPose,{min:[z.rect[0],region.planeY,z.rect[2]],max:[z.rect[1],region.planeY+(z.height??100),z.rect[3]]}));
+   // Every ancestor keeps its authored interaction envelope, including when a
+   // descendant overhangs its immediate supporting object.
+   const protection=[];
+   for(let current=row;current.support;current=byId.get(current.support.parentInstanceId)){
+    const owner=byId.get(current.support.parentInstanceId),s=surface(owner,current.support.surfaceId),p=poses.get(owner.instanceId);
+    protection.push(...s.reserved.map(z=>boxAt(p,{min:[z.rect[0],s.planeY,z.rect[2]],max:[z.rect[1],s.planeY+(z.height??100),z.rect[3]]})));
+   }
    if(volumes.get(row.instanceId).some(a=>protection.some(b=>intersects(a,b))))invalid.add(row.instanceId);
    const ancestors=supportAncestors({instances:rows},row.instanceId),descendants=supportDescendants({instances:rows},row.instanceId);
    for(const peer of rows){
@@ -143,6 +148,19 @@ export function recoverFurnitureSupports(instances){
  return result.ok?result.world.instances:instances.map(i=>{const r={...i};if(r.support!==undefined){delete r.support;r.location='storage';}return r;});
 }
 export function furnitureSupportPoses(world){return furnitureSupportModel.resolve(world);}
+export function validateSupportHeight(world,ceilingY=2.9){
+ const state=furnitureSupportModel.resolve(world);if(!state.ok)return state;
+ if(!finite(ceilingY)||ceilingY<=0)return reject('support-ceiling');
+ const invalid=state.world.instances.filter(i=>i.location==='home'&&i.support&&state.volumes.get(i.instanceId).some(b=>b.min[1]<-EPS||b.max[1]>ceilingY-EPS));
+ return invalid.length?reject('support-ceiling',invalid.map(i=>i.instanceId)):{ok:true};
+}
+export function recoverSupportHeight(instances,ceilingY=2.9){
+ if(!instances.some(i=>i.support!==undefined))return instances;
+ const valid=validateSupportHeight({instances},ceilingY);if(valid.ok)return instances;
+ if(valid.reason!=='support-ceiling'||!Array.isArray(valid.detail))return recoverFurnitureSupports(instances);
+ let world={instances};for(const id of valid.detail)world={instances:storeSupportComposition(world,id)};
+ return recoverFurnitureSupports(world.instances);
+}
 export function placeableObstacle(item){
  const d=item.support&&placeableFor(item);if(!d)return null;
  return {minX:Math.min(...d.sections.map(b=>b.min[0])),maxX:Math.max(...d.sections.map(b=>b.max[0])),

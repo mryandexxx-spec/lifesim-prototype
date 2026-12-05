@@ -151,7 +151,7 @@ test('H5c: real Safari UI uses catalog and safe deterministic 3D renderer',()=>{
     source=file('../src/painting.js'),workflow=file('../.github/workflows/pages.yml');
   assert.match(game,/for\(const contentId of PAINT_CONTENT_IDS\)/);
   assert.match(game,/option.disabled=!allowed/);
-  assert.match(game,/canPaintContent\(selectedActor\(\).skills,HOBBY_SKILLS/);
+  assert.match(game,/canPaintContent\(\s*contextActor\(\).skills,HOBBY_SKILLS/);
   assert.match(game,/paintingSeedFromSession\(painter.activitySession.sessionId\)/);
   assert.match(game,/createPaintSurface\(pc,app.graphicsDevice,surface\)\(work.contentId,work.seed,6\)/);
   assert.match(source,/renderVersion===1/);

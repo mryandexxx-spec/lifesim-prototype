@@ -24,9 +24,9 @@ class Asset{
  ready(fn){this.ok=fn;}once(event,fn){this.error=fn;}
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(sku='legacy.tv'){
+function fixture(sku='legacy.tv',options={}){
  const pending=[],errors=[],pc={Asset,Entity},app={assets:{add(){},load(a){pending.push(a);}}};
- const visual=createMeshyFurnitureVisual({pc,app,onError:(...v)=>errors.push(v)});
+ const visual=createMeshyFurnitureVisual({pc,app,onError:(...v)=>errors.push(v),...options});
  const root=new Entity('world'),node=new Entity('instance');root.addChild(node);
  const base=new Entity('authored shell').addRender(),hidden=new Entity('disabled render').addRender(false),overlay=new Entity('arbitrary overlay display name').addRender();
  const effectGroup=markFurnitureOverlay(new Entity('arbitrary parent'));effectGroup.addChild(overlay);overlay.enabled=false;
@@ -69,6 +69,14 @@ test('failed or empty load retains authored geometry, never activates hidden ren
 test('destroyed shop preview cannot admit a late asset or affect another instance',async()=>{
  const f=fixture();f.visual.attach(f.node,f.sku);f.node.destroy();const imported=ready(f);await settle();
  assert.equal(f.visual.presentationStatus(f.node),null);assert.equal(imported.parent,null);assert.equal(f.errors.length,0);
+});
+test('B1.5 load admission wakes a waiting composition once; destroyed owners stay retired',async()=>{
+ const admitted=[];const f=fixture('legacy.tv',{onReady:node=>admitted.push(node)});
+ f.node.enabled=false;f.visual.attach(f.node,f.sku);ready(f);await settle();
+ assert.deepEqual(admitted,[f.node]);assert.equal(f.visual.hasModel(f.node),true);
+ const late=fixture('legacy.tv',{onReady:node=>admitted.push(node)});
+ late.visual.attach(late.node,late.sku);late.node.destroy();ready(late);await settle();
+ assert.deepEqual(admitted,[f.node]);
 });
 test('overlay roles are explicit, not inferred from arbitrary names',()=>{
  assert.throws(()=>markFurnitureOverlay(new Entity('x'),'replace-model'),/Unknown furniture overlay role/);
