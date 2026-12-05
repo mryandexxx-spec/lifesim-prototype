@@ -19,9 +19,10 @@ jobs:
           echo "CHECKED_TREE: $(git rev-parse HEAD^{tree})"
           curl --fail --location --retry 2 --max-time 180 'https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-runtime-v2/lifesim-cas-runtime-v2.zip' -o "$RUNNER_TEMP/cas-runtime.zip"
           python3 scripts/diagnostics/cas-wardrobe-components.py "$RUNNER_TEMP/cas-runtime.zip" evidence/components.json
+          python3 scripts/diagnostics/cas-wardrobe-parts.py "$RUNNER_TEMP/cas-runtime.zip" evidence/components.json evidence/parts
       - uses: actions/upload-artifact@v4
         with:
           name: wardrobe-source-components
-          path: evidence/components.json
+          path: evidence/
           if-no-files-found: error
           retention-days: 7
