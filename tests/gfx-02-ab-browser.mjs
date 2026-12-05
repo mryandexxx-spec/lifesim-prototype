@@ -233,20 +233,13 @@ try{
     indoor.coldBootMs=cold.ms;
     const sun=indoor.inventory.lights.find(l=>l.name==='Sun');
     assert.ok(sun&&(phase==='day'?sun.intensity>.5:sun.intensity<.05),JSON.stringify(sun));
-    assert.equal(sun.castShadows,mode==='qa'&&phase==='day','actual Sun shadow policy');
-    assert.ok(indoor.inventory.lights.filter(l=>l.castShadows).length<=(mode==='qa'&&phase==='day'?1:0),'only one world shadow caster light');
-    if(mode==='qa'&&phase==='day'){
-      assert.equal(sun.shadowResolution,1024);assert.equal(sun.numCascades,1);assert.equal(sun.shadowDistance,32);
-      assert.ok(indoor.inventory.materialInventory.shadowCasters>0,'actual shadow-casting mesh instances');
+    assert.equal(sun.castShadows,false,'default mobile profile must not allocate world shadow maps');
+    assert.equal(indoor.inventory.lights.filter(l=>l.castShadows).length,0);
+    if(mode==='qa'){
       const lighting=await page.evaluate(()=>__LifeSimWorldLighting());
-      assert.ok(lighting.shadowEnabled);
-      assert.equal(lighting.budget?.limit,24,'mobile world caster budget');
-      assert.ok(lighting.budget.selected>0&&lighting.budget.selected<=24,JSON.stringify(lighting));
+      assert.equal(lighting.profile,'enhanced');assert.equal(lighting.shadowAvailable,false);
+      assert.equal(lighting.shadowEnabled,false);assert.equal(lighting.budget,null);
       indoor.lighting=lighting;
-      assert.ok(indoor.inventory.materialInventory.shadowCasters<=24,'active caster mesh count is bounded');
-      const old=report.measurements.find(r=>r.label==='legacy-day-home');
-      const extra=indoor.windows[0].appStats.drawCallCount.p50-old.windows[0].appStats.drawCallCount.p50;
-      assert.ok(extra<=28,'shadow submission overhead exceeds 24-mesh budget + small tolerance: '+extra);
     }
     const compare=report.measurements.find(r=>r.label==='legacy-'+phase+'-home');
     if(mode==='qa'){
@@ -254,6 +247,7 @@ try{
       assert.equal(indoor.fixtureSha256,compare.fixtureSha256);
       assert.deepEqual(indoor.inventory.cameras,compare.inventory.cameras,'same home camera');
       assert.deepEqual(indoor.inventory.backing,compare.inventory.backing);
+      assert.equal(indoor.windows[0].appStats.drawCallCount.p50,compare.windows[0].appStats.drawCallCount.p50,'default lighting adds no shadow draw calls');
       assert.ok(indoor.inventory.ambient.slice(0,3).every((v,i)=>phase==='day'?v<compare.inventory.ambient[i]:v>compare.inventory.ambient[i]));
     }
     if(phase==='day'){
@@ -266,7 +260,7 @@ try{
         const before=report.measurements.find(r=>r.label==='legacy-day-lot');
         assert.equal(exterior.fixtureSha256,before.fixtureSha256);assert.deepEqual(exterior.inventory.cameras,before.inventory.cameras);
         await tap('view-toggle');await tap('menu-reset-camera-btn');
-        await page.waitForFunction(()=>__LifeSimWorldLighting().shadowEnabled===true,{},{timeout:20000});
+        assert.equal(await page.evaluate(()=>__LifeSimWorldLighting().shadowEnabled),false);
       }
     }
     assert.deepEqual(errors,[],'uncaught errors');assert.deepEqual(http,[],'failed HTTP responses');assert.deepEqual(warnings,[],'model fallback warnings');
