@@ -137,7 +137,7 @@ test('W1-A.2 mobile HUD and Pages include the render bridge, no costly new scene
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const css=readFileSync(new URL('../styles.css',import.meta.url),'utf8');
   const pages=readFileSync(new URL('../.github/workflows/pages.yml',import.meta.url),'utf8');
-  assert.match(game,/createDayNightRenderer\(\{scene:app\.scene,sun,fill,camera,Color:pc\.Color,\s*profile:enhancedWorldLighting\?'enhanced':'legacy',shadowType:pc\.SHADOW_PCF5_32F\}\)/);
+  assert.match(game,/createDayNightRenderer\(\{scene:app\.scene,sun,fill,camera,Color:pc\.Color,\s*profile:enhancedWorldLighting\?'enhanced':'legacy',shadowType:experimentalWorldShadows\?pc\.SHADOW_PCF5_32F:null\}\)/);
   assert.match(game,/dayNightRenderer\.update\(game\.calendar,game\.minutes\)/);
   assert.match(game,/\$\('light-phase-label'\)\.textContent=daylight\.phaseLabel/);
   assert.match(html,/id="light-phase-label"/);
