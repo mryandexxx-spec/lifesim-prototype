@@ -24,10 +24,10 @@ export const CATALOG=freeze([
  candidate('stubble','reference_stubble',['male'],['brown','black','blond','copper','grey'],['viking','pigment-male'],{reason:'exact precomposited texture with selected skin; combined visual gate pending'}),
  candidate('headwear','cloche',['male','female'],['original','blue','red'],['hat-short','hat-afro','hat-pony','hat-runtime-webkit'],{reason:'red exercised during playback; visual A/B color evidence blue only; exact pair gate'}),
  hold('headwear','newsboy','rights conflict'),
- hold('footwear','mary_jane','contact/layer gates open'),hold('footwear','boots','contact/trouser gates open'),hold('footwear','ballet','contact gates open'),hold('footwear','heels','heel stance gate open'),hold('socks','ankle','independent sock gate open')
+ candidate('footwear','mary_jane',['female'],['original'],['footwear-v1']),candidate('footwear','ballet',['female'],['original'],['footwear-v1']),candidate('footwear','sneakers',['male'],['original'],['footwear-v1']),hold('footwear','boots','trouser intersection'),hold('footwear','heels','heel stance gate open'),hold('socks','ankle','independent sock gate open')
 ]);
 const lookup=(slot,model)=>CATALOG.find(x=>x.slot===slot&&x.model===model);
-const noneAllowed=new Set(['beard','moustache','stubble','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
+const noneAllowed=new Set(['footwear','beard','moustache','stubble','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
 export const FACE_DEFAULT=Object.freeze([.5,0,0]);
 export const FACE_RANGES=Object.freeze([Object.freeze([-1,1]),Object.freeze([-.5,.6]),Object.freeze([0,1])]);
 export function validFaceAxes(a){return Array.isArray(a)&&a.length===3&&Object.keys(a).length===3&&a.every((v,i)=>Number.isFinite(v)&&v>=FACE_RANGES[i][0]&&v<=FACE_RANGES[i][1]);}
