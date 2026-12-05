@@ -219,7 +219,8 @@ test('FOOD-R1: exact Safari/PlayCanvas UI and Pages dependency contracts',()=>{
   for(const path of ['src/ready-food.js','src/ready-meal-catalog.js']){
     assert.ok(pages.includes('node --check '+path),path+' syntax gate');
     assert.ok(pages.includes(path),path+' in static deploy');
-    assert.ok(html.includes('"./'+path+'":"./'+path+'?v=food-r1"'),path+' versioned');
+    const version=path==='src/ready-food.js'?'food-r1-world-b3-r1':'food-r1';
+    assert.ok(html.includes('"./'+path+'":"./'+path+'?v='+version+'"'),path+' versioned');
   }
   assert.equal(SAVE_KEY,'lifesim.room01.v1');
 });
