@@ -2520,3 +2520,97 @@ jobs:
           name: cas-c4-female-source-evidence
           path: artifacts/cas-02-1-f2-c4/source-audit.json
           if-no-files-found: warn
+
+  gfx-03-ab:
+    # Temporary candidate A/B job. Normal targeted checks remain mandatory.
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/gfx-03-materials' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 20
+    env:
+      GFX_BASELINE: e4a8af577246e785213222b090c41135635f3c9a
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify isolation and qualify measurement math
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git merge-base --is-ancestor "$GFX_BASELINE" HEAD
+          diff -u <(printf '%s\n' .github/workflows/ci-targeted.yml .github/workflows/pages.yml scripts/gfx-01-verify-pages.py src/game.js src/world-material-render.js tests/gfx-01-metrics.mjs tests/gfx-03-ab-browser.mjs tests/gfx-03-materials.test.js | sort) <(git diff --name-only "$GFX_BASELINE" HEAD | sort)
+          node scripts/ci-guard.mjs
+          node --check tests/gfx-03-ab-browser.mjs
+          node --test tests/gfx-03-materials.test.js
+      - name: Retrieve exact previously deployed Pages package
+        id: site_download
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 47532916379
+          github-token: ${{ github.token }}
+          path: gfx-download/site
+      - name: Retrieve exact release file passport
+        id: passport_download
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-cd-release-site-passport
+          run-id: 47532916379
+          github-token: ${{ github.token }}
+          path: gfx-download/passport
+      - name: Verify every file of archived Pages package
+        run: |
+          set -euo pipefail
+          cp gfx-download/passport/site-passport.json gfx-site-passport.json
+          python3 scripts/gfx-01-verify-pages.py "$GFX_BASELINE" gfx-download/site/artifact.tar gfx-site-passport.json site
+          python3 scripts/cas-pages-layout.py --verify site
+          # Overlay only the changed, verified-as-original source paths.
+          for f in src/game.js; do
+            git show "$GFX_BASELINE:$f" | cmp - "site/$f"
+            cp "$f" "site/$f"
+            cmp "$f" "site/$f"
+          done
+          test ! -e site/src/world-material-render.js
+          cp src/world-material-render.js site/src/
+          cmp src/world-material-render.js site/src/world-material-render.js
+          python3 scripts/cas-pages-layout.py --verify site
+          echo GFX03_CANDIDATE_OVERLAY_VERIFIED
+      - name: Compare legacy and candidate materials on exact asset inventory
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p artifacts/gfx-03
+          cp gfx-site-passport.json artifacts/gfx-03/
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/gfx-03/http.log 2>&1 &
+          sleep 2
+          node tests/gfx-03-ab-browser.mjs webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gfx-03-ab-evidence
+          path: artifacts/gfx-03/
+          retention-days: 7
+          if-no-files-found: warn
