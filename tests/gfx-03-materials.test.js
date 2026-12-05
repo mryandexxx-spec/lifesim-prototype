@@ -52,6 +52,6 @@ test('src/game.js wires world pack at boot and Pages packages exact new module',
  assert.match(game,/import \{createInteriorMaterialPack\} from '\.\/world-material-render\.js';/);
  assert.match(game,/enabled:materialMode!=='legacy'/);
  assert.match(game,/box\('floor',4\.625,-0\.032,0,19\.25,\.12,8\.65,interiorMaterials\.enabled\?starterFloorMaterial:M\.floor\)/);
- assert.match(game,/box\('F5 floor surface'[^\n]*M\.floor\)/);
+ assert.match(game,/buildBox\('F5 floor surface'[^\n]*M\.floor\)/);
  assert.match(pages,/cp src\/world-material-render\.js site\/src\//);
 });
