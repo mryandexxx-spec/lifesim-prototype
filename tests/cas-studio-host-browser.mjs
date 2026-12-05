@@ -91,7 +91,12 @@ try{
      const sample=()=>{const q=__CASStudioQA.state().preview;return {frame:q.lastRender?.frame??0,trace:__CASStudioQA.trace(),joints:__CASStudioQA.joints()}};
      const first=sample(),samples=[first];let previous=first.frame;
      const deadline=performance.now()+20000;
-     while(samples.length<7&&performance.now()<deadline){
+     // Frame count alone can stop at exactly six 60-Hz intervals (0.1s).
+     // Keep sampling real frames until BOTH original minimums are met.
+     // The existing assertion and deadline remain unchanged.
+     const enough=()=>samples.length>=7&&samples.every(n=>Number.isFinite(n.trace?.time))&&
+      Math.max(...samples.map(n=>n.trace.time))-Math.min(...samples.map(n=>n.trace.time))>.1;
+     while(!enough()&&performance.now()<deadline){
       await new Promise(resolve=>requestAnimationFrame(resolve));
       const next=sample();if(next.frame>previous){samples.push(next);previous=next.frame}
      }
