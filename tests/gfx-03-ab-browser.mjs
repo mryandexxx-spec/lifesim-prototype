@@ -240,7 +240,7 @@ try{
       assert.ok(materialStatus?.enabled,JSON.stringify(materialStatus));
       assert.equal(materialStatus.textureCount,2);assert.equal(materialStatus.textureBytes,174760);
       indoor.materialStatus=materialStatus;
-      const actual=await page.evaluate(()=>{const app=window.pc.Application.getApplication();const floor=app.root.findByName('floor');
+      const actual=await page.evaluate(async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();const floor=app.root.findByName('floor');
         return {name:floor?.render?.meshInstances?.[0]?.material?.diffuseMap?.name,gloss:floor?.render?.meshInstances?.[0]?.material?.gloss};});
       assert.equal(actual.name,'LifeSim GFX03 wood');assert.ok(Math.abs(actual.gloss-.30)<.001);
     }
