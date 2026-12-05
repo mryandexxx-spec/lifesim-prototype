@@ -1,0 +1,70 @@
+/** GFX-09 staged-only renderer compatibility. No simulation or storage owner. */
+const portraitFlights=new WeakSet();
+export function graphicsLost(device){
+ return !device||device.contextLost===true||device.gl?.isContextLost?.()===true;
+}
+export function portraitBusy(app){return portraitFlights.has(app);}
+export function claimPortrait(app){
+ if(!app?.graphicsDevice?.isWebGPU)return ()=>{};
+ if(portraitFlights.has(app))return null;
+ portraitFlights.add(app);let released=false;
+ return ()=>{if(!released){released=true;portraitFlights.delete(app);}};
+}
+/** Keep the submitted target alive until mapAsync really settles. No timeout race. */
+export async function readWebgpuPortrait({device,color,target,camera,data,size}){
+ if(!device?.isWebGPU||graphicsLost(device)||!device.wgpu||typeof color?.read!=='function')
+  throw new Error('WebGPU portrait device unavailable');
+ const native=device.wgpu,previous=device.getRenderTarget();let lost=false;
+ const onLost=()=>{lost=true;};
+ device.on('devicelost',onLost);device.on('devicerestorefailed',onLost);
+ try{
+  camera.enabled=false;
+  device.setRenderTarget(previous===target?null:previous);
+  await color.read(0,0,size,size,{data,immediate:true});
+  if(lost||graphicsLost(device)||device.wgpu!==native)throw new Error('WebGPU portrait device changed during readback');
+  return data;
+ }finally{
+  device.off('devicelost',onLost);device.off('devicerestorefailed',onLost);
+ }
+}
+/** Real engine events for WebGPU; preserve the current DOM WebGL path. */
+export function watchGraphicsContext({device,canvas,onLost,onRestored=()=>{}}){
+ let lost=false,disposed=false;
+ const lose=event=>{event?.preventDefault?.();if(!disposed&&!lost){lost=true;onLost();}};
+ const restore=()=>{if(!disposed&&lost){lost=false;onRestored();}};
+ if(device?.isWebGPU){
+  device.on('devicelost',lose);device.on('devicerestorefailed',lose);device.on('devicerestored',restore);
+  return ()=>{if(disposed)return;disposed=true;device.off('devicelost',lose);device.off('devicerestorefailed',lose);device.off('devicerestored',restore);};
+ }
+ canvas.addEventListener('webglcontextlost',lose);canvas.addEventListener('webglcontextrestored',restore);
+ return ()=>{if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lose);canvas.removeEventListener('webglcontextrestored',restore);};
+}
+/** The factory can legitimately return WebGL2; never label that as WebGPU. */
+export async function prepareLabApplication({pc,canvas,requested='webgl2'}){
+ if(pc?.version!=='2.24.1'||typeof pc.createGraphicsDevice!=='function'||typeof pc.Application!=='function'||!canvas||
+  !['webgpu','webgl2'].includes(requested))throw new Error('Unsupported GFX-09 lab contract');
+ const apiAvailable=!!canvas.ownerDocument?.defaultView?.navigator?.gpu;
+ const device=await pc.createGraphicsDevice(canvas,{deviceTypes:[requested],alpha:false,antialias:true,preserveDrawingBuffer:false});
+ if(!device||!['webgpu','webgl2'].includes(device.deviceType)||
+  (device.deviceType==='webgpu')!==(device.isWebGPU===true)||
+  (requested==='webgl2'&&device.deviceType!=='webgl2')){
+  device?.destroy?.();throw new Error('Unexpected graphics backend');
+ }
+ let consumed=false,disposed=false;
+ const receipt=()=>({requested,actual:device.deviceType,isWebGPU:device.isWebGPU===true,
+  fallback:requested==='webgpu'&&device.deviceType!=='webgpu',
+  fallbackReason:requested==='webgpu'&&device.deviceType!=='webgpu'?(apiAvailable?'engine-fallback':'api-unavailable'):null,
+  consumed,disposed,contextLost:graphicsLost(device)});
+ class Application extends pc.Application{
+  constructor(target,options={}){
+   if(target!==canvas){super(target,options);return;}
+   if(consumed||disposed)throw new Error('Prepared world device already consumed or disposed');
+   consumed=true;
+   try{super(target,{...options,graphicsDevice:device});}
+   catch(error){disposed=true;device.destroy();throw error;}
+  }
+ }
+ return Object.freeze({Application,device,receipt,disposeUnclaimed(){
+  if(!consumed&&!disposed){disposed=true;device.destroy();}
+ }});
+}

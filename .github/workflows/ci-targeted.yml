@@ -2525,3 +2525,93 @@ jobs:
           name: cas-c4-female-source-evidence
           path: artifacts/cas-02-1-f2-c4/source-audit.json
           if-no-files-found: warn
+
+  gfx-09-webgpu:
+    # CI-only renderer experiment; the ordinary targeted checks remain mandatory.
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'experiment/gfx-09-webgpu' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 25
+    env:
+      GFX_BASELINE: 6a2717f97c30db84f315bd08e2bbad79e7d13199
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify isolation and graphics lifecycle contracts
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git merge-base --is-ancestor "$GFX_BASELINE" HEAD
+          diff -u <(printf '%s\n' .github/workflows/ci-targeted.yml experiments/gfx-09/adapter.mjs experiments/gfx-09/runtime.mjs scripts/gfx-01-verify-pages.py scripts/gfx-09-stage.py tests/gfx-09-browser.mjs tests/gfx-09-fixture.mjs tests/gfx-09-runtime.test.mjs | sort) <(git diff --name-only "$GFX_BASELINE" HEAD | sort)
+          node scripts/ci-guard.mjs
+          node --check experiments/gfx-09/runtime.mjs
+          node --check experiments/gfx-09/adapter.mjs
+          node --check tests/gfx-09-browser.mjs
+          node --check tests/gfx-09-fixture.mjs
+          node --test tests/gfx-09-runtime.test.mjs
+      - name: Retrieve exact previously deployed Pages package
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 47577400819
+          github-token: ${{ github.token }}
+          path: gfx-download/site
+      - name: Retrieve exact release file passport
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-cd-release-site-passport
+          run-id: 47577400819
+          github-token: ${{ github.token }}
+          path: gfx-download/passport
+      - name: Verify archived release and add isolated CI lab modules
+        run: |
+          set -euo pipefail
+          cp gfx-download/passport/site-passport.json gfx-site-passport.json
+          python3 scripts/gfx-01-verify-pages.py "$GFX_BASELINE" gfx-download/site/artifact.tar gfx-site-passport.json site
+          python3 scripts/cas-pages-layout.py --verify site
+          python3 scripts/gfx-09-stage.py site
+          node --check site/gfx09/game.js
+          node --check site/gfx09/cas-portrait-capture.mjs
+          node --check site/gfx09/cas-studio-host.mjs
+          node --check site/gfx09/cas-studio-preview.mjs
+      - name: Actual WebGPU scene, WebGL control and WebKit fallback
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p artifacts/gfx-09
+          cp gfx-site-passport.json artifacts/gfx-09/
+          cp artifacts/gfx-03/archive-verification.json artifacts/gfx-09/
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/gfx-09/http.log 2>&1 &
+          sleep 2
+          node tests/gfx-09-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gfx-09-webgpu-evidence
+          path: artifacts/gfx-09/
+          retention-days: 90
+          if-no-files-found: warn
