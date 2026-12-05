@@ -1652,6 +1652,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
+      furniture_surfaces: ${{ steps.surface_plan.outputs.required }}
       mobile_matrix: ${{ steps.mobile_plan.outputs.matrix }}
       mobile_required: ${{ steps.mobile_plan.outputs.required }}
       infra_qualification: ${{ steps.mobile_plan.outputs.qualification }}
@@ -1737,6 +1738,14 @@ jobs:
           else
             node scripts/ci-target.mjs
           fi
+      - name: Resolve affected furniture surface qualification
+        id: surface_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          required=false
+          if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-attachments.js src/furniture-placeables.js src/furniture-support-picking.js src/furniture-support-surfaces.js src/furniture-shop.js src/furniture-catalog.js src/furniture-editor.js src/furniture-layout.js src/meshy-furniture-visual.js scripts/stage-coffee-table-s2.py tests/furniture-surfaces-browser.mjs tests/furniture-attachments-browser.mjs tests/furniture-placeables-browser.mjs; then required=true; fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
       - name: Resolve affected LS14 reputation browser qualification
         id: ls14_plan
         env:
@@ -1862,7 +1871,7 @@ jobs:
   mobile-webgl-smoke:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
-    timeout-minutes: 20
+    timeout-minutes: 7
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -1901,27 +1910,6 @@ jobs:
           sleep 3
       - name: Real PlayCanvas boot, touch, HUD, v1 save and reload (60s budget)
         run: timeout 60s node tests/ci-lean-browser-smoke.mjs
-      - name: Qualify changed support geometry through native WebKit table lifecycle
-        if: github.event_name == 'pull_request'
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          git cat-file -e "$CI_BASE_SHA^{commit}"
-          if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-support-surfaces.js scripts/stage-coffee-table-s2.py tests/furniture-surfaces-browser.mjs; then
-            BROWSER_ENGINE=webkit timeout 180s node tests/furniture-surfaces-browser.mjs
-          fi
-      - name: Qualify changed attachment graph and every admitted SKU in native WebKit
-        if: github.event_name == 'pull_request'
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          git cat-file -e "$CI_BASE_SHA^{commit}"
-          if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-attachments.js src/furniture-placeables.js src/furniture-support-picking.js src/furniture-support-surfaces.js src/furniture-shop.js src/furniture-editor.js src/furniture-layout.js src/meshy-furniture-visual.js tests/furniture-attachments-browser.mjs tests/furniture-placeables-browser.mjs; then
-            BROWSER_ENGINE=webkit timeout 300s node tests/furniture-attachments-browser.mjs
-            timeout 900s node tests/furniture-placeables-browser.mjs
-          fi
       - name: Preserve short smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -1930,8 +1918,60 @@ jobs:
           name: ci-boot-390x844
           path: |
             artifacts/ci-boot/
-            artifacts/furniture-surfaces/
           if-no-files-found: ignore
+  furniture-surfaces-webkit:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.furniture_surfaces == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Trust only this runner's checked-out repository
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Restore exact furniture and start real PlayCanvas server
+        run: |
+          python3 scripts/stage-furniture-a2.py
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
+          sleep 3
+      - name: Existing table interaction and universal composition lifecycle
+        run: |
+          BROWSER_ENGINE=webkit timeout 180s node tests/furniture-surfaces-browser.mjs
+          BROWSER_ENGINE=webkit timeout 300s node tests/furniture-attachments-browser.mjs
+          timeout 900s node tests/furniture-placeables-browser.mjs
+      - name: Preserve exact furniture qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 7
+          name: furniture-surfaces-webkit
+          path: artifacts/furniture-surfaces/
+          if-no-files-found: error
   mobile-domain-qa:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'mobile') || needs.targeted.outputs.infra_qualification == 'true') && needs.targeted.outputs.mobile_required == 'true' }}

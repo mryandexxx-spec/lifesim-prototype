@@ -12,6 +12,7 @@ const engine=process.env.BROWSER_ENGINE||'webkit',reports=[];
 const browser=await ({webkit,chromium}[engine]).launch({headless:true});
 try{
  for(const [width,height,nested,supportSku] of [[390,844,false,'dresser.arch'],[320,568,false,'dresser.arch'],[390,844,true,'dresser.arch'],[390,844,false,'diningtable.farm'],[390,844,false,'diningtable.oval']]){
+  if(process.env.SUPPORT_SKU_FILTER&&!supportSku.includes(process.env.SUPPORT_SKU_FILTER))continue;
   const root=newHousehold();root.paused=root.otherSim.paused=true;setHouseholdAutonomy(root,false);
   const dresserId='shop-support-100',dining=supportSku.startsWith('diningtable.'),price=dining?(supportSku.endsWith('farm')?420:470):340;let parentId=dresserId,childId='shop-meshsmall-1',expectedY=dining?(supportSku.endsWith('farm')?.8600000143051147:.8550000190734863):1.097499966621399,parentResale=Math.round(price*.7);
   root.world.furniture.instances.push({instanceId:parentId,prefabId:dining?'diningtable':'dresser',itemDefinitionId:supportSku,purchasePriceCredits:price,x:8,z:0,yaw:0,location:'home'});
@@ -42,7 +43,7 @@ try{
    await action('group:shop').tap();
    await page.locator('[data-item-id="mesh.bedside_lamp"]').scrollIntoViewIfNeeded();
    await page.locator('[data-item-id="mesh.bedside_lamp"]').tap();await action('try').tap();
-   await action('supports').tap();await action('surface:'+parentId+'/'+(nested?'tabletop':'top')).tap();
+   await action('supports').tap();await action('surface:'+parentId+'/'+(nested||dining?'tabletop':'top')).tap();
    assert.ok(await action('apply').isEnabled(),await page.locator('#parcel-editor').innerText());
    const previewY=await page.evaluate(async()=>{
     const {Application}=await import('playcanvas');return Application.getApplication().root.findByName('Unsaved furniture placement preview').getPosition().y;
