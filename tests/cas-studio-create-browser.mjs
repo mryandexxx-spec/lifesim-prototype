@@ -135,24 +135,23 @@ try{
  if(!(await state()).world.paused)await tap('pause-btn');
  await registry();await page.locator('#cas-registry-search').fill('Студия F3');
  const before=await saved(),rootBefore=(await state()).world.root,libBefore=await profile(),residents=(await status()).residents;
- await tap('cas-new');await ready();await page.locator('#studio-first-name').fill('Отмена F3');await tap('studio-creator-next');await tiles('female','outfit','female_sportsuit01');await tap('studio-category-hair');await tiles('female','hair-model','ponytail01');
+ await tap('cas-new');await ready();await page.locator('#studio-first-name').fill('Отмена F3');await tap('studio-creator-next');assert.equal(await page.locator('[id^="studio-tile-outfit-"]').count(),0);await tap('studio-chapter-4');await tiles('female','outfit','female_sportsuit01');assert.equal(await page.locator('#studio-field-axis0').count(),0);await tap('studio-chapter-1');await tap('studio-category-hair');await tiles('female','hair-model','ponytail01');
  // Direct manipulation: a rightward drag must orbit the camera left, and vice versa.
- await tap('studio-creator-front');
  const rotationBefore=(await state()).preview,stageBox=await page.locator('#studio-native-stage').boundingBox();
  assert.ok(stageBox&&stageBox.width>=100&&stageBox.height>=100);
  const sx=stageBox.x+stageBox.width*.5,sy=stageBox.y+stageBox.height*.35;
  const distance=Math.min(60,stageBox.width*.2),expected=distance*.55;
  const atYaw=async yaw=>page.waitForFunction(yaw=>{const p=__CASStudioQA.state().preview;return Math.abs(p.camera.yaw-yaw)<.01&&Math.abs(p.lastRender?.yaw-yaw)<.01},yaw,{timeout:20000});
- await atYaw(0);
- await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx+distance,sy,{steps:4});await atYaw(-expected);await page.mouse.up();
- await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx-distance,sy,{steps:4});await atYaw(0);await page.mouse.up();
+ const startYaw=rotationBefore.camera.yaw;await atYaw(startYaw);
+ await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx+distance,sy,{steps:4});await atYaw(startYaw-expected);await page.mouse.up();
+ await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx-distance,sy,{steps:4});await atYaw(startYaw);await page.mouse.up();
  await page.mouse.move(sx+distance,sy);
  const rotationAfter=(await state()).preview;
- assert.equal(rotationAfter.camera.yaw,0);
+ assert.equal(rotationAfter.camera.yaw,startYaw);
  assert.equal(rotationAfter.lastRender.recipeKey,rotationBefore.lastRender.recipeKey);
  assert.equal(rotationAfter.history,rotationBefore.history);
  assert.deepEqual(rotationAfter.appearance,rotationBefore.appearance);
- report.swipe={rightYaw:-expected,leftYaw:rotationAfter.camera.yaw,recipeUnchanged:true};
+ report.swipe={rightYaw:startYaw-expected,leftYaw:rotationAfter.camera.yaw,recipeUnchanged:true};
  await choose('hair','copper',['slots','hair','color']);await choose('brows','brown',['slots','brows','color']);
  await tap('studio-category-accessories');await choose('headwear','blue',['slots','headwear','color']);
  await tap('studio-category-body');await liveAxis(0,[-.85,-.4,.15,.65,1],{cancel:true});
@@ -192,9 +191,10 @@ try{
  assert.equal((await state()).preview.appearance.base.sex,'female');
  assert.equal(await page.locator('#studio-chapter-0').getAttribute('aria-pressed'),'true');
  await page.locator('#studio-first-name').fill('Примерка');
- await tap('studio-creator-next');await tap('studio-tile-outfit-female_casualsuit02');
+ await tap('studio-creator-next');await tap('studio-chapter-4');await tap('studio-tile-outfit-female_casualsuit02');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId==='female_casualsuit02'&&!document.getElementById('studio-creator-next').disabled},{},{timeout:120000});
- await tap('studio-category-hair');await tap('studio-creator-backview');await tap('studio-creator-face');
+ await tap('studio-chapter-1');await tap('studio-category-hair');
+ await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx+distance,sy,{steps:4});await page.mouse.up();
  const beforeSwap=(await state()).preview;
  assert.equal(beforeSwap.history,1);
  await page.evaluate(()=>{window.__studioHoldVerify=true});
@@ -235,16 +235,16 @@ try{
  await page.locator('#studio-first-name').fill('Студия F3');await page.locator('#studio-last-name').fill('Тест');
  await select('studio-sex','male');
  await page.waitForFunction(()=>__CASStudioQA.state().preview.appearance?.base.sex==='male'&&__CASStudioQA.state().preview.ready&&document.getElementById('studio-creator-next')?.disabled===false,{},{timeout:120000});
- await tap('studio-creator-next');await tiles('male','outfit','male_casualsuit02');await tap('studio-tile-outfit-male_worksuit01');
+ await tap('studio-creator-next');await tap('studio-chapter-4');await tiles('male','outfit','male_casualsuit02');await tap('studio-tile-outfit-male_worksuit01');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.base.outfitId==='male_worksuit01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
- await tiles('male','outfit','male_worksuit01');await tap('studio-category-hair');await tiles('male','hair-model','short02');await tap('studio-tile-hair-model-afro01');
+ await tiles('male','outfit','male_worksuit01');await tap('studio-chapter-1');await tap('studio-category-hair');await tiles('male','hair-model','short02');await tap('studio-tile-hair-model-afro01');
  await page.waitForFunction(()=>{const p=__CASStudioQA.state().preview;return p.ready&&p.appearance.slots.hair.model==='afro01'&&document.getElementById('studio-creator-next')?.disabled===false},{},{timeout:120000});
  await tiles('male','hair-model','afro01');
  await tap('studio-category-body');await liveAxis(0,[-.2,-.55,-1]);await liveAxis(1,[.25,.7,1]);await liveAxis(2,[-.65,.15,.5]);
  await tap('studio-category-face');await liveFace(0,[-.5,-1]);await liveFace(1,[.25,.6]);await liveFace(2,[.5,1]);await choose('skin','tan',['slots','skin','color']);await choose('iris','grey',['slots','iris','color']);
  await tap('studio-category-accessories');await choose('beard','faun',['slots','beard','model']);await choose('moustache','viking',['slots','moustache','model']);await choose('stubble','black',['slots','stubble','color']);await choose('headwear','red',['slots','headwear','color']);
  await shot('F4B-male');await shot('appearance');
- await tap('studio-creator-next');
+ await tap('studio-creator-next');assert.equal(await page.locator('#studio-chapter-4').getAttribute('aria-pressed'),'true');await tap('studio-creator-next');
  // Exact existing trait IDs and conflict rules; no fabricated profile.
  await page.locator('[data-trait="temperament.calm"]').tap();
  assert.equal(await page.locator('[data-trait="temperament.hotheaded"]').isDisabled(),true);
@@ -325,7 +325,7 @@ try{
  // not advance; never allow a duplicate commit or a misleading unchanged claim.
  await tap('cas-new');await ready();
  await page.locator('#studio-first-name').fill('Неопределённая запись');
- await tap('studio-creator-next');await tap('studio-creator-next');
+ await tap('studio-creator-next');await tap('studio-creator-next');await tap('studio-creator-next');
  await page.locator('[data-trait="temperament.calm"]').tap();
  await page.locator('[data-trait="habits.neat"]').tap();
  await select('studio-aspiration','career');await tap('studio-creator-next');
@@ -361,7 +361,7 @@ try{
  // the fence; this test proves the native consumer handles that result.
  await registry();await tap('cas-new');await ready();
  await page.locator('#studio-first-name').fill('Нет подтверждения');
- await tap('studio-creator-next');await tap('studio-creator-next');
+ await tap('studio-creator-next');await tap('studio-creator-next');await tap('studio-creator-next');
  await page.locator('[data-trait="temperament.calm"]').tap();
  await page.locator('[data-trait="habits.neat"]').tap();
  await select('studio-aspiration','career');await tap('studio-creator-next');
@@ -390,7 +390,7 @@ try{
  // valid checkpoint from this same fixture, not malformed JSON.
  await registry();await tap('cas-new');await ready();
  await page.locator('#studio-first-name').fill('Устаревший черновик');
- await tap('studio-creator-next');await tap('studio-creator-next');
+ await tap('studio-creator-next');await tap('studio-creator-next');await tap('studio-creator-next');
  await page.locator('[data-trait="temperament.calm"]').tap();
  await page.locator('[data-trait="habits.neat"]').tap();
  await select('studio-aspiration','career');await tap('studio-creator-next');

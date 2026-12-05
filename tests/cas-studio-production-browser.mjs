@@ -107,7 +107,7 @@ try{
    const sourceBefore=(await bytes())[0],prior=before.characterLibrary?.profilesById??{};
    await tap('cas-new');await ready();await noDiagnostics();
    const portrait=await layout();await page.locator('#studio-first-name').fill('Обычная студия');
-   await tap('studio-creator-next');await tap('studio-creator-backview');await tap('studio-creator-face');
+   await tap('studio-creator-next');assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-category-face');
    await page.setViewportSize({width:844,height:390});await page.waitForTimeout(600);const landscape=await layout();await shot('landscape');
    await page.setViewportSize(mode==='activation'?{width:390,height:844}:{width:320,height:568});await page.waitForTimeout(600);await layout();
    await tap('studio-category-face');
@@ -118,7 +118,7 @@ try{
     await page.waitForFunction(({i,v})=>{const n=document.getElementById('studio-field-axis'+(i+3)),next=document.getElementById('studio-creator-next'),status=document.querySelector('#cas-studio-native .studio-status');return n&&Number(n.value)===v&&next&&!next.disabled&&status?.textContent==='Модель готова'},{i,v},{timeout:120000});
    }
    await shot('custom-face');
-   await tap('studio-creator-front');await tap('studio-creator-next');
+   await tap('studio-creator-next');assert.equal(await page.locator('#studio-chapter-4').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[id^="studio-tile-outfit-"]').count(),2);assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-creator-next');
    await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();
    await page.locator('#studio-aspiration').selectOption('career');await tap('studio-creator-next');await shot('review');
    await tap('studio-creator-next');await page.locator('#cas-studio-native').waitFor({state:'detached',timeout:120000});
@@ -159,7 +159,7 @@ try{
    if(mode==='legacy-quota'){
     const draftToReview=async name=>{
      await tap('cas-new');await ready();await page.locator('#studio-first-name').fill(name);
-     await tap('studio-creator-next');await tap('studio-creator-next');
+     await tap('studio-creator-next');await tap('studio-creator-next');await tap('studio-creator-next');
      await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();
      await page.locator('#studio-aspiration').selectOption('career');await tap('studio-creator-next');
     };

@@ -42,7 +42,7 @@ try{
  assert.equal(requests,1,'one metadata initialization flight');assert.equal((await state()).live.rigs.length,0);
  assert.deepEqual(await profile(),libBefore);assert.deepEqual(await saved(),before);assert.equal((await state()).world.root,worldBefore);
  await page.locator('#studio-first-name').fill('Первый CAS');await page.locator('#studio-last-name').fill('F4A');
- await tap('studio-creator-next');await tap('studio-creator-next');
+ await tap('studio-creator-next');await tap('studio-creator-next');await tap('studio-creator-next');
  await page.locator('[data-trait="temperament.calm"]').tap();
  await page.locator('[data-trait="habits.neat"]').tap();
  await page.locator('#studio-aspiration').selectOption('career');
