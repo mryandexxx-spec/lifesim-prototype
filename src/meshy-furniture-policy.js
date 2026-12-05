@@ -157,10 +157,7 @@ export function meshyFurnitureFit(sku){
   const yaw=roomYaw[sku]??spec.rotationY??0;
   if(Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)||Object.hasOwn(MESHY_ROOM_V3_SPECS,sku)){
     const rawCenter=side=>(min[side]+max[side])/2;
-    // B2.1: original copper cooker has its central working plane at ~.925m.
-    // Fit the existing art to the authored .9775m cooking surface. Keep
-    // raw source metadata, footprint, actor pose and native actions unchanged.
-    const height=sku==='stove.copper'?1.09:sku==='chair.loft'?PURCHASED_SEAT_PROFILES.chair.seatHeight/.49:spec.height;
+    const height=sku==='chair.loft'?PURCHASED_SEAT_PROFILES.chair.seatHeight/.49:spec.height;
     const quarter=Math.abs(yaw)===90;
     const v2scale={x:(quarter?depth:width)/size[0],
       y:height/size[1],z:(quarter?width:depth)/size[2]};
