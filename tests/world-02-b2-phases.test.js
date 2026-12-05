@@ -254,7 +254,7 @@ test('one league result and one verified watcher reaction, idle fan receives non
  });
 });
 
-test('CAS-only home: one or two active owners, waiting and archived profiles frozen across midnight',()=>{
+test('CAS-only home: one or two active owners, waiting profiles and suspended owners frozen across midnight',()=>{
  for(const count of [2,1]){
   const f=fixture(4,{waiting:true}),b=casOnly(f);
   if(count===1)move(b.session,f.ids[1]);
@@ -266,7 +266,13 @@ test('CAS-only home: one or two active owners, waiting and archived profiles fro
   if(count===1)assert.equal(directory.get(f.ids[1]).status,'unhoused');
   const inactive=bytes(r.characterLibrary);
   assert.ok(r.characterLibrary.profilesById[waiting[0]]);
-  if(count===1)assert.ok(r.characterLibrary.profilesById[f.ids[1]].lifeArchive);
+  // Native bound move-out preserves the owner in people, with no dwelling.
+  // The legacy lifeArchive library transport is a different representation.
+  const suspendedIds=directory.ids.filter(id=>directory.get(id).status==='unhoused');
+  assert.deepEqual(suspendedIds.sort(),(count===1?['alex','mira',f.ids[1]]:['alex','mira']).sort());
+  const suspendedRows=root=>Object.fromEntries(suspendedIds.map(id=>[id,{person:root.people[id],membership:root.linksByResident[id]}]));
+  for(const id of suspendedIds){assert.ok(r.people[id]?.actor);assert.equal(r.linksByResident[id].dwellingId,null);assert.equal(r.characterLibrary.profilesById[id],undefined);}
+  const suspended=bytes(suspendedRows(r));
   const stored=bytes([...b.s.map]),balance=r.shop.credits;
   clocks(r,7*1440-.15);
   for(const minutes of [0,-.3,NaN,Infinity]){
@@ -278,15 +284,17 @@ test('CAS-only home: one or two active owners, waiting and archived profiles fro
   assert.equal(run.result().events.filter(e=>e.type==='bill-issued').length,1);
   assert.equal(r.shop.credits,balance);
   assert.equal(bytes(r.characterLibrary),inactive);
+  assert.equal(bytes(suspendedRows(r)),suspended,'suspended owners must not tick');
   assert.equal(bytes([...b.s.map]),stored,'native tick cannot write storage');
   assert.deepEqual(actors(r),local);
-  const final=result(r,initial,run,{local,waiting,library:metric(inactive)});
+  const final=result(r,initial,run,{local,waiting,library:metric(inactive),suspended:metric(suspended)});
   const {metrics,...trace}=final;
   ok(b.session.write());
   const reopened=openIndependentStorageSession(b.s,'source','candidate');
   assert.equal(reopened.status,'ready',reopened.reason);
   assert.deepEqual(actors(reopened.root),local);
   assert.equal(bytes(reopened.root.characterLibrary),inactive);
+  assert.deepEqual(suspendedRows(reopened.root),JSON.parse(suspended));
   assert.equal(reopened.root.householdBills.lastIssuedCycle,1);
   assert.equal(reopened.root.minutes,r.minutes);
   assert.equal(b.s.getItem('source'),f.raw);
