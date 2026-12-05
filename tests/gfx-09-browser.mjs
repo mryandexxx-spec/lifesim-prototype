@@ -122,9 +122,11 @@ async function qualifySource(){
 
 const query='mob=qa&furniture=qa&cas-studio=qa&lot-e1=qa&pool=qa&garden-start-paused=1&contact=qa';
 const urlFor=mode=>ORIGIN+(mode==='original'?'/index.html?':'/gfx09.html?gfx09='+mode+'&')+query;
-const scenarios=[{id:'4-day-390',count:4,minutes:720,width:390,height:844},
-  {id:'4-night-390',count:4,minutes:60,width:390,height:844},
-  {id:'2-day-320',count:2,minutes:720,width:320,height:568}];
+const scenarios=[{id:'2-day-320',count:2,minutes:720,width:320,height:568},
+  {id:'4-day-390',count:4,minutes:720,width:390,height:844},
+  {id:'4-night-390',count:4,minutes:60,width:390,height:844}];
+const fallbackScenario=scenarios.find(scene=>scene.id==='4-day-390');
+assert.ok(fallbackScenario,'fallback retains native resident portrait coverage');
 
 async function storage(page,seed){
   const all=await page.evaluate(()=>Object.fromEntries(Object.keys(localStorage).sort()
@@ -438,12 +440,20 @@ async function runCase(browser,engine,scenario,mode,{fault=null,cas=false,reload
     row.status='passed';saveReport();console.log('GFX09_CASE_PASS',id,expected);return row;
   }catch(error){
     row.status='failed';row.failure=String(error?.stack??error);
-    row.diagnostic=await page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),
+    row.diagnostic=await bounded(page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),
       portraits:window.__LifeSimMOBR4QA?.portraits(),rigs:window.__A5World?.stats?.(),
       studio:window.__CASStudioQA?.state(),receipt:window.__GFX09?.(),native:window.__gfx09NativeEvidence,
-      loading:document.getElementById('loading')?.innerText})).catch(()=>null);
+      worldCounts:window.__CASStudioQA?.counts(),loading:document.getElementById('loading')?.innerText})),
+    10000,'failure diagnostic').catch(error=>({collectionError:String(error)}));
+    saveReport();
     await page.screenshot({path:OUT+'/'+id+'-failure.jpg',type:'jpeg',quality:85,timeout:15000}).catch(()=>{});
-    console.error('GFX09_CASE_FAILED',id,JSON.stringify({error:String(error),diagnostic:row.diagnostic,
+    const diagnostic=row.diagnostic,s=diagnostic?.status;
+    console.error('GFX09_CASE_FAILED',id,JSON.stringify({error:String(error),diagnostic:{
+      receipt:diagnostic?.receipt,portraits:diagnostic?.portraits,
+      status:s?{ready:s.ready,locked:s.locked,residents:s.residents,minutes:s.minutes,
+        paused:s.paused,sceneCount:s.scene?.length,legacyVisuals:s.legacyVisuals}:null,
+      studioActive:diagnostic?.studio?.active,worldCounts:diagnostic?.worldCounts,
+      collectionError:diagnostic?.collectionError},
       errors:row.errors,http:row.http,warnings:row.warnings}));saveReport();throw error;
   }finally{await ctx.close();saveReport();}
 }
@@ -457,18 +467,24 @@ try{
   chromiumBrowser=await chromium.launch({channel:'chromium',headless:true,args:chromiumArgs});
   report.browsers.chromium={version:chromiumBrowser.version(),channel:'chromium',headless:true,args:chromiumArgs,
     adapterTarget:'bundled SwiftShader / Vulkan, software compilation compatibility only'};saveReport();
+  const browserCdp=await bounded(chromiumBrowser.newBrowserCDPSession(),15000,'GPU system info CDP session');
+  try{
+    report.browsers.chromium.systemInfo=await bounded(browserCdp.send('SystemInfo.getInfo'),15000,'GPU system info');
+    writeFileSync(OUT+'/gpu-system-info.json',JSON.stringify(report.browsers.chromium.systemInfo,null,2)+'\n');
+    saveReport();
+  }finally{await bounded(browserCdp.detach(),5000,'GPU system info CDP detach');}
   for(const scenario of scenarios){
     const control=await runCase(chromiumBrowser,'chromium',scenario,'original');
     const candidate=await runCase(chromiumBrowser,'chromium',scenario,'webgpu',
       {cas:scenario.id==='4-day-390',reload:scenario.id==='4-day-390'});
     compareWorld(control,candidate);
   }
-  await runCase(chromiumBrowser,'chromium',scenarios[0],'webgpu',{fault:'reject'});
+  await runCase(chromiumBrowser,'chromium',fallbackScenario,'webgpu',{fault:'reject'});
   await chromiumBrowser.close();chromiumBrowser=null;
   webkitBrowser=await webkit.launch();
   report.browsers.webkit={version:webkitBrowser.version(),physicalSafari:false,
     purpose:'API absence fallback; natural capability availability recorded before any explicit mask'};saveReport();
-  await runCase(webkitBrowser,'webkit',scenarios[0],'webgpu',{fault:'absent'});
+  await runCase(webkitBrowser,'webkit',fallbackScenario,'webgpu',{fault:'absent'});
   assert.equal(report.cases.length,8);assert.equal(report.comparisons.length,3);
   assert.equal(report.cases.filter(row=>row.finalBackend?.isWebGPU===true).length,3,'three actual WebGPU scenes');
   assert.equal(report.cases.filter(row=>row.fault&&row.finalBackend?.receipt?.fallback===true).length,2);

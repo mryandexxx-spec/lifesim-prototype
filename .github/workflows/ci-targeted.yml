@@ -2544,6 +2544,7 @@ jobs:
       GFX_BASELINE: 6a2717f97c30db84f315bd08e2bbad79e7d13199
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      DEBUG: 'pw:browser'
     steps:
       - uses: actions/checkout@v4
         with:
