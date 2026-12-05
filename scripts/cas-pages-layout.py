@@ -60,7 +60,7 @@ def qa(site):
             shutil.copyfile(ROOT/src,target)
             count+=1
     if count<100: raise RuntimeError('Incomplete Pages source inventory')
-    for name in ['index.html','styles.css','favicon.svg','manifest.webmanifest','sw.js']:
+    for name in ['index.html','styles.css','social-ux.css','favicon.svg','manifest.webmanifest','sw.js']:
         shutil.copyfile(ROOT/name,site/name)
     shutil.copyfile(ROOT/'vendor/playcanvas.mjs',site/'vendor/playcanvas.mjs')
     for name in ['assets','a5-preview']:
