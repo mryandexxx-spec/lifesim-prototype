@@ -5569,14 +5569,19 @@ function boot() {
   }
   game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
   }
-  // A saved swim may be restored while the simulation is paused. Seed the
-  // real render roots from the pure authoritative wet pose immediately: when
+  // Restore saved swim and native copper cooking poses even on pause. Seed
+  // the real render roots from their existing authoritative pose: when
   // frameAnimDt=0 the display spring intentionally cannot move at all.
   // An absent original rig has only an invisible render transform. Never
   // synthesize a resident/needs/queue or use a different person's position.
   const legacyRigPose=id=>{
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
+    const kitchen=kitchenMotionFrame(game.world,actor);
+    if(kitchen?.kind==='cook'&&kitchen.frame?.sku==='stove.copper'){
+      const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
+      if(pose)return {...pose,roll:0};
+    }
     const p=actor?.position;
     return {x:p?.x??0,y:p?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
   };

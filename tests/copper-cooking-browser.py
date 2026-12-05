@@ -73,7 +73,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
   const root=__A5World.snapshot(),actor=who==='alex'||who==='mira'?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
   const fixture=app.root.findByName('F2 purchased / '+fixtureId),model=fixture?.findByName('Meshy furniture stove.copper');
   const pots=scan(app.root,'LifeSim copper cooking pot'),spoons=scan(app.root,'LifeSim copper cooking spoon'),props=scan(app.root,'CAS kitchen cook');
-  const state={who,minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,kitchen:root.kitchen,
+  const state={who,minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,kitchen:root.kitchen,nativeFacing:__A5World.facingFrame(who),
    visual:window.__LifeSimFurnitureVisualQA?.()[fixtureId],potCount:pots.length,spoonCount:spoons.length,propCount:props.length,ready:false};
   if(actor.action?.id!=='cook'||actor.action.cookStage!=='cooking'||actor.action.phase!=='using')return state;
   if(!fixture||!visible(model)||pots.length!==1||spoons.length!==1||props.length!==1)return state;
@@ -141,6 +141,21 @@ INSTALL=r'''async ({who,fixtureId})=>{
  };
 }'''
 
+CLOSEUP=r'''async ({fixtureId,yaw})=>{
+ const pc=await import('playcanvas'),app=pc.Application.getApplication(),s=__CopperCookProbe();
+ if(!s.ready||!s.paused||!s.grip.handle.every(Number.isFinite))throw Error('Grip closeup requires a ready paused actor');
+ const fixture=app.root.findByName('F2 purchased / '+fixtureId),camera=app.root.findByName('Camera');
+ if(!fixture||!camera?.camera)throw Error('Missing actual fixture or game camera');
+ const target=new pc.Vec3(...s.grip.handle),y=yaw*Math.PI/180,p=20*Math.PI/180;
+ const direction=new pc.Vec3(Math.sin(y)*Math.cos(p),Math.sin(p),Math.cos(y)*Math.cos(p));
+ const offset=fixture.getWorldTransform().transformVector(direction).normalize().mulScalar(.75);
+ // Camera-only evidence view. Actor, hand, props, lighting and effects stay live.
+ camera.setPosition(target.clone().add(offset));camera.lookAt(target);
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ const actual=camera.getPosition();
+ return {localYaw:yaw,pitch:20,distance:.75,target:s.grip.handle,camera:[actual.x,actual.y,actual.z],minutes:s.minutes};
+}'''
+
 def qualify(s,label):
  assert s['ready'] and s['action']['cookStage']=='cooking',(label,'not ready',s)
  assert s['potCount']==s['spoonCount']==s['propCount']==1,(label,'duplicate/missing',s)
@@ -180,9 +195,9 @@ async def main():
     ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script='const s='+json.dumps({'root':case['root'],'key':seed['key'],'tour':seed['tour']})+';if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,"done");')
     page=await ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
-    samples=[];phase='boot';last=None;errorStart=len(errors)
+    samples=[];closeups=[];phase='boot';last=None;errorStart=len(errors)
     async def focus(fixture_id=None):
-     changed=await page.evaluate('(arg)=>window.__LifeSimFocusObjectQA?.(arg.id,arg.yaw)??false',{'id':fixture_id or case['stove'],'yaw':case['yaw']+30})
+     changed=await page.evaluate('(arg)=>window.__LifeSimFocusObjectQA?.(arg.id,arg.yaw)??false',{'id':fixture_id or case['stove'],'yaw':30-case['yaw']})
      if changed:await page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
      return changed
     async def boot(reload=False):
@@ -220,6 +235,14 @@ async def main():
      assert held['paused'] and still['paused'] and held['minutes']==still['minutes'],(held,still)
      assert held['position']==still['position'] and max(abs(a-b) for a,b in zip(held['freeze'],still['freeze']))<.002,(label,'paused pose drift',held,still)
      await page.screenshot(path=str(out/('copper-active-'+label+'.png')))
+     phase='paused-closeup'
+     try:
+      for view_yaw in (30,110):
+       receipt=await page.evaluate(CLOSEUP,{'fixtureId':case['stove'],'yaw':view_yaw})
+       filename='copper-grip-'+str(view_yaw)+'-'+label+'.png'
+       await page.screenshot(path=str(out/filename))
+       closeups.append({**receipt,'screenshot':filename})
+     finally:await focus()
      phase='reload';await boot(reload=True);reloaded=await read();qualify(reloaded,label+' reload')
      assert reloaded['paused'] and reloaded['position']==held['position'],(label,'reload position',held,reloaded)
      assert abs(reloaded['action']['elapsed']-held['action']['elapsed'])<=.31,(label,'reload time',held['action'],reloaded['action'])
@@ -254,14 +277,14 @@ async def main():
       'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in samples),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
       'coldPause':True,'pause':True,'reload':True,'cancel':not natural,'naturalCompletion':natural,'exitStages':exitStages,'fullSkinnedMeshCollisionProof':False}
      results.append(report)
-     (out/('copper-pose-'+label+'.json')).write_text(json.dumps({'report':report,'samples':samples,'held':held,'reloaded':reloaded,'finished':done},indent=2))
+     (out/('copper-pose-'+label+'.json')).write_text(json.dumps({'report':report,'samples':samples,'held':held,'reloaded':reloaded,'finished':done,'closeups':closeups},indent=2))
      print('COPPER_CASE_PASS',json.dumps(report),flush=True)
     except Exception as error:
      failure={'id':case['id'],'yaw':case['yaw'],'phase':phase,'error':str(error),'traceback':traceback.format_exc()}
      failures.append(failure)
      try:last=await asyncio.wait_for(read(),timeout=5)
      except Exception as e:last={'probeError':str(e)}
-     (out/('copper-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'pageErrors':errors[errorStart:]},indent=2))
+     (out/('copper-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'closeups':closeups,'pageErrors':errors[errorStart:]},indent=2))
      try:
       await asyncio.wait_for(focus(),timeout=5)
       await page.screenshot(path=str(out/('copper-failure-'+label+'.png')),timeout=5000)
@@ -277,4 +300,5 @@ async def main():
    assert passed,summary
   finally:await browser.close();server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=420))
+
 
