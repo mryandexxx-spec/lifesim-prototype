@@ -2556,7 +2556,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git merge-base --is-ancestor "$GFX_BASELINE" HEAD
-          diff -u <(printf '%s\n' .github/workflows/ci-targeted.yml scripts/gfx-01-verify-pages.py src/day-night-render.js src/game.js tests/gfx-01-metrics.mjs tests/gfx-02-ab-browser.mjs tests/gfx-02-lighting.test.js | sort) <(git diff --name-only "$GFX_BASELINE" HEAD | sort)
+          diff -u <(printf '%s\n' .github/workflows/ci-targeted.yml scripts/gfx-01-verify-pages.py src/day-night-render.js src/game.js tests/day-night-cycle.test.js tests/gfx-01-metrics.mjs tests/gfx-02-ab-browser.mjs tests/gfx-02-lighting.test.js | sort) <(git diff --name-only "$GFX_BASELINE" HEAD | sort)
           node scripts/ci-guard.mjs
           node --check tests/gfx-02-ab-browser.mjs
           node --test tests/gfx-02-lighting.test.js
