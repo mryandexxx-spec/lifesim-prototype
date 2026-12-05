@@ -1,16 +1,13 @@
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
-import {advanceSportsWorld,sportsFixtures} from './sports-league.js';
-import {readSportsNews} from './sports-fandom.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
-import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
-import {progressCareerWork,residentUnavailableForHome} from './career-work.js';
-import {progressWorkNeeds} from './career-work-needs.js';
+import {restoreRecruitmentSystem} from './career-recruitment.js';
+import {residentUnavailableForHome} from './career-work.js';
 import {applyWorkMoodContext} from './career-worklife.js';
-import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
+import {beginHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
 import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,reconcileFamilySocial} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
@@ -1676,8 +1673,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
  })):null;
  const events=[];
  if(career){
-  progressWorkNeeds(root,before,before+minutes);
-  events.push(...progressCareerWork(root,before,before+minutes),...progressCareerRecruitment(root,before,before+minutes));
+  events.push(...beginHouseholdCareerTime(root,before,before+minutes));
  }
  beginHouseholdStockTime(root);
  root.minutes+=minutes;
@@ -1689,12 +1685,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
    settleFamilyMeals(root,meals,before,root.minutes);
    reconcileFamilySocial(root);
    events.push(...progressPhoneCalls(root,root.minutes));
-   const completed=advanceSportsWorld(root);
-   if(completed.length){const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
-    for(const matchId of completed){const match=fixtures.get(matchId);if(!match)continue;
-     for(const id of ids)if(watching[id]>0&&match.end>before&&match.end<=before+Math.min(minutes,watching[id]))readSportsNews(root,id,matchId);
-    }
-   }
+   settleHouseholdSportsTime(root,before,minutes,watching,ids);
    refreshGardenWishes(root);
    if(gameDayIndex(before)!==gameDayIndex(root.minutes)){
     syncRecurringTasks(root);
