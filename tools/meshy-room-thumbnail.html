@@ -4,7 +4,7 @@ html,body{margin:0;background:transparent;width:300px;height:225px;overflow:hidd
 </style></head><body><canvas id="viewer" width="300" height="225"></canvas>
 <script type="module">
 import * as pc from '../vendor/playcanvas.mjs';
-import {meshyFurnitureFit,meshyFurnitureUrl} from '../src/meshy-furniture-policy.js';
+import {meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureSpec} from '../src/meshy-furniture-policy.js';
 const sku=new URLSearchParams(location.search).get('sku');
 const fit=meshyFurnitureFit(sku);
 window.__thumb={ready:false,error:null,sku};
@@ -43,7 +43,8 @@ try{
    pivot.setLocalPosition(fit.offset.x,fit.offset.y,fit.offset.z);
    pivot.setLocalEulerAngles(fit.rotationX,fit.rotationY,0);
    const visual=asset.resource.instantiateRenderEntity();
-   visual.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
+   if(meshyFurnitureSpec(sku)?.boundsSpace!=='scene')
+    visual.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
    pivot.addChild(visual);app.root.addChild(pivot);
    app.start();
    let frames=0;

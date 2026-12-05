@@ -34,8 +34,8 @@ function fixture(sku='legacy.tv',options={}){
  const screen=markFurnitureOverlay(new Entity('arbitrary screen label').addRender(),'tv-screen');screen.enabled=false;if(sku==='legacy.tv')node.addChild(screen);
  return {pending,errors,visual,node,base,hidden,overlay,screen,root,sku};
 }
-function ready(f,{empty=false}={}){
- const imported=new Entity('asset root');if(!empty)imported.addChild(new Entity('asset mesh').addRender());
+function ready(f,{empty=false,scale=[1,1,1]}={}){
+ const imported=new Entity('asset root');imported.setLocalScale(...scale);if(!empty)imported.addChild(new Entity('asset mesh').addRender());
  f.pending[0].resource={instantiateRenderEntity:()=>imported};f.pending[0].ok();return imported;
 }
 test('loaded furniture keeps one representation through independent active effects',async()=>{
@@ -167,4 +167,18 @@ test('B1 actual chair triangles support occupied patch and clear lower front leg
  function top(x,z){let y=-Infinity;for(const [a,b,c] of tris){const dx=b[0]-a[0],dz=b[2]-a[2],ex=c[0]-a[0],ez=c[2]-a[2],det=dx*ez-dz*ex;if(Math.abs(det)<1e-10)continue;const u=((x-a[0])*ez-(z-a[2])*ex)/det,v=(dx*(z-a[2])-dz*(x-a[0]))/det;if(u< -1e-7||v< -1e-7||u+v>1.0000001)continue;y=Math.max(y,a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]));}return y;}
  for(let i=0;i<=170;i++)for(let j=0;j<=150;j++){const x=-.17+i*.002,z=-.07+j*.002,y=top(x,z);assert.ok(Math.abs(y-.615)<=.005,JSON.stringify({x,z,y}));}
  for(const t of tris){const overlap=[[0,-.22,.22],[1,.08,.47],[2,-.75,-.28]].every(([i,lo,hi])=>Math.max(...t.map(v=>v[i]))>=lo&&Math.min(...t.map(v=>v[i]))<=hi);assert.equal(overlap,false,'front shin triangle AABB');}
+});
+
+test('B2.1 scene-authored cooker preserves imported root scale; legacy fit unchanged',async()=>{
+ const scale=[1.828888476463154,1.092017726236134,1.2428571219009625];
+ const f=fixture('stove.copper');assert.equal(f.visual.attach(f.node,f.sku),true);
+ const imported=ready(f,{scale});await settle();
+ assert.equal(f.visual.presentationStatus(f.node).phase,'ready');
+ assert.deepEqual(imported.s,scale,'GLB scene root retains authored scale');
+ assert.deepEqual(imported.parent.s,[1,1,1],'no duplicate scaling on pivot');
+ assert.equal(f.base.render.enabled,false);
+ const legacy=fixture('legacy.tv');legacy.visual.attach(legacy.node,legacy.sku);
+ const old=ready(legacy,{scale});await settle();
+ const fit=meshyFurnitureFit(legacy.sku).scale;
+ assert.deepEqual(old.s,[fit.x,fit.y,fit.z],'legacy normalized assets retain old fit');
 });
