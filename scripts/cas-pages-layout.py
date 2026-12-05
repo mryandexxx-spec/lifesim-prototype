@@ -8,7 +8,13 @@ P=pathlib.Path
 ROOT=P(__file__).resolve().parents[1]
 # Static imports, re-exports, literal lazy imports and worker entries.
 SPEC=re.compile(r"""(?:^\s*(?:import|export)\s+(?:[^;'"]*?\s+from\s*)?|\bimport\s*\(\s*|\bnew\s+(?:Worker|URL)\s*\(\s*)['"](\.[^'"\n]+?\.(?:mjs|js)(?:\?[^'"\n]*)?)['"]""",re.M)
+# The social stylesheet is loaded dynamically by game.js, not an HTML module.
+# Require the same public stylesheet in both assembled Pages and PR QA.
+REQUIRED_STYLES=('styles.css','social-ux.css')
 def verify(site):
+    for name in REQUIRED_STYLES:
+        if not (site/name).is_file():
+            raise RuntimeError('Missing published stylesheet '+name)
     roots=['src/game.js','a5-preview/world-g2-runtime-phase.mjs','a5-preview/editor-body-worker.mjs']
     for html in ['index.html','a5-preview/editor.html']:
         content=(site/html).read_text()
@@ -60,7 +66,7 @@ def qa(site):
             shutil.copyfile(ROOT/src,target)
             count+=1
     if count<100: raise RuntimeError('Incomplete Pages source inventory')
-    for name in ['index.html','styles.css','favicon.svg','manifest.webmanifest','sw.js']:
+    for name in ['index.html',*REQUIRED_STYLES,'favicon.svg','manifest.webmanifest','sw.js']:
         shutil.copyfile(ROOT/name,site/name)
     shutil.copyfile(ROOT/'vendor/playcanvas.mjs',site/'vendor/playcanvas.mjs')
     for name in ['assets','a5-preview']:
@@ -81,6 +87,17 @@ def qa(site):
         else: raise RuntimeError('Missing-module negative control did not fail')
     finally: target.write_bytes(original)
     print('CAS_PAGES_MISSING_MODULE_NEGATIVE_CONTROL PASS',flush=True)
+    # A dynamically injected CSS link must not silently escape module closure.
+    target=site/'social-ux.css'
+    original=target.read_bytes()
+    target.unlink()
+    try:
+        try: verify(site)
+        except RuntimeError as e:
+            if str(e)!='Missing published stylesheet social-ux.css': raise
+        else: raise RuntimeError('Missing-stylesheet negative control did not fail')
+    finally: target.write_bytes(original)
+    print('CAS_PAGES_MISSING_STYLESHEET_NEGATIVE_CONTROL PASS',flush=True)
     verify(site)
 if __name__=='__main__':
     test_html_modules()
