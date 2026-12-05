@@ -43,6 +43,105 @@ jobs:
           (p/'source-report.json').write_text(json.dumps(report,indent=2))
           print('SOURCE_INTAKE_PASS',json.dumps({k:report[k] for k in ['sha256','bytes','declaredTriangles','extensionsRequired','qualification']}),flush=True)
           PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Offline decode and native-space fit candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p codec
+          curl --fail --location --max-time 60 --output codec/ktx.tar.bz2 https://github.com/KhronosGroup/KTX-Software/releases/download/v4.4.2/KTX-Software-4.4.2-Linux-x86_64.tar.bz2
+          echo 'a8781bad05f9624edbf910b7f258cd0a4ba7d3e63b49ecc0a0ab440bf6a0a245  codec/ktx.tar.bz2' | sha256sum -c -
+          tar -xjf codec/ktx.tar.bz2 -C codec
+          KTX="$(find "$PWD/codec" -type f -name ktx -print -quit)"
+          test -x "$KTX"
+          export KTX
+          export LD_LIBRARY_PATH="$(dirname "$KTX")/../lib:${LD_LIBRARY_PATH:-}"
+          "$KTX" --version
+          (cd codec && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund --save-exact @gltf-transform/core@4.5.1 @gltf-transform/extensions@4.5.1 @gltf-transform/functions@4.5.1 meshoptimizer@1.3.0 sharp@0.34.3)
+          cat > codec/convert.mjs <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          import {NodeIO} from '@gltf-transform/core';
+          import {ALL_EXTENSIONS} from '@gltf-transform/extensions';
+          import {dequantize} from '@gltf-transform/functions';
+          import {MeshoptDecoder} from 'meshoptimizer';
+          import sharp from 'sharp';
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          const source='evidence/cooker-v2-lod0.glb';
+          assert.equal(sha(readFileSync(source)),'02e160d2b302fbdebe82785c16115b988574222690afbfabd0ea2aab0a0a45d9');
+          await MeshoptDecoder.ready;
+          const io=new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'meshopt.decoder':MeshoptDecoder});
+          const doc=await io.read(source),root=doc.getRoot();
+          await doc.transform(dequantize());
+          root.listExtensionsUsed().find(e=>e.extensionName==='EXT_meshopt_compression')?.dispose();
+          function geometry(document){
+            const triangles=[],nodes=[];
+            for(const node of document.getRoot().listNodes()){
+              const mesh=node.getMesh();if(!mesh)continue;
+              const m=node.getWorldMatrix(),pts=[];
+              for(const p of mesh.listPrimitives()){
+                const a=p.getAttribute('POSITION'),ix=p.getIndices();
+                assert.equal(a.getComponentType(),5126,'dequantized float POSITION');
+                assert.ok(ix,'indexed primitive');
+                const vertices=[];
+                for(let i=0;i<a.getCount();i++){
+                  const [x,y,z]=a.getElement(i,[]);
+                  const q=[m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14]];
+                  assert.ok(q.every(Number.isFinite));vertices.push(q);pts.push(q);
+                }
+                for(let i=0;i<ix.getCount();i+=3)triangles.push([0,1,2].map(j=>vertices[ix.getScalar(i+j)]));
+              }
+              nodes.push({name:node.getName()||'body',bounds:bounds(pts),vertices:pts.length});
+            }
+            return {triangles,nodes,bounds:bounds(triangles.flat())};
+          }
+          function bounds(pts){return {min:[0,1,2].map(i=>Math.min(...pts.map(p=>p[i]))),max:[0,1,2].map(i=>Math.max(...pts.map(p=>p[i])))};}
+          const before=geometry(doc);
+          assert.equal(before.triangles.length,2852);
+          const hob=before.nodes.find(n=>n.name==='hob_zones');
+          assert.ok(hob);assert.ok(hob.bounds.max[1]-hob.bounds.min[1]<.002);
+          const textures=[];
+          for(const [i,t] of root.listTextures().entries()){
+            const name=t.getName(),color=root.listMaterials().some(m=>m.getBaseColorTexture()===t);
+            assert.equal(t.getMimeType(),'image/ktx2');
+            const input='codec/tex-'+i+'.ktx2',output='codec/tex-'+i+'.png';
+            writeFileSync(input,t.getImage());
+            execFileSync(process.env.KTX,['extract','--transcode','rgba8',input,output],{stdio:'inherit'});
+            const im=sharp(output),meta=await im.metadata();
+            const resized=im.resize({width:512,height:512,fit:'inside',withoutEnlargement:true});
+            const data=await (color?resized.removeAlpha().jpeg({quality:90,chromaSubsampling:'4:4:4'}):resized.removeAlpha().png({compressionLevel:9})).toBuffer();
+            t.setImage(data).setMimeType(color?'image/jpeg':'image/png');
+            textures.push({name,color,source:[meta.width,meta.height],bytes:data.length});
+          }
+          root.listExtensionsUsed().find(e=>e.extensionName==='KHR_texture_basisu')?.dispose();
+          // Fit the cooker, not the resident. Door faces the existing negative-Z approach.
+          // Original stock pot bottom is 1.075-.18/2=.985m; preserve its contact plane.
+          const {min,max}=before.bounds, sx=1.0974/(max[0]-min[0]),sz=.8184/(max[2]-min[2]),sy=.985/(hob.bounds.max[1]-min[1]);
+          const scene=root.listScenes()[0],children=scene.listChildren().slice();
+          const parent=doc.createNode('LifeSim copper stove native fit').setScale([sx,sy,sz]).setRotation([0,1,0,0]).setTranslation([sx*(min[0]+max[0])/2,-sy*min[1],sz*(min[2]+max[2])/2]);
+          for(const n of children){scene.removeChild(n);parent.addChild(n);}scene.addChild(parent);
+          const out='evidence/cooker-native-candidate.glb';
+          await io.write(out,doc);
+          // Independent re-read of actual exported GLB, not only pre-export parameters.
+          const reread=await io.read(out),after=geometry(reread),asset=readFileSync(out);
+          assert.equal(after.triangles.length,2852);
+          assert.ok(after.bounds.min[0]>=-.59&&after.bounds.max[0]<=.59&&after.bounds.min[2]>=-.44&&after.bounds.max[2]<=.44);
+          assert.ok(Math.abs(after.bounds.min[1])<1e-5);
+          assert.ok(Math.abs(after.nodes.find(n=>n.name==='hob_zones').bounds.max[1]-.985)<1e-5);
+          assert.ok(reread.getRoot().listNodes().some(n=>n.getName()==='oven_door'));
+          const required=reread.getRoot().listExtensionsRequired().map(e=>e.extensionName);
+          assert.deepEqual(required,[],'no required runtime codecs');
+          const report={source:before.nodes,sourceBounds:before.bounds,native:after.nodes,nativeBounds:after.bounds,fit:[sx,sy,sz],textures,triangles:after.triangles.length,bytes:asset.length,sha256:sha(asset),required,mobileByteBudgetPass:asset.length<650000,qualification:'geometry/codec candidate only; pot support, hand contact, visual and lifecycle not tested'};
+          writeFileSync('evidence/native-fit-report.json',JSON.stringify(report,null,2));
+          console.log('NATIVE_FIT',JSON.stringify(report));
+          assert.ok(report.mobileByteBudgetPass,'650k asset budget');
+          JS
+          node codec/convert.mjs
+          cp codec/package-lock.json evidence/codec-package-lock.json
       - uses: actions/upload-artifact@v4
         with:
           name: b2-1-cooker-source-intake
