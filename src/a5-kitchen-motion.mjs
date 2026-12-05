@@ -646,6 +646,21 @@ export function createKitchenOverlay(pc,a,names){
   if(owned.model.getLocalPosition().distance(owned.afterLocal)<=1e-6)
    owned.model.setLocalPosition(owned.beforeLocal);
  }
+ function restoreCookStance(f){
+  const owned=cookStance;
+  if(!owned||!cookPose||f?.sku!=='stove.copper'||f.targetId!==copperFixtureId||
+   owned.fixture!==cookPose.fixture||owned.fixture!==copperFixture||
+   !owned.fixture.parent||!owned.fixture.enabled||
+   owned.model!==a.prepVisualRoot||owned.model.parent!==owned.parent||
+   !tools.get('cook')?.enabled)return false;
+  const current=owned.model.getLocalPosition();
+  if(current.distance(owned.afterLocal)<=1e-6)return true;
+  // The late native adapter has reset only this model to its recorded base.
+  // Restore that owned translation without replaying joints, props or IK.
+  if(current.distance(owned.beforeLocal)>1e-6)return false;
+  owned.model.setLocalPosition(owned.afterLocal);
+  return true;
+ }
  function applyCookStance(fixture,shift){
   const model=a.prepVisualRoot;
   if(!model?.parent)return {applied:false,reason:'native-model-required'};
@@ -666,7 +681,7 @@ export function createKitchenOverlay(pc,a,names){
   const target=beforeWorld.clone().add(forward.mulScalar(shift));
   model.setPosition(target);
   const afterLocal=model.getLocalPosition().clone(),afterWorld=model.getPosition().clone();
-  cookStance={model,parent,beforeLocal,afterLocal};
+  cookStance={model,parent,beforeLocal,afterLocal,fixture};
   const delta=afterWorld.clone().sub(beforeWorld);
   return {applied:true,shift,beforeLocal:beforeLocal.toArray(),afterLocal:afterLocal.toArray(),
    beforeWorld:beforeWorld.toArray(),afterWorld:afterWorld.toArray(),
@@ -872,7 +887,7 @@ export function createKitchenOverlay(pc,a,names){
   return {prop:root,targetError:rightError,leftError,palmGripDistance,cookingReady:kind!=='cook'||!!cookPose};
  }
  function destroy(){clear();for(const root of tools.values())root.destroy();tools.clear();mat.destroy();metal.destroy();ceramic.destroy();}
- return {apply,clear,destroy,gripBones,refreshCookProps};
+ return {apply,clear,destroy,gripBones,refreshCookProps,restoreCookStance};
 }
 
 /** The same choreography on the immutable Alex/Mira Mixamo skins. */
@@ -907,7 +922,14 @@ export function createNativeKitchenMotion(pc,model,avatar){
   const copperChanged=isCopper(previous)&&(!isCopper(frame)||previous.frame.targetId!==frame.frame.targetId);
   if(!frame||copperChanged)overlay.clear();
  },
- restorePaused(){if(paused&&isHeld(frame)&&held)restore();},
+ restorePaused(){
+  if(paused&&isHeld(frame)&&held)restore();
+  else if(!paused&&isCopper(frame)&&held?.kind==='cook'&&held.targetId===frame.frame.targetId){
+   // Both adapters call this hook after their late base-position writer.
+   // elapsed may already advance; the constant stance belongs to this target.
+   overlay.restoreCookStance(frame.frame);
+  }
+ },
  apply(){
   if(!frame)return;
   if(!isHeld(frame)){if(!paused)overlay.apply(frame);return;}
@@ -916,3 +938,4 @@ export function createNativeKitchenMotion(pc,model,avatar){
   held=result?.prop?.enabled&&(frame.kind!=='cook'||result.cookingReady)?capture(result.prop):null;
  },destroy(){held=null;overlay.destroy();}};
 }
+
