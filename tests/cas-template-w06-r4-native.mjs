@@ -62,7 +62,9 @@ try{
     }
    }
   });
-  page.on('dialog',d=>void d.accept());
+  const lifecycle=[];
+  page.on('console',m=>{const message=m.text();if(message.includes('W06_R4_STUDIO_')){const row={type:m.type(),message};lifecycle.push(row);console.log('W06_R4_BROWSER_TRACE',JSON.stringify(row));}});
+  page.on('dialog',d=>{const row={type:'dialog',dialogType:d.type(),message:d.message()};lifecycle.push(row);console.log('W06_R4_BROWSER_TRACE',JSON.stringify(row));void d.accept()});
   await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
    const response=await route.fetch(),source=await response.text();
    const anchor='for(const handle of rows.keys())remove(handle);';
@@ -122,7 +124,7 @@ try{
   const menu=async()=>{if(!await page.locator('#menu-cas-create-btn').isVisible())await tap('view-toggle');};
   const registry=async()=>{await menu();await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor({timeout:30000});assert.equal(await page.locator('#cas-studio-qa-open').count(),0);};
   const ready=async()=>{await page.locator('#cas-studio-native[open]').waitFor({timeout:120000});await page.waitForFunction(()=>{const n=document.getElementById('studio-creator-next'),s=document.querySelector('#cas-studio-native .studio-status');return n&&s?.textContent==='Модель готова'&&!document.getElementById('studio-first-name')?.disabled},{},{timeout:120000});};
-  const layout=async()=>{const v=await page.evaluate(()=>{const d=document.getElementById('cas-studio-native'),s=document.getElementById('studio-native-stage'),c=document.getElementById('game-canvas'),n=document.getElementById('studio-creator-next'),b=document.getElementById('studio-native-close'),r=e=>e.getBoundingClientRect().toJSON();return {dialog:r(d),stage:r(s),canvas:r(c),next:r(n),close:r(b),w:innerWidth,h:innerHeight}});assert.ok(v.stage.width>80&&v.stage.height>80,JSON.stringify(v));for(const r of [v.dialog,v.next,v.close])assert.ok(r.left>=-1&&r.top>=-1&&r.right<=v.w+1&&r.bottom<=v.h+1,JSON.stringify(v));assert.ok(v.next.height>=44&&v.close.height>=44);return {width:v.w,height:v.h,stage:[v.stage.width,v.stage.height]};};
+  const layout=async()=>{const v=await page.evaluate(()=>{const d=document.getElementById('cas-studio-native'),s=document.getElementById('studio-native-stage'),c=document.getElementById('game-canvas'),n=document.getElementById('studio-creator-next'),b=document.getElementById('studio-native-close'),r=e=>{if(!e)throw Error('Studio layout missing required node; see W06_R4_STUDIO trace');return e.getBoundingClientRect().toJSON()};return {dialog:r(d),stage:r(s),canvas:r(c),next:r(n),close:r(b),w:innerWidth,h:innerHeight}});assert.ok(v.stage.width>80&&v.stage.height>80,JSON.stringify(v));for(const r of [v.dialog,v.next,v.close])assert.ok(r.left>=-1&&r.top>=-1&&r.right<=v.w+1&&r.bottom<=v.h+1,JSON.stringify(v));assert.ok(v.next.height>=44&&v.close.height>=44);return {width:v.w,height:v.h,stage:[v.stage.width,v.stage.height]};};
   const findCreated=async id=>{
    const search=page.locator('#cas-registry-search');
    if(mode==='activation'){await search.fill('Обычная студия');}
@@ -649,7 +651,7 @@ try{
    assert.ok(engineRequests.every(u=>u===expectedEngine),JSON.stringify(engineRequests));
    if(wardrobe){wardrobeNetworkEvidence.final=await networkSnapshot('completed create admit reload and motion');assert.equal(worldEvidence.length,3);if(wardrobe.failureSource)assert.equal(wardrobeRecovery?.recovered,true);}
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true,...(wardrobe?{wardrobeCase:wardrobe.id,upper:wardrobe.upper,lower:wardrobe.lower,bodyAxes:wardrobeAxes,standingEndpoints:STANDING_ENDPOINTS,wardrobeLandscape,worldEvidence,inputs:wardrobeNetworkEvidence,recovery:wardrobeRecovery}: {})};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
-  }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}
+  }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-studio-lifecycle.json',JSON.stringify(lifecycle,null,2));await ctx.close();}
  }
 }finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+scenarioSuffix+'.json',JSON.stringify(results,null,2));}
 assert.equal(results.length,modes.length);

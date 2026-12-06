@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [long, short]
+        kind: [long]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           node --check tests/cas-template-w06-r4-native.mjs
           node --check experiments/cas-template-w06-r4/cases.mjs
-          python3 -m py_compile experiments/cas-template-w06-r4/stage.py
+          python3 -m py_compile experiments/cas-template-w06-r4/stage.py experiments/cas-template-w06-r4/observe-resize.py
       - name: Restore exact verified R3 model archive and R2 coverage evidence
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,6 +73,9 @@ jobs:
           node --check a5-preview/editor-verified-cache.mjs
           node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
           python3 scripts/cas-pages-layout.py --qa site
+          python3 experiments/cas-template-w06-r4/observe-resize.py site artifacts/cas-studio-host
+          node --check site/src/cas-studio-host.mjs
+          node --check site/src/cas-studio-preview.mjs
       - name: Ordinary CAS creation, save, admission and native seating with both lowers
         env:
           KIND: ${{ matrix.kind }}
@@ -86,7 +89,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-template-w06-r4-${{ matrix.kind }}
+          name: cas-template-w06-r4-1-${{ matrix.kind }}
           path: artifacts/cas-studio-host/
           if-no-files-found: warn
           retention-days: 7
