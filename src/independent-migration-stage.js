@@ -1187,6 +1187,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      if(row&&socialCommandBlockedByWork(root,command.residentId,row))return fail('work-blocked');
     }
     applicationWriting=true;
+    let committed=false;
     try{
      const edited=prepareQueueEdit(root.actionQueues,command,root.minutes);
      if(!edited.ok)return edited;
@@ -1200,10 +1201,11 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      const saved=commitCheckpoint(proposal);
      if(!saved.ok)return failed(saved);
      if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
      root.actionQueues=edited.queues;
      if(!finishAdoption(root,candidate))return markUncertain();
      return {...saved,task:edited.task};
-    }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-queue-edit-unqualified');}
+    }catch(e){return committed||attempt?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-queue-edit-unqualified');}
     finally{applicationWriting=false;}
    },
    // COMMAND / STOP: one exact native personal action; no generic write
@@ -1341,6 +1343,8 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    // actor or allow a legacy transport to discard independent identities.
    writeSharedEdit(expectedRoot,next){
     if(applicationWriting||expectedRoot!==root||!writable()||!record(next)||previous===null)return fail('stale-bound-save');
+    applicationWriting=true;
+    let committed=false;
     try{
      const allowed=['world','shop','financialHistory'];
      assert(exact(next,Object.keys(root)),'checkpoint-edit-root-shape');
@@ -1354,10 +1358,12 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      const saved=commitCheckpoint(proposal);
      if(!saved.ok)return failed(saved);
      if(!accept(saved.bytes))return readbackFailure();
+     committed=true;
      for(const k of allowed)root[k]=next[k];
      if(!finishAdoption(root,candidate))return markUncertain();
      return saved;
-    }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-edit-unqualified');}
+    }catch(e){return committed||attempt?markUncertain():fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-edit-unqualified');}
+    finally{applicationWriting=false;}
    },
    previewBound(text){
     if(!writable()||previous===null)return fail('stale-bound-save');
