@@ -6,7 +6,7 @@
 import {BUILD_LOT,BUILD_STEP} from '../construction.js';
 import {restoreFinancialHistory} from '../finance-ledger.js';
 import {snapshotIndependentHousehold,isIndependentIntegratedHousehold} from '../resident-registry.js';
-import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointMigration} from '../independent-migration-stage.js';
+import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof} from '../independent-migration-stage.js';
 import {createCityCatalog,catalogSnapshot,getDistrict,resolveLegacyLot} from './catalog.js';
 import {createOwnedEffect,readOwnedEffect,sameOwnedDestination} from './effect-address.js';
 
@@ -728,13 +728,22 @@ function metadata(meta){
 }
 /** Pure encoding. The session, not this codec, proves the storage pair,
  * lease, proposal identity and permitted timeline transition. */
-export function encodeCityEnvelope({root,binding,meta,recovery,sourceFence,intake,previousState}={}){
+export function encodeCityEnvelope({root,binding,meta,recovery,sourceFence,intake,previousState,nativeCheckpoint}={}){
   return guarded(()=>{
     readBinding(binding);readIntake(intake,binding,recovery);
     metadata(meta);rawRecovery(recovery);sourceFenceValue({sourceFence,recovery});
     requireValue(isIndependentIntegratedHousehold(root),'city-unbranded-root');
     jsonTree(root);
-    const checked=strictLayout(snapshotIndependentHousehold(root));
+    const layout=snapshotIndependentHousehold(root);
+    let checked;
+    if(nativeCheckpoint===undefined)checked=strictLayout(layout);
+    else{
+      const proof=takeIndependentCheckpointEncodingProof(nativeCheckpoint,root,layout);
+      requireValue(proof.ok,proof.reason||'checkpoint-unbranded-city-encoding');
+      // Exact immutable native bytes were already strictly restored. Changed
+      // finance annotations or any other changed value take the full reader.
+      checked=proof.layout?{layout:proof.layout}:strictLayout(layout);
+    }
     const state=partitionLayout(checked.layout,binding,intake);
     if(previousState!==undefined)continuedEffects(previousState,state,binding,intake);
     const envelope={kind:KIND,schema:1,meta:copy(meta),binding,

@@ -293,6 +293,65 @@ test('C-F06 city ownership cannot be stripped or disguised; only genuine native 
  refused(city.createCityLegacyIntake(unstableRecovery,decoded.binding));
  assert.equal(recoveryReads,1,'capture precedes validation; later valid bytes cannot replace captured malformed bytes');
  noWrite(old.st,before);
+
+ // A native checkpoint proof is one-use and carries only its own immutable
+ // exact snapshot. It does not grant another root or changed state authority.
+ const encode=(root,nativeCheckpoint)=>city.encodeCityEnvelope({root,binding:decoded.binding,
+  meta:decoded.envelope.meta,recovery:decoded.envelope.recovery,sourceFence:decoded.envelope.sourceFence,
+  intake:decoded.intake,previousState:decoded.envelope.state,nativeCheckpoint});
+ const ordinary=ok(encode(decoded.root));
+ const genuine=ok(native.prepareIndependentCheckpointWrite(decoded.root));
+ for(const forgedProof of [{...genuine},Object.freeze({}),null])
+  assert.equal(refused(encode(decoded.root,forgedProof)).reason,'checkpoint-unbranded-city-encoding');
+ const encoded=ok(encode(decoded.root,genuine));
+ assert.equal(encoded.bytes,ordinary.bytes,'exact proof preserves the complete strict encoding');
+ equalNative(ok(city.parseCityEnvelope(encoded.bytes,top.catalog,top.mapping)).root,old.f.expected);
+ assert.equal(refused(encode(decoded.root,genuine)).reason,'checkpoint-unbranded-city-encoding','encoding proof cannot be reused');
+ const foreignProof=ok(native.prepareIndependentCheckpointWrite(decoded.root));
+ const foreignRoot=ok(native.restoreIndependentCheckpointBytes(foreignProof.bytes)).root;
+ equalNative(foreignRoot,old.f.expected);
+ assert.equal(refused(encode(foreignRoot,foreignProof)).reason,'checkpoint-city-encoding-root',
+  'an equally valued but different root cannot borrow the prepared identity');
+ assert.equal(refused(encode(decoded.root,foreignProof)).reason,'checkpoint-unbranded-city-encoding');
+
+ const aliasProof=ok(native.prepareIndependentCheckpointWrite(decoded.root)),callerLayout=snap(decoded.root);
+ const sealed=ok(native.takeIndependentCheckpointEncodingProof(aliasProof,decoded.root,callerLayout)).layout;
+ assert.ok(sealed);assert.equal(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:sealed}),aliasProof.bytes);
+ const deeplyFrozen=value=>value===null||typeof value!=='object'||
+  Object.isFrozen(value)&&Object.values(value).every(deeplyFrozen);
+ assert.equal(deeplyFrozen(sealed),true);
+ assert.throws(()=>{sealed.shared.shop.credits+=1;},TypeError);
+ const credits=decoded.root.shop.credits;
+ callerLayout.shared.shop.credits+=1;decoded.root.shop.credits+=2;
+ assert.equal(sealed.shared.shop.credits,credits,'caller layout and live root never alias the proof');
+ decoded.root.shop.credits=credits;
+
+ const changedProof=ok(native.prepareIndependentCheckpointWrite(decoded.root)),paused=decoded.root.paused;
+ assert.ok(activity.setIndependentHouseholdControls(decoded.root,{paused:!paused}));
+ const changed=ok(encode(decoded.root,changedProof)),strictChanged=ok(encode(decoded.root));
+ assert.equal(changed.bytes,strictChanged.bytes,'changed valid state takes the complete current-state encoding');
+ assert.equal(ok(city.parseCityEnvelope(changed.bytes,top.catalog,top.mapping)).root.paused,!paused);
+ assert.equal(refused(encode(decoded.root,changedProof)).reason,'checkpoint-unbranded-city-encoding');
+ assert.ok(activity.setIndependentHouseholdControls(decoded.root,{paused}));
+ const malformedProof=ok(native.prepareIndependentCheckpointWrite(decoded.root));
+ const actor=decoded.root.people[decoded.root.selectedSim].actor,energy=actor.needs.energy;
+ actor.needs.energy=200;
+ refused(encode(decoded.root,malformedProof));
+ actor.needs.energy=energy;
+ assert.equal(refused(encode(decoded.root,malformedProof)).reason,'checkpoint-unbranded-city-encoding');
+ noWrite(old.st,before);
+
+ // Ordinary City preparation is private. A live change at the next storage
+ // observation must invalidate it before setItem, then a fresh attempt works.
+ const drift=await activated(t,'V1_2'),driftBefore=drift.st.pair();let boundReads=0;
+ drift.st.onRead(key=>{
+  if(key===BOUND_KEY&&++boundReads===2)
+   assert.ok(activity.setIndependentHouseholdControls(drift.s.root,{paused:!drift.s.root.paused}));
+ });
+ assert.equal(refused(drift.s.write()).reason,'stale-runtime');noWrite(drift.st,driftBefore);
+ drift.st.clear();const intended=snap(drift.s.root);ok(drift.s.write());
+ assert.equal(drift.st.boundWrites(),1);assert.equal(drift.st.sourceWrites(),0);
+ equalNative(readCity(drift).root,intended,'fresh retry cannot reuse the stale prepared snapshot');
 });
 
 test('C-F07 interruption boundaries reopen one durable authority without duplicate migration, command or tick',async t=>{
@@ -340,9 +399,23 @@ test('C-F08 unchanged quota/security and uncertain returned/partial writes are d
   const before=local.st.pair(),root=local.s.root;
   assert.ok(activity.setIndependentHouseholdControls(root,{paused:!root.paused}));
   local.st.arm(fault);const result=refused(local.s.write());assert.equal(local.st.boundWrites(),1);
-  if(fault==='quota'){assert.deepEqual(local.st.pair(),before);assert.equal(local.s.uncertain,false);}
-  else {assert.equal(local.s.uncertain,true);local.st.clear();const n=local.st.boundWrites();refused(local.s.write());assert.equal(local.st.boundWrites(),n);}
+  if(fault==='quota'){
+   assert.deepEqual(local.st.pair(),before);assert.equal(local.s.uncertain,false);
+   const intended=snap(root);local.st.clear();ok(local.s.write());
+   assert.equal(local.st.boundWrites(),2);assert.equal(local.st.sourceWrites(),0);
+   equalNative(readCity(local).root,intended,'quota retry keeps native command and fresh City proof semantics');
+  }else {assert.equal(local.s.uncertain,true);local.st.clear();const n=local.st.boundWrites();refused(local.s.write());assert.equal(local.st.boundWrites(),n);}
  }
+ const nativeFixture=fixture('BPAID'),legacyStore=memory(nativeFixture.pair);
+ const legacy=native.openIndependentStorageSession(legacyStore,SOURCE_KEY,BOUND_KEY,{allowPortableBackup:true});
+ assert.equal(legacy.status,'ready');assert.equal(legacy.format,'native');
+ assert.ok(activity.setIndependentHouseholdControls(legacy.root,{paused:!legacy.root.paused}));
+ const intended=snap(legacy.root),nativeBefore=legacyStore.pair();
+ legacyStore.arm('quota');assert.equal(refused(legacy.write()).writeState,'unchanged');
+ assert.deepEqual(legacyStore.pair(),nativeBefore);assert.equal(legacy.uncertain,false);
+ legacyStore.clear();ok(legacy.write());assert.equal(legacyStore.boundWrites(),2);assert.equal(legacyStore.sourceWrites(),0);
+ const reopened=native.openIndependentStorageSession(legacyStore,SOURCE_KEY,BOUND_KEY,{allowPortableBackup:true});
+ assert.equal(reopened.status,'ready');equalNative(reopened.root,intended,'ordinary native quota retry is unchanged');
 });
 
 test('C-F09 malformed/future/unreadable/changing observations never fall back, raw recovery works without playable root or lease',async t=>{

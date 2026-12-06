@@ -39,6 +39,36 @@ const pendingRemove='#queue-items li:not([data-state="blocked"]) button[aria-lab
 const retry='#queue-items li[data-state="blocked"] button[aria-label^="Вернуть в очередь"]';
 const blockedRemove='#queue-items li[data-state="blocked"] button[aria-label^="Удалить отложенное"]';
 async function tap(p,selector){const l=p.locator(selector).first();await l.waitFor({state:'visible'});const n=await p.evaluate(()=>window.__queueTouches);await l.tap();assert.ok(await p.evaluate(n=>window.__queueTouches>n,n));}
+async function closeUncertainRecovery(p,mode){
+ const modal=p.locator('.city-recovery-dialog:modal'),warning=p.locator('#save-uncertainty');
+ const inline=p.locator('.city-recovery-dialog:modal #city-recovery-uncertainty');
+ assert.equal(await modal.count(),1,'uncertain queue write opens actual modal recovery');
+ assert.equal(await warning.count(),1);assert.ok(await warning.isVisible(),'canonical sticky alert is retained');
+ assert.equal(await inline.count(),1);assert.ok(await inline.isVisible(),'uncertainty is visible in the top-layer modal');
+ assert.equal(await inline.getAttribute('role'),'alert');
+ assert.equal(await modal.getAttribute('aria-describedby'),'city-recovery-uncertainty');
+ assert.match(await inline.innerText(),/Запись заблокирована.*Перезагрузите/s);
+ const text=n=>[n.querySelector('strong')?.textContent,n.querySelector('span')?.textContent];
+ assert.deepEqual(await inline.evaluate(text),await warning.evaluate(text),'recovery mirrors the canonical sticky warning');
+ const before=await bytes(p),live=await root(p);
+ await p.evaluate(({key,bound})=>{
+  const set=Storage.prototype.setItem;let writes=0;
+  Storage.prototype.setItem=function(k,v){if(this===localStorage&&(k===key||k===bound))writes++;return set.call(this,k,v);};
+  window.__queueRecoveryEnd=()=>{Storage.prototype.setItem=set;delete window.__queueRecoveryEnd;return writes;};
+ },{key,bound});
+ let writes;
+ try{
+  await tap(p,'#city-recovery-close');
+  await p.locator('.city-recovery-dialog').waitFor({state:'detached'});
+ }finally{writes=await p.evaluate(()=>window.__queueRecoveryEnd());}
+ assert.equal(writes,0,'closing recovery cannot write or retry the uncertain command');
+ assert.deepEqual(await bytes(p),before);assert.deepEqual(await root(p),live);
+ const observed=await status(p);
+ assert.ok(observed.boundWriteUncertain&&observed.locked&&!observed.adopted,'closing recovery retains the writer and reader fence');
+ assert.equal(await p.locator('dialog:modal').count(),0);
+ assert.ok(await warning.isVisible());assert.match(await warning.innerText(),/Запись заблокирована.*Перезагрузите/s);
+ console.log('WORLD_QUEUE_RECOVERY_CLOSED',JSON.stringify({mode,trustedTouch:true,writes,bytesUnchanged:true,liveUnchanged:true,locked:true}));
+}
 async function arm(p,selector,target,fault){
  await p.evaluate(({selector,target,fault})=>{
   const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);
@@ -117,6 +147,7 @@ try{
    assert.deepEqual((await root(p)).actionQueues,retried,'uncertainty must not adopt detached queue');
    const saved=await bytes(p),expected=edited(retried,'remove-blocked',b2.seq,start.minutes);
    assert.deepEqual(durable(mode,saved),expected);assert.equal((await status(p)).locked,true);assert.ok(await p.locator('#save-uncertainty').isVisible());
+   await closeUncertainRecovery(p,mode);
    await arm(p,pendingRemove,target,'none');await tap(p,pendingRemove);assert.equal(await finish(p),0,'uncertain document cannot edit again');assert.deepEqual(await bytes(p),saved);
    assert.equal(saved[0],initialBytes[0],'city commands preserve the native source');
    await p.reload({waitUntil:'domcontentloaded'});await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});

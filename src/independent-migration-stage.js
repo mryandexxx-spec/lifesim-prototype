@@ -214,6 +214,35 @@ export function prepareIndependentLiveRuntimeFromV1(raw){
  * The current bounded live-action/session gate remains explicit. */
 const CHECKPOINT_KIND='mob-independent-checkpoint',CHECKPOINT_SCHEMA=1;
 const checkpointProposals=new WeakMap(),checkpointLineage=new WeakMap();
+function freezeCheckpointLayout(value){
+ if(value!==null&&typeof value==='object'&&!Object.isFrozen(value)){
+  for(const item of Object.values(value))freezeCheckpointLayout(item);
+  Object.freeze(value);
+ }
+ return value;
+}
+/** Consumed codec proof, not a storage capability. Only the exact prepared
+ * native snapshot may avoid a second native restore. The immutable snapshot
+ * never aliases the caller's root or the private detached write candidate. */
+export function takeIndependentCheckpointEncodingProof(proposal,root,layout){
+ const meta=checkpointProposals.get(proposal);
+ if(!meta?.encodingAvailable)return fail('checkpoint-unbranded-city-encoding');
+ meta.encodingAvailable=false;
+ const encodingRoot=meta.encodingRoot;meta.encodingRoot=null;
+ if(root!==meta.root&&root!==encodingRoot)return fail('checkpoint-city-encoding-root');
+ try{
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout});
+  // A changed but still potentially valid state gets the full strict reader.
+  // It can never borrow the earlier snapshot's qualification.
+  if(bytes!==meta.verifiedBytes)return {ok:true,layout:null};
+  // Keep the already validated immutable bytes, not another retained object
+  // graph. Materialize a frozen, non-aliased snapshot only on consumption.
+  const verifiedLayout=freezeCheckpointLayout(JSON.parse(meta.verifiedBytes).layout);
+  assert(JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:verifiedLayout})===meta.verifiedBytes,
+   'checkpoint-proof-bytes');
+  return {ok:true,layout:verifiedLayout};
+ }catch{return fail('checkpoint-city-encoding-state');}
+}
 const nativeStorageWriteCapabilities=new WeakMap();
 /** Internal one-shot handoff to the physical writer, never caller supplied bytes. */
 export function takeIndependentStorageWriteCapability(capability){
@@ -445,17 +474,26 @@ export function restoreIndependentCheckpointBytes(raw){
   return {ok:true,root:restoreNativeCheckpoint(envelope.layout)};
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
 }
-export function prepareIndependentCheckpointWrite(root){
+function prepareCheckpointWrite(root,retainCityCandidate=false){
  try{
   assert(isIndependentIntegratedHousehold(root),'checkpoint-unbranded');
   assertJsonTree(root);
-  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:snapshotIndependentHousehold(root)});
+  const layout=snapshotIndependentHousehold(root);
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout});
   const checked=restoreIndependentCheckpointBytes(bytes);
   if(!checked.ok)return checked;
   const proposal=Object.freeze({ok:true,bytes});
-  checkpointProposals.set(proposal,{root,lineage:checkpointLineage.get(root)??null});
+  checkpointProposals.set(proposal,{root,lineage:checkpointLineage.get(root)??null,
+   verifiedBytes:bytes,encodingAvailable:true,
+   // Only the synchronous ordinary City write retains this unexposed detached
+   // root. Taking it does not consume proposal authority or change retry rules.
+   cityCandidate:retainCityCandidate?checked.root:null,
+   encodingRoot:retainCityCandidate?checked.root:null});
   return proposal;
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
+}
+export function prepareIndependentCheckpointWrite(root){
+ return prepareCheckpointWrite(root);
 }
 /** Missing top-level fields from earlier feature generations may be supplied
  * only by the existing v1 loader. Never accept a change to any saved value,
@@ -959,7 +997,8 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      }else{
       // Scope only a proved finance append on a detached native candidate.
       // No live owner changes until the durable city readback is confirmed.
-      const candidate=restoreIndependentCheckpointBytes(proposal.bytes);
+      const retained=meta.cityCandidate;meta.cityCandidate=null;
+      const candidate=retained?{ok:true,root:retained}:restoreIndependentCheckpointBytes(proposal.bytes);
       if(!candidate.ok)return fail('checkpoint-city-native');
       // Key insertion order is not save semantics. Validate equality before
       // canonical ordering on this detached copy, then use the native cursor.
@@ -979,7 +1018,8 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
        const encoded=encodeCityEnvelope({root:candidate.root,binding:cityRecord.binding,
         meta:{...cityRecord.envelope.meta,generation:cityRecord.envelope.meta.generation+1},
         recovery:cityRecord.envelope.recovery,sourceFence:cityRecord.envelope.sourceFence,
-        intake:cityRecord.intake,previousState:cityRecord.envelope.state});
+        intake:cityRecord.intake,previousState:cityRecord.envelope.state,
+        nativeCheckpoint:retained?proposal:undefined});
        if(!encoded.ok)return encoded;
        bytes=encoded.bytes;
       }
@@ -1077,7 +1117,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    cancelBackupPreview(preview){backupPreviews.delete(preview);if(activeBackupPreview===preview)activeBackupPreview=null;return true;},
    write(expectedRoot=root){
     if(applicationWriting||expectedRoot!==root||!writable())return fail('stale-bound-save');
-    const proposal=prepareIndependentCheckpointWrite(root);
+    const proposal=format==='city'?prepareCheckpointWrite(root,true):prepareIndependentCheckpointWrite(root);
     if(!proposal.ok)return proposal;
     const saved=commitCheckpoint(proposal);
     if(!saved.ok)return failed(saved);
