@@ -799,7 +799,7 @@ export function createKitchenOverlay(pc,a,names){
   }
   return copperFixture;
  }
- function copperElbowPose(shoulder, otherShoulder, target, forward, upper, lower){
+ function copperElbowPoseOriginal(shoulder, otherShoulder, target, forward, upper, lower){
   const axis=target.clone().sub(shoulder),distance=axis.length();
   if(distance<1e-8||upper<1e-8||lower<1e-8)throw Error('copper cook: degenerate actual arm');
   axis.mulScalar(1/distance);
@@ -834,6 +834,78 @@ export function createKitchenOverlay(pc,a,names){
    elbowSide:elbow.clone().sub(middle).dot(lateral),wristSide:target.clone().sub(middle).dot(lateral),
    upper,lower,distance,reachMargin:.985*(upper+lower)-distance,
    reachable:distance<=.985*(upper+lower)&&distance>Math.abs(upper-lower)+.001&&sideReachable};
+ }
+
+
+ // Upper-arm openness follows actual rig dimensions, not resident IDs. The
+ // previous plan measures crowding; smoothstep keeps this correction stateless
+ // across the stirring orbit, pause, reload and target changes.
+ function copperOpennessBlend(shoulder,otherShoulder,baselineElbow,upper){
+  const lateral=shoulder.clone().sub(otherShoulder);lateral.y=0;lateral.normalize();
+  const bodyForward=new pc.Vec3().cross(lateral.clone().mulScalar(-1),new pc.Vec3(0,1,0));
+  const delta=baselineElbow.clone().sub(shoulder);
+  const forwardRatio=delta.dot(bodyForward)/upper,inwardRatio=-delta.dot(lateral)/upper;
+  const smooth=v=>{const t=Math.max(0,Math.min(1,v));return t*t*(3-2*t);};
+  const blend=smooth((.60-forwardRatio)/.20)*smooth(inwardRatio/.35);
+  return {blend,aimMultiplier:1.1+.3*blend,forwardRatio,inwardRatio};
+ }
+ function copperElbowPose(shoulder,otherShoulder,target,forward,upper,lower,baselineElbow,blend){
+  const axis=target.clone().sub(shoulder),distance=axis.length();
+  if(distance<1e-8||upper<1e-8||lower<1e-8)throw Error('copper cook: degenerate actual arm');
+  axis.mulScalar(1/distance);
+  const along=(upper*upper-lower*lower+distance*distance)/(2*distance);
+  const radius=Math.sqrt(Math.max(0,upper*upper-along*along));
+  const center=shoulder.clone().add(axis.clone().mulScalar(along));
+  const middle=shoulder.clone().add(otherShoulder).mulScalar(.5);
+  const lateral=shoulder.clone().sub(otherShoulder);lateral.y=0;lateral.normalize();
+  const bodyForward=new pc.Vec3().cross(lateral.clone().mulScalar(-1),new pc.Vec3(0,1,0));
+  const project=v=>v.sub(axis.clone().mulScalar(v.dot(axis)));
+  // The down pole is blended with the original bend, rather than choosing a
+  // different nearest-wrist arc each frame. That prevents an elbow branch flip.
+  const original=project(baselineElbow.clone().sub(center)),down=project(new pc.Vec3(0,-1,0));
+  const finish=(elbow,reachable,opennessFailure=null)=>{
+   const delta=elbow.clone().sub(shoulder),forearm=target.clone().sub(elbow).normalize();
+   return {elbow,pole:delta.clone(),wristAngle:Math.acos(Math.max(-1,Math.min(1,forearm.dot(forward))))*180/Math.PI,
+    elbowSide:elbow.clone().sub(middle).dot(lateral),wristSide:target.clone().sub(middle).dot(lateral),
+    upper,lower,distance,reachMargin:.985*(upper+lower)-distance,
+    reachable:reachable&&distance<=.985*(upper+lower)&&distance>Math.abs(upper-lower)+.001,
+    upperForward:delta.dot(bodyForward),upperInward:-delta.dot(lateral),
+    openingAngle:Math.atan2(-delta.dot(lateral),delta.dot(bodyForward))*180/Math.PI,
+    opennessBlend:blend,opennessFailure};
+  };
+  // An impossible new workspace is explicitly unqualified in the existing
+  // armReachable receipt. Never label the previous closed pose as repaired.
+  const fail=reason=>finish(copperElbowPoseOriginal(shoulder,otherShoulder,target,forward,upper,lower).elbow,false,reason);
+  if(radius<1e-8||original.lengthSq()<1e-12||down.lengthSq()<1e-12)return fail('degenerate-arm-circle');
+  const u=original.normalize().mulScalar(1-blend).add(down.normalize().mulScalar(blend));
+  if(u.lengthSq()<1e-12)return fail('degenerate-bend-pole');
+  u.normalize();const v=new pc.Vec3().cross(axis,u).normalize();
+  // Four plane intersections on the measured arm circle give at most nine
+  // candidates. The 53-degree planning budget leaves margin under the unchanged
+  // 55-degree acceptance limit. Openness is an art constraint, not skin proof.
+  const planes=[
+   {normal:lateral,origin:middle,minimum:.030001},
+   {normal:lateral.clone().add(bodyForward.clone().mulScalar(Math.tan(40*Math.PI/180))).normalize(),origin:shoulder,minimum:0},
+   {normal:bodyForward,origin:shoulder,minimum:0},
+   {normal:forward.clone().mulScalar(-1),origin:target,minimum:lower*Math.cos(53*Math.PI/180)}
+  ];
+  const phases=[0];
+  for(const {normal,origin,minimum} of planes){
+   const a=radius*u.dot(normal),b=radius*v.dot(normal),c=minimum-center.clone().sub(origin).dot(normal),amplitude=Math.hypot(a,b);
+   if(amplitude<1e-10){if(c>1e-10)return fail('empty-arm-plane');continue;}
+   const required=c/amplitude;
+   if(required>1+1e-10)return fail('empty-arm-plane');
+   if(required< -1-1e-10)continue;
+   const phase=Math.atan2(b,a),delta=Math.acos(Math.max(-1,Math.min(1,required)));
+   phases.push(phase+delta,phase-delta);
+  }
+  let choice=null;
+  for(const phase of phases){
+   const elbow=center.clone().add(u.clone().mulScalar(radius*Math.cos(phase))).add(v.clone().mulScalar(radius*Math.sin(phase)));
+   if(planes.some(p=>elbow.clone().sub(p.origin).dot(p.normal)<p.minimum-1e-9))continue;
+   const cost=1-Math.cos(phase);if(!choice||cost<choice.cost)choice={elbow,cost};
+  }
+  return choice?finish(choice.elbow,true):fail('empty-arm-intersection');
  }
 
  function copperCookingPose(f,root){
@@ -886,29 +958,34 @@ export function createKitchenOverlay(pc,a,names){
   const spec=COPPER_COOKWARE.spoon,t=f.elapsed*2*Math.PI/3.2;
   const bowl=world.transformPoint(new pc.Vec3(COPPER_COOKWARE.pot.center[0]+.018*Math.sin(t),1.13,COPPER_COOKWARE.pot.center[2]-.035+.018*Math.cos(t)));
   const shaftLength=Math.hypot(...spec.bowl.map((v,i)=>(v-spec.handle[i])*spec.scale[i]));
-  // The prop-length floor protects the same-side wrist on narrower shoulders;
-  // the measured CAS shoulders continue to use 1.1 * their actual width.
-  const aimOffset=Math.max(width*1.1,shaftLength*.8);
-  const aim=r.clone().add(lateral.clone().mulScalar(aimOffset));
-  const across=bowl.clone().sub(aim).normalize();
-  const down=world.transformVector(new pc.Vec3(0,-1,0));
-  down.sub(across.clone().mulScalar(down.dot(across))).normalize();
-  const gripRoll=-75;
-  const forward=new pc.Quat().setFromAxisAngle(across,gripRoll).transformVector(down).normalize();
-  const normal=new pc.Vec3().cross(forward,across).normalize();
-  const first=new pc.Quat().setFromDirections(new pc.Vec3(-1,0,0),across);
-  const second=new pc.Quat().setFromDirections(first.transformVector(new pc.Vec3(0,0,-1)),forward);
-  const utensilRotation=new pc.Quat().mul2(second,first);
-  const palm=palmFrame();
-  const handFirst=new pc.Quat().setFromDirections(palm.across,across);
-  const handSecond=new pc.Quat().setFromDirections(handFirst.transformVector(palm.forward),forward);
-  const orientation=new pc.Quat().mul2(handSecond,handFirst).mul(hand.getRotation());
-  const handleToBowl=utensilRotation.transformVector(new pc.Vec3(...spec.bowl.map((v,i)=>(v-spec.handle[i])*spec.scale[i])));
-  const handle=bowl.clone().sub(handleToBowl);
-  const offset=copperPalmOffset({...palm,forward,normal},palmOutward);
-  const wrist=handle.clone().sub(offset);
-  const fore=names.get('lowerarm01.R').getPosition(),actualWrist=hand.getPosition();
-  const elbowPlan=copperElbowPose(r,l,wrist,forward,r.distance(fore),fore.distance(actualWrist));
+  // Keep the accepted hand/tool frame and orbit. Only its common world
+  // orientation may open slightly when the original upper arm crowds the torso.
+  const palm=palmFrame(),fore=names.get('lowerarm01.R').getPosition(),actualWrist=hand.getPosition();
+  const upper=r.distance(fore),lower=fore.distance(actualWrist),gripRoll=-75;
+  const orientAt=aimOffset=>{
+   const aim=r.clone().add(lateral.clone().mulScalar(aimOffset));
+   const across=bowl.clone().sub(aim).normalize();
+   const down=world.transformVector(new pc.Vec3(0,-1,0));
+   down.sub(across.clone().mulScalar(down.dot(across))).normalize();
+   const forward=new pc.Quat().setFromAxisAngle(across,gripRoll).transformVector(down).normalize();
+   const normal=new pc.Vec3().cross(forward,across).normalize();
+   const first=new pc.Quat().setFromDirections(new pc.Vec3(-1,0,0),across);
+   const second=new pc.Quat().setFromDirections(first.transformVector(new pc.Vec3(0,0,-1)),forward);
+   const utensilRotation=new pc.Quat().mul2(second,first);
+   const handFirst=new pc.Quat().setFromDirections(palm.across,across);
+   const handSecond=new pc.Quat().setFromDirections(handFirst.transformVector(palm.forward),forward);
+   const orientation=new pc.Quat().mul2(handSecond,handFirst).mul(hand.getRotation());
+   const handleToBowl=utensilRotation.transformVector(new pc.Vec3(...spec.bowl.map((v,i)=>(v-spec.handle[i])*spec.scale[i])));
+   const handle=bowl.clone().sub(handleToBowl);
+   const offset=copperPalmOffset({...palm,forward,normal},palmOutward);
+   return {across,forward,normal,utensilRotation,orientation,wrist:handle.clone().sub(offset)};
+  };
+  const originalAimOffset=Math.max(width*1.1,shaftLength*.8),original=orientAt(originalAimOffset);
+  const baselineElbowPlan=copperElbowPoseOriginal(r,l,original.wrist,original.forward,upper,lower);
+  const openness=copperOpennessBlend(r,l,baselineElbowPlan.elbow,upper);
+  const aimOffset=Math.max(width*openness.aimMultiplier,shaftLength*.8);
+  const {across,forward,normal,utensilRotation,orientation,wrist}=aimOffset===originalAimOffset?original:orientAt(aimOffset);
+  const elbowPlan=copperElbowPose(r,l,wrist,forward,upper,lower,baselineElbowPlan.elbow,openness.blend);
   return {fixture,bowl,wrist,utensilRotation,pole:elbowPlan.pole,lean,leanBefore:current,leanDelta:delta,
    leanTrim,torsoYaw,spinePivotLocal:pivot,stance,gripRoll,aimOffset,elbowPlan,palmOutward,palmCalibration,shoulders:[r,l],
    grip:{orientation,rootOffset:new pc.Vec3(),across,forward,normal,cook:true,palmOutward,palmCalibration}};
@@ -1118,6 +1195,9 @@ export function createKitchenOverlay(pc,a,names){
      gripRoll:cookPose.gripRoll,aimOffset:cookPose.aimOffset,elbow:cookPose.elbowPlan.elbow.toArray(),
      predictedWristAngle:cookPose.elbowPlan.wristAngle,predictedWristSide:cookPose.elbowPlan.wristSide,
      predictedElbowSide:cookPose.elbowPlan.elbowSide,armLengths:[cookPose.elbowPlan.upper,cookPose.elbowPlan.lower],
+     upperForward:cookPose.elbowPlan.upperForward,upperInward:cookPose.elbowPlan.upperInward,
+     upperOpeningAngle:cookPose.elbowPlan.openingAngle,opennessBlend:cookPose.elbowPlan.opennessBlend,
+     opennessFailure:cookPose.elbowPlan.opennessFailure,
      reachMargin:cookPose.elbowPlan.reachMargin,armReachable:cookPose.elbowPlan.reachable};
     window.__CopperCookLive=()=>{
      if(!root.enabled||!fixture?.parent||!fixture.enabled)return null;

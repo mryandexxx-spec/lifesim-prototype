@@ -4,12 +4,95 @@ This is bounded asset-authoring evidence. The screenshots are direct renders,
 not image edits, and do not qualify the complete gameplay interaction.
 """
 import argparse
+import base64
+import struct
+import zlib
 import hashlib
 import http.server
 import json
 import pathlib
 import threading
 from playwright.sync_api import sync_playwright
+
+def png_rgba(data):
+ """Decode the browser's unedited 8-bit RGBA PNG for pixel comparisons only."""
+ assert data[:8] == b'\x89PNG\r\n\x1a\n'
+ pos, packed, header = 8, bytearray(), None
+ while pos < len(data):
+  length = struct.unpack_from('>I', data, pos)[0]
+  kind, payload = data[pos+4:pos+8], data[pos+8:pos+8+length]
+  assert len(payload) == length and pos + 12 + length <= len(data)
+  assert (zlib.crc32(kind + payload) & 0xffffffff) == struct.unpack_from('>I', data, pos+8+length)[0]
+  if kind == b'IHDR':
+   header = struct.unpack('>IIBBBBB', payload)
+  elif kind == b'IDAT':
+   packed.extend(payload)
+  pos += length + 12
+  if kind == b'IEND':
+   break
+ assert pos == len(data) and header == (384, 384, 8, 6, 0, 0, 0), header
+ width, height = header[:2]
+ raw, stride = zlib.decompress(packed), width * 4
+ assert len(raw) == height * (stride + 1)
+ previous, pixels = bytearray(stride), bytearray()
+ for y in range(height):
+  offset = y * (stride + 1)
+  mode, row = raw[offset], bytearray(raw[offset+1:offset+1+stride])
+  assert mode in range(5), mode
+  for i in range(stride):
+   left, up, corner = row[i-4] if i >= 4 else 0, previous[i], previous[i-4] if i >= 4 else 0
+   if mode == 1:
+    predictor = left
+   elif mode == 2:
+    predictor = up
+   elif mode == 3:
+    predictor = (left + up) // 2
+   elif mode == 4:
+    p = left + up - corner
+    distances = [abs(p-left), abs(p-up), abs(p-corner)]
+    predictor = [left, up, corner][distances.index(min(distances))]
+   else:
+    predictor = 0
+   row[i] = (row[i] + predictor) & 255
+  pixels.extend(row)
+  previous = row
+ return bytes(pixels)
+
+
+def visible_pixels(rgba):
+ """Ignore invisible RGB noise by comparing premultiplied RGBA values."""
+ pixels = bytearray(len(rgba))
+ for i in range(0, len(rgba), 4):
+  alpha = rgba[i+3]
+  pixels[i:i+4] = bytes([rgba[i]*alpha//255, rgba[i+1]*alpha//255,
+                         rgba[i+2]*alpha//255, alpha])
+ return bytes(pixels)
+
+
+def compare_capture_views(images, pixel_buffers):
+ comparisons, failures = [], []
+ if len({item['sha256'] for item in images}) != 3:
+  failures.append('The three actual camera PNGs must have distinct hashes')
+ if len({item['pixelSha256'] for item in images}) != 3:
+  failures.append('The three camera captures contain duplicate decoded pixels')
+ for first in range(len(images)):
+  for second in range(first+1, len(images)):
+   a, b = pixel_buffers[first], pixel_buffers[second]
+   assert len(a) == len(b) == 384*384*4
+   changed, absolute = 0, 0
+   for i in range(0, len(a), 4):
+    delta = [abs(a[i+k]-b[i+k]) for k in range(4)]
+    changed += max(delta) >= 8
+    absolute += sum(delta)
+   fraction, mean_delta = changed/(384*384), absolute/len(a)
+   matrix_delta = max(abs(x-y) for x,y in zip(images[first]['camera']['viewMatrix'], images[second]['camera']['viewMatrix']))
+   passed = fraction >= .02 and mean_delta >= 1 and matrix_delta > .05
+   comparisons.append({'first': images[first]['camera']['name'], 'second': images[second]['camera']['name'],
+    'changedPixels': changed, 'changedFraction': fraction, 'meanPremultipliedRgbaDelta': mean_delta,
+    'maximumViewMatrixDelta': matrix_delta, 'pass': passed})
+   if not passed:
+    failures.append('Camera views are not meaningfully distinct: '+images[first]['camera']['name']+' / '+images[second]['camera']['name'])
+ return comparisons, failures
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--manifest', required=True)
@@ -62,13 +145,31 @@ import * as pc from '/vendor/playcanvas.mjs';
  const bounds={min:[0,1,2].map(k=>Math.min(...points.map(p=>p[k]))),max:[0,1,2].map(k=>Math.max(...points.map(p=>p[k])))};
  const expected=__BOUNDS__;
  for(const key of ['min','max'])if(bounds[key].some((v,k)=>Math.abs(v-expected[key][k])>2e-6))throw Error('Rendered authored-space bounds mismatch');
+ app.autoRender=false;
  app.start();
- const afterRender=()=>new Promise(resolve=>{let frames=0;const listener=()=>{if(++frames===4){app.off('postrender',listener);resolve()}};app.on('postrender',listener)});
+ const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+ let captureSerial=0;
  window.__stoveView=async name=>{
   const views={'three-quarter':[2.4,1.9,-3.3],front:[.1,1.12,-4],side:[-3.3,1.65,-2.4]};
   if(!views[name])throw Error('Unknown evidence view');
-  camera.setPosition(...views[name]);camera.lookAt(.1,.46,0);await afterRender();
-  return {name,position:camera.getPosition().toArray(),target:[.1,.46,0],orthoHeight:camera.camera.orthoHeight};
+  camera.setPosition(...views[name]);camera.lookAt(.1,.46,0);
+  const device=app.graphicsDevice,gl=device.gl;
+  if(!gl||gl.isContextLost())throw Error('Expected live WebGL framebuffer');
+  const before=device.renderVersion;
+  // postrender precedes graphicsDevice.frameEnd in this pinned engine.
+  // Complete explicit renders, then read this canvas in the same JS task.
+  for(let i=0;i<4;i++){
+   await nextFrame();app.render();gl.finish();
+   if(gl.isContextLost())throw Error('Lost framebuffer during capture');
+  }
+  const position=camera.getPosition().toArray(),viewMatrix=Array.from(camera.camera.viewMatrix.data);
+  if(position.some((v,k)=>Math.abs(v-views[name][k])>2e-6)||viewMatrix.some(v=>!Number.isFinite(v)))throw Error('Camera transform was not applied');
+  if(device.renderVersion<before+4)throw Error('Expected four completed renderer passes');
+  const pngDataUrl=canvas.toDataURL('image/png');
+  if(!pngDataUrl.startsWith('data:image/png;base64,'))throw Error('Canvas PNG readback failed');
+  return {camera:{name,position,target:[.1,.46,0],orthoHeight:camera.camera.orthoHeight,viewMatrix},
+   render:{captureSerial:++captureSerial,beforeRenderVersion:before,afterRenderVersion:device.renderVersion,
+    completedRenders:device.renderVersion-before,capture:'canvas.toDataURL after app.render and WebGL finish',autoRender:app.autoRender},pngDataUrl};
  };
  await window.__stoveView('three-quarter');
  window.__stoveReady={engine:pc.version,bounds,records,geometryOnly:true};
@@ -104,21 +205,31 @@ try:
   assert not page.evaluate('window.__stoveError||null'), page.evaluate('window.__stoveError')
   receipt = page.evaluate('window.__stoveReady')
   assert receipt['engine'] == '2.24.1'
-  images = []
+  images, pixel_buffers = [], []
   for view in ('three-quarter', 'front', 'side'):
-   camera = page.evaluate('name=>window.__stoveView(name)', view)
-   data = page.locator('canvas').screenshot(omit_background=True)
+   captured = page.evaluate('name=>window.__stoveView(name)', view)
+   data = base64.b64decode(captured.pop('pngDataUrl').removeprefix('data:image/png;base64,'), validate=True)
    assert data[:8] == b'\x89PNG\r\n\x1a\n' and 2000 < len(data) < 300000
+   pixels = png_rgba(data)
+   visible = visible_pixels(pixels)
+   opaque = sum(pixels[i] > 16 for i in range(3, len(pixels), 4))
+   assert 1000 < opaque < 384*384-1000, 'Expected visible geometry and transparent margin'
    filename = 'stove-modern-proportions-' + view + '.png'
    (out / filename).write_bytes(data)
-   images.append({'file': filename, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'camera': camera})
+   images.append({'file': filename, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
+    'pixelSha256': hashlib.sha256(pixels).hexdigest(), 'visiblePixels': opaque, **captured})
+   pixel_buffers.append(visible)
   browser.close()
   assert not errors, errors
- receipt.update({'sourceSha256': manifest['sourceSha256'], 'assetFile': manifest['assetFile'],
+ comparisons, capture_failures = compare_capture_views(images, pixel_buffers)
+ receipt.update({'captureStatus': 'FAIL' if capture_failures else 'PASS', 'captureFailures': capture_failures,
+  'captureComparisons': comparisons, 'captureGuard': {'changedPixelThreshold': 8, 'minimumChangedFraction': .02, 'minimumMeanPremultipliedRgbaDelta': 1},
+  'sourceSha256': manifest['sourceSha256'], 'assetFile': manifest['assetFile'],
   'assetSha256': manifest['sha256'], 'assetBytes': manifest['bytes'], 'images': images,
   'width': 384, 'height': 384, 'pageErrors': errors,
   'limitations': ['Asset-only actual render; no complete cooking-lifecycle or physical-iPhone qualification.']})
  (out / 'modern-stove-proportional-preview.json').write_text(json.dumps(receipt, indent=2) + '\n')
  print('MODERN_STOVE_PROPORTIONAL_PREVIEW', json.dumps(receipt), flush=True)
+ assert not capture_failures, capture_failures
 finally:
  server.shutdown()

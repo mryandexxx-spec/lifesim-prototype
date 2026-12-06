@@ -9,11 +9,11 @@ const source=JSON.parse(readFileSync(process.argv[2]||'../seed.json','utf8'));
 const copy=x=>JSON.parse(JSON.stringify(x));
 const check=(x,message)=>{if(!x)throw Error(message);};
 const stove='shop-stove-902',prep='shop-prep-901',cases=[];
-// Preserve the four admitted copper cases; modern adds only the CAS and
-// constrained native adapters against the same immutable cookware/hand pose.
+// Preserve the four admitted copper cases; modern covers both CAS fixtures
+// plus the constrained native adapter against the same cookware/hand pose.
 for(const [id,yaw,sku] of [
  [source.ids[0],0,'stove.copper'],[source.ids[1],90,'stove.copper'],['alex',180,'stove.copper'],['mira',270,'stove.copper'],
- [source.ids[0],0,'stove.modern'],['mira',270,'stove.modern']]){
+ [source.ids[0],0,'stove.modern'],[source.ids[1],90,'stove.modern'],['mira',270,'stove.modern']]){
  const root=loadHousehold(copy(source.admittedRoot));
  root.world.furniture.instances.push(
   {instanceId:prep,prefabId:'prep',itemDefinitionId:'prep.oak',x:9.2,z:1.5,yaw:0,location:'home'},
