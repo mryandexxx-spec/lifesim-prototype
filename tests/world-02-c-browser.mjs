@@ -195,7 +195,13 @@ async function oneTrustedFlowerEdit(p){
  assert.equal(row.ownedEffect?.domain,'finance');assert.equal(row.ownedEffect?.householdId,top.mapping.householdId);
  assert.equal(row.ownedEffect?.lotId,top.mapping.lotId);
  assert.deepEqual((await current(p)).financialHistory,after.financialHistory,'handler retains the kernel-confirmed finance annotation');
- assert.equal(await p.locator(parcel('apply')).isDisabled(),true,'confirmation consumed');
+ // A completed single-flower batch consumes the draft and returns to yard browse.
+ const editor=p.locator('#parcel-editor');
+ assert.equal(await editor.isVisible(),true,'editor remains open after successful placement');
+ assert.equal(await editor.getAttribute('data-stage'),'browse','single-item confirmation returns to browse');
+ assert.equal(await p.locator(parcel('apply')).count(),0,'consumed draft exposes no confirmation control');
+ assert.equal(await p.locator(parcel('group:garden')).isVisible(),true,'yard browse choices restored');
+ assert.match(await editor.locator('output').innerText(),/^Размещено 1 из 1 ·/,'single-item batch reports completed placement');
  await p.screenshot({path:'artifacts/world-02-c/editor-confirmed-390.png'});
  await tap(p,parcel('exit'));await p.reload({waitUntil:'domcontentloaded'});await ready(p);
  const reloaded=reader.readPair(await stored(p));
