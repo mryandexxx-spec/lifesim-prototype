@@ -7,7 +7,7 @@
   },
   "factory": {
     "path": "scripts/world-02-c-prepare.mjs",
-    "sha256": "40145bf0df7a273a7b3dcdafc08d811a2a4a009967a97780ca8ddaaa627f37b2"
+    "sha256": "9710b18bc875fd0ebf270dc5e23a72779c387ae113fc8090605aea44eca27324"
   },
   "date": "2026-11-21",
   "storage": {
@@ -197,10 +197,14 @@
         "set native clocks to scheduler shift start, progressCareerWork and native portal arrival",
         "set clocks end-3.15; 24 advances of .30 with legacy B3 owner",
         "arm next scheduled shift at end-3.15, without settling",
-        "normalize/open native bound"
+        "log baseline worker clocks, mind rows, salary and settlement IDs; native restoreMind on a copy detects expired first-salary emotion; strict native migration rejects checkpoint-invalid-mind-emotions",
+        "one actual .30 advance with legacy B3 owner; log after; retain worker memories and salary/settlement IDs exactly",
+        "assert same current shift working/unsettled with 2.85 minutes remaining; normalized strict native open/write"
       ],
       "maxSalaryContinuationSteps": 24,
-      "purpose": "real pending shift, earlier salary receipt and settlement watermark"
+      "purpose": "real pending shift, earlier salary receipt and settlement watermark",
+      "finalNativeTickMinutes": 0.3,
+      "pendingRemainingMinutes": 2.85
     },
     {
       "id": "BPAID",
