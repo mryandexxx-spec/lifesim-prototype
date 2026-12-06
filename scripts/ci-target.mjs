@@ -88,6 +88,7 @@ export function planChanges(files,root=ROOT,{iteration=false,affected=false}={})
     }
   }
   const extra=[
+    [/^(?:src\/(?:wash-workspace\.mjs|a5-kitchen-motion\.mjs|meshy-furniture-policy\.js)|assets\/furniture\/meshy-room-v2\/(?:sink\.farm\.q-a1-72ded944\.(?:glb|NOTICE\.txt)|thumbnails\/sink\.farm\.q-a1-72ded944\.png)|tests\/(?:wash-workspace\.test\.js|sink-farm-contact\.test\.js|wash-retail-browser\.py)|\.github\/workflows\/pages\.yml|sw\.js|index\.html)$/,['tests/wash-workspace.test.js','tests/sink-farm-contact.test.js','tests/life-dish-r1.test.js','tests/f4g-kitchen.test.js','tests/native-cooking-base.test.js']],
     // Fitted stone bytes, deployment identity and browser QA are not ESM imports.
     [/^(?:assets\/furniture\/meshy-room-v3\/(?:prep\.stone\.q-a1-6d5ea218\.(?:glb|NOTICE\.txt)|thumbnails\/prep\.stone\.q-a1-6d5ea218\.png|manifest\.json)|src\/(?:meshy-room-v3-data\.js|prep-worktop-profile\.mjs)|tests\/(?:prep-stone-contact\.test\.js|prep-oak-b1-browser-setup\.py|prep-worktop-(?:browser\.py|observer\.mjs))|\.github\/workflows\/pages\.yml|sw\.js|index\.html)$/,['tests/prep-stone-contact.test.js','tests/meshy-v2-integration.test.js','tests/meshy-v3-integration.test.js']],
     [/^(?:src\/(?:prep-board-visual|prep-worktop-profile|a5-kitchen-motion)\.mjs|tests\/fitted-prep-routing\.test\.js)$/,['tests/fitted-prep-routing.test.js']],

@@ -122,3 +122,20 @@ test('B2.3 prep workflow has two exact isolated SKU shards and retains the 430-s
  assert.ok(block.includes('path: evidence/'));
  assert.ok(!read('.github/workflows/cas-a5-world.yml').includes('PREP_WORKTOP_SKU'));
 });
+
+test('farm capability and exact assets select kitchen while shared/milestone preserve all lanes',()=>{
+ for(const p of ['src/wash-workspace.mjs','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.glb','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.NOTICE.txt','assets/furniture/meshy-room-v2/thumbnails/sink.farm.q-a1-72ded944.png','tests/wash-workspace.test.js','tests/sink-farm-contact.test.js','tests/wash-retail-browser.py']){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/game.js']),CAS_SCOPES,p);
+ }
+});
+
+test('B2.4 real farm release has a separate bounded exact-head wash gate and both prep shards',()=>{
+ const w=read('.github/workflows/ci-targeted.yml');
+ const block=w.slice(w.indexOf('  wash-farm-webkit:\n'),w.indexOf('  targeted:\n'));
+ assert.ok(block.includes("github.head_ref == 'feat/furniture-b2-4-sink-farm'")&&block.includes("github.base_ref == 'fix/furniture-visual-ownership-b0'"));
+ assert.ok(block.includes('tests/wash-retail-browser.py --prepare')&&block.includes('tests/sink-farm-contact.test.js'));
+ assert.ok(block.includes('timeout --kill-after=15s 430s python -u game/tests/a5-world-browser.py webkit kitchen'));
+ assert.ok(w.slice(w.indexOf('  prep-oak-webkit:'),w.indexOf('  chair-legacy-recovery:')).includes("github.head_ref == 'feat/furniture-b2-4-sink-farm'"));
+});
