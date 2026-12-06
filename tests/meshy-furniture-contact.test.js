@@ -12,7 +12,9 @@ import {PURCHASED_SEAT_PROFILES} from '../src/seat-furniture.js';
 // Decode the actual indexed triangles, including accessor and view offsets.
 // Accessor AABBs cannot distinguish a backrest or pillow from a support surface.
 function triangles(sku){
-  if(meshyFurnitureSpec(sku).boundsSpace==='scene')return furnitureTriangles(sku).triangles;
+  const spec=meshyFurnitureSpec(sku);
+  // Authored local assets may place and instance geometry through scene nodes.
+  if(spec.boundsSpace==='scene'||spec.authoredSpace==='instance-local')return furnitureTriangles(sku).triangles;
   const bytes=readFileSync(new URL('../'+meshyFurnitureUrl(sku),import.meta.url));
   const length=bytes.readUInt32LE(12);
   const gltf=JSON.parse(bytes.toString('utf8',20,20+length));
