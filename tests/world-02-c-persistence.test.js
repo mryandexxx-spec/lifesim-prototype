@@ -644,6 +644,33 @@ test('C-F12 mature/dormant identities, native limits, unknown owners, encoded oc
  assert.ok(strings(JSON.parse(raw.text)).includes(prior.source));noWrite(tooLarge,prior);
 });
 
+test('C compatibility: heavy restore keeps native owners detached and recovery proof exact',async t=>{
+ const c=await activated(t,'B500'),valid=c.st.pair().bound,source=c.st.pair().source;
+ const cold=readCity(c),warm=ok(city.parseCityEnvelope(valid,top.catalog,top.mapping,cold.intake));
+ equalNative(cold.root,c.f.expected,'cold heavy inverse');
+ equalNative(warm.root,c.f.expected,'warm heavy inverse');
+ assert.equal(warm.envelope.recovery,cold.envelope.recovery,'only the frozen recovery record is shared');
+ assert.equal(ok(city.readCitySourceFence(warm.envelope)).source,source);
+ assert.equal(cold.envelope.recovery.kind,'native-bound');
+ const forged=JSON.parse(valid),material=JSON.parse(forged.recovery.bytes);
+ material.checkpoint+=' ';
+ forged.recovery.bytes=JSON.stringify(material);
+ assert.equal(refused(city.parseCityEnvelope(JSON.stringify(forged),top.catalog,top.mapping,cold.intake)).reason,'city-intake-recovery-mismatch');
+ const encode=recovery=>city.encodeCityEnvelope({root:warm.root,binding:warm.binding,
+  meta:warm.envelope.meta,recovery,sourceFence:warm.envelope.sourceFence,intake:warm.intake,previousState:warm.envelope.state});
+ assert.equal(refused(encode(forged.recovery)).reason,'city-intake-recovery-mismatch');
+ let reads=0;
+ const unstable={kind:'native-bound',get bytes(){return ++reads===1?warm.envelope.recovery.bytes:'{';}};
+ assert.equal(ok(encode(unstable)).bytes,ok(encode(warm.envelope.recovery)).bytes,'encode uses only the validated recovery value');
+ assert.equal(reads,1,'never re-read mutable recovery bytes after qualification');
+ const id=activity.residentIdsForSimulation(cold.root)[0];
+ const a=cold.root.people[id].actor,b=warm.root.people[id].actor;
+ assert.notEqual(a,b);assert.notEqual(a.needs,b.needs);
+ a.needs.hunger=a.needs.hunger===0?1:0;
+ equalNative(warm.root,c.f.expected,'runtime roots and shared owners remain detached');
+ assert.equal(c.st.pair().bound,valid);assert.equal(c.st.pair().source,source);
+});
+
 test('C compatibility: classic trousers keep exact recipes through city create, save, admission and fresh reopen',async t=>{
  const [{initialRecipe,editStudioRecipe},{createProfile}]=await Promise.all([
   import('../src/cas-studio-creator-model.mjs'),import('../src/trait-catalog.js')

@@ -67,6 +67,9 @@ const fail=reason=>Object.freeze({ok:false,reason});
 const success=value=>Object.freeze({ok:true,...value});
 const bindingData=new WeakMap();
 const intakeData=new WeakMap();
+// Only successfully validated, privately captured frozen recovery records
+// may reuse their exact origin source. Never cache caller-owned records.
+const verifiedRecoverySources=new WeakMap();
 const ownerId=v=>typeof v==='string'&&/^[a-z][a-z0-9._-]{0,95}$/.test(v);
 const dwellingId=v=>typeof v==='string'&&/^[a-z][a-z0-9_-]{0,47}$/.test(v);
 const residentId=v=>typeof v==='string'&&/^(?:alex|mira|resident_(?:[3-9]|[1-9][0-9]{1,7}))$/.test(v);
@@ -212,7 +215,8 @@ function sourceFenceValue(envelope){
   requireValue(record(fence),'city-source-fence');
   if(exact(fence,['kind'])&&fence.kind==='missing')return null;
   if(exact(fence,['kind'])&&fence.kind==='origin-source'){
-    const source=rawRecovery(envelope.recovery).source;
+    const recovery=envelope.recovery;
+    const source=verifiedRecoverySources.has(recovery)?verifiedRecoverySources.get(recovery):rawRecovery(recovery).source;
     requireValue(typeof source==='string','city-source-fence-origin');
     return source;
   }
@@ -279,6 +283,7 @@ export function createCityLegacyIntake(recovery,binding){
     const intake=Object.freeze({kind:'city-legacy-intake'});
     // Only strings and a bounded derived index survive; no second native root.
     intakeData.set(intake,{binding,recovery:savedRecovery,rows});
+    verifiedRecoverySources.set(savedRecovery,material.source);
     return success({intake});
   });
 }
@@ -741,8 +746,12 @@ function metadata(meta){
  * lease, proposal identity and permitted timeline transition. */
 export function encodeCityEnvelope({root,binding,meta,recovery,sourceFence,intake,previousState,nativeCheckpoint}={}){
   return guarded(()=>{
-    readBinding(binding);readIntake(intake,binding,recovery);
-    metadata(meta);rawRecovery(recovery);sourceFenceValue({sourceFence,recovery});
+    readBinding(binding);
+    requireValue(record(recovery),'city-recovery-shape');
+    const admitted=readIntake(intake,binding,recovery);
+    // The intake already proved these exact immutable recovery bytes. Use
+    // only its captured record, not another read of a mutable caller value.
+    metadata(meta);sourceFenceValue({sourceFence,recovery:admitted.recovery});
     requireValue(isIndependentIntegratedHousehold(root)&&spatialContext(root)===readBinding(binding).spatial,'city-unbranded-root');
     jsonTree(root);
     const layout=snapshotIndependentHousehold(root);
@@ -758,7 +767,7 @@ export function encodeCityEnvelope({root,binding,meta,recovery,sourceFence,intak
     const state=partitionLayout(checked.layout,binding,intake);
     if(previousState!==undefined)continuedEffects(previousState,state,binding,intake);
     const envelope={kind:KIND,schema:binding.schema,meta:copy(meta),binding,
-      sourceFence:{...sourceFence},recovery:{...recovery},state};
+      sourceFence:{...sourceFence},recovery:{...admitted.recovery},state};
     const bytes=encoded(envelope,CITY_LIMIT,'city-envelope-size');
     return success({bytes,state:sealedState(state,binding,intake)});
   });
@@ -780,13 +789,19 @@ export function parseCityEnvelope(bytes,catalog,mapping,verifiedIntake,spatial=n
     jsonTree(envelope.binding);
     requireValue(equal(envelope.binding,selected.binding),'city-binding-mismatch');
     const binding=selected.binding;
-    rawRecovery(envelope.recovery);sourceFenceValue(envelope);
     let intake=verifiedIntake;
     if(intake===undefined){
+      // A cold read still validates raw recovery and source fence before
+      // building the intake; no untrusted envelope may supply a proof.
+      rawRecovery(envelope.recovery);sourceFenceValue(envelope);
       const admitted=createCityLegacyIntake(envelope.recovery,binding);
       requireValue(admitted.ok,admitted.reason||'city-intake');
       intake=admitted.intake;
-    }else envelope.recovery=readIntake(intake,binding,envelope.recovery).recovery;
+    }
+    // Warm reads compare the complete recovery record and full binding to
+    // the branded proof before using the already-validated frozen record.
+    envelope.recovery=readIntake(intake,binding,envelope.recovery).recovery;
+    sourceFenceValue(envelope);
     const checked=restorePartition(envelope.state,binding,intake);
     sealedState(envelope.state,binding,intake);freeze(envelope);
     return success({envelope,root:checked.root,layout:checked.layout,binding,intake});

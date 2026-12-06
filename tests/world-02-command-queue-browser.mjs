@@ -214,8 +214,25 @@ try{
    assert.deepEqual(retried.actionQueues.byResident.alex,parked.actionQueues.byResident.alex);assert.deepEqual(durable(mode,retriedBytes),retried.actionQueues);
    assert.equal(await staleClick(p),0);assert.deepEqual(await root(p),retried);assert.deepEqual(await bytes(p),retriedBytes);
    await retain(p,pendingRemove);
-   await tap(p,'#view-toggle');await tap(p,'#reset-btn');
+   await tap(p,'#view-toggle');
+   // Both ingress modes use the selected city reset, which reloads this
+   // document. Preserve a selector-specific trusted-touch witness across
+   // that navigation instead of evaluating a destroyed execution context.
+   await p.evaluate(()=>{
+    sessionStorage.removeItem('queue-reset-trusted');
+    document.addEventListener('touchstart',e=>{
+     if(e.isTrusted&&e.target.closest?.('#reset-btn'))
+      sessionStorage.setItem('queue-reset-trusted','1');
+    },true);
+   });
+   const reset=p.locator('#reset-btn');
+   await reset.waitFor({state:'visible'});
+   await Promise.all([
+    p.waitForEvent('framenavigated',{predicate:frame=>frame===p.mainFrame(),timeout:110000}),
+    reset.tap()
+   ]);
    await p.waitForFunction(()=>window.__retainedQueueButton===undefined&&!!window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
+   assert.equal(await p.evaluate(()=>sessionStorage.getItem('queue-reset-trusted')),'1','trusted reset touch survives the expected reload');
    await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
    assert.equal((await root(p)).actionQueues.byResident.mira.length,0);
    assert.equal(storedRoot(await bytes(p)).actionQueues.byResident.mira.length,0);

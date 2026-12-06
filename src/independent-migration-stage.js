@@ -397,16 +397,22 @@ function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null,spat
    index.ids.every(id=>ids.includes(id)||
      (layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession)),'checkpoint-unsupported-session');
  nativeEqual(s.actionQueues,spatial?restoreTravelActionQueues(s.actionQueues,ids,spatialHomeLotId(spatial)):restoreActionQueues(s.actionQueues,ids),'queues');
- const detached=copy(layout);
- detached.autonomyEnabled=false;
+ // Bootstrap changes only the active actors and a handful of shared
+ // session fields. The sole deep ownership copy belongs to
+ // createIndependentSoloHousehold, after its complete structural validation.
+ // Do not clone the entire dormant registry twice on every strict read.
+ const detached={...layout,autonomyEnabled:false,shared:{...s},people:{...layout.people}};
  detached.shared.actionQueues=spatial?upgradeActionQueuesForTravel(newActionQueues(ids),ids,spatialHomeLotId(spatial)):newActionQueues(ids);
  if(spatial)detached.shared.travelGroups=newTravelGroups();
  detached.shared.additionalSocial=null;
- if(detached.shared.phoneCalls)detached.shared.phoneCalls.active=null;
+ if(s.phoneCalls)detached.shared.phoneCalls={...s.phoneCalls,active:null};
+ if(s.careerSystem?.byResident)detached.shared.careerSystem={...s.careerSystem,byResident:{...s.careerSystem.byResident}};
  for(const id of ids){
-  detached.people[id].actor.action=null;
-  if(detached.shared.careerSystem?.byResident?.[id])detached.shared.careerSystem.byResident[id].currentShift=null;
-  if(own(detached.people[id].actor,'activitySession'))detached.people[id].actor.activitySession=null;
+  const row=layout.people[id],actor={...row.actor,action:null};
+  if(own(actor,'activitySession'))actor.activitySession=null;
+  detached.people[id]={...row,actor};
+  if(s.careerSystem?.byResident?.[id])
+   detached.shared.careerSystem.byResident[id]={...s.careerSystem.byResident[id],currentShift:null};
  }
  const root=createIndependentSoloHousehold(detached,spatial);
  for(const id of index.ids){
