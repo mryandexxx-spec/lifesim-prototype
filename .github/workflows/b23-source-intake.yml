@@ -1,0 +1,29 @@
+name: B23 official counter source intake
+on:
+  push:
+    branches:
+      - diag/b23-kenney-official-intake-20261206
+    paths:
+      - .github/workflows/b23-source-intake.yml
+      - scripts/qa/kenney-counter-intake.py
+permissions:
+  contents: read
+jobs:
+  source-intake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/qa
+      - name: Read exact official license and bounded model inventory
+        run: python3 scripts/qa/kenney-counter-intake.py --out artifacts/b23-source-intake
+      - name: Retain intake report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b23-kenney-official-intake
+          path: artifacts/b23-source-intake/
+          if-no-files-found: error
+          retention-days: 30
