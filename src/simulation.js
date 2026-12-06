@@ -322,6 +322,45 @@ export function arrive(state) {
   }
 }
 
+/** One native need/mind progression; action settlement remains in tick. */
+function advanceActorNeedAndMind(state,minutes,world,{sofaRestMinutes=0,sleeping=false,sleepMinutes=0,recoveryRate=0}={}){
+  for(const need of PHYSICAL_NEEDS){
+    const elapsed=need==='energy'?Math.max(0,minutes-sofaRestMinutes-sleepMinutes):minutes;
+    if(need==='energy'&&sleeping){
+      // Credit sleep first, then spend ONLY genuinely awake leftover minutes.
+      // Capping after the combined amount would create free Energy on big ticks.
+      const restored=clamp(state.needs.energy+recoveryRate*sleepMinutes);
+      state.needs.energy=clamp(restored-NEED_DECAY_PER_MINUTE.energy*elapsed);
+    }else state.needs[need]=clamp(state.needs[need]-NEED_DECAY_PER_MINUTE[need]*elapsed);
+  }
+  // Social fulfilment changes only on a newly confirmed social receipt.
+  const social=Number.isFinite(state.needs.social)?state.needs.social:SOCIAL_NEED_LEGACY_DEFAULT;
+  state.needs.social=clamp(social-socialNeedDecayRate(state.personality)*minutes);
+  refreshMind(state,world);
+}
+const emptySpatialWorld=Object.freeze({
+  furniture:Object.freeze({instances:Object.freeze([])}),
+  outdoors:Object.freeze({pools:Object.freeze([])})
+});
+/** Passive travel/empty-place needs only. The existing household sweep must
+ * call this once per actor instead of (never in addition to) ordinary tick.
+ * A null world means legacy furnished room, so outside uses an explicit empty
+ * context. No movement, action completion, rewards or shared clock writes. */
+export function tickSpatialNeeds(state,minutes,context){
+  if(!state||state.paused!==false||!Number.isFinite(minutes)||minutes<=0||
+    !Number.isFinite(state.minutes)||state.minutes<0||state.minutes+minutes>10000000||
+    !state.needs||!NEEDS.every(k=>Number.isFinite(state.needs[k])&&state.needs[k]>=0&&state.needs[k]<=100)||
+    !(state.action===null||state.action?.id==='travel'&&state.action.phase==='walking'&&state.action.automatic===false))return false;
+  let world;
+  if(context?.kind==='empty'&&Object.keys(context).length===1)world=emptySpatialWorld;
+  else if(context?.kind==='home'&&Object.keys(context).length===2&&
+    Object.hasOwn(context,'world')&&Array.isArray(context.world?.furniture?.instances))world=context.world;
+  else return false;
+  state.minutes+=minutes;
+  advanceActorNeedAndMind(state,minutes,world);
+  return true;
+}
+
 export function tick(state, minutes,world=state?.world??null) {
   if (state.paused || !Number.isFinite(minutes) || minutes <= 0) return;
   state.minutes += minutes;
@@ -350,19 +389,7 @@ export function tick(state, minutes,world=state?.world??null) {
   const untilWake=sleeping?Math.max(0,manualSleepRemaining,
     (SLEEP_WAKE_ENERGY-state.needs.energy)/recoveryRate):0;
   const sleepMinutes=Math.min(minutes,untilWake);
-  for(const need of PHYSICAL_NEEDS){
-    const elapsed=need==='energy'?Math.max(0,minutes-sofaRestMinutes-sleepMinutes):minutes;
-    if(need==='energy'&&sleeping){
-      // Credit sleep first, then spend ONLY genuinely awake leftover minutes.
-      // Capping after the combined amount would create free Energy on big ticks.
-      const restored=clamp(state.needs.energy+recoveryRate*sleepMinutes);
-      state.needs.energy=clamp(restored-NEED_DECAY_PER_MINUTE.energy*elapsed);
-    }else state.needs[need]=clamp(state.needs[need]-NEED_DECAY_PER_MINUTE[need]*elapsed);
-  }
-  // Social fulfilment changes only on a newly confirmed social receipt.
-  const social=Number.isFinite(state.needs.social)?state.needs.social:SOCIAL_NEED_LEGACY_DEFAULT;
-  state.needs.social=clamp(social-socialNeedDecayRate(state.personality)*minutes);
-  refreshMind(state,world);
+  advanceActorNeedAndMind(state,minutes,world,{sofaRestMinutes,sleeping,sleepMinutes,recoveryRate});
   // LOT-D2b swim stages and rewards are settled on the single household clock.
   if(state.action?.id==='swim')return;
   if (state.action?.phase === 'using') {
