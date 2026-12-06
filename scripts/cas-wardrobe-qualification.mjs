@@ -7,6 +7,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {performance} from 'node:perf_hooks';
+import {SOURCE_GOLDEN,LOWER_PART_GOLDEN,SUPPORTED_PAIR_GOLDEN} from '../tests/cas-studio-wardrobe-cases.mjs';
 const root=resolve(process.argv[2]),scriptRoot=dirname(fileURLToPath(import.meta.url)),started=performance.now();
 const sha=b=>createHash('sha256').update(b).digest('hex'),receipt=b=>({bytes:b.byteLength,sha256:sha(b)});
 const read=p=>readFileSync(resolve(root,p)),parseJSON=p=>JSON.parse(read(p));
@@ -31,7 +32,8 @@ const body=sex=>{if(!bodyCache.has(sex))bodyCache.set(sex,parseGlb(read('i2/'+se
 const lattice=sex=>{if(!latticeCache.has(sex))latticeCache.set(sex,parseGlb(read('i2/'+sex+'-c.glb')));return latticeCache.get(sex)};
 const source=id=>{
  if(!sourceCache.has(id)){
-  const bytes=read('i2/'+id+'-opaque.glb');assert.deepEqual(receipt(bytes),sourcePins[id],'independent original source '+id);
+  const pin=SOURCE_GOLDEN[id];assert.ok(pin,'independent source golden '+id);
+  const bytes=read(pin.path);assert.deepEqual(receipt(bytes),{bytes:pin.bytes,sha256:pin.sha256},'independent original source '+id);
   sourceCache.set(id,parseGlb(bytes));
  }
  return sourceCache.get(id);
@@ -101,6 +103,114 @@ for(const test of frozen){
  if(test.name==='male_mix_casual_elegant')negativeFixture={inputs,plan};
 }
 assert.equal(sameSource.length,4);assert.equal(pairs.length,3);assert.equal(samples.length,28);assert.equal(legacyProtocol.length,3);
+// Whole-slot intake has no historical mixed binary. Check the original authored
+// mesh directly, then each independently declared pair and configured endpoint.
+// The four legacy sources and all 28 old byte oracles above remain frozen.
+const standaloneSources=[],standalonePairs=[],standaloneSamples=[],standaloneNegatives=[];
+assert.deepEqual(Object.keys(manifest.sources).sort(),Object.keys(SOURCE_GOLDEN).sort(),'every admitted source has an independent golden');
+const standaloneIds=Object.keys(SOURCE_GOLDEN).filter(id=>!Object.hasOwn(sourcePins,id));
+function primitiveEqual(actual,ap,expected,ep,label){
+ const attributes=(aa,ea,kind)=>{
+  assert.deepEqual(Object.keys(aa).sort(),Object.keys(ea).sort(),label+' '+kind+' keys');
+  for(const name of Object.keys(ea)){
+   const a=actual.j.accessors[aa[name]],e=expected.j.accessors[ea[name]];
+   assert.deepEqual([a.componentType,a.type,a.count,a.normalized??false],[e.componentType,e.type,e.count,e.normalized??false],label+' '+kind+' '+name+' accessor');
+   assert.deepEqual(Array.from(dense(actual,aa[name])),Array.from(dense(expected,ea[name])),label+' '+kind+' '+name+' values');
+  }
+ };
+ attributes(ap.attributes,ep.attributes,'attributes');
+ assert.equal(ap.targets?.length??0,ep.targets?.length??0,label+' morph count');
+ for(let i=0;i<(ep.targets?.length??0);i++)attributes(ap.targets[i],ep.targets[i],'morph '+i);
+}
+const triples=values=>Array.from({length:values.length/3},(_,i)=>values.slice(i*3,i*3+3).join(','));
+const rigState=g=>{
+ const skin=g.j.skins[0];
+ return {joints:skin.joints.map(i=>{const n=g.j.nodes[i];return Object.fromEntries(['name','matrix','translation','rotation','scale'].filter(k=>Object.hasOwn(n,k)).map(k=>[k,n[k]]))}),inverseBindMatrices:Array.from(dense(g,skin.inverseBindMatrices))};
+};
+const indexHash=values=>{
+ const bytes=Buffer.alloc(values.length*4);
+ for(let i=0;i<values.length;i++)bytes.writeUInt32LE(values[i],i*4);
+ return sha(bytes);
+};
+function configuredStateEqual(actual,reference,label){
+ assert.deepEqual(canonicalJSON(rigState(actual)),canonicalJSON(rigState(reference)),label+' semantic joints, transforms and inverse binds');
+ for(const mesh of [0,1]){
+  assert.deepEqual(actual.j.meshes[mesh].extras?.targetNames,reference.j.meshes[mesh].extras?.targetNames,label+' ordered target names');
+  assert.deepEqual(actual.j.meshes[mesh].weights,reference.j.meshes[mesh].weights,label+' configured morph weights');
+ }
+}
+for(const id of standaloneIds){
+ const golden=SOURCE_GOLDEN[id],entry=manifest.sources[id],g=source(id),p=g.j.meshes[0].primitives[0];
+ assert.ok(Number.isSafeInteger(golden.upperIndices)&&golden.upperIndices>0&&!Object.hasOwn(golden,'lowerIndices'),'independent standalone upper '+id);
+ assert.equal(entry.sex,golden.sex);assert.deepEqual(entry.partition,{kind:'whole-slot-v1',slot:'upper'});
+ assert.deepEqual(Object.keys(entry.parts),['upper']);assert.deepEqual(Object.keys(entry.items),['upper']);
+ assert.deepEqual(entry.garment,{path:golden.path,bytes:golden.bytes,sha256:golden.sha256});
+ assert.deepEqual(entry.coverage,golden.coverage,'independent source coverage pin '+id);
+ assert.equal(g.j.meshes[0].primitives.length,1);assert.equal(g.j.accessors[p.indices].count,golden.upperIndices);
+ assert.equal(entry.sourceTriangleCount*3,golden.upperIndices);
+ assert.deepEqual(entry.items.upper.triangleIds,Array.from({length:golden.upperIndices/3},(_,i)=>i),'all authored triangles, in original order '+id);
+ const maskRaw=read(golden.coverage.path),mask=JSON.parse(maskRaw),b=body(golden.sex);
+ assert.deepEqual(receipt(maskRaw),{bytes:golden.coverage.bytes,sha256:golden.coverage.sha256});
+ assert.equal(mask.bodySourceSHA256,manifest.families[golden.sex].body.sha256);assert.deepEqual(mask.axes,[0,0,0]);
+ for(const [pi,bp] of b.j.meshes[0].primitives.entries()){
+  const full=triples(Array.from(dense(b,bp.indices))),fullSet=new Set(full),visible=new Set(triples(mask.indices[pi]));
+  assert.equal(fullSet.size,full.length,'unambiguous canonical triangles');
+  assert.ok([...visible].every(t=>fullSet.has(t)),'source mask only canonical triangles');
+  assert.ok(entry.items.upper.hiddenTriangleIds[pi].every(t=>Number.isSafeInteger(t)&&t>=0&&t<full.length&&!visible.has(full[t])),'descriptor may only reduce source hiding '+id);
+ }
+ assert.throws(()=>resolveWardrobe(manifest,golden.sex,id,{schema:1,upper:golden.sex==='male'?'male_casualsuit02':'female_sportsuit01',lower:id}),/slot identity/);
+ standaloneNegatives.push(id+': upper-only source rejected as lower');
+ standaloneSources.push({id,sex:golden.sex,garment:entry.garment,coverage:entry.coverage,triangles:golden.upperIndices/3,wholeAuthoredMesh:true,sourceCoverageNotExpanded:true});
+}
+for(const test of SUPPORTED_PAIR_GOLDEN.filter(p=>standaloneIds.includes(p.upper))){
+ const {sex,upper,lower}=test,selection={schema:1,upper,lower};
+ assert.equal(test.legacy,null,'new pair never receives a historical alias');
+ assert.ok(Object.hasOwn(sourcePins,lower),'new tops reuse the qualified lower bases');
+ assert.equal(compatibleWardrobe(sex,upper,lower),true);
+ const plan=resolveWardrobe(manifest,sex,lower,selection),u=source(upper),l=source(lower);
+ const lowerGolden=LOWER_PART_GOLDEN[lower];
+ assert.ok(lowerGolden,'independent frozen lower subset '+lower);
+ assert.equal(sha(JSON.stringify(plan.lower.items.lower.triangleIds)),lowerGolden.triangleIdsJSONSHA256,'unchanged frozen lower triangle IDs');
+ assert.equal(sha(JSON.stringify(plan.lower.items.lower.hiddenTriangleIds)),lowerGolden.hiddenTriangleIdsJSONSHA256,'unchanged frozen lower body hiding');
+ const actual=prepareWardrobe({body:body(sex),upper:u,lower:l,manifest,selection,sex});
+ const [up,lp]=actual.garment.j.meshes[0].primitives;
+ assert.equal(actual.garment.j.meshes[0].primitives.length,2);
+ assert.deepEqual(Array.from(dense(actual.garment,up.indices)),Array.from(dense(u,u.j.meshes[0].primitives[0].indices)),'entire standalone upper indices '+upper);
+ assert.equal(actual.garment.j.accessors[lp.indices].count,SOURCE_GOLDEN[lower].lowerIndices);
+ assert.equal(indexHash(dense(actual.garment,lp.indices)),lowerGolden.selectedIndicesLE32SHA256,'exact frozen lower index sequence');
+ primitiveEqual(actual.garment,up,u,u.j.meshes[0].primitives[0],upper+' authored geometry');
+ primitiveEqual(actual.garment,lp,l,l.j.meshes[0].primitives[0],lower+' original geometry');
+ assert.deepEqual(actual.garment.j.materials[up.material],u.j.materials[u.j.meshes[0].primitives[0].material],'upper material preserved');
+ assert.equal(Buffer.compare(Buffer.from(actual.garment.b.slice(0,u.b.length)),Buffer.from(u.b)),0,'all upper source buffers including textures preserved');
+ const name=upper+'__'+lower,axesCases=[[0,0,0],[-1,-1,-1],[1,1,1],[.5,-.4,.35]],shoe=sex==='male'?'sneakers':'mary_jane';
+ for(const axes of axesCases){
+  const common={body:body(sex),lattice:lattice(sex),rig,sex,axes};
+  const upperMask=parseJSON(plan.upper.coverage.path);
+  assert.equal(upperMask.asset,upper,'pinned public upper coverage identity');
+  // Only the independent reference adapts the already verified runtime alias
+  // to the original mesh name required by configure. Production bytes stay fixed.
+  const referenceMask={...upperMask,asset:u.j.meshes[0].name.split('.')[0]};
+  const upperReference=parseGlb(configure({...common,garment:u,coverage:referenceMask}));
+  const lowerReference=parseGlb(configure({...common,garment:l,coverage:parseJSON(plan.lower.coverage.path)}));
+  for(const footwear of [null,shoe]){
+   const input={...common,...actual},bytes=footwear?composeFootwear(input,...shoes(sex,footwear)):configure(input),g=parseGlb(bytes),primitives=g.j.meshes[1].primitives;
+   assert.equal(g.j.skins.length,1);assert.equal(g.j.skins[0].joints.length,104);
+   assert.deepEqual(primitives.map(p=>g.j.accessors[p.indices].count),[SOURCE_GOLDEN[upper].upperIndices,SOURCE_GOLDEN[lower].lowerIndices]);
+   primitiveEqual(g,primitives[0],upperReference,upperReference.j.meshes[1].primitives[0],name+' configured upper '+axes);
+   primitiveEqual(g,primitives[1],lowerReference,lowerReference.j.meshes[1].primitives[0],name+' configured lower '+axes);
+   configuredStateEqual(g,upperReference,name+' upper state '+axes);
+   configuredStateEqual(g,lowerReference,name+' lower state '+axes);
+   assert.deepEqual(Array.from(dense(g,primitives[0].indices)),Array.from(dense(u,u.j.meshes[0].primitives[0].indices)),'configured whole upper indices');
+   assert.equal(indexHash(dense(g,primitives[1].indices)),lowerGolden.selectedIndicesLE32SHA256,'configured frozen lower index sequence');
+   standaloneSamples.push({pair:name,axes:axes.slice(),footwear,output:receipt(bytes),originalGarmentAttributesPreserved:true,configuredRigAndWeightsEqual:true,morphWeightsSHA256:sha(JSON.stringify(g.j.meshes[1].weights)),rigSHA256:sha(JSON.stringify(rigState(g))),referenceOnlyMaskAsset:referenceMask.asset});
+  }
+ }
+ assert.equal(new Set(standaloneSamples.filter(s=>s.pair===name&&s.footwear===null).map(s=>s.morphWeightsSHA256)).size,4,'four axes produce four actual morph-weight states');
+ standalonePairs.push({sex,upper,lower,name,indices:[SOURCE_GOLDEN[upper].upperIndices,SOURCE_GOLDEN[lower].lowerIndices],wholeUpperPreserved:true,originalLowerPreserved:true,configuredSamples:8});
+ const sourcePaths=[plan.upper.garment.path,plan.lower.garment.path];
+ metrics.push({pair:name,sourcePaths,originalGarmentInputsBytes:sourcePaths.reduce((sum,path)=>sum+read(path).length,0),temporaryMergedGarmentBufferBytes:actual.garment.b.byteLength,descriptorBytes:manifestRaw.length,coldGarmentAndDescriptorBytes:manifestRaw.length+sourcePaths.reduce((sum,path)=>sum+read(path).length,0),newPairAssetRequests:0});
+}
+for(const id of standaloneIds)assert.ok(standalonePairs.some(p=>p.upper===id),'every new upper exercised in a real declared pair');
 const {inputs:good,plan:goodPlan}=negativeFixture;
 const reject=(label,fn,pattern)=>{assert.throws(fn,pattern,label);negativeControls.push(label)};
 reject('unknown old wardrobe alias',()=>resolveWardrobe(manifest,'male','male_elegantsuit01','male_future_mix'),/unknown legacy wardrobe alias/);
@@ -154,7 +264,8 @@ assert.notEqual(wardrobeCacheIdentity(manifest,resolveWardrobe(manifest,'male',o
 const allSourcePaths=[...new Set(metrics.flatMap(m=>m.sourcePaths))];
 const legacyRetainedBytes=frozen.reduce((sum,x)=>sum+x.garment.bytes+x.coverage.bytes,0);
 assert.equal(legacyRetainedBytes,26281994,'fixed compatibility payload');
-const totals={sameSourcePairs:sameSource.length,mixedPairs:pairs.length,legacyProtocolCases:legacyProtocol.length,qualifiedPairs:sameSource.length+pairs.length,finalByteComparisons:samples.length,negativeControls:negativeControls.length,cacheIdentityNegatives:cacheNegatives.length,itemDescriptors:Object.values(manifest.sources).reduce((sum,s)=>sum+Object.keys(s.items).length,0),descriptorBytes:manifestRaw.length,legacyRetainedBytes,newPairAssets:0,distinctOriginalSourcePaths:allSourcePaths,distinctOriginalGarmentBytes:allSourcePaths.reduce((sum,path)=>sum+read(path).length,0)};
-const report={schema:1,success:true,manifest:receipt(manifestRaw),compositionVersion:manifest.compositionVersion,totals,sameSource,pairs,legacyProtocol,samples,negativeControls,cacheNegatives,perPairInputs:metrics};
+const totals={sameSourcePairs:sameSource.length,mixedPairs:pairs.length+standalonePairs.length,legacyMixedPairs:pairs.length,standaloneSources:standaloneSources.length,standalonePairs:standalonePairs.length,standaloneConfiguredSamples:standaloneSamples.length,standaloneNegativeControls:standaloneNegatives.length,legacyProtocolCases:legacyProtocol.length,qualifiedPairs:sameSource.length+pairs.length+standalonePairs.length,finalByteComparisons:samples.length,negativeControls:negativeControls.length,cacheIdentityNegatives:cacheNegatives.length,itemDescriptors:Object.values(manifest.sources).reduce((sum,s)=>sum+Object.keys(s.items).length,0),descriptorBytes:manifestRaw.length,legacyRetainedBytes,newPairAssets:0,distinctOriginalSourcePaths:allSourcePaths,distinctOriginalGarmentBytes:allSourcePaths.reduce((sum,path)=>sum+read(path).length,0)};
+const report={schema:1,success:true,manifest:receipt(manifestRaw),compositionVersion:manifest.compositionVersion,totals,sameSource,pairs,legacyProtocol,samples,standaloneSources,standalonePairs,standaloneSamples,standaloneNegatives,negativeControls,cacheNegatives,perPairInputs:metrics};
 writeFileSync(resolve(root,'wardrobe-items-qualification.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
 console.log('CAS_WARDROBE_ITEMS_QUALIFICATION',JSON.stringify({...totals,elapsedMilliseconds:Math.round(performance.now()-started)}));
+

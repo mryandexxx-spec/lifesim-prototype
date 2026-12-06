@@ -1,5 +1,5 @@
 /** Canonical creation draft adapter; no storage or renderer ownership. */
-import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES,WARDROBE_SOURCES,WARDROBE_SLOT_SOURCES,compatibleWardrobe,wardrobeLabel} from './appearance-recipe.mjs';
+import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES,WARDROBE_SLOT_SOURCES,compatibleWardrobe,wardrobeLabel} from './appearance-recipe.mjs';
 import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS,CAS_RUNTIME_FOOTWEAR,CAS_RUNTIME_SEPARATE_BASES} from './cas-runtime-catalog.mjs';
 import {createProfile,PREFERENCE_CATALOG} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
@@ -28,7 +28,7 @@ export function editStudioRecipe(raw,field,value){
  else if(field==='upper'||field==='lower'){
   const sources=WARDROBE_SLOT_SOURCES[sex];
   if(value==='none'){delete slots.upper;delete slots.lower;if(CAS_RUNTIME_SEPARATE_BASES[sex].includes(r.base.outfitId))r.base.outfitId=initialRecipe(sex).base.outfitId;}
-  else{if(!sources[field].includes(value))throw Error('Предмет одежды недоступен');const other=field==='upper'?'lower':'upper';slots[field]={model:value,color:'original'};if(!slots[other]){const same=WARDROBE_SOURCES[sex].includes(r.base.outfitId)?r.base.outfitId:null;const fallback=same??sources[other].find(model=>{const [u,l]=field==='upper'?[value,model]:[model,value];return compatibleWardrobe(sex,u,l)});if(!fallback)throw Error('Нет совместимой вещи');slots[other]={model:fallback,color:'original'};}r.base.outfitId=slots.lower.model;}
+  else{if(!sources[field].includes(value))throw Error('Предмет одежды недоступен');const other=field==='upper'?'lower':'upper';slots[field]={model:value,color:'original'};if(!slots[other]){const same=sources[other].includes(r.base.outfitId)?r.base.outfitId:null;const fallback=same??sources[other].find(model=>{const [u,l]=field==='upper'?[value,model]:[model,value];return compatibleWardrobe(sex,u,l)});if(!fallback)throw Error('Нет совместимой вещи');slots[other]={model:fallback,color:'original'};}r.base.outfitId=slots.lower.model;}
  }
  else if(/^axis[012]$/.test(field)){r.base.axes[Number(field.at(-1))]=Number(value)}
  else if(/^axis[345]$/.test(field)){const a=faceAxes(r.base);a[Number(field.at(-1))-3]=Number(value);r.base=withFaceAxes(r.base,a)}
@@ -56,10 +56,10 @@ export function studioAppearanceFields(recipe){
  const choices=(ids,slot)=>ids.map(id=>[id,slot==='iris'&&id==='brown'?'Карий':labels[id]??id]);
  const colors=slot=>listModels(slot,sex,{mode:'lab'}).find(v=>v.model===slots[slot]?.model)?.colors??[];
  const select=(id,label,values,value,slot)=>({id,label,options:choices(values,slot),value});
- const garments=WARDROBE_SOURCES[sex],compatible=(u,l)=>compatibleWardrobe(sex,u,l);
+ const garments=WARDROBE_SLOT_SOURCES[sex],compatible=(u,l)=>compatibleWardrobe(sex,u,l);
  // Retain the selected partner; do not silently substitute another garment.
- const partner=field=>slots[field]?.model??(garments.includes(base.outfitId)?base.outfitId:null);
- const upperChoices=WARDROBE_SLOT_SOURCES[sex].upper.filter(u=>!partner('lower')||compatible(u,partner('lower'))),lowerChoices=WARDROBE_SLOT_SOURCES[sex].lower.filter(l=>!partner('upper')||compatible(partner('upper'),l));
+ const partner=field=>slots[field]?.model??(garments[field].includes(base.outfitId)?base.outfitId:null);
+ const upperChoices=garments.upper.filter(u=>!partner('lower')||compatible(u,partner('lower'))),lowerChoices=garments.lower.filter(l=>!partner('upper')||compatible(partner('upper'),l));
  return [
   {id:'body',label:'Форма тела',fields:[...base.axes.map((value,i)=>({id:'axis'+i,label:axisLabels[i],range:true,value}))]},
   {id:'clothing',label:'Одежда',fields:[select('outfit','Комплект одежды',CAS_RUNTIME_OUTFITS[sex],slots.upper?null:base.outfitId),{id:'upper',label:'Верх',value:slots.upper?.model??'none',options:[['none','Из комплекта'],...upperChoices.map(id=>[id,wardrobeLabel('upper',id)])]},{id:'lower',label:'Низ',value:slots.lower?.model??'none',options:[['none','Из комплекта'],...lowerChoices.map(id=>[id,wardrobeLabel('lower',id)])]},{id:'footwear',label:'Обувь',options:[['none','Босиком'],...choices(CAS_RUNTIME_FOOTWEAR[sex])],value:slots.footwear?.model??'none'}]},

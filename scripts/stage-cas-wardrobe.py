@@ -36,6 +36,8 @@ def install(stage):
  # Keep the fixed historical assets above; new pairs use only original sources.
  (stage/'wardrobe-compose.mjs').write_bytes(P(__file__).with_name('cas-wardrobe-compose.mjs').read_bytes())
  spec=importlib.util.spec_from_file_location('wardrobe_items',P(__file__).with_name('cas-wardrobe-items.py'));items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+ spec=importlib.util.spec_from_file_location('wardrobe_batch',P(__file__).with_name('stage-cas-wardrobe-batch-assets.py'));batch=importlib.util.module_from_spec(spec);spec.loader.exec_module(batch)
+ assets.update(batch.install(stage,P(__file__).resolve().parents[1]/'assets/cas-wardrobe-batch-v1/lock.json'))
  assets.update(items.build(stage))
  manifest=json.loads((stage/'wardrobe-items.json').read_text())
  subprocess.run(['node',str(P(__file__).with_name('cas-wardrobe-qualification.mjs')),str(stage)],check=True)
@@ -75,7 +77,7 @@ self.onmessage=async""")
  s=patch(s,'cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data)})','cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data),...(plan?{wardrobeInputIdentity:inputIdentity}:{})})')
  worker.write_text(s)
  # The copied editor recipe resolves the same canonical public source catalog.
- recipe=stage/'editor-recipe.mjs';recipe.write_text(patch(recipe.read_text(),"'./cas-wardrobe-catalog.mjs'","'../src/cas-wardrobe-catalog.mjs?v=wardrobe-items1'"))
+ recipe=stage/'editor-recipe.mjs';recipe.write_text(patch(recipe.read_text(),"'./cas-wardrobe-catalog.mjs'","'../src/cas-wardrobe-catalog.mjs?v=wardrobe-batch1'"))
  for name in ['editor-browser_lab.mjs','world-g2-runtime-phase.mjs']:
   p=stage/name;s=p.read_text()
   # Import same canonical helper from the existing recipe module URL.
@@ -89,15 +91,16 @@ self.onmessage=async""")
   if name.startswith('world'):
    s="import {qualifiedRuntimeAppearance} from '../src/cas-runtime-catalog.mjs';\n"+s
    s=patch(s,"check(['male_casualsuit02','male_worksuit01','female_casualsuit02','female_sportsuit01'].includes(base.outfitId),'unqualified outfit');","check(qualifiedRuntimeAppearance(r??raw),'unqualified outfit');")
-   s=patch(s,'editor-body-worker.mjs?mob=2e&footwear=1&cas-world-session=','editor-body-worker.mjs?mob=2e&footwear=1&separates=6&cas-world-session=')
+   s=patch(s,'editor-body-worker.mjs?mob=2e&footwear=1&cas-world-session=','editor-body-worker.mjs?mob=2e&footwear=1&separates=7&cas-world-session=')
    s=patch(s,"const exact=!footwear&&profiles.find","const wardrobe=r?wardrobeSelection(r):null;const exact=!footwear&&!wardrobe&&profiles.find")
    s=patch(s,'await configureBody(base.sex,base.axes,base.outfitId,footwear);','await configureBody(base.sex,base.axes,base.outfitId,footwear,wardrobe);')
   else:s=patch(s,'await configureBody(old.p.sex,axes,outfit,(selection||old.r).slots.footwear?.model??null)','await configureBody(old.p.sex,axes,outfit,(selection||old.r).slots.footwear?.model??null,wardrobeSelection(selection||old.r))')
-  s=s.replace('editor-body-worker.mjs?v=shoes1','editor-body-worker.mjs?v=shoes1-separates6').replace('appearance-recipe.mjs?v=face1-footwear1','appearance-recipe.mjs?v=face1-footwear1-separates6')
+  s=s.replace('editor-body-worker.mjs?v=shoes1','editor-body-worker.mjs?v=shoes1-separates7').replace('appearance-recipe.mjs?v=face1-footwear1','appearance-recipe.mjs?v=face1-footwear1-separates7')
   p.write_text(s)
  for p in stage.glob('*.mjs'):
   s=p.read_text()
   for n in ['editor-browser_lab.mjs','editor-recipe.mjs','editor-verified-cache.mjs','world-g2-runtime-phase.mjs','world-g2-seat-phase.mjs']:
-   s=re.sub(r'([\'\"]\./'+re.escape(n)+r')(\?[^\'\"]*)?([\'\"])',lambda m:m[1]+(m[2]+'&' if m[2] else '?')+'separates=6'+m[3],s)
+   s=re.sub(r'([\'\"]\./'+re.escape(n)+r')(\?[^\'\"]*)?([\'\"])',lambda m:m[1]+(m[2]+'&' if m[2] else '?')+'separates=7'+m[3],s)
   p.write_text(s)
- p=stage/'editor.html';p.write_text(patch(p.read_text(),'editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1','editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1&separates=6'))
+ p=stage/'editor.html';p.write_text(patch(p.read_text(),'editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1','editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1&separates=7'))
+
