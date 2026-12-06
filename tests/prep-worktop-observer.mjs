@@ -203,11 +203,30 @@ export async function install({who,fixture,sku}){
   for(const side of ['R','L'])for(const part of ['arm','fore','hand','foot']){const b=bone(model,side,part);if(!b)throw Error('Actual '+side+' '+part+' bone missing');bones.push({side,part,...frame(b)});}
   const torso=model.findByName(native?'mixamorig:Spine':'spine05');if(!torso)throw Error('Actual torso bone missing');bones.push({part:'torso',...frame(torso)});
   if(bones.some(b=>![...b.world,...b.local,...b.worldRotation,...b.localRotation].every(Number.isFinite)))throw Error('Nonfinite actual bone frame');
+  const nativeHandAncestors=[];
+  if(native){
+   const seen=new Map();
+   for(const side of ['R','L']){
+    const hand=bone(model,side,'hand');
+    for(let n=hand;n&&n!==model;n=n.parent){
+     let row=seen.get(n);
+     if(!row){
+      const world=n.getWorldTransform();
+      row={index:nativeHandAncestors.length,...frame(n),path:nodePath(n),handEndpoint:n===hand?side:null,fromHands:[],
+       parent:{name:n.parent?.name??null,path:n.parent?nodePath(n.parent):null,index:null,isModel:n.parent===model},
+       worldScale:xyz(world.getScale(new pc.Vec3())),localMatrix:Array.from(n.getLocalTransform().data),worldMatrix:Array.from(world.data)};
+      seen.set(n,row);nativeHandAncestors.push(row);
+     }
+     row.fromHands.push(side);
+    }
+   }
+   for(const [node,row] of seen)row.parent.index=seen.get(node.parent)?.index??null;
+  }
   let knife=null;
   if(found.prop){const g=sourceGeometry(found.prop);if(g.meshCount!==1||g.vertices!==123)throw Error('Actual qualified knife geometry unavailable');knife={vertices:g.vertices,triangles:g.triangles,world:g.points,bounds:bound(g.points),parts:g.parts};}
   const node=fixtureNode(),inverse=node?new pc.Mat4().copy(node.getWorldTransform()).invert():null;
   return {label,who,sku,fixture,observedAfterFrameend:true,ownerUnavailable:false,ownershipBasis:found.ownershipBasis,ownerPath:nodePath(model),visiblePrepTools:found.visibleProps,
-   rootLocal:xyz(model.getLocalPosition()),rootWorld:xyz(model.getPosition()),rootRotation:quat(model.getRotation()),bones,
+   rootLocal:xyz(model.getLocalPosition()),rootWorld:xyz(model.getPosition()),rootRotation:quat(model.getRotation()),bones,...(native?{nativeHandAncestors}:{}),
    rootLocalMatrix:Array.from(model.getLocalTransform().data),rootWorldMatrix:Array.from(model.getWorldTransform().data),
    parent:model.parent?{...frame(model.parent),worldMatrix:Array.from(model.parent.getWorldTransform().data)}:null,
    fixtureWorldMatrix:node?Array.from(node.getWorldTransform().data):null,

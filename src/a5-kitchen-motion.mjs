@@ -1288,25 +1288,44 @@ export function createNativeKitchenMotion(pc,model,avatar){
  const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false,held=null;
  const nativeParent=model.parent;let prepProp=null;
  const joints=[...new Set([model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side))),...overlay.gripBones].filter(Boolean))];
+ // Prep inherits animated Hips/Spine/Shoulder transforms. The first paused
+ // Anim update precedes the adapter disabling playback, so hold the complete
+ // last-solved local chain, not only the IK rotations beneath those parents.
+ const prepJoints=[],prepSeen=new Set();let prepHierarchyReady=true;
+ for(const joint of joints){
+  const chain=[],visiting=new Set();let node=joint;
+  while(node&&node!==model&&!visiting.has(node)){chain.push(node);visiting.add(node);node=node.parent;}
+  if(node!==model){prepHierarchyReady=false;break;}
+  for(const node of chain)if(!prepSeen.has(node)){
+   prepSeen.add(node);prepJoints.push({node,parent:node.parent});
+  }
+ }
  const isPrep=s=>s?.kind==='prep'&&hasFittedPrep(s.frame?.sku);
  const isHeld=s=>isPrep(s)||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  const isCopper=s=>s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  function capture(prop){
   return {targetId:frame.frame.targetId,kind:frame.kind,position:model.getLocalPosition().clone(),
-   rotations:joints.map(b=>b.getLocalRotation().clone()),prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone(),
+   rotations:isPrep(frame)?null:joints.map(b=>b.getLocalRotation().clone()),
+   prepPose:isPrep(frame)?prepJoints.map(({node})=>({node,position:node.getLocalPosition().clone(),
+    rotation:node.getLocalRotation().clone(),scale:node.getLocalScale().clone()})):null,
+   prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone(),
    prepOwner:isPrep(frame)?overlay.prepHoldIdentity(frame.frame):null};
  }
  function restore(){
   // Native adapters write their base pose even on pause. Reapply the last
   // solved visual pose in local space, with no simulation or IK time advance.
   model.setLocalPosition(held.position);
-  joints.forEach((b,i)=>b.setLocalRotation(held.rotations[i]));
+  if(held.prepPose)for(const p of held.prepPose){
+   p.node.setLocalPosition(p.position);p.node.setLocalRotation(p.rotation);p.node.setLocalScale(p.scale);
+  }
+  else joints.forEach((b,i)=>b.setLocalRotation(held.rotations[i]));
   held.prop.setLocalPosition(held.propPosition);held.prop.setLocalRotation(held.propRotation);held.prop.enabled=true;
   if(frame?.kind==='cook')overlay.refreshCookProps(frame.frame);
  }
  function applyCurrent(){
   if(!frame)return;
-  if(isPrep(frame)&&(model.parent!==nativeParent||!nativeParent||prepProp&&prepProp.parent!==avatar)){
+  if(isPrep(frame)&&(model.parent!==nativeParent||!nativeParent||prepProp&&prepProp.parent!==avatar||
+   !prepHierarchyReady||prepJoints.some(p=>p.node.parent!==p.parent))){
    held=null;overlay.clear();return;
   }
   if(!isHeld(frame)){if(!paused)overlay.apply(frame);return;}

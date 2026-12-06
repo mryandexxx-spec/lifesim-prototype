@@ -210,11 +210,12 @@ const value=(...data)=>({data,clone(){return value(...this.data);},
  add(other){this.data=this.data.map((v,i)=>v+other.data[i]);return this;},
  distance(other){return Math.hypot(...this.data.map((v,i)=>v-other.data[i]));}});
 function node(name,parent={}){
- let position=value(0,0,0),rotation=value(0,0,0,1);
+ let position=value(0,0,0),rotation=value(0,0,0,1),scale=value(1,1,1);
  return {name,enabled:true,parent,getLocalPosition:()=>position,setLocalPosition(v){position=v.clone();},
   getPosition(){return this.parent?.toWorld?this.parent.toWorld(position):position.clone();},
   setPosition(v){position=this.parent?.toLocal?this.parent.toLocal(v):v.clone();},
-  getLocalRotation:()=>rotation,setLocalRotation(v){rotation=v.clone();}};
+  getLocalRotation:()=>rotation,setLocalRotation(v){rotation=v.clone();},
+  getLocalScale:()=>scale,setLocalScale(v){scale=v.clone();}};
 }
 function actualPrepStance(){
  // Execute the two actual ownership helpers, without importing an engine or
@@ -239,7 +240,7 @@ function nativeFixture(){
  const owned=actualPrepStance(),base=value(0,.03,0);
  model.setLocalPosition(base);prop.enabled=false;
  for(const name of ['LeftArm','LeftForeArm','LeftHand','RightArm','RightForeArm','RightHand','Head','Hips','Spine','RightHandIndex1'])
-  bones.set('mixamorig:'+name,node(name));
+  bones.set('mixamorig:'+name,node(name,model));
  model.findByName=name=>bones.get(name)||null;
  let solves=0,admitted=true,cookProps=0,cookStance=0;
  let fixture={parent:{}},imported={parent:fixture};
@@ -286,6 +287,121 @@ function nativeFixture(){
   replaceFixture(){fixture.parent=null;fixture={parent:{}};imported={parent:fixture};},
   replaceImported(){imported.parent=null;imported={parent:fixture};}};
 }
+
+const yawRotation=degrees=>value(0,Math.sin(degrees*Math.PI/360),0,Math.cos(degrees*Math.PI/360));
+function hierarchyNode(name,parent,position=value(0,0,0)){
+ const n=node(name,parent);n.setLocalPosition(position);
+ // Independent affine oracle for the controlled render hierarchy. The actual
+ // controller owns capture/restore; this only observes resulting world points.
+ n.toWorld=v=>{
+  const q=n.getLocalRotation().data,size=n.getLocalScale().data,p=n.getLocalPosition().data;
+  const xyz=v.data.map((x,i)=>x*size[i]),u=q.slice(0,3),w=q[3],uu=u.reduce((s,x)=>s+x*x,0),norm=uu+w*w;
+  const dot=u.reduce((s,x,i)=>s+x*xyz[i],0),cross=[u[1]*xyz[2]-u[2]*xyz[1],u[2]*xyz[0]-u[0]*xyz[2],u[0]*xyz[1]-u[1]*xyz[0]];
+  const transformed=value(...xyz.map((x,i)=>p[i]+(2*dot*u[i]+(w*w-uu)*x+2*w*cross[i])/norm));
+  return n.parent?.toWorld?n.parent.toWorld(transformed):transformed;
+ };
+ return n;
+}
+function nativeHierarchyFixture(){
+ const avatar=parentFrame();avatar.position=value(8,0,-2);avatar.yaw=137;
+ const base=value(0,.03,0),model=hierarchyNode('native model',avatar,base),bones=new Map();
+ const add=(name,parent,position)=>{const n=hierarchyNode('mixamorig:'+name,parent,position);bones.set(n.name,n);return n;};
+ const armature=hierarchyNode('SmartRigArmature',model),hips=add('Hips',armature,value(0,1,0));
+ const spine=add('Spine',hips,value(0,.15,.02)),spine1=add('Spine1',spine,value(0,.10,.02)),spine2=add('Spine2',spine1,value(0,.10,.01));
+ add('Head',spine2,value(0,.25,0));
+ const shoulders={};
+ for(const [side,sign] of [['Right',1],['Left',-1]]){
+  const shoulder=add(side+'Shoulder',spine2,value(sign*.18,.10,0));shoulders[side]=shoulder;
+  const arm=add(side+'Arm',shoulder,value(sign*.10,0,0));
+  const fore=add(side+'ForeArm',arm,value(sign*.20,-.12,.05));
+  const hand=add(side+'Hand',fore,value(sign*.15,-.10,.04));
+  add(side+'HandIndex1',hand,value(0,0,.04));
+ }
+ const unrelated=add('RightFoot',hips,value(.12,-1,.1));
+ model.findByName=name=>bones.get(name)||null;
+ const hand=bones.get('mixamorig:RightHand'),prop=node('knife',avatar),owned=actualPrepStance();prop.enabled=false;
+ const fixture={parent:{}},imported={parent:fixture};let solves=0;
+ const overlay={gripBones:[bones.get('mixamorig:RightHandIndex1')],
+  apply(s){
+   this.clear();solves++;
+   if(s.kind==='prep')owned.apply(model,fixture,value(0,0,.30));
+   else model.setLocalPosition(value(0,.03,.12));
+   bones.get('mixamorig:RightArm').setLocalRotation(yawRotation(24+s.frame.elapsed));
+   bones.get('mixamorig:LeftArm').setLocalRotation(yawRotation(-18-s.frame.elapsed));
+   prop.setPosition(hand.getPosition());prop.setLocalRotation(yawRotation(32));prop.enabled=true;
+   return {prop,cookingReady:s.kind==='cook'};
+  },clear(){owned.release();prop.enabled=false;},destroy(){this.clear();},
+  refreshCookProps(){},restoreCookStance(){},
+  prepHoldIdentity(){return {fixture,fixtureParent:fixture.parent,model:imported,modelParent:fixture};}
+ };
+ const create=actualFunction('createNativeKitchenMotion',{hasFittedPrep,hasFittedCookware,createKitchenOverlay:()=>overlay});
+ const controller=create({},model,avatar);assert.equal(controller.ready,true);
+ const heldNodes=[armature,hips,spine,spine1,spine2,shoulders.Right,shoulders.Left,
+  ...['Right','Left'].flatMap(side=>['Arm','ForeArm','Hand'].map(part=>bones.get('mixamorig:'+side+part))),bones.get('mixamorig:RightHandIndex1')];
+ const snapshot=()=>JSON.stringify(heldNodes.map(n=>[n.name,n.getLocalPosition().data,n.getLocalRotation().data,n.getLocalScale().data]));
+ function earlyAnim(){
+  hips.setLocalPosition(value(.017,1.006,-.013));hips.setLocalRotation(yawRotation(6));
+  spine1.setLocalRotation(yawRotation(17));shoulders.Right.setLocalRotation(yawRotation(-12));shoulders.Left.setLocalRotation(yawRotation(9));
+  armature.setLocalScale(value(1.01,.99,1.02));
+ }
+ return {controller,model,avatar,base,hand,prop,hips,spine1,shoulders,unrelated,snapshot,earlyAnim,solves:()=>solves,
+  lateBase:()=>model.setLocalPosition(base)};
+}
+
+for(const sku of ['prep.oak','prep.stone'])test(sku+': first paused native frame restores the entire last-solved ancestor TRS without another IK solve',()=>{
+ const f=nativeHierarchyFixture(),s=frame(sku,'prep-a',3),input=JSON.stringify(s);
+ f.controller.setFrame(s);f.lateBase();f.controller.restorePaused();
+ const solved=f.snapshot(),hand=f.hand.getPosition(),tool=f.prop.getPosition();
+ assert.ok(hand.distance(tool)<1e-10);assert.equal(f.solves(),1);
+ f.earlyAnim();
+ assert.ok(f.hand.getPosition().distance(f.prop.getPosition())>.002,'independent ancestor animation must expose the old incomplete hold defect');
+ f.unrelated.setLocalRotation(yawRotation(23));const foreign=f.unrelated.getLocalRotation().data.slice();
+ f.controller.setFrame(s,true);f.controller.apply();f.lateBase();f.controller.restorePaused();
+ assert.equal(f.solves(),1,'first pause must restore the accepted solve rather than recalculating IK');
+ assert.equal(f.snapshot(),solved);
+ assert.ok(f.hand.getPosition().distance(hand)<1e-10);assert.ok(f.prop.getPosition().distance(tool)<1e-10);
+ assert.deepEqual(f.unrelated.getLocalRotation().data,foreign,'unrelated descendant local writers are not captured by the arm ancestor closure');
+ for(let i=0;i<3;i++){
+  f.earlyAnim();f.controller.apply();f.lateBase();f.controller.restorePaused();
+  assert.equal(f.snapshot(),solved);assert.equal(f.solves(),1);
+  assert.ok(f.hand.getPosition().distance(f.prop.getPosition())<1e-10);
+ }
+ assert.equal(JSON.stringify(s),input,'pause does not advance the domain frame');
+ f.earlyAnim();f.controller.setFrame(frame(sku,'prep-a',4),false);f.lateBase();f.controller.restorePaused();
+ assert.equal(f.solves(),2);assert.notEqual(f.snapshot(),solved,'resume captures the current animated hierarchy');
+ assert.ok(f.hand.getPosition().distance(f.prop.getPosition())<1e-10);
+ f.controller.setFrame(frame(sku,'prep-b',1),true);assert.equal(f.prop.enabled,false);
+ f.lateBase();f.controller.restorePaused();assert.equal(f.solves(),3,'new target cannot replay the previous ancestor snapshot');
+ assert.ok(f.hand.getPosition().distance(f.prop.getPosition())<1e-10);
+ f.controller.setFrame(null,true);f.earlyAnim();const released=f.snapshot();f.controller.restorePaused();
+ assert.equal(f.snapshot(),released);assert.equal(f.solves(),3);assert.equal(f.prop.enabled,false);
+ f.controller.destroy();
+});
+
+test('native prep rejects a reparented ancestor without restoring into its foreign parent',()=>{
+ const f=nativeHierarchyFixture(),s=frame('prep.stone');f.controller.setFrame(s);f.lateBase();f.controller.restorePaused();
+ const originalParent=f.spine1.parent;f.spine1.parent=hierarchyNode('foreign parent',null,value(2,3,4));
+ f.spine1.setLocalPosition(value(.4,.5,.6));f.spine1.setLocalRotation(yawRotation(37));f.spine1.setLocalScale(value(.9,1.1,1.2));
+ const foreign=JSON.stringify([f.spine1.getLocalPosition().data,f.spine1.getLocalRotation().data,f.spine1.getLocalScale().data]);
+ f.controller.setFrame(s,true);
+ for(let i=0;i<2;i++){
+  f.lateBase();f.controller.restorePaused();assert.equal(f.solves(),1);assert.equal(f.prop.enabled,false);
+  assert.equal(JSON.stringify([f.spine1.getLocalPosition().data,f.spine1.getLocalRotation().data,f.spine1.getLocalScale().data]),foreign);
+ }
+ f.spine1.parent=originalParent;f.lateBase();f.controller.restorePaused();
+ assert.equal(f.solves(),2,'restored ownership requires fresh admission, not replay of the discarded held pose');
+ assert.ok(f.hand.getPosition().distance(f.prop.getPosition())<1e-10);
+ f.controller.destroy();
+});
+
+test('fitted cooking keeps its previous rotation-only hold instead of acquiring prep ancestor TRS',()=>{
+ const f=nativeHierarchyFixture(),s={kind:'cook',frame:{sku:'stove.copper',targetId:'stove-a',elapsed:3}};
+ f.controller.setFrame(s);f.controller.apply();assert.equal(f.solves(),1);
+ f.earlyAnim();const hips=f.hips.getLocalPosition().data.slice(),spine=f.spine1.getLocalRotation().data.slice();
+ f.controller.setFrame(s,true);f.lateBase();f.controller.restorePaused();
+ assert.equal(f.solves(),1);assert.deepEqual(f.hips.getLocalPosition().data,hips);assert.deepEqual(f.spine1.getLocalRotation().data,spine);
+ f.controller.destroy();
+});
 
 for(const sku of ['prep.oak','prep.stone'])test(sku+': native prep solves once after late avatar and base writers, using the current frame',()=>{
  const f=nativeFixture(),old=frame(sku,'prep-a',3);
