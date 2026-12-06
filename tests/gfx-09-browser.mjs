@@ -306,6 +306,12 @@ async function captureCompositorFrames(page){
     return window.__gfx09CaptureOwner.sample();
   }),15000,'bounded compositor presentation opportunity');
 }
+function saveNativeReceipt(capture){
+  if(!capture.native)return;
+  const {receiptFile,...data}=capture.native,path=OUT+'/'+capture.label+'-native.json';
+  const bytes=Buffer.from(JSON.stringify(data,null,2)+'\n');writeFileSync(path,bytes);
+  capture.native.receiptFile={path,bytes:bytes.length,sha256:sha(bytes)};
+}
 async function snapshot(page,label){
   const capture={label,status:'running',scope:'temporary software capture quiescence for fixed-scene correctness',
     performanceQualification:false,globalRuntimePacingChange:false,fences:[]};
@@ -324,7 +330,8 @@ async function snapshot(page,label){
       const pc=await import('playcanvas'),app=pc.Application.getApplication(),d=app.graphicsDevice;
       if(window.__gfx09CaptureOwner)throw Error('capture already owned');
       if(document.hidden||window.__CASStudioQA.state().active)throw Error('world capture is hidden or Studio owns presentation');
-      if(d.isWebGPU&&(await import('/gfx09/runtime.mjs')).portraitBusy(app))throw Error('portrait still owns the render flags');
+      const gfxRuntime=d.isWebGPU?await import('/gfx09/runtime.mjs'):null;
+      if(gfxRuntime?.portraitBusy(app))throw Error('portrait still owns the render flags');
       const owner={label,app,previous:{autoRender:app.autoRender,renderNextFrame:app.renderNextFrame},
         violations:[],allowNext:false,allowedFrames:0,style:null,frameHandler:null,
         publishedFrameHandler:null,frameTimer:null};
@@ -333,6 +340,115 @@ async function snapshot(page,label){
         renderVersion:d.renderVersion??null,submitVersion:d.submitVersion??null,
         drawCallCount:app.stats.drawCallCount,allowedFrames:owner.allowedFrames,
         visibility:document.visibilityState,violations:owner.violations.slice()});
+      const native=owner.nativeRead={applicable:d.isWebGPU,diagnosticOnly:true,
+        phase:d.isWebGPU?'armed':'not-applicable',errors:[],metadata:null,stats:null,
+        encoded:false,buffer:null,device:null,promise:null,png:null,rgbaBase64:null,
+        lifetime:{bufferCreated:false,mapStarted:false,mapSettled:false,unmapped:false,destroyed:false,
+          borrowedCanvasTextureDestroyed:false}};
+      owner.nativeReceipt=()=>({applicable:native.applicable,diagnosticOnly:true,phase:native.phase,
+        encoded:native.encoded,errors:native.errors.slice(),metadata:native.metadata,stats:native.stats,
+        lifetime:{...native.lifetime},mapState:native.buffer?.mapState??native.finalMapState??null});
+      owner.encodeNative=()=>{
+        if(!native.applicable)return;
+        native.phase='encoding';
+        try{
+          if(d.insideRenderPass)throw Error('same-frame copy attempted inside a render pass');
+          if(d.canvas!==document.getElementById('game-canvas')||d.xrColorTexture||d.externalBackbuffer)
+            throw Error('same-frame source is not the ordinary game canvas');
+          // Borrow the texture already assigned by this frameStart. Calling
+          // getCurrentTexture after presentation could acquire a new empty one.
+          const texture=d.backBuffer?.impl?.assignedColorTexture;
+          if(!texture)throw Error('no assigned canvas texture for this normal frame');
+          const config=d.gpuContext?.getConfiguration?.();
+          native.metadata={source:'graphicsDevice.backBuffer.impl.assignedColorTexture',
+            atPostrender:owner.sample(),texture:{width:texture.width,height:texture.height,
+              format:texture.format,sampleCount:texture.sampleCount,usage:texture.usage},
+            backBuffer:{samples:d.backBuffer.samples,viewFormat:d.backBufferViewFormat??null},
+            canvasConfiguration:config?{format:config.format,usage:config.usage,
+              alphaMode:config.alphaMode,colorSpace:config.colorSpace}:null,
+            canvasSize:[d.canvas.width,d.canvas.height]};
+          if(texture.width!==d.canvas.width||texture.height!==d.canvas.height||texture.sampleCount!==1)
+            throw Error('unexpected same-frame canvas extent or sample count');
+          if(!(texture.usage&GPUTextureUsage.COPY_SRC))throw Error('canvas texture does not permit COPY_SRC');
+          if(!['rgba8unorm','bgra8unorm','rgba8unorm-srgb','bgra8unorm-srgb'].includes(texture.format))
+            throw Error('unsupported same-frame byte format: '+texture.format);
+          const bytesPerRow=Math.ceil(texture.width*4/256)*256,size=bytesPerRow*texture.height;
+          native.metadata.copy={bytesPerRow,rowsPerImage:texture.height,size,
+            origin:[0,0,0],extent:[texture.width,texture.height,1],
+            submission:'existing engine encoder, ordinary frameEnd submit; no separate submit'};
+          native.device=d.wgpu;
+          if(!native.device||gfxRuntime.graphicsLost(d))throw Error('native device lost before backbuffer staging allocation');
+          native.lifetime.deviceCaptured=true;
+          native.buffer=native.device.createBuffer({label:'GFX09 same-frame canvas readback',size,
+            usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+          native.lifetime.bufferCreated=true;
+          d.getCommandEncoder().copyTextureToBuffer({texture,mipLevel:0,origin:[0,0,0]},
+            {buffer:native.buffer,offset:0,bytesPerRow,rowsPerImage:texture.height},
+            {width:texture.width,height:texture.height,depthOrArrayLayers:1});
+          native.encoded=true;native.phase='encoded-awaiting-normal-submit';
+        }catch(error){native.errors.push({phase:'encode',message:String(error)});native.phase='encode-failed';}
+      };
+      owner.readNative=()=>{
+        if(native.promise)return native.promise;
+        native.promise=(async()=>{
+          if(!native.applicable||!native.buffer)return {receipt:owner.nativeReceipt(),png:null,rgbaBase64:null};
+          const buffer=native.buffer;
+          try{
+            native.phase='mapping';native.lifetime.mapStarted=true;
+            try{
+              await buffer.mapAsync(GPUMapMode.READ);
+              native.lifetime.mapOutcome='resolved';
+            }catch(error){native.lifetime.mapOutcome='rejected';throw error;}
+            finally{
+              native.lifetime.mapSettled=true;
+              native.lifetime.sameNativeAfterMap=d.wgpu===native.device;
+              native.lifetime.graphicsLostAfterMap=gfxRuntime.graphicsLost(d);
+            }
+            if(!native.lifetime.sameNativeAfterMap||native.lifetime.graphicsLostAfterMap)
+              throw Error('native device changed or was lost during backbuffer readback');
+            native.phase='reading-mapped-bytes';
+            const {width,height,format}=native.metadata.texture,{bytesPerRow}=native.metadata.copy;
+            const source=new Uint8Array(buffer.getMappedRange()),rgba=new Uint8ClampedArray(width*height*4);
+            const bgra=format.startsWith('bgra'),sum=[0,0,0],sq=[0,0,0],min=[255,255,255],max=[0,0,0];
+            let nonblack=0,alphaMin=255,alphaMax=0,alphaSum=0,opaque=0,transparent=0;
+            for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+              const s=y*bytesPerRow+x*4,k=(y*width+x)*4;
+              rgba[k]=source[s+(bgra?2:0)];rgba[k+1]=source[s+1];rgba[k+2]=source[s+(bgra?0:2)];rgba[k+3]=source[s+3];
+              if(Math.max(rgba[k],rgba[k+1],rgba[k+2])>12)nonblack++;
+              for(let c=0;c<3;c++){const v=rgba[k+c];sum[c]+=v;sq[c]+=v*v;min[c]=Math.min(min[c],v);max[c]=Math.max(max[c],v);}
+              const a=rgba[k+3];alphaMin=Math.min(alphaMin,a);alphaMax=Math.max(alphaMax,a);alphaSum+=a;
+              if(a===255)opaque++;if(a===0)transparent++;
+            }
+            const pixels=width*height,mean=sum.map(v=>v/pixels),spread=mean.map((v,c)=>Math.sqrt(Math.max(0,sq[c]/pixels-v*v)));
+            const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',rgba));
+            native.stats={width,height,pixels,rgb:{min,max,mean,spread,nonblack,nonblackFraction:nonblack/pixels,
+              channelAbove:12},alpha:{min:alphaMin,max:alphaMax,mean:alphaSum/pixels,opaqueCount:opaque,transparentCount:transparent},
+              rgbaSha256:[...hash].map(v=>v.toString(16).padStart(2,'0')).join(''),
+              rowOrder:'native copied texture row order, no vertical flip',swizzle:bgra?'BGRA to RGBA':'none',
+              pngAlpha:'display serialization through 2D canvas; raw RGBA artifact is authoritative'};
+            let binary='';
+            for(let offset=0;offset<rgba.length;offset+=32768)
+              binary+=String.fromCharCode(...rgba.subarray(offset,offset+32768));
+            native.rgbaBase64=btoa(binary);
+            const output=document.createElement('canvas');output.width=width;output.height=height;
+            const context=output.getContext('2d');if(!context)throw Error('off-DOM PNG canvas unavailable');
+            context.putImageData(new ImageData(rgba,width,height),0,0);native.png=output.toDataURL('image/png');
+            native.phase=native.errors.length?'failed':'complete';
+          }catch(error){native.errors.push({phase:native.phase,message:String(error)});native.phase='failed';}
+          finally{
+            // A Node deadline never destroys a still-mapping buffer. This
+            // finally runs only after the actual map promise has settled.
+            if(native.lifetime.mapSettled){
+              try{
+                if(buffer.mapState==='mapped'){buffer.unmap();native.lifetime.unmapped=true;}
+                native.finalMapState=buffer.mapState;buffer.destroy();native.lifetime.destroyed=true;native.buffer=null;
+              }catch(error){native.errors.push({phase:'buffer-cleanup',message:String(error)});native.phase='failed';}
+            }
+          }
+          return {receipt:owner.nativeReceipt(),png:native.png,rgbaBase64:native.rgbaBase64};
+        })();
+        return native.promise;
+      };
       const before=owner.sample();
       owner.guard=()=>{
         if(app.autoRender!==false||(!owner.allowNext&&app.renderNextFrame!==false))
@@ -357,6 +473,9 @@ async function snapshot(page,label){
       await new Promise((resolve,reject)=>{
         owner.frameHandler=()=>{
           atPostrender=owner.sample();owner.frameHandler=null;
+          // Append a copy after the actual world render passes and before
+          // the engine's frameEnd submission; this does not render a new scene.
+          owner.encodeNative();
           // Public AppStats publishes this completed render at the start of
           // the next tick, before frameupdate. That next tick stays held.
           owner.publishedFrameHandler=()=>{
@@ -377,7 +496,7 @@ async function snapshot(page,label){
       });
       // postrender precedes frameEnd/submit. Resolve only on the next tick's
       // frameupdate; this continuation runs after that held tick has finished.
-      return {before,atPostrender,atNextFrameUpdate,afterTick:owner.sample()};
+      return {before,atPostrender,atNextFrameUpdate,afterTick:owner.sample(),native:owner.nativeReceipt()};
     }),50000,'one scheduled normal world frame');saveReport();
     const rendered=capture.frame.afterTick;
     assert.equal(rendered.allowedFrames,1);assert.equal(rendered.worldFrames,prior.after.worldFrames+1);
@@ -389,14 +508,34 @@ async function snapshot(page,label){
     if(capture.claim.backend==='webgpu')assert.ok(rendered.submitVersion>prior.after.submitVersion,'captured frame submitted to native GPU');
     const completed=await captureFence(page,'captured world frame GPU completion');capture.fences.push(completed);saveReport();
     assertCaptureStable(rendered,completed.after,'captured frame GPU completion');
+    capture.native={receipt:capture.frame.native};saveNativeReceipt(capture);saveReport();
+    try{
+      const readback=await bounded(page.evaluate(()=>window.__gfx09CaptureOwner.readNative()),45000,'same-frame native backbuffer map');
+      capture.native.receipt=readback.receipt;
+      if(readback.rgbaBase64){
+        const path=OUT+'/'+label+'-native.rgba',bytes=Buffer.from(readback.rgbaBase64,'base64');
+        assert.equal(bytes.length,readback.receipt.stats.width*readback.receipt.stats.height*4,'exact raw RGBA byte count');
+        assert.equal(sha(bytes),readback.receipt.stats.rgbaSha256,'authoritative raw RGBA digest');writeFileSync(path,bytes);
+        capture.native.raw={path,bytes:bytes.length,sha256:sha(bytes),
+          format:'RGBA8, native copied row order, padding removed and BGRA swizzled; authoritative pixel bytes'};
+        delete readback.rgbaBase64;
+      }
+      if(readback.png){
+        assert.ok(readback.png.startsWith('data:image/png;base64,'),'native PNG encoding');
+        const path=OUT+'/'+label+'-native.png',bytes=Buffer.from(readback.png.split(',')[1],'base64');writeFileSync(path,bytes);
+        capture.native.png={path,bytes:bytes.length,sha256:sha(bytes),
+          role:'2D canvas display serialization; use .rgba for authoritative RGB under zero alpha'};
+        delete readback.png;
+      }
+    }catch(error){
+      capture.native.waitError=String(error?.stack??error);
+      capture.native.receipt=await bounded(page.evaluate(()=>window.__gfx09CaptureOwner.nativeReceipt()),10000,
+        'native readback failure receipt').catch(e=>({receiptError:String(e)}));
+    }
+    saveNativeReceipt(capture);saveReport();
     capture.presented=await captureCompositorFrames(page);saveReport();
     assertCaptureStable(rendered,capture.presented,'presentation opportunity');
     const inv=await inventory(page);capture.inventory=inv;saveReport();
-    assert.equal(inv.contextLost,false);assert.equal(inv.engineVersion,'2.24.1');assert.equal(inv.secureContext,true);
-    assert.ok(inv.backing.every(n=>n>100)&&inv.materials.meshInstances>0&&inv.cameras.length&&inv.lights.length);
-    assert.equal(inv.furniture?.failures,0,'no procedural furniture fallback');
-    assert.deepEqual(inv.native?.lost??[],[],'no unexpected native GPU device loss');
-    if(inv.receipt)assert.deepEqual(inv.receipt.gpuErrors,[],'clean native GPU validation');
     const rect=await page.locator('#game-canvas').boundingBox();assert.ok(rect);
     assert.deepEqual([rect.x,rect.y,rect.width,rect.height],[0,0,...inv.viewport],'full viewport canvas evidence');
     const path=OUT+'/'+label+'.jpg',bytes=await page.screenshot({path,type:'jpeg',quality:92,timeout:45000});
@@ -423,6 +562,22 @@ async function snapshot(page,label){
     capture.canvasScreenshot={path:canvasPath,sha256:sha(canvasBytes),bytes:canvasBytes.length,pixels:imageStats(canvasBytes)};
     capture.afterCanvas=await captureState(page);saveReport();
     assertCaptureStable(rendered,capture.afterCanvas,'canvas-only screenshot');
+    // Keep the normal screenshot receipts even if the diagnostic copy/map
+    // failed. Native-positive evidence never replaces the compositor gate.
+    assert.equal(inv.contextLost,false);assert.equal(inv.engineVersion,'2.24.1');assert.equal(inv.secureContext,true);
+    assert.ok(inv.backing.every(n=>n>100)&&inv.materials.meshInstances>0&&inv.cameras.length&&inv.lights.length);
+    assert.equal(inv.furniture?.failures,0,'no procedural furniture fallback');
+    assert.deepEqual(inv.native?.lost??[],[],'no unexpected native GPU device loss');
+    if(inv.receipt)assert.deepEqual(inv.receipt.gpuErrors,[],'clean native GPU validation');
+    assert.equal(capture.native.waitError,undefined,'native diagnostic completed within its bound');
+    if(capture.native.receipt.applicable){
+      assert.equal(capture.native.receipt.phase,'complete');assert.equal(capture.native.receipt.encoded,true);
+      assert.deepEqual(capture.native.receipt.errors,[]);
+      assert.equal(capture.native.receipt.lifetime.mapSettled,true);
+      assert.equal(capture.native.receipt.lifetime.sameNativeAfterMap,true);
+      assert.equal(capture.native.receipt.lifetime.graphicsLostAfterMap,false);
+      assert.equal(capture.native.receipt.lifetime.destroyed,true);
+    }
     const pixels=capture.canvasScreenshot.pixels;
     assert.deepEqual(pixels.image,inv.viewport,'canvas-only capture keeps the declared viewport');
     assert.ok(pixels.pixels>1000&&pixels.spread.reduce((a,b)=>a+b)/3>pixels.thresholds.minAverageSpread,
@@ -441,11 +596,21 @@ async function snapshot(page,label){
         if(owner.frameHandler)app.off('postrender',owner.frameHandler);
         if(owner.publishedFrameHandler)app.off('frameupdate',owner.publishedFrameHandler);
         clearTimeout(owner.frameTimer);app.off('framerender',owner.guard);owner.style?.remove();
+        // If a preceding gate failed before mapping began, transfer the owned
+        // buffer to a real map settlement continuation. No timeout destroys it.
+        if(owner.nativeRead.buffer&&!owner.nativeRead.lifetime.mapStarted)
+          void owner.readNative().catch(error=>owner.nativeRead.errors.push({phase:'deferred-map-cleanup',message:String(error)}));
         app.autoRender=owner.previous.autoRender;app.renderNextFrame=owner.previous.renderNextFrame;
         const after=owner.sample(),styleRemoved=!owner.style?.isConnected;
+        const native=owner.nativeReceipt();
         delete window.__gfx09CaptureOwner;
-        return {owned:true,before,expected:owner.previous,after,styleRemoved};
+        return {owned:true,before,expected:owner.previous,after,styleRemoved,native,
+          bufferRetainedForPendingMap:native.lifetime.bufferCreated&&!native.lifetime.mapSettled};
       },label),10000,'restore exact capture ownership');saveReport();
+      if(capture.restoration.native){
+        capture.native??={};capture.native.finalLifetimeReceipt=capture.restoration.native;
+        saveNativeReceipt(capture);saveReport();
+      }
       if(owned){
         assert.equal(capture.restoration.owned,true);assert.equal(capture.restoration.styleRemoved,true);
         for(const key of ['autoRender','renderNextFrame'])
@@ -622,6 +787,22 @@ async function runCase(browser,engine,scenario,mode,{fault=null,cas=false,reload
       errors:row.errors,http:row.http,warnings:row.warnings}));saveReport();throw error;
   }finally{await ctx.close();saveReport();}
 }
+async function collectCase(browser,engine,scenario,mode,options={}){
+  const index=report.cases.length;
+  try{return await runCase(browser,engine,scenario,mode,options);}
+  catch(error){
+    let row=report.cases[index];
+    if(!row){
+      row={id:engine+'-'+scenario.id+'-'+(options.fault??mode),scenario:scenario.id,engine,mode,
+        fault:options.fault??null,status:'failed',failure:String(error?.stack??error)};
+      report.cases.push(row);
+    }
+    row.status='failed';row.failure??=String(error?.stack??error);
+    report.errors.push({phase:'case',id:row.id,message:String(error?.stack??error)});saveReport();
+    console.error('GFX09_COLLECTED_CASE_FAILURE',row.id,String(error));
+    return row;
+  }
+}
 
 let chromiumBrowser,webkitBrowser;
 try{
@@ -639,20 +820,33 @@ try{
     saveReport();
   }finally{await bounded(browserCdp.detach(),5000,'GPU system info CDP detach');}
   for(const scenario of scenarios){
-    const control=await runCase(chromiumBrowser,'chromium',scenario,'original');
-    const candidate=await runCase(chromiumBrowser,'chromium',scenario,'webgpu',
+    const control=await collectCase(chromiumBrowser,'chromium',scenario,'original');
+    const candidate=await collectCase(chromiumBrowser,'chromium',scenario,'webgpu',
       {cas:scenario.id==='4-day-390',reload:scenario.id==='4-day-390'});
-    compareWorld(control,candidate);
+    if(control.status==='passed'&&candidate.status==='passed'){
+      try{compareWorld(control,candidate);}
+      catch(error){
+        report.errors.push({phase:'comparison',scenario:scenario.id,message:String(error?.stack??error)});saveReport();
+        console.error('GFX09_COMPARISON_FAILED',scenario.id,String(error));
+      }
+    }
   }
-  await runCase(chromiumBrowser,'chromium',fallbackScenario,'webgpu',{fault:'reject'});
+  await collectCase(chromiumBrowser,'chromium',fallbackScenario,'webgpu',{fault:'reject'});
   await chromiumBrowser.close();chromiumBrowser=null;
   webkitBrowser=await webkit.launch();
   report.browsers.webkit={version:webkitBrowser.version(),physicalSafari:false,
     purpose:'API absence fallback; natural capability availability recorded before any explicit mask'};saveReport();
-  await runCase(webkitBrowser,'webkit',fallbackScenario,'webgpu',{fault:'absent'});
+  await collectCase(webkitBrowser,'webkit',fallbackScenario,'webgpu',{fault:'absent'});
+  report.finalCounts={cases:report.cases.length,comparisons:report.comparisons.length,
+    actualWebGpuScenes:report.cases.filter(row=>row.finalBackend?.isWebGPU===true).length,
+    fallbackCases:report.cases.filter(row=>row.fault&&row.finalBackend?.receipt?.fallback===true).length,
+    passedCases:report.cases.filter(row=>row.status==='passed').length,
+    failedCases:report.cases.filter(row=>row.status!=='passed').map(row=>row.id)};saveReport();
   assert.equal(report.cases.length,8);assert.equal(report.comparisons.length,3);
   assert.equal(report.cases.filter(row=>row.finalBackend?.isWebGPU===true).length,3,'three actual WebGPU scenes');
   assert.equal(report.cases.filter(row=>row.fault&&row.finalBackend?.receipt?.fallback===true).length,2);
+  assert.ok(report.cases.every(row=>row.status==='passed'),'all eight independent cases must pass');
+  assert.deepEqual(report.errors,[],'no collected case or comparison failure may qualify');
   report.status='passed';saveReport();
   console.log('GFX09_BROWSER_PASS',JSON.stringify({cases:report.cases.length,comparisons:report.comparisons.length,
     actualWebGpuScenes:3,fallbackCases:2,report:OUT+'/browser-report.json'}));
