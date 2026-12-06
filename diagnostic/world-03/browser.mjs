@@ -44,7 +44,7 @@ try{
  page.on('pageerror',e=>errors.push({kind:'pageerror',phase,message:e.message}));
  page.on('crash',()=>errors.push({kind:'crash',phase,message:'page crashed'}));
  page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',phase,message:m.text(),location:m.location()});});
- page.on('request',r=>{if(r.url().includes('world03-')){const requestId=requestIds.size+1;requestIds.set(r,requestId);network.push({event:'start',requestId,url:r.url(),phase,elapsedMs:performance.now()-started});}});
+ page.on('request',r=>{if(r.url().includes('world03-')||(phase==='foreign'&&r.url()==='http://127.0.0.1:8765/'+fixture.assets[0].path)){const requestId=requestIds.size+1;requestIds.set(r,requestId);network.push({event:'start',requestId,url:r.url(),phase,elapsedMs:performance.now()-started});}});
  page.on('response',r=>{if(r.url().includes('world03-'))network.push({event:'response',requestId:requestIds.get(r.request()),url:r.url(),status:r.status(),phase,elapsedMs:performance.now()-started});});
  page.on('requestfinished',r=>{if(r.url().includes('world03-'))network.push({event:'finished',requestId:requestIds.get(r),url:r.url(),phase,elapsedMs:performance.now()-started});});
  page.on('requestfailed',r=>{if(r.url().includes('world03-'))network.push({event:'failed',requestId:requestIds.get(r),url:r.url(),failure:r.failure(),phase,elapsedMs:performance.now()-started});});
@@ -70,7 +70,7 @@ try{
   check(people.ok&&people.view.localIds.length===4,'four native residents required');
   check(ids.every(id=>people.view.localIds.includes(id)),'CAS IDs not native members');
   const roots=app.root.children.map(node=>({node,enabled:node.enabled,parent:node.parent}));
-  const resources=app.assets.list().map(asset=>({asset,resource:asset.resource,resources:[...asset.resources]}));
+  const resources=app.assets.list().map(asset=>({asset,resource:asset.resource,resources:[...asset.resources],url:asset.file?.url,urlOwner:asset.file?.url?app.assets.getByUrl(asset.file.url):null}));
   const cas=window.__A5World.stats().map(x=>({id:x.id,status:x.status,bones:x.bones,visible:x.visible,fallback:x.fallback}));
   const originalCameras=app.root.findComponents('camera').map(camera=>({camera,enabled:camera.enabled}));
   function captureRender(root){
@@ -103,7 +103,7 @@ try{
   function assertNative(){
    check(window.__LifeSimWorldReadQA.rootBytes()===rootBytes,'native root changed');
    for(const r of roots)check(r.node.parent===r.parent,'native root reparented/destroyed '+r.node.name);
-   for(const r of resources){check(app.assets.get(r.asset.id)===r.asset&&r.asset.resource===r.resource&&r.asset.resources.length===r.resources.length&&r.resources.every((v,i)=>r.asset.resources[i]===v),'native asset changed '+r.asset.name);for(const resource of r.resources)if(resource instanceof pc.Texture)check(resource.device===app.graphicsDevice,'native texture destroyed '+r.asset.name);}
+   for(const r of resources){check(app.assets.get(r.asset.id)===r.asset&&r.asset.resource===r.resource&&r.asset.resources.length===r.resources.length&&r.resources.every((v,i)=>r.asset.resources[i]===v),'native asset changed '+r.asset.name);if(r.url)check(r.asset.file?.url===r.url&&app.assets.getByUrl(r.url)===r.urlOwner,'native URL index changed '+r.asset.name);for(const resource of r.resources)if(resource instanceof pc.Texture)check(resource.device===app.graphicsDevice,'native texture destroyed '+r.asset.name);}
    const now=window.__A5World.stats();check(cas.every(x=>now.some(y=>y.id===x.id&&y.status===x.status&&y.bones===x.bones&&y.visible===x.visible&&!y.fallback)),'CAS representation lost');
    return {nativeAssets:resources.length,nativeRoots:roots.length,actorIds:people.view.localIds,cas,renderWitness:assertRender(nativeRender)};
   }
@@ -179,8 +179,10 @@ try{
   const c=w.createResourceCache({app:w.app,pc:w.pc,assets:[{key:'foreign',type:foreign.type,path:foreign.file.url}],urlFor:a=>a.path});let reason;
   try{const lease=await c.acquire('foreign');lease.release();throw Error('foreign adoption accepted');}catch(e){reason=String(e);w.check(!reason.includes('foreign adoption accepted'),'foreign adoption accepted');}
   await c.clear();w.check(w.app.assets.get(foreign.id)===foreign&&foreign.resource===resource&&w.app.assets.list().length===count&&w.app.assets.getByUrl(foreign.file.url)===mapping,'foreign resource mutated');
-  return {reason,nativeUrl,registryUrl:foreign.file.url,assetId:foreign.id,native:w.assertNative()};
+  const denied=c.stats();w.check(denied.starts===0&&denied.refused===1,'foreign refusal occurred after transport');
+  return {reason,nativeUrl,registryUrl:foreign.file.url,assetId:foreign.id,denied,native:w.assertNative()};
  }));
+ assert.equal(network.filter(x=>x.event==='start'&&x.phase==='foreign').length,0,'foreign denial started transport');
 
  phase='missing-setup';
  await page.evaluate(async()=>{
@@ -229,8 +231,11 @@ try{
   const w=__W03,rows=[];w.probe.clear();
   const lotIds=w.allCatalog.lots.map(l=>l.id);
   for(let i=0;i<w.fixture.expected.cycleCount;i++){
-   const at=performance.now(),token=await w.probe3.stage(lotIds[i%lotIds.length]);w.check(token.ready&&w.probe3.commit(token),'cycle stage/commit');await w.frame();
-   const transform=w.assertTransform(token);rows.push({i,lotId:token.lotId,ms:performance.now()-at,cache:w.cache.stats(),probe:w.probe3.stats(),transform});w.last=token;
+   const at=performance.now(),token=await w.probe3.stage(lotIds[i%lotIds.length]);w.check(token.ready,'cycle stage');
+   const staged=w.probe3.stats(),engineRoots=w.app.root.children.filter(n=>n.name.startsWith('World03Probe:')).length;
+   w.check(staged.activeRoots<=1&&staged.stagedRoots<=1&&engineRoots<=2,'staging root bound');
+   w.check(w.probe3.commit(token),'cycle commit');await w.frame();
+   const transform=w.assertTransform(token);rows.push({i,lotId:token.lotId,ms:performance.now()-at,staged,engineRoots,cache:w.cache.stats(),probe:w.probe3.stats(),transform});w.last=token;
    const st=w.probe3.stats();w.check(st.activeRoots<=1&&st.stagedRoots<=1,'scene root bound');
   }
   const visible=await w.focus(w.last);return {rows,visible,native:w.assertNative()};
@@ -290,6 +295,7 @@ try{
  assert.deepEqual(unexpected,[],'unexpected browser/engine errors');
  assert.ok(network.some(x=>x.event==='response'&&x.status===404&&x.url.includes('world03-missing')),'actual 404 response absent');
  assert.ok(network.some(x=>x.event==='response'&&x.status===200&&x.url.includes('world03-missing')),'successful retry response absent');
+ assert.equal(network.filter(x=>x.event==='start'&&x.url.includes('world03-missing')).length,2,'404 case must have one failed request and one explicit retry');
  assert.ok(network.some(x=>x.event==='response'&&x.status===200&&x.url.includes('world03-slow')),'actual delayed response absent');
  assert.ok(performance.now()-started<plan.budget.browserWallMs);
  const bytes=readdirSync(dir).reduce((n,f)=>n+statSync(dir+'/'+f).size,0);assert.ok(bytes<plan.budget.artifactMaximumBytes,'artifact size gate');
