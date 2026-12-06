@@ -10,6 +10,7 @@ import {outdoorGrill} from './grill-r1.js';
 import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 import {hasFittedPrep,beginPrepBoardStroke,prepStrokePoint,prepBoardReceipt} from './prep-board-visual.mjs';
+import {washProfileForSku,createWashWorkspace} from './wash-workspace.mjs';
 // One immutable catalog resource per application; per-actor instances share it.
 
 /** B2.1 cookware and bounded render-only cooking pose/grip repair.
@@ -416,6 +417,15 @@ export function kitchenMotionFrame(world,actor){
  const left=point(item,-.19,y+.09,-.48+.025*Math.sin(t));
  return {kind,yaw:angle(actor.position,item),frame:{elapsed:a.elapsed,right,left,targetId:item.instanceId,sku:item.itemDefinitionId,yaw:angle(actor.position,item)}};
 }
+// The native late-write/complete-ancestry hold is an action capability,
+ // not a furniture SKU-specific correction. Prep retains its existing admitted
+ // geometry gate. Wash is still a legacy geometry baseline until food.clean
+ // contact qualification, but its owned visual pose has the same lifecycle.
+export function nativeStandingKitchenPrefab(s){
+ if(s?.kind==='prep'&&hasFittedPrep(s.frame?.sku))return 'prep';
+ if(s?.kind==='wash'&&typeof s.frame?.targetId==='string'&&s.frame.targetId)return 'sink';
+ return null;
+}
 export function createKitchenOverlay(pc,a,names){
  const from=new pc.Vec3(),to=new pc.Vec3(),swing=new pc.Quat(),rotation=new pc.Quat();
  const mat=new pc.StandardMaterial();mat.diffuse=new pc.Color(.32,.23,.14);mat.update();
@@ -431,7 +441,7 @@ export function createKitchenOverlay(pc,a,names){
   a.prepVisualRoot?a.prepVisualRoot.findByName('mixamorig:RightHand'+label+(j+1)):names.get('finger'+(i+1)+'-'+(j+1)+'.R')));
  const hand=names.get('wrist.R'),gripBones=[hand,...digits.flatMap(d=>d.slice(0,3))].filter(Boolean);
  let gripWrites=null,cookLean=null,cookPose=null,cookArmWrites=null;
- let cookStance=null,prepStance=null;
+ let cookStance=null,prepStance=null,washWorkspace=null;
  const cookFingerFits=new WeakMap();
  const cookThumbFits=new WeakMap(),cookBindPadAxes=new WeakMap();
  const cookLeafAxes=new WeakMap();
@@ -1073,7 +1083,8 @@ export function createKitchenOverlay(pc,a,names){
    beforeWorld:beforeWorld.toArray(),afterWorld:afterWorld.toArray(),
    worldDelta:delta.toArray(),worldShift:delta.length()};
  }
- function clear(){
+ function clear(preserveWashPlan=false){
+  washWorkspace?.clear(preserveWashPlan===true);
   releaseGrip();
   if(cookArmWrites)for(const [bone,record] of cookArmWrites)if(record.after&&qdot(bone.getLocalRotation(),record.after)>.999999)bone.setLocalRotation(record.before);
   cookArmWrites=null;
@@ -1085,7 +1096,9 @@ export function createKitchenOverlay(pc,a,names){
  }
 
  function apply(s){
-  clear();const kind=s.kind,f=s.frame;let right=f.right,left=f.left,yaw=f.yaw;
+  const kind=s.kind,f=s.frame;
+  clear(kind==='wash'&&Boolean(washProfileForSku(f.sku)));
+  let right=f.right,left=f.left,yaw=f.yaw;
   if(kind==='meal'){
    const head=names.get('head').getPosition();
    const front=a.wrapper.getWorldTransform().transformVector(new pc.Vec3(0,0,.13));
@@ -1104,13 +1117,22 @@ export function createKitchenOverlay(pc,a,names){
    yaw=Math.atan2(front.x,front.z)*180/Math.PI;
   }
   let trial=null,grip=null;
-  if(kind==='prep'&&hasFittedPrep(f.sku)){
-   // The domain frame selects the SKU and instance; only the real render
-   // root owns the fixture transform. Do not retain a detached instance.
+  if(nativeStandingKitchenPrefab(s)){
+   // Common addressed fixture ownership for the two standing actions.
+   // Preserve the existing prep model/board/tool admission below.
    if(prepFixtureId!==f.targetId||!prepFixture?.parent||!prepFixture.enabled){
     prepFixture=pc.Application.getApplication().root.findByName('F2 purchased / '+f.targetId);
     prepFixtureId=f.targetId;
    }
+   if(!prepFixture?.enabled)return {prop:null,targetError:null,leftError:null};
+  }
+  if(kind==='wash'&&washProfileForSku(f.sku)){
+   washWorkspace??=createWashWorkspace({pc,a,names,reach,applyStance:applyPrepStance,releaseStance:releasePrepStance});
+   const result=washWorkspace.apply(f,prepFixture,prop(kind));
+   if(qa)window.__WashTrial=result.washTrial;
+   return result;
+  }
+  if(kind==='prep'&&hasFittedPrep(f.sku)){
    const item=prepFixture;
    if(!item?.enabled||!item.findByName('Meshy furniture '+f.sku)?.enabled)
     return {prop:null,targetError:null,leftError:null};
@@ -1213,6 +1235,7 @@ export function createKitchenOverlay(pc,a,names){
   const rightError=reach('R',right,cookPose?.pole);
   const leftError=left?reach('L',left):null;
   const root=prop(kind),wrist=names.get('wrist.R').getPosition();
+  if(kind==='wash')root.setLocalScale(1,1,1);
   if(grip)closeGrip(grip);
   if(cookArmWrites)for(const [bone,record] of cookArmWrites)record.after=bone.getLocalRotation().clone();
   root.setPosition(grip?wrist.clone().add(grip.rootOffset):wrist);root.setEulerAngles(trial?45:kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
@@ -1293,7 +1316,21 @@ export function createKitchenOverlay(pc,a,names){
   if(!tool)return null;
   return {fixture:prepFixture,fixtureParent:prepFixture.parent,model,modelParent:model.parent,...tool};
  }
- return {apply,clear,destroy,gripBones,refreshCookProps,restoreCookStance,prepHoldIdentity};
+ function washHoldIdentity(f){
+  if(f?.targetId!==prepFixtureId||!prepFixture?.parent||!prepFixture.enabled)return null;
+  const root=tools.get('wash'),plate=root?.children[0];
+  if(root?.parent!==a.wrapper||plate?.parent!==root||!plate?.enabled)return null;
+  // Wash currently has its existing synchronous cylinder, not an async GLB
+  // tool. Geometry qualification is deliberately a separate food.clean gate.
+  // A later actual furniture model replacing the loading fallback invalidates
+  // the previous hold; a detached or disabled owner can never be replayed.
+  const selected=prepFixture.findByName('Meshy furniture '+f.sku);
+  const model=selected?.parent&&selected.enabled?selected:null;
+  if(washProfileForSku(f.sku)&&!model)return null;
+  return {fixture:prepFixture,fixtureParent:prepFixture.parent,model,modelParent:model?.parent??null,
+   tool:root,toolParent:root.parent,plate,plateParent:plate.parent};
+ }
+ return {apply,clear,destroy,gripBones,refreshCookProps,restoreCookStance,prepHoldIdentity,washHoldIdentity};
 }
 
 /** The same choreography on the immutable Alex/Mira Mixamo skins. */
@@ -1309,25 +1346,33 @@ export function createNativeKitchenMotion(pc,model,avatar){
  // Prep inherits animated Hips/Spine/Shoulder transforms. The first paused
  // Anim update precedes the adapter disabling playback, so hold the complete
  // last-solved local chain, not only the IK rotations beneath those parents.
- const prepJoints=[],prepSeen=new Set();let prepHierarchyReady=true;
- for(const joint of joints){
-  const chain=[],visiting=new Set();let node=joint;
-  while(node&&node!==model&&!visiting.has(node)){chain.push(node);visiting.add(node);node=node.parent;}
-  if(node!==model){prepHierarchyReady=false;break;}
-  for(const node of chain)if(!prepSeen.has(node)){
-   prepSeen.add(node);prepJoints.push({node,parent:node.parent});
+ function ancestorClosure(input){
+  const nodes=[],seen=new Set();let ready=true;
+  for(const joint of input){
+   const chain=[],visiting=new Set();let node=joint;
+   while(node&&node!==model&&!visiting.has(node)){chain.push(node);visiting.add(node);node=node.parent;}
+   if(node!==model){ready=false;break;}
+   for(const node of chain)if(!seen.has(node)){seen.add(node);nodes.push({node,parent:node.parent});}
   }
+  return {nodes,ready};
  }
- const isPrep=s=>s?.kind==='prep'&&hasFittedPrep(s.frame?.sku);
- const isHeld=s=>isPrep(s)||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
+ const prepHierarchy=ancestorClosure(joints);
+ // Only wash needs both complete hand chains. Preserve prep/cook scopes.
+ const washHierarchy=ancestorClosure([...joints,...['Right','Left'].flatMap(side=>
+  ['Thumb','Index','Middle','Ring','Pinky'].flatMap(d=>[1,2,3].map(i=>model.findByName('mixamorig:'+side+'Hand'+d+i)))).filter(Boolean)]);
+ const standingHierarchy=s=>s?.kind==='wash'?washHierarchy:prepHierarchy;
+ const isStanding=s=>nativeStandingKitchenPrefab(s)!==null;
+ const standingOwner=s=>s.kind==='prep'?overlay.prepHoldIdentity(s.frame):overlay.washHoldIdentity(s.frame);
+ const isHeld=s=>isStanding(s)||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  const isCopper=s=>s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  function capture(prop){
   return {targetId:frame.frame.targetId,kind:frame.kind,position:model.getLocalPosition().clone(),
-   rotations:isPrep(frame)?null:joints.map(b=>b.getLocalRotation().clone()),
-   prepPose:isPrep(frame)?prepJoints.map(({node})=>({node,position:node.getLocalPosition().clone(),
+   rotations:isStanding(frame)?null:joints.map(b=>b.getLocalRotation().clone()),
+   prepPose:isStanding(frame)?standingHierarchy(frame).nodes.map(({node})=>({node,position:node.getLocalPosition().clone(),
     rotation:node.getLocalRotation().clone(),scale:node.getLocalScale().clone()})):null,
    prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone(),
-   prepOwner:isPrep(frame)?overlay.prepHoldIdentity(frame.frame):null};
+   propScale:frame.kind==='wash'?prop.getLocalScale().clone():null,
+   prepOwner:isStanding(frame)?standingOwner(frame):null};
  }
  function restore(){
   // Native adapters write their base pose even on pause. Reapply the last
@@ -1337,32 +1382,34 @@ export function createNativeKitchenMotion(pc,model,avatar){
    p.node.setLocalPosition(p.position);p.node.setLocalRotation(p.rotation);p.node.setLocalScale(p.scale);
   }
   else joints.forEach((b,i)=>b.setLocalRotation(held.rotations[i]));
-  held.prop.setLocalPosition(held.propPosition);held.prop.setLocalRotation(held.propRotation);held.prop.enabled=true;
+  held.prop.setLocalPosition(held.propPosition);held.prop.setLocalRotation(held.propRotation);
+  if(held.propScale)held.prop.setLocalScale(held.propScale);
+  held.prop.enabled=true;
   if(frame?.kind==='cook')overlay.refreshCookProps(frame.frame);
  }
  function applyCurrent(){
   if(!frame)return;
-  if(isPrep(frame)&&(model.parent!==nativeParent||!nativeParent||prepProp&&prepProp.parent!==avatar||
-   !prepHierarchyReady||prepJoints.some(p=>p.node.parent!==p.parent))){
+  if(isStanding(frame)&&(model.parent!==nativeParent||!nativeParent||prepProp&&prepProp.parent!==avatar||
+   !standingHierarchy(frame).ready||standingHierarchy(frame).nodes.some(p=>p.node.parent!==p.parent))){
    held=null;overlay.clear();return;
   }
   if(!isHeld(frame)){if(!paused)overlay.apply(frame);return;}
-  if(paused&&held&&isPrep(frame)){
-   const owner=overlay.prepHoldIdentity(frame.frame),before=held.prepOwner;
+  if(paused&&held&&isStanding(frame)){
+   const owner=standingOwner(frame),before=held.prepOwner;
    if(!owner||!before||Object.keys(before).some(key=>owner[key]!==before[key])){
     held=null;overlay.clear();
    }
   }
   if(paused&&held){restore();return;}
   const result=overlay.apply(frame);
-  if(isPrep(frame)&&result?.prop)prepProp=result.prop;
+  if(isStanding(frame)&&result?.prop)prepProp=result.prop;
   held=result?.prop?.enabled&&(frame.kind!=='cook'||result.cookingReady)?capture(result.prop):null;
-  if(isPrep(frame)&&held&&!held.prepOwner){held=null;overlay.clear();}
+  if(isStanding(frame)&&held&&!held.prepOwner){held=null;overlay.clear();}
  }
  return {ready:true,setFrame(s,freeze=false){
   const previous=frame;
   frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;
-  const prepChanged=isPrep(previous)&&(!isPrep(frame)||previous.frame.targetId!==frame.frame.targetId||previous.frame.sku!==frame.frame.sku);
+  const prepChanged=isStanding(previous)&&(!isStanding(frame)||previous.kind!==frame.kind||previous.frame.targetId!==frame.frame.targetId||previous.frame.sku!==frame.frame.sku);
   if(!isHeld(frame)||held?.targetId!==frame.frame.targetId||held?.kind!==frame.kind||prepChanged)held=null;
   // Leaving copper also releases its owned stance on a non-null paused
   // kitchen frame, whose normal apply path intentionally does not advance.
@@ -1370,7 +1417,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
   if(!frame||copperChanged||prepChanged)overlay.clear();
  },
  restorePaused(){
-  if(isPrep(frame)){
+  if(isStanding(frame)){
    // Both native adapters call this after the final avatar/base-position
    // writers. Solve prep once here on the current frame; cold pause can
    // capture once, and an existing paused hold only restores its pose.
@@ -1385,8 +1432,8 @@ export function createNativeKitchenMotion(pc,model,avatar){
  },
  apply(){
   // Script postUpdate precedes the game/native adapter's final root writers.
-  // Native fitted prep belongs exclusively to their late hook above.
-  if(isPrep(frame))return;
+  // Native standing contact belongs exclusively to their late hook above.
+  if(isStanding(frame))return;
   applyCurrent();
  },destroy(){frame=null;held=null;overlay.destroy();}};
 }

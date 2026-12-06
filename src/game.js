@@ -114,7 +114,8 @@ import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
-import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware} from './a5-kitchen-motion.mjs';
+import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
+import {washProfileForSku,settledWashDisplayPose} from './wash-workspace.mjs';
 import {hasFittedPrep,attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
 import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
@@ -5582,8 +5583,9 @@ function boot() {
       const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
       if(pose)return {...pose,roll:0};
     }
-    if(kitchen?.kind==='prep'&&hasFittedPrep(kitchen.frame?.sku)){
-      const pose=furniturePose(game.world,'prep',ACTOR_POSES.prep,kitchen.frame.targetId);
+    const standing=nativeStandingKitchenPrefab(kitchen);
+    if(standing){
+      const pose=furniturePose(game.world,standing,ACTOR_POSES[kitchen.kind],kitchen.frame.targetId);
       if(pose)return {...pose,roll:0};
     }
     const p=actor?.position;
@@ -11075,6 +11077,10 @@ function boot() {
     gait=alexMotion.phase;
     if(alexMotion.heading!==null&&standingSocialYaw(game,'alex')===null)
       display.yaw=approachAngle(display.yaw,alexMotion.heading,13,frameAnimDt);
+    if(useId==='wash'&&pose&&washProfileForSku(resolveActionFurniture(game.world,'wash',alexAction.targetInstanceId)?.itemDefinitionId)){
+      const settled=settledWashDisplayPose(display,pose);
+      if(settled)Object.assign(display,settled);
+    }
     avatar.setPosition(display.x,display.y,display.z);
     avatar.setEulerAngles(display.pitch,display.yaw,display.roll);
     if(frameActive)effectTime+=dt*householdSpeed.read(game);
@@ -11267,6 +11273,10 @@ function boot() {
     miraGait=miraMotion.phase;
     if(miraMotion.heading!==null&&standingSocialYaw(game,'mira')===null)
       miraDisplay.yaw=approachAngle(miraDisplay.yaw,miraMotion.heading,13,frameAnimDt);
+    if(miraUseId==='wash'&&miraPose&&washProfileForSku(resolveActionFurniture(game.world,'wash',miraAction.targetInstanceId)?.itemDefinitionId)){
+      const settled=settledWashDisplayPose(miraDisplay,miraPose);
+      if(settled)Object.assign(miraDisplay,settled);
+    }
     miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     miraAvatar.setEulerAngles(miraDisplay.pitch,miraDisplay.yaw,miraDisplay.roll);
     animationStates.mira=stepAnimation(animationStates.mira,{

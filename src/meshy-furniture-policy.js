@@ -88,9 +88,18 @@ const STOVE_MODERN_B2=Object.freeze({...MESHY_ROOM_V2_SPECS['stove.modern'],
   height:.987191409816742,rotationY:0,authoredSpace:'instance-local',
   bounds:Object.freeze({min:Object.freeze([-.22648004221916196,0,-.4381920461654663]),max:Object.freeze([.42648004221916197,.987191409816742,.4381920461654663])}),
   sha256:'f6ce72bdcca97c7187b073ec49c38b22f2ae1c4965968adb90315ea18d858b59',bytes:302048});
+// Preserve the original V2 source manifest and save identity. Only the live
+// farm representation selects the owner-accepted, authored-space GLB.
+const SINK_FARM_Q_A1=Object.freeze({...MESHY_ROOM_V2_SPECS['sink.farm'],
+  assetFile:'sink.farm.q-a1-72ded944.glb',thumbnailFile:'sink.farm.q-a1-72ded944.png',
+  thumbnailSha256:'bee87ee8c4efa0dabb785c7cb13d3ba29b2563f42d46d8d30a53bfa9df58e760',height:1.2992682456970215,
+  rotationY:0,authoredSpace:'instance-local',boundsSpace:'scene',
+  bounds:Object.freeze({min:Object.freeze([-.5799999833106995,0,-.41999998688697815]),max:Object.freeze([.5799999833106995,1.2992682456970215,.41999998688697815])}),
+  sha256:'72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8',bytes:35132});
 export function meshyFurnitureSpec(sku){
   if(typeof sku!=='string')return null;
   if(sku==='stove.modern')return STOVE_MODERN_B2;
+  if(sku==='sink.farm')return SINK_FARM_Q_A1;
   if(sku==='prep.oak')return PREP_OAK_B1;
   if(sku==='legacy.table')return COFFEE_TABLE_S2;
   if(ofInteriorSpec(sku))return ofInteriorSpec(sku);
@@ -102,6 +111,7 @@ export function meshyFurnitureUrl(sku){
   if(ofInteriorSpec(sku))return OF_INTERIOR_DIR+sku+'.glb';
   if(!meshyFurnitureSpec(sku))return null;
   if(sku==='stove.modern')return './assets/furniture/meshy-room-v2/'+STOVE_MODERN_B2.assetFile;
+  if(sku==='sink.farm')return './assets/furniture/meshy-room-v2/'+SINK_FARM_Q_A1.assetFile;
   if(sku==='prep.oak')return './assets/furniture/meshy-room-v2/'+PREP_OAK_B1.assetFile;
   if(sku==='legacy.table')return './assets/furniture/meshy-room-v2/'+COFFEE_TABLE_S2.assetFile;
   if(Object.hasOwn(MESHY_ROOM_V3_SPECS,sku))
