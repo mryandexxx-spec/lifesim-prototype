@@ -1,6 +1,6 @@
-"""Read-only wash baseline. Green means reliable observation, not qualified motion.
-Reuse existing exact A5 seed, real touch actions, native/CAS rigs and WebKit.
-No runtime edits, no new model, no domain state hooks after browser boot.
+"""Bounded shared physical-workspace prototype on original QA geometry.
+Reuse exact seed, real touch actions, native/CAS rigs and WebKit.
+No domain state hooks after browser boot. No production art qualification.
 """
 import asyncio, json, math, sys, time, hashlib, subprocess, runpy
 from pathlib import Path as P
@@ -20,6 +20,7 @@ def prepare():
    r.kitchen.dirtyDishes=7;
    for(const id of residentIdsForSimulation(r))getActor(r,id).autonomy.enabled=false;
    const item=r.world.furniture.instances.find(i=>i.instanceId==='shop-sink-903');
+   item.itemDefinitionId='sink.qa.control';
    // Same original mesh, one rotated native case per rig. Prefer a legal 180
    // turn; if another resident blocks it, try other cardinal orientations.
    let goal=null;
@@ -71,6 +72,19 @@ PROBE="""async ({who,fixture})=>{
   const bone=owner.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+legacy:cas+'.'+side);
   if(bone)bones[side+'-'+part]=local(bone.getPosition());
  }
+ const palms={};
+ if(owner)for(const side of ['R','L']){
+  const hand=owner.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+'Hand':'wrist.'+side);
+  const joints=['Index','Middle','Ring','Pinky'].map((label,i)=>owner.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+label+'1':'finger'+(i+2)+'-1.'+side));
+  if(!hand||joints.some(b=>!b))continue;
+  const wrist=inv.transformPoint(hand.getPosition()),pts=joints.map(b=>inv.transformPoint(b.getPosition()));
+  const across=pts[0].clone().sub(pts[3]),width=across.length();across.normalize();
+  const forward=pts.reduce((sum,p)=>sum.add(p),new pc.Vec3()).mulScalar(.25).sub(wrist);
+  forward.sub(across.clone().mulScalar(forward.dot(across)));const length=forward.length();forward.normalize();
+  const normal=new pc.Vec3().cross(forward,across).normalize();
+  const contact=wrist.clone().add(forward.clone().mulScalar(length*.72)).add(normal.clone().mulScalar((side==='R'?-1:1)*width*.16));
+  palms[side]={width,length,wrist:xyz(wrist),across:xyz(across),forward:xyz(forward),normal:xyz(normal),contact:xyz(contact)};
+ }
  const points=[];
  if(tool)for(const c of tool.findComponents('render'))if(c.enabled&&visible(c.entity))for(const mi of c.meshInstances||[]){
   if(mi.visible===false||!visible(mi.node))continue;
@@ -81,17 +95,37 @@ PROBE="""async ({who,fixture})=>{
  const count=points.filter(p=>p[2]<-.44).length;
  return {who,paused:root.paused,minutes:root.minutes,dirtyDishes:root.kitchen.dirtyDishes,action:actor.action,position:actor.position,
   model:__LifeSimFurnitureVisualQA()[fixture],tools:tools.length,owned:owned.length,ownerAvailable:!!owner,
-  rootLocal:owner?xyz(owner.getLocalPosition()):null,rootFixture:owner?local(owner.getPosition()):null,bones,
+  rootLocal:owner?xyz(owner.getLocalPosition()):null,rootFixture:owner?local(owner.getPosition()):null,bones,palms,trial:window.__WashTrial??null,
   plate:tool?{center:local(tool.getPosition()),vertices:points.length,bounds,verticesInFrontOfFootprint:count}:null,
   cas:native?null:__A5World.stats().find(r=>r.id===who)?.special??null};
 }"""
+
+def qualify(s,target):
+ # Independent completed-frame witness using actual rendered plate vertices
+ # and measured knuckle/wrist frame. The palm pad is a proxy, not skin.
+ assert s['owned']==1 and s['tools']==1 and s['plate'] and s['trial'] and s['trial']['phase']=='working',s
+ t=s['trial'];assert t['targetId']==target and t['budget']['reachable'] and t['budget']['margin']>=.003 and t['footResidual']<=.001,s
+ assert s['model']['phase']=='ready' and not s['model']['fallbackEnabled'],s
+ p=s['plate'];assert p['vertices']>100 and p['verticesInFrontOfFootprint']==0,s
+ assert math.dist(p['center'],[0,1.18,-.17])<=.002,s
+ lo,hi=p['bounds']['lo'],p['bounds']['hi']
+ assert max(abs(a-b) for a,b in zip([hi[k]-lo[k] for k in range(3)],[.25,.025,.25]))<=.002,s
+ assert set(s['palms'])=={'R','L'},s
+ phase=t['elapsed']*2*math.pi/2.4
+ expected={'R':[-.075,1.1675,-.245],'L':[.045+.025*math.sin(phase),1.1925,-.195+.025*math.cos(phase)]}
+ residuals={side:math.dist(s['palms'][side]['contact'],anchor) for side,anchor in expected.items()}
+ for side,err in residuals.items():
+  assert err<=.002 and s['palms'][side]['normal'][1]<-.98,(side,err,s)
+  assert math.dist(s['palms'][side]['wrist'],s['bones'][side+'-hand'])<=.00001,s
+ for c in t['contacts']:assert c['error']<=.025 and c['residual']<=.002,c
+ return residuals
 
 async def run(*,fresh,rows,out,cases):
  helper=runpy.run_path('game/tests/prep-worktop-browser.py')
  focus=helper['focus_ready']
  target='shop-sink-903'
  assert [c['who'] for c in cases][-2:]==['alex','mira'] and len(cases)==4
- folder=out/'wash-baseline';folder.mkdir(parents=True,exist_ok=True)
+ folder=out/'wash-workspace';folder.mkdir(parents=True,exist_ok=True)
  reports=[]
  async def one(case):
   who=case['who'];native=who in ('alex','mira')
@@ -99,7 +133,7 @@ async def run(*,fresh,rows,out,cases):
   read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
   async def ready():
    await rows(page,2)
-   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.farm'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=target,timeout=30000)
+   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.qa.control'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=target,timeout=30000)
    if native:
     await page.wait_for_function("""async who=>{
      const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -118,21 +152,25 @@ async def run(*,fresh,rows,out,cases):
    await page.locator('#action-sheet').wait_for(state='visible')
    await page.locator('#action-button').tap()
    await pause(False)
-   trace=[];deadline=time.monotonic()+25
+   trace=[];contacts=[];deadline=time.monotonic()+25
    while time.monotonic()<deadline:
     s=await read();a=s['action'] or {}
     if a.get('id')=='wash' and a.get('phase')=='using':
      assert a.get('targetInstanceId')==target,a
      trace.append(s)
-     if a.get('elapsed',0)>=3.2 and len(trace)>=3:break
-   assert trace and (trace[-1]['action'] or {}).get('elapsed',0)>=3.2,('native admission not observed',trace[-2:])
+     (folder/(who+'-active-trace.json')).write_text(json.dumps(trace,indent=2))
+     if s['owned']:
+      residuals=qualify(s,target);contacts.append({'elapsed':s['trial']['elapsed'],'residuals':residuals})
+      if len(contacts)>=4 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=2.4:break
+     elif contacts:raise AssertionError(('working contact lost after admission',s))
+   assert len(contacts)>=4 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=2.4,('full wash stroke not observed',trace[-3:])
+   assert contacts[0]['elapsed']<=4.8,('late working admission',contacts)
    await pause(True);await page.wait_for_timeout(200)
    held=await read();await page.wait_for_timeout(250);still=await read()
    assert held['paused'] and held['action']['id']=='wash' and held['dirtyDishes']==still['dirtyDishes']==7
    assert held['minutes']==still['minutes'] and held['action']==still['action'] and held['position']==still['position'],(held,still)
    await page.screenshot(path=str(folder/(who+'-held.png')))
-   # Observe cold recovery even when the real tool is missing: do not wait
-   # for a passing visual result, do not manipulate action/bones.
+   # Cold recovery must re-admit the same physical workspace; no scene writes.
    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
    camera=await focus(page,target,35-case['yaw']);assert camera['ok'],camera
    cold=await read();await page.wait_for_timeout(250);cold_still=await read()
@@ -142,10 +180,11 @@ async def run(*,fresh,rows,out,cases):
    drift=None
    if held['bones'] and held['bones'].keys()==still['bones'].keys():
     drift=max(math.dist(p,still['bones'][k]) for k,p in held['bones'].items())
-   report={'who':who,'scope':'baseline evidence only; not a contact/visual PASS','before':before,'trace':trace,'held':held,'still':still,'cold':cold,'coldStill':cold_still,
+   report={'who':who,'scope':'physical workspace prototype; palm proxies, not full skin or retail ART','before':before,'trace':trace,'held':held,'still':still,'cold':cold,'coldStill':cold_still,
     'finding':{'activeToolSamples':sum(s['owned']==1 and s['plate'] is not None for s in trace),'activeSamples':len(trace),'heldTool':held['owned'],'coldTool':cold['owned'],'heldBoneDriftM':drift,'coldRootFixture':cold['rootFixture'],'plateFrontSamples':sum(bool(s['plate'] and s['plate']['verticesInFrontOfFootprint']) for s in trace)}}
    (folder/(who+'.json')).write_text(json.dumps(report,indent=2))
-   # Strict shared lifecycle gates. Physical basin contact remains OPEN.
+   # Preserve strict lifecycle gates and add same-frame actual contact.
+   for s in [held,still,cold,cold_still]:qualify(s,target)
    assert held['owned']==still['owned']==cold['owned']==cold_still['owned']==1,report
    assert drift is not None and drift<=.002,report
    for left,right in [(held,still),(cold,cold_still)]:
@@ -153,7 +192,8 @@ async def run(*,fresh,rows,out,cases):
     assert max(math.dist(v,right['bones'][k]) for k,v in left['bones'].items())<=.002,report
     assert math.dist(left['plate']['center'],right['plate']['center'])<=.002,report
    assert held['model']['modelId']==still['model']['modelId'] and not cold['model']['fallbackEnabled'],report
-   print('WASH_SHARED_HOLD_PASS',who,case['yaw'],json.dumps(report['finding']),flush=True)
+   report['contactSamples']=contacts
+   print('WASH_WORKSPACE_CONTACT_PASS',who,case['yaw'],json.dumps({'samples':len(contacts),'maxPalmResidual':max(v for c in contacts for v in c['residuals'].values()),'finding':report['finding']}),flush=True)
    # Existing queue UI cancel, no completion reward. Capture cleanup.
    await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
    await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
@@ -172,7 +212,7 @@ async def run(*,fresh,rows,out,cases):
    return await asyncio.wait_for(bounded(),timeout=80)
   finally:await ctx.close()
  for case in cases:reports.append(await one(case))
- (folder/'summary.json').write_text(json.dumps({'status':'LIFECYCLE_ONLY_PASS','cases':reports},indent=2))
- print('WASH_SHARED_HOLD_COMPLETE',len(reports),'CONTACT_NOT_QUALIFIED',flush=True)
+ (folder/'summary.json').write_text(json.dumps({'status':'WORKSPACE_CONTACT_PROTOTYPE_PASS','cases':reports},indent=2))
+ print('WASH_WORKSPACE_COMPLETE',len(reports),'RETAIL_ART_NOT_QUALIFIED',flush=True)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()
