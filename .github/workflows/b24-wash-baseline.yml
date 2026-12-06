@@ -1,7 +1,7 @@
-name: DIAG — B2.4 shared wash workspace (contact prototype)
+name: DIAG — B2.4 farm sink Q-A1 data-only candidate
 on:
   push:
-    branches: [diag/b24-wash-workspace-20261206]
+    branches: [diag/b24-sink-farm-q-a1-20261207]
 permissions:
   contents: read
 concurrency:
@@ -9,12 +9,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   wash-native-baseline:
-    # Original QA geometry only; never qualify retail art from this run.
+    # Distinct source-derived candidate; owner ART and production gates separate.
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        sku: [sink.qa.control]
+        sku: [sink.qa.farm.q-a1]
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.
@@ -79,7 +79,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wash-workspace-${{ matrix.sku }}
+          name: wash-farm-q-a1-${{ matrix.sku }}
           path: evidence/
           retention-days: 7
           if-no-files-found: warn

@@ -5,7 +5,7 @@ import {furnitureTriangles,topAt} from '../scripts/furniture-support-geometry.mj
 import {dirtyDishVisualPlan} from '../src/dirty-dishes-visual.js';
 import {meshyFurnitureSpec,meshyFurnitureFit} from '../src/meshy-furniture-policy.js';
 import {WASH_WORKSPACE as P,washProfileForSku} from '../src/wash-workspace.mjs';
-const sku='sink.qa.control',receipt=JSON.parse(readFileSync('../evidence/wash-control-data.json','utf8')),scene=furnitureTriangles(sku),spec=meshyFurnitureSpec(sku);
+const sku='sink.qa.farm.q-a1',receipt=JSON.parse(readFileSync('../evidence/wash-control-data.json','utf8')),scene=furnitureTriangles(sku),spec=meshyFurnitureSpec(sku);
 assert.equal(scene.assetSHA256,receipt.spec.sha256);assert.equal(scene.triangles.length,receipt.triangles);
 assert.equal(washProfileForSku(sku),P);
 const fit=meshyFurnitureFit(sku);assert.deepEqual(fit.scale,{x:1,y:1,z:1});assert.deepEqual(fit.offset,{x:0,y:0,z:0});
@@ -33,6 +33,6 @@ for(let step=0;step<=Math.round((P.center[2]-P.centerZMin)/P.centerStep);step++)
  }
 }
 assert.equal(stackRays,324);assert.equal(workRays,4*489);
-const report={sku,sha:scene.assetSHA256,triangles:scene.triangles.length,stackRays,workRays,maxGap,scope:'recessed control GLB + actual fixed plate support; no full skin collision claim'};
+const report={sku,sha:scene.assetSHA256,triangles:scene.triangles.length,stackRays,workRays,maxGap,scope:'Q-A1 derived GLB + actual fixed plate support; no full skin collision claim'};
 writeFileSync('../evidence/wash-control-geometry.json',JSON.stringify(report,null,2));
 console.log('WASH_CONTROL_GEOMETRY_PASS',JSON.stringify(report));

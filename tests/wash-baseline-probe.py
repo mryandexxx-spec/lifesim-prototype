@@ -20,7 +20,7 @@ def prepare():
    r.kitchen.dirtyDishes=7;
    for(const id of residentIdsForSimulation(r))getActor(r,id).autonomy.enabled=false;
    const item=r.world.furniture.instances.find(i=>i.instanceId==='shop-sink-903');
-   item.itemDefinitionId='sink.qa.control';
+   item.itemDefinitionId='sink.qa.farm.q-a1';
    // Same original mesh, one rotated native case per rig. Prefer a legal 180
    // turn; if another resident blocks it, try other cardinal orientations.
    let goal=null;
@@ -138,7 +138,7 @@ async def run(*,fresh,rows,out,cases):
   read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
   async def ready():
    await rows(page,2)
-   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.qa.control'&&s.modelMeshes===1&&!s.fallbackEnabled}",arg=target,timeout=30000)
+   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.qa.farm.q-a1'&&s.modelMeshes===5&&!s.fallbackEnabled}",arg=target,timeout=30000)
    if native:
     await page.wait_for_function("""async who=>{
      const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -151,6 +151,9 @@ async def run(*,fresh,rows,out,cases):
    before=await read()
    assert before['paused'] and before['action'] is None and before['dirtyDishes']==7,before
    await page.locator('#pick-'+who).tap()
+   if who==cases[0]['who']:
+    front=await focus(page,target,215-case['yaw']);assert front['ok'],front
+    await page.screenshot(path=str(folder/'q-a1-front-idle.png'))
    hit=await focus(page,target,35-case['yaw'],native_tap=True)
    assert hit['ok'],hit
    tap=hit['after']['nativeHit'];await page.touchscreen.tap(tap['x'],tap['y'])
