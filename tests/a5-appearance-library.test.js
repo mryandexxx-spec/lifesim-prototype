@@ -4,7 +4,7 @@ import {newHousehold,loadHousehold,tickHousehold,getActor} from '../src/househol
 import {newGame,SAVE_KEY} from '../src/simulation.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
-import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,CharacterLibraryError} from '../src/character-library.js';
+import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,CharacterLibraryError,normalizeLibrarySchema} from '../src/character-library.js';
 import {migrateLegacy,proposeSelection,project} from '../src/appearance-recipe.mjs';
 import {writeV1Save,readV1Save} from '../src/qsk-09-save-safety.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -117,6 +117,7 @@ test('classic trousers save and admit exact pairs; restored incomplete or future
   for(const invalid of badRecipes){
    assert.equal(proposeCharacterCreation(created.root,draft(invalid),loadHousehold).ok,false);
    const saved=copy(created.root);saved.characterLibrary.profilesById[created.id].appearance=invalid;
+   normalizeLibrarySchema(saved.characterLibrary);
    const restored=loadHousehold(saved),before=JSON.stringify(restored);
    assert.deepEqual(characterDirectory(restored).getUnassignedProfile(created.id).appearance,invalid);
    assert.equal(proposeResidentAdmission(restored,created.id).reason,'unsupported-appearance');
