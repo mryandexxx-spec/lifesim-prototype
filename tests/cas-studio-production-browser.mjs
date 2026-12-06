@@ -345,8 +345,11 @@ try{
     assert.deepEqual((await read()).people[id].visual.appearance,created.appearance);
     const reloaded=await rendered(),shoeReloaded=await footwearDraws();assert.deepEqual(shoeReloaded,shoeFirst);assert.deepEqual(await mixDraws(),mixFirst);console.log('STUDIO_WARDROBE_WORLD_PASS',engine,JSON.stringify({id,upper:created.appearance.slots.upper,lower:created.appearance.slots.lower,draws:mixFirst}));await shot('admitted-reload');
     if(wardrobe){
+     const seatFrontQa=['male-polo-jeans','male-polo-trousers'].includes(wardrobe.id);
+     if(seatFrontQa)assert.equal(wardrobe.upper,'male_polo01');
+     let entryFront=null;
      // Observe production scene data only. No runtime QA endpoint, pose write or clock write.
-     const scene=()=>page.evaluate(async({id,expected,garmentCounts,footwearCounts})=>{
+     const scene=()=>page.evaluate(async({id,expected,garmentCounts,footwearCounts,seatFrontQa})=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication(),root=app.root.findByName('CAS resident '+id);
       // PlayCanvas 2.24.1 enabled includes the inherited hierarchy state.
       const visible=root?.enabled===true;
@@ -363,8 +366,26 @@ try{
       const layer=anims[0]?.baseLayer,position=root?.getPosition(),camera=app.root.findByName('Camera')?.camera,box=skins[0]?.m.aabb;
       let bounds=null;
       if(camera&&box){const points=[];for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){const p=camera.worldToScreen(new pc.Vec3(box.center.x+x*box.halfExtents.x,box.center.y+y*box.halfExtents.y,box.center.z+z*box.halfExtents.z));points.push(p)}const xs=points.map(p=>p.x),ys=points.map(p=>p.y);bounds={left:Math.min(...xs),right:Math.max(...xs),top:Math.min(...ys),bottom:Math.max(...ys)};}
-      return {actorNode:root?.name??null,rootEnabled:visible,skinMatches:skins.length,animCandidates,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoesMatch,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,footwearIndices:shoeIndices,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
-     },{id,expected,garmentCounts,footwearCounts});
+      let seatView=null;
+      if(seatFrontQa&&camera&&bones){
+       const wrapper=anims[0]?.entity.parent,names=['upperleg01.L','upperleg01.R','lowerleg01.L','lowerleg01.R'],joints=names.map(n=>bones.find(b=>b.name===n));
+       if(wrapper?.parent===root&&wrapper.name.startsWith('Actor ')&&joints.every(Boolean)){
+        // Same +Z native-wrapper convention as production facingYaw; verify the bent knees independently below.
+        const forward=wrapper.getRotation().transformVector(new pc.Vec3(0,0,1)),points=joints.map(b=>b.getPosition().clone());
+        const pelvis=points[0].clone().add(points[1]).mulScalar(.5),knees=points[2].clone().add(points[3]).mulScalar(.5),kneeRay=knees.clone().sub(pelvis);
+        const eye=camera.entity.getPosition().clone(),ray=eye.clone().sub(pelvis),look=camera.entity.forward,rad=180/Math.PI;
+        const yaw=Math.atan2(ray.x,ray.z)*rad,facing=Math.atan2(forward.x,forward.z)*rad,horizontal=Math.hypot(ray.x,ray.z),kneeLength=Math.hypot(kneeRay.x,kneeRay.z);
+        const projected=[pelvis,...points.slice(0,2)].map(p=>{const s=camera.worldToScreen(p);return {x:s.x,y:s.y,z:s.z,canvas:document.elementFromPoint(s.x,s.y)===document.getElementById('game-canvas')};});
+        seatView={wrapper:wrapper.name,owner:wrapper.parent.name,forward:forward.toArray(),camera:eye.toArray(),cameraLook:look.toArray(),pelvis:pelvis.toArray(),knees:knees.toArray(),
+         relativeYaw:((yaw-facing+540)%360)-180,cameraPitch:Math.atan2(-look.y,Math.hypot(look.x,look.z))*rad,elevation:Math.atan2(ray.y,horizontal)*rad,
+         frontCos:(forward.x*ray.x+forward.z*ray.z)/(Math.hypot(forward.x,forward.z)*horizontal),
+         kneeAdvance:(kneeRay.x*forward.x+kneeRay.z*forward.z)/Math.hypot(forward.x,forward.z),
+         kneeCameraCos:kneeLength>1e-8?(kneeRay.x*ray.x+kneeRay.z*ray.z)/(kneeLength*horizontal):null,
+         pelvisScreen:projected,hipSpanPixels:Math.hypot(projected[1].x-projected[2].x,projected[1].y-projected[2].y)};
+       }
+      }
+      return {actorNode:root?.name??null,rootEnabled:visible,skinMatches:skins.length,animCandidates,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoesMatch,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,footwearIndices:shoeIndices,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,...(seatFrontQa?{seatView}:{}),viewport:{width:innerWidth,height:innerHeight}};
+     },{id,expected,garmentCounts,footwearCounts,seatFrontQa});
      const waitScene=async(predicate,label,timeout=30000)=>{
       const started=Date.now(),end=started+timeout,history=[];let r,lastSignature=null,lastSample=-Infinity,droppedSamples=0;
       do{
@@ -404,22 +425,63 @@ try{
       finally{plan.to.forEach((p,i)=>send('pointerup',p,i));}
       return {ok:true,kind,delta,pointerType:'touch',from:plan.from,to:plan.to,steps,events};
      },{kind,delta});
-     const frame=async label=>{
+     const pausedSeatSnapshot=async()=>{const saved=await read(),actor=getActor(saved,id);assert.equal(saved.paused,true);assert.ok(actor);return {minutes:saved.minutes,action:actor.action?JSON.parse(JSON.stringify(actor.action)):null,position:{...actor.position},appearance:saved.people[id].visual.appearance};};
+     const frame=async(label,requestedSeatView=null)=>{
       await menu();if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')==='true')await tap('item-labels-btn');await tap('menu-find-resident-btn');await page.waitForTimeout(1500);
       assert.equal(await page.locator('#rotate-camera-btn').getAttribute('aria-pressed'),'false','ordinary one-finger pan mode');
       let r=await scene();assert.ok(r.positive&&r.bounds,JSON.stringify(r));
-      const framing={method:'DOM touch PointerEvents through production camera handlers',before:r.bounds,inputs:[]};
-      const saveFraming=()=>writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-wardrobe-world-'+label+'-framing.json',JSON.stringify({id,label,...framing,observed:r.bounds,viewport:r.viewport},null,2));
+      const framing={method:'DOM touch PointerEvents through production camera handlers',before:r.bounds,inputs:[],...(requestedSeatView?{requestedSeatView}: {})};
+      const saveFraming=()=>writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-wardrobe-world-'+label+'-framing.json',JSON.stringify({id,label,...framing,observed:r.bounds,...(requestedSeatView?{seatView:r.seatView}: {}),viewport:r.viewport},null,2));
       const gesture=async(kind,delta)=>{const receipt=await touchCamera(kind,delta);framing.inputs.push(receipt);await page.waitForTimeout(250);r=await scene();saveFraming();assert.ok(receipt.ok&&receipt.events.filter(e=>e.type==='pointerdown').every(e=>e.defaultPrevented)&&receipt.events.some(e=>e.type==='pointermove'&&e.defaultPrevented),JSON.stringify(receipt));assert.ok(r.positive&&r.bounds,JSON.stringify(r));};
+      const alignSeatView=async()=>{
+       assert.ok(seatFrontQa&&r.seatView,'actual native wrapper and camera required');
+       await menu();await tap('menu-rotate-btn');assert.equal(await page.locator('#rotate-camera-btn').getAttribute('aria-pressed'),'true');await tap('view-close');
+       for(let n=0;n<6;n++){
+        const yawError=((requestedSeatView.yaw-r.seatView.relativeYaw+540)%360)-180,pitchError=28-r.seatView.cameraPitch;
+        if(Math.abs(yawError)<=6&&Math.abs(pitchError)<=4)break;
+        // Existing one-finger orbit: -0.52 degrees/px yaw, +0.38 degrees/px pitch.
+        await gesture('orbit',{dx:Math.max(-120,Math.min(120,-yawError/.52)),dy:Math.max(-80,Math.min(80,pitchError/.38))});
+       }
+       await menu();await tap('menu-rotate-btn');assert.equal(await page.locator('#rotate-camera-btn').getAttribute('aria-pressed'),'false');await tap('view-close');
+       r=await scene();
+      };
+      if(requestedSeatView)await alignSeatView();
       const height=r.bounds.bottom-r.bounds.top;assert.ok(Number.isFinite(height)&&height>0);
-      const ratio=Math.max(.65,Math.min(2.5,220/height));
+      const ratio=Math.max(.65,Math.min(2.5,(requestedSeatView?320:220)/height));
       if(Math.abs(ratio-1)>.05)await gesture('pinch',{ratio});
       framing.afterPinch=r.bounds;
-      const dx=r.viewport.width/2-(r.bounds.left+r.bounds.right)/2,dy=(85+r.viewport.height-115)/2-(r.bounds.top+r.bounds.bottom)/2;
-      if(Math.abs(dx)>12||Math.abs(dy)>12)await gesture('pan',{dx:Math.max(-110,Math.min(110,dx)),dy:Math.max(-150,Math.min(150,dy))});
+      const center=async()=>{const dx=r.viewport.width/2-(r.bounds.left+r.bounds.right)/2,dy=(85+r.viewport.height-115)/2-(r.bounds.top+r.bounds.bottom)/2;
+       if(Math.abs(dx)>12||Math.abs(dy)>12)await gesture('pan',{dx:Math.max(-110,Math.min(110,dx)),dy:Math.max(-150,Math.min(150,dy))});};
+      await center();
+      // Pan also moves the eye in world space. Allow one bounded UI correction, then fail closed.
+      if(requestedSeatView&&Math.abs(r.seatView.relativeYaw-requestedSeatView.yaw)>8){await alignSeatView();await center();}
       framing.afterPan=r.bounds;saveFraming();
       assert.ok(r.positive&&r.finite&&r.bounds&&r.bounds.bottom-r.bounds.top>=160,JSON.stringify(r));
       assert.ok(r.bounds.left>=0&&r.bounds.right<=r.viewport.width&&r.bounds.top>=55&&r.bounds.bottom<=r.viewport.height-70,'actual resident must fit visible WORLD frame: '+JSON.stringify(r.bounds));
+      if(requestedSeatView){
+       const checkView=s=>{
+        const v=s.seatView;assert.ok(s.positive&&s.finite&&v,JSON.stringify(s));
+        assert.equal(s.clip,'Toyxyz_Sit_to_Stand_Transition_M');assert.equal(s.playing,false);
+        assert.ok(requestedSeatView.phase==='entry'?s.time>.05&&s.time<185/30-.05:Math.abs(s.time)<1e-6,'actual requested seat phase');
+        assert.ok(Math.abs(v.relativeYaw-requestedSeatView.yaw)<=12&&v.frontCos>.5,'front-facing native rig required: '+JSON.stringify(v));
+        assert.ok(v.cameraPitch>=24-1e-4&&v.cameraPitch<=33&&v.elevation>=5&&v.elevation<=38,'ordinary low front camera required: '+JSON.stringify(v));
+        assert.ok(s.bounds.bottom-s.bounds.top>=260&&v.hipSpanPixels>=12,'pelvis region must be large enough to inspect');
+        assert.ok(s.bounds.left>=0&&s.bounds.right<=s.viewport.width&&s.bounds.top>=55&&s.bounds.bottom<=s.viewport.height-70,'actual full resident must remain inside the visible WORLD frame');
+        assert.ok(v.pelvisScreen.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.z>0&&p.x>=20&&p.x<=s.viewport.width-20&&p.y>=100&&p.y<=s.viewport.height-120&&p.canvas),'pelvis region must remain inside unobstructed canvas');
+        if(requestedSeatView.phase==='hold')assert.ok(v.kneeAdvance>.12&&v.kneeCameraCos>(requestedSeatView.yaw===0?.85:.45),'actual bent knees must face the camera: '+JSON.stringify(v));
+       };
+       // Observe after every framing/menu operation and immediately around the actual PNG.
+       await noDiagnostics();framing.savedBefore=await pausedSeatSnapshot();assert.deepEqual(framing.savedBefore,requestedSeatView.saved);
+       const beforeCapture=await scene();checkView(beforeCapture);
+       await shot('wardrobe-world-'+label);
+       const afterCapture=await scene();checkView(afterCapture);framing.savedAfter=await pausedSeatSnapshot();assert.deepEqual(framing.savedAfter,requestedSeatView.saved);
+       assert.equal(beforeCapture.pose.length,416);assert.equal(afterCapture.pose.length,416);
+       framing.capturePoseMaxDelta=Math.max(...afterCapture.pose.map((v,i)=>Math.abs(v-beforeCapture.pose[i])));assert.ok(framing.capturePoseMaxDelta<.0001);
+       assert.ok(Math.abs(afterCapture.time-beforeCapture.time)<1e-8);assert.ok(Math.hypot(...afterCapture.seatView.camera.map((v,i)=>v-beforeCapture.seatView.camera[i]))<1e-5,'camera must remain stationary during capture');
+       assert.ok(Math.hypot(...afterCapture.seatView.cameraLook.map((v,i)=>v-beforeCapture.seatView.cameraLook[i]))<1e-5,'camera aim must remain stationary during capture');
+       const {pose:beforePose,...before}=beforeCapture,{pose:afterPose,...after}=afterCapture;
+       framing.beforeCapture=before;framing.afterCapture=after;r=afterCapture;saveFraming();return {...r,framing};
+      }
       await noDiagnostics();await shot('wardrobe-world-'+label);return {...r,framing};
      };
      const compact=({pose,...rest})=>rest;
@@ -449,7 +511,18 @@ try{
      assert.deepEqual(walkingSave.appearance,created.appearance);
      const walkFrame=await frame('walk');assert.equal(walkFrame.clip,'Toyxyz_Walk_forwards');
      worldEvidence.push({state:'walk',source:'UI sofa approach',targetId,saved:walkingSave,first:compact(walkFirst),moving:compact(moving),scene:compact(walkFrame)});
-     await resume();await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&r.playing===false&&Math.abs(r.time)<1e-6,'real seated hold');
+     await resume();
+     if(seatFrontQa){
+      const entering=await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&r.playing===false&&r.time>.05&&r.time<185/30-.05,'real seat entry before hold');
+      const entrySave=await pause();assert.equal(entrySave.action?.id,'sofa');assert.equal(entrySave.action?.phase,'using');assert.equal(entrySave.action?.targetInstanceId,targetId);
+      assert.ok(entrySave.action.elapsed>0&&entrySave.action.elapsed<3,'UI pause must catch actual entry, never substitute a held pose');assert.deepEqual(entrySave.appearance,created.appearance);
+      const entry=await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&r.playing===false&&r.time>.05&&r.time<185/30-.05,'paused real seat entry');
+      const entryFrame=await frame('sit-entry-front',{yaw:0,phase:'entry',saved:entrySave});
+      assert.ok(Math.abs(entryFrame.time-entry.time)<1e-8);assert.equal(entryFrame.pose.length,entry.pose.length);assert.ok(Math.max(...entryFrame.pose.map((v,i)=>Math.abs(v-entry.pose[i])))<.0001,'camera input must not change the entry pose');
+      entryFront={source:'UI sofa entry and pause; no pose or clock writes',targetId,saved:entrySave,entering:compact(entering),scene:compact(entryFrame)};
+      await resume();
+     }
+     await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&r.playing===false&&Math.abs(r.time)<1e-6,'real seated hold');
      const seatedSave=await pause();assert.equal(seatedSave.action?.id,'sofa');assert.equal(seatedSave.action?.phase,'using');assert.equal(seatedSave.action?.targetInstanceId,targetId);
      assert.ok(seatedSave.action.elapsed>=3&&seatedSave.action.elapsed<=ACTIONS.sofa.duration-3,JSON.stringify(seatedSave.action));assert.deepEqual(seatedSave.appearance,created.appearance);
      const seated=await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&Math.abs(r.time)<1e-6,'paused seat draw');
@@ -457,7 +530,14 @@ try{
      const poseDelta=Math.max(...still.pose.map((v,i)=>Math.abs(v-seated.pose[i])));assert.ok(poseDelta<.0001,'paused seated pose drift '+poseDelta);
      assert.ok(seatResponses.some(r=>r.status===200),'actual '+wardrobe.seatSource+' compact seat reference response missing');
      const seatFrame=await frame('sit');assert.equal(seatFrame.clip,seated.clip);assert.ok(Math.abs(seatFrame.time)<1e-6);
-     worldEvidence.push({state:'sit',source:'UI sofa action; persisted using phase; visible native rig',targetId,saved:seatedSave,scene:compact(seatFrame),pausedPoseMaxDelta:poseDelta,seatResponses:[...seatResponses]});
+     let additionalSeatViews=null;
+     if(seatFrontQa){
+      assert.ok(entryFront);const front=await frame('sit-front',{yaw:0,phase:'hold',saved:seatedSave}),side=await frame('sit-front-side',{yaw:45,phase:'hold',saved:seatedSave});
+      for(const capture of [front,side]){assert.equal(capture.pose.length,seated.pose.length);assert.ok(Math.max(...capture.pose.map((v,i)=>Math.abs(v-seated.pose[i])))<.0001,'camera input must preserve the real held seat');}
+      assert.ok(entryFront.scene.time>front.time+.05,'actual entry must progress to the existing held endpoint');
+      additionalSeatViews={entryFront,front:compact(front),frontSide:compact(side),scope:'additional inspection evidence; visual ART decision remains separate'};
+     }
+     worldEvidence.push({state:'sit',source:'UI sofa action; persisted using phase; visible native rig',targetId,saved:seatedSave,scene:compact(seatFrame),pausedPoseMaxDelta:poseDelta,seatResponses:[...seatResponses],...(additionalSeatViews?{additionalSeatViews}: {})});
      assert.deepEqual(await mixDraws(),mixFirst);assert.deepEqual(await footwearDraws(),shoeFirst);await noDiagnostics();
      console.log('STUDIO_WARDROBE_MOTION_PASS',engine,JSON.stringify({caseId:wardrobe.id,id,bodyAxes:wardrobeAxes,garmentIndices:garmentCounts,ordinaryURL:page.url(),worldEvidence}));
     }
