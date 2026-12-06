@@ -15,6 +15,8 @@ test('CAS affected lane planning is conservative and retains milestone coverage'
   assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
  for(const p of ['src/resident-activity-runtime.js','a5-preview/world-motion.mjs','tests/a5-world-seed.mjs','tests/a5-unknown.test.js','scripts/ci-cas-scope.mjs','scripts/patch-playcanvas-skin.mjs','.github/workflows/cas-a5-world.yml'])
   assert.deepEqual(planCasScopes([p]),CAS_SCOPES,p);
+ for(const p of ['src/cas-wardrobe-catalog.mjs','scripts/stage-cas-wardrobe.py','scripts/cas-wardrobe-items.py','scripts/cas-wardrobe-compose.mjs','scripts/cas-wardrobe-qualification.mjs','scripts/cas-wardrobe-derive.py','scripts/cas-wardrobe-seat.mjs','scripts/cas-footwear-compose.mjs','assets/cas-footwear-v1/sneakers.glb'])
+  assert.deepEqual(planCasScopes([p]),CAS_SCOPES,p);
  assert.deepEqual(planCasScopes(['src/a5-admission.mjs','src/household.js']),CAS_SCOPES);
  assert.deepEqual(planCasScopes([],{knownBase:false}),CAS_SCOPES);
 });
@@ -54,3 +56,4 @@ test('world regression uses the same pinned derivative as Pages and a single ver
  assert.ok(game.includes('world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1'));
  assert.ok(read('src/cas-create-ui.js').includes('&rev=13'));
 });
+
