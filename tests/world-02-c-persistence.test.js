@@ -8,12 +8,13 @@ import {SOURCE_KEY,BOUND_KEY,copy,ok,sha256,fixture,catalogFixture,historical,hi
 
 // No candidate modules are imported until the sealed baseline corpus is verified.
 const corpus=loadVerifiedCorpus();
-const [city,transport,native,registry,household,activity,topology,owners,economy,market,catalog,finance]=await Promise.all([
+const [city,transport,native,registry,household,activity,topology,owners,economy,market,catalog,finance,outdoor,poolEditor]=await Promise.all([
  import('../src/city/persisted-state.js'),import('../src/city/persistence-session.js'),
  import('../src/independent-migration-stage.js'),import('../src/resident-registry.js'),
  import('../src/household.js'),import('../src/resident-activity-runtime.js'),
  import('../src/city/live-owner-read.js'),import('../src/city/native-effect-owner.js'),
- import('../src/city/economy-owner.js'),import('../src/marketplace-home.js'),import('../src/city/catalog.js'),import('../src/finance-ledger.js')
+ import('../src/city/economy-owner.js'),import('../src/marketplace-home.js'),import('../src/city/catalog.js'),import('../src/finance-ledger.js'),
+ import('../src/outdoor-proposals.js'),import('../src/pool-editor.js')
 ]);
 const top=ok(topology.createLegacyLocalOwnerTopology());
 const options=(lease,selected=top)=>({allowPortableBackup:true,lease,catalog:selected.catalog,mapping:selected.mapping});
@@ -131,6 +132,31 @@ test('C-F02 capture/session provenance rejects valid foreign root, changed autho
 });
 
 test('C-F03 canonical owner/root/session/catalog/mapping refusal does not execute or write caller-selected valid state',async t=>{
+ for(const id of ['BCAS','V1_3']){
+  const c=await activated(t,id),root=c.s.root,before=c.st.pair(),beforeNative=copy(snap(root));
+  assert.equal(Object.hasOwn(root,'version'),false,'city adapter is not a fabricated V1 root');
+  assert.ok(poolEditor.poolEditorSnapshot(root),'actual branded city root is admitted by pool editor');
+  const clone={...root};
+  assert.equal(poolEditor.poolEditorSnapshot(clone),null,'unbranded spread cannot claim the native editor context');
+  let chosen=null;
+  search:for(let x=15;x<=23;x+=2)for(let z=-9;z<=9;z+=2){
+   const intent={operation:'place',itemId:'garden.flower.calendula',pose:{x,z,yaw:0}};
+   const candidate=outdoor.previewOutdoorFeatureEdit(root,intent);
+   if(candidate.ok){chosen=intent;break search;}
+  }
+  assert.ok(chosen,'actual native editor finds a valid flower pose');
+  assert.equal(refused(outdoor.previewOutdoorFeatureEdit(clone,chosen)).reason,'invalid-state');
+  const resident=registry.activeResidentEntries(root).find(([who])=>!['alex','mira'].includes(who));
+  assert.ok(resident,'genuine active CAS resident beyond the two original IDs');
+  const actor=resident[1],position=actor.position;
+  try{
+   actor.position={x:chosen.pose.x,z:chosen.pose.z};
+   assert.equal(refused(outdoor.previewOutdoorFeatureEdit(root,chosen)).reason,'resident-blocked',
+    'native editor includes the active CAS resident when testing placement');
+  }finally{actor.position=position;}
+  equalNative(root,beforeNative,'pure editor checks leave the full native state unchanged');
+  noWrite(c.st,before);
+ }
  {
   const c=await activated(t,'V1_3'),foreign=ok(native.restoreIndependentCheckpointBytes(fixture('V1_4').checkpoint)).root;
   const before=c.st.pair(),prior=JSON.stringify(snap(c.s.root));
@@ -434,11 +460,11 @@ test('C-F12 mature/dormant identities, native limits, unknown owners, encoded oc
    ok(commit(c,proposal));const committedAt=performance.now(),migration=committedAt-started;
    const stages={captureMs:capturedAt-started,prepareAndVerifyMs:preparedAt-capturedAt,guardedCommitMs:committedAt-preparedAt,
     syntheticSetItemMs:measured.setItemMs,syntheticReadbackGetMs:measured.readbackGetMs};
-   migrations.push(migration);assert.ok(migration<=limit.migrationLimitMs,id+' frozen migration ceiling');
+   migrations.push(migration);assert.ok(migration<=limit.migrationLimitMs,id+' migration '+migration+' ms exceeded frozen '+limit.migrationLimitMs+' ms ceiling');
    const s=session(c);equalNative(s.root,c.f.expected);
    assert.ok(activity.setIndependentHouseholdControls(s.root,{paused:!s.root.paused}));
    const at=performance.now();ok(s.write());const write=performance.now()-at;writes.push(write);
-   assert.ok(write<=limit.ordinaryWriteLimitMs,id+' frozen ordinary write ceiling');
+   assert.ok(write<=limit.ordinaryWriteLimitMs,id+' ordinary write '+write+' ms exceeded frozen '+limit.ordinaryWriteLimitMs+' ms ceiling');
    const pair=c.st.pair(),strictStart=performance.now(),r=readCity(c);stages.strictRestoreMs=performance.now()-strictStart;
    const encodeStart=performance.now();
    ok(city.encodeCityEnvelope({root:r.root,binding:r.binding,meta:r.envelope.meta,recovery:r.envelope.recovery,sourceFence:r.envelope.sourceFence,intake:r.intake,previousState:r.envelope.state}));
