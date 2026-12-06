@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Read-only official Kenney pack intake. No runtime edits or asset conversion.
 
-Run only in the authorized PUBLIC diagnostic runner. Fetch a fresh official
-page, parse its same-origin pack link, inventory the archive and inspect at
-most two kitchen-base GLBs. It does not declare either model qualified.
+Run only in the authorized PUBLIC diagnostic runner. Verify the fresh official
+page/inline/ID against observed V3 evidence, use its normal GET download-link
+contract, inventory the official archive and inspect at most two base GLBs.
+The signed archive URL stays in memory. No model is declared qualified.
 Writes only provenance/inventory/license reports, never a source archive
 or model. The recorded page discovery evidence is bounded public HTML data.
 """
 import argparse
 import hashlib
 import html.parser
+import http.cookiejar
 import io
 import json
 import pathlib
@@ -22,11 +24,16 @@ import urllib.request
 import zipfile
 
 PAGE = "https://kenney.nl/assets/furniture-kit"
+ORIGIN = "https://kenney.nl"
 PACK_PREFIX = "/media/pages/assets/furniture-kit/"
 PAGE_LIMIT = 2 * 1024 * 1024
 ARCHIVE_LIMIT = 64 * 1024 * 1024
 MEMBER_LIMIT = 8 * 1024 * 1024
 SCRIPT_LIMIT = 512 * 1024
+OBSERVED_PAGE_SHA256 = "5e0297f3e0d9ff2dab9cf69749b687d3121ab246ecee8f60026e7eb64fd146a8"
+OBSERVED_INLINE_SHA256 = "a4a81964b55f8a97d084f8e301470a6e54af6a20bce8f9ad7c87a9705aca5485"
+OBSERVED_DOWNLOAD_ID = "6173736574732f6675726e69747572652d6b6974"
+OBSERVED_DOWNLOAD_PREFIX = "https://kenney.nl/download-link/"
 
 
 def sha(data):
@@ -45,13 +52,13 @@ class SameOriginRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(url, limit, referer=None):
+def fetch(url, limit, referer=None, opener=None):
     if not allowed(url):
         raise RuntimeError("Only the official HTTPS Kenney origin is allowed")
     headers = {"User-Agent": "LifeSim-official-source-intake/1.0", "Accept": "*/*"}
     if referer:
         headers["Referer"] = referer
-    opener = urllib.request.build_opener(SameOriginRedirect())
+    opener = opener or urllib.request.build_opener(SameOriginRedirect())
     request = urllib.request.Request(url, headers=headers)
     with opener.open(request, timeout=30) as response:
         final = response.geturl()
@@ -62,6 +69,81 @@ def fetch(url, limit, referer=None):
             raise RuntimeError("Response exceeds bounded intake limit")
         return body, {"requestedUrl": url, "finalUrl": final, "status": response.status,
                       "contentType": response.headers.get("Content-Type"), "bytes": len(body), "sha256": sha(body)}
+
+
+class PrivateDownloadError(RuntimeError):
+    """Only constant stage/error labels may be placed in this exception."""
+
+
+def private_fetch(url, limit, opener, stage):
+    """Read an observed download contract URL without exposing its URL or headers."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if not allowed(url) or parts.fragment or any(ord(c) < 33 for c in url) or len(url) > 8192:
+            raise PrivateDownloadError(stage + "_UNEXPECTED_ORIGIN_OR_URL")
+        request = urllib.request.Request(url, method="GET", headers={
+            "User-Agent": "LifeSim-official-source-intake/1.0", "Accept": "*/*",
+            "Referer": PAGE, "Cache-Control": "no-store"})
+        with opener.open(request, timeout=30) as response:
+            if not allowed(response.geturl()):
+                raise PrivateDownloadError(stage + "_UNEXPECTED_FINAL_ORIGIN")
+            body = response.read(limit + 1)
+            if len(body) > limit:
+                raise PrivateDownloadError(stage + "_RESPONSE_EXCEEDS_BOUND")
+            identity = {"officialOrigin": ORIGIN, "status": response.status,
+                        "contentType": response.headers.get_content_type(), "bytes": len(body), "sha256": sha(body)}
+            return body, identity
+    except PrivateDownloadError:
+        raise
+    except urllib.error.HTTPError as error:
+        raise PrivateDownloadError(stage + "_HTTP_" + str(int(error.code))) from None
+    except Exception as error:
+        # urllib errors/redirects may carry the signed URL. Never stringify them.
+        raise PrivateDownloadError(stage + "_FAILED_" + type(error).__name__) from None
+
+
+def fetch_contract_archive(parser, page_identity, report, opener):
+    """Follow only the reviewed inline contract; the signed ticket stays in memory."""
+    inline = [s for s in parser.scripts if not s["src"] and "function initiateDownload(" in s["text"]]
+    ids = [value for tag in parser.tags for key, value in tag["attributes"] if key == "data-download-id"]
+    report["contractVerification"] = {"expectedPageSha256": OBSERVED_PAGE_SHA256,
+        "expectedInlineSha256": OBSERVED_INLINE_SHA256, "expectedDownloadId": OBSERVED_DOWNLOAD_ID,
+        "sourceReceipt": "V3 run 47657741054, inline script at page line 334",
+        "javascriptExecuted": False, "signedTicketRetention": "Memory only; URL/path/query/headers never enter reports or errors"}
+    if page_identity["sha256"] != OBSERVED_PAGE_SHA256 or page_identity["finalUrl"] != PAGE:
+        raise RuntimeError("Official source HTML identity changed; review fresh source before any download request")
+    if len(inline) != 1 or sha(inline[0]["text"].encode("utf-8")) != OBSERVED_INLINE_SHA256:
+        raise RuntimeError("Observed inline download contract changed; stop for source review")
+    if ids != [OBSERVED_DOWNLOAD_ID]:
+        raise RuntimeError("Fresh official download ID differs from reviewed source; stop")
+    if "fetch('" + OBSERVED_DOWNLOAD_PREFIX + "' + _id" not in inline[0]["text"]:
+        raise RuntimeError("Observed download endpoint path differs from reviewed source; stop")
+    report["contractVerification"].update({"matched": True, "inlineBytes": len(inline[0]["text"].encode("utf-8")),
+        "inlineSha256": OBSERVED_INLINE_SHA256, "method": "GET", "endpointOrigin": ORIGIN,
+        "endpointPathPrefix": "/download-link/", "sessionCookies": "In memory only; no user account or credentials supplied"})
+    response_body, identity = private_fetch(OBSERVED_DOWNLOAD_PREFIX + ids[0], 64 * 1024, opener, "DOWNLOAD_LINK")
+    report["downloadLinkResponse"] = identity
+    try:
+        payload = json.loads(response_body.decode("utf-8-sig", errors="strict"))
+    except Exception:
+        raise PrivateDownloadError("DOWNLOAD_LINK_NON_JSON_OR_ACCESS_CHALLENGE") from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("url"), str) or not payload["url"]:
+        raise PrivateDownloadError("DOWNLOAD_LINK_URL_MISSING_OR_ACCESS_CHALLENGE")
+    # Browser location assignment resolves a literal relative URL against the current page.
+    try:
+        archive_url = urllib.parse.urljoin(PAGE, payload["url"])
+        parts = urllib.parse.urlsplit(archive_url)
+        if not allowed(archive_url) or parts.fragment or re.search(r"/(?:login|signin|auth|captcha|challenge|verify)(?:/|$)", parts.path, re.I):
+            raise PrivateDownloadError("DOWNLOAD_LINK_UNEXPECTED_ORIGIN_OR_ACCESS_CHALLENGE")
+    except PrivateDownloadError:
+        raise
+    except Exception:
+        raise PrivateDownloadError("DOWNLOAD_LINK_INVALID_URL") from None
+    archive, identity = private_fetch(archive_url, ARCHIVE_LIMIT, opener, "ARCHIVE")
+    report["archive"] = identity
+    if not archive.startswith(b"PK"):
+        raise PrivateDownloadError("ARCHIVE_NOT_ZIP_OR_ACCESS_CHALLENGE")
+    return archive
 
 
 class PackLinks(html.parser.HTMLParser):
@@ -240,30 +322,23 @@ def run(out, page_only=False, contract_only=False):
     report = {"sourcePage": PAGE, "startedUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "status": "INCOMPLETE", "qualification": False}
     try:
-        body, identity = fetch(PAGE, PAGE_LIMIT)
+        opener = urllib.request.build_opener(SameOriginRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        body, identity = fetch(PAGE, PAGE_LIMIT, opener=opener)
         report["page"] = identity
         parser = PackLinks()
         document = body.decode("utf-8", errors="strict")
         parser.feed(document)
-        parser.scan_literals(document)
-        report["pageDiscovery"] = {"downloadTagAttributes": parser.tags, "quotedZipLiterals": parser.literals,
-                                   "javascriptExecuted": False, "historicalUrlFallback": False}
-        links = sorted(parser.urls)
-        report["officialArchiveLinks"] = links
-        if page_only:
-            report["status"] = "PAGE_DISCOVERY_ONLY_NO_ARCHIVE_FETCH"
+        if page_only or contract_only:
+            parser.scan_literals(document)
+            report["pageDiscovery"] = {"downloadTagAttributes": parser.tags, "quotedZipLiterals": parser.literals,
+                                       "javascriptExecuted": False, "historicalUrlFallback": False}
+            report["officialArchiveLinks"] = sorted(parser.urls)
+            if page_only:
+                report["status"] = "PAGE_DISCOVERY_ONLY_NO_ARCHIVE_FETCH"
+            else:
+                discover_download_contract(parser, report)
             return
-        if contract_only or not links:
-            discover_download_contract(parser, report)
-            return
-        if len(links) != 1:
-            raise RuntimeError("Expected exactly one current official furniture-kit ZIP link; stop for review, do not guess")
-        archive, identity = fetch(links[0], ARCHIVE_LIMIT, referer=PAGE)
-        report["archive"] = identity
-        if not identity["finalUrl"].split("?", 1)[0].lower().endswith(".zip"):
-            raise RuntimeError("ZIP request redirected to a page; no archive accepted")
-        if not archive.startswith(b"PK"):
-            raise RuntimeError("Official response is not a ZIP")
+        archive = fetch_contract_archive(parser, identity, report, opener)
         z = zipfile.ZipFile(io.BytesIO(archive))
         infos = z.infolist()
         if len(infos) > 4096 or sum(i.file_size for i in infos) > 256 * 1024 * 1024:
