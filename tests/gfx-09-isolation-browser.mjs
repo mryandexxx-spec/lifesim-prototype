@@ -198,7 +198,11 @@ async function save(page){
 async function pauseAndDisableAutonomy(page){
  if(await page.locator('#pause-btn').getAttribute('aria-label')==='Пауза')await page.locator('#pause-btn').tap();
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');
- if(await page.locator('#auto-btn').getAttribute('aria-pressed')==='true')await page.locator('#auto-btn').tap();
+ if(await page.locator('#auto-btn').getAttribute('aria-pressed')==='true'){
+  // Autonomy belongs to the ordinary game menu, which starts closed after
+  // backend navigation. Open it through its visible control before tapping.
+  await menu(page);await page.locator('#auto-btn').tap();
+ }
  assert.equal(await page.locator('#auto-btn').getAttribute('aria-pressed'),'false');
 }
 async function leaseHeld(page,name){assert.equal(await page.evaluate(name=>navigator.locks.request(name,{ifAvailable:true,mode:'exclusive'},lock=>Boolean(lock)),name),false,'required exclusive lease is held: '+name);}
