@@ -132,9 +132,13 @@ import {meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureSpec,meshyFurnitureThu
  const app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:true,preserveDrawingBuffer:true}});
  app.setCanvasFillMode(pc.FILLMODE_NONE,384,384);app.setCanvasResolution(pc.RESOLUTION_FIXED,384,384);
  app.scene.ambientLight=new pc.Color(.52,.52,.52);
+ const views={'three-quarter':[2.4,1.9,-3.3],front:[.1,1.12,-4],side:[-3.3,1.65,-2.4]};
+ const viewName=new URLSearchParams(location.search).get('view');
+ if(!Object.hasOwn(views,viewName))throw Error('A declared startup view is required');
  const camera=new pc.Entity('Proportional stove preview camera');
  camera.addComponent('camera',{clearColor:new pc.Color(0,0,0,0),projection:pc.PROJECTION_ORTHOGRAPHIC,orthoHeight:.88,nearClip:.01,farClip:20});
  app.root.addChild(camera);
+ camera.setPosition(...views[viewName]);camera.lookAt(.1,.46,0);
  for(const [name,intensity,rotation] of [['Key',2.2,[45,-25,0]],['Fill',.8,[30,135,0]]]){
   const light=new pc.Entity(name);light.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false});
   app.root.addChild(light);light.setEulerAngles(...rotation);
@@ -161,33 +165,37 @@ import {meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureSpec,meshyFurnitureThu
  const bounds={min:[0,1,2].map(k=>Math.min(...points.map(p=>p[k]))),max:[0,1,2].map(k=>Math.max(...points.map(p=>p[k])))};
  const expected=__BOUNDS__;
  for(const key of ['min','max'])if(bounds[key].some((v,k)=>Math.abs(v-expected[key][k])>2e-6))throw Error('Rendered authored-space bounds mismatch');
- app.autoRender=false;
+ const device=app.graphicsDevice,gl=device.gl;
+ if(!gl||gl.isContextLost())throw Error('Expected live WebGL framebuffer');
+ const beforeVersion=device.renderVersion,beforeFrame=app.frame;
+ // This page owns one camera and one Application. Its camera was configured
+ // before app.start(), so there is no previous camera image to carry forward.
+ const rendered=new Promise(resolve=>{
+  let completed=0;
+  const listener=()=>{
+   if(++completed===6){app.off('frameend',listener);resolve(completed)};
+  };
+  app.on('frameend',listener);
+ });
  app.start();
- const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
- let captureSerial=0;
- window.__stoveView=async name=>{
-  const views={'three-quarter':[2.4,1.9,-3.3],front:[.1,1.12,-4],side:[-3.3,1.65,-2.4]};
-  if(!views[name])throw Error('Unknown evidence view');
-  camera.setPosition(...views[name]);camera.lookAt(.1,.46,0);
-  const device=app.graphicsDevice,gl=device.gl;
-  if(!gl||gl.isContextLost())throw Error('Expected live WebGL framebuffer');
-  const before=device.renderVersion;
-  // postrender precedes graphicsDevice.frameEnd in this pinned engine.
-  // Complete explicit renders, then read this canvas in the same JS task.
-  for(let i=0;i<4;i++){
-   await nextFrame();app.render();gl.finish();
-   if(gl.isContextLost())throw Error('Lost framebuffer during capture');
-  }
-  const position=camera.getPosition().toArray(),viewMatrix=Array.from(camera.camera.viewMatrix.data);
-  if(position.some((v,k)=>Math.abs(v-views[name][k])>2e-6)||viewMatrix.some(v=>!Number.isFinite(v)))throw Error('Camera transform was not applied');
-  if(device.renderVersion<before+4)throw Error('Expected four completed renderer passes');
-  const pngDataUrl=canvas.toDataURL('image/png');
-  if(!pngDataUrl.startsWith('data:image/png;base64,'))throw Error('Canvas PNG readback failed');
-  return {camera:{name,position,target:[.1,.46,0],orthoHeight:camera.camera.orthoHeight,viewMatrix},
-   render:{captureSerial:++captureSerial,beforeRenderVersion:before,afterRenderVersion:device.renderVersion,
-    completedRenders:device.renderVersion-before,capture:'canvas.toDataURL after app.render and WebGL finish',autoRender:app.autoRender},pngDataUrl};
- };
- await window.__stoveView('three-quarter');
+ const completedFrameEnds=await rendered;
+ app.autoRender=false;app.renderNextFrame=false;
+ gl.finish();
+ if(gl.isContextLost())throw Error('Lost framebuffer during capture');
+ const position=camera.getPosition().toArray(),viewMatrix=Array.from(camera.camera.viewMatrix.data);
+ if(position.some((v,k)=>Math.abs(v-views[viewName][k])>2e-6)||viewMatrix.some(v=>!Number.isFinite(v)))throw Error('Startup camera transform was not applied');
+ if(device.renderVersion<beforeVersion+6||app.frame<beforeFrame+6)throw Error('Expected six complete normal application frames');
+ const scopeMatrix=name=>Array.from(device.scope.resolve(name).getValue()||[]);
+ const shaderViewMatrix=scopeMatrix('matrix_view'),shaderViewProjectionMatrix=scopeMatrix('matrix_viewProjection');
+ const pngDataUrl=canvas.toDataURL('image/png');
+ if(!pngDataUrl.startsWith('data:image/png;base64,'))throw Error('Canvas PNG readback failed');
+ window.__stoveCapture={camera:{name:viewName,position,target:[.1,.46,0],orthoHeight:camera.camera.orthoHeight,viewMatrix},
+  render:{captureSerial:1,freshApplication:true,cameraConfiguredBeforeStart:true,startupView:viewName,
+   completedFrameEnds,beforeAppFrame:beforeFrame,afterAppFrame:app.frame,
+   beforeRenderVersion:beforeVersion,afterRenderVersion:device.renderVersion,
+   completedRenders:device.renderVersion-beforeVersion,
+   capture:'one fresh page per view; normal app frameend, WebGL finish, canvas.toDataURL',
+   autoRenderAtCapture:app.autoRender,shaderViewMatrix,shaderViewProjectionMatrix},pngDataUrl};
  window.__stoveReady={sku,vertices:2813,triangles:2794,modelSha256:spec.sha256,fit,bounds,records,engine:pc.version,geometryOnly:true,thumbnailAssetSha256:spec.thumbnailSha256};
 })().catch(error=>{window.__stoveError=String(error);console.error(error)});
 </script>'''.replace('__ASSET_URL__', json.dumps(ASSET_URL)).replace('__BOUNDS__', json.dumps(EXPECTED))
@@ -196,7 +204,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
  def __init__(self, *values, **kwargs):
   super().__init__(*values, directory=str(ROOT), **kwargs)
  def do_GET(self):
-  if self.path == '/modern-stove-thumb.html':
+  if self.path.split('?', 1)[0] == '/modern-stove-thumb.html':
    data = HTML.encode()
    self.send_response(200)
    self.send_header('Content-Type', 'text/html')
@@ -213,30 +221,42 @@ out.mkdir(exist_ok=True)
 try:
  with sync_playwright() as p:
   browser = p.webkit.launch(timeout=30000)
-  page = browser.new_page(viewport={'width': 384, 'height': 384}, device_scale_factor=1)
-  errors = []
-  page.on('pageerror', lambda error: errors.append(str(error)))
-  page.goto(f'http://127.0.0.1:{server.server_port}/modern-stove-thumb.html')
-  page.wait_for_function('window.__stoveReady||window.__stoveError', timeout=60000)
-  assert not page.evaluate('window.__stoveError||null'), page.evaluate('window.__stoveError')
-  receipt = page.evaluate('window.__stoveReady')
-  assert receipt['engine'] == '2.24.1'
-  images, pixel_buffers = [], []
+  images, pixel_buffers, errors, view_receipts = [], [], [], []
   for view in ('three-quarter', 'front', 'side'):
-   captured = page.evaluate('name=>window.__stoveView(name)', view)
-   data = base64.b64decode(captured.pop('pngDataUrl').removeprefix('data:image/png;base64,'), validate=True)
-   assert data[:8] == b'\x89PNG\r\n\x1a\n' and 2000 < len(data) < 300000
-   pixels = png_rgba(data)
-   visible = visible_pixels(pixels)
-   opaque = sum(pixels[i] > 16 for i in range(3, len(pixels), 4))
-   assert 1000 < opaque < 384*384-1000, 'Expected visible geometry and transparent margin'
-   filename = 'stove.modern.b2-a3' + ('' if view == 'three-quarter' else '-' + view) + '.png'
-   (out / filename).write_bytes(data)
-   images.append({'file': filename, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
-    'pixelSha256': hashlib.sha256(pixels).hexdigest(), 'visiblePixels': opaque, **captured})
-   pixel_buffers.append(visible)
+   # Separate contexts/pages isolate the Application, camera, shader bindings,
+   # WebGL state and canvas from every preceding view.
+   context = browser.new_context(viewport={'width': 384, 'height': 384}, device_scale_factor=1)
+   page = context.new_page()
+   page_errors = []
+   page.on('pageerror', lambda error, target=page_errors: target.append(str(error)))
+   try:
+    page.goto(f'http://127.0.0.1:{server.server_port}/modern-stove-thumb.html?view={view}')
+    page.wait_for_function('window.__stoveReady||window.__stoveError', timeout=60000)
+    assert not page.evaluate('window.__stoveError||null'), page.evaluate('window.__stoveError')
+    view_receipt = page.evaluate('window.__stoveReady')
+    assert view_receipt['engine'] == '2.24.1'
+    captured = page.evaluate('window.__stoveCapture')
+    assert captured['camera']['name'] == view and captured['render']['startupView'] == view
+    assert captured['render']['freshApplication'] and captured['render']['cameraConfiguredBeforeStart']
+    data = base64.b64decode(captured.pop('pngDataUrl').removeprefix('data:image/png;base64,'), validate=True)
+    assert data[:8] == b'\x89PNG\r\n\x1a\n' and 2000 < len(data) < 300000
+    pixels = png_rgba(data)
+    visible = visible_pixels(pixels)
+    opaque = sum(pixels[i] > 16 for i in range(3, len(pixels), 4))
+    assert 1000 < opaque < 384*384-1000, 'Expected visible geometry and transparent margin'
+    filename = 'stove.modern.b2-a3' + ('' if view == 'three-quarter' else '-' + view) + '.png'
+    (out / filename).write_bytes(data)
+    images.append({'file': filename, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
+     'pixelSha256': hashlib.sha256(pixels).hexdigest(), 'visiblePixels': opaque, **captured})
+    pixel_buffers.append(visible)
+    view_receipts.append({'view': view, 'receipt': view_receipt})
+   finally:
+    context.close()
+   errors.extend(view+': '+error for error in page_errors)
   browser.close()
   assert not errors, errors
+ receipt = dict(view_receipts[0]['receipt'])
+ receipt.update({'freshPagePerView': True, 'viewReceipts': view_receipts})
  comparisons, capture_failures = compare_capture_views(images, pixel_buffers)
  receipt.update({'captureStatus': 'FAIL' if capture_failures else 'PASS', 'captureFailures': capture_failures,
   'captureComparisons': comparisons, 'captureGuard': {'changedPixelThreshold': 8, 'minimumChangedFraction': .02, 'minimumMeanPremultipliedRgbaDelta': 1},
