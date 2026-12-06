@@ -209,7 +209,12 @@ try{
      assert.ok(materials.includes('skin'));assert.ok(materials.some(m=>/brow/i.test(m)));assert.ok(materials.some(m=>/lash/i.test(m)));return materials;
     };
     const footwearDraws=async()=>{
-     const h=await page.waitForFunction(async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();const shoe=app.root.findComponents('render').filter(c=>c.entity.name==='Ready_footwear'&&c.entity.enabledInHierarchy).flatMap(c=>c.meshInstances??[]);return shoe.length===1&&shoe.every(m=>m.visible&&m.skinInstance.bones.length===104&&m.morphInstance.morph.targets.length===26)?shoe.map(m=>m.material.name):false},{},{timeout:120000});const r=await h.jsonValue();await h.dispose();return r;
+     const app=await page.evaluateHandle(async()=>{const pc=await import('playcanvas');return pc.Application.getApplication()});
+     try{
+      // Keep the polling predicate synchronous; a Promise resolving false is truthy to waitForFunction.
+      const h=await page.waitForFunction(app=>{const shoe=app.root.findComponents('render').filter(c=>c.enabled&&c.entity.name==='Ready_footwear'&&c.entity.enabled===true).flatMap(c=>c.meshInstances??[]);return shoe.length===1&&shoe.every(m=>m.visible&&m.node?.enabled===true&&m.skinInstance.bones.length===104&&m.morphInstance.morph.targets.length===26)?shoe.map(m=>m.material.name):false},app,{timeout:120000});
+      try{const r=await h.jsonValue();assert.ok(Array.isArray(r)&&r.length===1,'positive footwear draw required');return r;}finally{await h.dispose();}
+     }finally{await app.dispose();}
     };
     // Identify the exact admitted resident by its nondefault face weights,
     // then require both actual visible garment meshes on that very skeleton.
@@ -220,7 +225,7 @@ try{
       witness=await page.evaluate(async({expected,actorId})=>{
        const pc=await import('playcanvas'),app=pc.Application.getApplication();
        const root=actorId?app.root.findByName('CAS resident '+actorId):app.root;
-       const draws=(root?.findComponents('render')??[]).flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m,entity})=>m.visible&&m.node?.enabled!==false&&m.morphInstance&&(!actorId||root.enabledInHierarchy&&entity.enabledInHierarchy&&m.node?.enabledInHierarchy!==false));
+       const draws=(root?.findComponents('render')??[]).flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m,entity})=>m.visible&&m.node?.enabled!==false&&m.morphInstance&&(!actorId||root.enabled===true&&entity.enabled===true&&m.node?.enabled===true));
        const matches=draws.filter(({m})=>m.material.name==='skin'&&Object.entries(expected).every(([name,v])=>{
         const i=m.morphInstance.morph.targets.findIndex(t=>t.name===name);return i>=0&&Math.abs(m.morphInstance.getWeight(i)-v)<1e-5;
        }));
@@ -246,9 +251,10 @@ try{
      // Observe production scene data only. No runtime QA endpoint, pose write or clock write.
      const scene=()=>page.evaluate(async({id,expected,garmentCounts})=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication(),root=app.root.findByName('CAS resident '+id);
-      const visible=!!root?.enabledInHierarchy;
-      const anims=(root?.findComponents('anim')??[]).filter(a=>a.enabled&&a.entity.enabledInHierarchy);
-      const draws=(root?.findComponents('render')??[]).filter(c=>c.enabled&&c.entity.enabledInHierarchy).flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m})=>m.visible&&m.node?.enabledInHierarchy!==false&&m.morphInstance);
+      // PlayCanvas 2.24.1 enabled includes the inherited hierarchy state.
+      const visible=root?.enabled===true;
+      const anims=(root?.findComponents('anim')??[]).filter(a=>a.enabled&&a.entity.enabled===true);
+      const draws=(root?.findComponents('render')??[]).filter(c=>c.enabled&&c.entity.enabled===true).flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m})=>m.visible&&m.node?.enabled===true&&m.morphInstance);
       const skins=draws.filter(({m})=>m.material.name==='skin'&&Object.entries(expected).every(([name,v])=>{const i=m.morphInstance.morph.targets.findIndex(t=>t.name===name);return i>=0&&Math.abs(m.morphInstance.getWeight(i)-v)<1e-5}));
       const bones=skins[0]?.m.skinInstance?.bones;
       const same=bones?.length===104?draws.filter(({m})=>m.skinInstance?.bones?.length===104&&m.skinInstance.bones.every((b,i)=>b===bones[i])):[];
