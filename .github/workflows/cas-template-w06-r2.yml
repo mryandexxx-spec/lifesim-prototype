@@ -1,0 +1,57 @@
+name: CAS template W06 R2 — short sleeve pilot
+on:
+  push:
+    branches: [diagnostic/cas-template-w06-r2]
+    paths:
+      - 'experiments/cas-template-w06-r2/**'
+      - '.github/workflows/cas-template-w06-r2.yml'
+permissions:
+  contents: read
+jobs:
+  template-pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore exact existing published runtime
+        run: |
+          set -euo pipefail
+          python -m pip install Pillow==11.3.0
+          python scripts/stage-cas-runtime.py a5-preview
+      - name: Author short sleeves and restore exposed skin across all morph nodes
+        run: |
+          set -euo pipefail
+          node experiments/cas-template-w06-r2/derive.mjs a5-preview w06-evidence
+      - name: Capture actual matched WebKit animation frames
+        run: |
+          set -euo pipefail
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          cp experiments/cas-template-w06-r2/lab.html a5-preview/w06.html
+          cp experiments/cas-template-w06-r2/lab.mjs a5-preview/w06-lab.mjs
+          python -m http.server 8765 --bind 127.0.0.1 > /tmp/w06-http.log 2>&1 &
+          sleep 2
+          node experiments/cas-template-w06-r2/capture.mjs a5-preview w06-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w06-r2-evidence
+          path: w06-evidence/
+          if-no-files-found: warn
+          retention-days: 7
