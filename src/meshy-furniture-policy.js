@@ -80,7 +80,9 @@ const COFFEE_TABLE_S2=Object.freeze({...MESHY_ROOM_V2_SPECS['legacy.table'],
   sha256:'75f55ddca9fc98d4e0ab3790fa39efb17952c3b29f5fd155dacb2e0469c89897',bytes:296652});
 // B2.2: preserve the V2 source bytes and footprint; seat the accepted pot
 // on the measured front burner. The original source manifest stays intact.
-const STOVE_MODERN_B2=Object.freeze({...MESHY_ROOM_V2_SPECS['stove.modern'],height:.9873});
+const STOVE_MODERN_B2=Object.freeze({...MESHY_ROOM_V2_SPECS['stove.modern'],height:.9873,
+  thumbnailFile:'stove.modern.b2-7063c377.png',
+  thumbnailSha256:'7063c377828112fbfc60de09c94ecb8848f7b2a34b6b6562fc1e2fd27ede390d'});
 export function meshyFurnitureSpec(sku){
   if(typeof sku!=='string')return null;
   if(sku==='stove.modern')return STOVE_MODERN_B2;

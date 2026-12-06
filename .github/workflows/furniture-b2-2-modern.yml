@@ -38,7 +38,7 @@ jobs:
           node --check game/src/game.js
           python -m py_compile game/tests/a5-world-browser.py game/tests/copper-cooking-browser.py game/tests/modern-stove-thumbnail.py
           node --check game/tests/copper-cooking-seed.mjs
-          (cd game && node --test tests/a5-f3b-cooking.test.js tests/copper-cookware.test.js tests/modern-stove-contact.test.js tests/ci-cas-scope.test.js tests/ci-target.test.js)
+          (cd game && node --test tests/a5-f3b-cooking.test.js tests/copper-cookware.test.js tests/modern-stove-contact.test.js tests/native-cooking-base.test.js tests/ci-cas-scope.test.js tests/ci-target.test.js)
           (cd game && node tests/a5-world-seed.mjs ../seed.json && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json && python -u scripts/cas-pages-layout.py --qa site)
           mkdir -p game/site/qa
           cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/

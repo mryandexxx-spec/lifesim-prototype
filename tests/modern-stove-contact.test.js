@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {Mat4,Quat,Vec3} from 'playcanvas';
 import {furnitureTriangles,topAt} from '../scripts/furniture-support-geometry.mjs';
-import {meshyFurnitureFit,meshyFurnitureSpec} from '../src/meshy-furniture-policy.js';
+import {meshyFurnitureFit,meshyFurnitureSpec,meshyFurnitureThumbnailUrl} from '../src/meshy-furniture-policy.js';
 import {COPPER_COOKWARE} from '../src/a5-kitchen-motion.mjs';
 import {measureModernStoveContact,MODERN_STOVE_CONTACT_LIMITS} from './modern-stove-contact-geometry.mjs';
 
@@ -43,7 +43,15 @@ const result=measureModernStoveContact(stove,pot,spec.center);
 test('modern uses the exact original asset, measured fit and unchanged admitted cookware',()=>{
  assert.equal(source.assetPath,'assets/furniture/meshy-room-v2/kitchen_stove.glb');
  assert.equal(source.assetSHA256,'c50e1b125b3a6c44bc1b4466ba8194324ce401e1ec7fc007960a65314973477c');
- assert.equal(meshyFurnitureSpec('stove.modern').height,.9873);
+ const modern=meshyFurnitureSpec('stove.modern');
+ assert.equal(modern.height,.9873);
+ const thumbnail=meshyFurnitureThumbnailUrl('stove.modern');
+ assert.equal(thumbnail,'./assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-7063c377.png');
+ const thumb=readFileSync(new URL('../'+thumbnail.replace(/^\.\//,''),import.meta.url));
+ assert.equal(createHash('sha256').update(thumb).digest('hex'),modern.thumbnailSha256);
+ assert.equal(modern.thumbnailSha256,'7063c377828112fbfc60de09c94ecb8848f7b2a34b6b6562fc1e2fd27ede390d');
+ assert.equal(thumb.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ assert.equal(thumb.readUInt32BE(16),384);assert.equal(thumb.readUInt32BE(20),384);
  assert.deepEqual(fit.footprint,{width:1.0974,depth:.8184,height:.9873});
  assert.equal(fit.rotationY,180);
  assert.deepEqual(spec.center,[.256038538104774,.985,-.10038538609]);

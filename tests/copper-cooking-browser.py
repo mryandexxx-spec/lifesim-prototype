@@ -11,6 +11,9 @@ FIXTURE_PROFILES={
  'stove.copper':{'sku':'stove.copper','triangles':2852,'requiredNode':'oven_door','prefix':'copper','caseCount':4},
  'stove.modern':{'sku':'stove.modern','triangles':2746,'requiredNode':'geometry_0','prefix':'modern','caseCount':2}
 }
+# Exact source clips; the qualified native cooking adapter owns their zero phase.
+NATIVE_COOK_BASES={'alex':('Idle_3',9.966667175292969),'mira':('Idle_7',8.733333587646484)}
+LATE_RAW_SAMPLE_LIMIT=20
 
 INSTALL=r'''async ({who,fixtureId,profile})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -460,8 +463,13 @@ INSTALL=r'''async ({who,fixtureId,profile})=>{
   const root=__A5World.snapshot(),actor=who==='alex'||who==='mira'?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
   const fixture=app.root.findByName('F2 purchased / '+fixtureId),model=fixture?.findByName('Meshy furniture '+profile.sku);
   const nativeModel=who==='alex'||who==='mira'?app.root.findByName(who==='alex'?'Meshy Alex visual':'Meshy Mira visual')?.children?.[0]:null;
+  const nativeLayer=nativeModel?.anim?.baseLayer;
+  // Actual public Anim state, independent of the kitchen planner/receipt.
+  const nativeAnim=nativeLayer?{activeState:nativeLayer.activeState??null,currentTime:nativeLayer.activeStateCurrentTime??null,
+   duration:nativeLayer.activeStateDuration??null,speed:nativeModel.anim.speed??null,playing:nativeModel.anim.playing??null,
+   layerPlaying:nativeLayer.playing??null,transitioning:nativeLayer.transitioning??null,transitionProgress:nativeLayer.transitionProgress??null}:null;
   const pots=scan(app.root,'LifeSim copper cooking pot'),spoons=scan(app.root,'LifeSim copper cooking spoon'),props=scan(app.root,'CAS kitchen cook');
-  const state={who,sku:profile.sku,fixtureId,minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,kitchen:root.kitchen,nativeFacing:__A5World.facingFrame(who),
+  const state={who,sku:profile.sku,fixtureId,minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,kitchen:root.kitchen,nativeFacing:__A5World.facingFrame(who),nativeAnim,
    nativeModelLocalPosition:nativeModel?xyz(nativeModel.getLocalPosition()):null,nativeModelWorldPosition:nativeModel?xyz(nativeModel.getPosition()):null,
    visual:window.__LifeSimFurnitureVisualQA?.()[fixtureId],potCount:pots.length,spoonCount:spoons.length,propCount:props.length,ready:false};
   if(actor.action?.id!=='cook'||actor.action.cookStage!=='cooking'||actor.action.phase!=='using')return state;
@@ -722,6 +730,47 @@ def native_finger_surfaces_report(states):
    'maxSkinAreaInsideShaft':max(p['overlap']['skinAreaInsideShaft'] for p in surfaces),'maxPaletteCentroidDelta':max(palette) if palette else None})
  return {'scope':'source-selected Index/Middle/Ring skin; full four-weight sampling; shared geometry and vertex cache','digits':result,'completeSkinCollisionProof':False}
 
+def qualify_native_animation(s,label):
+ if s.get('family')!='legacy':return
+ expected=NATIVE_COOK_BASES.get(s.get('who'));anim=s.get('nativeAnim')
+ assert expected is not None and isinstance(anim,dict),(label,'missing actual native animation state',anim)
+ assert anim.get('activeState')==expected[0],(label,'native cooking base clip changed',expected,anim)
+ values=[anim.get(k) for k in ('currentTime','duration','speed')]
+ assert all(type(v) in (int,float) and math.isfinite(v) for v in values),(label,'nonfinite actual native animation state',anim)
+ assert abs(anim['currentTime'])<=1e-7 and anim['speed']==0,(label,'native cooking base clock advanced',anim)
+ assert abs(anim['duration']-expected[1])<=1e-6,(label,'native cooking source duration changed',expected,anim)
+ assert anim.get('playing') is True and anim.get('transitioning') is False and anim.get('transitionProgress') is None,(label,'native cooking base is not evaluated without blending',anim)
+
+def native_animation_report(states):
+ native=[s['nativeAnim'] for s in states if s.get('family')=='legacy']
+ if not native:return None
+ return {'scope':'actual native model Anim/baseLayer; every qualified read',
+  'qualifiedReads':len(native),'states':sorted({a['activeState'] for a in native}),
+  'sourceDurations':sorted({a['duration'] for a in native}),'maxAbsCurrentTime':max(abs(a['currentTime']) for a in native),
+  'speedRange':[min(a['speed'] for a in native),max(a['speed'] for a in native)],
+  'allPlaying':all(a['playing'] is True for a in native),'transitioningReads':sum(a['transitioning'] is True for a in native)}
+
+def completion_summary_state(s):
+ # Keep all qualified late-read metrics, without retaining their large skin arrays.
+ # Existing report functions consume these actual values unchanged.
+ skin=s['nativeTerminalSkin']
+ cap=lambda c:{k:c[k] for k in ('digit','vertexCount','toolSeparation','thirdToolSeparation','paletteCentroidDelta')}
+ surface=lambda f:{k:f[k] for k in ('faceCount','vertexCount','intersections','overlap','paletteCentroidDelta')}
+ return {'family':s['family'],'sku':s['sku'],'action':s['action'],'nativeAnim':s['nativeAnim'],
+  'forearmGap':s['forearmGap'],'arms':s['arms'],'grip':s['grip'],'pot':{'support':s['pot']['support']},
+  'diagnostic':{'planned':{'stance':s['diagnostic']['planned']['stance'],'palmCalibration':s['diagnostic']['planned']['palmCalibration']}},
+  'nativeTerminalSkin':{'shaft':{'halfWidth':skin['shaft']['halfWidth']},'digits':[cap(c) for c in skin['digits']],
+   'palm':surface(skin['palm']),'ring':cap(skin['ring']),
+   'ringContact':{k:skin['ringContact'][k] for k in ('minimumSurfaceGap','patchTriangleCount','sourceFaceCount')},
+   'fingerSurfaces':[{'digit':f['digit'],**surface(f)} for f in skin['fingerSurfaces']]}}
+
+def retain_late_sample(samples,state):
+ # Preserve actual first/last elapsed values; deterministically thin only the
+ # interior when the raw evidence reaches its bound. Every read is qualified.
+ if len(samples)>1 and samples[-1]['action']['elapsed']==state['action']['elapsed']:samples[-1]=state
+ else:samples.append(state)
+ if len(samples)>LATE_RAW_SAMPLE_LIMIT:samples[1:-1]=samples[1:-1:2]
+
 def qualify_native_stance(s,label):
  if s['family']!='legacy':return
  stance=s['diagnostic']['planned'].get('stance') or {}
@@ -798,6 +847,7 @@ def qualify(s,label):
  assert g['intersections']['testedPairs']==sum((len(d)-1)*56 for d in g['fingers']) and g['intersections']['count']==0,(label,'actual finger joints cross spoon surface',g['intersections'])
  assert g['palmAlignment']>=.80,(label,'handle lies along rather than across palm',g)
  assert isinstance(g['wristAngle'],(int,float)) and math.isfinite(g['wristAngle']) and 0<=g['wristAngle']<=55,(label,'excess actual wrist angle',g['wristAngle'])
+ qualify_native_animation(s,label)
  qualify_native_stance(s,label)
  qualify_native_terminal(s,label)
  qualify_native_palm(s,label)
@@ -821,7 +871,7 @@ async def main():
     ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script='const s='+json.dumps({'root':case['root'],'key':seed['key'],'tour':seed['tour']})+';if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,"done");')
     page=await ctx.new_page();page.on('pageerror',lambda e,sku=case['sku']:(errors.append(str(e)),errors_by_sku[sku].append(str(e))));page.on('dialog',lambda d:d.accept())
-    samples=[];closeups=[];wristAngles=[];phase='boot';last=None;errorStart=len(errors)
+    samples=[];closeups=[];wristAngles=[];nativeAnimReadings=[];completionSamples=[];completionMetrics=[];phase='boot';last=None;errorStart=len(errors)
     async def focus(fixture_id=None):
      changed=await page.evaluate('(arg)=>window.__LifeSimFocusObjectQA?.(arg.id,arg.yaw)??false',{'id':fixture_id or case['stove'],'yaw':30-case['yaw']})
      if changed:await page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
@@ -839,6 +889,7 @@ async def main():
     async def read():return await page.evaluate('()=>__CopperCookProbe()')
     def check(s,label):
      qualify(s,label);wristAngles.append(s['grip']['wristAngle'])
+     if s['family']=='legacy':nativeAnimReadings.append({'family':s['family'],'nativeAnim':s['nativeAnim']})
     try:
      await boot();phase='cold-paused';last=await read();check(last,label+' '+phase)
      assert last['paused'],last
@@ -854,9 +905,10 @@ async def main():
       last=await read();check(last,label+' active')
       assert last['visual']['modelId']==identity and not last['visual']['fallbackEnabled'],last
       if not samples or last['action']['elapsed']>samples[-1]['action']['elapsed']:samples.append(last)
-      if len(samples)>=8 and samples[-1]['action']['elapsed']-samples[0]['action']['elapsed']>=3.2:break
+      if len(samples)>=8 and samples[-1]['action']['elapsed']-samples[0]['action']['elapsed']>=3.2 and (not case['legacy'] or samples[-1]['action']['elapsed']>=8.4-1e-9):break
       await page.wait_for_timeout(80)
      assert len(samples)>=8 and samples[-1]['action']['elapsed']-samples[0]['action']['elapsed']>=3.2,(label,'insufficient cycle',samples)
+     assert not case['legacy'] or samples[-1]['action']['elapsed']>=8.4-1e-9,(label,'missing native late phase',samples[-1]['action'])
      assert max(math.dist(s['grip']['handle'],samples[0]['grip']['handle']) for s in samples)>.003,(label,'no stirring motion')
      await page.locator('#pause-btn').tap();phase='paused';await page.wait_for_timeout(200)
      held=await read();check(held,label+' held');await page.wait_for_timeout(250)
@@ -881,6 +933,9 @@ async def main():
       phase='completion';await page.locator('#pause-btn').tap();deadline=time.monotonic()+75
       while time.monotonic()<deadline:
        done=await read();action=done['action'] or {};stage=action.get('cookStage')
+       if stage=='cooking':
+        check(done,label+' completion-cooking')
+        completionMetrics.append(completion_summary_state(done));retain_late_sample(completionSamples,done)
        if stage and (not exitStages or exitStages[-1]!=stage):exitStages.append(stage)
        if stage in ('toFridgeStore','storing') or not action:
         assert done['potCount']==done['spoonCount']==done['propCount']==0,(label,'prop retained after cooking exit',done)
@@ -903,28 +958,34 @@ async def main():
      assert_native_stance_restored(done,cold,label+' completion' if natural else label+' cancel-resumed')
      await focus('home-fridge-1' if natural else None)
      await page.screenshot(path=str(out/(prefix+'-finished-'+label+'.png')))
+     summaryStates=[cold,*samples,held,reloaded,*completionMetrics]
      report={'id':case['id'],'sku':case['sku'],'yaw':case['yaw'],'family':last['family'],'samples':len(samples),'span':samples[-1]['action']['elapsed']-samples[0]['action']['elapsed'],
-      'minForearmGap':min(s['forearmGap'] for s in samples),'minFingerBend':min(min(s['grip']['bends']) for s in samples),'maxFingerDistance':max(max(s['grip']['fingerDistances']) for s in samples),
-      'minThumbBend':min(actual_thumb_bend(s) for s in [cold,*samples,held,reloaded]),
+      'nativeAnimation':native_animation_report(nativeAnimReadings),
+      'completionCooking':{'qualifiedReads':len(completionMetrics),'retainedRawSamples':len(completionSamples),'rawSampleLimit':LATE_RAW_SAMPLE_LIMIT,
+       'firstElapsed':completionMetrics[0]['action']['elapsed'],'lastElapsed':completionMetrics[-1]['action']['elapsed'],
+       'rawSampling':'first and last elapsed values; bounded interior decimation; all reads qualify and contribute summary metrics'} if natural else None,
+      'minWorkingWristSide':min(s['arms'][0]['wristSide'] for s in summaryStates),
+      'minForearmGap':min(s['forearmGap'] for s in summaryStates),'minFingerBend':min(min(s['grip']['bends']) for s in summaryStates),'maxFingerDistance':max(max(s['grip']['fingerDistances']) for s in summaryStates),
+      'minThumbBend':min(actual_thumb_bend(s) for s in summaryStates),
       'maxWristAngle':max(wristAngles),
-      'nativeTerminalSkin':native_terminal_report([cold,*samples,held,reloaded]),
-      'nativePalmSkin':native_palm_report([cold,*samples,held,reloaded]),
-      'nativeRingSkin':native_ring_report([cold,*samples,held,reloaded]),
-      'nativeRingContact':native_ring_contact_report([cold,*samples,held,reloaded]),
-      'nativeFingerSkin':native_finger_surfaces_report([cold,*samples,held,reloaded]),
-      'modernSupport':modern_support_report([cold,*samples,held,reloaded]),
-      'nativeStance':{'maxWorldShift':max(s['diagnostic']['planned']['stance']['worldShift'] for s in [cold,*samples,held,reloaded]),'restored':True} if cold['family']=='legacy' else None,
-      'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in samples),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
+      'nativeTerminalSkin':native_terminal_report(summaryStates),
+      'nativePalmSkin':native_palm_report(summaryStates),
+      'nativeRingSkin':native_ring_report(summaryStates),
+      'nativeRingContact':native_ring_contact_report(summaryStates),
+      'nativeFingerSkin':native_finger_surfaces_report(summaryStates),
+      'modernSupport':modern_support_report(summaryStates),
+      'nativeStance':{'maxWorldShift':max(s['diagnostic']['planned']['stance']['worldShift'] for s in summaryStates),'restored':True} if cold['family']=='legacy' else None,
+      'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in summaryStates),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
       'coldPause':True,'pause':True,'reload':True,'cancel':not natural,'naturalCompletion':natural,'exitStages':exitStages,'fullSkinnedMeshCollisionProof':False}
      results.append(report)
-     (out/(prefix+'-pose-'+label+'.json')).write_text(json.dumps({'report':report,'cold':cold,'samples':samples,'held':held,'reloaded':reloaded,'finished':done,'closeups':closeups},indent=2))
+     (out/(prefix+'-pose-'+label+'.json')).write_text(json.dumps({'report':report,'cold':cold,'samples':samples,'held':held,'reloaded':reloaded,'completionSamples':completionSamples,'completionMetrics':completionMetrics,'finished':done,'closeups':closeups},indent=2))
      print(prefix.upper()+'_CASE_PASS',json.dumps(report),flush=True)
     except Exception as error:
      failure={'id':case['id'],'sku':case['sku'],'yaw':case['yaw'],'phase':phase,'error':str(error),'traceback':traceback.format_exc()}
      failures.append(failure)
      try:last=await asyncio.wait_for(read(),timeout=5)
      except Exception as e:last={'probeError':str(e)}
-     (out/(prefix+'-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'closeups':closeups,'pageErrors':errors[errorStart:]},indent=2))
+     (out/(prefix+'-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'completionSamples':completionSamples,'completionMetrics':completionMetrics,'nativeAnimation':native_animation_report(nativeAnimReadings),'closeups':closeups,'pageErrors':errors[errorStart:]},indent=2))
      try:
       await asyncio.wait_for(focus(),timeout=5)
       await page.screenshot(path=str(out/(prefix+'-failure-'+label+'.png')),timeout=5000)
@@ -946,7 +1007,7 @@ async def main():
       finally:
        try:await asyncio.wait_for(focus(),timeout=5)
        except Exception as restore_error:failure.setdefault('evidenceErrors',[]).append({'stage':'restore-camera','error':str(restore_error)})
-      (out/(prefix+'-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'closeups':closeups,'pageErrors':errors[errorStart:]},indent=2))
+      (out/(prefix+'-failure-'+label+'.json')).write_text(json.dumps({**failure,'last':last,'samples':samples,'completionSamples':completionSamples,'completionMetrics':completionMetrics,'nativeAnimation':native_animation_report(nativeAnimReadings),'closeups':closeups,'pageErrors':errors[errorStart:]},indent=2))
      print(prefix.upper()+'_CASE_FAILURE',label,phase,json.dumps(last),flush=True)
      # Cases own independent browser contexts; preserve failure and inspect
      # the remaining rigs in this same bounded run. Overall verdict stays FAIL.
