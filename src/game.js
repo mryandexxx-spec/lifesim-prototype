@@ -5569,7 +5569,7 @@ function boot() {
   }
   game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
   }
-  // Restore saved swim and native copper cooking poses even on pause. Seed
+  // Restore saved swim and native fitted kitchen poses even on pause. Seed
   // the real render roots from their existing authoritative pose: when
   // frameAnimDt=0 the display spring intentionally cannot move at all.
   // An absent original rig has only an invisible render transform. Never
@@ -5580,6 +5580,10 @@ function boot() {
     const kitchen=kitchenMotionFrame(game.world,actor);
     if(kitchen?.kind==='cook'&&hasFittedCookware(kitchen.frame?.sku)){
       const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
+      if(pose)return {...pose,roll:0};
+    }
+    if(kitchen?.kind==='prep'&&hasFittedPrep(kitchen.frame?.sku)){
+      const pose=furniturePose(game.world,'prep',ACTOR_POSES.prep,kitchen.frame.targetId);
       if(pose)return {...pose,roll:0};
     }
     const p=actor?.position;

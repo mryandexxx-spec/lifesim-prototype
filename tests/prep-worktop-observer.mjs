@@ -215,7 +215,7 @@ export async function install({who,fixture,sku}){
    skin:includeSkin?skin(model):{samples:[],coverage:'same-frame causal bones/root/parent/tool capture; skin is not resampled'}};
  }
  async function pose(label){await nextFrame();return poseNow(label);}
- async function readFrame(read,{label,afterSequence,firstPose=false,direct=false}){
+ async function readFrame(read,{label,afterSequence,firstPose=false,direct=false,forcePose=false}){
   if(typeof read!=='function'||!Number.isInteger(afterSequence)||afterSequence< -1)throw Error('Invalid frame read contract');
   const completedFrame=await nextFrame(),sequenceBefore=window.__PrepTrialSequence||0;
   const value=read(pc,app);if(value&&typeof value.then==='function')throw Error('Frame reader must be synchronous');
@@ -223,18 +223,18 @@ export async function install({who,fixture,sku}){
   const active=action.phase==='using'&&(direct?action.id==='prep':action.id==='cook'&&action.cookStage==='preparing');
   const freshWorking=active&&state.trial?.phase==='working'&&state.sequence>afterSequence;
   let actualPose=null,poseError=null,capture=null;
-  if(freshWorking){
+  if(freshWorking||forcePose){
    const l=state.live;
    // Capture sizing only: Python retains the unchanged complete contact qualifier.
    const failedLive=!l||state.knives!==1||l.targetId!==fixture||
     ![l.wristError,l.tipError,l.gripDistance,l.bladeMin].every(Number.isFinite)||
     l.wristError>.025||l.tipError>.025||l.gripDistance>.002||l.bladeMin<.94;
-   const full=firstPose||failedLive;capture=full?'full-skin':'causal-bones-tool';
+   const full=firstPose||failedLive||forcePose;capture=full?'full-skin':'causal-bones-tool';
    try{actualPose=poseNow(label,full);}catch(error){poseError=String(error);}
   }
   const sequenceAfter=window.__PrepTrialSequence||0;
   return {state,pose:actualPose,poseError,receipt:{who,sku,fixture,completedFrameEnd:true,completedFrame,frameAfter:frameSequence,
-   sequenceBefore,sequenceAtRead,sequenceAfter,afterSequence,freshWorking,capture,
+   sequenceBefore,sequenceAtRead,sequenceAfter,afterSequence,freshWorking,capture,forcePose,
    sameFrame:completedFrame===frameSequence&&sequenceBefore===state.sequence&&sequenceAtRead===state.sequence&&sequenceAfter===state.sequence,
    actionTarget:direct?action.targetInstanceId??null:action.prepInstanceId??null,liveTarget:state.live?.targetId??null,
    trialPhase:state.trial?.phase??null,scope:'one completed frameend; snapshot and causal pose read without another frame wait; no render/update/domain writes'}};

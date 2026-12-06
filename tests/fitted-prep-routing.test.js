@@ -7,6 +7,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {newHousehold} from '../src/household.js';
+import {activeResidentActor} from '../src/resident-registry.js';
+import {furniturePose} from '../src/furniture-transform.js';
+import {lotActorHeight} from '../src/lot-surface.js';
+import {poolSwimVisualFrame} from '../src/pool-swim-visual.js';
 import {hasFittedPrep} from '../src/prep-board-visual.mjs';
 import {hasFittedCookware,kitchenMotionFrame} from '../src/a5-kitchen-motion.mjs';
 
@@ -46,6 +50,110 @@ test('prep frames retain the reserved or directly addressed instance when both f
  assert.equal(cooking.kind,'cook');assert.equal(cooking.frame.targetId,stove.instanceId);assert.equal(cooking.frame.sku,'stove.copper');
  actor.action.phase='walking';assert.equal(kitchenMotionFrame(world,actor),null);
  assert.equal(JSON.stringify(world),before,'presentation must not mutate furniture or native state');
+});
+
+// Execute the actual cold/reset presentation seam with real domain lookups.
+// Pose numbers and the paused easing function come from game.js; no renderer
+// or duplicate restoration branch is substituted by this fixture.
+const gameSource=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+const actorPoseSource=gameSource.match(/const ACTOR_POSES = \{([^]*?)\n  \};/);
+assert.ok(actorPoseSource,'missing actual actor pose table');
+const actorPoses=Object.fromEntries(['prep','cook'].map(kind=>{
+ const match=actorPoseSource[1].match(new RegExp('^    '+kind+':\\s*(\\{[^}\\n]*\\})','m'));
+ assert.ok(match,'missing actual '+kind+' pose');
+ return [kind,{...vm.runInNewContext('('+match[1]+')')}];
+}));
+const legacyPoseSource=gameSource.match(/^  const legacyRigPose=(id=>\{[^]*?\n  \});/m);
+assert.ok(legacyPoseSource,'missing actual legacy presentation initializer');
+const angleSource=gameSource.match(/^  const approachAngle=(.+);$/m);
+assert.ok(angleSource,'missing actual presentation angle easing');
+const pausedAngle=vm.runInNewContext('('+angleSource[1]+')');
+function actualLegacyRigPose(game){
+ return vm.runInNewContext('('+legacyPoseSource[1]+')',{
+  game,sceneActor:id=>activeResidentActor(game,id),poolSwimVisualFrame,
+  kitchenMotionFrame,hasFittedPrep,hasFittedCookware,furniturePose,
+  ACTOR_POSES:actorPoses,lotActorHeight
+ });
+}
+function restorationHousehold(sku='prep.stone',yaw=180){
+ const game=newHousehold();game.paused=true;
+ const decoy={instanceId:'shop-prep-decoy',prefabId:'prep',itemDefinitionId:sku==='prep.stone'?'prep.oak':'prep.stone',
+  x:-3,z:2,yaw:90,location:'home'};
+ const prep={instanceId:'shop-prep-selected',prefabId:'prep',itemDefinitionId:sku,x:9.2,z:1.5,yaw,location:'home'};
+ const stove={instanceId:'shop-stove-selected',prefabId:'stove',itemDefinitionId:'stove.copper',x:11.3,z:1.5,yaw:0,location:'home'};
+ game.world.furniture.instances.push(decoy,prep,stove);
+ return {game,decoy,prep,stove};
+}
+
+for(const sku of ['prep.oak','prep.stone'])test(sku+': actual native initializer restores paused direct and reserved prep before zero-dt easing',()=>{
+ for(const who of ['alex','mira'])for(const yaw of [0,90,180,270])for(const reserved of [false,true]){
+  const {game,decoy,prep,stove}=restorationHousehold(sku,yaw),actor=activeResidentActor(game,who);
+  const expected=furniturePose(game.world,'prep',actorPoses.prep,prep.instanceId);
+  assert.ok(expected);actor.position={x:expected.x,z:expected.z};
+  actor.action=reserved?{id:'cook',phase:'using',elapsed:3,cookStage:'preparing',targetInstanceId:stove.instanceId,prepInstanceId:prep.instanceId}:
+   {id:'prep',phase:'using',elapsed:3,targetInstanceId:prep.instanceId,prepInstanceId:decoy.instanceId};
+  // A fresh object realm represents a loaded save, with no previous display
+  // heading or held render state available to seed the new native avatar.
+  const saved=JSON.stringify(game),loaded=JSON.parse(saved),restore=actualLegacyRigPose(loaded);
+  const inputActor=activeResidentActor(loaded,who),kitchen=kitchenMotionFrame(loaded.world,inputActor);
+  assert.equal(kitchen.kind,'prep');assert.equal(kitchen.frame.targetId,prep.instanceId);
+  assert.equal(kitchen.frame.sku,sku);
+  const initial=restore(who);
+  assert.deepEqual({...initial},{...expected,roll:0},who+' must restore the addressed prep pose, not the first prep or the reserved cooker');
+  assert.equal(pausedAngle(initial.yaw,expected.yaw,10,0),expected.yaw,'a paused frame must start aligned without waiting for animation time');
+  if(yaw!==0)assert.notEqual(initial.yaw,pausedAngle(0,expected.yaw,10,0),'the old zero-heading seed remains wrong forever at dt=0');
+  assert.deepEqual({...restore(who)},{...initial},'reset/scene reentry is deterministic');
+  assert.equal(JSON.stringify(loaded),saved,'presentation restoration must not mutate saved action, route, position, clock, furniture or queues');
+ }
+});
+
+test('native initializer leaves walking, unrelated, invalid or unavailable prep targets at the saved actor fallback',()=>{
+ const cases=[
+  {label:'idle',action:()=>null},
+  {label:'walking direct',action:p=>({id:'prep',phase:'walking',elapsed:3,targetInstanceId:p.instanceId})},
+  {label:'walking reserved',action:(p,s)=>({id:'cook',phase:'walking',elapsed:3,cookStage:'toPrep',targetInstanceId:s.instanceId,prepInstanceId:p.instanceId})},
+  {label:'unrelated action',action:p=>({id:'lamp',phase:'using',elapsed:3,targetInstanceId:p.instanceId})},
+  {label:'missing direct',action:()=>({id:'prep',phase:'using',elapsed:3,targetInstanceId:'shop-prep-missing'})},
+  {label:'missing reservation',action:(_p,s)=>({id:'cook',phase:'using',elapsed:3,cookStage:'preparing',targetInstanceId:s.instanceId,prepInstanceId:'shop-prep-missing'})},
+  {label:'stored target',change:p=>{p.location='storage';},action:p=>({id:'prep',phase:'using',elapsed:3,targetInstanceId:p.instanceId})},
+  {label:'unqualified SKU',change:p=>{p.itemDefinitionId='prep.future';},action:p=>({id:'prep',phase:'using',elapsed:3,targetInstanceId:p.instanceId})},
+  {label:'wrong prefab target',action:(_p,s)=>({id:'prep',phase:'using',elapsed:3,targetInstanceId:s.instanceId})}
+ ];
+ for(const who of ['alex','mira'])for(const c of cases){
+  const {game,prep,stove}=restorationHousehold(),actor=activeResidentActor(game,who);
+  c.change?.(prep);actor.position={x:2.7,z:-1.6};actor.action=c.action(prep,stove);
+  const before=JSON.stringify(game),actual=actualLegacyRigPose(game)(who);
+  assert.deepEqual({...actual},{...actor.position,y:lotActorHeight(game.world,actor.position),yaw:0,pitch:0,roll:0},c.label);
+  assert.equal(JSON.stringify(game),before,c.label+' must not repair or redirect saved state');
+ }
+ const {game}=restorationHousehold(),before=JSON.stringify(game);
+ assert.equal(activeResidentActor(game,'resident-absent'),null);
+ assert.deepEqual({...actualLegacyRigPose(game)('resident-absent')},{x:0,y:0,z:0,yaw:0,pitch:0,roll:0});
+ assert.equal(JSON.stringify(game),before,'absent actor does not synthesize a resident');
+});
+
+test('native prep restoration preserves the existing fitted cooking and swimming initializers',()=>{
+ for(const who of ['alex','mira'])for(const sku of ['stove.copper','stove.modern']){
+  const {game,prep,stove}=restorationHousehold(),actor=activeResidentActor(game,who);
+  stove.itemDefinitionId=sku;stove.yaw=180;
+  actor.action={id:'cook',phase:'using',elapsed:3,cookStage:'cooking',targetInstanceId:stove.instanceId,prepInstanceId:prep.instanceId};
+  const expected=furniturePose(game.world,'stove',actorPoses.cook,stove.instanceId);
+  actor.position={x:expected.x,z:expected.z};
+  const before=JSON.stringify(game),kitchen=kitchenMotionFrame(game.world,actor);
+  assert.equal(kitchen.kind,'cook');assert.equal(kitchen.frame.sku,sku);
+  assert.deepEqual({...actualLegacyRigPose(game)(who)},{...expected,roll:0});
+  assert.equal(JSON.stringify(game),before);
+ }
+ for(const who of ['alex','mira']){
+  const {game}=restorationHousehold(),actor=activeResidentActor(game,who);
+  game.world.outdoors.pools=[{poolId:'pool-1',cells:[100,101,164,165]}];
+  actor.action={id:'swim',stage:'entering',poolId:'pool-1',waterCell:100,dryApproach:{x:-9,z:-9},
+   entryWetPath:[100],entryKind:'ladder',elapsed:.4};
+  const expected=poolSwimVisualFrame(game.world,actor.action);assert.ok(expected);
+  const before=JSON.stringify(game);
+  assert.deepEqual({...actualLegacyRigPose(game)(who)},{...expected,roll:0});
+  assert.equal(JSON.stringify(game),before);
+ }
 });
 
 function admissionFixture(){

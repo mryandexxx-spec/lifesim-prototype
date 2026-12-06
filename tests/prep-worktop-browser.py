@@ -28,8 +28,8 @@ def retain_contact(record,out,label,admission):
  # Persist the original failing frame before any numerical assertion; never recapture it later.
  (out/(label+'-current-contact.json')).write_text(json.dumps({'admission':admission,**record},indent=2))
 
-async def read_frame(page,args,out,label,after_sequence,*,direct=False,first_pose=False,admission=None):
- record=await page.evaluate(FRAME_PROBE,{'args':args,'label':label+'-working','afterSequence':after_sequence,'direct':direct,'firstPose':first_pose})
+async def read_frame(page,args,out,label,after_sequence,*,direct=False,first_pose=False,admission=None,force_pose=False):
+ record=await page.evaluate(FRAME_PROBE,{'args':args,'label':label+('-recovery' if force_pose else '-working'),'afterSequence':after_sequence,'direct':direct,'firstPose':first_pose,'forcePose':force_pose})
  r=record['receipt']
  if not r['sameFrame'] or not r['completedFrameEnd']:retain_contact(record,out,label,admission)
  assert r['completedFrameEnd'] and r['sameFrame'],('inconsistent completed-frame read',record)
@@ -160,17 +160,23 @@ async def cancel(page,who,read):
  done=await read();assert not done['action'] and not any(done['props']) and not done['knives'],done
  return done
 
-async def reload_held(page,rows,args,read,expected,before,*,yaw,direct=False):
+async def reload_held(page,rows,args,read,expected,before,*,out,label,yaw,direct=False):
  await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
  await ready(page,args['fixture'],args['sku']);await install_observer(page,args)
  await page.wait_for_function("a=>{const b=window.__LifeSimPrepBoardQA?.(a.id),i=window.__LifeSimPrepIngredientsQA?.(a.id);return b?.visible&&i?.ready&&!i.fallbackVisible&&i.props.map(p=>p.key).sort().join(',')===a.keys}",arg={'id':args['fixture'],'keys':','.join(sorted(expected))},timeout=30000)
- camera=await focus_ready(page,args['fixture'],yaw);assert camera['ok'],('reload camera readiness',camera)
+ camera=await focus_ready(page,args['fixture'],yaw)
  await page.wait_for_timeout(250)
- recovered=await read();a=recovered['action'] or {}
+ admission={'kind':'paused reload','before':before,'cameraReadiness':camera,'direct':direct}
+ frame=await read_frame(page,args,out,label,-1,direct=direct,first_pose=True,force_pose=True,admission=admission)
+ retain_contact(frame,out,label,admission) # Retain this actual frame, including a nonworking/turning pose, before any recovery qualifier.
+ recovered=frame['state'];a=recovered['action'] or {}
+ assert camera['ok'],('reload camera readiness',camera)
  assert recovered['paused'] and recovered['position']==before['position'],(before,recovered)
  assert (a.get('id')=='prep' and a.get('phase')=='using' and a.get('targetInstanceId')==args['fixture']) if direct else (a.get('cookStage')=='preparing' and a.get('prepInstanceId')==args['fixture']),a
  live_qualify(recovered,args['fixture'],expected,direct=direct)
- return {'state':recovered,'geometry':await geometry(page,args['sku']),'cameraReadiness':camera,'pose':await pose(page,'reloaded-direct' if direct else 'reloaded-cook')}
+ contact_frame_qualify(frame,args['fixture'])
+ recovered_pose={**first_frame_pose(frame),'label':'reloaded-direct' if direct else 'reloaded-cook'}
+ return {'state':recovered,'geometry':await geometry(page,args['sku']),'cameraReadiness':camera,'frameReceipt':frame['receipt'],'capturePath':label+'-current-contact.json','pose':recovered_pose}
 
 async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixture=None):
  who=case['id'];args={'who':who,'fixture':fixture,'sku':case['sku']};read=lambda:page.evaluate(PROBE,args)
@@ -222,7 +228,7 @@ async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixtur
    await page.wait_for_timeout(180)
    name=label+'-grip-'+str(angle)+'.png';await page.screenshot(path=str(out/name));diagnostic_views.append({'yaw':angle,'png':name})
   normal_restore=await focus_ready(page,fixture,210-case['yaw']);assert normal_restore['ok'],('post-closeup camera readiness',normal_restore)
- recovery=await reload_held(page,rows,args,read,{'vegetables'},held,yaw=210-case['yaw'],direct=True) if reload else None
+ recovery=await reload_held(page,rows,args,read,{'vegetables'},held,out=out,label='reloaded-'+label,yaw=210-case['yaw'],direct=True) if reload else None
  done=await cancel(page,who,read)
  assert done['model']['modelId']==(recovery['state']['model']['modelId'] if recovery else identity) and not done['model']['fallbackEnabled'],done
  result={'fixture':fixture,'geometry':actual_geometry,'modelIdBefore':identity,'admission':'native canvas touch + action button','targetReadiness':target,'trace':trace,'contacts':contacts,'liveContacts':live_contacts,'held':held,'still':still,'heldPose':pheld,'stillPose':pstill,'skinFreeze':skin,'diagnosticViews':diagnostic_views,'normalCameraRestore':normal_restore,'reload':recovery,'done':done,'exitPose':await pose(page,label+'-exit',required=False),'oldTargetClean':old_fixture}
@@ -418,7 +424,7 @@ async def run(*,fresh,rows,out):
        await page.evaluate('(id)=>__LifeSimFocusObjectQA(id,30)',fixture)
       if not legacy:
        if stone:
-        recovered_receipt=await reload_held(page,rows,args,read,expected,held,yaw=normal_yaw)
+        recovered_receipt=await reload_held(page,rows,args,read,expected,held,out=out,label='reloaded-cook-'+label,yaw=normal_yaw)
         recovered=recovered_receipt['state'];supplement['reloadedCook']=recovered_receipt
         identity=recovered['model']['modelId']
        else:
@@ -441,7 +447,7 @@ async def run(*,fresh,rows,out):
        assert done['kitchen']['prepared']==first['kitchen']['prepared'] and done['kitchen']['pantry']==first['kitchen']['pantry'],(first['kitchen'],done['kitchen'])
        break
       if stone and who=='mira':
-       recovered_receipt=await reload_held(page,rows,args,read,expected,held,yaw=normal_yaw)
+       recovered_receipt=await reload_held(page,rows,args,read,expected,held,out=out,label='reloaded-cook-'+label,yaw=normal_yaw)
        supplement['reloadedCook']=recovered_receipt;identity=recovered_receipt['state']['model']['modelId']
        last_seq=-1 # A page reload starts a new diagnostic sequence realm.
       await page.locator('#pause-btn').tap()
