@@ -4,7 +4,8 @@
 Run only in the authorized PUBLIC diagnostic runner. Fetch a fresh official
 page, parse its same-origin pack link, inventory the archive and inspect at
 most two kitchen-base GLBs. It does not declare either model qualified.
-Only small provenance/inventory/license reports are written under --out.
+Writes only provenance/inventory/license reports, never a source archive
+or model. The recorded page discovery evidence is bounded public HTML data.
 """
 import argparse
 import hashlib
@@ -66,20 +67,40 @@ class PackLinks(html.parser.HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.urls = set()
+        self.tags = []
+        self.literals = []
+
+    def add_link(self, value):
+        url = urllib.parse.urljoin(PAGE, value)
+        p = urllib.parse.urlsplit(url)
+        if allowed(url) and p.path.startswith(PACK_PREFIX) and p.path.lower().endswith(".zip") and not p.fragment:
+            self.urls.add(url)
 
     def handle_starttag(self, tag, attrs):
+        related = [(key, value) for key, value in attrs if value and re.search(r"download|\.zip", key + " " + value, re.I)]
+        if related:
+            if len(self.tags) >= 64 or any(len(value) > 2048 for _, value in related):
+                raise RuntimeError("Official page download-attribute evidence exceeds bound")
+            self.tags.append({"tag": tag, "line": self.getpos()[0], "attributes": related})
         for key, value in attrs:
-            if not value or key not in ("href", "data-url", "data-download", "data-download-url", "data-href"):
+            if not value or key not in ("href", "data-url", "data-download", "data-download-url", "data-href", "data-direct"):
                 continue
-            url = urllib.parse.urljoin(PAGE, value)
-            p = urllib.parse.urlsplit(url)
-            if allowed(url) and p.path.startswith(PACK_PREFIX) and p.path.lower().endswith(".zip"):
-                self.urls.add(url)
+            self.add_link(value)
+
+    def scan_literals(self, document):
+        # Literal strings only. No script evaluation, concatenation or escape decoding.
+        pattern = r'''(["'])((?:https://kenney\.nl)?/[^"'\\\s<>]{1,2048}\.zip(?:\?[^"'\\\s<>]{0,256})?)\1'''
+        for match in re.finditer(pattern, document, flags=re.I):
+            value = match.group(2)
+            if len(self.literals) >= 64:
+                raise RuntimeError("Official page ZIP-literal evidence exceeds bound")
+            self.literals.append({"line": document.count("\n", 0, match.start()) + 1, "literal": value})
+            self.add_link(value)
 
 
 def safe_member(info):
     p = pathlib.PurePosixPath(info.filename)
-    if p.is_absolute() or ".." in p.parts or "\\" in info.filename:
+    if len(info.filename) > 512 or p.is_absolute() or ".." in p.parts or "\\" in info.filename:
         raise RuntimeError("Unsafe archive path")
     if info.flag_bits & 1:
         raise RuntimeError("Encrypted archive member")
@@ -119,7 +140,9 @@ def inspect_glb(raw):
             "limits": ["Stored geometry count, not scene instancing or actual contact proof", "Accessor bounds are not independently measured triangle support", "No candidate ART or mobile runtime qualification"]}
 
 
-def run(out):
+def run(out, page_only=False):
+    if out.exists() and any(out.iterdir()):
+        raise RuntimeError("Use a fresh empty evidence directory; do not overwrite or mix receipts")
     out.mkdir(parents=True, exist_ok=True)
     report = {"sourcePage": PAGE, "startedUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "status": "INCOMPLETE", "qualification": False}
@@ -127,9 +150,16 @@ def run(out):
         body, identity = fetch(PAGE, PAGE_LIMIT)
         report["page"] = identity
         parser = PackLinks()
-        parser.feed(body.decode("utf-8", errors="strict"))
+        document = body.decode("utf-8", errors="strict")
+        parser.feed(document)
+        parser.scan_literals(document)
+        report["pageDiscovery"] = {"downloadTagAttributes": parser.tags, "quotedZipLiterals": parser.literals,
+                                   "javascriptExecuted": False, "historicalUrlFallback": False}
         links = sorted(parser.urls)
         report["officialArchiveLinks"] = links
+        if page_only:
+            report["status"] = "PAGE_DISCOVERY_ONLY_NO_ARCHIVE_FETCH"
+            return
         if len(links) != 1:
             raise RuntimeError("Expected exactly one current official furniture-kit ZIP link; stop for review, do not guess")
         archive, identity = fetch(links[0], ARCHIVE_LIMIT, referer=PAGE)
@@ -147,29 +177,45 @@ def run(out):
             raise RuntimeError("Duplicate archive paths")
         report["inventory"] = [{"path": i.filename, "bytes": i.file_size, "compressedBytes": i.compress_size, "crc32": f"{i.CRC:08x}"} for i in infos]
         licenses = []
+        legal_docs = []
         for info in infos:
-            if info.is_dir() or info.file_size > 128 * 1024:
+            name = pathlib.PurePosixPath(info.filename).name
+            if info.is_dir() or not re.search(r"licen[cs]e|readme|credits?|attribution|copying|notice|legal|terms", name, re.I):
                 continue
-            if re.search(r"licen[cs]e", pathlib.PurePosixPath(info.filename).name, re.I):
-                raw = z.read(info)
-                text = raw.decode("utf-8-sig", errors="strict")
-                licenses.append({"path": info.filename, "bytes": len(raw), "sha256": sha(raw), "text": text})
+            if pathlib.PurePosixPath(name).suffix.lower() not in ("", ".txt", ".md", ".rst"):
+                continue
+            if info.file_size > 128 * 1024 or len(legal_docs) >= 32 or sum(d["bytes"] for d in legal_docs) + info.file_size > 512 * 1024:
+                raise RuntimeError("Archive legal-text evidence exceeds bounded intake; manual review required")
+            raw = z.read(info)
+            text = raw.decode("utf-8-sig", errors="strict")
+            item = {"path": info.filename, "bytes": len(raw), "sha256": sha(raw), "text": text}
+            legal_docs.append(item)
+            if re.search(r"licen[cs]e", name, re.I):
+                licenses.append(item)
         report["licenses"] = licenses
+        report["legalDocuments"] = legal_docs
+        report["rightsReview"] = {"status": "MANUAL_REVIEW_REQUIRED", "automaticPublicAdmission": False,
+                                 "instruction": "Root must read exact LICENSE plus README/CREDITS/ATTRIBUTION/legal documents before selecting any candidate for extraction or publication. A CC0 marker alone is not final rights qualification."}
         if not licenses or not any(re.search(r"CC0|Creative Commons Zero|publicdomain/zero/1\.0", x["text"], re.I) for x in licenses):
             raise RuntimeError("Exact archive CC0 evidence missing; stop before model intake")
         kitchen = [i for i in infos if not i.is_dir() and re.search(r"kitchen|counter", i.filename, re.I)]
         report["kitchenInventory"] = [i.filename for i in kitchen]
-        bases = [i for i in kitchen if i.filename.lower().endswith(".glb")
+        bases = [i for i in kitchen if pathlib.PurePosixPath(i.filename).suffix.lower() in (".glb", ".gltf", ".obj")
                  and re.search(r"cabinet|counter", pathlib.PurePosixPath(i.filename).name, re.I)
                  and not re.search(r"upper|corner|sink|stove|oven|bar", pathlib.PurePosixPath(i.filename).name, re.I)]
-        bases.sort(key=lambda i: ("drawer" not in i.filename.lower(), len(pathlib.PurePosixPath(i.filename).name), i.filename))
+        bases.sort(key=lambda i: (pathlib.PurePosixPath(i.filename).suffix.lower() != ".glb", "drawer" not in i.filename.lower(), len(pathlib.PurePosixPath(i.filename).name), i.filename))
         report["eligibleFilenameCandidates"] = [i.filename for i in bases]
         report["modelHeaders"] = []
         for info in bases[:2]:
             if info.file_size > MEMBER_LIMIT:
                 raise RuntimeError("Selected GLB exceeds bounded member intake")
-            report["modelHeaders"].append({"path": info.filename, **inspect_glb(z.read(info))})
-        report["status"] = "READ_ONLY_INTAKE_COMPLETE" if report["modelHeaders"] else "LICENSE_AND_INVENTORY_ONLY_NO_GLB_BASE_MATCH"
+            raw = z.read(info)
+            if info.filename.lower().endswith(".glb"):
+                report["modelHeaders"].append({"path": info.filename, **inspect_glb(raw)})
+            else:
+                report["modelHeaders"].append({"path": info.filename, "bytes": len(raw), "sha256": sha(raw),
+                    "note": "Non-GLB inventory only; no implicit converter or contact qualification"})
+        report["status"] = "READ_ONLY_INTAKE_COMPLETE" if report["modelHeaders"] else "LICENSE_AND_INVENTORY_ONLY_NO_BASE_MATCH"
         report["next"] = "Select one actual plain kitchen base from inventory and inspect source previews plus full triangle geometry; filenames and header budget are not qualification."
     except Exception as error:
         report["status"] = "BLOCKED"
@@ -183,5 +229,6 @@ def run(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=pathlib.Path, required=True)
+    parser.add_argument("--page-only", action="store_true", help="Record bounded public page discovery without any archive GET")
     args = parser.parse_args()
-    run(args.out)
+    run(args.out, args.page_only)
