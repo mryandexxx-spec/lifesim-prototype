@@ -12,13 +12,17 @@ function setup(initial=false,rich=false){
  const r=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(r,false);
  if(rich)r.shop.credits=20000;
  const source=JSON.stringify(r),map=new Map([[sourceKey,source]]);
- let fault='none',writes=0,attempted=false,keyReads=0,afterWriteReads=0;
+ let fault='none',writes=0,attempted=false,keyReads=0,afterWriteReads=0,readTrace=[];
  const storage={getItem(k){
   if(k===key){
    keyReads++;
    if(attempted){
     afterWriteReads++;
-    if(fault==='denied'||fault==='final-denied'&&afterWriteReads===2)throw Error('readback denied');
+    // The transport rechecks after strict validation; session acceptance follows it.
+    const denied=fault==='denied'||fault==='recheck-denied'&&afterWriteReads===2||
+      fault==='final-denied'&&afterWriteReads===3;
+    readTrace.push(denied?{status:'denied'}:{status:'returned',bytes:map.get(k)??null});
+    if(denied)throw Error('readback denied');
    }
    if(fault==='no-write-final-denied'&&keyReads===4)throw Error('final readback denied without a write');
   }
@@ -33,7 +37,7 @@ function setup(initial=false,rich=false){
  }};
  const s=openIndependentStorageSession(storage,sourceKey,key,{allowPortableBackup:true});assert.equal(s.status,'ready',s.reason);
  if(!initial)ok(s.write());
- return {s,map,storage,source,arm(f){fault=f;attempted=false;writes=0;keyReads=0;afterWriteReads=0;},writes:()=>writes,afterWriteReads:()=>afterWriteReads,keyReads:()=>keyReads};
+ return {s,map,storage,source,arm(f){fault=f;attempted=false;writes=0;keyReads=0;afterWriteReads=0;readTrace=[];},writes:()=>writes,afterWriteReads:()=>afterWriteReads,keyReads:()=>keyReads,readTrace:()=>readTrace.map(x=>({...x}))};
 }
 function assertFenced(f,oldRoot,oldBytes,expectedSource=f.source){
  const {s,map}=f;
@@ -118,12 +122,22 @@ test('real detached furniture edit reaches outer storage; ambiguity cannot adopt
  const control=setup(false,true),valid=sharedFurnitureCandidate(control.s.root);
  control.arm('none');ok(control.s.writeSharedEdit(control.s.root,valid));assert.equal(control.writes(),1);
  assert.deepEqual(control.s.root.world,valid.world);assert.deepEqual(control.s.root.financialHistory,valid.financialHistory);
- for(const fault of ['after-throw','final-denied']){
+ for(const fault of ['after-throw','recheck-denied','final-denied']){
   const f=setup(false,true),old=f.s.root,before=JSON.stringify(old),previous=f.map.get(key);
   const next=sharedFurnitureCandidate(old);f.arm(fault);
   const r=f.s.writeSharedEdit(old,next);assert.equal(r.reason,'uncertain-write',fault);
-  if(fault==='final-denied')assert.equal(f.afterWriteReads(),2,'successful inner readback then failed outer accept');
-  assert.notEqual(f.map.get(key),previous);assertFenced(f,old,before);
+  const durable=f.map.get(key);
+  assert.equal(f.writes(),1,'one physical bound write even when confirmation is denied');
+  if(fault==='recheck-denied'||fault==='final-denied'){
+   const trace=f.readTrace();
+   assert.deepEqual(trace.map(x=>x.status),fault==='recheck-denied'
+     ?['returned','denied','returned']:['returned','returned','denied'],fault);
+   for(const read of trace)if(read.status==='returned')assert.equal(read.bytes,durable);
+   // A recovery observation after a failed transport check must never confirm
+   // the write. A final session refusal must also leave live ownership intact.
+   if(fault==='recheck-denied')assert.ok(f.s.recoveryWitness);
+  }
+  assert.notEqual(durable,previous);assertFenced(f,old,before);
   const reopened=openIndependentStorageSession(f.storage,sourceKey,key);assert.equal(reopened.status,'ready',reopened.reason);
   assert.deepEqual(reopened.root.world,next.world);assert.deepEqual(reopened.root.shop,next.shop);
   assert.deepEqual(reopened.root.financialHistory,next.financialHistory);

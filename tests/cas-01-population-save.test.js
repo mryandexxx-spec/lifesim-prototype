@@ -163,15 +163,35 @@ test('CAS-01.3 invalid proposal never writes, null storage return is not an ackn
 
 test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+  const section=(begin,end)=>{
+    const start=source.indexOf(begin),finish=source.indexOf(end,start+begin.length);
+    assert.ok(start>=0&&finish>start,'missing protected source boundary: '+begin);
+    return source.slice(start,finish);
+  };
+  const compact=text=>text.replace(/\s+/g,'');
   assert.match(source,/let saveStorageLocked=false/);
-  assert.match(source,/catch \(error\) \{\s*if\(mobR4QA\)mobStartupError=[^\n]+;\s*saveStorageLocked=true;\s*game=newHousehold/);
-  assert.match(source,/const canWriteGameSave=\(\)=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease/);
+  const startup=section('let game;','\n// OF-C deterministic browser evidence:');
+  const failedLoad=section('} catch (error) {','\n// Never initialize a substitute world');
+  assert.equal(compact(failedLoad),"}catch(error){mobStartupError=mobStartupError||error?.message||'storage-failed';saveStorageLocked=true;}",
+    'a failed authority read records the error and locks; it never creates a replacement household');
+  const recovery=section('if(saveStorageLocked){','\n// OF-C deterministic browser evidence:');
+  assert.match(recovery,/^if\(saveStorageLocked\)\{\s*saveRecoveryUI\.mount\(\$\('loading'\),\{/);
+  assert.match(recovery,/\}\);\s*\}else\{\s*runtimeInitialised=true;\s*$/,
+    'only the successful authority branch may initialize game runtime');
+  assert.doesNotMatch(failedLoad+recovery,/\bgame\s*=|\b(?:newHousehold|loadHousehold|createCityNewGameSeed|boot|writeV1Save|commitCityMigration)\s*\(/);
+  const leaseAt=startup.indexOf('await acquireSaveLease('),readAt=startup.indexOf('saveStorage.getItem(registryReleaseKey)');
+  assert.ok(leaseAt>=0&&readAt>leaseAt,'exclusive production lease precedes the first authority read');
+  assert.doesNotMatch(startup,/\b(?:writeV1Save|commitCityMigration)\s*\(/,
+    'early boot prepares from captured bytes and never performs a durable cutover');
+  const canWrite=source.match(/^const canWriteGameSave=\(\)=>([^;]+);$/m);
+  assert.ok(canWrite,'shared write admission is explicit');
+  assert.equal(compact(canWrite[1]),'bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused');
   assert.match(source,/if\(!canWriteGameSave\(\)\)/);
-  assert.match(source,/readV1Save\(localStorage,SAVE_KEY\)/,
-    'root-v1 loads must use the protected storage boundary');
+  assert.match(startup,/readV1Save\(saveStorage,SAVE_KEY\)/,
+    'root-v1 loads must use the protected storage boundary through the safe storage handle');
   const writes=[...source.matchAll(/writeV1Save\(localStorage,SAVE_KEY,/g)];
   assert.equal(writes.length,1,'only the shared writer may reach the atomic v1 boundary');
-  const boundary=source.slice(source.indexOf('function writeGameCandidate('),source.indexOf('function verifyIndependentStorage('));
+  const boundary=section('function writeGameCandidate(','\nfunction verifyIndependentStorage(');
   assert.match(boundary,/if\(!canWriteGameSave\(\)\)return \{ok:false,reason:'storage-locked'\};\s*if\(!mobR4QA\)\{/);
   assert.match(boundary,/if\(localStorage.getItem\(registryReleaseKey\)!==null\)\{markOwnerStorageLocked\(\);return \{ok:false,reason:'registry-active-in-another-tab'\};\}/);
   assert.match(source,/function markOwnerStorageLocked\(\)\{saveStorageLocked=true;queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);\}/);
@@ -179,9 +199,34 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(source,/function retireOwnerReadForReload\(\)\{restoreReloadPending=true;queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);\}/);
   assert.match(source,/function replaceOwnerReadLibrary\(next\)\{queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);game\.characterLibrary=next;ownerReader\.adopt\(\);\}/);
   assert.match(boundary,/const result=writeV1Save\(localStorage,SAVE_KEY,next\);\s*if\(result.reason==='uncertain-write'\)fenceUncertainV1Write\(\);\s*return result;/);
-  assert.match(boundary,/independentStorageSession\.write\(game\):independentStorageSession\.writeSharedEdit\(game,next\)/);
+  assert.match(boundary,/if\(!independentStorageSession\|\|!isIndependentIntegratedHousehold\(game\)\)return \{ok:false,reason:'storage-locked'\};/);
+  const routeStart=boundary.indexOf('const result=next===game?');
+  const routeEnd=boundary.indexOf('\n if(!result.ok&&!independentStorageSession.verify())',routeStart);
+  assert.ok(routeStart>=0&&routeEnd>routeStart,'explicit writer dispatch must end before its verification guard');
+  const route=boundary.slice(routeStart,routeEnd);
+  assert.equal(compact(route),"constresult=next===game?independentStorageSession.write(game):independentStorageSession.format==='city'?writeLiveEditorCandidate?.(next)??{ok:false,reason:'editor-unavailable'}:independentStorageSession.writeSharedEdit(game,next);",
+    'city detached editor previews use the private admitted path; native diagnostics retain their native editor API');
+  const liveEditor=section('  writeLiveEditorCandidate=next=>{','\n  let buildSession=');
+  assert.match(source,/let writeLiveEditorCandidate=null;/);
+  assert.match(source,/const lotEditCurrent=token=>matchesNativeLotEdit\(token,game,legacyOwnerTopology\);/);
+  assert.match(liveEditor,/if\(!canWriteGameSave\(\)\|\|independentStorageSession\?\.format!=='city'\|\|\s*independentStorageSession.root!==game\|\|\s*!\[furnitureLotEdit,buildLotEdit,outdoorLotEdit,parcel\?\.lotEdit\]\.some\(lotEditCurrent\)\)\s*return reject\('stale-editor-owner'\);/);
+  assert.match(liveEditor,/const fields=\['world','shop','financialHistory'\],keys=Object.keys\(game\);/);
+  assert.match(liveEditor,/if\(!next\|\|typeof next!=='object'\|\|Array.isArray\(next\)\|\|Object.keys\(next\).length!==keys.length\|\|\s*keys.some\(key=>!Object.hasOwn\(next,key\)\|\|!fields.includes\(key\)&&next\[key\]!==game\[key\]\)\|\|\s*fields.some\(key=>Object.getOwnPropertyDescriptor\(next,key\)\?\.writable!==true\)\)\s*return reject\('invalid-editor-candidate'\);/);
+  assert.match(liveEditor,/const before=\{world:game.world,shop:game.shop,financialHistory:game.financialHistory\};\s*const restore=\(\)=>\{for\(const key of fields\)game\[key\]=before\[key\];\};/);
+  assert.match(liveEditor,/for\(const key of fields\)game\[key\]=next\[key\];\s*const saved=independentStorageSession.write\(game\);\s*if\(!saved.ok\)\{restore\(\);return saved;\}\s*confirmed=true;/);
+  assert.match(liveEditor,/next.financialHistory=game.financialHistory;\s*return saved;/,
+    'later native handler adoption preserves the confirmed city finance annotations');
+  assert.match(liveEditor,/catch\{\s*if\(!confirmed\)restore\(\);\s*fenceUncertainBoundWrite\(\);\s*return \{ok:false,reason:'uncertain-write',writeState:'uncertain',recoveryRequired:true\};/);
+  assert.doesNotMatch(liveEditor,/writeSharedEdit\s*\(/);
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
+  const ready=section('  void loadingProgress.wait().then(async()=>{','\n    bootReadyToSave=true;');
+  assert.match(ready,/if\(!saveWriteLease\|\|loadingAborted\|\|!loadingProgress.requiredReady\(\)\)return;\s*const casReady=await awaitCasStartup\(\);\s*if\(!casReady\)\{pendingCityMigration=null;loadingAborted=true;return;\}/);
+  assert.match(ready,/if\(casReady&&pendingCityMigration\)\{\s*const proposal=pendingCityMigration;pendingCityMigration=null;\s*const migrated=commitCityMigration\(proposal,\{expectedRuntimeRoot:game\}\);/);
+  assert.match(ready,/if\(migrated.ok\)\{\s*independentStorageSession\?\.retire\?\.\(\);retireOwnerReadForReload\(\);\s*retireSaveLease\(\);window.location.reload\(\);return;/,
+    'confirmed cutover retires old authority and reloads before enabling ordinary saves');
+  assert.match(ready,/if\(migrated.recoveryRequired\|\|!\['unchanged','not-attempted'\].includes\(migrated.writeState\)\)\{\s*markOwnerStorageLocked\(\);independentStorageSession\?\.lock\(\);[\s\S]*?saveRecoveryUI.open\(\{reason:migrated.reason\|\|'migration-unconfirmed'\}\);\s*return;/);
+  assert.equal((source.match(/commitCityMigration\(/g)||[]).length,1,'one post-required-3D cutover call');
   assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,19,'existing protected writers plus local economy checkout and editor money commits');
   assert.match(source,/commitV1EconomyIntent\(token,game,mapping,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/);
   assert.match(source,/commitV1LocalSpecialStop\(owner,game,mapping,expected,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,'special stop must use the existing protected writer and fence');
@@ -208,8 +253,8 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   const flower=source.slice(source.indexOf('// PF-13: persist each confirmed flower'),source.indexOf('outdoorTimeline=outdoorTimeline.slice',source.indexOf('// PF-13: persist each confirmed flower')));
   assert.match(flower,/if\(quote\)\{[\s\S]*?let persisted=false;\s*try\{persisted=canWriteGameSave\(\)&&writeGameCandidate\(result\.root\)\.ok;\}catch\{\}\s*if\(!persisted\)\{[^\n]*return;\}\s*\}\s*game\.world\.outdoors=result\.root\.world\.outdoors;\s*game\.shop=result\.root\.shop;game\.financialHistory=result\.root\.financialHistory;/,
     'flower payment and placement must be fail-closed before publishing the committed root');
-  assert.doesNotMatch(source,/localStorage\.setItem\(SAVE_KEY,/,
-    'bypassing protected save writer risks corruption or quota loss');
+  assert.doesNotMatch(source,/\b(?:localStorage|saveStorage)\s*\.\s*(?:setItem|removeItem)\s*\(\s*SAVE_KEY\s*[,)]/,
+    'neither storage handle may bypass the protected source-key writer');
   assert.equal((source.match(/if\(!canWriteGameSave\(\)\)/g)||[]).length,10,
     'original guards plus common writer and activation recheck; short-circuit persistence guards separately checked');
   assert.match(cas,/profile\(\{type:'create',draft\}\)/);

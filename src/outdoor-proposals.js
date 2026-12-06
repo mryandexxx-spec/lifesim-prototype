@@ -11,6 +11,7 @@ import {furniturePoint} from './furniture-transform.js';
 import {BED_SLOTS} from './bed-layout.js';
 import {findPath,isWalkable,ACTOR_RADIUS} from './navigation.js';
 import {recordFinanceChange} from './finance-ledger.js';
+import {isIndependentIntegratedHousehold,activeResidentEntries} from './resident-registry.js';
 import {poolWaterNear} from './pool-topology.js';
 import {protectPoolFromWorldEdit} from './pool-cross-editor.js';
 import {outdoorBenchApproach,outdoorBenchBusy} from './outdoor-interactions.js';
@@ -34,10 +35,13 @@ function sameJson(a,b){
     Object.hasOwn(b,key)&&sameJson(a[key],b[key]));
 }
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
-const participantPositions=root=>[root?.position,root?.otherSim?.position].filter(
+// The independent adapter has real resident owners and no legacy actor slots.
+const participants=root=>isIndependentIntegratedHousehold(root)?activeResidentEntries(root):
+  [['alex',root],['mira',root?.otherSim]];
+const participantPositions=root=>participants(root).map(([,actor])=>actor?.position).filter(
   p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z));
 function context(root){
-  if(root?.version!==1||root?.world?.construction?.schema!==1||
+  if((root?.version!==1&&!isIndependentIntegratedHousehold(root))||root?.world?.construction?.schema!==1||
      !integer(root?.shop?.credits)||root?.shop?.schema!==1||
      !root?.world?.furniture)return null;
   return restoreOutdoorsWorld(root.world.outdoors,root.world.construction);
@@ -99,7 +103,7 @@ function essentialGoals(root){
     const p=furniturePoint(f,'bed',slot.approach);
     if(p)goals.push(p);
   }
-  for(const resident of [root,root.otherSim]){
+  for(const [,resident] of participants(root)){
     if(resident?.action?.id==='move'&&resident.action.goal)
       goals.push(resident.action.goal);
     if(resident?.action?.id==='bench'){
@@ -107,7 +111,7 @@ function essentialGoals(root){
       if(p)goals.push(p);
     }
   }
-  for(const key of ['alex','mira']){
+  for(const [key] of participants(root)){
     for(const command of (root.actionQueues?.byResident?.[key]||[])){
       if(command.type==='move')goals.push({x:command.x,z:command.z});
       if(command.type==='outdoor'){
@@ -240,7 +244,7 @@ export function previewOutdoorFeatureEdit(root,{operation,itemId,instanceId,pose
   const original=current.features.find(x=>x.instanceId===instanceId);
   if(!original||!b2Category(original.itemId))return fail('missing-instance');
   if(['garden.table','garden.bench'].includes(original.itemId)&&
-    [root,root?.otherSim].some(a=>a?.action?.id==='dining'&&
+    participants(root).some(([,a])=>a?.action?.id==='dining'&&
       [a.action.targetInstanceId,a.action.diningSeatInstanceId].includes(instanceId)))
     return fail('reserved-dining');
   if(original.itemId==='garden.grill'&&grillBusy(root,instanceId))

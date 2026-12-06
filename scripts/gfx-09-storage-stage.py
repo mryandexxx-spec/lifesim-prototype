@@ -16,7 +16,10 @@ from html.parser import HTMLParser
 # scoping. Adding another persistent caller, even in an admitted module, needs
 # review instead of silently inheriting the mirrored production implementation.
 PERSISTENCE_INVENTORY = {
-    "src/game.js": {"localStorage": 18, "navigator.locks": 2},
+    "src/game.js": {"localStorage": 15, "navigator.locks": 2},
+    # Three references to the injected lock provider; its physical resource is
+    # scoped only in the mirrored module, with its native grant checks intact.
+    "src/city/persistence-session.js": {"navigator.locks": 3},
     "src/cas-create-ui.js": {"indexedDB": 1, "BroadcastChannel": 2},
     "a5-preview/verified-cache.mjs": {"indexedDB": 1},
     "a5-preview/editor-verified-cache.mjs": {"indexedDB": 1, "BroadcastChannel": 3},
@@ -238,10 +241,10 @@ def replace_exact(source, path, label, old, new, changes):
     return source.replace(old, new, 1)
 
 
-def prepend(source, path, names, changes):
+def prepend(source, path, names, changes, relative="../storage.mjs"):
     if "storage.mjs" in source:
         fail(path + ": pre-existing storage override")
-    line = "import {" + ",".join(names) + "} from '../storage.mjs';\n"
+    line = "import {" + ",".join(names) + "} from '" + relative + "';\n"
     changes.append({"file": path, "id": "fixed-laboratory-storage-import", "exports": names})
     return line + source
 
@@ -251,19 +254,29 @@ def stage_game(source, changes):
     if "window.localStorage" in source or "globalThis.localStorage" in source:
         fail(path + ": native storage access bypasses the admitted lexical binding")
     source = prepend(source, path,
-        ["labStorage as localStorage", "LAB_SAVE_LOCK", "isLabSaveStorageEvent"], changes)
-    source = replace_exact(source, path, "independent-laboratory-save-lease",
-        "navigator.locks.request('lifesim:'+registryReleaseKey,{mode:'exclusive',ifAvailable:true},lock=>{",
-        "navigator.locks.request(LAB_SAVE_LOCK,{mode:'exclusive',ifAvailable:true},lock=>{", changes)
+        ["labStorage as localStorage", "isLabSaveStorageEvent"], changes)
     source = replace_exact(source, path, "physical-laboratory-storage-events",
         " if(event.key===null||event.key===SAVE_KEY||event.key===mobR4Key||event.key===registryReleaseKey)verifyIndependentStorage();",
         " if(isLabSaveStorageEvent(event))verifyIndependentStorage();", changes)
-    # Keep the existing order: no game save read occurs until the same exclusive
-    # lab lease succeeds. Missing/denied/busy locks still use the existing fence.
-    if source.index("const saveLeaseAdmission=await") > source.index("localStorage.getItem("):
-        fail(path + ": a save read precedes the exclusive lease")
+    # Both automatic cutover and recovery use the same branded provider module.
+    # No actual save read may precede the initial exclusive grant. Resolving the
+    # lexical storage capability itself is not a read and preserves getter errors.
+    admission = "try{cityLeaseAdmission=await acquireSaveLease(navigator.locks,registryReleaseKey);}"
+    first_read = re.search(r"\b(?:saveStorage|localStorage)\.getItem\(", source)
+    if source.count(admission) != 1 or first_read is None or source.index(admission) > first_read.start():
+        fail(path + ": a save read precedes the exclusive lease or its exact anchor changed")
     return source
 
+
+def stage_city_session(source, changes):
+    path = "src/city/persistence-session.js"
+    source = prepend(source, path, ["LAB_SAVE_LOCK"], changes, relative="../../storage.mjs")
+    source = replace_exact(source, path, "independent-laboratory-save-lease",
+        "locks.request('lifesim:'+boundKey,{mode:'exclusive',ifAvailable:true},lock=>{",
+        "locks.request(LAB_SAVE_LOCK,{mode:'exclusive',ifAvailable:true},lock=>{", changes)
+    # Only the physical browser resource changes. The logical boundKey, private
+    # grant/epoch checks, readback and native write kernel remain the same.
+    return source
 
 def stage_portraits(source, changes):
     path = "src/cas-create-ui.js"
@@ -298,13 +311,13 @@ def stage_verified_cache(source, path, changes):
 
 
 def stage_storage(files, changes):
-    """Atomically update the four admitted laboratory module copies in memory.
+    """Atomically update the five admitted laboratory module copies in memory.
 
     `files` maps paths relative to gfx09/ to bytes. Authoritative input/output
     digests and the unchanged production file set are recorded by the caller.
     The storage helper itself is copied to gfx09/storage.mjs by that caller.
     """
-    paths = ("src/game.js", "src/cas-create-ui.js",
+    paths = ("src/game.js", "src/city/persistence-session.js", "src/cas-create-ui.js",
         "a5-preview/verified-cache.mjs", "a5-preview/editor-verified-cache.mjs")
     if any(path not in files for path in paths):
         fail("missing required mirrored browser module")
@@ -315,6 +328,8 @@ def stage_storage(files, changes):
         source = files[path].decode("utf-8")
         if path == "src/game.js":
             source = stage_game(source, receipts)
+        elif path == "src/city/persistence-session.js":
+            source = stage_city_session(source, receipts)
         elif path == "src/cas-create-ui.js":
             source = stage_portraits(source, receipts)
         else:
