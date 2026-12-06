@@ -26,6 +26,7 @@ PACK_PREFIX = "/media/pages/assets/furniture-kit/"
 PAGE_LIMIT = 2 * 1024 * 1024
 ARCHIVE_LIMIT = 64 * 1024 * 1024
 MEMBER_LIMIT = 8 * 1024 * 1024
+SCRIPT_LIMIT = 512 * 1024
 
 
 def sha(data):
@@ -69,6 +70,8 @@ class PackLinks(html.parser.HTMLParser):
         self.urls = set()
         self.tags = []
         self.literals = []
+        self.scripts = []
+        self.current_script = None
 
     def add_link(self, value):
         url = urllib.parse.urljoin(PAGE, value)
@@ -77,6 +80,14 @@ class PackLinks(html.parser.HTMLParser):
             self.urls.add(url)
 
     def handle_starttag(self, tag, attrs):
+        if tag.lower() == "script":
+            if len(self.scripts) >= 32:
+                raise RuntimeError("Official page script references exceed bound")
+            src = dict(attrs).get("src")
+            if src and len(src) > 2048:
+                raise RuntimeError("Official script URL exceeds bound")
+            self.current_script = {"line": self.getpos()[0], "src": src, "text": ""}
+            self.scripts.append(self.current_script)
         related = [(key, value) for key, value in attrs if value and re.search(r"download|\.zip", key + " " + value, re.I)]
         if related:
             if len(self.tags) >= 64 or any(len(value) > 2048 for _, value in related):
@@ -87,6 +98,16 @@ class PackLinks(html.parser.HTMLParser):
                 continue
             self.add_link(value)
 
+    def handle_data(self, data):
+        if self.current_script is not None:
+            self.current_script["text"] += data
+            if len(self.current_script["text"]) > SCRIPT_LIMIT:
+                raise RuntimeError("Official inline script exceeds bound")
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "script":
+            self.current_script = None
+
     def scan_literals(self, document):
         # Literal strings only. No script evaluation, concatenation or escape decoding.
         pattern = r'''(["'])((?:https://kenney\.nl)?/[^"'\\\s<>]{1,2048}\.zip(?:\?[^"'\\\s<>]{0,256})?)\1'''
@@ -96,6 +117,78 @@ class PackLinks(html.parser.HTMLParser):
                 raise RuntimeError("Official page ZIP-literal evidence exceeds bound")
             self.literals.append({"line": document.count("\n", 0, match.start()) + 1, "literal": value})
             self.add_link(value)
+
+
+def download_source_evidence(source):
+    """Record static literal source windows; do not evaluate or request endpoints."""
+    pattern = r"initiateDownload|data-download-id|inline-download|download(?:Id|ID|Url|URL|Token|Endpoint)|(?:request|start|complete)Download"
+    windows = []
+    for match in re.finditer(pattern, source):
+        start, end = max(0, match.start() - 256), min(len(source), match.end() + 4096)
+        if windows and start <= windows[-1][1]:
+            windows[-1][1] = max(windows[-1][1], end)
+        else:
+            windows.append([start, end])
+        if len(windows) > 8:
+            raise RuntimeError("Download-function source windows exceed bound")
+    if sum(end - start for start, end in windows) > 24576:
+        raise RuntimeError("Download-function source evidence exceeds 24 KiB bound")
+    snippets = [{"startLine": source.count("\n", 0, start) + 1, "startOffset": start,
+                 "endOffset": end, "text": source[start:end]} for start, end in windows]
+    literals = []
+    for snippet in snippets:
+        for match in re.finditer(r'''(["'])([^"'\\\r\n]{1,2048})\1''', snippet["text"]):
+            literal = match.group(2)
+            if re.search(r"download|\.zip|captcha|challenge|verif|authorization", literal, re.I):
+                if literal not in literals:
+                    literals.append(literal)
+    if len(literals) > 64:
+        raise RuntimeError("Download-contract literals exceed bound")
+    evidence = "\n".join(s["text"] for s in snippets)
+    challenge = sorted(set(m.group(0) for m in re.finditer(
+        r"turnstile|grecaptcha|hcaptcha|recaptcha|captcha|proof.of.work|challenge|verification|authorization|sign.?in|log.?in", evidence, re.I)))
+    return {"downloadSnippets": snippets, "literalDownloadStrings": literals,
+            "possibleAccessChallengeMarkers": challenge,
+            "limits": "Static bounded snippets, not complete control-flow proof. No source execution, expression decoding, endpoint request or challenge attempt."}
+
+
+def discover_download_contract(parser, report):
+    discovery = {"scriptReferences": [], "sourceEvidence": [], "endpointRequests": 0,
+                 "javascriptExecuted": False, "sourceQualification": False,
+                 "next": "Root reads exact static request contract. If verification/auth challenge is required, stop this source; do not work around it."}
+    report["downloadContractDiscovery"] = discovery
+    same_origin = []
+    for script in parser.scripts:
+        src = script["src"]
+        if src:
+            url = urllib.parse.urljoin(PAGE, src)
+            same = allowed(url)
+            discovery["scriptReferences"].append({"pageLine": script["line"], "literalSrc": src,
+                                                   "resolvedUrl": url, "sameOrigin": same})
+            if same and url not in same_origin:
+                same_origin.append(url)
+        elif script["text"]:
+            evidence = download_source_evidence(script["text"])
+            if evidence["downloadSnippets"]:
+                discovery["sourceEvidence"].append({"kind": "inline", "pageLine": script["line"],
+                    "bytes": len(script["text"].encode("utf-8")), "sha256": sha(script["text"].encode("utf-8")), **evidence})
+    if len(same_origin) > 4:
+        raise RuntimeError("More than four official script references; stop for targeted source review")
+    total = 0
+    for url in same_origin:
+        remaining = 1024 * 1024 - total
+        if remaining <= 0:
+            raise RuntimeError("Official script reads exhaust aggregate 1 MiB bound")
+        body, identity = fetch(url, min(SCRIPT_LIMIT, remaining), referer=PAGE)
+        total += len(body)
+        if total > 1024 * 1024:
+            raise RuntimeError("Official script reads exceed aggregate 1 MiB bound")
+        evidence = download_source_evidence(body.decode("utf-8-sig", errors="strict"))
+        discovery["sourceEvidence"].append({"kind": "referenced-script", "identity": identity, **evidence})
+    discovery["possibleAccessChallengeMarkers"] = sorted(set(
+        token for source in discovery["sourceEvidence"] for token in source["possibleAccessChallengeMarkers"]))
+    discovery["functionEvidenceFound"] = any(source["downloadSnippets"] for source in discovery["sourceEvidence"])
+    report["status"] = "DOWNLOAD_CONTRACT_REVIEW_REQUIRED_NO_ENDPOINT_REQUEST"
 
 
 def safe_member(info):
@@ -140,7 +233,7 @@ def inspect_glb(raw):
             "limits": ["Stored geometry count, not scene instancing or actual contact proof", "Accessor bounds are not independently measured triangle support", "No candidate ART or mobile runtime qualification"]}
 
 
-def run(out, page_only=False):
+def run(out, page_only=False, contract_only=False):
     if out.exists() and any(out.iterdir()):
         raise RuntimeError("Use a fresh empty evidence directory; do not overwrite or mix receipts")
     out.mkdir(parents=True, exist_ok=True)
@@ -159,6 +252,9 @@ def run(out, page_only=False):
         report["officialArchiveLinks"] = links
         if page_only:
             report["status"] = "PAGE_DISCOVERY_ONLY_NO_ARCHIVE_FETCH"
+            return
+        if contract_only or not links:
+            discover_download_contract(parser, report)
             return
         if len(links) != 1:
             raise RuntimeError("Expected exactly one current official furniture-kit ZIP link; stop for review, do not guess")
@@ -230,5 +326,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--page-only", action="store_true", help="Record bounded public page discovery without any archive GET")
+    parser.add_argument("--download-contract-only", action="store_true", help="Read bounded literal inline/referenced official JS source, without any endpoint or archive request")
     args = parser.parse_args()
-    run(args.out, args.page_only)
+    run(args.out, args.page_only, args.download_contract_only)

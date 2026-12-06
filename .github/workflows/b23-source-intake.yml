@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/qa
       - name: Read exact official license and bounded model inventory
-        run: python3 scripts/qa/kenney-counter-intake.py --out artifacts/b23-source-intake
+        run: python3 scripts/qa/kenney-counter-intake.py --out artifacts/b23-source-intake --download-contract-only
       - name: Retain intake report
         if: always()
         uses: actions/upload-artifact@v4
