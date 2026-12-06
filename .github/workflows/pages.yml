@@ -86,6 +86,16 @@ jobs:
               return any(step.get('name')=='Archive immutable C corpus before candidate execution' and step.get('conclusion')=='success'
                   for job in jobs for step in job.get('steps',[]))
           
+          
+          def pr_run_identity(run,pr,workflow):
+              head_repo=pr['head'].get('repo')
+              return bool(head_repo and run.get('event')=='pull_request'
+                  and run.get('workflow_id')==workflow['id']
+                  and run.get('path')=='.github/workflows/ci-targeted.yml'
+                  and run.get('head_branch')==pr['head']['ref']
+                  and (run.get('head_repository') or {}).get('id')==head_repo['id']
+                  and run['created_at']>=pr['created_at'])
+          
           sha=os.environ['GITHUB_SHA']
           prs=pages('commits/'+sha+'/pulls',None)
           merged=[pr for pr in prs if pr.get('merged_at') and pr.get('merge_commit_sha')==sha
@@ -93,13 +103,17 @@ jobs:
           if len(merged)!=1:
               raise RuntimeError('C publication requires one exact merged PR with a qualified corpus')
           pr=api('pulls/'+str(merged[0]['number']))
+          if not pr.get('merged') or pr.get('merge_commit_sha')!=sha or pr['base']['ref']!='main' or pr['base']['repo']['full_name']!=repo or not pr['head'].get('repo'):
+              raise RuntimeError('Publication PR does not match the canonical merged commit')
           head=pr['head']['sha']
           parents=api('commits/'+sha)['parents']
           if len(parents)==2 and parents[1]['sha']!=head:
               raise RuntimeError('Merged second parent differs from the qualified PR head')
+          workflow=api('actions/workflows/ci-targeted.yml')
           runs=pages('actions/workflows/ci-targeted.yml/runs','workflow_runs',{'event':'pull_request','head_sha':head})
-          qualified=[run for run in runs if run['head_sha']==head and run.get('conclusion')=='success'
-              and any(row['number']==pr['number'] and row['head']['sha']==head for row in run.get('pull_requests',[]))]
+          qualified=[run for run in runs if pr_run_identity(run,pr,workflow) and run['head_sha']==head
+              and run.get('status')=='completed' and run.get('conclusion')=='success'
+              and (not run.get('pull_requests') or any(row['number']==pr['number'] for row in run['pull_requests']))]
           if not qualified:
               raise RuntimeError('No successful C qualification for the exact merged PR head')
           qualified.sort(key=lambda run:(run['created_at'],run['id']),reverse=True)

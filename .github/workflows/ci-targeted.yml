@@ -1825,6 +1825,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     timeout-minutes: 25
     outputs:
       c_corpus_enabled: ${{ steps.c_corpus.outputs.enabled }}
@@ -1942,23 +1943,45 @@ jobs:
               return any(step.get('name')=='Archive immutable C corpus before candidate execution' and step.get('conclusion')=='success'
                   for job in jobs for step in job.get('steps',[]))
           
+          
+          def pr_run_identity(run,pr,workflow):
+              head_repo=pr['head'].get('repo')
+              return bool(head_repo and run.get('event')=='pull_request'
+                  and run.get('workflow_id')==workflow['id']
+                  and run.get('path')=='.github/workflows/ci-targeted.yml'
+                  and run.get('head_branch')==pr['head']['ref']
+                  and (run.get('head_repository') or {}).get('id')==head_repo['id']
+                  and run['created_at']>=pr['created_at'])
+          
           event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           current_id=int(os.environ['GITHUB_RUN_ID'])
           current_attempt=int(os.environ['GITHUB_RUN_ATTEMPT'])
-          pr=event.get('pull_request')
-          if pr:
+          event_pr=event.get('pull_request')
+          current=api('actions/runs/'+str(current_id))
+          workflow=api('actions/workflows/ci-targeted.yml')
+          pr=None
+          if event_pr:
+              pr=api('pulls/'+str(event_pr['number']))
+              if pr['base']['repo']['full_name']!=repo or not pr['head'].get('repo'):
+                  raise RuntimeError('Cannot bind the C corpus to the canonical PR repository')
+              commit_shas={item['sha'] for item in pages('pulls/'+str(pr['number'])+'/commits',None)}
+              commit_shas.add(pr['head']['sha'])
               all_runs=pages('actions/workflows/ci-targeted.yml/runs','workflow_runs',{'event':'pull_request','branch':pr['head']['ref']})
+              if not any(run['id']==current_id for run in all_runs):all_runs.append(current)
               runs=[]
               for run in all_runs:
-                  if run['created_at']<pr['created_at']:continue
+                  if not pr_run_identity(run,pr,workflow):continue
                   numbers=[row['number'] for row in run.get('pull_requests',[])]
-                  if pr['number'] in numbers or run['id']==current_id:runs.append(run)
-                  elif not numbers and run.get('head_branch')==pr['head']['ref']:
-                      raise RuntimeError('Cannot bind an earlier C qualification run to this PR')
+                  if numbers and pr['number'] not in numbers:continue
+                  if run['head_sha'] not in commit_shas:
+                      raise RuntimeError('Cannot bind an earlier C qualification head to this PR commit history')
+                  runs.append(run)
+              if not any(run['id']==current_id for run in runs):
+                  raise RuntimeError('Current C qualification run does not match the canonical PR history')
           else:
-              runs=[api('actions/runs/'+str(current_id))]
-          if not any(run['id']==current_id for run in runs):
-              runs.append(api('actions/runs/'+str(current_id)))
+              if current.get('event')!='workflow_dispatch' or current.get('workflow_id')!=workflow['id'] or current.get('path')!='.github/workflows/ci-targeted.yml':
+                  raise RuntimeError('Current C qualification run does not match this workflow')
+              runs=[current]
           runs.sort(key=lambda run:(run['created_at'],run['id']))
           count=sum(int(run.get('run_attempt',1)) for run in runs)
           found=[]
