@@ -284,16 +284,44 @@ try{
      const waitScene=async(predicate,label,timeout=30000)=>{const end=Date.now()+timeout;let r;do{r=await scene();if(r.positive&&r.finite&&predicate(r))return r;await page.waitForTimeout(50)}while(Date.now()<end);assert.fail(label+': '+JSON.stringify(r));};
      const pause=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');await tap('pause-btn');const saved=await read();assert.equal(saved.paused,true);const actor=getActor(saved,id);assert.ok(actor,'decoded bound actor');return {minutes:saved.minutes,action:actor.action?JSON.parse(JSON.stringify(actor.action)):null,position:{...actor.position},appearance:saved.people[id].visual.appearance};};
      const resume=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');await tap('pause-btn');assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');};
+     // DOM touch PointerEvents enter the production handlers; WebKit mobile has no mouse wheel.
+     const touchCamera=(kind,delta)=>page.evaluate(async({kind,delta})=>{
+      const canvas=document.getElementById('game-canvas'),rect=canvas.getBoundingClientRect(),steps=12,anchors=[[.5,.5],[.5,.4],[.5,.6],[.4,.5],[.6,.5]];
+      let plan=null;const rejected=[];
+      for(const [fx,fy] of anchors){
+       const x=rect.left+rect.width*fx,y=rect.top+rect.height*fy;
+       const from=kind==='pinch'?[{x:x-30,y},{x:x+30,y}]:[{x,y}],to=kind==='pinch'?[{x:x-30*delta.ratio,y},{x:x+30*delta.ratio,y}]:[{x:x+delta.dx,y:y+delta.dy}];
+       const frames=Array.from({length:steps+1},(_,n)=>from.map((p,i)=>({x:p.x+(to[i].x-p.x)*n/steps,y:p.y+(to[i].y-p.y)*n/steps})));
+       const blocked=frames.flat().find(p=>p.x<rect.left+8||p.x>rect.right-8||p.y<rect.top+8||p.y>rect.bottom-8||document.elementFromPoint(p.x,p.y)!==canvas);
+       if(!blocked){plan={from,to,frames};break;}rejected.push({anchor:[x,y],blocked});
+      }
+      if(!plan)return {ok:false,kind,delta,reason:'no unobstructed canvas gesture',rejected};
+      const events=[],send=(type,p,i)=>{
+       const event=new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'touch',pointerId:801+i,isPrimary:i===0,clientX:p.x,clientY:p.y,button:0,buttons:type==='pointerup'?0:1,pressure:type==='pointerup'?0:.5,width:1,height:1});
+       canvas.dispatchEvent(event);events.push({type,pointerId:801+i,x:p.x,y:p.y,isTrusted:event.isTrusted,defaultPrevented:event.defaultPrevented});
+      };
+      // The production handler catches unsupported capture; do not replace any input API.
+      try{plan.from.forEach((p,i)=>send('pointerdown',p,i));for(const points of plan.frames.slice(1)){points.forEach((p,i)=>send('pointermove',p,i));await new Promise(resolve=>requestAnimationFrame(resolve));}}
+      finally{plan.to.forEach((p,i)=>send('pointerup',p,i));}
+      return {ok:true,kind,delta,pointerType:'touch',from:plan.from,to:plan.to,steps,events};
+     },{kind,delta});
      const frame=async label=>{
       await menu();if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')==='true')await tap('item-labels-btn');await tap('menu-find-resident-btn');await page.waitForTimeout(1500);
-      const c=await page.locator('#game-canvas').boundingBox();assert.ok(c);
-      await page.mouse.move(c.x+c.width/2,c.y+c.height/2);await page.mouse.wheel(0,-850);await page.waitForTimeout(250);
+      assert.equal(await page.locator('#rotate-camera-btn').getAttribute('aria-pressed'),'false','ordinary one-finger pan mode');
       let r=await scene();assert.ok(r.positive&&r.bounds,JSON.stringify(r));
+      const framing={method:'DOM touch PointerEvents through production camera handlers',before:r.bounds,inputs:[]};
+      const saveFraming=()=>writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-trousers-world-'+label+'-framing.json',JSON.stringify({id,label,...framing,observed:r.bounds,viewport:r.viewport},null,2));
+      const gesture=async(kind,delta)=>{const receipt=await touchCamera(kind,delta);framing.inputs.push(receipt);await page.waitForTimeout(250);r=await scene();saveFraming();assert.ok(receipt.ok&&receipt.events.filter(e=>e.type==='pointerdown').every(e=>e.defaultPrevented)&&receipt.events.some(e=>e.type==='pointermove'&&e.defaultPrevented),JSON.stringify(receipt));assert.ok(r.positive&&r.bounds,JSON.stringify(r));};
+      const height=r.bounds.bottom-r.bounds.top;assert.ok(Number.isFinite(height)&&height>0);
+      const ratio=Math.max(.65,Math.min(2.5,220/height));
+      if(Math.abs(ratio-1)>.05)await gesture('pinch',{ratio});
+      framing.afterPinch=r.bounds;
       const dx=r.viewport.width/2-(r.bounds.left+r.bounds.right)/2,dy=(85+r.viewport.height-115)/2-(r.bounds.top+r.bounds.bottom)/2;
-      if(Math.abs(dx)>12||Math.abs(dy)>12){const x=c.x+c.width/2,y=c.y+c.height/2;await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+Math.max(-110,Math.min(110,dx)),y+Math.max(-150,Math.min(150,dy)),{steps:12});await page.mouse.up();await page.waitForTimeout(250);}
-      r=await scene();assert.ok(r.positive&&r.finite&&r.bounds&&r.bounds.bottom-r.bounds.top>=160,JSON.stringify(r));
+      if(Math.abs(dx)>12||Math.abs(dy)>12)await gesture('pan',{dx:Math.max(-110,Math.min(110,dx)),dy:Math.max(-150,Math.min(150,dy))});
+      framing.afterPan=r.bounds;saveFraming();
+      assert.ok(r.positive&&r.finite&&r.bounds&&r.bounds.bottom-r.bounds.top>=160,JSON.stringify(r));
       assert.ok(r.bounds.left>=0&&r.bounds.right<=r.viewport.width&&r.bounds.top>=55&&r.bounds.bottom<=r.viewport.height-70,'actual resident must fit visible WORLD frame: '+JSON.stringify(r.bounds));
-      await noDiagnostics();await shot('trousers-world-'+label);return r;
+      await noDiagnostics();await shot('trousers-world-'+label);return {...r,framing};
      };
      const compact=({pose,...rest})=>rest;
      await tap('pick-'+id);assert.equal(await page.locator('#pick-'+id).getAttribute('aria-pressed'),'true');
