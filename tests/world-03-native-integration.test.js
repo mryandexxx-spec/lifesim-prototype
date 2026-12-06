@@ -15,6 +15,10 @@ import {enqueueAction,pendingActions} from '../src/action-queue.js';
 import {nearestWalkable,findPath} from '../src/navigation.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {NEED_DECAY_PER_MINUTE} from '../src/need-balance.js';
+import {captureEconomyIntent} from '../src/city/economy-owner.js';
+import {homeMarketListing} from '../src/marketplace-home.js';
+import {acceptCareerOffer} from '../src/career-job-board.js';
+import {nextCareerShift} from '../src/career-scheduler.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const actor=(r,id='alex')=>savedResidentActor(r,id);
@@ -52,8 +56,9 @@ function capture(f,top,root,extra={}){
 }
 function proposal(f,top,root,extra={}){return ok(prepareCityMigration(ok(capture(f,top,root,extra)).capture)).proposal;}
 function migrate(f,top,root,extra={}){return commitCityMigration(proposal(f,top,root,extra),{expectedRuntimeRoot:root});}
-async function fixture(t){
- const source=JSON.stringify(initial()),f=memory(source);
+async function fixture(t,{employed=false}={}){
+ const seed=initial();if(employed)seed.careerSystem=ok(acceptCareerOffer(seed,'alex','editorial')).careerSystem;
+ const source=JSON.stringify(seed),f=memory(source);
  f.lease=(await acquireSaveLease({request:(_n,_o,fn)=>fn({name:'bound'})},'bound')).lease;
  assert.ok(f.lease);t.after(()=>releaseSaveLease(f.lease));
  const native=openIndependentStorageSession(f.storage,'source','bound');
@@ -152,4 +157,48 @@ test('WORLD-03 fresh seed starts in trusted home without writing source',async t
  ok(migrate(f,f.top,seed.root,{newGameSeed:seed.seed}));const s=open(f,f.top);
  assert.ok(spatialContext(s.root));assert.ok(residentIdsForSimulation(s.root).every(id=>residentAtHome(s.root,id)));
  assert.equal(f.storage.getItem('source'),null);
+});
+
+test('WORLD-03 paid home order retains address through migration and delivery while buyer is away',async t=>{
+ const f=await fixture(t),old=f.v1.root,offer=homeMarketListing().find(x=>x.price<=old.shop.credits);
+ assert.ok(offer);
+ const buy=(s,top)=>{const r=s.root,token=captureNativeEffectOwner(r,top);return ok(s.checkoutEconomy(r,captureEconomyIntent(r,'alex',top.mapping,{type:'home',itemId:offer.itemId},token),top.mapping));};
+ const previous=buy(f.v1,f.old),priorOrder=copy(old.homeMarket.orders[0]),balance=old.shop.credits;
+ const s=upgrade(f),r=s.root;assert.deepEqual(r.homeMarket.orders[0],priorOrder);assert.equal(r.shop.credits,balance);
+ enqueue(s);for(let i=0;i<650&&(residentAtHome(r,'alex')||actor(r).action);i++)tick(r,f.top);
+ assert.equal(actor(r).place.lotId,'preview');assert.equal(r.homeMarket.orders.length,0);
+ assert.equal(r.world.furniture.instances.filter(x=>x.instanceId===previous.order.instanceId&&x.location==='storage').length,1);
+ const tx=buy(s,f.top),after=r.shop.credits,order=copy(r.homeMarket.orders[0]);
+ assert.equal(after,balance-offer.price);assert.equal(order.ownedEffect.lotId,f.top.mapping.lotId);
+ assert.equal(captureEconomyIntent(r,'alex',f.top.mapping,{type:'ready',channel:'fridge',itemId:'anything'},captureNativeEffectOwner(r,f.top)),null);
+ for(let i=0;i<100&&r.homeMarket.orders.length;i++)tick(r,f.top);
+ assert.equal(r.homeMarket.orders.length,0);assert.equal(r.shop.credits,after);
+ assert.equal(r.world.furniture.instances.filter(x=>x.instanceId===tx.order.instanceId&&x.location==='storage').length,1);
+ assert.equal(r.financialHistory.entries.filter(e=>e.id===tx.entry.id).length,1);
+ ok(s.write());const reloaded=open(f,f.top).root;tick(reloaded,f.top);
+ assert.equal(reloaded.shop.credits,after);assert.equal(reloaded.world.furniture.instances.filter(x=>x.instanceId===tx.order.instanceId).length,1);
+});
+test('WORLD-03 work preempts active travel without relocation and waiting needs do not tick',async t=>{
+ const f=await fixture(t,{employed:true}),s=upgrade(f),r=s.root,a=actor(r);
+ const shift=nextCareerShift(r.calendar,r.careerSystem.byResident.alex,r.minutes);
+ assert.ok(shift&&shift.start>r.minutes+80);
+ while(r.minutes<shift.start-74)tick(r,f.top,Math.min(10,shift.start-74-r.minutes));
+ const id=enqueue(s);
+ let stopped=false,street=false;
+ for(let i=0;i<100;i++){
+  const before=copy(a.position),place=copy(a.place),needs=copy(a.needs);
+  tick(r,f.top);
+  if(a.place.kind==='street')street=true;
+  const phase=r.careerSystem.byResident.alex.currentShift?.phase;
+  if(phase==='waiting'){
+   assert.deepEqual(a.position,before);assert.deepEqual(a.place,place);assert.deepEqual(a.needs,needs);
+   assert.equal(a.action,null);const queued=pendingActions(r.actionQueues,'alex').filter(x=>x.type==='travel');
+   assert.equal(queued.length,1);assert.notEqual(queued[0].travelId,id);
+   assert.equal(r.travelGroups.byId[queued[0].travelId].toPortalId,'p-preview');stopped=true;break;
+  }
+ }
+ assert.ok(street&&stopped);const place=copy(a.place),position=copy(a.position),needs=copy(a.needs);
+ for(let i=0;i<3;i++)tick(r,f.top);
+ assert.deepEqual(a.needs,needs);assert.deepEqual(a.place,place);assert.deepEqual(a.position,position);
+ ok(s.write());assert.deepEqual(snapshot(open(f,f.top).root),snapshot(r));
 });

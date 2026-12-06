@@ -40,7 +40,9 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  }
  assert.ok(browser.includes('assert completed==expected'));
  assert.ok(browser.includes("snapshot=seed['admittedRoot']"));
- assert.ok(browser.includes('assert actual==snapshot'));
+ assert.ok(browser.includes("assert actual==admitted_pair,'failed 3D startup must not write either storage string'"));
+ assert.ok(browser.includes('assert admitted_pair[\'source\']==admission_source'));
+ assert.ok(browser.includes('assert moved_save[\'pair\'][\'source\']==admitted_pair[\'source\']'));
  assert.ok(read('tests/a5-world-seed.mjs').includes('admittedRoot:world'));
  assert.ok(w.includes('python -u game/tests/a5-seat-browser.py'));
 });
@@ -51,7 +53,8 @@ test('world regression uses the same pinned derivative as Pages and a single ver
  assert.ok(w.includes('node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs'));
  assert.ok(w.includes('game/site/vendor/playcanvas.mjs\' | sha256sum -c -')&&w.includes(digest));
  assert.ok(w.includes('GET /vendor/'+alias+' HTTP/')&&w.includes('CAS_WORLD_RELEASE_ENGINE_PASS'));
- assert.ok(html.includes('"playcanvas":"./vendor/'+alias+'"'));
+ const importMap=JSON.parse(html.match(/<script\s+type="importmap">([\s\S]*?)<\/script>/)[1]);
+ assert.equal(importMap.imports.playcanvas,'./vendor/'+alias);
  assert.ok(stage.includes('../vendor/'+alias)&&stage.includes('2e-r13-skin1'));
  assert.ok(game.includes('world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1'));
  assert.ok(read('src/cas-create-ui.js').includes('&rev=13'));
