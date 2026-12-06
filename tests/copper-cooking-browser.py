@@ -535,6 +535,16 @@ INSTALL=r'''async ({who,fixtureId,profile})=>{
    inward:upperInward,forward:upperForward,angle:Math.atan2(upperInward,upperForward)*180/Math.PI,upperLength:upperDelta.length(),
    lateral:xyz(lateral),bodyForward:xyz(bodyForward)};
   const mid=arms[0].shoulder.clone().add(arms[1].shoulder).mulScalar(.5),side=p=>p.clone().sub(mid).dot(lateral);
+  // Read actual resulting bone frames, separately from planner/source receipts.
+  // Quaternions reveal axial arm changes that a joint-position-only read misses.
+  const torsoPivot=skeleton.findByName(family==='cas'?'spine05':'mixamorig:Spine');
+  if(!torsoPivot)throw Error('Missing actual torso pivot for cooking arm frame');
+  const quat=q=>[q.x,q.y,q.z,q.w];
+  const armFrames={scope:'actual upper/forearm/wrist bone frames and torso pivot',
+   fixtureWorldMatrix:Array.from(fixture.getWorldTransform().data),torsoPivotLocal:xyz(local(torsoPivot.getPosition())),
+   bones:['arm','fore','hand'].map(part=>{const b=bone('R',part);return {part,name:b.name,
+    worldPosition:xyz(b.getPosition()),localPosition:xyz(b.getLocalPosition()),worldScale:xyz(b.getWorldTransform().getScale()),
+    worldRotation:quat(b.getRotation()),localRotation:quat(b.getLocalRotation())};})};
   const digits=['Thumb','Index','Middle','Ring','Pinky'].map((name,i)=>Array.from({length:family==='legacy'?4:3},(_,j)=>skeleton.findByName(family==='legacy'?'mixamorig:RightHand'+name+(j+1):'finger'+(i+1)+'-'+(j+1)+'.R')).filter(Boolean));
   if(digits.some(d=>d.length<3))throw Error('Missing real finger chain');
   const fingerPoints=digits.map(d=>d.map(b=>b.getPosition().clone()));
@@ -560,9 +570,9 @@ INSTALL=r'''async ({who,fixtureId,profile})=>{
    contact:{stoveGap,potGap,intersections,bowlInside:bowl.filter(inside).length,bowlCount:bowl.length,centerInside:inside(bowlCenter),dipped:dipped.length,bowlCenter:xyz(bowlCenter),scale:xyz(mi.node.getWorldTransform().getScale())},
    grip:{bends,fingerDistances,palmAlignment,wristAngle,handle:xyz(handle),fingers:fingerPoints.map(d=>d.map(xyz)),intersections:fingerIntersections,jointCounts:digits.map(d=>d.length),distalTipObserved:family==='legacy'},
    arms:arms.map(a=>({side:a.side,shoulder:xyz(local(a.shoulder)),elbow:xyz(local(a.elbow)),wrist:xyz(local(a.wrist)),elbowSide:side(a.elbow),wristSide:side(a.wrist)})),
-   upperArm,forearmGap:distSegments(arms[0].elbow,arms[0].wrist,arms[1].elbow,arms[1].wrist),
+   upperArm,armFrames,forearmGap:distSegments(arms[0].elbow,arms[0].wrist,arms[1].elbow,arms[1].wrist),
    nativeTerminalSkin,
-   freeze:[...jointPoints.flatMap(xyz),...xyz(handle),...xyz(bowlCenter),...(nativeTerminalSkin?.digits.flatMap(cap=>cap.world.flat())||[]),...(nativeTerminalSkin?.palm.world.flat()||[]),...(nativeTerminalSkin?.ring.world.flat()||[]),...(nativeTerminalSkin?.fingerSurfaces.flatMap(surface=>surface.world.flat())||[])],diagnostic:window.__CopperCookLive?.()??null};
+   freeze:[...jointPoints.flatMap(xyz),...armFrames.bones.flatMap(b=>[...b.worldRotation,...b.localRotation]),...xyz(handle),...xyz(bowlCenter),...(nativeTerminalSkin?.digits.flatMap(cap=>cap.world.flat())||[]),...(nativeTerminalSkin?.palm.world.flat()||[]),...(nativeTerminalSkin?.ring.world.flat()||[]),...(nativeTerminalSkin?.fingerSurfaces.flatMap(surface=>surface.world.flat())||[])],diagnostic:window.__CopperCookLive?.()??null};
  };
 }'''
 
@@ -605,13 +615,27 @@ ARM_VIEW=r'''async ({fixtureId,yaw})=>{
  const right=s.arms.find(a=>a.side==='R'),left=s.arms.find(a=>a.side==='L');
  if(!right||!left)throw Error('Missing actual arm joints for medium view');
  const points=[['rightShoulder',world(right.shoulder)],['leftShoulder',world(left.shoulder)],['rightElbow',world(right.elbow)],['rightWrist',world(right.wrist)]];
- if(points.some(([,p])=>!xyz(p).every(Number.isFinite)))throw Error('Nonfinite actual arm-view target joints');
+ const handPoints=s.grip.fingers.flatMap((digit,i)=>digit.map((p,j)=>['finger'+i+'-'+j,new pc.Vec3(...p)]));
+ if([...points,...handPoints].some(([,p])=>!xyz(p).every(Number.isFinite)))throw Error('Nonfinite actual arm-view target joints');
  // Actual world shoulders and working wrist define the upper-body composition.
  // Fixture +Z faces the actor; negative local yaw moves to the working right side.
  const target=points[0][1].clone().add(points[1][1]).add(points[3][1]).mulScalar(1/3);
- const distance=1.9,pitch=12,y=yaw*Math.PI/180,p=pitch*Math.PI/180;
+ let distance=1.9;const pitch=12,y=yaw*Math.PI/180,p=pitch*Math.PI/180;
  const direction=new pc.Vec3(Math.sin(y)*Math.cos(p),Math.sin(p),Math.cos(y)*Math.cos(p));
- const offset=fixture.getWorldTransform().transformVector(direction).normalize().mulScalar(distance);
+ const viewing=fixture.getWorldTransform().transformVector(direction).normalize();
+ // Analytic camera-only fit includes actual fingers as well as shoulder/elbow.
+ // Front retains the former composition when 1.9m fits. No actor-specific camera.
+ const canvasRect=app.graphicsDevice.canvas.getBoundingClientRect(),aspect=camera.camera.aspectRatio;
+ const half=Math.tan(camera.camera.fov*Math.PI/360),tanX=camera.camera.horizontalFov?half:half*aspect,tanY=camera.camera.horizontalFov?half/aspect:half;
+ const margin=24,usableX=1-2*margin/canvasRect.width,usableY=1-2*margin/canvasRect.height;
+ if(![tanX,tanY,usableX,usableY].every(v=>Number.isFinite(v)&&v>0))throw Error('Invalid actual arm-view projection');
+ const viewRight=new pc.Vec3().cross(new pc.Vec3(0,1,0),viewing).normalize(),viewUp=new pc.Vec3().cross(viewing,viewRight).normalize();
+ const required=[...points,...handPoints].map(([,point])=>{const delta=point.clone().sub(target),near=delta.dot(viewing);
+  return Math.max(near+Math.abs(delta.dot(viewRight))/(tanX*usableX),near+Math.abs(delta.dot(viewUp))/(tanY*usableY));});
+ const requiredDistance=Math.max(...required)+.02;distance=Math.max(1.9,Math.ceil(requiredDistance/.05)*.05);
+ if(distance>3.2)throw Error('Complete cooking arm exceeds bounded evidence camera');
+ const composition={method:'actual shoulder/elbow/wrist/finger perspective fit',minimumDistance:1.9,maximumDistance:3.2,marginPixels:margin,requiredDistance,sourcePointCount:points.length+handPoints.length};
+ const offset=viewing.clone().mulScalar(distance);
  const snapshot=v=>({ready:v.ready,paused:v.paused,minutes:v.minutes,
   position:JSON.parse(JSON.stringify(v.position)),action:JSON.parse(JSON.stringify(v.action)),freezeLength:v.freeze.length});
  const before=snapshot(s),frozen=s.freeze.slice();
@@ -635,13 +659,14 @@ ARM_VIEW=r'''async ({fixtureId,yaw})=>{
  });
  const renderProof={requestedFrames:2,observedPostrenders,frameBefore,frameAfter:app.frame,autoRender:app.autoRender};
  const actual=camera.getPosition().clone(),rect=app.graphicsDevice.canvas.getBoundingClientRect();
- const projected=points.map(([name,point])=>{
+ const project=([name,point])=>{
   const q=camera.camera.worldToScreen(point),depth=point.clone().sub(actual).dot(camera.forward);
   return {name,world:xyz(point),screenCss:[q.x+rect.left,q.y+rect.top],depth,
    withinCanvas:depth>0&&q.x>=12&&q.y>=12&&q.x<=rect.width-12&&q.y<=rect.height-12};
- });
+ };
+ const projected=points.map(project),handJoints=handPoints.map(project);
  return {cameraOnly:true,renderProof,readPurpose:'paused upper-arm visual evidence; excluded from qualified pose counts',
-  localYaw:yaw,pitch,distance,target:xyz(target),camera:xyz(actual),actualDistance:actual.distance(target),joints:projected,
+  localYaw:yaw,pitch,distance,target:xyz(target),camera:xyz(actual),actualDistance:actual.distance(target),joints:projected,handJoints,composition,
   projection:{fov:camera.camera.fov,horizontalFov:camera.camera.horizontalFov,aspectRatio:camera.camera.aspectRatio,mode:camera.camera.projection,
    viewport:{width:innerWidth,height:innerHeight,devicePixelRatio},canvas:{x:rect.left,y:rect.top,width:rect.width,height:rect.height},
    drawingBuffer:{width:app.graphicsDevice.width,height:app.graphicsDevice.height}}};
@@ -655,7 +680,10 @@ def qualify_arm_view(receipt,label):
  assert before.get('freezeLength',0)>0 and before['freezeLength']==after.get('freezeLength') and receipt.get('freezeFinite') is True and isinstance(receipt.get('maxFreezeDelta'),(int,float)) and math.isfinite(receipt['maxFreezeDelta']) and receipt['maxFreezeDelta']<.002,(label,'arm view changed actual frozen pose/props',receipt)
  assert len(joints)==4 and {j.get('name') for j in joints}=={'rightShoulder','leftShoulder','rightElbow','rightWrist'} and all(finite_xyz(j.get('world')) for j in joints),(label,'arm view missing actual shoulder/elbow/wrist',receipt)
  assert all(len(j.get('screenCss',[]))==2 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in j['screenCss']) and j.get('withinCanvas') is True for j in joints),(label,'arm view crops required upper-body joints',receipt)
- assert receipt.get('localYaw') in (0,-70) and receipt.get('pitch')==12 and receipt.get('distance')==1.9 and abs(receipt.get('actualDistance',0)-1.9)<.002,(label,'medium arm camera pose changed',receipt)
+ assert receipt.get('localYaw') in (0,-70) and receipt.get('pitch')==12 and 1.9<=receipt.get('distance',0)<=3.2 and abs(receipt.get('actualDistance',0)-receipt['distance'])<.002,(label,'medium arm camera pose changed',receipt)
+ hand=receipt.get('handJoints') or [];composition=receipt.get('composition') or {}
+ assert len(hand) in (15,20) and len({j.get('name') for j in hand})==len(hand) and all(finite_xyz(j.get('world')) and len(j.get('screenCss',[]))==2 and all(type(v) in (int,float) and math.isfinite(v) for v in j['screenCss']) and j.get('withinCanvas') is True for j in hand),(label,'arm view crops actual finger joints',receipt)
+ assert composition.get('method')=='actual shoulder/elbow/wrist/finger perspective fit' and composition.get('minimumDistance')==1.9 and composition.get('maximumDistance')==3.2 and composition.get('marginPixels')==24 and composition.get('sourcePointCount')==len(joints)+len(hand) and type(composition.get('requiredDistance')) in (int,float) and math.isfinite(composition['requiredDistance']) and receipt['distance']>=composition['requiredDistance']-1e-6,(label,'invalid whole-arm camera fit receipt',receipt)
 
 def actual_thumb_bend(s):
  points=s['grip']['fingers'][0][:3]
@@ -830,8 +858,8 @@ def completion_summary_state(s):
  cap=lambda c:{k:c[k] for k in ('digit','vertexCount','toolSeparation','thirdToolSeparation','paletteCentroidDelta')}
  surface=lambda f:{k:f[k] for k in ('faceCount','vertexCount','intersections','overlap','paletteCentroidDelta')}
  return {'family':s['family'],'sku':s['sku'],'action':s['action'],'nativeAnim':s['nativeAnim'],
-  'forearmGap':s['forearmGap'],'arms':s['arms'],'upperArm':s['upperArm'],'grip':s['grip'],'pot':{'support':s['pot']['support']},
-  'diagnostic':{'planned':{'stance':s['diagnostic']['planned']['stance'],'palmCalibration':s['diagnostic']['planned']['palmCalibration']}},
+  'forearmGap':s['forearmGap'],'arms':s['arms'],'upperArm':s['upperArm'],'armFrames':s['armFrames'],'grip':s['grip'],'pot':{'support':s['pot']['support']},
+  'diagnostic':{'planned':{'stance':s['diagnostic']['planned']['stance'],'palmCalibration':s['diagnostic']['planned']['palmCalibration'],'armSource':s['diagnostic']['planned']['armSource']}},
   'nativeTerminalSkin':{'shaft':{'halfWidth':skin['shaft']['halfWidth']},'digits':[cap(c) for c in skin['digits']],
    'palm':surface(skin['palm']),'ring':cap(skin['ring']),
    'ringContact':{k:skin['ringContact'][k] for k in ('minimumSurfaceGap','patchTriangleCount','sourceFaceCount')},
@@ -908,6 +936,107 @@ def upper_arm_report(states):
   'minForward':min(v['forward'] for v in values),'maxInward':max(v['inward'] for v in values),'maxAngle':max(v['angle'] for v in values),
   'targetMaximumAngle':40,'actualAngleTolerance':.01,'forwardNumericalTolerance':1e-6,'artAcceptanceClaimed':False}
 
+def arm_vec_sub(a,b):
+ return [x-y for x,y in zip(a,b)]
+
+def arm_vec_dot(a,b):
+ return sum(x*y for x,y in zip(a,b))
+
+def arm_vec_cross(a,b):
+ return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+
+def arm_vec_unit(a):
+ length=math.hypot(*a)
+ if not math.isfinite(length) or length<1e-10:raise ValueError('degenerate arm-frame vector')
+ return [x/length for x in a]
+
+def arm_quat_product(a,b):
+ ax,ay,az,aw=a;bx,by,bz,bw=b
+ return [aw*bx+ax*bw+ay*bz-az*by,aw*by+ay*bw+az*bx-ax*bz,aw*bz+az*bw+ax*by-ay*bx,aw*bw-ax*bx-ay*by-az*bz]
+
+def arm_quat_rotate(q,p):
+ # Quaternion-vector product; no dependency on the runtime's rotation helper.
+ q=arm_vec_unit(q);t=[2*x for x in arm_vec_cross(q[:3],p)]
+ return [p[i]+q[3]*t[i]+arm_vec_cross(q[:3],t)[i] for i in range(3)]
+
+def arm_angle(a,b):
+ return math.degrees(math.acos(max(-1,min(1,arm_vec_dot(arm_vec_unit(a),arm_vec_unit(b))))))
+
+def arm_frame_measure(s):
+ frames=s['armFrames'];source=s['diagnostic']['planned']['armSource'];bones=frames['bones']
+ right,left=s['arms'];upper=arm_vec_sub(right['elbow'],right['shoulder']);lower=arm_vec_sub(right['wrist'],right['elbow'])
+ lateral=arm_vec_unit(arm_vec_sub(right['shoulder'],left['shoulder']))
+ middle=[(a+b)/2 for a,b in zip(right['shoulder'],left['shoulder'])]
+ spine=frames['torsoPivotLocal'];raw_up=arm_vec_sub(middle,spine)
+ up=arm_vec_unit([raw_up[i]-lateral[i]*arm_vec_dot(raw_up,lateral) for i in range(3)])
+ forward=arm_vec_unit(arm_vec_cross(up,lateral))
+ source_upper=arm_vec_sub(source['elbow'],source['shoulder']);source_lower=arm_vec_sub(source['wrist'],source['elbow'])
+ source_normal_raw=arm_vec_cross(source_upper,source_lower)
+ source_sin=math.hypot(*source_normal_raw)/(math.hypot(*source_upper)*math.hypot(*source_lower))
+ source_normal=arm_vec_unit(source_normal_raw)
+ actual_upper=arm_vec_sub(bones[1]['worldPosition'],bones[0]['worldPosition'])
+ actual_lower=arm_vec_sub(bones[2]['worldPosition'],bones[1]['worldPosition'])
+ actual_normal=arm_vec_unit(arm_vec_cross(actual_upper,actual_lower))
+ before=source['upperWorldRotation'];inverse=[-before[0],-before[1],-before[2],before[3]]
+ world_delta=arm_quat_product(bones[0]['worldRotation'],inverse)
+ transported=arm_quat_rotate(world_delta,source_normal)
+ source_unit_upper=arm_vec_unit(source_upper);actual_unit_upper=arm_vec_unit(actual_upper)
+ # Replaying the previous minimal swing supplies a causally specific control.
+ # This is not a claim that old actual frames were captured in A3.
+ cross=arm_vec_cross(source_unit_upper,actual_unit_upper);dot=arm_vec_dot(source_unit_upper,actual_unit_upper)
+ old_quat=[*cross,1+dot]
+ old_error=None if math.hypot(*old_quat)<1e-10 else arm_angle(arm_quat_rotate(old_quat,source_normal),actual_normal)
+ out=arm_vec_dot(upper,lateral);vertical=arm_vec_dot(upper,up);ahead=arm_vec_dot(upper,forward)
+ return {'scope':'source-referenced elbow hinge and chosen cooking shoulder-side plane; not anatomy or skin clearance',
+  'sourceSinFlexion':source_sin,'sourceFlexionDegrees':arm_angle(source_upper,source_lower),
+  'actualFlexionDegrees':arm_angle(upper,lower),'hingeResidualDegrees':arm_angle(transported,actual_normal),
+  'previousSwingOnlyResidualDegrees':old_error,
+  'sourceUpperAxisResidualDegrees':arm_angle(arm_quat_rotate(world_delta,source_upper),actual_upper),
+  'sourceUpperLength':math.hypot(*source_upper),'actualUpperLength':math.hypot(*actual_upper),
+  'sourceLowerLength':math.hypot(*source_lower),'actualLowerLength':math.hypot(*actual_lower),
+  'torsoFrame':{'lateral':lateral,'up':up,'forward':forward,'pivotLocal':spine},
+  'upperTorsoOutward':out,'upperTorsoUp':vertical,'upperTorsoForward':ahead,
+  'upperCoronalDegrees':math.degrees(math.atan2(out,-vertical)),
+  'upperSagittalDegrees':math.degrees(math.atan2(ahead,-vertical)),
+  'actualBendNormalWorld':actual_normal,'transportedSourceBendNormalWorld':transported,
+  'artAcceptanceClaimed':False}
+
+def qualify_arm_frames(s,label):
+ frames=s.get('armFrames') or {};bones=frames.get('bones') or [];source=s.get('diagnostic',{}).get('planned',{}).get('armSource') or {}
+ assert frames.get('scope')=='actual upper/forearm/wrist bone frames and torso pivot' and len(bones)==3 and [b.get('part') for b in bones]==['arm','fore','hand'],(label,'missing actual arm bone frames',frames)
+ assert finite_xyz(frames.get('torsoPivotLocal')) and isinstance(frames.get('fixtureWorldMatrix'),list) and len(frames['fixtureWorldMatrix'])==16 and all(type(v) in (int,float) and math.isfinite(v) for v in frames['fixtureWorldMatrix']),(label,'invalid actual arm coordinate frame',frames)
+ for bone in bones:
+  assert all(finite_xyz(bone.get(k)) for k in ('worldPosition','localPosition','worldScale')) and isinstance(bone.get('name'),str) and bone['name'],(label,'invalid actual arm bone translation/scale',bone)
+  assert all(isinstance(bone.get(k),list) and len(bone[k])==4 and all(type(v) in (int,float) and math.isfinite(v) for v in bone[k]) and abs(math.hypot(*bone[k])-1)<.0001 for k in ('worldRotation','localRotation')),(label,'invalid actual arm bone quaternion',bone)
+ assert source.get('scope')=='pre-overlay actual joints and upper bone world frame' and all(finite_xyz(source.get(k)) for k in ('shoulder','elbow','wrist')) and isinstance(source.get('upperWorldRotation'),list) and len(source['upperWorldRotation'])==4 and all(type(v) in (int,float) and math.isfinite(v) for v in source['upperWorldRotation']) and abs(math.hypot(*source['upperWorldRotation'])-1)<.0001,(label,'missing source arm frame',source)
+ matrix=frames['fixtureWorldMatrix'];right=s['arms'][0]
+ transform=lambda p:[sum(matrix[i+4*j]*p[j] for j in range(3))+matrix[12+i] for i in range(3)]
+ assert all(math.dist(bone['worldPosition'],transform(right[key]))<.00002 for bone,key in zip(bones,('shoulder','elbow','wrist'))),(label,'actual arm frames differ from independently serialized joints',frames,right)
+ assert math.dist(source['shoulder'],bones[0]['worldPosition'])<.00002,(label,'shoulder moved after source arm capture',source,bones[0])
+ measured=arm_frame_measure(s)
+ assert measured['sourceSinFlexion']>1e-5 and source.get('hingeFallback') in (None,''),(label,'source elbow does not establish a stable hinge plane',measured,source)
+ assert measured['sourceUpperAxisResidualDegrees']<=.1 and abs(measured['sourceUpperLength']-measured['actualUpperLength'])<.00002 and abs(measured['sourceLowerLength']-measured['actualLowerLength'])<.00002,(label,'source-to-actual arm frame or segment length changed',measured)
+ assert measured['hingeResidualDegrees']<=.1,(label,'upper-arm frame rolls away from actual elbow bend plane',measured)
+ # Explicit cooking recipe: the working elbow is at/outside the vertical
+ # shoulder-side plane. This is not a universal human-motion constraint.
+ assert s['upperArm']['inward']<=.00001,(label,'working elbow remains medial to chosen cooking shoulder plane',s['upperArm'],measured)
+
+def arm_frame_report(states):
+ values=[arm_frame_measure(s) for s in states]
+ return {'scope':'source-referenced elbow hinge and chosen cooking shoulder-side plane; not anatomy or skin clearance',
+  'qualifiedReads':len(values),'maxHingeResidualDegrees':max(v['hingeResidualDegrees'] for v in values),
+  'maxSourceUpperAxisResidualDegrees':max(v['sourceUpperAxisResidualDegrees'] for v in values),
+  'minSourceSinFlexion':min(v['sourceSinFlexion'] for v in values),
+  'sourceFlexionRangeDegrees':[min(v['sourceFlexionDegrees'] for v in values),max(v['sourceFlexionDegrees'] for v in values)],
+  'actualFlexionRangeDegrees':[min(v['actualFlexionDegrees'] for v in values),max(v['actualFlexionDegrees'] for v in values)],
+  'maxPreviousSwingOnlyResidualDegrees':max((v['previousSwingOnlyResidualDegrees'] for v in values if v['previousSwingOnlyResidualDegrees'] is not None),default=None),
+  'upperTorsoOutwardRange':[min(v['upperTorsoOutward'] for v in values),max(v['upperTorsoOutward'] for v in values)],
+  'upperCoronalRangeDegrees':[min(v['upperCoronalDegrees'] for v in values),max(v['upperCoronalDegrees'] for v in values)],
+  'upperSagittalRangeDegrees':[min(v['upperSagittalDegrees'] for v in values),max(v['upperSagittalDegrees'] for v in values)],
+  'maximumShoulderInward':max(s['upperArm']['inward'] for s in states),'hingeResidualToleranceDegrees':.1,
+  'shoulderPlaneNumericalToleranceMetres':.00001,'artAcceptanceClaimed':False}
+
+
 def qualify(s,label):
  assert s.get('sku') in FIXTURE_PROFILES and s.get('visual',{}).get('sku')==s['sku'] and s.get('action',{}).get('targetInstanceId')==s.get('fixtureId'),(label,'cooking fixture profile/target mismatch',s)
  assert s['ready'] and s['action']['cookStage']=='cooking',(label,'not ready',s)
@@ -943,6 +1072,7 @@ def qualify(s,label):
  assert g['palmAlignment']>=.80,(label,'handle lies along rather than across palm',g)
  assert isinstance(g['wristAngle'],(int,float)) and math.isfinite(g['wristAngle']) and 0<=g['wristAngle']<=55,(label,'excess actual wrist angle',g['wristAngle'])
  qualify_upper_arm(s,label)
+ qualify_arm_frames(s,label)
  qualify_native_animation(s,label)
  qualify_native_stance(s,label)
  qualify_native_terminal(s,label)
@@ -1089,6 +1219,7 @@ async def main():
       'nativeFingerSkin':native_finger_surfaces_report(summaryStates),
       'modernSupport':modern_support_report(summaryStates),
       'upperArm':upper_arm_report(summaryStates),
+      'armFrames':arm_frame_report(summaryStates),
       'nativeStance':{'maxWorldShift':max(s['diagnostic']['planned']['stance']['worldShift'] for s in summaryStates),'restored':True} if cold['family']=='legacy' else None,
       'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in summaryStates),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
       'coldPause':True,'pause':True,'reload':True,'cancel':not natural,'naturalCompletion':natural,'exitStages':exitStages,'fullSkinnedMeshCollisionProof':False}

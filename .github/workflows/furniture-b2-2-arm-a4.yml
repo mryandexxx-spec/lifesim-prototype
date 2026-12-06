@@ -1,0 +1,86 @@
+name: B2.2 A4 natural cooking arm qualification
+on:
+  push:
+    branches:
+      - diagnostic/furniture-b2-2-arm-a4
+permissions:
+  contents: read
+jobs:
+  kitchen:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore pinned runtime and verify affected cooking code
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
+          python -u game/scripts/stage-furniture-a2.py
+          node --check game/src/a5-kitchen-motion.mjs
+          python -m py_compile game/tests/a5-world-browser.py game/tests/copper-cooking-browser.py
+          node --check game/tests/copper-cooking-seed.mjs
+          (cd game && node --test tests/a5-f3b-cooking.test.js tests/copper-cookware.test.js tests/cooking-arm-openness.test.js tests/native-cooking-base.test.js)
+          (cd game && node tests/a5-world-seed.mjs ../seed.json && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json && python -u scripts/cas-pages-layout.py --qa site)
+          mkdir -p game/site/qa
+          cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/
+      - name: Existing real native kitchen lane
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit kitchen
+      - name: Four copper and three modern actual cooking lifecycles and complete arm views
+        id: cooking
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py
+      - name: Record exact review scope
+        if: always()
+        env:
+          A4_RUNTIME_OUTCOME: ${{ steps.cooking.outcome }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          out=pathlib.Path('evidence'); out.mkdir(exist_ok=True)
+          data={'revision':os.environ['GITHUB_SHA'],'run':os.environ['GITHUB_RUN_ID'],'branch':os.environ['GITHUB_REF_NAME'],'purpose':'A4 cooking-arm owner review; unchanged owner-accepted A3 stove','ownerViews':'modern male/female/Mira and copper Alex, cold/held front and right-three-quarter','limits':['WebKit, not physical iPhone','selected rigs and phases, not all CAS morphs','technical success does not imply owner ART acceptance']}
+          expected=[f'{sku}-arm-{phase}-{view}-{actor}-{yaw}.png' for sku,actor,yaw in [('modern','resident_3',0),('modern','resident_4',90),('modern','mira',270),('copper','alex',180)] for phase in ('cold','held') for view in ('front','right-three-quarter')]
+          present=[name for name in expected if (out/name).is_file()]
+          data.update(runtimeStepOutcome=os.environ.get('A4_RUNTIME_OUTCOME'),expectedViewCount=len(expected),actualViewCount=len(present),captureComplete=len(present)==len(expected),ownerArtAccepted=False,missingViews=[name for name in expected if name not in present],files=[{'name':name,'bytes':(out/name).stat().st_size,'sha256':hashlib.sha256((out/name).read_bytes()).hexdigest()} for name in present])
+          (out/'A4-REVIEW.json').write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b2-2-arm-a4-owner-views
+          path: |
+            evidence/A4-REVIEW.json
+            evidence/modern-arm-*.png
+            evidence/copper-arm-*-alex-180.png
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b2-2-arm-a4-runtime
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn

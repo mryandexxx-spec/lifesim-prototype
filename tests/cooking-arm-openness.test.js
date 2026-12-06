@@ -2,190 +2,177 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as pc from 'playcanvas';
-
-// Captured real rig geometry from PR561 kitchen artifact. They are mathematical
-// fixtures, not a browser or skin/body collision substitute. Both CAS rigs and
-// both native rigs are represented; four original cardinal fixture rotations.
+import {solveTwoBoneTargets} from '../src/interaction-anchors.js';
+// Captured real rig lengths/hand geometry; the CAS shoulders are transformed
+// through the same existing owned spine pivot to the common25deg working lean.
+// This mathematical preflight does not certify rendered skin or artistic quality.
 const rigs=[
  {
   "name": "copper-pose-alex-180",
   "shoulder": [
-   11.475992202758789,
+   -0.17599201202392578,
    1.6378250122070312,
-   2.3372340202331543
+   -0.8372340202331556
   ],
   "otherShoulder": [
-   11.099133491516113,
+   0.20086669921875,
    1.6233315467834473,
-   2.337232828140259
+   -0.8372328281402601
   ],
   "upper": 0.24720035567956994,
   "lower": 0.2633648575293926,
   "coefficients": [
-   -0.5201679520827212,
-   -0.09335584847052072,
-   -0.02394175276351341
+   -0.5201680513339844,
+   -0.093355948370755,
+   -0.0239416709899617
   ],
   "bowlCenter": [
-   11.043961652630088,
+   0.256038538104774,
    1.13,
-   1.63538538609
-  ],
-  "localX": [
-   -1.0,
-   0.0,
-   0.0
-  ],
-  "localZ": [
-   0.0,
-   0.0,
-   -1.0
+   -0.13538538609
   ]
  },
  {
   "name": "copper-pose-mira-270",
   "shoulder": [
-   10.436142921447754,
+   -0.15069091320038064,
    1.582222580909729,
-   1.6506909132003784
+   -0.8638572692871094
   ],
   "otherShoulder": [
-   10.43620777130127,
+   0.1442385911941506,
    1.5770158767700195,
-   1.3557614088058472
+   -0.8637924194335938
   ],
   "upper": 0.2454451928881178,
   "lower": 0.25385983746161384,
   "coefficients": [
-   -0.5201679680176878,
-   -0.07546681675108989,
-   -0.028532127787932713
+   -0.5201675140444566,
+   -0.07546648261389123,
+   -0.028532100933493686
   ],
   "bowlCenter": [
-   11.164614804644863,
+   0.256038538104774,
    1.13,
-   1.243961461895226
-  ],
-  "localX": [
-   0.0,
-   0.0,
-   -1.0
-  ],
-  "localZ": [
-   1.0,
-   -0.0,
-   0.0
+   -0.13538538609
   ]
  },
  {
   "name": "copper-pose-resident_3-0",
   "shoulder": [
-   11.08725357055664,
-   1.5958123207092285,
-   0.5440797209739685
+   -0.21274662017822266,
+   1.5666815640283143,
+   -0.8780069218002527
   ],
   "otherShoulder": [
-   11.51274585723877,
-   1.5958095788955688,
-   0.5440771579742432
+   0.21274566650390625,
+   1.5666792569122199,
+   -0.8780098821591945
   ],
   "upper": 0.29651316218832785,
   "lower": 0.2725758799378289,
   "coefficients": [
-   -0.5201687628086703,
-   -0.083521510128342,
-   -0.020578895191595517
+   -0.5201684780952487,
+   -0.08352221522311479,
+   -0.02057877385960549
   ],
   "bowlCenter": [
-   11.556038728839638,
+   0.256038538104774,
    1.13,
-   1.36461461391
-  ],
-  "localX": [
-   1.0,
-   0.0,
-   0.0
-  ],
-  "localZ": [
-   0.0,
-   0.0,
-   1.0
+   -0.13538538609
   ]
  },
  {
   "name": "copper-pose-resident_4-90",
   "shoulder": [
-   12.219030380249023,
-   1.6287332773208618,
-   1.290117621421814
+   -0.20988237857818337,
+   1.5987402107522488,
+   -0.8388093100353625
   ],
   "otherShoulder": [
-   12.219021797180176,
-   1.6287479400634766,
-   1.709881067276001
+   0.20988106727600364,
+   1.598753350298832,
+   -0.8387985388976595
   ],
   "upper": 0.32838058933533804,
   "lower": 0.30268521914533536,
   "coefficients": [
-   -0.5201678902574952,
-   -0.09156114351272587,
-   -0.021945892652017563
+   -0.5201675311638304,
+   -0.0915643143366432,
+   -0.02194844663361219
   ],
   "bowlCenter": [
-   11.435385576824864,
+   0.256038538104774,
    1.13,
-   1.756038538104774
-  ],
-  "localX": [
-   0.0,
-   0.0,
-   1.0
-  ],
-  "localZ": [
-   -1.0,
-   0.0,
-   0.0
+   -0.13538538609
   ]
  }
 ];
 const source=readFileSync(new URL('../src/a5-kitchen-motion.mjs',import.meta.url),'utf8');
-const begin=source.indexOf(' function copperElbowPoseOriginal('),end=source.indexOf('\n function copperCookingPose(',begin);
-assert(begin>=0&&end>begin,'extract the actual shared cooking planner');
-const {copperElbowPoseOriginal,copperOpennessBlend,copperElbowPose}=new Function('pc',source.slice(begin,end)+'\nreturn {copperElbowPoseOriginal,copperOpennessBlend,copperElbowPose};')(pc);
+const begin=source.indexOf(' function copperArmWorkspace('),end=source.indexOf('\n function copperCookingPose(',begin);
+assert(begin>=0&&end>begin);
+const {copperArmWorkspace}=new Function('pc',source.slice(begin,end)+'\nreturn {copperArmWorkspace};')(pc);
 const V=a=>new pc.Vec3(...a);
-function frame(r,elapsed,multiplier){
- const shoulder=V(r.shoulder),other=V(r.otherShoulder),lateral=shoulder.clone().sub(other);lateral.y=0;
- const width=lateral.length();lateral.normalize();const phase=elapsed*2*Math.PI/3.2;
- const bowl=V(r.bowlCenter).add(V(r.localX).mulScalar(.018*Math.sin(phase))).add(V(r.localZ).mulScalar(.018*Math.cos(phase)));
- const aim=Math.max(width*multiplier,.47288*1.1*.8),across=bowl.clone().sub(shoulder).sub(lateral.clone().mulScalar(aim)).normalize();
- const down=new pc.Vec3(0,-1,0);down.sub(across.clone().mulScalar(down.dot(across))).normalize();
- const forward=new pc.Quat().setFromAxisAngle(across,-75).transformVector(down).normalize(),normal=new pc.Vec3().cross(forward,across).normalize();
- const [ca,cf,cn]=r.coefficients,wrist=bowl.clone().add(across.clone().mulScalar(ca)).add(forward.clone().mulScalar(cf)).add(normal.mulScalar(cn));
- return {shoulder,other,lateral,bowl,wrist,forward};
-}
-for(const r of rigs)test('cooking arm opens without a wrist failure or branch flip: '+r.name,()=>{
- let first=null,previous=null,oldViolations=0,maximumStep=0;
+for(const rig of rigs)test('whole cooking arm stays outside shoulder and remains continuous: '+rig.name,()=>{
+ let first=null,previous=null,maxElbowStep=0,maxWristStep=0,maxFrameStep=0;
  for(let i=0;i<=512;i++){
-  const elapsed=i*3.2/512,original=frame(r,elapsed,1.1);
-  const old=copperElbowPoseOriginal(original.shoulder,original.other,original.wrist,original.forward,r.upper,r.lower);
-  const openness=copperOpennessBlend(original.shoulder,original.other,old.elbow,r.upper);
-  const next=frame(r,elapsed,openness.aimMultiplier),result=copperElbowPose(next.shoulder,next.other,next.wrist,next.forward,r.upper,r.lower,old.elbow,openness.blend);
-  assert(result.reachable);assert.equal(result.opennessFailure,null);
-  assert(result.wristAngle<=53+1e-8,'retain margin below existing55deg acceptance');
-  assert(result.wristSide>.025);assert(result.elbowSide>.03);assert(result.reachMargin>=0);
-  assert(result.upperForward>=0&&result.openingAngle<=40+1e-8,'upper-arm openness');
-  assert(Math.abs(result.elbow.distance(next.shoulder)-r.upper)<1e-8);assert(Math.abs(result.elbow.distance(next.wrist)-r.lower)<1e-8);
-  const bodyForward=new pc.Vec3().cross(original.lateral.clone().mulScalar(-1),new pc.Vec3(0,1,0)),delta=old.elbow.clone().sub(original.shoulder);
-  if(Math.atan2(-delta.dot(original.lateral),delta.dot(bodyForward))*180/Math.PI>40+1e-6)oldViolations++;
-  if(previous)maximumStep=Math.max(maximumStep,result.elbow.distance(previous));
-  first??=result.elbow.clone();previous=result.elbow.clone();
+  const phase=i*2*Math.PI/512,bowl=V(rig.bowlCenter).add(new pc.Vec3(.018*Math.sin(phase),0,.018*Math.cos(phase)));
+  const shoulder=V(rig.shoulder),other=V(rig.otherShoulder);
+  const result=copperArmWorkspace(shoulder,other,bowl,rig.upper,rig.lower,rig.coefficients);
+  assert(result.reachable,result.opennessFailure);assert.equal(result.opennessFailure,null);
+  assert(result.upperInward<=0,'elbow must not fold medially across torso');
+  assert(result.upperForward>0&&result.elbow.y<shoulder.y,'forward/downward working elbow');
+  assert(result.wristAngle<=53+1e-8,'leave margin under existing55deg gate');
+  assert(result.reachMargin>=0&&result.wristSide>.025);
+  assert(Math.abs(result.elbow.distance(shoulder)-rig.upper)<1e-8);
+  assert(Math.abs(result.elbow.distance(result.wrist)-rig.lower)<1e-8);
+  const rigid=bowl.clone().add(result.across.clone().mulScalar(rig.coefficients[0]))
+   .add(result.forward.clone().mulScalar(rig.coefficients[1])).add(result.normal.clone().mulScalar(rig.coefficients[2]));
+  assert(rigid.distance(result.wrist)<1e-8,'accepted relative hand/tool offset is rigid');
+  assert(Math.abs(new pc.Vec3().cross(result.forward,result.across).dot(result.normal)-1)<1e-8,'never mirror the grip frame');
+  if(previous){
+   maxElbowStep=Math.max(maxElbowStep,result.elbow.distance(previous.elbow));
+   maxWristStep=Math.max(maxWristStep,result.wrist.distance(previous.wrist));
+   maxFrameStep=Math.max(maxFrameStep,result.across.distance(previous.across),result.forward.distance(previous.forward));
+  }
+  first??=result;previous=result;
+  // Cardinal furniture rotations must preserve the same measured workspace.
+  if(i%128===0)for(const yaw of [90,180,270]){
+   const q=new pc.Quat().setFromEulerAngles(0,yaw,0),rotate=v=>q.transformVector(v);
+   const turned=copperArmWorkspace(rotate(shoulder),rotate(other),rotate(bowl),rig.upper,rig.lower,rig.coefficients);
+   assert(turned.reachable);assert(turned.elbow.distance(rotate(result.elbow))<1e-8);assert(turned.wrist.distance(rotate(result.wrist))<1e-8);
+  }
  }
- assert(oldViolations>0,'negative control: the rejected prior pose fails this criterion');
- assert(maximumStep<.01,'bounded neighboring phases must not select opposite elbow arcs');
- assert(first.distance(previous)<1e-9,'the loop is periodic and stateless');
+ assert(maxElbowStep<.005&&maxWristStep<.005&&maxFrameStep<.02,'no branch flip across the stirring orbit');
+ assert(first.elbow.distance(previous.elbow)<1e-9&&first.wrist.distance(previous.wrist)<1e-9,'stateless periodic motion');
 });
-test('impossible cooking arm remains explicitly unqualified',()=>{
- const r=rigs[0],f=frame(r,0,1.1),old=copperElbowPoseOriginal(f.shoulder,f.other,f.wrist,f.forward,r.upper,r.lower);
- const result=copperElbowPose(f.shoulder,f.other,f.wrist,f.forward,.01,.01,old.elbow,.5);
+test('impossible whole-arm workspace is explicitly unqualified',()=>{
+ const r=rigs[0],result=copperArmWorkspace(V(r.shoulder),V(r.otherShoulder),V(r.bowlCenter),.01,.01,r.coefficients);
  assert.equal(result.reachable,false);assert.equal(typeof result.opennessFailure,'string');
+});
+test('cooking upper arm transports the source elbow hinge plane without arbitrary roll',()=>{
+ const root=new pc.Entity(),upper=new pc.Entity(),fore=new pc.Entity(),hand=new pc.Entity();root.addChild(upper);upper.addChild(fore);fore.addChild(hand);
+ upper.setEulerAngles(20,35,-10);fore.setLocalPosition(0,-.3,0);hand.setLocalPosition(0,-.24,.14);
+ const names=new Map([['upperarm01.R',upper],['lowerarm01.R',fore],['wrist.R',hand]]);
+ const s=upper.getPosition().clone(),e=fore.getPosition().clone(),w=hand.getPosition().clone(),sourceQ=upper.getRotation().clone();
+ const sourceNormal=new pc.Vec3().cross(e.clone().sub(s),w.clone().sub(e)).normalize();
+ const a={wrapper:root};
+ const start=source.indexOf(' function turn('),finish=source.indexOf('\n // Cooking is',start);
+ assert(start>=0&&finish>start);
+ const api=new Function('pc','solveTwoBoneTargets','names','a',`
+  const from=new pc.Vec3(),to=new pc.Vec3(),swing=new pc.Quat(),rotation=new pc.Quat();
+  const valid=p=>p&&[p.x,p.y,p.z].every(Number.isFinite),vec=v=>({x:v.x,y:v.y,z:v.z});
+  let cookPose={};
+  ${source.slice(start,finish)}
+  return {reach,pose:()=>cookPose};
+ `)(pc,solveTwoBoneTargets,names,a);
+ const error=api.reach('R',{x:.15,y:-.25,z:.35},new pc.Vec3(.15,-.15,.2));assert(error<1e-6);
+ const afterE=fore.getPosition().clone(),afterW=hand.getPosition().clone();
+ const actualNormal=new pc.Vec3().cross(afterE.clone().sub(s),afterW.clone().sub(afterE)).normalize();
+ const delta=new pc.Quat().mul2(upper.getRotation(),sourceQ.clone().invert());
+ assert(delta.transformVector(sourceNormal).distance(actualNormal)<1e-5,'source hinge normal must follow the actual upper rotation');
+ assert.equal(api.pose().armSource.hingeFallback,null);
+ const oldSwing=new pc.Quat().setFromDirections(e.clone().sub(s).normalize(),afterE.clone().sub(s).normalize());
+ assert(oldSwing.transformVector(sourceNormal).distance(actualNormal)>.1,'negative control: shortest swing alone loses hinge alignment');
+ root.destroy();
 });
