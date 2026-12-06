@@ -5,6 +5,8 @@ import copy,hashlib,json,math,pathlib,struct
 P=pathlib.Path
 sha=lambda b:hashlib.sha256(b).hexdigest()
 SOURCE={
+ 'male_casualsuit02':('886282b3d53bdad5eb781e6ca59148f5a37c6fbf41977b44bed06120fb52fdcf',(2408,1712)),
+ 'male_elegantsuit01':('a5f4840fd8cc2e251826a3f28a3bb0c316eac0e9a010cf14877512c88250f18f',(12330,2626)),
  'female_casualsuit02':('c1d8af4ae7b06a0ce0e8cb338733aa955d9f0fd118f48ba9eedc15aa0213cfb8',(2524,2964)),
  'female_sportsuit01':('eff0b093a1e5fae594320234fd6db5aeb292c3ec88747d60a0bb4d08824f0271',(1724,1712))
 }
@@ -19,7 +21,7 @@ def pack(j,b):
  t=json.dumps(j,separators=(',',':'),ensure_ascii=False).encode();t+=b' '*((-len(t))%4);b+=b'\0'*((-len(b))%4)
  return struct.pack('<5I',0x46546c67,2,28+len(t)+len(b),len(t),0x4e4f534a)+t+struct.pack('<2I',len(b),0x004e4942)+b
 def dense(g,i):
- j,b=g;a=j['accessors'][i];v=j['bufferViews'][a['bufferView']];code={5121:'B',5123:'H',5125:'I',5126:'f'}[a['componentType']];n={'SCALAR':1,'VEC3':3}[a['type']]
+ j,b=g;a=j['accessors'][i];v=j['bufferViews'][a['bufferView']];code={5121:'B',5123:'H',5125:'I',5126:'f'}[a['componentType']];n={'SCALAR':1,'VEC3':3,'MAT4':16}[a['type']]
  need(not a.get('sparse') and not a.get('normalized') and not v.get('byteStride') and v.get('buffer',0)==0,'dense')
  off=v.get('byteOffset',0)+a.get('byteOffset',0)
  return struct.unpack_from('<'+code*(a['count']*n),b,off)
@@ -93,17 +95,30 @@ def merged(a,b,au,bl,name):
  need(all(j['materials'][p['material']].get('alphaMode','OPAQUE')=='OPAQUE' for p in m['primitives']),'opaque')
  raw=pack(j,bytes(data));out=parse(raw);need(dense(out,m['primitives'][0]['indices'])==tuple(au) and dense(out,m['primitives'][1]['indices'])==tuple(bl),'exact triangle subset')
  return raw
-def build(stage):
+def exact_male_bind(a,b):
+ # Both pinned sources use the same neutral male rig; refuse a new bind.
+ aj,bj=a[0],b[0];askin,bskin=aj['skins'][0],bj['skins'][0]
+ need(dense(a,askin['inverseBindMatrices'])==dense(b,bskin['inverseBindMatrices']),'male exact inverse bind matrices')
+ keys=('matrix','translation','rotation','scale')
+ transforms=lambda j,ids:[{k:j['nodes'][i][k] for k in keys if k in j['nodes'][i]} for i in ids]
+ need(transforms(aj,askin['joints'])==transforms(bj,bskin['joints']),'male exact joint transforms')
+ meshes=lambda j:[i for i,n in enumerate(j['nodes']) if n.get('mesh')==0]
+ am,bm=meshes(aj),meshes(bj);need(len(am)==len(bm)==1,'one garment node')
+ need(transforms(aj,am)==transforms(bj,bm),'male exact garment transform')
+ print('CAS_WARDROBE_BIND_EXACT',104,flush=True)
+def build_sex(stage,sex):
  i2=stage/'i2';sources={};bounds={};parts={};masks={}
  for name,(expected,counts) in SOURCE.items():
+  if not name.startswith(sex+'_'):continue
   raw=(i2/(name+'-opaque.glb')).read_bytes();need(sha(raw)==expected,'source hash '+name)
   g=parse(raw);rows,idx=groups(g);u=rows[0];l=[t for row in rows[1:] for t in row]
   need((len(u),len(l))==counts and len(u)+len(l)==len(idx)//3,'exact source partition')
   parts[name]=[tuple(idx[3*t+k] for t in sorted(part) for k in range(3)) for part in [u,l]]
   bounds[name]=[y_bounds(g,part,idx) for part in [u,l]];sources[name]=g;masks[name]=json.loads((i2/(name+'-coverage.json')).read_text())
- body=parse((i2/'female-d1.glb').read_bytes());lattice=parse((i2/'female-c.glb').read_bytes());bp=body[0]['meshes'][0]['primitives'];lm=lattice[0]['meshes'][0];grids=['grid_111']+[n for n in lm['extras']['targetNames'] if n.startswith('grid_')];need(len(grids)==27,'body grid')
+ body=parse((i2/(sex+'-d1.glb')).read_bytes());lattice=parse((i2/(sex+'-c.glb')).read_bytes());bp=body[0]['meshes'][0]['primitives'];lm=lattice[0]['meshes'][0];grids=['grid_111']+[n for n in lm['extras']['targetNames'] if n.startswith('grid_')];need(len(grids)==27,'body grid')
  result={}
- for upper,lower,name in [('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')]:
+ for upper,lower,name in ([('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')] if sex=='female' else [('male_elegantsuit01','male_casualsuit02','male_mix_elegant_casual')]):
+  if sex=='male':exact_male_bind(sources[upper],sources[lower])
   kept=[];counts=[]
   for pi,p in enumerate(bp):
    idx=dense(body,p['indices']);full=[tuple(idx[k:k+3]) for k in range(0,len(idx),3)];need(len(set(full))==len(full),'unique body triangle IDs')
@@ -129,3 +144,9 @@ def build(stage):
    path='i2/'+name+suffix;(stage/path).write_bytes(data);result[path]={'bytes':len(data),'sha256':sha(data)}
   print('CAS_WARDROBE_MIX',name,json.dumps(counts,separators=(',',':')),len(raw),flush=True)
  return result
+
+
+def build(stage):
+ female=build_sex(stage,'female')
+ need(female=={'i2/female_mix_sport_casual-opaque.glb':{'bytes':5872020,'sha256':'3288897a3be15d5b5757816ff00ef0180eff6ada3350e7df9fab9c738928e979'},'i2/female_mix_sport_casual-coverage.json':{'bytes':407537,'sha256':'de03c60e04760976ed669eb082481c395de54deabc953e356de279728811b2c7'}},'published female byte parity')
+ return {**female,**build_sex(stage,'male')}

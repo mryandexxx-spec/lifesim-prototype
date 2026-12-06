@@ -275,6 +275,9 @@ jobs:
           sleep 2
           node tests/cas-studio-engine-cache-browser.mjs webkit
           node tests/cas-studio-production-browser.mjs webkit
+          if [[ "$GITHUB_HEAD_REF" == 'feature/cas-wardrobe-02-elegant' ]]; then
+            node tests/cas-studio-production-browser.mjs webkit --male-wardrobe
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1883,7 +1886,7 @@ jobs:
           if test -f tests/cas-studio-host-browser.mjs; then
             if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
               required=true
-            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js scripts/stage-cas-runtime.py scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/cas-wardrobe-derive.py scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
               required=true
             elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true

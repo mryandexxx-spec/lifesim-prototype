@@ -8,9 +8,9 @@ const seed=JSON.parse(readFileSync('studio-cold-seed.json','utf8')),engine=proce
 const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
 const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=JSON.stringify({...JSON.parse(seed.raw),paused:true});
 const dir='artifacts/cas-studio-host';mkdirSync(dir,{recursive:true});
-const results=[];
+const results=[],maleWardrobe=process.argv.includes('--male-wardrobe'),modes=maleWardrobe?['activation']:['activation','legacy-quota'];
 try{
- for(const mode of ['activation','legacy-quota']){
+ for(const mode of modes){
   const ctx=await browser.newContext({viewport:mode==='activation'?{width:390,height:844}:{width:320,height:568},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
   const errors=[],http=[],engineRequests=[],page=await ctx.newPage();
   const engineURL='./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';
@@ -95,7 +95,7 @@ try{
    assert.ok(result.rows[0].bottom<=result.rows[1].top||result.rows[1].bottom<=result.rows[0].top,JSON.stringify(result));
    return result;
   };
-  const shot=label=>page.screenshot({path:dir+'/'+engine+'-production-'+mode+'-'+label+'.png'});
+  const shot=label=>page.screenshot({path:dir+'/'+engine+'-production-'+mode+(maleWardrobe?'-male-wardrobe':'')+'-'+label+'.png'});
   try{
    await page.goto(url,{waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
    if(mode==='activation'){
@@ -107,7 +107,7 @@ try{
    const sourceBefore=(await bytes())[0],prior=before.characterLibrary?.profilesById??{};
    await tap('cas-new');await ready();await noDiagnostics();
    const portrait=await layout();await page.locator('#studio-first-name').fill('Обычная студия');
-   if(mode==='legacy-quota'){await page.locator('#studio-sex').selectOption('male');await ready();}
+   if(mode==='legacy-quota'||maleWardrobe){await page.locator('#studio-sex').selectOption('male');await ready();}
    await tap('studio-creator-next');assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-category-face');
    await page.setViewportSize({width:844,height:390});await page.waitForTimeout(600);const landscape=await layout();await shot('landscape');
    await page.setViewportSize(mode==='activation'?{width:390,height:844}:{width:320,height:568});await page.waitForTimeout(600);await layout();
@@ -120,16 +120,16 @@ try{
    }
    await shot('custom-face');
    await tap('studio-creator-next');assert.equal(await page.locator('#studio-chapter-4').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[id^="studio-tile-outfit-"]').count(),2);assert.equal(await page.locator('#studio-native-stage button').count(),0);
-   const shoes=mode==='activation'?['ballet','mary_jane']:['sneakers','sneakers'];
+   const shoes=mode==='activation'&&!maleWardrobe?['ballet','mary_jane']:['sneakers','sneakers'];
    for(const shoe of [...shoes,'none',shoes[1]]){await page.locator('#studio-field-footwear').selectOption(shoe);await ready();assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoe);}
-   const outfits=mode==='activation'?['female_casualsuit02','female_sportsuit01']:['male_worksuit01','male_casualsuit02'];
+   const outfits=mode==='activation'&&!maleWardrobe?['female_casualsuit02','female_sportsuit01']:['male_worksuit01','male_casualsuit02'];
    for(const outfit of outfits){await tap('studio-tile-outfit-'+outfit);await ready();assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoes[1]);}
    await shot('independent-footwear');
-   if(mode==='activation'){
+   if(mode==='activation'&&!maleWardrobe){
     for(const [field,value,label] of [['lower','female_casualsuit02','sport-casual'],['upper','female_casualsuit02','same-casual'],['upper','female_sportsuit01','sport-casual-again'],['lower','female_sportsuit01','same-sport'],['lower','female_casualsuit02','final-mixed']]){
      await page.locator('#studio-field-'+field).selectOption(value);await ready();assert.equal(await page.locator('#studio-field-'+field).inputValue(),value);assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoes[1]);await shot(label);
     }
-   }else{await page.locator('#studio-field-upper').selectOption('male_casualsuit02');await ready();assert.equal(await page.locator('#studio-field-lower').inputValue(),'male_casualsuit02');}
+   }else{await page.locator('#studio-field-upper').selectOption(maleWardrobe?'male_elegantsuit01':'male_casualsuit02');await ready();assert.equal(await page.locator('#studio-field-lower').inputValue(),'male_casualsuit02');if(maleWardrobe){assert.equal(await page.locator('#studio-field-upper').inputValue(),'male_elegantsuit01');assert.equal(await page.locator('#studio-field-footwear').inputValue(),'sneakers');await shot('male-mixed');}}
    await tap('studio-creator-next');
    await page.locator('[data-trait="temperament.calm"]').tap();await page.locator('[data-trait="habits.neat"]').tap();
    await page.locator('#studio-aspiration').selectOption('career');await tap('studio-creator-next');await shot('review');
@@ -137,7 +137,7 @@ try{
    await page.locator('#cas-create-dialog[open]').waitFor();await noDiagnostics();
    const after=await read(),added=Object.keys(after.characterLibrary?.profilesById??{}).filter(id=>!Object.hasOwn(prior,id));
    assert.equal(added.length,1);const id=added[0],created=after.characterLibrary.profilesById[id];
-   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});assert.deepEqual(created.appearance.slots.upper,{model:mode==='activation'?'female_sportsuit01':'male_casualsuit02',color:'original'});assert.deepEqual(created.appearance.slots.lower,{model:mode==='activation'?'female_casualsuit02':'male_casualsuit02',color:'original'});
+   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});assert.deepEqual(created.appearance.slots.upper,{model:maleWardrobe?'male_elegantsuit01':mode==='activation'?'female_sportsuit01':'male_casualsuit02',color:'original'});assert.deepEqual(created.appearance.slots.lower,{model:mode==='activation'&&!maleWardrobe?'female_casualsuit02':'male_casualsuit02',color:'original'});
    if(mode==='activation'){assert.deepEqual(residentIdsForSimulation(after),idsBefore);assert.equal((await bytes())[0],sourceBefore);}else assert.equal((await bytes())[1],null);
    await findCreated(id);
    await shot('registry');
@@ -182,7 +182,7 @@ try{
        const same=bones?.length===104?draws.filter(({m})=>m.skinInstance?.bones?.length===104&&m.skinInstance.bones.every((b,i)=>b===bones[i])):[];
        return {skinMatches:matches.length,actor:same.map(details),all:draws.map(details)};
       },expected);
-      const top=witness.actor.find(m=>m.count===1724*3&&m.targets===26&&m.grid===26),bottom=witness.actor.find(m=>m.count===2964*3&&m.targets===26&&m.grid===26);
+      const top=witness.actor.find(m=>m.count===(maleWardrobe?12330:1724)*3&&m.targets===26&&m.grid===26),bottom=witness.actor.find(m=>m.count===(maleWardrobe?1712:2964)*3&&m.targets===26&&m.grid===26);
       if(witness.skinMatches===1&&top&&bottom){
        const stable=({material,count,bones,targets,grid})=>({material,count,bones,targets,grid});
        return [stable(top),stable(bottom)];
@@ -250,5 +250,5 @@ try{
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
   }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}
  }
-}finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+'.json',JSON.stringify(results,null,2));}
-assert.equal(results.length,2);
+}finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+(maleWardrobe?'-male-wardrobe':'')+'.json',JSON.stringify(results,null,2));}
+assert.equal(results.length,modes.length);
