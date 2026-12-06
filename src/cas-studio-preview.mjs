@@ -1,4 +1,5 @@
 /** Same-document owned preview on one borrowed game app/runtime. */
+import {graphicsLost} from './graphics-runtime.mjs';
 import {makeDressingRoom} from './cas-studio-room.mjs';
 import {createStudioNativeScope} from './cas-studio-native-scope.mjs';
 import {createStudioAppearanceSession,studioAppearanceReduce as reduce} from './cas-studio-session.mjs';
@@ -25,7 +26,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
  let yaw=resume?.camera?.yaw??15,focus=resume?.camera?.focus??'body',viewKey='',rendered=0,lastRender=null,contactBones=null;
  const doc=stage.ownerDocument,canvas=app.graphicsDevice.canvas,composition=app.scene.layers;
  const media=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)'),reactions=createStudioReactionController();
- const reactionsAllowed=()=>!media.matches&&!doc.hidden&&!disposed;
+ const reactionsAllowed=()=>!media.matches&&!doc.hidden&&!disposed&&!scope.signal.aborted&&!graphicsLost(app.graphicsDevice);
  const reactionReady=()=>!!active&&!liveDraft&&!candidate&&!state.pending&&!state.error&&reactionsAllowed();
  const native=createStudioNativeScope(runtime,{namespace,drain:()=>runtime.whenIdle()});
  scope.own('studio-layer',()=>{if(layer)composition.remove(layer)});
@@ -50,6 +51,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   return p&&[p.x,p.y,p.z].every(Number.isFinite)?[p.x,p.y+.045,p.z]:[(b.min[0]+b.max[0])/2,b.min[1]+b.h*.85,(b.min[2]+b.max[2])/2];
  }
  function frameCamera(){
+  if(graphicsLost(app.graphicsDevice))return;
   const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();
   if(!s.width||!s.height||!c.width||!c.height)return;
   const x=(s.left-c.left)/c.width,y=(c.bottom-s.bottom)/c.height,w=s.width/c.width,h=s.height/c.height;
@@ -65,7 +67,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   app.renderNextFrame=true;viewKey=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');
  }
  function resize(){const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();const key=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');if(key!==viewKey)frameCamera()}
- function receipt(){return {ready:!!active&&!state.pending,appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),deviceAlive:!app.graphicsDevice.gl?.isContextLost?.(),layerId:layer.id,reaction:reactions.state(),reactionsAllowed:reactionReady(),liveDraft:liveDraft?.slice()??null,liveDraftAxis}}
+ function receipt(){return {ready:!!active&&!state.pending&&!graphicsLost(app.graphicsDevice),appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),deviceAlive:!graphicsLost(app.graphicsDevice),layerId:layer.id,reaction:reactions.state(),reactionsAllowed:reactionReady(),liveDraft:liveDraft?.slice()??null,liveDraftAxis}}
  function notify(){onState(receipt())}
  function updateRig(r,dt,paused){
   const before=reactions.state();
@@ -73,9 +75,9 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   native.update(r.handle,pose,actor,r.recipe,paused||doc.hidden||media.matches,Math.min(.1,dt),null,{clip:A5_MOTION_CLIPS.idle,studioPreview:true,studioMorph:enableMorph,studioReaction:clip},null);
   const after=reactions.state();if(before.clip!==after.clip||before.busy!==after.busy)notify();
  }
- function interrupt(){reactions.interrupt();if(active&&!candidate){updateRig(active,0,false);app.renderNextFrame=true;notify()}}
+ function interrupt(){if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice))return;reactions.interrupt();if(active&&!candidate){updateRig(active,0,false);app.renderNextFrame=true;notify()}}
  function wave(){if(!reactionReady()||!reactions.begin('wave',true))return false;if(focus!=='body'){focus='body';frameCamera()}app.renderNextFrame=true;notify();return true}
- const onMedia=()=>{if(media.matches)reactions.select(null,false);if(active&&!candidate)updateRig(active,0,false);app.renderNextFrame=true;notify()};
+ const onMedia=()=>{if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice))return;if(media.matches)reactions.select(null,false);if(active&&!candidate)updateRig(active,0,false);app.renderNextFrame=true;notify()};
  media.addEventListener('change',onMedia);scope.own('studio-reduced-motion',()=>media.removeEventListener('change',onMedia));
  function contacts(){
   if(!active)return;
@@ -83,13 +85,13 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   room.placeContacts(contactBones.map(b=>b.getPosition()));
  }
  function frame(dt){
-  if(disposed||scope.signal.aborted)return;
+  if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice))return;
   try{resize();if(active){
    updateRig(active,dt,!!candidate);contacts();
   }}catch(e){onFault(e)}
  }
  function postrender(){
-  if(disposed||scope.signal.aborted)return;rendered++;if(!active)return;
+  if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice))return;rendered++;if(!active)return;
   const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();
   const project=v=>{const p=camera.camera.worldToScreen(new pc.Vec3(...v),undefined,c.width,c.height);return [p.x+c.left-s.left,p.y+c.top-s.top]};
   const pts=corners(active.bounds).map(project);
@@ -98,12 +100,12 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   if(priorKey!==lastRender.recipeKey)notify();
  }
  function resetAxes(){
-  if(disposed||scope.signal.aborted||!liveDraft||!active||candidate)return false;
+  if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice)||!liveDraft||!active||candidate)return false;
   if(!(liveDraftAxis>=3?runtime.studioFace(active.handle.id,faceAxes(active.recipe.base)):runtime.studioMorph(active.handle.id,active.recipe.base.axes)))throw Error('Studio morph reset unavailable');
   liveDraft=null;liveDraftAxis=null;lastRender=null;app.renderNextFrame=true;notify();return true;
  }
  function previewAxis(index,value){
-  if(!enableMorph||disposed||scope.signal.aborted||!active||candidate||state.pending||state.error||reactions.state().busy||!Number.isInteger(index)||index<0||index>5||!Number.isFinite(value)||value<(index>=3?FACE_RANGES[index-3][0]:-1)||value>(index>=3?FACE_RANGES[index-3][1]:1)||(liveDraftAxis!==null&&liveDraftAxis!==index))return false;
+  if(!enableMorph||disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice)||!active||candidate||state.pending||state.error||reactions.state().busy||!Number.isInteger(index)||index<0||index>5||!Number.isFinite(value)||value<(index>=3?FACE_RANGES[index-3][0]:-1)||value>(index>=3?FACE_RANGES[index-3][1]:1)||(liveDraftAxis!==null&&liveDraftAxis!==index))return false;
   const face=index>=3,axes=face?faceAxes(state.committed.base):state.committed.base.axes.slice();axes[face?index-3:index]=value;
   try{if(!(face?runtime.studioFace(active.handle.id,axes):runtime.studioMorph(active.handle.id,axes)))return false;liveDraft=axes;liveDraftAxis=index;lastRender=null;app.renderNextFrame=true;notify();return true}catch(e){onFault(e);return false}
  }
@@ -118,6 +120,8 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
  async function retire(r){if(!r)return;await native.retire(r.handle);r.node.destroy()}
  async function applyPending(signalScope){
   const p=state.pending;if(!p)return false;
+  signalScope.assertLive();
+  if(graphicsLost(app.graphicsDevice))throw Error('Studio graphics device lost');
   reactions.select(null,false);
   const node=new pc.Entity('Studio candidate '+p.ticket,app);root.addChild(node);node.enabled=false;
   for(const name of ['body','head','legs'])node.addChild(new pc.Entity('Studio fallback '+name,app));
@@ -125,6 +129,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   app.autoRender=false;app.renderNextFrame=true;notify();
   try{
    updateRig(r,0,true);await runtime.whenIdle();signalScope.assertLive();
+   if(graphicsLost(app.graphicsDevice))throw Error('Studio graphics device lost');
    if(state.pending?.ticket!==p.ticket)throw Error('Stale studio request');
    const built=native.stats().find(v=>v.id===r.handle.id);
    if(built?.status!=='ready'||built.bones!==104)throw Error(built?.error||'Native studio build failed');
@@ -135,12 +140,16 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
    if(committed===state)throw Error('Stale studio verification');
    const old=active;active=r;r.bounds=b;state=committed;candidate=null;liveDraft=null;liveDraftAxis=null;contactBones=null;
    if(old){old.node.enabled=false;await retire(old)}
-   signalScope.assertLive();frameCamera();contacts();app.autoRender=true;app.renderNextFrame=true;
+   signalScope.assertLive();
+   if(graphicsLost(app.graphicsDevice))throw Error('Studio graphics device lost');
+   frameCamera();contacts();app.autoRender=true;app.renderNextFrame=true;
    if(p.intent==='change'&&old?.recipe.base.sex===r.recipe.base.sex&&old.recipe.base.outfitId!==r.recipe.base.outfitId&&focus==='body')reactions.begin('outfit',reactionReady());
    notify();return true;
   }catch(e){
-   if(signalScope.signal.aborted||active===r)throw e;
-   await retire(r);candidate=null;resetAxes();state=reduce(state,{type:'fail',ticket:p.ticket,reason:String(e.message||e)});
+   if(signalScope.signal.aborted||active===r||graphicsLost(app.graphicsDevice))throw e;
+   await retire(r);signalScope.assertLive();
+   if(graphicsLost(app.graphicsDevice))throw e;
+   candidate=null;resetAxes();state=reduce(state,{type:'fail',ticket:p.ticket,reason:String(e.message||e)});
    app.autoRender=!!active;app.renderNextFrame=true;notify();return false;
   }
  }
@@ -149,17 +158,22 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   request:(recipe,s)=>{state=reduce(state,{type:'request',recipe});if(!state.pending)resetAxes();return applyPending(s)},
   undo:s=>{if(liveDraft)return false;state=reduce(state,{type:'undo'});return applyPending(s)},retry:s=>{state=reduce(state,{type:'retry'});return applyPending(s)},
   cancel(){
+   if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice))return;
    if(liveDraft&&!candidate){resetAxes();return}
    if(candidate){state=reduce(state,{type:'cancel'});try{native.remove(candidate.handle)}catch(e){onFault(e)}notify()}
    else if(state.error&&active){state=reduce(state,{type:'cancel'});notify()}
   },
-  portrait(){
-   if(!active||liveDraft||state.pending||state.error||reactions.state().busy||runtime.locomotionTrace(active.handle.id)?.mode!==A5_MOTION_CLIPS.idle||lastRender?.recipeKey!==active.recipeKey)return null;
-   const head=runtime.headPosition(active.handle.id)?.position;if(!head)return null;
-   return captureCasPortraitCanvas({pc,app,subject:active.node,head,yaw:0,document:doc});
+  async portrait(){
+   if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice)||!active||liveDraft||state.pending||state.error||reactions.state().busy||runtime.locomotionTrace(active.handle.id)?.mode!==A5_MOTION_CLIPS.idle||lastRender?.recipeKey!==active.recipeKey)return null;
+   const captured=active,recipeKey=captured.recipeKey;
+   const head=runtime.headPosition(captured.handle.id)?.position;if(!head)return null;
+   const portrait=await captureCasPortraitCanvas({pc,app,subject:captured.node,head,yaw:0,document:doc});
+   scope.assertLive();
+   if(disposed||active!==captured||captured.recipeKey!==recipeKey||liveDraft||state.pending||state.error||reactions.state().busy||graphicsLost(app.graphicsDevice))throw Error('Stale studio portrait');
+   return portrait;
   },
   wave,interrupt,
-  view(next){if(liveDraft)return;interrupt();if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
+  view(next){if(liveDraft||disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice))return;interrupt();if(Number.isFinite(next.yaw))yaw=next.yaw;if(['body','face'].includes(next.focus))focus=next.focus;frameCamera();notify()},
   recovery:()=>JSON.parse(JSON.stringify({recipe:state.committed??state.pending?.recipe??state.retry?.recipe??initial,history:state.history,camera:{yaw,focus}})),
   receipt,joints(){const out={};if(active)for(const c of components(active.node))for(const mi of c.meshInstances||[])for(const b of mi.skinInstance?.bones||[]){const q=b.getLocalRotation();out[b.name]=[q.x,q.y,q.z,q.w]}return out},
   trace:()=>active?runtime.locomotionTrace(active.handle.id):null

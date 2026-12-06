@@ -10,6 +10,7 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy,selectResident} from '..
 import {readV1Save,writeV1Save} from '../src/qsk-09-save-safety.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {LAB_STORAGE_KEYS,LAB_SAVE_LOCK,physicalLabKey,createLabStorage,isLabSaveStorageEvent} from '../experiments/gfx-09/storage.mjs';
+import {GRAPHICS_PREFERENCE_KEY,readGraphicsPreference,writeGraphicsPreference} from '../src/graphics-settings.mjs';
 
 const BOUND_KEY=SAVE_KEY+'.population-v1';
 const clone=value=>JSON.parse(JSON.stringify(value));
@@ -35,8 +36,8 @@ function setup(){
 
 test('GFX09 storage: fixed capability never reads or writes production keys, including preferences',()=>{
  const f=setup();assert.deepEqual(f.calls,[],'creating scope does not access storage');
- assert.equal(Object.keys(LAB_STORAGE_KEYS).length,7);
- assert.equal(new Set(Object.values(LAB_STORAGE_KEYS)).size,7);
+ assert.equal(Object.keys(LAB_STORAGE_KEYS).length,8);
+ assert.equal(new Set(Object.values(LAB_STORAGE_KEYS)).size,8);
  assert.ok(!Object.keys(LAB_STORAGE_KEYS).includes(LAB_SAVE_LOCK));
  assert.notEqual(LAB_SAVE_LOCK,'lifesim:'+BOUND_KEY);
  for(const [logical,physical] of Object.entries(LAB_STORAGE_KEYS)){
@@ -143,7 +144,7 @@ test('GFX09 storage: only physical lab-save events or native clear reverify its 
   assert.equal(isLabSaveStorageEvent({key:physicalLabKey(logical),storageArea:f.native},f.native),true);
   assert.equal(isLabSaveStorageEvent({key:physicalLabKey(logical),storageArea:foreign},f.native),false,'sessionStorage event');
  }
- for(const key of ['unknown',physicalLabKey('blins.ui.tour.v1'),physicalLabKey('lifesim.meshyVisual.v1')])
+ for(const key of ['unknown',physicalLabKey('blins.ui.tour.v1'),physicalLabKey('lifesim.meshyVisual.v1'),physicalLabKey(GRAPHICS_PREFERENCE_KEY)])
   assert.equal(isLabSaveStorageEvent({key,storageArea:f.native},f.native),false);
  assert.equal(isLabSaveStorageEvent({key:null,storageArea:f.native},f.native),true);
  assert.equal(isLabSaveStorageEvent({key:null,storageArea:foreign},f.native),false);
@@ -305,4 +306,21 @@ print(json.dumps(changes))
   await Promise.allSettled(pendingRequests);
   rmSync(temporary,{recursive:true,force:true});
  }
+});
+
+
+
+test('GFX09 storage: graphics preference uses only its scoped capability and never joins save lineage',()=>{
+ const f=setup();
+ f.owner.set(GRAPHICS_PREFERENCE_KEY,'webgpu');f.map.set(GRAPHICS_PREFERENCE_KEY,'webgpu');
+ const beforeSave=f.map.get(SAVE_KEY),beforeBound=f.map.get(BOUND_KEY);
+ assert.equal(LAB_STORAGE_KEYS[GRAPHICS_PREFERENCE_KEY],'lifesim.gfx09.lab.v1:graphics');
+ assert.equal(readGraphicsPreference(f.storage),'webgl2','owner preference cannot become lab preference');
+ assert.equal(writeGraphicsPreference(f.storage,'webgpu'),true);
+ assert.equal(readGraphicsPreference(f.storage),'webgpu');
+ assert.equal(f.map.get(physicalLabKey(GRAPHICS_PREFERENCE_KEY)),'webgpu');
+ assert.ok(f.calls.every(([,key])=>key===physicalLabKey(GRAPHICS_PREFERENCE_KEY)));
+ assert.equal(isLabSaveStorageEvent({key:GRAPHICS_PREFERENCE_KEY,storageArea:f.native},f.native),false);
+ assert.equal(isLabSaveStorageEvent({key:physicalLabKey(GRAPHICS_PREFERENCE_KEY),storageArea:f.native},f.native),false);
+ assert.equal(f.map.get(SAVE_KEY),beforeSave);assert.equal(f.map.get(BOUND_KEY),beforeBound);f.assertOwner();
 });

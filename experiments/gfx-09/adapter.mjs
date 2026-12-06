@@ -30,3 +30,10 @@ window.__GFX09=()=>{
 };
 window.dispatchEvent(new Event('gfx09-backend'));
 export const Application=binding.Application;
+
+/** Main's entry borrows this exact binding; importing the adapter already
+ * prepared its device. Never allocate a second device on the same canvas. */
+export async function prepareGraphicsApplication({canvas:target,requested:mode=requested}={}){
+ if(target!==canvas||mode!==requested)throw new Error('Laboratory prepared device request changed');
+ return binding;
+}

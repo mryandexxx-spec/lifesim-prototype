@@ -10,7 +10,8 @@ export const LAB_STORAGE_KEYS=Object.freeze({
  'lifesim.meshyVisual.v1':'lifesim.gfx09.lab.v1:meshy',
  'blins.ui.tour.v1':'lifesim.gfx09.lab.v1:tour',
  'blins.ui.hud.compact.v1':'lifesim.gfx09.lab.v1:hud',
- 'lifesim.ui.itemLabels.v1':'lifesim.gfx09.lab.v1:labels'
+ 'lifesim.ui.itemLabels.v1':'lifesim.gfx09.lab.v1:labels',
+ 'lifesim.graphics.v1':'lifesim.gfx09.lab.v1:graphics'
 });
 export const LAB_SAVE_LOCK='lifesim:lifesim.gfx09.lab.v1:population';
 export const LAB_PORTRAIT_DB='lifesim-gfx09-lab-v1-registry-portraits';
@@ -58,3 +59,4 @@ export function isLabSaveStorageEvent(event,storageArea=globalThis.localStorage)
  return Boolean(event&&event.storageArea===storageArea&&
   (event.key===null||physicalSaveKeys.has(event.key)));
 }
+

@@ -1,6 +1,7 @@
 /** One-shot portrait of an already-loaded CAS rig. No asset fetch, second
  * application, pose change or change to the user's camera. All GPU objects
  * are temporary and belong to this isolated render pass. */
+import {graphicsLost,claimPortrait,readWebgpuPortrait} from './graphics-runtime.mjs';
 const SIZE=128;
 export function portraitMeshes(subject){
  if(!subject?.findComponents)return [];
@@ -32,16 +33,18 @@ export function resolveEditorPortraitActor(actor,application=null){
  const position=head.getPosition(),front=subject.getRotation().transformVector(position.clone().set(0,0,1));
  return {app,head:position,yaw:Math.atan2(front.x,front.z)*180/Math.PI};
 }
-/** A one-shot small WebGL target is read synchronously. Unlike the engine's
- * async PBO/fence path, this does not queue a copy behind subsequent large
- * frames or leave an in-flight target after a timeout. The renderer's
- * previous target binding is restored before the temporary target dies.
+/** WebGL keeps its synchronous small read. WebGPU waits for the real texture
+ * map while holding normal frame submission and every temporary GPU object.
+ * The previous target is unbound before yielding or destroying resources.
  * This is intentionally not called per frame. */
 export async function captureCasPortraitCanvas({pc,app,subject,head,yaw,document:doc,onDiagnostic=()=>{}}){
  const report=(stage,error)=>{try{onDiagnostic(stage,error?String(error):null)}catch{}};
  if(!app?.graphicsDevice||!subject||!head||![head.x,head.y,head.z,yaw].every(Number.isFinite)){report('invalid-subject');return null;}
  const meshes=portraitMeshes(subject);if(!meshes.length){report('no-meshes');return null;}
  const device=app.graphicsDevice,composition=app.scene.layers;
+ if(graphicsLost(device)){report('device-lost');return null;}
+ const releasePortrait=claimPortrait(app);
+ if(!releasePortrait){report('portrait-busy');return null;}
  let color,target,layer,camera,key,fill,added=false,stage='setup',previous=null,reading=false;
  try{
   color=new pc.Texture(device,{name:'CAS portrait color',width:SIZE,height:SIZE,format:pc.PIXELFORMAT_RGBA8,mipmaps:false});
@@ -54,25 +57,32 @@ export async function captureCasPortraitCanvas({pc,app,subject,head,yaw,document
   const light=(name,intensity,pitch,azimuth)=>{const e=new pc.Entity(name,app);e.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false,layers:[layer.id]});e.setEulerAngles(pitch,azimuth,0);app.root.addChild(e);return e;};
   key=light('Temporary CAS portrait key',1.25,45,yaw+35);fill=light('Temporary CAS portrait fill',.65,25,yaw-45);
   stage='render';app.render();
-  stage='readback';previous=device.getRenderTarget();device.setRenderTarget(target);reading=true;
-  device.updateBegin();
-  const rgba=new Uint8Array(SIZE*SIZE*4);device.readPixels(0,0,SIZE,SIZE,rgba);
-  device.updateEnd();reading=false;
-  device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();
+  stage='readback';const rgba=new Uint8Array(SIZE*SIZE*4);
+  if(device.isWebGPU){
+   // Disable the temporary camera and unbind its target before yielding.
+   // Keep all owned objects alive until the genuine map has settled.
+   await readWebgpuPortrait({device,color,target,camera,data:rgba,size:SIZE});
+  }else{
+   previous=device.getRenderTarget();device.setRenderTarget(target);reading=true;
+   device.updateBegin();device.readPixels(0,0,SIZE,SIZE,rgba);
+   device.updateEnd();reading=false;
+   device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();
+  }
   // Reject an empty buffer before returning; contrast/format validation
   // remains in the shared JPEG encoder.
   if(!rgba.some((v,i)=>i%4!==3&&v!==0)){report('empty-readback');return null;}
   stage='canvas';const canvas=doc.createElement('canvas');canvas.width=SIZE;canvas.height=SIZE;
   const ctx=canvas.getContext('2d',{alpha:false}),image=ctx.createImageData(SIZE,SIZE);image.data.set(rgba);ctx.putImageData(image,0,0);return canvas;
- }catch(e){report(stage,e);return null;}
+ }catch(e){report(stage,e);if(device.isWebGPU)throw e;return null;}
  finally{
   if(reading){try{device.updateEnd();}catch{}}
   // app.render() can leave the portrait framebuffer current even on a
   // failed render. Never destroy the currently bound target.
-  try{if(target&&device.getRenderTarget()===target){device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();}}catch{}
+  try{if(target&&device.getRenderTarget()===target){device.setRenderTarget(previous===target?null:previous);if(!device.isWebGPU){device.updateBegin();device.updateEnd();}}}catch{}
   for(const entity of [camera,key,fill])try{entity?.destroy();}catch{}
   if(added){try{layer.clearMeshInstances(true);}catch{}try{composition.remove(layer);}catch{}}
   try{target?.destroy();}catch{}try{color?.destroy();}catch{}
+  releasePortrait();
  }
 }
 /** Editor-only native camera capture. The editor owns exactly one verified
