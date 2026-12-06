@@ -60,7 +60,9 @@ test('V3 GLB actual mesh POSITION bounds, optimized bytes and hashes all agree',
       for(let i=0;i<3;i++){mins[i]=Math.min(mins[i],accessor.min[i]);maxs[i]=Math.max(maxs[i],accessor.max[i]);}
     }
     if(item.boundsSpace==='scene'){
-      assert.equal(item.sku,'stove.copper','explicit scene-space authored hierarchy');
+      assert.equal(item.authoredSpace,'instance-local','scene-space bounds require the explicit native-space hierarchy');
+      assert.deepEqual(meshyFurnitureFit(item.sku).offset,{x:0,y:0,z:0});
+      assert.equal(meshyFurnitureFit(item.sku).rotationX,0);assert.equal(meshyFurnitureFit(item.sku).rotationY,0);
       assert.deepEqual(meshyFurnitureFit(item.sku).scale,{x:1,y:1,z:1});
       const {triangles,assetSHA256}=furnitureTriangles(item.sku);
       assert.equal(assetSHA256,record.sha256);assert.equal(triangles.length,record.triangles);

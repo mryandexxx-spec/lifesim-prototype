@@ -1,4 +1,7 @@
 // KPROP-02: fixture-owned, render-only transient cutting board.
+// Fixture overlays and motion consume the same geometry capability.
+import {fittedPrepProfile} from './prep-worktop-profile.mjs';
+export function hasFittedPrep(sku){return fittedPrepProfile(sku)!==null;}
 export const PREP_BOARD=Object.freeze({
  url:'./assets/props/cutting-board-a2-528c764a.glb',
  center:Object.freeze([-.17,.9443504810333252,-.269]),

@@ -88,6 +88,9 @@ export function planChanges(files,root=ROOT,{iteration=false,affected=false}={})
     }
   }
   const extra=[
+    // Fitted stone bytes, deployment identity and browser QA are not ESM imports.
+    [/^(?:assets\/furniture\/meshy-room-v3\/(?:prep\.stone\.q-a1-6d5ea218\.(?:glb|NOTICE\.txt)|thumbnails\/prep\.stone\.q-a1-6d5ea218\.png|manifest\.json)|src\/(?:meshy-room-v3-data\.js|prep-worktop-profile\.mjs)|tests\/(?:prep-stone-contact\.test\.js|prep-oak-b1-browser-setup\.py|prep-worktop-(?:browser\.py|observer\.mjs))|\.github\/workflows\/pages\.yml|sw\.js|index\.html)$/,['tests/prep-stone-contact.test.js','tests/meshy-v2-integration.test.js','tests/meshy-v3-integration.test.js']],
+    [/^(?:src\/(?:prep-board-visual|prep-worktop-profile|a5-kitchen-motion)\.mjs|tests\/fitted-prep-routing\.test\.js)$/,['tests/fitted-prep-routing.test.js']],
     // Exact modern stove contact is an asset/QA dependency, not a production import.
     [/^(?:assets\/furniture\/meshy-room-v2\/(?:kitchen_stove\.glb|thumbnails\/stove\.modern\.b2-[a-f0-9]{8}\.png)|tests\/modern-stove-(?:contact-geometry\.mjs|thumbnail\.py))$/,['tests/modern-stove-contact.test.js']],
     // Exact cookware bytes and Pages inventory are not source-import dependencies.

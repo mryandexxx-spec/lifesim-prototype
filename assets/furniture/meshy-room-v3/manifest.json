@@ -158,22 +158,23 @@
     },
     {
       "sku": "prep.stone",
-      "glb": "prep.stone.glb",
-      "bytes": 414308,
-      "sha256": "bf6c47a1d8451c669ffaadcfd7ce736e2daa74dc3abfdc9e87ecd18c2830c841",
-      "source_bytes": 1858692,
-      "saved_percent": 77.71,
-      "triangles": 3095,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 1702260,
-          "new_bytes": 257819,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "prep.stone.q-a1-6d5ea218.glb",
+      "bytes": 21392,
+      "sha256": "6d5ea218a12e407cdc1ca0d272eb110db89d25a6313e10a86c330fa47b903e33",
+      "triangles": 408,
+      "vertices": 608,
+      "materials": 3,
+      "textures": 0,
+      "texture_changes": [],
+      "status": "native-space-q-a1-integration-candidate",
+      "source": "Kitchen_3Drawers by Quaternius",
+      "license": "CC0-1.0",
+      "replaces_sha256": "bf6c47a1d8451c669ffaadcfd7ce736e2daa74dc3abfdc9e87ecd18c2830c841",
+      "thumbnail": "prep.stone.q-a1-6d5ea218.png",
+      "thumbnail_sha256": "c3da484f44ad28b68c3f2b4aebf86f6a28046c54209359df453f12b1d81200ba",
+      "notice": "prep.stone.q-a1-6d5ea218.NOTICE.txt",
+      "notice_sha256": "e18ef744b5c15b8e97422ae62c79a8307f98201419912f9179ada8e0dc6b644e",
+      "release": "furniture-prep-stone-q-a1"
     },
     {
       "sku": "sink.steel",

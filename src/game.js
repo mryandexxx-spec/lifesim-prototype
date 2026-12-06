@@ -115,7 +115,7 @@ import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
 import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware} from './a5-kitchen-motion.mjs';
-import {attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
+import {hasFittedPrep,attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
 import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
 import {A5_MOTION_CLIPS,a5WorldMotion,createA5DryTravel,standingSocialYaw} from './a5-world-motion-policy.mjs';
@@ -3814,19 +3814,19 @@ function boot() {
         node.addChild(markFurnitureOverlay(spoon));spoon.enabled=false;
       }
       if(item.prefabId==='prep'){
-        if(item.itemDefinitionId==='prep.oak'&&furnitureVisualMode!=='legacy')attachPrepBoard(pc,app,node,markFurnitureOverlay);
+        if(hasFittedPrep(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachPrepBoard(pc,app,node,markFurnitureOverlay);
         const chopped=new pc.Entity('F4G chopped ingredients');
         chopped.addComponent('render',{type:'sphere',material:mat('#91ae67')});
         chopped.setLocalScale(.36,.095,.25);
-        if(item.itemDefinitionId==='prep.oak')chopped.setLocalPosition(-.17,.9925,-.27);else chopped.setLocalPosition(-.17,1.0,-.12);
+        if(hasFittedPrep(item.itemDefinitionId))chopped.setLocalPosition(-.17,.9925,-.27);else chopped.setLocalPosition(-.17,1.0,-.12);
         node.addChild(markFurnitureOverlay(chopped));chopped.enabled=false;
-        if(item.itemDefinitionId==='prep.oak'&&furnitureVisualMode!=='legacy')attachPrepIngredients(pc,app,node,chopped,markFurnitureOverlay);
+        if(hasFittedPrep(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachPrepIngredients(pc,app,node,chopped,markFurnitureOverlay);
         const prepBowl=new pc.Entity('F4G prep bowl');
         prepBowl.addComponent('render',{type:'cylinder',material:mat('#e6dfcb')});
         prepBowl.setLocalScale(.27,.10,.27);
-        if(item.itemDefinitionId==='prep.oak')prepBowl.setLocalPosition(.26,.995,-.21);else prepBowl.setLocalPosition(.26,1.035,-.21);
+        if(hasFittedPrep(item.itemDefinitionId))prepBowl.setLocalPosition(.26,.995,-.21);else prepBowl.setLocalPosition(.26,1.035,-.21);
         node.addChild(markFurnitureOverlay(prepBowl));prepBowl.enabled=false;
-        if(item.itemDefinitionId==='prep.oak'&&furnitureVisualMode!=='legacy')attachPrepBowl(pc,app,node,prepBowl,markFurnitureOverlay);
+        if(hasFittedPrep(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachPrepBowl(pc,app,node,prepBowl,markFurnitureOverlay);
       }
       if(item.prefabId==='mirror'){
         const glint=new pc.Entity('F4E mirror highlight');
@@ -5569,7 +5569,7 @@ function boot() {
   }
   game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
   }
-  // Restore saved swim and native copper cooking poses even on pause. Seed
+  // Restore saved swim and native fitted kitchen poses even on pause. Seed
   // the real render roots from their existing authoritative pose: when
   // frameAnimDt=0 the display spring intentionally cannot move at all.
   // An absent original rig has only an invisible render transform. Never
@@ -5580,6 +5580,10 @@ function boot() {
     const kitchen=kitchenMotionFrame(game.world,actor);
     if(kitchen?.kind==='cook'&&hasFittedCookware(kitchen.frame?.sku)){
       const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
+      if(pose)return {...pose,roll:0};
+    }
+    if(kitchen?.kind==='prep'&&hasFittedPrep(kitchen.frame?.sku)){
+      const pose=furniturePose(game.world,'prep',ACTOR_POSES.prep,kitchen.frame.targetId);
       if(pose)return {...pose,roll:0};
     }
     const p=actor?.position;
@@ -11539,7 +11543,7 @@ function boot() {
         // Never leave a cooked dish on the worktop: props exist only during
         // the real preparation stage, then disappear on walk/finish/cancel.
         const chopped=node.findByName('F4G chopped ingredients');
-        const directPrep=item.itemDefinitionId==='prep.oak'&&residentIdsForSimulation(game).some(id=>{
+        const directPrep=hasFittedPrep(item.itemDefinitionId)&&residentIdsForSimulation(game).some(id=>{
           const a=getActor(game,id)?.action;
           return a?.id==='prep'&&a.phase==='using'&&a.targetInstanceId===item.instanceId;
         })&&item.location==='home'&&!furnishMode;
@@ -11547,7 +11551,7 @@ function boot() {
         if(chopped){
           const handled=syncPrepIngredients(node,chopped,active||directPrep,board,actor?.action?.recipeId,!active&&directPrep);
           if(!handled)chopped.enabled=active||directPrep;
-          if(item.itemDefinitionId==='prep.oak'){
+          if(hasFittedPrep(item.itemDefinitionId)){
             chopped.setLocalPosition(...(board?PREP_BOARD.ingredientPosition:[-.17,.9925,-.27]));
             chopped.setLocalScale(...(board?PREP_BOARD.ingredientScale:[.36,.095,.25]));
           }

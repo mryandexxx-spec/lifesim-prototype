@@ -1,4 +1,5 @@
 import {createNativeKitchenMotion,hasFittedCookware} from './a5-kitchen-motion.mjs';
+import {hasFittedPrep} from './prep-board-visual.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {bedSkinSupport,placeBedSkin} from './meshy-bed-runtime.js';
 import {MIRA_MESHY_URL,miraHasClips,miraClipFor,
@@ -529,7 +530,12 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         state.sofaRelease={remaining:.2,offset:{...state.sofaOffset}};
       }
       if(state.clip!==clip){
-        anim.baseLayer.transition(clip,.20);
+        // Cold pause cannot advance an idle-to-prep crossfade. Evaluate the
+        // same selected source clip before the late prep admission/hold.
+        if(paused&&clip==='Listening_Gesture'&&state.kitchenRuntime?.ready&&
+          kitchenFrame?.kind==='prep'&&hasFittedPrep(kitchenFrame.frame?.sku))
+          playLegacyClipImmediately(anim.baseLayer,clip);
+        else anim.baseLayer.transition(clip,.20);
         state.clip=clip;
       }
       if(state.sofaRelease){
