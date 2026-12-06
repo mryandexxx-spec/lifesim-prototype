@@ -22,6 +22,14 @@ const url='http://127.0.0.1:8765/?world-read=qa&furniture=qa&garden-start-paused
 const started=performance.now(),results=[],contexts=[],errors=[];
 const browser=await webkit.launch();
 const log=value=>console.log(JSON.stringify(value));
+mkdirSync('artifacts/world-02-c',{recursive:true});
+function evidence(status,error=null){
+ const report={kind:'world-02-c-assembled-browser',status,head,tree,corpusSha256:corpus.seal,
+  engine:'Playwright WebKit',physicalIPhone:false,elapsedMs:performance.now()-started,budgetMs:240000,results,errors,
+  ...(error?{error:String(error?.stack||error)}:{})};
+ writeFileSync('artifacts/world-02-c/browser.json',JSON.stringify(report,null,2)+'\n');return report;
+}
+function recordResult(result){results.push(result);evidence('running');log({kind:'world-02-c-browser-stage',stage:result.stage,elapsedMs:performance.now()-started});}
 const allStrings=value=>typeof value==='string'?[value]:Array.isArray(value)?value.flatMap(allStrings):value&&typeof value==='object'?Object.values(value).flatMap(allStrings):[];
 const stored=p=>p.evaluate(({source,key})=>({source:localStorage.getItem(source),bound:localStorage.getItem(key)}),{source:SOURCE_KEY,key:BOUND_KEY});
 const counters=p=>p.evaluate(()=>({source:Number(sessionStorage.getItem('c-source-writes')||0),bound:Number(sessionStorage.getItem('c-bound-writes')||0)}));
@@ -38,8 +46,9 @@ async function tap(p,selector){
  await p.waitForFunction(n=>Number(sessionStorage.getItem('c-trusted-touches')||0)>n,before,{timeout:12000});
 }
 async function ready(p,timeout=65000){
- await p.locator('#loading').waitFor({state:'hidden',timeout});
- await p.waitForFunction(()=>window.__LifeSimWorldReadQA?.status().ready===true,null,{timeout:15000});
+ // One deadline across the automatic native-to-city reload and final readiness.
+ await p.waitForFunction(()=>document.querySelector('#loading')?.hidden===true&&
+  window.__LifeSimWorldReadQA?.status().ready===true,null,{timeout});
  const s=await status(p);assert.ok(s.lease&&!s.locked&&!s.v1WriteUncertain&&!s.boundWriteUncertain);
  assert.equal(JSON.parse((await stored(p)).bound).kind,'lifesim-city-save');
  assert.equal((await current(p)).paused,true,'explicit existing paused diagnostic URL');
@@ -172,13 +181,93 @@ async function oneTrustedFlowerEdit(p){
  assert.equal(row.ownedEffect?.lotId,top.mapping.lotId);
  assert.deepEqual((await current(p)).financialHistory,after.financialHistory,'handler retains the kernel-confirmed finance annotation');
  assert.equal(await p.locator(parcel('apply')).isDisabled(),true,'confirmation consumed');
+ await p.screenshot({path:'artifacts/world-02-c/editor-confirmed-390.png'});
  await tap(p,parcel('exit'));await p.reload({waitUntil:'domcontentloaded'});await ready(p);
  const reloaded=reader.readPair(await stored(p));
  assert.deepEqual(reloaded.world.outdoors,after.world.outdoors);
  assert.deepEqual(reloaded.financialHistory,after.financialHistory);
  assert.deepEqual((await current(p)).financialHistory,after.financialHistory);
  assert.equal(reloaded.shop.credits,after.shop.credits);
- results.push({stage:'trusted-flower-editor-one-write-reload',price:point.cost,receiptId:row.id});
+ recordResult({stage:'trusted-flower-editor-one-write-reload',price:point.cost,receiptId:row.id});
+}
+async function continueImportedPaidOnce(p){
+ const began=performance.now(),initialPair=await stored(p),before=reader.readPair(initialPair),initialCounts=await counters(p);
+ const initialLive=await current(p);
+ assert.equal(initialLive.paused,true);assert.equal(initialLive.autonomy.enabled,false);
+ const pending={home:copy(before.homeMarket.orders[0]),pantry:copy(before.kitchen.pantryDeliveries[0]),ready:copy(before.kitchen.deliveries[0])};
+ assert.equal(before.homeMarket.orders.length,1);assert.equal(before.kitchen.pantryDeliveries.length,1);assert.equal(before.kitchen.deliveries.length,1);
+ const due=Math.max(...Object.values(pending).map(order=>order.dueAt));
+ assert.ok(due-before.minutes>0&&due-before.minutes<=18,'frozen imported paid orders remain due within the native 18-minute delivery interval');
+ const receiptIds=[
+  pending.home.id.replace(/^home-order-/,'home-delivery-purchase-'),
+  pending.pantry.id.replace(/^pantry-order-/,'pantry-delivery-purchase-'),
+  pending.ready.id.replace(/^ready-order-/,'ready-food-purchase-')
+ ];
+ for(const id of receiptIds)assert.equal(before.financialHistory.entries.filter(row=>row.id===id).length,1,'one existing native purchase receipt '+id);
+ const projection=root=>copy({shop:root.shop,financialHistory:root.financialHistory,
+  homeOrders:root.homeMarket.orders,pantryOrders:root.kitchen.pantryDeliveries,readyOrders:root.kitchen.deliveries,
+  inventory:root.world.furniture.instances,pantry:root.kitchen.pantry,prepared:root.kitchen.prepared});
+ assert.deepEqual(projection(initialLive),projection(before),'imported live native effects equal the actual durable city inverse');
+ const expectedPantry={...before.kitchen.pantry,[pending.pantry.ingredientId]:before.kitchen.pantry[pending.pantry.ingredientId]+pending.pantry.units};
+ const expectedPrepared=copy(before.kitchen.prepared),meal=expectedPrepared.find(row=>row.recipeId===pending.ready.recipeId);
+ if(meal)meal.portions++;else expectedPrepared.push({recipeId:pending.ready.recipeId,portions:1});
+ assert.equal(before.world.furniture.instances.filter(row=>row.instanceId===pending.home.instanceId).length,0);
+ function arrived(root){
+  assert.ok(root.minutes>=due,'actual native clock reached the paid deadlines');
+  assert.equal(root.homeMarket.orders.length,0);assert.equal(root.kitchen.pantryDeliveries.length,0);assert.equal(root.kitchen.deliveries.length,0);
+  assert.deepEqual(root.shop,before.shop,'arrival never debits the wallet again');
+  assert.deepEqual(root.financialHistory,before.financialHistory,'arrival adds no purchase receipt or changes its finance annotation');
+  for(const id of receiptIds)assert.equal(root.financialHistory.entries.filter(row=>row.id===id).length,1);
+  const items=root.world.furniture.instances.filter(row=>row.instanceId===pending.home.instanceId);
+  assert.equal(items.length,1,'the paid furniture instance arrives once');
+  assert.equal(items[0].itemDefinitionId,pending.home.itemId);assert.equal(items[0].purchasePriceCredits,pending.home.price);
+  assert.equal(items[0].location,'storage');
+  assert.deepEqual(root.world.furniture.instances.filter(row=>row.instanceId!==pending.home.instanceId),before.world.furniture.instances);
+  assert.deepEqual(root.kitchen.pantry,expectedPantry,'the paid ingredient pack arrives once');
+  assert.deepEqual(root.kitchen.prepared,expectedPrepared,'the paid ready-meal portion arrives once');
+ }
+ async function resume(){
+  const view=await current(p);assert.equal(view.paused,true);
+  if(view.speed!==3)await tap(p,'#speed-btn');
+  assert.equal((await current(p)).speed,3,'actual speed UI selects native x3');
+  await tap(p,'#pause-btn');assert.equal((await current(p)).paused,false,'actual pause UI resumes native time');
+ }
+ async function pauseAndRead(){
+  const count=await counters(p);await tap(p,'#pause-btn');
+  const live=await current(p);assert.equal(live.paused,true);
+  const pair=await stored(p),root=reader.readPair(pair),after=await counters(p);
+  assert.equal(pair.source,initialPair.source);assert.equal(after.source,initialCounts.source);
+  assert.ok(after.bound>count.bound,'manual pause uses the actual confirmed save path');
+  assert.deepEqual(projection(live),projection(root),'paused save preserves live and durable native finance annotations and paid effects');
+  return root;
+ }
+ // Native deliveries share an 18-minute interval. The real game advances .30
+ // minute per .10 / speed seconds: about two seconds at x3, without clock edits.
+ await resume();
+ await p.waitForFunction(({due,home,pantry,ready})=>{
+  const raw=window.__LifeSimWorldReadQA?.rootBytes();if(!raw)return false;
+  const root=JSON.parse(raw);
+  return root.minutes>=due&&!root.homeMarket.orders.some(order=>order.id===home)&&
+   !root.kitchen.pantryDeliveries.some(order=>order.id===pantry)&&!root.kitchen.deliveries.some(order=>order.id===ready);
+ },{due,home:pending.home.id,pantry:pending.pantry.id,ready:pending.ready.id},{timeout:12000,polling:100});
+ const settled=await pauseAndRead();arrived(settled);
+ const settledEffects=projection(settled),arrivalWallMs=performance.now()-began;
+ await p.reload({waitUntil:'domcontentloaded'});await ready(p);
+ const reloaded=reader.readPair(await stored(p));arrived(reloaded);
+ assert.deepEqual(projection(reloaded),settledEffects,'reload retains each single delivery and the original purchase ledger');
+ assert.deepEqual(projection(await current(p)),settledEffects,'reloaded runtime retains the same native effects');
+ const resumedAt=reloaded.minutes;
+ await resume();
+ await p.waitForFunction(target=>{
+  const raw=window.__LifeSimWorldReadQA?.rootBytes();return raw&&JSON.parse(raw).minutes>=target-1e-7;
+ },resumedAt+.9,{timeout:12000,polling:100});
+ const after=await pauseAndRead();arrived(after);
+ assert.deepEqual(projection(after),settledEffects,'further real ticks after reload do not duplicate stock, inventory, debit or purchase receipt');
+ const finalCounts=await counters(p);
+ recordResult({stage:'portable-native-paid-continuation-once',wallMs:performance.now()-began,arrivalWallMs,
+  gameElapsedMinutes:settled.minutes-before.minutes,postReloadGameElapsedMinutes:after.minutes-resumedAt,
+  dueAt:due,orders:Object.fromEntries(Object.entries(pending).map(([kind,order])=>[kind,order.id])),purchaseReceiptIds:receiptIds,
+  sourceWrites:finalCounts.source-initialCounts.source,boundWrites:finalCounts.bound-initialCounts.bound,viewport:320});
 }
 async function boundedWork(){
  // Main actual current bound differs from the frozen V1 in all meaningful domains.
@@ -191,7 +280,7 @@ async function boundedWork(){
  assert.equal((await counters(main.p)).source,0,'C never rewrites V1');
  const initialView=await current(main.p);assert.ok(initialView.phoneCalls.active&&initialView.additionalSocial);
  assert.equal(initialView.homeMarket.orders.length,1);assert.equal(initialView.kitchen.pantryDeliveries.length,1);assert.equal(initialView.kitchen.deliveries.length,1);
- results.push({stage:'ready-migration-reload',ms:performance.now()-mainStart,firstCitySha256:sha256(first),storage:await storageDurations(main.p)});
+ recordResult({stage:'ready-migration-reload',ms:performance.now()-mainStart,firstCitySha256:sha256(first),storage:await storageDurations(main.p)});
 
  // A real same-origin modern page is denied the held common lease; raw export
  // remains usable there without the game root or any storage-write capability.
@@ -226,7 +315,8 @@ async function boundedWork(){
  const imported=await stored(clean.p);assert.equal(imported.source,null);
  assert.deepEqual(registry.snapshotIndependentHousehold(parse(imported).root),expected,'portable import/reload has no additional effect');
  assert.equal((await counters(clean.p)).source,0);
- results.push({stage:'portable-clean-profile-import-reload',ms:performance.now()-cleanStart,portableSha256:sha256(portable.text),viewport:320,storage:await storageDurations(clean.p)});
+ recordResult({stage:'portable-clean-profile-import-reload',ms:performance.now()-cleanStart,portableSha256:sha256(portable.text),viewport:320,storage:await storageDurations(clean.p)});
+ await continueImportedPaidOnce(clean.p);
 
  // An actual returned-write ambiguity at the normal portable confirmation:
  // new epoch is durable, the old document fences, and recovery downloads raw
@@ -248,7 +338,8 @@ async function boundedWork(){
  assert.equal(uncertainPair.source,null);assert.deepEqual(registry.snapshotIndependentHousehold(parse(uncertainPair).root),expected);
  const uncertainStatus=await status(clean.p);assert.ok(uncertainStatus.locked&&uncertainStatus.boundWriteUncertain);
  const uncertainLayout=await recoveryLayout(clean.p);await rawExport(clean.p);equalPair(await stored(clean.p),uncertainPair);
- results.push({stage:'uncertain-write-recovery',viewport:320,layout:uncertainLayout});
+ await clean.p.screenshot({path:'artifacts/world-02-c/recovery-uncertain-320.png'});
+ recordResult({stage:'uncertain-write-recovery',viewport:320,layout:uncertainLayout});
  await clean.c.close();contexts.splice(contexts.indexOf(clean.c),1);
 
  // Use a same-origin helper containing the pinned pre-MOB writer function and
@@ -276,7 +367,7 @@ async function boundedWork(){
  assert.ok(allStrings(observed).includes(fork.source)&&allStrings(observed).includes(fork.bound));
  assert.equal(ok(state.nativeRecoveryMaterial(parse(beforeFork).envelope.recovery)).source,f.pair.source);
  equalPair(await stored(main.p),fork);await writer.close();
- results.push({stage:'historical-noncooperating-writer-conflict',writerSliceSha256:sha256(slice),scope:'exact save writer + full historical safety module in helper page; not full historical game'});
+ recordResult({stage:'historical-noncooperating-writer-conflict',writerSliceSha256:sha256(slice),scope:'exact save writer + full historical safety module in helper page; not full historical game'});
  await main.c.close();contexts.splice(contexts.indexOf(main.c),1);
 
  // Malformed startup never creates a playable substitute; the recovery panel
@@ -285,7 +376,9 @@ async function boundedWork(){
  await bad.p.goto(url,{waitUntil:'domcontentloaded'});await bad.p.locator('#city-save-recovery').waitFor({state:'visible'});
  assert.equal(await bad.p.evaluate(()=>typeof window.__LifeSimWorldReadQA),'undefined');
  assert.deepEqual(await counters(bad.p),{source:0,bound:0});
- await rawExport(bad.p);const brokenBefore=await stored(bad.p);await selectRecoveryBranch(bad.p);
+ await rawExport(bad.p);
+ await bad.p.screenshot({path:'artifacts/world-02-c/recovery-startup-320.png'});
+ const brokenBefore=await stored(bad.p);await selectRecoveryBranch(bad.p);
  equalPair(await stored(bad.p),brokenBefore);
  await bad.p.evaluate(key=>localStorage.setItem(key,'{"synthetic":"changed-after-preview"}'),BOUND_KEY);
  const changed=await stored(bad.p),beforeStale=await counters(bad.p);
@@ -298,7 +391,7 @@ async function boundedWork(){
  const firstRecovery=await bad.p.evaluate(()=>sessionStorage.getItem('c-first-city'));assert.ok(firstRecovery);
  assert.deepEqual(registry.snapshotIndependentHousehold(ok(state.parseCityEnvelope(firstRecovery,top.catalog,top.mapping)).root),nativeFixture.expected);
  assert.equal((await stored(bad.p)).source,nativeFixture.pair.source);
- results.push({stage:'malformed-startup-stale-confirm-and-selected-branch-restore',viewport:320});
+ recordResult({stage:'malformed-startup-stale-confirm-and-selected-branch-restore',viewport:320});
  await bad.c.close();contexts.splice(contexts.indexOf(bad.c),1);
 
  // Valid native V1 plus an actual CAS resident, failing its required runtime
@@ -310,10 +403,11 @@ async function boundedWork(){
  assert.ok(failedRequests>0,'actual required CAS fetch was rejected');
  equalPair(await stored(failed.p),failedFixture.pair);assert.deepEqual(await counters(failed.p),{source:0,bound:0});
  assert.equal(await failed.p.locator('#cas-startup-reserve').count(),0,'no failed-readiness play bypass');
+ await failed.p.screenshot({path:'artifacts/world-02-c/required-startup-failed-320.png'});
  await tap(failed.p,'#cas-startup-recovery-open');await failed.p.locator('#city-save-recovery').waitFor({state:'visible'});
  await recoveryLayout(failed.p);await rawExport(failed.p);
  equalPair(await stored(failed.p),failedFixture.pair);assert.deepEqual(await counters(failed.p),{source:0,bound:0});
- results.push({stage:'required-CAS-failure-readonly-recovery',viewport:320,failedRequests});
+ recordResult({stage:'required-CAS-failure-readonly-recovery',viewport:320,failedRequests});
  await failed.c.close();contexts.splice(contexts.indexOf(failed.c),1);
 
  // Explicit native diagnostic mode keeps its own storage scope. Its early
@@ -337,15 +431,18 @@ async function boundedWork(){
  equalPair(await stored(diagnostic.p),diagnosticPair);assert.deepEqual(await counters(diagnostic.p),diagnosticCounts);
  assert.deepEqual(diagnosticCounts,{source:0,bound:0});
  assert.equal(await diagnostic.p.evaluate(key=>localStorage.getItem(key),diagnosticKey),'{');
- results.push({stage:'native-diagnostic-recovery-scope-readonly',viewport:320,productionUntouched:true});
+ recordResult({stage:'native-diagnostic-recovery-scope-readonly',viewport:320,productionUntouched:true});
  assert.deepEqual(errors,[],'no unhandled page errors in the assembled paths');
 }
 let timer;
 try{
  await Promise.race([boundedWork(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('WORLD C assembled path exceeded frozen 240000ms wall ceiling')),240000);})]);
- const report={kind:'world-02-c-assembled-browser',head,tree,corpusSha256:corpus.seal,engine:'Playwright WebKit',physicalIPhone:false,
-  elapsedMs:performance.now()-started,budgetMs:240000,results};
- mkdirSync('artifacts/world-02-c',{recursive:true});writeFileSync('artifacts/world-02-c/browser.json',JSON.stringify(report,null,2)+'\n');log(report);
+ log(evidence('passed'));
+}catch(error){
+ evidence('failed',error);
+ const page=contexts.flatMap(context=>context.pages()).filter(page=>!page.isClosed()).at(-1);
+ if(page)await page.screenshot({path:'artifacts/world-02-c/failure.png'}).catch(()=>{});
+ throw error;
 }finally{
  clearTimeout(timer);for(const c of contexts)await c.close().catch(()=>{});
  await browser.close();
