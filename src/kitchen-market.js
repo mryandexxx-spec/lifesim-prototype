@@ -1,3 +1,4 @@
+import {ownedDeliveryTargets,requireNativeEffectOwner} from './city/native-effect-owner.js';
 /** C3b: immutable, explicit grocery purchase, one family ledger and wallet. */
 import {PANTRY_START,KITCHEN_SCHEMA,KITCHEN_RECIPES,KITCHEN_PANTRY_DELIVERY_LIMIT} from './kitchen.js';
 import {DELIVERY_GAME_MINUTES} from './ready-food.js';
@@ -101,13 +102,16 @@ export function proposePantryDelivery(root,ingredientId,actorId=null){
  * If the fridge is removed or space is occupied, the paid order remains in
  * transit until storage is available. No second debit or reward on arrival.
  */
-export function settlePantryDeliveries(root){
+export function settlePantryDeliveries(root,ownerToken=undefined){
+  requireNativeEffectOwner(root,ownerToken);
   const kitchen=root?.kitchen;
   if(!Array.isArray(kitchen?.pantryDeliveries)||
      !Number.isFinite(root?.minutes)||!root.world||
      !furnitureActionApproach(root.world,'fridge'))return [];
+  const targets=ownedDeliveryTargets(root,kitchen.pantryDeliveries,'delivery.pantry',ownerToken);
   const delivered=[],waiting=[];
   for(const order of kitchen.pantryDeliveries){
+    if(!targets.has(order)){waiting.push(order);continue;}
     if(!Object.hasOwn(KITCHEN_RESTOCK_LABELS,order.ingredientId)||
        !Number.isSafeInteger(order.units)||order.units<1||
        !Number.isFinite(order.dueAt)||order.dueAt>root.minutes||

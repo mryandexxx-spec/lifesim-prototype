@@ -76,7 +76,12 @@ test('F2/F3 UI surfaces existing G2 chair and native utility commands',()=>{
  assert.match(dispatch,/if\(!target\)\{toast/);
  assert.match(dispatch,/command=\{\.\.\.command,targetInstanceId:target.instanceId\}/);
  assert.match(dispatch,/command.type==='object'&&actionId==='wash'&&\!\(game.kitchen\?\.dirtyDishes>0\)/);
- assert.match(dispatch,/enqueueAction\(game.actionQueues,residentId,queued\)/);
+ // Owner qualification binds the native actor and target before the sole enqueue.
+ const owner=source.slice(source.indexOf('function localCommandOwner('),source.indexOf('function queueLocalSocial('));
+ assert.match(owner,/return captureLocalCommandOwner\(game,id,legacyOwnerTopology\.mapping\)/);
+ assert.match(owner,/return qualifyLocalInteraction\(localCommandOwner\(id\),game,legacyOwnerTopology\.mapping,command\)/);
+ assert.match(dispatch,/const admitted=qualifiedLocalCommand\(residentId,queued\);\s*if\(!admitted\.ok\)\{[^\n]*return false;\}\s*const task=enqueueAction\(game\.actionQueues,admitted\.residentId,admitted\.command\);/);
+ assert.equal((dispatch.match(/\benqueueAction\(/g)||[]).length,1,'qualified payload is the sole queue ingress');
  assert.ok(source.includes("$('action-button').disabled=id==='wash'&&!(game.kitchen?.dirtyDishes>0)"));
  assert.match(source,/const washing=item\.prefabId==='sink'&&residentIdsForSimulation\(game\)\.some/);
 });

@@ -1,3 +1,5 @@
+import {prepareHouseholdEffectStep} from './household-clock.js';
+import {requireNativeEffectOwner,captureNativeFinanceCursor,scopeNativeFinanceSince} from './city/native-effect-owner.js';
 import {restoreFamilyPlans,reconcileFamilySocial,captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,familyMealCandidates} from './family-plans.js';
 import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
@@ -1061,15 +1063,20 @@ function advancePainting(root,id,minutes){
 /** Runtime-facing common clock/event seam. Legacy remains the production
  * executor. The independent executor requires an explicitly integrated root;
  * a plain parsed layout or an incomplete candidate cannot enter this path. */
-export function advanceHouseholdRuntime(root,minutes,automaticMealReceipts=null){
+export function advanceHouseholdRuntime(root,minutes,automaticMealReceipts=null,ownerToken=undefined){
+ const owner=requireNativeEffectOwner(root,ownerToken);
+ const cursor=owner?captureNativeFinanceCursor(root):null;
+ let events;
  if(isIndependentIntegratedHousehold(root)){
-  const events=[];tickIndependentSoloHousehold(root,minutes,events);return events;
- }
- return tickHousehold(root,minutes,automaticMealReceipts);
+  events=[];tickIndependentSoloHousehold(root,minutes,events,ownerToken);
+ }else events=tickHousehold(root,minutes,automaticMealReceipts,ownerToken);
+ if(owner)scopeNativeFinanceSince(root,cursor,owner);
+ return events;
 }
 /** A single time step, applied to both actors without doubling the household clock. */
 // Optional ephemeral receipt sink for the scene; never serialized or used to admit an action.
-export function tickHousehold(root,minutes,automaticMealReceipts=null) {
+export function tickHousehold(root,minutes,automaticMealReceipts=null,ownerToken=undefined) {
+  prepareHouseholdEffectStep(root,ownerToken);
   if(root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND)
     throw new Error('Unsupported detached household runtime');
   // A paused or invalid tick must be completely side-effect free, including Mira's fields.
@@ -1371,7 +1378,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   }
   // FOOD-R1: only elapsed game time can fulfill a paid delivery, once.
   // The shared phase does not depend on how many residents occupy the home.
-  settleHouseholdStockTime(root);
+  settleHouseholdStockTime(root,ownerToken);
   for(const id of HOUSEHOLD_IDS){
     const actor=getActor(root,id),completed=readyPaint[id],music=readyMusic[id];
     if(music&&!residentAwayAtWork(root,id)&&!actor.action)
