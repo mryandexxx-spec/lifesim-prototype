@@ -15,6 +15,8 @@ jobs:
     permissions:
       contents: read
       pages: read
+      actions: read
+      pull-requests: read
     env:
       CI_BASE_SHA: ${{ github.event.before }}
     outputs:
@@ -35,10 +37,141 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Resolve qualified C corpus for exact merged PR
+        id: c_corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          enabled=false
+          if test -f scripts/world-02-c-prepare.mjs && test -f tests/world-02-c-persistence.test.js; then enabled=true; fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          if test "$enabled" != true; then exit 0; fi
+          python3 - <<'PY'
+          import json, os, re, urllib.parse, urllib.request
+          from pathlib import Path
+          repo=os.environ['GITHUB_REPOSITORY']
+          api_root=os.environ['GITHUB_API_URL'].rstrip('/')
+          prefix='world-02-c-corpus-638d0da7c213b35824af46effa60871ed85cdb39-'
+          pattern=re.compile(re.escape(prefix)+r'([0-9a-f]{64})-a([1-9][0-9]*)$')
+          def api(path,query=None):
+              url=api_root+'/repos/'+repo+'/'+path
+              if query:url+='?'+urllib.parse.urlencode(query)
+              request=urllib.request.Request(url,headers={
+                  'Accept':'application/vnd.github+json',
+                  'Authorization':'Bearer '+os.environ['GH_TOKEN'],
+                  'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(request,timeout=30) as response:
+                  return json.load(response)
+          def pages(path,key,query=None):
+              rows=[]
+              for page in range(1,21):
+                  data=api(path,{**(query or {}),'per_page':100,'page':page})
+                  items=data if key is None else data[key]
+                  rows.extend(items)
+                  if len(items)<100:return rows
+              raise RuntimeError('C corpus discovery exceeded the bounded API inventory')
+          def output(**values):
+              with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+                  for key,value in values.items():out.write(str(key)+'='+str(value)+'\n')
+          def artifacts(run):
+              result=[]
+              for item in pages('actions/runs/'+str(run['id'])+'/artifacts','artifacts'):
+                  match=pattern.fullmatch(item['name'])
+                  if match:
+                      result.append({**item,'manifest_sha256':match[1],'attempt':int(match[2]),'run_id':run['id']})
+              return result
+          def published_missing(run):
+              jobs=pages('actions/runs/'+str(run['id'])+'/jobs','jobs',{'filter':'all'})
+              return any(step.get('name')=='Archive immutable C corpus before candidate execution' and step.get('conclusion')=='success'
+                  for job in jobs for step in job.get('steps',[]))
+          
+          
+          def pr_run_identity(run,pr,workflow):
+              head_repo=pr['head'].get('repo')
+              return bool(head_repo and run.get('event')=='pull_request'
+                  and run.get('workflow_id')==workflow['id']
+                  and run.get('path')=='.github/workflows/ci-targeted.yml'
+                  and run.get('head_branch')==pr['head']['ref']
+                  and (run.get('head_repository') or {}).get('id')==head_repo['id']
+                  and run['created_at']>=pr['created_at'])
+          
+          sha=os.environ['GITHUB_SHA']
+          prs=pages('commits/'+sha+'/pulls',None)
+          merged=[pr for pr in prs if pr.get('merged_at') and pr.get('merge_commit_sha')==sha
+              and pr['base']['ref']=='main' and pr['base']['repo']['full_name']==repo]
+          if len(merged)!=1:
+              raise RuntimeError('C publication requires one exact merged PR with a qualified corpus')
+          pr=api('pulls/'+str(merged[0]['number']))
+          if not pr.get('merged') or pr.get('merge_commit_sha')!=sha or pr['base']['ref']!='main' or pr['base']['repo']['full_name']!=repo or not pr['head'].get('repo'):
+              raise RuntimeError('Publication PR does not match the canonical merged commit')
+          head=pr['head']['sha']
+          parents=api('commits/'+sha)['parents']
+          if len(parents)==2 and parents[1]['sha']!=head:
+              raise RuntimeError('Merged second parent differs from the qualified PR head')
+          workflow=api('actions/workflows/ci-targeted.yml')
+          runs=pages('actions/workflows/ci-targeted.yml/runs','workflow_runs',{'event':'pull_request','head_sha':head})
+          qualified=[run for run in runs if pr_run_identity(run,pr,workflow) and run['head_sha']==head
+              and run.get('status')=='completed' and run.get('conclusion')=='success'
+              and (not run.get('pull_requests') or any(row['number']==pr['number'] for row in run['pull_requests']))]
+          if not qualified:
+              raise RuntimeError('No successful C qualification for the exact merged PR head')
+          qualified.sort(key=lambda run:(run['created_at'],run['id']),reverse=True)
+          run=qualified[0]
+          found=artifacts(run)
+          hashes={item['manifest_sha256'] for item in found}
+          if len(hashes)!=1:
+              raise RuntimeError('Qualified run has no unique original C corpus')
+          live=[item for item in found if not item['expired']]
+          if not live:
+              raise RuntimeError('Qualified C corpus is unavailable; publication must not regenerate it')
+          live.sort(key=lambda item:(item['attempt'],item['id']),reverse=True)
+          selected=live[0]
+          output(source_run=run['id'],source_name=selected['name'],expected_sha=selected['manifest_sha256'])
+          record={'inputSeal':'638d0da7c213b35824af46effa60871ed85cdb39','mergedSha':sha,
+              'pullRequest':pr['number'],'qualifiedHead':head,'qualifiedRun':run['id'],
+              'runAttempt':run.get('run_attempt',1),'artifactAttempt':selected['attempt'],
+              'artifactId':selected['id'],'manifestSha256':selected['manifest_sha256']}
+          dest=Path('artifacts/world-02-c');dest.mkdir(parents=True,exist_ok=True)
+          (dest/'publication-corpus.json').write_text(json.dumps(record,indent=2)+'\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
+              summary.write('Qualified C publication corpus: '+json.dumps(record,separators=(',',':'))+'\n')
+          PY
+      - name: Download original C corpus
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' && steps.c_corpus.outputs.source_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.c_corpus.outputs.source_run }}
+          name: ${{ steps.c_corpus.outputs.source_name }}
+          path: .world02-c-corpus
+      - name: Verify qualified C corpus before publication tests
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ steps.c_corpus.outputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          input_ref=638d0da7c213b35824af46effa60871ed85cdb39
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
       - name: Reject automatic historical workflow reactivation
         run: node scripts/ci-guard.mjs
       - name: Check game rules and browser source syntax
         run: |
+          if test -f scripts/world-02-c-prepare.mjs; then
+            test -n "$WORLD02_C_CORPUS_DIR"
+            test -n "$WORLD02_C_CORPUS_SHA256"
+            test "$WORLD02_C_CORPUS_DIR" = "$GITHUB_WORKSPACE/.world02-c-corpus"
+            node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          fi
           npm ci
           node --check scripts/build-cas-modular-mannequin.mjs
           node scripts/build-cas-modular-mannequin.mjs
@@ -285,6 +418,9 @@ jobs:
           node --check src/population-directory.js
           node --check src/resident-eviction.mjs
           node --check src/independent-migration-stage.js
+          node --check src/city/persisted-state.js
+          node --check src/city/persistence-session.js
+          node --check src/city/recovery-ui.js
           node --check src/household-clock.js
           node --check src/household.js
           node --check src/relationships.js
@@ -357,7 +493,7 @@ jobs:
           cp src/cas-f2-c4b-lab.js src/cas-f2-c3-lab.js src/cas-f2-footwear-lab.js src/cas-footwear-standard.js src/cas-footwear-layers.js site/src/
           cp src/ux01-plan-ui.js site/src/
           mkdir -p site/src/city
-          cp src/city/live-owner-read.js src/city/owner-read.js src/city/catalog.js src/city/lot-grid.js src/city/portal-graph.js src/city/command-owner.js src/city/economy-owner.js src/city/native-lot.js src/city/effect-address.js src/city/native-effect-owner.js site/src/city/
+          cp src/city/live-owner-read.js src/city/owner-read.js src/city/catalog.js src/city/lot-grid.js src/city/portal-graph.js src/city/command-owner.js src/city/economy-owner.js src/city/native-lot.js src/city/effect-address.js src/city/native-effect-owner.js src/city/persisted-state.js src/city/persistence-session.js src/city/recovery-ui.js site/src/city/
           cp src/queue-rescue.js site/src/
           cp src/qsk-07-fairness.js src/legacy-care-walk.js site/src/
           cp src/qsk-08-touch-ux.js site/src/
@@ -532,8 +668,18 @@ jobs:
           name: qsk-04-pinned-asset-passport-pages
           path: artifacts/qsk-04/asset-passport.json
           if-no-files-found: warn
+      - name: Archive qualified C publication evidence
+        if: ${{ always() && steps.c_corpus.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-02-c-pages-${{ github.run_attempt }}
+          path: artifacts/world-02-c/
+          retention-days: 90
+          if-no-files-found: warn
       - name: Stage verified Hunter artwork
-        run: python3 scripts/stage-hunter-art.py site/assets/hunter-art-v1
+        run: |
+          python3 scripts/stage-hunter-art.py site/assets/hunter-art-v1
+          python3 scripts/gfx-09-publish.py site
       - name: Verify actual published CAS module closure
         run: python3 scripts/cas-pages-layout.py --verify site
       - name: Record exact site file SHA-256 passport

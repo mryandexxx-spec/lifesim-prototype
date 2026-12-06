@@ -289,7 +289,7 @@ function suggestedGameDate(){
 const calendarSuggestion=suggestedGameDate();
 const legacyOwnerTopology=createLegacyLocalOwnerTopology();
 // Recovery can still report inaccessible storage without inventing an empty save.
-const saveStorage=(()=>{try{return window.localStorage;}catch{return Object.freeze({getItem(){throw new Error('storage-unavailable');},setItem(){throw new Error('storage-unavailable');}});}})();
+const saveStorage=(()=>{try{return localStorage;}catch{return Object.freeze({getItem(){throw new Error('storage-unavailable');},setItem(){throw new Error('storage-unavailable');}});}})();
 let game;
 let portablePreviewPaused=false,pendingCityMigration=null,cityNewGameSeed=null,cityRecoveryWitness=null;
 let beforeCityRecoveryRestore=()=>{},runtimeInitialised=false;
