@@ -1,4 +1,6 @@
 import {prepareHouseholdEffectStep} from './household-clock.js';
+import {spatialContext,residentAtHome} from './city/spatial-context.js';
+import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident} from './city/spatial-runtime.js';
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
@@ -374,7 +376,7 @@ export function residentIdsForSimulation(root){return activeResidenceIds(root);}
 const nativeSoloIds=root=>isIndependentSoloHousehold(root)?activeResidenceIds(root):activeAdditionalIds(root);
 const hasSoloRuntime=root=>isIndependentSoloHousehold(root)||Boolean(root?.population);
 export function savedAdditionalActor(root,id){return isIndependentSoloHousehold(root)||extraPattern.test(id)?savedResidentActor(root,id):null;}
-const actors=root=>residentIdsForSimulation(root).map(id=>[
+const actors=root=>residentIdsForSimulation(root).filter(id=>residentAtHome(root,id)).map(id=>[
   id,savedResidentActor(root,id)
 ]).filter(([,actor])=>actor?.position);
 const others=(root,id)=>actors(root).filter(([other])=>other!==id);
@@ -800,6 +802,7 @@ function advanceMusic(root,id,actor,minutes){
     {authorized:true,resourceAvailable:true,paused:root.paused}).session;
 }
 function prepareCommand(root,id,command,{automatic=false}={}){
+  if(!residentAtHome(root,id))return null;
   if(isIndependentSoloHousehold(root)&&(!independentSoloCommand(root,command)||automatic&&!independentAutonomyRoots.has(root)))return null;
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
@@ -920,11 +923,11 @@ export function dispatchAdditionalResidentQueues(root){
   const prepared=new Map();
   return dispatchActionQueues(root.actionQueues,{
     canStart(id,command){
-      if(!ids.has(id)||isIndependentIntegratedHousehold(root)&&phoneCallEngaged(root,id)||['departing','waiting','working','returning'].includes(
+      if(!ids.has(id)||!residentAtHome(root,id)||isIndependentIntegratedHousehold(root)&&phoneCallEngaged(root,id)||['departing','waiting','working','returning'].includes(
         root.careerSystem?.byResident?.[id]?.currentShift?.phase)||root.socialAction||
         [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))return false;
       if(queueHeads(root.actionQueues).some(({residentId,command:invite})=>
-        residentId!==id&&invite.type==='conversation'&&invite.targetId===id&&
+        residentId!==id&&residentAtHome(root,residentId)&&invite.type==='conversation'&&invite.targetId===id&&
         invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
         !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
         !(savedResidentActor(root,residentId))?.action))return false;
@@ -1023,6 +1026,7 @@ export function prepareAdditionalResidents(root){
     actor.paused=root.paused;
     actor.speed=root.speed;
     actor.autonomy.enabled=root.autonomy.enabled;
+    if(spatialContext(root)&&(!residentAtHome(root,id)||actor.action?.id==='travel'))continue;
     if(!Number.isFinite(actor.autonomy.nextAt))
       actor.autonomy.nextAt=root.minutes;
     if(!root.autonomy.enabled&&actor.action?.automatic){
@@ -1083,13 +1087,14 @@ export function prepareAdditionalResidents(root){
 function additionalAutonomyBlock(root,id){
   if(isIndependentSoloHousehold(root)&&!independentAutonomyRoots.has(root))return 'disabled';
   if(!root?.autonomy?.enabled)return 'disabled';
+  if(!residentAtHome(root,id))return 'outside-home';
   if(root.paused)return 'paused';
   if(!root.actionQueues||!hasSoloRuntime(root))return 'missing-household';
   if(root.socialAction||root.phoneCalls?.active||
     [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))
     return 'social-or-phone-busy';
-  if(queueHeads(root.actionQueues).some(({command})=>
-    ['social','branch','conversation',...(isIndependentIntegratedHousehold(root)?['shared']:[])].includes(command.type)&&command.targetId===id))
+  if(queueHeads(root.actionQueues).some(({residentId,command})=>
+    residentAtHome(root,residentId)&&['social','branch','conversation',...(isIndependentIntegratedHousehold(root)?['shared']:[])].includes(command.type)&&command.targetId===id))
     return 'incoming-social-command';
   if(!nativeSoloIds(root).includes(id))return 'outside-household';
   if(['departing','waiting','working','returning'].includes(
@@ -1237,7 +1242,7 @@ export function admitAdditionalCareProposal(root,id,proposal){
 // Same spare-time veto as the legacy preference selector: never displace care.
 export function optionalResidentHobbyEligible(root,id,actor){
   const now=root.minutes;
-  if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
+  if(!residentAtHome(root,id)||!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
     now<actor.autonomy.nextAt||actor.workRecovery?.until>now||pendingWorkIncident(root,id))return false;
   const hour=now%1440/60;
   if(hour<7||hour>=20||!Number.isFinite(actor.mind?.mood?.value)||actor.mind.mood.value<50||
@@ -1377,6 +1382,7 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
       actor.minutes=root.minutes;
       continue;
     }
+    if(tickNativeSpatialResident(root,id,actor,minutes))continue;
     // Newly queued manual commands interrupt only this resident's automatic
     // routine. Blocked FIFO heads still suppress autonomous replacements.
     if(actor.action?.automatic&&
@@ -1576,6 +1582,7 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
   // Dispatch manual heads before considering a new autonomous action.
   // Both paths recheck reservation/physical A* access at actual start.
   dispatchAdditionalResidentQueues(root);
+  if(spatialContext(root))dispatchNativeTravel(root);
   for(const id of nativeSoloIds(root))
     startAdditionalResidentAutonomy(root,id,mealSequence,optionalOrder);
 }
@@ -1647,7 +1654,8 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
  if(root.paused||dialogueNeedsDecision(root)||!Number.isFinite(minutes)||minutes<=0)return false;
- const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root);
+ const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root),spatial=spatialContext(root);
+ if(spatial&&!validateSpatialRuntime(root))throw new Error('Unsupported spatial household state');
  if(career&&!independentCareerScopeMatches(root))throw new Error('Unsupported independent career scope');
  const social=independentSocialEnabled(root),autonomy=independentAutonomyRoots.has(root),integrated=isIndependentIntegratedHousehold(root);
  if(root.autonomy.enabled&&!autonomy||root.socialAction||!independentSocialStateSupported(root)||!integrated&&root.phoneCalls?.active||
@@ -1659,9 +1667,9 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
     ids.some(id=>{
      const a=savedAdditionalActor(root,id),action=a?.action;
      return !a||!Array.isArray(q.byResident[id])||!Array.isArray(q.blockedByResident[id])||
-       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(root,cmd)&&!(social&&independentSocialCommand(cmd,root)&&ids.includes(cmd.targetId)&&cmd.targetId!==id))||
+       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!(spatial&&cmd.type==='travel')&&!independentSoloCommand(root,cmd)&&!(social&&independentSocialCommand(cmd,root)&&ids.includes(cmd.targetId)&&cmd.targetId!==id))||
        (!career&&root.careerSystem?.byResident?.[id]?.currentShift)||
-       (action&&(integrated?!validAdditionalAction(action):action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
+       (action&&(integrated?!(spatial&&action.id==='travel')&&!validAdditionalAction(action):action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
  // The same native shared clock phases used by v1; they run once for
  // the dwelling, never once per resident. Legacy production phase order
@@ -1776,8 +1784,14 @@ function checkpointKitchen(root,id,actor,a){
  * kitchen portion watermarks; never start a second purchase or grant food. */
 export function validateIndependentCheckpointActions(root){
  if(!isIndependentIntegratedHousehold(root))return false;
+ const spatial=spatialContext(root);
+ if(spatial&&!validateSpatialRuntime(root,{physical:true}))return false;
  for(const id of nativeSoloIds(root)){
   const actor=savedAdditionalActor(root,id),a=actor?.action;
+  if(spatial&&actor&&(!residentAtHome(root,id)||a?.id==='travel')){
+   if(residentAtHome(root,id)&&!residentCollisionFree(root,id,actor.position))return false;
+   continue;
+  }
   if(!actor||!isWalkable(actor.position.x,actor.position.z,root.world))return false;
   if(a?.id==='swim'){
    if(!validAdditionalAction(a)||a.automatic&&!root.autonomy.enabled&&!a.exitRequested||

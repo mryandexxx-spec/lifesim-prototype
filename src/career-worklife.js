@@ -1,6 +1,7 @@
 /** W3-D: one native mood, real settled-shift receipts, no second needs system. */
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
+import {residentEnvironment} from './city/spatial-context.js';
 import {disciplineStatus} from './career-discipline.js';
 import {residentIdsForSimulation} from './resident-activity-runtime.js';
 import {savedResidentActor ,isIndependentSoloHousehold} from './resident-registry.js';
@@ -86,7 +87,7 @@ export function applyWorkMoodContext(root,{additional=false}={}){
       root.minutes-last.finishedAt>=0&&root.minutes-last.finishedAt<=180&&
       (last.grade==='сложный день'||(last.workReport?.strain||0)>=23)
       ?{until:last.finishedAt+180,strain:last.workReport?.strain||0}:null;
-    refreshMind(actor,root.world);
+    refreshMind(actor,residentEnvironment(root,id));
   }
 }
 /** Impressions use the original emotion engine and whitelist. `at` may

@@ -20,6 +20,8 @@ import {recordProfessionalShift} from './career-goals.js';
 import {creditCareerPaidLeave,careerTimeOffForShift,settleCareerTimeOff} from './career-timeoff.js';
 import {WORK_MODES,cleanWorkMode,newWorkNeeds,progressWorkNeeds,workNeedsReport} from './career-work-needs.js';
 import {nearestWalkable,findPath} from './navigation.js';
+import {residentAtHome} from './city/spatial-context.js';
+import {deferNativeTravelForWork} from './city/spatial-runtime.js';
 import {enqueueAction,pendingActions,removeQueuedAction} from './action-queue.js';
 
 const NAMES={alex:'Алекс',mira:'Мира'};
@@ -91,6 +93,7 @@ export function careerDepartureLeadMinutes(root,id){
 function deferOrdinaryWorkAction(root,id,actor){
   const a=actor.action;
   if(!a||a.automatic)return true;
+  if(a.id==='travel')return deferNativeTravelForWork(root,id);
   let request=null;
   if(['bed','sofa','seat','tv','fridge','shower','toilet','mirror','dresser','wardrobe','lamp'].includes(a.id)){
     request={type:'object',actionId:a.id,
@@ -383,7 +386,7 @@ export function finishCareerReturn(root,id){
   cancelUnavailableSocialCommands(root);
   contract.currentShift=null;
   const actor=actorFor(root,id);
-  if(actor){actor.action=null;actor.event='Вернулся домой с работы';}
+  if(actor){actor.action=null;actor.event=residentAtHome(root,id)?'Вернулся домой с работы':'Вернулся с работы к месту прогулки';}
   return true;
 }
 export function skipCareerShift(root,id){
@@ -393,7 +396,7 @@ export function skipCareerShift(root,id){
   finalizeMissed(root,contract,id,root.minutes);
   applyWorkMoodContext(root);
   const actor=actorFor(root,id);
-  if(actor)actor.event='Остался дома · смена пропущена';
+  if(actor)actor.event=residentAtHome(root,id)?'Остался дома · смена пропущена':'Смена пропущена · остался на месте';
   return true;
 }
 export function canResignNow(root,id){
