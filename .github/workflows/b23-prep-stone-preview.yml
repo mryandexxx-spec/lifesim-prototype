@@ -1,0 +1,137 @@
+name: B2.3 prep stone Q-A1 authoring preview
+
+# Diagnostic branch created from e2a05f7affcdad3946f2b7f81ae18d49ce0f860f.
+# No PR, workflow_call, dispatch, runtime staging, or deployment trigger.
+on:
+  push:
+    branches:
+      - diag/b23-prep-stone-a1-20261206
+    paths:
+      - .github/workflows/b23-prep-stone-preview.yml
+      - review-furniture/prep-stone-q-a1/prep.stone.q-a1.glb
+      - review-furniture/prep-stone-q-a1/NOTICE.txt
+      - review-furniture/prep-stone-q-a1/preview.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: b23-prep-stone-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/diag/b23-prep-stone-a1-20261206'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      PYTHONUNBUFFERED: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PREVIEW_ASSET_SHA: 6d5ea218a12e407cdc1ca0d272eb110db89d25a6313e10a86c330fa47b903e33
+      PREVIEW_SCRIPT_SHA: 1e554cfe82679579190084eadc124ffb74f85e5a1864d9a57b40b453a8722425
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify exact public preview inputs
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          root = pathlib.Path('review-furniture/prep-stone-q-a1')
+          assert {p.name for p in root.iterdir()} == {'prep.stone.q-a1.glb', 'NOTICE.txt', 'preview.py'}
+          assert all(p.is_file() and not p.is_symlink() for p in root.iterdir())
+          asset = (root / 'prep.stone.q-a1.glb').read_bytes()
+          assert len(asset) == 21392
+          assert hashlib.sha256(asset).hexdigest() == os.environ['PREVIEW_ASSET_SHA']
+          assert hashlib.sha256((root / 'preview.py').read_bytes()).hexdigest() == os.environ['PREVIEW_SCRIPT_SHA']
+          assert 0 < (root / 'NOTICE.txt').stat().st_size < 65536
+          assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == os.environ['GITHUB_SHA']
+          package = json.loads(pathlib.Path('package.json').read_text())
+          lock = json.loads(pathlib.Path('package-lock.json').read_text())
+          assert package['devDependencies']['playcanvas'] == '2.24.1'
+          assert lock['packages']['node_modules/playcanvas']['version'] == '2.24.1'
+          print('B23_PUBLIC_INPUTS_VERIFIED', os.environ['GITHUB_SHA'], os.environ['PREVIEW_ASSET_SHA'])
+          PY
+      - name: Install locked PlayCanvas without package scripts
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt
+      - name: Prepare pinned Python renderer packages
+        timeout-minutes: 3
+        run: python -m pip install --no-cache-dir playwright==1.57.0 Pillow==11.3.0
+      - name: Capture eight exact WebKit views
+        id: capture
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 360s python -u review-furniture/prep-stone-q-a1/preview.py \
+            --asset review-furniture/prep-stone-q-a1/prep.stone.q-a1.glb \
+            --sha "$PREVIEW_ASSET_SHA" \
+            --with-props \
+            --out artifacts/b23-stone-q-a1
+      - name: Verify bounded public evidence before upload
+        id: evidence
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path('artifacts/b23-stone-q-a1')
+          receipt_path = root / 'preview-receipt.json'
+          if not receipt_path.is_file():
+              print('B23_NO_PREVIEW_RECEIPT')
+              raise SystemExit(0)
+          sha = os.environ['PREVIEW_ASSET_SHA']
+          pairs = {(mode, view) for mode in ('cabinet', 'with-props') for view in ('front', 'side', 'top', 'three-quarter')}
+          expected = {f'preview-{sha[:8]}-{mode}-{view}.png' for mode, view in pairs}
+          files = list(root.iterdir())
+          assert all(p.is_file() and not p.is_symlink() for p in files)
+          assert {p.name for p in files} <= expected | {'preview-receipt.json'}
+          assert receipt_path.stat().st_size < 2000000
+          assert sum(p.stat().st_size for p in files) < 25000000
+          receipt = json.loads(receipt_path.read_text())
+          assert receipt['status'] in ('CAPTURED', 'FAILED')
+          for item in receipt['images']:
+              assert item['file'] in expected
+              data = (root / item['file']).read_bytes()
+              assert len(data) == item['bytes'] and hashlib.sha256(data).hexdigest() == item['sha256']
+          if receipt['status'] == 'CAPTURED':
+              assert len(receipt['images']) == 8
+              assert {(i['mode'], i['view']) for i in receipt['images']} == pairs
+              assert {p.name for p in files} == expected | {'preview-receipt.json'}
+              assert receipt['source']['sha256'] == sha and receipt['ci']['sha'] == os.environ['GITHUB_SHA']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+              stream.write('upload=true\n')
+          print('B23_BOUNDED_EVIDENCE', receipt['status'], len(receipt['images']), sum(p.stat().st_size for p in files))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.evidence.outputs.upload == 'true' }}
+        with:
+          name: b23-stone-q-a1-preview-${{ github.sha }}
+          path: |
+            artifacts/b23-stone-q-a1/preview-receipt.json
+            artifacts/b23-stone-q-a1/preview-*.png
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

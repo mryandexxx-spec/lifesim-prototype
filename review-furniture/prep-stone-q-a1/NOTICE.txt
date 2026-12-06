@@ -1,0 +1,27 @@
+prep.stone Q-A1 — third-party asset notice
+
+Source: Kitchen_3Drawers.obj and Kitchen_3Drawers.mtl by Quaternius (@Quaternius).
+Source license: CC0 1.0 Universal / Public Domain Dedication.
+https://creativecommons.org/publicdomain/zero/1.0/
+Author: https://quaternius.com/ ; https://www.patreon.com/quaternius
+
+LifeSim asset modifications: two uniformly scaled and rotated source carcasses/handles;
+one continuous resized source worktop; two explicit underside cap quads; removal
+of one redundant old-top interface quad per carcass; new wood/stone/metal palette;
+conversion to glTF 2.0 GLB with baked identity transforms and flat normals.
+This notice describes the model asset only and grants no license for LifeSim code.
+
+Original source license notice follows:
+
+------------------------------------------------------
+LowPoly Models by @Quaternius
+Consider supporting me on Patreon, even $1 helps me a lot!
+
+https://www.patreon.com/quaternius
+-------------------------------------------------------
+
+License:
+CC0 1.0 Universal (CC0 1.0) 
+Public Domain Dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
