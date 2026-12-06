@@ -149,7 +149,7 @@ function interruptAdditionalAction(root,id,actor,reason){
 export function cancelAdditionalResidentAction(root,id){
   if(!nativeSoloIds(root).includes(id))return false;
   const actor=savedAdditionalActor(root,id);
-  if(!actor?.action)return false;
+  if(!actor?.action||actor.action.id==='travel')return false;
   if(actor.action.id==='swim')return requestPoolExit(root,id,'player');
   cancelPaidPainting(root,id,actor);
   actor.action=null;actor.activitySession=null;
@@ -978,6 +978,7 @@ export function extraRouteTravelBudget(action,minutes){
   return Math.min(2,Math.max(0,minutes*mealRouteMetersPerSecond(action)/3));
 }
 export function advanceExtraPosition(root,id,actor,goal,minutes){
+  if(!residentAtHome(root,id))return false;
   if(!isWalkable(goal?.x,goal?.z,root.world))return false;
   const peerClear=snapshotPeerClear(root,id);
   // A precise point between grid nodes may need the connected-start query
