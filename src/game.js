@@ -12909,8 +12909,8 @@ async function boot() {
         lockIndependentStorage();toast('Реестр: запись не допущена, исходное сохранение не изменено');
       }
     }
-    if(world03QA&&!spatialContext(game)&&neighborhoodTopology.ok&&mobR4QA&&!mobDiagnostic&&!saveStorageLocked&&independentStorageSession?.format==='city'){
-      let candidateScene=null;
+    if(world03QA&&casReady&&canWriteGameSave()&&!boundWriteUncertain&&!spatialContext(game)&&neighborhoodTopology.ok&&mobR4QA&&!mobDiagnostic&&independentStorageSession?.format==='city'){
+      let candidateScene=null,cutoverStarted=false;
       try{
         candidateScene=createNeighborhoodScene({pc,app,topology:neighborhoodTopology});
         // Preflight the genuine destination resource builder before upgrading.
@@ -12923,14 +12923,18 @@ async function boot() {
           spatial:neighborhoodTopology.spatial,legacyCatalog:neighborhoodTopology.legacyCatalog,expectedRuntimeRoot:game
         });
         const prepared=captured.ok?prepareCityMigration(captured.capture):captured;
+        cutoverStarted=prepared.ok;
         const migrated=prepared.ok?commitCityMigration(prepared.proposal,{expectedRuntimeRoot:game}):prepared;
         cityRecoveryWitness=migrated.recoveryWitness??migrated.witness??cityRecoveryWitness;
         if(migrated.ok){
           independentStorageSession.retire();retireOwnerReadForReload();retireSaveLease();window.location.reload();return;
         }
-        if(migrated.recoveryRequired||migrated.writeState==='uncertain'){markOwnerStorageLocked();independentStorageSession.lock();$('loading').hidden=true;saveRecoveryUI.open({reason:migrated.reason});return;}
+        if(migrated.recoveryRequired||!['unchanged','not-attempted'].includes(migrated.writeState)){markOwnerStorageLocked();independentStorageSession.lock();$('loading').hidden=true;saveRecoveryUI.open({reason:migrated.reason||'migration-unconfirmed'});return;}
         console.warn('WORLD03_CUTOVER',migrated.reason);
-      }catch(error){console.warn('WORLD03_SCENE',error);}
+      }catch(error){
+        if(cutoverStarted){fenceUncertainBoundWrite();$('loading').hidden=true;return;}
+        console.warn('WORLD03_SCENE',error);
+      }
       finally{candidateScene?.dispose();}
     }
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');

@@ -11,6 +11,7 @@ import {proposeCharacterCreation} from '../src/character-library.js';
 import {proposeResidentAdmission} from '../src/a5-admission.mjs';
 import {activeConversationAction} from '../src/conversation-engine.js';
 import {labelQueuedTask} from '../src/qsk-11-task-labels.js';
+import {residentAtHome} from '../src/city/spatial-context.js';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const game=read('../src/game.js');
@@ -57,7 +58,7 @@ test('1.0o: successful enqueue is acknowledged in queue counter and never makes 
     residentIdsForSimulation:()=>['alex','mira','resident_3'],dialogueNeedsDecision:()=>false,
     buildMode:false,furnishMode:false,outdoorMode:false,
     residentDisplayName:()=> 'Алекс',
-    game:root,enqueueAction,pendingActions,
+    game:root,enqueueAction,pendingActions,residentAtHome,
     legacyOwnerTopology:createLegacyLocalOwnerTopology(),canWriteGameSave:()=>true,
     captureLocalCommandOwner,qualifyLocalInteraction,
     preemptAutomaticForManual:()=>{calls.priority++;return null;},

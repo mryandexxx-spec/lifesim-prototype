@@ -87,7 +87,10 @@ test('UI4: authoritative save reads preserve legacy bytes and Pages packages req
   const prepareStart=authority.indexOf('  if(!mobDiagnostic&&independentStorageSession');
   assert.ok(boundStart>=0&&v1Start>boundStart&&prepareStart>v1Start);
   const boundRead=authority.slice(boundStart,v1Start),v1Read=authority.slice(v1Start,prepareStart);
-  assert.match(boundRead,/const opened=openIndependentStorageSession\(saveStorage,SAVE_KEY,mobR4Key,\{allowPortableBackup:!mobDiagnostic,\.\.\.\(!mobDiagnostic\?\{lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping\}:\{\}\)\}\);/);
+  const selection=authority.slice(0,boundStart);
+  assert.match(selection,/if\(saveWriteLease&&mobR4QA&&!mobDiagnostic\)\{\s*try\{\s*const header=JSON\.parse\(saveStorage\.getItem\(mobR4Key\)\);\s*if\(header\?\.kind==='lifesim-city-save'&&header\.schema===2\)\{\s*if\(!neighborhoodTopology\.ok\)saveStorageLocked=true;\s*else legacyOwnerTopology=neighborhoodTopology;/,
+    'selected city2 must bind its exact topology before the strict reader; invalid geometry locks instead of using the old catalog');
+  assert.match(boundRead,/const opened=openIndependentStorageSession\(saveStorage,SAVE_KEY,mobR4Key,\{allowPortableBackup:!mobDiagnostic,\.\.\.\(!mobDiagnostic\?\{lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,spatial:legacyOwnerTopology.spatial,legacyCatalog:legacyOwnerTopology.legacyCatalog\}:\{\}\)\}\);/);
   assert.match(boundRead,/if\(opened.status!=='ready'\)\{mobStartupError=opened.reason;throw new Error\(opened.reason\);\}\s*independentStorageSession=opened;game=opened.root;/,
     'invalid/future/conflicting bound data stops boot instead of falling back to retained V1');
   assert.doesNotMatch(boundRead,/\b(?:readV1Save|loadHousehold|newHousehold|createCityNewGameSeed)\s*\(/);
