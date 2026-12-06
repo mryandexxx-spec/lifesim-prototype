@@ -6,6 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {newHousehold} from '../src/household.js';
+import {activeResidentActor} from '../src/resident-registry.js';
+import {hasFittedPrep} from '../src/prep-board-visual.mjs';
+import {kitchenMotionFrame} from '../src/a5-kitchen-motion.mjs';
 
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const sources={
@@ -20,9 +24,26 @@ const hasFittedCookware=pureFunction('src/a5-kitchen-motion.mjs','hasFittedCookw
 const playLegacyClipImmediately=pureFunction('src/meshy-visual-policy.js','playLegacyClipImmediately');
 const frames=(sku='stove.copper',targetId='stove-a',elapsed=3)=>({kind:'cook',frame:{sku,targetId,elapsed}});
 
-function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controllerReady=true}={}){
+function pausedPrepInput(who,sku,reserved,paused=true){
+ const game=newHousehold();game.paused=paused;
+ const prep={instanceId:'shop-prep-selected',prefabId:'prep',itemDefinitionId:sku,x:9.2,z:1.5,yaw:180,location:'home'};
+ const decoy={...prep,instanceId:'shop-prep-decoy',itemDefinitionId:sku==='prep.stone'?'prep.oak':'prep.stone',x:12};
+ const stove={instanceId:'shop-stove-selected',prefabId:'stove',itemDefinitionId:'stove.copper',x:11.3,z:1.5,yaw:0,location:'home'};
+ game.world.furniture.instances.push(decoy,prep,stove);
+ const actor=activeResidentActor(game,who);actor.position={x:9.2,z:2.54};
+ actor.action=reserved?{id:'cook',phase:'using',elapsed:3.6,cookStage:'preparing',targetInstanceId:stove.instanceId,prepInstanceId:prep.instanceId}:
+  {id:'prep',phase:'using',elapsed:3.6,targetInstanceId:prep.instanceId,prepInstanceId:decoy.instanceId};
+ const saved=JSON.stringify(game),loaded=JSON.parse(saved),native=activeResidentActor(loaded,who);
+ const kitchenFrame=kitchenMotionFrame(loaded.world,native);
+ assert.equal(kitchenFrame.kind,'prep');assert.equal(kitchenFrame.frame.sku,sku);
+ assert.equal(kitchenFrame.frame.targetId,prep.instanceId);
+ assert.equal(JSON.stringify(loaded),saved,'reading the loaded native frame must preserve the save');
+ return {loaded,saved,input:{preferred:true,actionId:native.action.id,paused,dt:paused?0:.03,kitchenFrame}};
+}
+
+function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controllerReady=true,prepController=false}={}){
  const idle=who==='alex'?'Idle_3':'Idle_7',events=[];
- const model={position:[0,.03,0],pose:'source-gesture',setLocalPosition(...p){
+ const model={position:[0,.03,0],pose:prepController?'base:'+clip+':'+time:'source-gesture',setLocalPosition(...p){
   this.position=p;events.push(['base-position',...p]);
  }};
  const layer={activeState:clip,activeStateCurrentTime:time,transitioning:blending,
@@ -39,7 +60,7 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
   frame=next;paused=freeze;
   if(!next){model.pose='released';events.push(['release']);}
  },apply(){
-  if(!frame)return;
+  if(!frame||frame.kind==='prep')return;
   events.push(['kitchen-apply',paused,frame.frame.elapsed]);
   assert.equal(layer.activeState,idle,'controller must observe the admitted base clip');
   assert.equal(layer.activeStateCurrentTime,0,'controller must observe the admitted source frame');
@@ -48,6 +69,20 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
   model.pose=held;model.position=[0,.03,.12];
  },restorePaused(){
   events.push(['restore',paused]);
+  if(prepController&&controllerReady&&frame?.kind==='prep'&&hasFittedPrep(frame.frame.sku)){
+   // The controlled late consumer admits only an evaluated source pose.
+   // Merely changing the layer's state label does not evaluate its joints.
+   if(paused&&held){model.pose=held;model.position=[0,.03,.30];return;}
+   if(layer.transitioning){events.push(['prep-settling']);return;}
+   assert.equal(layer.activeState,'Listening_Gesture');
+   if(paused){
+    assert.equal(layer.activeStateCurrentTime,0,'cold entry must evaluate the selected first source frame');
+    assert.equal(model.pose,'base:Listening_Gesture:0','an unevaluated idle pose cannot be admitted');
+   }
+   events.push(['prep-solve',paused,frame.frame.elapsed]);
+   held='prep:'+frame.frame.targetId+':'+frame.frame.elapsed+':'+layer.activeStateCurrentTime;
+   model.pose=held;model.position=[0,.03,.30];return;
+  }
   if(!frame||!held)return;
   if(paused)model.pose=held;
   // The actual R8 hook restores the owned model translation after the
@@ -62,7 +97,7 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
  const visual=vm.runInNewContext('({'+source.slice(start,end)+'})',{
   state,requested:false,legacyRenderers:[{enabled:false}],
   canShowMeshy:o=>Boolean(o.preferred&&o.ready),canShowMiraMeshy:o=>Boolean(o.preferred&&o.ready),
-  hasFittedCookware,playLegacyClipImmediately,
+  hasFittedCookware,hasFittedPrep,playLegacyClipImmediately,
   MESHY_SOFA_CLIP:'Sit_to_Stand_Transition_M',MIRA_SOFA_CLIP:'Look_Back_and_Sit',
   ALEX_GREETING_CLIP:'Wave_One_Hand',ALEX_ALTERNATE_IDLE_CLIP:'Idle_4',
   alexGreetingClipTime:()=>null,alexIdleClipFor:()=>idle,
@@ -146,5 +181,83 @@ for(const who of ['alex','mira']){
   const f=fixture(who,{controllerReady:false});f.update(f.input());
   assert.equal(f.counts('reset'),0);assert.equal(f.model.anim.speed,1);
   assert.equal(f.layer.activeState,'Listening_Gesture');
+ });
+
+ test(who+': cold paused direct and reserved fitted prep evaluate the selected clip before late admission',()=>{
+  for(const sku of ['prep.oak','prep.stone'])for(const reserved of [false,true]){
+   const native=pausedPrepInput(who,sku,reserved),idle=who==='alex'?'Idle_3':'Idle_7';
+   const f=fixture(who,{clip:idle,time:0,blending:false,prepController:true});
+   assert.equal(f.model.pose,'base:'+idle+':0');
+   f.update(native.input);
+   assert.equal(f.counts('reset'),1);assert.equal(f.counts('transition'),0);
+   assert.equal(f.counts('prep-solve'),1,'cold paused entry must not remain in unevaluated idle/settling');
+   assert.equal(f.state.clip,'Listening_Gesture');assert.equal(f.layer.activeStateCurrentTime,0);
+   assert.equal(f.layer.transitioning,false);assert.equal(f.model.anim.playing,false);
+   assert.equal(f.model.anim.speed,1,'ordinary prep retains its existing playback speed');
+   assert.deepEqual(f.model.position,[0,.03,.30]);assert.match(f.model.pose,/^prep:shop-prep-selected:3\.6:/);
+   const evaluated=f.events.findIndex(e=>e[0]==='base-joints'&&e[1]==='Listening_Gesture'&&e[2]===0);
+   const solved=f.events.findIndex(e=>e[0]==='prep-solve');
+   assert.ok(evaluated>=0&&evaluated<solved,'the exact first clip frame must precede the same-frame late solve');
+   const held=f.model.pose;
+   for(let i=0;i<6;i++)f.engineFrame(native.input,.2);
+   assert.equal(f.model.pose,held);assert.equal(f.counts('reset'),1);assert.equal(f.counts('prep-solve'),1);
+   assert.equal(f.layer.activeStateCurrentTime,0);
+   assert.equal(JSON.stringify(native.loaded),native.saved,'clip entry and hold must preserve native elapsed and save data');
+  }
+ });
+
+ test(who+': active direct and reserved fitted prep retain the existing crossfade',()=>{
+  for(const sku of ['prep.oak','prep.stone'])for(const reserved of [false,true]){
+   const native=pausedPrepInput(who,sku,reserved,false),idle=who==='alex'?'Idle_3':'Idle_7';
+   const f=fixture(who,{clip:idle,time:0,blending:false,prepController:true});
+   f.update(native.input);
+   assert.equal(f.counts('reset'),0);assert.equal(f.counts('transition'),1);
+   assert.deepEqual(f.events.find(e=>e[0]==='transition'),['transition','Listening_Gesture',.20]);
+   assert.equal(f.counts('base-joints'),0,'ordinary active entry must retain the engine-owned crossfade');
+   assert.equal(f.layer.transitioning,true);assert.equal(f.model.anim.playing,true);assert.equal(f.model.anim.speed,1);
+   assert.equal(f.counts('prep-solve'),0,'the controlled late consumer must not confuse state label with evaluated pose');
+   assert.equal(JSON.stringify(native.loaded),native.saved);
+  }
+ });
+
+ test(who+': warm fitted prep hold and resume never restart the existing gesture',()=>{
+  for(const sku of ['prep.oak','prep.stone']){
+   const native=pausedPrepInput(who,sku,false,false);
+   const f=fixture(who,{clip:'Listening_Gesture',time:2.7,blending:false,prepController:true});
+   f.update(native.input);const held=f.model.pose;
+   assert.equal(f.counts('prep-solve'),1);assert.equal(f.counts('reset'),0);
+   const paused={...native.input,paused:true,dt:0};
+   // The final active Anim evaluation may occur before the adapter sees pause.
+   f.engineFrame(paused,.03);
+   for(let i=0;i<8;i++)f.engineFrame(paused,.2);
+   assert.equal(f.model.pose,held);assert.equal(f.counts('prep-solve'),1);
+   assert.equal(f.counts('reset'),0);assert.equal(f.counts('transition'),0);
+   assert.ok(f.layer.activeStateCurrentTime>2.7,'warm hold must not be reset to a cold source frame');
+   assert.equal(f.model.anim.playing,false);
+   f.engineFrame(native.input,.03);f.engineFrame(native.input,.03);
+   assert.equal(f.model.anim.playing,true);assert.notEqual(f.model.pose,held);
+   assert.equal(f.counts('reset'),0);assert.equal(f.counts('transition'),0);
+   assert.equal(JSON.stringify(native.loaded),native.saved);
+  }
+ });
+
+ test(who+': paused unfitted prep, other actions, travel and missing controllers keep their original entry',()=>{
+  const prep={kind:'prep',frame:{sku:'prep.stone',targetId:'prep-a',elapsed:3.6}};
+  const alternatives=[
+   {frame:{...prep,frame:{...prep.frame,sku:'prep.future'}},actionId:'prep'},
+   {frame:{kind:'wash',frame:{sku:'sink.farm',targetId:'sink-a',elapsed:3}},actionId:'wash'},
+   {frame:frames('stove.future'),actionId:'cook'},
+   {frame:null,actionId:'lamp'},
+   {frame:null,actionId:'prep',walking:true},
+   {frame:prep,actionId:'prep',controllerReady:false}
+  ];
+  for(const item of alternatives){
+   const idle=who==='alex'?'Idle_3':'Idle_7';
+   const f=fixture(who,{clip:idle,time:0,blending:false,prepController:true,controllerReady:item.controllerReady!==false});
+   f.update({...f.input(item.frame,true),actionId:item.actionId,walking:!!item.walking});
+   assert.equal(f.counts('reset'),0);assert.equal(f.counts('transition'),1);
+   assert.equal(f.counts('base-joints'),0);assert.equal(f.counts('prep-solve'),0);
+   assert.equal(f.layer.transitioning,true);assert.equal(f.model.anim.speed,1);assert.equal(f.model.anim.playing,false);
+  }
  });
 }

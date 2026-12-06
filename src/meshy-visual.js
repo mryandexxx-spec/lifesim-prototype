@@ -1,4 +1,5 @@
 import {createNativeKitchenMotion,hasFittedCookware} from './a5-kitchen-motion.mjs';
+import {hasFittedPrep} from './prep-board-visual.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {canShowMeshy, meshClipFor, availableMeshClips,
   MESHY_ASSET_URL, meshPlacement,MESHY_SEAT_RIG_PROFILE,
@@ -544,7 +545,12 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       }
       anim.speed=1;
       if(target!==state.clip){
-        anim.baseLayer.transition(target,
+        // Cold pause cannot advance an idle-to-prep crossfade. Evaluate the
+        // same selected source clip before the late prep admission/hold.
+        if(paused&&target==='Listening_Gesture'&&state.kitchenRuntime?.ready&&
+          kitchenFrame?.kind==='prep'&&hasFittedPrep(kitchenFrame.frame?.sku))
+          playLegacyClipImmediately(anim.baseLayer,target);
+        else anim.baseLayer.transition(target,
           target===ALEX_ALTERNATE_IDLE_CLIP||state.clip===ALEX_ALTERNATE_IDLE_CLIP
             ?.28:.20);
         state.clip=target;

@@ -10,7 +10,8 @@ import {meshyFurnitureSpec,meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureThu
 import {FURNITURE_CATALOG,newFurnitureWorld,restoreFurnitureWorld} from '../src/furniture-catalog.js';
 import {FURNITURE_PRODUCT_BY_ID} from '../src/furniture-products.js';
 import {supportSurfacesFor} from '../src/furniture-support-surfaces.js';
-import {PREP_BOARD} from '../src/prep-board-visual.mjs';
+import {PREP_BOARD,hasFittedPrep} from '../src/prep-board-visual.mjs';
+import {PREP_WORKTOP_PROFILE,PREP_WORKTOP_ASSETS,prepWorktopProfileForSpec,fittedPrepProfile} from '../src/prep-worktop-profile.mjs';
 import {PREP_BOWL} from '../src/prep-bowl-visual.mjs';
 import {INGREDIENT_PROPS} from '../src/prep-ingredients-visual.mjs';
 
@@ -180,4 +181,51 @@ test('stone SKU, price, front approach, save and B1.5 surface exclusion remain u
  const saved=newFurnitureWorld(),item={instanceId:'shop-prep-902',prefabId:'prep',itemDefinitionId:SKU,x:3,z:-2,yaw:90,location:'storage',purchasePriceCredits:280};
  saved.instances.push(item);assert.deepEqual(restoreFurnitureWorld(saved),saved);
  for(const yaw of [0,90,180,270])assert.deepEqual(supportSurfacesFor({...item,location:'home',yaw}),[],'no generic surface admission');
+});
+
+test('all fitted prep admissions resolve the same capability from actual immutable asset bytes',()=>{
+ const admitted=new Set();
+ for(const [sku,product] of Object.entries(FURNITURE_PRODUCT_BY_ID)){
+  if(product.prefabId!=='prep')continue;
+  const selected=meshyFurnitureSpec(sku),profile=fittedPrepProfile(sku);
+  assert.equal(hasFittedPrep(sku),profile!==null);
+  if(!profile)continue;
+  assert.equal(profile,PREP_WORKTOP_PROFILE);
+  const bytes=read(meshyFurnitureUrl(sku).replace(/^\.\//,''));
+  assert.equal(hash(bytes),selected.sha256,sku+' actual GLB hash');
+  assert.equal(bytes.length,PREP_WORKTOP_ASSETS[selected.sha256].bytes);
+  const fit=meshyFurnitureFit(sku);
+  assert.deepEqual(fit.scale,{x:1,y:1,z:1});
+  assert.deepEqual(fit.offset,{x:0,y:0,z:0});
+  assert.equal(fit.rotationX,0);assert.equal(fit.rotationY,0);
+  admitted.add(selected.sha256);
+ }
+ assert.deepEqual(admitted,new Set(Object.keys(PREP_WORKTOP_ASSETS)),'all registered geometry must have actual catalog evidence');
+ assert.equal(fittedPrepProfile('prep.oak'),PREP_WORKTOP_PROFILE);
+ assert.equal(fittedPrepProfile('prep.stone'),PREP_WORKTOP_PROFILE);
+});
+
+test('data-only identity control and incompatible asset negative controls',()=>{
+ const reference=meshyFurnitureSpec('prep.stone');
+ // This is a test-only identity control, not a third registered retail product
+ // or proof of a new mesh. Same measured geometry, arbitrary different SKU.
+ assert.equal(prepWorktopProfileForSpec({...reference,sku:'prep.control.third'}),PREP_WORKTOP_PROFILE);
+ assert.equal(fittedPrepProfile('prep.control.third'),null,'unknown real catalog item cannot be admitted');
+ for(const patch of [
+  {sha256:'0'.repeat(64)},{sha256:'constructor'},{bytes:reference.bytes+1},
+  {assetFile:'other.glb'},{authoredSpace:undefined},{prefabId:'stove'},
+  {mount:'wall'},{orientation:'flat'},{rotationY:90}
+ ])assert.equal(prepWorktopProfileForSpec({...reference,...patch}),null,JSON.stringify(patch));
+ for(const sku of [undefined,null,'prep.future','constructor','stove.copper','stove.modern'])
+  assert.equal(hasFittedPrep(sku),false,String(sku));
+});
+
+test('prep capability consumers cannot reintroduce a hard-coded worktop SKU',()=>{
+ for(const path of ['src/prep-board-visual.mjs','src/a5-kitchen-motion.mjs','src/game.js']){
+  const source=read(path).toString();
+  assert.doesNotMatch(source,/['"]prep\.(?:oak|stone)['"]/,path);
+ }
+ const index=read('index.html').toString(),pages=read('.github/workflows/pages.yml').toString();
+ assert.ok(index.includes('"./src/prep-worktop-profile.mjs":'));
+ assert.ok(pages.includes('src/prep-worktop-profile.mjs src/prep-board-visual.mjs'));
 });

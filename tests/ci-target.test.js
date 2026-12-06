@@ -390,7 +390,7 @@ test('B2.3 exact stone bytes, identity and QA select contact and V2/V3 contracts
   'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
   'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt',
   'assets/furniture/meshy-room-v3/thumbnails/prep.stone.q-a1-6d5ea218.png',
-  'assets/furniture/meshy-room-v3/manifest.json','src/meshy-room-v3-data.js',
+  'assets/furniture/meshy-room-v3/manifest.json','src/meshy-room-v3-data.js','src/prep-worktop-profile.mjs',
   'tests/prep-stone-contact.test.js','tests/prep-oak-b1-browser-setup.py',
   'tests/prep-worktop-browser.py','tests/prep-worktop-observer.mjs',
   '.github/workflows/pages.yml','sw.js','index.html'
@@ -406,6 +406,6 @@ test('B2.3 exact stone bytes, identity and QA select contact and V2/V3 contracts
 });
 
 test('B2.3 fitted target and held-state contracts stay affected by either live helper',()=>{
- for(const file of ['src/prep-board-visual.mjs','src/a5-kitchen-motion.mjs','tests/fitted-prep-routing.test.js'])
+ for(const file of ['src/prep-board-visual.mjs','src/prep-worktop-profile.mjs','src/a5-kitchen-motion.mjs','tests/fitted-prep-routing.test.js'])
   assert.ok(planAffectedChanges([file]).tests.includes('tests/fitted-prep-routing.test.js'),file);
 });

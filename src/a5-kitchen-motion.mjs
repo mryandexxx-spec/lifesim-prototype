@@ -431,7 +431,7 @@ export function createKitchenOverlay(pc,a,names){
   a.prepVisualRoot?a.prepVisualRoot.findByName('mixamorig:RightHand'+label+(j+1)):names.get('finger'+(i+1)+'-'+(j+1)+'.R')));
  const hand=names.get('wrist.R'),gripBones=[hand,...digits.flatMap(d=>d.slice(0,3))].filter(Boolean);
  let gripWrites=null,cookLean=null,cookPose=null,cookArmWrites=null;
- let cookStance=null;
+ let cookStance=null,prepStance=null;
  const cookFingerFits=new WeakMap();
  const cookThumbFits=new WeakMap(),cookBindPadAxes=new WeakMap();
  const cookLeafAxes=new WeakMap();
@@ -750,7 +750,7 @@ export function createKitchenOverlay(pc,a,names){
   else if(kind==='meal'){piece('box',metal,[0,0,.07],[.022,.025,.19]);piece('sphere',ceramic,[0,0,.18],[.065,.026,.10]);}
   else if(kind==='prep'){
    piece('box',mat,[0,0,-.045],[.035,.035,.12]);piece('box',metal,[0,-.028,.105],[.028,.065,.19]);
-   const fallback=[...root.children],record={model:null,meshNode:null,positions:null,tip:null,disposed:false};
+   const fallback=[...root.children],record={model:null,meshNode:null,positions:null,tip:null,disposed:false,failed:false};
    knifeRecords.set(root,record);root.once('destroy',()=>{record.disposed=true;});
    const admit=()=>{
     if(record.disposed||record.model||knifeAsset?.failed||!root.parent)return;
@@ -766,12 +766,21 @@ export function createKitchenOverlay(pc,a,names){
      record.positions=positions;record.tip=positions.slice(tip,tip+3);record.meshNode=instances[0].node;
      model.name='LifeSim chef knife A1 mesh';root.addChild(model);
      record.model=model;for(const child of fallback)child.enabled=false;
-    }catch(error){model?.destroy();console.warn('Chef knife admission failed',error);}
+    }catch(error){record.failed=true;model?.destroy();console.warn('Chef knife admission failed',error);}
    };
    if(knifeAsset&&!knifeAsset.failed)knifeAsset.asset.ready(admit);
   }
   else{piece('box',mat,[0,0,.07],[.035,.035,.24]);piece('box',metal,[0,-.025,.22],[.055,.035,.13]);}
   root.enabled=false;tools.set(kind,root);return root;
+ }
+ // Fitted prep may freeze a pose only after its real held tool has been
+ // admitted. In particular a cold paused solve must not capture the
+ // temporary procedural knife and retain its contact receipt forever.
+ function admittedPrepKnife(root){
+  const r=root&&knifeRecords.get(root);
+  if(!r||r.disposed||r.failed||knifeAsset?.failed||root.parent!==a.wrapper||
+   !r.model||r.model.parent!==root||!r.meshNode||r.positions?.length!==369||!r.tip)return null;
+  return {knifeRoot:root,knifeModel:r.model,knifeMesh:r.meshNode,knifeMeshParent:r.meshNode.parent};
  }
  const vec=v=>({x:v.x,y:v.y,z:v.z});
  function turn(bone,tip,goal){
@@ -1001,6 +1010,20 @@ export function createKitchenOverlay(pc,a,names){
   }
   syncCopperSpoon(pc,root,fixture,contact,cookPose?.utensilRotation);
  }
+ function releasePrepStance(){
+  const owned=prepStance;prepStance=null;
+  if(!owned||owned.model.parent!==owned.parent)return;
+  // Only release our last translation. A late base reset or another writer
+  // may already own the position; parent changes also invalidate local space.
+  if(owned.model.getLocalPosition().distance(owned.afterLocal)<=1e-6)
+   owned.model.setLocalPosition(owned.beforeLocal);
+ }
+ function applyPrepStance(model,fixture,delta){
+  releasePrepStance();
+  const parent=model.parent,beforeLocal=model.getLocalPosition().clone();
+  model.setPosition(model.getPosition().clone().add(delta));
+  prepStance={model,parent,fixture,beforeLocal,afterLocal:model.getLocalPosition().clone()};
+ }
  function releaseCookStance(){
   const owned=cookStance;cookStance=null;
   if(!owned||owned.model.parent!==owned.parent)return;
@@ -1057,6 +1080,7 @@ export function createKitchenOverlay(pc,a,names){
   if(cookLean&&qdot(cookLean.spine.getLocalRotation(),cookLean.after)>.999999)cookLean.spine.setLocalRotation(cookLean.before);
   cookLean=null;cookPose=null;
   releaseCookStance();
+  releasePrepStance();
   for(const root of tools.values())root.enabled=false;
  }
 
@@ -1092,6 +1116,14 @@ export function createKitchenOverlay(pc,a,names){
     return {prop:null,targetError:null,leftError:null};
    const board=beginPrepBoardStroke(item);
    if(board.waiting){reportPrep({phase:'settling',elapsed:f.elapsed,reason:'board-loading'});return {prop:null,targetError:null,leftError:null};}
+   // Allocate/subscribe while hidden; do not write stance, fingers, IK or a
+   // held pose until the exact geometry exists. The existing render hook
+   // retries admission on subsequent frames, including a paused cold load.
+   const knifeRoot=prop(kind);
+   if(!admittedPrepKnife(knifeRoot)){
+    reportPrep({phase:'settling',elapsed:f.elapsed,reason:knifeAsset?.failed||knifeRecords.get(knifeRoot)?.failed?'knife-unavailable':'knife-loading'});
+    return {prop:null,targetError:null,leftError:null};
+   }
    const world=item.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
    const toWorld=p=>world.transformPoint(new pc.Vec3(p.x,p.y,p.z));
@@ -1125,7 +1157,6 @@ export function createKitchenOverlay(pc,a,names){
    const before=snapshot();
    const sign=before[0].shoulder.x>=before[1].shoulder.x?1:-1;
    const t=f.elapsed*2*Math.PI/1.5;
-   const knifeRoot=prop(kind);
    const facing=world.transformVector(new pc.Vec3(0,0,1));
    yaw=Math.atan2(facing.x,facing.z)*180/Math.PI;
    knifeRoot.setEulerAngles(45,yaw,0);
@@ -1143,7 +1174,8 @@ export function createKitchenOverlay(pc,a,names){
    let shift=legacy?.30:0;while(shift<.30-1e-8&&Math.max(...gaps(shift))>0)shift=Math.min(.30,shift+.005);
    const visual=a.prepVisualRoot||a.wrapper;
    const base=visual.getPosition().clone(),delta=world.transformVector(new pc.Vec3(0,0,shift));
-   visual.setPosition(base.add(delta));
+   if(legacy)applyPrepStance(visual,item,delta);
+   else visual.setPosition(base.add(delta));
    // During arrival the shoulders can be aligned while the display root is
    // still settling. Keep the tool hidden until the actual grip is reachable.
    // Preserve the certified .30m shift cap and do not stretch the arm.
@@ -1253,7 +1285,15 @@ export function createKitchenOverlay(pc,a,names){
   return {prop:root,targetError:rightError,leftError,palmGripDistance,cookingReady:kind!=='cook'||!!cookPose};
  }
  function destroy(){clear();for(const root of tools.values())root.destroy();tools.clear();mat.destroy();metal.destroy();ceramic.destroy();}
- return {apply,clear,destroy,gripBones,refreshCookProps,restoreCookStance};
+ function prepHoldIdentity(f){
+  if(f?.targetId!==prepFixtureId||!prepFixture?.parent||!prepFixture.enabled)return null;
+  const model=prepFixture.findByName('Meshy furniture '+f.sku);
+  if(!model?.parent||!model.enabled)return null;
+  const tool=admittedPrepKnife(tools.get('prep'));
+  if(!tool)return null;
+  return {fixture:prepFixture,fixtureParent:prepFixture.parent,model,modelParent:model.parent,...tool};
+ }
+ return {apply,clear,destroy,gripBones,refreshCookProps,restoreCookStance,prepHoldIdentity};
 }
 
 /** The same choreography on the immutable Alex/Mira Mixamo skins. */
@@ -1264,31 +1304,78 @@ export function createNativeKitchenMotion(pc,model,avatar){
  names.set('head',model.findByName('mixamorig:Head'));names.set('root',model.findByName('mixamorig:Hips'));
  if([...names.values()].some(b=>!b))return {ready:false,setFrame(){},apply(){}};
  const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false,held=null;
+ const nativeParent=model.parent;let prepProp=null;
  const joints=[...new Set([model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side))),...overlay.gripBones].filter(Boolean))];
- const isHeld=s=>s?.kind==='prep'&&hasFittedPrep(s.frame?.sku)||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
+ // Prep inherits animated Hips/Spine/Shoulder transforms. The first paused
+ // Anim update precedes the adapter disabling playback, so hold the complete
+ // last-solved local chain, not only the IK rotations beneath those parents.
+ const prepJoints=[],prepSeen=new Set();let prepHierarchyReady=true;
+ for(const joint of joints){
+  const chain=[],visiting=new Set();let node=joint;
+  while(node&&node!==model&&!visiting.has(node)){chain.push(node);visiting.add(node);node=node.parent;}
+  if(node!==model){prepHierarchyReady=false;break;}
+  for(const node of chain)if(!prepSeen.has(node)){
+   prepSeen.add(node);prepJoints.push({node,parent:node.parent});
+  }
+ }
+ const isPrep=s=>s?.kind==='prep'&&hasFittedPrep(s.frame?.sku);
+ const isHeld=s=>isPrep(s)||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  const isCopper=s=>s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  function capture(prop){
   return {targetId:frame.frame.targetId,kind:frame.kind,position:model.getLocalPosition().clone(),
-   rotations:joints.map(b=>b.getLocalRotation().clone()),prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone()};
+   rotations:isPrep(frame)?null:joints.map(b=>b.getLocalRotation().clone()),
+   prepPose:isPrep(frame)?prepJoints.map(({node})=>({node,position:node.getLocalPosition().clone(),
+    rotation:node.getLocalRotation().clone(),scale:node.getLocalScale().clone()})):null,
+   prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone(),
+   prepOwner:isPrep(frame)?overlay.prepHoldIdentity(frame.frame):null};
  }
  function restore(){
   // Native adapters write their base pose even on pause. Reapply the last
   // solved visual pose in local space, with no simulation or IK time advance.
   model.setLocalPosition(held.position);
-  joints.forEach((b,i)=>b.setLocalRotation(held.rotations[i]));
+  if(held.prepPose)for(const p of held.prepPose){
+   p.node.setLocalPosition(p.position);p.node.setLocalRotation(p.rotation);p.node.setLocalScale(p.scale);
+  }
+  else joints.forEach((b,i)=>b.setLocalRotation(held.rotations[i]));
   held.prop.setLocalPosition(held.propPosition);held.prop.setLocalRotation(held.propRotation);held.prop.enabled=true;
   if(frame?.kind==='cook')overlay.refreshCookProps(frame.frame);
+ }
+ function applyCurrent(){
+  if(!frame)return;
+  if(isPrep(frame)&&(model.parent!==nativeParent||!nativeParent||prepProp&&prepProp.parent!==avatar||
+   !prepHierarchyReady||prepJoints.some(p=>p.node.parent!==p.parent))){
+   held=null;overlay.clear();return;
+  }
+  if(!isHeld(frame)){if(!paused)overlay.apply(frame);return;}
+  if(paused&&held&&isPrep(frame)){
+   const owner=overlay.prepHoldIdentity(frame.frame),before=held.prepOwner;
+   if(!owner||!before||Object.keys(before).some(key=>owner[key]!==before[key])){
+    held=null;overlay.clear();
+   }
+  }
+  if(paused&&held){restore();return;}
+  const result=overlay.apply(frame);
+  if(isPrep(frame)&&result?.prop)prepProp=result.prop;
+  held=result?.prop?.enabled&&(frame.kind!=='cook'||result.cookingReady)?capture(result.prop):null;
+  if(isPrep(frame)&&held&&!held.prepOwner){held=null;overlay.clear();}
  }
  return {ready:true,setFrame(s,freeze=false){
   const previous=frame;
   frame=s&&['prep','cook','grill','wash','meal'].includes(s.kind)?s:null;paused=freeze;
-  if(!isHeld(frame)||held?.targetId!==frame.frame.targetId||held?.kind!==frame.kind)held=null;
+  const prepChanged=isPrep(previous)&&(!isPrep(frame)||previous.frame.targetId!==frame.frame.targetId||previous.frame.sku!==frame.frame.sku);
+  if(!isHeld(frame)||held?.targetId!==frame.frame.targetId||held?.kind!==frame.kind||prepChanged)held=null;
   // Leaving copper also releases its owned stance on a non-null paused
   // kitchen frame, whose normal apply path intentionally does not advance.
   const copperChanged=isCopper(previous)&&(!isCopper(frame)||previous.frame.targetId!==frame.frame.targetId);
-  if(!frame||copperChanged)overlay.clear();
+  if(!frame||copperChanged||prepChanged)overlay.clear();
  },
  restorePaused(){
+  if(isPrep(frame)){
+   // Both native adapters call this after the final avatar/base-position
+   // writers. Solve prep once here on the current frame; cold pause can
+   // capture once, and an existing paused hold only restores its pose.
+   applyCurrent();return;
+  }
   if(paused&&isHeld(frame)&&held)restore();
   else if(!paused&&isCopper(frame)&&held?.kind==='cook'&&held.targetId===frame.frame.targetId){
    // Both adapters call this hook after their late base-position writer.
@@ -1297,11 +1384,10 @@ export function createNativeKitchenMotion(pc,model,avatar){
   }
  },
  apply(){
-  if(!frame)return;
-  if(!isHeld(frame)){if(!paused)overlay.apply(frame);return;}
-  if(paused&&held){restore();return;}
-  const result=overlay.apply(frame);
-  held=result?.prop?.enabled&&(frame.kind!=='cook'||result.cookingReady)?capture(result.prop):null;
- },destroy(){held=null;overlay.destroy();}};
+  // Script postUpdate precedes the game/native adapter's final root writers.
+  // Native fitted prep belongs exclusively to their late hook above.
+  if(isPrep(frame))return;
+  applyCurrent();
+ },destroy(){frame=null;held=null;overlay.destroy();}};
 }
 

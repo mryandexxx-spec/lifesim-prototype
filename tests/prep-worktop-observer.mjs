@@ -29,7 +29,8 @@ export async function install({who,fixture,sku}){
  window.__PrepWorktopObserver?.dispose?.();
  const app=pc.Application.getApplication();if(!app?.root)throw Error('Missing actual PlayCanvas application');
  const native=who==='alex'||who==='mira',pin=PINS[sku],skinCache=new WeakMap();
- let owner=null,assetPromise=null,normal=null;
+ let owner=null,assetPromise=null,normal=null,frameSequence=0;
+ const countFrame=()=>{frameSequence++;};app.on('frameend',countFrame);
  const fixtureNode=()=>app.root.findByName('F2 purchased / '+fixture);
  const nativeModel=()=>native?app.root.findByName(who==='alex'?'Meshy Alex visual':'Meshy Mira visual')?.children?.[0]:null;
  function resolveOwner(){
@@ -190,25 +191,72 @@ export async function install({who,fixture,sku}){
  function bone(model,side,part){const legacy={arm:'Arm',fore:'ForeArm',hand:'Hand',foot:'Foot'};
   return model.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+legacy[part]:({arm:'upperarm01',fore:'lowerarm01',hand:'wrist',foot:'foot'}[part]+'.'+side));}
  function nextFrame(){return new Promise((resolve,reject)=>{
-  const done=()=>{clearTimeout(timer);resolve();};
+  const done=()=>{clearTimeout(timer);resolve(frameSequence);};
   const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('Actual observer frameend timeout'));},2000);
   app.once('frameend',done);
  });}
- async function pose(label){
+ function poseNow(label,includeSkin=true){
   if(typeof label!=='string'||label.length>80)throw Error('Invalid pose label');
-  await nextFrame();
   const found=resolveOwner();
   if(!found.owner)return {label,who,sku,fixture,ownerUnavailable:true,ownershipBasis:found.ownershipBasis,rootLocal:null,skin:{samples:[],coverage:'no actual owner yet'}};
   const model=found.owner,bones=[];
   for(const side of ['R','L'])for(const part of ['arm','fore','hand','foot']){const b=bone(model,side,part);if(!b)throw Error('Actual '+side+' '+part+' bone missing');bones.push({side,part,...frame(b)});}
   const torso=model.findByName(native?'mixamorig:Spine':'spine05');if(!torso)throw Error('Actual torso bone missing');bones.push({part:'torso',...frame(torso)});
   if(bones.some(b=>![...b.world,...b.local,...b.worldRotation,...b.localRotation].every(Number.isFinite)))throw Error('Nonfinite actual bone frame');
+  const nativeHandAncestors=[];
+  if(native){
+   const seen=new Map();
+   for(const side of ['R','L']){
+    const hand=bone(model,side,'hand');
+    for(let n=hand;n&&n!==model;n=n.parent){
+     let row=seen.get(n);
+     if(!row){
+      const world=n.getWorldTransform();
+      row={index:nativeHandAncestors.length,...frame(n),path:nodePath(n),handEndpoint:n===hand?side:null,fromHands:[],
+       parent:{name:n.parent?.name??null,path:n.parent?nodePath(n.parent):null,index:null,isModel:n.parent===model},
+       worldScale:xyz(world.getScale(new pc.Vec3())),localMatrix:Array.from(n.getLocalTransform().data),worldMatrix:Array.from(world.data)};
+      seen.set(n,row);nativeHandAncestors.push(row);
+     }
+     row.fromHands.push(side);
+    }
+   }
+   for(const [node,row] of seen)row.parent.index=seen.get(node.parent)?.index??null;
+  }
   let knife=null;
   if(found.prop){const g=sourceGeometry(found.prop);if(g.meshCount!==1||g.vertices!==123)throw Error('Actual qualified knife geometry unavailable');knife={vertices:g.vertices,triangles:g.triangles,world:g.points,bounds:bound(g.points),parts:g.parts};}
   const node=fixtureNode(),inverse=node?new pc.Mat4().copy(node.getWorldTransform()).invert():null;
   return {label,who,sku,fixture,observedAfterFrameend:true,ownerUnavailable:false,ownershipBasis:found.ownershipBasis,ownerPath:nodePath(model),visiblePrepTools:found.visibleProps,
-   rootLocal:xyz(model.getLocalPosition()),rootWorld:xyz(model.getPosition()),rootRotation:quat(model.getRotation()),bones,
-   stance:{rootFixtureLocal:inverse?xyz(inverse.transformPoint(model.getPosition())):null,feet:bones.filter(b=>b.part==='foot')},knife,skin:skin(model)};
+   rootLocal:xyz(model.getLocalPosition()),rootWorld:xyz(model.getPosition()),rootRotation:quat(model.getRotation()),bones,...(native?{nativeHandAncestors}:{}),
+   rootLocalMatrix:Array.from(model.getLocalTransform().data),rootWorldMatrix:Array.from(model.getWorldTransform().data),
+   parent:model.parent?{...frame(model.parent),worldMatrix:Array.from(model.parent.getWorldTransform().data)}:null,
+   fixtureWorldMatrix:node?Array.from(node.getWorldTransform().data):null,
+   stance:{rootFixtureLocal:inverse?xyz(inverse.transformPoint(model.getPosition())):null,feet:bones.filter(b=>b.part==='foot')},knife,
+   skin:includeSkin?skin(model):{samples:[],coverage:'same-frame causal bones/root/parent/tool capture; skin is not resampled'}};
+ }
+ async function pose(label){await nextFrame();return poseNow(label);}
+ async function readFrame(read,{label,afterSequence,firstPose=false,direct=false,forcePose=false}){
+  if(typeof read!=='function'||!Number.isInteger(afterSequence)||afterSequence< -1)throw Error('Invalid frame read contract');
+  const completedFrame=await nextFrame(),sequenceBefore=window.__PrepTrialSequence||0;
+  const value=read(pc,app);if(value&&typeof value.then==='function')throw Error('Frame reader must be synchronous');
+  const state=structuredClone(value),action=state.action||{},sequenceAtRead=window.__PrepTrialSequence||0;
+  const active=action.phase==='using'&&(direct?action.id==='prep':action.id==='cook'&&action.cookStage==='preparing');
+  const freshWorking=active&&state.trial?.phase==='working'&&state.sequence>afterSequence;
+  let actualPose=null,poseError=null,capture=null;
+  if(freshWorking||forcePose){
+   const l=state.live;
+   // Capture sizing only: Python retains the unchanged complete contact qualifier.
+   const failedLive=!l||state.knives!==1||l.targetId!==fixture||
+    ![l.wristError,l.tipError,l.gripDistance,l.bladeMin].every(Number.isFinite)||
+    l.wristError>.025||l.tipError>.025||l.gripDistance>.002||l.bladeMin<.94;
+   const full=firstPose||failedLive||forcePose;capture=full?'full-skin':'causal-bones-tool';
+   try{actualPose=poseNow(label,full);}catch(error){poseError=String(error);}
+  }
+  const sequenceAfter=window.__PrepTrialSequence||0;
+  return {state,pose:actualPose,poseError,receipt:{who,sku,fixture,completedFrameEnd:true,completedFrame,frameAfter:frameSequence,
+   sequenceBefore,sequenceAtRead,sequenceAfter,afterSequence,freshWorking,capture,forcePose,
+   sameFrame:completedFrame===frameSequence&&sequenceBefore===state.sequence&&sequenceAtRead===state.sequence&&sequenceAfter===state.sequence,
+   actionTarget:direct?action.targetInstanceId??null:action.prepInstanceId??null,liveTarget:state.live?.targetId??null,
+   trialPhase:state.trial?.phase??null,scope:'one completed frameend; snapshot and causal pose read without another frame wait; no render/update/domain writes'}};
  }
  function cameraRead(){
   const node=app.root.findByName('Camera'),c=node?.camera;if(!c)throw Error('Actual game camera unavailable');
@@ -221,8 +269,8 @@ export async function install({who,fixture,sku}){
   const a=actor?.action;return {action:a?.id??null,phase:a?.phase??null,stage:a?.cookStage??null,target:a?.targetInstanceId??null,
    prep:a?.prepInstanceId??null,paused:root?.paused??null,minutes:root?.minutes??null};
  }
- function capture(kind){
-  if(!normal)return;const now=performance.now(),camera=cameraRead(),state=actionRead(),found=resolveOwner(),markers=[];
+ function readNormal(kind,now=performance.now(),camera=cameraRead()){
+  if(!normal)return null;const state=actionRead(),found=resolveOwner(),markers=[];
   normal.maxCameraDelta=Math.max(normal.maxCameraDelta,...camera.signature.map((x,i)=>Math.abs(x-normal.cameraStart[i])));normal.cameraEnd=camera.signature;
   const point=(name,p)=>{const s=camera.component.worldToScreen(p);markers.push({name,world:xyz(p),screen:xyz(s),inViewport:s.z>0&&s.x>=0&&s.x<=camera.viewport.width&&s.y>=0&&s.y<=camera.viewport.height});};
   if(found.owner){
@@ -231,10 +279,49 @@ export async function install({who,fixture,sku}){
   }
   if(found.prop)point('knife-root',found.prop.getPosition());const f=fixtureNode();if(f)point('fixture',f.getPosition());
   if(state.stage)normal.stages.add(state.stage);
-  if(kind==='frameend'&&state.stage==='preparing'&&state.phase==='using'&&found.prop)normal.workingFrames++;
-  if(normal.samples.length<LIMITS.normalSamples)normal.samples.push({atMs:now-normal.started,kind,...state,visiblePrepTools:found.visibleProps,markers,visibleMarkers:markers.filter(p=>p.inViewport).length,camera:camera.signature,viewport:camera.viewport});
-  else normal.sampleLimitReached=true;
-  normal.lastSample=now;
+  return {atMs:now-normal.started,normalFrame:normal.frames,frameSequence,kind,...state,visiblePrepTools:found.visibleProps,
+   markers,visibleMarkers:markers.filter(p=>p.inViewport).length,camera:camera.signature,viewport:camera.viewport};
+ }
+ function retainNormal(sample,...reasons){
+  if(sample.sampleIndex!==undefined){for(const reason of reasons)if(!sample.retainedFor.includes(reason))sample.retainedFor.push(reason);return;}
+  if(normal.samples.length>=LIMITS.normalSamples){normal.sampleLimitReached=true;return;}
+  sample.sampleIndex=normal.samples.length;sample.retainedFor=reasons;normal.samples.push(sample);
+ }
+ function capture(kind){
+  const sample=readNormal(kind);retainNormal(sample,kind);normal.lastSample=normal.started+sample.atMs;
+ }
+ function projected(sample){
+  const required=['head','R-shoulder','L-shoulder','R-hand','L-hand','R-foot','L-foot','fixture'];
+  if(sample.stage==='preparing'&&sample.visiblePrepTools===1)required.push('knife-root');
+  const markers=new Map(sample.markers.map(m=>[m.name,m])),missing=required.filter(name=>!markers.has(name)),outside=required.filter(name=>markers.has(name)&&!markers.get(name).inViewport);
+  return {inside:missing.length===0&&outside.length===0,missing,outside};
+ }
+ const normalPoint=sample=>({normalFrame:sample.normalFrame,frameSequence:sample.frameSequence,atMs:sample.atMs,
+  sampleIndex:sample.sampleIndex??null,action:sample.action,stage:sample.stage,phase:sample.phase,target:sample.target,prep:sample.prep});
+ function inspectNormalFrame(sample){
+  const previous=normal.previousFrame,edge=previous&&['action','stage','phase','target','prep'].some(key=>previous[key]!==sample[key]);
+  if(edge){retainNormal(previous,'phase-edge-before');normal.phaseEdges++;}
+  const status=projected(sample),continuity=normal.continuity;
+  const boundary=!continuity.firstVisibleApproach&&sample.stage==='toPrep'&&sample.phase==='walking'&&status.inside;
+  const periodic=normal.started+sample.atMs-normal.lastSample>=LIMITS.sampleMilliseconds,reasons=[];
+  if(!previous)reasons.push('first-frame');if(edge)reasons.push('phase-edge-after');if(boundary)reasons.push('first-visible-approach');if(periodic)reasons.push('periodic');
+  if(reasons.length)retainNormal(sample,...reasons);
+  if(periodic){
+   if(sample.stage==='preparing'&&sample.phase==='using'&&sample.markers.some(m=>m.name==='knife-root'))normal.workingFrames++;
+   normal.lastSample=normal.started+sample.atMs;
+  }
+  if(boundary)continuity.firstVisibleApproach=normalPoint(sample);
+  if(continuity.firstVisibleApproach){
+   continuity.framesChecked++;if(sample.stage==='toPrep'&&sample.phase==='walking')continuity.approachFrames++;
+   if(sample.stage==='preparing'&&sample.phase==='using'&&sample.visiblePrepTools===1)continuity.workingFrames++;
+   if(sample.stage==='toStove'||sample.stage==='cooking')continuity.departureFrames++;
+   if(!status.inside){
+    continuity.violationFrames++;
+    if(!continuity.firstViolation){retainNormal(sample,'first-continuity-violation');continuity.firstViolation={...normalPoint(sample),missing:status.missing,outside:status.outside};}
+   }
+   continuity.lastFrame=normalPoint(sample);
+  }
+  normal.previousFrame=sample;
  }
  function onFrame(){
   if(!normal?.running)return;
@@ -243,26 +330,34 @@ export async function install({who,fixture,sku}){
    const delta=Math.max(...camera.signature.map((x,i)=>Math.abs(x-normal.cameraStart[i])));
    normal.maxCameraDelta=Math.max(normal.maxCameraDelta,delta);if(delta!==0)normal.cameraChangedFrames++;
    normal.cameraEnd=camera.signature;
-   if(now-normal.lastSample>=LIMITS.sampleMilliseconds)capture('frameend');
+   inspectNormalFrame(readNormal('frameend',now,camera));
    if(normal.frames>=LIMITS.normalFrames||now-normal.started>=LIMITS.normalMilliseconds){normal.captureLimitReached=true;normal.running=false;app.off('frameend',onFrame);}
   }catch(error){normal.errors.push(String(error));normal.running=false;app.off('frameend',onFrame);}
  }
  function startNormal(){
   if(normal?.running)throw Error('Normal observation already active');
   const camera=cameraRead();normal={running:true,started:performance.now(),lastSample:-Infinity,frames:0,workingFrames:0,cameraStart:camera.signature,cameraEnd:camera.signature,
-   cameraChangedFrames:0,maxCameraDelta:0,stages:new Set(),samples:[],errors:[],sampleLimitReached:false,captureLimitReached:false};
+   cameraChangedFrames:0,maxCameraDelta:0,stages:new Set(),samples:[],errors:[],sampleLimitReached:false,captureLimitReached:false,previousFrame:null,phaseEdges:0,
+   continuity:{firstVisibleApproach:null,lastFrame:null,framesChecked:0,approachFrames:0,workingFrames:0,departureFrames:0,violationFrames:0,firstViolation:null}};
   capture('start');app.on('frameend',onFrame);return {started:true,limits:LIMITS,camera:normal.cameraStart};
  }
  function stopNormal(){
   if(!normal)throw Error('Normal observation was not started');app.off('frameend',onFrame);normal.running=false;
   try{capture('stop');}catch(error){normal.errors.push(String(error));}
+  const continuity=normal.continuity,first=continuity.firstVisibleApproach,last=continuity.lastFrame;
+  const continuousWindow={...continuity,phaseEdges:normal.phaseEdges,
+   complete:Boolean(first&&last&&continuity.framesChecked===normal.frames-first.normalFrame+1&&continuity.framesChecked===last.frameSequence-first.frameSequence+1&&
+    continuity.approachFrames>0&&continuity.workingFrames>0&&continuity.departureFrames>0&&(last.stage==='toStove'||last.stage==='cooking')&&continuity.violationFrames===0&&
+    normal.errors.length===0&&!normal.sampleLimitReached&&!normal.captureLimitReached&&normal.maxCameraDelta===0),
+   scope:'all actual frameends from the first fully projected toPrep/walking frame through departure; same required markers as normal_window; no intervening frame is skipped; projection is not pixel occlusion proof'};
+  if(!continuousWindow.complete)normal.errors.push('Incomplete continuous normal-camera frame proof: '+JSON.stringify({firstVisibleApproach:first,framesChecked:continuity.framesChecked,violationFrames:continuity.violationFrames,firstViolation:continuity.firstViolation,lastFrame:last}));
   const result={who,sku,fixture,frames:normal.frames,workingFrames:normal.workingFrames,observedStages:[...normal.stages],
    cameraStable:normal.frames>0&&normal.maxCameraDelta===0&&normal.errors.length===0,cameraStart:normal.cameraStart,cameraEnd:normal.cameraEnd,cameraChangedFrames:normal.cameraChangedFrames,maxCameraDelta:normal.maxCameraDelta,
-   elapsedMs:performance.now()-normal.started,samples:normal.samples,errors:normal.errors,limits:LIMITS,
+   elapsedMs:performance.now()-normal.started,samples:normal.samples,continuousWindow,errors:normal.errors,limits:LIMITS,
    sampleLimitReached:normal.sampleLimitReached,captureLimitReached:normal.captureLimitReached,
-   scope:'camera checked every frameend; state/projections sampled at <=5 Hz, plus explicit start/stop boundaries; workingFrames counts sampled actual preparing frameends only'};
+   scope:'camera, current action phase and projections checked every frameend; retained samples include <=5 Hz periodic samples, explicit start/stop, phase edge pairs, first fully visible walking approach and first continuity violation; workingFrames counts periodic actual preparing frameends only'};
   normal=null;return result;
  }
- const api={geometry,pose,startNormal,stopNormal,dispose(){app.off('frameend',onFrame);normal=null;}};
+ const api={geometry,pose,readFrame,startNormal,stopNormal,dispose(){app.off('frameend',onFrame);app.off('frameend',countFrame);normal=null;}};
  window.__PrepWorktopObserver=api;return {installed:true,who,fixture,sku,limits:LIMITS};
 }

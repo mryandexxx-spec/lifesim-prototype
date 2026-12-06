@@ -20,6 +20,44 @@ async def ready(page,fixture,sku):
 async def install_observer(page,args):
  await page.evaluate("async a=>{const m=await import('/qa/prep-worktop-observer.mjs');await m.install(a);return true}",args)
 
+# Keep the ordinary probe intact; the frame callback receives the observer's already-loaded pc/app.
+FRAME_SYNC_PROBE=PROBE.replace('async ({who,fixture})=>{','({who,fixture},pc,app)=>{',1).replace("      const pc=await import('playcanvas'),app=pc.Application.getApplication();\n",'',1)
+FRAME_PROBE="o=>__PrepWorktopObserver.readFrame((pc,app)=>("+FRAME_SYNC_PROBE+")(o.args,pc,app),o)"
+
+def retain_contact(record,out,label,admission):
+ # Persist the original failing frame before any numerical assertion; never recapture it later.
+ (out/(label+'-current-contact.json')).write_text(json.dumps({'admission':admission,**record},indent=2))
+
+async def read_frame(page,args,out,label,after_sequence,*,direct=False,first_pose=False,admission=None,force_pose=False):
+ record=await page.evaluate(FRAME_PROBE,{'args':args,'label':label+('-recovery' if force_pose else '-working'),'afterSequence':after_sequence,'direct':direct,'firstPose':first_pose,'forcePose':force_pose})
+ r=record['receipt']
+ if not r['sameFrame'] or not r['completedFrameEnd']:retain_contact(record,out,label,admission)
+ assert r['completedFrameEnd'] and r['sameFrame'],('inconsistent completed-frame read',record)
+ return record
+
+def contact_frame_qualify(record,fixture):
+ r=record['receipt'];s=record['state']
+ assert r['freshWorking'] and r['trialPhase']=='working' and s['trial']['phase']=='working',record
+ assert r['sequenceBefore']==s['sequence']==r['sequenceAtRead']==r['sequenceAfter'],record
+ assert r['actionTarget']==fixture and r['liveTarget']==fixture,record
+ assert not record['poseError'] and record['pose'] and not record['pose']['ownerUnavailable'],record
+
+def first_frame_pose(record):
+ p=record['pose'];samples=p['skin']['samples']
+ assert samples and all(len(s['world'])==3 and all(math.isfinite(v) for v in s['world']) for s in samples),p
+ pending=[s['meshIndex'] for s in p['skin'].get('sources',[]) if s['morph'].get('rendererUpdatePending')]
+ assert not pending,('first working frame still has pending morph update',record)
+ p['morphUpdateReadiness']={'frameEnds':1,'initialPendingMeshes':pending,'finalPendingMeshes':pending,'ownerUnavailable':False,
+  'scope':'same completed frame as current trial/live; CPU reconstruction is not GPU readback or a visibility proof'}
+ return {**p,'label':'first-working'}
+
+async def paused_frame(page,args,out,label,kind,*,direct=False,admission=None,pose_label=None):
+ context={'kind':kind,'context':admission}
+ record=await read_frame(page,args,out,label,-1,direct=direct,first_pose=True,force_pose=True,admission=context)
+ retain_contact(record,out,label,context) # Preserve the first actual held/still frame before any pose/contact qualifier.
+ contact_frame_qualify(record,args['fixture'])
+ return record,{**first_frame_pose(record),'label':pose_label or label}
+
 async def geometry(page,sku):
  g=await page.evaluate('()=>__PrepWorktopObserver.geometry()');p=PROFILES[sku]
  assert g['sku']==sku and g['meshCount']==p['meshes'] and g['vertices']==p['vertices'] and ('triangles' not in p or g['triangles']==p['triangles']),g
@@ -129,17 +167,23 @@ async def cancel(page,who,read):
  done=await read();assert not done['action'] and not any(done['props']) and not done['knives'],done
  return done
 
-async def reload_held(page,rows,args,read,expected,before,*,yaw,direct=False):
+async def reload_held(page,rows,args,read,expected,before,*,out,label,yaw,direct=False):
  await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
  await ready(page,args['fixture'],args['sku']);await install_observer(page,args)
  await page.wait_for_function("a=>{const b=window.__LifeSimPrepBoardQA?.(a.id),i=window.__LifeSimPrepIngredientsQA?.(a.id);return b?.visible&&i?.ready&&!i.fallbackVisible&&i.props.map(p=>p.key).sort().join(',')===a.keys}",arg={'id':args['fixture'],'keys':','.join(sorted(expected))},timeout=30000)
- camera=await focus_ready(page,args['fixture'],yaw);assert camera['ok'],('reload camera readiness',camera)
+ camera=await focus_ready(page,args['fixture'],yaw)
  await page.wait_for_timeout(250)
- recovered=await read();a=recovered['action'] or {}
+ admission={'kind':'paused reload','before':before,'cameraReadiness':camera,'direct':direct}
+ frame=await read_frame(page,args,out,label,-1,direct=direct,first_pose=True,force_pose=True,admission=admission)
+ retain_contact(frame,out,label,admission) # Retain this actual frame, including a nonworking/turning pose, before any recovery qualifier.
+ recovered=frame['state'];a=recovered['action'] or {}
+ assert camera['ok'],('reload camera readiness',camera)
  assert recovered['paused'] and recovered['position']==before['position'],(before,recovered)
  assert (a.get('id')=='prep' and a.get('phase')=='using' and a.get('targetInstanceId')==args['fixture']) if direct else (a.get('cookStage')=='preparing' and a.get('prepInstanceId')==args['fixture']),a
  live_qualify(recovered,args['fixture'],expected,direct=direct)
- return {'state':recovered,'geometry':await geometry(page,args['sku']),'cameraReadiness':camera,'pose':await pose(page,'reloaded-direct' if direct else 'reloaded-cook')}
+ contact_frame_qualify(frame,args['fixture'])
+ recovered_pose={**first_frame_pose(frame),'label':'reloaded-direct' if direct else 'reloaded-cook'}
+ return {'state':recovered,'geometry':await geometry(page,args['sku']),'cameraReadiness':camera,'frameReceipt':frame['receipt'],'capturePath':label+'-current-contact.json','pose':recovered_pose}
 
 async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixture=None):
  who=case['id'];args={'who':who,'fixture':fixture,'sku':case['sku']};read=lambda:page.evaluate(PROBE,args)
@@ -149,26 +193,36 @@ async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixtur
  target=await focus_ready(page,fixture,210-case['yaw'],native_tap=True)
  (out/(label+'-target.json')).write_text(json.dumps(target,indent=2));assert target['ok'],('no ready native target tap',target)
  tap=target['after']['nativeHit']
- await page.touchscreen.tap(tap['x'],tap['y']);await page.locator('#action-sheet').wait_for(state='visible');await page.locator('#action-button').tap()
+ await page.touchscreen.tap(tap['x'],tap['y']);await page.locator('#action-sheet').wait_for(state='visible')
+ admission=await read();admission_sequence=admission['sequence']
+ target['admissionEpoch']={'sequence':admission_sequence,'priorAction':admission['action'],
+  'priorTrialPhase':(admission['trial'] or {}).get('phase'),'priorTrialElapsed':(admission['trial'] or {}).get('elapsed')}
+ (out/(label+'-target.json')).write_text(json.dumps(target,indent=2))
+ await page.locator('#action-button').tap()
  await set_pause(page,read,False)
- contacts=[];last=-1;trace=[]
+ contacts=[];last=admission_sequence;trace=[];live_contacts=[]
  while True:
-  s=await read();a=s['action'] or {}
+  frame=await read_frame(page,args,out,label,last,direct=True,admission=target);s=frame['state'];a=s['action'] or {}
   assert s['model']['modelId']==identity and s['model']['modelMeshes']==PROFILES[case['sku']]['meshes'] and not s['model']['fallbackEnabled'],s
-  trace.append({'action':a,'position':s['position'],'knives':s['knives'],'minutes':s['minutes']})
+  trace.append({'action':a,'position':s['position'],'knives':s['knives'],'minutes':s['minutes'],
+   'sequence':s['sequence'],'freshTrial':s['sequence']>admission_sequence,'trialElapsed':(s['trial'] or {}).get('elapsed')})
   if a.get('id')=='prep' and a.get('phase')=='using':
    assert a.get('targetInstanceId')==fixture,a
-   t=s['trial']
+   # reportPrep retains its last record across clear/cancel; accept this admission's new records only.
+   t=s['trial'] if s['sequence']>admission_sequence else None
    if t and t.get('phase')=='working' and s['sequence']!=last:
+    live_contacts.append(frame);retain_contact(frame,out,label,target);contact_frame_qualify(frame,fixture)
     last=s['sequence'];live_qualify(s,fixture,{'vegetables'},direct=True);contacts.append(t)
     if len(contacts)>=2 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=1.5:break
    elif t and t.get('phase') in ('turning','settling'):assert not contacts and s['knives']==0,s
-  await page.wait_for_timeout(35)
+  # read_frame waits for the next real frame; no additional polling sleep.
  assert contacts[0]['elapsed']<=3.0,contacts
  await set_pause(page,read,True);await page.wait_for_timeout(200)
- held=await read();pheld=await pose(page,label+'-held');live_qualify(held,fixture,{'vegetables'},direct=True)
+ held_frame,pheld=await paused_frame(page,args,out,label+'-held','paused-held',direct=True,admission={'targetReadiness':target,'lastActiveSequence':last})
+ held=held_frame['state'];live_qualify(held,fixture,{'vegetables'},direct=True)
  await page.wait_for_timeout(250)
- still=await read();pstill=await pose(page,label+'-still');live_qualify(still,fixture,{'vegetables'},direct=True)
+ still_frame,pstill=await paused_frame(page,args,out,label+'-still','paused-still',direct=True,admission={'targetReadiness':target,'lastActiveSequence':last})
+ still=still_frame['state'];live_qualify(still,fixture,{'vegetables'},direct=True)
  assert still['minutes']==held['minutes'] and still['position']==held['position'],(held,still)
  assert max(math.dist(a,b) for a,b in zip(held['live']['wrists'],still['live']['wrists']))<=.002 and math.dist(held['live']['tip'],still['live']['tip'])<=.002,(held,still)
  skin=frozen_skin(pheld,pstill)
@@ -183,10 +237,10 @@ async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixtur
    await page.wait_for_timeout(180)
    name=label+'-grip-'+str(angle)+'.png';await page.screenshot(path=str(out/name));diagnostic_views.append({'yaw':angle,'png':name})
   normal_restore=await focus_ready(page,fixture,210-case['yaw']);assert normal_restore['ok'],('post-closeup camera readiness',normal_restore)
- recovery=await reload_held(page,rows,args,read,{'vegetables'},held,yaw=210-case['yaw'],direct=True) if reload else None
+ recovery=await reload_held(page,rows,args,read,{'vegetables'},held,out=out,label='reloaded-'+label,yaw=210-case['yaw'],direct=True) if reload else None
  done=await cancel(page,who,read)
  assert done['model']['modelId']==(recovery['state']['model']['modelId'] if recovery else identity) and not done['model']['fallbackEnabled'],done
- result={'fixture':fixture,'geometry':actual_geometry,'modelIdBefore':identity,'admission':'native canvas touch + action button','targetReadiness':target,'trace':trace,'contacts':contacts,'held':held,'still':still,'heldPose':pheld,'stillPose':pstill,'skinFreeze':skin,'diagnosticViews':diagnostic_views,'normalCameraRestore':normal_restore,'reload':recovery,'done':done,'exitPose':await pose(page,label+'-exit',required=False),'oldTargetClean':old_fixture}
+ result={'fixture':fixture,'geometry':actual_geometry,'modelIdBefore':identity,'admission':'native canvas touch + action button','targetReadiness':target,'trace':trace,'contacts':contacts,'liveContacts':live_contacts,'held':held,'still':still,'heldPose':pheld,'stillPose':pstill,'heldFrameReceipt':held_frame['receipt'],'stillFrameReceipt':still_frame['receipt'],'pausedCapturePaths':[label+'-'+part+'-current-contact.json' for part in ('held','still')],'skinFreeze':skin,'diagnosticViews':diagnostic_views,'normalCameraRestore':normal_restore,'reload':recovery,'done':done,'exitPose':await pose(page,label+'-exit',required=False),'oldTargetClean':old_fixture}
  (out/(label+'.json')).write_text(json.dumps(result,indent=2));return result
 
 async def floor_purchase(page):
@@ -275,8 +329,8 @@ async def run(*,fresh,rows,out):
   await ready(page,fixture,sku)
   expected={'cook.soup':{'vegetables'},'cook.herb-soup':{'vegetables','herbs'},'cook.pancakes':{'flour','milk'}}[case['recipeId']]
   args={'who':who,'fixture':fixture,'sku':sku}
+  await install_observer(page,args)
   if stone:
-   await install_observer(page,args)
    supplement['coldGeometry']=await geometry(page,sku)
    supplement['propPins']=await pin_props(page)
    supplement['coldPose']=await pose(page,'cold',required=False)
@@ -292,8 +346,9 @@ async def run(*,fresh,rows,out):
   assert not any(first['props']) and not first['knives'],first
   case_started=time.monotonic()
   async def bounded():
-   stages=[];trace=[];last_seq=-1;contacts=[];transitions=[];prepared=False
+   stages=[];trace=[];last_seq=-1;contacts=[];transitions=[];prepared=False;live_contacts=[]
    supplement["mainTrace"]=trace;supplement["mainContacts"]=contacts;supplement["mainTransitions"]=transitions
+   supplement['mainLiveContacts']=live_contacts
    def observe(s,identity):
     assert s['model']['modelId']==identity and s['model']['modelMeshes']==profile['meshes'] and not s['model']['fallbackEnabled'],s
     a=s['action'] or {};stage=a.get('cookStage')
@@ -305,7 +360,7 @@ async def run(*,fresh,rows,out):
    await page.locator('#pause-btn').tap()
    deadline=time.monotonic()+80
    while time.monotonic()<deadline:
-    s=await read();a=observe(s,identity)
+    frame=await read_frame(page,args,out,'main-'+label,last_seq,first_pose=stone and not contacts,admission={'kind':'seeded cook journey','who':who,'fixture':fixture});s=frame['state'];a=observe(s,identity)
     if stone and who=='alex' and a.get('cookStage')=='preparing':supplement['normalWorkPosition']=s['position']
     if stone and who=='alex' and a.get('cookStage') in ('toStove','cooking') and 'normal' not in supplement and 'normalWorkPosition' in supplement:
      work=supplement['normalWorkPosition'];distance=math.hypot(s['position']['x']-work['x'],s['position']['z']-work['z'])
@@ -319,6 +374,8 @@ async def run(*,fresh,rows,out):
      if trial and s['sequence']!=last_seq:
       last_seq=s['sequence']
       if trial.get('phase')=='working':
+       live_contacts.append(frame);retain_contact(frame,out,'main-'+label,{'kind':'seeded cook journey','who':who,'fixture':fixture})
+       contact_frame_qualify(frame,fixture);live_qualify(s,fixture,expected)
        assert s['knives']==1 and trial['knifeModel']=='A1' and trial['knifeVertices']==123,(who,trial,s['knives'])
        g=trial['grip'];assert g['palmGripDistance']<=.002 and g['wristSeparation']>.025 and g['palmAlignment']>.98 and min(g['fingerCurls'])>.45,(who,g)
        assert s['board']['ready'] and s['board']['visible'] and s['board']['vertices']==2313 and abs(s['board']['top']-.96235048)<1e-5,(who,s['board'])
@@ -335,7 +392,7 @@ async def run(*,fresh,rows,out):
         assert all(math.sqrt(sum(max(l-v,0,v-h)**2 for v,l,h in zip([point['x'],point['y'],point['z']],prop['lo'],prop['hi'])))>=.003 for point in trial['bladeCorners']),(who,prop,trial)
         assert all(math.sqrt(sum(max(l-v,0,v-h)**2 for v,l,h in zip([point['x'],point['y'],point['z']],prop['lo'],prop['hi'])))>=.015 for point in trial['wrists']),(who,prop,trial)
        contacts.append({**trial,'ingredients':ing})
-       if stone and len(contacts)==1:supplement['firstWorkingPose']=await pose(page,'first-working')
+       if stone and len(contacts)==1:supplement['firstWorkingPose']=first_frame_pose(frame)
       elif trial.get('phase') in ('turning','settling'):
        assert not contacts,('tool lost after work began',who,trial)
        assert s['knives']==0,(who,trial,s['knives'])
@@ -345,14 +402,17 @@ async def run(*,fresh,rows,out):
       await page.locator('#pause-btn').tap()
       # Assert live world-space transforms after multiple paused render frames.
       await page.wait_for_timeout(200)
-      held=await read()
-      if stone:held_pose=await pose(page,'cook-held')
+      if stone:
+       held_frame,held_pose=await paused_frame(page,args,out,'main-'+label+'-held','paused-held',admission={'lastActiveSequence':last_seq},pose_label='cook-held')
+       held=held_frame['state']
+      else:held=await read()
       assert held['paused'] and (held['action'] or {}).get('cookStage')=='preparing',held
       await page.wait_for_timeout(250)
-      still=await read()
       if stone:
-       still_pose=await pose(page,'cook-still')
-       supplement['captures'].append({'held':held_pose,'still':still_pose,'skinFreeze':frozen_skin(held_pose,still_pose)})
+       still_frame,still_pose=await paused_frame(page,args,out,'main-'+label+'-still','paused-still',admission={'lastActiveSequence':last_seq},pose_label='cook-still')
+       still=still_frame['state']
+       supplement['captures'].append({'held':held_pose,'still':still_pose,'heldFrameReceipt':held_frame['receipt'],'stillFrameReceipt':still_frame['receipt'],'pausedCapturePaths':['main-'+label+'-'+part+'-current-contact.json' for part in ('held','still')],'skinFreeze':frozen_skin(held_pose,still_pose)})
+      else:still=await read()
       assert still['minutes']==held['minutes'] and still['position']==held['position'],(held,still)
       assert any(still['props']) and still['knives']==1,still
       for snap in [held,still]:
@@ -376,7 +436,7 @@ async def run(*,fresh,rows,out):
        await page.evaluate('(id)=>__LifeSimFocusObjectQA(id,30)',fixture)
       if not legacy:
        if stone:
-        recovered_receipt=await reload_held(page,rows,args,read,expected,held,yaw=normal_yaw)
+        recovered_receipt=await reload_held(page,rows,args,read,expected,held,out=out,label='reloaded-cook-'+label,yaw=normal_yaw)
         recovered=recovered_receipt['state'];supplement['reloadedCook']=recovered_receipt
         identity=recovered['model']['modelId']
        else:
@@ -399,13 +459,14 @@ async def run(*,fresh,rows,out):
        assert done['kitchen']['prepared']==first['kitchen']['prepared'] and done['kitchen']['pantry']==first['kitchen']['pantry'],(first['kitchen'],done['kitchen'])
        break
       if stone and who=='mira':
-       recovered_receipt=await reload_held(page,rows,args,read,expected,held,yaw=normal_yaw)
+       recovered_receipt=await reload_held(page,rows,args,read,expected,held,out=out,label='reloaded-cook-'+label,yaw=normal_yaw)
        supplement['reloadedCook']=recovered_receipt;identity=recovered_receipt['state']['model']['modelId']
+       last_seq=-1 # A page reload starts a new diagnostic sequence realm.
       await page.locator('#pause-btn').tap()
     if legacy and prepared and not a and 'storing' in stages:
      done=s
      break
-    await page.wait_for_timeout(35)
+    # read_frame already waits for the next completed frame; no extra polling sleep.
    else:raise AssertionError(('journey deadline',who,stages,trace[-8:]))
    assert prepared and 'taking' in stages and 'toPrep' in stages and 'preparing' in stages,(who,stages)
    assert max(math.dist([x['position']['x'],x['position']['z']],[first['position']['x'],first['position']['z']]) for x in trace)>.2,trace
@@ -446,7 +507,7 @@ async def run(*,fresh,rows,out):
     assert supplement['elapsedAfterReadySeconds']<=80,supplement['elapsedAfterReadySeconds']
     (out/('prep-actual-'+label+'.json')).write_text(json.dumps(supplement,indent=2))
    results.append(report)
-   (out/('prep-integrated-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts,'transitions':transitions},indent=2))
+   (out/('prep-integrated-'+label+'.json')).write_text(json.dumps({'report':report,'trace':trace,'contacts':contacts,'liveContacts':live_contacts,'transitions':transitions},indent=2))
    print('PREP_INTEGRATED_RESULT',json.dumps(report),flush=True)
    return report
   try:
