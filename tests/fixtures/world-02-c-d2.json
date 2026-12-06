@@ -1,0 +1,152 @@
+{
+  "catalog": {
+    "schema": 1,
+    "cityId": "qualification-river",
+    "revision": 7,
+    "districts": [
+      {
+        "id": "quarter-hill",
+        "nameKey": "district.upland",
+        "transform": {
+          "x": 83.25,
+          "z": -41.5,
+          "yaw": 1.13
+        },
+        "available": true
+      },
+      {
+        "id": "quarter-basin",
+        "nameKey": "district.basin",
+        "transform": {
+          "x": -157.75,
+          "z": 28.125,
+          "yaw": -0.61
+        },
+        "available": true
+      }
+    ],
+    "lots": [
+      {
+        "id": "plot-ash",
+        "districtId": "quarter-hill",
+        "addressKey": "address.17",
+        "kind": "residential",
+        "transform": {
+          "x": 5.25,
+          "z": 9.5,
+          "yaw": -0.27
+        },
+        "bounds": {
+          "minX": -9,
+          "maxX": 23,
+          "minZ": -12,
+          "maxZ": 12
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "native-home"
+      },
+      {
+        "id": "plot-cedar",
+        "districtId": "quarter-basin",
+        "addressKey": "address.17",
+        "kind": "residential",
+        "transform": {
+          "x": -11.75,
+          "z": 13.125,
+          "yaw": 2.09
+        },
+        "bounds": {
+          "minX": -9,
+          "maxX": 23,
+          "minZ": -12,
+          "maxZ": 12
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "native-home"
+      },
+      {
+        "id": "plot-pine",
+        "districtId": "quarter-hill",
+        "addressKey": "address.3",
+        "kind": "residential",
+        "transform": {
+          "x": 39,
+          "z": -7.25,
+          "yaw": 0.43
+        },
+        "bounds": {
+          "minX": -9,
+          "maxX": 23,
+          "minZ": -12,
+          "maxZ": 12
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "native-home"
+      }
+    ],
+    "portals": [
+      {
+        "id": "gate-ash",
+        "lotId": "plot-ash",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      },
+      {
+        "id": "gate-cedar",
+        "lotId": "plot-cedar",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      },
+      {
+        "id": "gate-pine",
+        "lotId": "plot-pine",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "link-ac",
+        "from": "gate-ash",
+        "to": "gate-cedar",
+        "cost": 6,
+        "enabled": true
+      },
+      {
+        "id": "link-cp",
+        "from": "gate-cedar",
+        "to": "gate-pine",
+        "cost": 2,
+        "enabled": true
+      },
+      {
+        "id": "link-ap",
+        "from": "gate-ash",
+        "to": "gate-pine",
+        "cost": 11,
+        "enabled": true
+      }
+    ],
+    "legacyMappings": [
+      {
+        "sourceSchema": 1,
+        "lotId": "plot-cedar"
+      }
+    ]
+  },
+  "mapping": {
+    "sourceSchema": 1,
+    "dwellingId": "dwelling_1",
+    "householdId": "family-river-2",
+    "lotId": "plot-cedar"
+  }
+}
