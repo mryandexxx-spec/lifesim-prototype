@@ -43,10 +43,10 @@ test('KPROP04 shared load, lazy admission, recipe switch, hide and fallback',()=
  assert.equal(syncPrepIngredients({},fa,true,true,'cook.soup'),false);
 });
 
-test('KPROP04 actual runtime attaches only qualified oak and selects the fixture owner recipe',()=>{
+test('KPROP04 actual runtime attaches only qualified prep and selects the fixture owner recipe',()=>{
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  assert.match(source,/import \{attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt\} from '\.\/prep-ingredients-visual\.mjs';/);
- assert.match(source,/if\(item\.itemDefinitionId==='prep\.oak'&&furnitureVisualMode!=='legacy'\)attachPrepIngredients\(pc,app,node,chopped,markFurnitureOverlay\);/);
+ assert.match(source,/if\(hasFittedPrep\(item\.itemDefinitionId\)&&furnitureVisualMode!=='legacy'\)attachPrepIngredients\(pc,app,node,chopped,markFurnitureOverlay\);/);
  const start=source.indexOf('// F4G appliance animation is visual-only;');
  assert.ok(start>=0);
  const end=source.indexOf('// Every visible plate',start);

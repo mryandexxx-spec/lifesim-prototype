@@ -106,7 +106,11 @@ test('B1.3 selects exact staged worktop, preserves V2 source and canonical fit',
  const g=JSON.parse(bin.toString('utf8',20,20+bin.readUInt32LE(12)));
  assert.equal(g.accessors[g.meshes[0].primitives[0].attributes.POSITION].count,1289);
  assert.equal(g.accessors[g.meshes[0].primitives[0].indices].count,3138);
- assert.equal(meshyFurnitureSpec('prep.stone').authoredSpace,undefined);
+ // B2.3 independently admits stone; it must not alias or retune accepted oak.
+ const stone=meshyFurnitureSpec('prep.stone');
+ assert.equal(stone.authoredSpace,'instance-local');
+ assert.equal(stone.sha256,'6d5ea218a12e407cdc1ca0d272eb110db89d25a6313e10a86c330fa47b903e33');
+ assert.notEqual(stone.assetFile,s.assetFile);
 });
 
 test('B1.3 storefront image is the exact reviewed final model render',()=>{

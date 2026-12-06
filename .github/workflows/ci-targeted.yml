@@ -11,7 +11,14 @@ concurrency:
 jobs:
   prep-oak-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && ((github.head_ref == 'fix/furniture-visual-ownership-b0' && needs.targeted.outputs.domain_phase == 'true') || github.head_ref == 'fix/kprop-01-chef-knife' || github.head_ref == 'fix/kprop-02-cutting-board' || github.head_ref == 'fix/kprop-03-prep-bowl' || github.head_ref == 'fix/kprop-04-ingredients') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && (((github.head_ref == 'fix/furniture-visual-ownership-b0' || (github.head_ref == 'feat/furniture-b2-3-prep-stone' && github.base_ref == 'fix/furniture-visual-ownership-b0')) && needs.targeted.outputs.domain_phase == 'true') || github.head_ref == 'fix/kprop-01-chef-knife' || github.head_ref == 'fix/kprop-02-cutting-board' || github.head_ref == 'fix/kprop-03-prep-bowl' || github.head_ref == 'fix/kprop-04-ingredients') && github.event.pull_request.head.repo.full_name == github.repository }}
+    # Four native journeys per exact SKU checkout keep the existing time budget.
+    # Legacy KPROP callers retain oak; B2.3 and the aggregate prove both worktops.
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sku: ${{ fromJSON((github.head_ref == 'fix/furniture-visual-ownership-b0' || github.head_ref == 'feat/furniture-b2-3-prep-stone') && '["prep.oak","prep.stone"]' || '["prep.oak"]') }}
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.
@@ -62,14 +69,18 @@ jobs:
         run: |
           set -euo pipefail
           (cd game && node tests/a5-world-seed.mjs ../seed.json && python -u scripts/cas-pages-layout.py --qa site)
-      - name: Verify staged worktop and actual four-rig WebKit journeys
+      - name: Verify staged worktop and four native WebKit journeys (${{ matrix.sku }})
         timeout-minutes: 8
+        env:
+          PREP_WORKTOP_SKU: ${{ matrix.sku }}
         run: |
           set -euo pipefail
-          (cd game && node --test tests/meshy-v2-integration.test.js)
-          python -m py_compile game/tests/prep-oak-b1-browser-setup.py
+          (cd game && node --test tests/meshy-v2-integration.test.js tests/meshy-v3-integration.test.js tests/prep-stone-contact.test.js)
+          python -m py_compile game/tests/prep-oak-b1-browser-setup.py game/tests/prep-worktop-browser.py
           python -u game/tests/prep-oak-b1-browser-setup.py
           python -m py_compile game/tests/a5-world-browser.py
+          node --check game/tests/prep-worktop-observer.mjs
+          node --check game/site/qa/prep-worktop-observer.mjs
           node --check game/site/src/a5-kitchen-motion.mjs
           node --check game/site/src/meshy-furniture-policy.js
           node --check game/site/src/game.js
@@ -77,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prep-oak-b1-integrated
+          name: prep-worktop-${{ matrix.sku }}-integrated
           path: evidence/
           retention-days: 7
           if-no-files-found: warn

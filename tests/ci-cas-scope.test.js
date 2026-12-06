@@ -80,3 +80,45 @@ test('measured modern cooker assets and QA stay in kitchen, preserving shared sc
  assert.ok(w.includes('cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/'));
  assert.ok(w.includes('evidence/modern-*.json')&&w.includes('evidence/modern-*.png')&&w.includes('evidence/cooking-pose-summary.json'));
 });
+
+test('B2.3 stone and fitted prep QA stay bounded while shared and milestone retain eight CAS lanes',()=>{
+ for(const p of [
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt',
+  'assets/furniture/meshy-room-v3/thumbnails/prep.stone.q-a1-6d5ea218.png',
+  'src/prep-board-visual.mjs','tests/prep-stone-contact.test.js',
+  'tests/fitted-prep-routing.test.js','tests/prep-oak-b1-browser-setup.py',
+  'tests/prep-worktop-browser.py','tests/prep-worktop-observer.mjs'
+ ]){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/game.js']),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/a5-kitchen-motion.mjs']),CAS_SCOPES,p);
+ }
+ assert.deepEqual(planCasScopes(['src/a5-kitchen-motion.mjs']),CAS_SCOPES);
+ for(const p of ['assets/furniture/meshy-room-v3/unrelated.glb','assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb'])
+  assert.deepEqual(planCasScopes([p]),[],p);
+});
+
+test('B2.3 prep workflow has two exact isolated SKU shards and retains the 430-second bound',()=>{
+ const w=read('.github/workflows/ci-targeted.yml');
+ const start=w.indexOf('  prep-oak-webkit:\n'),end=w.indexOf('  chair-legacy-recovery:\n',start);
+ assert.ok(start>=0&&end>start);
+ const block=w.slice(start,end);
+ assert.ok(block.includes("github.head_ref == 'feat/furniture-b2-3-prep-stone'"));
+ assert.ok(block.includes("github.base_ref == 'fix/furniture-visual-ownership-b0'"));
+ assert.ok(block.includes("needs.targeted.outputs.domain_phase == 'true'"));
+ assert.ok(block.includes('fail-fast: false')&&block.includes('max-parallel: 2'));
+ assert.ok(block.includes('["prep.oak","prep.stone"]')&&block.includes("|| '[\"prep.oak\"]'"));
+ assert.ok(block.includes('PREP_WORKTOP_SKU: ${{ matrix.sku }}'));
+ assert.ok(block.includes('ref: ${{ github.sha }}'));
+ assert.ok(block.includes('timeout-minutes: 14')&&block.includes('timeout-minutes: 8'));
+ assert.equal(block.split('python -u game/tests/prep-oak-b1-browser-setup.py').length-1,1);
+ assert.equal(block.split('timeout --kill-after=15s 430s python -u game/tests/a5-world-browser.py webkit kitchen').length-1,1);
+ assert.ok(block.includes('python -m py_compile game/tests/prep-oak-b1-browser-setup.py game/tests/prep-worktop-browser.py'));
+ assert.ok(block.includes('node --check game/tests/prep-worktop-observer.mjs'));
+ assert.ok(block.includes('node --check game/site/qa/prep-worktop-observer.mjs'));
+ assert.ok(block.includes('name: prep-worktop-${{ matrix.sku }}-integrated'));
+ assert.ok(block.includes('path: evidence/'));
+ assert.ok(!read('.github/workflows/cas-a5-world.yml').includes('PREP_WORKTOP_SKU'));
+});

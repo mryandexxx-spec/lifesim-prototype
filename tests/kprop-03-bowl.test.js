@@ -22,12 +22,12 @@ test('KPROP03 shared asset, late admission while active, no action-based fallbac
  assert.equal(fa.enabled,false);assert.equal(a.children[0].enabled,true);assert.equal(b.children[0].children.length,0);
  assert.equal(syncPrepBowl(a,fa,false),false);assert.equal(fa.enabled,false);assert.equal(syncPrepBowl(a,fa,true),true);assert.equal(fa.enabled,false);
 });
-test('KPROP03 missing asset retains old primitive, non-oak unchanged',()=>{
+test('KPROP03 missing asset retains old primitive, unrelated fixtures unchanged',()=>{
  const {loads,app,pc}=fixture(),a=new Entity('a'),fa=new Entity('fallback');
  attachPrepBowl(pc,app,a,fa,x=>x);loads[0].error();loads[0].callbacks.forEach(f=>f());
  assert.equal(syncPrepBowl(a,fa,true),false);assert.equal(fa.enabled,true);assert.equal(syncPrepBowl({},fa,false),false);assert.equal(fa.enabled,false);
 });
 test('KPROP03 actual game binds fixture and existing active flag',()=>{
- assert.match(source,/item.itemDefinitionId==='prep.oak'&&furnitureVisualMode!=='legacy'\)attachPrepBowl\(pc,app,node,prepBowl,markFurnitureOverlay\)/);
+ assert.match(source,/hasFittedPrep\(item\.itemDefinitionId\)&&furnitureVisualMode!=='legacy'\)attachPrepBowl\(pc,app,node,prepBowl,markFurnitureOverlay\)/);
  assert.match(source,/syncPrepBowl\(node,bowl,active\)/);
 });

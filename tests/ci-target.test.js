@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planChanges,checkNodeSelection} from '../scripts/ci-target.mjs';
+import {planChanges,planAffectedChanges,checkNodeSelection} from '../scripts/ci-target.mjs';
 
 test('documentation-only change does not spend Node or browser runtime',()=>{
   assert.deepEqual(planChanges(['README.md','docs/notes.md']).tests,[]);
@@ -383,4 +383,29 @@ test('modern source geometry and its read-only QA select the exact contact contr
  for(const file of ['assets/furniture/meshy-room-v2/kitchen_stove.glb','assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-1234abcd.png','tests/modern-stove-contact-geometry.mjs','tests/modern-stove-thumbnail.py'])
   assert.ok(planChanges([file]).tests.includes('tests/modern-stove-contact.test.js'),file);
  assert.equal(planChanges(['assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb']).tests.includes('tests/modern-stove-contact.test.js'),false);
+});
+
+test('B2.3 exact stone bytes, identity and QA select contact and V2/V3 contracts',()=>{
+ for(const file of [
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
+  'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt',
+  'assets/furniture/meshy-room-v3/thumbnails/prep.stone.q-a1-6d5ea218.png',
+  'assets/furniture/meshy-room-v3/manifest.json','src/meshy-room-v3-data.js',
+  'tests/prep-stone-contact.test.js','tests/prep-oak-b1-browser-setup.py',
+  'tests/prep-worktop-browser.py','tests/prep-worktop-observer.mjs',
+  '.github/workflows/pages.yml','sw.js','index.html'
+ ]){
+  const plan=planAffectedChanges([file]);
+  assert.ok(plan.tests.includes('tests/prep-stone-contact.test.js'),file);
+  assert.ok(plan.tests.includes('tests/meshy-v2-integration.test.js'),file);
+  assert.ok(plan.tests.includes('tests/meshy-v3-integration.test.js'),file);
+  if(file.startsWith('assets/'))assert.equal(plan.browser,true,file);
+ }
+ for(const file of ['assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb','assets/furniture/meshy-room-v3/unrelated.glb'])
+  assert.equal(planAffectedChanges([file]).tests.includes('tests/prep-stone-contact.test.js'),false,file);
+});
+
+test('B2.3 fitted target and held-state contracts stay affected by either live helper',()=>{
+ for(const file of ['src/prep-board-visual.mjs','src/a5-kitchen-motion.mjs','tests/fitted-prep-routing.test.js'])
+  assert.ok(planAffectedChanges([file]).tests.includes('tests/fitted-prep-routing.test.js'),file);
 });
