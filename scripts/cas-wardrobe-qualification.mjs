@@ -41,7 +41,7 @@ const shoes=(sex,id)=>{
  if(!shoeCache.has(key))shoeCache.set(key,[parseGlb(read('footwear/'+key+'.glb')),parseJSON('footwear/'+key+'-coverage.json')]);
  return shoeCache.get(key);
 };
-const pairs=[],sameSource=[],negativeControls=[],cacheNegatives=[],metrics=[],samples=[];
+const pairs=[],sameSource=[],legacyProtocol=[],negativeControls=[],cacheNegatives=[],metrics=[],samples=[];
 const jsonCopy=v=>JSON.parse(JSON.stringify(v));
 const canonicalJSON=v=>JSON.parse(JSON.stringify(v)); // glTF JSON numeric -0 and 0 serialize identically in configure().
 for(const [id,pin] of Object.entries(sourcePins)){
@@ -69,6 +69,16 @@ for(const test of frozen){
  assert.equal(Buffer.compare(Buffer.from(actual.garment.b),Buffer.from(oldGarment.b)),0,'entire original buffers and selected indices '+test.name);
  assert.deepEqual(actual.coverage,oldCoverage,'exact conservative body mask '+test.name);
  assert.deepEqual(actual.garment.j.meshes[0].primitives.map(p=>actual.garment.j.accessors[p.indices].count),test.indices,'independent selected garment indices');
+ // Exercise the exact old worker input, then the normalized plan used by the
+ // production worker. No old mixed URL is part of this source-only path.
+ const previousPlan=resolveWardrobe(manifest,sex,test.lower,test.name);
+ assert.deepEqual(previousPlan.selection,selection,'old W03 wire alias '+test.name);
+ assert.equal(wardrobeCacheIdentity(manifest,previousPlan,null),wardrobeCacheIdentity(manifest,plan,null),'old/new protocol cache identity '+test.name);
+ const previousInput=prepareWardrobe({...inputs,selection:previousPlan.selection});
+ assert.deepEqual(canonicalJSON(previousInput.garment.j),canonicalJSON(actual.garment.j),'old protocol garment values');
+ assert.equal(Buffer.compare(Buffer.from(previousInput.garment.b),Buffer.from(actual.garment.b)),0,'old protocol garment buffers');
+ assert.deepEqual(previousInput.coverage,actual.coverage,'old protocol body mask');
+ legacyProtocol.push({alias:test.name,sex,base:test.lower,selection:previousPlan.selection,modularParity:true,cacheIdentityEqual:true});
  const axesCases=[sex==='female'?[1,-1,0]:[-1,1,0],[-1,-1,-1],[1,1,1],[.5,-.4,.35]];
  const footwear=sex==='female'?[null,'mary_jane','ballet']:[null,'sneakers'];
  for(const axes of axesCases){
@@ -90,9 +100,12 @@ for(const test of frozen){
  metrics.push({pair:test.name,sourcePaths:originalPaths,legacyPairInputsBytes:test.garment.bytes+test.coverage.bytes,originalGarmentInputsBytes:originalPaths.reduce((sum,path)=>sum+read(path).length,0),temporaryMergedGarmentBufferBytes:actual.garment.b.byteLength,descriptorBytes:manifestRaw.length,coldGarmentAndDescriptorBytes:manifestRaw.length+originalPaths.reduce((sum,path)=>sum+read(path).length,0),newPairAssetRequests:0});
  if(test.name==='male_mix_casual_elegant')negativeFixture={inputs,plan};
 }
-assert.equal(sameSource.length,4);assert.equal(pairs.length,3);assert.equal(samples.length,28);
+assert.equal(sameSource.length,4);assert.equal(pairs.length,3);assert.equal(samples.length,28);assert.equal(legacyProtocol.length,3);
 const {inputs:good,plan:goodPlan}=negativeFixture;
 const reject=(label,fn,pattern)=>{assert.throws(fn,pattern,label);negativeControls.push(label)};
+reject('unknown old wardrobe alias',()=>resolveWardrobe(manifest,'male','male_elegantsuit01','male_future_mix'),/unknown legacy wardrobe alias/);
+reject('old wardrobe alias wrong sex',()=>resolveWardrobe(manifest,'female','male_elegantsuit01','male_mix_casual_elegant'),/legacy wardrobe sex/);
+reject('old wardrobe alias wrong lower base',()=>resolveWardrobe(manifest,'male','male_casualsuit02','male_mix_casual_elegant'),/legacy wardrobe lower base/);
 reject('unknown item',()=>resolveWardrobe(manifest,'male','male_elegantsuit01',{schema:1,upper:'male_future_top',lower:'male_elegantsuit01'}),/known source/);
 reject('half pair',()=>resolveWardrobe(manifest,'male','male_elegantsuit01',{schema:1,lower:'male_elegantsuit01'}),/selection shape/);
 reject('wrong sex',()=>resolveWardrobe(manifest,'female','male_elegantsuit01',good.selection),/body interface/);
@@ -141,7 +154,7 @@ assert.notEqual(wardrobeCacheIdentity(manifest,resolveWardrobe(manifest,'male',o
 const allSourcePaths=[...new Set(metrics.flatMap(m=>m.sourcePaths))];
 const legacyRetainedBytes=frozen.reduce((sum,x)=>sum+x.garment.bytes+x.coverage.bytes,0);
 assert.equal(legacyRetainedBytes,26281994,'fixed compatibility payload');
-const totals={sameSourcePairs:sameSource.length,mixedPairs:pairs.length,qualifiedPairs:sameSource.length+pairs.length,finalByteComparisons:samples.length,negativeControls:negativeControls.length,cacheIdentityNegatives:cacheNegatives.length,itemDescriptors:Object.values(manifest.sources).reduce((sum,s)=>sum+Object.keys(s.items).length,0),descriptorBytes:manifestRaw.length,legacyRetainedBytes,newPairAssets:0,distinctOriginalSourcePaths:allSourcePaths,distinctOriginalGarmentBytes:allSourcePaths.reduce((sum,path)=>sum+read(path).length,0)};
-const report={schema:1,success:true,manifest:receipt(manifestRaw),compositionVersion:manifest.compositionVersion,totals,sameSource,pairs,samples,negativeControls,cacheNegatives,perPairInputs:metrics};
+const totals={sameSourcePairs:sameSource.length,mixedPairs:pairs.length,legacyProtocolCases:legacyProtocol.length,qualifiedPairs:sameSource.length+pairs.length,finalByteComparisons:samples.length,negativeControls:negativeControls.length,cacheIdentityNegatives:cacheNegatives.length,itemDescriptors:Object.values(manifest.sources).reduce((sum,s)=>sum+Object.keys(s.items).length,0),descriptorBytes:manifestRaw.length,legacyRetainedBytes,newPairAssets:0,distinctOriginalSourcePaths:allSourcePaths,distinctOriginalGarmentBytes:allSourcePaths.reduce((sum,path)=>sum+read(path).length,0)};
+const report={schema:1,success:true,manifest:receipt(manifestRaw),compositionVersion:manifest.compositionVersion,totals,sameSource,pairs,legacyProtocol,samples,negativeControls,cacheNegatives,perPairInputs:metrics};
 writeFileSync(resolve(root,'wardrobe-items-qualification.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
 console.log('CAS_WARDROBE_ITEMS_QUALIFICATION',JSON.stringify({...totals,elapsedMilliseconds:Math.round(performance.now()-started)}));

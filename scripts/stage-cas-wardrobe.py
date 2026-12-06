@@ -58,14 +58,14 @@ self.onmessage=async""")
   const w=weights(axes);""")
  s=patch(s,"  const key='composed-shoes1-'+sex+'-'+outfit+'-'+(footwear??'barefoot')+'-'+(isRef?'reference':'latest'),label='generated/'+outfit+'.glb',axisKey=JSON.stringify(axes);\n  const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');","""  const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
   const inputIdentity=plan?wardrobeCacheIdentity(manifest,plan,footwear):null;
-  const key=plan?'composed-wardrobe1-'+sex+'-'+wardrobe.upper+'-'+wardrobe.lower+'-'+await digest(new TextEncoder().encode(inputIdentity))+'-'+(isRef?'reference':'latest'):'composed-shoes1-'+sex+'-'+outfit+'-'+(footwear??'barefoot')+'-'+(isRef?'reference':'latest');
+  const key=plan?'composed-wardrobe1-'+sex+'-'+plan.selection.upper+'-'+plan.selection.lower+'-'+await digest(new TextEncoder().encode(inputIdentity))+'-'+(isRef?'reference':'latest'):'composed-shoes1-'+sex+'-'+outfit+'-'+(footwear??'barefoot')+'-'+(isRef?'reference':'latest');
   const label='generated/'+outfit+'.glb',axisKey=JSON.stringify(axes);""")
  s=patch(s,'if(hit?.axes===axisKey&&hit.bytes instanceof ArrayBuffer','if(hit?.axes===axisKey&&(!plan||hit.wardrobeInputIdentity===inputIdentity)&&hit.bytes instanceof ArrayBuffer')
  s=patch(s,"prebuiltPath=footwear?null:","prebuiltPath=footwear||wardrobe?null:")
  s=patch(s,"   const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),mobileLattice(sex,axes),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);\n   editorReport(label,'generating');\n   const inputs={body,lattice,garment,coverage,rig,sex,axes};","""   let inputs;
    if(plan){
     const [body,lattice,upper,lower,rig]=await Promise.all([input(sex+'-d1.glb'),mobileLattice(sex,axes),input(plan.upper.garment.path.slice(3)),input(plan.lower.garment.path.slice(3)),input('rig.json',true)]);
-    const {garment,coverage}=prepareWardrobe({body,upper,lower,manifest,selection:wardrobe,sex});
+    const {garment,coverage}=prepareWardrobe({body,upper,lower,manifest,selection:plan.selection,sex});
     inputs={body,lattice,garment,coverage,rig,sex,axes};
    }else{
     const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),mobileLattice(sex,axes),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);

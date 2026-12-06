@@ -25,8 +25,23 @@ function ids(a,count,label,nonempty=false){
  let last=-1;for(const n of a){check(Number.isSafeInteger(n)&&n>=0&&n<count&&n>last,label+' index');last=n}
  return a;
 }
+// Fixed W03 wire aliases only. Old loaded editor/WORLD modules can request
+// today's worker at an old query URL. Normalize before any cache or assembly;
+// future garments use the independent object protocol and add no aliases here.
+const LEGACY_WARDROBE_SELECTIONS=Object.freeze({
+ female_mix_sport_casual:{sex:'female',upper:'female_sportsuit01',lower:'female_casualsuit02'},
+ male_mix_elegant_casual:{sex:'male',upper:'male_elegantsuit01',lower:'male_casualsuit02'},
+ male_mix_casual_elegant:{sex:'male',upper:'male_casualsuit02',lower:'male_elegantsuit01'}
+});
 export function resolveWardrobe(manifest,sex,outfit,selection){
  check(manifest?.schema===1&&typeof manifest.compositionVersion==='string'&&/^[a-f0-9]{64}$/.test(manifest.compositionVersion),'manifest version');
+ if(typeof selection==='string'){
+  check(own(LEGACY_WARDROBE_SELECTIONS,selection),'unknown legacy wardrobe alias');
+  const previous=LEGACY_WARDROBE_SELECTIONS[selection];
+  check(previous.sex===sex,'legacy wardrobe sex');
+  check(previous.lower===outfit,'legacy wardrobe lower base');
+  selection={schema:1,upper:previous.upper,lower:previous.lower};
+ }
  check(selection&&Object.keys(selection).length===3&&selection.schema===1&&identity.test(selection.upper)&&identity.test(selection.lower),'selection shape');
  const {upper,lower}=selection;
  check(upper!==lower&&outfit===lower,'mixed lower base');
