@@ -41,11 +41,19 @@ export function createSpatialGeometry(catalog,raw){
       Array.isArray(raw.corridors)&&raw.corridors.length===catalog.edges.length,'spatial-shape');
     const mapped=resolveLegacyLot(catalog,1);
     need(mapped.ok,'missing-home');
-    const access=new Map(),edges=new Map(catalog.edges.map(e=>[e.id,e])),geometry=new Map(),adjacency=new Map();
+    const access=new Map(),areas=new Map(),edges=new Map(catalog.edges.map(e=>[e.id,e])),geometry=new Map(),adjacency=new Map();
     for(const row of raw.lotAccess){
-      need(exact(row,['lotId','access'])&&getLot(catalog,row.lotId)&&!access.has(row.lotId)&&
+      const lot=getLot(catalog,row?.lotId),hasArea=Object.hasOwn(row||{},'walkArea');
+      need(exact(row,hasArea?['lotId','access','walkArea']:['lotId','access'])&&lot&&!access.has(row.lotId)&&
         ['home','preview','closed'].includes(row.access)&&
         (row.access==='home')===(row.lotId===mapped.lot.id),'invalid-lot-access');
+      if(hasArea){
+        const b=row.walkArea,g=lot.bounds;
+        need(row.access==='preview'&&exact(b,['minX','maxX','minZ','maxZ'])&&Object.values(b).every(Number.isFinite)&&
+          b.minX>=g.minX&&b.maxX<=g.maxX&&b.minZ>=g.minZ&&b.maxZ<=g.maxZ&&
+          b.maxX-b.minX>=1&&b.maxZ-b.minZ>=1,'invalid-walk-area');
+        areas.set(row.lotId,Object.freeze({...b}));
+      }
       access.set(row.lotId,row.access);
     }
     for(const row of raw.corridors){
@@ -75,9 +83,10 @@ export function createSpatialGeometry(catalog,raw){
     }
     for(const list of adjacency.values())list.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
     const spatial=Object.freeze({schema:1,revision:raw.revision,
-      lotAccess:Object.freeze(catalog.lots.map(lot=>Object.freeze({lotId:lot.id,access:access.get(lot.id)}))),
+      lotAccess:Object.freeze(catalog.lots.map(lot=>Object.freeze({lotId:lot.id,access:access.get(lot.id),...(areas.has(lot.id)?{walkArea:areas.get(lot.id)}:{})}))),
       corridors:Object.freeze([...geometry.values()].sort(byId))});
-    states.set(spatial,{catalog,access,geometry,edges,adjacency});
+    states.set(spatial,{catalog,access,areas,geometry,edges,adjacency});
+    for(const p of catalog.portals)if(p.lotId&&areas.has(p.lotId))need(positionInSpatialPlace(spatial,{kind:'lot',lotId:p.lotId},p.point),'portal-outside-walk-area');
     return ok({spatial});
   }catch(e){return fail(e.message);}
 }
@@ -96,7 +105,8 @@ export function positionInSpatialPlace(spatial,place,point){
   if(!s||!p)return false;
   if(exact(place,['kind','lotId'])&&place.kind==='lot'){
     const lot=getLot(s.catalog,place.lotId);
-    return Boolean(lot&&containsPortal(lot.grid,p));
+    const b=s.areas.get(place.lotId);
+    return Boolean(lot&&(b?p.x>=b.minX&&p.x<=b.maxX&&p.z>=b.minZ&&p.z<=b.maxZ:containsPortal(lot.grid,p)));
   }
   if(!exact(place,['kind','edgeId','segmentIndex'])||place.kind!=='street')return false;
   const row=s.geometry.get(place.edgeId),i=place.segmentIndex;
@@ -165,5 +175,5 @@ export function spatialCatalogSnapshot(spatial){
  const s=states.get(spatial);return s?catalogSnapshot(s.catalog):fail('invalid-spatial-geometry');
 }
 export function spatialLotBounds(spatial,lotId){
- const s=states.get(spatial);return s?getLot(s.catalog,lotId)?.bounds??null:null;
+ const s=states.get(spatial);return s?(s.areas.get(lotId)??getLot(s.catalog,lotId)?.bounds??null):null;
 }

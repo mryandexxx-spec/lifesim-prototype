@@ -2,7 +2,7 @@
  * the root, household clock, actionQueues and actors remain native owners.
  * No storage write or independent timer. */
 import {spatialContext,residentAtHome} from './spatial-context.js';
-import {spatialHomeLotId,spatialLotBounds,spatialEdge,spatialPortal,spatialPositionToCity,positionInSpatialPlace} from './spatial.js';
+import {spatialHomeLotId,spatialLotBounds,spatialEdge,spatialPortal,spatialLotPortals,spatialCatalogSnapshot,canEnterSpatialLot,spatialPositionToCity,positionInSpatialPlace} from './spatial.js';
 import {activeResidenceIds,activeResidentActor,isIndependentIntegratedHousehold} from '../resident-registry.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine} from '../navigation.js';
 import {poolOccupiesDryPosition} from '../pool-swim-runtime.js';
@@ -12,7 +12,7 @@ import {dialogueNeedsDecision} from '../dialogue-decision.js';
 import {mealRouteMetersPerSecond} from '../fridge-interaction.js';
 import {tickSpatialNeeds} from '../simulation.js';
 import {pendingActions,queueHeads,parkQueuedHead} from '../action-queue.js';
-import {stepTravel} from './travel.js';
+import {stepTravel,planTravelAction} from './travel.js';
 import {validateTravelLedger,projectTravelEnqueue,projectTravelDispatch,projectTravelCancel,projectTravelStepResult} from './travel-groups.js';
 const gap=ACTOR_RADIUS*2-.015,EPS=1e-8;
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -188,4 +188,45 @@ export function outsidePeersClearForHome(root,id,from,to){
   if(peer===id||residentAtHome(root,peer)||!physicalPeer(root,peer,p))return true;
   const point=cityPoint(s,p.place,p.position);return point&&segmentDistance(point,a,b)>=gap-EPS;
  });
+}
+
+/** A read-only native route/arrival preview. Candidates use the actual
+ * admitted owner and same local navigation, never an approximate teleport.
+ * A queued command must still be re-planned by the native FIFO at admission. */
+export function previewNativeDestination(root,lotId,participantIds){
+ const s=spatialContext(root);
+ if(!s||!Array.isArray(participantIds)||participantIds.length<1||participantIds.length>4||
+  new Set(participantIds).size!==participantIds.length||!canEnterSpatialLot(s,lotId))return fail('destination-unavailable');
+ const people=actors(root);
+ if(participantIds.some(id=>!Object.hasOwn(people,id)))return fail('foreign-participant');
+ const bounds=spatialLotBounds(s,lotId),snap=spatialCatalogSnapshot(s);
+ if(!bounds||!snap.ok)return fail('destination-unavailable');
+ const incoming=new Set(snap.value.edges.filter(e=>e.enabled).map(e=>e.to));
+ const portals=spatialLotPortals(s,lotId).filter(p=>incoming.has(p.id));
+ const avoid=Object.entries(people).filter(([id,a])=>!participantIds.includes(id)&&a.place.kind==='lot'&&a.place.lotId===lotId&&physicalPeer(root,id,a)).map(([,a])=>a.position);
+ for(const portal of portals){
+  const points=[];
+  // Bounded search near the entry, separated from every authored gateway.
+  const gates=spatialLotPortals(s,lotId).map(p=>p.point);
+  for(let radius=1.1;radius<=8.01;radius+=.65)for(let k=0;k<16;k++){
+   const angle=k*Math.PI/8,p={x:portal.point.x+Math.cos(angle)*radius,z:portal.point.z+Math.sin(angle)*radius};
+   if(p.x<bounds.minX+ACTOR_RADIUS||p.x>bounds.maxX-ACTOR_RADIUS||p.z<bounds.minZ+ACTOR_RADIUS||p.z>bounds.maxZ-ACTOR_RADIUS||
+      gates.some(g=>distance(g,p)<ACTOR_RADIUS*2+.45)||avoid.some(g=>distance(g,p)<ACTOR_RADIUS*2+.1))continue;
+   points.push(p);
+  }
+  const participants=[],routes=[];
+  for(const id of participantIds){
+   const nav=navigation(root,id,s,false),actor={...people[id],action:null};
+   let chosen=null;
+   for(const p of points){
+    if(participants.some(other=>distance(other.arrivalPoint,p)<ACTOR_RADIUS*2+.2))continue;
+    const planned=planTravelAction(s,actor,{travelId:1,toPortalId:portal.id,arrivalPoint:p},nav);
+    if(planned.ok){chosen={p,planned};break;}
+   }
+   if(!chosen)break;
+   participants.push({residentId:id,arrivalPoint:chosen.p});routes.push({residentId:id,edgeIds:chosen.planned.action.edgeIds});
+  }
+  if(participants.length===participantIds.length)return ok({request:{toPortalId:portal.id,participants},routes});
+ }
+ return fail('unreachable-destination');
 }
