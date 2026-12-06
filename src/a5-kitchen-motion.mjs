@@ -209,6 +209,40 @@ function fitCookNativeCorner(base,upper,lower,tipLength,topPadDirection){
  return null;
 }
 
+// The admitted short-thumb native hand needs its actual Ring terminal skin
+// to close toward the shaft. Its measured proximal links use an outer
+// bend so the distal source pad can approach without embedding the skin.
+// This source-qualified Ring-only fit keeps the same bone clearance and
+// joint limits as the other native wraps, with no change to palm or tool.
+function fitCookShortRing(base,upper,lower,tipLength){
+ const {width:w,thickness:h,pad}=COOK_HANDLE_SECTION;
+ if(base.length!==3||![...base,upper,lower,tipLength].every(Number.isFinite)||
+  upper<.005||lower<.005||tipLength<.005)return null;
+ const end=[base[0],.055,-.009],dx=end[1]-base[1],dy=end[2]-base[2],distance=Math.hypot(dx,dy);
+ if(distance<=Math.abs(upper-lower)+1e-6||distance>=(upper+lower)*.995)return null;
+ const ux=dx/distance,uy=dy/distance;
+ const along=(upper*upper-lower*lower+distance*distance)/(2*distance);
+ const height=Math.sqrt(Math.max(0,upper*upper-along*along));
+ const options=[1,-1].map(sign=>[base[0],base[1]+ux*along+sign*uy*height,
+  base[2]+uy*along-sign*ux*height]);
+ const middle=options[0][1]>=options[1][1]?options[0]:options[1];
+ const first=Math.atan2(middle[2]-base[2],middle[1]-base[1])*180/Math.PI;
+ const second=Math.atan2(end[2]-middle[2],end[1]-middle[1])*180/Math.PI;
+ const terminal=155,radians=terminal*Math.PI/180;
+ const bend=Math.abs(((second-first+540)%360)-180);
+ const terminalBend=Math.abs(((terminal-second+540)%360)-180);
+ if(first<-5||first>105||bend<35||bend>130||terminalBend>85)return null;
+ const terminalDirection=[0,Math.cos(radians),Math.sin(radians)];
+ const tip=end.map((v,k)=>v+terminalDirection[k]*tipLength);
+ const clearance=Math.min(cookSegmentSectionDistance(base.slice(1),middle.slice(1),w,h),
+  cookSegmentSectionDistance(middle.slice(1),end.slice(1),w,h),
+  cookSegmentSectionDistance(end.slice(1),tip.slice(1),w,h));
+ if(clearance<pad-1e-7)return null;
+ return {middle,end,candidate:14,clearance,bend,terminalBend,abduction:0,sideShift:0,
+  angles:[first,second,terminal],terminalDirection,padDirection:[-.5,0,-1],
+  tailCurl:true,nativeTopWrap:true,cornerWrap:true};
+}
+
 function fitCookThumbSection(base,upper,lower,tipLength=null){
  const {width:w,thickness:h,pad}=COOK_HANDLE_SECTION;
  if(base.length!==3||![...base,upper,lower].every(Number.isFinite)||upper<.005||lower<.005)return null;
@@ -516,7 +550,9 @@ export function createKitchenOverlay(pc,a,names){
    // These source-qualified native top wraps replace the former flat
    // terminal pose after the measured outward palm correction.
    const nativeTop=a.prepVisualRoot&&plan.palmOutward>0&&(chain===digits[1]||chain===digits[2]||chain===digits[3]);
-   let fit=nativeTop?(chain[3]?fitCookNativeCorner([along,...base],upper,lower,tipLength,plan.palmCalibration?.topPad):null):
+   const shortRing=nativeTop&&chain===digits[3]&&plan.palmCalibration?.shortThumb;
+   let fit=nativeTop?(chain[3]?(shortRing?fitCookShortRing([along,...base],upper,lower,tipLength):
+    fitCookNativeCorner([along,...base],upper,lower,tipLength,plan.palmCalibration?.topPad)):null):
     fitCookFingerSection(base,upper,lower,tipLength);
    if(!fit&&chain===digits[4]&&chain[3])fit=fitCookFingerCorner([along,...base],upper,lower,tipLength);
    if(!fit&&chain===digits[4])fit=fitCookShortFinger([along,...base],upper,lower,tipLength);

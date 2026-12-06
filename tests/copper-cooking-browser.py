@@ -87,7 +87,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
  // Native-only, actual loaded skin vertices. No animation/skin update calls.
  // PC 2.24.1: modelWorld * inv(modelWorld) * boneWorld * inverseBind cancels.
  const makeNativeTerminalReader=pc=>{
-  const cache=new WeakMap(),palmCache=new WeakMap(),ringCache=new WeakMap(),fingerSurfaceCache=new WeakMap(),array=p=>[p.x,p.y,p.z];
+  const cache=new WeakMap(),palmCache=new WeakMap(),ringCache=new WeakMap(),ringPatchCache=new WeakMap(),fingerSurfaceCache=new WeakMap(),array=p=>[p.x,p.y,p.z];
   const measurePalmOverlap=makePalmOverlapReader();
   const finite=p=>[p.x,p.y,p.z].every(Number.isFinite);
   const pointSegmentSquared=(p,a,b)=>{
@@ -123,8 +123,51 @@ INSTALL=r'''async ({who,fixtureId})=>{
    {name:'degenerate-segment',actual:pointTriangleSquared(v(.5,1,0),v(0,0,0),v(1,0,0),v(2,0,0)),expected:1}
   ];
   if(distanceControls.some(c=>!Number.isFinite(c.actual)||Math.abs(c.actual-c.expected)>1e-12))throw Error('Terminal skin point-to-triangle distance controls');
+  // R8 measures a fixed distal Ring source patch, not a proximity-selected
+  // vertex or a bone tip. Barycentric clipping preserves the exact rendered
+  // triangle surface after its original four-weight skinning.
+  const clipSourceScalar=(polygon,values,minimum)=>{
+   const next=[];
+   for(let i=0;i<polygon.length;i++){
+    const a=polygon[i],b=polygon[(i+1)%polygon.length];
+    const da=a.reduce((sum,w,k)=>sum+w*values[k],0)-minimum,db=b.reduce((sum,w,k)=>sum+w*values[k],0)-minimum;
+    if(da>=0)next.push(a);
+    if((da>=0)!==(db>=0)){const t=da/(da-db);next.push(a.map((w,k)=>w+(b[k]-w)*t));}
+   }
+   return next;
+  };
+  const segmentSegmentSquared=(a,b,c,d)=>{
+   const ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z,vx=d.x-c.x,vy=d.y-c.y,vz=d.z-c.z,wx=a.x-c.x,wy=a.y-c.y,wz=a.z-c.z;
+   const aa=ux*ux+uy*uy+uz*uz,bb=ux*vx+uy*vy+uz*vz,cc=vx*vx+vy*vy+vz*vz,dd=ux*wx+uy*wy+uz*wz,ee=vx*wx+vy*wy+vz*wz;
+   const clamp=x=>Math.max(0,Math.min(1,x));let s=0,t=0;
+   if(aa<1e-20&&cc<1e-20)return wx*wx+wy*wy+wz*wz;
+   if(aa<1e-20)t=clamp(ee/cc);
+   else if(cc<1e-20)s=clamp(-dd/aa);
+   else{const denominator=aa*cc-bb*bb;s=denominator>1e-20?clamp((bb*ee-cc*dd)/denominator):0;
+    t=(bb*s+ee)/cc;if(t<0){t=0;s=clamp(-dd/aa);}else if(t>1){t=1;s=clamp((bb-dd)/aa);}
+   }
+   return (wx+s*ux-t*vx)**2+(wy+s*uy-t*vy)**2+(wz+s*uz-t*vz)**2;
+  };
+  const triangleDistanceSquared=(a,b)=>{
+   // Used with the unchanged full Ring crossing/interior gates. For disjoint
+   // triangles, the closest feature is vertex/face or edge/edge.
+   let minimum=Infinity;
+   for(const p of a)minimum=Math.min(minimum,pointTriangleSquared(p,...b));
+   for(const p of b)minimum=Math.min(minimum,pointTriangleSquared(p,...a));
+   for(let i=0;i<3;i++)for(let j=0;j<3;j++)minimum=Math.min(minimum,segmentSegmentSquared(a[i],a[(i+1)%3],b[j],b[(j+1)%3]));
+   return minimum;
+  };
+  const ringContactControls=[
+   {name:'parallel-faces-1mm',actual:triangleDistanceSquared(control,control.map(p=>p.clone().add(v(0,.001,0)))),expected:.001**2},
+   {name:'skew-edges-2mm',actual:segmentSegmentSquared(v(-1,0,0),v(1,0,0),v(0,.002,-1),v(0,.002,1)),expected:.002**2},
+   {name:'parallel-segments',actual:segmentSegmentSquared(v(0,0,0),v(1,0,0),v(0,1,0),v(1,1,0)),expected:1},
+   {name:'degenerate-points',actual:segmentSegmentSquared(v(0,0,0),v(0,0,0),v(0,1,0),v(0,1,0)),expected:1}
+  ];
+  const sourceClipControl=clipSourceScalar([[1,0,0],[0,1,0],[0,0,1]],[1,0,0],.8);
+  if(sourceClipControl.length!==3||sourceClipControl.some(p=>Math.abs(p.reduce((a,b)=>a+b,0)-1)>1e-12||p[0]<.8-1e-12)||
+   ringContactControls.some(c=>!Number.isFinite(c.actual)||Math.abs(c.actual-c.expected)>1e-12))throw Error('Ring source-patch distance controls');
   const prepare=model=>{
-   const records={Thumb:[],Pinky:[]},palms=[],rings=[],fingerSurfaces={Index:[],Middle:[],Ring:[]};let instanceIndex=0;
+   const records={Thumb:[],Pinky:[]},palms=[],rings=[],ringPatches=[],fingerSurfaces={Index:[],Middle:[],Ring:[]};let instanceIndex=0;
    for(const component of model.findComponents('render'))for(const mi of component.meshInstances||[]){
     const index=instanceIndex++,skin=mi.skinInstance,names=skin?.skin?.boneNames,binds=skin?.skin?.inverseBindPose;
     if(!names||!binds||!skin.bones)continue;
@@ -182,6 +225,34 @@ INSTALL=r'''async ({who,fixtureId})=>{
     const ids=[...new Set(faces.flatMap(face=>face.vertexIds))].sort((a,b)=>a-b);
     const vertices=ids.map(sourceVertex);
     palms.push({mi,skin,binds,index,hand,vertices,faces,eligibleVertexCount:eligible.size});
+    const ringPart=rings.find(part=>part.mi===mi);
+    if(!ringPart)throw Error('Actual Ring source cap missing for contact patch');
+    const ringThird=names.indexOf('mixamorig:RightHandRing3'),ringFourth=names.indexOf('mixamorig:RightHandRing4');
+    const ringOrigin=new pc.Mat4().copy(binds[ringThird]).invert().getTranslation();
+    const ringAxis=new pc.Mat4().copy(binds[ringFourth]).invert().getTranslation().sub(ringOrigin).normalize();
+    const ringMembership=[],ringLongitudinal=[];
+    for(let i=0;i<count;i++){
+     let membership=0;for(let k=0;k<4;k++)if(joints[i*4+k]===ringThird||joints[i*4+k]===ringFourth)membership+=weights[i*4+k];
+     ringMembership.push(membership);ringLongitudinal.push(new pc.Vec3(...positions.slice(i*3,i*3+3)).sub(ringOrigin).dot(ringAxis));
+    }
+    const patchFaces=[];
+    for(let i=0;i<indices.length;i+=3){
+     const vertexIds=indices.slice(i,i+3);
+     let polygon=clipSourceScalar([[1,0,0],[0,1,0],[0,0,1]],vertexIds.map(id=>ringMembership[id]),.8);
+     if(!polygon.length)continue;
+     polygon=clipSourceScalar(polygon,vertexIds.map(id=>ringLongitudinal[id]),ringPart.threshold);
+     if(polygon.length<3)continue;
+     const points=vertexIds.map(id=>sourceVertex(id).point);
+     for(let j=1;j<polygon.length-1;j++){
+      const barycentric=[polygon[0],polygon[j],polygon[j+1]];
+      const triangle=barycentric.map(b=>points.reduce((sum,p,k)=>sum.add(p.clone().mulScalar(b[k])),new pc.Vec3()));
+      if(new pc.Vec3().cross(triangle[1].clone().sub(triangle[0]),triangle[2].clone().sub(triangle[0])).length()<=1e-14)continue;
+      patchFaces.push({sourceFace:i/3,vertexIds,barycentric});
+     }
+    }
+    if(!patchFaces.length)throw Error('Actual Ring distal contact patch unavailable');
+    ringPatches.push({mi,skin,binds,index,threshold:ringPart.threshold,faces:patchFaces,
+     vertices:[...new Set(patchFaces.flatMap(face=>face.vertexIds))].sort((a,b)=>a-b).map(sourceVertex)});
     for(const digit of ['Index','Middle','Ring']){
      const chain=new Set([1,2,3,4].map(number=>names.indexOf('mixamorig:RightHand'+digit+number)));
      if(chain.has(-1)||chain.size!==4)throw Error('Actual native '+digit+' chain unavailable');
@@ -200,7 +271,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
    if(Object.values(records).some(parts=>!parts.length))throw Error('Actual native thumb/pinky skin cap unavailable');
    if(!palms.length)throw Error('Actual native palm subset unavailable');
    if(!rings.length)throw Error('Actual native Ring skin cap unavailable');
-   ringCache.set(model,rings);fingerSurfaceCache.set(model,fingerSurfaces);palmCache.set(model,palms);cache.set(model,records);return records;
+   ringCache.set(model,rings);ringPatchCache.set(model,ringPatches);fingerSurfaceCache.set(model,fingerSurfaces);palmCache.set(model,palms);cache.set(model,records);return records;
   };
   return (model,spoonWorldFaces,toolMi,surfaceCrossings)=>{
    if(!model)throw Error('Native terminal skin requires the actual model');
@@ -292,7 +363,29 @@ INSTALL=r'''async ({who,fixtureId})=>{
    };
    const palm=readSkinSurface(palmCache.get(model),'palm',{allVerticesMinimumRightHandWeight:.8,fullOriginalSkinWeights:true});
    const fingerSurfaces=Object.entries(fingerSurfaceCache.get(model)).map(([digit,parts])=>({digit,...readSkinSurface(parts,digit.toLowerCase(),{anyVertexMinimumDigitChainWeight:.5,fullOriginalSkinWeights:true})}));
-   return {engine:'playcanvas@2.24.1',selection:{terminalWeightMin:.8,distalFraction:.8,observedDigits:['Thumb','Pinky']},distanceControls,shaft,ready:true,digits,palm,ring,fingerSurfaces};
+   const ringPatchTriangles=[],ringPatchSources=[];
+   for(const part of ringPatchCache.get(model)){
+    const byId=new Map(part.vertices.map(vertex=>[vertex.vertexId,surfaceVertex(part,vertex).actual]));
+    for(const face of part.faces){
+     const sourcePoints=face.vertexIds.map(id=>byId.get(id));
+     const triangle=face.barycentric.map(b=>sourcePoints.reduce((sum,p,k)=>sum.add(p.clone().mulScalar(b[k])),new pc.Vec3()));
+     if(triangle.some(p=>!finite(p)))throw Error('Nonfinite actual Ring contact-patch vertex');
+     ringPatchTriangles.push(triangle);
+     ringPatchSources.push({meshInstance:part.index,node:part.mi.node.name,sourceFace:face.sourceFace,vertexIds:face.vertexIds,barycentric:face.barycentric,bindThreshold:part.threshold});
+    }
+   }
+   if(!ringPatchTriangles.length||shaftFaces.length!==12)throw Error('Missing actual Ring patch or shaft');
+   let closestSquared=Infinity,closestPatchTriangle=-1,closestShaftTriangle=-1;
+   for(let i=0;i<ringPatchTriangles.length;i++)for(let j=0;j<shaftFaces.length;j++){
+    const distance=triangleDistanceSquared(ringPatchTriangles[i],shaftFaces[j]);
+    if(distance<closestSquared){closestSquared=distance;closestPatchTriangle=i;closestShaftTriangle=j;}
+   }
+   const ringContact={ready:true,selection:{terminalWeightMin:.8,distalFraction:.8,linearSourceScalarClipping:true,fullOriginalSkinWeights:true},
+    patchTriangleCount:ringPatchTriangles.length,sourceFaceCount:new Set(ringPatchSources.map(p=>p.meshInstance+':'+p.sourceFace)).size,
+    shaftFaceCount:shaftFaces.length,testedTrianglePairs:ringPatchTriangles.length*shaftFaces.length,
+    minimumSurfaceGap:Math.sqrt(closestSquared),closestPatchTriangle,closestShaftTriangle,
+    worldTriangles:ringPatchTriangles.map(t=>t.map(array)),sources:ringPatchSources,shaftWorldTriangles:shaftFaces.map(t=>t.map(array)),controls:ringContactControls};
+   return {engine:'playcanvas@2.24.1',ringContact,selection:{terminalWeightMin:.8,distalFraction:.8,observedDigits:['Thumb','Pinky']},distanceControls,shaft,ready:true,digits,palm,ring,fingerSurfaces};
   };
  };
  const readNativeTerminal=makeNativeTerminalReader(pc);
@@ -542,6 +635,38 @@ def qualify_native_ring(s,label):
  assert gap['min']<=radius,(label,'native Ring cap misses handle envelope',radius,cap)
  assert gap['centroid']-third_gap<=radius,(label,'native Ring skin extends away from handle',radius,cap)
 
+def qualify_native_ring_contact(s,label):
+ if s.get('family')!='legacy':return
+ patch=(s.get('nativeTerminalSkin') or {}).get('ringContact') or {}
+ assert patch.get('ready') is True and patch.get('selection')=={'terminalWeightMin':.8,'distalFraction':.8,'linearSourceScalarClipping':True,'fullOriginalSkinWeights':True},(label,'Ring contact source patch unavailable',patch)
+ triangles=patch.get('worldTriangles') or [];sources=patch.get('sources') or [];count=patch.get('patchTriangleCount')
+ assert isinstance(count,int) and count>0 and len(triangles)==len(sources)==count and all(len(t)==3 and all(finite_xyz(p) for p in t) for t in triangles),(label,'invalid actual Ring contact triangles',patch)
+ assert patch.get('sourceFaceCount',0)>0 and patch.get('shaftFaceCount')==12 and patch.get('testedTrianglePairs')==count*12,(label,'incomplete Ring/shaft contact pairs',patch)
+ shaft=patch.get('shaftWorldTriangles') or []
+ assert len(shaft)==12 and all(len(t)==3 and all(finite_xyz(p) for p in t) for t in shaft),(label,'invalid Ring contact shaft geometry',patch)
+ gap=patch.get('minimumSurfaceGap')
+ assert isinstance(gap,(int,float)) and math.isfinite(gap) and gap>=0,(label,'nonfinite Ring surface distance',patch)
+ assert isinstance(patch.get('closestPatchTriangle'),int) and 0<=patch['closestPatchTriangle']<count and isinstance(patch.get('closestShaftTriangle'),int) and 0<=patch['closestShaftTriangle']<12,(label,'invalid closest Ring contact pair',patch)
+ # R8 is bounded to the measured short-thumb native source profile. Alex and
+ # CAS retain their admitted R7 fits. A fixed 1 mm surface-gap allowance checks
+ # visually closed approach; it is not literal physical touch or penetration.
+ calibration=(s.get('diagnostic') or {}).get('planned',{}).get('palmCalibration') or {}
+ values=[calibration.get(k) for k in ('baseForward','upper','lower')]
+ assert all(isinstance(v,(int,float)) and math.isfinite(v) for v in values) and values[1]>0 and values[2]>0,(label,'missing measured Ring contact profile',calibration)
+ short=-values[0]>values[1]+values[2]
+ assert isinstance(calibration.get('shortThumb'),bool) and calibration['shortThumb']==short,(label,'Ring contact profile mismatch',calibration)
+ if short:assert gap<=.001,(label,'short-native Ring distal patch remains visibly open',gap,.001,patch)
+
+def native_ring_contact_report(states):
+ if states[0].get('family')!='legacy':return None
+ patches=[s['nativeTerminalSkin']['ringContact'] for s in states]
+ short=states[0]['diagnostic']['planned']['palmCalibration']['shortThumb']
+ return {'scope':'source-defined actual native Ring distal triangle patch; barycentric clipping of full four-weight skin',
+  'shortNativeContactRequired':short,'maximumAllowedSurfaceGap':.001 if short else None,
+  'maxMinimumSurfaceGap':max(p['minimumSurfaceGap'] for p in patches),
+  'patchTriangleCounts':sorted({p['patchTriangleCount'] for p in patches}),'sourceFaceCounts':sorted({p['sourceFaceCount'] for p in patches}),
+  'physicalTouchClaimed':False}
+
 def native_ring_report(states):
  if states[0].get('family')!='legacy':return None
  caps=[s['nativeTerminalSkin']['ring'] for s in states]
@@ -628,6 +753,7 @@ def qualify(s,label):
  qualify_native_terminal(s,label)
  qualify_native_palm(s,label)
  qualify_native_ring(s,label)
+ qualify_native_ring_contact(s,label)
  qualify_native_finger_surfaces(s,label)
 
 async def main():
@@ -732,6 +858,7 @@ async def main():
       'nativeTerminalSkin':native_terminal_report([cold,*samples,held,reloaded]),
       'nativePalmSkin':native_palm_report([cold,*samples,held,reloaded]),
       'nativeRingSkin':native_ring_report([cold,*samples,held,reloaded]),
+      'nativeRingContact':native_ring_contact_report([cold,*samples,held,reloaded]),
       'nativeFingerSkin':native_finger_surfaces_report([cold,*samples,held,reloaded]),
       'nativeStance':{'maxWorldShift':max(s['diagnostic']['planned']['stance']['worldShift'] for s in [cold,*samples,held,reloaded]),'restored':True} if cold['family']=='legacy' else None,
       'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in samples),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
