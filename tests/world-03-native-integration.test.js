@@ -14,8 +14,7 @@ import {parseCityEnvelope,upgradeCityEnvelopeForTravel} from '../src/city/persis
 import {enqueueAction,pendingActions} from '../src/action-queue.js';
 import {nearestWalkable,findPath} from '../src/navigation.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
-import {captureEconomyIntent} from '../src/city/economy-owner.js';
-import {homeMarketListing} from '../src/marketplace-home.js';
+import {NEED_DECAY_PER_MINUTE} from '../src/need-balance.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const actor=(r,id='alex')=>savedResidentActor(r,id);
@@ -95,10 +94,11 @@ test('WORLD-03 cutover quota leaves old bytes; stale proposals cannot overwrite;
 });
 test('WORLD-03 native sweep: one clock, home action progresses, real walk, mid-street reload, pause, return and away FIFO',async t=>{
  const f=await fixture(t),old=f.v1.root;
+ assert.ok(enqueueAction(old.actionQueues,'mira',{type:'object',actionId:'sofa'}));
+ for(let i=0;i<120&&actor(old,'mira').action?.phase!=='using';i++)tick(old,f.old);
+ assert.equal(actor(old,'mira').action?.phase,'using');ok(f.v1.write());
  const ref=ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(old)).bytes)).root;
  const s=upgrade(f),r=s.root,identity=actor(r),mira=actor(r,'mira');
- assert.ok(enqueueAction(r.actionQueues,'mira',{type:'object',actionId:'sofa'}));
- assert.ok(enqueueAction(ref.actionQueues,'mira',{type:'object',actionId:'sofa'}));
  const travelId=enqueue(s);assert.ok(travelId>0);
  let street=false,arrived=false,homeWorked=false;
  const stripActor=a=>{const p=copy(a);delete p.place;return p;};
@@ -109,7 +109,7 @@ test('WORLD-03 native sweep: one clock, home action progresses, real walk, mid-s
   assert.equal(actor(r),identity);assert.equal(actor(r,'mira'),mira);
   const next=ok(spatialPositionToCity(f.top.spatial,a.place,a.position)).point;
   assert.ok(Math.hypot(next.x-pos.x,next.z-pos.z)<=.16501,'bounded native walk');
-  assert.ok(Math.abs(a.needs.hunger-Math.max(0,h-.3*.023))<1e-7,'one need decrement');
+  assert.ok(Math.abs(a.needs.hunger-Math.max(0,h-.3*NEED_DECAY_PER_MINUTE.hunger))<1e-7,'one need decrement');
   assert.deepEqual(stripActor(mira),actor(ref,'mira'),'home actor unchanged by travel');
   assert.deepEqual(r.shop,ref.shop);assert.deepEqual(r.world,ref.world);
   if(mira.action)homeWorked=true;
@@ -118,9 +118,9 @@ test('WORLD-03 native sweep: one clock, home action progresses, real walk, mid-s
    assert.deepEqual(snapshot(open(f,f.top).root),snapshot(r));
    const bytes=ok(prepareIndependentCheckpointWrite(r)).bytes;
    assert.equal(restoreIndependentCheckpointBytes(bytes).ok,false);
-   assert.deepEqual(snapshot(ok(restoreIndependentCheckpointBytes(bytes,f.top.spatial)).root),snapshot(r));
+   assert.deepEqual(snapshot(ok(restoreIndependentCheckpointBytes(bytes,{spatial:f.top.spatial})).root),snapshot(r));
    const malformed=JSON.parse(bytes);malformed.layout.people.alex.actor.place.edgeId='nonexistent';
-   assert.equal(restoreIndependentCheckpointBytes(JSON.stringify(malformed),f.top.spatial).ok,false);
+   assert.equal(restoreIndependentCheckpointBytes(JSON.stringify(malformed),{spatial:f.top.spatial}).ok,false);
    setIndependentHouseholdControls(r,{paused:true});const paused=snapshot(r);tick(r,f.top,3);assert.deepEqual(snapshot(r),paused);
    setIndependentHouseholdControls(r,{paused:false});
   }
