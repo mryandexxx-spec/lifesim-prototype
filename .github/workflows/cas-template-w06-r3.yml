@@ -27,6 +27,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Parse all diagnostic JavaScript before restoring runtime
+        run: |
+          set -euo pipefail
+          node --check experiments/cas-template-w06-r3/derive.mjs
+          node --check experiments/cas-template-w06-r3/lab.mjs
+          node --check experiments/cas-template-w06-r3/capture.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
