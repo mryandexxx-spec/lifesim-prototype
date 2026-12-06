@@ -6,7 +6,9 @@
 import {BUILD_LOT,BUILD_STEP} from '../construction.js';
 import {restoreFinancialHistory} from '../finance-ledger.js';
 import {snapshotIndependentHousehold,isIndependentIntegratedHousehold} from '../resident-registry.js';
-import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof} from '../independent-migration-stage.js';
+import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof,upgradeIndependentCheckpointForTravel} from '../independent-migration-stage.js';
+import {spatialCatalogSnapshot,spatialHomeLotId} from './spatial.js';
+import {spatialContext} from './spatial-context.js';
 import {createCityCatalog,catalogSnapshot,getDistrict,resolveLegacyLot} from './catalog.js';
 import {createOwnedEffect,readOwnedEffect,sameOwnedDestination} from './effect-address.js';
 
@@ -133,7 +135,7 @@ function readBinding(binding){
 }
 /** The selected catalog and mapping come from the trusted game configuration.
  * Persisted catalog bytes never select their own destination. */
-export function createCityBinding(catalog,mapping){
+export function createCityBinding(catalog,mapping,spatial=null){
   return guarded(()=>{
     const snapshot=catalogSnapshot(catalog);
     requireValue(snapshot.ok,'city-catalog');
@@ -150,18 +152,24 @@ export function createCityBinding(catalog,mapping){
       getDistrict(catalog,lot.districtId)?.available&&lot.step===BUILD_STEP&&equal(lot.bounds,BUILD_LOT),'city-native-lot');
     const normalized={schema:1,sourceSchema:1,householdId:mapping.householdId,
       dwellingId:mapping.dwellingId,lotId:mapping.lotId};
-    const binding=freeze({schema:1,catalog:copy(snapshot.value),mapping:normalized});
+    if(spatial){
+      const geometryCatalog=spatialCatalogSnapshot(spatial);
+      requireValue(geometryCatalog.ok&&equal(geometryCatalog.value,snapshot.value)&&spatialHomeLotId(spatial)===normalized.lotId,'city-spatial-binding');
+      jsonTree(spatial);encoded(spatial,CATALOG_LIMIT,'city-spatial-size');
+    }
+    const binding=freeze({schema:spatial?2:1,catalog:copy(snapshot.value),mapping:normalized,...(spatial?{spatial:copy(spatial)}:{})});
     const owner=freeze({cityId:binding.catalog.cityId,householdId:normalized.householdId,
       dwellingId:normalized.dwellingId,lotId:normalized.lotId});
-    bindingData.set(binding,{owner});
+    bindingData.set(binding,{owner,spatial});
     return success({binding});
   });
 }
-function strictLayout(layout){
+function strictLayout(layout,binding){
+  const {spatial}=readBinding(binding);
   jsonTree(layout);
-  requireValue(exact(layout,LAYOUT_KEYS),'city-native-layout');
-  const bytes=encoded({kind:'mob-independent-checkpoint',schema:1,layout},NATIVE_LIMIT,'city-native-size');
-  const checked=restoreIndependentCheckpointBytes(bytes);
+  requireValue(exact(layout,LAYOUT_KEYS)&&layout.schema===binding.schema,'city-native-layout');
+  const bytes=encoded({kind:'mob-independent-checkpoint',schema:layout.schema,layout},NATIVE_LIMIT,'city-native-size');
+  const checked=restoreIndependentCheckpointBytes(bytes,{spatial});
   requireValue(checked.ok,checked.reason||'city-native-invalid');
   // Native tick cursors compare canonical row serialization. Preserve values
   // while making every returned city adapter usable before its first tick.
@@ -325,10 +333,10 @@ function ownerTables(tables,people,registry){
   }
 }
 function partitionLayout(layout,binding,intake){
-  readBinding(binding);readIntake(intake,binding);
-  const m=binding.mapping,s=layout.shared;
-  requireValue(layout.activeDwellingId===m.dwellingId,'city-active-dwelling');
-  closed(s,SHARED_FIELDS,[],'native-fields');
+  const {spatial}=readBinding(binding);readIntake(intake,binding);
+  const m=binding.mapping,s=layout.shared,fields=spatial?[...SHARED_FIELDS,'travelGroups']:SHARED_FIELDS;
+  requireValue(layout.activeDwellingId===m.dwellingId&&layout.schema===binding.schema,'city-active-dwelling');
+  closed(s,fields,spatial?['travelGroups']:[],'native-fields');
   for(const [id,link] of Object.entries(layout.linksByResident)){
     requireValue(own(layout.people,id)&&(link.dwellingId===null||link.dwellingId===m.dwellingId),'city-unmapped-dwelling');
   }
@@ -337,14 +345,14 @@ function partitionLayout(layout,binding,intake){
   },control={householdId:m.householdId,selectedId:layout.selectedId,autonomyEnabled:layout.autonomyEnabled},people={};
   for(const [id,row] of Object.entries(layout.people)){
     closed(row,['id','identity','visual','actor'],['id','identity','visual','actor'],'native-person');
-    closed(row.actor,ACTOR_FIELDS,[],'actor-fields');
+    closed(row.actor,spatial?[...ACTOR_FIELDS,'place']:ACTOR_FIELDS,[],'actor-fields');
     requireValue(own(layout.linksByResident,id)&&own(layout.runtimeClockByResident,id),'city-person-clock');
     const active=layout.linksByResident[id].dwellingId===m.dwellingId;
     if(active)requireValue(equal(layout.runtimeClockByResident[id],layout.clock),'city-active-clock');
     people[id]={id:row.id,identity:row.identity,visual:row.visual,actor:row.actor,
       clock:active?{kind:'shared'}:{kind:'frozen',value:layout.runtimeClockByResident[id]}};
   }
-  for(const field of SHARED_FIELDS){
+  for(const field of fields){
     if(!own(s,field))continue;
     const value=s[field];
     switch(field){
@@ -374,10 +382,11 @@ function partitionLayout(layout,binding,intake){
       case 'socialGraph':S.socialGraph=value;break;
       case 'inventory':P.inventory=value;break;
       case 'actionQueues':
-        requireValue(exact(value,['schema','nextSeq','byResident','blockedByResident']),'city-action-queues');
-        S.actionQueues=pick(value,['schema','nextSeq']);
+        requireValue(exact(value,spatial?['schema','homeLotId','nextSeq','byResident','blockedByResident']:['schema','nextSeq','byResident','blockedByResident'])&&value.schema===binding.schema,'city-action-queues');
+        S.actionQueues=pick(value,spatial?['schema','homeLotId','nextSeq']:['schema','nextSeq']);
         P.actionQueue=value.byResident;P.blockedQueue=value.blockedByResident;
         break;
+      case 'travelGroups':S.travelGroups=value;break;
       case 'world':{
         requireValue(exact(value,['construction','furniture','outdoors'])&&
           exact(value.furniture,['schema','revision','instances'])&&
@@ -482,7 +491,7 @@ function partitionLayout(layout,binding,intake){
     }
   }
   ownerTables(P,people,R);
-  const state={schema:1,nativeFields:SHARED_FIELDS.filter(key=>own(s,key)),clock:layout.clock,
+  const state={schema:binding.schema,nativeFields:fields.filter(key=>own(s,key)),clock:layout.clock,
     control,registry:R,people,personRows:P,households:{[m.householdId]:H},
     dwellings:{[m.dwellingId]:{householdId:m.householdId,lotId:m.lotId}},
     lots:{[m.lotId]:L},systems:S,histories:X};
@@ -491,7 +500,7 @@ function partitionLayout(layout,binding,intake){
 }
 export function partitionNativeCheckpoint(layout,binding,intake){
   return guarded(()=>{
-    const checked=strictLayout(layout);
+    const checked=strictLayout(layout,binding);
     return success({state:sealedState(partitionLayout(checked.layout,binding,intake),binding,intake)});
   });
 }
@@ -501,12 +510,13 @@ function take(value,key){
   return value[key];
 }
 function stateLayout(state,binding,intake){
-  readBinding(binding);readIntake(intake,binding);
+  const {spatial}=readBinding(binding);readIntake(intake,binding);
+  const fields=spatial?[...SHARED_FIELDS,'travelGroups']:SHARED_FIELDS;
   jsonTree(state);encoded(state,NATIVE_LIMIT,'city-state-size');
-  requireValue(exact(state,STATE_KEYS)&&state.schema===1,'city-state-shape');
-  requireValue(Array.isArray(state.nativeFields)&&state.nativeFields.length<=34&&
+  requireValue(exact(state,STATE_KEYS)&&state.schema===binding.schema,'city-state-shape');
+  requireValue(Array.isArray(state.nativeFields)&&state.nativeFields.length<=(spatial?35:34)&&
     new Set(state.nativeFields).size===state.nativeFields.length&&
-    state.nativeFields.every(field=>SHARED_FIELDS.includes(field)),'city-native-fields');
+    state.nativeFields.every(field=>fields.includes(field))&&(!spatial||state.nativeFields.includes('travelGroups')),'city-native-fields');
   const m=binding.mapping,R=state.registry,P=state.personRows,S=state.systems,X=state.histories;
   closed(state.control,['householdId','selectedId','autonomyEnabled','opportunitiesEnabled'],
     ['householdId','selectedId','autonomyEnabled'],'control');
@@ -521,13 +531,13 @@ function stateLayout(state,binding,intake){
   closed(H,HOUSE_KEYS,[],'household-fields');
   closed(L,['construction','outdoors','furniture','sessions'],['sessions'],'lot-fields');
   closed(L.sessions,SESSION_KEYS,[],'lot-sessions');
-  closed(S,SYSTEM_KEYS,[],'system-fields');closed(X,HISTORY_KEYS,[],'history-fields');
+  closed(S,spatial?[...SYSTEM_KEYS,'travelGroups']:SYSTEM_KEYS,spatial?['travelGroups']:[],'system-fields');closed(X,HISTORY_KEYS,[],'history-fields');
   requireValue(record(state.people)&&record(R.linksByResident),'city-people');
   ownerTables(P,state.people,R);
   const people={},runtimeClockByResident={};
   for(const [id,row] of Object.entries(state.people)){
     requireValue(residentId(id)&&exact(row,['id','identity','visual','actor','clock'])&&row.id===id,'city-person');
-    closed(row.actor,ACTOR_FIELDS,[],'actor-fields');
+    closed(row.actor,spatial?[...ACTOR_FIELDS,'place']:ACTOR_FIELDS,[],'actor-fields');
     requireValue(own(R.linksByResident,id)&&record(R.linksByResident[id]),'city-person-membership');
     const active=R.linksByResident[id].dwellingId===m.dwellingId;
     requireValue(active?exact(row.clock,['kind'])&&row.clock.kind==='shared':
@@ -563,9 +573,10 @@ function stateLayout(state,binding,intake){
       case 'inventory':shared.inventory=p('inventory');break;
       case 'actionQueues':{
         const global=take(S,'actionQueues');
-        requireValue(exact(global,['schema','nextSeq']),'city-action-queues');
+        requireValue(exact(global,spatial?['schema','homeLotId','nextSeq']:['schema','nextSeq'])&&global.schema===binding.schema,'city-action-queues');
         shared.actionQueues={...global,byResident:p('actionQueue'),blockedByResident:p('blockedQueue')};break;
       }
+      case 'travelGroups':shared.travelGroups=take(S,'travelGroups');break;
       case 'world':{
         const furniture=take(L,'furniture'),storage=take(H,'storedFurnitureById');
         requireValue(exact(furniture,['schema','revision','placedById','order'])&&
@@ -674,7 +685,7 @@ function stateLayout(state,binding,intake){
       default:throw new Error('city-unclassified-native-field');
     }
   }
-  return {kind:'detached-household-candidate',schema:1,clock:state.clock,
+  return {kind:'detached-household-candidate',schema:binding.schema,clock:state.clock,
     autonomyEnabled:state.control.autonomyEnabled,selectedId:state.control.selectedId,
     activeDwellingId:m.dwellingId,nextResidentSerial:R.nextResidentSerial,
     linksByResident:R.linksByResident,kinship:R.kinship,people,shared,runtimeClockByResident};
@@ -686,7 +697,7 @@ function sealedState(state,binding,intake){
   return state;
 }
 function restorePartition(state,binding,intake){
-  const checked=strictLayout(stateLayout(state,binding,intake));
+  const checked=strictLayout(stateLayout(state,binding,intake),binding);
   const canonical=partitionLayout(checked.layout,binding,intake);
   // This equality closes every nested split and optional field. A field
   // omitted by the inverse can never be silently discarded or normalized.
@@ -732,21 +743,21 @@ export function encodeCityEnvelope({root,binding,meta,recovery,sourceFence,intak
   return guarded(()=>{
     readBinding(binding);readIntake(intake,binding,recovery);
     metadata(meta);rawRecovery(recovery);sourceFenceValue({sourceFence,recovery});
-    requireValue(isIndependentIntegratedHousehold(root),'city-unbranded-root');
+    requireValue(isIndependentIntegratedHousehold(root)&&spatialContext(root)===readBinding(binding).spatial,'city-unbranded-root');
     jsonTree(root);
     const layout=snapshotIndependentHousehold(root);
     let checked;
-    if(nativeCheckpoint===undefined)checked=strictLayout(layout);
+    if(nativeCheckpoint===undefined)checked=strictLayout(layout,binding);
     else{
       const proof=takeIndependentCheckpointEncodingProof(nativeCheckpoint,root,layout);
       requireValue(proof.ok,proof.reason||'checkpoint-unbranded-city-encoding');
       // Exact immutable native bytes were already strictly restored. Changed
       // finance annotations or any other changed value take the full reader.
-      checked=proof.layout?{layout:proof.layout}:strictLayout(layout);
+      checked=proof.layout?{layout:proof.layout}:strictLayout(layout,binding);
     }
     const state=partitionLayout(checked.layout,binding,intake);
     if(previousState!==undefined)continuedEffects(previousState,state,binding,intake);
-    const envelope={kind:KIND,schema:1,meta:copy(meta),binding,
+    const envelope={kind:KIND,schema:binding.schema,meta:copy(meta),binding,
       sourceFence:{...sourceFence},recovery:{...recovery},state};
     const bytes=encoded(envelope,CITY_LIMIT,'city-envelope-size');
     return success({bytes,state:sealedState(state,binding,intake)});
@@ -756,15 +767,15 @@ export function encodeCityEnvelope({root,binding,meta,recovery,sourceFence,intak
  * fallback or ownership-stripping compatibility path exists here. A branded
  * intake only caches immutable recovery for an exact matching full binding.
  * The current state still passes the complete strict native inverse. */
-export function parseCityEnvelope(bytes,catalog,mapping,verifiedIntake){
+export function parseCityEnvelope(bytes,catalog,mapping,verifiedIntake,spatial=null){
   return guarded(()=>{
     requireValue(typeof bytes==='string'&&bytes.length<=CITY_LIMIT,'city-envelope-size');
     let envelope;
     try{envelope=JSON.parse(bytes);}catch{throw new Error('city-envelope-json');}
     requireValue(exact(envelope,['kind','schema','meta','binding','sourceFence','recovery','state'])&&
-      envelope.kind===KIND&&envelope.schema===1,'city-envelope-shape');
+      envelope.kind===KIND&&envelope.schema===(spatial?2:1),'city-envelope-shape');
     metadata(envelope.meta);
-    const selected=createCityBinding(catalog,mapping);
+    const selected=createCityBinding(catalog,mapping,spatial);
     requireValue(selected.ok,selected.reason||'city-binding');
     jsonTree(envelope.binding);
     requireValue(equal(envelope.binding,selected.binding),'city-binding-mismatch');
@@ -780,4 +791,43 @@ export function parseCityEnvelope(bytes,catalog,mapping,verifiedIntake){
     sealedState(envelope.state,binding,intake);freeze(envelope);
     return success({envelope,root:checked.root,layout:checked.layout,binding,intake});
   });
+}
+
+/** Explicit trusted schema1 -> schema2 catalog upgrade. Never infer the
+ * source catalog from untrusted save bytes. The exact home lot, transform,
+ * owner and existing paid effect rows are retained. No storage write here. */
+export function upgradeCityEnvelopeForTravel(bytes,{legacyCatalog,catalog,mapping,spatial}={}){
+ return guarded(()=>{
+  requireValue(spatial&&legacyCatalog,'city-spatial-upgrade-context');
+  const before=parseCityEnvelope(bytes,legacyCatalog,mapping);
+  requireValue(before.ok,before.reason||'city-spatial-upgrade-source');
+  const made=createCityBinding(catalog,mapping,spatial);
+  requireValue(made.ok,made.reason||'city-spatial-upgrade-binding');
+  const old=before.binding,next=made.binding,lotId=old.mapping.lotId;
+  const oldLot=old.catalog.lots.find(x=>x.id===lotId),newLot=next.catalog.lots.find(x=>x.id===lotId);
+  requireValue(equal(old.mapping,next.mapping)&&old.catalog.cityId===next.catalog.cityId&&
+    next.catalog.revision>old.catalog.revision&&oldLot&&equal(oldLot,newLot)&&
+    equal(old.catalog.districts.find(x=>x.id===oldLot.districtId),next.catalog.districts.find(x=>x.id===newLot.districtId)),
+    'city-spatial-upgrade-home');
+  const upgraded=upgradeIndependentCheckpointForTravel(before.root,spatial);
+  requireValue(upgraded.ok,upgraded.reason||'city-spatial-upgrade-native');
+  const intake=createCityLegacyIntake(before.envelope.recovery,next);
+  requireValue(intake.ok,intake.reason||'city-spatial-upgrade-intake');
+  const meta={...before.envelope.meta,generation:before.envelope.meta.generation+1};
+  const encoded=encodeCityEnvelope({root:upgraded.root,binding:next,meta,
+    recovery:before.envelope.recovery,sourceFence:before.envelope.sourceFence,intake:intake.intake});
+  requireValue(encoded.ok,encoded.reason||'city-spatial-upgrade-encode');
+  // The only partition changes allowed are the enumerated versioned fields.
+  // Removing them must reconstruct the exact old selected partition,
+  // including pending orders and retained finance effect addresses.
+  const comparable=copy(encoded.state);
+  comparable.schema=1;comparable.nativeFields=comparable.nativeFields.filter(x=>x!=='travelGroups');
+  delete comparable.systems.travelGroups;
+  comparable.systems.actionQueues.schema=1;delete comparable.systems.actionQueues.homeLotId;
+  for(const row of Object.values(comparable.people))delete row.actor.place;
+  requireValue(equal(comparable,before.envelope.state),'city-spatial-upgrade-lossy');
+  const parsed=parseCityEnvelope(encoded.bytes,catalog,mapping,undefined,spatial);
+  requireValue(parsed.ok&&equal(parsed.layout,upgraded.layout),'city-spatial-upgrade-inverse');
+  return success({bytes:encoded.bytes,parsed,previous:before});
+ });
 }
