@@ -137,7 +137,7 @@ function moveLocal(spatial,actor,nav,target,budget){
     !clearCity(spatial,nav,actor.place,actor.position,actor.place,m.position))return result(actor,'blocked');
   return result(actor,'moving',m.position,actor.place,actor.action,m.meters);
 }
-export function stepTravel(spatial,actor,metersBudget,nav){
+function computeTravelStep(spatial,actor,metersBudget,nav){
   try{
     if(!validNav(nav)||!Number.isFinite(metersBudget)||metersBudget<=0||metersBudget>2||
       !validateTravelAction(spatial,actor))return fail('invalid-travel-step');
@@ -149,8 +149,9 @@ export function stepTravel(spatial,actor,metersBudget,nav){
     }
     if(a.stage==='arrival'){
       if(!at(actor.position,a.arrivalPoint))return moveLocal(spatial,actor,nav,a.arrivalPoint,metersBudget);
-      if(!nav.localClear(actor.place.lotId,actor.position,actor.position))return result(actor,'blocked');
-      return result(actor,'arrived',actor.position,actor.place,null);
+      if(!nav.localClear(actor.place.lotId,actor.position,a.arrivalPoint)||
+        !clearCity(spatial,nav,actor.place,actor.position,actor.place,a.arrivalPoint))return result(actor,'blocked');
+      return result(actor,'arrived',a.arrivalPoint,actor.place,null,dist(actor.position,a.arrivalPoint));
     }
     const {edge,corridor}=spatialEdge(spatial,actor.place.edgeId),i=actor.place.segmentIndex,next=corridor.points[i+1];
     if(!at(actor.position,next)){
@@ -167,4 +168,22 @@ export function stepTravel(spatial,actor,metersBudget,nav){
 /** Stop at the actual current location; no home rewrite, reward or receipt. */
 export function stopTravel(spatial,actor){
   return validateTravelAction(spatial,actor)?result(actor,'stopped',actor.position,actor.place,null):fail('invalid-travel-stop');
+}
+
+/** A step result is an ephemeral capability, not a caller-supplied actor patch.
+ * It remains valid only for the actual unmodified actor/location/action and
+ * the same immutable geometry. The storage session still owns commit. */
+const steps=new WeakMap();
+const actorStamp=a=>JSON.stringify([a.position,a.place,a.action]);
+export function stepTravel(spatial,actor,metersBudget,nav){
+  try{
+    const before=actorStamp(actor),value=computeTravelStep(spatial,actor,metersBudget,nav);
+    if(value.ok&&actorStamp(actor)===before)steps.set(value,{spatial,actor,before,output:JSON.stringify(value)});
+    return value;
+  }catch{return fail('travel-step-failed');}
+}
+export function authenticTravelStep(spatial,actor,transition){
+  const entry=steps.get(transition);
+  return Boolean(entry&&entry.spatial===spatial&&entry.actor===actor&&
+    entry.before===actorStamp(actor)&&entry.output===JSON.stringify(transition));
 }

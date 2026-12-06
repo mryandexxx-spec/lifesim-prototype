@@ -4,7 +4,7 @@
 import {restoreTravelActionQueues,appendTravelGroupReferences,consumeTravelGroupReferences} from '../action-queue.js';
 import {ACTOR_RADIUS} from '../navigation.js';
 import {spatialHomeLotId,spatialPortal,canEnterSpatialLot,positionInSpatialPlace} from './spatial.js';
-import {planTravelAction,validateTravelAction,stopTravel} from './travel.js';
+import {planTravelAction,validateTravelAction,stopTravel,authenticTravelStep} from './travel.js';
 
 const MAX_GROUPS=48;
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -27,6 +27,7 @@ function validGroup(spatial,g,key,ids,nextSeq){
   return g.participants.every((p,i)=>exact(p,['residentId','seq','arrivalPoint'])&&ids.includes(p.residentId)&&
     p.seq===g.id+i&&seq(p.seq)&&p.seq<nextSeq&&
     positionInSpatialPlace(spatial,{kind:'lot',lotId:to.lotId},p.arrivalPoint)&&
+    (g.participants.length===1||dist(p.arrivalPoint,to.point)>=ACTOR_RADIUS*2)&&
     g.participants.slice(0,i).every(other=>dist(p.arrivalPoint,other.arrivalPoint)>=ACTOR_RADIUS*2));
 }
 /** Strict cross-reference inverse. Old native action validation remains a
@@ -128,7 +129,8 @@ export function projectTravelCancel(spatial,queues,groups,actors,travelId){
  * Native writer must validate original step/proposal identity at commit. */
 export function projectTravelStepResult(spatial,queues,groups,actors,id,transition){
   if(!validateInput(spatial,queues,groups,actors)||actors[id]?.action?.id!=='travel'||
-    !transition?.ok||!['moving','handoff','arrived','blocked'].includes(transition.status))
+    !transition?.ok||!authenticTravelStep(spatial,actors[id],transition)||
+    !['moving','handoff','arrived','blocked'].includes(transition.status))
     return fail('invalid-group-step');
   const old=actors[id],travelId=old.action.travelId;
   if(transition.action!==null&&transition.action?.travelId!==travelId||
