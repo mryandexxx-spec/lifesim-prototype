@@ -54,7 +54,7 @@ test('Every Meshy batch02 GLB matches original confirmed sha, size and bounds',(
     assert.deepEqual(position.max,record.bounds.max);
     assert.ok(record.geometry_unchanged);
     assert.ok(record.triangles<=5000,record.slug+' mobile geometry');
-    const derived={'prep.oak':'prep.oak.b1-81b9e607','legacy.table':'legacy.table.s2-75f55ddc','stove.modern':'stove.modern.b2-proportions-f6ce72bd'};
+    const derived={'prep.oak':'prep.oak.b1-81b9e607','legacy.table':'legacy.table.s2-75f55ddc','stove.modern':'stove.modern.b2-proportions-f6ce72bd','sink.farm':'sink.farm.q-a1-72ded944'};
     assert.ok(meshyFurnitureUrl(spec.sku).endsWith('/'+(derived[spec.sku]??record.slug)+'.glb'));
   }
 });
@@ -69,7 +69,7 @@ test('35 actual GLB fit specs are positive and preserve the canonical prefab foo
     const depth=def.footprint.maxZ-def.footprint.minZ;
     assert.ok(fit.footprint.width<=width+.01&&fit.footprint.depth<=depth+.01);
     assert.ok([0,90,-90,180].includes(fit.rotationY));
-    const derived={'prep.oak':'prep.oak.b1-81b9e607','legacy.table':'legacy.table.s2-75f55ddc','stove.modern':'stove.modern.b2-proportions-23838b5e'};
+    const derived={'prep.oak':'prep.oak.b1-81b9e607','legacy.table':'legacy.table.s2-75f55ddc','stove.modern':'stove.modern.b2-proportions-23838b5e','sink.farm':'sink.farm.q-a1-72ded944'};
     assert.equal(meshyFurnitureThumbnailUrl(item.sku),
       './assets/furniture/meshy-room-v2/thumbnails/'+(derived[item.sku]??item.slug)+'.png');
   }
