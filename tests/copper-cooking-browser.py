@@ -10,10 +10,85 @@ seed=json.loads(P('seed-copper.json').read_text())
 
 INSTALL=r'''async ({who,fixtureId})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
+ // Bounded palm and Index/Middle/Ring skin/shaft geometry; actual world metres.
+ // The same 1 micrometre boundary tolerance as the existing surface-crossing
+ // probe excludes touching. It is not a soft-tissue penetration allowance.
+ const makePalmOverlapReader=()=>{
+  const boundaryEpsilon=1e-6,areaEpsilon=1e-14;
+  const sub=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const polygonArea=polygon=>{
+   let total=0;
+   for(let i=1;i<polygon.length-1;i++)total+=Math.hypot(...cross(sub(polygon[i],polygon[0]),sub(polygon[i+1],polygon[0])))/2;
+   return total;
+  };
+  const prepareShaft=faces=>{
+   if(faces.length!==12||faces.some(t=>t.length!==3||t.some(p=>p.length!==3||!p.every(Number.isFinite))))throw Error('Missing actual 12-face shaft');
+   const points=faces.flat(),center=[0,1,2].map(i=>points.reduce((s,p)=>s+p[i],0)/points.length),planes=[];
+   for(const [a,b,c] of faces){
+    let normal=cross(sub(b,a),sub(c,a));const length=Math.hypot(...normal);
+    if(length<1e-12)throw Error('Degenerate actual shaft face');
+    normal=normal.map(v=>v/length);if(dot(normal,sub(center,a))>0)normal=normal.map(v=>-v);
+    planes.push({normal,offset:-dot(normal,a)});
+   }
+   // The chosen loaded shaft is already closed and convex. Fail if that stops
+   // being true; silently taking a convex hull could invent solid wood.
+   if(points.some(p=>planes.some(h=>dot(h.normal,p)+h.offset>boundaryEpsilon)))throw Error('Actual shaft faces are not convex');
+   const unique=[],ids=points.map(p=>{let i=unique.findIndex(q=>Math.hypot(...sub(p,q))<1e-8);if(i<0){i=unique.length;unique.push(p);}return i;});
+   const edges=new Map();
+   for(let i=0;i<ids.length;i+=3)for(let e=0;e<3;e++){
+    const pair=[ids[i+e],ids[i+(e+1)%3]].sort((a,b)=>a-b),key=pair.join(':');edges.set(key,(edges.get(key)||0)+1);
+   }
+   if([...edges.values()].some(count=>count!==2))throw Error('Actual shaft is not a closed surface');
+   return {planes,uniqueVertexCount:unique.length,edgeCount:edges.size};
+  };
+  const clipTriangle=(triangle,planes)=>{
+   let polygon=triangle;
+   for(const h of planes){
+    const next=[];
+    for(let i=0;i<polygon.length;i++){
+     const a=polygon[i],b=polygon[(i+1)%polygon.length],da=dot(h.normal,a)+h.offset+boundaryEpsilon,db=dot(h.normal,b)+h.offset+boundaryEpsilon;
+     if(da<=0)next.push(a);
+     if((da<=0)!==(db<=0)){const t=da/(da-db);next.push(a.map((v,j)=>v+(b[j]-v)*t));}
+    }
+    polygon=next;if(!polygon.length)break;
+   }
+   return polygon;
+  };
+  const measure=(faces,shaftFaces)=>{
+   const {planes,uniqueVertexCount,edgeCount}=prepareShaft(shaftFaces);
+   const result={boundaryEpsilon,areaEpsilon,shaftFaces:shaftFaces.length,shaftUniqueVertices:uniqueVertexCount,shaftEdges:edgeCount,
+    overlappingFaceCount:0,skinAreaInsideShaft:0,insideVertexOccurrences:0,maxObservedVertexDepth:0,maxClippedCentroidDepth:0,examples:[]};
+   for(let i=0;i<faces.length;i++){
+    const triangle=faces[i];
+    if(triangle.length!==3||triangle.some(p=>p.length!==3||!p.every(Number.isFinite)))throw Error('Invalid actual palm triangle');
+    for(const p of triangle){
+     const depth=-Math.max(...planes.map(h=>dot(h.normal,p)+h.offset));
+     if(depth>boundaryEpsilon){result.insideVertexOccurrences++;result.maxObservedVertexDepth=Math.max(result.maxObservedVertexDepth,depth);}
+    }
+    const polygon=clipTriangle(triangle,planes),area=polygonArea(polygon);
+    if(area<=areaEpsilon)continue;
+    const centroid=[0,1,2].map(j=>polygon.reduce((sum,p)=>sum+p[j],0)/polygon.length);
+    const depth=-Math.max(...planes.map(h=>dot(h.normal,centroid)+h.offset));
+    result.overlappingFaceCount++;result.skinAreaInsideShaft+=area;result.maxClippedCentroidDepth=Math.max(result.maxClippedCentroidDepth,depth);
+    if(result.examples.length<6)result.examples.push({face:i,area,clippedPolygonWorld:polygon,clippedCentroidWorld:centroid,clippedCentroidDepth:depth});
+   }
+   return result;
+  };
+  // Entirely embedded triangles have no boundary-crossing edge. This control
+  // proves that clipping detects them while excluding mere boundary contact.
+  const cubeVertices=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+  const cube=[[0,1,2],[0,2,3],[4,6,5],[4,7,6],[0,4,5],[0,5,1],[1,5,6],[1,6,2],[2,6,7],[2,7,3],[3,7,4],[3,4,0]].map(t=>t.map(i=>cubeVertices[i]));
+  const triangle=z=>[[0,0,z],[.5,0,z],[0,.5,z]];
+  const embedded=measure([triangle(0)],cube),touching=measure([triangle(1)],cube),outside=measure([triangle(2)],cube);
+  if(embedded.overlappingFaceCount!==1||Math.abs(embedded.skinAreaInsideShaft-.125)>1e-12||touching.overlappingFaceCount!==0||outside.overlappingFaceCount!==0)throw Error('Palm/shaft clipping positive/negative controls');
+  return measure;
+ };
  // Native-only, actual loaded skin vertices. No animation/skin update calls.
  // PC 2.24.1: modelWorld * inv(modelWorld) * boneWorld * inverseBind cancels.
  const makeNativeTerminalReader=pc=>{
-  const cache=new WeakMap(),array=p=>[p.x,p.y,p.z];
+  const cache=new WeakMap(),palmCache=new WeakMap(),ringCache=new WeakMap(),fingerSurfaceCache=new WeakMap(),array=p=>[p.x,p.y,p.z];
+  const measurePalmOverlap=makePalmOverlapReader();
   const finite=p=>[p.x,p.y,p.z].every(Number.isFinite);
   const pointSegmentSquared=(p,a,b)=>{
    const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z,length=x*x+y*y+z*z;
@@ -49,7 +124,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
   ];
   if(distanceControls.some(c=>!Number.isFinite(c.actual)||Math.abs(c.actual-c.expected)>1e-12))throw Error('Terminal skin point-to-triangle distance controls');
   const prepare=model=>{
-   const records={Thumb:[],Pinky:[]};let instanceIndex=0;
+   const records={Thumb:[],Pinky:[]},palms=[],rings=[],fingerSurfaces={Index:[],Middle:[],Ring:[]};let instanceIndex=0;
    for(const component of model.findComponents('render'))for(const mi of component.meshInstances||[]){
     const index=instanceIndex++,skin=mi.skinInstance,names=skin?.skin?.boneNames,binds=skin?.skin?.inverseBindPose;
     if(!names||!binds||!skin.bones)continue;
@@ -59,7 +134,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
     mi.mesh.getPositions(positions);mi.mesh.getVertexStream(pc.SEMANTIC_BLENDINDICES,joints);mi.mesh.getVertexStream(pc.SEMANTIC_BLENDWEIGHT,weights);
     const count=positions.length/3;
     if(!Number.isInteger(count)||joints.length!==count*4||weights.length!==count*4)throw Error('Missing native skin vertex influences');
-    for(const digit of ['Thumb','Pinky']){
+    for(const digit of ['Thumb','Pinky','Ring']){
      const prefix='mixamorig:RightHand'+digit,third=names.indexOf(prefix+'3'),fourth=names.indexOf(prefix+'4');
      if(third<0||fourth<0)continue;
      const p3=new pc.Mat4().copy(binds[third]).invert().getTranslation(),p4=new pc.Mat4().copy(binds[fourth]).invert().getTranslation();
@@ -82,13 +157,52 @@ INSTALL=r'''async ({who,fixtureId})=>{
      const maximum=Math.max(...eligible.map(v=>v.longitudinal));if(!(maximum>0))continue;
      const vertices=eligible.filter(v=>v.longitudinal>=maximum*.8);
      if(vertices.length<4)throw Error('Insufficient actual native terminal cap vertices');
-     records[digit].push({mi,skin,binds,index,third,vertices,maximum,jointLength,threshold:maximum*.8});
+     (digit==='Ring'?rings:records[digit]).push({mi,skin,binds,index,third,vertices,maximum,jointLength,threshold:maximum*.8});
+    }
+    const surfaceVertices=new Map(),sourceVertex=vertexId=>{
+     if(!surfaceVertices.has(vertexId))surfaceVertices.set(vertexId,{vertexId,point:new pc.Vec3(...positions.slice(vertexId*3,vertexId*3+3)),
+      influences:Array.from({length:4},(_,k)=>({joint:joints[vertexId*4+k],weight:weights[vertexId*4+k]})).filter(x=>x.weight>0)});
+     return surfaceVertices.get(vertexId);
+    };
+    const hand=skin.bones.findIndex(bone=>bone.name==='mixamorig:RightHand'),indices=[];
+    if(hand<0)throw Error('Actual native palm hand bone unavailable');
+    mi.mesh.getIndices(indices);if(!indices.length||indices.length%3)throw Error('Actual native palm indices unavailable');
+    const eligible=new Set();
+    for(let i=0;i<count;i++){
+     let wristWeight=0;for(let k=0;k<4;k++)if(joints[i*4+k]===hand)wristWeight+=weights[i*4+k];
+     if(wristWeight>=.8)eligible.add(i);
+    }
+    const faces=[];
+    for(let i=0;i<indices.length;i+=3){
+     const ids=indices.slice(i,i+3);
+     if(ids.some(id=>!Number.isInteger(id)||id<0||id>=count))throw Error('Invalid actual native palm index');
+     if(ids.every(id=>eligible.has(id)))faces.push({sourceFace:i/3,vertexIds:ids});
+    }
+    if(!faces.length)throw Error('Actual native palm subset unavailable');
+    const ids=[...new Set(faces.flatMap(face=>face.vertexIds))].sort((a,b)=>a-b);
+    const vertices=ids.map(sourceVertex);
+    palms.push({mi,skin,binds,index,hand,vertices,faces,eligibleVertexCount:eligible.size});
+    for(const digit of ['Index','Middle','Ring']){
+     const chain=new Set([1,2,3,4].map(number=>names.indexOf('mixamorig:RightHand'+digit+number)));
+     if(chain.has(-1)||chain.size!==4)throw Error('Actual native '+digit+' chain unavailable');
+     const selected=new Set();
+     for(let i=0;i<count;i++){
+      let membership=0;for(let k=0;k<4;k++)if(chain.has(joints[i*4+k]))membership+=weights[i*4+k];
+      if(membership>=.5)selected.add(i);
+     }
+     const faces=[];
+     for(let i=0;i<indices.length;i+=3){const ids=indices.slice(i,i+3);if(ids.some(id=>selected.has(id)))faces.push({sourceFace:i/3,vertexIds:ids});}
+     if(!faces.length)throw Error('Actual native '+digit+' skin surface unavailable');
+     const ids=[...new Set(faces.flatMap(face=>face.vertexIds))].sort((a,b)=>a-b);
+     fingerSurfaces[digit].push({mi,skin,binds,index,vertices:ids.map(sourceVertex),faces,eligibleVertexCount:selected.size});
     }
    }
    if(Object.values(records).some(parts=>!parts.length))throw Error('Actual native thumb/pinky skin cap unavailable');
-   cache.set(model,records);return records;
+   if(!palms.length)throw Error('Actual native palm subset unavailable');
+   if(!rings.length)throw Error('Actual native Ring skin cap unavailable');
+   ringCache.set(model,rings);fingerSurfaceCache.set(model,fingerSurfaces);palmCache.set(model,palms);cache.set(model,records);return records;
   };
-  return (model,spoonWorldFaces,toolMi)=>{
+  return (model,spoonWorldFaces,toolMi,surfaceCrossings)=>{
    if(!model)throw Error('Native terminal skin requires the actual model');
    const records=cache.get(model)||prepare(model),matrices=new Map();
    const matrix=(part,joint)=>{
@@ -109,7 +223,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
    const shaft={sourceMinimumX:.13,sourceVertexCount:shaftPoints.length,boundsAFN:shaftBounds,halfWidth:(shaftBounds.max[1]-shaftBounds.min[1])/2,halfThickness:(shaftBounds.max[2]-shaftBounds.min[2])/2};
    if(!(shaft.halfWidth>0)||!Number.isFinite(shaft.halfWidth))throw Error('Invalid actual shaft width');
    const digits=[];
-   for(const [digit,parts] of Object.entries(records)){
+   for(const [digit,parts] of [...Object.entries(records),['Ring',ringCache.get(model)]]){
     const points=[],rendered=[],sources=[];let extremeWorld=null,extremeLongitudinal=-Infinity,paletteAvailable=true;
     for(const part of parts){
      sources.push({meshInstance:part.index,node:part.mi.node.name,vertexIds:part.vertices.map(v=>v.vertexId),bindMaximum:part.maximum,bindThreshold:part.threshold,bindJointLength:part.jointLength});
@@ -134,7 +248,51 @@ INSTALL=r'''async ({who,fixtureId})=>{
      axisAFN:axes.map(a=>axis.dot(a)),thirdWorld:array(third),thirdToolSeparation:separation(third),toolSeparation:{min:Math.min(...distances),max:Math.max(...distances),centroid:separation(centroid)},
      renderedCentroidWorld:paletteAvailable?array(renderedCentroid):null,paletteCentroidDelta:paletteAvailable?centroid.distance(renderedCentroid):null});
    }
-   return {engine:'playcanvas@2.24.1',selection:{terminalWeightMin:.8,distalFraction:.8,observedDigits:['Thumb','Pinky']},distanceControls,shaft,ready:true,digits};
+   const ring=digits.pop();if(ring.digit!=='Ring')throw Error('Actual native Ring cap identity');
+   ring.selection={terminalWeightMin:.8,distalFraction:.8};
+   const toolIndices=[],shaftFaces=[];toolMi.mesh.getIndices(toolIndices);
+   for(let i=0;i<toolIndices.length;i+=3){
+    const ids=toolIndices.slice(i,i+3);
+    if(ids.some(id=>source[id*3]>=.13))shaftFaces.push(ids.map(id=>tool.transformPoint(new pc.Vec3(...source.slice(id*3,id*3+3)))));
+   }
+   const vertexCache=new Map(),surfaceVertex=(part,vertex)=>{
+    let cached=vertexCache.get(part.mi);if(!cached){cached=new Map();vertexCache.set(part.mi,cached);}
+    if(!cached.has(vertex.vertexId)){
+     const actual=new pc.Vec3(),palette=new pc.Vec3();let paletteAvailable=true;
+     for(const influence of vertex.influences){
+      actual.add(matrix(part,influence.joint).transformPoint(vertex.point).mulScalar(influence.weight));
+      const lastMatrix=part.skin.matrices?.[influence.joint];
+      if(lastMatrix)palette.add(lastMatrix.transformPoint(vertex.point).mulScalar(influence.weight));else paletteAvailable=false;
+     }
+     if(!finite(actual))throw Error('Nonfinite actual native selected skin vertex');
+     cached.set(vertex.vertexId,{actual,rendered:part.mi.node.getWorldTransform().transformPoint(palette),paletteAvailable});
+    }
+    return cached.get(vertex.vertexId);
+   };
+   const readSkinSurface=(parts,name,selection)=>{
+    const points=[],rendered=[],faces=[],indices=[],sources=[];let paletteAvailable=true;
+    for(const part of parts){
+     const pointsById=new Map(),indexById=new Map();
+     for(const vertex of part.vertices){
+      const sample=surfaceVertex(part,vertex);if(!sample.paletteAvailable)paletteAvailable=false;
+      indexById.set(vertex.vertexId,points.length);pointsById.set(vertex.vertexId,sample.actual);
+      points.push(sample.actual);rendered.push(sample.rendered);
+     }
+     for(const face of part.faces){faces.push(face.vertexIds.map(id=>pointsById.get(id)));indices.push(face.vertexIds.map(id=>indexById.get(id)));}
+     sources.push({meshInstance:part.index,node:part.mi.node.name,eligibleVertexCount:part.eligibleVertexCount,
+      vertexIds:part.vertices.map(vertex=>vertex.vertexId),sourceFaceIds:part.faces.map(face=>face.sourceFace)});
+    }
+    const intersections=surfaceCrossings(faces,spoonWorldFaces);
+    intersections.examples=intersections.examples.map(hit=>({...hit,direction:hit.direction==='spoon-to-pot'?name+'-to-spoon':'spoon-to-'+name}));
+    const centroid=points.reduce((sum,p)=>sum.add(p),new pc.Vec3()).mulScalar(1/points.length);
+    const renderedCentroid=rendered.reduce((sum,p)=>sum.add(p),new pc.Vec3()).mulScalar(1/rendered.length);
+    return {ready:true,selection,sources,vertexCount:points.length,faceCount:faces.length,world:points.map(array),faces:indices,centroidWorld:array(centroid),
+     intersections,overlap:measurePalmOverlap(faces.map(face=>face.map(array)),shaftFaces.map(face=>face.map(array))),
+     renderedCentroidWorld:paletteAvailable?array(renderedCentroid):null,paletteCentroidDelta:paletteAvailable?centroid.distance(renderedCentroid):null};
+   };
+   const palm=readSkinSurface(palmCache.get(model),'palm',{allVerticesMinimumRightHandWeight:.8,fullOriginalSkinWeights:true});
+   const fingerSurfaces=Object.entries(fingerSurfaceCache.get(model)).map(([digit,parts])=>({digit,...readSkinSurface(parts,digit.toLowerCase(),{anyVertexMinimumDigitChainWeight:.5,fullOriginalSkinWeights:true})}));
+   return {engine:'playcanvas@2.24.1',selection:{terminalWeightMin:.8,distalFraction:.8,observedDigits:['Thumb','Pinky']},distanceControls,shaft,ready:true,digits,palm,ring,fingerSurfaces};
   };
  };
  const readNativeTerminal=makeNativeTerminalReader(pc);
@@ -266,7 +424,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
   const wristAngle=wristDenominator>1e-12?Math.acos(Math.max(-1,Math.min(1,forearm.dot(palmForward)/wristDenominator)))*180/Math.PI:null;
   const jointPoints=[...arms.flatMap(a=>[a.shoulder,a.elbow,a.wrist]),...fingerPoints.flat(),...['R','L'].map(s=>joint(s,'foot'))];
   if(jointPoints.some(p=>![p.x,p.y,p.z].every(Number.isFinite)))throw Error('Nonfinite actual joints');
-  const nativeTerminalSkin=family==='legacy'?readNativeTerminal(nativeModel,spoonFaces.map(face=>face.map(p=>fixture.getWorldTransform().transformPoint(p))),mi):null;
+  const nativeTerminalSkin=family==='legacy'?readNativeTerminal(nativeModel,spoonFaces.map(face=>face.map(p=>fixture.getWorldTransform().transformPoint(p))),mi,surfaceCrossings):null;
   return {...state,ready:true,family,meshCounts:[stoveFaces.length,potFaces.length,spoonFaces.length],
    pot:{center:xyz(center),scale:xyz(scale),bottom,rim,cavity:top(center.x,center.z,potFaces),support:supportCache},
    contact:{stoveGap,potGap,intersections,bowlInside:bowl.filter(inside).length,bowlCount:bowl.length,centerInside:inside(bowlCenter),dipped:dipped.length,bowlCenter:xyz(bowlCenter),scale:xyz(mi.node.getWorldTransform().getScale())},
@@ -274,7 +432,7 @@ INSTALL=r'''async ({who,fixtureId})=>{
    arms:arms.map(a=>({side:a.side,shoulder:xyz(local(a.shoulder)),elbow:xyz(local(a.elbow)),wrist:xyz(local(a.wrist)),elbowSide:side(a.elbow),wristSide:side(a.wrist)})),
    forearmGap:distSegments(arms[0].elbow,arms[0].wrist,arms[1].elbow,arms[1].wrist),
    nativeTerminalSkin,
-   freeze:[...jointPoints.flatMap(xyz),...xyz(handle),...xyz(bowlCenter),...(nativeTerminalSkin?.digits.flatMap(cap=>cap.world.flat())||[])],diagnostic:window.__CopperCookLive?.()??null};
+   freeze:[...jointPoints.flatMap(xyz),...xyz(handle),...xyz(bowlCenter),...(nativeTerminalSkin?.digits.flatMap(cap=>cap.world.flat())||[]),...(nativeTerminalSkin?.palm.world.flat()||[]),...(nativeTerminalSkin?.ring.world.flat()||[]),...(nativeTerminalSkin?.fingerSurfaces.flatMap(surface=>surface.world.flat())||[])],diagnostic:window.__CopperCookLive?.()??null};
  };
 }'''
 
@@ -291,7 +449,7 @@ CLOSEUP=r'''async ({fixtureId,yaw})=>{
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  const actual=camera.getPosition(),rect=app.graphicsDevice.canvas.getBoundingClientRect();
  const screen=p=>{const v=camera.camera.worldToScreen(new pc.Vec3(...p));return [v.x+rect.left,v.y+rect.top,v.z];};
- const terminalCaps=(s.nativeTerminalSkin?.digits||[]).map(cap=>{
+ const terminalCaps=[...(s.nativeTerminalSkin?.digits||[]),...(s.nativeTerminalSkin?.ring?[s.nativeTerminalSkin.ring]:[])].map(cap=>{
   const points=cap.world.map(screen);
   return {digit:cap.digit,vertexCount:cap.vertexCount,centroidWorld:cap.centroidWorld,extremeWorld:cap.extremeWorld,
    centroidScreenCss:screen(cap.centroidWorld),extremeScreenCss:screen(cap.extremeWorld),
@@ -349,6 +507,74 @@ def native_terminal_report(states):
    'maxPaletteCentroidDelta':max(palette) if palette else None})
  return result
 
+def qualify_native_palm(s,label):
+ if s.get('family')!='legacy':return
+ palm=(s.get('nativeTerminalSkin') or {}).get('palm') or {}
+ assert palm.get('ready') is True and palm.get('faceCount',0)>0,(label,'native palm skin unavailable',palm)
+ assert palm.get('selection')=={'allVerticesMinimumRightHandWeight':.8,'fullOriginalSkinWeights':True},(label,'native palm source selection changed',palm)
+ assert len(palm.get('world',[]))==palm.get('vertexCount') and all(finite_xyz(p) for p in palm['world']),(label,'invalid actual palm vertices',palm)
+ assert len(palm.get('faces',[]))==palm['faceCount'],(label,'missing actual palm faces',palm)
+ crossing=palm.get('intersections') or {};overlap=palm.get('overlap') or {}
+ assert crossing.get('testedPairs')==palm['faceCount']*56*3*2 and crossing.get('count')==0,(label,'actual native palm crosses spoon surface',crossing)
+ assert overlap.get('shaftFaces')==12 and overlap.get('boundaryEpsilon')==1e-6 and overlap.get('areaEpsilon')==1e-14,(label,'actual shaft overlap probe changed',overlap)
+ assert overlap.get('overlappingFaceCount')==0 and overlap.get('insideVertexOccurrences')==0 and overlap.get('skinAreaInsideShaft')==0,(label,'actual native palm skin lies inside shaft',overlap)
+
+def native_palm_report(states):
+ if states[0].get('family')!='legacy':return None
+ palms=[s['nativeTerminalSkin']['palm'] for s in states]
+ palette=[p['paletteCentroidDelta'] for p in palms if p.get('paletteCentroidDelta') is not None]
+ return {'scope':'source-selected palm faces with all vertices RightHand weight >=0.8; full four-weight skin',
+  'faceCounts':sorted({p['faceCount'] for p in palms}),'vertexCounts':sorted({p['vertexCount'] for p in palms}),
+  'maxCrossings':max(p['intersections']['count'] for p in palms),'maxOverlappingFaceCount':max(p['overlap']['overlappingFaceCount'] for p in palms),
+  'maxSkinAreaInsideShaft':max(p['overlap']['skinAreaInsideShaft'] for p in palms),
+  'maxObservedVertexDepth':max(p['overlap']['maxObservedVertexDepth'] for p in palms),
+  'maxPaletteCentroidDelta':max(palette) if palette else None,'completeSkinCollisionProof':False}
+
+def qualify_native_ring(s,label):
+ if s.get('family')!='legacy':return
+ skin=s.get('nativeTerminalSkin') or {};cap=skin.get('ring') or {};radius=(skin.get('shaft') or {}).get('halfWidth')
+ assert cap.get('digit')=='Ring' and cap.get('selection')=={'terminalWeightMin':.8,'distalFraction':.8},(label,'native Ring skin cap unavailable',cap)
+ assert cap.get('vertexCount',0)>=4 and len(cap.get('world',[]))==cap['vertexCount'] and all(finite_xyz(p) for p in cap['world']),(label,'invalid actual Ring vertices',cap)
+ assert finite_xyz(cap.get('centroidWorld')) and finite_xyz(cap.get('thirdWorld')),(label,'invalid actual Ring centroid/joint',cap)
+ gap=cap.get('toolSeparation') or {};third_gap=cap.get('thirdToolSeparation')
+ assert all(isinstance(v,(int,float)) and math.isfinite(v) and v>=0 for v in [gap.get('min'),gap.get('max'),gap.get('centroid'),third_gap]),(label,'invalid actual Ring distances',cap)
+ # Same measured-shaft envelope as Thumb/Pinky; the existing gate is intact.
+ assert gap['min']<=radius,(label,'native Ring cap misses handle envelope',radius,cap)
+ assert gap['centroid']-third_gap<=radius,(label,'native Ring skin extends away from handle',radius,cap)
+
+def native_ring_report(states):
+ if states[0].get('family')!='legacy':return None
+ caps=[s['nativeTerminalSkin']['ring'] for s in states]
+ palette=[c['paletteCentroidDelta'] for c in caps if c.get('paletteCentroidDelta') is not None]
+ return {'scope':'source-selected actual native Ring distal cap; enclosure proxy only','vertexCounts':sorted({c['vertexCount'] for c in caps}),
+  'maxCapMinToolGap':max(c['toolSeparation']['min'] for c in caps),
+  'maxCentroidRetreat':max(c['toolSeparation']['centroid']-c['thirdToolSeparation'] for c in caps),
+  'maxPaletteCentroidDelta':max(palette) if palette else None}
+
+def qualify_native_finger_surfaces(s,label):
+ if s.get('family')!='legacy':return
+ surfaces=(s.get('nativeTerminalSkin') or {}).get('fingerSurfaces') or []
+ assert len(surfaces)==3 and {p.get('digit') for p in surfaces}=={'Index','Middle','Ring'},(label,'affected native finger surfaces unavailable',surfaces)
+ for surface in surfaces:
+  digit=surface['digit']
+  assert surface.get('ready') is True and surface.get('faceCount',0)>0 and surface.get('selection')=={'anyVertexMinimumDigitChainWeight':.5,'fullOriginalSkinWeights':True},(label,'native finger surface selector changed',digit,surface)
+  assert len(surface.get('world',[]))==surface.get('vertexCount') and all(finite_xyz(p) for p in surface['world']) and len(surface.get('faces',[]))==surface['faceCount'],(label,'invalid actual native finger skin',digit,surface)
+  crossing=surface.get('intersections') or {};overlap=surface.get('overlap') or {}
+  assert crossing.get('testedPairs')==surface['faceCount']*56*3*2 and crossing.get('count')==0,(label,'actual native finger skin crosses spoon surface',digit,crossing)
+  assert overlap.get('shaftFaces')==12 and overlap.get('boundaryEpsilon')==1e-6 and overlap.get('areaEpsilon')==1e-14,(label,'actual finger shaft probe changed',digit,overlap)
+  assert overlap.get('overlappingFaceCount')==0 and overlap.get('insideVertexOccurrences')==0 and overlap.get('skinAreaInsideShaft')==0,(label,'actual native finger skin lies inside shaft',digit,overlap)
+
+def native_finger_surfaces_report(states):
+ if states[0].get('family')!='legacy':return None
+ result=[]
+ for digit in ('Index','Middle','Ring'):
+  surfaces=[next(p for p in s['nativeTerminalSkin']['fingerSurfaces'] if p['digit']==digit) for s in states]
+  palette=[p['paletteCentroidDelta'] for p in surfaces if p.get('paletteCentroidDelta') is not None]
+  result.append({'digit':digit,'faceCounts':sorted({p['faceCount'] for p in surfaces}),'vertexCounts':sorted({p['vertexCount'] for p in surfaces}),
+   'maxCrossings':max(p['intersections']['count'] for p in surfaces),'maxOverlappingFaceCount':max(p['overlap']['overlappingFaceCount'] for p in surfaces),
+   'maxSkinAreaInsideShaft':max(p['overlap']['skinAreaInsideShaft'] for p in surfaces),'maxPaletteCentroidDelta':max(palette) if palette else None})
+ return {'scope':'source-selected Index/Middle/Ring skin; full four-weight sampling; shared geometry and vertex cache','digits':result,'completeSkinCollisionProof':False}
+
 def qualify_native_stance(s,label):
  if s['family']!='legacy':return
  stance=s['diagnostic']['planned'].get('stance') or {}
@@ -400,6 +626,9 @@ def qualify(s,label):
  assert isinstance(g['wristAngle'],(int,float)) and math.isfinite(g['wristAngle']) and 0<=g['wristAngle']<=55,(label,'excess actual wrist angle',g['wristAngle'])
  qualify_native_stance(s,label)
  qualify_native_terminal(s,label)
+ qualify_native_palm(s,label)
+ qualify_native_ring(s,label)
+ qualify_native_finger_surfaces(s,label)
 
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
@@ -501,6 +730,9 @@ async def main():
       'minThumbBend':min(actual_thumb_bend(s) for s in [cold,*samples,held,reloaded]),
       'maxWristAngle':max(wristAngles),
       'nativeTerminalSkin':native_terminal_report([cold,*samples,held,reloaded]),
+      'nativePalmSkin':native_palm_report([cold,*samples,held,reloaded]),
+      'nativeRingSkin':native_ring_report([cold,*samples,held,reloaded]),
+      'nativeFingerSkin':native_finger_surfaces_report([cold,*samples,held,reloaded]),
       'nativeStance':{'maxWorldShift':max(s['diagnostic']['planned']['stance']['worldShift'] for s in [cold,*samples,held,reloaded]),'restored':True} if cold['family']=='legacy' else None,
       'maxFingerSpoonCrossings':max(s['grip']['intersections']['count'] for s in samples),'fingerJointCounts':last['grip']['jointCounts'],'distalTipObserved':last['grip']['distalTipObserved'],
       'coldPause':True,'pause':True,'reload':True,'cancel':not natural,'naturalCompletion':natural,'exitStages':exitStages,'fullSkinnedMeshCollisionProof':False}
@@ -540,7 +772,7 @@ async def main():
      # the remaining rigs in this same bounded run. Overall verdict stays FAIL.
     finally:await ctx.close()
    passed=len(results)==4 and not failures and not errors
-   summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','cases':results,'failures':failures,'pageErrors':errors,'limitations':['Joint-chain evidence plus native thumb/pinky terminal skin caps; complete skinned-mesh collision is not claimed.','CAS has three real joints per digit and no observed distal tip; no inferred tip is used for collision evidence.','Triangle-edge surface crossing excludes coplanar contact; no continuous swept-volume proof.','Four distributed actor/yaw cases, not a Cartesian product.','Physical iPhone acceptance remains separate.']}
+   summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','cases':results,'failures':failures,'pageErrors':errors,'limitations':['Joint-chain evidence plus native Thumb/Ring/Pinky caps plus bounded palm and Index/Middle/Ring skin subsets; complete skinned-mesh collision is not claimed.','CAS has three real joints per digit and no observed distal tip; no inferred tip is used for collision evidence.','Triangle-edge surface crossing excludes coplanar contact; no continuous swept-volume proof.','Four distributed actor/yaw cases, not a Cartesian product.','Physical iPhone acceptance remains separate.']}
    (out/'copper-pose-summary.json').write_text(json.dumps(summary,indent=2))
    print('COPPER_POSE_RESULT',json.dumps({'status':summary['status'],'passed':len(results),'failed':len(failures),'pageErrors':len(errors)}),flush=True)
    assert passed,summary
