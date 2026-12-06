@@ -235,7 +235,13 @@ import {TOILET_LAYOUT,createToiletTransition,advanceToiletTransition} from './to
 import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
 import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls,ordinaryPersonalStopKind,createOrdinaryStopGate,commitV1OrdinaryPersonalStop,createPlayerPoolStopIntent,commitV1PlayerPoolStop} from './resident-activity-runtime.js';
-import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
+import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus,residentRenderPoint} from './resident-hud.js';
+import {createNeighborhoodTopology} from './city/neighborhood-content.js';
+import {createNeighborhoodScene,neighborhoodSceneKey} from './city/neighborhood-scene.js';
+import {createNeighborhoodMapUI} from './city/neighborhood-map.js';
+import {spatialContext,residentAtHome,residentEnvironment} from './city/spatial-context.js';
+import {requireDurableTravelHandoffs,prepareNativeTravelHandoff} from './city/spatial-runtime.js';
+import {cityToLocal} from './city/catalog.js';
 import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, advanceHouseholdRuntime,
@@ -289,10 +295,14 @@ function suggestedGameDate(){
   }catch{return DEFAULT_CIVIL_DATE;}
 }
 const calendarSuggestion=suggestedGameDate();
-const legacyOwnerTopology=createLegacyLocalOwnerTopology();
+let legacyOwnerTopology=createLegacyLocalOwnerTopology();
+const world03QA=new URLSearchParams(location.search).get('world03')==='qa'&&new URLSearchParams(location.search).get('furniture')==='qa';
+const neighborhoodTopology=createNeighborhoodTopology();
 // Recovery can still report inaccessible storage without inventing an empty save.
 const saveStorage=(()=>{try{return localStorage;}catch{return Object.freeze({getItem(){throw new Error('storage-unavailable');},setItem(){throw new Error('storage-unavailable');}});}})();
 let game;
+let world03MapPause=false,world03VisualFault=false,openWorld03Map=()=>false;
+let executeWorld03Travel=()=>({ok:false,reason:'travel-unavailable'});
 let portablePreviewPaused=false,pendingCityMigration=null,cityNewGameSeed=null,cityRecoveryWitness=null;
 let beforeCityRecoveryRestore=()=>{},runtimeInitialised=false;
 const householdSpeed=createHouseholdSpeedController();
@@ -335,10 +345,22 @@ window.addEventListener('pagehide',event=>{
 let mobR4QA=mobDiagnostic;
 if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=saveStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
 const mobR4Key=mobDiagnostic?SAVE_KEY+'.mob-r4-qa':registryReleaseKey;
+// Never interpret a selected city2 envelope using the old one-lot catalog.
+// New cutover remains explicitly QA-only until the full browser gate.
+if(saveWriteLease&&mobR4QA&&!mobDiagnostic){
+ try{
+  const header=JSON.parse(saveStorage.getItem(mobR4Key));
+  if(header?.kind==='lifesim-city-save'&&header.schema===2){
+   if(!neighborhoodTopology.ok)saveStorageLocked=true;
+   else legacyOwnerTopology=neighborhoodTopology;
+  }
+ }catch{/* The strict session reports malformed bytes. */}
+}
+const recoveryTopology=world03QA&&neighborhoodTopology.ok?neighborhoodTopology:legacyOwnerTopology;
 let independentStorageSession=null,mobStartupError=null;
 const saveRecoveryUI=createSaveRecoveryUI({
  document,storage:saveStorage,sourceKey:SAVE_KEY,key:mobR4Key,allowRestore:!mobDiagnostic,
- catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
+ catalog:recoveryTopology.catalog,mapping:recoveryTopology.mapping,spatial:recoveryTopology.spatial,legacyCatalog:recoveryTopology.legacyCatalog,
  getLease:()=>citySaveLease,requestLease:requestRecoveryLease,
  getWitness:()=>cityRecoveryWitness??independentStorageSession?.recoveryWitness,
  getUncertaintyNotice:()=>v1WriteUncertain||boundWriteUncertain?$('save-uncertainty'):null,
@@ -351,7 +373,7 @@ try {
   if(!saveWriteLease)throw new Error('save-lease-'+saveLeaseAdmission);
   if(saveStorageLocked)throw new Error('storage-unreadable');
   if(mobR4QA){
-    const opened=openIndependentStorageSession(saveStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic,...(!mobDiagnostic?{lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping}:{})});
+    const opened=openIndependentStorageSession(saveStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic,...(!mobDiagnostic?{lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,spatial:legacyOwnerTopology.spatial,legacyCatalog:legacyOwnerTopology.legacyCatalog}:{})});
     if(opened.status!=='ready'){mobStartupError=opened.reason;throw new Error(opened.reason);}
     independentStorageSession=opened;game=opened.root;
   }else{
@@ -432,7 +454,7 @@ const selectedActor = () => getActor(game,game.selectedSim);
 const contextActor=()=>getActor(game,activeHudResident());
 const independentRuntime=()=>isIndependentIntegratedHousehold(game);
 const sceneActor=id=>activeResidentActor(game,id);
-const refreshLocalMoods=()=>{for(const [,actor] of activeResidentEntries(game))refreshMind(actor,game.world);};
+const refreshLocalMoods=()=>{for(const [id,actor] of activeResidentEntries(game))refreshMind(actor,residentEnvironment(game,id));};
 const selectedName = () => residentDisplayName(game,game.selectedSim)||getActorName(game.selectedSim);
 const visualQuery = new URLSearchParams(window.location.search).get('model') || '';
 // The photographed 0.7c contact solver moved Alex outside the couch by
@@ -865,6 +887,7 @@ function queueLocalShared(id,target,mode,choiceId,targetInstanceId=null){
 }
 function scheduleCommand(command,residentId=activeHudResident()){
   if(!residentIdsForSimulation(game).includes(residentId)||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return false;
+  if(!residentAtHome(game,residentId)){toast('Для домашнего действия сначала вернись домой');return false;}
   if(['social','conversation','branch'].includes(command.type)&&socialCommandBlockedByWork(game,residentId,command)){
     toast('Общение недоступно: участник на работе или в дороге');return false;
   }
@@ -1485,7 +1508,7 @@ const fridgeR2UI=createFridgeR2UI({
 });
 const renderFridgeR2=()=>fridgeR2UI.render();
 function select(id,instanceId=null) {
-  if(id&&residentUnavailableForHome(game,activeHudResident())){toast('Персонаж сейчас не на участке');return;}
+  if(id&&(!residentAtHome(game,activeHudResident())||residentUnavailableForHome(game,activeHudResident()))){toast('Персонаж сейчас не на участке');return;}
   if (id){
     closeInsightPanel();closeMindPanel();closeSocialContext();setViewOpen(false);
     queueVisible=false;renderQueuePanel(true);
@@ -3039,10 +3062,11 @@ renderQueuePanel();
 renderSocialContext();
 const timeUI=createTimeUI({element:$,onPause:togglePause,onSpeed:toggleSpeed,onAutonomy:toggleAutonomy});
 function renderPauseButton(){
-  const blocked=dialogueNeedsDecision(game);
+  const blocked=world03MapPause||dialogueNeedsDecision(game);
   timeUI.renderPause({blocked,paused:game.paused,furnishMode,buildMode,outdoorMode});
 }
 function togglePause(){
+  if(world03MapPause)return;
   if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||furnishMode)return;
   if(buildMode||outdoorMode)return;
   if(independentRuntime())setIndependentHouseholdControls(game,{paused:!game.paused});
@@ -3054,6 +3078,7 @@ function togglePause(){
   if(game.paused)save(true);
 }
 function toggleSpeed(){
+  if(world03MapPause)return;
   if(furnishMode||buildMode||outdoorMode)return;
   const speed=householdSpeed.toggle(game,{blocked:dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()});
   timeUI.renderSpeed(speed);
@@ -3807,6 +3832,7 @@ setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
 // Graphics setup. WebGL2 remains the default; WebGPU is an explicit setting.
 async function boot() {
   let studioSuspended=false,studioHost=null;
+  let neighborhoodScene=null,neighborhoodMap=null,cityFollow=false,cityRetryAt=0,cityEditing=false;
   const studioQA=mobDiagnostic&&new URLSearchParams(location.search).get('cas-studio')==='qa';
   const studioEnabled=studioQA||(!mobDiagnostic&&casCreationEnabled(location.search)&&new URLSearchParams(location.search).get('cas-studio')!=='legacy');
   const graphicsRequested=readGraphicsPreference(saveStorage,location.search);
@@ -3863,7 +3889,7 @@ async function boot() {
   let activeViewportPointers=()=>0;
   let viewportReport='';
   const viewportSnapshot=()=>viewportHealth.inspect(performance.now(),{
-    hidden:document.hidden,paused:game.paused||furnishMode||buildMode||outdoorMode||
+    hidden:document.hidden,paused:game.paused||world03MapPause||world03VisualFault||furnishMode||buildMode||outdoorMode||
       dialogueNeedsDecision(game)||shiftSummary.isOpen(),
     mode:outdoorMode?'outdoors':buildMode?'build':furnishMode?'furnish':'play',
     pointers:activeViewportPointers(),
@@ -5722,7 +5748,7 @@ async function boot() {
     return a5WorldLoading;
   }
   function syncCasFigures(dt,rawDt=dt){
-    const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
+    const paused=game.paused||world03MapPause||world03VisualFault||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
     if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&!a5WorldInitError&&(residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))||studioEnabled&&casCreation?.isOpen()))void ensureA5World();
     const ids=residentCasSceneIds(game),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
@@ -5777,7 +5803,7 @@ async function boot() {
       // The parent scene node also owns the skinned wrapper. Do not dirty
       // its identical static bed transform every render during full hold.
       if(pose&&!sameHeld){
-        node.setPosition(rendered.x,motion?.care?.pose?.y??swimFrame?.y??lotActorHeight(game.world,rendered),rendered.z);
+        node.setPosition(rendered.x,motion?.care?.pose?.y??swimFrame?.y??(residentAtHome(game,id)?lotActorHeight(game.world,rendered):0),rendered.z);
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
         const action=getActor(game,id)?.action;
@@ -5956,8 +5982,8 @@ async function boot() {
   const legacyRigPose=id=>{
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
-    const p=actor?.position;
-    return {x:p?.x??0,y:p?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
+    const p=residentRenderPoint(game,id,actor?.position);
+    return {x:p?.x??0,y:p&&residentAtHome(game,id)?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
   };
   const display=legacyRigPose('alex'),miraDisplay=legacyRigPose('mira');
   const legacyScenePresence={alex:Boolean(sceneActor('alex')),mira:Boolean(sceneActor('mira'))};
@@ -6714,6 +6740,28 @@ async function boot() {
   syncOutdoorLights(currentOutdoorDaylight);
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
   const view={...CAMERA_INITIAL};
+  const selectedCityPlace=()=>getActor(game,activeHudResident())?.place;
+  function syncCityScene(place){
+    if(!neighborhoodScene||!place)return false;
+    if(neighborhoodScene.status().key===neighborhoodSceneKey(place,legacyOwnerTopology.mapping.lotId))return true;
+    const prepared=neighborhoodScene.prepare(place);
+    return prepared.ok&&neighborhoodScene.activate(prepared.token,place);
+  }
+  function applyCityCameraBounds(){
+    if(!neighborhoodScene)return;
+    const b=neighborhoodScene.projection.bounds;
+    setCameraBuildBounds({minX:b.minX,maxX:b.maxX,minZ:b.minZ,maxZ:b.maxZ,minDistance:CAMERA_LOT_BOUNDS.minDistance,maxDistance:120});
+  }
+  if(spatialContext(game)){
+    neighborhoodScene=createNeighborhoodScene({pc,app,topology:legacyOwnerTopology});
+    if(!requireDurableTravelHandoffs(game)||!syncCityScene(selectedCityPlace()))throw Error('world03-scene-startup');
+    applyCityCameraBounds();
+    if(!residentAtHome(game,activeHudResident())){
+      const point=residentRenderPoint(game,activeHudResident());
+      if(point){view.centerX=point.x;view.centerZ=point.z;cityFollow=true;}
+    }
+    app.once('destroy',()=>{neighborhoodMap?.dispose();neighborhoodScene?.dispose();});
+  }
   // GFX-04: bounded floor contacts; legacy query or real shadow map disables them.
   const contactMode=new URLSearchParams(location.search).get('contact');
   const contactShadows=createWorldContactShadows({pc,app,enabled:contactMode!=='legacy'&&enhancedWorldLighting&&!experimentalWorldShadows,
@@ -6756,7 +6804,8 @@ async function boot() {
       toast((residentDisplayName(game,id)||'Житель')+' сейчас на работе — камера осталась на участке');
       return false;
     }
-    const point=getActor(game,id)?.position;
+    const point=residentRenderPoint(game,id);
+    if(neighborhoodScene)cityFollow=true;
     if(!Number.isFinite(point?.x)||!Number.isFinite(point?.z))return false;
     cameraFocus={id,remaining:1.35,revealDistance:reveal?Math.max(12,Math.min(view.distance,CAMERA_INITIAL.distance)):null};
     return true;
@@ -7010,6 +7059,94 @@ async function boot() {
   // A second pointer disqualifies the whole touch until BOTH are released.
   const cameraGesture=createCameraGestureSession();
   activeViewportPointers=()=>cameraGesture.count();
+  if(neighborhoodScene){
+    const canOpenCity=()=>canWriteGameSave()&&!studioSuspended&&!world03VisualFault&&!buildMode&&!furnishMode&&!outdoorMode&&!dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!casCreation?.isOpen();
+    executeWorld03Travel=command=>{
+      if(!canOpenCity()||queueEditWriting||careerApplicationWriting)return {ok:false,reason:'storage-locked'};
+      queueEditWriting=true;
+      try{
+        const result=independentStorageSession.travelCommand(game,command);
+        if(!result.ok)verifyIndependentStorage();
+        else if(command.type==='enqueue'){cityFollow=true;renderQueuePanel(true);}
+        return result;
+      }finally{queueEditWriting=false;}
+    };
+    neighborhoodMap=createNeighborhoodMapUI({document,topology:legacyOwnerTopology,getRoot:()=>game,getSelected:activeHudResident,canOpen:canOpenCity,
+      onPause:paused=>{world03MapPause=paused;cameraGesture.clear();renderPauseButton();},
+      onTravel:request=>executeWorld03Travel({type:'enqueue',request}),
+      onClose:()=>{}});
+    openWorld03Map=lotId=>{
+      if(!canOpenCity())return false;
+      closeGroundWalkMenu();select(null);setViewOpen(false);setHomeOpen(false);
+      const opened=neighborhoodMap.open($('view-toggle'));
+      if(opened&&lotId)neighborhoodMap.select(lotId);
+      return opened;
+    };
+    $('menu-world03-map').hidden=false;
+    $('menu-world03-home').hidden=false;
+    $('menu-world03-place').hidden=false;
+    $('menu-world03-map').addEventListener('click',()=>openWorld03Map());
+    $('menu-world03-home').addEventListener('click',()=>openWorld03Map(legacyOwnerTopology.mapping.lotId));
+    $('menu-world03-stop').addEventListener('click',()=>{
+      const id=activeHudResident(),a=getActor(game,id),q=game.actionQueues?.byResident?.[id]??[];
+      const travelId=a?.action?.id==='travel'?a.action.travelId:q.find(x=>x.type==='travel')?.travelId;
+      if(travelId){const result=executeWorld03Travel({type:'cancel',travelId});if(result.ok){toast('Маршрут остановлен');renderQueuePanel(true);}}
+      setViewOpen(false);
+    });
+    $('menu-world03-park').addEventListener('click',()=>{
+      const id=activeHudResident(),head=game.actionQueues?.byResident?.[id]?.[0];
+      if(head&&head.type!=='travel'&&!residentAtHome(game,id)){
+        const result=executeWorld03Travel({type:'park-home-head',residentId:id,seq:head.seq});
+        if(result.ok){toast('Домашнее действие отложено');renderQueuePanel(true);}
+      }
+      setViewOpen(false);
+    });
+    if(world03QA)window.__LifeSimWorld03QA=Object.freeze({
+      observe:()=>({ready:bootReadyToSave,minutes:game.minutes,manualPause:game.paused,mapPause:world03MapPause,
+        visualFault:world03VisualFault,locked:saveStorageLocked,selected:activeHudResident(),scene:neighborhoodScene.status(),
+        residents:activeResidentEntries(game).map(([id,a])=>({id,place:JSON.parse(JSON.stringify(a.place)),position:{...a.position},
+          city:residentRenderPoint(game,id),action:a.action?.id??null,event:a.event,needs:{...a.needs}})),
+        camera:{...view}})
+    });
+  }
+  function cityDestinationAt(pos){
+    if(!neighborhoodScene)return null;
+    const {near,far}=furnitureRay(pos),dy=far.y-near.y,t=-near.y/dy;
+    if(!Number.isFinite(t)||t<0||t>1)return null;
+    const point={x:near.x+(far.x-near.x)*t,z:near.z+(far.z-near.z)*t};
+    for(const lot of neighborhoodScene.projection.lots){
+      const p=cityToLocal(legacyOwnerTopology.catalog,lot.id,point);
+      if(p.ok&&p.point.x>=lot.bounds.minX&&p.point.x<=lot.bounds.maxX&&p.point.z>=lot.bounds.minZ&&p.point.z<=lot.bounds.maxZ)return lot.id;
+    }
+    return null;
+  }
+  function advanceWorld03Quantum(receipts){
+    // Native sweep advances the clock/needs once. A cross-frame step remains
+    // at its physical endpoint until the scene is staged and native save read
+    // back. The root and actor objects retain their canonical identities.
+    const events=advanceHouseholdRuntime(game,.30,receipts,captureNativeEffectOwner(game,legacyOwnerTopology))||[];
+    if(!neighborhoodScene||performance.now()<cityRetryAt)return events;
+    for(const [id,actor] of activeResidentEntries(game)){
+      if(actor.action?.id!=='travel'||actor.event!=='Ожидает подтверждения перехода')continue;
+      const proposal=prepareNativeTravelHandoff(game,id);
+      if(!proposal.ok)continue;
+      // Only the controlled resident changes the currently visible scene;
+      // other residents still receive an exact guarded physical handoff.
+      const displayPlace=id===activeHudResident()?proposal.place:selectedCityPlace();
+      const stage=neighborhoodScene.prepare(displayPlace);
+      if(!stage.ok){cityRetryAt=performance.now()+1500;toast('Не удалось подготовить участок');break;}
+      const committed=independentStorageSession.commitTravelHandoff(game,proposal.token);
+      if(!committed.ok){
+        neighborhoodScene.cancel(stage.token);verifyIndependentStorage();
+        if(saveStorageLocked||boundWriteUncertain)return null;
+        cityRetryAt=performance.now()+1500;toast('Переход не подтверждён: '+committed.reason);break;
+      }
+      if(!neighborhoodScene.activate(stage.token,displayPlace)){
+        world03VisualFault=true;toast('Переход сохранён. Перезагрузи игру для восстановления 3D.');return null;
+      }
+    }
+    return events;
+  }
   // User may view the entire lot from the same camera in touch Build mode.
   const gesturePoint=e=>({id:e.pointerId,x:e.clientX,y:e.clientY});
   // F1 edit mode: UI state is ephemeral; only confirmed domain transactions
@@ -8009,6 +8146,7 @@ async function boot() {
     save(true);
   };
   const enterFurniture=()=>{
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
     const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
     const lotBounds=lot.bounds;
     if(furnishMode)return;
@@ -8633,6 +8771,7 @@ async function boot() {
     syncConstructionRender(true);updateDecorNodes();renderPauseButton();save(true);
   };
   const enterBuild=()=>{
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
     const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
     const lotBounds=lot.bounds;
     if(buildMode)return;
@@ -9302,6 +9441,7 @@ async function boot() {
     renderPauseButton();save(true);
   };
   const enterOutdoor=()=>{
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
     const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
     const lotBounds=lot.bounds;
     if(intimacyFrame(physicalSocialView(game)).active||dialogueNeedsDecision(game)||
@@ -9772,6 +9912,7 @@ async function boot() {
     else if(buildMode)exitBuild();
   }
   function openParcel(section){
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
     if(!Object.hasOwn(PARCEL_SECTIONS,section))return;
     if(dialogueNeedsDecision(game)||intimacyFrame(physicalSocialView(game)).active||careerPhone.interviewNeedsDecision()){
       toast('Сначала закончи текущее взаимодействие');return;
@@ -10226,7 +10367,8 @@ async function boot() {
   },true);
 
   canvas.addEventListener('pointerdown',event=>{
-    if(studioSuspended)return;
+    if(studioSuspended||world03MapPause||world03VisualFault)return;
+    if(neighborhoodScene)cityFollow=false;
     cameraFocus=null;
     viewportHealth.markInput(performance.now());
     if(event.pointerType==='mouse'&&event.button!==0)return;
@@ -10639,7 +10781,8 @@ async function boot() {
     const hadOptionalMenu=selected!==null||socialContextVisible||!groundWalkPanel.hidden;
     shopSwipeRawPose=null; // next gesture starts from last snapped object pose
     ownedSwipeRawPose=null;
-    if(!pos||dialogueNeedsDecision(game))return;
+    if(!pos||dialogueNeedsDecision(game)||world03MapPause||world03VisualFault)return;
+    if(neighborhoodScene&&!buildMode&&!furnishMode&&!outdoorMode&&!residentAtHome(game,activeHudResident())){openWorld03Map(cityDestinationAt(pos));return;}
     if(furnishMode){
       if(shopOpen&&shopPlacing&&shopSelected){
         const floor=editorFloorAt(pos);
@@ -10702,7 +10845,7 @@ async function boot() {
         editing:false,menuOpen:hadOptionalMenu}))return;
       const {near,far}=furnitureRay(pos);
       const ground=lotRaySurface(near,far,game.world);
-      if(!ground)return; // Sky / off-lot: do not manufacture movement.
+      if(!ground){const lotId=cityDestinationAt(pos);if(lotId)openWorld03Map(lotId);return;} // Off-lot taps open the authored map, never teleport.
       openGroundWalkMenu(pos,ground);
     }
   };
@@ -10812,7 +10955,7 @@ async function boot() {
           const rig=cameraFocus.id==='alex'?avatar:cameraFocus.id==='mira'?miraAvatar:casFigures.get(cameraFocus.id);
           const rendered=rig?.getPosition?.();
           const target=Number.isFinite(rendered?.x)&&Number.isFinite(rendered?.z)
-            ?rendered:actor.position;
+            ?rendered:residentRenderPoint(game,cameraFocus.id,actor.position);
           const next=stepCameraFocus(view,target,dt);
           // Explicit recovery restores useful scale; the established portrait
           // double-tap remains center-only and preserves the player's zoom.
@@ -10847,11 +10990,11 @@ async function boot() {
     shiftSummary.flush();
     const active=saveWriteLease&&bootReadyToSave&&!portablePreviewPaused&&!restoreReloadPending&&!v1WriteUncertain&&(!mobR4QA||!saveStorageLocked)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!boundWriteUncertain&&!document.hidden;
-    const frameActive=active&&!buildMode&&!outdoorMode;
+    const frameActive=active&&!buildMode&&!outdoorMode&&!world03MapPause&&!world03VisualFault;
     const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;
     musicAudio.update(audibleMusicStyle(residentIdsForSimulation(game).map(id=>getActor(game,id)),{
       paused:!frameActive,hidden:document.hidden,editing:furnishMode||buildMode||outdoorMode})||sharedSound);
-    const animDt=active?dt:0;
+    const animDt=active&&!world03MapPause&&!world03VisualFault?dt:0;
     const frameAnimDt=buildMode||outdoorMode?0:animDt;
     const legacyCareFrameStart=game.minutes;
     const simStart=perf?performance.now():0;
@@ -10862,7 +11005,7 @@ async function boot() {
       // quantum resamples the household, so waking/returning stops x3
       // before the next quantum, even during a long rendering frame.
       while(accumulator>=.10/3){
-        if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()){
+        if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||world03MapPause||world03VisualFault||saveStorageLocked){
           accumulator=0;break;
         }
         const speed=householdSpeed.read(game);
@@ -10886,7 +11029,8 @@ async function boot() {
         const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography,priorStories=game.lifeStories,priorChains=game.lifeChains;
         automaticMealReceipts.length=0;
         if(perf)perf.quanta++;
-        const careerEvents=advanceHouseholdRuntime(game,.30,automaticMealReceipts,captureNativeEffectOwner(game,legacyOwnerTopology))||[];
+        const careerEvents=advanceWorld03Quantum(automaticMealReceipts);
+        if(careerEvents===null){accumulator=0;break;}
         for(const id of automaticMealReceipts){
           // Successful storage is already a completed step, not a new idle
           // episode. Skip only the repeated real-time wait, not Utility or FIFO.
@@ -11374,6 +11518,20 @@ async function boot() {
     }
     // Read the actual active owners of the original visual assets. A remote
     // person keeps their saved state but owns no on-lot render/interaction.
+    if(neighborhoodScene&&bootReadyToSave&&!world03VisualFault){
+      const editing=buildMode||furnishMode||outdoorMode;
+      if(cityEditing!==editing){cityEditing=editing;if(!editing)applyCityCameraBounds();}
+      if(!editing&&!syncCityScene(selectedCityPlace())){world03VisualFault=true;toast('Не удалось показать участок. Перезагрузи игру.');}
+      const actor=getActor(game,activeHudResident()),point=residentRenderPoint(game,activeHudResident());
+      if(point&&cityFollow&&!editing&&!world03MapPause&&!cameraGesture.count()&&(actor?.action?.id==='travel'||!residentAtHome(game,activeHudResident()))){
+        setView(stepCameraFocus(view,point,dt,6.5));
+      }
+      const label=actor?.place?.kind==='street'?'На улице':neighborhoodScene.projection.lots.find(l=>l.id===actor?.place?.lotId)?.name??'Участок';
+      if($('menu-world03-place').textContent!==label)$('menu-world03-place').textContent=label;
+      const head=game.actionQueues?.byResident?.[activeHudResident()]?.[0];
+      $('menu-world03-stop').hidden=!(actor?.action?.id==='travel'||(game.actionQueues?.byResident?.[activeHudResident()]??[]).some(a=>a.type==='travel'));
+      $('menu-world03-park').hidden=residentAtHome(game,activeHudResident())||!head||head.type==='travel';
+    }
     const alexActor=sceneActor('alex'),miraActor=sceneActor('mira');
     const alexPresent=Boolean(alexActor)&&!residentAwayAtWork(game,'alex');
     const miraPresent=Boolean(miraActor)&&!residentAwayAtWork(game,'mira');
@@ -11393,7 +11551,7 @@ async function boot() {
       }
     }
     const alexAction=alexActor?.action??null,miraAction=miraActor?.action??null;
-    const alexPosition=alexActor?.position??display,miraPosition=miraActor?.position??miraDisplay;
+    const alexPosition=residentRenderPoint(game,'alex',alexActor?.position)??display,miraPosition=residentRenderPoint(game,'mira',miraActor?.position)??miraDisplay;
     const socialUsing=game.socialAction?.phase==='using';
     const dateSocial=game.socialAction;
     const dateAllowed=dateSocial?.branchAction?.id==='romance.evening'&&
@@ -11524,7 +11682,7 @@ async function boot() {
     const pose=pairedTvStand||(useId&&!pairedHobby&&!seating&&useId!=='sofa'&&useId!=='bed'&&useId!=='shower'&&useId!=='toilet'&&useId!=='swim'
       ?(useId==='grill'
         ?{x:alexPosition.x,z:alexPosition.z,
-          y:lotActorHeight(game.world,alexPosition),pitch:0,
+          y:(residentAtHome(game,'alex')?lotActorHeight(game.world,alexPosition):0),pitch:0,
           yaw:game.world.outdoors.features.find(f=>
             f.instanceId===alexAction?.targetInstanceId)?.yaw||0}
         :useId==='paint'
@@ -11539,7 +11697,7 @@ async function boot() {
     const previousAlexXZ={x:display.x,z:display.z};
     const desired=alexToilet?alexToilet.pose:alexShower?alexShower.pose:bedding?bedPose:seating?seatPose:alexSwimFrame||{
       x:pose?pose.x:legacyPhysicalPosition('alex')?.x??pairTargets?.a.x??alexPosition.x,
-      y:pose?pose.y:animationStates.alex.walkBob+lotActorHeight(game.world,alexPosition),
+      y:pose?pose.y:animationStates.alex.walkBob+(residentAtHome(game,'alex')?lotActorHeight(game.world,alexPosition):0),
       z:pose?pose.z:legacyPhysicalPosition('alex')?.z??pairTargets?.a.z??alexPosition.z,
       pitch:pose?pose.pitch:0,
       yaw:alexWater?alexWater.yaw:pose?pose.yaw:legacyPhysicalPosition('alex')?.yaw??standingSocialYaw(game,'alex')??(socialUsing
@@ -11614,7 +11772,7 @@ async function boot() {
     // Never override the directly controlled bed/sofa/shower interaction root.
     if(!alexShower&&!alexToilet&&!bedding&&!seating&&!pose&&!socialUsing&&!alexSwimFrame){
       display.y=approach(display.y,animationStates.alex.walkBob+
-        lotActorHeight(game.world,alexPosition),10,frameAnimDt);
+        (residentAtHome(game,'alex')?lotActorHeight(game.world,alexPosition):0),10,frameAnimDt);
       avatar.setPosition(display.x,display.y,display.z);
     }
     applyCharacterAnimation(alexRig,animationStates.alex);
@@ -11717,7 +11875,7 @@ async function boot() {
     const miraPose=pairedTvMiraStand||(miraUseId&&!pairedHobby&&!miraSeating&&miraUseId!=='sofa'&&miraUseId!=='bed'&&miraUseId!=='shower'&&miraUseId!=='toilet'&&miraUseId!=='swim'
       ?(miraUseId==='grill'
         ?{x:miraPosition.x,z:miraPosition.z,
-          y:lotActorHeight(game.world,miraPosition),pitch:0,
+          y:(residentAtHome(game,'mira')?lotActorHeight(game.world,miraPosition):0),pitch:0,
           yaw:game.world.outdoors.features.find(f=>
             f.instanceId===miraAction?.targetInstanceId)?.yaw||0}
         :miraUseId==='paint'
@@ -11734,7 +11892,7 @@ async function boot() {
     const miraWater=gardenMotionFrame(game.world,miraActor);
     const miraDesired=miraToilet?miraToilet.pose:miraShower?miraShower.pose:miraBedding?miraBedPose:miraSeating?miraSeatPose:miraSwimFrame||{
       x:miraPose?miraPose.x:legacyPhysicalPosition('mira')?.x??pairTargets?.b.x??miraPosition.x,
-      y:miraPose?miraPose.y:animationStates.mira.walkBob+lotActorHeight(game.world,miraPosition),
+      y:miraPose?miraPose.y:animationStates.mira.walkBob+(residentAtHome(game,'mira')?lotActorHeight(game.world,miraPosition):0),
       z:miraPose?miraPose.z:legacyPhysicalPosition('mira')?.z??pairTargets?.b.z??miraPosition.z,
       pitch:miraPose?miraPose.pitch:0,
       yaw:miraWater?miraWater.yaw:miraPose?miraPose.yaw:legacyPhysicalPosition('mira')?.yaw??standingSocialYaw(game,'mira')??(socialUsing
@@ -11802,7 +11960,7 @@ async function boot() {
     },frameAnimDt);
     if(!miraShower&&!miraToilet&&!miraBedding&&!miraSeating&&!miraPose&&!socialUsing&&!miraSwimFrame){
       miraDisplay.y=approach(miraDisplay.y,animationStates.mira.walkBob+
-        lotActorHeight(game.world,miraPosition),10,frameAnimDt);
+        (residentAtHome(game,'mira')?lotActorHeight(game.world,miraPosition):0),10,frameAnimDt);
       miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     }
     applyCharacterAnimation(miraRig,animationStates.mira);
@@ -12750,6 +12908,30 @@ async function boot() {
       if(!casReady||!independentStorageSession.verify()||!save(true)){
         lockIndependentStorage();toast('Реестр: запись не допущена, исходное сохранение не изменено');
       }
+    }
+    if(world03QA&&!spatialContext(game)&&neighborhoodTopology.ok&&mobR4QA&&!mobDiagnostic&&!saveStorageLocked&&independentStorageSession?.format==='city'){
+      let candidateScene=null;
+      try{
+        candidateScene=createNeighborhoodScene({pc,app,topology:neighborhoodTopology});
+        // Preflight the genuine destination resource builder before upgrading.
+        const sample=neighborhoodTopology.art.find(a=>a.style==='interior');
+        const staged=candidateScene.prepare({kind:'lot',lotId:sample.id});
+        if(!staged.ok)throw Error(staged.reason);
+        candidateScene.cancel(staged.token);
+        const captured=captureCityMigration(saveStorage,{
+          sourceKey:SAVE_KEY,key:registryReleaseKey,lease:citySaveLease,catalog:neighborhoodTopology.catalog,mapping:neighborhoodTopology.mapping,
+          spatial:neighborhoodTopology.spatial,legacyCatalog:neighborhoodTopology.legacyCatalog,expectedRuntimeRoot:game
+        });
+        const prepared=captured.ok?prepareCityMigration(captured.capture):captured;
+        const migrated=prepared.ok?commitCityMigration(prepared.proposal,{expectedRuntimeRoot:game}):prepared;
+        cityRecoveryWitness=migrated.recoveryWitness??migrated.witness??cityRecoveryWitness;
+        if(migrated.ok){
+          independentStorageSession.retire();retireOwnerReadForReload();retireSaveLease();window.location.reload();return;
+        }
+        if(migrated.recoveryRequired||migrated.writeState==='uncertain'){markOwnerStorageLocked();independentStorageSession.lock();$('loading').hidden=true;saveRecoveryUI.open({reason:migrated.reason});return;}
+        console.warn('WORLD03_CUTOVER',migrated.reason);
+      }catch(error){console.warn('WORLD03_SCENE',error);}
+      finally{candidateScene?.dispose();}
     }
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');
     else tryEnableArtMarket();

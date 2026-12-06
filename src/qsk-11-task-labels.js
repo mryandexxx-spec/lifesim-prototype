@@ -14,6 +14,7 @@ import {residentDisplayName} from './resident-hud.js';
 
 export function labelQueuedTask(game,task){
   if(!task)return 'Неизвестное действие';
+  if(task.type==='travel')return 'Пойти в город';
   if(task.type==='move')return 'Идти в указанное место';
   if(task.type==='outdoor')return 'Отдохнуть на садовой скамейке';
   if(task.type==='grill')return 'Гриль: '+(grillRecipe(task.recipeId)?.label||'готовка');
@@ -51,6 +52,7 @@ export function labelActiveTask(game,id){
     return SOCIAL_ACTIONS[s.kind]?.label||'Общается';
   }
   const actor=getActor(game,id);
+  if(actor.action?.id==='travel')return 'Прогулка · маршрут';
   if(actor.action?.id==='paint'&&game.artMarket?.byResident?.[id]?.active){
     const mode=game.artMarket.byResident[id].active.mode;
     return mode==='practice'?'Практика живописи':mode==='commission'?'Пишет заказную картину':'Пишет картину';

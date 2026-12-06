@@ -1,0 +1,77 @@
+name: WORLD-03 — actual mobile browser bridge
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'src/city/**'
+      - 'src/game.js'
+      - 'src/resident-hud.js'
+      - 'index.html'
+      - 'tests/world-03-browser-bridge.mjs'
+      - '.github/workflows/world-03-browser.yml'
+permissions:
+  contents: read
+concurrency:
+  group: world03-browser-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  world03-webkit:
+    if: ${{ github.head_ref == 'feature/world-03-native-travel' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 18
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      WORLD03_SHA: ${{ github.sha }}
+      WORLD03_ENGINE: webkit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact candidate with existing Pages inventory
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WORLD03_SHA"
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor artifacts/world03-c2-webkit
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          python3 scripts/cas-pages-layout.py --qa site
+          echo '93350c8b02595872b6efc975185ceb4544e890122a2169b5f423fe51b9c80994  site/vendor/playcanvas.mjs' | sha256sum -c -
+      - name: Actual touch map, durable travel and reload
+        timeout-minutes: 11
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/world03-c2-webkit/http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          sleep 2
+          timeout --kill-after=15s 620s node tests/world-03-browser-bridge.mjs
+          grep -F 'GET /vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b HTTP/' artifacts/world03-c2-webkit/http.log | grep -E '" 200 '
+          if grep -F 'GET /vendor/playcanvas.mjs HTTP/' artifacts/world03-c2-webkit/http.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: world03-c2-webkit
+          path: artifacts/world03-c2-webkit/
+          retention-days: 7
+          if-no-files-found: warn
