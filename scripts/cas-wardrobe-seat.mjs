@@ -1,5 +1,6 @@
 /** Derive one new lower-base contact reference after verified wardrobe staging.
- * Uses the unchanged I2 composer and G2 marker; no body, pose or solver edits.
+ * Keeps the I2 marker gates and qualifies the canonical flat-foot sampler.
+ * No body, pose, solver, mask or tolerance changes.
  */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -89,6 +90,122 @@ bad=corrupt();bad.nearest[1]=JSON.parse(JSON.stringify(bad.nearest[0]));
 assert.throws(()=>transferCompactSeatMarker(bad,reference,bank,contact),/reference index/);
 negativeControls.push('duplicate vertex rejected');
 
+// Qualify the amended sampler from the whole staged production phase. Reversing
+// exactly the three authorised edits must reproduce the frozen legacy module.
+const phasePath='world-g2-seat-phase.mjs';
+const phaseRaw=verified(phasePath,{bytes:12461,sha256:'bf99c10a18297ebb00297e5460a068869235f0437a8330f27379688c83d95beb'});
+const phaseSource=phaseRaw.toString('utf8');
+function once(source,from,to,label){
+ assert.equal(source.split(from).length-1,1,label+' anchor');
+ return source.replace(from,to);
+}
+assert.ok(!phaseSource.includes(',active=new Set(dense(g,p.indices))'),'canonical sampler has no render-index domain');
+let legacySource=once(phaseSource,'ws=dense(g,p.attributes.WEIGHTS_0)','ws=dense(g,p.attributes.WEIGHTS_0),active=new Set(dense(g,p.indices))','legacy active domain');
+legacySource=once(legacySource,'for(let i=0;i<pos.length/3;i++){const links=','for(const i of active){const links=','legacy iteration');
+legacySource=once(legacySource,"'canonical foot geometry'","'visible foot geometry'",'legacy geometry guard');
+const legacyPhase=receipt(Buffer.from(legacySource));
+assert.equal(legacyPhase.sha256,'039005974de19b74579553b7582a9eace99b62542eaeb82a01b9ce861b26d24e','only the authorised sampler amendment');
+const markerProbe='.wardrobe-seat-marker-probe.mjs';
+function probeSource(source){
+ source=once(source,"'playcanvas'","'./build/playcanvas.mjs'",'phase engine import');
+ source=once(source,"'../src/a5-g2-marker.mjs?mob=2e'","'./"+markerProbe+"'",'phase marker import');
+ for(const name of ['a5-g2-phase.mjs','meshy-seat-runtime.js','interaction-anchors.js']){
+  source=once(source,"'../src/"+name+"'",JSON.stringify(pathToFileURL(resolve(scriptRoot,'../src',name)).href),'phase source import '+name);
+ }
+ assert.equal(source.split('function deriveFlatFeet(bytes){').length-1,1,'actual production sampler');
+ return source+'\nexport {deriveFlatFeet};\n';
+}
+const temporary=[];
+let canonicalFeet,legacyFeet;
+try{
+ for(const [name,text] of [[markerProbe,markerCode],['.wardrobe-seat-phase-canonical.mjs',probeSource(phaseSource)],['.wardrobe-seat-phase-legacy.mjs',probeSource(legacySource)]]){
+  const path=resolve(root,name);writeFileSync(path,text,{flag:'wx'});temporary.push(path);
+ }
+ const [current,previous]=await Promise.all([
+  import(pathToFileURL(resolve(root,'.wardrobe-seat-phase-canonical.mjs')).href),
+  import(pathToFileURL(resolve(root,'.wardrobe-seat-phase-legacy.mjs')).href)
+ ]);
+ canonicalFeet=current.deriveFlatFeet;legacyFeet=previous.deriveFlatFeet;
+}finally{for(const path of temporary.reverse())unlinkSync(path)}
+
+// These additional cases use the editor's actual barefoot/footwear assembly,
+// while the original marker qualification above retains its frozen composer.
+verified('editor-configure-avatar.mjs',{bytes:7399,sha256:'722f704f24cf9a20c7e60f0b770a9be564cd1e021b9b69fa6780e178a71ae63f'});
+const footwearSource=readFileSync(resolve(scriptRoot,'cas-footwear-compose.mjs'));
+verified('footwear-compose.mjs',receipt(footwearSource));
+const {configure:configureProduction}=await import(pathToFileURL(resolve(root,'editor-configure-avatar.mjs')).href);
+const {composeFootwear}=await import(pathToFileURL(resolve(root,'footwear-compose.mjs')).href);
+const footwearManifest=JSON.parse(readFileSync(resolve(scriptRoot,'../assets/cas-footwear-v1/manifest.json')));
+const shoePath='footwear/male_sneakers.glb',shoeCoveragePath='footwear/male_sneakers-coverage.json';
+const sneakers=parseGlb(verified(shoePath,footwearManifest.files[shoePath]));
+const sneakerCoverage=JSON.parse(verified(shoeCoveragePath,footwearManifest.files[shoeCoveragePath]));
+const femaleBody=parseGlb(released('i2/female-d1.glb')),femaleLattice=parseGlb(released('i2/female-c.glb'));
+const previousOutfits=[
+ {sex:'male',name:'male_casualsuit02',body,lattice,referenceAxes},
+ {sex:'female',name:'female_sportsuit01',body:femaleBody,lattice:femaleLattice,referenceAxes:[1,-1,0]}
+];
+const legacyCases=[],footwearCases=[],flatNegatives=[];
+const refReceipt=refs=>receipt(Buffer.from(JSON.stringify(refs)));
+for(const previous of previousOutfits){
+ const garment=parseGlb(released('i2/'+previous.name+'-opaque.glb')),coverage=JSON.parse(released('i2/'+previous.name+'-coverage.json'));
+ for(const axes of [previous.referenceAxes,...axesSets.slice(1)]){
+  const bytes=configureProduction({body:previous.body,lattice:previous.lattice,garment,coverage,rig,sex:previous.sex,axes});
+  const current=canonicalFeet(bytes),legacy=legacyFeet(bytes);
+  assert.deepEqual(current,legacy,'complete legacy foot reference parity '+previous.name+' '+axes);
+  legacyCases.push({outfit:previous.name,sex:previous.sex,axes:axes.slice(),composedBody:receipt(bytes),reference:refReceipt(current),vertexCounts:current.map(f=>f.vertexCount)});
+ }
+}
+let maskedLegacyRejected=0,negativeFixture;
+for(const name of variants.keys())for(const axes of axesSets){
+ const {indices,...source}=variants.get(name),args={body,lattice,...source,rig,sex:'male',axes};
+ const barefoot=configureProduction(args),shod=composeFootwear(args,sneakers,sneakerCoverage);
+ const j=parseGlb(shod).j,gm=j.meshes[1],shoe=j.meshes[2];
+ assert.equal(j.skins.length,1);assert.equal(j.skins[0].joints.length,104);
+ assert.deepEqual(gm.primitives.map(p=>j.accessors[p.indices].count),indices,'foot qualification garment witness '+name);
+ assert.equal(shoe.extras.targetNames.length,26);
+ assert.deepEqual(shoe.primitives.map(p=>j.accessors[p.indices].count).sort((a,b)=>a-b),[12978,29757,29757],'actual three sneaker primitives');
+ const barefootRefs=canonicalFeet(barefoot),shodRefs=canonicalFeet(shod);
+ assert.deepEqual(shodRefs,barefootRefs,'complete canonical footwear reference parity '+name+' '+axes);
+ assert.throws(()=>legacyFeet(shod),/visible foot geometry/,'legacy sampler rejects the masked sneaker body '+name+' '+axes);
+ maskedLegacyRejected++;
+ footwearCases.push({outfit:name,axes:axes.slice(),barefoot:receipt(barefoot),shod:receipt(shod),reference:refReceipt(shodRefs),vertexCounts:shodRefs.map(f=>f.vertexCount),legacyRejected:true});
+ if(name===outfit&&axes===axesSets[2])negativeFixture=barefoot;
+}
+assert.equal(legacyCases.length,8);assert.equal(footwearCases.length,8);assert.equal(maskedLegacyRejected,8);
+
+// JSON-only corruptions retain the original binary data and exercise the real
+// guards. They cannot change the sampler, solver, thresholds or rendered masks.
+function changedGlb(bytes,change){
+ const {j,b}=parseGlb(bytes);change(j);
+ const json=Buffer.from(JSON.stringify(j)),n=(json.length+3)&~3,out=Buffer.alloc(28+n+b.length,32);
+ [0x46546c67,2,out.length,n,0x4e4f534a].forEach((v,i)=>out.writeUInt32LE(v,i*4));
+ json.copy(out,20);out.writeUInt32LE(b.length,20+n);out.writeUInt32LE(0x004e4942,24+n);out.set(b,28+n);
+ return out;
+}
+assert.ok(negativeFixture,'qualified off-grid negative fixture');
+const missingFoot=changedGlb(negativeFixture,j=>{
+ const node=j.nodes.find(n=>n.name==='foot.L');assert.ok(node);node.name='missing-foot-control';
+});
+assert.throws(()=>canonicalFeet(missingFoot),/foot bone/);
+flatNegatives.push('missing foot bone rejected');
+const shiftedFrame=changedGlb(negativeFixture,j=>{
+ const node=j.nodes.find(n=>n.mesh===0&&n.skin===0);assert.ok(node);node.translation=[.1,0,0];
+});
+assert.throws(()=>canonicalFeet(shiftedFrame),/mesh coordinate frame/);
+flatNegatives.push('transformed mesh frame rejected');
+const noFootGeometry=changedGlb(negativeFixture,j=>{
+ const eyes=j.meshes[0].primitives.filter(p=>j.materials[p.material].name==='eyes');
+ assert.equal(eyes.length,1,'actual eye primitive control');j.meshes[0].primitives=eyes;
+});
+assert.throws(()=>canonicalFeet(noFootGeometry),/canonical foot geometry/);
+flatNegatives.push('missing canonical foot geometry rejected');
+assert.equal(flatNegatives.length,3);
+const flatFootQualification={
+ schema:1,success:true,productionPhase:{path:phasePath,...receipt(phaseRaw)},legacyPhase,
+ legacyReferenceParity:legacyCases.length,footwearParity:footwearCases.length,maskedLegacyRejected,
+ negativeControls:flatNegatives,legacyCases,footwearCases
+};
+
 // Equal bytes to another outfit are permitted only as this actual derivation's
 // result: the marker uses body vertex arrays, not garment or coverage indices.
 const path='i2/mobile/'+outfit+'-seat.json',output=receipt(compact);
@@ -96,9 +213,12 @@ writeFileSync(resolve(root,path),compact,{flag:'wx'});
 const assets={[garmentPath]:inputs[garmentPath],[coveragePath]:inputs[coveragePath],[path]:output};
 const addedAssetPaths=[mixedGarmentPath,mixedCoveragePath,path];
 const addedAssetBytes=inputs[mixedGarmentPath].bytes+inputs[mixedCoveragePath].bytes+output.bytes;
-const sourcePaths=['scripts/cas-wardrobe-seat.mjs','scripts/cas-wardrobe-derive.py','src/a5-g2-marker.mjs'];
+const sourcePaths=['scripts/cas-wardrobe-seat.mjs','scripts/cas-wardrobe-derive.py','scripts/cas-footwear-compose.mjs',
+ 'assets/cas-footwear-v1/manifest.json','src/a5-g2-marker.mjs','src/a5-g2-phase.mjs','src/meshy-seat-runtime.js','src/interaction-anchors.js'];
 const sources=Object.fromEntries(sourcePaths.map(path=>[path,receipt(readFileSync(resolve(scriptRoot,'..',path)))]));
 const report={schema:1,outfit,reference:{sex:'male',axes:referenceAxes,composedBody:receipt(reference)},inputs,sources,
- output:{path,...output},assets,seatParity:cases.length,cases,negativeControls,addedAssetPaths,addedAssetBytes};
+ output:{path,...output},assets,seatParity:cases.length,cases,negativeControls,flatFootQualification,addedAssetPaths,addedAssetBytes};
 writeFileSync(resolve(root,'wardrobe-seat-build.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
-console.log('CAS_WARDROBE_SEAT',JSON.stringify({outfit,referenceAxes,seatParity:cases.length,negativeControls,output:{path,...output},addedAssetBytes}));
+console.log('CAS_WARDROBE_SEAT',JSON.stringify({outfit,referenceAxes,seatParity:cases.length,negativeControls,
+ flatFootQualification:{legacyReferenceParity:legacyCases.length,footwearParity:footwearCases.length,maskedLegacyRejected,negativeControls:flatNegatives},
+ output:{path,...output},addedAssetBytes}));

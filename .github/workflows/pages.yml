@@ -533,7 +533,9 @@ jobs:
           path: artifacts/qsk-04/asset-passport.json
           if-no-files-found: warn
       - name: Stage verified Hunter artwork
-        run: python3 scripts/stage-hunter-art.py site/assets/hunter-art-v1
+        run: |
+          python3 scripts/stage-hunter-art.py site/assets/hunter-art-v1
+          python3 scripts/gfx-09-publish.py site
       - name: Verify actual published CAS module closure
         run: python3 scripts/cas-pages-layout.py --verify site
       - name: Record exact site file SHA-256 passport

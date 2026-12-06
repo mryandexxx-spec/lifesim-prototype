@@ -268,7 +268,8 @@ try{
       const pc=await import('playcanvas'),app=pc.Application.getApplication(),root=app.root.findByName('CAS resident '+id);
       // PlayCanvas 2.24.1 enabled includes the inherited hierarchy state.
       const visible=root?.enabled===true;
-      const anims=(root?.findComponents('anim')??[]).filter(a=>a.enabled&&a.entity.enabled===true);
+      const allAnims=root?.findComponents('anim')??[],anims=allAnims.filter(a=>a.enabled&&a.entity.enabled===true);
+      const animCandidates=allAnims.map(a=>({entity:a.entity.name,componentEnabled:a.enabled,entityEnabled:a.entity.enabled,parent:a.entity.parent?.name??null,parentEnabled:a.entity.parent?.enabled??null,clip:a.baseLayer?.activeState??null,time:a.baseLayer?.activeStateCurrentTime??null,playing:a.baseLayer?.playing??null,speed:a.speed}));
       const draws=(root?.findComponents('render')??[]).filter(c=>c.enabled&&c.entity.enabled===true).flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m})=>m.visible&&m.node?.enabled===true&&m.morphInstance);
       const skins=draws.filter(({m})=>m.material.name==='skin'&&Object.entries(expected).every(([name,v])=>{const i=m.morphInstance.morph.targets.findIndex(t=>t.name===name);return i>=0&&Math.abs(m.morphInstance.getWeight(i)-v)<1e-5}));
       const bones=skins[0]?.m.skinInstance?.bones;
@@ -279,9 +280,24 @@ try{
       const layer=anims[0]?.baseLayer,position=root?.getPosition(),camera=app.root.findByName('Camera')?.camera,box=skins[0]?.m.aabb;
       let bounds=null;
       if(camera&&box){const points=[];for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){const p=camera.worldToScreen(new pc.Vec3(box.center.x+x*box.halfExtents.x,box.center.y+y*box.halfExtents.y,box.center.z+z*box.halfExtents.z));points.push(p)}const xs=points.map(p=>p.x),ys=points.map(p=>p.y);bounds={left:Math.min(...xs),right:Math.max(...xs),top:Math.min(...ys),bottom:Math.max(...ys)};}
-      return {actorNode:root?.name??null,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoesMatch,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,footwearIndices:shoeIndices,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
+      return {actorNode:root?.name??null,rootEnabled:visible,skinMatches:skins.length,animCandidates,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoesMatch,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,footwearIndices:shoeIndices,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
      },{id,expected,garmentCounts,footwearCounts});
-     const waitScene=async(predicate,label,timeout=30000)=>{const end=Date.now()+timeout;let r;do{r=await scene();if(r.positive&&r.finite&&predicate(r))return r;await page.waitForTimeout(50)}while(Date.now()<end);assert.fail(label+': '+JSON.stringify(r));};
+     const waitScene=async(predicate,label,timeout=30000)=>{
+      const started=Date.now(),end=started+timeout,history=[];let r,lastSignature=null,lastSample=-Infinity,droppedSamples=0;
+      do{
+       r=await scene();const now=Date.now(),{pose,...sample}=r;
+       const signature=JSON.stringify([r.positive,r.clip,r.playing,r.speed,r.garmentIndices,r.footwearIndices,r.animCandidates.map(a=>[a.componentEnabled,a.entityEnabled,a.parentEnabled,a.clip,a.playing,a.speed])]);
+       if(signature!==lastSignature||now-lastSample>=250){history.push({elapsedMs:now-started,...sample});if(history.length>256){history.splice(1,1);droppedSamples++;}lastSignature=signature;lastSample=now;}
+       if(r.positive&&r.finite&&predicate(r))return r;
+       await page.waitForTimeout(50);
+      }while(Date.now()<end);
+      let saved=null,savedReadError=null;
+      try{const checkpoint=await read(),actor=getActor(checkpoint,id);saved={source:'last persisted snapshot; may lag live UI',minutes:checkpoint.minutes,paused:checkpoint.paused,actorFound:!!actor,action:actor?.action?JSON.parse(JSON.stringify(actor.action)):null,position:actor?.position?{...actor.position}:null,event:actor?.event??null,appearance:checkpoint.people?.[id]?.visual?.appearance??null};}catch(error){savedReadError=String(error.stack||error);}
+      const receipt={id,label,timeout,elapsedMs:Date.now()-started,expectedAppearance:created.appearance,garmentCounts,footwearCounts,worldEvidence,seatResponses:[...seatResponses],errors:[...errors],http:[...http],history,droppedSamples,last:r,saved,savedReadError};
+      const path=dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-'+label.replace(/[^a-z0-9]+/gi,'-').toLowerCase()+'-failure.json';
+      writeFileSync(path,JSON.stringify(receipt,null,2));
+      assert.fail(label+': '+JSON.stringify({receipt:path,last:r,saved,savedReadError}));
+     };
      const pause=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');await tap('pause-btn');const saved=await read();assert.equal(saved.paused,true);const actor=getActor(saved,id);assert.ok(actor,'decoded bound actor');return {minutes:saved.minutes,action:actor.action?JSON.parse(JSON.stringify(actor.action)):null,position:{...actor.position},appearance:saved.people[id].visual.appearance};};
      const resume=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');await tap('pause-btn');assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');};
      // DOM touch PointerEvents enter the production handlers; WebKit mobile has no mouse wheel.

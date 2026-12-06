@@ -7,6 +7,14 @@ def patch(s,a,b):
 def install(stage):
  spec=importlib.util.spec_from_file_location('cas_elegant',P(__file__).with_name('stage-cas-elegant.py'));e=importlib.util.module_from_spec(spec);spec.loader.exec_module(e);e.install(stage)
  spec=importlib.util.spec_from_file_location('wardrobe_derive',P(__file__).with_name('cas-wardrobe-derive.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);assets=m.build(stage)
+ # Foot support references use the complete body accessor, independent of render masks.
+ phase=stage/'world-g2-seat-phase.mjs';raw=phase.read_bytes()
+ if m.sha(raw)!='039005974de19b74579553b7582a9eace99b62542eaeb82a01b9ce861b26d24e':raise ValueError('wardrobe seat reference source digest')
+ s=raw.decode('utf-8')
+ s=patch(s,',active=new Set(dense(g,p.indices))','')
+ s=patch(s,'for(const i of active){const links=','for(let i=0;i<pos.length/3;i++){const links=')
+ s=patch(s,"'visible foot geometry'","'canonical foot geometry'")
+ phase.write_text(s)
  # The earlier mobile prebuild precedes elegant installation. Derive this
  # reference now from the verified original outfit and existing composer.
  subprocess.run(['node',str(P(__file__).with_name('cas-wardrobe-seat.mjs')),str(stage),json.dumps(assets,separators=(',',':'))],check=True)
@@ -14,6 +22,11 @@ def install(stage):
  extra=seat['assets']
  if set(extra)!={'i2/male_elegantsuit01-opaque.glb','i2/male_elegantsuit01-coverage.json','i2/mobile/male_elegantsuit01-seat.json'}:raise ValueError('wardrobe seat asset inventory')
  if seat['seatParity']!=8 or len(seat['negativeControls'])!=3:raise ValueError('wardrobe seat parity receipt')
+ flat=seat['flatFootQualification']
+ if flat['schema']!=1 or flat['success'] is not True:raise ValueError('wardrobe flat-foot qualification')
+ if [flat[k] for k in ['legacyReferenceParity','footwearParity','maskedLegacyRejected']]!=[8,8,8] or len(flat['legacyCases'])!=8 or len(flat['footwearCases'])!=8 or len(flat['negativeControls'])!=3:raise ValueError('wardrobe flat-foot parity receipt')
+ raw=phase.read_bytes()
+ if flat['productionPhase']!={'path':'world-g2-seat-phase.mjs','bytes':len(raw),'sha256':m.sha(raw)} or flat['legacyPhase']['sha256']!='039005974de19b74579553b7582a9eace99b62542eaeb82a01b9ce861b26d24e':raise ValueError('wardrobe flat-foot source receipt')
  for name,receipt in extra.items():
   raw=(stage/name).read_bytes()
   if receipt!={'bytes':len(raw),'sha256':m.sha(raw)}:raise ValueError('wardrobe seat asset digest '+name)
@@ -48,7 +61,7 @@ def install(stage):
   p.write_text(s)
  for p in stage.glob('*.mjs'):
   s=p.read_text()
-  for n in ['editor-browser_lab.mjs','editor-recipe.mjs','editor-verified-cache.mjs','world-g2-runtime-phase.mjs']:
+  for n in ['editor-browser_lab.mjs','editor-recipe.mjs','editor-verified-cache.mjs','world-g2-runtime-phase.mjs','world-g2-seat-phase.mjs']:
    s=re.sub(r'([\'\"]\./'+re.escape(n)+r')(\?[^\'\"]*)?([\'\"])',lambda m:m[1]+(m[2]+'&' if m[2] else '?')+'separates=5'+m[3],s)
   p.write_text(s)
  p=stage/'editor.html';p.write_text(patch(p.read_text(),'editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1','editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1&separates=5'))
