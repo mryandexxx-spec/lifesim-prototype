@@ -1,4 +1,5 @@
 /** Pure game rules: no PlayCanvas or browser imports. */
+import {EMPTY_SPATIAL_WORLD} from './city/spatial-context.js';
 import { createMind, restoreMind, refreshMind, rememberAction, psychologyScore } from './psychology.js';
 import {DEMO_PROFILES,restoreProfile} from './trait-catalog.js';
 import {voluntaryMoodEfficiency} from './mood-action-policy.js';
@@ -338,10 +339,6 @@ function advanceActorNeedAndMind(state,minutes,world,{sofaRestMinutes=0,sleeping
   state.needs.social=clamp(social-socialNeedDecayRate(state.personality)*minutes);
   refreshMind(state,world);
 }
-const emptySpatialWorld=Object.freeze({
-  furniture:Object.freeze({instances:Object.freeze([])}),
-  outdoors:Object.freeze({pools:Object.freeze([])})
-});
 /** Passive travel/empty-place needs only. The existing household sweep must
  * call this once per actor instead of (never in addition to) ordinary tick.
  * A null world means legacy furnished room, so outside uses an explicit empty
@@ -352,7 +349,7 @@ export function tickSpatialNeeds(state,minutes,context){
     !state.needs||!NEEDS.every(k=>Number.isFinite(state.needs[k])&&state.needs[k]>=0&&state.needs[k]<=100)||
     !(state.action===null||state.action?.id==='travel'&&state.action.phase==='walking'&&state.action.automatic===false))return false;
   let world;
-  if(context?.kind==='empty'&&Object.keys(context).length===1)world=emptySpatialWorld;
+  if(context?.kind==='empty'&&Object.keys(context).length===1)world=EMPTY_SPATIAL_WORLD;
   else if(context?.kind==='home'&&Object.keys(context).length===2&&
     Object.hasOwn(context,'world')&&Array.isArray(context.world?.furniture?.instances))world=context.world;
   else return false;

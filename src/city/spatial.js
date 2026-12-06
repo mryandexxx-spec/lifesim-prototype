@@ -159,3 +159,11 @@ export function spatialEdgeOpen(spatial,id){
   const s=states.get(spatial),edge=s?.edges.get(id);
   return Boolean(edge?.enabled&&openPortal(s,edge.from)&&openPortal(s,edge.to));
 }
+
+/** Trusted read-only geometry, never selected from persisted bytes. */
+export function spatialCatalogSnapshot(spatial){
+ const s=states.get(spatial);return s?catalogSnapshot(s.catalog):fail('invalid-spatial-geometry');
+}
+export function spatialLotBounds(spatial,lotId){
+ const s=states.get(spatial);return s?getLot(s.catalog,lotId)?.bounds??null:null;
+}

@@ -5,6 +5,8 @@
  * to later CAS-01 stages with explicit migration and resource reservations.
  */
 import {validPersonId} from './social-graph.js';
+import {spatialContext,bindSpatialContext} from './city/spatial-context.js';
+import {spatialHomeLotId,positionInSpatialPlace} from './city/spatial.js';
 import {createResidentMembership,createPopulationMembership,MAX_HOUSE_RESIDENTS,DEFAULT_DWELLING_ID,DEFAULT_FAMILY_ID} from './resident-membership.js';
 
 export const LEGACY_RESIDENT_IDS=Object.freeze(['alex','mira']);
@@ -144,14 +146,14 @@ const candidateId=id=>typeof id==='string'&&(LEGACY_RESIDENT_IDS.includes(id)||E
 const validClock=c=>exactKeys(c,CLOCK_FIELDS)&&c.version===1&&Number.isFinite(c.minutes)&&c.minutes>=0&&c.minutes<=10000000&&Number.isFinite(c.speed)&&c.speed>0&&typeof c.paused==='boolean';
 const validName=(x,empty=false)=>typeof x==='string'&&(empty||x.length>0)&&x.length<=40&&x===x.trim()&&!/[\u0000-\u001f\u007f<>]/.test(x);
 const invalidOwner=why=>{throw new TypeError('R4 detached household: '+why);};
-function actorPart(actor,id){
+function actorPart(actor,id,spatial=false){
  if(!isRecord(actor)||actor.version!==1)invalidOwner('actor '+id);
- for(const key of Object.keys(actor))if(!CLOCK_FIELDS.includes(key)&&!ACTOR_FIELDS.has(key))
+ for(const key of Object.keys(actor))if(!CLOCK_FIELDS.includes(key)&&!ACTOR_FIELDS.has(key)&&!(spatial&&key==='place'))
   invalidOwner('unclassified personal field '+id+'.'+key);
- return Object.fromEntries(Object.entries(actor).filter(([k])=>ACTOR_FIELDS.has(k)));
+ return Object.fromEntries(Object.entries(actor).filter(([k])=>ACTOR_FIELDS.has(k)||spatial&&k==='place'));
 }
-function checkPersonal(actor){
- if(!isRecord(actor)||Object.keys(actor).some(k=>!ACTOR_FIELDS.has(k))||
+function checkPersonal(actor,spatial=false){
+ if(!isRecord(actor)||Object.keys(actor).some(k=>!ACTOR_FIELDS.has(k)&&!(spatial&&k==='place'))||
    !isRecord(actor.position)||!Number.isFinite(actor.position.x)||!Number.isFinite(actor.position.z)||
    !isRecord(actor.needs)||!['hunger','energy','hygiene','fun','social','bladder'].every(k=>Number.isFinite(actor.needs[k])&&actor.needs[k]>=0&&actor.needs[k]<=100)||
    !isRecord(actor.autonomy)||typeof actor.autonomy.enabled!=='boolean'||!Number.isFinite(actor.autonomy.nextAt)||
@@ -173,11 +175,13 @@ function validateVisual(id,visual){
  * requiring Alex, Mira or a positional slot. It does NOT tick or authorize
  * moving anyone; shared owner migration and renderer activation are later gates.
  */
-export function createDetachedHouseholdIndex(candidate){
- if(!isRecord(candidate)||candidate.kind!==DETACHED_HOUSEHOLD_KIND||candidate.schema!==1||
+export function createDetachedHouseholdIndex(candidate,spatial=null){
+ const extended=Boolean(spatial&&spatialHomeLotId(spatial));
+ if(!isRecord(candidate)||candidate.kind!==DETACHED_HOUSEHOLD_KIND||candidate.schema!==(extended?2:1)||
    !validClock(candidate.clock)||typeof candidate.autonomyEnabled!=='boolean'||
    !isRecord(candidate.people)||!isRecord(candidate.shared)||
-   Object.keys(candidate.shared).some(k=>!SHARED_FIELDS.has(k))||
+   Object.keys(candidate.shared).some(k=>!SHARED_FIELDS.has(k)&&!(extended&&k==='travelGroups'))||
+   (extended&&!isRecord(candidate.shared.travelGroups))||
    !Number.isSafeInteger(candidate.nextResidentSerial)||candidate.nextResidentSerial<3||candidate.nextResidentSerial>100000000)
   invalidOwner('layout or shared owner');
  const ids=Object.keys(candidate.people),actors=new Set();
@@ -188,12 +192,13 @@ export function createDetachedHouseholdIndex(candidate){
     !validName(row.identity.lastName,true)||row.identity.lifeStage!=='adult'||
     (EXTRA_ID.test(id)&&Number(id.slice(9))>=candidate.nextResidentSerial)||actors.has(row.actor))
    invalidOwner('identity or duplicate actor');
-  checkPersonal(row.actor);validateVisual(id,row.visual);actors.add(row.actor);
+  checkPersonal(row.actor,extended);validateVisual(id,row.visual);actors.add(row.actor);
  }
  const membership=createPopulationMembership(ids,candidate.linksByResident,candidate.kinship);
  if(typeof candidate.activeDwellingId!=='string')invalidOwner('active dwelling');
  const active=membership.getDwellingResidents(candidate.activeDwellingId);
  if(active.length<1||active.length>MAX_HOUSE_RESIDENTS||!active.includes(candidate.selectedId))invalidOwner('active selection or occupancy');
+ if(extended&&ids.some(id=>active.includes(id)?!positionInSpatialPlace(spatial,candidate.people[id].actor.place,candidate.people[id].actor.position):own(candidate.people[id].actor,'place')))invalidOwner('invalid spatial actor frame');
  return Object.freeze({ids:membership.ids,activeIds:active,activeDwellingId:candidate.activeDwellingId,
   selectedId:candidate.selectedId,membership,
   getActor:id=>own(candidate.people,id)?candidate.people[id].actor:null,
@@ -300,9 +305,10 @@ export function reassembleLoadedV1Household(candidate){
  * compatibility actor occupying the root. Only a quiescent, explicitly scoped
  * manual-solo qualification is admitted. No production transport, social,
  * career, economy-clock or full household migration is implied. */
-export function createIndependentSoloHousehold(candidate){
- const index=createDetachedHouseholdIndex(candidate),shared=candidate.shared,q=shared.actionQueues;
- if(candidate.autonomyEnabled||!isRecord(shared.world)||!isRecord(q)||q.schema!==1||
+export function createIndependentSoloHousehold(candidate,spatial=null){
+ const index=createDetachedHouseholdIndex(candidate,spatial),shared=candidate.shared,q=shared.actionQueues;
+ if(candidate.autonomyEnabled||!isRecord(shared.world)||!isRecord(q)||q.schema!==(spatial?2:1)||
+    (spatial&&(q.homeLotId!==spatialHomeLotId(spatial)||!exactKeys(shared.travelGroups,['schema','byId'])||shared.travelGroups.schema!==1||!isRecord(shared.travelGroups.byId)||Object.keys(shared.travelGroups.byId).length))||
     !Number.isSafeInteger(q.nextSeq)||q.nextSeq<1||q.nextSeq>1000000000||
     !exactKeys(q.byResident,index.activeIds)||!exactKeys(q.blockedByResident,index.activeIds)||
     [...Object.values(q.byResident),...Object.values(q.blockedByResident)].some(row=>!Array.isArray(row)||row.length)||
@@ -330,6 +336,7 @@ export function createIndependentSoloHousehold(candidate){
   autonomy:{enabled:false},selectedSim:index.selectedId,activeDwellingId:index.activeDwellingId,
   people:Object.freeze(people),linksByResident:links};
  independentRoots.add(root);
+ if(spatial&&!bindSpatialContext(root,spatial))invalidOwner('invalid spatial context');
  independentMetadata.set(root,{nextResidentSerial:detached.nextResidentSerial,kinship:detached.kinship});
  return root;
 }
@@ -362,21 +369,21 @@ export function residentCasAppearance(root,id){
  * Reject unclassified top-level or personal owner data rather than losing it. */
 export function snapshotIndependentHousehold(root){
  if(!isIndependentSoloHousehold(root))invalidOwner('requires independent household');
- const meta=independentMetadata.get(root);
+ const meta=independentMetadata.get(root),spatial=spatialContext(root);
  const clock={version:1,minutes:root.minutes,speed:root.speed,paused:root.paused};
  const people={},clockByResident={},shared={};
  for(const [k,v] of Object.entries(root)){
-  if(SHARED_FIELDS.has(k))shared[k]=copy(v);
+  if(SHARED_FIELDS.has(k)||spatial&&k==='travelGroups')shared[k]=copy(v);
   else if(!['kind','minutes','speed','paused','autonomy','selectedSim','activeDwellingId','people','linksByResident'].includes(k))
    invalidOwner('unclassified independent root field '+k);
  }
  for(const id of admittedResidentIds(root)){
   const row=root.people[id],actor=row.actor;
-  people[id]={id,identity:copy(row.identity),visual:copy(row.visual),actor:copy(actorPart(actor,id))};
+  people[id]={id,identity:copy(row.identity),visual:copy(row.visual),actor:copy(actorPart(actor,id,Boolean(spatial)))};
   clockByResident[id]=Object.fromEntries(CLOCK_FIELDS.filter(k=>own(actor,k)).map(k=>[k,actor[k]]));
  }
- const checkpoint={kind:DETACHED_HOUSEHOLD_KIND,schema:1,clock,autonomyEnabled:root.autonomy.enabled,
+ const checkpoint={kind:DETACHED_HOUSEHOLD_KIND,schema:spatial?2:1,clock,autonomyEnabled:root.autonomy.enabled,
   selectedId:root.selectedSim,activeDwellingId:root.activeDwellingId,nextResidentSerial:meta.nextResidentSerial,
   linksByResident:copy(root.linksByResident),kinship:copy(meta.kinship),people,shared,runtimeClockByResident:clockByResident};
- createDetachedHouseholdIndex(checkpoint);return checkpoint;
+ createDetachedHouseholdIndex(checkpoint,spatial);return checkpoint;
 }
