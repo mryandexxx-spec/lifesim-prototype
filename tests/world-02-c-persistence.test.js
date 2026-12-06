@@ -1,0 +1,451 @@
+/** WORLD-02 C: frozen native corpus, real command/session APIs, finite C-F01..12. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {performance} from 'node:perf_hooks';
+import {SOURCE_KEY,BOUND_KEY,copy,ok,sha256,fixture,catalogFixture,historical,historicalText,
+ loadVerifiedCorpus,mutationSeal,memory,lockProvider} from './world-02-c-storage-fixture.mjs';
+
+// No candidate modules are imported until the sealed baseline corpus is verified.
+const corpus=loadVerifiedCorpus();
+const [city,transport,native,registry,household,activity,topology,owners,economy,market,catalog,finance]=await Promise.all([
+ import('../src/city/persisted-state.js'),import('../src/city/persistence-session.js'),
+ import('../src/independent-migration-stage.js'),import('../src/resident-registry.js'),
+ import('../src/household.js'),import('../src/resident-activity-runtime.js'),
+ import('../src/city/live-owner-read.js'),import('../src/city/native-effect-owner.js'),
+ import('../src/city/economy-owner.js'),import('../src/marketplace-home.js'),import('../src/city/catalog.js'),import('../src/finance-ledger.js')
+]);
+const top=ok(topology.createLegacyLocalOwnerTopology());
+const options=(lease,selected=top)=>({allowPortableBackup:true,lease,catalog:selected.catalog,mapping:selected.mapping});
+const snap=root=>registry.snapshotIndependentHousehold(root);
+const equalNative=(root,expected,message)=>assert.deepEqual(snap(root),expected,message);
+const sourcePair=f=>({source:f.pair.source,bound:f.pair.bound});
+const strings=value=>typeof value==='string'?[value]:Array.isArray(value)?value.flatMap(strings):value&&typeof value==='object'?Object.values(value).flatMap(strings):[];
+const noWrite=(st,before)=>{assert.deepEqual(st.pair(),before);assert.equal(st.boundWrites(),0);assert.equal(st.sourceWrites(),0);};
+const refused=result=>{assert.equal(result?.ok,false);assert.equal(typeof result.reason,'string');return result;};
+
+async function context(t,id,selected=top,storage=null){
+ const f=fixture(id),st=storage??memory(f.pair),locks=lockProvider();
+ const granted=await transport.acquireSaveLease(locks,BOUND_KEY);
+ const lease=granted.lease;assert.ok(lease,'actual branded exclusive lease');assert.equal(transport.saveLeaseHeld(lease),true);
+ assert.equal(locks.requests[0].name,'lifesim:'+BOUND_KEY);
+ t.after(()=>transport.releaseSaveLease(lease));
+ let root,newGameSeed;
+ if(st.pair().source===null&&st.pair().bound===null){const seed=transport.createCityNewGameSeed('2026-11-21');root=seed.root;newGameSeed=seed.seed;}
+ else{
+  const s=native.openIndependentStorageSession(st,SOURCE_KEY,BOUND_KEY,{allowPortableBackup:true});
+  assert.equal(s.status,'ready',s.reason);root=s.root;
+ }
+ const capture=()=>ok(transport.captureCityMigration(st,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease,catalog:selected.catalog,mapping:selected.mapping,expectedRuntimeRoot:root,newGameSeed})).capture;
+ return {f,st,locks,lease,root,newGameSeed,top:selected,capture};
+}
+function prepare(c){return ok(transport.prepareCityMigration(c.capture())).proposal;}
+function commit(c,proposal=prepare(c)){return transport.commitCityMigration(proposal,{expectedRuntimeRoot:c.root});}
+function readCity(c){
+ const raw=c.st.pair().bound,read=ok(city.parseCityEnvelope(raw,c.top.catalog,c.top.mapping));
+ assert.equal(ok(city.readCitySourceFence(read.envelope)).source,c.st.pair().source);
+ return read;
+}
+function session(c){
+ const s=native.openIndependentStorageSession(c.st,SOURCE_KEY,BOUND_KEY,options(c.lease,c.top));
+ assert.equal(s.status,'ready',s.reason);assert.equal(s.format,'city');return s;
+}
+async function activated(t,id='V1_2',selected=top){
+ const c=await context(t,id,selected),before=c.st.pair();
+ const proposal=prepare(c);noWrite(c.st,before);
+ const result=ok(commit(c,proposal));assert.equal(result.writeState,'confirmed');assert.equal(result.reloadRequired,true);
+ assert.equal(c.st.boundWrites(),1);assert.equal(c.st.sourceWrites(),0);assert.equal(c.st.pair().source,before.source);
+ equalNative(readCity(c).root,c.f.expected,id+' exact baseline native inverse');
+ c.st.arm();return {...c,s:session(c)};
+}
+function orderCommand(root){
+ const item=market.homeMarketListing().filter(x=>x.price<=root.shop.credits).sort((a,b)=>a.price-b.price)[0];
+ assert.ok(item);return {type:'home',itemId:item.itemId};
+}
+function checkoutIntent(root,selected=top){
+ const owner=owners.captureNativeEffectOwner(root,selected);
+ return economy.captureEconomyIntent(root,activity.residentIdsForSimulation(root).at(-1),selected.mapping,orderCommand(root),owner);
+}
+function exactSlice(source,start,end){
+ const a=source.indexOf(start),b=source.indexOf(end,a+start.length);
+ assert.ok(a>=0&&b>a,'pinned historical source anchors');
+ const text=source.slice(a,b);console.log(JSON.stringify({kind:'world-02-c-historical-slice',sha256:sha256(text)}));return text;
+}
+async function preMobWriter(){
+ const text=exactSlice(historicalText('pre-mob','src/game.js'),'function save(silent = false) {','// GC-04/09: do not retrofit');
+ assert.ok(text.includes('writeV1Save(localStorage,SAVE_KEY,game)'));
+ const qsk=await historical('pre-mob','src/qsk-09-save-safety.js');
+ const call=new Function('localStorage','SAVE_KEY','game','writeV1Save',
+  'let saveStorageLocked=false,saveFailureNotified=false,savedBiographyKeys=new Set();'+
+  'const canWriteGameSave=()=>true,toast=()=>{},biographyFactKeys=()=>[],BIOGRAPHY_DEFINITIONS={};'+text+'return save(true);');
+ return (storage,raw)=>call(storage,SOURCE_KEY,JSON.parse(raw),qsk.writeV1Save);
+}
+async function guardedHistoricalWriter(id){
+ const text=exactSlice(historicalText(id,'src/game.js'),'function writeGameCandidate(','function verifyIndependentStorage(){');
+ assert.ok(text.includes('registry-active-in-another-tab'));
+ const qsk=await historical(id,'src/qsk-09-save-safety.js');
+ const call=new Function('localStorage','SAVE_KEY','registryReleaseKey','game','writeV1Save',
+  'let saveStorageLocked=false,careerApplicationWriting=false,queueEditWriting=false;'+
+  'const mobR4QA=false,canWriteGameSave=()=>true,markOwnerStorageLocked=()=>{saveStorageLocked=true;};'+
+  text+'return writeGameCandidate(game);');
+ return (storage,raw)=>call(storage,SOURCE_KEY,BOUND_KEY,JSON.parse(raw),qsk.writeV1Save);
+}
+
+test('C-F01 exact currently selected authority, including portable foreign/reset, all thirteen fixed inputs and data-only D2/D3',async t=>{
+ for(const id of corpus.manifest.fixtureIds){
+  const c=await activated(t,id),decoded=readCity(c);
+  const recovery=ok(city.nativeRecoveryMaterial(decoded.envelope.recovery));
+  if(id!=='EMPTY'){
+   assert.equal(decoded.envelope.recovery.bytes,c.f.pair.bound??c.f.pair.source,'exact selected pre-cutover bytes');
+   assert.equal(recovery.source,c.f.pair.source);
+  }
+  assert.equal(decoded.envelope.meta.generation,1);
+  assert.match(decoded.envelope.meta.lineageId,/^[0-9a-f]{32}$/);assert.match(decoded.envelope.meta.epoch,/^[0-9a-f]{32}$/);
+  if(['BFOREIGN','BRESET'].includes(id)){
+   const old=ok(native.prepareIndependentCheckpointMigration(c.f.pair.source)).root;
+   assert.notDeepEqual(snap(old),c.f.expected,'negative V1 fallback has different actual state');
+   equalNative(c.s.root,c.f.expected);
+  }
+ }
+ for(const [name,id] of [['D2','V1_4'],['D3','BCAS']]){
+  const data=catalogFixture(name),selected={ok:true,catalog:ok(catalog.createCityCatalog(data.catalog)).catalog,mapping:data.mapping};
+  const c=await activated(t,id,selected);
+  assert.equal(readCity(c).envelope.binding.mapping.lotId,data.mapping.lotId);
+  equalNative(c.s.root,c.f.expected,'arbitrary catalog never readdresses local native state');
+ }
+});
+
+test('C-F02 capture/session provenance rejects valid foreign root, changed authority, copied and forged proposals before write',async t=>{
+ const c=await context(t,'BFOREIGN'),proposal=prepare(c),before=c.st.pair();
+ const other=ok(native.restoreIndependentCheckpointBytes(fixture('BRESET').checkpoint)).root;
+ refused(transport.commitCityMigration(proposal,{expectedRuntimeRoot:other}));noWrite(c.st,before);
+ refused(transport.commitCityMigration({...proposal},{expectedRuntimeRoot:c.root}));noWrite(c.st,before);
+ refused(transport.prepareCityMigration({...c.capture()}));noWrite(c.st,before);
+ const forged=copy(ok(city.createCityBinding(top.catalog,top.mapping)).binding);
+ refused(transport.commitCityMigration({root:other,binding:forged,checkpoint:fixture('BRESET').checkpoint},{expectedRuntimeRoot:c.root}));noWrite(c.st,before);
+ const once=await context(t,'V1_3'),capturedOnce=once.capture();
+ ok(transport.prepareCityMigration(capturedOnce));refused(transport.prepareCityMigration(capturedOnce));assert.equal(once.st.boundWrites(),0);
+ const drift=await context(t,'BFOREIGN'),pending=prepare(drift),replacement=fixture('BRESET').pair;
+ drift.st.values.set(SOURCE_KEY,replacement.source);drift.st.values.set(BOUND_KEY,replacement.bound);
+ const changed=drift.st.pair();refused(commit(drift,pending));noWrite(drift.st,changed);
+});
+
+test('C-F03 canonical owner/root/session/catalog/mapping refusal does not execute or write caller-selected valid state',async t=>{
+ {
+  const c=await activated(t,'V1_3'),foreign=ok(native.restoreIndependentCheckpointBytes(fixture('V1_4').checkpoint)).root;
+  const before=c.st.pair(),prior=JSON.stringify(snap(c.s.root));
+  refused(c.s.checkoutEconomy(foreign,checkoutIntent(foreign),top.mapping));
+  noWrite(c.st,before);assert.equal(JSON.stringify(snap(c.s.root)),prior);
+ }
+ {
+  const c=await activated(t,'V1_3'),intent=checkoutIntent(c.s.root),root=c.s.root;
+  root.shop={...root.shop,credits:root.shop.credits-1};
+  const before=c.st.pair(),snapshot=copy(snap(root));refused(c.s.checkoutEconomy(root,intent,top.mapping));
+  noWrite(c.st,before);equalNative(root,snapshot);
+ }
+ {
+  const c=await activated(t,'V1_3'),foreignTop={ok:true,catalog:top.catalog,mapping:{...top.mapping,householdId:'foreign-wallet-owner'}};
+  const before=c.st.pair(),snapshot=copy(snap(c.s.root));
+  refused(c.s.checkoutEconomy(c.s.root,checkoutIntent(c.s.root,foreignTop),foreignTop.mapping));
+  noWrite(c.st,before);equalNative(c.s.root,snapshot);
+ }
+ {
+  const c=await activated(t,'V1_3'),before=c.st.pair(),prior=copy(snap(c.s.root));
+  const callerChosen={...c.s.root,shop:{...c.s.root.shop,credits:c.s.root.shop.credits+1}};
+  refused(c.s.writeSharedEdit(c.s.root,callerChosen));
+  noWrite(c.st,before);equalNative(c.s.root,prior,'arbitrary valid detached wallet is not a trusted editor command');
+ }
+ {
+  const c=await activated(t,'V1_2'),raw=c.st.pair().bound;
+  const changed=copy(ok(catalog.catalogSnapshot(top.catalog)).value);
+  changed.districts[0].transform.x+=1;
+  const otherCatalog=ok(catalog.createCityCatalog(changed)).catalog;
+  refused(city.parseCityEnvelope(mutationSeal('same-id-revision-foreign-catalog',raw),otherCatalog,top.mapping));
+  refused(city.parseCityEnvelope(raw,top.catalog,{...top.mapping,householdId:'other-household'}));
+  refused(city.parseCityEnvelope(raw,top.catalog,{...top.mapping,lotId:'unknown-lot'}));
+  const before=c.st.pair(),intent=checkoutIntent(c.s.root);c.s.retire();
+  refused(c.s.checkoutEconomy(c.s.root,intent,top.mapping));noWrite(c.st,before);
+ }
+});
+
+test('C-F04 exact historical bound readers, already-open save/autosave and import paths cannot downgrade current city',async t=>{
+ for(const id of ['old-bound','pre-c']){
+  const old=await historical(id,'src/independent-migration-stage.js'),backup=await historical(id,'src/qsk-09-backup.js');
+  const st=memory(fixture('V1_2').pair);
+  const oldOpen=old.openIndependentStorageSession(st,SOURCE_KEY,BOUND_KEY,{allowPortableBackup:true});
+  assert.equal(oldOpen.status,'ready',id+': '+oldOpen.reason);ok(oldOpen.write());
+  const oldPortable=ok(oldOpen.exportBound()).text,oldPreview=ok(oldOpen.previewBound(oldPortable));st.arm();
+  const c=await context(t,'V1_2',top,st);ok(commit(c));st.arm();const durable=st.pair();
+  assert.equal(old.openIndependentStorageSession(st,SOURCE_KEY,BOUND_KEY,{allowPortableBackup:true}).status,'locked');
+  refused(oldOpen.write());refused(oldOpen.restoreBound(oldPreview));refused(oldOpen.previewBound(durable.bound));
+  const guarded=await guardedHistoricalWriter(id);refused(guarded(st,durable.source));
+  const validated=ok(backup.validateV1BackupText(durable.source));
+  refused(backup.commitV1Backup(st,SOURCE_KEY,validated,{blockedByKey:BOUND_KEY}));
+  noWrite(st,durable);
+ }
+ // No assertion that a noncooperating pre-MOB writer can be prevented.
+});
+
+test('C-F05 actual pinned pre-MOB writer races cutover and later changes V1: retain city plus raw fork, no retry/merge',async t=>{
+ const writeOld=await preMobWriter();
+ for(const timing of ['inside-set','after-confirm']){
+  const c=await context(t,'BPAID'),proposal=prepare(c),original=c.st.pair();
+  const legacy=JSON.parse(original.source);legacy.shop.credits+=77;
+  const oldBytes=mutationSeal('pre-mob-fork-'+timing,legacy);
+  if(timing==='inside-set')c.st.onWrite(key=>{if(key===BOUND_KEY){c.st.onWrite(null);assert.equal(writeOld(c.st,oldBytes),true);}});
+  const result=commit(c,proposal);
+  if(timing==='inside-set'){refused(result);assert.equal(result.writeState,'uncertain');}
+  else {ok(result);assert.equal(writeOld(c.st,oldBytes),true);}
+  const durable=c.st.pair();assert.notEqual(durable.bound,original.bound);assert.notEqual(durable.source,original.source);
+  assert.equal(c.st.boundWrites(),1);assert.equal(c.st.sourceWrites(),1,'only the historical writer changed V1');
+  const parsed=ok(city.parseCityEnvelope(durable.bound,top.catalog,top.mapping));
+  assert.equal(ok(city.nativeRecoveryMaterial(parsed.envelope.recovery)).source,original.source);
+  const blocked=native.openIndependentStorageSession(c.st,SOURCE_KEY,BOUND_KEY,options(c.lease));
+  assert.equal(blocked.status,'locked');
+  c.st.arm();const raw=ok(transport.captureRecovery(c.st,{sourceKey:SOURCE_KEY,key:BOUND_KEY,catalog:top.catalog,mapping:top.mapping}));
+  assert.equal(raw.stable,true);assert.equal(raw.readable,true);
+  const exported=JSON.parse(raw.text);assert.ok(strings(exported).includes(durable.source));assert.ok(strings(exported).includes(durable.bound));
+  ok(transport.recordRecoveryExport(raw.capture));noWrite(c.st,durable);
+  refused(commit(c,proposal));noWrite(c.st,durable);
+ }
+});
+
+test('C-F06 city ownership cannot be stripped or disguised; only genuine native untagged intake remains absent in the inverse',async t=>{
+ const c=await activated(t,'BPAID'),valid=c.st.pair().bound;
+ for(const field of ['address','nativeTag']){
+  const e=JSON.parse(valid);delete e.state.households[top.mapping.householdId].homeMarket.orders[0][field];
+  refused(city.parseCityEnvelope(mutationSeal('strip-'+field,e),top.catalog,top.mapping));
+ }
+ const e=JSON.parse(valid);e.kind='mob-independent-bound-save';
+ const st=memory({source:c.st.pair().source,bound:mutationSeal('spoof-native-discriminator',e)});
+ const fail=transport.captureCityMigration(st,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease:c.lease,catalog:top.catalog,mapping:top.mapping,expectedRuntimeRoot:c.s.root});
+ refused(fail);assert.equal(st.boundWrites(),0);
+ const old=await activated(t,'V1_ADDITIVE'),decoded=readCity(old);
+ equalNative(decoded.root,old.f.expected);
+ const h=decoded.envelope.state.households[top.mapping.householdId];
+ for(const row of [...h.kitchen.deliveries,...h.kitchen.pantryDeliveries])assert.equal(row.nativeTag,'legacy-intake');
+ for(const row of [...decoded.root.kitchen.deliveries,...decoded.root.kitchen.pantryDeliveries])assert.equal(Object.hasOwn(row,'ownedEffect'),false);
+ const forged=JSON.parse(old.st.pair().bound);forged.state.households[top.mapping.householdId].kitchen.deliveries[0].payload.dueAt+=1;
+ refused(city.parseCityEnvelope(mutationSeal('forged-legacy-intake-payload',forged),top.catalog,top.mapping));
+});
+
+test('C-F07 interruption boundaries reopen one durable authority without duplicate migration, command or tick',async t=>{
+ const before=await context(t,'BPAID'),prepared=prepare(before),oldPair=before.st.pair();
+ noWrite(before.st,oldPair);
+ const oldSession=native.openIndependentStorageSession(before.st,SOURCE_KEY,BOUND_KEY,{allowPortableBackup:true});
+ assert.equal(oldSession.status,'ready');equalNative(oldSession.root,before.f.expected);
+ const interrupted=await context(t,'BPAID'),pending=prepare(interrupted);interrupted.st.arm('after-throw');
+ const interruptedResult=refused(commit(interrupted,pending));assert.equal(interruptedResult.writeState,'uncertain');
+ interrupted.st.clear();const complete=readCity(interrupted);equalNative(complete.root,interrupted.f.expected);
+ assert.equal(interrupted.st.boundWrites(),1);
+ for(const boundary of ['confirmed-before-reload','adopted-then-reloaded']){
+  const c=await context(t,'BPAID');ok(commit(c));const durable=c.st.pair(),generation=readCity(c).envelope.meta.generation;
+  if(boundary==='adopted-then-reloaded'){const first=session(c);equalNative(first.root,c.f.expected);first.retire();}
+  c.st.arm();const reopened=session(c);equalNative(reopened.root,c.f.expected);
+  assert.equal(readCity(c).envelope.meta.generation,generation);noWrite(c.st,durable);
+ }
+ // Actual readiness/asset failure is exercised in the assembled browser probe.
+ const game=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ assert.ok(game.includes('commitCityMigration')&&game.includes('bootReadyToSave'),'production readiness composition is part of affected scope');
+ assert.ok(prepared,'pre-write proposal was prepared without adopting it');
+});
+
+test('C-F08 unchanged quota/security and uncertain returned/partial writes are distinct, one-attempt outcomes',async t=>{
+ for(const fault of ['quota','security','after-throw','noop','unreadable-after','mismatch-after']){
+  const c=await context(t,'BPAID'),pending=prepare(c),alternative=prepare(c),before=c.st.pair();c.st.arm(fault);
+  const result=refused(commit(c,pending));
+  assert.equal(c.st.boundWrites(),1);assert.equal(c.st.sourceWrites(),0);
+  if(fault==='quota'||fault==='security'){
+   assert.equal(result.writeState,'unchanged');assert.deepEqual(c.st.pair(),before);
+  }else{
+   assert.equal(result.writeState,'uncertain');assert.equal(result.recoveryRequired,true);
+   const writes=c.st.boundWrites();refused(commit(c,pending));assert.equal(c.st.boundWrites(),writes,'no automatic or reused-proposal retry');
+   refused(commit(c,alternative));assert.equal(c.st.boundWrites(),writes,'another previously prepared capability cannot retry uncertainty');
+   refused(transport.captureCityMigration(c.st,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease:c.lease,catalog:top.catalog,mapping:top.mapping,expectedRuntimeRoot:c.root}));
+   assert.equal(c.st.boundWrites(),writes,'uncertainty retires the captured runtime root');
+   c.st.clear();
+   if(fault!=='noop')equalNative(readCity(c).root,c.f.expected,'actual durable city survives uncertain acknowledgement');
+   else assert.deepEqual(c.st.pair(),before);
+  }
+ }
+ const c=await activated(t,'V1_3');
+ for(const fault of ['quota','after-throw']){
+  const local=fault==='quota'?c:await activated(t,'V1_3');
+  const before=local.st.pair(),root=local.s.root;
+  assert.ok(activity.setIndependentHouseholdControls(root,{paused:!root.paused}));
+  local.st.arm(fault);const result=refused(local.s.write());assert.equal(local.st.boundWrites(),1);
+  if(fault==='quota'){assert.deepEqual(local.st.pair(),before);assert.equal(local.s.uncertain,false);}
+  else {assert.equal(local.s.uncertain,true);local.st.clear();const n=local.st.boundWrites();refused(local.s.write());assert.equal(local.st.boundWrites(),n);}
+ }
+});
+
+test('C-F09 malformed/future/unreadable/changing observations never fall back, raw recovery works without playable root or lease',async t=>{
+ const valid=await activated(t,'V1_2'),future=JSON.parse(valid.st.pair().bound);future.schema++;
+ for(const [label,bytes] of [['malformed','{'],['future',JSON.stringify(future)],['fake-bound','{"kind":"mob-independent-bound-save","schema":1,"checkpoint":"{}"}']]){
+  const st=memory({source:valid.f.pair.source,bound:mutationSeal(label,bytes)}),before=st.pair();
+  refused(transport.captureCityMigration(st,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease:valid.lease,catalog:top.catalog,mapping:top.mapping,expectedRuntimeRoot:valid.s.root}));
+  const recovery=ok(transport.captureRecovery(st,{sourceKey:SOURCE_KEY,key:BOUND_KEY}));
+  assert.equal(recovery.stable,true);assert.equal(recovery.readable,true);
+  assert.ok(strings(JSON.parse(recovery.text)).includes(bytes));ok(transport.recordRecoveryExport(recovery.capture));noWrite(st,before);
+ }
+ const unreadable=memory(valid.f.pair);unreadable.onRead(key=>{if(key===SOURCE_KEY)throw Error('synthetic source denied');});
+ const raw=ok(transport.captureRecovery(unreadable,{sourceKey:SOURCE_KEY,key:BOUND_KEY}));
+ assert.equal(raw.readable,false);assert.ok(raw.text.includes('"unreadable"'));assert.equal(unreadable.calls.length,0);
+ const changing=memory(valid.f.pair);let reads=0;
+ changing.onRead(key=>{if(key===SOURCE_KEY&&++reads===2)changing.values.set(SOURCE_KEY,fixture('V1_3').pair.source);});
+ const torn=ok(transport.captureRecovery(changing,{sourceKey:SOURCE_KEY,key:BOUND_KEY}));
+ assert.equal(torn.stable,false);assert.equal(changing.calls.length,0);
+ const noLease=await transport.acquireSaveLease(valid.locks,BOUND_KEY);
+ assert.equal(Boolean(noLease.lease&&transport.saveLeaseHeld(noLease.lease)),false,'second document cannot obtain this held common lease');
+});
+
+test('C-F10 one-shot portable/recovery previews bind exact predecessor and lease; drift/cancel/retire/reset invalidate them',async t=>{
+ {
+  const c=await activated(t,'BPAID'),backup=ok(c.s.exportBound()).text,before=c.st.pair(),rootBefore=copy(snap(c.s.root));
+  const p=ok(c.s.previewBound(backup));assert.equal(c.s.backupPreviewPending,true);noWrite(c.st,before);
+  refused(c.s.write());noWrite(c.st,before);equalNative(c.s.root,rootBefore);
+  c.s.cancelBackupPreview(p);assert.equal(c.s.backupPreviewPending,false);refused(c.s.restoreBound(p));noWrite(c.st,before);
+  const p2=ok(c.s.previewBound(backup));c.s.retire();refused(c.s.restoreBound(p2));noWrite(c.st,before);
+ }
+ {
+  const c=await activated(t,'BPAID'),backup=ok(c.s.exportBound()).text,p=ok(c.s.previewBound(backup));
+  c.st.values.set(SOURCE_KEY,fixture('V1_3').pair.source);const changed=c.st.pair();
+  refused(c.s.restoreBound(p));noWrite(c.st,changed);
+ }
+ {
+  const c=await activated(t,'BPAID'),backup=ok(c.s.exportBound()).text,oldEpoch=readCity(c).envelope.meta.epoch;
+  const p=ok(c.s.previewBound(backup));ok(c.s.restoreBound(p));assert.equal(c.st.boundWrites(),1);
+  const restored=c.st.pair();refused(c.s.restoreBound(p));assert.deepEqual(c.st.pair(),restored);assert.equal(c.st.boundWrites(),1);
+  assert.notEqual(readCity(c).envelope.meta.epoch,oldEpoch);equalNative(readCity(c).root,c.f.expected);
+ }
+ {
+  const c=await activated(t,'V1_3'),oldRoot=c.s.root,intent=checkoutIntent(oldRoot);
+  ok(c.s.reset({confirmed:true}));const reset=c.st.pair();c.st.arm();
+  refused(c.s.checkoutEconomy(oldRoot,intent,top.mapping));noWrite(c.st,reset);
+ }
+ {
+  const good=await activated(t,'BPAID'),chosen=ok(good.s.exportBound()).text;
+  const broken=memory({source:fixture('V1_2').pair.source,bound:'{'});
+  const locks=lockProvider(),grant=await transport.acquireSaveLease(locks,BOUND_KEY),lease=grant.lease;assert.ok(lease);t.after(()=>transport.releaseSaveLease(lease));
+  const capture=ok(transport.captureRecovery(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,catalog:top.catalog,mapping:top.mapping}));
+  const receipt=ok(transport.recordRecoveryExport(capture.capture)).receipt;
+  const preview=ok(transport.previewRecoveryRestore(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease,catalog:top.catalog,mapping:top.mapping,exportReceipt:receipt,text:chosen})).preview;
+  const before=broken.pair();refused(transport.commitRecoveryRestore(preview,{savedExportConfirmed:false}));noWrite(broken,before);
+  const preview2=ok(transport.previewRecoveryRestore(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease,catalog:top.catalog,mapping:top.mapping,exportReceipt:receipt,text:chosen})).preview;
+  broken.values.set(BOUND_KEY,'{"changed":true}');const drift=broken.pair();
+  refused(transport.commitRecoveryRestore(preview2,{savedExportConfirmed:true}));noWrite(broken,drift);
+  const fresh=ok(transport.captureRecovery(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,catalog:top.catalog,mapping:top.mapping}));
+  const selected=ok(transport.previewRecoveryRestore(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease,catalog:top.catalog,mapping:top.mapping,exportReceipt:ok(transport.recordRecoveryExport(fresh.capture)).receipt,text:chosen})).preview;
+  const result=ok(transport.commitRecoveryRestore(selected,{savedExportConfirmed:true}));
+  assert.equal(result.reloadRequired,true);assert.equal(broken.boundWrites(),1);assert.equal(broken.sourceWrites(),0);
+  equalNative(ok(city.parseCityEnvelope(broken.pair().bound,top.catalog,top.mapping)).root,good.f.expected);
+  const durable=broken.pair();refused(transport.commitRecoveryRestore(selected,{savedExportConfirmed:true}));assert.deepEqual(broken.pair(),durable);assert.equal(broken.boundWrites(),1);
+ }
+});
+
+test('C-F11 native to city to portable clean-profile import/reload preserves busy paid intent and continues native effects once',async t=>{
+ const original=await activated(t,'BPAID'),exported=ok(original.s.exportBound()).text,baseline=copy(snap(original.s.root));
+ const clean=await activated(t,'EMPTY'),preview=ok(clean.s.previewBound(exported)),before=clean.st.pair();
+ noWrite(clean.st,before);ok(clean.s.restoreBound(preview));assert.equal(clean.st.boundWrites(),1);assert.equal(clean.st.sourceWrites(),0);
+ assert.equal(clean.st.pair().source,null,'clean device retains missing V1');
+ const decoded=readCity(clean);equalNative(decoded.root,baseline,'import has no tick/payment/settlement');
+ const reopened=session(clean),root=reopened.root;
+ equalNative(root,baseline,'fresh city reload preserves native busy and queue state');
+ const pending={home:copy(root.homeMarket.orders[0]),pantry:copy(root.kitchen.pantryDeliveries[0]),ready:copy(root.kitchen.deliveries[0])};
+ const money=copy(root.shop),history=copy(root.financialHistory),due=Math.max(...Object.values(pending).map(x=>x.dueAt));
+ const start=root.minutes,steps=Math.ceil((due-start)/.30)+10;assert.ok(steps>0&&steps<=1200,'bounded actual delivery continuation');
+ const token=owners.captureNativeEffectOwner(root,top);
+ for(let i=0;i<steps;i++)household.advanceHouseholdRuntime(root,.30,null,token);
+ assert.ok(Math.abs(root.minutes-(start+steps*.30))<1e-7,'one shared native clock');
+ assert.equal(root.homeMarket.orders.length,0);assert.equal(root.kitchen.pantryDeliveries.length,0);assert.equal(root.kitchen.deliveries.length,0);
+ assert.deepEqual(root.shop,money);assert.deepEqual(root.financialHistory,history,'arrival never debits or adds duplicate purchase receipts');
+ assert.equal(root.world.furniture.instances.filter(x=>x.instanceId===pending.home.instanceId).length,1);
+ ok(reopened.write());const after=readCity(clean).root;
+ const arrived={money:copy(after.shop),history:copy(after.financialHistory),pantry:copy(after.kitchen.pantry),
+  items:copy(after.world.furniture.instances),prepared:copy(after.kitchen.prepared)};
+ const again=session(clean),next=again.root,nextToken=owners.captureNativeEffectOwner(next,top);
+ for(let i=0;i<3;i++)household.advanceHouseholdRuntime(next,.30,null,nextToken);
+ assert.deepEqual(next.shop,arrived.money);assert.deepEqual(next.financialHistory,arrived.history);
+ assert.deepEqual(next.kitchen.pantry,arrived.pantry);assert.deepEqual(next.world.furniture.instances,arrived.items);assert.deepEqual(next.kitchen.prepared,arrived.prepared);
+ const working=await activated(t,'BWORK'),r=working.s.root,id=working.f.meta.details.worker,shift=working.f.meta.details.pendingShiftId;
+ const owner=owners.captureNativeEffectOwner(r,top);for(let i=0;i<24;i++)household.advanceHouseholdRuntime(r,.30,null,owner);
+ assert.equal(r.financialHistory.entries.filter(x=>x.id==='salary:'+shift&&x.actorId===id).length,1);
+ assert.equal(r.careerSystem.settlementIds.filter(x=>x===shift).length,1);ok(working.s.write());
+ const paidAgain=session(working),token2=owners.captureNativeEffectOwner(paidAgain.root,top);
+ for(let i=0;i<3;i++)household.advanceHouseholdRuntime(paidAgain.root,.30,null,token2);
+ assert.equal(paidAgain.root.financialHistory.entries.filter(x=>x.id==='salary:'+shift).length,1);
+ // Source-review finding: object insertion order is not native semantics.
+ // Exercise both an imported city and a currently stored native bound record.
+ for(const format of ['city','native-bound']){
+  const reverse=row=>Object.fromEntries(Object.entries(row).reverse());
+  let reordered;
+  if(format==='city'){
+   const value=JSON.parse(exported),rows=value.state.households[top.mapping.householdId].financialHistory.entries;
+   rows.forEach(row=>{row.payload=reverse(row.payload);row.address=reverse(row.address);});
+   reordered=mutationSeal('city-reordered-finance-row-keys',value);
+  }else{
+   const value=JSON.parse(fixture('BPAID').pair.bound),checkpoint=JSON.parse(value.checkpoint);
+   checkpoint.layout.shared.financialHistory.entries=checkpoint.layout.shared.financialHistory.entries.map(reverse);
+   value.checkpoint=JSON.stringify(checkpoint);reordered=mutationSeal('native-bound-reordered-finance-row-keys',value);
+  }
+  let target;
+  if(format==='city'){
+   target=await activated(t,'EMPTY');ok(target.s.restoreBound(ok(target.s.previewBound(reordered))));
+  }else{
+   target=await context(t,'BPAID',top,memory({source:fixture('BPAID').pair.source,bound:reordered}));
+   ok(commit(target));
+  }
+  const live=session(target),r=live.root,retained=copy(r.financialHistory.entries),wallet=r.shop.credits;
+  equalNative(r,baseline,'row key order changes no imported values');
+  ok(live.write());
+  const actorId=activity.residentIdsForSimulation(r).at(-1);
+  const added=ok(finance.recordFinanceChange(r,{...r.shop,credits:wallet-1},{
+   kind:'purchase',sourceId:'world-c-key-order',actorId,atGameMinute:Math.floor(r.minutes),receiptId:'c-order-'+format
+  }));
+  r.shop=added.shop;r.financialHistory=added.financialHistory;
+  ok(live.write());const durable=readCity(target).root;
+  assert.deepEqual(durable.financialHistory.entries.slice(0,retained.length),retained,'retained native rows stay semantically exact');
+  const appended=durable.financialHistory.entries.at(-1);
+  assert.equal(appended.id,'c-order-'+format);assert.equal(appended.ownedEffect?.householdId,top.mapping.householdId);
+  assert.equal(durable.shop.credits,wallet-1);assert.deepEqual(r.financialHistory,durable.financialHistory,'confirmed finance annotation reaches the live root');
+ }
+});
+
+test('C-F12 mature/dormant identities, native limits, unknown owners, encoded occupancy and frozen baseline CPU ceilings',{timeout:120000},async t=>{
+ for(const id of ['V1_4','BPAID','BMATURE','B500']){
+  const limit=corpus.manifest.timings[id];assert.equal(limit.nativeStrictRoundtripMs.length,5);
+  const migrations=[],writes=[];
+  for(let n=0;n<5;n++){
+   const c=await context(t,id),started=performance.now();ok(commit(c));const migration=performance.now()-started;
+   migrations.push(migration);assert.ok(migration<=limit.migrationLimitMs,id+' frozen migration ceiling');
+   const s=session(c);equalNative(s.root,c.f.expected);
+   assert.ok(activity.setIndependentHouseholdControls(s.root,{paused:!s.root.paused}));
+   const at=performance.now();ok(s.write());const write=performance.now()-at;writes.push(write);
+   assert.ok(write<=limit.ordinaryWriteLimitMs,id+' frozen ordinary write ceiling');
+   const pair=c.st.pair(),r=readCity(c);
+   assert.ok(pair.bound.length<=32000000);assert.ok(JSON.stringify(r.envelope.state).length<=8000000);
+   assert.ok(JSON.stringify(r.envelope.binding.catalog).length<=1000000);
+   if(n===0)console.log(JSON.stringify({kind:'world-02-c-occupancy',fixture:id,
+    sourceUtf16:pair.source?.length||0,cityUtf16:pair.bound.length,
+    durableUtf16:(pair.source?.length||0)+pair.bound.length,
+    durableUtf8:Buffer.byteLength(pair.source||'')+Buffer.byteLength(pair.bound),
+    portableUtf8:Buffer.byteLength(ok(s.exportBound()).text)}));
+  }
+  console.log(JSON.stringify({kind:'world-02-c-frozen-timing',fixture:id,baseline:limit,migrationMs:migrations,ordinaryWriteMs:writes}));
+ }
+ const c=await activated(t,'V1_2'),valid=c.st.pair().bound;
+ for(const mutate of [e=>{e.state.unknownOwner={credits:1};},e=>{e.state.people[Object.keys(e.state.people)[0]].actor.unknownIntent={};},
+  e=>{e.meta.generation=1000000001;},e=>{e.state.households['unbound-household']=copy(e.state.households[top.mapping.householdId]);}]){
+  const e=JSON.parse(valid);mutate(e);refused(city.parseCityEnvelope(mutationSeal('unknown-owner-or-limit',e),top.catalog,top.mapping));
+ }
+ const excessive=mutationSeal('encoded-city-over-limit',valid+' '.repeat(32000001-valid.length));
+ refused(city.parseCityEnvelope(excessive,top.catalog,top.mapping));
+ const f=fixture('V1_2'),atLimit=f.pair.source+' '.repeat(8000000-f.pair.source.length);
+ assert.equal(atLimit.length,8000000);mutationSeal('native-source-at-limit',atLimit);
+ const accepted=await context(t,'V1_2',top,memory({source:atLimit,bound:null}));
+ const before=accepted.st.pair();ok(commit(accepted));assert.equal(accepted.st.pair().source,before.source);equalNative(readCity(accepted).root,f.expected);
+ const tooLarge=memory({source:mutationSeal('native-source-over-limit',atLimit+' '),bound:null}),prior=tooLarge.pair();
+ refused(transport.captureCityMigration(tooLarge,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease:c.lease,catalog:top.catalog,mapping:top.mapping,expectedRuntimeRoot:c.s.root}));
+ noWrite(tooLarge,prior);const raw=ok(transport.captureRecovery(tooLarge,{sourceKey:SOURCE_KEY,key:BOUND_KEY}));
+ assert.ok(strings(JSON.parse(raw.text)).includes(prior.source));noWrite(tooLarge,prior);
+});
