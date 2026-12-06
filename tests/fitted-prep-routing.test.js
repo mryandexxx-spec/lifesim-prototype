@@ -488,17 +488,21 @@ test('native paused prep drops a detached owner or replaced fixture instead of r
 });
 
 test('native prep releases its position and tool on non-null kind change, cancel/reset and destroy',()=>{
- for(const next of [null,{kind:'wash',frame:{sku:'sink.modern',targetId:'sink-a',elapsed:0}},
-  frame('prep.oak','prep-a',0)]){
+ for(const next of [null,{kind:'wash',frame:{sku:'sink.farm',targetId:'sink-a',elapsed:0}},
+  {kind:'meal',frame:{targetId:'table-a',elapsed:0}},frame('prep.oak','prep-a',0)]){
   const f=nativeFixture();f.controller.setFrame(frame('prep.stone'));f.lateBase();f.controller.restorePaused();
   assert.ok(f.model.getLocalPosition().distance(f.base)>.29);
   f.controller.setFrame(next,true);
   assert.equal(f.prop.enabled,false,'leaving kind/target SKU must hide the old tool immediately');
   assert.ok(f.model.getLocalPosition().distance(f.base)<1e-10,'release only the old owned stance');
   const count=f.solves();f.admit(false);f.controller.restorePaused();
-  if(next?.kind==='prep')assert.equal(f.solves(),count+1,'new SKU needs admission even when the instance ID is unchanged');
-  else assert.equal(f.solves(),count,'cancel/reset/non-prep pause cannot replay prep');
-  assert.equal(f.prop.enabled,false);
+  if(next?.kind==='prep'||next?.kind==='wash'){
+   assert.equal(f.solves(),count+1,'new standing action must attempt fresh admission, even while paused');
+   assert.deepEqual(f.events.filter(e=>e[0]==='solve').at(-1).slice(1,4),
+    [next.frame.sku,next.frame.targetId,next.frame.elapsed],'only the newly addressed action may be solved');
+  }else assert.equal(f.solves(),count,'cancel/reset/non-standing pause cannot replay prep');
+  assert.equal(f.prop.enabled,false,'failed new admission must never restore the old tool');
+  assert.ok(f.model.getLocalPosition().distance(f.base)<1e-10,'failed new admission must never restore the old stance');
   f.controller.destroy();
  }
  const f=nativeFixture();f.controller.setFrame(frame('prep.stone'));f.lateBase();f.controller.restorePaused();
