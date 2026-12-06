@@ -1,7 +1,6 @@
-name: B2.3 prep stone Q-A1 authoring preview
+name: B2.3 prep stone Q-A1 native thumbnail
 
-# Diagnostic branch created from e2a05f7affcdad3946f2b7f81ae18d49ce0f860f.
-# No PR, workflow_call, dispatch, runtime staging, or deployment trigger.
+# One native-size capture on the existing isolated diagnostic branch only.
 on:
   push:
     branches:
@@ -11,6 +10,7 @@ on:
       - review-furniture/prep-stone-q-a1/prep.stone.q-a1.glb
       - review-furniture/prep-stone-q-a1/NOTICE.txt
       - review-furniture/prep-stone-q-a1/preview.py
+      - review-furniture/prep-stone-q-a1/thumbnail.py
 
 permissions:
   contents: read
@@ -20,10 +20,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  preview:
+  thumbnail:
     if: github.event_name == 'push' && github.ref == 'refs/heads/diag/b23-prep-stone-a1-20261206'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     container:
       image: mcr.microsoft.com/playwright/python:v1.57.0-noble
       options: --init --shm-size=1g
@@ -37,6 +37,7 @@ jobs:
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
       PREVIEW_ASSET_SHA: 6d5ea218a12e407cdc1ca0d272eb110db89d25a6313e10a86c330fa47b903e33
       PREVIEW_SCRIPT_SHA: 2c654bacb580a6e239aaf98b1f7c789ec0b00b8b92fc3a588b63a054c88f0040
+      THUMBNAIL_SCRIPT_SHA: d1411e450c0fec03380c55478c98443caf07f40b92ecb2d9d826073c311e34a4
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,25 +52,26 @@ jobs:
           python-version: '3.11'
       - name: Trust exact checkout path in the container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Verify exact public preview inputs
+      - name: Verify exact public thumbnail inputs
         run: |
           set -euo pipefail
           python - <<'PY'
           import hashlib, json, os, pathlib, subprocess
           root = pathlib.Path('review-furniture/prep-stone-q-a1')
-          assert {p.name for p in root.iterdir()} == {'prep.stone.q-a1.glb', 'NOTICE.txt', 'preview.py'}
+          assert {p.name for p in root.iterdir()} == {'prep.stone.q-a1.glb', 'NOTICE.txt', 'preview.py', 'thumbnail.py'}
           assert all(p.is_file() and not p.is_symlink() for p in root.iterdir())
           asset = (root / 'prep.stone.q-a1.glb').read_bytes()
-          assert len(asset) == 21392
-          assert hashlib.sha256(asset).hexdigest() == os.environ['PREVIEW_ASSET_SHA']
+          assert len(asset) == 21392 and hashlib.sha256(asset).hexdigest() == os.environ['PREVIEW_ASSET_SHA']
           assert hashlib.sha256((root / 'preview.py').read_bytes()).hexdigest() == os.environ['PREVIEW_SCRIPT_SHA']
-          assert 0 < (root / 'NOTICE.txt').stat().st_size < 65536
+          assert hashlib.sha256((root / 'thumbnail.py').read_bytes()).hexdigest() == os.environ['THUMBNAIL_SCRIPT_SHA']
+          notice = (root / 'NOTICE.txt').read_bytes()
+          assert len(notice) == 1129 and hashlib.sha256(notice).hexdigest() == 'e18ef744b5c15b8e97422ae62c79a8307f98201419912f9179ada8e0dc6b644e'
           assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == os.environ['GITHUB_SHA']
           package = json.loads(pathlib.Path('package.json').read_text())
           lock = json.loads(pathlib.Path('package-lock.json').read_text())
           assert package['devDependencies']['playcanvas'] == '2.24.1'
           assert lock['packages']['node_modules/playcanvas']['version'] == '2.24.1'
-          print('B23_PUBLIC_INPUTS_VERIFIED', os.environ['GITHUB_SHA'], os.environ['PREVIEW_ASSET_SHA'])
+          print('B23_THUMBNAIL_INPUTS_VERIFIED', os.environ['GITHUB_SHA'], os.environ['PREVIEW_ASSET_SHA'])
           PY
       - name: Install locked PlayCanvas without package scripts
         timeout-minutes: 3
@@ -82,58 +84,55 @@ jobs:
       - name: Prepare pinned Python renderer packages
         timeout-minutes: 3
         run: python -m pip install --no-cache-dir playwright==1.57.0 Pillow==11.3.0
-      - name: Capture eight exact WebKit views
+      - name: Capture one original 300x225 cabinet thumbnail
         id: capture
-        timeout-minutes: 7
+        timeout-minutes: 3
         run: |
           set -euo pipefail
-          timeout --kill-after=15s 360s python -u review-furniture/prep-stone-q-a1/preview.py \
-            --asset review-furniture/prep-stone-q-a1/prep.stone.q-a1.glb \
-            --sha "$PREVIEW_ASSET_SHA" \
-            --with-props \
-            --out artifacts/b23-stone-q-a1
-      - name: Verify bounded public evidence before upload
+          timeout --kill-after=15s 150s python -u review-furniture/prep-stone-q-a1/thumbnail.py \
+            --out artifacts/b23-stone-thumbnail --timeout-seconds 120
+      - name: Verify two-file thumbnail evidence
         id: evidence
         if: ${{ always() }}
         run: |
           set -euo pipefail
           python - <<'PY'
           import hashlib, json, os, pathlib
-          root = pathlib.Path('artifacts/b23-stone-q-a1')
-          receipt_path = root / 'preview-receipt.json'
+          root = pathlib.Path('artifacts/b23-stone-thumbnail')
+          receipt_path = root / 'thumbnail-receipt.json'
           if not receipt_path.is_file():
-              print('B23_NO_PREVIEW_RECEIPT')
+              print('B23_NO_THUMBNAIL_RECEIPT')
               raise SystemExit(0)
-          sha = os.environ['PREVIEW_ASSET_SHA']
-          pairs = {(mode, view) for mode in ('cabinet', 'with-props') for view in ('front', 'side', 'top', 'three-quarter')}
-          expected = {f'preview-{sha[:8]}-{mode}-{view}.png' for mode, view in pairs}
+          expected = {'prep.stone.q-a1-6d5ea218.png', 'thumbnail-receipt.json'}
           files = list(root.iterdir())
           assert all(p.is_file() and not p.is_symlink() for p in files)
-          assert {p.name for p in files} <= expected | {'preview-receipt.json'}
-          assert receipt_path.stat().st_size < 2000000
-          assert sum(p.stat().st_size for p in files) < 25000000
+          assert {p.name for p in files} <= expected
+          assert receipt_path.stat().st_size < 200000
+          assert sum(p.stat().st_size for p in files) < 1000000
           receipt = json.loads(receipt_path.read_text())
           assert receipt['status'] in ('CAPTURED', 'FAILED')
-          for item in receipt['images']:
-              assert item['file'] in expected
+          assert receipt['ci']['sha'] == os.environ['GITHUB_SHA']
+          assert receipt['source']['sha256'] == os.environ['PREVIEW_ASSET_SHA']
+          if receipt['status'] == 'CAPTURED':
+              assert {p.name for p in files} == expected
+              assert receipt['width'] == 300 and receipt['height'] == 225
+              item = receipt['image']
+              assert item['file'] == 'prep.stone.q-a1-6d5ea218.png'
               data = (root / item['file']).read_bytes()
               assert len(data) == item['bytes'] and hashlib.sha256(data).hexdigest() == item['sha256']
-          if receipt['status'] == 'CAPTURED':
-              assert len(receipt['images']) == 8
-              assert {(i['mode'], i['view']) for i in receipt['images']} == pairs
-              assert {p.name for p in files} == expected | {'preview-receipt.json'}
-              assert receipt['source']['sha256'] == sha and receipt['ci']['sha'] == os.environ['GITHUB_SHA']
+              assert receipt['previewScriptSha256'] == os.environ['PREVIEW_SCRIPT_SHA']
+              assert receipt['thumbnailScriptSha256'] == os.environ['THUMBNAIL_SCRIPT_SHA']
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
               stream.write('upload=true\n')
-          print('B23_BOUNDED_EVIDENCE', receipt['status'], len(receipt['images']), sum(p.stat().st_size for p in files))
+          print('B23_THUMBNAIL_EVIDENCE', receipt['status'], sum(p.stat().st_size for p in files))
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.evidence.outputs.upload == 'true' }}
         with:
-          name: b23-stone-q-a1-preview-${{ github.sha }}
+          name: b23-stone-q-a1-thumbnail-${{ github.sha }}
           path: |
-            artifacts/b23-stone-q-a1/preview-receipt.json
-            artifacts/b23-stone-q-a1/preview-*.png
+            artifacts/b23-stone-thumbnail/thumbnail-receipt.json
+            artifacts/b23-stone-thumbnail/prep.stone.q-a1-6d5ea218.png
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
