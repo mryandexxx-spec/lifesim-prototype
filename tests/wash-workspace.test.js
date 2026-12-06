@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {WASH_WORKSPACE as P,WASH_ASSETS,washProfileForSpec,washProfileForSku,washPalmTarget,washReachBudget,washHandKnuckles} from '../src/wash-workspace.mjs';
+import {WASH_WORKSPACE as P,WASH_ASSETS,washProfileForSpec,washProfileForSku,washPalmTarget,washReachBudget,washHandKnuckles,washCenterAllowed,chooseWashCenter} from '../src/wash-workspace.mjs';
 test('wash workspace has no production geometry admission until exact compatible data',()=>{
  assert.deepEqual(Object.keys(WASH_ASSETS),[]);
  for(const sku of ['sink.farm','sink.steel','sink.future',null])assert.equal(washProfileForSku(sku),null);
@@ -54,4 +54,23 @@ test('actual wash knuckle resolver uses exact bilateral Mixamo Hand names and pr
  assert.deepEqual(washHandKnuckles(null,cas,'R').map(b=>b.name),casNames.slice(0,4));
  assert.deepEqual(washHandKnuckles(null,cas,'L').map(b=>b.name),casNames.slice(4));
  assert.equal(washHandKnuckles(null,cas,'X'),null);
+});
+
+test('measured failed native workspace admits a bounded common center without extending limbs or reducing margin',()=>{
+ // Real R2 trace, Alex at elapsed 1.2, after the 35-degree candidate.
+ // Numeric fixture is an independent regression, not a per-actor tuning table.
+ const arms=[
+  {side:'R',shoulder:[-.14461517333984375,1.5404651165008545,-.6715321540832535],length:.5105649900361433,width:.08087474526731034,palmLength:.1296612307520283},
+  {side:'L',shoulder:[.24762439727783203,1.555611252784729,-.6716973781585711],length:.5204916741922474,width:.08087489794292019,palmLength:.11928569134293267}
+ ];
+ assert.ok(washReachBudget(arms).margin<-.06);
+ const plan=chooseWashCenter(arms);assert.ok(plan);
+ assert.ok(washCenterAllowed(plan.center));assert.ok(plan.budget.margin>=P.planningMargin-1e-8);
+ assert.deepEqual(chooseWashCenter(structuredClone(arms)),plan);
+ assert.equal(chooseWashCenter(arms.map(a=>({...a,shoulder:[a.shoulder[0],1.6,-1.05]}))),null);
+ const nominal=[{side:'R',shoulder:[-.20,1.50,-.54],length:.569,width:.075,palmLength:.11},
+  {side:'L',shoulder:[.20,1.50,-.54],length:.569,width:.075,palmLength:.11}];
+ assert.deepEqual(chooseWashCenter(nominal).center,[...P.center]);
+ assert.equal(washCenterAllowed([0,1.31,-.17]),false);
+ assert.equal(washCenterAllowed([0,1.18,-.21]),false);
 });

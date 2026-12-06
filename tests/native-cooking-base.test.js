@@ -10,6 +10,7 @@ import {newHousehold} from '../src/household.js';
 import {activeResidentActor} from '../src/resident-registry.js';
 import {hasFittedPrep} from '../src/prep-board-visual.mjs';
 import {kitchenMotionFrame,nativeStandingKitchenPrefab} from '../src/a5-kitchen-motion.mjs';
+import {WASH_WORKSPACE,washProfileForSku} from '../src/wash-workspace.mjs';
 
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const sources={
@@ -41,7 +42,7 @@ function pausedPrepInput(who,sku,reserved,paused=true){
  return {loaded,saved,input:{preferred:true,actionId:native.action.id,paused,dt:paused?0:.03,kitchenFrame}};
 }
 
-function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controllerReady=true,prepController=false}={}){
+function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controllerReady=true,prepController=false,admittedWash=false}={}){
  const idle=who==='alex'?'Idle_3':'Idle_7',events=[];
  const model={position:[0,.03,0],pose:prepController?'base:'+clip+':'+time:'source-gesture',setLocalPosition(...p){
   this.position=p;events.push(['base-position',...p]);
@@ -74,10 +75,13 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
    // Merely changing the layer's state label does not evaluate its joints.
    if(paused&&held){model.pose=held;model.position=[0,.03,.30];return;}
    if(layer.transitioning){events.push(['prep-settling']);return;}
-   assert.equal(layer.activeState,'Listening_Gesture');
+   const stable=admittedWash&&frame.kind==='wash';
+   const expectedClip=stable?idle:'Listening_Gesture';
+   assert.equal(layer.activeState,expectedClip);
+   if(stable)assert.equal(layer.activeStateCurrentTime,0,'fixed wash source may not advance');
    if(paused){
     assert.equal(layer.activeStateCurrentTime,0,'cold entry must evaluate the selected first source frame');
-    assert.equal(model.pose,'base:Listening_Gesture:0','an unevaluated idle pose cannot be admitted');
+    assert.equal(model.pose,'base:'+expectedClip+':0','an unevaluated source pose cannot be admitted');
    }
    events.push(['prep-solve',paused,frame.frame.elapsed]);
    held='prep:'+frame.frame.targetId+':'+frame.frame.elapsed+':'+layer.activeStateCurrentTime;
@@ -98,6 +102,7 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
   state,requested:false,legacyRenderers:[{enabled:false}],
   canShowMeshy:o=>Boolean(o.preferred&&o.ready),canShowMiraMeshy:o=>Boolean(o.preferred&&o.ready),
   hasFittedCookware,hasFittedPrep,nativeStandingKitchenPrefab,playLegacyClipImmediately,
+  washProfileForSku:sku=>admittedWash&&sku==='sink.qa.control'?WASH_WORKSPACE:washProfileForSku(sku),
   MESHY_SOFA_CLIP:'Sit_to_Stand_Transition_M',MIRA_SOFA_CLIP:'Look_Back_and_Sit',
   ALEX_GREETING_CLIP:'Wave_One_Hand',ALEX_ALTERNATE_IDLE_CLIP:'Idle_4',
   alexGreetingClipTime:()=>null,alexIdleClipFor:()=>idle,
@@ -275,4 +280,25 @@ for(const who of ['alex','mira'])test(who+': cold paused wash evaluates the sele
   for(let i=0;i<6;i++)f.engineFrame(input,.2);
   assert.equal(f.model.pose,held);assert.equal(f.counts('prep-solve'),1);assert.equal(f.counts('reset'),1);
  }
+});
+
+for(const who of ['alex','mira'])test(who+': admitted wash uses common stable base from first active frame, pause, reload and exit',()=>{
+ const state={kind:'wash',frame:{sku:'sink.qa.control',targetId:'wash-a',elapsed:0}};
+ const f=fixture(who,{prepController:true,admittedWash:true});
+ const input=(elapsed,paused=false)=>({...f.input({...state,frame:{...state.frame,elapsed}},paused),actionId:'wash'});
+ f.update(input(0));
+ assert.equal(f.layer.activeState,f.idle);assert.equal(f.layer.activeStateCurrentTime,0);
+ assert.equal(f.model.anim.speed,0);assert.equal(f.counts('reset'),1);assert.equal(f.counts('transition'),0);
+ assert.equal(f.counts('prep-solve'),1);assert.equal(f.counts('kitchen-apply'),0);
+ for(let i=1;i<=16;i++)f.engineFrame(input(i*.3),.2);
+ assert.equal(f.layer.activeStateCurrentTime,0);assert.equal(f.counts('reset'),1);
+ assert.equal(f.counts('prep-solve'),17);const pose=f.model.pose;
+ for(let i=0;i<4;i++)f.engineFrame(input(4.8,true),.2);
+ assert.equal(f.model.pose,pose);assert.equal(f.counts('prep-solve'),17);
+ const cold=fixture(who,{clip:f.idle,time:0,blending:false,prepController:true,admittedWash:true});
+ cold.update({...cold.input({...state,frame:{...state.frame,elapsed:4.8}},true),actionId:'wash'});
+ assert.equal(cold.layer.activeState,cold.idle);assert.equal(cold.layer.activeStateCurrentTime,0);
+ assert.equal(cold.counts('reset'),1);assert.equal(cold.counts('prep-solve'),1);
+ f.update({preferred:true,paused:true,actionId:null,kitchenFrame:null});
+ assert.equal(f.state.cookBaseTargetId,null);assert.equal(f.model.anim.speed,1);
 });

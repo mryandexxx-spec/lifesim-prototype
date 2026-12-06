@@ -1,4 +1,5 @@
 import {createNativeKitchenMotion,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
+import {washProfileForSku} from './wash-workspace.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {bedSkinSupport,placeBedSkin} from './meshy-bed-runtime.js';
 import {MIRA_MESHY_URL,miraHasClips,miraClipFor,
@@ -345,7 +346,10 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       state.kitchenRuntime?.setFrame(kitchenFrame,paused);
       const fittedCooking=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='cook'&&
         hasFittedCookware(kitchenFrame.frame?.sku));
-      if(!fittedCooking)state.cookBaseTargetId=null;
+      const fittedWash=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='wash'&&
+        washProfileForSku(kitchenFrame.frame?.sku));
+      const fixedKitchenBase=fittedCooking||fittedWash;
+      if(!fixedKitchenBase)state.cookBaseTargetId=null;
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       const shower=actionId==='shower'||showerBusy;
@@ -503,11 +507,13 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
          anim.speed=1;anim.playing=!paused;
          return true;
        }
-      if(fittedCooking){
-        // The admitted cold working pose uses this existing source frame.
-        // A looping social gesture otherwise carries the pelvis sideways
-        // underneath the fixture-relative R8 hand targets.
-        const clip='Idle_7',layer=anim.baseLayer,targetId=kitchenFrame.frame.targetId;
+      if(fixedKitchenBase){
+        // One already established stable source-pose lifecycle for admitted
+        // contact actions. A looping gesture must not move the shoulder
+        // workspace underneath either the stove or the wash plate.
+        const clip='Idle_7',layer=anim.baseLayer;
+        const targetId=fittedCooking?kitchenFrame.frame.targetId:
+          'wash:'+kitchenFrame.frame.targetId+':'+kitchenFrame.frame.sku;
         const resetBase=state.cookBaseTargetId!==targetId||state.clip!==clip||
           layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0;
         if(resetBase)playLegacyClipImmediately(layer,clip);
@@ -518,7 +524,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         // has just evaluated base joints, so finish the same rendered frame
         // with the existing kitchen controller. Steady frames solve only in
         // postUpdate; this late writer restores their owned stance/held pose.
-        if(resetBase)state.kitchenRuntime.apply();
+        if(resetBase&&fittedCooking)state.kitchenRuntime.apply();
         state.kitchenRuntime.restorePaused?.();
         return true;
       }

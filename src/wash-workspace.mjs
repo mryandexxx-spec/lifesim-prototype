@@ -5,6 +5,9 @@ import {meshyFurnitureSpec} from './meshy-furniture-policy.js';
 export const WASH_WORKSPACE=Object.freeze({
  id:'food.clean.workspace.v1',center:Object.freeze([0,1.18,-.17]),
  radius:.125,thickness:.025,period:2.4,stance:.30,
+ // A common basin-safe working volume; choose the smallest feasible
+ // displacement from the nominal center using measured arm spheres.
+ centerYMax:1.30,centerZMin:-.20,centerStep:.01,planningMargin:.010,
  leanCandidates:Object.freeze([25,30,35]),reachFactor:.985,reachMargin:.003,
  wristLimit:.025,palmLimit:.002
 });
@@ -18,12 +21,18 @@ export function washProfileForSpec(spec,assets=WASH_ASSETS){
 }
 export function washProfileForSku(sku){return washProfileForSpec(meshyFurnitureSpec(sku));}
 
-export function washPalmTarget(side,elapsed,width,length){
- if(!['R','L'].includes(side)||![elapsed,width,length].every(Number.isFinite)||elapsed<0||width<.015||length<.02)return null;
+export function washCenterAllowed(center){
+ const p=WASH_WORKSPACE;
+ return Array.isArray(center)&&center.length===3&&center.every(Number.isFinite)&&
+  center[0]===p.center[0]&&center[1]>=p.center[1]-1e-8&&center[1]<=p.centerYMax+1e-8&&
+  center[2]>=p.centerZMin-1e-8&&center[2]<=p.center[2]+1e-8;
+}
+export function washPalmTarget(side,elapsed,width,length,center=WASH_WORKSPACE.center){
+ if(!['R','L'].includes(side)||![elapsed,width,length].every(Number.isFinite)||elapsed<0||width<.015||length<.02||!washCenterAllowed(center))return null;
  const p=WASH_WORKSPACE,t=elapsed*2*Math.PI/p.period,r=side==='R';
  const x=r?-.075:.045+.025*Math.sin(t),z=r?-.075:-.025+.025*Math.cos(t);
  const fx=r?.22:-.22,fz=Math.sqrt(1-fx*fx);
- const anchor=[p.center[0]+x,p.center[1]+(r?-1:1)*p.thickness/2,p.center[2]+z];
+ const anchor=[center[0]+x,center[1]+(r?-1:1)*p.thickness/2,center[2]+z];
  const forward=[fx,0,fz],across=[-fz,0,fx],normal=[0,-1,0];
  const palmar=[0,r?1:-1,0],depth=width*.16;
  const wrist=anchor.map((v,i)=>v-forward[i]*length*.72-palmar[i]*depth);
@@ -32,20 +41,56 @@ export function washPalmTarget(side,elapsed,width,length){
 
 // Whole-stroke admission: .003 bounds unsampled ellipse arc travel with
 // 32 phases. Arm length is read from the actual current skeleton.
-export function washReachBudget(arms){
- if(!Array.isArray(arms)||arms.length!==2)return null;
+export function washReachBudget(arms,center=WASH_WORKSPACE.center){
+ if(!Array.isArray(arms)||arms.length!==2||!washCenterAllowed(center))return null;
  let margin=Infinity;
  for(const arm of arms){
   if(!arm||!['R','L'].includes(arm.side)||!Array.isArray(arm.shoulder)||arm.shoulder.length!==3||
    ![...arm.shoulder,arm.length,arm.width,arm.palmLength].every(Number.isFinite)||arm.length<=0)return null;
   for(let i=0;i<32;i++){
-   const target=washPalmTarget(arm.side,i*WASH_WORKSPACE.period/32,arm.width,arm.palmLength);
+   const target=washPalmTarget(arm.side,i*WASH_WORKSPACE.period/32,arm.width,arm.palmLength,center);
    if(!target)return null;
    const d=Math.hypot(...target.wrist.map((v,k)=>v-arm.shoulder[k]));
    margin=Math.min(margin,WASH_WORKSPACE.reachFactor*arm.length-d);
   }
  }
  return {margin,reachable:margin>=WASH_WORKSPACE.reachMargin};
+}
+
+// Intersect the actual two-arm reach spheres over the complete stroke.
+// For each permitted depth solve the interval of possible plate heights;
+// choose the nearest nominal position on a 10mm grid. This replaces
+// waiting for a social-gesture frame to happen to be reachable. Geometry
+// and both hands use this same center, with extra planning headroom.
+export function chooseWashCenter(arms){
+ const p=WASH_WORKSPACE,initial=washReachBudget(arms);
+ if(!initial)return null;
+ if(initial.margin>=p.planningMargin)return {center:[...p.center],budget:initial,displacement:0};
+ let best=null;
+ const count=Math.round((p.center[2]-p.centerZMin)/p.centerStep);
+ for(let j=0;j<=count;j++){
+  const z=Math.round((p.center[2]-j*p.centerStep)*100)/100;
+  const nominal=[p.center[0],p.center[1],z];
+  let lo=p.center[1],hi=p.centerYMax,valid=true;
+  for(const a of arms)for(let i=0;i<32;i++){
+   const t=washPalmTarget(a.side,i*p.period/32,a.width,a.palmLength,nominal);
+   const maxReach=p.reachFactor*a.length-p.planningMargin;
+   const h2=maxReach*maxReach-(t.wrist[0]-a.shoulder[0])**2-(t.wrist[2]-a.shoulder[2])**2;
+   if(h2<0||maxReach<=0){valid=false;break;}
+   const dy=t.wrist[1]-nominal[1],r=Math.sqrt(h2);
+   lo=Math.max(lo,a.shoulder[1]-dy-r);hi=Math.min(hi,a.shoulder[1]-dy+r);
+   if(lo>hi){valid=false;break;}
+  }
+  if(!valid)continue;
+  const y=Math.round((p.center[1]+Math.ceil((lo-p.center[1]-1e-10)/p.centerStep)*p.centerStep)*100)/100;
+  if(y>hi+1e-8)continue;
+  const center=[p.center[0],y,z],budget=washReachBudget(arms,center);
+  if(!budget||budget.margin<p.planningMargin-1e-8)continue;
+  const displacement=Math.hypot(y-p.center[1],z-p.center[2]);
+  if(!best||displacement<best.displacement-1e-8)
+   best={center,budget,displacement};
+ }
+ return best;
 }
 
 // Resolve the real base joints for the existing Mixamo and CAS schemas.
@@ -117,7 +162,8 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
    const p=palm(side),s=shoulder(side),e=getBone(side,'lowerarm01').getPosition(),h=getBone(side,'wrist').getPosition();
    return p?{side,shoulder:xyz(local(s)),length:s.distance(e)+e.distance(h),width:p.width,palmLength:p.length}:null;
   });
-  let chosen=null,budget=null,arms=null;
+  let choice=null,budget=null,arms=null;
+  const attempts=[];
   for(const targetLean of profile.leanCandidates){
    spine.setLocalRotation(writes.get(spine).before);
    rotate(pitchAxis,Math.max(-45,Math.min(45,targetLean-lean())));
@@ -127,9 +173,17 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
    arms=measure();
    if(arms.some(arm=>!arm))return fail('hand-frame-not-ready',{arms});
    budget=washReachBudget(arms);
-   if(budget?.reachable){chosen=targetLean;break;}
+   const plan=chooseWashCenter(arms);
+   attempts.push({lean:targetLean,budget,plan});
+   if(plan&&(!choice||plan.displacement<choice.plan.displacement-1e-8))
+    choice={lean:targetLean,plan,rotation:spine.getLocalRotation().clone()};
+   if(choice?.plan.displacement===0)break;
   }
-  if(chosen===null)return fail('whole-stroke-unreachable',{budget,arms});
+  if(!choice)return fail('whole-stroke-unreachable',{budget,arms,attempts});
+  spine.setLocalRotation(choice.rotation);
+  const chosen=choice.lean,center=choice.plan.center;
+  arms=measure();budget=washReachBudget(arms,center);
+  if(!budget?.reachable)return fail('selected-workspace-unreachable',{budget,arms,center,attempts});
   const footResidual=Math.max(...feet.map((b,i)=>local(b.getPosition()).distance(footBefore[i])));
   if(footResidual>.001)return fail('torso-moved-feet',{footResidual});
   const parentWorld=a.wrapper.getWorldTransform();
@@ -137,10 +191,10 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
   if(scales.some(x=>!Number.isFinite(x)||x<=0)||Math.max(...scales)-Math.min(...scales)>.0001)
    return fail('nonuniform-tool-parent',{scales});
   root.setLocalScale(...scales.map(v=>1/v));
-  root.setPosition(toWorld(profile.center));root.setRotation(fixture.getRotation());
+  root.setPosition(toWorld(center));root.setRotation(fixture.getRotation());
   const contacts=[];
   for(const arm of arms){
-   const side=arm.side,plan=washPalmTarget(side,f.elapsed,arm.width,arm.palmLength);
+   const side=arm.side,plan=washPalmTarget(side,f.elapsed,arm.width,arm.palmLength,center);
    const target=toWorld(plan.wrist),error=reach(side,{x:target.x,y:target.y,z:target.z});
    const actual=palm(side);if(!actual)return fail('hand-not-ready');
    const across=world.transformVector(V(plan.across)).normalize(),forward=world.transformVector(V(plan.forward)).normalize();
@@ -161,7 +215,7 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
   finish();root.enabled=true;
   return {prop:root,targetError:contacts[0].error,leftError:contacts[1].error,palmGripDistance:contacts[0].residual,
    washTrial:{phase:'working',targetId:f.targetId,elapsed:f.elapsed,contacts,arms,budget,chosen,actualLean:lean(),footResidual,
-    stance:xyz(local(visual.getPosition())),plate:xyz(local(root.getPosition()))}};
+    stance:xyz(local(visual.getPosition())),center,plate:xyz(local(root.getPosition()))}};
  }
  return {apply,clear};
 }

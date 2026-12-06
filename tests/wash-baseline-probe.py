@@ -107,12 +107,13 @@ def qualify(s,target):
  t=s['trial'];assert t['targetId']==target and t['budget']['reachable'] and t['budget']['margin']>=.003 and t['footResidual']<=.001,s
  assert s['model']['phase']=='ready' and not s['model']['fallbackEnabled'],s
  p=s['plate'];assert p['vertices']>100 and p['verticesInFrontOfFootprint']==0,s
- assert math.dist(p['center'],[0,1.18,-.17])<=.002,s
+ center=t['center'];assert abs(center[0])<=1e-8 and 1.18-1e-8<=center[1]<=1.30+1e-8 and -.20-1e-8<=center[2]<=-.17+1e-8,s
+ assert math.dist(p['center'],center)<=.002,s
  lo,hi=p['bounds']['lo'],p['bounds']['hi']
  assert max(abs(a-b) for a,b in zip([hi[k]-lo[k] for k in range(3)],[.25,.025,.25]))<=.002,s
  assert set(s['palms'])=={'R','L'},s
  phase=t['elapsed']*2*math.pi/2.4
- expected={'R':[-.075,1.1675,-.245],'L':[.045+.025*math.sin(phase),1.1925,-.195+.025*math.cos(phase)]}
+ expected={'R':[-.075,center[1]-.0125,center[2]-.075],'L':[.045+.025*math.sin(phase),center[1]+.0125,center[2]-.025+.025*math.cos(phase)]}
  residuals={side:math.dist(s['palms'][side]['contact'],anchor) for side,anchor in expected.items()}
  for side,err in residuals.items():
   assert err<=.002 and s['palms'][side]['normal'][1]<-.98,(side,err,s)
@@ -160,11 +161,12 @@ async def run(*,fresh,rows,out,cases):
      trace.append(s)
      (folder/(who+'-active-trace.json')).write_text(json.dumps(trace,indent=2))
      if s['owned']:
-      residuals=qualify(s,target);contacts.append({'elapsed':s['trial']['elapsed'],'residuals':residuals})
+      residuals=qualify(s,target);contacts.append({'elapsed':s['trial']['elapsed'],'residuals':residuals,'center':s['trial']['center']})
       if len(contacts)>=4 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=2.4:break
      elif contacts:raise AssertionError(('working contact lost after admission',s))
    assert len(contacts)>=4 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=2.4,('full wash stroke not observed',trace[-3:])
    assert contacts[0]['elapsed']<=4.8,('late working admission',contacts)
+   assert max(math.dist(c['center'],contacts[0]['center']) for c in contacts)<=.002,('plate workspace moved during the stroke',contacts)
    await pause(True);await page.wait_for_timeout(200)
    held=await read();await page.wait_for_timeout(250);still=await read()
    assert held['paused'] and held['action']['id']=='wash' and held['dirtyDishes']==still['dirtyDishes']==7
@@ -184,7 +186,9 @@ async def run(*,fresh,rows,out,cases):
     'finding':{'activeToolSamples':sum(s['owned']==1 and s['plate'] is not None for s in trace),'activeSamples':len(trace),'heldTool':held['owned'],'coldTool':cold['owned'],'heldBoneDriftM':drift,'coldRootFixture':cold['rootFixture'],'plateFrontSamples':sum(bool(s['plate'] and s['plate']['verticesInFrontOfFootprint']) for s in trace)}}
    (folder/(who+'.json')).write_text(json.dumps(report,indent=2))
    # Preserve strict lifecycle gates and add same-frame actual contact.
-   for s in [held,still,cold,cold_still]:qualify(s,target)
+   for s in [held,still,cold,cold_still]:
+    qualify(s,target)
+    assert math.dist(s['trial']['center'],contacts[0]['center'])<=.002,('workspace changed at hold/reload',s)
    assert held['owned']==still['owned']==cold['owned']==cold_still['owned']==1,report
    assert drift is not None and drift<=.002,report
    for left,right in [(held,still),(cold,cold_still)]:

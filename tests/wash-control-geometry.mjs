@@ -21,13 +21,18 @@ for(const p of plan.visible.filter(p=>p.height===0)){
   maxGap=Math.max(maxGap,gap);stackRays++;
  }
 }
-for(let i=-12;i<=12;i++)for(let j=-12;j<=12;j++){
- const dx=i*.01,dz=j*.01;if(Math.hypot(dx,dz)>.125)continue;
- const y=topAt(scene.triangles,P.center[0]+dx,P.center[2]+dz);
- assert.ok(Number.isFinite(y)&&Math.abs(y-.86)<1e-5,'actual recessed working disk');
- workRays++;
+// Measure the entire allowed depth range, not only the nominal disk.
+// Vertical motion above the rim is clear because the ray top remains .86.
+for(let step=0;step<=Math.round((P.center[2]-P.centerZMin)/P.centerStep);step++){
+ const z=Math.round((P.center[2]-step*P.centerStep)*100)/100;
+ for(let i=-12;i<=12;i++)for(let j=-12;j<=12;j++){
+  const dx=i*.01,dz=j*.01;if(Math.hypot(dx,dz)>.125)continue;
+  const y=topAt(scene.triangles,P.center[0]+dx,z+dz);
+  assert.ok(Number.isFinite(y)&&Math.abs(y-.86)<1e-5,'actual recessed working disk');
+  workRays++;
+ }
 }
-assert.equal(stackRays,324);assert.ok(workRays>400);
+assert.equal(stackRays,324);assert.equal(workRays,4*489);
 const report={sku,sha:scene.assetSHA256,triangles:scene.triangles.length,stackRays,workRays,maxGap,scope:'recessed control GLB + actual fixed plate support; no full skin collision claim'};
 writeFileSync('../evidence/wash-control-geometry.json',JSON.stringify(report,null,2));
 console.log('WASH_CONTROL_GEOMETRY_PASS',JSON.stringify(report));
