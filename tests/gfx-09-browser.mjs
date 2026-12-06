@@ -26,7 +26,10 @@ const additions=['gfx09.html','gfx09/adapter.mjs','gfx09/cas-portrait-capture.mj
 // Full Chromium is intentional: Playwright's default headless shell is not used.
 const chromiumArgs=['--enable-unsafe-webgpu','--use-webgpu-adapter=swiftshader',
   '--enable-features=Vulkan,CDPScreenshotNewSurface','--use-angle=swiftshader','--use-vulkan=swiftshader',
-  '--disable-vulkan-surface','--enable-unsafe-swiftshader','--disable-dev-shm-usage'];
+  '--disable-vulkan-surface','--enable-unsafe-swiftshader','--disable-dev-shm-usage',
+  // Preserve Playwright 1.56.1's implicit headless helpers in the headed/Xvfb arm.
+  '--hide-scrollbars','--mute-audio',
+  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'];
 mkdirSync(OUT,{recursive:true});
 const report={schema:'lifesim-gfx09-browser-v1',status:'running',
   scope:'bounded real backend compilation, world rendering, portrait readback and fallback',
@@ -810,8 +813,9 @@ try{
   report.fixtures=scenarios.map(scene=>({scenario:scene.id,residents:scene.count,minutes:scene.minutes,
     viewport:[scene.width,scene.height],sha256:gfx09Fixture(scene.count,scene.minutes).hash}));
   console.log('GFX09_FIXTURE_PREFLIGHT_PASS',JSON.stringify(report.fixtures));saveReport();
-  chromiumBrowser=await chromium.launch({channel:'chromium',headless:true,args:chromiumArgs});
-  report.browsers.chromium={version:chromiumBrowser.version(),channel:'chromium',headless:true,args:chromiumArgs,
+  chromiumBrowser=await chromium.launch({channel:'chromium',headless:false,args:chromiumArgs});
+  report.browsers.chromium={version:chromiumBrowser.version(),channel:'chromium',headless:false,args:chromiumArgs,
+    mode:'headed-xvfb',display:process.env.DISPLAY??null,
     adapterTarget:'bundled SwiftShader / Vulkan, software compilation compatibility only'};saveReport();
   const browserCdp=await bounded(chromiumBrowser.newBrowserCDPSession(),15000,'GPU system info CDP session');
   try{

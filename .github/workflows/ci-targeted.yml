@@ -2608,7 +2608,7 @@ jobs:
           cp artifacts/gfx-03/archive-verification.json artifacts/gfx-09/
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/gfx-09/http.log 2>&1 &
           sleep 2
-          node tests/gfx-09-browser.mjs
+          xvfb-run -a -e artifacts/gfx-09/xvfb.log -s "-screen 0 1280x1024x24" node tests/gfx-09-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
