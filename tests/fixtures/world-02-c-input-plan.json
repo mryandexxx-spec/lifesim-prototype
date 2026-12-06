@@ -7,7 +7,7 @@
   },
   "factory": {
     "path": "scripts/world-02-c-prepare.mjs",
-    "sha256": "fa1a5c10225fc69a89191eceb04b83224850ff7579de244186dd2742d5020485"
+    "sha256": "40145bf0df7a273a7b3dcdafc08d811a2a4a009967a97780ca8ddaaa627f37b2"
   },
   "date": "2026-11-21",
   "storage": {
@@ -207,16 +207,18 @@
       "producer": "native-checkout",
       "steps": [
         "boundFixture social-first",
-        "enqueue Alex bed behind busy call",
         "checkout home/pantry/phone-ready through native session with legacy B3 owner",
-        "one .30 native advance; native write"
+        "one .30 native advance before adding a new FIFO command",
+        "enqueue bed on actual additionalSocial.initiator; assert not either phone endpoint and pending sequence retained",
+        "native write without further advance; retain both busy sessions"
       ],
       "offerSelection": {
         "home": "lowest price affordable homeMarketListing, stable existing order",
         "pantry": "first Object.keys(KITCHEN_RESTOCK_LABELS)",
         "ready": "READY_MEAL_IDS[0], channel phone"
       },
-      "purpose": "three genuinely paid pending queues plus busy phone/social and FIFO"
+      "purpose": "three genuinely paid pending queues plus busy phone/social and FIFO",
+      "queueOwner": "actual additionalSocial.initiator after the .30 advance, distinct from both phone endpoints"
     },
     {
       "id": "BMATURE",
