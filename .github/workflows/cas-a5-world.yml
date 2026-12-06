@@ -20,7 +20,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 12
+    timeout-minutes: ${{ matrix.scope == 'kitchen' && 14 || 12 }}
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +73,9 @@ jobs:
           else
             (cd game && node tests/a5-world-seed.mjs ../seed.json)
           fi
+          if [ "$SCOPE" = kitchen ]; then
+            (cd game && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json)
+          fi
           if [ "$SCOPE" = seat ] || [ "$SCOPE" = chair ]; then
             extra=(); if [ "$SCOPE" = chair ]; then extra=(--chair); fi
             (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json "${extra[@]}" && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph "${extra[@]}")
@@ -95,7 +98,14 @@ jobs:
           else
             timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit "$SCOPE"
           fi
-          echo "CAS_LANE_PASS $SCOPE $(date -u +%FT%TZ)"
+          if [ "$SCOPE" != kitchen ]; then echo "CAS_LANE_PASS $SCOPE $(date -u +%FT%TZ)"; fi
+      - name: Copper cooking pose, grip and lifecycle on four native rigs
+        if: matrix.scope == 'kitchen'
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py
+          echo "CAS_LANE_PASS kitchen $(date -u +%FT%TZ)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -106,6 +116,8 @@ jobs:
             evidence/world-walking.png
             evidence/world-motion-*.png
             evidence/world-motion-*.json
+            evidence/copper-*.json
+            evidence/copper-*.png
             evidence/world-motion-r4-*.webm
             evidence/*-seated.png
             evidence/*-normal-camera.png

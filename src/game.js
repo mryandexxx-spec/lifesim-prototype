@@ -114,7 +114,7 @@ import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
-import {kitchenMotionFrame} from './a5-kitchen-motion.mjs';
+import {kitchenMotionFrame,attachCopperPot,syncCopperPot} from './a5-kitchen-motion.mjs';
 import {attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
 import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
@@ -3800,6 +3800,7 @@ function boot() {
         pot.addComponent('render',{type:'cylinder',material:mat('#796f68')});
         pot.setLocalPosition(0,1.075,-.09);
         pot.setLocalScale(.51,.18,.47);node.addChild(markFurnitureOverlay(pot));pot.enabled=false;
+        if(item.itemDefinitionId==='stove.copper'&&furnitureVisualMode!=='legacy')attachCopperPot(pc,app,node,pot,markFurnitureOverlay);
         for(let i=0;i<3;i++){
           const steam=new pc.Entity('F4G cooking steam '+i);
           steam.addComponent('render',{type:'sphere',material:mat('#e8f4ee',{opacity:.50})});
@@ -5568,14 +5569,19 @@ function boot() {
   }
   game.otherSim.position=nearestWalkable(game.otherSim.position,game.world);
   }
-  // A saved swim may be restored while the simulation is paused. Seed the
-  // real render roots from the pure authoritative wet pose immediately: when
+  // Restore saved swim and native copper cooking poses even on pause. Seed
+  // the real render roots from their existing authoritative pose: when
   // frameAnimDt=0 the display spring intentionally cannot move at all.
   // An absent original rig has only an invisible render transform. Never
   // synthesize a resident/needs/queue or use a different person's position.
   const legacyRigPose=id=>{
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
+    const kitchen=kitchenMotionFrame(game.world,actor);
+    if(kitchen?.kind==='cook'&&kitchen.frame?.sku==='stove.copper'){
+      const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
+      if(pose)return {...pose,roll:0};
+    }
     const p=actor?.position;
     return {x:p?.x??0,y:p?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
   };
@@ -11501,11 +11507,20 @@ function boot() {
       const active=Boolean(actor)&&item.location==='home'&&!furnishMode;
       // Washing and cooking may update props, never the base representation.
       if(item.prefabId==='stove'){
+        const copperA2=item.itemDefinitionId==='stove.copper'&&meshyFurniture.hasModel(node);
         const pot=node.findByName('F4G cooking pot');
-        if(pot)pot.enabled=active;
+        if(pot){
+          if(active){
+            pot.setLocalPosition(copperA2 ? .256038538104774 : 0,1.075,copperA2 ? -.10038538609 : -.09);
+            pot.setLocalScale(copperA2 ? .44 : .51,.18,copperA2 ? .36 : .47);
+          }
+          syncCopperPot(node,pot,active,copperA2);
+        }
         const spoon=node.findByName('F4G stirring spoon');
         if(spoon){
-          spoon.enabled=active;
+          // A2 uses the existing hand-held tool, not a second floating spoon.
+          // Preserve the procedural fallback and all other SKU behavior.
+          spoon.enabled=active&&!copperA2;
           if(active){
             spoon.setLocalPosition(.12+Math.sin(effectTime*4)*.075,
               1.26+Math.sin(effectTime*6)*.03,-.05);
@@ -11516,9 +11531,9 @@ function boot() {
           const steam=node.findByName('F4G cooking steam '+i);
           if(!steam)continue;
           steam.enabled=active;
-          if(active)steam.setLocalPosition((i-1)*.12+
+          if(active)steam.setLocalPosition((copperA2 ? .256038538104774 : 0)+(i-1)*.12+
             Math.sin(effectTime*2.0+i)*.035,
-            1.32+i*.13+Math.sin(effectTime*1.8+i)*.065,-.10);
+            1.32+i*.13+Math.sin(effectTime*1.8+i)*.065,copperA2 ? -.10038538609 : -.10);
         }
       }else if(item.prefabId==='prep'){
         // Never leave a cooked dish on the worktop: props exist only during

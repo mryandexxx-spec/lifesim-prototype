@@ -42,3 +42,30 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  assert.ok(read('tests/a5-world-seed.mjs').includes('admittedRoot:world'));
  assert.ok(w.includes('python -u game/tests/a5-seat-browser.py'));
 });
+
+test('copper cooking probes and exact assets select the existing kitchen lane',()=>{
+ for(const p of [
+  'tests/copper-cooking-browser.py','tests/copper-cooking-seed.mjs',
+  'assets/props/copper-pot-a1-f8886e25.glb','assets/props/copper-spoon-a1-73510947.glb'
+ ]){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+ }
+ assert.deepEqual(planCasScopes(['assets/props/chef-knife-a2-b7ca78a3.glb']),[]);
+ assert.deepEqual(planCasScopes(['README.md']),[]);
+});
+test('four-rig cooking evidence stays inside the bounded existing kitchen job',()=>{
+ const w=read('.github/workflows/cas-a5-world.yml');
+ assert.ok(w.includes('if [ "$SCOPE" = kitchen ]; then\n            (cd game && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json)'));
+ const start=w.indexOf('      - name: Copper cooking pose, grip and lifecycle on four native rigs\n');
+ assert.ok(start>=0);
+ const end=w.indexOf('      - uses: actions/upload-artifact@v4',start);
+ assert.ok(end>start);
+ const block=w.slice(start,end);
+ assert.ok(block.includes("if: matrix.scope == 'kitchen'"));
+ assert.ok(block.includes('timeout-minutes: 8'));
+ assert.ok(block.includes('timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py'));
+ assert.ok(block.includes('CAS_LANE_PASS kitchen'));
+ assert.ok(w.includes('evidence/copper-*.json')&&w.includes('evidence/copper-*.png'));
+ assert.ok(!w.includes('actions/download-artifact'));
+});

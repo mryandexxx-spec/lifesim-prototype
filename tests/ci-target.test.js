@@ -370,3 +370,11 @@ test('R2: entire Node suite is never automatic, even when risk routing selects e
  assert.equal(checkNodeSelection(all,all,true).full,true);
  assert.equal(checkNodeSelection([],[]).full,false);
 });
+
+test('copper cookware byte and deploy changes select one exact asset contract',()=>{
+ for(const file of [
+  'assets/props/copper-pot-a1-f8886e25.glb','assets/props/copper-spoon-a1-73510947.glb',
+  'assets/props/copper-cookware.NOTICE.txt','.github/workflows/pages.yml','sw.js','index.html'
+ ])assert.ok(planChanges([file]).tests.includes('tests/copper-cookware.test.js'),file);
+ assert.equal(planChanges(['assets/props/chef-knife-a2-b7ca78a3.glb']).tests.includes('tests/copper-cookware.test.js'),false);
+});

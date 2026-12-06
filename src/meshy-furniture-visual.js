@@ -6,7 +6,7 @@
  * replace the whole representation. Missing articulation is a capability gap,
  * not permission to hide the furniture. No save or navigation dependency.
  */
-import {meshyFurnitureFit,meshyFurnitureUrl} from './meshy-furniture-policy.js';
+import {meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
 import {BED_BEDDING_PROVENANCE,fitBedBeddingMesh} from './bed-bedding-fit.mjs';
 
 // Explicit roles inherited by children and copied with PlayCanvas templates.
@@ -269,7 +269,11 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
         pivot=new pc.Entity('Meshy furniture '+sku);
         pivot.setLocalPosition(fit.offset.x,fit.offset.y,fit.offset.z);
         pivot.setLocalEulerAngles(fit.rotationX,fit.rotationY,0);
-        renderEntity.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
+        // Scene-authored assets already contain the exact instance-local fit
+        // in their GLB hierarchy. The instantiated scene may itself be the
+        // scaled root node: replacing its scale destroys the authored fit.
+        if(meshyFurnitureSpec(sku)?.boundsSpace!=='scene')
+          renderEntity.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
         pivot.addChild(renderEntity);
         // Existing native fixture articulation, independent of body selection.
         const partName={'fixture.fridge':'upper-door','fixture.shower':'sliding-panel',

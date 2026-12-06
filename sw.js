@@ -17,6 +17,7 @@ const MODEL_FILES=new Set([
   ...["bed.canopy","music.starter","plant.amber","sofa.classic","table.round","bookcase.open","chair.cross","stove.copper","prep.stone","sink.steel","easel.starter","fixture.counter","wardrobe.open"].map(sku=>'assets/furniture/meshy-room-v3/'+sku+'.glb'),
   'assets/furniture/meshy-room-v3/sofa.classic.a2-7593093b.glb',
   'assets/furniture/meshy-room-v3/chair.cross.b1-eaf8d0a9.glb',
+  'assets/furniture/meshy-room-v3/stove.copper.a2-30c26bc7.glb',
   'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb',
   'assets/props/chef-knife-a2-b7ca78a3.glb',
   'assets/props/cutting-board-a2-528c764a.glb',
@@ -27,7 +28,9 @@ const MODEL_FILES=new Set([
   'assets/props/prep-grain-spaghetti-045bfb28.glb',
   'assets/props/prep-milk-354f087d.glb',
   'assets/props/prep-cream-be1d6ae4.glb',
-  'assets/props/prep-herbs-096892e9.glb'
+  'assets/props/prep-herbs-096892e9.glb',
+  'assets/props/copper-pot-a1-f8886e25.glb',
+  'assets/props/copper-spoon-a1-73510947.glb'
 ]);
 self.addEventListener('install',event=>{
   event.waitUntil(self.skipWaiting());
