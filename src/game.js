@@ -10955,7 +10955,7 @@ async function boot() {
           const rig=cameraFocus.id==='alex'?avatar:cameraFocus.id==='mira'?miraAvatar:casFigures.get(cameraFocus.id);
           const rendered=rig?.getPosition?.();
           const target=Number.isFinite(rendered?.x)&&Number.isFinite(rendered?.z)
-            ?rendered:actor.position;
+            ?rendered:residentRenderPoint(game,cameraFocus.id,actor.position);
           const next=stepCameraFocus(view,target,dt);
           // Explicit recovery restores useful scale; the established portrait
           // double-tap remains center-only and preserves the player's zoom.
@@ -11524,7 +11524,7 @@ async function boot() {
       if(!editing&&!syncCityScene(selectedCityPlace())){world03VisualFault=true;toast('Не удалось показать участок. Перезагрузи игру.');}
       const actor=getActor(game,activeHudResident()),point=residentRenderPoint(game,activeHudResident());
       if(point&&cityFollow&&!editing&&!world03MapPause&&!cameraGesture.count()&&(actor?.action?.id==='travel'||!residentAtHome(game,activeHudResident()))){
-        setView({...view,centerX:point.x,centerZ:point.z});
+        setView(stepCameraFocus(view,point,dt,6.5));
       }
       const label=actor?.place?.kind==='street'?'На улице':neighborhoodScene.projection.lots.find(l=>l.id===actor?.place?.lotId)?.name??'Участок';
       if($('menu-world03-place').textContent!==label)$('menu-world03-place').textContent=label;
