@@ -4,6 +4,7 @@
  * checkpoint reader remains the authority for executable gameplay state.
  */
 import {BUILD_LOT,BUILD_STEP} from '../construction.js';
+import {restoreFinancialHistory} from '../finance-ledger.js';
 import {snapshotIndependentHousehold,isIndependentIntegratedHousehold} from '../resident-registry.js';
 import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointMigration} from '../independent-migration-stage.js';
 import {createCityCatalog,catalogSnapshot,getDistrict,resolveLegacyLot} from './catalog.js';
@@ -162,6 +163,13 @@ function strictLayout(layout){
   const bytes=encoded({kind:'mob-independent-checkpoint',schema:1,layout},NATIVE_LIMIT,'city-native-size');
   const checked=restoreIndependentCheckpointBytes(bytes);
   requireValue(checked.ok,checked.reason||'city-native-invalid');
+  // Native tick cursors compare canonical row serialization. Preserve values
+  // while making every returned city adapter usable before its first tick.
+  if(own(checked.root,'financialHistory')){
+    const history=restoreFinancialHistory(checked.root.financialHistory);
+    requireValue(equal(history,checked.root.financialHistory),'city-finance-native-inverse');
+    checked.root.financialHistory=history;
+  }
   const restored=snapshotIndependentHousehold(checked.root);
   requireValue(equal(layout,restored),'city-native-inverse');
   return {root:checked.root,layout:restored};

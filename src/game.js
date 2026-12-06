@@ -335,7 +335,7 @@ if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=saveStorage.getItem(registryRelea
 const mobR4Key=mobDiagnostic?SAVE_KEY+'.mob-r4-qa':registryReleaseKey;
 let independentStorageSession=null,mobStartupError=null;
 const saveRecoveryUI=createSaveRecoveryUI({
- document,storage:saveStorage,sourceKey:SAVE_KEY,key:registryReleaseKey,
+ document,storage:saveStorage,sourceKey:SAVE_KEY,key:mobR4Key,allowRestore:!mobDiagnostic,
  catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
  getLease:()=>citySaveLease,requestLease:requestRecoveryLease,
  getWitness:()=>cityRecoveryWitness??independentStorageSession?.recoveryWitness,

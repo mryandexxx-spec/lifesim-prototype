@@ -13,7 +13,7 @@ function describe(summary){
  if(Number.isSafeInteger(summary.items))parts.push('Предметов: '+summary.items);
  return parts.length?parts.join(' · '):'Данные проверены перед заменой.';
 }
-export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,mapping,
+export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,mapping,allowRestore=true,
  getLease,requestLease,beforeRestore,onRestored,getWitness,onOpen,onClose}){
  const win=document.defaultView;
  let panel=null,dialog=null,status=null,receipt=null,preview=null,localWitness=null,latestCapture=null;
@@ -30,14 +30,14 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
  }
  function refreshControls(){
   if(!controls)return;
-  controls.import.disabled=busy||!receipt;
-  controls.apply.disabled=busy||!preview||!controls.ack.checked;
+  controls.import.disabled=!allowRestore||busy||!receipt;
+  controls.apply.disabled=!allowRestore||busy||!preview||!controls.ack.checked;
   controls.cancel.disabled=busy||!preview;
   controls.ack.disabled=busy||!preview;
   controls.export.disabled=busy;
   controls.retry.disabled=busy;
   controls.branch.disabled=busy;
-  controls.branchApply.disabled=busy||!receipt||!controls.branch.value;
+  controls.branchApply.disabled=!allowRestore||busy||!receipt||!controls.branch.value;
   controls.branchDownload.disabled=busy||!latestCapture||!controls.branch.value;
  }
  function clearPreview(){
@@ -81,7 +81,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
     ?'Копия подготовлена с отметками о недоступных данных. Пока чтение не восстановится, заменять сохранение нельзя.'
     :!observed.stable
      ?'Данные менялись во время чтения. Копия содержит оба наблюдения; перед восстановлением скачайте новую копию.'
-     :'Копия подготовлена. Сохраните файл в «Файлы», затем выберите резервную копию для восстановления.');
+     :allowRestore?'Копия подготовлена. Сохраните файл в «Файлы», затем выберите резервную копию для восстановления.':'Копия диагностических данных подготовлена. Сохраните её в «Файлы»; замена обычного сохранения здесь недоступна.');
    refreshControls();return {ok:true};
   }catch{
    if(url)win.URL.revokeObjectURL(url);
@@ -89,7 +89,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   }
  }
  async function previewText(text,name,exportReceipt){
-  if(!opened||!controls||exportReceipt!==receipt)return;
+  if(!allowRestore||!opened||!controls||exportReceipt!==receipt)return;
   const acquired=await requestLease(getLease?.());
   const lease=acquired?.lease;
   if(acquired?.status!=='held'||!lease){say('Закройте другую вкладку игры и выберите сохранение ещё раз. Копия данных уже подготовлена.');return;}
@@ -109,7 +109,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   say('Проверьте выбранное сохранение. Замена произойдёт только после вашего подтверждения.');
  }
  async function chooseFile(event){
-  const file=event.target.files?.[0];clearPreview();if(!file||!receipt||busy)return;
+  const file=event.target.files?.[0];clearPreview();if(!allowRestore||!file||!receipt||busy)return;
   if(file.size>MAX_BACKUP_FILE_BYTES){say('Файл слишком большой. Выберите другую резервную копию.');return;}
   busy=true;refreshControls();const exportReceipt=receipt;
   try{await previewText(await file.text(),file.name,exportReceipt);}
@@ -117,7 +117,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   finally{busy=false;refreshControls();if(preview&&controls)controls.ack.focus({preventScroll:true});}
  }
  async function chooseBranch(){
-  if(busy||!receipt||!latestCapture||!controls?.branch.value)return;
+  if(!allowRestore||busy||!receipt||!latestCapture||!controls?.branch.value)return;
   const selected=controls.branch.value,label=controls.branch.selectedOptions[0]?.textContent||'Проверенная версия';
   clearPreview();busy=true;refreshControls();
   try{
@@ -142,7 +142,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   }catch{if(url)win.URL.revokeObjectURL(url);say('Браузер не смог подготовить отдельный файл. Исходная копия данных не менялась.');}
  }
  function apply(){
-  if(busy||!preview||!controls?.ack.checked)return;
+  if(!allowRestore||busy||!preview||!controls?.ack.checked)return;
   const chosen=preview;preview=null;busy=true;refreshControls();
   try{
    beforeRestore?.();
@@ -163,7 +163,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   panel=element('section','city-save-recovery');panel.className='city-save-recovery';
   panel.setAttribute('role','region');panel.setAttribute('aria-labelledby','city-recovery-title');
   const title=element('h2','city-recovery-title','Восстановление сохранения');
-  const intro=element('p',null,message||'Запись приостановлена. Можно скачать доступные данные или восстановить игру из резервной копии.');
+  const intro=element('p',null,!allowRestore?'Диагностический режим: доступно только скачивание данных. Для восстановления обычной игры откройте её без диагностического параметра.':message||'Запись приостановлена. Можно скачать доступные данные или восстановить игру из резервной копии.');
   status=element('p','city-recovery-status','Сначала скачайте данные для восстановления. Это действие ничего не меняет в сохранении.');
   status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   const actions=element('div');actions.className='city-recovery-actions';

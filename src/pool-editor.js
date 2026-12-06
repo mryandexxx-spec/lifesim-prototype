@@ -14,18 +14,21 @@ import {outdoorFeatureRect,outdoorRectsOverlap} from './outdoor-catalog.js';
 import {furnitureObstacles} from './furniture-catalog.js';
 import {findPath,isWalkable,ACTOR_RADIUS} from './navigation.js';
 import {recordFinanceChange} from './finance-ledger.js';
+import {isIndependentIntegratedHousehold,activeResidentEntries} from './resident-registry.js';
 import {keepsExistingRoutes} from './outdoor-proposals.js';
 import {poolHouseholdActors} from './pool-navigation.js';
 
 const fail=reason=>({ok:false,reason});
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const clone=v=>JSON.parse(JSON.stringify(v));
-const residents=root=>[root?.position,root?.otherSim?.position].filter(p=>
+const residents=root=>(isIndependentIntegratedHousehold(root)
+  ?activeResidentEntries(root).map(([,actor])=>actor.position)
+  :[root?.position,root?.otherSim?.position]).filter(p=>
   Number.isFinite(p?.x)&&Number.isFinite(p?.z));
 const flat=pools=>pools.flatMap(p=>p.cells);
 const waterPrice=pools=>poolWaterPrice(pools.length,flat(pools).length);
 function context(root){
-  if(root?.version!==1||root.world?.construction?.schema!==1||
+  if((root?.version!==1&&!isIndependentIntegratedHousehold(root))||root.world?.construction?.schema!==1||
      root.shop?.schema!==1||!integer(root.shop.credits)||
      !root.world?.furniture)return null;
   return restoreOutdoorsWorld(root.world.outdoors,root.world.construction);

@@ -9,10 +9,13 @@ import {constructionContains,constructionWallAt} from './construction.js';
 import {outdoorFeatureRect} from './outdoor-catalog.js';
 import {furnitureObstacles} from './furniture-catalog.js';
 import {findPath,isWalkable,ACTOR_RADIUS} from './navigation.js';
+import {isIndependentIntegratedHousehold,activeResidentEntries} from './resident-registry.js';
 
 const pass=()=>({ok:true});
 const fail=reason=>({ok:false,reason});
-const points=root=>[root?.position,root?.otherSim?.position].filter(p=>
+const points=root=>(isIndependentIntegratedHousehold(root)
+  ?activeResidentEntries(root).map(([,actor])=>actor.position)
+  :[root?.position,root?.otherSim?.position]).filter(p=>
   Number.isFinite(p?.x)&&Number.isFinite(p?.z));
 const contains=(rect,p)=>rect&&p.x>=rect.minX-ACTOR_RADIUS&&
   p.x<=rect.maxX+ACTOR_RADIUS&&p.z>=rect.minZ-ACTOR_RADIUS&&
