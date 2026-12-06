@@ -25,7 +25,7 @@ const additions=['gfx09.html','gfx09/adapter.mjs','gfx09/cas-portrait-capture.mj
 // Chromium 141's own WebGPU SwiftShader/Vulkan pixel-test configuration.
 // Full Chromium is intentional: Playwright's default headless shell is not used.
 const chromiumArgs=['--enable-unsafe-webgpu','--use-webgpu-adapter=swiftshader',
-  '--enable-features=Vulkan','--use-angle=swiftshader','--use-vulkan=swiftshader',
+  '--enable-features=Vulkan,CDPScreenshotNewSurface','--use-angle=swiftshader','--use-vulkan=swiftshader',
   '--disable-vulkan-surface','--enable-unsafe-swiftshader','--disable-dev-shm-usage'];
 mkdirSync(OUT,{recursive:true});
 const report={schema:'lifesim-gfx09-browser-v1',status:'running',
