@@ -1,0 +1,45 @@
+name: B2.4 approved farm sink native thumbnail
+on:
+  push:
+    branches: [diag/b24-farm-thumb-20261207]
+permissions:
+  contents: read
+jobs:
+  thumbnail:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pinned renderer only
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          cd game
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - name: Original native size PNG of exact approved GLB
+        timeout-minutes: 3
+        run: timeout --kill-after=15s 150s python -u game/tests/sink-farm-thumbnail.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: farm-q-a1-native-thumbnail
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
