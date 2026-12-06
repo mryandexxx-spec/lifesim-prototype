@@ -1,10 +1,11 @@
-name: B2.2 A4 natural cooking arm qualification
+name: B2.2 A4 male completion and owner views
 on:
   push:
     branches:
       - diagnostic/furniture-b2-2-arm-a4
 permissions:
   contents: read
+  actions: read
 jobs:
   kitchen:
     runs-on: ubuntu-24.04
@@ -14,19 +15,35 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 14
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           path: game
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Restore pinned runtime and verify affected cooking code
+      - name: Verify unchanged runtime relative to R1
+        run: |
+          python - <<'PYCODE'
+          import hashlib, json, os, pathlib, subprocess
+          root=pathlib.Path('game'); out=pathlib.Path('evidence'); out.mkdir(exist_ok=True)
+          def git(*args): return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
+          r1='a89cda3f6ea8b5af92ee91843a9111c8e8db48b4'
+          assert git('rev-parse','HEAD^')==r1, 'R2 must directly follow exact R1'
+          changed=git('diff','--name-only',r1,'HEAD').splitlines()
+          assert set(changed)=={'.github/workflows/furniture-b2-2-arm-a4.yml','tests/copper-cooking-browser.py'}, changed
+          pins={'src/a5-kitchen-motion.mjs':'4681c1db38742126665434888ab7007ff839efa955c98d5283714025daa4dd2b','index.html':'f5aed80e4325dfc15997f723dccbcb5d03b1faa4c30bb28028c96c4f4462cad5','tests/cooking-arm-openness.test.js':'a017214d50c110965ea0630ac3a2444d7dfac5ed17be12e4fbdca33ab88ce43e'}
+          for name,digest in pins.items(): assert hashlib.sha256((root/name).read_bytes()).hexdigest()==digest, name
+          data={'revision':git('rev-parse','HEAD'),'tree':git('rev-parse','HEAD^{tree}'),'parent':r1,'run':os.environ['GITHUB_RUN_ID'],'changedPaths':changed,'runtimeTreeUnchanged':True,'pins':pins,'probeSha256':hashlib.sha256((root/'tests/copper-cooking-browser.py').read_bytes()).hexdigest(),'scope':'R2 repeats only two incomplete male cases; R1 22 Node tests, native kitchen and five completed cooking cases are carried, not rerun or relabelled as R2.'}
+          (out/'SOURCE-IDENTITY.json').write_text(json.dumps(data,indent=2)+'\n')
+          PYCODE
+      - name: Restore the same pinned runtime for two incomplete cases
         timeout-minutes: 4
         run: |
           set -euo pipefail
@@ -38,43 +55,65 @@ jobs:
           node --check game/src/a5-kitchen-motion.mjs
           python -m py_compile game/tests/a5-world-browser.py game/tests/copper-cooking-browser.py
           node --check game/tests/copper-cooking-seed.mjs
-          (cd game && node --test tests/a5-f3b-cooking.test.js tests/copper-cookware.test.js tests/cooking-arm-openness.test.js tests/native-cooking-base.test.js)
           (cd game && node tests/a5-world-seed.mjs ../seed.json && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json && python -u scripts/cas-pages-layout.py --qa site)
           mkdir -p game/site/qa
           cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/
-      - name: Existing real native kitchen lane
-        timeout-minutes: 8
-        run: |
-          set -euo pipefail
-          timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit kitchen
-      - name: Four copper and three modern actual cooking lifecycles and complete arm views
+      - name: Complete only copper and modern male CAS lifecycles
         id: cooking
-        timeout-minutes: 8
+        timeout-minutes: 5
+        env:
+          LIFESIM_COOKING_CASES: stove.copper/resident_4/90,stove.modern/resident_4/90
         run: |
           set -euo pipefail
-          timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py
+          timeout --kill-after=15s 270s python -u game/tests/copper-cooking-browser.py
+      - name: Retrieve immutable R1 owner frames
+        if: always()
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15982766407'
+          run-id: '47636567210'
+          github-token: ${{ github.token }}
+          path: r1-owner
+          merge-multiple: true
       - name: Record exact review scope
         if: always()
         env:
           A4_RUNTIME_OUTCOME: ${{ steps.cooking.outcome }}
         run: |
-          python - <<'PY'
-          import hashlib, json, os, pathlib
-          out=pathlib.Path('evidence'); out.mkdir(exist_ok=True)
-          data={'revision':os.environ['GITHUB_SHA'],'run':os.environ['GITHUB_RUN_ID'],'branch':os.environ['GITHUB_REF_NAME'],'purpose':'A4 cooking-arm owner review; unchanged owner-accepted A3 stove','ownerViews':'modern male/female/Mira and copper Alex, cold/held front and right-three-quarter','limits':['WebKit, not physical iPhone','selected rigs and phases, not all CAS morphs','technical success does not imply owner ART acceptance']}
-          expected=[f'{sku}-arm-{phase}-{view}-{actor}-{yaw}.png' for sku,actor,yaw in [('modern','resident_3',0),('modern','resident_4',90),('modern','mira',270),('copper','alex',180)] for phase in ('cold','held') for view in ('front','right-three-quarter')]
-          present=[name for name in expected if (out/name).is_file()]
-          data.update(runtimeStepOutcome=os.environ.get('A4_RUNTIME_OUTCOME'),expectedViewCount=len(expected),actualViewCount=len(present),captureComplete=len(present)==len(expected),ownerArtAccepted=False,missingViews=[name for name in expected if name not in present],files=[{'name':name,'bytes':(out/name).stat().st_size,'sha256':hashlib.sha256((out/name).read_bytes()).hexdigest()} for name in present])
-          (out/'A4-REVIEW.json').write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
-          PY
+          python - <<'PYCODE'
+          import hashlib, json, os, pathlib, shutil
+          raw=pathlib.Path('evidence'); out=pathlib.Path('owner-review'); out.mkdir(exist_ok=True)
+          prior=pathlib.Path('r1-owner'); prior_report=prior/'A4-REVIEW.json'
+          assert hashlib.sha256(prior_report.read_bytes()).hexdigest()=='837c90ce658e57d4b3b513a4ebb72e50814ae92d83495222b3231eae703a4299', 'R1 manifest changed'
+          r1=json.loads(prior_report.read_text())
+          assert r1['revision']=='a89cda3f6ea8b5af92ee91843a9111c8e8db48b4' and str(r1['run'])=='47636567210'
+          identity=json.loads((raw/'SOURCE-IDENTITY.json').read_text()); assert identity['runtimeTreeUnchanged']
+          carried=[x for x in r1['files'] if 'resident_4' not in x['name']]
+          expected_carry={f'{sku}-arm-{phase}-{view}-{actor}-{yaw}.png' for sku,actor,yaw in [('modern','resident_3',0),('modern','mira',270),('copper','alex',180)] for phase in ('cold','held') for view in ('front','right-three-quarter')}
+          assert {x['name'] for x in carried}==expected_carry
+          entries=[]
+          for item in carried:
+              src=prior/item['name']; data=src.read_bytes()
+              assert len(data)==item['bytes'] and hashlib.sha256(data).hexdigest()==item['sha256'], item['name']
+              shutil.copyfile(src,out/item['name'])
+              entries.append(dict(item,sourceRun=r1['run'],sourceRevision=r1['revision'],evidenceOrigin='R1 unchanged runtime; successful case'))
+          fresh=[f'modern-arm-{phase}-{view}-resident_4-90.png' for phase in ('cold','held') for view in ('front','right-three-quarter')]
+          for name in fresh:
+              src=raw/name
+              if not src.is_file(): continue
+              data=src.read_bytes(); shutil.copyfile(src,out/name)
+              entries.append({'name':name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'sourceRun':os.environ['GITHUB_RUN_ID'],'sourceRevision':os.environ['GITHUB_SHA'],'evidenceOrigin':'R2 male completion'})
+          expected=expected_carry|set(fresh); present={x['name'] for x in entries}
+          report={'revision':os.environ['GITHUB_SHA'],'tree':identity['tree'],'run':os.environ['GITHUB_RUN_ID'],'branch':os.environ['GITHUB_REF_NAME'],'purpose':'A4 owner review: 12 exact R1 frames plus 4 R2 male frames; identical game runtime','ownerViews':'modern male/female/Mira and copper Alex, cold/held front and right-three-quarter','runtimeStepOutcome':os.environ.get('A4_RUNTIME_OUTCOME'),'expectedViewCount':len(expected),'actualViewCount':len(present),'captureComplete':present==expected,'ownerArtAccepted':False,'missingViews':sorted(expected-present),'files':entries,'carriedEvidence':{'run':r1['run'],'revision':r1['revision'],'originalRunOutcome':'failure','successfulCookingCases':5,'nodeTestsPassed':22,'nativeKitchenPassed':True,'sourceManifestSha256':'837c90ce658e57d4b3b513a4ebb72e50814ae92d83495222b3231eae703a4299'},'currentRunScope':'only 2 male cooking cases; no repeat of the five successful R1 cases, Node suite or native baseline','runtimeIdentity':identity,'limits':['R1 remains failed; carried successful cases keep their original run identity','WebKit, not physical iPhone','selected rigs and phases, not all CAS morphs','technical success does not imply owner ART acceptance']}
+          (out/'A4-REVIEW.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')
+          (out/'README.txt').write_text(f"A4 — исправленная рабочая рука.\nКадров: {len(present)} из {len(expected)}. Полнота: {'полный набор' if present==expected else 'НЕПОЛНЫЙ НАБОР'}.\nМира, Алекс, женский и мужской CAS; прямо и в три четверти, начало и удержание позы.\nФайлы modern-arm-*-mira-270.png — Мира. modern-arm-*-resident_4-90.png — мужской CAS.\n12 кадров из первого прогона и {len(present)-12} новых мужских кадров: игровой код одинаковый, точные источники указаны в A4-REVIEW.json.\nWebKit, не физический iPhone. Художественная приёмка владельцем ещё не выполнена.\n")
+          if os.environ.get('A4_RUNTIME_OUTCOME')=='success': assert present==expected, 'Successful R2 requires complete owner frames'
+          PYCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: b2-2-arm-a4-owner-views
-          path: |
-            evidence/A4-REVIEW.json
-            evidence/modern-arm-*.png
-            evidence/copper-arm-*-alex-180.png
+          path: owner-review/
           retention-days: 7
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4

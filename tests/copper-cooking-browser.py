@@ -1,7 +1,7 @@
 """B2.1/B2.2: four accepted copper cases and three bounded modern cooking cases.
 Run only against the staged real build. No production hooks or actor mutations.
 """
-import asyncio, copy, functools, hashlib, http.server, json, math, pathlib, threading, time, traceback
+import asyncio, copy, functools, hashlib, http.server, json, math, os, pathlib, threading, time, traceback
 from playwright.async_api import async_playwright
 P=pathlib.Path
 game=P('game/site').resolve()
@@ -632,9 +632,23 @@ ARM_VIEW=r'''async ({fixtureId,yaw})=>{
  const viewRight=new pc.Vec3().cross(new pc.Vec3(0,1,0),viewing).normalize(),viewUp=new pc.Vec3().cross(viewing,viewRight).normalize();
  const required=[...points,...handPoints].map(([,point])=>{const delta=point.clone().sub(target),near=delta.dot(viewing);
   return Math.max(near+Math.abs(delta.dot(viewRight))/(tanX*usableX),near+Math.abs(delta.dot(viewUp))/(tanY*usableY));});
- const requiredDistance=Math.max(...required)+.02;distance=Math.max(1.9,Math.ceil(requiredDistance/.05)*.05);
+ let requiredDistance=Math.max(...required)+.02;distance=Math.max(1.9,Math.ceil(requiredDistance/.05)*.05);
+ let recenter=null;
+ if(distance>3.2){
+  // The original shoulder-weighted target can waste half of a side view.
+  // Only an overflowing view is recentered; accepted views keep their target.
+  const originalTarget=xyz(target),initialRequiredDistance=requiredDistance;
+  const spans=[...points,...handPoints].map(([,point])=>{const delta=point.clone().sub(target);return [delta.dot(viewRight),delta.dot(viewUp)];});
+  const rightShift=(Math.min(...spans.map(p=>p[0]))+Math.max(...spans.map(p=>p[0])))/2;
+  const upShift=(Math.min(...spans.map(p=>p[1]))+Math.max(...spans.map(p=>p[1])))/2;
+  target.add(viewRight.clone().mulScalar(rightShift)).add(viewUp.clone().mulScalar(upShift));
+  const reframed=[...points,...handPoints].map(([,point])=>{const delta=point.clone().sub(target),near=delta.dot(viewing);
+   return Math.max(near+Math.abs(delta.dot(viewRight))/(tanX*usableX),near+Math.abs(delta.dot(viewUp))/(tanY*usableY));});
+  requiredDistance=Math.max(...reframed)+.02;distance=Math.max(1.9,Math.ceil(requiredDistance/.05)*.05);
+  recenter={method:'overflow-only projected-bounds midpoint',originalTarget,initialRequiredDistance,rightShift,upShift};
+ }
  if(distance>3.2)throw Error('Complete cooking arm exceeds bounded evidence camera');
- const composition={method:'actual shoulder/elbow/wrist/finger perspective fit',minimumDistance:1.9,maximumDistance:3.2,marginPixels:margin,requiredDistance,sourcePointCount:points.length+handPoints.length};
+ const composition={method:'actual shoulder/elbow/wrist/finger perspective fit',minimumDistance:1.9,maximumDistance:3.2,marginPixels:margin,requiredDistance,sourcePointCount:points.length+handPoints.length,recenter};
  const offset=viewing.clone().mulScalar(distance);
  const snapshot=v=>({ready:v.ready,paused:v.paused,minutes:v.minutes,
   position:JSON.parse(JSON.stringify(v.position)),action:JSON.parse(JSON.stringify(v.action)),freezeLength:v.freeze.length});
@@ -1081,6 +1095,33 @@ def qualify(s,label):
  qualify_native_ring_contact(s,label)
  qualify_native_finger_surfaces(s,label)
 
+def cooking_case_key(case):
+ return case['sku']+'/'+case['id']+'/'+str(case['yaw'])
+
+def select_cooking_cases(cases,selector=None):
+ # Selection follows validation of the unchanged complete seven-case seed.
+ # Empty, duplicate or unknown requests must fail, never silently widen a run.
+ keys=[cooking_case_key(case) for case in cases]
+ if len(keys)!=7 or len(set(keys))!=7:raise ValueError('Cooking selection requires the complete unique seven-case seed')
+ if selector is None:
+  requested=None;selected=list(cases);mode='full-seven'
+ else:
+  if not isinstance(selector,str):raise ValueError('Cooking case selector must be a comma-separated string')
+  requested=[part.strip() for part in selector.split(',')]
+  if not requested or any(not part for part in requested):raise ValueError('Empty cooking case selector/item')
+  if len(set(requested))!=len(requested):raise ValueError('Duplicate cooking case selector')
+  unknown=[key for key in requested if key not in keys]
+  if unknown:raise ValueError('Unknown cooking case selector: '+','.join(unknown))
+  wanted=set(requested);selected=[case for case in cases if cooking_case_key(case) in wanted];mode='selected-only'
+ selected_keys=[cooking_case_key(case) for case in selected]
+ metadata={'mode':mode,'selectorEnvironment':'LIFESIM_COOKING_CASES','requestedCaseKeys':requested,
+  'selectedCaseKeys':selected_keys,'expectedCaseCount':len(selected),'availableCaseCount':len(cases),
+  'availableCaseKeys':keys,'coversDefaultSuite':len(selected)==len(cases),
+  'expectedBySku':{sku:sum(case['sku']==sku for case in selected) for sku in dict.fromkeys(case['sku'] for case in cases)},
+  'priorRunEvidenceIncluded':False}
+ return selected,metadata
+
+
 async def main():
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(game)))
  threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -1089,10 +1130,12 @@ async def main():
  expected=[('stove.copper',0,False),('stove.copper',90,False),('stove.copper',180,True),('stove.copper',270,True),('stove.modern',0,False),('stove.modern',90,False),('stove.modern',270,True)]
  assert [(case.get('sku'),case.get('yaw'),case.get('legacy')) for case in seed.get('cases',[])]==expected,('cooking case coverage changed',seed.get('cases'))
  assert seed['cases'][4]['id']==seed['cases'][0]['id'] and seed['cases'][5]['id']==seed['cases'][1]['id'] and seed['cases'][6]['id']==seed['cases'][3]['id']=='mira',('modern runtime family coverage changed',seed['cases'])
+ cases_for_run,selection=select_cooking_cases(seed['cases'],os.environ.get('LIFESIM_COOKING_CASES'))
+ print('COOKING_SELECTION',json.dumps(selection),flush=True)
  async with async_playwright() as pw:
   browser=await pw.webkit.launch()
   try:
-   for case in seed['cases']:
+   for case in cases_for_run:
     profile=FIXTURE_PROFILES[case['sku']];prefix=profile['prefix'];label=case['id']+'-'+str(case['yaw']);print(prefix.upper()+'_CASE_START',label,flush=True)
     ctx=await browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
     await ctx.add_init_script(script='const s='+json.dumps({'root':case['root'],'key':seed['key'],'tour':seed['tour']})+';if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,"done");')
@@ -1261,18 +1304,19 @@ async def main():
    all_results=results;all_failures=failures;all_errors=errors;by_sku={}
    for sku,profile in FIXTURE_PROFILES.items():
     results=[r for r in all_results if r['sku']==sku];failures=[f for f in all_failures if f['sku']==sku];errors=errors_by_sku[sku]
-    if sku=='stove.copper':
-     passed=len(results)==4 and not failures and not errors
-    else:passed=len(results)==3 and not failures and not errors
+    expected_count=selection['expectedBySku'][sku]
+    passed=len(results)==expected_count and not failures and not errors
+    sku_status='SKIPPED' if expected_count==0 else 'PASS' if passed else 'FAIL'
     distributed='Four distributed actor/yaw cases, not a Cartesian product.' if sku=='stove.copper' else 'Three bounded cases: CAS female at 0 and CAS male at 90 degrees with cancel, and Mira at 270 degrees with natural completion; not a Cartesian product.'
-    summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','cases':results,'failures':failures,'pageErrors':errors,'limitations':['Joint-chain evidence plus native Thumb/Ring/Pinky caps plus bounded palm and Index/Middle/Ring skin subsets; complete skinned-mesh collision is not claimed.','CAS has three real joints per digit and no observed distal tip; no inferred tip is used for collision evidence.','Triangle-edge surface crossing excludes coplanar contact; no continuous swept-volume proof.',distributed,'Physical iPhone acceptance remains separate.']}
+    if not selection['coversDefaultSuite']:distributed='Explicit selected cases only: '+','.join(key for key in selection['selectedCaseKeys'] if key.startswith(sku+'/'))+'; other cases were not executed by this run.'
+    summary={'status':sku_status,'engine':'webkit','selection':selection,'expectedCaseCount':expected_count,'cases':results,'failures':failures,'pageErrors':errors,'limitations':['Joint-chain evidence plus native Thumb/Ring/Pinky caps plus bounded palm and Index/Middle/Ring skin subsets; complete skinned-mesh collision is not claimed.','CAS has three real joints per digit and no observed distal tip; no inferred tip is used for collision evidence.','Triangle-edge surface crossing excludes coplanar contact; no continuous swept-volume proof.',distributed,'Physical iPhone acceptance remains separate.']}
     by_sku[sku]=summary
     (out/(profile['prefix']+'-pose-summary.json')).write_text(json.dumps(summary,indent=2))
     print(profile['prefix'].upper()+'_POSE_RESULT',json.dumps({'status':summary['status'],'passed':len(results),'failed':len(failures),'pageErrors':len(errors)}),flush=True)
-   passed=len(all_results)==7 and not all_failures and not all_errors and all(s['status']=='PASS' for s in by_sku.values())
-   summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','cases':all_results,'failures':all_failures,'pageErrors':all_errors,'bySku':{sku:s['status'] for sku,s in by_sku.items()},'limitations':['Four accepted copper cases plus three bounded modern cases. Additional paused camera views observe upper-arm posture; they do not expand body/skin collision or physical-device proof.']}
+   passed=len(all_results)==selection['expectedCaseCount'] and not all_failures and not all_errors and all(s['status']=='PASS' for sku,s in by_sku.items() if selection['expectedBySku'][sku]>0)
+   summary={'status':'PASS' if passed else 'FAIL','engine':'webkit','selection':selection,'expectedCaseCount':selection['expectedCaseCount'],'cases':all_results,'failures':all_failures,'pageErrors':all_errors,'bySku':{sku:s['status'] for sku,s in by_sku.items()},'limitations':[('Four accepted copper cases plus three bounded modern cases. ' if selection['coversDefaultSuite'] else 'Explicit selected subset only; prior-run evidence is separate and was not executed by this run. ')+'Additional paused camera views observe upper-arm posture; they do not expand body/skin collision or physical-device proof.']}
    (out/'cooking-pose-summary.json').write_text(json.dumps(summary,indent=2))
-   print('COOKING_POSE_RESULT',json.dumps({'status':summary['status'],'passed':len(all_results),'failed':len(all_failures),'pageErrors':len(all_errors)}),flush=True)
+   print('COOKING_POSE_RESULT',json.dumps({'status':summary['status'],'passed':len(all_results),'expected':selection['expectedCaseCount'],'scope':selection['mode'],'failed':len(all_failures),'pageErrors':len(all_errors)}),flush=True)
    assert passed,summary
   finally:await browser.close();server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=420))
