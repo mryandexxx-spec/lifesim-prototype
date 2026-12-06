@@ -34,7 +34,7 @@ mkdirSync(OUT,{recursive:true});
 const report={schema:'lifesim-gfx09-browser-v1',status:'running',
   scope:'bounded real backend compilation, world rendering, portrait readback and fallback',
   physicalDevice:false,performanceQualification:false,soak:false,
-  nativeGpuLossRecovery:'OPEN: only explicitly synthetic engine-event cancellation is exercised',
+  nativeGpuLossRecovery:'OPEN: only explicitly synthetic application-lifecycle cancellation is exercised',
   iphoneSafariAndPwa:'OPEN: Linux WebKit and Chromium do not qualify physical iPhone Safari/PWA',
   serviceWorkers:'blocked; reload exercises browser cache, not an installed PWA',
   baselineHead:BASE_HEAD,baselineTree:BASE_TREE,baselinePagesRun:47577400819,
@@ -698,20 +698,43 @@ async function casCycle(page,seed,row){
   row.cas={positive};saveReport();
   await page.locator('#cas-studio-qa-open').tap();await ready();
   const syntheticBefore=await state(),syntheticStorage=await storage(page,seed);
-  await page.evaluate(()=>__GFX09SyntheticLoss());
+  await page.evaluate(async()=>{
+    const pc=await import('playcanvas');
+    window.__gfx09SyntheticNative=pc.Application.getApplication().graphicsDevice.wgpu;
+  });
+  const lossInjection=await page.evaluate(()=>__GFX09SyntheticLoss());
+  assert.deepEqual(lossInjection,{scope:'application-only',phase:'lost',addressedWatchers:2,notified:2},
+    'same world and Studio application callbacks, without engine event broadcast');
   const cancelled=await closed();
+  await page.waitForFunction(()=>!document.getElementById('viewport-recovery').hidden&&
+    document.getElementById('viewport-health-details').textContent.startsWith('3D: webgl-lost'),
+    null,{timeout:45000});
+  const lossViewport=await page.locator('#viewport-health-details').textContent();
   const lossStorage=assertStorage(syntheticStorage,await storage(page,seed),'synthetic loss cancellation');
   const lossReceipt=await page.evaluate(()=>__GFX09());
-  assert.ok(lossReceipt.events.some(e=>e.kind==='synthetic-loss-request')&&
-    lossReceipt.events.some(e=>e.kind==='devicelost'),'synthetic engine event reached binding');
-  await page.evaluate(()=>__GFX09SyntheticRestore());
-  const restored=await worldProgress(page),receipt=await page.evaluate(()=>__GFX09());
-  assert.ok(receipt.events.some(e=>e.kind==='synthetic-restore-request')&&
-    receipt.events.some(e=>e.kind==='devicerestored'));
-  assert.deepEqual(receipt.gpuErrors,[]);
-  row.cas.synthetic={kind:'explicit engine-event bridge; native GPU device is not lost',
+  const nativeEvents=receipt=>receipt.events.filter(e=>
+    ['devicelost','devicerestored','devicerestorefailed'].includes(e.kind));
+  assert.ok(lossReceipt.events.some(e=>e.kind==='synthetic-application-lost'));
+  assert.deepEqual(nativeEvents(lossReceipt),[],'synthetic cancellation must not notify engine resource owners');
+  row.cas.synthetic={status:'cancelled',kind:'application callbacks only; no engine/native device-loss event',
     inFlightReadbackRaceClaim:false,nativeRecoveryClaim:false,open:syntheticBefore.preview,
-    last:cancelled.last,storage:lossStorage,restored,receipt};
+    last:cancelled.last,storage:lossStorage,lossInjection,lossViewport,lossReceipt};saveReport();
+  const restoreInjection=await page.evaluate(()=>__GFX09SyntheticRestore());
+  assert.deepEqual(restoreInjection,{scope:'application-only',phase:'restored',addressedWatchers:1,notified:1},
+    'only surviving world callback is restored after Studio disposed its listener');
+  await page.waitForFunction(()=>document.getElementById('viewport-recovery').hidden,null,{timeout:45000});
+  const restored=await worldProgress(page),receipt=await page.evaluate(()=>__GFX09());
+  const nativePreserved=await page.evaluate(async()=>{
+    const pc=await import('playcanvas'),device=pc.Application.getApplication().graphicsDevice;
+    const result={sameNative:device.wgpu===window.__gfx09SyntheticNative,
+      contextLost:device.contextLost===true,nativeLost:window.__gfx09NativeEvidence.lost.slice()};
+    delete window.__gfx09SyntheticNative;return result;
+  });
+  assert.deepEqual(nativePreserved,{sameNative:true,contextLost:false,nativeLost:[]});
+  assert.ok(receipt.events.some(e=>e.kind==='synthetic-application-restored'));
+  assert.deepEqual(nativeEvents(receipt),[],'application probe never impersonates native recovery');
+  assert.deepEqual(receipt.gpuErrors,[]);
+  Object.assign(row.cas.synthetic,{status:'passed',restoreInjection,nativePreserved,restored,receipt});saveReport();
   await page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap();
   await page.locator('#cas-create-dialog').waitFor({state:'hidden'});
   row.cas.finalStorage=assertStorage(saved,await storage(page,seed),'creator close');
@@ -766,7 +789,8 @@ async function runCase(browser,engine,scenario,mode,{fault=null,cas=false,reload
     assert.deepEqual(native?.lost??[],[],'no native device loss before deliberate browser teardown');
     if(cas){
       const kinds=row.finalBackend.receipt.events.map(e=>e.kind);
-      assert.equal(kinds.filter(x=>x==='devicerestorefailed').length,0);
+      assert.deepEqual(kinds.filter(x=>['devicelost','devicerestored','devicerestorefailed'].includes(x)),[],
+        'no native engine lifecycle events during application-only probe');
     }else if(row.finalBackend.receipt)assert.deepEqual(row.finalBackend.receipt.events,[],'no unexplained engine device events');
     assert.deepEqual(row.errors,[],'no uncaught/console errors');assert.deepEqual(row.http,[],'no failed HTTP');
     assert.deepEqual(row.warnings,[],'no shader/validation/model fallback diagnostics');
@@ -859,3 +883,4 @@ try{
 }finally{
   await chromiumBrowser?.close();await webkitBrowser?.close();saveReport();
 }
+

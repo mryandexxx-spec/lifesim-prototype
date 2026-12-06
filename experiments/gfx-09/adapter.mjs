@@ -1,6 +1,6 @@
 /** CI-only importmap adapter: the ordinary archived index stays unchanged. */
 import * as PC from '../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';
-import {prepareLabApplication,portraitBusy} from './runtime.mjs';
+import {prepareLabApplication,portraitBusy,syntheticGraphicsContext} from './runtime.mjs';
 export * from '../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';
 const canvas=document.getElementById('game-canvas');
 const requested=new URLSearchParams(location.search).get('gfx09')||'webgl2';
@@ -8,7 +8,7 @@ const started=performance.now();
 const binding=await prepareLabApplication({pc:PC,canvas,requested});
 const initializationMs=performance.now()-started;
 const events=[],gpuErrors=[];
-const record=kind=>{events.push({kind,t:performance.now()});if(events.length>32)events.shift();};
+const record=(kind,detail={})=>{events.push({kind,t:performance.now(),...detail});if(events.length>32)events.shift();};
 for(const name of ['devicelost','devicerestored','devicerestorefailed'])binding.device.on(name,()=>record(name));
 let native=null;
 const captureErrors=()=>{
@@ -84,7 +84,12 @@ window.__GFX09=()=>{const info=binding.device.gpuAdapter?.info;return {
 };};
 export const Application=binding.Application;
 
-/** CI diagnostics only. Synthetic engine events do not prove native GPU recovery. */
+/** CI diagnostics only: application callbacks, never engine/native GPU loss. */
 window.__GFX09WaitGpu=async()=>{await binding.device.wgpu?.queue.onSubmittedWorkDone();};
-window.__GFX09SyntheticLoss=()=>{record('synthetic-loss-request');binding.device.fire('devicelost');};
-window.__GFX09SyntheticRestore=()=>{record('synthetic-restore-request');binding.device.fire('devicerestored');};
+const probeContext=phase=>{
+ const receipt=syntheticGraphicsContext(binding.device,phase);
+ record('synthetic-application-'+phase,receipt);return receipt;
+};
+window.__GFX09SyntheticLoss=()=>probeContext('lost');
+window.__GFX09SyntheticRestore=()=>probeContext('restored');
+

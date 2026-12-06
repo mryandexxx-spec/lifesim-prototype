@@ -434,6 +434,7 @@ def main():
             "claimPortrait": "release callback, or null when WebGPU capture is busy; WebGL no-op",
             "readWebgpuPortrait": "disable camera/unbind before await; reject loss/native change/map errors",
             "watchGraphicsContext": "return listener disposer; WebGPU engine events, WebGL DOM events",
+            "syntheticGraphicsContext": "CI-only application callbacks; never engine events or native loss/recovery",
             "qaPortrait": "Promise<HTMLCanvasElement|null>, tracked by Studio lease; no save commit",
         },
     }
@@ -457,3 +458,4 @@ if __name__ == "__main__":
     except Exception as error:
         print("GFX09_STAGE_FAILED: " + str(error), file=sys.stderr)
         sys.exit(1)
+

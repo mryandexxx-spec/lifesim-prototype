@@ -1,5 +1,6 @@
 /** GFX-09 staged-only renderer compatibility. No simulation or storage owner. */
 const portraitFlights=new WeakSet();
+const graphicsWatchers=new WeakMap();
 export function graphicsLost(device){
  return !device||device.contextLost===true||device.gl?.isContextLost?.()===true;
 }
@@ -40,14 +41,32 @@ export async function readWebgpuPortrait({device,color,target,camera,data,size})
   device.off('devicelost',onLost);device.off('devicerestorefailed',onLost);
  }
 }
+/** CI-only application probe. Never broadcast fake engine events: internal
+ * device caches invalidate native resources on devicelost, and only the real
+ * recovery pipeline recreates them. This exercises the same app callbacks,
+ * not native loss/recovery or cancellation of an in-flight GPU read. */
+export function syntheticGraphicsContext(device,phase){
+ if(!device?.isWebGPU||graphicsLost(device)||!device.wgpu||!['lost','restored'].includes(phase))
+  throw new Error('Unsupported synthetic application lifecycle probe');
+ const watchers=[...(graphicsWatchers.get(device)||[])];let notified=0;
+ for(const watcher of watchers)if(watcher[phase]())notified++;
+ return {scope:'application-only',phase,addressedWatchers:watchers.length,notified};
+}
 /** Real engine events for WebGPU; preserve the current DOM WebGL path. */
 export function watchGraphicsContext({device,canvas,onLost,onRestored=()=>{}}){
  let lost=false,disposed=false;
- const lose=event=>{event?.preventDefault?.();if(!disposed&&!lost){lost=true;onLost();}};
- const restore=()=>{if(!disposed&&lost){lost=false;onRestored();}};
+ const lose=event=>{event?.preventDefault?.();if(disposed||lost)return false;lost=true;onLost();return true;};
+ const restore=()=>{if(disposed||!lost)return false;lost=false;onRestored();return true;};
  if(device?.isWebGPU){
+  let watchers=graphicsWatchers.get(device);
+  if(!watchers){watchers=new Set();graphicsWatchers.set(device,watchers);}
+  const watcher={lost:lose,restored:restore};watchers.add(watcher);
   device.on('devicelost',lose);device.on('devicerestorefailed',lose);device.on('devicerestored',restore);
-  return ()=>{if(disposed)return;disposed=true;device.off('devicelost',lose);device.off('devicerestorefailed',lose);device.off('devicerestored',restore);};
+  return ()=>{
+   if(disposed)return;disposed=true;watchers.delete(watcher);
+   if(!watchers.size)graphicsWatchers.delete(device);
+   device.off('devicelost',lose);device.off('devicerestorefailed',lose);device.off('devicerestored',restore);
+  };
  }
  canvas.addEventListener('webglcontextlost',lose);canvas.addEventListener('webglcontextrestored',restore);
  return ()=>{if(disposed)return;disposed=true;canvas.removeEventListener('webglcontextlost',lose);canvas.removeEventListener('webglcontextrestored',restore);};
@@ -81,3 +100,4 @@ export async function prepareLabApplication({pc,canvas,requested='webgl2'}){
   if(!consumed&&!disposed){disposed=true;device.destroy();}
  }});
 }
+

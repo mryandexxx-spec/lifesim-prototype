@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   graphicsLost, portraitBusy, claimPortrait, readWebgpuPortrait,
-  watchGraphicsContext, prepareLabApplication
+  watchGraphicsContext, syntheticGraphicsContext, prepareLabApplication
 } from '../experiments/gfx-09/runtime.mjs';
 
 function deferred() {
@@ -333,6 +333,81 @@ test('WebGPU lifecycle uses engine events, deduplicates loss and unsubscribes id
   assert.equal(canvas.count('webglcontextlost'), 0);
 });
 
+test('synthetic application lifecycle preserves engine resources and real event delivery', () => {
+  const device = gpuDevice(), canvas = canvasWithGpu(), native = device.wgpu;
+  const texture = { gpuTexture: {} }, originalTexture = texture.gpuTexture, engineEvents = [];
+  // Model the pinned engine DeviceCache -> Texture.loseContext subscriber.
+  // Broadcasting devicelost here destroys this native binding without running
+  // the real device recovery pipeline; the synthetic application probe must not.
+  device.on('devicelost', () => { engineEvents.push('lost'); texture.gpuTexture = null; });
+  device.on('devicerestored', () => { engineEvents.push('restored'); });
+  const calls = [];
+  const stop = watchGraphicsContext({ device, canvas,
+    onLost: () => calls.push('lost'), onRestored: () => calls.push('restored') });
+  assert.deepEqual(syntheticGraphicsContext(device, 'restored'),
+    { scope: 'application-only', phase: 'restored', addressedWatchers: 1, notified: 0 });
+  assert.deepEqual(syntheticGraphicsContext(device, 'lost'),
+    { scope: 'application-only', phase: 'lost', addressedWatchers: 1, notified: 1 });
+  assert.equal(syntheticGraphicsContext(device, 'lost').notified, 0);
+  assert.deepEqual(syntheticGraphicsContext(device, 'restored'),
+    { scope: 'application-only', phase: 'restored', addressedWatchers: 1, notified: 1 });
+  assert.equal(syntheticGraphicsContext(device, 'restored').notified, 0);
+  assert.deepEqual(calls, ['lost', 'restored']);
+  assert.deepEqual(engineEvents, []);
+  assert.equal(texture.gpuTexture, originalTexture);
+  assert.equal(device.wgpu, native); assert.equal(device.contextLost, false);
+  assert.equal(device.destroys, 0);
+  device.fire('devicelost'); device.fire('devicerestored');
+  assert.equal(texture.gpuTexture, null, 'real engine event still reaches its resource owner');
+  assert.deepEqual(engineEvents, ['lost', 'restored']);
+  assert.deepEqual(calls, ['lost', 'restored', 'lost', 'restored']);
+  stop(); stop();
+  assert.equal(syntheticGraphicsContext(device, 'lost').addressedWatchers, 0);
+  assert.equal(device.count('devicelost'), 1, 'unrelated engine subscriber remains owned by the engine');
+  assert.equal(device.count('devicerestored'), 1);
+  assert.equal(device.count('devicerestorefailed'), 0);
+});
+
+test('application probe isolates devices and tolerates synchronous watcher disposal', () => {
+  const device = gpuDevice(), other = gpuDevice(), canvas = canvasWithGpu(), calls = [];
+  let stopStudio = () => {}, stopLater = () => {};
+  const stopWorld = watchGraphicsContext({ device, canvas,
+    onLost: () => { calls.push('world-lost'); stopLater(); },
+    onRestored: () => calls.push('world-restored') });
+  stopStudio = watchGraphicsContext({ device, canvas,
+    onLost: () => { calls.push('studio-lost'); stopStudio(); },
+    onRestored: () => calls.push('studio-restored') });
+  stopLater = watchGraphicsContext({ device, canvas, onLost: () => calls.push('disposed-lost') });
+  const stopOther = watchGraphicsContext({ device: other, canvas, onLost: () => calls.push('other-lost') });
+  assert.deepEqual(syntheticGraphicsContext(device, 'lost'),
+    { scope: 'application-only', phase: 'lost', addressedWatchers: 3, notified: 2 });
+  assert.deepEqual(syntheticGraphicsContext(device, 'restored'),
+    { scope: 'application-only', phase: 'restored', addressedWatchers: 1, notified: 1 });
+  assert.deepEqual(calls, ['world-lost', 'studio-lost', 'world-restored']);
+  stopWorld(); stopOther();
+  assert.equal(syntheticGraphicsContext(device, 'lost').addressedWatchers, 0);
+  assert.equal(syntheticGraphicsContext(other, 'lost').addressedWatchers, 0);
+  for (const name of ['devicelost', 'devicerestorefailed', 'devicerestored']) {
+    assert.equal(device.count(name), 0); assert.equal(other.count(name), 0);
+  }
+});
+
+test('synthetic application probe cannot impersonate native loss or cancel a GPU read', async () => {
+  const f = portraitFixture(), pending = observe(readWebgpuPortrait(f.args));
+  const stop = watchGraphicsContext({ device: f.args.device, canvas: canvasWithGpu(), onLost() {} });
+  syntheticGraphicsContext(f.args.device, 'lost');
+  syntheticGraphicsContext(f.args.device, 'restored');
+  await microtasks(); assert.equal(pending.state.settled, false);
+  f.assertResourcesOwnedByCaller();
+  f.map.resolve(f.args.data); assert.equal(await pending.result, f.args.data);
+  stop(); assertReadListenersRemoved(f.args.device);
+  for (const phase of ['devicelost', 'devicerestored', 'destroyed', null])
+    assert.throws(() => syntheticGraphicsContext(f.args.device, phase), /Unsupported/);
+  for (const device of [null, { isWebGPU: false }, { ...gpuDevice(), contextLost: true },
+    { ...gpuDevice(), wgpu: null }])
+    assert.throws(() => syntheticGraphicsContext(device, 'lost'), /Unsupported/);
+});
+
 test('WebGL lifecycle stays on cancellable DOM events and removes both listeners', () => {
   const device = { ...events(), isWebGPU: false }, canvas = canvasWithGpu(false);
   let lost = 0, restored = 0, prevented = 0;
@@ -487,3 +562,4 @@ test('unexpected or mislabeled backends are destroyed rather than admitted as a 
     assert.equal(c.constructions.length, 0);
   });
 });
+
