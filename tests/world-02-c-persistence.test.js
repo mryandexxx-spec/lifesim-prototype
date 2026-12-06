@@ -336,9 +336,23 @@ test('C-F06 city ownership cannot be stripped or disguised; only genuine native 
  const malformedProof=ok(native.prepareIndependentCheckpointWrite(decoded.root));
  const actor=decoded.root.people[decoded.root.selectedSim].actor,energy=actor.needs.energy;
  actor.needs.energy=200;
- refused(encode(decoded.root,malformedProof));
+ refused(encode(decoded.root));refused(encode(decoded.root,malformedProof));
  actor.needs.energy=energy;
+ // The registry snapshot guard rejects invalid needs before the proof is
+ // consumed. Its first valid use must still encode the original exact state.
+ assert.equal(ok(encode(decoded.root,malformedProof)).bytes,ok(encode(decoded.root)).bytes);
  assert.equal(refused(encode(decoded.root,malformedProof)).reason,'checkpoint-unbranded-city-encoding');
+
+ // This malformed value passes snapshot shape validation but fails the full
+ // native inverse. The supplied proof is consumed before that strict fallback.
+ const lateMalformedProof=ok(native.prepareIndependentCheckpointWrite(decoded.root));
+ const hadWorkMood=Object.hasOwn(actor,'workMoodContext'),workMood=actor.workMoodContext;
+ actor.workMoodContext=6;
+ assert.equal(snap(decoded.root).people[decoded.root.selectedSim].actor.workMoodContext,6);
+ assert.equal(refused(encode(decoded.root)).reason,'checkpoint-work-mood');
+ assert.equal(refused(encode(decoded.root,lateMalformedProof)).reason,'checkpoint-work-mood');
+ if(hadWorkMood)actor.workMoodContext=workMood;else delete actor.workMoodContext;
+ assert.equal(refused(encode(decoded.root,lateMalformedProof)).reason,'checkpoint-unbranded-city-encoding');
  noWrite(old.st,before);
 
  // Ordinary City preparation is private. A live change at the next storage
