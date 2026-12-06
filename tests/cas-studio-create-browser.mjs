@@ -24,9 +24,12 @@ await page.route('**/src/cas-studio-preview.mjs*',async route=>{
 });
 await page.route('**/src/cas-studio-host.mjs*',async route=>{
  const response=await route.fetch(),source=await response.text();
- const anchor='const portrait=await preview.portrait();sc.assertLive();';
- assert.equal(source.split(anchor).length,2,'actual precommit liveness boundary');
- await route.fulfill({response,body:source.replace(anchor,"const portrait=await preview.portrait();if(window.__studioHoldCommit){window.__studioCommitHeld=true;await new Promise(r=>window.__studioReleaseCommit=r);window.__studioCommitHeld=false;}sc.assertLive();")});
+ // Target submit's post-read boundary, not the separate tracked read-only
+ // portrait API. Keep both liveness and graphics-loss guards in the fixture.
+ const anchor="const portrait=await preview.portrait();sc.assertLive();\n     if(writeBlocked||graphicsLost(app.graphicsDevice))throw Error('Graphics device lost during Studio portrait');";
+ assert.equal(source.split(anchor).length,2,'actual submit precommit liveness boundary');
+ const injected=anchor.replace('sc.assertLive();',"if(window.__studioHoldCommit){window.__studioCommitHeld=true;await new Promise(r=>window.__studioReleaseCommit=r);window.__studioCommitHeld=false;}sc.assertLive();");
+ await route.fulfill({response,body:source.replace(anchor,injected)});
 });
 await ctx.addInitScript(s=>{
  if(!localStorage.getItem(s.key))localStorage.setItem(s.key,s.raw);
@@ -416,3 +419,4 @@ try{
  assert.equal(editEvidence.length,19);console.log('STUDIO_F4B_PARITY_PASS',engine,JSON.stringify(editEvidence.map(({field,value,frame})=>({field,value,frame}))));report.edits=editEvidence;
 }catch(e){report.error=String(e.stack||e);report.errors=errors;report.http=http;console.error('STUDIO_F3_CREATION_FAILURE',report.error);try{const s=await state();report.preview=s.preview;report.lease=s.lease;await shot('failure')}catch{};throw e}
 finally{writeFileSync(dir+'/report-F3-'+engine+'.json',JSON.stringify(report,null,2));await ctx.close();await browser.close()}
+

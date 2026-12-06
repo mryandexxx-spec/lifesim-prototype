@@ -272,21 +272,25 @@ async function switchMode(page,mode){
 async function screenshot(page,label){
  // Bounded capture ownership only: stop the software submission backlog,
  // request one normal engine frame, fence it, then expose only canvas pixels.
- // UI readiness permits an outstanding startup portrait read; wait for its
- // actual settlement instead of mistaking that legitimate owner for a failure.
- await page.waitForFunction(async()=>{
-  const pc=await import('playcanvas'),app=pc.Application.getApplication();
-  const runtime=await import('./src/graphics-runtime.mjs');
-  return !!app&&!runtime.portraitBusy(app)&&!window.__gfxMainStudio?.active();
- },null,{timeout:60000});
+ // UI readiness permits an outstanding startup portrait read. Wait for its
+ // actual settlement and take the shared claim in the same browser task;
+ // a separate readiness probe would let the next portrait start in between.
  let claimed=false;
  try{
   await page.evaluate(async()=>{
    const pc=await import('playcanvas'),app=pc.Application.getApplication(),runtime=await import('./src/graphics-runtime.mjs');
-   if(runtime.portraitBusy(app)||window.__gfxMainStudio?.active())throw Error('capture cannot take portrait/Studio ownership');
+   const deadline=performance.now()+60000;
+   while(runtime.portraitBusy(app)||window.__gfxMainStudio?.active()){
+    if(performance.now()>=deadline)throw Error('capture portrait/Studio ownership deadline');
+    await new Promise(resolve=>setTimeout(resolve,25));
+   }
    const previous={autoRender:app.autoRender,renderNextFrame:app.renderNextFrame};
-   const hold={app,previous,allow:false,style:null};
-   hold.guard=()=>{app.autoRender=false;if(!hold.allow)app.renderNextFrame=false;};
+   const release=runtime.claimPortrait(app);
+   if(!release)throw Error('capture cannot claim the healthy settled device');
+   const hold={app,previous,release,allow:false,style:null};
+   // This later listener allows one ordinary engine frame while the shared
+   // claim excludes new offscreen reads. There is no direct app.render().
+   hold.guard=()=>{app.autoRender=false;app.renderNextFrame=hold.allow&&!runtime.graphicsLost(app.graphicsDevice);};
    app.on('framerender',hold.guard);hold.guard();window.__gfxMainCapture=hold;
   });claimed=true;
   const rendered=await bounded(page.evaluate(async()=>{
@@ -322,7 +326,10 @@ async function screenshot(page,label){
   if(claimed)await page.evaluate(()=>{
    const hold=window.__gfxMainCapture;if(!hold)return;
    hold.app.off('framerender',hold.guard);hold.style?.remove();
-   hold.app.autoRender=hold.previous.autoRender;hold.app.renderNextFrame=hold.previous.renderNextFrame;
+   hold.release();
+   // The production WebGL claim is deliberately a no-op; only its local
+   // screenshot flags need restoration. GPU release owns its sticky-loss guard.
+   if(!hold.app.graphicsDevice.isWebGPU){hold.app.autoRender=hold.previous.autoRender;hold.app.renderNextFrame=hold.previous.renderNextFrame;}
    delete window.__gfxMainCapture;
   });
  }
@@ -551,7 +558,19 @@ try{
  report.nativeLossProcess={version:native.version(),channel:'chromium',freshProcess:true,crashesRequested:0};
  assert.equal(native.version(),'141.0.7390.37','previously reviewed native crash protocol source');
  await run(native,'chromium-native-gpu-loss',{mode:'webgpu'},async({page,row})=>{
-  row.boot=await ready(page,'webgpu');row.beforePixels=await screenshot(page,row.id+'-before');
+  row.boot=await ready(page,'webgpu');
+  // The crash scenario starts after actual startup readbacks have populated
+  // every derived resident's ordinary HUD. No diagnostic portrait API or
+  // hidden cancellation is used to manufacture an idle native device.
+  await page.waitForFunction(ids=>ids.every(id=>{
+   const img=document.getElementById('pick-'+id)?.querySelector('img.r91-portrait');
+   return img&&!img.hidden&&img.complete&&img.naturalWidth===96&&img.naturalHeight===96&&img.src.startsWith('data:image/jpeg;base64,');
+  }),seed.ids,{timeout:120000});
+  row.startupPortraits=await page.evaluate(ids=>ids.map(id=>{
+   const img=document.getElementById('pick-'+id).querySelector('img.r91-portrait');
+   return {id,width:img.naturalWidth,height:img.naturalHeight,complete:img.complete};
+  }),seed.ids);
+  row.beforePixels=await screenshot(page,row.id+'-before');
   await menu(page);await page.locator('#save-btn').tap();
   let before=await owner(page);const beforeRealm=await realm(page);
   await page.evaluate(()=>{window.__gfxMainAudit.writes=[];});

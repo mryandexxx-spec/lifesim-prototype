@@ -421,7 +421,12 @@ try{
    assert.equal(receipt.failure,fault==='sw-unavailable'?'service-worker-unavailable':'worker-build-mismatch');
    if(fault==='wrong-handshake')assert.ok(await page.evaluate(()=>__gfx09WrongAcks>0));
    assert.equal(await page.evaluate(()=>typeof window.__GFX09),'undefined');
-   assert.ok(!observed.rows.requests.some(r=>new URL(r.url).pathname.startsWith(labPath+'src/')),'barrier denied the game module graph');
+   // Stylesheets are static presentation resources, including settings CSS.
+   // The barrier must still deny every executable source-module request.
+   assert.ok(!observed.rows.requests.some(r=>{
+    const path=new URL(r.url).pathname;
+    return path.startsWith(labPath+'src/')&&(r.type==='script'||/\.(?:mjs|js)$/.test(path));
+   }),'barrier denied the game module graph');
    assert.equal(await page.locator('#gfx09-dialog').getAttribute('open'),'');assert.equal(await page.locator('#gfx09-retry').isVisible(),true);
   }
   assert.ok(!observed.rows.requests.some(r=>/\.(glb|gltf)(?:\?|$)/.test(r.url)),'denied boot requested no game models');
@@ -438,3 +443,4 @@ try{
 }
 assert.ok(results.length===4&&results.every(r=>r.ok),'GFX-09 isolation cases failed: '+results.filter(r=>!r.ok).map(r=>r.name).join(', '));
 console.log('GFX09_ISOLATION_COMPLETE',JSON.stringify({head,tree,engine,cases:results.length,failures:0}));
+
