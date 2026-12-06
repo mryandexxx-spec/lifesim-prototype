@@ -221,7 +221,7 @@ export function parkQueuedHead(queues,residentId,seq,reason,at=0){
   const active=pendingActions(queues,residentId),parked=blockedActions(queues,residentId);
   if(!count(seq)||!BLOCKED_REASONS.includes(reason)||
     !Array.isArray(active)||!Array.isArray(parked)||
-    !active.length||active[0].seq!==seq||parked.length>=MAX_BLOCKED_QUEUE)return false;
+    !active.length||active[0].seq!==seq||active[0].type==='travel'||parked.length>=MAX_BLOCKED_QUEUE)return false;
   markQueueMutation(queues,residentId);
   const task=active.shift();
   parked.push({...task,blockedReason:reason,
@@ -282,7 +282,7 @@ export function enqueueAction(queues,residentId,request){
 export function removeQueuedAction(queues,residentId,seq){
   if(!count(seq)||!Object.hasOwn(queues?.byResident||{},residentId))return false;
   const items=queues.byResident[residentId],index=items.findIndex(x=>x.seq===seq);
-  if(index<0)return false;
+  if(index<0||items[index].type==='travel')return false;
   markQueueMutation(queues,residentId);
   items.splice(index,1);return true;
 }
@@ -301,7 +301,8 @@ export function dispatchActionQueues(queues,{canStart,start,beforeStart,onRefuse
   if(typeof canStart!=='function'||typeof start!=='function')return [];
   const started=[];
   for(const {residentId,command} of queueHeads(queues)){
-    if(!canStart(residentId,command))continue;
+    // Travel refs are consumed only by the atomic group admission.
+    if(command.type==='travel'||!canStart(residentId,command))continue;
     // Keep the "resource busy" retry semantics separate from an actual
     // initiator refusal, evaluated only when the head could start.
     const refusal=typeof beforeStart==='function'
@@ -367,4 +368,79 @@ export function createQueueEditGate(current,now=()=>performance.now()){
   return {ok:true,command:Object.freeze({type:r.type,residentId:r.id,seq:r.row.seq})};
  }
  return Object.freeze({issue,take,clear});
+}
+
+/** WORLD-03: explicitly versioned native FIFO. All non-travel entries remain
+ * home-local by the required homeLotId. Never admit v2 through restoreActionQueues. */
+const travelLotId=id=>typeof id==='string'&&/^[a-z][a-z0-9._-]{0,95}$/.test(id)&&!['constructor','prototype'].includes(id);
+const exactTravelKeys=(v,ks)=>record(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
+const sameQueue=(a,b)=>a===b||(Array.isArray(a)||Array.isArray(b)
+  ?Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>sameQueue(x,b[i]))
+  :record(a)&&record(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&sameQueue(a[k],b[k])));
+const validTravelMembers=ids=>Array.isArray(ids)&&ids.length>=1&&ids.length<=4&&
+  ids.every(validPersonId)&&new Set(ids).size===ids.length;
+const validTravelRef=r=>exactTravelKeys(r,['seq','type','travelId'])&&r.type==='travel'&&count(r.seq)&&count(r.travelId)&&r.travelId<=r.seq;
+export function upgradeActionQueuesForTravel(raw,personIds,homeLotId){
+  if(!validTravelMembers(personIds)||!travelLotId(homeLotId))return null;
+  const ordinary=restoreActionQueues(raw,personIds);
+  if(!sameQueue(raw,ordinary))return null;
+  return {schema:2,homeLotId,nextSeq:ordinary.nextSeq,byResident:ordinary.byResident,blockedByResident:ordinary.blockedByResident};
+}
+/** A strict reader, not normalization. The old sanitizer validates all ordinary
+ * rows, while refs participate in the SAME global seq namespace. */
+export function restoreTravelActionQueues(raw,personIds,homeLotId){
+  if(!validTravelMembers(personIds)||!travelLotId(homeLotId)||
+    !exactTravelKeys(raw,['schema','homeLotId','nextSeq','byResident','blockedByResident'])||
+    raw.schema!==2||raw.homeLotId!==homeLotId||!count(raw.nextSeq)||
+    !exactTravelKeys(raw.byResident,personIds)||!exactTravelKeys(raw.blockedByResident,personIds))return null;
+  const plain=newActionQueues(personIds),seen=new Set();
+  plain.nextSeq=raw.nextSeq;
+  for(const id of personIds){
+    const pending=raw.byResident[id],blocked=raw.blockedByResident[id];
+    if(!Array.isArray(pending)||!Array.isArray(blocked)||pending.length>MAX_ACTION_QUEUE||
+      blocked.length>MAX_BLOCKED_QUEUE)return null;
+    let prev=0;
+    for(const row of pending){
+      if(!count(row?.seq)||row.seq<=prev||row.seq>=raw.nextSeq||seen.has(row.seq))return null;
+      prev=row.seq;seen.add(row.seq);
+      if(row.type==='travel'){if(!validTravelRef(row))return null;}
+      else plain.byResident[id].push(row);
+    }
+    prev=0;
+    for(const row of blocked){
+      if(!count(row?.seq)||row.seq<=prev||row.seq>=raw.nextSeq||seen.has(row.seq)||row.type==='travel')return null;
+      prev=row.seq;seen.add(row.seq);plain.blockedByResident[id].push(row);
+    }
+  }
+  if(!sameQueue(plain,restoreActionQueues(plain,personIds)))return null;
+  return JSON.parse(JSON.stringify(raw));
+}
+/** Only the group transaction uses these operations on a detached queue.
+ * Capacity, all references and seqs are checked before the first mutation. */
+export function appendTravelGroupReferences(queues,residentIds){
+  const persons=Object.keys(queues?.byResident||{});
+  if(!restoreTravelActionQueues(queues,persons,queues?.homeLotId)||
+    !validTravelMembers(residentIds)||residentIds.some(id=>!persons.includes(id)||
+      pendingActions(queues,id).length>=MAX_ACTION_QUEUE)||
+    queues.nextSeq+residentIds.length>1000000000)return null;
+  const travelId=queues.nextSeq,refs=residentIds.map((residentId,i)=>({residentId,seq:travelId+i}));
+  for(const {residentId,seq} of refs){
+    queues.byResident[residentId].push({seq,type:'travel',travelId});
+    markQueueMutation(queues,residentId);
+  }
+  queues.nextSeq+=refs.length;
+  return {travelId,refs};
+}
+export function consumeTravelGroupReferences(queues,travelId,refs,{requireHeads=true}={}){
+  const persons=Object.keys(queues?.byResident||{});
+  if(!count(travelId)||!Array.isArray(refs)||!validTravelMembers(refs.map(r=>r?.residentId))||
+    !refs.every((r,i)=>exactTravelKeys(r,['residentId','seq'])&&r.seq===travelId+i&&count(r.seq)&&persons.includes(r.residentId))||
+    !restoreTravelActionQueues(queues,persons,queues?.homeLotId))return false;
+  const actual=[];
+  for(const id of persons)for(const [index,row] of queues.byResident[id].entries()){
+    if(row.type==='travel'&&row.travelId===travelId)actual.push({residentId:id,seq:row.seq,index});
+  }
+  if(actual.length!==refs.length||!refs.every(r=>actual.some(a=>a.residentId===r.residentId&&a.seq===r.seq&&(!requireHeads||a.index===0))))return false;
+  for(const a of actual){queues.byResident[a.residentId].splice(a.index,1);markQueueMutation(queues,a.residentId);}
+  return true;
 }

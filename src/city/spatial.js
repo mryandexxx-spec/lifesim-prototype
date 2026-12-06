@@ -137,3 +137,25 @@ export function spatialRouteMeters(spatial,edgeIds){
   }
   return Number.isFinite(meters)?ok({meters}):fail('invalid-route');
 }
+
+/** Read-only, branded topology/geometry access for the native travel step. */
+export function spatialHomeLotId(spatial){
+  const s=states.get(spatial),mapped=s&&resolveLegacyLot(s.catalog,1);
+  return mapped?.ok?mapped.lot.id:null;
+}
+export function spatialPortal(spatial,id){
+  const s=states.get(spatial);
+  return s?getPortal(s.catalog,id):null;
+}
+export function spatialLotPortals(spatial,lotId){
+  const s=states.get(spatial);
+  return Object.freeze(s?s.catalog.portals.filter(p=>p.lotId===lotId):[]);
+}
+export function spatialEdge(spatial,id){
+  const s=states.get(spatial),edge=s?.edges.get(id);
+  return edge?Object.freeze({edge,corridor:s.geometry.get(id)}):null;
+}
+export function spatialEdgeOpen(spatial,id){
+  const s=states.get(spatial),edge=s?.edges.get(id);
+  return Boolean(edge?.enabled&&openPortal(s,edge.from)&&openPortal(s,edge.to));
+}
