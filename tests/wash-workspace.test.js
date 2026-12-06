@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {WASH_WORKSPACE as P,WASH_ASSETS,washProfileForSpec,washProfileForSku,washPalmTarget,washReachBudget} from '../src/wash-workspace.mjs';
+import {WASH_WORKSPACE as P,WASH_ASSETS,washProfileForSpec,washProfileForSku,washPalmTarget,washReachBudget,washHandKnuckles} from '../src/wash-workspace.mjs';
 test('wash workspace has no production geometry admission until exact compatible data',()=>{
  assert.deepEqual(Object.keys(WASH_ASSETS),[]);
  for(const sku of ['sink.farm','sink.steel','sink.future',null])assert.equal(washProfileForSku(sku),null);
@@ -36,4 +36,22 @@ test('whole-stroke reach admits plausible short arms and rejects unreachable wit
  const bad=washReachBudget(arms.map(a=>({...a,shoulder:[a.shoulder[0],1.6,-1.05]})));
  assert.equal(bad.reachable,false);
  assert.equal(washReachBudget([null,null]),null);
+});
+
+test('actual wash knuckle resolver uses exact bilateral Mixamo Hand names and preserves CAS naming',()=>{
+ const nativeNames=['mixamorig:RightHandIndex1','mixamorig:RightHandMiddle1','mixamorig:RightHandRing1','mixamorig:RightHandPinky1',
+  'mixamorig:LeftHandIndex1','mixamorig:LeftHandMiddle1','mixamorig:LeftHandRing1','mixamorig:LeftHandPinky1'];
+ const actualBones=new Map(nativeNames.map(name=>[name,{name}]));
+ const calls=[],model={findByName(name){calls.push(name);return actualBones.get(name)||null;}};
+ for(const [side,expected] of [['R',nativeNames.slice(0,4)],['L',nativeNames.slice(4)]]){
+  assert.deepEqual(washHandKnuckles(model,new Map(),side).map(b=>b.name),expected);
+ }
+ assert.deepEqual(calls,nativeNames,'no missing Hand segment or wrong-side lookup');
+ actualBones.delete('mixamorig:LeftHandRing1');
+ assert.equal(washHandKnuckles(model,new Map(),'L'),null,'missing actual bone fails closed');
+ const casNames=['finger2-1.R','finger3-1.R','finger4-1.R','finger5-1.R','finger2-1.L','finger3-1.L','finger4-1.L','finger5-1.L'];
+ const cas=new Map(casNames.map(name=>[name,{name}]));
+ assert.deepEqual(washHandKnuckles(null,cas,'R').map(b=>b.name),casNames.slice(0,4));
+ assert.deepEqual(washHandKnuckles(null,cas,'L').map(b=>b.name),casNames.slice(4));
+ assert.equal(washHandKnuckles(null,cas,'X'),null);
 });

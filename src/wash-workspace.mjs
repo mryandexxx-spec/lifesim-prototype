@@ -48,6 +48,16 @@ export function washReachBudget(arms){
  return {margin,reachable:margin>=WASH_WORKSPACE.reachMargin};
 }
 
+// Resolve the real base joints for the existing Mixamo and CAS schemas.
+// No guessed fallback to a similarly named bone.
+export function washHandKnuckles(nativeModel,names,side){
+ if(!['R','L'].includes(side))return null;
+ const bones=['Index','Middle','Ring','Pinky'].map((label,i)=>nativeModel?
+  nativeModel.findByName('mixamorig:'+(side==='R'?'Right':'Left')+'Hand'+label+'1'):
+  names.get('finger'+(i+2)+'-1.'+side));
+ return bones.every(Boolean)?bones:null;
+}
+
 // Existing two-bone solver and common owned stance; no domain writes.
 export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}){
  let writes=null;
@@ -56,10 +66,8 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
  const getBone=(side,part)=>names.get(part+'.'+side);
  function palm(side){
   const wrist=getBone(side,'wrist');
-  const knuckles=['Index','Middle','Ring','Pinky'].map((label,i)=>a.prepVisualRoot?
-   a.prepVisualRoot.findByName('mixamorig:'+(side==='R'?'Right':'Left')+label+'1'):
-   names.get('finger'+(i+2)+'-1.'+side));
-  if(!wrist||knuckles.some(b=>!b))return null;
+  const knuckles=washHandKnuckles(a.prepVisualRoot,names,side);
+  if(!wrist||!knuckles)return null;
   const w=wrist.getPosition().clone(),points=knuckles.map(b=>b.getPosition().clone());
   const across=points[0].clone().sub(points[3]),width=across.length();
   const forward=points.reduce((sum,p)=>sum.add(p),new pc.Vec3()).mulScalar(.25).sub(w);
@@ -116,7 +124,9 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
    const [r,l]=shoulders();
    rotate(yawAxis,Math.max(-18,Math.min(18,Math.atan2(l.z-r.z,l.x-r.x)*180/Math.PI)));
    rotate(pitchAxis,Math.max(-3,Math.min(3,targetLean-lean())));
-   arms=measure();budget=washReachBudget(arms);
+   arms=measure();
+   if(arms.some(arm=>!arm))return fail('hand-frame-not-ready',{arms});
+   budget=washReachBudget(arms);
    if(budget?.reachable){chosen=targetLean;break;}
   }
   if(chosen===null)return fail('whole-stroke-unreachable',{budget,arms});

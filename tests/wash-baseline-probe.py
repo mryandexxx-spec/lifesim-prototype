@@ -75,7 +75,7 @@ PROBE="""async ({who,fixture})=>{
  const palms={};
  if(owner)for(const side of ['R','L']){
   const hand=owner.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+'Hand':'wrist.'+side);
-  const joints=['Index','Middle','Ring','Pinky'].map((label,i)=>owner.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+label+'1':'finger'+(i+2)+'-1.'+side));
+  const joints=['Index','Middle','Ring','Pinky'].map((label,i)=>owner.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+'Hand'+label+'1':'finger'+(i+2)+'-1.'+side));
   if(!hand||joints.some(b=>!b))continue;
   const wrist=inv.transformPoint(hand.getPosition()),pts=joints.map(b=>inv.transformPoint(b.getPosition()));
   const across=pts[0].clone().sub(pts[3]),width=across.length();across.normalize();
