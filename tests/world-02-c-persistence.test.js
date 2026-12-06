@@ -499,3 +499,54 @@ test('C-F12 mature/dormant identities, native limits, unknown owners, encoded oc
  noWrite(tooLarge,prior);const raw=ok(transport.captureRecovery(tooLarge,{sourceKey:SOURCE_KEY,key:BOUND_KEY}));
  assert.ok(strings(JSON.parse(raw.text)).includes(prior.source));noWrite(tooLarge,prior);
 });
+
+test('C compatibility: classic trousers keep exact recipes through city create, save, admission and fresh reopen',async t=>{
+ const [{initialRecipe,editStudioRecipe},{createProfile}]=await Promise.all([
+  import('../src/cas-studio-creator-model.mjs'),import('../src/trait-catalog.js')
+ ]);
+ for(const upper of ['male_elegantsuit01','male_casualsuit02']){
+  const c=await activated(t,'V1_2'),source=c.f.pair.source,origin=copy(readCity(c).envelope.recovery);
+  let s=c.s,appearance=initialRecipe('male');
+  const priorVisuals=Object.fromEntries(Object.entries(s.root.people).map(([id,row])=>[id,copy(row.visual)]));
+  for(const [field,value] of [['axis0',.5],['axis1',-.4],['axis2',.35],['axis3',-.8],
+    ['lower','male_elegantsuit01'],['upper',upper]])appearance=editStudioRecipe(appearance,field,value);
+  assert.equal(appearance.base.outfitId,'male_elegantsuit01');
+  assert.deepEqual(appearance.slots.upper,{model:upper,color:'original'});
+  assert.deepEqual(appearance.slots.lower,{model:'male_elegantsuit01',color:'original'});
+  const created=ok(s.profile({type:'create',draft:{
+   identity:{firstName:'Проверка',lastName:upper==='male_elegantsuit01'?'Пиджак':'Свитер',lifeStage:'adult'},
+   personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance
+  }})),id=created.id;
+  assert.equal(typeof id,'string');assert.equal(Object.hasOwn(priorVisuals,id),false);
+  assert.equal(c.st.boundWrites(),1);assert.equal(c.st.sourceWrites(),0);
+  assert.deepEqual(s.root.characterLibrary.profilesById[id].appearance,appearance);
+  equalNative(readCity(c).root,snap(s.root),'created profile has an exact native inverse');
+  assert.equal(c.st.pair().source,source);
+
+  // Exercise an actual changed ordinary save without manufacturing a root.
+  c.st.arm();assert.ok(activity.setIndependentHouseholdControls(s.root,{paused:!s.root.paused}));
+  const saved=ok(s.write());assert.equal(saved.changed,true);
+  assert.equal(c.st.boundWrites(),1);assert.equal(c.st.sourceWrites(),0);
+  equalNative(readCity(c).root,snap(s.root),'ordinary city save keeps the exact native state');
+  const beforeAdmission=c.st.pair();s.retire();c.st.arm();s=session(c);
+  noWrite(c.st,beforeAdmission);
+  assert.deepEqual(s.root.characterLibrary.profilesById[id].appearance,appearance);
+
+  const admitted=ok(s.profile({type:'admit',id}));assert.equal(admitted.id,id);
+  assert.equal(c.st.boundWrites(),1);assert.equal(c.st.sourceWrites(),0);
+  assert.equal(Object.hasOwn(s.root.characterLibrary.profilesById,id),false);
+  assert.ok(activity.residentIdsForSimulation(s.root).includes(id));
+  assert.deepEqual(s.root.people[id].visual.appearance,appearance);
+  const expected=copy(snap(s.root)),oldRoot=s.root,durable=c.st.pair();
+  equalNative(readCity(c).root,expected,'admission has an exact native inverse');
+  s.retire();c.st.arm();const reopened=session(c);
+  noWrite(c.st,durable);assert.notEqual(reopened.root,oldRoot);
+  equalNative(reopened.root,expected,'fresh city reopen preserves the entire admitted native state');
+  assert.deepEqual(reopened.root.people[id].visual.appearance,appearance);
+  for(const [priorId,visual] of Object.entries(priorVisuals))assert.deepEqual(reopened.root.people[priorId].visual,visual);
+  const checkpoint=ok(native.prepareIndependentCheckpointWrite(reopened.root));
+  equalNative(ok(native.restoreIndependentCheckpointBytes(checkpoint.bytes)).root,expected,'strict native checkpoint inverse');
+  assert.equal(c.st.pair().source,source,'original V1 bytes remain untouched through every city operation');
+  assert.deepEqual(readCity(c).envelope.recovery,origin,'wardrobe commands retain immutable origin recovery');
+ }
+});

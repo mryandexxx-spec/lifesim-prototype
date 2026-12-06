@@ -4,7 +4,7 @@ import {newHousehold,loadHousehold,tickHousehold,getActor} from '../src/househol
 import {newGame,SAVE_KEY} from '../src/simulation.js';
 import {createProfile} from '../src/trait-catalog.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
-import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,CharacterLibraryError} from '../src/character-library.js';
+import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,CharacterLibraryError,normalizeLibrarySchema} from '../src/character-library.js';
 import {migrateLegacy,proposeSelection,project} from '../src/appearance-recipe.mjs';
 import {writeV1Save,readV1Save} from '../src/qsk-09-save-safety.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -100,3 +100,33 @@ test('independent footwear survives outfit changes and actual library save/reloa
 test('mixed separates preserve exact recipe through actual registry persistence',async()=>{const {initialRecipe,editStudioRecipe}=await import('../src/cas-studio-creator-model.mjs');let r=initialRecipe('female');r=editStudioRecipe(r,'lower','female_casualsuit02');const created=create(full(),draft(r));assert.deepEqual(characterDirectory(created.root).getUnassignedProfile(created.id).appearance,r);const invalid=copy(r);delete invalid.slots.lower;assert.equal(proposeCharacterCreation(created.root,draft(invalid),loadHousehold).ok,false);});
 
 test('male independent upper-only variant persists through actual library creation',async()=>{const {initialRecipe,editStudioRecipe}=await import('../src/cas-studio-creator-model.mjs');const r=editStudioRecipe(initialRecipe('male'),'upper','male_elegantsuit01');const created=create(full(),draft(r));assert.deepEqual(characterDirectory(created.root).getUnassignedProfile(created.id).appearance,r);});
+
+test('classic trousers save and admit exact pairs; restored incomplete or future pairs stay in the library',async()=>{
+ const {initialRecipe,editStudioRecipe}=await import('../src/cas-studio-creator-model.mjs');
+ const {proposeResidentAdmission,commitResidentAdmission}=await import('../src/a5-admission.mjs');
+ for(const upper of ['male_casualsuit02','male_elegantsuit01'])for(const shoe of ['sneakers','none']){
+  let r=initialRecipe('male');
+  for(const [field,value] of [['axis0',.5],['axis1',-.4],['axis2',.35],['axis3',-.8],['footwear',shoe],['lower','male_elegantsuit01'],['upper',upper]])r=editStudioRecipe(r,field,value);
+  const created=create(loadHousehold(copy(newHousehold())),draft(r));
+  assert.deepEqual(characterDirectory(created.root).getUnassignedProfile(created.id).appearance,r);
+  const badRecipes=[];
+  for(const slot of ['upper','lower']){const half=copy(r);delete half.slots[slot];badRecipes.push(half);}
+  const bare=copy(r);delete bare.slots.upper;delete bare.slots.lower;badRecipes.push(bare);
+  badRecipes.push({sex:'male',axes:[.5,-.4,.35],outfitId:'male_elegantsuit01'});
+  badRecipes.push({...r,slots:{...r.slots,upper:{model:'male_future_top',color:'original'}}});
+  for(const invalid of badRecipes){
+   assert.equal(proposeCharacterCreation(created.root,draft(invalid),loadHousehold).ok,false);
+   const saved=copy(created.root);saved.characterLibrary.profilesById[created.id].appearance=invalid;
+   normalizeLibrarySchema(saved.characterLibrary);
+   const restored=loadHousehold(saved),before=JSON.stringify(restored);
+   assert.deepEqual(characterDirectory(restored).getUnassignedProfile(created.id).appearance,invalid);
+   assert.equal(proposeResidentAdmission(restored,created.id).reason,'unsupported-appearance');
+   assert.equal(JSON.stringify(restored),before);
+  }
+  const p=proposeResidentAdmission(created.root,created.id);assert.equal(p.ok,true,p.reason);let bytes;
+  assert.equal(commitResidentAdmission(created.root,p,v=>{bytes=v}).ok,true);
+  const loaded=loadHousehold(JSON.parse(bytes));assert.deepEqual(loaded.population.residentsById[created.id].appearance,r);
+  assert.ok(residentIdsForSimulation(loaded).includes(created.id));assert.equal(loaded.characterLibrary.profilesById[created.id],undefined);
+  assert.equal(loaded.version,1);assert.equal(SAVE_KEY,'lifesim.room01.v1');
+ }
+});
