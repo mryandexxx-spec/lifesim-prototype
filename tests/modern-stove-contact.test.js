@@ -40,23 +40,44 @@ const move=(faces,matrix)=>faces.map(f=>f.map(p=>{const q=matrix.transformPoint(
 const atHeight=height=>stove.map(f=>f.map(([x,y,z])=>[x,y*height/fit.footprint.height,z]));
 const result=measureModernStoveContact(stove,pot,spec.center);
 
-test('modern uses the exact original asset, measured fit and unchanged admitted cookware',()=>{
- assert.equal(source.assetPath,'assets/furniture/meshy-room-v2/kitchen_stove.glb');
- assert.equal(source.assetSHA256,'c50e1b125b3a6c44bc1b4466ba8194324ce401e1ec7fc007960a65314973477c');
+test('modern preserves source proportions in the exact authored asset and unchanged cookware',()=>{
+ assert.equal(source.assetPath,'assets/furniture/meshy-room-v2/stove.modern.b2-proportions-f6ce72bd.glb');
+ assert.equal(source.assetSHA256,'f6ce72bdcca97c7187b073ec49c38b22f2ae1c4965968adb90315ea18d858b59');
  const modern=meshyFurnitureSpec('stove.modern');
- assert.equal(modern.height,.9873);
+ assert.equal(modern.height,.987191409816742);
+ assert.equal(modern.authoredSpace,'instance-local');
+ assert.equal(modern.bytes,302048);
  const thumbnail=meshyFurnitureThumbnailUrl('stove.modern');
- assert.equal(thumbnail,'./assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-7063c377.png');
+ assert.equal(thumbnail,'./assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-proportions-23838b5e.png');
  const thumb=readFileSync(new URL('../'+thumbnail.replace(/^\.\//,''),import.meta.url));
  assert.equal(createHash('sha256').update(thumb).digest('hex'),modern.thumbnailSha256);
- assert.equal(modern.thumbnailSha256,'7063c377828112fbfc60de09c94ecb8848f7b2a34b6b6562fc1e2fd27ede390d');
+ assert.equal(modern.thumbnailSha256,'23838b5ebd78a3bf8912542dae624b4582ad99137e9a7635103c4dd85b03a799');
  assert.equal(thumb.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
  assert.equal(thumb.readUInt32BE(16),384);assert.equal(thumb.readUInt32BE(20),384);
- assert.deepEqual(fit.footprint,{width:1.0974,depth:.8184,height:.9873});
- assert.equal(fit.rotationY,180);
+ assert.deepEqual(fit.scale,{x:1,y:1,z:1});assert.deepEqual(fit.offset,{x:0,y:0,z:0});
+ assert.deepEqual(fit.footprint,{width:.6529600844383239,depth:.8763840923309326,height:.987191409816742});
+ assert.equal(fit.rotationX,0);assert.equal(fit.rotationY,0);
  assert.deepEqual(spec.center,[.256038538104774,.985,-.10038538609]);
  assert.deepEqual(spec.scale,[.60,.50,.60]);
- assert.equal(source.triangles.length,2746);assert.equal(pot.length,228);
+ assert.equal(source.triangles.length,2794);assert.equal(pot.length,228);
+});
+
+test('authored body keeps original mesh, materials, UVs and BIN bytes with only a uniform node fit',()=>{
+ const load=file=>{const b=readFileSync(new URL('../assets/furniture/meshy-room-v2/'+file,import.meta.url));
+  const size=b.readUInt32LE(12);return {bytes:b,doc:JSON.parse(b.toString('utf8',20,20+size)),bin:b.subarray(28+size)};};
+ const original=load('kitchen_stove.glb'),authored=load('stove.modern.b2-proportions-f6ce72bd.glb');
+ assert.equal(createHash('sha256').update(original.bytes).digest('hex'),'c50e1b125b3a6c44bc1b4466ba8194324ce401e1ec7fc007960a65314973477c');
+ assert.deepEqual(authored.bin.subarray(0,original.bin.length),original.bin);
+ assert.deepEqual(authored.doc.meshes[0],original.doc.meshes[0]);
+ assert.deepEqual(authored.doc.accessors.slice(0,original.doc.accessors.length),original.doc.accessors);
+ assert.deepEqual(authored.doc.bufferViews.slice(0,original.doc.bufferViews.length),original.doc.bufferViews);
+ assert.deepEqual(authored.doc.materials[0],original.doc.materials[0]);
+ assert.deepEqual(authored.doc.images,original.doc.images);assert.deepEqual(authored.doc.textures,original.doc.textures);
+ assert.deepEqual(authored.doc.nodes[0].scale,[.944,.944,.944]);
+ assert.deepEqual(authored.doc.nodes[0].rotation,[0,1,0,0]);
+ assert.equal(authored.doc.meshes.length,2);assert.equal(authored.doc.nodes.length,5);
+ const feet=authored.doc.nodes.slice(1);assert.equal(feet.length,4);
+ for(const foot of feet){assert.equal(foot.mesh,1);assert.ok(Math.abs(foot.translation[1]-foot.scale[1]/2)<1e-10);}
 });
 
 test('actual whole pot and stove clear each other and surround the axis with near supports',()=>{

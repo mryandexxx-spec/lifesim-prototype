@@ -785,7 +785,26 @@ export function createKitchenOverlay(pc,a,names){
   const shoulder=vec(upper.getPosition()),elbow=vec(fore.getPosition()),wrist=vec(hand.getPosition());
   const pole=cookPole||a.wrapper.getWorldTransform().transformVector(new pc.Vec3(side==='L'?.5:-.5,-.4,.15));
   const result=solveTwoBoneTargets({hip:shoulder,knee:elbow,ankle:wrist,target,pole:{x:shoulder.x+pole.x,y:shoulder.y+pole.y,z:shoulder.z+pole.z},maxStretch:.985});
-  turn(upper,fore,result.knee);turn(fore,hand,result.ankle);
+  if(cookPole&&cookPose){
+   const sourceUpper=fore.getPosition().clone().sub(upper.getPosition()),sourceLower=hand.getPosition().clone().sub(fore.getPosition());
+   const sourceNormal=new pc.Vec3().cross(sourceUpper,sourceLower),sourceSin=sourceNormal.length()/(sourceUpper.length()*sourceLower.length());
+   cookPose.armSource={scope:'pre-overlay actual joints and upper bone world frame',shoulder:[shoulder.x,shoulder.y,shoulder.z],
+    elbow:[elbow.x,elbow.y,elbow.z],wrist:[wrist.x,wrist.y,wrist.z],upperWorldRotation:upper.getRotation().toArray(),sourceSinFlexion:sourceSin,hingeFallback:null};
+   if(sourceSin<1e-4){
+    cookPose.armSource.hingeFallback='unresolved-straight-source';
+    turn(upper,fore,result.knee);
+   }else{
+    sourceNormal.normalize();
+    const upperBefore=upper.getRotation().clone(),goalUpper=new pc.Vec3(result.knee.x-shoulder.x,result.knee.y-shoulder.y,result.knee.z-shoulder.z).normalize();
+    const goalLower=new pc.Vec3(result.ankle.x-result.knee.x,result.ankle.y-result.knee.y,result.ankle.z-result.knee.z).normalize();
+    const goalNormal=new pc.Vec3().cross(goalUpper,goalLower).normalize();
+    const align=new pc.Quat().setFromDirections(sourceUpper.normalize(),goalUpper),alignedNormal=align.transformVector(sourceNormal);
+    const roll=Math.atan2(goalUpper.dot(new pc.Vec3().cross(alignedNormal,goalNormal)),alignedNormal.dot(goalNormal))*180/Math.PI;
+    const twist=new pc.Quat().setFromAxisAngle(goalUpper,roll);
+    upper.setRotation(twist.mul(align).mul(upperBefore));
+   }
+   turn(fore,hand,result.ankle);
+  }else{turn(upper,fore,result.knee);turn(fore,hand,result.ankle);}
   const pos=hand.getPosition();return Math.hypot(pos.x-target.x,pos.y-target.y,pos.z-target.z);
  }
 
@@ -799,41 +818,83 @@ export function createKitchenOverlay(pc,a,names){
   }
   return copperFixture;
  }
- function copperElbowPose(shoulder, otherShoulder, target, forward, upper, lower){
-  const axis=target.clone().sub(shoulder),distance=axis.length();
-  if(distance<1e-8||upper<1e-8||lower<1e-8)throw Error('copper cook: degenerate actual arm');
+ // Solve the whole working arm before orienting the accepted rigid hand/tool
+ // assembly. The elbow stays at the shoulder's outer plane; hand placement
+ // follows the measured forearm/tool lengths around the unchanged bowl target.
+ // This is a bounded geometric workspace, not a skin-clearance/ART assertion.
+ function copperArmWorkspace(shoulder,otherShoulder,bowl,upper,lower,coefficients){
+  const fail=reason=>({reachable:false,opennessFailure:reason});
+  if(![upper,lower,...coefficients].every(Number.isFinite)||upper<1e-8||lower<1e-8)return fail('invalid-arm-workspace');
+  const lateral=shoulder.clone().sub(otherShoulder);lateral.y=0;
+  if(lateral.lengthSq()<1e-12)return fail('degenerate-shoulder-frame');
+  lateral.normalize();const bodyForward=new pc.Vec3().cross(lateral.clone().mulScalar(-1),new pc.Vec3(0,1,0));
+  const middle=shoulder.clone().add(otherShoulder).mulScalar(.5),toBowl=bowl.clone().sub(shoulder);
+  const sagittal=toBowl.clone().sub(lateral.clone().mulScalar(toBowl.dot(lateral)));
+  if(sagittal.lengthSq()<1e-12)return fail('degenerate-elbow-workspace');
+  // 0.5% of the measured upper arm keeps numerical transforms outside the
+  // shoulder plane. Do not recover reach by folding the elbow across the torso.
+  const outer=upper*.005;
+  const elbow=shoulder.clone().add(lateral.clone().mulScalar(outer))
+   .add(sagittal.normalize().mulScalar(Math.sqrt(upper*upper-outer*outer)));
+  const gripVector=new pc.Vec3(...coefficients),gripLength=gripVector.length();
+  const axis=bowl.clone().sub(elbow),distance=axis.length();
+  if(gripLength<1e-8||distance<1e-8)return fail('degenerate-wrist-workspace');
   axis.mulScalar(1/distance);
-  const along=(upper*upper-lower*lower+distance*distance)/(2*distance);
-  const radius=Math.sqrt(Math.max(0,upper*upper-along*along));
-  const center=shoulder.clone().add(axis.clone().mulScalar(along));
-  const middle=shoulder.clone().add(otherShoulder).mulScalar(.5);
-  const lateral=shoulder.clone().sub(otherShoulder);lateral.y=0;lateral.normalize();
-  const projected=forward.clone().sub(axis.clone().mulScalar(forward.dot(axis)));
-  const sideAxis=lateral.clone().sub(axis.clone().mulScalar(lateral.dot(axis))),sideLength=sideAxis.length();
-  if(sideLength>1e-8)sideAxis.mulScalar(1/sideLength);
-  let radial=projected.lengthSq()>1e-12?projected.clone().normalize().mulScalar(-1):sideAxis.clone();
-  let elbow=center.clone().add(radial.clone().mulScalar(radius));
-  let sideReachable=true;
-  // The arm circle preserves both measured bone lengths. On that circle,
-  // choose the elbow nearest target - lower * palm-forward. A half-plane
-  // keeps the working elbow on its anatomical side of the torso.
-  const sideMinimum=.030001;
-  if(elbow.clone().sub(middle).dot(lateral)<sideMinimum&&radius>1e-8&&sideLength>1e-8){
-   const required=(sideMinimum-center.clone().sub(middle).dot(lateral))/(radius*sideLength);
-   sideReachable=required<=1;
-   const k=Math.max(-1,Math.min(1,required));
-   const tangent=projected.clone().sub(sideAxis.clone().mulScalar(projected.dot(sideAxis)));
-   if(tangent.lengthSq()>1e-12)tangent.normalize().mulScalar(-1);
-   else tangent.cross(axis,sideAxis).normalize();
-   radial=sideAxis.clone().mulScalar(k).add(tangent.mulScalar(Math.sqrt(Math.max(0,1-k*k))));
-   elbow=center.clone().add(radial.mulScalar(radius));
+  const along=(lower*lower-gripLength*gripLength+distance*distance)/(2*distance);
+  const radiusSquared=lower*lower-along*along;
+  if(radiusSquared<1e-12)return fail('empty-wrist-circle');
+  const radius=Math.sqrt(radiusSquared),center=elbow.clone().add(axis.clone().mulScalar(along));
+  const u=elbow.clone().add(bodyForward.clone().mulScalar(lower)).sub(center);
+  u.sub(axis.clone().mulScalar(u.dot(axis)));
+  if(u.lengthSq()<1e-12)return fail('degenerate-wrist-pole');
+  u.normalize();const v=new pc.Vec3().cross(axis,u).normalize();
+  const armLimit=.982*(upper+lower),upperDirection=elbow.clone().sub(shoulder).mulScalar(1/upper);
+  const planes=[
+   {normal:lateral,origin:middle,minimum:.0255},
+   {normal:upperDirection.clone().mulScalar(-1),origin:elbow,minimum:(upper*upper+lower*lower-armLimit*armLimit)/(2*upper)}
+  ];
+  const phases=[0];
+  for(const {normal,origin,minimum} of planes){
+   const a=radius*u.dot(normal),b=radius*v.dot(normal),c=minimum-center.clone().sub(origin).dot(normal),amplitude=Math.hypot(a,b);
+   if(amplitude<1e-10){if(c>1e-10)return fail('empty-wrist-plane');continue;}
+   const required=c/amplitude;
+   if(required>1+1e-10)return fail('empty-wrist-plane');
+   if(required< -1-1e-10)continue;
+   const phase=Math.atan2(b,a),delta=Math.acos(Math.max(-1,Math.min(1,required)));
+   phases.push(phase+delta,phase-delta);
   }
-  const forearm=target.clone().sub(elbow).normalize();
+  let choice=null;
+  for(const phase of phases){
+   const wrist=center.clone().add(u.clone().mulScalar(radius*Math.cos(phase))).add(v.clone().mulScalar(radius*Math.sin(phase)));
+   if(planes.some(p=>wrist.clone().sub(p.origin).dot(p.normal)<p.minimum-1e-9))continue;
+   const cost=1-Math.cos(phase);if(!choice||cost<choice.cost)choice={wrist,cost};
+  }
+  if(!choice)return fail('empty-wrist-intersection');
+  const wrist=choice.wrist,forearm=wrist.clone().sub(elbow).normalize(),towardBowl=bowl.clone().sub(wrist).normalize();
+  const forearmSide=forearm.clone().sub(towardBowl.clone().mulScalar(forearm.dot(towardBowl)));
+  const sourceBowl=gripVector.clone().mulScalar(-1/gripLength),sourceForward=new pc.Vec3(0,1,0);
+  sourceForward.sub(sourceBowl.clone().mulScalar(sourceBowl.y));
+  if(forearmSide.lengthSq()<1e-12||sourceForward.lengthSq()<1e-12)return fail('degenerate-grip-frame');
+  forearmSide.normalize();sourceForward.normalize();
+  const sourceTangent=new pc.Vec3().cross(sourceBowl,sourceForward).normalize();
+  // (across,forward,normal=cross(forward,across)) is left-handed. Preserve
+  // that handedness here; a mirrored frame would change the accepted grasp.
+  const targetTangent=new pc.Vec3().cross(towardBowl,forearmSide).normalize().mulScalar(-1);
+  const map=(x,y,z)=>towardBowl.clone().mulScalar(sourceBowl.x*x+sourceBowl.y*y+sourceBowl.z*z)
+   .add(forearmSide.clone().mulScalar(sourceForward.x*x+sourceForward.y*y+sourceForward.z*z))
+   .add(targetTangent.clone().mulScalar(sourceTangent.x*x+sourceTangent.y*y+sourceTangent.z*z));
+  const across=map(1,0,0),forward=map(0,1,0),normal=map(0,0,1);
   const wristAngle=Math.acos(Math.max(-1,Math.min(1,forearm.dot(forward))))*180/Math.PI;
-  return {elbow,pole:elbow.clone().sub(shoulder),wristAngle,
-   elbowSide:elbow.clone().sub(middle).dot(lateral),wristSide:target.clone().sub(middle).dot(lateral),
-   upper,lower,distance,reachMargin:.985*(upper+lower)-distance,
-   reachable:distance<=.985*(upper+lower)&&distance>Math.abs(upper-lower)+.001&&sideReachable};
+  const delta=elbow.clone().sub(shoulder),reachDistance=wrist.distance(shoulder);
+  if(wristAngle>53+1e-8)return fail('wrist-budget');
+  if(delta.dot(bodyForward)<=0||delta.y>=0)return fail('elbow-workspace-direction');
+  const reachMargin=.985*(upper+lower)-reachDistance;
+  if(reachMargin<0)return fail('arm-reach-budget');
+  return {reachable:true,opennessFailure:null,elbow,wrist,across,forward,normal,pole:delta.clone(),wristAngle,
+   elbowSide:elbow.clone().sub(middle).dot(lateral),wristSide:wrist.clone().sub(middle).dot(lateral),
+   upper,lower,distance:reachDistance,reachMargin,upperForward:delta.dot(bodyForward),upperInward:-delta.dot(lateral),
+   openingAngle:Math.atan2(-delta.dot(lateral),delta.dot(bodyForward))*180/Math.PI,
+   workspace:'outer-shoulder-bowl-spheres',candidateCount:phases.length};
  }
 
  function copperCookingPose(f,root){
@@ -862,8 +923,8 @@ export function createKitchenOverlay(pc,a,names){
    const center=right.add(left).mulScalar(.5);
    return Math.atan2(center.z-pivot.z,center.y-pivot.y)*180/Math.PI;
   };
-  const current=measureLean(),targetLean=native?25:16;
-  const delta=Math.max(native?-45:-24,Math.min(native?45:24,targetLean-current));
+  const current=measureLean(),targetLean=25;
+  const delta=Math.max(-45,Math.min(45,targetLean-current));
   const before=spine.getLocalRotation().clone();
   const pitchAxis=world.transformVector(new pc.Vec3(1,0,0)).normalize();
   const yawAxis=world.transformVector(new pc.Vec3(0,1,0)).normalize();
@@ -886,29 +947,45 @@ export function createKitchenOverlay(pc,a,names){
   const spec=COPPER_COOKWARE.spoon,t=f.elapsed*2*Math.PI/3.2;
   const bowl=world.transformPoint(new pc.Vec3(COPPER_COOKWARE.pot.center[0]+.018*Math.sin(t),1.13,COPPER_COOKWARE.pot.center[2]-.035+.018*Math.cos(t)));
   const shaftLength=Math.hypot(...spec.bowl.map((v,i)=>(v-spec.handle[i])*spec.scale[i]));
-  // The prop-length floor protects the same-side wrist on narrower shoulders;
-  // the measured CAS shoulders continue to use 1.1 * their actual width.
-  const aimOffset=Math.max(width*1.1,shaftLength*.8);
-  const aim=r.clone().add(lateral.clone().mulScalar(aimOffset));
-  const across=bowl.clone().sub(aim).normalize();
-  const down=world.transformVector(new pc.Vec3(0,-1,0));
-  down.sub(across.clone().mulScalar(down.dot(across))).normalize();
-  const gripRoll=-75;
-  const forward=new pc.Quat().setFromAxisAngle(across,gripRoll).transformVector(down).normalize();
-  const normal=new pc.Vec3().cross(forward,across).normalize();
+  // Keep the accepted relative hand/tool frame and bowl orbit. Solve the
+  // complete arm workspace before choosing their common world orientation.
+  const palm=palmFrame(),fore=names.get('lowerarm01.R').getPosition(),actualWrist=hand.getPosition();
+  const upper=r.distance(fore),lower=fore.distance(actualWrist),referenceGripRoll=-75;
+  const orientAt=aimOffset=>{
+   const aim=r.clone().add(lateral.clone().mulScalar(aimOffset));
+   const across=bowl.clone().sub(aim).normalize();
+   const down=world.transformVector(new pc.Vec3(0,-1,0));
+   down.sub(across.clone().mulScalar(down.dot(across))).normalize();
+   const forward=new pc.Quat().setFromAxisAngle(across,referenceGripRoll).transformVector(down).normalize();
+   const normal=new pc.Vec3().cross(forward,across).normalize();
+   const first=new pc.Quat().setFromDirections(new pc.Vec3(-1,0,0),across);
+   const second=new pc.Quat().setFromDirections(first.transformVector(new pc.Vec3(0,0,-1)),forward);
+   const utensilRotation=new pc.Quat().mul2(second,first);
+   const handFirst=new pc.Quat().setFromDirections(palm.across,across);
+   const handSecond=new pc.Quat().setFromDirections(handFirst.transformVector(palm.forward),forward);
+   const orientation=new pc.Quat().mul2(handSecond,handFirst).mul(hand.getRotation());
+   const handleToBowl=utensilRotation.transformVector(new pc.Vec3(...spec.bowl.map((v,i)=>(v-spec.handle[i])*spec.scale[i])));
+   const handle=bowl.clone().sub(handleToBowl);
+   const offset=copperPalmOffset({...palm,forward,normal},palmOutward);
+   return {across,forward,normal,utensilRotation,orientation,wrist:handle.clone().sub(offset)};
+  };
+  const aimOffset=Math.max(width*1.1,shaftLength*.8),reference=orientAt(aimOffset);
+  const referenceOffset=reference.wrist.clone().sub(bowl);
+  const coefficients=[referenceOffset.dot(reference.across),referenceOffset.dot(reference.forward),referenceOffset.dot(reference.normal)];
+  const elbowPlan=copperArmWorkspace(r,l,bowl,upper,lower,coefficients);
+  if(!elbowPlan.reachable){
+   if(qa)window.__CopperCookWorkspaceFailure={targetId:f.targetId,elapsed:f.elapsed,reason:elbowPlan.opennessFailure};
+   return {waiting:true};
+  }
+  const {across,forward,normal,wrist}=elbowPlan;
   const first=new pc.Quat().setFromDirections(new pc.Vec3(-1,0,0),across);
   const second=new pc.Quat().setFromDirections(first.transformVector(new pc.Vec3(0,0,-1)),forward);
   const utensilRotation=new pc.Quat().mul2(second,first);
-  const palm=palmFrame();
   const handFirst=new pc.Quat().setFromDirections(palm.across,across);
   const handSecond=new pc.Quat().setFromDirections(handFirst.transformVector(palm.forward),forward);
   const orientation=new pc.Quat().mul2(handSecond,handFirst).mul(hand.getRotation());
-  const handleToBowl=utensilRotation.transformVector(new pc.Vec3(...spec.bowl.map((v,i)=>(v-spec.handle[i])*spec.scale[i])));
-  const handle=bowl.clone().sub(handleToBowl);
-  const offset=copperPalmOffset({...palm,forward,normal},palmOutward);
-  const wrist=handle.clone().sub(offset);
-  const fore=names.get('lowerarm01.R').getPosition(),actualWrist=hand.getPosition();
-  const elbowPlan=copperElbowPose(r,l,wrist,forward,r.distance(fore),fore.distance(actualWrist));
+  const down=world.transformVector(new pc.Vec3(0,-1,0));down.sub(across.clone().mulScalar(down.dot(across))).normalize();
+  const gripRoll=Math.atan2(across.dot(new pc.Vec3().cross(down,forward)),down.dot(forward))*180/Math.PI;
   return {fixture,bowl,wrist,utensilRotation,pole:elbowPlan.pole,lean,leanBefore:current,leanDelta:delta,
    leanTrim,torsoYaw,spinePivotLocal:pivot,stance,gripRoll,aimOffset,elbowPlan,palmOutward,palmCalibration,shoulders:[r,l],
    grip:{orientation,rootOffset:new pc.Vec3(),across,forward,normal,cook:true,palmOutward,palmCalibration}};
@@ -1118,6 +1195,9 @@ export function createKitchenOverlay(pc,a,names){
      gripRoll:cookPose.gripRoll,aimOffset:cookPose.aimOffset,elbow:cookPose.elbowPlan.elbow.toArray(),
      predictedWristAngle:cookPose.elbowPlan.wristAngle,predictedWristSide:cookPose.elbowPlan.wristSide,
      predictedElbowSide:cookPose.elbowPlan.elbowSide,armLengths:[cookPose.elbowPlan.upper,cookPose.elbowPlan.lower],
+     upperForward:cookPose.elbowPlan.upperForward,upperInward:cookPose.elbowPlan.upperInward,
+     upperOpeningAngle:cookPose.elbowPlan.openingAngle,workspace:cookPose.elbowPlan.workspace,armSource:cookPose.armSource,
+     opennessFailure:cookPose.elbowPlan.opennessFailure,
      reachMargin:cookPose.elbowPlan.reachMargin,armReachable:cookPose.elbowPlan.reachable};
     window.__CopperCookLive=()=>{
      if(!root.enabled||!fixture?.parent||!fixture.enabled)return null;
