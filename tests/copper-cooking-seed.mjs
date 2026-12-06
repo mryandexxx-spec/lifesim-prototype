@@ -9,11 +9,15 @@ const source=JSON.parse(readFileSync(process.argv[2]||'../seed.json','utf8'));
 const copy=x=>JSON.parse(JSON.stringify(x));
 const check=(x,message)=>{if(!x)throw Error(message);};
 const stove='shop-stove-902',prep='shop-prep-901',cases=[];
-for(const [id,yaw] of [[source.ids[0],0],[source.ids[1],90],['alex',180],['mira',270]]){
+// Preserve the four admitted copper cases; modern covers both CAS fixtures
+// plus the constrained native adapter against the same cookware/hand pose.
+for(const [id,yaw,sku] of [
+ [source.ids[0],0,'stove.copper'],[source.ids[1],90,'stove.copper'],['alex',180,'stove.copper'],['mira',270,'stove.copper'],
+ [source.ids[0],0,'stove.modern'],[source.ids[1],90,'stove.modern'],['mira',270,'stove.modern']]){
  const root=loadHousehold(copy(source.admittedRoot));
  root.world.furniture.instances.push(
   {instanceId:prep,prefabId:'prep',itemDefinitionId:'prep.oak',x:9.2,z:1.5,yaw:0,location:'home'},
-  {instanceId:stove,prefabId:'stove',itemDefinitionId:'stove.copper',x:11.3,z:1.5,yaw,location:'home'});
+  {instanceId:stove,prefabId:'stove',itemDefinitionId:sku,x:11.3,z:1.5,yaw,location:'home'});
  for(const who of residentIdsForSimulation(root))getActor(root,who).autonomy.enabled=false;
  const actor=getActor(root,id),legacy=id==='alex'||id==='mira';
  const place=(kind,target)=>{
@@ -43,7 +47,7 @@ for(const [id,yaw] of [[source.ids[0],0],[source.ids[1],90],['alex',180],['mira'
  check(actor.action?.id==='cook'&&actor.action.cookStage==='cooking'&&actor.action.phase==='using','native cooking stage '+detail());
  const restored=loadHousehold(copy(root)),held=getActor(restored,id);
  check(held.action?.id==='cook'&&held.action.cookStage==='cooking'&&held.action.phase==='using'&&held.action.targetInstanceId===stove,'native cooking restore '+detail());
- cases.push({id,yaw,legacy,stove,root:copy(restored)});
+ cases.push({id,yaw,legacy,stove,sku,root:copy(restored)});
 }
 writeFileSync(process.argv[3]||'../seed-copper.json',JSON.stringify({key:source.key,tour:source.tour,cases}));
-console.log('COPPER_NATIVE_SEED',JSON.stringify(cases.map(({id,yaw,legacy})=>({id,yaw,legacy}))));
+for(const [sku,prefix] of [['stove.copper','COPPER'],['stove.modern','MODERN']])console.log(prefix+'_NATIVE_SEED',JSON.stringify(cases.filter(c=>c.sku===sku).map(({id,yaw,legacy})=>({id,yaw,legacy}))));

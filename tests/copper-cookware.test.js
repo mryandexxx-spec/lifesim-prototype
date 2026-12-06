@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {COPPER_COOKWARE} from '../src/a5-kitchen-motion.mjs';
+import {COPPER_COOKWARE,hasFittedCookware} from '../src/a5-kitchen-motion.mjs';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const specs=[
  {key:'pot',path:'assets/props/copper-pot-a1-f8886e25.glb',bytes:29668,sha256:'f8886e25bce9406dcc2d1144fde9453fca5c324e105f4d2d5533383ca17c1065',vertices:328,triangles:228},
@@ -40,10 +40,10 @@ test('B2.1 cookware is present in actual Pages and immutable asset cache invento
  assert.match(html,/"\.\/src\/a5-kitchen-motion\.mjs":"\.\/src\/a5-kitchen-motion\.mjs\?v=[^"]*copper-cook-r2[^"]*"/);
  assert.match(html,/<script type="module" src="\.\/src\/game\.js\?v=[^"]*copper-cook-r2[^"]*"><\/script>/);
 });
-test('B2.1 real game binds cookware only to the native active copper fixture',()=>{
+test('B2.1/B2.2 real game binds cookware only to the native active qualified fixture',()=>{
  const source=read('src/game.js');
- assert.match(source,/import \{kitchenMotionFrame,attachCopperPot,syncCopperPot\} from '\.\/a5-kitchen-motion\.mjs';/);
- assert.match(source,/if\(item\.itemDefinitionId==='stove\.copper'&&furnitureVisualMode!=='legacy'\)attachCopperPot\(pc,app,node,pot,markFurnitureOverlay\);/);
+ assert.match(source,/import \{kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware\} from '\.\/a5-kitchen-motion\.mjs';/);
+ assert.match(source,/if\(hasFittedCookware\(item\.itemDefinitionId\)&&furnitureVisualMode!=='legacy'\)attachCopperPot\(pc,app,node,pot,markFurnitureOverlay\);/);
  const start=source.indexOf('// F4G appliance animation is visual-only;');
  const end=source.indexOf('// Every visible plate',start);
  assert.ok(start>=0&&end>start);
@@ -51,7 +51,14 @@ test('B2.1 real game binds cookware only to the native active copper fixture',()
  assert.match(block,/resident\?\.action\?\.id==='cook'&&resident\.action\.phase==='using'/);
  assert.match(block,/resident\.action\.cookStage==='cooking'&&\s*resident\.action\.targetInstanceId===item\.instanceId/);
  assert.match(block,/const active=Boolean\(actor\)&&item\.location==='home'&&!furnishMode;/);
- assert.match(block,/const copperA2=item\.itemDefinitionId==='stove\.copper'&&meshyFurniture\.hasModel\(node\);/);
+ assert.match(block,/const copperA2=hasFittedCookware\(item\.itemDefinitionId\)&&meshyFurniture\.hasModel\(node\);/);
  assert.match(block,/syncCopperPot\(node,pot,active,copperA2\);/);
  assert.match(block,/spoon\.enabled=active&&!copperA2;/);
+});
+
+test('Qualified cookware stays limited to the two measured existing cooker SKUs',()=>{
+ assert.equal(hasFittedCookware('stove.copper'),true);
+ assert.equal(hasFittedCookware('stove.modern'),true);
+ for(const sku of [undefined,null,'','stove','stove.future','prep.oak','sink.farm','stove.modern '])
+  assert.equal(hasFittedCookware(sku),false,String(sku));
 });

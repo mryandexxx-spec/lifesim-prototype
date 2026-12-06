@@ -1,4 +1,4 @@
-import {createNativeKitchenMotion} from './a5-kitchen-motion.mjs';
+import {createNativeKitchenMotion,hasFittedCookware} from './a5-kitchen-motion.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {bedSkinSupport,placeBedSkin} from './meshy-bed-runtime.js';
 import {MIRA_MESHY_URL,miraHasClips,miraClipFor,
@@ -55,7 +55,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
   const state={ready:false,status:'loading',error:null,
     root:null,model:null,clip:null,visible:false,base:null,
     seatRuntime:null,sofaReady:false,sofaOffset:{x:0,z:0},sofaRelease:null,
-    bedReady:false,bedRuntime:null,fridgeRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,
+    bedReady:false,bedRuntime:null,fridgeRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,cookBaseTargetId:null,
     showerRuntime:null,hugRuntime:null,walkDuration:0,toiletReady:false};
   function attach(asset){
     const model=asset.resource.instantiateRenderEntity();
@@ -321,6 +321,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
         state.visible=show;
       }
       if(!show||!state.model){
+        state.cookBaseTargetId=null;
         state.readingRuntime?.setFrame(null);
         state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
@@ -342,6 +343,9 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       state.musicRuntime?.setFrame(actionId==='music'?musicFrame:diningFrame,paused);
       state.paintingRuntime?.setFrame(actionId==='paint'?paintingFrame:null,paused);
       state.kitchenRuntime?.setFrame(kitchenFrame,paused);
+      const fittedCooking=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='cook'&&
+        hasFittedCookware(kitchenFrame.frame?.sku));
+      if(!fittedCooking)state.cookBaseTargetId=null;
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       const shower=actionId==='shower'||showerBusy;
@@ -499,6 +503,25 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
          anim.speed=1;anim.playing=!paused;
          return true;
        }
+      if(fittedCooking){
+        // The admitted cold working pose uses this existing source frame.
+        // A looping social gesture otherwise carries the pelvis sideways
+        // underneath the fixture-relative R8 hand targets.
+        const clip='Idle_7',layer=anim.baseLayer,targetId=kitchenFrame.frame.targetId;
+        const resetBase=state.cookBaseTargetId!==targetId||state.clip!==clip||
+          layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0;
+        if(resetBase)playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.cookBaseTargetId=targetId;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
+        // This adapter runs after script postUpdate. An immediate clip switch
+        // has just evaluated base joints, so finish the same rendered frame
+        // with the existing kitchen controller. Steady frames solve only in
+        // postUpdate; this late writer restores their owned stance/held pose.
+        if(resetBase)state.kitchenRuntime.apply();
+        state.kitchenRuntime.restorePaused?.();
+        return true;
+      }
        const clip=['lamp','mirror','dresser','wardrobe','paint','cook','prep','wash'].includes(actionId)&&!walking
         ?'Listening_Gesture'
         :miraClipFor({walking,social:hugFrame?.active?null:social});
@@ -528,6 +551,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       return true;
     },
     reset(){
+      state.cookBaseTargetId=null;
       if(!state.ready)return;
       playLegacyClipImmediately(state.model.anim.baseLayer,'Idle_7');
       state.model.anim.playing=false;

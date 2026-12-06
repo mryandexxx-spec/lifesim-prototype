@@ -378,3 +378,9 @@ test('copper cookware byte and deploy changes select one exact asset contract',(
  ])assert.ok(planChanges([file]).tests.includes('tests/copper-cookware.test.js'),file);
  assert.equal(planChanges(['assets/props/chef-knife-a2-b7ca78a3.glb']).tests.includes('tests/copper-cookware.test.js'),false);
 });
+
+test('modern source geometry and its read-only QA select the exact contact contract',()=>{
+ for(const file of ['assets/furniture/meshy-room-v2/kitchen_stove.glb','assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-1234abcd.png','tests/modern-stove-contact-geometry.mjs','tests/modern-stove-thumbnail.py'])
+  assert.ok(planChanges([file]).tests.includes('tests/modern-stove-contact.test.js'),file);
+ assert.equal(planChanges(['assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb']).tests.includes('tests/modern-stove-contact.test.js'),false);
+});
