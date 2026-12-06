@@ -90,7 +90,8 @@ def release_steps():
     names=['Check game rules and browser source syntax',
            'Verify optimized Meshy GLB SHA-256','Assemble static website',
            'Include optional Meshy character GLB when present',
-           'Verify published F2 audit manifest and every referenced real GLB']
+           'Verify published F2 audit manifest and every referenced real GLB',
+           'Stage verified Hunter artwork']
     if not all(n in blocks for n in names): raise RuntimeError('Pages shell inventory changed')
     for name in names:
         cmd='\n'.join(line[10:] for line in blocks[name].splitlines())

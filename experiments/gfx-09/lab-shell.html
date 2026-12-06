@@ -1,0 +1,17 @@
+  <header id="gfx09-bar" aria-label="Лаборатория графики">
+    <button id="gfx09-details" type="button" aria-haspopup="dialog" aria-controls="gfx09-dialog">
+      <span><b>Лаборатория</b><span id="gfx09-state"> · подготовка</span></span><span aria-hidden="true">⌄</span>
+    </button>
+  </header>
+  <dialog id="gfx09-dialog" aria-labelledby="gfx09-title">
+    <div class="gfx09-heading"><h1 id="gfx09-title">Лаборатория графики</h1><button id="gfx09-close" type="button" aria-label="Закрыть лабораторное меню">×</button></div>
+    <p>Здесь можно сравнить WebGPU и WebGL 2 на вашем устройстве. У лаборатории свой игровой прогресс.</p>
+    <p id="gfx09-status" role="status">Подготавливаем отдельную игровую сессию…</p>
+    <div class="gfx09-backends" role="group" aria-label="Выбрать графику">
+      <button id="gfx09-webgpu" type="button" aria-pressed="false" disabled>WebGPU</button>
+      <button id="gfx09-webgl2" type="button" aria-pressed="false" disabled>WebGL 2</button>
+    </div>
+    <p class="gfx09-note">Экспериментальная версия. Для загрузки нужен интернет. Переключение графики сохраняет лабораторный прогресс и перезапускает эту страницу.</p>
+    <button id="gfx09-retry" type="button" hidden>Повторить загрузку</button>
+    <button id="gfx09-home" type="button">Вернуться в основную игру</button>
+  </dialog>
