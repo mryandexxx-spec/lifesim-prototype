@@ -33,7 +33,7 @@ try{
    const pathname=new URL(r.url()).pathname;
    if(wardrobe){
     const legacy=SUPPORTED_PAIR_GOLDEN.some(v=>v.legacy&&pathname.startsWith('/a5-preview/i2/'+v.legacy+'-'));
-    const source=Object.keys(SOURCE_GOLDEN).find(id=>[id+'-opaque.glb',id+'-opaque.glb.casgz'].some(n=>pathname==='/a5-preview/i2/'+n));
+    const source=Object.keys(SOURCE_GOLDEN).find(id=>[SOURCE_GOLDEN[id].path,SOURCE_GOLDEN[id].path+'.casgz'].some(n=>pathname==='/a5-preview/'+n));
     if(legacy||source||pathname==='/a5-preview/wardrobe-items.json')garmentRequests.push({url:r.url(),path:pathname,legacy,source:source??null});
    }
   });
@@ -42,7 +42,7 @@ try{
    const pathname=new URL(r.url()).pathname;
    if(wardrobe&&[wardrobe.seatSource+'-seat.json',wardrobe.seatSource+'-seat.json.casgz'].some(v=>pathname==='/a5-preview/i2/mobile/'+v))seatResponses.push({url:r.url(),status:r.status()});
    if(wardrobe){
-    const source=Object.keys(SOURCE_GOLDEN).find(id=>[id+'-opaque.glb',id+'-opaque.glb.casgz'].some(n=>pathname==='/a5-preview/i2/'+n));
+    const source=Object.keys(SOURCE_GOLDEN).find(id=>[SOURCE_GOLDEN[id].path,SOURCE_GOLDEN[id].path+'.casgz'].some(n=>pathname==='/a5-preview/'+n));
     const legacy=SUPPORTED_PAIR_GOLDEN.some(v=>v.legacy&&pathname.startsWith('/a5-preview/i2/'+v.legacy+'-'));
     const descriptor=pathname==='/a5-preview/wardrobe-items.json';
     if(source||legacy||descriptor){
@@ -199,7 +199,7 @@ try{
      assert.equal(previous.skinMatches,1);assert.equal(previous.bones,104);
      assert.ok(previous.draws.length>0&&previous.draws.every(r=>Number.isInteger(r.meshId)),'positive previous GPU mesh identities');
      assert.ok(previous.draws.some(r=>r.count===SOURCE_GOLDEN[wardrobe.initial].upperIndices+SOURCE_GOLDEN[wardrobe.initial].lowerIndices),'complete original outfit before fault');
-     const sourcePath='/a5-preview/i2/'+wardrobe.failureSource+'-opaque.glb';
+     const sourcePath='/a5-preview/'+SOURCE_GOLDEN[wardrobe.failureSource].path;
      assert.equal(garmentNetwork.filter(r=>r.source===wardrobe.failureSource&&r.status===200&&!r.injected).length,0,'second input must be cold, not eagerly downloaded');
      const matcher=u=>[sourcePath,sourcePath+'.casgz'].includes(new URL(u).pathname);
      const corrupt=async route=>{injectedRequests.add(route.request());await route.fulfill({status:200,contentType:'application/octet-stream',body:Buffer.from('WARDROBE_SECOND_INPUT_CORRUPT')});};
@@ -519,3 +519,4 @@ try{
  }
 }finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+scenarioSuffix+'.json',JSON.stringify(results,null,2));}
 assert.equal(results.length,modes.length);
+

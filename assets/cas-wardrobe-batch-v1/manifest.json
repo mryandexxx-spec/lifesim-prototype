@@ -1,0 +1,43 @@
+{
+  "assets": {
+    "female_keyhole01": {
+      "bodySourceSHA256": "de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6",
+      "sex": "female",
+      "slot": "upper"
+    },
+    "male_polo01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    }
+  },
+  "files": {
+    "coverage/female_keyhole01-coverage.json": {
+      "bytes": 405431,
+      "sha256": "5b13d77e9a3efbe46a383aa21bfd2929f1af7f20fbb00b55c63e8dd3f59cc551"
+    },
+    "coverage/male_polo01-coverage.json": {
+      "bytes": 430088,
+      "sha256": "cee84300a205ff6d0b841439d213acd6f50251c257cb239d057dd78ac15e1e72"
+    },
+    "licenses/CC0-1.0.md": {
+      "bytes": 6962,
+      "sha256": "f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c"
+    },
+    "licenses/NOTICE.md": {
+      "bytes": 2782,
+      "sha256": "1529d09b61d20935502439a503d709bff953053dbce1fc9ca1e0769c75556fd8"
+    },
+    "models/female_keyhole01-garment.glb": {
+      "bytes": 1910464,
+      "sha256": "d244ba90c27ff0adb73c7dffd6f1b8186ab3b54c390f952c73cc4f953993fd23"
+    },
+    "models/male_polo01-garment.glb": {
+      "bytes": 1956300,
+      "sha256": "f70c38c829f3a908ed34e696c08deb0f6584c0bf2611ceb981ffb313f6cfdf32"
+    }
+  },
+  "license": "CC0-1.0",
+  "package": "cas-wardrobe-batch-v1",
+  "schema": 1
+}
