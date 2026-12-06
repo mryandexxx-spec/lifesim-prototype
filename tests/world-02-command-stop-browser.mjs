@@ -1,7 +1,8 @@
-/** Native stop UI, actual touch, both persistence modes. */
+/** Native stop UI with actual touch after both native ingress formats adopt city storage. */
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {webkit} from 'playwright';
+import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {enqueueAction,parkQueuedHead} from '../src/action-queue.js';
 import {createProfile} from '../src/trait-catalog.js';
@@ -11,6 +12,7 @@ import {openIndependentStorageSession} from '../src/independent-migration-stage.
 import {SAVE_KEY} from '../src/simulation.js';
 import {savedResidentActor} from '../src/resident-registry.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
+const {readStoredPair}=await createNativeStorageReader();
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert.equal(head,process.env.WORLD_BOUND_SHA);
 const key=SAVE_KEY,bound=key+'.population-v1',object=actionId=>({type:'object',actionId,targetInstanceId:'home-'+actionId+'-1'});
 const makeStorage=(source,outer=null)=>{const m=new Map([[key,source]]);if(outer!==null)m.set(bound,outer);return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};};
@@ -20,7 +22,7 @@ const root=p=>p.evaluate(()=>JSON.parse(__LifeSimWorldReadQA.rootBytes()));
 // rootBytes is a serialized observation, not a branded native household.
 // The checkpoint restored below is still inspected through the native API.
 function observedMiraAction(snapshot,mode){
- const actor=mode==='bound'?snapshot.people?.mira?.actor:snapshot.otherSim;
+ const actor=snapshot.people?.mira?.actor??snapshot.otherSim;
  assert.ok(actor,'expected serialized Mira owner for '+mode);
  return actor.action;
 }
@@ -63,8 +65,9 @@ async function bootFixture(mode,fixture){
   localStorage.setItem(tour,'done');window.__queueTouches=0;document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__queueTouches++;},true);
  },{key,bound,source,envelope,tour:UI_TOUR_STORAGE_KEY});
  const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
- await p.goto(url,{waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});
+ await p.goto(url,{waitUntil:'domcontentloaded'});await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
  assert.ok((await status(p)).lease&&!(await status(p)).locked);
+ assert.equal(readStoredPair(...await bytes(p)).format,'city','native ingress adopted city');
  await tap(p,'#plan-peek');await tap(p,'#queue-mira');assert.equal((await status(p)).queue,'mira');assert.equal((await status(p)).selected,'alex');
  return {c,p};
 }
@@ -74,11 +77,12 @@ const blank=(date='2026-11-21')=>{const r=loadHousehold(JSON.parse(JSON.stringif
 const stop='#queue-active button[aria-label^="Прервать текущее действие"]';
 const profileStop='#cas-resident-details button[aria-label="Прервать · доступно"]';
 const copy=x=>JSON.parse(JSON.stringify(x));
-const owner=(r,mode)=>mode==='bound'?r.people.mira.actor:r.otherSim;
+const owner=(r,mode)=>r.people?.mira?.actor??r.otherSim;
 const expected=r=>{const x=copy(r),a=x.people?.mira?.actor??x.otherSim;a.action=null;a.activitySession=null;a.event='Действие прервано по команде игрока';return x;};
 function restored(mode,values){
- if(mode==='v1')return JSON.parse(values[0]);
- const s=openIndependentStorageSession(makeStorage(...values),key,bound);assert.equal(s.status,'ready',s.reason);return s.root;
+ const observed=readStoredPair(...values);
+ assert.equal(observed.format,'city','native ingress adopted city');
+ return observed.root;
 }
 async function active(mode){
  const fixture=blank(),q=fixture.actionQueues;
@@ -92,7 +96,7 @@ async function active(mode){
  }catch(e){await c.close();throw e;}
 }
 async function confirmStop(p,selector,mode,fault){
- await arm(p,selector,mode==='v1'?key:bound,fault);await tap(p,selector);return finish(p);
+ await arm(p,selector,bound,fault);await tap(p,selector);return finish(p);
 }
 try{
  for(const mode of ['v1','bound']){
@@ -106,7 +110,7 @@ try{
    assert.equal(await confirmStop(p,stop,mode,'none'),1);
    const after=await root(p),values=await bytes(p);assert.deepEqual(after,expected(before));
    assert.deepEqual(restored(mode,values).actionQueues,before.actionQueues);assert.equal(savedResidentActor(restored(mode,values),'mira').action,null);
-   if(mode==='bound')assert.equal(values[0],saved[0]);
+   assert.equal(values[0],saved[0],'city STOP preserves the native source');
    assert.equal((await status(p)).selected,'alex');assert.equal((await status(p)).queue,'mira');
    assert.match(await p.locator('#queue-feedback').innerText(),/Мира: текущее действие остановлено/);assert.equal(await p.evaluate(()=>document.activeElement?.id),'queue-mira');
    console.log('WORLD_STOP_QUEUE_PASS',JSON.stringify({mode,peer:'mira',controlled:'alex',staleWrites:0,quotaUnchanged:true,oneWrite:true,ownerOnly:true,durable:true,focus:true}));
@@ -116,8 +120,8 @@ try{
    const before=await root(f.p),saved=await bytes(f.p);assert.equal(await confirmStop(f.p,stop,mode,'after-throw'),1);
    assert.deepEqual(await root(f.p),before);assert.equal((await status(f.p)).locked,true);assert.ok(await f.p.locator('#save-uncertainty').isVisible());
    const committed=await bytes(f.p);assert.equal(savedResidentActor(restored(mode,committed),'mira').action,null);assert.deepEqual(restored(mode,committed).actionQueues,before.actionQueues);
-   if(mode==='bound')assert.equal(committed[0],saved[0]);
-   await f.p.reload({waitUntil:'domcontentloaded'});await f.p.locator('#loading').waitFor({state:'hidden',timeout:110000});
+   assert.equal(committed[0],saved[0],'uncertain STOP preserves the native source');
+   await f.p.reload({waitUntil:'domcontentloaded'});await f.p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
    assert.equal(owner(await root(f.p),mode).action,null);assert.deepEqual((await root(f.p)).actionQueues,before.actionQueues);
    console.log('WORLD_STOP_UNCERTAIN_PASS',JSON.stringify({mode,liveUnchanged:true,locked:true,reloadExact:true}));
   }finally{await f.c.close();}
@@ -135,7 +139,7 @@ try{
   assert.equal(await f.p.evaluate(()=>document.activeElement?.id),'cas-details-close');assert.match(await f.p.locator('#toast').innerText(),/Текущее действие остановлено/);
   console.log('WORLD_STOP_PROFILE_PASS',JSON.stringify({mode:'bound',oneWrite:true,ownerOnly:true,durable:true,focus:true}));
  }finally{await f.c.close();}
- // V1 uses the same profile surface for native extra residents only.
+ // The V1 ingress fixture retains the same admitted extra resident after city cutover.
  // Create/admit a genuine resident, start the actual native queued task.
  {
   let fixture=blank();
@@ -149,13 +153,13 @@ try{
   const {c,p}=await bootFixture('v1',fixture);
   try{
    await tap(p,'#pause-btn');
-   await p.waitForFunction(({id,seq})=>{const r=JSON.parse(__LifeSimWorldReadQA.rootBytes()),a=r.population?.residentsById?.[id]?.actor;return a?.action?.id==='bed'&&r.actionQueues.byResident[id]?.[0]?.seq===seq;},{id,seq:future.seq},{timeout:20000});
+   await p.waitForFunction(({id,seq})=>{const r=JSON.parse(__LifeSimWorldReadQA.rootBytes()),a=r.people?.[id]?.actor??r.population?.residentsById?.[id]?.actor;return a?.action?.id==='bed'&&r.actionQueues.byResident[id]?.[0]?.seq===seq;},{id,seq:future.seq},{timeout:20000});
    await tap(p,'#pause-btn');await tap(p,'#queue-close');await tap(p,'#pick-'+id);
    await tap(p,'#view-toggle');await tap(p,'#r91-profile-entry');
    await p.locator('#cas-resident-details').waitFor({state:'visible'});
-   const before=await root(p),a=before.population.residentsById[id].actor;
+   const before=await root(p),a=before.people?.[id]?.actor??before.population?.residentsById?.[id]?.actor;
    assert.equal(before.paused,true);assert.equal(a.action?.id,'bed');assert.equal((await status(p)).hud,id);
-   const desired=copy(before),stopped=desired.population.residentsById[id].actor;
+   const desired=copy(before),stopped=desired.people?.[id]?.actor??desired.population?.residentsById?.[id]?.actor;
    stopped.action=null;stopped.activitySession=null;stopped.event='Действие прервано по команде игрока';
    assert.equal(await confirmStop(p,profileStop,'v1','none'),1);
    assert.deepEqual(await root(p),desired);

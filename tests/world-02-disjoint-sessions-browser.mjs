@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {webkit} from 'playwright';
-import {boundFixture,ok,storage} from './world-02-disjoint-sessions-fixture.mjs';
-import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
+import {boundFixture,ok} from './world-02-disjoint-sessions-fixture.mjs';
 import {setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
+const {readStoredPair}=await createNativeStorageReader();
 assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),process.env.WORLD_BOUND_SHA);
 const key=SAVE_KEY,bound=key+'.population-v1';
+function restored(values){
+ const observed=readStoredPair(...values);
+ assert.equal(observed.format,'city','bound ingress adopts city');
+ return observed;
+}
 const browser=await webkit.launch(),errors=[];
 try{
  for(const order of ['social-first','phone-first']){
@@ -26,7 +32,7 @@ try{
    async function verify(){const seen=await observe();assert.ok(seen.q.lease&&seen.q.adopted&&!seen.q.locked);assert.deepEqual(seen.social,expected.social);assert.deepEqual(seen.phone,expected.phone);}
    async function tap(selector){const l=p.locator(selector);await l.waitFor({state:'visible'});const n=await p.evaluate(()=>window.__sessionTouches);await l.tap();assert.ok(await p.evaluate(n=>window.__sessionTouches>n,n));}
    await p.goto('http://127.0.0.1:8765/?world-read=qa&furniture=qa&garden-start-paused=1',{waitUntil:'domcontentloaded'});
-   await p.locator('#loading').waitFor({state:'hidden',timeout:110000});await verify();
+   await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});await verify();
    const initial=(await observe()).q.selected;
    const target=initial==='alex'?'mira':'alex';
    async function countWrites(selector){
@@ -55,7 +61,7 @@ try{
    const selection=await p.evaluate(()=>window.__sessionWrites());
    assert.equal(selection.writes,1,'one actual bound write after owner selection');
    const values=selection.after;assert.equal(values[0],source);assert.equal(selection.before[0],source);assert.notEqual(values[1],selection.before[1]);
-   const reopened=openIndependentStorageSession(storage(source,key,bound,values[1]),key,bound);assert.equal(reopened.status,'ready',reopened.reason);
+   const reopened=restored(values);
    assert.equal(reopened.root.selectedSim,target);
    assert.deepEqual(reopened.root.additionalSocial,expected.social);assert.deepEqual(reopened.root.phoneCalls,expected.phone);
    // UI frame updates may alter persisted state even while paused. Require
@@ -67,15 +73,15 @@ try{
    assert.equal(postManual[0],source);
    assert.equal(manualWrites,Number(postManual[1]!==preManual[1]),'exactly one changed checkpoint or confirmed identical bytes');
    assert.match(await p.locator('#toast').innerText(),/Игра сохранена/);
-   const saved=openIndependentStorageSession(storage(source,key,bound,postManual[1]),key,bound);
-   assert.equal(saved.status,'ready',saved.reason);assert.equal(saved.root.selectedSim,target);
+   const saved=restored(postManual);
+   assert.equal(saved.root.selectedSim,target);
    assert.deepEqual(saved.root.additionalSocial,expected.social);assert.deepEqual(saved.root.phoneCalls,expected.phone);
-   const oldLayout=JSON.parse(JSON.parse(preManual[1]).checkpoint).layout;
-   const newLayout=JSON.parse(JSON.parse(postManual[1]).checkpoint).layout;
+   const oldLayout=restored(preManual).layout;
+   const newLayout=restored(postManual).layout;
    const changed=Object.keys(newLayout).filter(k=>JSON.stringify(oldLayout[k])!==JSON.stringify(newLayout[k]));
    console.log('WORLD_DISJOINT_MANUAL_SAVE',JSON.stringify({order,manualWrites,changed}));
    await verify();
-   await p.reload({waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});await verify();
+   await p.reload({waitUntil:'domcontentloaded'});await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});await verify();
    assert.equal((await observe()).q.selected,target,'selected owner persisted through actual reload');
    console.log('WORLD_DISJOINT_RELOAD_PASS',order);
   }finally{await c.close();}
