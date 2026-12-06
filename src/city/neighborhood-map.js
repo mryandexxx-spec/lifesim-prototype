@@ -165,14 +165,14 @@ export function createNeighborhoodMapUI({document,topology,getRoot,getSelected,c
  svg.addEventListener('wheel',e=>{e.preventDefault();viewport.zoom(e.deltaY>0?1.12:.89);drawView();},{passive:false});
  close.addEventListener('click',finish);
  dialog.addEventListener('cancel',e=>{e.preventDefault();finish();});
- dialog.addEventListener('close',finish);
+ dialog.addEventListener('close',()=>{if(!dialog.open)finish();});
  go.addEventListener('click',()=>{
   if(!dialog.open||!preview?.ok||!canOpen())return;
   // Recheck actual owner and route at the final tap, not a stale preview.
   const fresh=previewNativeDestination(getRoot(),selectedLot,[...selectedIds]);
   if(!fresh.ok){refresh();return;}
   let result;try{result=onTravel(fresh.request);}catch{result={ok:false};}
-  if(result?.ok)finish();else status.textContent='Не удалось подтвердить поездку. Текущий маршрут и сохранение не изменены.';
+  if(result?.ok)finish();else status.textContent='Не удалось подтвердить запись маршрута. Проверьте состояние сохранения.';
  });
  return {open,close:finish,isOpen:()=>paused,select,refresh,dispose(){finish();dialog.remove();}};
 }
