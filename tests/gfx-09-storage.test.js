@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {cpSync,copyFileSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {SAVE_KEY} from '../src/simulation.js';
 import {newHousehold,loadHousehold,setHouseholdAutonomy,selectResident} from '../src/household.js';
 import {readV1Save,writeV1Save} from '../src/qsk-09-save-safety.js';
@@ -154,7 +158,8 @@ path=Path('scripts/gfx-09-storage-stage.py')
 spec=importlib.util.spec_from_file_location('gfx09_storage_stage',path)
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 base={
- 'src/game.js':b'localStorage;\n'*18+b'navigator.locks?.request; navigator.locks.request;',
+ 'src/game.js':b'localStorage;\n'*15+b'navigator.locks?.request; navigator.locks.request;',
+ 'src/city/persistence-session.js':b'function acquireSaveLease(locks){if(typeof locks?.request!=="function")return; return locks.request("lab",()=>{});}',
  'src/cas-create-ui.js':b'win.indexedDB.open("db",1); typeof win.BroadcastChannel; new win.BroadcastChannel("channel");',
  'a5-preview/verified-cache.mjs':b'indexedDB.open("db",1);',
  'a5-preview/editor-verified-cache.mjs':b'indexedDB.open("db",1); typeof BroadcastChannel; new BroadcastChannel("one"); new BroadcastChannel("two");'
@@ -201,4 +206,103 @@ print('GFX09_PERSISTENCE_INVENTORY_NEGATIVE_CONTROLS_PASS')
 `;
  const output=execFileSync('python3',['-c',program],{encoding:'utf8'});
  assert.match(output,/GFX09_PERSISTENCE_INVENTORY_NEGATIVE_CONTROLS_PASS/);
+});
+
+test('GFX09 staging: real copied city lease and migration/write/reload stay in physical laboratory scope',async()=>{
+ const repository=new URL('../',import.meta.url),sourceURL=new URL('src/city/persistence-session.js',repository);
+ const original=readFileSync(sourceURL,'utf8'),temporary=mkdtempSync(join(tmpdir(),'lifesim-gfx09-city-'));
+ let transport,lease;const pendingRequests=[];
+ try{
+  // Copy one coherent native module graph so the actual transport, command
+  // session and codec share their private brands and circular import identities.
+  cpSync(new URL('src/',repository),join(temporary,'src'),{recursive:true});
+  copyFileSync(new URL('package.json',repository),join(temporary,'package.json'));
+  copyFileSync(new URL('experiments/gfx-09/storage.mjs',repository),join(temporary,'storage.mjs'));
+  const program=String.raw`
+import importlib.util
+import json
+from pathlib import Path
+import sys
+spec=importlib.util.spec_from_file_location('gfx09_storage_stage',sys.argv[1])
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+path=Path(sys.argv[2])
+source=path.read_text(encoding='utf-8')
+anchor="locks.request('lifesim:'+boundKey,{mode:'exclusive',ifAvailable:true},lock=>{"
+changes=[]
+staged=module.stage_city_session(source,changes)
+assert staged.startswith("import {LAB_SAVE_LOCK} from '../../storage.mjs';\n")
+assert "locks.request(LAB_SAVE_LOCK,{mode:'exclusive',ifAvailable:true},lock=>{" in staged
+assert anchor not in staged
+for changed in [source.replace(anchor,anchor.replace('boundKey','differentKey')),source+'\n'+anchor,staged]:
+ try:module.stage_city_session(changed,[])
+ except RuntimeError:pass
+ else:raise AssertionError('missing/duplicate/pre-staged city lease anchor was admitted')
+path.write_text(staged,encoding='utf-8')
+print(json.dumps(changes))
+`;
+  const changes=JSON.parse(execFileSync('python3',['-c',program,
+   fileURLToPath(new URL('scripts/gfx-09-storage-stage.py',repository)),join(temporary,'src/city/persistence-session.js')],{encoding:'utf8'}));
+  assert.ok(changes.some(change=>change.file==='src/city/persistence-session.js'&&change.id==='independent-laboratory-save-lease'&&change.count===1));
+  assert.equal(readFileSync(sourceURL,'utf8'),original,'staging never edits the authoritative transport');
+  const stagedImport=relative=>import(pathToFileURL(join(temporary,relative)).href);
+  const [sessionModule,native,topology,activity,registry,codec]=await Promise.all([
+   stagedImport('src/city/persistence-session.js'),stagedImport('src/independent-migration-stage.js'),
+   stagedImport('src/city/live-owner-read.js'),stagedImport('src/resident-activity-runtime.js'),
+   stagedImport('src/resident-registry.js'),stagedImport('src/city/persisted-state.js')
+  ]);
+  transport=sessionModule;
+  const f=setup(),source=JSON.stringify(household()),ownerLock='lifesim:'+BOUND_KEY;
+  f.map.set(physicalLabKey(SAVE_KEY),source);
+  const held=new Set([ownerLock]),requests=[];
+  const locks={request(name,options,callback){
+   requests.push({name,options});let acquired=false;
+   const pending=Promise.resolve().then(()=>{
+    if(held.has(name))return callback(null);
+    held.add(name);acquired=true;return callback({name});
+   }).finally(()=>{if(acquired)held.delete(name);});
+   pendingRequests.push(pending);return pending;
+  }};
+  const grant=await transport.acquireSaveLease(locks,BOUND_KEY);
+  assert.equal(grant.status,'held','an ordinary-game lock cannot block the laboratory grant');lease=grant.lease;
+  assert.deepEqual(requests,[{name:LAB_SAVE_LOCK,options:{mode:'exclusive',ifAvailable:true}}]);
+  assert.equal(transport.saveLeaseHeld(lease),true);assert.equal(held.has(ownerLock),true);
+  assert.deepEqual(f.calls,[],'no storage read occurs while acquiring the staged lease');
+  assert.equal((await transport.acquireSaveLease(locks,BOUND_KEY)).status,'busy','the same physical laboratory lock excludes a second writer');
+  assert.equal(requests[1].name,LAB_SAVE_LOCK);assert.deepEqual(f.calls,[]);
+  const nativeSession=native.openIndependentStorageSession(f.storage,SAVE_KEY,BOUND_KEY,{allowPortableBackup:true});
+  assert.equal(nativeSession.status,'ready',nativeSession.reason);
+  const before=registry.snapshotIndependentHousehold(nativeSession.root),top=ready(topology.createLegacyLocalOwnerTopology());
+  const capture=ready(transport.captureCityMigration(f.storage,{sourceKey:SAVE_KEY,key:BOUND_KEY,lease,
+   catalog:top.catalog,mapping:top.mapping,expectedRuntimeRoot:nativeSession.root})).capture;
+  const proposal=ready(transport.prepareCityMigration(capture)).proposal;
+  assert.equal(f.calls.some(([op])=>op==='set'),false,'native capture and preparation remain read-only');
+  const committed=ready(transport.commitCityMigration(proposal,{expectedRuntimeRoot:nativeSession.root}));
+  assert.equal(committed.writeState,'confirmed');assert.equal(committed.reloadRequired,true);
+  assert.deepEqual(f.calls.filter(([op])=>op==='set'),[['set',physicalLabKey(BOUND_KEY)]],'cutover makes one physical laboratory bound write');
+  const first=f.map.get(physicalLabKey(BOUND_KEY));
+  assert.equal(JSON.parse(first).kind,'lifesim-city-save');
+  assert.deepEqual(registry.snapshotIndependentHousehold(ready(codec.parseCityEnvelope(first,top.catalog,top.mapping)).root),before);
+  assert.equal(f.map.get(physicalLabKey(SAVE_KEY)),source);f.assertOwner();
+  const options={allowPortableBackup:true,lease,catalog:top.catalog,mapping:top.mapping};
+  const city=native.openIndependentStorageSession(createLabStorage(f.native),SAVE_KEY,BOUND_KEY,options);
+  assert.equal(city.status,'ready',city.reason);assert.equal(city.format,'city');
+  assert.equal(activity.setIndependentHouseholdControls(city.root,{paused:!city.root.paused}),true);
+  const expected=registry.snapshotIndependentHousehold(city.root);
+  ready(city.write());
+  const saved=f.map.get(physicalLabKey(BOUND_KEY));assert.notEqual(saved,first);
+  assert.deepEqual(f.calls.filter(([op])=>op==='set'),[['set',physicalLabKey(BOUND_KEY)],['set',physicalLabKey(BOUND_KEY)]],
+   'ordinary city persistence uses the same scoped physical kernel');
+  const reloaded=native.openIndependentStorageSession(createLabStorage(f.native),SAVE_KEY,BOUND_KEY,options);
+  assert.equal(reloaded.status,'ready',reloaded.reason);assert.equal(reloaded.format,'city');
+  assert.deepEqual(registry.snapshotIndependentHousehold(reloaded.root),expected);
+  assert.equal(reloaded.verify(),true);assert.equal(f.map.get(physicalLabKey(BOUND_KEY)),saved);
+  assert.equal(f.map.get(physicalLabKey(SAVE_KEY)),source);f.assertOwner();
+  assert.ok(f.calls.every(([,key])=>[physicalLabKey(SAVE_KEY),physicalLabKey(BOUND_KEY)].includes(key)),
+   'the actual native and city paths access only the two laboratory save keys');
+  assert.equal(readFileSync(sourceURL,'utf8'),original);
+ }finally{
+  if(lease)transport.releaseSaveLease(lease);
+  await Promise.allSettled(pendingRequests);
+  rmSync(temporary,{recursive:true,force:true});
+ }
 });

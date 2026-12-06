@@ -9,6 +9,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {webkit,chromium} from 'playwright';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {LAB_STORAGE_KEYS,LAB_SAVE_LOCK,LAB_PORTRAIT_DB,LAB_CAS_DB_PREFIX} from '../experiments/gfx-09/storage.mjs';
 
@@ -32,6 +33,7 @@ const portraitDB='lifesim-registry-portraits';
 const casDB='lifesim-cas-d5-35c87caa4c6122bcf2ca673ec6150827399bc48dbc1185c81f73e38f38ab4a04';
 const out='artifacts/gfx-09-isolation';mkdirSync(out,{recursive:true});
 const results=[];
+const {readStoredPair}=await createNativeStorageReader();
 const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));
 setHouseholdAutonomy(seed,false);seed.shop.credits=54321;
 const seedRaw=JSON.stringify(seed),memory=new Map([[key,seedRaw]]);
@@ -181,8 +183,14 @@ async function ready(page,{lab=true}={}){
   const r=await page.evaluate(()=>__GFX09Lab());
   assert.equal(r.build,manifest.buildId);assert.equal(r.controller,workerURL);assert.equal(r.scope,labURL);assert.equal(r.gameStarted,true);assert.equal(r.failure,null);
  }
- await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
- await page.waitForFunction(()=>window.__LifeSimWorldReadQA?.status().ready===true,null,{timeout:10000});
+ await page.waitForFunction(()=>{
+  const loading=document.getElementById('loading');
+  return loading!==null&&loading.hidden===true&&window.__LifeSimWorldReadQA?.status().ready===true;
+ },null,{timeout:120000});
+ if(lab){
+  const r=await page.evaluate(()=>__GFX09Lab());
+  assert.equal(r.state,'running');assert.equal(r.build,manifest.buildId);assert.equal(r.controller,workerURL);assert.equal(r.scope,labURL);assert.equal(r.gameStarted,true);assert.equal(r.failure,null);
+ }
  const s=await page.evaluate(()=>__LifeSimWorldReadQA.status());assert.ok(s.lease&&s.adopted&&!s.locked);
  if(await page.locator('#tour-skip').isVisible())await page.locator('#tour-skip').tap();
  return s;
@@ -208,10 +216,16 @@ async function pauseAndDisableAutonomy(page){
 async function leaseHeld(page,name){assert.equal(await page.evaluate(name=>navigator.locks.request(name,{ifAvailable:true,mode:'exclusive'},lock=>Boolean(lock)),name),false,'required exclusive lease is held: '+name);}
 async function readLab(page){
  const [raw,outer]=await page.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key:LAB_STORAGE_KEYS[key],bound:LAB_STORAGE_KEYS[bound]});
- assert.ok(typeof raw==='string'&&raw.length>0,'lab saved its own root');
- if(outer===null)return {raw,outer,root:JSON.parse(raw)};
- const opened=openIndependentStorageSession({getItem:k=>k===key?raw:k===bound?outer:null,setItem(){throw Error('Read-only test snapshot');}},key,bound,{allowPortableBackup:true});
- assert.equal(opened.status,'ready',opened.reason);return {raw,outer,root:opened.root};
+ return {raw,outer,...readStoredPair(raw,outer)};
+}
+async function denied(page,reason){
+ await page.locator('#city-save-recovery').waitFor({state:'visible',timeout:30000});
+ const code=await page.locator('.city-recovery-code').innerText();
+ assert.match(code,new RegExp('save-lease-'+reason));
+ assert.equal(await page.evaluate(()=>typeof window.__LifeSimWorldReadQA),'undefined','denied startup creates no playable root or reader');
+ assert.equal(await page.locator('#city-recovery-export').isVisible(),true);
+ assert.equal(await page.locator('#startup-retry').isVisible(),true);
+ return code;
 }
 async function labLayout(page,label){
  const layout=await page.evaluate(()=>{
@@ -266,7 +280,7 @@ try{
   assert.deepEqual(await owner.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[LAB_STORAGE_KEYS[key],LAB_STORAGE_KEYS[bound]]),[null,null]);
   const page=await ctx.newPage();await page.goto(labURL+'?gfx09=webgl2&'+paused,{waitUntil:'domcontentloaded'});await ready(page);await leaseHeld(page,LAB_SAVE_LOCK);await leaseHeld(page,ownerLock);
   assert.equal((await page.evaluate(()=>__GFX09())).actual,'webgl2');
-  await save(page);let state=await readLab(page);assert.equal(state.outer,null);assert.deepEqual(residentIdsForSimulation(state.root),['alex','mira']);
+  await save(page);let state=await readLab(page);assert.equal(state.format,'city');assert.equal(state.raw,null,'fresh lab retains no legacy source');assert.equal(typeof state.outer,'string');assert.deepEqual(residentIdsForSimulation(state.root),['alex','mira']);
   assert.equal(state.root.selectedSim,'alex');assert.notEqual(state.root.shop.credits,54321,'fresh lab must not adopt owner household');
   assert.ok(observed.rows.requests.some(r=>new URL(r.url).pathname===new URL(labModelURL).pathname),'real lab boot requested the cold shared model');
   unchanged(baseline,await ownerSnapshot(owner));await audit(page);
@@ -280,32 +294,33 @@ try{
   const nextBaseline=await ownerSnapshot(owner);
   assert.notEqual(nextBaseline.storage[bound],baseline.storage[bound]);
   unchanged({...baseline,storage:{...baseline.storage,[bound]:nextBaseline.storage[bound]}},nextBaseline);
-  assert.equal((await readLab(page)).raw,labBeforeOwner.raw);assert.equal((await ready(page)).locked,false);await save(page);
-  const denied=await ctx.newPage();observed.expectedConsole.set(denied,row=>row.message.startsWith('Блин’С startup failed')&&row.message.includes('save-lease-busy'));
-  await denied.goto(labURL+'?gfx09=webgl2&'+paused,{waitUntil:'domcontentloaded'});
-  await denied.locator('#startup-retry').waitFor({timeout:30000});assert.match(await denied.locator('.startup-error-details').innerText(),/save-lease-busy/);
-  await denied.evaluate(()=>window.dispatchEvent(new Event('pagehide')));await audit(denied,{noSaveWrites:true});await denied.close();
+  const labAfterOwner=await readLab(page);
+  assert.deepEqual({raw:labAfterOwner.raw,outer:labAfterOwner.outer,layout:labAfterOwner.layout},{raw:labBeforeOwner.raw,outer:labBeforeOwner.outer,layout:labBeforeOwner.layout},'owner write changed laboratory bytes or strict native state');
+  assert.equal((await ready(page)).locked,false);await save(page);
+  const duplicate=await ctx.newPage();
+  await duplicate.goto(labURL+'?gfx09=webgl2&'+paused,{waitUntil:'domcontentloaded'});
+  await denied(duplicate,'busy');
+  await duplicate.evaluate(()=>window.dispatchEvent(new Event('pagehide')));await audit(duplicate,{noSaveWrites:true});await duplicate.close();
   unchanged(nextBaseline,await ownerSnapshot(owner));await audit(page);
   await page.locator('#gfx09-details').tap();await page.locator('#gfx09-dialog[open]').waitFor();
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:45000}),page.locator('#gfx09-webgpu').tap()]);
   await ready(page);const backend=await page.evaluate(()=>__GFX09());assert.equal(backend.requested,'webgpu');
   if(engine==='webkit'){assert.equal(backend.actual,'webgl2');assert.equal(backend.fallback,true);assert.match(await page.locator('#gfx09-state').innerText(),/WebGL 2.*резерв/);}
   assert.equal((await readLab(page)).root.selectedSim,'mira');await audit(page);
-  // furniture=qa deliberately bypasses native registry activation. Leave that
-  // initial clock-control route and use ordinary player controls before the
-  // actual activation; no lab fixture or direct state mutation is introduced.
+  // Leave the clock-control route through ordinary navigation. The adopted
+  // city checkpoint preserves pause and already owns the native registry.
   await pauseAndDisableAutonomy(page);await save(page);await audit(page);
+  assert.equal((await readLab(page)).format,'city');
   const normal=new URL(page.url());normal.searchParams.delete('furniture');normal.searchParams.delete('garden-start-paused');
   await page.goto(normal.href,{waitUntil:'domcontentloaded'});await ready(page);
-  // The canonical v1 loader resumes time. Native registry activation compares
-  // that normalized shape exactly; pausing again would request its safe refusal.
-  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');
+  const adopted=await readLab(page);assert.equal(adopted.format,'city');assert.equal(adopted.root.paused,true);
+  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');
   assert.equal(await page.locator('#auto-btn').getAttribute('aria-pressed'),'false');await save(page);
-  // Reuse ordinary registry activation and native Studio to reach the worker
-  // and cache boundary through the actual player path.
-  await menu(page);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:60000}),page.locator('#menu-cas-create-btn').tap()]);
-  await ready(page);assert.ok((await readLab(page)).outer);await menu(page);await page.locator('#menu-cas-create-btn').tap();
-  await page.locator('#cas-create-dialog[open]').waitFor();await page.locator('#cas-new').tap();
+  // Open the existing city registry and native Studio through player controls.
+  const registryURL=page.url();await menu(page);await page.locator('#menu-cas-create-btn').tap();
+  await page.locator('#cas-create-dialog[open]').waitFor();
+  assert.equal(page.url(),registryURL,'adopted city opens CAS without activation navigation');
+  assert.equal((await readLab(page)).format,'city');await page.locator('#cas-new').tap();
   await page.waitForFunction(()=>document.querySelector('#cas-studio-native[open] .studio-status')?.textContent==='Модель готова'&&!document.getElementById('studio-first-name')?.disabled,null,{timeout:150000});
   await page.screenshot({path:`${out}/${engine}-native-studio.png`});
   const nativeWorker=observed.workers.findLast(w=>new URL(w.url()).pathname===labPath+'a5-preview/editor-body-worker.mjs');assert.ok(nativeWorker,'native Studio created its lab worker');
@@ -333,11 +348,20 @@ try{
   // The actual return button must preserve the project prefix and release only
   // the laboratory writer. The still-open owner correctly denies this second
   // ordinary entry instead of letting the lab's grant authorize a root write.
-  observed.expectedConsole.set(page,row=>row.message.startsWith('Блин’С startup failed')&&row.message.includes('save-lease-busy'));
+  await page.addInitScript(({rootPath,keys})=>{
+   if(location.pathname!==rootPath)return;
+   const writes=[];window.__gfx09DeniedReturnWrites=writes;
+   for(const name of ['setItem','removeItem']){
+    const original=Storage.prototype[name];
+    Storage.prototype[name]=function(k,...args){if(this===localStorage&&keys.includes(String(k)))writes.push({method:name,key:String(k)});return original.call(this,k,...args);};
+   }
+   const clear=Storage.prototype.clear;Storage.prototype.clear=function(){if(this===localStorage)writes.push({method:'clear'});return clear.call(this);};
+  },{rootPath:new URL(origin).pathname,keys:[...ownerKeys,...labKeys]});
   await page.locator('#gfx09-details').tap();
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:45000}),page.locator('#gfx09-home').tap()]);
-  assert.equal(page.url(),origin);await page.locator('#startup-retry').waitFor({timeout:30000});
-  assert.match(await page.locator('.startup-error-details').innerText(),/save-lease-busy/);
+  assert.equal(page.url(),origin);await denied(page,'busy');
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  assert.deepEqual(await page.evaluate(()=>window.__gfx09DeniedReturnWrites),[],'denied ordinary entry wrote owner or laboratory storage');
   assert.equal(await page.evaluate(()=>typeof window.__GFX09Lab),'undefined');
   assert.equal(await page.evaluate(()=>navigator.serviceWorker.controller.scriptURL),new URL('sw.js',origin).href);
   assert.equal(await owner.evaluate(name=>navigator.locks.request(name,{ifAvailable:true},lock=>Boolean(lock)),LAB_SAVE_LOCK),true,'lab grant released on actual return');
@@ -362,11 +386,9 @@ try{
    }
   },{labPath,fault});
   const page=await ctx.newPage();
-  if(fault==='locks-unavailable')observed.expectedConsole.set(page,row=>row.message.startsWith('Блин’С startup failed')&&row.message.includes('save-lease-unavailable'));
   await page.goto(labURL+'?gfx09=webgl2&'+paused,{waitUntil:'domcontentloaded'});
   if(fault==='locks-unavailable'){
-   await page.locator('#startup-retry').waitFor({timeout:30000});assert.match(await page.locator('.startup-error-details').innerText(),/save-lease-unavailable/);
-   const status=await page.evaluate(()=>__LifeSimWorldReadQA.status());assert.equal(status.lease,false);assert.equal(status.adopted,false);assert.equal(status.ready,false);
+   await denied(page,'unavailable');
   }else{
    await page.waitForFunction(()=>window.__GFX09Lab?.().state==='blocked',null,{timeout:25000});
    const receipt=await page.evaluate(()=>__GFX09Lab());assert.equal(receipt.gameStarted,false);
@@ -382,7 +404,7 @@ try{
   assert.deepEqual(await control.evaluate(keys=>keys.map(k=>localStorage.getItem(k)),[LAB_STORAGE_KEYS[key],LAB_STORAGE_KEYS[bound]]),[null,null]);
   assert.equal(await control.evaluate(()=>navigator.serviceWorker.controller.scriptURL),new URL('sw.js',origin).href);
   await page.screenshot({path:`${out}/${engine}-${fault}.png`});
-  return {owner:summary(before),zeroSaveWrites:true,gameModelsRequested:0,failure:await page.evaluate(()=>__GFX09Lab().failure)};
+  return {owner:summary(before),zeroSaveWrites:true,gameModelsRequested:0,failure:fault==='locks-unavailable'?await page.locator('.city-recovery-code').innerText():await page.evaluate(()=>__GFX09Lab().failure)};
  });
 }finally{
  writeFileSync(`${out}/${engine}-summary.json`,JSON.stringify({head,tree,build:manifest.buildId,baseURL:origin,engine,version:browser.version(),results},null,2));
