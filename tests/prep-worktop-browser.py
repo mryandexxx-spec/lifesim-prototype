@@ -63,11 +63,48 @@ def live_qualify(s,fixture,expected,*,direct=False):
  return live
 
 async def pose(page,label,*,required=True):
- p=await page.evaluate('(label)=>__PrepWorktopObserver.pose(label)',label)
+ deadline=time.monotonic()+2;attempts=0;initial_pending=None;pending=[]
+ while True:
+  remaining=deadline-time.monotonic();assert remaining>0,('morph update still pending after frameend',label,pending)
+  p=await asyncio.wait_for(page.evaluate('(label)=>__PrepWorktopObserver.pose(label)',label),timeout=remaining);attempts+=1
+  pending=[s['meshIndex'] for s in p['skin'].get('sources',[]) if s['morph'].get('rendererUpdatePending')]
+  if initial_pending is None:initial_pending=pending
+  if not pending:break
  if required:
   samples=p['skin']['samples'];assert samples,p
   assert all(len(s['world'])==3 and all(math.isfinite(v) for v in s['world']) for s in samples),p
+ p['morphUpdateReadiness']={'frameEnds':attempts,'initialPendingMeshes':initial_pending,'finalPendingMeshes':pending,
+  'ownerUnavailable':p.get('ownerUnavailable',False),'scope':'actual frameend and morph dirty-state observation; CPU reconstruction remains neither GPU readback nor a visibility proof'}
  return p
+
+async def focus_ready(page,fixture,yaw,*,native_tap=False):
+ # PlayCanvas 2.24.1 invalidates the cached camera view matrix at prerender.
+ # The existing FocusObject QA moves the entity synchronously; never force a render or dirty bit.
+ return await page.evaluate("""async ({fixture,yaw,nativeTap})=>{
+  const pc=await import('playcanvas'),app=pc.Application.getApplication(),camera=app.root.findByName('Camera'),canvas=app.graphicsDevice.canvas;
+  const item=__A5World.snapshot().world.furniture.instances.find(i=>i.instanceId===fixture&&i.location==='home');
+  const xyz=p=>[p.x,p.y,p.z],node=e=>e?{tag:e.tagName,id:e.id||null,isCanvas:e===canvas}:null;
+  const inspect=()=>{
+   const rect=canvas.getBoundingClientRect(),p=item?camera.camera.worldToScreen(new pc.Vec3(item.x,.65,item.z)):null;
+   const projected=p?{x:rect.left+p.x,y:rect.top+p.y,z:p.z}:null,hit=nativeTap?__LifeSimObjectTapQA(fixture):null;
+   const q=camera.getRotation();return {position:xyz(camera.getPosition()),rotation:[q.x,q.y,q.z,q.w],fov:camera.camera.fov,
+    canvas:{left:rect.left,top:rect.top,width:rect.width,height:rect.height},targetProjected:projected,
+    centerElement:projected?node(document.elementFromPoint(projected.x,projected.y)):null,nativeHit:hit,
+    hitElement:hit?node(document.elementFromPoint(hit.x,hit.y)):null};
+  };
+  const started=performance.now(),before=inspect(),focused=__LifeSimFocusObjectQA(fixture,yaw),immediate=inspect();
+  const receipt={fixture,yaw,nativeTap,focused,before,immediate,frames:0,firstFrame:null,after:immediate,ok:false};
+  if(!focused)return {...receipt,reason:'fixture focus rejected',elapsedMilliseconds:performance.now()-started};
+  return await new Promise(resolve=>{
+   const finish=reason=>{clearTimeout(timer);app.off('frameend',onFrame);resolve({...receipt,reason,elapsedMilliseconds:performance.now()-started});};
+   const onFrame=()=>{try{
+    receipt.frames++;receipt.after=inspect();if(!receipt.firstFrame)receipt.firstFrame=receipt.after;
+    receipt.cameraStable=['position','rotation'].every(k=>receipt.after[k].every((v,i)=>v===immediate[k][i]))&&receipt.after.fov===immediate.fov;
+    if(receipt.cameraStable&&(!nativeTap||receipt.after.nativeHit)){receipt.ok=true;finish('actual frameend and target readiness');}
+   }catch(error){finish(String(error));}};
+   const timer=setTimeout(()=>finish('camera/native target readiness timeout'),2000);app.on('frameend',onFrame);
+  });
+ }""",{'fixture':fixture,'yaw':yaw,'nativeTap':native_tap})
 
 def frozen_skin(a,b):
  left={s['id']:s['world'] for s in a['skin']['samples']};right={s['id']:s['world'] for s in b['skin']['samples']}
@@ -92,24 +129,26 @@ async def cancel(page,who,read):
  done=await read();assert not done['action'] and not any(done['props']) and not done['knives'],done
  return done
 
-async def reload_held(page,rows,args,read,expected,before,*,direct=False):
+async def reload_held(page,rows,args,read,expected,before,*,yaw,direct=False):
  await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
  await ready(page,args['fixture'],args['sku']);await install_observer(page,args)
  await page.wait_for_function("a=>{const b=window.__LifeSimPrepBoardQA?.(a.id),i=window.__LifeSimPrepIngredientsQA?.(a.id);return b?.visible&&i?.ready&&!i.fallbackVisible&&i.props.map(p=>p.key).sort().join(',')===a.keys}",arg={'id':args['fixture'],'keys':','.join(sorted(expected))},timeout=30000)
+ camera=await focus_ready(page,args['fixture'],yaw);assert camera['ok'],('reload camera readiness',camera)
  await page.wait_for_timeout(250)
  recovered=await read();a=recovered['action'] or {}
  assert recovered['paused'] and recovered['position']==before['position'],(before,recovered)
  assert (a.get('id')=='prep' and a.get('phase')=='using' and a.get('targetInstanceId')==args['fixture']) if direct else (a.get('cookStage')=='preparing' and a.get('prepInstanceId')==args['fixture']),a
  live_qualify(recovered,args['fixture'],expected,direct=direct)
- return {'state':recovered,'geometry':await geometry(page,args['sku']),'pose':await pose(page,'reloaded-direct' if direct else 'reloaded-cook')}
+ return {'state':recovered,'geometry':await geometry(page,args['sku']),'cameraReadiness':camera,'pose':await pose(page,'reloaded-direct' if direct else 'reloaded-cook')}
 
 async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixture=None):
  who=case['id'];args={'who':who,'fixture':fixture,'sku':case['sku']};read=lambda:page.evaluate(PROBE,args)
  await install_observer(page,args);await ready(page,fixture,case['sku'])
  identity=(await read())['model']['modelId'];actual_geometry=await geometry(page,case['sku'])
  await page.locator('#pick-'+who).tap()
- await page.evaluate('(a)=>__LifeSimFocusObjectQA(a.id,a.yaw)',{'id':fixture,'yaw':210-case['yaw']})
- tap=await page.evaluate('(id)=>__LifeSimObjectTapQA(id)',fixture);assert tap,('no native target tap',fixture)
+ target=await focus_ready(page,fixture,210-case['yaw'],native_tap=True)
+ (out/(label+'-target.json')).write_text(json.dumps(target,indent=2));assert target['ok'],('no ready native target tap',target)
+ tap=target['after']['nativeHit']
  await page.touchscreen.tap(tap['x'],tap['y']);await page.locator('#action-sheet').wait_for(state='visible');await page.locator('#action-button').tap()
  await set_pause(page,read,False)
  contacts=[];last=-1;trace=[]
@@ -137,10 +176,17 @@ async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixtur
   old=await page.evaluate(PROBE,{'who':who,'fixture':old_fixture})
   assert old_fixture!=fixture and not any(old['props']),old
  await page.screenshot(path=str(out/(label+'-normal.png')))
- recovery=await reload_held(page,rows,args,read,{'vegetables'},held,direct=True) if reload else None
+ diagnostic_views=[];normal_restore=None
+ if old_fixture is None:
+  for angle in [30,110]:
+   assert await page.evaluate('(yaw)=>__LifeSimFocusKnifeQA(yaw)',angle)
+   await page.wait_for_timeout(180)
+   name=label+'-grip-'+str(angle)+'.png';await page.screenshot(path=str(out/name));diagnostic_views.append({'yaw':angle,'png':name})
+  normal_restore=await focus_ready(page,fixture,210-case['yaw']);assert normal_restore['ok'],('post-closeup camera readiness',normal_restore)
+ recovery=await reload_held(page,rows,args,read,{'vegetables'},held,yaw=210-case['yaw'],direct=True) if reload else None
  done=await cancel(page,who,read)
  assert done['model']['modelId']==(recovery['state']['model']['modelId'] if recovery else identity) and not done['model']['fallbackEnabled'],done
- result={'fixture':fixture,'geometry':actual_geometry,'modelIdBefore':identity,'admission':'native canvas touch + action button','trace':trace,'contacts':contacts,'held':held,'still':still,'heldPose':pheld,'stillPose':pstill,'skinFreeze':skin,'reload':recovery,'done':done,'exitPose':await pose(page,label+'-exit',required=False),'oldTargetClean':old_fixture}
+ result={'fixture':fixture,'geometry':actual_geometry,'modelIdBefore':identity,'admission':'native canvas touch + action button','targetReadiness':target,'trace':trace,'contacts':contacts,'held':held,'still':still,'heldPose':pheld,'stillPose':pstill,'skinFreeze':skin,'diagnosticViews':diagnostic_views,'normalCameraRestore':normal_restore,'reload':recovery,'done':done,'exitPose':await pose(page,label+'-exit',required=False),'oldTargetClean':old_fixture}
  (out/(label+'.json')).write_text(json.dumps(result,indent=2));return result
 
 async def floor_purchase(page):
@@ -330,7 +376,7 @@ async def run(*,fresh,rows,out):
        await page.evaluate('(id)=>__LifeSimFocusObjectQA(id,30)',fixture)
       if not legacy:
        if stone:
-        recovered_receipt=await reload_held(page,rows,args,read,expected,held)
+        recovered_receipt=await reload_held(page,rows,args,read,expected,held,yaw=normal_yaw)
         recovered=recovered_receipt['state'];supplement['reloadedCook']=recovered_receipt
         identity=recovered['model']['modelId']
        else:
@@ -353,7 +399,7 @@ async def run(*,fresh,rows,out):
        assert done['kitchen']['prepared']==first['kitchen']['prepared'] and done['kitchen']['pantry']==first['kitchen']['pantry'],(first['kitchen'],done['kitchen'])
        break
       if stone and who=='mira':
-       recovered_receipt=await reload_held(page,rows,args,read,expected,held)
+       recovered_receipt=await reload_held(page,rows,args,read,expected,held,yaw=normal_yaw)
        supplement['reloadedCook']=recovered_receipt;identity=recovered_receipt['state']['model']['modelId']
       await page.locator('#pause-btn').tap()
     if legacy and prepared and not a and 'storing' in stages:
