@@ -1,0 +1,13 @@
+Copper cooking props — Kenney Food Kit 2.0
+Author: Kenney. Source: https://kenney.nl/assets/food-kit
+License: CC0-1.0, https://creativecommons.org/publicdomain/zero/1.0/
+
+Only the source pot and cooking-spoon models are included. LifeSim packaging embeds the original package colormap.png into each GLB; fixed dimensions and placement are applied by the renderer. No license is added to LifeSim code.
+
+Original model SHA-256:
+ba84c5ebd769849b7cb0365adf1f6044680e024ba29e0bc1bec93d54100f72b3  pot.glb
+113270dd61d3a45929f8ed7ead0d16d6c129aab1131e108dd9304a28a51053a4  cooking-spoon.glb
+
+Exact self-contained runtime files:
+f8886e25bce9406dcc2d1144fde9453fca5c324e105f4d2d5533383ca17c1065  copper-pot-a1-f8886e25.glb  29668 bytes
+7351094795579e3e1393823ad48ba45d49745852cabf9aeb03c49c8d004b77d3  copper-spoon-a1-73510947.glb  17568 bytes

@@ -3,8 +3,9 @@ import {readFileSync,appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 export const CAS_SCOPES=Object.freeze(["admission","locomotion","overlays","kitchen","care","final","seat","chair"]);
 const all=()=>[...CAS_SCOPES];
+const copperCooking=p=>/^(?:tests\/copper-cooking-(?:browser\.py|seed\.mjs)|assets\/props\/(?:copper-pot-a1-f8886e25|copper-spoon-a1-73510947)\.glb)$/.test(p);
 const oldTrigger=p=>/^(?:src\/(?:a5-admission\.mjs|appearance-recipe\.mjs|cas-create-ui\.js|character-library\.js|resident-population\.js)|scripts\/stage-cas-runtime\.py|tests\/a5-.*|licenses\/cas-a5(?:\/.*)?|\.github\/workflows\/cas-a5-world\.yml)$/.test(p);
-const specific=p=>oldTrigger(p)||/^(?:a5-preview\/|src\/(?:a5-|cas-runtime-|resident-activity-runtime\.js$|resident-registry\.js$)|scripts\/(?:cas-pages-layout\.py$|ci-cas-scope\.mjs$)|tests\/ci-cas-scope\.test\.js$)/.test(p);
+const specific=p=>copperCooking(p)||oldTrigger(p)||/^(?:a5-preview\/|src\/(?:a5-|cas-runtime-|resident-activity-runtime\.js$|resident-registry\.js$)|scripts\/(?:cas-pages-layout\.py$|ci-cas-scope\.mjs$)|tests\/ci-cas-scope\.test\.js$)/.test(p);
 const shared=/^(?:src\/(?:game|household|simulation|navigation|action-queue)\.js|index\.html|styles\.css|sw\.js|package(?:-lock)?\.json)$/;
 export function planCasScopes(paths,{milestone=false,knownBase=true}={}){
  if(!knownBase)return all(); // never silently skip after a failed diff
@@ -15,6 +16,7 @@ export function planCasScopes(paths,{milestone=false,knownBase=true}={}){
  const lanes=new Set();
  const add=(...ids)=>ids.forEach(id=>lanes.add(id));
  for(const p of cas){
+  if(copperCooking(p)){add('kitchen');continue;}
   if(/^(?:src\/(?:a5-admission\.mjs|cas-create-ui\.js|character-library\.js|resident-population\.js|resident-registry\.js)|tests\/(?:a5-admission|a5-appearance-library)\.test\.js)$/.test(p)){add('admission');continue;}
   if(p==='src/resident-activity-runtime.js'){add('admission','locomotion','overlays','kitchen','care','final','seat','chair');continue;}
   if(/^tests\/a5-seat-(?:browser\.py|seed\.mjs)$/.test(p)){add('seat','chair');continue;}

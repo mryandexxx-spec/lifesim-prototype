@@ -88,6 +88,8 @@ export function planChanges(files,root=ROOT,{iteration=false,affected=false}={})
     }
   }
   const extra=[
+    // Exact cookware bytes and Pages inventory are not source-import dependencies.
+    [/^(?:assets\/props\/(?:(?:copper-pot-a1-f8886e25|copper-spoon-a1-73510947)\.glb|copper-cookware\.NOTICE\.txt)|\.github\/workflows\/pages\.yml|sw\.js|index\.html)$/,['tests/copper-cookware.test.js']],
     // F1 source-text contracts do not import the live modules they inspect.
     [/^(?:index\.html|styles\.css|\.github\/workflows\/pages\.yml|src\/(?:household|game|window-mount|qsk-11-home-menu|toilet-interaction)\.js)$/,['tests/furniture-f1-integration.test.js']],
     // Extracted live queue labels need UI/touch regression even when game.js itself is unchanged.

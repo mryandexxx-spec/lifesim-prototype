@@ -28,7 +28,9 @@ const MODEL_FILES=new Set([
   'assets/props/prep-grain-spaghetti-045bfb28.glb',
   'assets/props/prep-milk-354f087d.glb',
   'assets/props/prep-cream-be1d6ae4.glb',
-  'assets/props/prep-herbs-096892e9.glb'
+  'assets/props/prep-herbs-096892e9.glb',
+  'assets/props/copper-pot-a1-f8886e25.glb',
+  'assets/props/copper-spoon-a1-73510947.glb'
 ]);
 self.addEventListener('install',event=>{
   event.waitUntil(self.skipWaiting());
