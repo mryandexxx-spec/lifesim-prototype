@@ -179,13 +179,24 @@ if(process.argv.includes('--verify')){
    return command;
   }
   const paid=disjoint.boundFixture('social-first',key,bound);
-  assert.ok(queues.enqueueAction(paid.s.root.actionQueues,'alex',object('bed')));
   const purchased=[];
   for(const type of ['home','pantry','ready'])purchased.push(buy(paid.s.root,type,paid.s));
-  hh.advanceHouseholdRuntime(paid.s.root,.30,null,owners.captureNativeEffectOwner(paid.s.root,legacy));ok(paid.s.write());
+  hh.advanceHouseholdRuntime(paid.s.root,.30,null,owners.captureNativeEffectOwner(paid.s.root,legacy));
+  // Native phone endpoints cannot carry a pending command. A new manual
+  // command on a talk endpoint takes over on the next tick, so capture the
+  // genuine pending intent after this bounded advance, without another tick.
+  const queuedResidentId=paid.s.root.additionalSocial.initiator,phone=paid.s.root.phoneCalls.active;
+  assert.ok(phone&&![phone.from,phone.to].includes(queuedResidentId));
+  const queued=queues.enqueueAction(paid.s.root.actionQueues,queuedResidentId,object('bed'));assert.ok(queued);
+  assert.equal(queues.pendingActions(paid.s.root.actionQueues,queuedResidentId).length,1);
+  assert.equal(queues.pendingActions(paid.s.root.actionQueues,queuedResidentId)[0].seq,queued.seq);
+  const busy=copy({phone:paid.s.root.phoneCalls,social:paid.s.root.additionalSocial});
+  ok(paid.s.write());
+  assert.deepEqual({phone:paid.s.root.phoneCalls,social:paid.s.root.additionalSocial},busy);
+  assert.equal(queues.pendingActions(paid.s.root.actionQueues,queuedResidentId)[0].seq,queued.seq);
   assert.equal(paid.s.root.homeMarket.orders.length,1);assert.equal(paid.s.root.kitchen.pantryDeliveries.length,1);
   assert.equal(paid.s.root.kitchen.deliveries.length,1);assert.ok(paid.s.root.phoneCalls.active&&paid.s.root.additionalSocial);
-  add('BPAID',pair(paid),{purchased});
+  add('BPAID',pair(paid),{purchased,queuedResidentId,queuedSeq:queued.seq});
 
   const foreign=open(fixtures.get('V1_2').pair.source);
   const portable=ok(paid.s.exportBound()).text;
