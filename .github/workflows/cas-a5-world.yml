@@ -81,6 +81,10 @@ jobs:
             (cd game && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/a5-seat-seed.mjs ../g2-seed.json ../seat-seed.json "${extra[@]}" && node tests/a5-seat-seed.mjs ../seed.json ../seat-morph-seed.json --morph "${extra[@]}")
           fi
           (cd game && python -u scripts/cas-pages-layout.py --qa site)
+          if [ "$SCOPE" = kitchen ]; then
+            mkdir -p game/site/qa
+            cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/
+          fi
       - name: Real configured-body marker correspondence
         if: matrix.scope == 'admission' || matrix.scope == 'seat' || matrix.scope == 'chair'
         run: (cd game && node tests/a5-g2-marker-probe.mjs)
@@ -99,7 +103,7 @@ jobs:
             timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit "$SCOPE"
           fi
           if [ "$SCOPE" != kitchen ]; then echo "CAS_LANE_PASS $SCOPE $(date -u +%FT%TZ)"; fi
-      - name: Copper cooking pose, grip and lifecycle on four native rigs
+      - name: Qualified cooker pose, grip and six bounded lifecycle cases
         if: matrix.scope == 'kitchen'
         timeout-minutes: 8
         run: |
@@ -118,6 +122,9 @@ jobs:
             evidence/world-motion-*.json
             evidence/copper-*.json
             evidence/copper-*.png
+            evidence/modern-*.json
+            evidence/modern-*.png
+            evidence/cooking-pose-summary.json
             evidence/world-motion-r4-*.webm
             evidence/*-seated.png
             evidence/*-normal-camera.png

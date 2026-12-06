@@ -1,4 +1,4 @@
-import {createNativeKitchenMotion} from './a5-kitchen-motion.mjs';
+import {createNativeKitchenMotion,hasFittedCookware} from './a5-kitchen-motion.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {canShowMeshy, meshClipFor, availableMeshClips,
   MESHY_ASSET_URL, meshPlacement,MESHY_SEAT_RIG_PROFILE,
@@ -35,7 +35,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
   const state={status:'loading',ready:false,root:null,model:null,clip:null,visible:false,error:null,
     scale:1,base:{x:0,y:0,z:0},sofaOffset:{x:0,y:0,z:0},sofaRelease:null,
     seatRuntime:null,seatWarning:false,greetingDuration:0,fridgeRuntime:null,
-    bedRuntime:null,showerRuntime:null,hugRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,walkDuration:0,toiletReady:false,
+    bedRuntime:null,showerRuntime:null,hugRuntime:null,readingRuntime:null,musicRuntime:null,kitchenRuntime:null,paintingRuntime:null,cookBaseTargetId:null,walkDuration:0,toiletReady:false,
     alternateIdleAvailable:false};
   let requested=false;
 
@@ -299,6 +299,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.visible=useMeshy;
       }
       if(!useMeshy||!state.model){
+        state.cookBaseTargetId=null;
         state.readingRuntime?.setFrame(null);
         state.musicRuntime?.setFrame(null);
         state.outdoorRuntime?.setFrame(null);
@@ -320,6 +321,9 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       state.musicRuntime?.setFrame(actionId==='music'?musicFrame:diningFrame,paused);
       state.paintingRuntime?.setFrame(actionId==='paint'?paintingFrame:null,paused);
       state.kitchenRuntime?.setFrame(kitchenFrame,paused);
+      const fittedCooking=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='cook'&&
+        hasFittedCookware(kitchenFrame.frame?.sku));
+      if(!fittedCooking)state.cookBaseTargetId=null;
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       // Game updates the pose; postUpdate applies joint rotations after Anim.
@@ -508,6 +512,25 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
         return true;
       }
+      if(fittedCooking){
+        // The admitted cold working pose uses this existing source frame.
+        // A looping social gesture otherwise carries the pelvis sideways
+        // underneath the fixture-relative R8 hand targets.
+        const clip='Idle_3',layer=anim.baseLayer,targetId=kitchenFrame.frame.targetId;
+        const resetBase=state.cookBaseTargetId!==targetId||state.clip!==clip||
+          layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0;
+        if(resetBase)playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.cookBaseTargetId=targetId;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
+        // This adapter runs after script postUpdate. An immediate clip switch
+        // has just evaluated base joints, so finish the same rendered frame
+        // with the existing kitchen controller. Steady frames solve only in
+        // postUpdate; this late writer restores their owned stance/held pose.
+        if(resetBase)state.kitchenRuntime.apply();
+        state.kitchenRuntime.restorePaused?.();
+        return true;
+      }
       const utilityUsing=['lamp','mirror','dresser','wardrobe','paint','cook','prep','wash'].includes(actionId)&&!walking;
       const target=utilityUsing?'Listening_Gesture':walking||social
         ? meshClipFor({walking,social:hugFrame?.active?null:social})
@@ -543,6 +566,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       return true;
     },
     reset(){
+      state.cookBaseTargetId=null;
       // Reset/Load do not destroy or reimport the skin; next update will
       // reselect the correct visual mode from current game state.
       if(state.model&&state.ready){

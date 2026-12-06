@@ -114,7 +114,7 @@ import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
-import {kitchenMotionFrame,attachCopperPot,syncCopperPot} from './a5-kitchen-motion.mjs';
+import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware} from './a5-kitchen-motion.mjs';
 import {attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
 import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
@@ -3800,7 +3800,7 @@ function boot() {
         pot.addComponent('render',{type:'cylinder',material:mat('#796f68')});
         pot.setLocalPosition(0,1.075,-.09);
         pot.setLocalScale(.51,.18,.47);node.addChild(markFurnitureOverlay(pot));pot.enabled=false;
-        if(item.itemDefinitionId==='stove.copper'&&furnitureVisualMode!=='legacy')attachCopperPot(pc,app,node,pot,markFurnitureOverlay);
+        if(hasFittedCookware(item.itemDefinitionId)&&furnitureVisualMode!=='legacy')attachCopperPot(pc,app,node,pot,markFurnitureOverlay);
         for(let i=0;i<3;i++){
           const steam=new pc.Entity('F4G cooking steam '+i);
           steam.addComponent('render',{type:'sphere',material:mat('#e8f4ee',{opacity:.50})});
@@ -5578,7 +5578,7 @@ function boot() {
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
     const kitchen=kitchenMotionFrame(game.world,actor);
-    if(kitchen?.kind==='cook'&&kitchen.frame?.sku==='stove.copper'){
+    if(kitchen?.kind==='cook'&&hasFittedCookware(kitchen.frame?.sku)){
       const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
       if(pose)return {...pose,roll:0};
     }
@@ -11507,7 +11507,7 @@ function boot() {
       const active=Boolean(actor)&&item.location==='home'&&!furnishMode;
       // Washing and cooking may update props, never the base representation.
       if(item.prefabId==='stove'){
-        const copperA2=item.itemDefinitionId==='stove.copper'&&meshyFurniture.hasModel(node);
+        const copperA2=hasFittedCookware(item.itemDefinitionId)&&meshyFurniture.hasModel(node);
         const pot=node.findByName('F4G cooking pot');
         if(pot){
           if(active){
