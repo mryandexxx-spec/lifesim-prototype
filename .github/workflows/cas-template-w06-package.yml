@@ -1,0 +1,104 @@
+name: CAS template W06 R5a — permanent asset package
+on:
+  push:
+    branches: [package/cas-wardrobe-template-v1]
+    paths:
+      - 'experiments/cas-template-w06-package/**'
+      - '.github/workflows/cas-template-w06-package.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate packaging source before loading assets
+        run: python3 -m py_compile experiments/cas-template-w06-package/assemble.py
+      - name: Fetch only the exact existing asset evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/w06"
+          for id in 16004667679 16003506776; do
+            curl --fail --location --silent --show-error --max-time 120 \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$id/zip" \
+              -o "$RUNNER_TEMP/w06/$id.zip"
+          done
+      - name: Restore original canonical indices and create exact runtime-only ZIP
+        run: |
+          set -euo pipefail
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          python3 experiments/cas-template-w06-package/assemble.py a5-preview package-out "$RUNNER_TEMP/w06/16004667679.zip" "$RUNNER_TEMP/w06/16003506776.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cas-wardrobe-template-v1-package
+          path: package-out/
+          if-no-files-found: error
+          retention-days: 7
+  publish-asset-prerelease:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cas-wardrobe-template-v1-package
+          path: package-out
+      - name: Verify the exact package before creating an immutable-version prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=cas-wardrobe-template-v1
+          test "$GITHUB_REPOSITORY" = "mryandexxx-spec/lifesim-prototype"
+          python3 - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          p=pathlib.Path('package-out')
+          lock=json.loads((p/'lock.json').read_text())
+          manifest=(p/'manifest.json').read_bytes()
+          b=(p/'cas-wardrobe-template-v1.zip').read_bytes()
+          assert lock['accepted']==['male_crewneck01','male_sweater01']
+          assert lock['release']['bytes']==len(b) and lock['release']['sha256']==hashlib.sha256(b).hexdigest()
+          assert lock['manifest']=={'bytes':len(manifest),'sha256':hashlib.sha256(manifest).hexdigest()}
+          m=json.loads(manifest)
+          assert set(m['assets'])==set(lock['accepted'])
+          assert set(m['files'])=={'models/male_sweater01-garment.glb','models/male_crewneck01-garment.glb','coverage/male_sweater01-coverage.json','coverage/male_crewneck01-coverage.json','licenses/CC0-1.0.md','licenses/NOTICE.md'}
+          with zipfile.ZipFile(p/'cas-wardrobe-template-v1.zip') as z:
+              assert len(z.namelist())==7 and set(z.namelist())==set(m['files'])|{'MANIFEST.json'} and z.testzip() is None
+              assert z.read('MANIFEST.json')==manifest
+              for name,row in m['files'].items():
+                  data=z.read(name);assert row=={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+              assert hashlib.sha256(z.read('models/male_sweater01-garment.glb')).hexdigest()=='b6deaf302ea8f3570cd1ada466fff6ed51acd0c9ef60f9f9e888253323111e9a'
+              assert hashlib.sha256(z.read('models/male_crewneck01-garment.glb')).hexdigest()=='514c53c3aa2276ff099cabc2f9aec2c78baae2c9f2ec8fa750e44b2ced96b15c'
+          PY
+          # Never replace an existing release or tag. Distinguish an API failure from absence.
+          for endpoint in "releases/tags/$tag" "git/ref/tags/$tag"; do
+            status=$(curl --silent --show-error --max-time 20 -o /tmp/w06-release-check -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/$endpoint")
+            test "$status" = 404
+          done
+          gh release create "$tag" "package-out/$tag.zip" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "LifeSim template tops v1 — asset inputs only" \
+            --notes "Exact two CC0 template-derived tops and their masks. Runtime asset package only; no game or Pages publication. Production admission remains separate."
+          curl --fail --location --silent --show-error --max-time 120 \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$tag.zip" -o /tmp/w06-release-readback.zip
+          cmp "package-out/$tag.zip" /tmp/w06-release-readback.zip
+          echo "W06_ASSET_PRERELEASE_READBACK_PASS $tag"
