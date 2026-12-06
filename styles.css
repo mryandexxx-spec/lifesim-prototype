@@ -3267,3 +3267,5 @@ button.time-card:active {transform:translateY(1px);}
 .city-recovery-code{display:block;margin-top:12px;color:#627369;font-size:11px}
 .save-uncertainty [data-save-recovery]{display:block;width:100%;margin-top:8px;pointer-events:auto;font-size:12px}
 @media(max-height:500px){.loading.city-recovery-host{justify-content:flex-start}.city-recovery-host>.city-save-recovery{padding:12px}}
+
+.city-save-recovery select{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:8px 0;padding:8px;border:1px solid #bad4c3;border-radius:10px;background:#fffdf8;color:#294b39;font:inherit}

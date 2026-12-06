@@ -3726,7 +3726,7 @@ $('backup-file').addEventListener('change',async event=>{
   if(!checked.ok){propagateIndependentStorageLock();toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
   pendingBackup=checked;
   if(independentStorageSession?.format==='city')portablePreviewPaused=true;
-  $('backup-current').textContent=backupText(mobR4QA?{...backupSummary(game),residents:residentIdsForSimulation(game).length}:backupSummary(game));
+  $('backup-current').textContent=backupText(independentStorageSession?.format==='city'?checked.currentSummary:mobR4QA?{...backupSummary(game),residents:residentIdsForSimulation(game).length}:backupSummary(game));
   $('backup-incoming').textContent=backupText(checked.summary);
   $('backup-filename').textContent=file.name;
   setViewOpen(false);
