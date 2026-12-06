@@ -1,4 +1,5 @@
 /** Same-document preview-only QA entry. Existing registry remains authoritative. */
+import {graphicsLost,portraitBusy,watchGraphicsContext} from './graphics-runtime.mjs';
 import {openStudioLease} from './cas-studio-lifecycle.mjs';
 import {createStudioPreview} from './cas-studio-preview.mjs';
 import {initialRecipe,studioCreationPayload,studioRecipeKey} from './cas-studio-creator-model.mjs';
@@ -32,7 +33,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   canvas:{width:canvas.width,height:canvas.height},world:readWorld(),camera:{enabled:worldCamera.camera.enabled,position:xyz(worldCamera.getPosition()),rotation:quat(worldCamera.getRotation())},
   rigs:readRuntime()?.stats().filter(r=>!String(r.id).startsWith('__studio:')).map(r=>({id:r.id,bones:r.bones,recipe:r.recipe}))??[]});
  function open(sex='female',creation=null){
-  if(current||!mayOpen()||app.graphicsDevice.gl?.isContextLost?.())return false;
+  if(current||!mayOpen()||graphicsLost(app.graphicsDevice)||portraitBusy(app))return false;
   const runtime=readRuntime(),reg=registry();
   if(!runtime||typeof runtime.whenIdle!=='function'||!reg?.open||runtime.stats().some(r=>r.status!=='ready'))return false;
   const before=snapshot(),parents=app.root.children.slice(),layerIds=app.scene.layers.layerList.slice(),parent=canvas.parentNode,inline=canvas.getAttribute('style'),ambient=app.scene.ambientLight.clone(),auto=app.autoRender,oldCamera=worldCamera.camera.enabled;
@@ -46,7 +47,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   const cycle=++serial,s={cycle,preview:null,lease:null};current=s;
   const controls=[];
   const close=button('studio-native-close','Закрыть',()=>{if(!terminalCleanup&&(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа? Черновик не сохранится.')))void shutdown('user')},head);
-  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(!recover()){status.textContent='Сохранение не подтверждено. Можно перезагрузить игру без новой записи.';recovery.disabled=true;reload.hidden=false}},head);recovery.hidden=true;recovery.classList.add('studio-recovery');
+  const recovery=button('studio-native-recover','Сохранить мир и перезагрузить',()=>{if(writeBlocked||(app.graphicsDevice.isWebGPU&&graphicsLost(app.graphicsDevice))){recovery.hidden=true;reload.hidden=false;return;}if(!recover()){status.textContent='Сохранение не подтверждено. Можно перезагрузить игру без новой записи.';recovery.disabled=true;reload.hidden=false}},head);recovery.hidden=true;recovery.classList.add('studio-recovery');
   const reload=button('studio-native-reload','Перезагрузить без записи',()=>{if(doc.defaultView.confirm('Перезагрузить игру без новой записи? Несохранённые изменения и черновик могут быть потеряны. Игра прочитает сохранение с устройства.'))reloadWithoutWrite()},head);reload.hidden=true;
   if(!creation){
   controls.push(button('studio-native-front','Спереди',()=>preview?.view({yaw:0,focus:'body'})),button('studio-native-back','Сзади',()=>preview?.view({yaw:180,focus:'body'})),button('studio-native-face','Лицо',()=>preview?.view({focus:'face'})));
@@ -57,7 +58,20 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   const refresh=()=>{const r=preview?.receipt();if(creator)creator.refresh(r,working||lease?.state().phase!=='ready',closing||committed);else if(controls.length){for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending;controls.at(-3).disabled=closing||working||!r?.reactionsAllowed||!!r?.reaction?.busy}};
   function showState(r){if(closing)return;status.textContent=r.error?'Не удалось примерить образ: '+r.error:r.liveDraft?'Примерка внешности…':r.ready?'Модель готова':'Готовим персонажа…';refresh()}
   async function work(fn){if(closing||working||!lease||!preview)return;working=true;refresh();try{await lease.run(fn)}catch(e){if(!closing)void shutdown('preview-fault')}finally{working=false;refresh()}}
+  async function captureCurrentPortrait(){
+   if(closing||working||!lease||!preview||lease.state().phase!=='ready'||graphicsLost(app.graphicsDevice))return null;
+   working=true;refresh();
+   try{
+    return await lease.run(async sc=>{
+     const portrait=await preview.portrait();sc.assertLive();
+     if(current!==s||closing||graphicsLost(app.graphicsDevice))throw Error('Stale studio portrait');
+     return portrait;
+    });
+   }finally{working=false;refresh()}
+  }
+  s.portrait=captureCurrentPortrait;
   async function submit(payload){
+   if(graphicsLost(app.graphicsDevice))return {ok:false,writeState:'blocked',reason:'graphics-lost'};
    if(writeBlocked)return {ok:false,writeState:'blocked',reason:'storage-locked'};
    if(!creation||committed||closing||working||!preview||preview.receipt().liveDraft||preview.receipt().reaction.busy||lease?.state().phase!=='ready')return {ok:false,writeState:'rejected',reason:'studio-not-ready'};
    working=true;refresh();
@@ -66,6 +80,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
      const verified=studioCreationPayload({firstName:payload.identity.firstName,lastName:payload.identity.lastName,traits:payload.personality.traitIds,preferences:payload.personality.preferences,aspirationId:payload.aspirationId},preview.receipt());
      if(studioRecipeKey(verified.appearance)!==studioRecipeKey(payload.appearance))return {ok:false,reason:'stale-preview'};
      const portrait=await preview.portrait();sc.assertLive();
+     if(writeBlocked||graphicsLost(app.graphicsDevice))throw Error('Graphics device lost during Studio portrait');
      if(!mayOpen())return {ok:false,writeState:'blocked',reason:'storage-or-modal-locked'};
      const saved=creation.commit(verified,portrait);
      if(saved?.ok)committed=true;
@@ -89,32 +104,37 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
    if(!result.ok&&current===s){
     terminalCleanup=result.reason==='cleanup-failed';
     status.textContent=terminalCleanup?'Не удалось безопасно освободить 3D. Повторять освобождение нельзя. Перезагрузите игру.':'Завершение 3D ещё не подтверждено. Можно повторить ожидание или перезагрузить игру.';
-    recovery.hidden=writeBlocked;reload.hidden=false;close.disabled=terminalCleanup;close.textContent=terminalCleanup?'Выход заблокирован':'Повторить выход';
+    recovery.hidden=writeBlocked||(app.graphicsDevice.isWebGPU&&graphicsLost(app.graphicsDevice));reload.hidden=false;close.disabled=terminalCleanup;close.textContent=terminalCleanup?'Выход заблокирован':'Повторить выход';
    }
   }
   dlg.append(style,head,stage,foot);refresh();
-  const onLost=()=>void shutdown('context-lost'),onPageHide=e=>void shutdown(e.persisted?'pagehide-persisted':'pagehide');
+  const onLost=()=>{if(app.graphicsDevice.isWebGPU){writeBlocked=true;recovery.hidden=true;reload.hidden=false;}void shutdown('context-lost');},onPageHide=e=>void shutdown(e.persisted?'pagehide-persisted':'pagehide');
   dlg.addEventListener('cancel',e=>{e.preventDefault();if(!terminalCleanup&&(!creation||committed||closing||doc.defaultView.confirm('Отменить создание персонажа?')))void shutdown('escape')});
   try{
    lease=openStudioLease(app,{
     acquire(sc){
      sc.rollback('world-presentation',()=>{
-      app.scene.ambientLight=ambient;worldCamera.camera.enabled=oldCamera;app.autoRender=auto;app.renderNextFrame=true;
+      const stopped=app.graphicsDevice.isWebGPU&&graphicsLost(app.graphicsDevice);
+      app.scene.ambientLight=ambient;worldCamera.camera.enabled=stopped?false:oldCamera;app.autoRender=stopped?false:auto;app.renderNextFrame=!stopped;
       const after=snapshot();
       last={cycle,before,after,exactRoots:parents.length===app.root.children.length&&parents.every((n,i)=>n===app.root.children[i]),exactLayers:layerIds.length===app.scene.layers.layerList.length&&layerIds.every((n,i)=>n===app.scene.layers.layerList[i]),sameCanvas:canvas.parentNode===parent&&canvas.getAttribute('style')===inline,sameDevice:app.graphicsDevice.canvas===canvas,previewRows:runtime.stats().filter(r=>String(r.id).startsWith('__studio:')).length};
       delete reg.dataset.studioCovered;delete shell.dataset.studioPresenting;setSuspended(false);dlg.close();dlg.remove();current=null;if(creation){try{creation.closed(recovered)}catch(e){console.error('STUDIO_REGISTRY_RETURN',e)}}else doc.getElementById('cas-studio-qa-open')?.focus({preventScroll:true});
      });
      setSuspended(true);app.autoRender=false;app.renderNextFrame=false;worldCamera.camera.enabled=false;
      shell.dataset.studioPresenting='true';reg.dataset.studioCovered='true';doc.body.append(dlg);dlg.showModal();
-     sc.rollback('host-listeners',()=>{canvas.removeEventListener('webglcontextlost',onLost);doc.defaultView.removeEventListener('pagehide',onPageHide)});
-     canvas.addEventListener('webglcontextlost',onLost);doc.defaultView.addEventListener('pagehide',onPageHide);
+     let stopGraphicsContext=()=>{};
+     sc.rollback('host-listeners',()=>{stopGraphicsContext();doc.defaultView.removeEventListener('pagehide',onPageHide)});
+     stopGraphicsContext=watchGraphicsContext({device:app.graphicsDevice,canvas,onLost});
+     doc.defaultView.addEventListener('pagehide',onPageHide);
      const anims=new Map();
      sc.rollback('world-animation',()=>{for(const [a,record] of anims)if(record.kind==='anim')a.playing=record.value;else a.enabled=record.value});
      s.pauseAnimations=()=>{for(const kind of ['anim','animation'])for(const a of app.root.findComponents(kind)){if(anims.has(a))continue;anims.set(a,{kind,value:kind==='anim'?a.playing:a.enabled});if(kind==='anim')a.playing=false;else a.enabled=false}};
      s.pauseAnimations();
     },
     async prepare(sc){
-     await runtime.whenIdle();sc.assertLive();s.pauseAnimations();
+     await runtime.whenIdle();sc.assertLive();
+     if(graphicsLost(app.graphicsDevice))throw Error('Studio graphics device lost');
+     s.pauseAnimations();
      app.scene.ambientLight=new pc.Color(.40,.41,.39);
      preview=createStudioPreview({pc,app,runtime,scope:sc,stage,initial:resume?.appearance.recipe??initialRecipe(sex),resume:resume?.appearance??null,namespace:'native-'+cycle,enableMorph:!!creation,onState:showState,onFault:()=>void shutdown('frame-fault')});s.preview=preview;
      await preview.initial();sc.assertLive();refresh();
@@ -123,5 +143,5 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
    s.lease=lease;void lease.ready.then(r=>{if(!r.ok&&current===s)void shutdown(r.reason);else refresh()});return true;
   }catch(e){current=null;dlg.remove();throw e}
  }
- return Object.freeze({open,active:()=>!!current,state:()=>({active:!!current,runtimeReady:!!readRuntime(),lease:current?.lease?.state()??null,preview:current?.preview?.receipt()??null,last,world:readWorld(),device:{sameCanvas:app.graphicsDevice.canvas===canvas,contextLost:app.graphicsDevice.gl?.isContextLost?.()??null},live:snapshot()}),joints:()=>current?.preview?.joints()??{},trace:()=>current?.preview?.trace()??null});
+ return Object.freeze({open,portrait:()=>current?.portrait?.()??Promise.resolve(null),active:()=>!!current,state:()=>({active:!!current,runtimeReady:!!readRuntime(),lease:current?.lease?.state()??null,preview:current?.preview?.receipt()??null,last,world:readWorld(),device:{sameCanvas:app.graphicsDevice.canvas===canvas,contextLost:graphicsLost(app.graphicsDevice)},live:snapshot()}),joints:()=>current?.preview?.joints()??{},trace:()=>current?.preview?.trace()??null});
 }

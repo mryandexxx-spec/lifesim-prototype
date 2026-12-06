@@ -22,7 +22,7 @@ async def main():
      initial=await row();assert not initial['contactError'],initial['contactError']
      await page.evaluate("""(id)=>{const trace={errors:[],entered:false,held:false,exited:false,clips:[],walk:false,heldMotion:false,firstHoldPose:null};window.__seatPhaseTrace=trace;function sample(){const r=__A5World.stats().find(x=>x.id===id);if(r?.contactError&&!trace.errors.includes(r.contactError))trace.errors.push(r.contactError);const w=r?.contact?.weight;const travel=__A5World.locomotionTrace(id);if(r?.mode==='Toyxyz_Walk_forwards'&&r.visible&&!r.fallback&&travel?.input?.travel?.distance>1e-6)trace.walk=true;if(Number.isFinite(w)){const clip=r.contact.clip;if(!trace.clips.includes(clip))trace.clips.push(clip);if(w<1&&!trace.held)trace.entered=true;if(w===1){trace.held=true;if(clip?.startsWith('Mixamo_G2_Sitting_')){if(!trace.firstHoldPose)trace.firstHoldPose=r.pose;else if(r.pose?.some((v,i)=>Math.abs(v-trace.firstHoldPose[i])>.001))trace.heldMotion=true;}}if(w<1&&trace.held)trace.exited=true;}requestAnimationFrame(sample);}requestAnimationFrame(sample);}""",f['id'])
      await page.locator('#pick-'+f['id']).tap();await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
+     await page.wait_for_function("(f)=>{const a=__A5World.snapshot().people[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=65000)
      # Wait for the authoritative paused render input, not just the UI flag.
      before_pause=await page.evaluate('(id)=>__A5World.careFrame(id).input.sequence',f['id'])
      await page.locator('#pause-btn').tap()
@@ -37,9 +37,24 @@ async def main():
      assert math.dist(c['contact'],c['target'])<.035,c
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
      assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
-     before,saved=await page.evaluate("(key)=>[JSON.stringify(__A5World.snapshot()),localStorage.getItem(key)]",seed['key'])
-     # Compare both in one browser turn; report differing field names, not save contents.
-     live_root,saved_root=json.loads(before),json.loads(saved)
+     # Inspect the canonical City envelope, not its frozen V1 lineage.
+     # Capture the live snapshot and both storage strings in the same browser turn.
+     durable=await page.evaluate("""async key=>{
+       const [state,owners]=await Promise.all([import('/src/city/persisted-state.js'),import('/src/city/live-owner-read.js')]);
+       const topology=owners.createLegacyLocalOwnerTopology();
+       if(!topology.ok)throw Error('City topology: '+topology.reason);
+       const pair={source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')};
+       if(typeof pair.source!=='string'||typeof pair.bound!=='string')throw Error('Expected migrated City storage pair');
+       const live=JSON.stringify(__A5World.snapshot()),decoded=state.parseCityEnvelope(pair.bound,topology.catalog,topology.mapping);
+       if(!decoded.ok)throw Error('City read: '+decoded.reason);
+       const fence=state.readCitySourceFence(decoded.envelope);
+       if(!fence.ok||fence.source!==pair.source)throw Error('City source fence mismatch');
+       return {live,root:JSON.parse(JSON.stringify(decoded.root)),pair};
+     }""",seed['key'])
+     before,saved=durable['live'],durable['pair']
+     # Report differing field names, not save contents.
+     live_root,saved_root=json.loads(before),durable['root']
+     assert live_root['kind']==saved_root['kind']=='independent-solo-household-candidate'
      differing=sorted(k for k in live_root.keys()|saved_root.keys() if live_root.get(k)!=saved_root.get(k))
      assert not differing, ('paused live state must already be persisted',f['key'],differing)
      await page.wait_for_timeout(350)
@@ -52,9 +67,9 @@ async def main():
      assert delta<.0001,'paused seated motion must not drift'
      assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
-     assert await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])==saved
+     assert await page.evaluate("(key)=>({source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')})",seed['key'])==saved
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=100000)
+     await page.wait_for_function("(id)=>{const a=__A5World.snapshot().people[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=100000)
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
      trace=await page.evaluate('()=>{const {firstHoldPose,...e}=window.__seatPhaseTrace;return e}');print('G2 phase trace',f['key'],json.dumps(trace),flush=True)
      assert not trace['errors'],trace
@@ -67,3 +82,4 @@ async def main():
    finally:await browser.close()
  finally:server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=420))
+

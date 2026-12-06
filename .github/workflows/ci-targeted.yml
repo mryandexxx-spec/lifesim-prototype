@@ -181,8 +181,10 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-    # Includes one real ten-minute studio soak in each existing browser lane.
-    timeout-minutes: 30
+    # Includes the real ten-minute soak plus create, cold and ordinary-entry gates.
+    # Chromium reached the last recovery check at the former 30-minute job cap;
+    # retain every scenario deadline and allow that slower software lane to finish.
+    timeout-minutes: ${{ matrix.engine == 'chromium' && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1840,6 +1842,7 @@ jobs:
       lean_iteration: ${{ steps.phase.outputs.mode }}
       domain_phase: ${{ steps.phase.outputs.domain_phase }}
       gfx09_publish: ${{ steps.gfx09_plan.outputs.required }}
+      gfx09_main: ${{ steps.gfx09_main_plan.outputs.required }}
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       lp02_picker: ${{ steps.lp02_plan.outputs.required }}
       cas_create_qa: ${{ steps.cas_create_plan.outputs.required }}
@@ -2167,6 +2170,11 @@ jobs:
             fi
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: Resolve affected ordinary-entry graphics qualification
+        id: gfx09_main_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-gfx09-main.mjs "$CI_BASE_SHA"
       - name: Resolve affected published WebGPU laboratory qualification
         id: gfx09_plan
         env:
@@ -2178,7 +2186,7 @@ jobs:
             if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
               required=true
             elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- \
-              experiments/gfx-09 'scripts/gfx-09-*' 'tests/gfx-09-*' \
+              experiments/gfx-09 'scripts/gfx-09-*' 'tests/gfx-09-*' ':(exclude)tests/gfx-09-main-*' \
               src/game.js src/cas-create-ui.js src/cas-portrait-capture.mjs \
               src/cas-studio-host.mjs src/cas-studio-preview.mjs src/model-cache.js \
               src/independent-migration-stage.js src/qsk-09-save-safety.js src/qsk-09-backup.js \
@@ -2865,9 +2873,9 @@ jobs:
           if-no-files-found: warn
 
   gfx-09-publish:
-    # Qualify the isolated owner entry on this exact assembled candidate.
+    # One exact Pages assembly; independent affected main and laboratory gates.
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.gfx09_publish == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.gfx09_publish == 'true' || needs.targeted.outputs.gfx09_main == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -2877,7 +2885,7 @@ jobs:
         shell: bash
     permissions:
       contents: read
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       GFX09_BOUND_SHA: ${{ github.sha }}
@@ -2920,13 +2928,16 @@ jobs:
           echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
           echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
           chmod -R a-w .world02-c-corpus
-      - name: Exact current-tree laboratory contracts and actual Pages assembly
+      - name: Exact current-tree graphics contracts and actual Pages assembly
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GFX09_BOUND_SHA"
           node scripts/ci-guard.mjs
-          node --test tests/gfx-09-runtime.test.mjs tests/gfx-09-storage.test.js tests/gfx-09-publish.test.mjs
+          node --test tests/gfx-09-runtime.test.mjs tests/gfx-09-storage.test.js tests/gfx-09-publish.test.mjs tests/graphics-runtime.test.js tests/graphics-settings.test.js tests/gfx-09-main-integration.test.js tests/ci-gfx09-main.test.js
           python3 scripts/cas-studio-pages-candidate.py
+          node --check site/src/graphics-runtime.mjs
+          node --check site/src/graphics-settings.mjs
+          node --check site/src/game.js
           node --check site/gfx09/src/game.js
           node --check site/gfx09/src/cas-portrait-capture.mjs
           node --check site/gfx09/src/cas-studio-host.mjs
@@ -2934,7 +2945,7 @@ jobs:
           node --check site/gfx09/bootstrap.mjs
           node --check site/gfx09/adapter.mjs
           node --check site/gfx09/sw.js
-      - name: Prepare the exact laboratory server for independent browser gates
+      - name: Prepare the exact Pages server for independent browser gates
         id: gfx09_server
         run: |
           set -euo pipefail
@@ -2946,11 +2957,16 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/site" .gfx09-server/lifesim-prototype
           python3 -m http.server 8765 --directory .gfx09-server --bind 127.0.0.1 >artifacts/gfx-09-publish/http.log 2>&1 &
           curl --fail --silent --show-error --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8765/lifesim-prototype/gfx09/build.mjs >/dev/null
+      - name: Ordinary settings, owner checkpoint, CAS and real native GPU loss
+        if: ${{ always() && !cancelled() && steps.gfx09_server.outcome == 'success' && needs.targeted.outputs.gfx09_main == 'true' }}
+        run: |
+          xvfb-run -a -e artifacts/gfx-09-publish/main-xvfb.log -s "-screen 0 1280x1024x24" node tests/gfx-09-main-browser.mjs
       - name: Actual scoped WebGPU scenes, WebGL control and WebKit fallback
+        if: ${{ always() && !cancelled() && steps.gfx09_server.outcome == 'success' && needs.targeted.outputs.gfx09_publish == 'true' }}
         run: |
           xvfb-run -a -e artifacts/gfx-09-publish/xvfb.log -s "-screen 0 1280x1024x24" node tests/gfx-09-publish-browser.mjs
       - name: Same-browser owner storage, cache and worker isolation
-        if: ${{ always() && !cancelled() && steps.gfx09_server.outcome == 'success' }}
+        if: ${{ always() && !cancelled() && steps.gfx09_server.outcome == 'success' && needs.targeted.outputs.gfx09_publish == 'true' }}
         run: node tests/gfx-09-isolation-browser.mjs webkit
       - uses: actions/upload-artifact@v4
         if: always()
@@ -2959,5 +2975,7 @@ jobs:
           path: |
             artifacts/gfx-09-publish/
             artifacts/gfx-09-isolation/
+            artifacts/gfx-09-main/
           retention-days: 90
           if-no-files-found: warn
+

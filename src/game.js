@@ -12,6 +12,8 @@ import {PARCEL_SECTIONS,areaBuildTool,parcelCamera,balanceQuote,outdoorSectionFo
 import {createParcelJournal} from './parcel-journal.js';
 import {gardenMotionFrame} from './outdoor-character-motion.js';
 import * as pc from 'playcanvas';
+import {prepareGraphicsApplication,watchGraphicsContext} from './graphics-runtime.mjs';
+import {readGraphicsPreference,recoverGraphicsMode,restartGraphicsPage,mountGraphicsSettings} from './graphics-settings.mjs';
 import {dialogueNeedsDecision,applyDialogueDecision} from './dialogue-decision.js';
 import {pickWorldRayTarget} from './world-interactions.js';
 import {planPreview,planTaskIcon} from './plan-preview.js';
@@ -594,6 +596,8 @@ const toast=createToastUI({
 // Never serialize a not-yet-rendered fallback household during a failed 3D boot.
 // The last valid on-device save stays byte-for-byte untouched until startup succeeds.
 let bootReadyToSave=false;
+// Native WebGPU loss permanently retires this document; recovery reads storage.
+let graphicsRestartRequired=false;
 let casStartupPending=false;
 // After confirmed backup import, pagehide/visibility/timer must NEVER write the old live family.
 let restoreReloadPending=false;
@@ -643,7 +647,7 @@ if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  nativeDirectory:()=>{const d=createPopulationDirectory(game);return {people:d.ids.length,kinship:d.kinship.length,references:d.referenceOnlyIds.length};},
  rootBytes:()=>JSON.stringify(game)
 });
-const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused;
+const canWriteGameSave=()=>bootReadyToSave&&!graphicsRestartRequired&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused;
 // COMMAND uses the same native root, lease and explicit local mapping. The
 // inspected queue owner is independent of the currently controlled actor.
 const queueGate=createQueueEditGate(()=>{
@@ -3800,12 +3804,28 @@ window.addEventListener('pagehide',event=>{
 window.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
 
-// Graphics setup. WebGL2 is preferred for predictability on mobile Safari.
-function boot() {
+// Graphics setup. WebGL2 remains the default; WebGPU is an explicit setting.
+async function boot() {
   let studioSuspended=false,studioHost=null;
   const studioQA=mobDiagnostic&&new URLSearchParams(location.search).get('cas-studio')==='qa';
   const studioEnabled=studioQA||(!mobDiagnostic&&casCreationEnabled(location.search)&&new URLSearchParams(location.search).get('cas-studio')!=='legacy');
-  const app = new pc.Application(canvas, { graphicsDeviceOptions: { alpha: false, antialias: true, preserveDrawingBuffer: false } });
+  const graphicsRequested=readGraphicsPreference(saveStorage,location.search);
+  // Device negotiation can remain pending. A safe escape must exist before
+  // awaiting it; do not abandon or destroy an allocation still in flight.
+  let graphicsStartupEscape=null;
+  if(graphicsRequested==='webgpu'){
+    graphicsStartupEscape=document.createElement('button');graphicsStartupEscape.type='button';
+    graphicsStartupEscape.id='graphics-startup-webgl2';graphicsStartupEscape.className='startup-retry';
+    graphicsStartupEscape.textContent='Запустить в WebGL2';
+    graphicsStartupEscape.addEventListener('click',()=>recoverGraphicsMode({storage:saveStorage,href:location.href,
+      beforeNavigate:()=>{loadingAborted=true;pendingCityMigration=null;retireOwnerReadForReload();independentStorageSession?.retire?.();retireSaveLease();},
+      navigate:href=>restartGraphicsPage(location,href)}));
+    $('loading').append(graphicsStartupEscape);
+  }
+  const graphicsBinding=await prepareGraphicsApplication({pc,canvas,requested:graphicsRequested});
+  graphicsStartupEscape?.remove();
+  if(!saveWriteLease||loadingAborted||restoreReloadPending){graphicsBinding.disposeUnclaimed();return;}
+  const app = new graphicsBinding.Application(canvas, { graphicsDeviceOptions: { alpha: false, antialias: true, preserveDrawingBuffer: false } });
   app.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   loadingProgress.finish('engine');
   // LOT-E1: read-only PlayCanvas 2.24 AppStats probe for automated profiling.
@@ -3829,7 +3849,7 @@ function boot() {
   app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
   app.scene.ambientLight = new pc.Color(0.69, 0.70, 0.70);
-  window.addEventListener('resize', () => app.resizeCanvas());
+  window.addEventListener('resize', () => {if(!graphicsRestartRequired)app.resizeCanvas();});
 
   // Q0: game simulation can pause intentionally while PlayCanvas must keep
   // rendering. Observe engine update and real postrender independently, even
@@ -3853,6 +3873,7 @@ function boot() {
     furniture:game.world.furniture?.instances?.length||0
   });
   const refreshViewportPanel=()=>{
+    if(graphicsRestartRequired){viewportPanel.hidden=true;return;}
     if(studioSuspended)return;
     const snapshot=viewportSnapshot(),status=snapshot.status;
     const bad=['webgl-lost','update-stall','render-stall'].includes(status);
@@ -3901,15 +3922,53 @@ function boot() {
     }
     retireOwnerReadForReload();window.location.reload();
   });
-  canvas.addEventListener('webglcontextlost',event=>{
-    event.preventDefault(); // Permit WebGL's context-restoration mechanism.
-    viewportHealth.loseContext(performance.now());refreshViewportPanel();
-  },false);
-  canvas.addEventListener('webglcontextrestored',()=>{
-    viewportHealth.restoreContext(performance.now());refreshViewportPanel();
-  },false);
+  const retireGraphicsDocument=()=>{
+    retireOwnerReadForReload();independentStorageSession?.retire?.();retireSaveLease();
+  };
+  const canChangeGraphics=()=>{
+    if(graphicsRestartRequired)return 'Графический экран остановлен. Нужен перезапуск.';
+    if(!bootReadyToSave||casStartupPending)return 'Дождитесь загрузки игры.';
+    if(!canWriteGameSave()||v1WriteUncertain||boundWriteUncertain||independentStorageSession?.locked||independentStorageSession?.uncertain)
+      return 'Смена режима недоступна: игра должна подтвердить сохранение в этой вкладке.';
+    if(casCreation?.isOpen()||studioHost?.active()||buildMode||furnishMode||outdoorMode||document.querySelector('.app-shell').dataset.parcel)
+      return 'Завершите редактирование персонажа, дома или участка.';
+    if(portablePreviewPaused||backupDialog.open||independentStorageSession?.backupPreviewPending)
+      return 'Сначала закройте восстановление из резервной копии.';
+    if(careerApplicationWriting||queueEditWriting||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen())
+      return 'Сначала завершите текущее действие или ответьте в открытом диалоге.';
+    return '';
+  };
+  const graphicsSettings=mountGraphicsSettings({
+    document,window,storage:saveStorage,readReceipt:graphicsBinding.receipt,
+    canChange:canChangeGraphics,save:()=>save(true),beforeNavigate:retireGraphicsDocument,
+    onOpen:()=>setViewOpen(false)
+  });
+  // This fence precedes every await, CAS callback and lifecycle autosave.
+  // Keep the native writer grant until the user deliberately restarts.
+  const fenceGraphicsLoss=()=>{
+    if(graphicsRestartRequired)return;
+    graphicsRestartRequired=true;loadingAborted=true;bootReadyToSave=false;pendingCityMigration=null;
+    retireOwnerReadForReload();independentStorageSession?.retire?.();
+    app.autoRender=false;app.renderNextFrame=false;
+    viewportPanel.hidden=true;sleepPerf.discontinuity();sleepPerfFrame=null;
+    graphicsSettings.showRecovery();
+  };
+  const stopGraphicsContext=watchGraphicsContext({
+    device:app.graphicsDevice,canvas,
+    onLost:()=>{
+      viewportHealth.loseContext(performance.now());
+      if(app.graphicsDevice.isWebGPU)fenceGraphicsLoss();
+      refreshViewportPanel();
+    },
+    onRestored:()=>{if(!graphicsRestartRequired){viewportHealth.restoreContext(performance.now());refreshViewportPanel();}}
+  });
+  app.once('destroy',stopGraphicsContext);
+  app.on('framerender',()=>{
+    if(graphicsRestartRequired){app.autoRender=false;app.renderNextFrame=false;}
+  });
+  if(graphicsRestartRequired)return;
   app.on('postrender',()=>{
-    if(studioSuspended)return;
+    if(studioSuspended||graphicsRestartRequired)return;
     const now=performance.now();viewportHealth.markRender(now);
     const f=sleepPerfFrame;sleepPerfFrame=null;
     if(f&&Number.isFinite(f.end)&&!document.hidden){
@@ -6745,9 +6804,9 @@ function boot() {
     studioHost=createNativeStudioHost({pc,app,canvas,worldCamera:camera,document,
       mayOpen:()=>Boolean(casCreation?.isOpen())&&canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&!restoreReloadPending,
       readRuntime:()=>a5World,
-      setSuspended:value=>{studioSuspended=value;cameraGesture.clear();residentDoubleTap.clear();if(value){musicAudio.update(null);sleepPerf.discontinuity();sleepPerfFrame=null;}else viewportHealth.resume(performance.now());},
-      recover:()=>{if(!save(true))return false;retireOwnerReadForReload();location.reload();return true},
-      reloadWithoutWrite:()=>{retireOwnerReadForReload();location.reload();},
+      setSuspended:value=>{studioSuspended=value;cameraGesture.clear();residentDoubleTap.clear();if(value){musicAudio.update(null);sleepPerf.discontinuity();sleepPerfFrame=null;}else if(!graphicsRestartRequired)viewportHealth.resume(performance.now());},
+      recover:()=>{if(graphicsRestartRequired)return graphicsSettings.recoverWithoutWrite();if(!save(true))return false;retireGraphicsDocument();location.reload();return true},
+      reloadWithoutWrite:()=>{if(graphicsRestartRequired){graphicsSettings.recoverWithoutWrite();return;}retireGraphicsDocument();location.reload();},
       readWorld:()=>({root:JSON.stringify(game),minutes:game.minutes,paused:game.paused,selected:activeHudResident()})});
     if(studioQA){
       let worldFrames=0,worldUpdates=0;
@@ -6810,8 +6869,8 @@ function boot() {
       population:mobR4QA?()=>createPopulationDirectory(game):null,
       readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,
       portraitOwner:mobR4QA?id=>residentVisualOwner(game,id)??(game.characterLibrary?.profilesById?.[id]?.appearance?{kind:'cas',appearance:game.characterLibrary.profilesById[id].appearance}:null):null,
-      captureActivePortrait:mobR4QA?id=>{
-        if(studioSuspended)return null;
+      captureActivePortrait:mobR4QA?async id=>{
+        if(studioSuspended||graphicsRestartRequired)return null;
         if(!HOUSEHOLD_IDS.includes(id))return captureWorldPortrait(id,{explicit:true});
         if(!activeResidentActor(game,id)||residentAwayAtWork(game,id)||casCareFrames.get(id)?.private)return null;
         const legacy=id==='alex'||id==='mira',node=legacy?(id==='alex'?avatar:miraAvatar):casFigures.get(id);
@@ -6824,10 +6883,15 @@ function boot() {
         const front=node.getRotation().transformVector(new pc.Vec3(0,0,1));
         const yaw=legacy?Math.atan2(front.x,front.z)*180/Math.PI:a5World?.facingYaw(id);
         if(!Number.isFinite(yaw))return null;
+        if(app.graphicsDevice.isWebGPU){
+          const portrait=await captureCasPortraitCanvas({pc,app,subject:node,head:pos,yaw,document});
+          if(graphicsRestartRequired||!canWriteGameSave())return null;
+          return captureRegistryCanvas(document,portrait);
+        }
         const old={...view};
         try{setView({centerX:pos.x,centerY:pos.y-.12,centerZ:pos.z,yaw,pitch:6,distance:1.55});
           app.render();return captureRegistryCanvas(document,canvas);
-        }catch{return null;}finally{setView(old);try{app.render()}catch{}}
+        }catch{return null;}finally{setView(old);if(!graphicsRestartRequired)try{app.render()}catch{}}
       }:null,
       onResidence:mobR4QA?performIndependentResidence:null,
       onDeleteFormer:mobR4QA?id=>{
@@ -10723,7 +10787,7 @@ function boot() {
   const approachAngle=(a,b,rate,dt)=>a+((((b-a+540)%360)+360)%360-180)*(1-Math.exp(-rate*dt));
   let vegetationTimer=0;
   app.on('update',dt=>{
-    if(studioSuspended)return;
+    if(studioSuspended||graphicsRestartRequired)return;
     const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
     const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
     sleepPerfFrame=perf;
@@ -12583,6 +12647,7 @@ function boot() {
     return button;
   };
   const loadingWatchdog=setTimeout(()=>{
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return;
     if(loadingProgress.snapshot().completed<loadingProgress.snapshot().total){
       if(!loadingProgress.requiredReady()){
         loadingAborted=true;
@@ -12606,11 +12671,13 @@ function boot() {
   },18000);
   // CAS is a real startup stage, not an optional legacy placeholder.
   async function awaitCasStartup(){
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return false;
     if(!casStartupIds.length)return true;
     const started=performance.now(),list=$('loading-stages'),row=document.createElement('li');row.dataset.stage='cas-residents';row.dataset.status='pending';list.append(row);
     $('loading-count').textContent=loadingProgress.snapshot().total+' / '+(loadingProgress.snapshot().total+1);
     $('loading-bar').style.width=(loadingProgress.snapshot().total/(loadingProgress.snapshot().total+1)*100)+'%';
     for(;;){
+      if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return false;
       const stats=a5World?.stats()||[],ready=casStartupIds.filter(id=>stats.some(r=>r.id===id&&r.status==='ready'&&r.bones===104&&(!residentScenePose(game,id)||getActor(game,id)?.action||r.visible&&!r.fallback))).length;
       const current=[...casStartupAssets.values()].find(d=>!['done','cached','error'].includes(d.state));
       const detail=current?' · '+current.key.split('/').pop()+(current.total?' · '+(current.loaded/1048576).toFixed(2)+' / '+(current.total/1048576).toFixed(2)+' МБ':''):'';
@@ -12641,15 +12708,15 @@ function boot() {
   }
   void loadingProgress.wait().then(async()=>{
     clearTimeout(loadingWatchdog);
-    if(!saveWriteLease||loadingAborted||!loadingProgress.requiredReady())return;
+    if(graphicsRestartRequired||restoreReloadPending||!saveWriteLease||loadingAborted||!loadingProgress.requiredReady())return;
     const casReady=await awaitCasStartup();
     if(!casReady){pendingCityMigration=null;loadingAborted=true;return;}
-    if(!saveWriteLease)return;
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return;
     if(casReady&&r91Candidate&&casStartupIds.length){
       $('loading-status').textContent='Подготавливаем портреты жителей…';
       let timer;try{await Promise.race([activePortraits.pump(casStartupIds),new Promise(resolve=>{timer=setTimeout(resolve,5000)})]);}catch(e){console.warn('CAS_PORTRAIT_STARTUP',String(e))}finally{clearTimeout(timer);}
     }
-    if(!saveWriteLease)return;
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return;
     casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
     if(casReady&&new URLSearchParams(location.search).has('cas-recovery')){const url=new URL(location.href);url.searchParams.delete('cas-recovery');history.replaceState(null,'',url.href);}
     // C cutover is prepared from the original durable capture. Required 3D
@@ -12715,7 +12782,7 @@ void (async()=>{
   ]);
   if(!saveWriteLease)return;
   loadingProgress.finish('cache',cacheReady);
-  boot();
+  await boot();
 })().catch(error=>{
   loadingAborted=true;pendingCityMigration=null;
   console.error('Блин’С startup failed',error);
@@ -12737,6 +12804,13 @@ void (async()=>{
   recover.textContent='Восстановить сохранение';
   recover.addEventListener('click',()=>saveRecoveryUI.open({reason:!saveWriteLease?'save-lease-unavailable':'required-startup-failed',message:'Мир не загрузился. Запись остановлена; можно скачать доступные данные или восстановить сохранение.'}));
   el.append(heading,hint,details,retry,recover);
+  if(readGraphicsPreference(saveStorage,location.search)==='webgpu'){
+    const safe=document.createElement('button');safe.type='button';safe.id='startup-webgl2';safe.className='startup-retry';safe.textContent='Запустить в WebGL2';
+    safe.addEventListener('click',()=>recoverGraphicsMode({storage:saveStorage,href:location.href,
+      beforeNavigate:()=>{retireOwnerReadForReload();independentStorageSession?.retire?.();retireSaveLease();},navigate:href=>restartGraphicsPage(location,href)}));
+    el.append(safe);
+  }
 });
 
 } // end of successfully selected native/city authority initialization
+

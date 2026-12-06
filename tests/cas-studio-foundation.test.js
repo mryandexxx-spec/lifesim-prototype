@@ -147,23 +147,25 @@ test('Live native studio entry is available normally; diagnostics stay explicit 
  assert.match(source,/const studioEnabled=studioQA\|\|\(!mobDiagnostic&&casCreationEnabled\(location.search\)&&new URLSearchParams\(location.search\).get\('cas-studio'\)!=='legacy'\)/);
  assert.match(source,/if\(studioQA\)\{[\s\S]*?window\.__CASStudioQA=Object.freeze/);
  assert.match(source,/readRuntime:\(\)=>a5World/);
- assert.match(source,/app\.on\('update',dt=>\{\s*if\(studioSuspended\)return;\s*const trace=bootReadyToSave/);
+ assert.match(source,/app\.on\('update',dt=>\{\s*if\(studioSuspended\|\|graphicsRestartRequired\)return;\s*const trace=bootReadyToSave/);
  assert.match(source,/app\.on\('prerender',\(\)=>\{\s*if\(studioSuspended\)return;/);
- assert.match(source,/app\.on\('postrender',\(\)=>\{\s*if\(studioSuspended\)return;\s*const now=performance\.now\(\);viewportHealth\.markRender/);
+ assert.match(source,/app\.on\('postrender',\(\)=>\{\s*if\(studioSuspended\|\|graphicsRestartRequired\)return;\s*const now=performance\.now\(\);viewportHealth\.markRender/);
  assert.match(source,/async function captureWorldPortrait\(id,\{explicit=false\}=\{\}\)\{\s*if\(studioSuspended\)return null;/);
  assert.match(source,/canvas\.addEventListener\('pointerdown',event=>\{\s*if\(studioSuspended\)return;/);
  assert.match(source,/const endPointer=event=>\{\s*if\(studioSuspended\)return;/);
- assert.match(source,/recover:\(\)=>\{if\(!save\(true\)\)return false;retireOwnerReadForReload\(\);location\.reload\(\);return true\}/);
- assert.match(source,/reloadWithoutWrite:\(\)=>\{retireOwnerReadForReload\(\);location\.reload\(\);\}/);
+ assert.match(source,/const retireGraphicsDocument=\(\)=>\{\s*retireOwnerReadForReload\(\);independentStorageSession\?\.retire\?\.\(\);retireSaveLease\(\);\s*\};/);
+ assert.match(source,/recover:\(\)=>\{if\(graphicsRestartRequired\)return graphicsSettings\.recoverWithoutWrite\(\);if\(!save\(true\)\)return false;retireGraphicsDocument\(\);location\.reload\(\);return true\}/);
+ assert.match(source,/reloadWithoutWrite:\(\)=>\{if\(graphicsRestartRequired\)\{graphicsSettings\.recoverWithoutWrite\(\);return;\}retireGraphicsDocument\(\);location\.reload\(\);\}/);
 });
 test('F2 actual host borrows app/runtime and registers real teardown before world restoration',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const host=read('src/cas-studio-host.mjs'),preview=read('src/cas-studio-preview.mjs');
  assert.doesNotMatch(host+preview,/new pc\.Application|createWorldRuntime\(|createElement\(['"]iframe['"]\)|\.appendChild\(canvas\)|\.append\(canvas\)|app\.destroy\(/);
  assert.match(host,/lease=openStudioLease\(app,/);
- assert.match(host,/await runtime\.whenIdle\(\);sc\.assertLive\(\);s\.pauseAnimations\(\)/);
+ assert.match(host,/await runtime\.whenIdle\(\);sc\.assertLive\(\);\s*if\(graphicsLost\(app\.graphicsDevice\)\)throw Error\('Studio graphics device lost'\);\s*s\.pauseAnimations\(\)/);
  assert.match(host,/worldCamera\.camera\.enabled=false/);
- assert.match(host,/worldCamera\.camera\.enabled=oldCamera/);
+ assert.match(host,/const stopped=app\.graphicsDevice\.isWebGPU&&graphicsLost\(app\.graphicsDevice\);/);
+ assert.match(host,/worldCamera\.camera\.enabled=stopped\?false:oldCamera;app\.autoRender=stopped\?false:auto;app\.renderNextFrame=!stopped;/);
  assert.match(preview,/createStudioNativeScope\(runtime,\{namespace,drain:\(\)=>runtime\.whenIdle\(\)\}\)/);
  assert.match(preview,/scope\.own\('studio-layer'[\s\S]*?scope\.own\('room-materials'[\s\S]*?scope\.own\('studio-root'[\s\S]*?scope\.own\('native-rows'[\s\S]*?scope\.own\('studio-callbacks'/);
  assert.match(preview,/camera\.addComponent\('camera',\{layers:\[layer\.id\]/);
@@ -242,3 +244,4 @@ test('studio bank is lazy and gated at actual native row creation, not the world
  assert.ok(s.includes('a.studioReactions?.includes(row.motion?.studioReaction)'));
  assert.doesNotMatch(read('src/a5-world-motion-policy.mjs'),/studioReaction|Mixamo_Waving|Mixamo_Idle_2/);
 });
+

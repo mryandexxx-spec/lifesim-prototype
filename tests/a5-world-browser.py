@@ -14,10 +14,16 @@ async def main():
  async with async_playwright() as pw:
   browser=await (pw.webkit.launch() if engine=='webkit' else pw.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']))
   try:
-   async def fresh(root,small=False,record=False):
+   async def fresh(root,small=False,record=False,pair=None):
     print('CAS_BOOT_START',scope,'small',small,flush=True)
     ctx=await browser.new_context(viewport={'width':320 if small else 390,'height':568 if small else 844},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block',**({'record_video_dir':str(out/'recovery-video'),'record_video_size':{'width':390,'height':844}} if record else {}))
-    await ctx.add_init_script(script="const s="+json.dumps({'root':root,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
+    if pair is None:
+     assert root.get('version')==1,'fresh V1 fixtures must not contain a runtime snapshot'
+     script="const s="+json.dumps({'root':root,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');"
+    else:
+     assert set(pair)=={'source','bound'} and all(isinstance(v,str) for v in pair.values()),'exact City storage pair required'
+     script="const s="+json.dumps({'pair':pair,'key':seed['key'],'tour':seed['tour']})+";if(localStorage.getItem(s.key)===null&&localStorage.getItem(s.key+'.population-v1')===null){localStorage.setItem(s.key,s.pair.source);localStorage.setItem(s.key+'.population-v1',s.pair.bound);}localStorage.setItem(s.tour,'done');"
+    await ctx.add_init_script(script=script)
     page=await ctx.new_page();boot_errors=[];boot_warnings=[]
     def record_error(e):
      errors.append(str(e));boot_errors.append(str(e));print('CAS_PAGE_ERROR',str(e),flush=True)
@@ -39,6 +45,132 @@ async def main():
     return ctx,page
    async def editor(page):
     await page.locator('#view-toggle').tap();await page.locator('#menu-cas-create-btn').tap();await page.locator('#cas-create-dialog[open]').wait_for()
+   async def qualify_motion_snapshot(page,id):
+    # A queued V1 ingress can remain on the supported V1 path when its native
+    # migration refuses normalization. Select by the durable discriminator;
+    # a present malformed City envelope never falls back to the V1 reader.
+    observed=await page.evaluate("""async ({key,id})=>{
+      const [state,owners,safety,household,registry]=await Promise.all([
+        import('/src/city/persisted-state.js'),import('/src/city/live-owner-read.js'),
+        import('/src/qsk-09-save-safety.js'),import('/src/household.js'),import('/src/resident-registry.js')]);
+      const pair={source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')};
+      if(typeof pair.source!=='string')throw Error('Missing motion source');
+      let durable,format;
+      if(pair.bound===null){
+        const source=JSON.parse(pair.source),checked=safety.inspectV1Save(source);
+        if(!checked.ok||Object.hasOwn(source,'kind')||Object.hasOwn(source,'people'))throw Error('Invalid V1 motion source');
+        durable=household.loadHousehold(source);format='v1';
+      }else{
+        if(JSON.parse(pair.bound).kind!=='lifesim-city-save')throw Error('Unexpected motion bound discriminator');
+        const topology=owners.createLegacyLocalOwnerTopology();
+        if(!topology.ok)throw Error('Motion topology: '+topology.reason);
+        const decoded=state.parseCityEnvelope(pair.bound,topology.catalog,topology.mapping);
+        if(!decoded.ok)throw Error('Motion City read: '+decoded.reason);
+        const fence=state.readCitySourceFence(decoded.envelope);
+        if(!fence.ok||fence.source!==pair.source)throw Error('Motion City source fork');
+        durable=decoded.root;format='city';
+      }
+      const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+      const same=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
+      const ids=registry.admittedResidentIds(durable).sort(),expected={id,identity:registry.residentStorageIdentity(durable,id),visual:registry.residentVisualOwner(durable,id)};
+      if(!registry.savedResidentActor(durable,id)||expected.visual?.kind!=='cas')throw Error('Missing canonical motion owner');
+      function actor(snapshot){
+        let row,actualIds,visual;
+        if(format==='v1'){
+          if(snapshot.version!==1||Object.hasOwn(snapshot,'kind')||Object.hasOwn(snapshot,'people')||snapshot.population?.schema!==1)throw Error('V1 motion runtime mismatch');
+          row=snapshot.population.residentsById[id];actualIds=['alex','mira',...Object.keys(snapshot.population.residentsById)].sort();visual=row&&{kind:'cas',appearance:row.appearance};
+        }else{
+          if(snapshot.kind!=='independent-solo-household-candidate'||Object.hasOwn(snapshot,'version')||Object.hasOwn(snapshot,'population'))throw Error('City motion runtime mismatch');
+          row=snapshot.people[id];actualIds=Object.keys(snapshot.people).sort();visual=row?.visual;
+        }
+        if(!row||row.id!==id||row.actor?.version!==1||!same(actualIds,ids)||!same({id:row.id,identity:row.identity,visual},expected))throw Error('Motion owner identity changed');
+        return row.actor;
+      }
+      const live=__A5World.snapshot();actor(live);
+      if(!same(live.actionQueues,durable.actionQueues))throw Error('Motion queue differs from canonical durable reader');
+      // This test-only accessor returns the actual clone's actor unchanged.
+      window.__A5MotionActor=()=>actor(__A5World.snapshot());
+      return {format,pair,ids,nextSeq:live.actionQueues.nextSeq};
+    }""",{'key':seed['key'],'id':id})
+    print('CAS_MOTION_STORAGE '+json.dumps({'format':observed['format'],'ids':observed['ids'],'nextSeq':observed['nextSeq'],'pairSha256':{k:hashlib.sha256(v.encode()).hexdigest() if v is not None else None for k,v in observed['pair'].items()}}),flush=True)
+   async def read_city(page):
+    # The live renderer snapshot is the independent native adapter. Durable
+    # authority is the City envelope plus its exact, immutable source fence.
+    value=await page.evaluate("""async key=>{
+      const [state,owners]=await Promise.all([import('/src/city/persisted-state.js'),import('/src/city/live-owner-read.js')]);
+      const topology=owners.createLegacyLocalOwnerTopology();
+      if(!topology.ok)throw Error('City topology: '+topology.reason);
+      const pair={source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')};
+      if(typeof pair.source!=='string'||typeof pair.bound!=='string')throw Error('Expected migrated City storage pair');
+      const live=__A5World.snapshot(),decoded=state.parseCityEnvelope(pair.bound,topology.catalog,topology.mapping);
+      if(!decoded.ok)throw Error('City read: '+decoded.reason);
+      const fence=state.readCitySourceFence(decoded.envelope);
+      if(!fence.ok||fence.source!==pair.source)throw Error('City source fence mismatch');
+      return {live,root:JSON.parse(JSON.stringify(decoded.root)),pair};
+    }""",seed['key'])
+    assert value['root']['kind']==value['live']['kind']=='independent-solo-household-candidate'
+    assert value['root']==value['live'],'paused live admissions must already be durably persisted'
+    return value
+   async def movement_pair(page,pair,movement):
+    # Retain the former isolated movement fixture: change only its queue.
+    # Decode/encode a detached copy; never edit the running game or its storage.
+    value=await page.evaluate("""async ({pair,movement,key})=>{
+      const [state,owners,navigation,residents]=await Promise.all([import('/src/city/persisted-state.js'),import('/src/city/live-owner-read.js'),import('/src/navigation.js'),import('/src/resident-activity-runtime.js')]);
+      const topology=owners.createLegacyLocalOwnerTopology();
+      if(!topology.ok)throw Error('City topology: '+topology.reason);
+      const decoded=state.parseCityEnvelope(pair.bound,topology.catalog,topology.mapping);
+      if(!decoded.ok)throw Error('Movement fixture read: '+decoded.reason);
+      const fence=state.readCitySourceFence(decoded.envelope);
+      if(!fence.ok||fence.source!==pair.source)throw Error('Movement fixture source fence');
+      const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+      const same=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
+      const clone=x=>JSON.parse(JSON.stringify(x));
+      const liveBefore=JSON.stringify(__A5World.snapshot());
+      const storageBefore=[localStorage.getItem(key),localStorage.getItem(key+'.population-v1')];
+      const expected=clone(decoded.root),id=movement.id;
+      if(!expected.people[id]||!Object.hasOwn(expected.actionQueues.byResident,id)||
+         !Array.isArray(movement.queue)||movement.queue.length!==1||movement.queue[0].type!=='move')
+        throw Error('Expected one addressed native move queue');
+      const actor=expected.people[id].actor,command=movement.queue[0],goal={x:command.x,z:command.z};
+      const path=navigation.findPath(actor.position,goal,decoded.root.world);
+      const diagnostic={id,selected:expected.selectedSim,paused:expected.paused,speed:expected.speed,minutes:expected.minutes,
+        sourceGoal:movement.goal,goal,actor,queues:expected.actionQueues,
+        socialAction:expected.socialAction,additionalSocial:expected.additionalSocial,phoneCall:expected.phoneCalls?.active??null,
+        owners:Object.fromEntries(Object.entries(expected.people).map(([who,row])=>[who,{position:row.actor.position,action:row.actor.action}])),
+        walkable:navigation.isWalkable(goal.x,goal.z,decoded.root.world),unoccupied:residents.residentCollisionFree(decoded.root,id,goal),path};
+      if(!expected.paused||expected.speed!==1||actor.action!==null||actor.activitySession||actor.autonomy.enabled||
+         expected.actionQueues.byResident[id].length||expected.actionQueues.blockedByResident[id].length||
+         !Number.isSafeInteger(command.seq)||command.seq>=expected.actionQueues.nextSeq||
+         !diagnostic.walkable||!diagnostic.unoccupied||!Array.isArray(path)||!path.length||
+         Math.hypot(actor.position.x-goal.x,actor.position.z-goal.z)<=.1)
+        throw Error('Movement fixture precondition: '+JSON.stringify(diagnostic));
+      expected.actionQueues.byResident[id]=clone(movement.queue);
+      decoded.root.actionQueues.byResident[id]=clone(movement.queue);
+      const envelope=decoded.envelope;
+      const encoded=state.encodeCityEnvelope({root:decoded.root,binding:decoded.binding,meta:envelope.meta,
+        recovery:envelope.recovery,sourceFence:envelope.sourceFence,intake:decoded.intake,previousState:envelope.state});
+      if(!encoded.ok)throw Error('Movement fixture encode: '+encoded.reason);
+      const checked=state.parseCityEnvelope(encoded.bytes,topology.catalog,topology.mapping);
+      if(!checked.ok)throw Error('Movement fixture inverse: '+checked.reason);
+      if(!same(checked.root,expected))throw Error('Movement fixture changed more than its queue');
+      for(const field of ['meta','binding','recovery','sourceFence'])
+        if(!same(checked.envelope[field],envelope[field]))throw Error('Movement fixture owner changed: '+field);
+      const nextFence=state.readCitySourceFence(checked.envelope);
+      if(!nextFence.ok||nextFence.source!==pair.source)throw Error('Movement fixture lineage changed');
+      if(JSON.stringify(__A5World.snapshot())!==liveBefore||
+         !same([localStorage.getItem(key),localStorage.getItem(key+'.population-v1')],storageBefore))
+        throw Error('Fixture preparation mutated the running game');
+      return {pair:{source:pair.source,bound:encoded.bytes},diagnostic};
+    }""",{'pair':pair,'movement':movement,'key':seed['key']})
+    print('CAS_ADMISSION_MOVEMENT_PRECONDITION '+json.dumps(value['diagnostic']),flush=True)
+    return value['pair']
+   async def admission_motion_state(page,id):
+    return await page.evaluate("""id=>{
+      const s=__A5World.snapshot(),actor=s.people[id].actor,row=__A5World.stats().find(r=>r.id===id);
+      return {id,selected:s.selectedSim,paused:s.paused,speed:s.speed,minutes:s.minutes,actor,
+        queues:s.actionQueues,socialAction:s.socialAction,additionalSocial:s.additionalSocial,phoneCall:s.phoneCalls?.active??null,
+        rig:{mode:row.mode,position:row.position,visible:row.visible,fallback:row.fallback},frame:__A5World.locomotionTrace(id)?.input};
+    }""",id)
    async def rows(page,n):
     await page.wait_for_function("(n)=>window.__A5World?.stats().length===n&&__A5World.stats().every(r=>r.status==='ready'&&r.bones===104&&r.visible&&!r.fallback)&&__A5World.distinctBones()===104*n",arg=n,timeout=150000)
     return await page.evaluate("()=>__A5World.stats()")
@@ -59,15 +191,21 @@ async def main():
     except Exception:
      print('CAS_HEAD_MARKER_FAILURE '+json.dumps({'id':id,'yaw':yaw,'distance':distance,'marker':await page.evaluate("(id)=>__A5World.moodFrame(id)",id)}),flush=True)
      raise
-   m=seed['motions'];snapshot=seed['admittedRoot'];lic=[];completed=[]
+   m=seed['motions'];snapshot=seed['admittedRoot'];admitted_moves=None;lic=[];completed=[]
    if scope in ('all','admission'):
     stage_started=time.monotonic();print('CAS_PHASE_START admission',flush=True)
     ctx,page=await fresh(seed['root'])
     await budget(page,'2-residents-cold')
+    admission_source=await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])
+    assert json.loads(admission_source)==seed['root'],'original V1 ingress must remain the lineage'
     assert await page.locator('#dashboard .resident-switch button').count()==2
     for i,id in enumerate(seed['ids'][:2]):
      print('CAS_ADMISSION_START',id,flush=True)
+     # Keep the original fixture's admission anchor through a real HUD action.
+     # Native admission uses the selected owner; V1 always used Alex's position.
+     await page.locator('#pick-alex').tap()
      await editor(page)
+     await page.locator('#cas-profile-'+id).tap()
      started=time.monotonic()
      async with page.expect_navigation(wait_until='domcontentloaded',timeout=120000):
       await page.locator('#cas-admit-'+id).tap()
@@ -75,9 +213,12 @@ async def main():
      actual=await page.evaluate('()=>__A5World.stats()')
      assert len(actual)==i+1 and all(r['status']=='ready' and r['bones']==104 and r['visible'] and not r['fallback'] for r in actual),actual
      page.boot_ms=(time.monotonic()-started)*1000
-     root=await page.evaluate("()=>__A5World.snapshot()")
-     profile=seed['profiles'][i];entry=root['population']['residentsById'][id]
-     assert entry['id']==id and entry['identity']==profile['identity'] and entry['appearance']==profile['appearance'] and entry['actor']['personality']==profile['personality'],entry
+     durable=await read_city(page);root=durable['root']
+     assert root['selectedSim']=='alex','native admission retains the explicitly selected fixture anchor'
+     assert durable['pair']['source']==admission_source,'admission must not rewrite V1 lineage'
+     assert set(root['people'])=={'alex','mira',*seed['ids'][:i+1]},'exact admitted owners'
+     profile=seed['profiles'][i];entry=root['people'][id]
+     assert entry['id']==id and entry['identity']==profile['identity'] and entry['visual']['kind']=='cas' and entry['visual']['appearance']==profile['appearance'] and entry['actor']['personality']==profile['personality'],entry
      assert id not in root['characterLibrary']['profilesById']
      assert root['lifeAspirations']['byResident'][id]['definitionId']==profile['aspirationId']
      assert id in root['socialGraph']['persons'] and id in root['careerSystem']['byResident'] and id in root['actionQueues']['byResident']
@@ -91,12 +232,12 @@ async def main():
        const root=__A5World.snapshot(),original=document.querySelector('#mood-orbit svg');
        const tags=[...document.querySelectorAll('.cas-scene-tag')];
        return tags.length===ids.length&&ids.every(id=>{
-         const tag=tags.find(t=>t.dataset.residentId===id),actor=root.population.residentsById[id].actor;
+         const tag=tags.find(t=>t.dataset.residentId===id),actor=root.people[id].actor;
          const tone=moodTone(actor.mind.mood.value);
          return tag?.classList.contains('mood-orbit')&&tag.textContent.trim()===''&&
            tag.querySelector('svg')?.isEqualNode(original)&&tag.dataset.mood===tone.id&&
            tag.style.getPropertyValue('--mood-tone')===tone.color&&
-           tag.getAttribute('aria-label').includes(root.population.residentsById[id].identity.firstName);
+           tag.getAttribute('aria-label').includes(root.people[id].identity.firstName);
        });
      }""",arg=seed['ids'][:i+1])
      await page.screenshot(path=str(out/('admitted-'+id+'.png')))
@@ -129,10 +270,17 @@ async def main():
      await page.locator('#plan-peek').tap();await page.locator('#queue-items button').first.tap();await page.locator('#queue-close').tap()
      assert await page.locator('#cas-resident-details').is_hidden()
      assert await page.locator('#dashboard .resident-switch button').count()==i+3
-    await editor(page);assert await page.locator('#cas-admit-'+seed['ids'][2]).is_disabled()
-    snapshot=await page.evaluate("()=>__A5World.snapshot()")
-    assert seed['ids'][2] in snapshot['characterLibrary']['profilesById']
-    assert len(snapshot['population']['residentsById'])==2
+    await editor(page);await page.locator('#cas-profile-'+seed['ids'][2]).tap()
+    assert await page.locator('#cas-admit-'+seed['ids'][2]).is_disabled()
+    admitted=await read_city(page);admitted_pair=admitted['pair'];admitted_root=admitted['root']
+    assert admitted_pair['source']==admission_source
+    assert seed['ids'][2] in admitted_root['characterLibrary']['profilesById']
+    assert set(admitted_root['people'])=={'alex','mira',*seed['ids'][:2]}
+    admitted_moves={}
+    moves=[seed['movement'],seed['maleMovement']] if scope=='all' else [seed['movement']]
+    for movement in moves:
+     admitted_moves[movement['id']]=await movement_pair(page,admitted_pair,movement)
+    move_pair=admitted_moves[seed['movement']['id']]
     # Notices are required in served output; read actual bytes and compare release manifest.
     manifest=json.loads((game/'a5-preview/RELEASE-MANIFEST.json').read_text())['files']
     lic=[n for n in manifest if n.startswith('licenses/')]
@@ -145,18 +293,18 @@ async def main():
     # keep the original save unchanged and both controls reachable at 320px.
     print('CAS_RECOVERY_START',flush=True)
     faultctx=await browser.new_context(viewport={'width':320,'height':568},device_scale_factor=1,has_touch=True,is_mobile=True,service_workers='block')
-    await faultctx.add_init_script(script="const s="+json.dumps({'root':snapshot,'key':seed['key'],'tour':seed['tour']})+";if(!localStorage.getItem(s.key))localStorage.setItem(s.key,JSON.stringify(s.root));localStorage.setItem(s.tour,'done');")
+    await faultctx.add_init_script(script="const s="+json.dumps({'pair':admitted_pair,'key':seed['key'],'tour':seed['tour']})+";if(localStorage.getItem(s.key)===null&&localStorage.getItem(s.key+'.population-v1')===null){localStorage.setItem(s.key,s.pair.source);localStorage.setItem(s.key+'.population-v1',s.pair.bound);}localStorage.setItem(s.tour,'done');")
     fault=await faultctx.new_page()
     route='**/a5-preview/world-g2-runtime-phase.mjs*'
     await fault.route(route,lambda r:r.abort())
     await fault.goto(url,wait_until='domcontentloaded',timeout=60000)
     await fault.locator('#cas-startup-recovery').wait_for(state='visible',timeout=90000)
     assert await fault.locator('#cas-startup-diagnostic').inner_text()
-    for selector in ['#cas-startup-retry','#cas-startup-reserve']:
+    for selector in ['#cas-startup-retry','#cas-startup-recovery-open']:
      rect=await fault.locator(selector).bounding_box()
      assert rect and rect['x']>=0 and rect['x']+rect['width']<=321 and rect['y']>=0 and rect['y']+rect['height']<=569,rect
-    actual=await fault.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",seed['key'])
-    assert actual==snapshot,'failed 3D startup must not write save'
+    actual=await fault.evaluate("(key)=>({source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')})",seed['key'])
+    assert actual==admitted_pair,'failed 3D startup must not write either storage string'
     await fault.screenshot(path=str(out/'world-motion-startup-recovery.png'))
     await fault.unroute(route)
     async with fault.expect_navigation(wait_until='domcontentloaded',timeout=120000):
@@ -166,9 +314,15 @@ async def main():
     assert 'cas-recovery' not in fault.url
     await faultctx.close()
     # Isolated fresh browser context with the actual saved admissions and exact native move queue.
-    id=seed['movement']['id'];snapshot['actionQueues']['byResident'][id]=seed['movement']['queue']
-    ctx,page=await fresh(snapshot);initial=await rows(page,2);start=next(r for r in initial if r['id']==id)
+    id=seed['movement']['id']
+    ctx,page=await fresh(None,pair=move_pair);initial=await rows(page,2);start=next(r for r in initial if r['id']==id)
+    moved_save=await read_city(page)
+    assert moved_save['pair']['source']==admitted_pair['source']
+    assert moved_save['root']['actionQueues']['byResident'][id]==seed['movement']['queue']
     await page.locator('#pick-'+id).tap();await page.locator('#pause-btn').tap()
+    motion_before=await admission_motion_state(page,id)
+    print('CAS_ADMISSION_MOVEMENT_START '+json.dumps(motion_before),flush=True)
+    assert motion_before['selected']==id and not motion_before['paused'] and motion_before['speed']==1,motion_before
     moved=animated=walking=False
     for i in range(160):
      r=await page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",id)
@@ -177,7 +331,9 @@ async def main():
      animated |= r['pose']!=start['pose']
      if moved and walking and animated:break
      await page.wait_for_timeout(150)
-    assert moved and walking and animated,(moved,walking,animated)
+    motion_after=await admission_motion_state(page,id)
+    print('CAS_ADMISSION_MOVEMENT_END '+json.dumps({'moved':moved,'walking':walking,'animated':animated,'state':motion_after}),flush=True)
+    assert moved and walking and animated,(moved,walking,animated,motion_after)
     await budget(page,'4-residents-active')
     await page.screenshot(path=str(out/'world-walking.png'))
     await ctx.close()
@@ -192,12 +348,22 @@ async def main():
     print('CAS_LOCOMOTION_SOURCE '+json.dumps([s for s in source if any(k in s for k in ['row.moving','anim.speed','row.last','setLocalEulerAngles','transition(mode'])]),flush=True)
     for movement,speed in [(seed['movement'],1),(seed['movement'],3),(seed['maleMovement'],1)]:
      id=movement['id']
-     walking_root=copy.deepcopy(snapshot)
-     walking_root['speed']=1
-     for other in seed['ids'][:2]:
-      walking_root['actionQueues']['byResident'][other]=[]
-     walking_root['actionQueues']['byResident'][id]=movement['queue']
-     ctx,page=await fresh(walking_root,record=True);await rows(page,2)
+     if admitted_moves is None:
+      walking_root=copy.deepcopy(snapshot)
+      walking_root['speed']=1
+      for other in seed['ids'][:2]:
+       walking_root['actionQueues']['byResident'][other]=[]
+      walking_root['actionQueues']['byResident'][id]=movement['queue']
+      ctx,page=await fresh(walking_root,record=True)
+     else:
+      # The combined scope keeps the same actual admitted owners and lineage.
+      ctx,page=await fresh(None,record=True,pair=admitted_moves[id])
+      durable=await read_city(page)
+      assert durable['root']['speed']==1
+      assert all(not q for who,q in durable['root']['actionQueues']['byResident'].items() if who!=id)
+      assert durable['root']['actionQueues']['byResident'][id]==movement['queue']
+     await rows(page,2)
+     await qualify_motion_snapshot(page,id)
      assert await page.evaluate("(id)=>__A5World.focusResident(id)",id)
      assert await page.evaluate("(id)=>Number.isFinite(__A5World.locomotionTrace(id).rig.speed)",id)
      for yaw,distance in [(30,7),(120,5.5),(210,12)]:
@@ -227,7 +393,7 @@ async def main():
       await page.locator('#pause-btn').tap()
       await page.wait_for_timeout(350)
       await page.locator('#pause-btn').tap()
-     await page.wait_for_function("""(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;
+     await page.wait_for_function("""(x)=>{const a=__A5MotionActor();
        return !a.action&&Math.hypot(a.position.x-x.goal.x,a.position.z-x.goal.z)<.11;
      }""",arg={'id':id,'goal':movement['goal']},timeout=30000)
      await page.wait_for_timeout(350)
@@ -412,7 +578,7 @@ async def main():
      await page.locator('#plan-peek').tap()
      await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
      await page.locator('#queue-close').tap()
-     await page.wait_for_function("(id)=>__A5World.snapshot().population.residentsById[id].actor.action===null",arg=m['dancer'])
+     await page.wait_for_function("(id)=>__A5World.snapshot().people[id].actor.action===null",arg=m['dancer'])
      if kind!='bed':
       assert (await page.evaluate("(id)=>__A5World.carePrivacy(id)",m['dancer']))[kind],'privacy retained through paused cancellation'
      # Mood markers are camera-clipped independently of privacy. Put the real
@@ -498,21 +664,21 @@ async def main():
      await page.touchscreen.tap(point['x'],point['y'])
      await page.locator('#action-sheet').wait_for(state='visible')
      await page.locator('#action-button').tap()
-     await page.wait_for_function("(x)=>{const s=__A5World.snapshot(),a=s.population.residentsById[x.id].actor;return a.action?.id==='bed'&&a.action.targetInstanceId===x.bed||s.actionQueues.byResident[x.id].some(c=>c.actionId==='bed'&&c.targetInstanceId===x.bed)}",arg={'id':id,'bed':bed},timeout=10000)
+     await page.wait_for_function("(x)=>{const s=__A5World.snapshot(),a=s.people[x.id].actor;return a.action?.id==='bed'&&a.action.targetInstanceId===x.bed||s.actionQueues.byResident[x.id].some(c=>c.actionId==='bed'&&c.targetInstanceId===x.bed)}",arg={'id':id,'bed':bed},timeout=10000)
     await budget(page,'sleep-awake-baseline-paused')
-    start=await page.evaluate("(id)=>__A5World.snapshot().population.residentsById[id].actor.position",m['dancer'])
+    start=await page.evaluate("(id)=>__A5World.snapshot().people[id].actor.position",m['dancer'])
     await tap_bed(m['dancer'])
     await page.locator('#pause-btn').tap()
-    await page.wait_for_function("(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;return a.action?.id==='bed'&&Math.hypot(a.position.x-x.start.x,a.position.z-x.start.z)>.1}",arg={'id':m['dancer'],'start':start},timeout=60000)
+    await page.wait_for_function("(x)=>{const a=__A5World.snapshot().people[x.id].actor;return a.action?.id==='bed'&&Math.hypot(a.position.x-x.start.x,a.position.z-x.start.z)>.1}",arg={'id':m['dancer'],'start':start},timeout=60000)
     await page.wait_for_function("(id)=>__A5World.careFrame(id)?.input.care?.progress===1&&__A5World.sleepQuilt(id)?.active",arg=m['dancer'],timeout=60000)
     await budget(page,'sleep-first-active')
-    start=await page.evaluate("(id)=>__A5World.snapshot().population.residentsById[id].actor.position",m['speaker'])
+    start=await page.evaluate("(id)=>__A5World.snapshot().people[id].actor.position",m['speaker'])
     await tap_bed(m['speaker'])
-    await page.wait_for_function("(x)=>{const a=__A5World.snapshot().population.residentsById[x.id].actor;return a.action?.id==='bed'&&Math.hypot(a.position.x-x.start.x,a.position.z-x.start.z)>.1}",arg={'id':m['speaker'],'start':start},timeout=60000)
+    await page.wait_for_function("(x)=>{const a=__A5World.snapshot().people[x.id].actor;return a.action?.id==='bed'&&Math.hypot(a.position.x-x.start.x,a.position.z-x.start.z)>.1}",arg={'id':m['speaker'],'start':start},timeout=60000)
     async def both_sleep():
      await page.wait_for_function("""(ids)=>ids.every(id=>{const r=__A5World.stats().find(v=>v.id===id),e=__A5World.sleepEyeStatus(id);return r?.visible&&!r.fallback&&r.special?.kind==='bed'&&r.special.authored?.clip==='Mixamo_Laying_Sleeping'&&r.special.authored.weight===1&&e?.available&&e.closed&&e.weights.every(v=>Math.abs(v-1)<1e-6)})""",arg=[m['dancer'],m['speaker']],timeout=30000)
      await page.wait_for_function("(ids)=>ids.every(id=>__A5World.sleepQuilt(id)?.active)",arg=[m['dancer'],m['speaker']],timeout=15000)
-     data=await page.evaluate("""(ids)=>ids.map(id=>({id,slot:__A5World.snapshot().population.residentsById[id].actor.action.bedSlot,eyes:__A5World.sleepEyeStatus(id),authored:__A5World.stats().find(v=>v.id===id).special.authored,quilt:__A5World.sleepQuilt(id)}))""",[m['dancer'],m['speaker']])
+     data=await page.evaluate("""(ids)=>ids.map(id=>({id,slot:__A5World.snapshot().people[id].actor.action.bedSlot,eyes:__A5World.sleepEyeStatus(id),authored:__A5World.stats().find(v=>v.id===id).special.authored,quilt:__A5World.sleepQuilt(id)}))""",[m['dancer'],m['speaker']])
      for q in data:
       c=q['quilt'];assert c['slot']==q['slot'] and c['inside']>20 and c['minClearance']>=.02 and c['maxHeight']<1.25,c
      return data
@@ -551,7 +717,7 @@ async def main():
     await page.locator('#plan-peek').tap()
     await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
     await page.locator('#queue-close').tap()
-    await page.wait_for_function("""(m)=>{const f=__A5World.sleepEyeStatus(m.speaker),p=__A5World.sleepEyeStatus(m.dancer);return f?.restored&&!f.closed&&p?.closed&&__A5World.snapshot().population.residentsById[m.speaker].actor.action===null}""",arg=m,timeout=15000)
+    await page.wait_for_function("""(m)=>{const f=__A5World.sleepEyeStatus(m.speaker),p=__A5World.sleepEyeStatus(m.dancer);return f?.restored&&!f.closed&&p?.closed&&__A5World.snapshot().people[m.speaker].actor.action===null}""",arg=m,timeout=15000)
     assert await page.locator('#sleep-zzz-'+m['speaker']).is_hidden()
     print('CAS_SLEEP_PAIR_RELOAD_CANCEL '+json.dumps(await page.evaluate("""(ids)=>ids.map(id=>({id,eyes:__A5World.sleepEyeStatus(id)}))""",[m['dancer'],m['speaker']])),flush=True)
     if await page.evaluate("(id)=>__A5World.careFrame(id).paused",m['dancer']):
@@ -627,3 +793,4 @@ async def main():
     (out/('a5f1-world-'+scope+'.json')).write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
   finally:await browser.close();server.shutdown()
 asyncio.run(asyncio.wait_for(main(),timeout=780 if scope=='all' else 420))
+

@@ -185,7 +185,7 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
     'early boot prepares from captured bytes and never performs a durable cutover');
   const canWrite=source.match(/^const canWriteGameSave=\(\)=>([^;]+);$/m);
   assert.ok(canWrite,'shared write admission is explicit');
-  assert.equal(compact(canWrite[1]),'bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused');
+  assert.equal(compact(canWrite[1]),'bootReadyToSave&&!graphicsRestartRequired&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused');
   assert.match(source,/if\(!canWriteGameSave\(\)\)/);
   assert.match(startup,/readV1Save\(saveStorage,SAVE_KEY\)/,
     'root-v1 loads must use the protected storage boundary through the safe storage handle');
@@ -221,7 +221,10 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(boundary,/if\(!result.ok&&!independentStorageSession.verify\(\)\)propagateIndependentStorageLock\(\)/);
   assert.match(source,/if\(independentStorageSession\.uncertain\)fenceUncertainBoundWrite\(\);else lockIndependentStorage\(\);/);
   const ready=section('  void loadingProgress.wait().then(async()=>{','\n    bootReadyToSave=true;');
-  assert.match(ready,/if\(!saveWriteLease\|\|loadingAborted\|\|!loadingProgress.requiredReady\(\)\)return;\s*const casReady=await awaitCasStartup\(\);\s*if\(!casReady\)\{pendingCityMigration=null;loadingAborted=true;return;\}/);
+  assert.match(ready,/if\(graphicsRestartRequired\|\|restoreReloadPending\|\|!saveWriteLease\|\|loadingAborted\|\|!loadingProgress.requiredReady\(\)\)return;\s*const casReady=await awaitCasStartup\(\);\s*if\(!casReady\)\{pendingCityMigration=null;loadingAborted=true;return;\}\s*if\(graphicsRestartRequired\|\|restoreReloadPending\|\|loadingAborted\|\|!saveWriteLease\)return;/,
+    'GPU loss and reload fences retain every existing readiness/lease guard before and after CAS loading');
+  assert.match(ready,/if\(graphicsRestartRequired\|\|restoreReloadPending\|\|loadingAborted\|\|!saveWriteLease\)return;\s*casStartupPending=false;/,
+    'the portrait await must recheck the same authority before enabling migration or save readiness');
   assert.match(ready,/if\(casReady&&pendingCityMigration\)\{\s*const proposal=pendingCityMigration;pendingCityMigration=null;\s*const migrated=commitCityMigration\(proposal,\{expectedRuntimeRoot:game\}\);/);
   assert.match(ready,/if\(migrated.ok\)\{\s*independentStorageSession\?\.retire\?\.\(\);retireOwnerReadForReload\(\);\s*retireSaveLease\(\);window.location.reload\(\);return;/,
     'confirmed cutover retires old authority and reloads before enabling ordinary saves');
@@ -261,3 +264,4 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(cas,/profile\(\{type:'admit',id\}\)/);
   assert.match(cas,/profile\(\{type:'delete-draft',id,confirmed:true\}\)/);
 });
+

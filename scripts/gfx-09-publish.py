@@ -69,154 +69,120 @@ def replace_once(source, path, label, old, new, changes):
     return source.replace(old, new, 1)
 
 
-def prepend_runtime_import(source, path, names, changes):
-    line = "import {" + ",".join(names) + "} from '../runtime.mjs';\n"
-    if line in source:
-        fail(path + ": unexpected pre-existing lab runtime import")
-    changes.append({"file": path, "id": "staged-runtime-import", "exports": names})
-    return line + source
+def require_once(source, path, label, anchor, changes):
+    count = source.count(anchor)
+    if count != 1:
+        fail(f"{path}: {label}: expected one canonical shape, found {count}")
+    changes.append({
+        "file": path, "id": label, "count": 1,
+        "canonicalAnchorSha256": digest_bytes(anchor.encode("utf-8"))["sha256"],
+    })
+
+
+def stage_runtime_import(source, path, names, changes):
+    # The canonical modules already own the qualified adaptations. Keep the
+    # laboratory on its one recoverable runtime for its application probes.
+    exports = ",".join(names)
+    return replace_once(source, path, "staged-runtime-import",
+        "import {" + exports + "} from './graphics-runtime.mjs';\n",
+        "import {" + exports + "} from '../runtime.mjs';\n", changes)
 
 
 def stage_portrait(source, changes):
     path = "src/cas-portrait-capture.mjs"
-    source = prepend_runtime_import(
-        source, path, ["graphicsLost", "claimPortrait", "readWebgpuPortrait"], changes
-    )
-    source = replace_once(source, path, "claim-gpu-portrait-lifetime",
-        " const device=app.graphicsDevice,composition=app.scene.layers;\n",
-        " const device=app.graphicsDevice,composition=app.scene.layers;\n"
-        " if(graphicsLost(device)){report('device-lost');return null;}\n"
-        " const releasePortrait=claimPortrait(app);\n"
-        " if(!releasePortrait){report('portrait-busy');return null;}\n", changes)
-    source = replace_once(source, path, "async-webgpu-readback",
-        """  stage='readback';previous=device.getRenderTarget();device.setRenderTarget(target);reading=true;
-  device.updateBegin();
-  const rgba=new Uint8Array(SIZE*SIZE*4);device.readPixels(0,0,SIZE,SIZE,rgba);
-  device.updateEnd();reading=false;
-  device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();
-""",
-        """  stage='readback';const rgba=new Uint8Array(SIZE*SIZE*4);
-  if(device.isWebGPU){
-   // The helper disables this temporary camera and unbinds its target before
-   // yielding. Keep every owned object alive until the real read settles.
-   await readWebgpuPortrait({device,color,target,camera,data:rgba,size:SIZE});
-  }else{
-   previous=device.getRenderTarget();device.setRenderTarget(target);reading=true;
-   device.updateBegin();device.readPixels(0,0,SIZE,SIZE,rgba);
-   device.updateEnd();reading=false;
-   device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();
-  }
-""", changes)
-    source = replace_once(source, path, "propagate-gpu-read-errors",
-        " }catch(e){report(stage,e);return null;}\n",
-        " }catch(e){report(stage,e);if(device.isWebGPU)throw e;return null;}\n", changes)
-    source = replace_once(source, path, "backend-safe-target-cleanup",
-        "  try{if(target&&device.getRenderTarget()===target){device.setRenderTarget(previous===target?null:previous);device.updateBegin();device.updateEnd();}}catch{}\n",
-        "  try{if(target&&device.getRenderTarget()===target){device.setRenderTarget(previous===target?null:previous);if(!device.isWebGPU){device.updateBegin();device.updateEnd();}}}catch{}\n", changes)
-    source = replace_once(source, path, "release-after-owned-resource-cleanup",
-        "  try{target?.destroy();}catch{}try{color?.destroy();}catch{}\n",
-        "  try{target?.destroy();}catch{}try{color?.destroy();}catch{}\n"
-        "  releasePortrait();\n", changes)
-    return source
+    for label, anchor in (
+        ("canonical-portrait-claim", " const releasePortrait=claimPortrait(app);\n if(!releasePortrait){report('portrait-busy');return null;}\n"),
+        ("canonical-portrait-readback", "   await readWebgpuPortrait({device,color,target,camera,data:rgba,size:SIZE});\n"),
+        ("canonical-portrait-errors", " }catch(e){report(stage,e);if(device.isWebGPU)throw e;return null;}\n"),
+        ("canonical-portrait-target-cleanup", "  try{if(target&&device.getRenderTarget()===target){device.setRenderTarget(previous===target?null:previous);if(!device.isWebGPU){device.updateBegin();device.updateEnd();}}}catch{}\n"),
+        ("canonical-portrait-release", "  try{target?.destroy();}catch{}try{color?.destroy();}catch{}\n  releasePortrait();\n"),
+    ):
+        require_once(source, path, label, anchor, changes)
+    return stage_runtime_import(source, path,
+        ["graphicsLost", "claimPortrait", "readWebgpuPortrait"], changes)
 
 
 def stage_preview(source, changes):
     path = "src/cas-studio-preview.mjs"
-    source = prepend_runtime_import(source, path, ["graphicsLost"], changes)
-    source = replace_once(source, path, "backend-neutral-preview-device-health",
-        "deviceAlive:!app.graphicsDevice.gl?.isContextLost?.()",
-        "deviceAlive:!graphicsLost(app.graphicsDevice)", changes)
-    source = replace_once(source, path, "portrait-post-await-owner-barrier",
-        """  portrait(){
-   if(!active||liveDraft||state.pending||state.error||reactions.state().busy||runtime.locomotionTrace(active.handle.id)?.mode!==A5_MOTION_CLIPS.idle||lastRender?.recipeKey!==active.recipeKey)return null;
-   const head=runtime.headPosition(active.handle.id)?.position;if(!head)return null;
-   return captureCasPortraitCanvas({pc,app,subject:active.node,head,yaw:0,document:doc});
-  },
-""",
-        """  async portrait(){
-   if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice)||!active||liveDraft||state.pending||state.error||reactions.state().busy||runtime.locomotionTrace(active.handle.id)?.mode!==A5_MOTION_CLIPS.idle||lastRender?.recipeKey!==active.recipeKey)return null;
-   const captured=active,recipeKey=captured.recipeKey;
-   const head=runtime.headPosition(captured.handle.id)?.position;if(!head)return null;
-   const portrait=await captureCasPortraitCanvas({pc,app,subject:captured.node,head,yaw:0,document:doc});
-   scope.assertLive();
-   if(disposed||active!==captured||captured.recipeKey!==recipeKey||liveDraft||state.pending||state.error||graphicsLost(app.graphicsDevice))throw Error('Stale studio portrait');
-   return portrait;
-  },
-""", changes)
-    return source
+    for label, anchor in (
+        ("canonical-preview-device-health", "deviceAlive:!graphicsLost(app.graphicsDevice)"),
+        ("canonical-preview-async-portrait", "  async portrait(){\n"),
+        ("canonical-preview-captured-owner", "   const captured=active,recipeKey=captured.recipeKey;\n"),
+        ("canonical-preview-post-read-barrier", "   scope.assertLive();\n   if(disposed||active!==captured||captured.recipeKey!==recipeKey||liveDraft||state.pending||state.error||reactions.state().busy||graphicsLost(app.graphicsDevice))throw Error('Stale studio portrait');\n"),
+    ):
+        require_once(source, path, label, anchor, changes)
+    return stage_runtime_import(source, path, ["graphicsLost"], changes)
 
 
 def stage_host(source, changes):
     path = "src/cas-studio-host.mjs"
-    source = prepend_runtime_import(
-        source, path, ["graphicsLost", "portraitBusy", "watchGraphicsContext"], changes
-    )
-    source = replace_once(source, path, "guard-device-and-existing-world-capture",
-        "  if(current||!mayOpen()||app.graphicsDevice.gl?.isContextLost?.())return false;\n",
-        "  if(current||!mayOpen()||graphicsLost(app.graphicsDevice)||portraitBusy(app))return false;\n", changes)
-    source = replace_once(source, path, "tracked-read-only-portrait-hook",
-        "  async function submit(payload){\n",
-        """  async function qaPortrait(){
-   if(closing||working||!lease||!preview||lease.state().phase!=='ready'||graphicsLost(app.graphicsDevice))return null;
-   working=true;refresh();
-   try{
-    return await lease.run(async sc=>{
-     const portrait=await preview.portrait();sc.assertLive();
-     if(current!==s||closing||graphicsLost(app.graphicsDevice))throw Error('Stale studio portrait');
-     return portrait;
-    });
-   }finally{working=false;refresh()}
-  }
-  s.portrait=qaPortrait;
-  async function submit(payload){
-""", changes)
-    # This anchor is deliberately longer than the added QA callback above.
-    source = replace_once(source, path, "creation-device-barrier-after-readback",
-        "     const portrait=await preview.portrait();sc.assertLive();\n"
-        "     if(!mayOpen())return {ok:false,writeState:'blocked',reason:'storage-or-modal-locked'};\n",
-        "     const portrait=await preview.portrait();sc.assertLive();\n"
-        "     if(graphicsLost(app.graphicsDevice))throw Error('Graphics device lost during Studio portrait');\n"
-        "     if(!mayOpen())return {ok:false,writeState:'blocked',reason:'storage-or-modal-locked'};\n", changes)
-    source = replace_once(source, path, "owned-backend-context-listeners",
-        "     sc.rollback('host-listeners',()=>{canvas.removeEventListener('webglcontextlost',onLost);doc.defaultView.removeEventListener('pagehide',onPageHide)});\n"
-        "     canvas.addEventListener('webglcontextlost',onLost);doc.defaultView.addEventListener('pagehide',onPageHide);\n",
-        "     let stopGraphicsContext=()=>{};\n"
-        "     sc.rollback('host-listeners',()=>{stopGraphicsContext();doc.defaultView.removeEventListener('pagehide',onPageHide)});\n"
-        "     stopGraphicsContext=watchGraphicsContext({device:app.graphicsDevice,canvas,onLost});\n"
-        "     doc.defaultView.addEventListener('pagehide',onPageHide);\n", changes)
-    source = replace_once(source, path, "host-portrait-qa-export",
-        " return Object.freeze({open,active:()=>!!current,state:",
-        " return Object.freeze({open,portrait:()=>current?.portrait?.()??Promise.resolve(null),active:()=>!!current,state:", changes)
-    source = replace_once(source, path, "backend-neutral-host-device-health",
-        "contextLost:app.graphicsDevice.gl?.isContextLost?.()??null",
-        "contextLost:graphicsLost(app.graphicsDevice)", changes)
-    return source
+    for label, anchor in (
+        ("canonical-host-device-guard", "  if(current||!mayOpen()||graphicsLost(app.graphicsDevice)||portraitBusy(app))return false;\n"),
+        ("canonical-host-tracked-portrait", "  async function captureCurrentPortrait(){\n"),
+        ("canonical-host-creation-barrier", "     if(writeBlocked||graphicsLost(app.graphicsDevice))throw Error('Graphics device lost during Studio portrait');\n"),
+        ("canonical-host-context-watch", "     stopGraphicsContext=watchGraphicsContext({device:app.graphicsDevice,canvas,onLost});\n"),
+        ("canonical-host-owned-watch", "     sc.rollback('host-listeners',()=>{stopGraphicsContext();doc.defaultView.removeEventListener('pagehide',onPageHide)});\n"),
+        ("canonical-host-portrait-export", "portrait:()=>current?.portrait?.()??Promise.resolve(null)"),
+        ("canonical-host-device-health", "contextLost:graphicsLost(app.graphicsDevice)"),
+    ):
+        require_once(source, path, label, anchor, changes)
+    return stage_runtime_import(source, path,
+        ["graphicsLost", "portraitBusy", "watchGraphicsContext"], changes)
 
 
 def stage_game(source, changes):
     path = "src/game.js"
-    source = prepend_runtime_import(source, path, ["watchGraphicsContext"], changes)
-    source = replace_once(source, path, "viewport-engine-device-events",
-        """  canvas.addEventListener('webglcontextlost',event=>{
-    event.preventDefault(); // Permit WebGL's context-restoration mechanism.
-    viewportHealth.loseContext(performance.now());refreshViewportPanel();
-  },false);
-  canvas.addEventListener('webglcontextrestored',()=>{
-    viewportHealth.restoreContext(performance.now());refreshViewportPanel();
-  },false);
+    source = replace_once(source, path, "reuse-adapter-prepared-application",
+        "import {prepareGraphicsApplication,watchGraphicsContext} from './graphics-runtime.mjs';\n",
+        "import {prepareGraphicsApplication} from '../adapter.mjs';\n"
+        "import {watchGraphicsContext} from '../runtime.mjs';\n", changes)
+    require_once(source, path, "canonical-prepared-device-consumption",
+        "  const graphicsBinding=await prepareGraphicsApplication({pc,canvas,requested:graphicsRequested});\n", changes)
+    source = replace_once(source, path, "lab-header-owns-renderer-request",
+        "  const graphicsRequested=readGraphicsPreference(saveStorage,location.search);\n",
+        "  const graphicsRequested=new URLSearchParams(location.search).get('gfx09')||'webgpu';\n", changes)
+    # The adapter's module evaluation completed negotiation before game import.
+    # Its toolbar already owns restart/fallback navigation inside gfx09/.
+    source = replace_once(source, path, "lab-prepared-device-needs-no-main-startup-escape",
+        """  // Device negotiation can remain pending. A safe escape must exist before
+  // awaiting it; do not abandon or destroy an allocation still in flight.
+  let graphicsStartupEscape=null;
+  if(graphicsRequested==='webgpu'){
+    graphicsStartupEscape=document.createElement('button');graphicsStartupEscape.type='button';
+    graphicsStartupEscape.id='graphics-startup-webgl2';graphicsStartupEscape.className='startup-retry';
+    graphicsStartupEscape.textContent='Запустить в WebGL2';
+    graphicsStartupEscape.addEventListener('click',()=>recoverGraphicsMode({storage:saveStorage,href:location.href,
+      beforeNavigate:()=>{loadingAborted=true;pendingCityMigration=null;retireOwnerReadForReload();independentStorageSession?.retire?.();retireSaveLease();},
+      navigate:href=>restartGraphicsPage(location,href)}));
+    $('loading').append(graphicsStartupEscape);
+  }
 """,
-        """  const gfx09StopGraphicsContext=watchGraphicsContext({
+        "  // Laboratory adapter already completed device negotiation.\n", changes)
+    source = replace_once(source, path, "lab-no-main-startup-escape-cleanup",
+        "  graphicsStartupEscape?.remove();\n", "", changes)
+    # Preserve the already-qualified lab's synthetic lost/restored lifecycle.
+    # Main-game native loss keeps its strict restart-only fence in the original.
+    source = replace_once(source, path, "laboratory-recoverable-viewport-watch",
+        """  const stopGraphicsContext=watchGraphicsContext({
+    device:app.graphicsDevice,canvas,
+    onLost:()=>{
+      viewportHealth.loseContext(performance.now());
+      if(app.graphicsDevice.isWebGPU)fenceGraphicsLoss();
+      refreshViewportPanel();
+    },
+    onRestored:()=>{if(!graphicsRestartRequired){viewportHealth.restoreContext(performance.now());refreshViewportPanel();}}
+  });
+""",
+        """  const stopGraphicsContext=watchGraphicsContext({
     device:app.graphicsDevice,canvas,
     onLost:()=>{viewportHealth.loseContext(performance.now());refreshViewportPanel();},
     onRestored:()=>{viewportHealth.restoreContext(performance.now());refreshViewportPanel();}
   });
-  app.once('destroy',gfx09StopGraphicsContext);
 """, changes)
     source = replace_once(source, path, "expose-tracked-studio-portrait-in-existing-qa",
         "window.__CASStudioQA=Object.freeze({state:studioHost.state,joints:studioHost.joints,trace:studioHost.trace,counts:()=>({worldFrames,worldUpdates})});",
         "window.__CASStudioQA=Object.freeze({state:studioHost.state,joints:studioHost.joints,trace:studioHost.trace,portrait:studioHost.portrait,counts:()=>({worldFrames,worldUpdates})});", changes)
     return source
-
 
 
 def owner_game(source, changes):
@@ -248,7 +214,7 @@ def owner_game(source, changes):
         "  app.setCanvasFillMode(pc.FILLMODE_NONE,gfx09Shell.clientWidth,gfx09Shell.clientHeight);\n",
         changes)
     source = replace_once(source, path, "owned-shell-resize-observer",
-        "  window.addEventListener('resize', () => app.resizeCanvas());\n",
+        "  window.addEventListener('resize', () => {if(!graphicsRestartRequired)app.resizeCanvas();});\n",
         "  window.addEventListener('resize',gfx09Resize);\n"
         "  const gfx09ResizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(gfx09Resize):null;\n"
         "  gfx09ResizeObserver?.observe(gfx09Shell);\n"
@@ -306,6 +272,9 @@ def stage_html(source, shell, changes):
     source = replace_once(source, path, "laboratory-style", "</head>",
         '  <link rel="stylesheet" href="./lab.css" />\n</head>', changes)
     source = replace_once(source, path, "laboratory-controls", "<body>", "<body>\n" + shell, changes)
+    source = replace_once(source, path, "lab-header-only-renderer-control",
+        '<button id="menu-settings-btn" type="button" aria-controls="graphics-settings">',
+        '<button id="menu-settings-btn" type="button" aria-controls="graphics-settings" hidden>', changes)
     return source
 
 
@@ -491,3 +460,4 @@ if __name__ == "__main__":
     except Exception as error:
         print("GFX09_PUBLISH_STAGE_FAILED: " + str(error), file=sys.stderr)
         sys.exit(1)
+

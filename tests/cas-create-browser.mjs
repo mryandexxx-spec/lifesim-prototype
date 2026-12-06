@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium,webkit} from 'playwright';
-import {restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
+import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {newHousehold} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 const engine=process.argv[2];assert.ok(['chromium','webkit'].includes(engine));
+const {readStoredPair}=await createNativeStorageReader();
 const seed=newHousehold('2026-11-21');seed.paused=true;seed.otherSim.paused=true;seed.autonomy.enabled=false;seed.otherSim.autonomy.enabled=false;
 const browser=await (engine==='chromium'?chromium.launch({headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch({headless:true}));
 try{
@@ -18,7 +19,10 @@ try{
  const boot=async url=>{try{await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#loading').waitFor({state:'hidden',timeout:65000});assert.ok((await page.locator('#game-canvas').screenshot()).length>2000);assert.deepEqual(errors,[])}catch(e){console.error('CAS_BOOT',url,await page.locator('#loading').innerText().catch(()=>''),errors);await page.screenshot({path:'artifacts/cas-create/'+engine+'-boot-failure.png'}).catch(()=>{});throw e}};
  const registryKey=SAVE_KEY+'.population-v1';
  const source=()=>page.evaluate(k=>localStorage.getItem(k),SAVE_KEY);
- const root=async()=>{const outer=await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),registryKey);assert.ok(outer&&outer.source===await source(),'bound source retained');const restored=restoreIndependentCheckpointBytes(outer.checkpoint);assert.ok(restored.ok,restored.reason);return restored.root;};
+ // The ordinary entry already adopts City before readiness. This canonical
+ // read-only decoder also verifies the retained V1 source fence; it never
+ // accepts malformed current data by falling back to an older checkpoint.
+ const root=async()=>{const pair=await page.evaluate(({source,bound})=>[localStorage.getItem(source),localStorage.getItem(bound)],{source:SAVE_KEY,bound:registryKey});const read=readStoredPair(...pair);assert.equal(read.format,'city','ordinary entry adopts City before registry interaction');return read.root;};
  // Invoke the existing synchronous lifecycle save handler while the modal is open.
  // Do not compare against an older pre-open autosave or alter the live clock.
  const checkpoint=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));return root()};
@@ -50,9 +54,12 @@ try{
  // entry without query flags is covered by cas-studio-production-browser.mjs.
  await boot('http://127.0.0.1:8765/?cas-studio=legacy');assert.equal(await page.locator('#menu-cas-create-btn').count(),1,'legacy editor menu entry');
  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза','normal loader resumes time');
- await tap('view-toggle');await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:90000}),tap('menu-cas-create-btn')]);
- await page.locator('#loading').waitFor({state:'hidden',timeout:90000});assert.equal(new URL(page.url()).searchParams.get('cas-studio'),'legacy','legacy selection survives activation reload');const original=await source();
- await open();const before=await checkpoint();
+ await root();const original=await source();
+ const registryDocument=await page.evaluate(()=>{window.__casRegistryDocument=crypto.randomUUID();return window.__casRegistryDocument;});
+ await open();
+ assert.equal(await page.evaluate(()=>window.__casRegistryDocument),registryDocument,'already-adopted City registry opens in the same document');
+ assert.equal(new URL(page.url()).searchParams.get('cas-studio'),'legacy','legacy editor selection is preserved');
+ const before=await checkpoint();
  const previewRoute='**/a5-preview/editor.html?*';
  const beginAppearance=async (name,sex='female')=>{await tap('cas-new');await page.locator('#cas-first-name').waitFor({state:'visible'});assert.equal(await page.locator('#cas-studio-native').count(),0,'legacy editor, not native Studio');await page.locator('#cas-first-name').fill(name);await page.locator('#cas-sex').selectOption(sex);await tap('cas-next');await page.locator('#cas-real-preview').waitFor()};
  const closeEditor=()=>page.locator('#cas-create-dialog button[aria-label="Закрыть редактор"]').tap({timeout:5000});
@@ -129,3 +136,4 @@ try{
  assert.equal(await source(),original);
  console.log('G3A_CREATE_QA',JSON.stringify({engine,legacyMenu:true,safeFeatureDisable:true,smallViewportCreate:true,realSave:true,conflicts:true,quotaRollback:true,reload:true,libraryCount:2,populationUnchanged:true,clockFrozen:true,clockResumed:true,errors}));await ctx.close()
 }finally{await browser.close()}
+

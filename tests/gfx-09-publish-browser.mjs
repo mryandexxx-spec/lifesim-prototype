@@ -11,7 +11,7 @@ import {execFileSync} from 'node:child_process';
 import {chromium,webkit} from 'playwright';
 import jpeg from 'jpeg-js';
 import {gfx09Fixture} from './gfx-09-fixture.mjs';
-import {LAB_STORAGE_KEYS} from '../experiments/gfx-09/storage.mjs';
+import {LAB_STORAGE_KEYS,LAB_PORTRAIT_DB} from '../experiments/gfx-09/storage.mjs';
 
 const ORIGIN='http://127.0.0.1:8765/lifesim-prototype';
 const OUT='artifacts/gfx-09-publish';
@@ -168,6 +168,87 @@ async function assertBackend(page,expected,mode,fault){
   }
   return actual;
 }
+// Observe only the existing portrait-cache calls. The returned native objects,
+// calls, errors, listeners, cache deadlines and retry policy remain unchanged.
+async function observePortraitIDB(context){
+  await context.addInitScript(({name})=>{
+    const opens=[],transactions=[],events=[],databases=new WeakMap();
+    let serial=0,dropped=0;
+    const budgets={openMs:1500,transactionMs:2000};
+    const errorOf=value=>value?{name:String(value.name??''),message:String(value.message??value)}:null;
+    const nativeError=target=>{try{return errorOf(target?.error)}catch{return null;}};
+    const note=(kind,operation,extra={})=>{
+      if(events.length>=256){dropped++;return;}
+      events.push({kind,operation:operation.id,at:performance.now(),
+        elapsedMs:performance.now()-operation.started,...extra});
+    };
+    const observer={schema:'gfx09-native-portrait-idb-v1',database:name,budgets,
+      // Budget samples observe pending native work; they do not impersonate
+      // the cache's timeout callback or cancel/settle any native operation.
+      deadlineSamples:'observational only; production cache timers are untouched',
+      opens,transactions,events,supported:false,
+      snapshot(){return JSON.parse(JSON.stringify({schema:this.schema,database:name,budgets,
+        deadlineSamples:this.deadlineSamples,supported:this.supported,dropped,
+        observedAt:performance.now(),opens,transactions,events}));}};
+    window.__gfx09PortraitIDB=observer;
+    const factory=window.IDBFactory?.prototype,database=window.IDBDatabase?.prototype;
+    const openDescriptor=factory&&Object.getOwnPropertyDescriptor(factory,'open');
+    const transactionDescriptor=database&&Object.getOwnPropertyDescriptor(database,'transaction');
+    if(!openDescriptor?.value||!transactionDescriptor?.value)return;
+    const originalOpen=openDescriptor.value,originalTransaction=transactionDescriptor.value;
+    Object.defineProperty(factory,'open',{...openDescriptor,value:function(...args){
+      if(args[0]!==name)return Reflect.apply(originalOpen,this,args);
+      const operation={id:++serial,started:performance.now(),state:'calling',
+        requestedVersion:args.length>1?args[1]:null};
+      opens.push(operation);note('open-call',operation);
+      let request;
+      try{request=Reflect.apply(originalOpen,this,args);}
+      catch(error){operation.state='threw';operation.error=errorOf(error);note('open-throw',operation,{error:operation.error});throw error;}
+      operation.state='pending';
+      const timer=setTimeout(()=>note('open-budget-sample',operation,{state:operation.state}),budgets.openMs);
+      request.addEventListener('upgradeneeded',event=>note('open-upgrade',operation,
+        {oldVersion:event.oldVersion,newVersion:event.newVersion}));
+      request.addEventListener('blocked',event=>note('open-blocked',operation,
+        {oldVersion:event.oldVersion,newVersion:event.newVersion}));
+      request.addEventListener('error',()=>{
+        clearTimeout(timer);operation.state='error';operation.error=nativeError(request);
+        note('open-error',operation,{error:operation.error});
+      });
+      request.addEventListener('success',()=>{
+        clearTimeout(timer);operation.state='success';
+        const db=request.result;databases.set(db,operation.id);
+        operation.version=db.version;operation.stores=Array.from(db.objectStoreNames);
+        note('open-success',operation,{version:operation.version,stores:operation.stores});
+      });
+      return request;
+    }});
+    Object.defineProperty(database,'transaction',{...transactionDescriptor,value:function(...args){
+      const openId=databases.get(this);
+      if(openId===undefined)return Reflect.apply(originalTransaction,this,args);
+      const operation={id:++serial,openId,started:performance.now(),state:'calling'};
+      transactions.push(operation);note('transaction-call',operation);
+      let transaction;
+      try{transaction=Reflect.apply(originalTransaction,this,args);}
+      catch(error){operation.state='threw';operation.error=errorOf(error);note('transaction-throw',operation,{error:operation.error});throw error;}
+      operation.state='pending';operation.mode=transaction.mode;
+      operation.stores=Array.from(transaction.objectStoreNames);
+      const timer=setTimeout(()=>note('transaction-budget-sample',operation,
+        {state:operation.state,mode:operation.mode}),budgets.transactionMs);
+      transaction.addEventListener('error',event=>{
+        operation.error=nativeError(event.target)||nativeError(transaction);
+        note('transaction-error',operation,{error:operation.error,target:event.target===transaction?'transaction':'request'});
+      });
+      for(const type of ['complete','abort'])transaction.addEventListener(type,()=>{
+        clearTimeout(timer);operation.state=type;
+        operation.error=nativeError(transaction)||operation.error||null;
+        note('transaction-'+type,operation,{error:operation.error,mode:operation.mode});
+      });
+      return transaction;
+    }});
+    observer.supported=true;
+  },{name:LAB_PORTRAIT_DB});
+}
+
 async function boot(page,seed,scenario,{reload=false,mode,expected,fault}){
   if(reload)await page.reload({waitUntil:'domcontentloaded'});
   else await page.goto(urlFor(mode),{waitUntil:'domcontentloaded'});
@@ -183,10 +264,22 @@ async function boot(page,seed,scenario,{reload=false,mode,expected,fault}){
   assert.equal(status.minutes,scenario.minutes,'same exact fixture clock for backend comparison');
   assert.deepEqual(status.residents,['alex','mira',...seed.ids]);
   if(seed.ids.length){
-    await page.waitForFunction(({ids,reload})=>ids.every(id=>
-      __LifeSimMOBR4QA.portraits().some(r=>r.id===id&&
-        (r.source==='cache'||(!reload&&r.source==='captured'&&r.persisted===true)))),
-    {ids:seed.ids,reload},{timeout:60000});
+    const handle=await page.waitForFunction(({ids,reload})=>{
+      const portraits=__LifeSimMOBR4QA.portraits();
+      const failed=portraits.filter(r=>ids.includes(r.id)&&r.source==='captured'&&r.persisted===false);
+      const ready=ids.every(id=>portraits.some(r=>r.id===id&&
+        (r.source==='cache'||(!reload&&r.source==='captured'&&r.persisted===true))));
+      if(!ready&&!failed.length)return false;
+      // The hydrator never retries a row once source is set. Preserve the
+      // terminal instant instead of waiting 60 seconds for an impossible pass.
+      return window.__gfx09PortraitPersistenceReceipt={ready,reload,failed,portraits,
+        idb:window.__gfx09PortraitIDB?.snapshot()??null};
+    },{ids:seed.ids,reload},{timeout:60000});
+    let persistence;
+    try{persistence=await handle.jsonValue();}finally{await handle.dispose();}
+    assert.deepEqual(persistence.failed,[],
+      'required portrait persistence failed; exact native IndexedDB receipt retained');
+    assert.equal(persistence.ready,true,'unchanged cold/reload portrait persistence criterion');
     const studio=await page.evaluate(()=>__CASStudioQA.state());
     assert.equal(studio.runtimeReady,true);
     assert.ok(seed.ids.every(id=>studio.live.rigs.some(r=>r.id===id&&r.bones===104)));
@@ -199,6 +292,7 @@ async function boot(page,seed,scenario,{reload=false,mode,expected,fault}){
   await instrumentNative(page);
   const portraits=await page.evaluate(()=>__LifeSimMOBR4QA.portraits());
   return {reload,status,backend,stages,portraits,
+    portraitIDB:await page.evaluate(()=>window.__gfx09PortraitIDB?.snapshot()??null),
     seeding:await page.evaluate(()=>window.__gfx09SeedEvidence)};
 }
 
@@ -752,6 +846,7 @@ async function runCase(browser,engine,scenario,mode,{fault=null,cas=false,reload
     else if(/Meshy visual unavailable|Meshy Mira visual unavailable|Using procedural furniture fallback|CAS_STARTUP_BLOCKED|GPUValidationError|WebGPU.*(?:error|failed)|shader.*(?:error|failed)|pipeline.*(?:error|failed)/i.test(text))
       row.warnings.push({type,text});
   });
+  await observePortraitIDB(ctx);
   await ctx.addInitScript(({seed,fault,injected})=>{
     performance.setResourceTimingBufferSize(4096);
     const existed=localStorage.getItem(seed.key)!==null;
@@ -795,6 +890,8 @@ async function runCase(browser,engine,scenario,mode,{fault=null,cas=false,reload
     row.status='failed';row.failure=String(error?.stack??error);
     row.diagnostic=await bounded(page.evaluate(()=>({status:window.__LifeSimMOBR4QA?.status(),
       portraits:window.__LifeSimMOBR4QA?.portraits(),rigs:window.__A5World?.stats?.(),
+      portraitPersistence:window.__gfx09PortraitPersistenceReceipt??null,
+      portraitIDB:window.__gfx09PortraitIDB?.snapshot()??null,
       studio:window.__CASStudioQA?.state(),receipt:window.__GFX09?.(),native:window.__gfx09NativeEvidence,
       worldCounts:window.__CASStudioQA?.counts(),loading:document.getElementById('loading')?.innerText})),
     10000,'failure diagnostic').catch(error=>({collectionError:String(error)}));
@@ -803,6 +900,7 @@ async function runCase(browser,engine,scenario,mode,{fault=null,cas=false,reload
     const diagnostic=row.diagnostic,s=diagnostic?.status;
     console.error('GFX09_CASE_FAILED',id,JSON.stringify({error:String(error),diagnostic:{
       receipt:diagnostic?.receipt,portraits:diagnostic?.portraits,
+      portraitPersistence:diagnostic?.portraitPersistence,portraitIDB:diagnostic?.portraitIDB,
       status:s?{ready:s.ready,locked:s.locked,residents:s.residents,minutes:s.minutes,
         paused:s.paused,sceneCount:s.scene?.length,legacyVisuals:s.legacyVisuals}:null,
       studioActive:diagnostic?.studio?.active,worldCounts:diagnostic?.worldCounts,

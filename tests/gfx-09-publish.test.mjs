@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 
 const template=readFileSync(new URL('../experiments/gfx-09/sw.js',import.meta.url),'utf8');
 const BUILD='a'.repeat(64);
@@ -150,4 +153,101 @@ test('worker handshake reports exact build and scope; a stale build never matche
   assert.equal(ready.scope,SCOPE);assert.equal(ready.matches,true);
   assert.equal(w.message({type:'gfx09-handshake',build:'stale'}).matches,false);
   assert.equal(w.message({type:'unrelated',build:BUILD}),undefined);
+});
+
+
+
+test('canonical GPU staging reuses adaptations and leaves every production input byte unchanged',()=>{
+  const paths=['src/game.js','index.html','src/cas-portrait-capture.mjs','src/cas-studio-host.mjs','src/cas-studio-preview.mjs'];
+  const digest=path=>createHash('sha256').update(readFileSync(new URL('../'+path,import.meta.url))).digest('hex');
+  const before=Object.fromEntries(paths.map(path=>[path,digest(path)]));
+  const program=String.raw`
+import importlib.util
+import json
+from pathlib import Path
+import sys
+root=Path(sys.argv[1])
+spec=importlib.util.spec_from_file_location('gfx09_publish',root/'scripts/gfx-09-publish.py')
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+changes=[]
+cases=[
+ ('src/cas-portrait-capture.mjs',module.stage_portrait,'  releasePortrait();'),
+ ('src/cas-studio-preview.mjs',module.stage_preview,'   const captured=active,recipeKey=captured.recipeKey;'),
+ ('src/cas-studio-host.mjs',module.stage_host,'  async function captureCurrentPortrait(){'),
+ ('src/game.js',module.owner_game,"import {prepareGraphicsApplication,watchGraphicsContext} from './graphics-runtime.mjs';")
+]
+for path,stage,guard in cases:
+ source=(root/path).read_text(encoding='utf-8')
+ staged=stage(source,changes)
+ assert staged!=source,path
+ assert "from './graphics-runtime.mjs'" not in staged,path
+ assert staged.count("from '../runtime.mjs'")==1,path
+ for bad in [source.replace(guard,'/* missing canonical contract */',1),source+'\n'+source,staged]:
+  try:stage(bad,[])
+  except RuntimeError:pass
+  else:raise AssertionError('missing/duplicate/already-staged shape admitted: '+path)
+ if path=='src/game.js':
+  assert staged.count("import {prepareGraphicsApplication} from '../adapter.mjs';")==1
+  assert "const graphicsRequested=new URLSearchParams(location.search).get('gfx09')||'webgpu';" in staged
+  assert "const graphicsRequested=readGraphicsPreference(saveStorage,location.search);" not in staged
+  assert "if(app.graphicsDevice.isWebGPU)fenceGraphicsLoss();" not in staged
+  assert "onRestored:()=>{viewportHealth.restoreContext(performance.now());refreshViewportPanel();}" in staged
+  assert "app.once('destroy',stopGraphicsContext);" in staged
+  assert "app.on('framerender',()=>{" in staged
+  assert "graphics-startup-webgl2" not in staged
+  assert "window.addEventListener('resize',gfx09Resize);" in staged
+  assert "portrait:studioHost.portrait" in staged
+source=(root/'index.html').read_text(encoding='utf-8')
+shell=(root/'experiments/gfx-09/lab-shell.html').read_text(encoding='utf-8')
+staged=module.stage_html(source,shell,changes)
+assert '<button id="menu-settings-btn" type="button" aria-controls="graphics-settings" hidden>' in staged
+assert '"playcanvas": "./adapter.mjs"' in staged
+assert '<script type="module" src="./bootstrap.mjs"></script>' in staged
+for bad in [source.replace('id="menu-settings-btn"','id="changed-settings-btn"',1),staged]:
+ try:module.stage_html(bad,shell,[])
+ except RuntimeError:pass
+ else:raise AssertionError('missing/already-staged UI contract admitted')
+print(json.dumps({'files':len(cases)+1,'changes':changes}))
+`;
+  const result=JSON.parse(execFileSync('python3',['-c',program,fileURLToPath(new URL('../',import.meta.url))],{encoding:'utf8'}));
+  assert.equal(result.files,5);
+  assert.ok(result.changes.some(change=>change.id==='reuse-adapter-prepared-application'));
+  assert.ok(result.changes.some(change=>change.id==='canonical-portrait-release'&&change.canonicalAnchorSha256));
+  assert.ok(result.changes.some(change=>change.id==='lab-header-only-renderer-control'));
+  assert.deepEqual(Object.fromEntries(paths.map(path=>[path,digest(path)])),before);
+});
+
+test('laboratory adapter hands main the already prepared binding without allocating another device',async()=>{
+  let source=readFileSync(new URL('../experiments/gfx-09/adapter.mjs',import.meta.url),'utf8');
+  const replace=(old,next='')=>{
+    assert.equal(source.split(old).length-1,1,'adapter import/export test seam changed');
+    source=source.replace(old,next);
+  };
+  replace("import * as PC from './vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';");
+  replace("import {prepareLabApplication} from './runtime.mjs';");
+  replace("export * from './vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';");
+  replace('export const Application=binding.Application;','const Application=binding.Application;');
+  replace('export async function prepareGraphicsApplication(','async function prepareGraphicsApplication(');
+  const canvas={},PC={version:'2.24.1'};let preparations=0;
+  const binding={device:{wgpu:null,on(){}},Application:class Application{},
+    receipt:()=>({requested:'webgpu',actual:'webgpu',isWebGPU:true}),disposeUnclaimed(){}};
+  const win={addEventListener(){},dispatchEvent(){}};
+  const context={PC,URLSearchParams,Event:class Event{},window:win,
+    document:{getElementById:id=>id==='game-canvas'?canvas:null},
+    location:{search:'?gfx09=webgpu'},performance:{now:()=>10},
+    prepareLabApplication:async args=>{
+      preparations++;assert.equal(args.pc,PC);assert.equal(args.canvas,canvas);assert.equal(args.requested,'webgpu');
+      return binding;
+    }};
+  const exports=await runInNewContext('(async()=>{'+source+'\nreturn {prepareGraphicsApplication,Application};})()',context);
+  assert.equal(preparations,1,'adapter import owns the sole device allocation');
+  for(let i=0;i<2;i++)assert.equal(await exports.prepareGraphicsApplication({
+    pc:{createGraphicsDevice(){assert.fail('main must not allocate another device');}},canvas,requested:'webgpu'
+  }),binding);
+  assert.equal(preparations,1);
+  assert.equal(exports.Application,binding.Application);
+  assert.equal(win.__GFX09().actual,'webgpu');
+  await assert.rejects(exports.prepareGraphicsApplication({canvas:{},requested:'webgpu'}),/request changed/);
+  await assert.rejects(exports.prepareGraphicsApplication({canvas,requested:'webgl2'}),/request changed/);
+  assert.equal(preparations,1);
 });
