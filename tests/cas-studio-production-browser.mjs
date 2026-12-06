@@ -198,6 +198,8 @@ try{
     // Read actual visible GPU morph weights, not a recipe echo or QA endpoint.
     const expected={jaw_neg:.8,jaw_pos:0,cheeks_neg:0,cheeks_pos:.45,nose_neg:0,nose_pos:.75,eyes_neg:.65};
     const garmentCounts=maleTrousers?(maleTrousers==='elegant'?[14956*3]:[2408*3,2626*3]):[(maleWardrobe?12330:1724)*3,(maleWardrobe?1712:2964)*3];
+    // Pinned footwear GLBs: sneakers has three primitives; mary_jane has one.
+    const footwearCounts=maleScenario?[12978,29757,29757]:[3012];
     const rendered=async()=>{
      const handle=await page.waitForFunction(async expected=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -209,12 +211,25 @@ try{
      assert.ok(materials.includes('skin'));assert.ok(materials.some(m=>/brow/i.test(m)));assert.ok(materials.some(m=>/lash/i.test(m)));return materials;
     };
     const footwearDraws=async()=>{
-     const app=await page.evaluateHandle(async()=>{const pc=await import('playcanvas');return pc.Application.getApplication()});
-     try{
-      // Keep the polling predicate synchronous; a Promise resolving false is truthy to waitForFunction.
-      const h=await page.waitForFunction(app=>{const shoe=app.root.findComponents('render').filter(c=>c.enabled&&c.entity.name==='Ready_footwear'&&c.entity.enabled===true).flatMap(c=>c.meshInstances??[]);return shoe.length===1&&shoe.every(m=>m.visible&&m.node?.enabled===true&&m.skinInstance.bones.length===104&&m.morphInstance.morph.targets.length===26)?shoe.map(m=>m.material.name):false},app,{timeout:120000});
-      try{const r=await h.jsonValue();assert.ok(Array.isArray(r)&&r.length===1,'positive footwear draw required');return r;}finally{await h.dispose();}
-     }finally{await app.dispose();}
+     const deadline=Date.now()+120000;let witness=null;
+     do{
+      witness=await page.evaluate(async({id,expected,footwearCounts})=>{
+       const pc=await import('playcanvas'),app=pc.Application.getApplication(),root=app.root.findByName('CAS resident '+id);
+       const draws=(root?.findComponents('render')??[]).flatMap(c=>(c.meshInstances??[]).map(m=>({c,m})));
+       const visible=({c,m})=>root?.enabled===true&&c.enabled&&c.entity.enabled===true&&m.visible&&m.node?.enabled===true;
+       const skin=draws.filter(({m})=>m.material?.name==='skin');
+       const matches=skin.filter(v=>visible(v)&&v.m.morphInstance&&Object.entries(expected).every(([name,value])=>{const i=v.m.morphInstance.morph.targets.findIndex(t=>t.name===name);return i>=0&&Math.abs(v.m.morphInstance.getWeight(i)-value)<1e-5}));
+       const bones=matches[0]?.m.skinInstance?.bones;
+       const details=({c,m})=>({entity:c.entity.name,node:m.node?.name??null,renderEnabled:c.enabled,entityEnabled:c.entity.enabled,nodeEnabled:m.node?.enabled??null,visible:m.visible,material:m.material?.name??null,count:m.mesh.primitive[0]?.count??0,bones:m.skinInstance?.bones?.length??0,targets:m.morphInstance?.morph.targets.length??0,grid:m.morphInstance?.morph.targets.filter(t=>/^grid_[012]{3}$/.test(t.name)).length??0,sameSkeleton:bones?.length===104&&m.skinInstance?.bones?.length===104&&m.skinInstance.bones.every((b,i)=>b===bones[i])});
+       const allShoes=draws.filter(({c})=>c.entity.name==='Ready_footwear'),shoe=allShoes.filter(visible),rows=shoe.map(details),counts=rows.map(v=>v.count).sort((a,b)=>a-b);
+       const positive=root?.enabled===true&&matches.length===1&&allShoes.length===footwearCounts.length&&rows.length===footwearCounts.length&&counts.every((n,i)=>n===footwearCounts[i])&&rows.every(v=>v.sameSkeleton&&v.targets===26&&v.grid===26);
+       return {positive,actorId:id,actorNode:root?.name??null,rootEnabled:root?.enabled??null,skinMatches:matches.length,skin:skin.map(details),expectedIndices:footwearCounts,actualIndices:counts,all:allShoes.map(details),shoes:rows};
+      },{id,expected,footwearCounts});
+      if(witness.positive){const r=witness.shoes.map(({material,count,bones,targets,grid})=>({material,count,bones,targets,grid}));assert.ok(Array.isArray(r)&&r.length===footwearCounts.length,'positive footwear primitive array required');return r;}
+      await page.waitForTimeout(250);
+     }while(Date.now()<deadline);
+     writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-footwear-failure.json',JSON.stringify(witness,null,2));
+     assert.fail('missing positive footwear witness on admitted resident: '+JSON.stringify(witness));
     };
     // Identify the exact admitted resident by its nondefault face weights,
     // then require both actual visible garment meshes on that very skeleton.
@@ -249,7 +264,7 @@ try{
     const reloaded=await rendered(),shoeReloaded=await footwearDraws();assert.deepEqual(shoeReloaded,shoeFirst);assert.deepEqual(await mixDraws(),mixFirst);console.log('STUDIO_WARDROBE_WORLD_PASS',engine,JSON.stringify({id,upper:created.appearance.slots.upper,lower:created.appearance.slots.lower,draws:mixFirst}));await shot('admitted-reload');
     if(maleTrousers){
      // Observe production scene data only. No runtime QA endpoint, pose write or clock write.
-     const scene=()=>page.evaluate(async({id,expected,garmentCounts})=>{
+     const scene=()=>page.evaluate(async({id,expected,garmentCounts,footwearCounts})=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication(),root=app.root.findByName('CAS resident '+id);
       // PlayCanvas 2.24.1 enabled includes the inherited hierarchy state.
       const visible=root?.enabled===true;
@@ -259,12 +274,13 @@ try{
       const bones=skins[0]?.m.skinInstance?.bones;
       const same=bones?.length===104?draws.filter(({m})=>m.skinInstance?.bones?.length===104&&m.skinInstance.bones.every((b,i)=>b===bones[i])):[];
       const garments=garmentCounts.map(count=>same.find(({m})=>m.mesh.primitive[0]?.count===count&&m.morphInstance.morph.targets.length===26&&m.morphInstance.morph.targets.filter(t=>/^grid_[012]{3}$/.test(t.name)).length===26));
-      const shoes=same.filter(({entity,m})=>entity.name==='Ready_footwear'&&m.morphInstance.morph.targets.length===26);
+      const shoes=same.filter(({entity,m})=>entity.name==='Ready_footwear'&&m.morphInstance.morph.targets.length===26&&m.morphInstance.morph.targets.filter(t=>/^grid_[012]{3}$/.test(t.name)).length===26);
+      const shoeIndices=shoes.map(({m})=>m.mesh.primitive[0]?.count??0).sort((a,b)=>a-b),shoesMatch=shoeIndices.length===footwearCounts.length&&shoeIndices.every((n,i)=>n===footwearCounts[i]);
       const layer=anims[0]?.baseLayer,position=root?.getPosition(),camera=app.root.findByName('Camera')?.camera,box=skins[0]?.m.aabb;
       let bounds=null;
       if(camera&&box){const points=[];for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){const p=camera.worldToScreen(new pc.Vec3(box.center.x+x*box.halfExtents.x,box.center.y+y*box.halfExtents.y,box.center.z+z*box.halfExtents.z));points.push(p)}const xs=points.map(p=>p.x),ys=points.map(p=>p.y);bounds={left:Math.min(...xs),right:Math.max(...xs),top:Math.min(...ys),bottom:Math.max(...ys)};}
-      return {actorNode:root?.name??null,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoes.length===1,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
-     },{id,expected,garmentCounts});
+      return {actorNode:root?.name??null,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoesMatch,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,footwearIndices:shoeIndices,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
+     },{id,expected,garmentCounts,footwearCounts});
      const waitScene=async(predicate,label,timeout=30000)=>{const end=Date.now()+timeout;let r;do{r=await scene();if(r.positive&&r.finite&&predicate(r))return r;await page.waitForTimeout(50)}while(Date.now()<end);assert.fail(label+': '+JSON.stringify(r));};
      const pause=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');await tap('pause-btn');const saved=await read();assert.equal(saved.paused,true);const actor=getActor(saved,id);assert.ok(actor,'decoded bound actor');return {minutes:saved.minutes,action:actor.action?JSON.parse(JSON.stringify(actor.action)):null,position:{...actor.position},appearance:saved.people[id].visual.appearance};};
      const resume=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');await tap('pause-btn');assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');};
@@ -284,6 +300,9 @@ try{
      await menu();if(await page.locator('#auto-btn').getAttribute('aria-pressed')==='true')await tap('auto-btn');
      if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')!=='true')await tap('item-labels-btn');
      await tap('view-close');assert.equal(await page.locator('#speed-btn').innerText(),'1×');
+     // Admission/reload need not preserve the seed pause; establish it through the real UI.
+     if(await page.locator('#pause-btn').getAttribute('aria-label')==='Пауза')await pause();
+     assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');assert.equal((await read()).paused,true);
      const idle=await waitScene(r=>r.clip==='Toyxyz_Idle_relaxed','ordinary idle');
      const idleFrame=await frame('idle');assert.equal(idleFrame.clip,'Toyxyz_Idle_relaxed');
      worldEvidence.push({state:'idle',scene:compact(idleFrame)});
