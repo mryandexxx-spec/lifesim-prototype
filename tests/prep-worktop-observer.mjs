@@ -1,5 +1,5 @@
 /** B2.3 actual scene observations. No scene, animation, camera or domain writes.
- * Skin points use the accepted PC 2.24.1 boneWorld * inverseBind reader.
+ * Skin points use the PC 2.24.1 retained morph sources, then boneWorld * inverseBind.
  * Deterministic subsets document deformation; they do not prove skin collision.
  */
 import * as pc from 'playcanvas';
@@ -90,6 +90,44 @@ export async function install({who,fixture,sku}){
   arm:n=>/^mixamorig:(?:Right|Left)(?:Arm|ForeArm)$/.test(n)||/^(?:upperarm|lowerarm)0[12]\.[RL]$/.test(n),
   torso:n=>/^mixamorig:(?:Hips|Spine\d*)$/.test(n)||/^(?:pelvis|spine\d+)$/.test(n)
  };
+ function readMorph(mi,vertexCount){
+  const instance=mi.morphInstance;
+  if(!instance){
+   if(mi.mesh.morph)throw Error('Actual skin morph source has no observable instance');
+   return {active:[],receipt:{present:false,targetCount:0,weights:[],zeroEffectiveWeights:true,zeroEffectivePositionWeights:true}};
+  }
+  const morph=instance.morph,targets=morph?.targets,epsilon=0.00001;
+  if(pc.version!=='2.24.1'||!Array.isArray(targets)||!targets.length||typeof instance.getWeight!=='function')throw Error('Unsupported actual morph source contract');
+  const active=[],weights=targets.map((target,index)=>{
+   const weight=instance.getWeight(index);
+   if(!Number.isFinite(weight)||typeof target.morphPositions!=='boolean'||typeof target.morphNormals!=='boolean')throw Error('Invalid actual morph target or weight');
+   const effectiveWeight=Math.abs(weight)>epsilon?Math.fround(weight):0;
+   if(!Number.isFinite(effectiveWeight))throw Error('Invalid actual Float32 morph weight');
+   if(effectiveWeight!==0&&target.morphPositions){
+    const deltas=target.deltaPositions;
+    if(!deltas||deltas.length!==vertexCount*3)throw Error('Active morph position deltas unavailable');
+    active.push({index,effectiveWeight,deltas});
+   }
+   return {index,name:target.name??null,weight,effectiveWeight,position:target.morphPositions,normal:target.morphNormals};
+  });
+  return {active,receipt:{present:true,engineVersion:pc.version,engineRevision:pc.revision,targetCount:targets.length,
+   epsilon,weights,activePositionTargets:active.map(t=>t.index),zeroEffectiveWeights:weights.every(t=>t.effectiveWeight===0),
+   zeroEffectivePositionWeights:active.length===0,rendererUpdatePending:instance._dirty===true,
+   sourceTextureFormat:morph._textureFormat,blendTextureFormat:morph._renderTextureFormat,
+   method:'current getWeight -> engine epsilon -> Float32 weight; retained MorphTarget.deltaPositions; reread every pose',
+   precision:'CPU reconstruction; RGBA16F storage/output rounding is not directly measured; no GPU vertex or pixel readback'}};
+ }
+ function morphPoint(row,morph){
+  const position=row.point.slice(),contributions=[];
+  for(const target of morph.active){
+   const offset=row.vertex*3,deltaPosition=[target.deltas[offset],target.deltas[offset+1],target.deltas[offset+2]];
+   if(!finite(deltaPosition))throw Error('Nonfinite active morph position delta');
+   for(let k=0;k<3;k++)position[k]+=target.effectiveWeight*deltaPosition[k];
+   contributions.push({target:target.index,deltaPosition});
+  }
+  if(!finite(position))throw Error('Nonfinite morphed source skin point');
+  return {position,contributions};
+ }
  function prepareSkin(model){
   const selected={hand:[],arm:[],torso:[]};let meshIndex=0,sourceVertices=0;
   for(const mi of activeMeshes(model)){
@@ -109,9 +147,8 @@ export async function install({who,fixture,sku}){
     }
     if(Math.abs(total-1)>1e-4)throw Error('Actual skin influence sum is invalid');
     for(const group of Object.keys(groups))if(membership[group]>=.5){
-     if(mi.morphInstance||mi.mesh.morph)throw Error('Selected skin has unsupported morph deformation');
      const point=positions.slice(i*3,i*3+3);if(!finite(point))throw Error('Nonfinite source skin point');
-     selected[group].push({id:group+':mesh'+index+':vertex'+i,group,meshIndex:index,vertex:i,mi,skin,binds,point,influences});
+     selected[group].push({id:group+':mesh'+index+':vertex'+i,group,meshIndex:index,vertex:i,vertexCount:count,mi,skin,binds,point,influences});
     }
    }
   }
@@ -124,11 +161,13 @@ export async function install({who,fixture,sku}){
   const result={samples,eligibility,sourceVertices};skinCache.set(model,result);return result;
  }
  function skin(model){
-  const prepared=skinCache.get(model)||prepareSkin(model),matrices=new Map(),sources=new Map();let paletteMaxDelta=0,paletteSamples=0;
+  const prepared=skinCache.get(model)||prepareSkin(model),matrices=new Map(),sources=new Map(),morphs=new Map();let paletteMaxDelta=0,paletteSamples=0;
   const samples=prepared.samples.map(row=>{
+   let morph=morphs.get(row.mi);if(!morph){morph=readMorph(row.mi,row.vertexCount);morphs.set(row.mi,morph);}
+   const morphed=morphPoint(row,morph);
    let map=matrices.get(row.skin);if(!map){map=new Map();matrices.set(row.skin,map);}
-   let source=sources.get(row.meshIndex);if(!source){source={meshIndex:row.meshIndex,node:nodePath(row.mi.node),meshWorldMatrix:Array.from(row.mi.node.getWorldTransform().data),bones:new Map()};sources.set(row.meshIndex,source);}
-   const actual=new pc.Vec3(),palette=new pc.Vec3(),point=new pc.Vec3(...row.point);let paletteAvailable=true;
+   let source=sources.get(row.meshIndex);if(!source){source={meshIndex:row.meshIndex,node:nodePath(row.mi.node),meshWorldMatrix:Array.from(row.mi.node.getWorldTransform().data),morph:morph.receipt,bones:new Map()};sources.set(row.meshIndex,source);}
+   const actual=new pc.Vec3(),palette=new pc.Vec3(),point=new pc.Vec3(...morphed.position);let paletteAvailable=true;
    for(const {joint,weight} of row.influences){
     if(!map.has(joint))map.set(joint,new pc.Mat4().mul2(row.skin.bones[joint].getWorldTransform(),row.binds[joint]));
     if(!source.bones.has(joint))source.bones.set(joint,{joint,name:row.skin.bones[joint].name,worldMatrix:Array.from(row.skin.bones[joint].getWorldTransform().data),inverseBind:Array.from(row.binds[joint].data)});
@@ -136,14 +175,16 @@ export async function install({who,fixture,sku}){
     const last=row.skin.matrices?.[joint];if(last)palette.add(last.transformPoint(point).mulScalar(weight));else paletteAvailable=false;
    }
    const world=xyz(actual);if(!finite(world))throw Error('Nonfinite deformed skin sample');
-   const result={id:row.id,group:row.group,meshIndex:row.meshIndex,vertex:row.vertex,sourcePosition:row.point,influences:row.influences,world};
+   const result={id:row.id,group:row.group,meshIndex:row.meshIndex,vertex:row.vertex,sourcePosition:row.point,
+    morphedSourcePosition:morphed.position,morphContributions:morphed.contributions,influences:row.influences,world};
    if(paletteAvailable){const rendered=row.mi.node.getWorldTransform().transformPoint(palette);result.renderedWorld=xyz(rendered);if(!finite(result.renderedWorld))throw Error('Nonfinite rendered skin palette');paletteMaxDelta=Math.max(paletteMaxDelta,actual.distance(rendered));paletteSamples++;}
    return result;
   });
   return {samples,sources:[...sources.values()].map(s=>({...s,bones:[...s.bones.values()]})),matrixLayout:'PlayCanvas column-major',
    eligibility:prepared.eligibility,sourceVertices:prepared.sourceVertices,paletteSamples,paletteMaxDelta:paletteSamples?paletteMaxDelta:null,
    selection:'stable mesh/vertex order; evenly spaced <=32 per group with >=0.5 combined group influence',
-   method:'sum(weight * boneWorld * inverseBind * sourcePosition), original four influences; no skin/animation update calls',
+   method:'morphedSourcePosition = sourcePosition + sum(effectiveMorphWeight * retainedDeltaPosition); then sum(skinWeight * boneWorld * inverseBind * morphedSourcePosition); original four influences; no skin/morph/animation update calls',
+   precision:'CPU reconstruction from retained actual sources; RGBA16F storage/output rounding not directly measured; renderedWorld is the palette-based CPU comparison, not GPU readback',
    limits:LIMITS,coverage:'bounded deformed hand/arm/torso samples; complete surface and collision not qualified'};
  }
  function bone(model,side,part){const legacy={arm:'Arm',fore:'ForeArm',hand:'Hand',foot:'Foot'};

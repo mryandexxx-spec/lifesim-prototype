@@ -288,8 +288,8 @@ async def run(*,fresh,rows,out):
         assert prop['vertices']>0 and all(math.isfinite(x) for x in prop['lo']+prop['hi']),prop
         assert all(math.sqrt(sum(max(l-v,0,v-h)**2 for v,l,h in zip([point['x'],point['y'],point['z']],prop['lo'],prop['hi'])))>=.003 for point in trial['bladeCorners']),(who,prop,trial)
         assert all(math.sqrt(sum(max(l-v,0,v-h)**2 for v,l,h in zip([point['x'],point['y'],point['z']],prop['lo'],prop['hi'])))>=.015 for point in trial['wrists']),(who,prop,trial)
-       if stone and not contacts:supplement['firstWorkingPose']=await pose(page,'first-working')
        contacts.append({**trial,'ingredients':ing})
+       if stone and len(contacts)==1:supplement['firstWorkingPose']=await pose(page,'first-working')
       elif trial.get('phase') in ('turning','settling'):
        assert not contacts,('tool lost after work began',who,trial)
        assert s['knives']==0,(who,trial,s['knives'])
