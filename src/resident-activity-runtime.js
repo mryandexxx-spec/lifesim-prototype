@@ -1,6 +1,6 @@
 import {prepareHouseholdEffectStep} from './household-clock.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
-import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident} from './city/spatial-runtime.js';
+import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,outsidePeersClearForHome} from './city/spatial-runtime.js';
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
@@ -403,17 +403,17 @@ const peerPresent=(root,id,actor=savedResidentActor(root,id))=>!['working','wait
 function snapshotPeerClear(root,id){
   const positions=others(root,id).filter(([other,actor])=>peerPresent(root,other,actor))
     .map(([,actor])=>({...actor.position}));
-  return (from,to)=>positions.every(p=>segmentDistance(p,from,to)>=gap);
+  return (from,to)=>positions.every(p=>segmentDistance(p,from,to)>=gap)&&outsidePeersClearForHome(root,id,from,to);
 }
 export function residentCollisionFree(root,id,point){
   if(!Number.isFinite(point?.x)||!Number.isFinite(point?.z))return false;
-  return others(root,id).every(([other,actor])=>{
+  return outsidePeersClearForHome(root,id,point,point)&&others(root,id).every(([other,actor])=>{
     return !peerPresent(root,other,actor)||distance(actor.position,point)>=gap;
   });
 }
 export function residentSegmentClear(root,id,from,to,{additionalOnly=false}={}){
   if(!Number.isFinite(from?.x)||!Number.isFinite(to?.x))return false;
-  return others(root,id).every(([other,actor])=>{
+  return outsidePeersClearForHome(root,id,from,to)&&others(root,id).every(([other,actor])=>{
     if(additionalOnly&&!isIndependentSoloHousehold(root)&&!extraPattern.test(other))return true;
     return !peerPresent(root,other,actor)||segmentDistance(actor.position,from,to)>=gap;
   });

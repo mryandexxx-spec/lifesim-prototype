@@ -226,6 +226,7 @@ export function parkQueuedHead(queues,residentId,seq,reason,at=0){
   const task=active.shift();
   parked.push({...task,blockedReason:reason,
     blockedAt:Number.isFinite(at)&&at>=0?Math.min(at,1000000000):0});
+  if(queues.schema===2)parked.sort((a,b)=>a.seq-b.seq);
   return true;
 }
 /** Rescue of an already accepted active manual invitation when its future
@@ -235,7 +236,7 @@ export function parkQueuedHead(queues,residentId,seq,reason,at=0){
 export function parkInterruptedAction(queues,residentId,request,reason,at=0){
   const parked=blockedActions(queues,residentId),persons=Object.keys(queues?.byResident||{});
   if(!Array.isArray(parked)||parked.length>=MAX_BLOCKED_QUEUE||
-    !count(queues?.nextSeq)||!BLOCKED_REASONS.includes(reason))return null;
+    !count(queues?.nextSeq)||queues.schema===2&&queues.nextSeq>=1000000000||!BLOCKED_REASONS.includes(reason))return null;
   const command=sanitizeQueueCommand(residentId,request,persons);
   if(!command)return null;
   const task={seq:queues.nextSeq++,...command,blockedReason:reason,
@@ -248,7 +249,7 @@ export function parkInterruptedAction(queues,residentId,request,reason,at=0){
 export function retryBlockedAction(queues,residentId,seq,at=0){
   const parked=blockedActions(queues,residentId),active=pendingActions(queues,residentId);
   if(!count(seq)||!Array.isArray(parked)||!Array.isArray(active)||
-    active.length>=MAX_ACTION_QUEUE||!count(queues?.nextSeq))return null;
+    active.length>=MAX_ACTION_QUEUE||!count(queues?.nextSeq)||queues.schema===2&&queues.nextSeq>=1000000000)return null;
   const index=parked.findIndex(task=>task.seq===seq);
   if(index<0)return null;
   const command=sanitizeQueueCommand(residentId,parked[index],
@@ -269,7 +270,7 @@ export function removeBlockedAction(queues,residentId,seq){
   items.splice(index,1);return true;
 }
 export function enqueueAction(queues,residentId,request){
-  if(!record(queues)||!count(queues.nextSeq)||
+  if(!record(queues)||!count(queues.nextSeq)||queues.schema===2&&queues.nextSeq>=1000000000||
     !Object.hasOwn(queues.byResident||{},residentId))return null;
   const persons=Object.keys(queues.byResident);
   const task=sanitizeQueueCommand(residentId,request,persons);

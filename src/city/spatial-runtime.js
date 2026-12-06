@@ -2,7 +2,7 @@
  * the root, household clock, actionQueues and actors remain native owners.
  * No storage write or independent timer. */
 import {spatialContext,residentAtHome} from './spatial-context.js';
-import {spatialHomeLotId,spatialLotBounds,spatialEdge,spatialPositionToCity,positionInSpatialPlace} from './spatial.js';
+import {spatialHomeLotId,spatialLotBounds,spatialEdge,spatialPortal,spatialPositionToCity,positionInSpatialPlace} from './spatial.js';
 import {activeResidenceIds,activeResidentActor,isIndependentIntegratedHousehold} from '../resident-registry.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine} from '../navigation.js';
 import {poolOccupiesDryPosition} from '../pool-swim-runtime.js';
@@ -47,6 +47,7 @@ function spatialPositionClear(root,spatial,actor){
 export function validateSpatialRuntime(root,{physical=false}={}){
  const spatial=spatialContext(root);if(!spatial)return false;
  const people=actors(root);
+ if(root.additionalSocial&&Object.values(root.travelGroups?.byId||{}).some(g=>g.participants.some(p=>p.seq===root.additionalSocial.seq)))return false;
  if(!validateTravelLedger(spatial,root.actionQueues,root.travelGroups,people))return false;
  for(const [id,a] of Object.entries(people)){
   if(a.action?.id==='travel'&&(workBound(root,id)||phoneCallEngaged(root,id)||
@@ -105,7 +106,14 @@ export function enqueueNativeTravel(root,request){
  const s=spatialContext(root);
  if(!s||!isIndependentIntegratedHousehold(root)||dialogueNeedsDecision(root))return fail('travel-unavailable');
  const r=projectTravelEnqueue(s,root.actionQueues,root.travelGroups,actors(root),request);
- if(r.ok)adoptGroup(root,r);
+ if(r.ok){
+  const portal=spatialPortal(s,request.toPortalId);
+  for(const p of request.participants){
+   const nav=navigation(root,p.residentId,s,false);
+   if(!nav.localClear(portal.lotId,p.arrivalPoint,p.arrivalPoint)||!nav.localPath(portal.lotId,portal.point,p.arrivalPoint))return fail('travel-arrival-unreachable');
+  }
+  adoptGroup(root,r);
+ }
  return r.ok?ok({travelId:r.travelId}):r;
 }
 export function cancelNativeTravel(root,travelId){
@@ -168,4 +176,16 @@ export function tickNativeSpatialResident(root,id,actor,minutes){
  if(!tickSpatialNeeds(actor,minutes,context))throw Error('Unsupported spatial needs state');
  actor.minutes=root.minutes;
  return true;
+}
+
+/** Compare outside peers only in the common city frame; never compare a
+ * neighbor's local X/Z with the home actor's local X/Z. */
+export function outsidePeersClearForHome(root,id,from,to){
+ const s=spatialContext(root);if(!s)return true;
+ const place={kind:'lot',lotId:spatialHomeLotId(s)},a=cityPoint(s,place,from),b=cityPoint(s,place,to);
+ if(!a||!b)return false;
+ return Object.entries(actors(root)).every(([peer,p])=>{
+  if(peer===id||residentAtHome(root,peer)||!physicalPeer(root,peer,p))return true;
+  const point=cityPoint(s,p.place,p.position);return point&&segmentDistance(point,a,b)>=gap-EPS;
+ });
 }

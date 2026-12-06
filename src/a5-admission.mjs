@@ -11,14 +11,18 @@ import {residentCollisionFree,residentIdsForSimulation} from './resident-activit
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {restoreRecipe,migrateLegacy,SCHEMA} from './appearance-recipe.mjs';
 import {isIndependentSoloHousehold,activeResidentEntries} from './resident-registry.js';
+import {residentAtHome,spatialContext} from './city/spatial-context.js';
+import {spatialHomeLotId,spatialLotPortals} from './city/spatial.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function restoreResidentAppearance(a){
  return a?.schema===SCHEMA?restoreRecipe(a):migrateLegacy(a).base;
 }
 export function findResidentAdmissionPoint(root,id){
+ const spatial=spatialContext(root),home=spatial&&spatialHomeLotId(spatial);
+ const entries=isIndependentSoloHousehold(root)?activeResidentEntries(root).filter(([who])=>residentAtHome(root,who)):[];
  const anchor=isIndependentSoloHousehold(root)
-   ?activeResidentEntries(root).find(([who])=>who===root.selectedSim)?.[1]?.position
+   ?entries.find(([who])=>who===root.selectedSim)?.[1]?.position??entries[0]?.[1]?.position??(spatial?spatialLotPortals(spatial,home)[0]?.point:null)
    :root.position;
  if(!anchor)return null;
  const start=nearestWalkable(anchor,root.world);
