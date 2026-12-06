@@ -40,6 +40,8 @@ import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js?v=ux3-r92-portrait1';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
+import {acquireSaveLease,saveLeaseHeld,releaseSaveLease as releaseCitySaveLease,createCityNewGameSeed,captureCityMigration,prepareCityMigration,commitCityMigration} from './city/persistence-session.js';
+import {createSaveRecoveryUI} from './city/recovery-ui.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
 import {createNativeStudioHost} from './cas-studio-host.mjs';
@@ -285,7 +287,12 @@ function suggestedGameDate(){
   }catch{return DEFAULT_CIVIL_DATE;}
 }
 const calendarSuggestion=suggestedGameDate();
+const legacyOwnerTopology=createLegacyLocalOwnerTopology();
+// Recovery can still report inaccessible storage without inventing an empty save.
+const saveStorage=(()=>{try{return window.localStorage;}catch{return Object.freeze({getItem(){throw new Error('storage-unavailable');},setItem(){throw new Error('storage-unavailable');}});}})();
 let game;
+let portablePreviewPaused=false,pendingCityMigration=null,cityNewGameSeed=null,cityRecoveryWitness=null;
+let beforeCityRecoveryRestore=()=>{},runtimeInitialised=false;
 const householdSpeed=createHouseholdSpeedController();
 let calendarNeedsPersistence=false;
 let billsNeedsPersistence=false;
@@ -303,43 +310,84 @@ const legacyDiagnostic=new URLSearchParams(location.search).get('furniture')==='
 // Both production formats share the original production registry lock.
 // The native root must not be read/adopted before the exclusive grant.
 let releaseSaveLease=null,saveLeaseRetired=false;
-const saveLeaseAdmission=await new Promise(resolve=>{
- try{
-  if(!navigator.locks?.request){resolve('unavailable');return;}
-  navigator.locks.request('lifesim:'+registryReleaseKey,{mode:'exclusive',ifAvailable:true},lock=>{
-   if(!lock){resolve('busy');return;}
-   return new Promise(release=>{releaseSaveLease=release;resolve('held');});
-  }).catch(()=>resolve('unavailable'));
- }catch{resolve('unavailable');}
-});
+let cityLeaseAdmission;
+try{cityLeaseAdmission=await acquireSaveLease(navigator.locks,registryReleaseKey);}
+catch{cityLeaseAdmission={status:'unavailable'};}
+const saveLeaseAdmission=cityLeaseAdmission.status;
+let citySaveLease=cityLeaseAdmission.lease??null;
 let saveWriteLease=saveLeaseAdmission==='held';
+if(saveWriteLease)releaseSaveLease=()=>releaseCitySaveLease(citySaveLease);
+async function requestRecoveryLease(){
+ if(saveLeaseHeld(citySaveLease))return {status:'held',lease:citySaveLease};
+ let result;try{result=await acquireSaveLease(navigator.locks,registryReleaseKey);}catch{return {status:'unavailable'};}
+ if(result.status==='held'){
+  citySaveLease=result.lease;saveWriteLease=true;saveLeaseRetired=false;
+  releaseSaveLease=()=>releaseCitySaveLease(citySaveLease);
+ }
+ return result;
+}
+// Startup recovery has no normal game lifecycle handlers yet.
+window.addEventListener('pagehide',event=>{
+ if(event.isTrusted&&!runtimeInitialised){saveWriteLease=false;releaseCitySaveLease(citySaveLease);}
+});
 let mobR4QA=mobDiagnostic;
-if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=localStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
+if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=saveStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
 const mobR4Key=mobDiagnostic?SAVE_KEY+'.mob-r4-qa':registryReleaseKey;
 let independentStorageSession=null,mobStartupError=null;
+const saveRecoveryUI=createSaveRecoveryUI({
+ document,storage:saveStorage,sourceKey:SAVE_KEY,key:registryReleaseKey,
+ catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
+ getLease:()=>citySaveLease,requestLease:requestRecoveryLease,
+ getWitness:()=>cityRecoveryWitness??independentStorageSession?.recoveryWitness,
+ onOpen:()=>{portablePreviewPaused=true;},
+ onClose:()=>{portablePreviewPaused=false;},
+ beforeRestore:()=>{beforeCityRecoveryRestore();},
+ onRestored:()=>{saveWriteLease=false;releaseCitySaveLease(citySaveLease);window.location.reload();}
+});
 try {
   if(!saveWriteLease)throw new Error('save-lease-'+saveLeaseAdmission);
+  if(saveStorageLocked)throw new Error('storage-unreadable');
   if(mobR4QA){
-    const opened=openIndependentStorageSession(localStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic});
+    const opened=openIndependentStorageSession(saveStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic,...(!mobDiagnostic?{lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping}:{})});
     if(opened.status!=='ready'){mobStartupError=opened.reason;throw new Error(opened.reason);}
     independentStorageSession=opened;game=opened.root;
   }else{
-  const storedSnapshot=readV1Save(localStorage,SAVE_KEY);
+  const storedSnapshot=readV1Save(saveStorage,SAVE_KEY);
   if(storedSnapshot.status==='locked')
     throw new Error('Unsupported or damaged saved game');
   const stored=storedSnapshot.value;
   billsNeedsPersistence=stored?.householdBills?.schema!==1;
   calendarNeedsPersistence=stored?.calendar?.schema!==1||
     !parseCivilDate(stored.calendar.startCivilDate);
-  game=loadHousehold(stored,calendarSuggestion);
+  if(storedSnapshot.status==='missing'&&!mobDiagnostic){
+   const fresh=createCityNewGameSeed(calendarSuggestion);game=fresh.root;cityNewGameSeed=fresh.seed;
+  }else game=loadHousehold(stored,calendarSuggestion);
+  }
+  if(!mobDiagnostic&&independentStorageSession?.format!=='city'&&legacyOwnerTopology.ok){
+   const captured=captureCityMigration(saveStorage,{
+    sourceKey:SAVE_KEY,key:registryReleaseKey,lease:citySaveLease,
+    catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
+    expectedRuntimeRoot:game,newGameSeed:cityNewGameSeed
+   });
+   if(captured.ok){
+    const prepared=prepareCityMigration(captured.capture);
+    if(prepared.ok)pendingCityMigration=prepared.proposal;
+    else if(prepared.recoveryRequired)throw new Error(prepared.reason);
+   }else if(captured.recoveryRequired)throw new Error(captured.reason);
   }
 } catch (error) {
-  if(mobR4QA)mobStartupError=mobStartupError||error?.message||'storage-failed';
+  mobStartupError=mobStartupError||error?.message||'storage-failed';
   saveStorageLocked=true;
-  game=newHousehold(calendarSuggestion);
-  calendarNeedsPersistence=true;
-  billsNeedsPersistence=true;
 }
+// Never initialize a substitute world for a failed authority read.
+if(saveStorageLocked){
+ saveRecoveryUI.mount($('loading'),{
+  reason:mobStartupError||'storage-unreadable',
+  message:saveLeaseAdmission==='busy'?'Игра открыта в другой вкладке. Закройте её и повторите загрузку. Скачать данные можно и сейчас.':
+   saveLeaseAdmission==='unavailable'?'Браузер не предоставил безопасную запись. Откройте игру в Safari. Доступные данные можно скачать для восстановления.':undefined
+ });
+}else{
+runtimeInitialised=true;
 // OF-C deterministic browser evidence: the normal v1 loader resumes time.
  // Only an explicit QA URL starts paused; production save semantics are unchanged.
  if(new URLSearchParams(location.search).get('furniture')==='qa'&&
@@ -549,7 +597,7 @@ let casStartupPending=false;
 // After confirmed backup import, pagehide/visibility/timer must NEVER write the old live family.
 let restoreReloadPending=false;
 // READ-P2: observation only, never a new save authority.
-const legacyOwnerTopology=createLegacyLocalOwnerTopology();
+
 const currentNativeLot=()=>localNativeLot(game,legacyOwnerTopology);
 const ownerReadQA=new URLSearchParams(location.search).get('world-read')==='qa';
 // QA-only matched control: same native game and UI, no adopted owner or projection.
@@ -594,7 +642,7 @@ if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  nativeDirectory:()=>{const d=createPopulationDirectory(game);return {people:d.ids.length,kinship:d.kinship.length,references:d.referenceOnlyIds.length};},
  rootBytes:()=>JSON.stringify(game)
 });
-const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease;
+const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused;
 // COMMAND uses the same native root, lease and explicit local mapping. The
 // inspected queue owner is independent of the currently controlled actor.
 const queueGate=createQueueEditGate(()=>{
@@ -622,7 +670,13 @@ function clearStopGates(){queueStopGate.clear();profileStopGate.clear();}
 function lockIndependentStorage(){
   markOwnerStorageLocked();independentStorageSession?.lock();
   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
+  if(independentStorageSession?.format==='city')saveRecoveryUI.open({reason:'city-save-conflict'});
 }
+beforeCityRecoveryRestore=()=>{
+ markOwnerStorageLocked();retireOwnerReadForReload();
+ independentStorageSession?.retire?.();
+};
+
 // Backup operations may lock the native session internally before any storage event.
 // This bridge reads only the native in-memory flag; no extra storage verification.
 function propagateIndependentStorageLock(){
@@ -3619,6 +3673,10 @@ createHudPanel({
 $('save-btn').addEventListener('click', () => {
   if(save())setViewOpen(false,{restoreFocus:true});
 });
+$('save-recovery-btn').addEventListener('click',()=>{setViewOpen(false);saveRecoveryUI.open();});
+document.addEventListener('click',event=>{
+ if(event.target?.closest?.('[data-save-recovery]'))saveRecoveryUI.open({reason:'write-not-confirmed'});
+});
 // QSK-09: manual file backup with explicit read-only preview and atomic restore.
 let pendingBackup=null;
 const backupDialog=$('backup-review');
@@ -3629,7 +3687,8 @@ function backupText(summary){
     ' · очередь: '+summary.queued;
 }
 const closeBackup=()=>{
-  pendingBackup=null;
+  independentStorageSession?.cancelBackupPreview?.(pendingBackup);
+  portablePreviewPaused=false;pendingBackup=null;
   if(backupDialog.open)backupDialog.close();
 };
 $('backup-export-btn').addEventListener('click',()=>{
@@ -3640,7 +3699,7 @@ $('backup-export-btn').addEventListener('click',()=>{
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
   link.href=url;
-  link.download=(mobR4QA?'blins-lifesim-registry-':'blins-lifesim-v1-')+new Date().toISOString().slice(0,10)+'.json';
+  link.download=(independentStorageSession?.format==='city'?'blins-lifesim-city-':mobR4QA?'blins-lifesim-registry-':'blins-lifesim-v1-')+new Date().toISOString().slice(0,10)+'.json';
   document.body.append(link);
   link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -3659,13 +3718,14 @@ $('backup-file').addEventListener('change',async event=>{
   closeBackup();
   const file=event.target.files?.[0];
   if(!file)return;
-  if(file.size>(mobR4QA?48_003_072:MAX_V1_BACKUP_BYTES)){toast('Файл слишком большой');return;}
+  if(file.size>(independentStorageSession?.format==='city'?96_000_000:mobR4QA?48_003_072:MAX_V1_BACKUP_BYTES)){toast('Файл слишком большой');return;}
   let text;
   try{text=await file.text();}catch{toast('Не удалось прочитать файл');return;}
   if(!canRestoreGameSave())return;
   const checked=mobR4QA?independentStorageSession.previewBound(text):validateV1BackupText(text);
   if(!checked.ok){propagateIndependentStorageLock();toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
   pendingBackup=checked;
+  if(independentStorageSession?.format==='city')portablePreviewPaused=true;
   $('backup-current').textContent=backupText(mobR4QA?{...backupSummary(game),residents:residentIdsForSimulation(game).length}:backupSummary(game));
   $('backup-incoming').textContent=backupText(checked.summary);
   $('backup-filename').textContent=file.name;
@@ -3674,7 +3734,7 @@ $('backup-file').addEventListener('change',async event=>{
   $('backup-apply').focus({preventScroll:true});
 });
 $('backup-cancel').addEventListener('click',closeBackup);
-backupDialog.addEventListener('close',()=>{pendingBackup=null;});
+backupDialog.addEventListener('close',()=>{independentStorageSession?.cancelBackupPreview?.(pendingBackup);pendingBackup=null;portablePreviewPaused=false;});
 $('backup-apply').addEventListener('click',()=>{
   if(!canRestoreGameSave()||!pendingBackup)return;
   if(!bootReadyToSave){toast('Дождись готовности игры');return;}
@@ -3698,7 +3758,7 @@ $('reset-btn').addEventListener('click', () => {
   if(!saveWriteLease||!bootReadyToSave||restoreReloadPending)return;
   if(v1WriteUncertain||boundWriteUncertain){toast('Перезагрузите игру перед сбросом');return;}
   if(mobR4QA){
-    if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущее сохранение MOB будет заменено, исходный сейв останется нетронутым.'))return;
+    if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущий прогресс будет заменён. Рекомендуем сначала скачать резервную копию.'))return;
     const result=independentStorageSession.reset({confirmed:true});
     if(!result.ok){verifyIndependentStorage();toast('Не удалось подтвердить сохранение новой игры');return;}
     retireOwnerReadForReload();window.location.reload();return;
@@ -6724,7 +6784,7 @@ function boot() {
           const prepared=prepareIndependentCheckpointMigration(candidate);
           if(!prepared.ok){fallback(prepared.reason);return;}
           if(!save(true)){fallback('storage-failed');return;}
-          const opened=openIndependentStorageSession(localStorage,SAVE_KEY,registryReleaseKey,{allowPortableBackup:true});
+          const opened=openIndependentStorageSession(saveStorage,SAVE_KEY,registryReleaseKey,{allowPortableBackup:true,lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping});
           if(opened.status!=='ready'){fallback(opened.reason);return;}
           const result=opened.write();
           if(!result.ok){if(opened.uncertain)fenceUncertainBoundWrite();fallback(result.reason);return;}
@@ -10685,7 +10745,7 @@ function boot() {
     // Mandatory dialogue decisions freeze clock/needs/autonomy/animation
     // without altering the player's saved manual pause preference.
     shiftSummary.flush();
-    const active=saveWriteLease&&bootReadyToSave&&!restoreReloadPending&&!v1WriteUncertain&&(!mobR4QA||!saveStorageLocked)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
+    const active=saveWriteLease&&bootReadyToSave&&!portablePreviewPaused&&!restoreReloadPending&&!v1WriteUncertain&&(!mobR4QA||!saveStorageLocked)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!boundWriteUncertain&&!document.hidden;
     const frameActive=active&&!buildMode&&!outdoorMode;
     const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;
@@ -12549,6 +12609,25 @@ function boot() {
     if(!saveWriteLease)return;
     casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
     if(casReady&&new URLSearchParams(location.search).has('cas-recovery')){const url=new URL(location.href);url.searchParams.delete('cas-recovery');history.replaceState(null,'',url.href);}
+    // C cutover is prepared from the original durable capture. Required 3D
+    // must succeed first; neither boot decoration nor elapsed loading time
+    // can become the migration authority.
+    if(casReady&&pendingCityMigration){
+      const proposal=pendingCityMigration;pendingCityMigration=null;
+      const migrated=commitCityMigration(proposal,{expectedRuntimeRoot:game});
+      cityRecoveryWitness=migrated.recoveryWitness??migrated.witness??cityRecoveryWitness;
+      if(migrated.ok){
+        independentStorageSession?.retire?.();retireOwnerReadForReload();
+        retireSaveLease();window.location.reload();return;
+      }
+      if(migrated.recoveryRequired||!['unchanged','not-attempted'].includes(migrated.writeState)){
+        markOwnerStorageLocked();independentStorageSession?.lock();
+        $('loading').hidden=true;
+        saveRecoveryUI.open({reason:migrated.reason||'migration-unconfirmed'});
+        return;
+      }
+      // Only a genuinely unchanged refusal keeps this same native writer.
+    }
     bootReadyToSave=true;
     if(mobR4QA){
       if(!casReady||!independentStorageSession.verify()||!save(true)){
@@ -12605,3 +12684,5 @@ void (async()=>{
   retry.addEventListener('click',()=>window.location.reload());
   el.append(heading,hint,details,retry);
 });
+
+} // end of successfully selected native/city authority initialization
