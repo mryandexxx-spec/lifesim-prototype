@@ -93,6 +93,37 @@ export function chooseWashCenter(arms){
  return best;
 }
 
+// A standing contact may start only after the presentation reaches its
+// canonical instance-local approach. Preserve the existing visual easing;
+// finish only its last centimetre/two degrees, not the domain position.
+export function settledWashDisplayPose(display,target){
+ const next=target&&{x:target.x,y:target.y,z:target.z,pitch:target.pitch,yaw:target.yaw,roll:target.roll??0};
+ if(!display||!next||!Object.values(next).every(Number.isFinite)||
+    !Object.keys(next).every(k=>Number.isFinite(display[k])))return null;
+ const angle=(a,b)=>Math.abs((((b-a+540)%360)+360)%360-180);
+ if(Math.hypot(display.x-next.x,display.y-next.y,display.z-next.z)>.01||
+    ['pitch','yaw','roll'].some(k=>angle(display[k],next[k])>2))return null;
+ return next;
+}
+
+// Own the plan for one actual action and render-entity lifetime. It is not
+// a save field: cold admission recomputes from the same settled source.
+// Re-evaluate the reach gate on every stroke, not the selected center.
+export function createWashPlanLock(){
+ let held=null;
+ function read(key,elapsed){
+  if(held&&(elapsed<held.elapsed||held.key.length!==key.length||held.key.some((v,i)=>v!==key[i])))held=null;
+  return held?.plan??null;
+ }
+ function commit(key,elapsed,plan){
+  const before=read(key,elapsed);
+  if(before){held.elapsed=elapsed;return before;}
+  held={key:[...key],elapsed,plan:Object.freeze({lean:plan.lean,center:Object.freeze([...plan.center])})};
+  return held.plan;
+ }
+ return {read,commit,clear(){held=null;}};
+}
+
 // Resolve the real base joints for the existing Mixamo and CAS schemas.
 // No guessed fallback to a similarly named bone.
 export function washHandKnuckles(nativeModel,names,side){
@@ -106,6 +137,7 @@ export function washHandKnuckles(nativeModel,names,side){
 // Existing two-bone solver and common owned stance; no domain writes.
 export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}){
  let writes=null;
+ const planLock=createWashPlanLock();
  const qdot=(x,y)=>Math.abs(x.x*y.x+x.y*y.y+x.z*y.z+x.w*y.w);
  const xyz=v=>[v.x,v.y,v.z],V=v=>new pc.Vec3(...v);
  const getBone=(side,part)=>names.get(part+'.'+side);
@@ -122,7 +154,8 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
   const normal=new pc.Vec3().cross(forward,across).normalize();
   return {wrist,w,across,forward,normal,width,length};
  }
- function clear(){
+ function clear(preservePlan=false){
+  if(!preservePlan)planLock.clear();
   if(!writes)return;
   for(const [bone,record] of writes)if(record.after&&qdot(bone.getLocalRotation(),record.after)>.999999)
    bone.setLocalRotation(record.before);
@@ -135,19 +168,33 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
   const feet=['R','L'].map(s=>a.prepVisualRoot?.findByName('mixamorig:'+(s==='R'?'Right':'Left')+'Foot')||names.get('foot.'+s));
   const armBones=['R','L'].flatMap(s=>['upperarm01','lowerarm01','wrist'].map(b=>getBone(s,b)));
   const fail=(reason,detail={})=>{
-   finish();clear();releaseStance();root.enabled=false;
+   finish();clear(true);releaseStance();root.enabled=false;
    return {prop:null,targetError:null,leftError:null,washTrial:{phase:'waiting',reason,targetId:f.targetId,elapsed:f.elapsed,...detail}};
   };
   if(!profile||!fixture?.parent||!fixture.enabled||!model?.parent||!model.enabled||
    !spine||feet.some(b=>!b)||armBones.some(b=>!b)||root.parent!==a.wrapper)return fail('owner-or-geometry-not-ready');
   const world=fixture.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
   const local=v=>inv.transformPoint(v),toWorld=v=>world.transformPoint(V(v));
+  // The legacy adapter's body heading is still easing when the broad
+  // shoulder-direction check first passes. Planning in that transient frame
+  // caused grid-cell changes and different cold-reload choices. The CAS
+  // adapter already presents a settled source; legacy must actually finish.
+  const sourcePos=local(a.wrapper.getPosition());
+  const sourceAxis=v=>inv.transformVector(a.wrapper.getWorldTransform().transformVector(V(v))).normalize();
+  const sourceFront=sourceAxis([0,0,1]),sourceUp=sourceAxis([0,1,0]);
+  const sourceFrame={position:xyz(sourcePos),forward:xyz(sourceFront),up:xyz(sourceUp)};
+  if(a.prepVisualRoot&&(
+   Math.hypot(sourcePos.x,sourcePos.y,sourcePos.z+1.05)>.0001||
+   sourceFront.distance(V([0,0,1]))>.0001||sourceUp.distance(V([0,1,0]))>.0001))
+   return fail('source-aligning',{sourceFrame});
   const shoulder=s=>getBone(s,'upperarm01').getPosition().clone();
   const shoulders=()=>['R','L'].map(s=>local(shoulder(s)));
   const [r0,l0]=shoulders();
   if(l0.x-r0.x<.20||Math.abs(l0.z-r0.z)>.15)return fail('turning');
   const visual=a.prepVisualRoot||a.wrapper,baseLocal=local(visual.getPosition());
   if(Math.abs(baseLocal.x)>.12||Math.abs(baseLocal.z+1.05)>.15)return fail('stance-settling');
+  const key=[f.targetId,f.sku,fixture,fixture.parent,model,model.parent,visual,visual.parent,root,root.parent];
+  const locked=planLock.read(key,f.elapsed);
   writes=new Map([spine,...armBones].map(b=>[b,{before:b.getLocalRotation().clone(),after:null}]));
   applyStance(visual,fixture,world.transformVector(new pc.Vec3(0,0,profile.stance)));
   const footBefore=feet.map(b=>local(b.getPosition()));
@@ -164,7 +211,7 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
   });
   let choice=null,budget=null,arms=null;
   const attempts=[];
-  for(const targetLean of profile.leanCandidates){
+  for(const targetLean of locked?[locked.lean]:profile.leanCandidates){
    spine.setLocalRotation(writes.get(spine).before);
    rotate(pitchAxis,Math.max(-45,Math.min(45,targetLean-lean())));
    const [r,l]=shoulders();
@@ -173,13 +220,14 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
    arms=measure();
    if(arms.some(arm=>!arm))return fail('hand-frame-not-ready',{arms});
    budget=washReachBudget(arms);
-   const plan=chooseWashCenter(arms);
+   const fixedBudget=locked?washReachBudget(arms,locked.center):null;
+   const plan=locked?(fixedBudget?.reachable?{center:locked.center,budget:fixedBudget,displacement:0}:null):chooseWashCenter(arms);
    attempts.push({lean:targetLean,budget,plan});
    if(plan&&(!choice||plan.displacement<choice.plan.displacement-1e-8))
     choice={lean:targetLean,plan,rotation:spine.getLocalRotation().clone()};
    if(choice?.plan.displacement===0)break;
   }
-  if(!choice)return fail('whole-stroke-unreachable',{budget,arms,attempts});
+  if(!choice)return fail(locked?'locked-workspace-unreachable':'whole-stroke-unreachable',{budget,arms,attempts,sourceFrame,locked});
   spine.setLocalRotation(choice.rotation);
   const chosen=choice.lean,center=choice.plan.center;
   arms=measure();budget=washReachBudget(arms,center);
@@ -213,9 +261,10 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
   if(contacts.some(c=>!Number.isFinite(c.error+c.residual)||c.error>profile.wristLimit||c.residual>profile.palmLimit))
    return fail('contact-residual',{contacts,budget,arms,chosen});
   finish();root.enabled=true;
+  planLock.commit(key,f.elapsed,{lean:chosen,center});
   return {prop:root,targetError:contacts[0].error,leftError:contacts[1].error,palmGripDistance:contacts[0].residual,
    washTrial:{phase:'working',targetId:f.targetId,elapsed:f.elapsed,contacts,arms,budget,chosen,actualLean:lean(),footResidual,
-    stance:xyz(local(visual.getPosition())),center,plate:xyz(local(root.getPosition()))}};
+    sourceFrame,planRetained:!!locked,stance:xyz(local(visual.getPosition())),center,plate:xyz(local(root.getPosition()))}};
  }
  return {apply,clear};
 }

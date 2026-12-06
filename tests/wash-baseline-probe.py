@@ -85,6 +85,7 @@ PROBE="""async ({who,fixture})=>{
   const contact=wrist.clone().add(forward.clone().mulScalar(length*.72)).add(normal.clone().mulScalar((side==='R'?-1:1)*width*.16));
   palms[side]={width,length,wrist:xyz(wrist),across:xyz(across),forward:xyz(forward),normal:xyz(normal),contact:xyz(contact)};
  }
+ const nativeFacing=native&&owner?{forward:xyz(inv.transformVector(owner.getWorldTransform().transformVector(new pc.Vec3(0,0,1))).normalize()),up:xyz(inv.transformVector(owner.getWorldTransform().transformVector(new pc.Vec3(0,1,0))).normalize())}:null;
  const points=[];
  if(tool)for(const c of tool.findComponents('render'))if(c.enabled&&visible(c.entity))for(const mi of c.meshInstances||[]){
   if(mi.visible===false||!visible(mi.node))continue;
@@ -95,7 +96,7 @@ PROBE="""async ({who,fixture})=>{
  const count=points.filter(p=>p[2]<-.44).length;
  return {who,paused:root.paused,minutes:root.minutes,dirtyDishes:root.kitchen.dirtyDishes,action:actor.action,position:actor.position,
   model:__LifeSimFurnitureVisualQA()[fixture],tools:tools.length,owned:owned.length,ownerAvailable:!!owner,
-  rootLocal:owner?xyz(owner.getLocalPosition()):null,rootFixture:owner?local(owner.getPosition()):null,bones,palms,trial:window.__WashTrial??null,
+  rootLocal:owner?xyz(owner.getLocalPosition()):null,rootFixture:owner?local(owner.getPosition()):null,bones,palms,nativeFacing,trial:window.__WashTrial??null,
   plate:tool?{center:local(tool.getPosition()),vertices:points.length,bounds,verticesInFrontOfFootprint:count}:null,
   cas:native?null:__A5World.stats().find(r=>r.id===who)?.special??null};
 }"""
@@ -112,6 +113,9 @@ def qualify(s,target):
  lo,hi=p['bounds']['lo'],p['bounds']['hi']
  assert max(abs(a-b) for a,b in zip([hi[k]-lo[k] for k in range(3)],[.25,.025,.25]))<=.002,s
  assert set(s['palms'])=={'R','L'},s
+ if s['nativeFacing']:
+  assert math.dist(s['nativeFacing']['forward'],[0,0,1])<=.0001 and math.dist(s['nativeFacing']['up'],[0,1,0])<=.0001,s
+  assert math.dist(t['sourceFrame']['position'],[0,0,-1.05])<=.0001,s
  phase=t['elapsed']*2*math.pi/2.4
  expected={'R':[-.075,center[1]-.0125,center[2]-.075],'L':[.045+.025*math.sin(phase),center[1]+.0125,center[2]-.025+.025*math.cos(phase)]}
  residuals={side:math.dist(s['palms'][side]['contact'],anchor) for side,anchor in expected.items()}

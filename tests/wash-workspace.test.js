@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {WASH_WORKSPACE as P,WASH_ASSETS,washProfileForSpec,washProfileForSku,washPalmTarget,washReachBudget,washHandKnuckles,washCenterAllowed,chooseWashCenter} from '../src/wash-workspace.mjs';
+import {WASH_WORKSPACE as P,WASH_ASSETS,washProfileForSpec,washProfileForSku,washPalmTarget,washReachBudget,washHandKnuckles,washCenterAllowed,chooseWashCenter,settledWashDisplayPose,createWashPlanLock} from '../src/wash-workspace.mjs';
 test('wash workspace has no production geometry admission until exact compatible data',()=>{
  assert.deepEqual(Object.keys(WASH_ASSETS),[]);
  for(const sku of ['sink.farm','sink.steel','sink.future',null])assert.equal(washProfileForSku(sku),null);
@@ -73,4 +73,40 @@ test('measured failed native workspace admits a bounded common center without ex
  assert.deepEqual(chooseWashCenter(nominal).center,[...P.center]);
  assert.equal(washCenterAllowed([0,1.31,-.17]),false);
  assert.equal(washCenterAllowed([0,1.18,-.21]),false);
+});
+
+test('native contact approach only finishes the last centimetre and two degrees',()=>{
+ for(const yaw of [0,90,180,270]){
+  const target={x:13,y:0,z:2.55,pitch:0,yaw:-yaw};
+  const source={...target,roll:0};
+  const near={...source,x:source.x+.006,yaw:source.yaw+361.9,roll:.3};
+  const before=JSON.stringify(near);
+  assert.deepEqual(settledWashDisplayPose(near,target),source);
+  assert.equal(JSON.stringify(near),before);
+  for(const far of [{x:source.x+.011},{yaw:source.yaw+2.01},{pitch:2.01},{roll:2.01},{y:NaN}])
+   assert.equal(settledWashDisplayPose({...source,...far},target),null);
+  assert.deepEqual(settledWashDisplayPose(source,target),source,'cold canonical source requires no simulation tick');
+ }
+});
+test('action-owned workspace does not jump to a new grid cell during a feasible stroke',()=>{
+ const first=[{side:'R',shoulder:[-.2419137954711914,1.5677684545516968,-.5736532211303729],length:.5105649919568691,width:.08087493556232007,palmLength:.12966117928431736},
+  {side:'L',shoulder:[.13105297088623047,1.6236851215362549,-.5729031562805194],length:.5204917681646607,width:.08087484426832656,palmLength:.11928559096645404}];
+ const second=[{...first[0],shoulder:[-.21371746063232422,1.5855059623718262,-.5722620487213153]},
+  {...first[1],shoulder:[.1626110076904297,1.6101906299591064,-.5721857547760028]}];
+ const start=chooseWashCenter(first),next=chooseWashCenter(second);
+ assert.deepEqual(start.center,[0,1.21,-.18]);
+ assert.deepEqual(next.center,[0,1.2,-.19]);
+ assert.ok(washReachBudget(second,start.center).margin>=P.planningMargin);
+ const lock=createWashPlanLock(),owner={},fixture={},mesh={},key=['wash-a','any-compatible-sink',owner,fixture,mesh];
+ const plan=lock.commit(key,.3,{lean:35,center:start.center});
+ assert.equal(lock.read([...key],.6),plan);
+ assert.equal(lock.commit([...key],.6,{lean:35,center:next.center}),plan,'new feasible nearest point cannot replace owned plan');
+ assert.ok(Object.isFrozen(plan)&&Object.isFrozen(plan.center));
+ assert.equal(lock.read(key,.1),null,'backward elapsed requires a fresh admission');
+ lock.commit(key,1,{lean:35,center:start.center});
+ assert.equal(lock.read([...key.slice(0,-1),{}],1),null,'new actual mesh invalidates plan');
+ lock.commit(key,1,{lean:35,center:start.center});lock.clear();
+ assert.equal(lock.read(key,1),null,'exit/destroy releases plan');
+ lock.commit(key,1,{lean:35,center:start.center});
+ assert.equal(lock.read(['wash-b',...key.slice(1)],1),null,'different action target releases plan');
 });

@@ -1083,8 +1083,8 @@ export function createKitchenOverlay(pc,a,names){
    beforeWorld:beforeWorld.toArray(),afterWorld:afterWorld.toArray(),
    worldDelta:delta.toArray(),worldShift:delta.length()};
  }
- function clear(){
-  washWorkspace?.clear();
+ function clear(preserveWashPlan=false){
+  washWorkspace?.clear(preserveWashPlan===true);
   releaseGrip();
   if(cookArmWrites)for(const [bone,record] of cookArmWrites)if(record.after&&qdot(bone.getLocalRotation(),record.after)>.999999)bone.setLocalRotation(record.before);
   cookArmWrites=null;
@@ -1096,7 +1096,9 @@ export function createKitchenOverlay(pc,a,names){
  }
 
  function apply(s){
-  clear();const kind=s.kind,f=s.frame;let right=f.right,left=f.left,yaw=f.yaw;
+  const kind=s.kind,f=s.frame;
+  clear(kind==='wash'&&Boolean(washProfileForSku(f.sku)));
+  let right=f.right,left=f.left,yaw=f.yaw;
   if(kind==='meal'){
    const head=names.get('head').getPosition();
    const front=a.wrapper.getWorldTransform().transformVector(new pc.Vec3(0,0,.13));
