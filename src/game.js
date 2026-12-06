@@ -686,6 +686,8 @@ function propagateIndependentStorageLock(){
 // All normal autosaves and detached editor transactions share this boundary.
 // A QA root cannot enter the v1 serializer even on an accidental old caller.
 let careerApplicationWriting=false,queueEditWriting=false;
+// Installed only by the real lot-editor handlers after native boot.
+let writeLiveEditorCandidate=null;
 const queueEditWriteToken=Object.freeze({});
 const careerApplicationWriteToken=Object.freeze({});
 function writeGameCandidate(next=game,permit=null){
@@ -702,7 +704,9 @@ function writeGameCandidate(next=game,permit=null){
   return result;
  }
  if(!independentStorageSession||!isIndependentIntegratedHousehold(game))return {ok:false,reason:'storage-locked'};
- const result=next===game?independentStorageSession.write(game):independentStorageSession.writeSharedEdit(game,next);
+ const result=next===game?independentStorageSession.write(game):independentStorageSession.format==='city'
+  ?writeLiveEditorCandidate?.(next)??{ok:false,reason:'editor-unavailable'}
+  :independentStorageSession.writeSharedEdit(game,next);
  if(!result.ok&&!independentStorageSession.verify())propagateIndependentStorageLock();
  return result;
 }
@@ -6948,6 +6952,37 @@ function boot() {
   let editSession=null,editSelectedId=null,editDrag=null;
   let furnitureLotEdit=null,buildLotEdit=null,outdoorLotEdit=null;
   const lotEditCurrent=token=>matchesNativeLotEdit(token,game,legacyOwnerTopology);
+  // Native editors produce these detached previews inside this private game
+  // closure. A public city session never admits a caller-built replacement.
+  writeLiveEditorCandidate=next=>{
+    const reject=reason=>({ok:false,reason});
+    if(!canWriteGameSave()||independentStorageSession?.format!=='city'||
+      independentStorageSession.root!==game||
+      ![furnitureLotEdit,buildLotEdit,outdoorLotEdit,parcel?.lotEdit].some(lotEditCurrent))
+      return reject('stale-editor-owner');
+    const fields=['world','shop','financialHistory'],keys=Object.keys(game);
+    if(!next||typeof next!=='object'||Array.isArray(next)||Object.keys(next).length!==keys.length||
+      keys.some(key=>!Object.hasOwn(next,key)||!fields.includes(key)&&next[key]!==game[key])||
+      fields.some(key=>Object.getOwnPropertyDescriptor(next,key)?.writable!==true))
+      return reject('invalid-editor-candidate');
+    const before={world:game.world,shop:game.shop,financialHistory:game.financialHistory};
+    const restore=()=>{for(const key of fields)game[key]=before[key];};
+    let confirmed=false;
+    try{
+      for(const key of fields)game[key]=next[key];
+      const saved=independentStorageSession.write(game);
+      if(!saved.ok){restore();return saved;}
+      confirmed=true;
+      // The native handler subsequently adopts its own returned preview.
+      // Give it the exact durable finance annotations, never the older copy.
+      next.financialHistory=game.financialHistory;
+      return saved;
+    }catch{
+      if(!confirmed)restore();
+      fenceUncertainBoundWrite();
+      return {ok:false,reason:'uncertain-write',writeState:'uncertain',recoveryRequired:true};
+    }
+  };
   let buildSession=null,buildDrag=null,buildTool='camera',pendingBuild=null,buildPreviousView=null,selectedBuildWall=null;
   let selectedBuildRoom=null,selectedBuildRoomInfo=null,buildRoomRotation=0;
   let finishFloor='floor.oak',finishWall='wall.sage',finishCeiling='ceiling.chalk',
@@ -12540,6 +12575,12 @@ function boot() {
   app.start();
   // An 18-second limit applies to optional model requests only. Never
   // manufacture a successful 3D frame from a wall-clock timer.
+  const startupRecoveryButton=(id,reason)=>{
+    const button=document.createElement('button');button.type='button';button.id=id;button.className='startup-retry';
+    button.textContent='Восстановить сохранение';
+    button.addEventListener('click',()=>saveRecoveryUI.open({reason,message:'Мир не загрузился. Запись остановлена; можно скачать доступные данные или восстановить сохранение.'}));
+    return button;
+  };
   const loadingWatchdog=setTimeout(()=>{
     if(loadingProgress.snapshot().completed<loadingProgress.snapshot().total){
       if(!loadingProgress.requiredReady()){
@@ -12555,7 +12596,7 @@ function boot() {
         retry.type='button';retry.id='startup-retry';retry.className='startup-retry';
         retry.textContent='Повторить';
         retry.addEventListener('click',()=>window.location.reload());
-        el.append(heading,hint,retry);
+        el.append(heading,hint,retry,startupRecoveryButton('startup-recovery-open','required-frame-unavailable'));
         return;
       }
       console.warn('Optional 3D models timed out; keeping procedural fallbacks');
@@ -12590,9 +12631,9 @@ function boot() {
         diagnostic.textContent='Причина: '+code+(assetErrors.length?' · '+assetErrors.join(', '):'');
         const retry=document.createElement('button');retry.type='button';retry.id='cas-startup-retry';retry.className='startup-retry';retry.textContent='Повторить без кеша';
         retry.addEventListener('click',()=>{const url=new URL(location.href);url.searchParams.set('cas-recovery','network');location.replace(url.href)});
-        const skip=document.createElement('button');skip.type='button';skip.id='cas-startup-reserve';skip.className='startup-retry';skip.textContent='Войти с резервными обликами';
-        panel.append(diagnostic,retry,skip);list.hidden=true;$('loading').classList.add('cas-startup-failed');$('loading').append(panel);
-        await new Promise(resolve=>skip.addEventListener('click',resolve,{once:true}));return false;
+        const recover=startupRecoveryButton('cas-startup-recovery-open','required-cas-unavailable');
+        panel.append(diagnostic,retry,recover);list.hidden=true;$('loading').classList.add('cas-startup-failed');$('loading').append(panel);
+        return false;
       }
       await new Promise(resolve=>setTimeout(resolve,200));
     }
@@ -12601,6 +12642,7 @@ function boot() {
     clearTimeout(loadingWatchdog);
     if(!saveWriteLease||loadingAborted||!loadingProgress.requiredReady())return;
     const casReady=await awaitCasStartup();
+    if(!casReady){pendingCityMigration=null;loadingAborted=true;return;}
     if(!saveWriteLease)return;
     if(casReady&&r91Candidate&&casStartupIds.length){
       $('loading-status').textContent='Подготавливаем портреты жителей…';
@@ -12667,6 +12709,7 @@ void (async()=>{
   loadingProgress.finish('cache',cacheReady);
   boot();
 })().catch(error=>{
+  loadingAborted=true;pendingCityMigration=null;
   console.error('Блин’С startup failed',error);
   const el=$('loading');
   el.replaceChildren();
@@ -12682,7 +12725,10 @@ void (async()=>{
   retry.textContent='Повторить';
   // No save(true) here: pagehide/visibility autosave is gated until ready.
   retry.addEventListener('click',()=>window.location.reload());
-  el.append(heading,hint,details,retry);
+  const recover=document.createElement('button');recover.type='button';recover.id='startup-recovery-open';recover.className='startup-retry';
+  recover.textContent='Восстановить сохранение';
+  recover.addEventListener('click',()=>saveRecoveryUI.open({reason:!saveWriteLease?'save-lease-unavailable':'required-startup-failed',message:'Мир не загрузился. Запись остановлена; можно скачать доступные данные или восстановить сохранение.'}));
+  el.append(heading,hint,details,retry,recover);
 });
 
 } // end of successfully selected native/city authority initialization

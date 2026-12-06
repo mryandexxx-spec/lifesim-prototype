@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {webkit} from 'playwright';
+import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+const {readStoredPair}=await createNativeStorageReader();
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert.equal(head,process.env.WORLD_BOUND_SHA);
 const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(seed,false);
 const key=SAVE_KEY,bound=key+'.population-v1',raw=JSON.stringify(seed),lease='lifesim:'+bound;
@@ -26,8 +28,19 @@ async function context(outer=null,unsupported=false){
  return c;
 }
 async function page(c,u=paused){const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(u,{waitUntil:'domcontentloaded'});return p;}
-async function ready(p){await p.locator('#loading').waitFor({state:'hidden',timeout:110000});const s=await status(p);assert.ok(s.lease&&s.adopted&&!s.locked);}
-async function denied(p,reason){await p.locator('#startup-retry').waitFor({timeout:30000});assert.match(await p.locator('.startup-error-details').innerText(),new RegExp('save-lease-'+reason));const s=await status(p);assert.equal(s.lease,false);assert.equal(s.adopted,false);assert.equal(s.ready,false);await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));assert.equal(await p.evaluate(()=>window.__leaseWrites),0);}
+async function ready(p){
+ await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
+ const s=await status(p);assert.ok(s.lease&&s.adopted&&!s.locked);
+ assert.equal(readStoredPair(...await read(p)).format,'city','native ingress adopted city');
+}
+async function denied(p,reason){
+ await p.locator('#startup-retry').waitFor({timeout:30000});
+ assert.match(await p.locator('.city-recovery-code').innerText(),new RegExp('save-lease-'+reason));
+ assert.equal(await p.evaluate(()=>typeof window.__LifeSimWorldReadQA),'undefined','denied startup creates no playable root or reader');
+ assert.ok(await p.locator('#city-save-recovery').isVisible());
+ await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ assert.equal(await p.evaluate(()=>window.__leaseWrites),0);
+}
 async function nameHeld(p){const v=await p.evaluate(async name=>navigator.locks.request(name,{ifAvailable:true,mode:'exclusive'},lock=>Boolean(lock)),lease);assert.equal(v,false,'existing production bound name held');}
 try{
  for(const mode of ['v1','bound']){
@@ -55,12 +68,16 @@ try{
  {const c=await context();try{
    const p=await page(c,url);await ready(p);await nameHeld(p);
    const second=await page(c,url);await denied(second,'busy');
+   const beforeRegistry=await read(p);
+   assert.equal(readStoredPair(...await p.evaluate(()=>window.__leaseBoot)).format,'city','automatic cutover reloaded before readiness');
    if(!await p.locator('#menu-cas-create-btn').isVisible())await p.locator('#view-toggle').tap();
-   await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:45000}),p.locator('#menu-cas-create-btn').tap()]);
-   await ready(p);await nameHeld(p);const b=await read(p);assert.ok(b[1]);assert.equal((await status(p)).sessionLocked,false);
+   await p.locator('#menu-cas-create-btn').tap();
+   await p.locator('#cas-create-dialog[open]').waitFor({timeout:45000});
+   await nameHeld(p);const b=await read(p);assert.equal(readStoredPair(...b).format,'city');
+   assert.equal(b[0],beforeRegistry[0]);assert.equal((await status(p)).sessionLocked,false);
    await second.reload({waitUntil:'domcontentloaded'});await denied(second,'busy');
    assert.equal(await second.evaluate(()=>window.__leaseWrites),0);
-   console.log('WORLD_LEASE_PASS',JSON.stringify({mode:'activation',boundCreated:true,reloaded:true,deniedWrites:0}));
+   console.log('WORLD_LEASE_PASS',JSON.stringify({mode:'activation',automaticCityCutover:true,existingSessionRegistry:true,reloaded:true,deniedWrites:0}));
  }finally{await c.close();}}
  {const c=await context(null,true);try{const p=await page(c);await denied(p,'unavailable');assert.deepEqual(await read(p),[raw,null]);console.log('WORLD_LEASE_PASS',JSON.stringify({mode:'unsupported',deniedWrites:0}));}finally{await c.close();}}
  {const c=await context();try{

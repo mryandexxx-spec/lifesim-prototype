@@ -1,0 +1,361 @@
+{
+  "kind": "world-02-c-synthetic-input-plan",
+  "schema": 1,
+  "baseline": {
+    "commit": "beedb74f6f479e298c75e24e2b236f01376af071",
+    "tree": "fd519806f6a02a04c51adbca9acbe8192dfdc779"
+  },
+  "factory": {
+    "path": "scripts/world-02-c-prepare.mjs",
+    "sha256": "fa1a5c10225fc69a89191eceb04b83224850ff7579de244186dd2742d5020485"
+  },
+  "date": "2026-11-21",
+  "storage": {
+    "sourceKey": "lifesim.room01.v1",
+    "key": "lifesim.room01.v1.population-v1"
+  },
+  "sources": [
+    {
+      "path": "tests/world-02-disjoint-sessions-fixture.mjs",
+      "blob": "8f9976131c56caedf224f22fef5f0ac840a4e181"
+    },
+    {
+      "path": "tests/mob-03r3-eviction.test.js",
+      "blob": "71b665f6571d3713d9e39e0840bea331d0c9b3aa"
+    },
+    {
+      "path": "tests/world-02-b3-effects.test.js",
+      "blob": "bf23464f433f4b02205a2bd263930f8d3a55f8a3"
+    },
+    {
+      "path": "tests/world-02-b3-browser.mjs",
+      "blob": "8da5d30deb494f4f3347c4050303d133d7e5618a"
+    },
+    {
+      "path": "tests/mob-r4-browser-seed.mjs",
+      "blob": "df13aebb2990dfa2f04c1be83ad190018954c9d9"
+    },
+    {
+      "path": "src/independent-migration-stage.js",
+      "blob": "e852f2b825efd463a4d3d3bd9d6f8b98ed2b24c2"
+    },
+    {
+      "path": "src/resident-registry.js",
+      "blob": "cf64e9ff7b7ba84fb72d8f8b5caddf6085012ff8"
+    },
+    {
+      "path": "src/household.js",
+      "blob": "1d25495c76a3d5bd8771f1ead5c5f52551821fc2"
+    },
+    {
+      "path": "src/city/catalog.js",
+      "blob": "bc152a2839307c2aa7767a02f79b195dfd18c97a"
+    },
+    {
+      "path": "src/city/native-effect-owner.js",
+      "blob": "90ef2be03991111119d4d0c71bbc3acccea0b0b9"
+    },
+    {
+      "path": "src/city/economy-owner.js",
+      "blob": "776313225c8bf4e6edbec148b3890d765581b1bc"
+    },
+    {
+      "path": "src/city/live-owner-read.js",
+      "blob": "283bb9b25b69417b657eb1686fb0267cff3cebb2"
+    },
+    {
+      "path": "src/action-queue.js",
+      "blob": "01e0e4ca43d78a0ebea34baa04541befe4b4badd"
+    },
+    {
+      "path": "src/career-work.js",
+      "blob": "cd28f237e10da9ac9f97b05ebd8921fd238ea55e"
+    },
+    {
+      "path": "src/career-job-board.js",
+      "blob": "768f1deef13f51ce01f161be796e0185852043b9"
+    },
+    {
+      "path": "src/career-scheduler.js",
+      "blob": "bac3c4e88ff62aae9d73108fd415c50e2c9df361"
+    },
+    {
+      "path": "src/calendar-core.js",
+      "blob": "77618b88c790a62165d4dfd564bac92dac27ba8e"
+    }
+  ],
+  "catalogs": [
+    {
+      "id": "D2",
+      "path": "tests/fixtures/world-02-c-d2.json",
+      "sha256": "7062894abc7fe605791f9b884a6bc4bfe38a60d23e6f13403a3aa362882a8339",
+      "bytes": 3043
+    },
+    {
+      "id": "D3",
+      "path": "tests/fixtures/world-02-c-d3.json",
+      "sha256": "ce71b175d9ec2c182c64192d54a6c6ce036c631e6bee1ec11fa9dc8ca66d796d",
+      "bytes": 4245
+    }
+  ],
+  "additiveV1Absences": [
+    "notificationHistory",
+    "poolAutoRoutine",
+    "gardenMilestones",
+    "recruitmentSystem",
+    "homeMarket",
+    "gardenRewards",
+    "sportsSharedWatch",
+    "phoneCalls"
+  ],
+  "recipes": [
+    {
+      "id": "V1_2",
+      "producer": "v1",
+      "residents": 2,
+      "steps": [
+        "newHousehold(date), loadHousehold",
+        "disable autonomy; unpause",
+        "advanceHouseholdRuntime(2); loadHousehold"
+      ],
+      "purpose": "strict original two-resident V1"
+    },
+    {
+      "id": "V1_3",
+      "producer": "v1",
+      "residents": 3,
+      "steps": [
+        "newHousehold(date), loadHousehold",
+        "native create/admit one adult calm/neat female CAS",
+        "disable autonomy; unpause; advanceHouseholdRuntime(2); loadHousehold"
+      ],
+      "purpose": "three native residents, arbitrary CAS ID"
+    },
+    {
+      "id": "V1_4",
+      "producer": "v1",
+      "residents": 4,
+      "steps": [
+        "native create/admit two CAS as V1_3",
+        "advanceHouseholdRuntime(2); loadHousehold",
+        "enqueue Alex bed; enqueue/park Mira talk to Alex resource-busy; enqueue Mira sofa"
+      ],
+      "purpose": "four residents plus ordered pending and blocked FIFO"
+    },
+    {
+      "id": "BCAS",
+      "producer": "native-bound",
+      "steps": [
+        "V1_3",
+        "native create waiting draft, not admitted",
+        "open native session/write",
+        "move-out Alex and Mira with confirmation"
+      ],
+      "purpose": "one real CAS active, one waiting draft, two unhoused originals"
+    },
+    {
+      "id": "BFOREIGN",
+      "producer": "native-portable-restore",
+      "steps": [
+        "open V1_2 native session/write",
+        "export BPAID current bound",
+        "previewBound/restoreBound into V1_2 storage",
+        "assert current exact BPAID, local V1 exactly V1_2"
+      ],
+      "purpose": "legitimate current foreign checkpoint differs from retained V1"
+    },
+    {
+      "id": "BRESET",
+      "producer": "native-reset",
+      "steps": [
+        "V1_4 without FIFO",
+        "native untagged home purchase from cheapest affordable listing",
+        "normalize/open native session/write",
+        "reset confirmed"
+      ],
+      "canonicalResetDate": "2026-01-01",
+      "purpose": "reset current state differs in residents, money, history, date and time"
+    },
+    {
+      "id": "BDISJOINT",
+      "producer": "boundFixture",
+      "options": {
+        "order": "social-first"
+      },
+      "steps": [
+        "existing pinned producer: four actual residents",
+        "real addressed social CAS pair plus Alex/Mira phone call",
+        "write current bound"
+      ],
+      "purpose": "two simultaneous disjoint native sessions"
+    },
+    {
+      "id": "BWORK",
+      "producer": "native-shift",
+      "steps": [
+        "V1_3, accept editorial career and record native hire biography",
+        "set native clocks to scheduler shift start, progressCareerWork and native portal arrival",
+        "set clocks end-3.15; 24 advances of .30 with legacy B3 owner",
+        "arm next scheduled shift at end-3.15, without settling",
+        "normalize/open native bound"
+      ],
+      "maxSalaryContinuationSteps": 24,
+      "purpose": "real pending shift, earlier salary receipt and settlement watermark"
+    },
+    {
+      "id": "BPAID",
+      "producer": "native-checkout",
+      "steps": [
+        "boundFixture social-first",
+        "enqueue Alex bed behind busy call",
+        "checkout home/pantry/phone-ready through native session with legacy B3 owner",
+        "one .30 native advance; native write"
+      ],
+      "offerSelection": {
+        "home": "lowest price affordable homeMarketListing, stable existing order",
+        "pantry": "first Object.keys(KITCHEN_RESTOCK_LABELS)",
+        "ready": "READY_MEAL_IDS[0], channel phone"
+      },
+      "purpose": "three genuinely paid pending queues plus busy phone/social and FIFO"
+    },
+    {
+      "id": "BMATURE",
+      "producer": "controlled-native-history",
+      "steps": [
+        "V1_4 without FIFO",
+        "CAS2 calls Mira; up to40 advances .30 until one real receipt",
+        "CAS1 accepts editorial; native hire biography",
+        "two actual scheduler/portal admissions and settlements;24 advances .30 each",
+        "normalize/open bound",
+        "move out CAS1 as archived; move out CAS2 then delete-former confirmed"
+      ],
+      "maxPhoneSteps": 40,
+      "maxSalarySteps": 48,
+      "purpose": "two genuine salaries, call receipt, archived employment and deleted identity; not natural-time soak"
+    },
+    {
+      "id": "B500",
+      "producer": "strict-native-large-draft-data",
+      "steps": [
+        "V1_3",
+        "native create one unassigned profile template",
+        "clone strict template to resident_4..resident_503 with unique identity firstName; nextResidentSerial504",
+        "native load/open/write"
+      ],
+      "dormantDrafts": 500,
+      "activeResidents": 3,
+      "purpose": "native validated dormant catalog, not 500 simulated actors"
+    },
+    {
+      "id": "V1_ADDITIVE",
+      "producer": "native-old-optional",
+      "steps": [
+        "V1_3; actual editorial hire/biography",
+        "actual untagged native pantry and phone-ready purchases",
+        "normalize then remove only eight named additive domains"
+      ],
+      "purpose": "historical additive absence and genuine untagged paid input without stripping city annotations"
+    },
+    {
+      "id": "EMPTY",
+      "producer": "missing-pair",
+      "pair": {
+        "source": null,
+        "bound": null
+      },
+      "expectedFactoryDate": "2026-11-21",
+      "purpose": "trusted new-profile factory, no source key"
+    }
+  ],
+  "historical": [
+    {
+      "id": "pre-mob",
+      "commit": "aa783f0a6f02e9b2be21463b7925a524cb7f50a8",
+      "blobs": [
+        {
+          "path": "src/game.js",
+          "blob": "9a14e43049ac178a7dfcbfb69b1917ff0082af20"
+        },
+        {
+          "path": "src/qsk-09-save-safety.js",
+          "blob": "81595a92ea5f32b7237fe7e75077f4d019097c87"
+        },
+        {
+          "path": "src/qsk-09-backup.js",
+          "blob": "80b50b1046b25dc90deea954f22c307afb2592db"
+        }
+      ]
+    },
+    {
+      "id": "old-bound",
+      "commit": "22e1c26c022694db4bc62d03d8f42c12be163ef7",
+      "blobs": [
+        {
+          "path": "src/game.js",
+          "blob": "82859678df1ae564d8cec5d9ef56dc009fd8c275"
+        },
+        {
+          "path": "src/independent-migration-stage.js",
+          "blob": "75d7f7b5a63ef3ef5156695d745c5d1026b1ce10"
+        },
+        {
+          "path": "src/qsk-09-backup.js",
+          "blob": "c7b8b39a1649cdee1402c13209412b6131701377"
+        }
+      ]
+    },
+    {
+      "id": "pre-c",
+      "commit": "beedb74f6f479e298c75e24e2b236f01376af071",
+      "blobs": [
+        {
+          "path": "src/game.js",
+          "blob": "619ed1d0651bbf9f0bfacb96f71291f8f917fe57"
+        },
+        {
+          "path": "src/independent-migration-stage.js",
+          "blob": "e852f2b825efd463a4d3d3bd9d6f8b98ed2b24c2"
+        },
+        {
+          "path": "src/qsk-09-save-safety.js",
+          "blob": "c03a1dc43ac5ee961742df63643da7c0dbae7873"
+        }
+      ]
+    }
+  ],
+  "performance": {
+    "inputs": [
+      "V1_4",
+      "BPAID",
+      "BMATURE",
+      "B500"
+    ],
+    "samples": 5,
+    "baselineOperation": "prepareIndependentCheckpointWrite -> restoreIndependentCheckpointBytes -> complete snapshot equality",
+    "percentile": "nearest-rank p95",
+    "migrationLimit": "max(1000,8*p95Ms)",
+    "ordinaryWriteLimit": "max(250,5*p95Ms)",
+    "unit": "milliseconds; CI CPU ceilings, not physical-device acceptance"
+  },
+  "adversarialOperators": [
+    "copy a genuine proposal without its capability brand",
+    "substitute another independently valid captured root after capture",
+    "change only wallet/lot/selected household/catalog transform under same IDs and revision",
+    "retire/release session or replace exact raw predecessor before commit",
+    "strip owned-row address/nativeTag; spoof envelope kind or schema",
+    "insert unknown root/actor/owner field",
+    "append JSON whitespace to native source past 8000000 code units",
+    "expand encoded city bytes past32000000 code units",
+    "inject actual pinned pre-MOB writer before or after bound write",
+    "throw quota/security before set; throw after actual set; no-op returned set; mismatch or unreadable readback",
+    "two raw observations differ or individual getItem throws",
+    "confirm same preview twice; drift after export/preview; replace restore/reset epoch",
+    "interrupt before set/after set/after readback/after adoption and reopen actual durable pair"
+  ],
+  "notes": [
+    "All data is synthetic. No player saves or private decisions are embedded.",
+    "Generated save byte hashes are emitted only by ordered baseline preparation and are not claimed at source-seal time.",
+    "Repair runs reuse the first corpus artifact; no regeneration from candidate factories.",
+    "D2/D3 are data inputs, not special engine branches."
+  ]
+}

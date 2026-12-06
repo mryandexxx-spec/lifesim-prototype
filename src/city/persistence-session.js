@@ -190,6 +190,7 @@ export function captureCityMigration(storage,{sourceKey,key,lease,catalog,mappin
 }
 export function prepareCityMigration(capture){
  const x=captures.get(capture);if(!x)return fail('invalid-migration-capture',{writeState:'not-attempted'});
+ captures.delete(capture);
  try{
   const meta=newMeta(),sourceFence=x.source===null?{kind:'missing'}:{kind:'origin-source'};
   const encoded=encodeCityEnvelope({root:x.root,binding:x.binding,meta,recovery:x.recovery,sourceFence,intake:x.intake});
@@ -216,6 +217,7 @@ export function commitCityMigration(proposal,{expectedRuntimeRoot}={}){
  const result=writeStorageEnvelope(x.storage,x.sourceKey,x.key,{source:x.source,previous:x.outer,bytes:x.bytes,
   lease:x.lease,leaseGeneration:x.leaseGeneration,validate});
  if(result.ok){retireCityRuntimeRoot(x.runtimeRoot);retireSaveLeaseSessions(x.lease);return {ok:true,writeState:'confirmed',reloadRequired:true};}
+ if(result.recoveryRequired){retireCityRuntimeRoot(x.runtimeRoot);retireSaveLeaseSessions(x.lease);}
  return result;
 }
 

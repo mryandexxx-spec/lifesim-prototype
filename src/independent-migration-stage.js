@@ -961,7 +961,14 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
       // No live owner changes until the durable city readback is confirmed.
       const candidate=restoreIndependentCheckpointBytes(proposal.bytes);
       if(!candidate.ok)return fail('checkpoint-city-native');
-      const cursor=captureNativeFinanceCursor(cityRecord.layout.shared);
+      // Key insertion order is not save semantics. Validate equality before
+      // canonical ordering on this detached copy, then use the native cursor.
+      const priorHistory=restoreFinancialHistory(cityRecord.layout.shared.financialHistory);
+      nativeEqual(cityRecord.layout.shared.financialHistory,priorHistory,'city-finance-predecessor');
+      const currentHistory=restoreFinancialHistory(candidate.root.financialHistory);
+      nativeEqual(candidate.root.financialHistory,currentHistory,'city-finance-candidate');
+      candidate.root.financialHistory=currentHistory;
+      const cursor=captureNativeFinanceCursor({financialHistory:priorHistory});
       const topology={ok:true,catalog,mapping};
       const owner=requireNativeEffectOwner(candidate.root,captureNativeEffectOwner(candidate.root,topology),mapping);
       scopeNativeFinanceSince(candidate.root,cursor,owner);
@@ -1341,6 +1348,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    // exact world/wallet/ledger edit; do not make a shallow clone a branded
    // actor or allow a legacy transport to discard independent identities.
    writeSharedEdit(expectedRoot,next){
+    if(format==='city')return fail('unbound-city-editor-candidate');
     if(applicationWriting||expectedRoot!==root||!writable()||!record(next)||previous===null)return fail('stale-bound-save');
     applicationWriting=true;
     let committed=false;
