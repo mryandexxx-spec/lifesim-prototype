@@ -2,7 +2,7 @@
  * Geometry is not authority to write a save, move an actor or enter a lot.
  * The native home collision/navigation adapter remains authoritative.
  */
-import {catalogSnapshot,getLot,getDistrict,getPortal,resolveLegacyLot,localToCity} from './catalog.js';
+import {catalogSnapshot,getLot,getDistrict,getPortal,resolveLegacyLot,localToCity,cityToLocal} from './catalog.js';
 import {normalizePoint,transformPoint,containsPortal} from './lot-grid.js';
 import {shortestPath} from './portal-graph.js';
 
@@ -176,4 +176,8 @@ export function spatialCatalogSnapshot(spatial){
 }
 export function spatialLotBounds(spatial,lotId){
  const s=states.get(spatial);return s?(s.areas.get(lotId)??getLot(s.catalog,lotId)?.bounds??null):null;
+}
+
+export function spatialCityToLocal(spatial,lotId,point){
+ const s=states.get(spatial);return s?cityToLocal(s.catalog,lotId,point):fail('invalid-spatial-geometry');
 }

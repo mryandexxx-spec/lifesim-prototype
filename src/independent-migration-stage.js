@@ -12,7 +12,7 @@ import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSol
 import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
-import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead} from './city/spatial-runtime.js';
+import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
 import {spatialHomeLotId} from './city/spatial.js';
 import {newTravelGroups} from './city/travel-groups.js';
 import {activeResidentActor} from './resident-registry.js';
@@ -1290,6 +1290,31 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      if(!finishAdoption(root,candidate))return markUncertain();
      return {...saved,...result};
     }catch(e){return committed||attempt?markUncertain():fail(e?.message?.startsWith('checkpoint-')?e.message:'travel-command-unqualified');}
+    finally{applicationWriting=false;}
+   },
+   /** One confirmed zero-distance spatial frame change. Scene staging
+    * precedes this operation in the composition root. The existing native
+    * lease/readback is the only physical writer. */
+   commitTravelHandoff(expectedRoot,token){
+    if(!spatial||format!=='city'||applicationWriting||expectedRoot!==root||!writable()||previous===null)return fail('stale-travel-handoff');
+    applicationWriting=true;let committed=false;
+    try{
+     const layout=snapshotIndependentHousehold(root),candidate=restoreNativeCheckpoint(layout,null,null,spatial);
+     const result=applyNativeTravelHandoff(root,token,candidate);if(!result.ok)return result;
+     const id=result.residentId,expected=copy(layout),row=expected.people[id].actor,next=candidate.people[id].actor;
+     for(const k of ['position','place','action','event','autonomy'])row[k]=copy(next[k]);
+     expected.shared.travelGroups=copy(candidate.travelGroups);
+     nativeEqual(snapshotIndependentHousehold(candidate),expected,'travel-handoff-scope');
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);if(!proposal.ok)return proposal;
+     const saved=commitCheckpoint(proposal);if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();committed=true;
+     const actor=savedResidentActor(root,id);
+     for(const k of ['position','place','action','event','autonomy'])actor[k]=copy(next[k]);
+     root.travelGroups=copy(candidate.travelGroups);
+     if(!finishAdoption(root,candidate))return markUncertain();
+     return {...saved,...result};
+    }catch(e){return committed||attempt?markUncertain():fail(e?.message?.startsWith('checkpoint-')?e.message:'travel-handoff-unqualified');}
     finally{applicationWriting=false;}
    },
    // COMMAND: exactly three existing queue operations, not a generic root edit.

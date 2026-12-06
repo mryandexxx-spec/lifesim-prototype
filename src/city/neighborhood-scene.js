@@ -24,7 +24,7 @@ export function createNeighborhoodScene({pc,app,topology}){
   mesh(parent,name,(a.x+b.x)/2,y,(a.z+b.z)/2,width,thickness,l+.03,color,'box',Math.atan2(dx,dz)*180/Math.PI);
  }
  function local(parent,lot,name){
-  const e=new pc.Entity(name);e.setLocalPosition(lot.center.x,0,lot.center.z);e.setLocalEulerAngles(0,-lot.yaw*180/Math.PI,0);parent.addChild(e);return e;
+  const e=new pc.Entity(name);e.setLocalPosition(lot.origin.x,0,lot.origin.z);e.setLocalEulerAngles(0,-lot.yaw*180/Math.PI,0);parent.addChild(e);return e;
  }
  function tree(parent,x,z,variant){
   mesh(parent,'Tree trunk',x,.95,z,.26,1.9,.26,'#92755c','cylinder');
@@ -33,7 +33,7 @@ export function createNeighborhoodScene({pc,app,topology}){
  function facade(parent,l){
   const art=l.art??{},wall=art.wall??'#dfd6bf',roof=art.roof??'#727f70',trim=art.trim??'#eee8d8';
   const base=local(parent,l,'Plot '+l.id),b=l.bounds,w=b.maxX-b.minX,d=b.maxZ-b.minZ;
-  mesh(base,'Grass plot',0,-.045,0,w,.10,d,'#9dad80');
+  mesh(base,'Grass plot',(b.minX+b.maxX)/2,-.045,(b.minZ+b.maxZ)/2,w,.10,d,'#9dad80');
   const wa=l.walkArea,cx=(wa.minX+wa.maxX)/2,cz=(wa.minZ+wa.maxZ)/2;
   mesh(base,'Accessible paving',cx,.035,cz,wa.maxX-wa.minX,.055,wa.maxZ-wa.minZ,l.style==='interior'?'#dcd5c1':'#d9d2bc');
   const shell=new pc.Entity('Closed exterior '+l.id);base.addChild(shell);houseShells.set(l.id,shell);

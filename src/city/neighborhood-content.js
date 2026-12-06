@@ -61,7 +61,7 @@ export function neighborhoodProjection(topology){
   const walk=row.walkArea??lot.bounds,walkPoints=[xy(walk.minX,walk.minZ),xy(walk.maxX,walk.minZ),xy(walk.maxX,walk.maxZ),xy(walk.minX,walk.maxZ)].map(p=>localToCity(catalog,lot.id,p).point);
   return {id:lot.id,home:lot.id===homeId,name:lot.id===homeId?'Наш дом':art?.name??lot.addressKey,
    detail:lot.id===homeId?'Вернуться на свой участок':art?.detail??(row.access==='closed'?'Закрыто':'Доступный участок'),
-   access:row.access,style:lot.id===homeId?'home':art?.style??'courtyard',art:art??null,points,walkPoints,center,bounds:lot.bounds,walkArea:walk,
+   access:row.access,style:lot.id===homeId?'home':art?.style??'courtyard',art:art??null,points,walkPoints,center,origin:localToCity(catalog,lot.id,xy(0,0)).point,bounds:lot.bounds,walkArea:walk,
    yaw:lot.transform.yaw+(catalog.districts.find(d=>d.id===lot.districtId)?.transform.yaw??0)};
  });
  const corridors=s.corridors.filter(c=>c.kind==='walk').map(c=>({...c,points:c.points.map(p=>({...p}))}));

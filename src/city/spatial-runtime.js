@@ -2,7 +2,7 @@
  * the root, household clock, actionQueues and actors remain native owners.
  * No storage write or independent timer. */
 import {spatialContext,residentAtHome} from './spatial-context.js';
-import {spatialHomeLotId,spatialLotBounds,spatialEdge,spatialPortal,spatialLotPortals,spatialCatalogSnapshot,canEnterSpatialLot,spatialPositionToCity,positionInSpatialPlace} from './spatial.js';
+import {spatialHomeLotId,spatialLotBounds,spatialEdge,spatialPortal,spatialLotPortals,spatialCatalogSnapshot,canEnterSpatialLot,spatialPositionToCity,positionInSpatialPlace,spatialCityToLocal} from './spatial.js';
 import {activeResidenceIds,activeResidentActor,isIndependentIntegratedHousehold} from '../resident-registry.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine} from '../navigation.js';
 import {poolOccupiesDryPosition} from '../pool-swim-runtime.js';
@@ -74,7 +74,35 @@ function navigation(root,id,spatial,motion){
  const lotClear=(lot,a,b)=>lot===home?isClearLine(a,b,root.world):
   emptyLotClear(spatial,lot,a)&&emptyLotClear(spatial,lot,b);
  const localPath=(lot,from,to)=>{
-  if(lot!==home)return lotClear(lot,from,to)?[to]:null;
+
+   if(lot!==home){
+    if(!lotClear(lot,from,to))return null;
+    if(!motion)return [to];
+    const place={kind:'lot',lotId:lot},safe=(a,b)=>{const x=cityPoint(spatial,place,a),y=cityPoint(spatial,place,b);return Boolean(x&&y&&cityClear(x,y)&&lotClear(lot,a,b));};
+    if(safe(from,to))return [to];
+    // Convex empty preview area: a bounded visibility graph around actual
+    // peer discs. No change to native home A*, no new collider.
+    const nodes=[from,to];
+    for(const worldPoint of peerPoints){
+     const p=spatialCityToLocal(spatial,lot,worldPoint);
+     if(!p.ok)continue;
+     for(let k=0;k<8;k++){
+      const angle=k*Math.PI/4,q={x:p.point.x+Math.cos(angle)*(gap+.16),z:p.point.z+Math.sin(angle)*(gap+.16)};
+      if(lotClear(lot,q,q)&&safe(q,q))nodes.push(q);
+     }
+    }
+    const d=Array(nodes.length).fill(Infinity),prev=Array(nodes.length).fill(-1),done=new Set();d[0]=0;
+    for(let n=0;n<nodes.length;n++){
+     let i=-1;for(let j=0;j<nodes.length;j++)if(!done.has(j)&&(i<0||d[j]<d[i]))i=j;
+     if(i<0||!Number.isFinite(d[i]))break;
+     if(i===1){const path=[];for(let j=1;j!==0;j=prev[j])path.unshift(nodes[j]);return path;}
+     done.add(i);
+     for(let j=0;j<nodes.length;j++)if(!done.has(j)&&safe(nodes[i],nodes[j])){
+      const cost=d[i]+distance(nodes[i],nodes[j]);if(cost<d[j]){d[j]=cost;prev[j]=i;}
+     }
+    }
+    return [to]; // motion step rechecks actual swept clearance and waits.
+   }
   if(!lotClear(lot,from,from)||!lotClear(lot,to,to))return null;
   let path=findPath(from,to,root.world);
   if(motion&&path){
@@ -168,9 +196,9 @@ export function tickNativeSpatialResident(root,id,actor,minutes){
   const projected=projectTravelStepResult(s,root.actionQueues,root.travelGroups,actors(root),id,result);
   if(!projected.ok)throw Error('Unsupported native travel projection: '+projected.reason);
   if(!spatialPositionClear(root,s,{...actor,...projected.actorPatch}))throw Error('Unsupported spatial clearance');
-  Object.assign(actor,projected.actorPatch);root.travelGroups=projected.groups;
-  actor.event=result.status==='arrived'?'Пришёл в выбранное место':result.status==='blocked'?'Маршрут заблокирован':'Идёт к выбранному месту';
-  if(result.status==='arrived')actor.autonomy.nextAt=Math.max(actor.autonomy.nextAt||0,root.minutes+7);
+  if(durableHandoffRoots.has(root)&&sceneKey(actor.place)!==sceneKey(projected.actorPatch.place)){
+   actor.event='Ожидает подтверждения перехода';
+  }else adoptStep(root,actor,projected,result.status);
  }
  const context=residentAtHome(root,id)?{kind:'home',world:root.world}:{kind:'empty'};
  if(!tickSpatialNeeds(actor,minutes,context))throw Error('Unsupported spatial needs state');
@@ -229,4 +257,51 @@ export function previewNativeDestination(root,lotId,participantIds){
   if(participants.length===participantIds.length)return ok({request:{toPortalId:portal.id,participants},routes});
  }
  return fail('unreachable-destination');
+}
+
+const durableHandoffRoots=new WeakSet(),handoffTokens=new WeakMap();
+const sceneKey=p=>p?.kind==='street'?'street':p?.kind==='lot'?'lot:'+p.lotId:null;
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function adoptStep(root,actor,projected,status){
+ Object.assign(actor,projected.actorPatch);root.travelGroups=projected.groups;
+ actor.event=status==='arrived'?'Пришёл в выбранное место':status==='blocked'?'Маршрут заблокирован':'Идёт к выбранному месту';
+ if(status==='arrived')actor.autonomy.nextAt=Math.max(actor.autonomy.nextAt||0,root.minutes+7);
+}
+/** Browser composition opts in only when it owns a qualified renderer and
+ * the guarded city2 session. A native tick stops at the physical anchor,
+ * before changing scene frame. The same sweep still advances needs once. */
+export function requireDurableTravelHandoffs(root){
+ if(!spatialContext(root)||!isIndependentIntegratedHousehold(root))return false;
+ durableHandoffRoots.add(root);return true;
+}
+function handoff(root,id){
+ const s=spatialContext(root),actor=activeResidentActor(root,id);
+ if(!s||actor?.action?.id!=='travel'||root.paused||dialogueNeedsDecision(root)||workBound(root,id))return null;
+ const result=stepTravel(s,actor,.001,navigation(root,id,s,true));
+ if(!result.ok||!['handoff','arrived'].includes(result.status)||result.meters>1e-5||
+  sceneKey(actor.place)===sceneKey(result.place))return null;
+ const projected=projectTravelStepResult(s,root.actionQueues,root.travelGroups,actors(root),id,result);
+ if(!projected.ok||!spatialPositionClear(root,s,{...actor,...projected.actorPatch}))return null;
+ return {actor,result,projected};
+}
+export function prepareNativeTravelHandoff(root,id){
+ if(!durableHandoffRoots.has(root))return fail('handoff-not-enabled');
+ const h=handoff(root,id);if(!h)return fail('not-at-boundary');
+ const token=Object.freeze({});
+ handoffTokens.set(token,{root,id,actor:h.actor,action:h.actor.action,
+  stamp:copy([h.actor.position,h.actor.place,h.actor.action]),target:copy(h.result.place),spatial:spatialContext(root)});
+ return ok({token,residentId:id,place:copy(h.result.place)});
+}
+/** Consume the exact live proposal once and rederive against the strict
+ * detached candidate. Cannot be used to apply caller supplied coordinates. */
+export function applyNativeTravelHandoff(root,token,candidate){
+ const p=handoffTokens.get(token);handoffTokens.delete(token);
+ const a=p&&activeResidentActor(root,p.id);
+ if(!p||p.root!==root||p.actor!==a||p.action!==a.action||
+  p.spatial!==spatialContext(root)||p.spatial!==spatialContext(candidate)||
+  !same(p.stamp,[a.position,a.place,a.action]))return fail('stale-travel-handoff');
+ const current=handoff(root,p.id),next=handoff(candidate,p.id);
+ if(!current||!next||!same(current.result,next.result)||!same(next.result.place,p.target))return fail('stale-travel-handoff');
+ adoptStep(candidate,next.actor,next.projected,next.result.status);
+ return ok({residentId:p.id,place:copy(next.actor.place)});
 }
