@@ -1,22 +1,11 @@
 name: WORLD-03 — actual mobile browser bridge
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    paths:
-      - 'src/city/**'
-      - 'src/game.js'
-      - 'src/resident-hud.js'
-      - 'index.html'
-      - 'tests/world-03-browser-bridge.mjs'
-      - '.github/workflows/world-03-browser.yml'
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: world03-browser-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 jobs:
   world03-webkit:
-    if: ${{ github.head_ref == 'feature/world-03-native-travel' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
