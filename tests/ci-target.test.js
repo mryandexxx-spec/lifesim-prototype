@@ -385,7 +385,7 @@ test('modern source geometry and its read-only QA select the exact contact contr
  assert.equal(planChanges(['assets/furniture/meshy-room-v2/kitchen_sink_cabinet.glb']).tests.includes('tests/modern-stove-contact.test.js'),false);
 });
 
-test('B2.3 exact stone bytes, identity and QA select contact and V3 contracts',()=>{
+test('B2.3 exact stone bytes, identity and QA select contact and V2/V3 contracts',()=>{
  for(const file of [
   'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
   'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt',
@@ -397,6 +397,7 @@ test('B2.3 exact stone bytes, identity and QA select contact and V3 contracts',(
  ]){
   const plan=planAffectedChanges([file]);
   assert.ok(plan.tests.includes('tests/prep-stone-contact.test.js'),file);
+  assert.ok(plan.tests.includes('tests/meshy-v2-integration.test.js'),file);
   assert.ok(plan.tests.includes('tests/meshy-v3-integration.test.js'),file);
   if(file.startsWith('assets/'))assert.equal(plan.browser,true,file);
  }
