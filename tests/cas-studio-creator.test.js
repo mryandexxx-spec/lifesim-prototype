@@ -46,7 +46,7 @@ test('legacy catalog parity and body axis endpoints across outfit/hair/hat permu
  for(const sex of ['female','male']){
   const male=sex==='male',r=initialRecipe(sex);
   const garments=male?['none','male_casualsuit02']:['none','female_casualsuit02','female_sportsuit01'];
-  const expected={upper:male?[...garments,'male_elegantsuit01']:['none','female_sportsuit01'],lower:garments,footwear:male?['none','sneakers']:['none','mary_jane','ballet'],outfit:male?['male_casualsuit02','male_worksuit01']:['female_sportsuit01','female_casualsuit02'],
+  const expected={upper:male?[...garments,'male_elegantsuit01']:['none','female_sportsuit01'],lower:male?[...garments,'male_elegantsuit01']:garments,footwear:male?['none','sneakers']:['none','mary_jane','ballet'],outfit:male?['male_casualsuit02','male_worksuit01']:['female_sportsuit01','female_casualsuit02'],
    'hair-model':male?['short02','afro01']:['ponytail01','short02'],hair:colors,brows:colors,
    skin:['original','fair','light','medium','tan','deep'],iris:['brown','hazel','green','blue','grey'],
    headwear:['none','original','blue','red'],...(male?{beard:['none','viking','faun'],moustache:['none','viking'],stubble:['none',...colors.slice(1)]}:{})};
@@ -114,4 +114,41 @@ test('wardrobe is a separate category and no camera shortcuts remain on the crea
 
 test('separate garments are atomic, independent and leave legacy and shoes intact',async()=>{const {wardrobeKey,project}=await import('../src/appearance-recipe.mjs');const base=initialRecipe('female'),shoe=base.slots.footwear;assert.throws(()=>editStudioRecipe(base,'upper','female_casualsuit02'));let r=editStudioRecipe(base,'lower','female_casualsuit02');assert.equal(r.slots.upper.model,'female_sportsuit01');assert.equal(wardrobeKey(r),'female_mix_sport_casual');assert.deepEqual(r.slots.footwear,shoe);assert.deepEqual(restoreRecipe(JSON.parse(JSON.stringify(r))),r);r=editStudioRecipe(r,'upper','female_casualsuit02');assert.equal(wardrobeKey(r),null);assert.equal(r.base.outfitId,'female_casualsuit02');assert.throws(()=>editStudioRecipe(r,'lower','female_sportsuit01'));assert.deepEqual(studioAppearanceFields(r).find(g=>g.id==='clothing').fields.find(f=>f.id==='lower').options.map(o=>o[0]),['none','female_casualsuit02']);r=editStudioRecipe(r,'upper','female_sportsuit01');assert.equal(wardrobeKey(r),'female_mix_sport_casual');assert.deepEqual(r.slots.footwear,shoe);const invalid=structuredClone(r);delete invalid.slots.lower;assert.ok(!qualifiedRuntimeAppearance(invalid));assert.ok(project(invalid,{mode:'lab'}).issues.length);assert.throws(()=>editStudioRecipe(r,'upper','male_casualsuit02'));const full=editStudioRecipe(r,'outfit','female_sportsuit01');assert.ok(!Object.hasOwn(full.slots,'upper')&&!Object.hasOwn(full.slots,'lower'));assert.deepEqual(full.slots.footwear,shoe);assert.deepEqual(initialRecipe('female'),base);});
 
-test('male jacket is upper-only, keeps jeans and footwear, and preserves full overalls',async()=>{const {wardrobeKey,project}=await import('../src/appearance-recipe.mjs');const initial=initialRecipe('male');const r=editStudioRecipe(initial,'upper','male_elegantsuit01');assert.equal(wardrobeKey(r),'male_mix_elegant_casual');assert.equal(r.base.outfitId,'male_casualsuit02');assert.equal(r.slots.lower.model,'male_casualsuit02');assert.deepEqual(r.slots.footwear,initial.slots.footwear);assert.deepEqual(restoreRecipe(JSON.parse(JSON.stringify(r))),r);assert.throws(()=>editStudioRecipe(r,'lower','male_elegantsuit01'));assert.throws(()=>editStudioRecipe(initialRecipe('female'),'upper','male_elegantsuit01'));const overalls=editStudioRecipe(r,'outfit','male_worksuit01');assert.ok(!overalls.slots.upper&&!overalls.slots.lower);assert.deepEqual(editStudioRecipe(overalls,'upper','male_elegantsuit01'),r);const back=editStudioRecipe(r,'upper','male_casualsuit02');assert.equal(wardrobeKey(back),null);assert.deepEqual(initialRecipe('male'),initial);const invalid=structuredClone(r);invalid.slots.lower={model:'male_elegantsuit01',color:'original'};assert.ok(project(invalid,{mode:'lab'}).issues.length);assert.ok(!qualifiedRuntimeAppearance(invalid));const half=structuredClone(r);delete half.slots.lower;assert.ok(project(half,{mode:'lab'}).issues.length);assert.ok(!qualifiedRuntimeAppearance(half));assert.equal(studioAppearanceFields(r).find(g=>g.id==='clothing').fields.find(f=>f.id==='upper').options.find(o=>o[0]==='male_elegantsuit01')[1],'Пиджак');});
+test('male jacket keeps jeans and footwear and preserves full overalls',async()=>{const {wardrobeKey,project}=await import('../src/appearance-recipe.mjs');const initial=initialRecipe('male');const r=editStudioRecipe(initial,'upper','male_elegantsuit01');assert.equal(wardrobeKey(r),'male_mix_elegant_casual');assert.equal(r.base.outfitId,'male_casualsuit02');assert.equal(r.slots.lower.model,'male_casualsuit02');assert.deepEqual(r.slots.footwear,initial.slots.footwear);assert.deepEqual(restoreRecipe(JSON.parse(JSON.stringify(r))),r);assert.throws(()=>editStudioRecipe(initialRecipe('female'),'upper','male_elegantsuit01'));const overalls=editStudioRecipe(r,'outfit','male_worksuit01');assert.ok(!overalls.slots.upper&&!overalls.slots.lower);assert.deepEqual(editStudioRecipe(overalls,'upper','male_elegantsuit01'),r);const back=editStudioRecipe(r,'upper','male_casualsuit02');assert.equal(wardrobeKey(back),null);assert.deepEqual(initialRecipe('male'),initial);const invalid=structuredClone(r);invalid.slots.lower={model:'male_elegantsuit01',color:'original'};assert.ok(project(invalid,{mode:'lab'}).issues.length);assert.ok(!qualifiedRuntimeAppearance(invalid));const half=structuredClone(r);delete half.slots.lower;assert.ok(project(half,{mode:'lab'}).issues.length);assert.ok(!qualifiedRuntimeAppearance(half));assert.equal(studioAppearanceFields(r).find(g=>g.id==='clothing').fields.find(f=>f.id==='upper').options.find(o=>o[0]==='male_elegantsuit01')[1],'Пиджак');});
+
+test('classic trousers keep both authored tops, independent shoes and explicit legacy exit',async()=>{
+ const {wardrobeKey}=await import('../src/appearance-recipe.mjs');
+ for(const upper of ['male_casualsuit02','male_elegantsuit01'])for(const shoe of ['sneakers','none']){
+  let r=initialRecipe('male');
+  for(const [field,value] of [['axis0',.5],['axis1',-.4],['axis2',.35],['axis3',-.8],['skin','tan'],['footwear',shoe],['lower','male_elegantsuit01'],['upper',upper]])r=editStudioRecipe(r,field,value);
+  assert.equal(r.base.outfitId,'male_elegantsuit01');assert.equal(r.slots.upper.model,upper);assert.equal(r.slots.lower.model,'male_elegantsuit01');
+  assert.equal(wardrobeKey(r),upper==='male_casualsuit02'?'male_mix_casual_elegant':null);
+  assert.ok(qualifiedRuntimeAppearance(r));assert.deepEqual(restoreRecipe(JSON.parse(JSON.stringify(r))),r);
+  assert.deepEqual(studioCreationPayload(draft,receipt(r)).appearance,r);
+  const fields=studioAppearanceFields(r).find(g=>g.id==='clothing').fields;
+  assert.deepEqual(fields.find(f=>f.id==='outfit').options.map(o=>o[0]),['male_casualsuit02','male_worksuit01']);
+  assert.equal(fields.find(f=>f.id==='outfit').value,null);
+  assert.equal(fields.find(f=>f.id==='lower').options.find(o=>o[0]==='male_elegantsuit01')[1],'Классические брюки');
+  const jeans=editStudioRecipe(r,'lower','male_casualsuit02');
+  assert.equal(jeans.slots.upper.model,upper);assert.equal(jeans.base.outfitId,'male_casualsuit02');assert.deepEqual(jeans.slots.footwear,r.slots.footwear);
+  for(const field of ['upper','lower']){
+   const full=editStudioRecipe(r,field,'none'),expected=structuredClone(r);
+   delete expected.slots.upper;delete expected.slots.lower;expected.base.outfitId='male_casualsuit02';
+   assert.deepEqual(full,expected);assert.ok(qualifiedRuntimeAppearance(full));
+   assert.deepEqual(editStudioRecipe(full,'lower','male_elegantsuit01').slots.footwear,r.slots.footwear);
+  }
+  const work=editStudioRecipe(r,'outfit','male_worksuit01');
+  assert.equal(work.base.outfitId,'male_worksuit01');assert.ok(!work.slots.upper&&!work.slots.lower);assert.deepEqual(work.slots.footwear,r.slots.footwear);
+ }
+});
+test('separate-only elegant base never grants a bare, half, future or wrong-sex recipe admission',()=>{
+ const valid=editStudioRecipe(initialRecipe('male'),'lower','male_elegantsuit01'),invalid=[];
+ invalid.push({...valid,slots:{...valid.slots,upper:null}},{...valid,slots:{...valid.slots,lower:null}});
+ for(const slot of ['upper','lower']){const half=structuredClone(valid);delete half.slots[slot];invalid.push(half);}
+ const bare=structuredClone(valid);delete bare.slots.upper;delete bare.slots.lower;invalid.push(bare);
+ invalid.push(valid.base,{...valid,slots:{...valid.slots,upper:{model:'male_future_top',color:'original'}}});
+ invalid.push({...valid,base:{...valid.base,sex:'female',outfitId:'female_sportsuit01'}});
+ for(const r of invalid)assert.equal(qualifiedRuntimeAppearance(r),false,JSON.stringify(r));
+ assert.throws(()=>editStudioRecipe(initialRecipe('male'),'outfit','male_elegantsuit01'));
+ assert.throws(()=>editStudioRecipe(initialRecipe('female'),'lower','male_elegantsuit01'));
+});
