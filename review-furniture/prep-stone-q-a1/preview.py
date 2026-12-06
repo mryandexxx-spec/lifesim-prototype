@@ -187,9 +187,9 @@ const C=__CONFIG__;
  const canvas=document.getElementById('canvas');
  const app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:true,preserveDrawingBuffer:true}});
  app.setCanvasFillMode(pc.FILLMODE_NONE,960,960);app.setCanvasResolution(pc.RESOLUTION_FIXED,960,960);
- app.scene.ambientLight=new pc.Color(.70,.70,.70);
+ app.scene.ambientLight=new pc.Color(.40,.40,.40);
  const previewLights=[];
- for(const [name,intensity,rotation] of [['Key',.30,[45,-25,0]],['Fill',.12,[30,135,0]]]){
+ for(const [name,intensity,rotation] of [['Key',1.0,[45,-25,0]],['Fill',.50,[30,135,0]]]){
   const light=new pc.Entity(name);light.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false});
   app.root.addChild(light);light.setEulerAngles(...rotation);previewLights.push(light);
  }

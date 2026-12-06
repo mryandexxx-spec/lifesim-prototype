@@ -36,7 +36,7 @@ jobs:
       PYTHONUNBUFFERED: '1'
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
       PREVIEW_ASSET_SHA: 6d5ea218a12e407cdc1ca0d272eb110db89d25a6313e10a86c330fa47b903e33
-      PREVIEW_SCRIPT_SHA: c3dd0afc4ef4dd0730978abc529a9167d118d9a1ed16d5798f170c8714f4cf7a
+      PREVIEW_SCRIPT_SHA: 2c654bacb580a6e239aaf98b1f7c789ec0b00b8b92fc3a588b63a054c88f0040
     steps:
       - uses: actions/checkout@v4
         with:
