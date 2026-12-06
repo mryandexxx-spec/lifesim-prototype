@@ -112,7 +112,11 @@ test('legacy and native body axis names follow the original lattice order and ve
  const entry=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.ok(legacy.includes("const axisLabels=['Полнота','Мускулатура','Пропорции'];"));
  assert.ok(entry.includes('./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1'));
- assert.ok(entry.includes('"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1"'));
+ const importmap=entry.match(/<script type="importmap">\s*([\s\S]*?)<\/script>/);assert.ok(importmap,'actual importmap');
+ const imports=JSON.parse(importmap[1]).imports;
+ const legacyAlias='./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9';
+ assert.equal(imports[legacyAlias],legacyAlias+'-axislabels1');
+ assert.equal(imports['./src/cas-create-ui.js'],imports[legacyAlias],'both entry paths use the same corrected axis labels');
  assert.ok(entry.includes('./src/cas-studio-creator-model.mjs?v=studio-morph1-axislabels1'));
 });
 
