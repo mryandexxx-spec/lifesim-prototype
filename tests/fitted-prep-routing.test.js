@@ -98,28 +98,62 @@ test('fitted prep admission reads the selected SKU model inside its exact purcha
  f.overlay.destroy();
 });
 
-const value=(...data)=>({data,clone(){return value(...this.data);}});
-function node(name){
+const value=(...data)=>({data,clone(){return value(...this.data);},
+ add(other){this.data=this.data.map((v,i)=>v+other.data[i]);return this;},
+ distance(other){return Math.hypot(...this.data.map((v,i)=>v-other.data[i]));}});
+function node(name,parent={}){
  let position=value(0,0,0),rotation=value(0,0,0,1);
- return {name,enabled:true,parent:{},getLocalPosition:()=>position,setLocalPosition(v){position=v.clone();},
+ return {name,enabled:true,parent,getLocalPosition:()=>position,setLocalPosition(v){position=v.clone();},
+  getPosition(){return this.parent?.toWorld?this.parent.toWorld(position):position.clone();},
+  setPosition(v){position=this.parent?.toLocal?this.parent.toLocal(v):v.clone();},
   getLocalRotation:()=>rotation,setLocalRotation(v){rotation=v.clone();}};
 }
+function actualPrepStance(){
+ // Execute the two actual ownership helpers, without importing an engine or
+ // replacing their cleanup decisions with a test implementation.
+ const source=['releasePrepStance','applyPrepStance'].map(name=>{
+  const found=motion.match(new RegExp('^ function '+name+'\\([^]*?\\n }','m'));
+  assert.ok(found,'missing actual ownership helper '+name);return found[0];
+ }).join('\n');
+ return vm.runInNewContext('(function(){let prepStance=null;\n'+source+
+  '\nreturn {apply:applyPrepStance,release:releasePrepStance};})()');
+}
+function parentFrame(){
+ return {position:value(0,0,0),yaw:0,
+  toWorld(v){const r=this.yaw*Math.PI/180,c=Math.cos(r),s=Math.sin(r),[x,y,z]=v.data;
+   return value(this.position.data[0]+c*x+s*z,this.position.data[1]+y,this.position.data[2]-s*x+c*z);},
+  toLocal(v){const r=this.yaw*Math.PI/180,c=Math.cos(r),s=Math.sin(r),[x,y,z]=v.data.map((n,i)=>n-this.position.data[i]);
+   return value(c*x-s*z,y,s*x+c*z);}
+ };
+}
 function nativeFixture(){
- const model=node('native model'),avatar={},bones=new Map(),prop=node('knife'),events=[];
+ const avatar=parentFrame(),model=node('native model',avatar),bones=new Map(),prop=node('knife',avatar),events=[];
+ const owned=actualPrepStance(),base=value(0,.03,0);
+ model.setLocalPosition(base);prop.enabled=false;
  for(const name of ['LeftArm','LeftForeArm','LeftHand','RightArm','RightForeArm','RightHand','Head','Hips','Spine','RightHandIndex1'])
   bones.set('mixamorig:'+name,node(name));
  model.findByName=name=>bones.get(name)||null;
- let solves=0,admitted=true,cookCalls=0;
+ let solves=0,admitted=true,cookProps=0,cookStance=0;
+ let fixture={parent:{}},imported={parent:fixture};
+ const target=elapsed=>value(5+elapsed*.01,1.05,7);
  const overlay={gripBones:[bones.get('mixamorig:RightHandIndex1')],
   apply(s){
-   events.push(['solve',s.frame.sku,s.frame.targetId]);solves++;
+   this.clear();
+   events.push(['solve',s.frame.sku,s.frame.targetId,s.frame.elapsed,
+    model.getPosition().data.slice(),avatar.yaw]);solves++;
    if(!admitted){prop.enabled=false;return {prop:null};}
-   model.setLocalPosition(value(solves,.03,.2));
+   if(s.kind==='prep')owned.apply(model,fixture,value(0,0,.30));
+   else model.setLocalPosition(value(0,.03,.12));
    [...bones.values()].forEach((bone,i)=>bone.setLocalRotation(value(solves,i,0,1)));
-   prop.setLocalPosition(value(0,solves,0));prop.setLocalRotation(value(solves,0,0,1));prop.enabled=true;
-   return {prop,cookingReady:false};
-  },clear(){prop.enabled=false;events.push(['clear']);},destroy(){this.clear();},
-  refreshCookProps(){cookCalls++;},restoreCookStance(){cookCalls++;}
+   // The controlled solve writes a fixed world-space tool target. A later
+   // avatar writer would move it, reproducing the ordering risk independently
+   // of the production solver, geometry or thresholds.
+   prop.setPosition(target(s.frame.elapsed));prop.setLocalRotation(value(solves,0,0,1));prop.enabled=true;
+   return {prop,cookingReady:s.kind==='cook'};
+  },clear(){owned.release();prop.enabled=false;events.push(['clear']);},destroy(){this.clear();events.push(['destroy']);},
+  refreshCookProps(){cookProps++;},restoreCookStance(){cookStance++;},
+  prepHoldIdentity(){return fixture.parent&&imported.parent===fixture?
+   {fixture,fixtureParent:fixture.parent,model:imported,modelParent:imported.parent}:null;}
  };
  const create=actualFunction('createNativeKitchenMotion',{
   hasFittedPrep,hasFittedCookware,createKitchenOverlay:(_pc,actor)=>{
@@ -127,45 +161,153 @@ function nativeFixture(){
   }
  });
  const controller=create({},model,avatar);assert.equal(controller.ready,true);
+ function lateBase(position=avatar.position,yaw=avatar.yaw){
+  avatar.position=position.clone();avatar.yaw=yaw;model.setLocalPosition(base);
+  events.push(['late-base',position.data.slice(),yaw]);
+ }
  function stomp(){
-  model.setLocalPosition(value(0,.03,0));
+  lateBase();
   for(const bone of bones.values())bone.setLocalRotation(value(0,0,0,1));
   prop.setLocalPosition(value(0,0,0));prop.setLocalRotation(value(0,0,0,1));prop.enabled=false;
  }
  const snapshot=()=>JSON.stringify([model.getLocalPosition().data,
   [...bones.values()].filter(b=>!['Head','Hips'].includes(b.name)).map(b=>b.getLocalRotation().data),
   prop.getLocalPosition().data,prop.getLocalRotation().data,prop.enabled]);
- return {controller,model,prop,events,stomp,snapshot,solves:()=>solves,cookCalls:()=>cookCalls,
-  admit:next=>{admitted=next;}};
+ return {controller,model,avatar,prop,events,stomp,lateBase,snapshot,target,base,solves:()=>solves,
+  cookCalls:()=>({props:cookProps,stance:cookStance}),admit:next=>{admitted=next;},
+  replaceFixture(){fixture.parent=null;fixture={parent:{}};imported={parent:fixture};},
+  replaceImported(){imported.parent=null;imported={parent:fixture};}};
 }
+
+for(const sku of ['prep.oak','prep.stone'])test(sku+': native prep solves once after late avatar and base writers, using the current frame',()=>{
+ const f=nativeFixture(),old=frame(sku,'prep-a',3);
+ f.controller.setFrame(old);f.controller.apply();
+ assert.equal(f.solves(),0,'early script postUpdate must not solve native prep');
+ assert.equal(f.prop.enabled,false);
+ const position=value(8,0,-2),yaw=137,current=frame(sku,'prep-a',3.3),input=JSON.stringify(current);
+ f.lateBase(position,yaw);f.controller.setFrame(current);f.controller.restorePaused();
+ assert.equal(f.solves(),1);
+ const firstSolve=f.events.find(e=>e[0]==='solve');
+ assert.equal(firstSolve[3],3.3,'late solve uses this adapter frame, not the previous postUpdate frame');
+ assert.deepEqual(firstSolve[4],f.avatar.toWorld(f.base).data);
+ assert.equal(firstSolve[5],yaw);
+ assert.ok(f.prop.getPosition().distance(f.target(3.3))<1e-10,'late avatar turn must not move a previously solved tool away from its target');
+ assert.ok(f.model.getPosition().distance(f.avatar.toWorld(f.base).clone().add(value(0,0,.30)))<1e-10);
+ f.controller.apply();assert.equal(f.solves(),1,'next early postUpdate cannot add a second solve');
+ f.lateBase(value(-3,0,4),-72);f.controller.setFrame(frame(sku,'prep-a',3.6));f.controller.restorePaused();
+ assert.equal(f.solves(),2);
+ assert.ok(f.prop.getPosition().distance(f.target(3.6))<1e-10);
+ assert.ok(f.model.getPosition().distance(f.avatar.toWorld(f.base).clone().add(value(0,0,.30)))<1e-10,'late base reset prevents stance accumulation');
+ assert.deepEqual(f.cookCalls(),{props:0,stance:0});
+ assert.equal(JSON.stringify(current),input);
+ f.controller.destroy();
+});
 
 for(const sku of ['prep.oak','prep.stone'])test(sku+': cold native pause captures once and survives late base writers without advancing IK',()=>{
  const f=nativeFixture(),s=frame(sku),input=JSON.stringify(s);
- f.controller.setFrame(s,true);f.controller.apply();
+ f.controller.setFrame(s,true);f.controller.apply();assert.equal(f.solves(),0);
+ f.lateBase();f.controller.restorePaused();
  const held=f.snapshot();assert.equal(f.solves(),1);assert.equal(f.prop.enabled,true);
  for(let i=0;i<3;i++){
-  f.stomp();f.controller.restorePaused();assert.equal(f.snapshot(),held);
-  f.stomp();f.controller.apply();assert.equal(f.snapshot(),held);
+  f.stomp();f.controller.apply();assert.equal(f.solves(),1);
+  f.controller.restorePaused();assert.equal(f.snapshot(),held);
  }
  assert.equal(f.solves(),1,'paused restore must not rerun overlay/IK');
  f.controller.setFrame(frame(sku,'prep-a',3.2),false);f.controller.apply();
+ assert.equal(f.solves(),1);f.lateBase();f.controller.restorePaused();
  assert.equal(f.solves(),2);assert.notEqual(f.snapshot(),held,'resume uses a fresh solve');
- assert.equal(f.cookCalls(),0,'prep must not invoke fitted cookware stance/prop restore');
+ assert.deepEqual(f.cookCalls(),{props:0,stance:0},'prep must not invoke fitted cookware stance/prop restore');
  assert.equal(JSON.stringify(s),input,'native frame input remains unchanged');
  f.controller.destroy();
 });
 
 for(const firstSku of ['prep.oak','prep.stone'])test(firstSku+': paused switch to a second stone waits for fresh admission and cancel releases the held tool',()=>{
- const f=nativeFixture();f.controller.setFrame(frame(firstSku,'prep-a'));f.controller.apply();
+ const f=nativeFixture();f.controller.setFrame(frame(firstSku,'prep-a'));f.lateBase();f.controller.restorePaused();
  f.stomp();const base=f.snapshot();f.admit(false);
  f.controller.setFrame(frame('prep.stone','prep-b'),true);f.controller.restorePaused();
  assert.equal(f.snapshot(),base,'old target hold must not be replayed onto the new instance');
  f.controller.apply();f.stomp();f.controller.restorePaused();
  assert.equal(f.snapshot(),base,'waiting/failed admission cannot create a stale hold');
- f.admit(true);f.controller.apply();const second=f.snapshot();
- assert.equal(f.prop.enabled,true);assert.deepEqual(f.events.at(-1),['solve','prep.stone','prep-b']);
+ f.admit(true);f.lateBase();f.controller.restorePaused();const second=f.snapshot();
+ assert.equal(f.prop.enabled,true);assert.deepEqual(f.events.at(-1).slice(0,3),['solve','prep.stone','prep-b']);
  f.stomp();f.controller.restorePaused();assert.equal(f.snapshot(),second);
  f.controller.setFrame(null,true);assert.equal(f.prop.enabled,false);
  f.stomp();f.controller.restorePaused();assert.equal(f.snapshot(),base,'cancel must drop held ownership');
  f.controller.destroy();
+});
+
+test('native paused prep drops a detached owner or replaced fixture instead of replaying its old hold',()=>{
+ for(const replacement of ['replaceFixture','replaceImported']){
+  const f=nativeFixture();f.controller.setFrame(frame('prep.stone'),true);f.lateBase();f.controller.restorePaused();
+  const count=f.solves();f[replacement]();f.admit(false);f.stomp();const base=f.snapshot();
+  f.controller.restorePaused();
+  assert.equal(f.solves(),count+1,'replacement must attempt fresh admission');
+  assert.equal(f.snapshot(),base,'old fixture pose cannot survive failed new admission');
+  f.admit(true);f.lateBase();f.controller.restorePaused();const fresh=f.snapshot();
+  f.stomp();f.controller.restorePaused();assert.equal(f.snapshot(),fresh);
+  f.controller.destroy();
+ }
+ for(const ownedNode of ['model','prop']){
+  const f=nativeFixture();f.controller.setFrame(frame('prep.stone'),true);f.lateBase();f.controller.restorePaused();
+  const count=f.solves(),n=f[ownedNode],position=value(9,8,7);
+  n.parent={};n.setLocalPosition(position);
+  f.controller.restorePaused();
+  assert.equal(f.solves(),count,'reparented native owner cannot be solved or restored by the old controller');
+  assert.deepEqual(n.getLocalPosition().data,position.data,'do not overwrite the new parent local space');
+  assert.equal(f.prop.enabled,false);
+  n.parent=null;f.controller.restorePaused();assert.equal(f.solves(),count);
+  assert.deepEqual(n.getLocalPosition().data,position.data);
+  f.controller.destroy();
+ }
+});
+
+test('native prep releases its position and tool on non-null kind change, cancel/reset and destroy',()=>{
+ for(const next of [null,{kind:'wash',frame:{sku:'sink.modern',targetId:'sink-a',elapsed:0}},
+  frame('prep.oak','prep-a',0)]){
+  const f=nativeFixture();f.controller.setFrame(frame('prep.stone'));f.lateBase();f.controller.restorePaused();
+  assert.ok(f.model.getLocalPosition().distance(f.base)>.29);
+  f.controller.setFrame(next,true);
+  assert.equal(f.prop.enabled,false,'leaving kind/target SKU must hide the old tool immediately');
+  assert.ok(f.model.getLocalPosition().distance(f.base)<1e-10,'release only the old owned stance');
+  const count=f.solves();f.admit(false);f.controller.restorePaused();
+  if(next?.kind==='prep')assert.equal(f.solves(),count+1,'new SKU needs admission even when the instance ID is unchanged');
+  else assert.equal(f.solves(),count,'cancel/reset/non-prep pause cannot replay prep');
+  assert.equal(f.prop.enabled,false);
+  f.controller.destroy();
+ }
+ const f=nativeFixture();f.controller.setFrame(frame('prep.stone'));f.lateBase();f.controller.restorePaused();
+ const count=f.solves();f.controller.destroy();
+ assert.ok(f.model.getLocalPosition().distance(f.base)<1e-10);assert.equal(f.prop.enabled,false);
+ f.controller.apply();f.controller.restorePaused();assert.equal(f.solves(),count,'destroy cannot resurrect a late prep solve');
+});
+
+test('actual prep stance ownership is idempotent and preserves unrelated position or parent writers',()=>{
+ const own=actualPrepStance(),parent=parentFrame(),model=node('native model',parent),fixture={parent:{}};
+ const base=value(.02,.03,-.01),delta=value(0,0,.30);model.setLocalPosition(base);
+ own.apply(model,fixture,delta);own.apply(model,fixture,delta);
+ assert.ok(model.getLocalPosition().distance(base.clone().add(delta))<1e-10,'repeated owned application must not accumulate .60 m');
+ model.setLocalPosition(base);own.apply(model,fixture,delta);
+ assert.ok(model.getLocalPosition().distance(base.clone().add(delta))<1e-10,'a late base reset must not be subtracted twice');
+ fixture.parent=null;own.release();
+ assert.deepEqual(model.getLocalPosition().data,base.data,'deleted fixture must not block release of our remaining model write');
+ own.apply(model,fixture,delta);const external=value(4,5,6);model.setLocalPosition(external);own.release();
+ assert.deepEqual(model.getLocalPosition().data,external.data,'an unrelated position writer keeps ownership');
+ model.setLocalPosition(base);own.apply(model,fixture,delta);
+ const moved=model.getLocalPosition().clone();model.parent={};own.release();
+ assert.deepEqual(model.getLocalPosition().data,moved.data,'old local coordinates cannot be restored under another parent');
+ own.release();assert.deepEqual(model.getLocalPosition().data,moved.data,'release is idempotent');
+});
+
+test('fitted cooking retains the early solve and existing late stance/paused prop restore path',()=>{
+ for(const sku of ['stove.copper','stove.modern']){
+  const f=nativeFixture(),s={kind:'cook',frame:{sku,targetId:'stove-a',elapsed:3}};
+  f.controller.setFrame(s);f.controller.apply();assert.equal(f.solves(),1);
+  f.lateBase();f.controller.restorePaused();
+  assert.equal(f.solves(),1);assert.deepEqual(f.cookCalls(),{props:0,stance:1});
+  f.controller.setFrame(s,true);const before=f.solves();f.stomp();f.controller.apply();
+  assert.equal(f.solves(),before);assert.equal(f.prop.enabled,true);
+  f.stomp();f.controller.restorePaused();
+  assert.equal(f.solves(),before);assert.deepEqual(f.cookCalls(),{props:2,stance:1});
+  f.controller.destroy();
+ }
 });

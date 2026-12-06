@@ -29,7 +29,8 @@ export async function install({who,fixture,sku}){
  window.__PrepWorktopObserver?.dispose?.();
  const app=pc.Application.getApplication();if(!app?.root)throw Error('Missing actual PlayCanvas application');
  const native=who==='alex'||who==='mira',pin=PINS[sku],skinCache=new WeakMap();
- let owner=null,assetPromise=null,normal=null;
+ let owner=null,assetPromise=null,normal=null,frameSequence=0;
+ const countFrame=()=>{frameSequence++;};app.on('frameend',countFrame);
  const fixtureNode=()=>app.root.findByName('F2 purchased / '+fixture);
  const nativeModel=()=>native?app.root.findByName(who==='alex'?'Meshy Alex visual':'Meshy Mira visual')?.children?.[0]:null;
  function resolveOwner(){
@@ -190,13 +191,12 @@ export async function install({who,fixture,sku}){
  function bone(model,side,part){const legacy={arm:'Arm',fore:'ForeArm',hand:'Hand',foot:'Foot'};
   return model.findByName(native?'mixamorig:'+(side==='R'?'Right':'Left')+legacy[part]:({arm:'upperarm01',fore:'lowerarm01',hand:'wrist',foot:'foot'}[part]+'.'+side));}
  function nextFrame(){return new Promise((resolve,reject)=>{
-  const done=()=>{clearTimeout(timer);resolve();};
+  const done=()=>{clearTimeout(timer);resolve(frameSequence);};
   const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('Actual observer frameend timeout'));},2000);
   app.once('frameend',done);
  });}
- async function pose(label){
+ function poseNow(label,includeSkin=true){
   if(typeof label!=='string'||label.length>80)throw Error('Invalid pose label');
-  await nextFrame();
   const found=resolveOwner();
   if(!found.owner)return {label,who,sku,fixture,ownerUnavailable:true,ownershipBasis:found.ownershipBasis,rootLocal:null,skin:{samples:[],coverage:'no actual owner yet'}};
   const model=found.owner,bones=[];
@@ -208,7 +208,36 @@ export async function install({who,fixture,sku}){
   const node=fixtureNode(),inverse=node?new pc.Mat4().copy(node.getWorldTransform()).invert():null;
   return {label,who,sku,fixture,observedAfterFrameend:true,ownerUnavailable:false,ownershipBasis:found.ownershipBasis,ownerPath:nodePath(model),visiblePrepTools:found.visibleProps,
    rootLocal:xyz(model.getLocalPosition()),rootWorld:xyz(model.getPosition()),rootRotation:quat(model.getRotation()),bones,
-   stance:{rootFixtureLocal:inverse?xyz(inverse.transformPoint(model.getPosition())):null,feet:bones.filter(b=>b.part==='foot')},knife,skin:skin(model)};
+   rootLocalMatrix:Array.from(model.getLocalTransform().data),rootWorldMatrix:Array.from(model.getWorldTransform().data),
+   parent:model.parent?{...frame(model.parent),worldMatrix:Array.from(model.parent.getWorldTransform().data)}:null,
+   fixtureWorldMatrix:node?Array.from(node.getWorldTransform().data):null,
+   stance:{rootFixtureLocal:inverse?xyz(inverse.transformPoint(model.getPosition())):null,feet:bones.filter(b=>b.part==='foot')},knife,
+   skin:includeSkin?skin(model):{samples:[],coverage:'same-frame causal bones/root/parent/tool capture; skin is not resampled'}};
+ }
+ async function pose(label){await nextFrame();return poseNow(label);}
+ async function readFrame(read,{label,afterSequence,firstPose=false,direct=false}){
+  if(typeof read!=='function'||!Number.isInteger(afterSequence)||afterSequence< -1)throw Error('Invalid frame read contract');
+  const completedFrame=await nextFrame(),sequenceBefore=window.__PrepTrialSequence||0;
+  const value=read(pc,app);if(value&&typeof value.then==='function')throw Error('Frame reader must be synchronous');
+  const state=structuredClone(value),action=state.action||{},sequenceAtRead=window.__PrepTrialSequence||0;
+  const active=action.phase==='using'&&(direct?action.id==='prep':action.id==='cook'&&action.cookStage==='preparing');
+  const freshWorking=active&&state.trial?.phase==='working'&&state.sequence>afterSequence;
+  let actualPose=null,poseError=null,capture=null;
+  if(freshWorking){
+   const l=state.live;
+   // Capture sizing only: Python retains the unchanged complete contact qualifier.
+   const failedLive=!l||state.knives!==1||l.targetId!==fixture||
+    ![l.wristError,l.tipError,l.gripDistance,l.bladeMin].every(Number.isFinite)||
+    l.wristError>.025||l.tipError>.025||l.gripDistance>.002||l.bladeMin<.94;
+   const full=firstPose||failedLive;capture=full?'full-skin':'causal-bones-tool';
+   try{actualPose=poseNow(label,full);}catch(error){poseError=String(error);}
+  }
+  const sequenceAfter=window.__PrepTrialSequence||0;
+  return {state,pose:actualPose,poseError,receipt:{who,sku,fixture,completedFrameEnd:true,completedFrame,frameAfter:frameSequence,
+   sequenceBefore,sequenceAtRead,sequenceAfter,afterSequence,freshWorking,capture,
+   sameFrame:completedFrame===frameSequence&&sequenceBefore===state.sequence&&sequenceAtRead===state.sequence&&sequenceAfter===state.sequence,
+   actionTarget:direct?action.targetInstanceId??null:action.prepInstanceId??null,liveTarget:state.live?.targetId??null,
+   trialPhase:state.trial?.phase??null,scope:'one completed frameend; snapshot and causal pose read without another frame wait; no render/update/domain writes'}};
  }
  function cameraRead(){
   const node=app.root.findByName('Camera'),c=node?.camera;if(!c)throw Error('Actual game camera unavailable');
@@ -263,6 +292,6 @@ export async function install({who,fixture,sku}){
    scope:'camera checked every frameend; state/projections sampled at <=5 Hz, plus explicit start/stop boundaries; workingFrames counts sampled actual preparing frameends only'};
   normal=null;return result;
  }
- const api={geometry,pose,startNormal,stopNormal,dispose(){app.off('frameend',onFrame);normal=null;}};
+ const api={geometry,pose,readFrame,startNormal,stopNormal,dispose(){app.off('frameend',onFrame);app.off('frameend',countFrame);normal=null;}};
  window.__PrepWorktopObserver=api;return {installed:true,who,fixture,sku,limits:LIMITS};
 }
