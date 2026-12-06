@@ -8,7 +8,7 @@
  * The helper never moves geometry or replaces the separate copper contract.
  */
 export const MODERN_STOVE_CONTACT_LIMITS=Object.freeze({
- stoveTriangles:2746,potTriangles:228,nearGap:.001,
+ stoveTriangles:2794,potTriangles:228,nearGap:.001,
  minimumSupportCoverage:.10,numericalClearance:1e-7
 });
 const EPS=MODERN_STOVE_CONTACT_LIMITS.numericalClearance;

@@ -1,0 +1,426 @@
+{
+  "assetFile": "stove.modern.b2-proportions-f6ce72bd.glb",
+  "body": {
+    "bounds": {
+      "max": [
+        0.42648004221916197,
+        0.987191409816742,
+        0.4381920461654663
+      ],
+      "min": [
+        -0.22648004221916196,
+        0.04469426750183114,
+        -0.4381920461654663
+      ]
+    },
+    "fixtureCenterXZ": [
+      0.1,
+      0.0
+    ],
+    "floorRaise": 0.04469426750183109,
+    "node": 0,
+    "nodeTransform": {
+      "mesh": 0,
+      "name": "geometry_0",
+      "rotation": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "scale": [
+        0.944,
+        0.944,
+        0.944
+      ],
+      "translation": [
+        0.09920845293998719,
+        0.5166942675018311,
+        9.770727157592773e-05
+      ]
+    },
+    "triangles": 2746,
+    "uniformScale": 0.944,
+    "vertices": 2717,
+    "yawDegrees": 180
+  },
+  "bounds": {
+    "max": [
+      0.42648004221916197,
+      0.987191409816742,
+      0.4381920461654663
+    ],
+    "min": [
+      -0.22648004221916196,
+      0.0,
+      -0.4381920461654663
+    ]
+  },
+  "bytes": 302048,
+  "canonicalEnvelope": {
+    "unchanged": true,
+    "x": [
+      -0.59,
+      0.59
+    ],
+    "z": [
+      -0.44,
+      0.44
+    ]
+  },
+  "feet": [
+    {
+      "centerXZ": [
+        -0.11,
+        -0.28
+      ],
+      "depth": 0.05,
+      "embedMax": 0.008078448244024206,
+      "embedMin": 0.007999999999999993,
+      "floorY": 0,
+      "lowestVerticalSamples": [
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06551164777549906,
+          "x": -0.135,
+          "z": -0.30500000000000005
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06552557206509649,
+          "x": -0.135,
+          "z": -0.28
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06553949635469393,
+          "x": -0.135,
+          "z": -0.255
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06553694760791372,
+          "x": -0.11,
+          "z": -0.30500000000000005
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06555087189751116,
+          "x": -0.11,
+          "z": -0.28
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06556479618710859,
+          "x": -0.11,
+          "z": -0.255
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.0655622474403284,
+          "x": -0.08499999999999999,
+          "z": -0.30500000000000005
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06557617172992583,
+          "x": -0.08499999999999999,
+          "z": -0.28
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06559009601952327,
+          "x": -0.08499999999999999,
+          "z": -0.255
+        }
+      ],
+      "name": "foot_front_left",
+      "note": "The source underside is recessed above its lowest rim; full foot height includes this recess and its attached cap.",
+      "topY": 0.07359009601952327,
+      "visibleBelowGlobalBodyMin": 0.04469426750183109,
+      "width": 0.05
+    },
+    {
+      "centerXZ": [
+        0.31,
+        -0.28
+      ],
+      "depth": 0.05,
+      "embedMax": 0.008078448244024206,
+      "embedMin": 0.007999999999999993,
+      "floorY": 0,
+      "lowestVerticalSamples": [
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06593668496006555,
+          "x": 0.285,
+          "z": -0.30500000000000005
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06595060924966299,
+          "x": 0.285,
+          "z": -0.28
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06596453353926042,
+          "x": 0.285,
+          "z": -0.255
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06596198479248022,
+          "x": 0.31,
+          "z": -0.30500000000000005
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06597590908207765,
+          "x": 0.31,
+          "z": -0.28
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06598983337167509,
+          "x": 0.31,
+          "z": -0.255
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06598728462489489,
+          "x": 0.335,
+          "z": -0.30500000000000005
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06600120891449232,
+          "x": 0.335,
+          "z": -0.28
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06601513320408976,
+          "x": 0.335,
+          "z": -0.255
+        }
+      ],
+      "name": "foot_front_right",
+      "note": "The source underside is recessed above its lowest rim; full foot height includes this recess and its attached cap.",
+      "topY": 0.07401513320408976,
+      "visibleBelowGlobalBodyMin": 0.04469426750183109,
+      "width": 0.05
+    },
+    {
+      "centerXZ": [
+        -0.11,
+        0.3
+      ],
+      "depth": 0.05,
+      "embedMax": 0.00804841840576169,
+      "embedMin": 0.007999999999999993,
+      "floorY": 0,
+      "lowestVerticalSamples": [
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06583469129415952,
+          "x": -0.135,
+          "z": 0.27499999999999997
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06584861558375696,
+          "x": -0.135,
+          "z": 0.3
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06586253987335439,
+          "x": -0.135,
+          "z": 0.325
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06585999112657419,
+          "x": -0.11,
+          "z": 0.27499999999999997
+        },
+        {
+          "bodyTriangle": 478,
+          "lowestY": 0.06587391541617162,
+          "x": -0.11,
+          "z": 0.3
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06586831325067488,
+          "x": -0.11,
+          "z": 0.325
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06588310969992121,
+          "x": -0.08499999999999999,
+          "z": 0.27499999999999997
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06587662672233584,
+          "x": -0.08499999999999999,
+          "z": 0.3
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06587014374475046,
+          "x": -0.08499999999999999,
+          "z": 0.325
+        }
+      ],
+      "name": "foot_rear_left",
+      "note": "The source underside is recessed above its lowest rim; full foot height includes this recess and its attached cap.",
+      "topY": 0.0738831096999212,
+      "visibleBelowGlobalBodyMin": 0.04469426750183109,
+      "width": 0.05
+    },
+    {
+      "centerXZ": [
+        0.31,
+        0.3
+      ],
+      "depth": 0.05,
+      "embedMax": 0.008016626943321892,
+      "embedMin": 0.007999999999999993,
+      "floorY": 0,
+      "lowestVerticalSamples": [
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06591020101223984,
+          "x": 0.285,
+          "z": 0.27499999999999997
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06590371803465446,
+          "x": 0.285,
+          "z": 0.3
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.0658972350570691,
+          "x": 0.285,
+          "z": 0.325
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06591203150631542,
+          "x": 0.31,
+          "z": 0.27499999999999997
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06590554852873005,
+          "x": 0.31,
+          "z": 0.3
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06589906555114468,
+          "x": 0.31,
+          "z": 0.325
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.065913862000391,
+          "x": 0.335,
+          "z": 0.27499999999999997
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06590737902280563,
+          "x": 0.335,
+          "z": 0.3
+        },
+        {
+          "bodyTriangle": 476,
+          "lowestY": 0.06590089604522026,
+          "x": 0.335,
+          "z": 0.325
+        }
+      ],
+      "name": "foot_rear_right",
+      "note": "The source underside is recessed above its lowest rim; full foot height includes this recess and its attached cap.",
+      "topY": 0.07391386200039099,
+      "visibleBelowGlobalBodyMin": 0.04469426750183109,
+      "width": 0.05
+    }
+  ],
+  "footMesh": {
+    "mesh": 1,
+    "outwardWindingAndNormalsVerified": true,
+    "sharedInstances": 4,
+    "trianglesPerInstance": 12,
+    "trianglesTotal": 48,
+    "vertices": 24
+  },
+  "instancedVertices": 2813,
+  "limits": [
+    "Geometry authoring receipt, not ART/runtime qualification.",
+    "The original body retains one uniform scale; its source positions, normals, indices, UV and image bytes are unchanged.",
+    "Feet attachment is sampled at centre and all four corners plus edge midpoints against the exact lowest body triangle hit.",
+    "Some foot height occupies the recessed underside above the source lower rim; full foot height is not an all-angle visibility claim.",
+    "The finished derived GLB and all 2794 scene triangles require actual renderer and contact qualification."
+  ],
+  "materials": 2,
+  "meshes": 2,
+  "nodes": 5,
+  "preservation": {
+    "sourceAccessorsUnchanged": true,
+    "sourceBinaryBytes": 297972,
+    "sourceBinaryExactPrefix": true,
+    "sourceBinarySha256": "826c70f28161944e5bc5c90f87ee0de0c55e6abc19842ec4042cba354a96e3ee",
+    "sourceBufferViewsUnchanged": true,
+    "sourceImageBytes": 178075,
+    "sourceImageBytesUnchanged": true,
+    "sourceImageSha256": "84b4c5c0ebbc8d44c364cd9ef1ea64914abd5087cc49820fcb2f0d5423fc322a",
+    "sourceMaterial0Unchanged": true,
+    "sourceMesh0Unchanged": true,
+    "sourceStreams": {
+      "NORMAL": {
+        "accessor": 3,
+        "bufferView": 4,
+        "bytes": 32604,
+        "sha256": "38690ca21666cfae5d9e91a6c74b25ed90461c60919c55b8eeee3b97db6837ca",
+        "unchanged": true
+      },
+      "POSITION": {
+        "accessor": 1,
+        "bufferView": 1,
+        "bytes": 32604,
+        "sha256": "3fd3d0eab4cf52ae530712c072e7012842212d224bd195f2d2f74c01d415d7a4",
+        "unchanged": true
+      },
+      "TEXCOORD_0": {
+        "accessor": 2,
+        "bufferView": 3,
+        "bytes": 21736,
+        "sha256": "640c65ae82244487f6f690cbf40cbfa29cc43f62c85532257348006ef42352bb",
+        "unchanged": true
+      },
+      "indices": {
+        "accessor": 0,
+        "bufferView": 0,
+        "bytes": 32952,
+        "sha256": "4dc7d1355cec1bcec2dca24cfeb61ff503669610541d4b41d9b1c8ec0c952428",
+        "unchanged": true
+      }
+    },
+    "sourceTextureDescriptorsUnchanged": true
+  },
+  "schemaVersion": 1,
+  "sha256": "f6ce72bdcca97c7187b073ec49c38b22f2ae1c4965968adb90315ea18d858b59",
+  "sourceBytes": 299512,
+  "sourceFile": "assets/furniture/meshy-room-v2/kitchen_stove.glb",
+  "sourceSha256": "c50e1b125b3a6c44bc1b4466ba8194324ce401e1ec7fc007960a65314973477c",
+  "triangles": 2794,
+  "uniqueMeshVertices": 2741
+}

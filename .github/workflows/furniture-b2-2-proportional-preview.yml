@@ -1,0 +1,54 @@
+name: B2.2 proportional stove actual asset preview
+on:
+  push:
+    branches:
+      - diagnostic/furniture-b2-2-proportional-a3
+permissions:
+  contents: read
+jobs:
+  asset-preview:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore pinned asset renderer
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m pip install playwright==1.57.0
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs)
+          python -m py_compile game/scripts/derive-modern-stove.py game/tests/modern-stove-proportional-preview.py
+          node --check game/tests/modern-stove-proportional-contact.mjs
+      - name: Reproduce exact proportional GLB and qualify actual complete geometry
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          (cd game && python scripts/derive-modern-stove.py --source assets/furniture/meshy-room-v2/kitchen_stove.glb --output-dir assets/furniture/meshy-room-v2 --check)
+          node game/tests/modern-stove-proportional-contact.mjs
+          cp game/assets/furniture/meshy-room-v2/stove-modern-proportions-manifest.json evidence/
+      - name: Render three actual source-fit views
+        timeout-minutes: 2
+        run: python -u game/tests/modern-stove-proportional-preview.py --manifest assets/furniture/meshy-room-v2/stove-modern-proportions-manifest.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b2-2-proportional-stove-actual-preview
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
