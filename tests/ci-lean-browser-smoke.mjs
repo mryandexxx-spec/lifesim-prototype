@@ -88,8 +88,19 @@ const pause=async()=>{
   assert.equal(await control.getAttribute('aria-label'),'Продолжить','native manual pause');
 };
 try{
+  // The manifest includes baseline timing samples and the producer's Node
+  // version. Bind its envelope to the workflow-selected immutable artifact;
+  // pin the exact V1_2 content separately so no fixture may be regenerated or
+  // replaced to satisfy a candidate. loadVerifiedCorpus hashes every file.
+  const expectedCorpusSeal=process.env.WORLD02_C_CORPUS_SHA256;
+  assert.match(expectedCorpusSeal??'',/^[0-9a-f]{64}$/,'workflow-selected immutable corpus seal required');
   const corpus=loadVerifiedCorpus(),input=fixture('V1_2');
-  assert.equal(corpus.seal,'f0f9ddf64e13f87d327eb03b5d92b722cc65a8400d0a8ed72bae72a0b76192d1');
+  assert.equal(corpus.seal,expectedCorpusSeal,'exact workflow-selected corpus');
+  for(const expected of [
+    {path:'pairs/V1_2.json',bytes:14981,sha256:'2bbaa0d8282c749874ce19c7dd6c3c86accb14493b6e5369fc25206be4157f59'},
+    {path:'expected/V1_2.json',bytes:27915,sha256:'d88f07bd8eca47d1f2e325f9185f8e262b876f7e3645af75c0d42b776be970e2'},
+    {path:'expected/V1_2.checkpoint',bytes:13166,sha256:'ee163b06c9950a26b4876aacd1751bbbe6ec983b18c0cec4c6825f4c9e605859'},
+  ])assert.deepEqual(corpus.manifest.files.find(file=>file.path===expected.path),expected,'immutable smoke content: '+expected.path);
   ({readStoredPair}=await createNativeStorageReader());
   const seed=JSON.parse(input.pair.source),qualified=readStoredPair(input.pair.source,input.pair.bound);
   assert.equal(input.pair.bound,null);
@@ -208,3 +219,4 @@ try{
   if(context)await context.close();
   if(browser)await browser.close();
 }
+

@@ -224,9 +224,11 @@ async function settings(page){
  await page.locator('#graphics-settings[open]').waitFor();
  assert.equal(await page.locator('#graphics-renderer').count(),1);
  assert.equal(await page.locator('#graphics-settings #graphics-renderer').count(),1);
- const boxes=await page.locator('#graphics-renderer,#graphics-apply,#graphics-settings-close').evaluateAll(nodes=>
-  nodes.map(node=>({id:node.id,rect:node.getBoundingClientRect().toJSON(),w:innerWidth,h:innerHeight})));
- for(const b of boxes){
+ // The small-screen dialog intentionally scrolls. Each control must be
+ // reachable at full touch size; they need not all fit in one scroll position.
+ for(const id of ['graphics-renderer','graphics-apply','graphics-settings-close']){
+  const control=page.locator('#'+id);await control.scrollIntoViewIfNeeded();
+  const b=await control.evaluate(node=>({id:node.id,rect:node.getBoundingClientRect().toJSON(),w:innerWidth,h:innerHeight}));
   assert.ok(b.rect.height>=44,'touch height '+b.id);
   assert.ok(b.rect.left>=-1&&b.rect.top>=-1&&b.rect.right<=b.w+1&&b.rect.bottom<=b.h+1,'settings visible '+JSON.stringify(b));
  }
@@ -352,6 +354,38 @@ async function casCycle(page,row){
   assert.equal(open.preview.rows.length,1);assert.ok(open.preview.rows[0].visible&&open.preview.rows[0].bones===104&&!open.preview.rows[0].fallback);
   let portrait=null;
   if(cycle===0){
+   // Presentation-only placement probe over the real, still healthy Studio.
+   // Opening this DOM dialog does not invoke a loss callback, restart handler,
+   // synthetic GPU event or production fence. Actual native loss is separate.
+   try{
+    const layout=await page.evaluate(()=>{
+     const dialog=document.getElementById('graphics-recovery'),button=document.getElementById('graphics-recovery-restart');
+     dialog.showModal();
+     const rect=button.getBoundingClientRect(),hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+     return {bodySibling:dialog.parentElement===document.body,
+      studioPresenting:document.querySelector('.app-shell').dataset.studioPresenting==='true',
+      studioOpen:document.getElementById('cas-studio-native')?.open===true,
+      visibility:getComputedStyle(dialog).visibility,buttonVisibility:getComputedStyle(button).visibility,
+      dialog:dialog.getBoundingClientRect().toJSON(),button:rect.toJSON(),width:innerWidth,height:innerHeight,
+      hitRestart:hit===button||button.contains(hit),restartRequired:window.__gfxMainPrepared.receipt().restartRequired};
+    });
+    assert.equal(layout.bodySibling,true,'recovery must escape the Studio app-shell visibility mask');
+    assert.equal(layout.studioPresenting,true);assert.equal(layout.studioOpen,true);
+    assert.equal(layout.visibility,'visible');assert.equal(layout.buttonVisibility,'visible');
+    assert.ok(layout.dialog.width>0&&layout.dialog.height>0);assert.ok(layout.button.width>=44&&layout.button.height>=44);
+    assert.ok(layout.button.left>=0&&layout.button.top>=0&&layout.button.right<=layout.width&&layout.button.bottom<=layout.height);
+    assert.equal(layout.hitRestart,true,'top-layer restart control is actually reachable');
+    assert.equal(layout.restartRequired,false,'UI probe never fakes a graphics failure');
+    const path=OUT+'/'+row.id+'-studio-recovery-placement.jpg';
+    await page.screenshot({path,type:'jpeg',quality:90,timeout:45000});
+    assert.deepEqual(await pair(page),before,'presentation-only recovery probe preserves owner checkpoint');
+    row.recoveryPlacement={scope:'DOM placement and hit-test only; no loss event, fence, restart or GPU recovery claim',layout,screenshot:path};
+   }finally{
+    await page.evaluate(()=>{const dialog=document.getElementById('graphics-recovery');if(dialog?.open)dialog.close();});
+   }
+   assert.equal(await page.locator('#graphics-recovery').isVisible(),false);
+   assert.equal(await page.evaluate(()=>window.__gfxMainStudio.active()),true,'actual Studio continues after placement probe');
+   assert.equal((await receipt(page)).restartRequired,false);
    portrait=await bounded(page.evaluate(async()=>{
     const canvas=await window.__gfxMainStudio.portrait();if(!canvas)throw Error('actual portrait capture missing');
     const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;

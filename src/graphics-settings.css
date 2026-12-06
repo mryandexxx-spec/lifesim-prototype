@@ -1,3 +1,4 @@
+#menu-settings-btn[hidden]{display:none!important;}
 .graphics-dialog{width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px);margin:auto;padding:20px;border:1px solid #c1d6c9;border-radius:22px;background:#f4f6ed;color:#263f35;box-shadow:0 12px 50px #17372b44;overflow:auto;overscroll-behavior:contain;touch-action:manipulation;}
 .graphics-dialog::backdrop{background:#16382e80;}
 .graphics-dialog header{display:flex;align-items:center;justify-content:space-between;gap:12px;}

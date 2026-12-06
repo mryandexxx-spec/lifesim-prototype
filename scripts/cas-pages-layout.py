@@ -50,7 +50,8 @@ def qa(site):
         dest=args[-1].rstrip('/')
         sources=args[1:-1]
         if not sources or not all(
-            re.fullmatch(r'src/(?:city/)?[A-Za-z0-9_.-]+\.(?:js|mjs)',p)
+            (re.fullmatch(r'src/(?:city/)?[A-Za-z0-9_.-]+\.(?:js|mjs)',p)
+             or p=='src/graphics-settings.css')
             and dest=='site/'+posixpath.dirname(p) for p in sources
         ):
             raise RuntimeError('Unsupported Pages source copy '+line)
@@ -89,3 +90,4 @@ if __name__=='__main__':
     if mode=='--qa': qa(site)
     elif mode=='--verify': verify(site)
     else: raise ValueError(mode)
+

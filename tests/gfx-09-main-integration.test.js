@@ -24,6 +24,7 @@ test('renderer choice is a settings-only control with explicit fallback and touc
  assert.match(recovery,/id="graphics-recovery-restart"/);
  assert.match(recovery,/Новая запись прогресса не выполняется/);
  const css=read('src/graphics-settings.css');
+ assert.match(css,/#menu-settings-btn\[hidden\]\{display:none!important;\}/,'scoped lab hidden control cannot be revived by ordinary menu display rules');
  assert.match(css,/min-height:44px/);assert.match(css,/safe-area-inset-top/);assert.match(css,/max-width:350px/);
 });
 test('all main GPU consumers share the same importmap identity and compatible engine',()=>{
