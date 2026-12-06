@@ -535,3 +535,50 @@ test('fitted cooking retains the early solve and existing late stance/paused pro
   f.controller.destroy();
  }
 });
+
+test('actual fitted overlay never solves or exposes a fallback knife before real tool admission',()=>{
+ class Material{update(){}destroy(){}}
+ class Entity{
+  constructor(name){this.name=name;this.parent=null;this.children=[];this.enabled=true;}
+  addChild(child){child.parent=this;this.children.push(child);}
+  addComponent(){}setLocalPosition(){}setLocalScale(){}once(){}
+  destroy(){this.parent=null;this.enabled=false;}
+ }
+ for(const sku of ['prep.oak','prep.stone']){
+  for(const failure of [false,true]){
+   let callback=null,reads=0;
+   const avatar=new Entity('actor'),fixture=new Entity('fixture'),imported=new Entity('Meshy furniture '+sku);
+   fixture.parent={};fixture.addChild(imported);
+   fixture.findByName=name=>name===imported.name?imported:null;
+   fixture.getWorldTransform=()=>{reads++;throw Error('reached solver seam after actual admission');};
+   const actual=new Entity('actual knife');
+   actual.findComponents=()=>[{meshInstances:[{node:actual,mesh:{getPositions(p){
+    for(let i=0;i<(failure?1:123);i++)p.push(0,0,i*.001);
+   }}}]}];
+   const resource={failed:false,asset:{ready(fn){callback=fn;},resource:{instantiateRenderEntity:()=>actual}}};
+   const pc={Entity,Vec3:class{},Quat:class{},Color:class{},StandardMaterial:Material,
+    Application:{getApplication:()=>({root:{findByName:()=>fixture}})}};
+   const create=actualFunction('createKitchenOverlay',{
+    hasFittedPrep,hasFittedCookware,chefKnifeAsset:()=>resource,
+    beginPrepBoardStroke:()=>({waiting:false,layout:{}})
+   });
+   const overlay=create(pc,{wrapper:avatar},new Map()),s=frame(sku);
+   for(let i=0;i<3;i++)assert.equal(overlay.apply(s).prop,null);
+   assert.equal(reads,0,'no geometry/IK solve while tool is pending');
+   assert.equal(avatar.children.length,1,'one hidden owned tool root');
+   assert.equal(avatar.children[0].enabled,false);
+   assert.equal(typeof callback,'function');
+   callback();
+   if(failure){
+    assert.equal(overlay.apply(s).prop,null);
+    assert.equal(reads,0,'invalid geometry fails closed, no fallback hold');
+    assert.equal(avatar.children[0].enabled,false);
+   }else{
+    assert.equal(avatar.children[0].children.filter(x=>x.enabled).length,1,'only real admitted model remains locally enabled');
+    assert.throws(()=>overlay.apply(s),/reached solver seam after actual admission/);
+    assert.equal(reads,1);
+   }
+   overlay.destroy();
+  }
+ }
+});

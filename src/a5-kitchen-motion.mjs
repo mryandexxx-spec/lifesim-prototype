@@ -750,7 +750,7 @@ export function createKitchenOverlay(pc,a,names){
   else if(kind==='meal'){piece('box',metal,[0,0,.07],[.022,.025,.19]);piece('sphere',ceramic,[0,0,.18],[.065,.026,.10]);}
   else if(kind==='prep'){
    piece('box',mat,[0,0,-.045],[.035,.035,.12]);piece('box',metal,[0,-.028,.105],[.028,.065,.19]);
-   const fallback=[...root.children],record={model:null,meshNode:null,positions:null,tip:null,disposed:false};
+   const fallback=[...root.children],record={model:null,meshNode:null,positions:null,tip:null,disposed:false,failed:false};
    knifeRecords.set(root,record);root.once('destroy',()=>{record.disposed=true;});
    const admit=()=>{
     if(record.disposed||record.model||knifeAsset?.failed||!root.parent)return;
@@ -766,12 +766,21 @@ export function createKitchenOverlay(pc,a,names){
      record.positions=positions;record.tip=positions.slice(tip,tip+3);record.meshNode=instances[0].node;
      model.name='LifeSim chef knife A1 mesh';root.addChild(model);
      record.model=model;for(const child of fallback)child.enabled=false;
-    }catch(error){model?.destroy();console.warn('Chef knife admission failed',error);}
+    }catch(error){record.failed=true;model?.destroy();console.warn('Chef knife admission failed',error);}
    };
    if(knifeAsset&&!knifeAsset.failed)knifeAsset.asset.ready(admit);
   }
   else{piece('box',mat,[0,0,.07],[.035,.035,.24]);piece('box',metal,[0,-.025,.22],[.055,.035,.13]);}
   root.enabled=false;tools.set(kind,root);return root;
+ }
+ // Fitted prep may freeze a pose only after its real held tool has been
+ // admitted. In particular a cold paused solve must not capture the
+ // temporary procedural knife and retain its contact receipt forever.
+ function admittedPrepKnife(root){
+  const r=root&&knifeRecords.get(root);
+  if(!r||r.disposed||r.failed||knifeAsset?.failed||root.parent!==a.wrapper||
+   !r.model||r.model.parent!==root||!r.meshNode||r.positions?.length!==369||!r.tip)return null;
+  return {knifeRoot:root,knifeModel:r.model,knifeMesh:r.meshNode,knifeMeshParent:r.meshNode.parent};
  }
  const vec=v=>({x:v.x,y:v.y,z:v.z});
  function turn(bone,tip,goal){
@@ -1107,6 +1116,14 @@ export function createKitchenOverlay(pc,a,names){
     return {prop:null,targetError:null,leftError:null};
    const board=beginPrepBoardStroke(item);
    if(board.waiting){reportPrep({phase:'settling',elapsed:f.elapsed,reason:'board-loading'});return {prop:null,targetError:null,leftError:null};}
+   // Allocate/subscribe while hidden; do not write stance, fingers, IK or a
+   // held pose until the exact geometry exists. The existing render hook
+   // retries admission on subsequent frames, including a paused cold load.
+   const knifeRoot=prop(kind);
+   if(!admittedPrepKnife(knifeRoot)){
+    reportPrep({phase:'settling',elapsed:f.elapsed,reason:knifeAsset?.failed||knifeRecords.get(knifeRoot)?.failed?'knife-unavailable':'knife-loading'});
+    return {prop:null,targetError:null,leftError:null};
+   }
    const world=item.getWorldTransform(),inv=new pc.Mat4().copy(world).invert();
    const local=p=>{const v=inv.transformPoint(p);return {x:v.x,y:v.y,z:v.z};};
    const toWorld=p=>world.transformPoint(new pc.Vec3(p.x,p.y,p.z));
@@ -1140,7 +1157,6 @@ export function createKitchenOverlay(pc,a,names){
    const before=snapshot();
    const sign=before[0].shoulder.x>=before[1].shoulder.x?1:-1;
    const t=f.elapsed*2*Math.PI/1.5;
-   const knifeRoot=prop(kind);
    const facing=world.transformVector(new pc.Vec3(0,0,1));
    yaw=Math.atan2(facing.x,facing.z)*180/Math.PI;
    knifeRoot.setEulerAngles(45,yaw,0);
@@ -1273,7 +1289,9 @@ export function createKitchenOverlay(pc,a,names){
   if(f?.targetId!==prepFixtureId||!prepFixture?.parent||!prepFixture.enabled)return null;
   const model=prepFixture.findByName('Meshy furniture '+f.sku);
   if(!model?.parent||!model.enabled)return null;
-  return {fixture:prepFixture,fixtureParent:prepFixture.parent,model,modelParent:model.parent};
+  const tool=admittedPrepKnife(tools.get('prep'));
+  if(!tool)return null;
+  return {fixture:prepFixture,fixtureParent:prepFixture.parent,model,modelParent:model.parent,...tool};
  }
  return {apply,clear,destroy,gripBones,refreshCookProps,restoreCookStance,prepHoldIdentity};
 }
@@ -1339,6 +1357,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
   const result=overlay.apply(frame);
   if(isPrep(frame)&&result?.prop)prepProp=result.prop;
   held=result?.prop?.enabled&&(frame.kind!=='cook'||result.cookingReady)?capture(result.prop):null;
+  if(isPrep(frame)&&held&&!held.prepOwner){held=null;overlay.clear();}
  }
  return {ready:true,setFrame(s,freeze=false){
   const previous=frame;

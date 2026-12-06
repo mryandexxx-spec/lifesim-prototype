@@ -1,7 +1,7 @@
 name: DIAG — B2.3 stone native lifecycle (not release)
 on:
   push:
-    branches: [diag/b23-stone-native-tail-20261206]
+    branches: [diag/b23-prep-contract-recovery-20261206]
 permissions:
   contents: read
 concurrency:

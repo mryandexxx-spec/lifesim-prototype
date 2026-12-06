@@ -86,7 +86,7 @@ test('B2.3 stone and fitted prep QA stay bounded while shared and milestone reta
   'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
   'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.NOTICE.txt',
   'assets/furniture/meshy-room-v3/thumbnails/prep.stone.q-a1-6d5ea218.png',
-  'src/prep-board-visual.mjs','tests/prep-stone-contact.test.js',
+  'src/prep-board-visual.mjs','src/prep-worktop-profile.mjs','tests/prep-stone-contact.test.js',
   'tests/fitted-prep-routing.test.js','tests/prep-oak-b1-browser-setup.py',
   'tests/prep-worktop-browser.py','tests/prep-worktop-observer.mjs'
  ]){
