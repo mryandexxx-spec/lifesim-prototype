@@ -253,8 +253,12 @@ try{
   const w=__W03;w.probe3.clear();await w.cache.clear();
   const a=await w.cache.acquire(w.fixture.assets[0].key),b=await w.cache.acquire(w.fixture.assets[0].key);
   w.check(a.resource===b.resource,'negative source not shared');
-  a.asset.unload();let caught=false;try{w.check(b.asset.resource===b.resource,'shared resource disposed while live');}catch{caught=true;}
-  w.check(caught,'broken consumer accounting undetected');a.release();b.release();await w.cache.clear();return {caught,cache:w.cache.stats(),native:w.assertNative()};
+  const root=b.resource.instantiateRenderEntity();root.name='World03ProbeNegativeSurvivor';w.app.root.addChild(root);await w.frame();
+  const render=w.captureRender(root),before=w.assertRender(render);
+  a.asset.unload();let reason=null;try{w.assertRender(render);}catch(error){reason=String(error);}
+  const wrapperChanged=b.asset.resource!==b.resource;root.destroy();
+  w.check(wrapperChanged&&reason,'broken consumer accounting escaped the live render witness');
+  a.release();b.release();await w.cache.clear();return {caught:true,reason,wrapperChanged,before,cache:w.cache.stats(),native:w.assertNative()};
  }));
  record('stale-and-transform-negative',await page.evaluate(async()=>{
   const w=__W03,a=await w.probe3.stage(w.fixture.catalog.lots[0].id),b=await w.probe3.stage(w.fixture.heldOut.lots[0].id);
