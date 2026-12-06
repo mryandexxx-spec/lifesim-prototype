@@ -23,6 +23,11 @@ export const COPPER_COOKWARE=Object.freeze({
   scale:Object.freeze([1.10,.70,.55]),handle:Object.freeze([.28,.0144,0]),bowl:Object.freeze([-.19288,.0144,0]),
   target:Object.freeze([.25,1.165,-.14]),handleRadius:.008})
 });
+// Both measured stove surfaces use this exact accepted pot and grasp.
+// Other cookers retain their existing presentation until separately qualified.
+export function hasFittedCookware(sku){
+ return sku==='stove.copper'||sku==='stove.modern';
+}
 // Cooking-only contact section in metres after the immutable spoon scale.
 // The source shaft is bounded by these half extents; retain a 6 mm bone
 // centre clearance for the finger pad. This is a geometric proxy, not a
@@ -910,7 +915,7 @@ export function createKitchenOverlay(pc,a,names){
  }
  function refreshCookProps(f){
   const root=tools.get('cook');if(!root?.enabled)return;
-  const copper=f.sku==='stove.copper';
+  const copper=hasFittedCookware(f.sku);
   if(copper)ensureCopperSpoon(pc,root);
   const fixture=copper?findCopperFixture(f):null;
   let contact=null;
@@ -929,7 +934,7 @@ export function createKitchenOverlay(pc,a,names){
  }
  function restoreCookStance(f){
   const owned=cookStance;
-  if(!owned||!cookPose||f?.sku!=='stove.copper'||f.targetId!==copperFixtureId||
+  if(!owned||!cookPose||!hasFittedCookware(f?.sku)||f.targetId!==copperFixtureId||
    owned.fixture!==cookPose.fixture||owned.fixture!==copperFixture||
    !owned.fixture.parent||!owned.fixture.enabled||
    owned.model!==a.prepVisualRoot||owned.model.parent!==owned.parent||
@@ -1088,7 +1093,7 @@ export function createKitchenOverlay(pc,a,names){
    right=toWorld(targets[0]);left=toWorld(targets[1]);
    trial={phase:'working',before,initial,lean,shoulderDx,shoulderDz,targets,tip,shift,reachGaps,envelope,sign,boardTop:board.layout?.top??null,stance:local(visual.getPosition()),elapsed:f.elapsed,legacy,rig:a.wrapper.name};
   }
-  if(kind==='cook'&&f.sku==='stove.copper'){
+  if(kind==='cook'&&hasFittedCookware(f.sku)){
    cookPose=copperCookingPose(f,prop(kind));
    if(cookPose?.waiting){cookPose=null;return {prop:null,targetError:null,leftError:null,cookingReady:false};}
    if(cookPose){
@@ -1180,8 +1185,8 @@ export function createNativeKitchenMotion(pc,model,avatar){
  if([...names.values()].some(b=>!b))return {ready:false,setFrame(){},apply(){}};
  const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false,held=null;
  const joints=[...new Set([model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side))),...overlay.gripBones].filter(Boolean))];
- const isHeld=s=>s?.kind==='prep'&&s.frame?.sku==='prep.oak'||s?.kind==='cook'&&s.frame?.sku==='stove.copper';
- const isCopper=s=>s?.kind==='cook'&&s.frame?.sku==='stove.copper';
+ const isHeld=s=>s?.kind==='prep'&&s.frame?.sku==='prep.oak'||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
+ const isCopper=s=>s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  function capture(prop){
   return {targetId:frame.frame.targetId,kind:frame.kind,position:model.getLocalPosition().clone(),
    rotations:joints.map(b=>b.getLocalRotation().clone()),prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone()};

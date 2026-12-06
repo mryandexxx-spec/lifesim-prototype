@@ -54,10 +54,10 @@ test('copper cooking probes and exact assets select the existing kitchen lane',(
  assert.deepEqual(planCasScopes(['assets/props/chef-knife-a2-b7ca78a3.glb']),[]);
  assert.deepEqual(planCasScopes(['README.md']),[]);
 });
-test('four-rig cooking evidence stays inside the bounded existing kitchen job',()=>{
+test('six-case cooking evidence stays inside the bounded existing kitchen job',()=>{
  const w=read('.github/workflows/cas-a5-world.yml');
  assert.ok(w.includes('if [ "$SCOPE" = kitchen ]; then\n            (cd game && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json)'));
- const start=w.indexOf('      - name: Copper cooking pose, grip and lifecycle on four native rigs\n');
+ const start=w.indexOf('      - name: Qualified cooker pose, grip and six bounded lifecycle cases\n');
  assert.ok(start>=0);
  const end=w.indexOf('      - uses: actions/upload-artifact@v4',start);
  assert.ok(end>start);
@@ -68,4 +68,15 @@ test('four-rig cooking evidence stays inside the bounded existing kitchen job',(
  assert.ok(block.includes('CAS_LANE_PASS kitchen'));
  assert.ok(w.includes('evidence/copper-*.json')&&w.includes('evidence/copper-*.png'));
  assert.ok(!w.includes('actions/download-artifact'));
+});
+
+test('measured modern cooker assets and QA stay in kitchen, preserving shared scope',()=>{
+ for(const p of ['assets/furniture/meshy-room-v2/kitchen_stove.glb','assets/furniture/meshy-room-v2/thumbnails/stove.modern.b2-1234abcd.png','tests/modern-stove-contact-geometry.mjs','tests/modern-stove-contact.test.js','tests/modern-stove-thumbnail.py']){
+  assert.deepEqual(planCasScopes([p]),['kitchen'],p);
+  assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
+  assert.deepEqual(planCasScopes([p,'src/game.js']),CAS_SCOPES,p);
+ }
+ const w=read('.github/workflows/cas-a5-world.yml');
+ assert.ok(w.includes('cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/'));
+ assert.ok(w.includes('evidence/modern-*.json')&&w.includes('evidence/modern-*.png')&&w.includes('evidence/cooking-pose-summary.json'));
 });

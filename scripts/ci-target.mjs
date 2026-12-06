@@ -88,6 +88,8 @@ export function planChanges(files,root=ROOT,{iteration=false,affected=false}={})
     }
   }
   const extra=[
+    // Exact modern stove contact is an asset/QA dependency, not a production import.
+    [/^(?:assets\/furniture\/meshy-room-v2\/(?:kitchen_stove\.glb|thumbnails\/stove\.modern\.b2-[a-f0-9]{8}\.png)|tests\/modern-stove-(?:contact-geometry\.mjs|thumbnail\.py))$/,['tests/modern-stove-contact.test.js']],
     // Exact cookware bytes and Pages inventory are not source-import dependencies.
     [/^(?:assets\/props\/(?:(?:copper-pot-a1-f8886e25|copper-spoon-a1-73510947)\.glb|copper-cookware\.NOTICE\.txt)|\.github\/workflows\/pages\.yml|sw\.js|index\.html)$/,['tests/copper-cookware.test.js']],
     // F1 source-text contracts do not import the live modules they inspect.

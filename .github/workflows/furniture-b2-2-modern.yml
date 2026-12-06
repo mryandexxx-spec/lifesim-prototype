@@ -1,0 +1,64 @@
+name: B2.2 modern stove fit and native cooking qualification
+on:
+  push:
+    branches:
+      - diagnostic/furniture-b2-2-modern-a1
+permissions:
+  contents: read
+jobs:
+  kitchen:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore pinned existing native runtime and exact furniture
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
+          node --check game/src/a5-kitchen-motion.mjs
+          node --check game/src/game.js
+          python -m py_compile game/tests/a5-world-browser.py game/tests/copper-cooking-browser.py game/tests/modern-stove-thumbnail.py
+          node --check game/tests/copper-cooking-seed.mjs
+          (cd game && node --test tests/a5-f3b-cooking.test.js tests/copper-cookware.test.js tests/modern-stove-contact.test.js tests/ci-cas-scope.test.js tests/ci-target.test.js)
+          (cd game && node tests/a5-world-seed.mjs ../seed.json && node tests/copper-cooking-seed.mjs ../seed.json ../seed-copper.json && python -u scripts/cas-pages-layout.py --qa site)
+          mkdir -p game/site/qa
+          cp game/tests/modern-stove-contact-geometry.mjs game/site/qa/
+      - name: Render exact modern stove thumbnail and bounds
+        timeout-minutes: 2
+        run: python -u game/tests/modern-stove-thumbnail.py
+      - name: Existing real native kitchen lane
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/a5-world-browser.py webkit kitchen
+      - name: Four copper and two modern actual cooking lifecycles
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 450s python -u game/tests/copper-cooking-browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b2-2-modern-stove-native-contact
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
