@@ -69,7 +69,7 @@ test('35 actual GLB fit specs are positive and preserve the canonical prefab foo
     const depth=def.footprint.maxZ-def.footprint.minZ;
     assert.ok(fit.footprint.width<=width+.01&&fit.footprint.depth<=depth+.01);
     assert.ok([0,90,-90,180].includes(fit.rotationY));
-    const derived={'prep.oak':'prep.oak.b1-81b9e607','legacy.table':'legacy.table.s2-75f55ddc'};
+    const derived={'prep.oak':'prep.oak.b1-81b9e607','legacy.table':'legacy.table.s2-75f55ddc','stove.modern':'stove.modern.b2-7063c377'};
     assert.equal(meshyFurnitureThumbnailUrl(item.sku),
       './assets/furniture/meshy-room-v2/thumbnails/'+(derived[item.sku]??item.slug)+'.png');
   }
