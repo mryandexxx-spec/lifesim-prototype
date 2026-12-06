@@ -24,8 +24,8 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       WORLD03_HEAD_SHA: ${{ github.sha }}
-      WORLD03_CONFIG_SHA256: 8449de246d6909a48be4ed72848313ad779981cd15f3a937fa7f5706311b6aa5
-      WORLD03_FIXTURE_SHA256: 290bfb1f7a677d98a1675cbf9d6d0623e6f0363bcc406b713c4d7944a9274ae7
+      WORLD03_CONFIG_SHA256: 10743045b2d4ff1f59c3053ce37bf762590095e64850303a61fc3c55f6459383
+      WORLD03_FIXTURE_SHA256: 954657e4932d9b7114dccdedb45e9f23a6fc1302496492ab4ddc7796604b7cc7
       npm_config_fetch_retries: '2'
       npm_config_fetch_retry_mintimeout: '1000'
       npm_config_fetch_retry_maxtimeout: '10000'

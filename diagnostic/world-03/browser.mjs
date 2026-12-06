@@ -55,11 +55,13 @@ try{
  await page.goto('http://127.0.0.1:8765/?world-read=qa&furniture=qa&garden-start-paused=1&lot-e1=qa',{waitUntil:'domcontentloaded',timeout:60000});
  await page.waitForFunction(()=>window.__LifeSimWorldReadQA?.status().ready===true&&document.querySelector('#loading')?.hidden===true,null,{timeout:90000});
  await page.waitForFunction(ids=>{const r=window.__A5World?.stats();return r?.length===ids.length&&ids.every(id=>r.some(x=>x.id===id&&x.status==='ready'&&x.bones===104&&x.visible&&!x.fallback));},seed.ids,{timeout:90000});
- await page.evaluate(async({fixture,ids})=>{
+ await page.evaluate(async({fixture,ids,transport})=>{
   const pc=await import('playcanvas'),{createCityCatalog,localToCity,cityToLocal}=await import('/src/city/catalog.js');
   const {createResourceCache,createSceneProbe}=await import('/diagnostic/world-03/resource-controller.mjs');
   const app=pc.Application.getApplication();if(!app)throw Error('native app missing');
   const check=(v,m)=>{if(!v)throw Error(m);};
+  const nativeContainerMaxRetries=app.loader.getHandler('container').maxRetries;
+  check(nativeContainerMaxRetries===transport.nativeContainerMaxRetries,'native container retry policy differs from frozen primary source');
   const frame=()=>new Promise(resolve=>app.once('postrender',()=>requestAnimationFrame(resolve)));
   for(let i=0;i<180&&app.assets.list().some(a=>a.loading);i++)await frame();
   check(!app.assets.list().some(a=>a.loading),'native resources did not settle');
@@ -101,6 +103,7 @@ try{
   const probe3=createSceneProbe({app,pc,cache,catalog:extended.catalog,manifests:fixture.manifests});
   let cameraNode=null;
   function assertNative(){
+   check(app.loader.getHandler('container').maxRetries===nativeContainerMaxRetries,'native retry policy mutated');
    check(window.__LifeSimWorldReadQA.rootBytes()===rootBytes,'native root changed');
    for(const r of roots)check(r.node.parent===r.parent,'native root reparented/destroyed '+r.node.name);
    for(const r of resources){check(app.assets.get(r.asset.id)===r.asset&&r.asset.resource===r.resource&&r.asset.resources.length===r.resources.length&&r.resources.every((v,i)=>r.asset.resources[i]===v),'native asset changed '+r.asset.name);if(r.url)check(r.asset.file?.url===r.url&&app.assets.getByUrl(r.url)===r.urlOwner,'native URL index changed '+r.asset.name);for(const resource of r.resources)if(resource instanceof pc.Texture)check(resource.device===app.graphicsDevice,'native texture destroyed '+r.asset.name);}
@@ -141,9 +144,9 @@ try{
   }
   async function restoreCamera(){if(cameraNode){cameraNode.destroy();cameraNode=null;}for(const x of originalCameras)x.camera.enabled=x.enabled;await frame();await frame();for(const r of roots)check(r.node.enabled===r.enabled,'native enable changed '+r.node.name);}
   async function samples(){const series=[];for(let j=0;j<3;j++){const ms=[];let before=performance.now();for(let i=0;i<24;i++){await frame();const now=performance.now();ms.push(now-before);before=now;}const sorted=[...ms].sort((a,b)=>a-b);series.push({ms,p50:sorted[12],p95:sorted[22],drawCalls:app.stats.drawCalls?.total??null});}return series;}
-  window.__W03={pc,app,check,frame,cache,probe,probe3,fixture,catalog:checked.catalog,extended:extended.catalog,createCityCatalog,createResourceCache,createSceneProbe,assertNative,assertTransform,captureRender,assertRender,renderSettings,rawPoint,allCatalog,focus,restoreCamera,samples,tokens:[],timings:[],baselineAssetCount:resources.length,baselineRootCount:roots.length};
-  return {...assertNative(),settings:renderSettings()};
- },{fixture,ids:seed.ids}).then(v=>record('native-baseline',v));
+  window.__W03={pc,app,check,frame,cache,probe,probe3,fixture,nativeContainerMaxRetries,catalog:checked.catalog,extended:extended.catalog,createCityCatalog,createResourceCache,createSceneProbe,assertNative,assertTransform,captureRender,assertRender,renderSettings,rawPoint,allCatalog,focus,restoreCamera,samples,tokens:[],timings:[],baselineAssetCount:resources.length,baselineRootCount:roots.length};
+  return {...assertNative(),nativeContainerMaxRetries,settings:renderSettings()};
+ },{fixture,ids:seed.ids,transport:plan.transport}).then(v=>record('native-baseline',v));
  assert.equal(network.length,0,'diagnostic assets loaded before request');
  const before=await page.evaluate(()=>__W03.samples());record('home-frames-before',{series:before});
  await page.screenshot({path:dir+'/01-home-before.png'});
@@ -190,17 +193,19 @@ try{
   const c=w.createResourceCache({app:w.app,pc:w.pc,assets:w.fixture.assets,urlFor:a=>'/'+a.path+(a.key===w.fixture.assets[0].key?'?world03-missing=':'?world03-retained=')+a.gitBlob});
   const p=w.createSceneProbe({app:w.app,pc:w.pc,cache:c,catalog:w.catalog,manifests:w.fixture.manifests});
   const old=await p.stage(w.fixture.catalog.lots[2].id);w.check(old.ready&&p.commit(old),'missing-case source scene failed');await w.frame();
-  const render=w.captureRender(old.root);w.assertRender(render);w.extra={c,p,old,render};
+  const render=w.captureRender(old.root);w.assertRender(render);w.extra={c,p,old,render,beforeFailure:c.stats()};
  });
  phase='missing';
  record('missing-preserves-active',await page.evaluate(async()=>{
-  const w=__W03,{p,old,render}=w.extra;
+  const w=__W03,{c,p,old,render,beforeFailure}=w.extra;
   const failed=await p.stage(w.fixture.catalog.lots[0].id);w.check(!failed.ready&&failed.status==='failed','missing resource accepted');
   w.check(p.stats().activeLotId===old.lotId&&old.root?.enabled&&old.leases[0].asset.resource===old.leases[0].resource,'old active scene lost');
-  return {status:failed.status,error:String(failed.error),active:p.stats(),retainedRender:w.assertRender(render),native:w.assertNative()};
+  const afterFailure=c.stats();w.check(afterFailure.starts-beforeFailure.starts===1&&afterFailure.failures-beforeFailure.failures===1&&afterFailure.completions-beforeFailure.completions===0,'missing case must exhaust exactly one logical load');w.extra.afterFailure=afterFailure;
+  return {status:failed.status,error:String(failed.error),beforeFailure,afterFailure,active:p.stats(),retainedRender:w.assertRender(render),native:w.assertNative()};
  }));
  missing=false;phase='retry';
- record('retry-after-404',await page.evaluate(async()=>{const w=__W03,{c,p}=w.extra;const t=await p.stage(w.fixture.catalog.lots[0].id);w.check(t.ready&&p.commit(t),'retry did not recover');await w.frame();p.clear();await c.clear();await c.settled();w.extra=null;return {status:t.status,cache:c.stats(),native:w.assertNative()};}));
+ record('manual-retry-start',{logicalRetryNumber:1,nativeContainerMaxRetries:plan.transport.nativeContainerMaxRetries});
+ record('retry-after-404',await page.evaluate(async()=>{const w=__W03,{c,p,afterFailure}=w.extra;const t=await p.stage(w.fixture.catalog.lots[0].id);w.check(t.ready&&p.commit(t),'retry did not recover');await w.frame();const afterRetry=c.stats();w.check(afterRetry.starts-afterFailure.starts===1&&afterRetry.completions-afterFailure.completions===1&&afterRetry.failures-afterFailure.failures===0,'manual retry must be exactly one successful logical load');p.clear();await c.clear();await c.settled();w.extra=null;return {status:t.status,afterRetry,cache:c.stats(),native:w.assertNative()};}));
 
  phase='delayed';
  await page.evaluate(()=>{
@@ -295,7 +300,24 @@ try{
  assert.deepEqual(unexpected,[],'unexpected browser/engine errors');
  assert.ok(network.some(x=>x.event==='response'&&x.status===404&&x.url.includes('world03-missing')),'actual 404 response absent');
  assert.ok(network.some(x=>x.event==='response'&&x.status===200&&x.url.includes('world03-missing')),'successful retry response absent');
- assert.equal(network.filter(x=>x.event==='start'&&x.url.includes('world03-missing')).length,2,'404 case must have one failed request and one explicit retry');
+ const missingEvents=network.filter(x=>x.url.includes('world03-missing')),starts=missingEvents.filter(x=>x.event==='start');
+ const failedStarts=starts.filter(x=>x.phase==='missing'),retryStarts=starts.filter(x=>x.phase==='retry');
+ const failedStage=results.find(x=>x.stage==='missing-preserves-active'),manualRetry=results.find(x=>x.stage==='manual-retry-start');
+ assert.equal(plan.transport.failedHttpAttempts,1+plan.transport.nativeContainerMaxRetries,'transport expectation must come from the frozen native retry policy');
+ assert.equal(failedStarts.length,plan.transport.failedHttpAttempts,'one failed logical load must exhaust the exact native HTTP retry policy');
+ assert.equal(retryStarts.length,plan.transport.explicitRetryLoads,'one explicit successful logical retry required');
+ assert.equal(starts.length,failedStarts.length+retryStarts.length,'unexpected missing-resource transport phase');
+ assert.ok(failedStage.elapsedMs<manualRetry.elapsedMs,'manual retry before logical failure');
+ for(const start of starts){
+  const responses=missingEvents.filter(x=>x.event==='response'&&x.requestId===start.requestId);assert.equal(responses.length,1,'each missing-case request needs one actual response');
+  assert.equal(missingEvents.filter(x=>x.event==='finished'&&x.requestId===start.requestId).length,1,'each HTTP response must complete under the same request ID');
+  const response=responses[0],expectedStatus=start.phase==='missing'?404:200;assert.equal(response.status,expectedStatus);
+  if(start.phase==='missing'){assert.ok(start.elapsedMs<failedStage.elapsedMs&&response.elapsedMs<failedStage.elapsedMs,'failed transport crossed the logical failure barrier');}
+  else assert.ok(start.elapsedMs>manualRetry.elapsedMs&&response.elapsedMs>manualRetry.elapsedMs,'retry transport preceded the explicit retry marker');
+ }
+ assert.equal(missingEvents.filter(x=>x.event==='failed').length,0,'HTTP errors must be completed responses, not transport failures');
+ assert.equal(missingEvents.filter(x=>x.event==='response').length,starts.length,'unmatched missing-case response');
+ record('native-retry-transport-proof',{nativeContainerMaxRetries:plan.transport.nativeContainerMaxRetries,failedLogicalLoads:1,failedHttpAttempts:failedStarts.length,explicitLogicalRetries:1,retryHttpAttempts:retryStarts.length,requestIds:starts.map(x=>x.requestId)});
  assert.ok(network.some(x=>x.event==='response'&&x.status===200&&x.url.includes('world03-slow')),'actual delayed response absent');
  assert.ok(performance.now()-started<plan.budget.browserWallMs);
  const bytes=readdirSync(dir).reduce((n,f)=>n+statSync(dir+'/'+f).size,0);assert.ok(bytes<plan.budget.artifactMaximumBytes,'artifact size gate');

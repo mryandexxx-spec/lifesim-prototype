@@ -1,6 +1,6 @@
 {
-  "id": "WORLD-03-P1-R2",
-  "version": 2,
+  "id": "WORLD-03-P1-R3",
+  "version": 3,
   "baseline": {
     "commit": "7316f8cf8e1085dfef419b31256f56d08b1d1a37",
     "tree": "e90f9115ed4211ece98385c79ba709596c64d93e",
@@ -24,5 +24,10 @@
     "maxAdditionalPaidCost": 0,
     "artifactMaximumBytes": 25000000
   },
-  "privateProtocolSha256": "9419a7e57be7b8e423651e18d75647c3f95c1241fe75f5a7c163841b2deaa5bd"
+  "transport": {
+    "nativeContainerMaxRetries": 5,
+    "failedHttpAttempts": 6,
+    "explicitRetryLoads": 1
+  },
+  "privateProtocolSha256": "0b9de06d836fa397d24fc9115c2ceb6d4ab40e917c1b0209e89f1fad6d37a443"
 }
