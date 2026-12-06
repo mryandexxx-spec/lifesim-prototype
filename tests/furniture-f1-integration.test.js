@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const game=read('../src/game.js');
 const homeMenu=read('../src/qsk-11-home-menu.js');
@@ -27,7 +28,34 @@ test('F1/F2 mobile UI has real mode enter/exit, 3D picking and accessible shop c
 });
 test('F1 edit mode freezes sim without overwriting persisted manual pause or queuing actions',()=>{
   assert.match(game,/let furnishMode=false/);
-  assert.match(game,/const active=saveWriteLease&&bootReadyToSave&&!restoreReloadPending&&!v1WriteUncertain&&\(!mobR4QA\|\|!saveStorageLocked\)&&!game\.paused&&!casCreation\?\.isOpen\(\)&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision\(game\)/);
+  const active=game.match(/const active=(saveWriteLease[^;]+);\s*const frameActive=active/);
+  assert.ok(active,'the actual simulation admission precedes frame admission');
+  assert.equal(active[1].replace(/\s+/g,''),'saveWriteLease&&bootReadyToSave&&!portablePreviewPaused&&!restoreReloadPending&&!v1WriteUncertain&&(!mobR4QA||!saveStorageLocked)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!boundWriteUncertain&&!document.hidden');
+  // Evaluate the actual admission expression. Editor/preview pause is transient;
+  // neither path is allowed to rewrite the separately persisted manual flag.
+  const manual={paused:false};
+  const scope={game:manual,saveWriteLease:true,bootReadyToSave:true,portablePreviewPaused:false,
+    restoreReloadPending:false,v1WriteUncertain:false,mobR4QA:true,saveStorageLocked:false,
+    casCreation:null,casStartupPending:false,furnishMode:false,dialogueNeedsDecision:()=>false,
+    careerPhone:{interviewNeedsDecision:()=>false},shiftSummary:{isOpen:()=>false},
+    boundWriteUncertain:false,document:{hidden:false}};
+  const isActive=()=>runInNewContext('Boolean('+active[1]+')',scope);
+  assert.equal(isActive(),true);
+  scope.portablePreviewPaused=true;assert.equal(isActive(),false);assert.equal(manual.paused,false);
+  scope.portablePreviewPaused=false;scope.furnishMode=true;
+  assert.equal(isActive(),false);assert.equal(manual.paused,false);
+  scope.furnishMode=false;manual.paused=true;assert.equal(isActive(),false);assert.equal(manual.paused,true);
+  const recoveryStart=game.indexOf('const saveRecoveryUI=createSaveRecoveryUI({');
+  const recoveryEnd=game.indexOf('\ntry {',recoveryStart);
+  const backupStart=game.indexOf('const closeBackup=()=>{');
+  const backupEnd=game.indexOf("$('backup-apply').addEventListener",backupStart);
+  assert.ok(recoveryStart>=0&&recoveryEnd>recoveryStart&&backupStart>=0&&backupEnd>backupStart);
+  const recovery=game.slice(recoveryStart,recoveryEnd),backup=game.slice(backupStart,backupEnd);
+  assert.match(recovery,/onOpen:\(\)=>\{portablePreviewPaused=true;\},\s*onClose:\(\)=>\{portablePreviewPaused=false;\}/);
+  assert.match(backup,/pendingBackup=checked;\s*if\(independentStorageSession\?\.format==='city'\)portablePreviewPaused=true;/);
+  assert.match(backup,/const closeBackup=\(\)=>\{\s*independentStorageSession\?\.cancelBackupPreview\?\.\(pendingBackup\);\s*portablePreviewPaused=false;pendingBackup=null;/);
+  assert.match(backup,/backupDialog.addEventListener\('close',\(\)=>\{independentStorageSession\?\.cancelBackupPreview\?\.\(pendingBackup\);pendingBackup=null;portablePreviewPaused=false;\}\);/);
+  assert.doesNotMatch(recovery+backup,/\.paused\s*=/,'opening/canceling recovery or backup never persists a manual-pause change');
   assert.match(game,/if\(dialogueNeedsDecision\(game\)\)\{\s*toast\('Сначала выбери ответ/);
   assert.match(game,/editSession=createFurnitureEditor\(game\.world\.furniture,game\.shop\)/);
   assert.match(game,/game.world.furniture=result.world/);

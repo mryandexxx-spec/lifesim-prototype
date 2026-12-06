@@ -1,7 +1,8 @@
-/** Actual assembled mobile WebKit, both native save modes; no user saves. */
+/** Actual assembled mobile WebKit: both native ingress formats adopt city storage. */
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {webkit} from 'playwright';
+import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
 import {enqueueAction,parkQueuedHead,prepareQueueEdit} from '../src/action-queue.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
@@ -11,6 +12,7 @@ import {plannedCareerShift} from '../src/career-scheduler.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {savedResidentActor} from '../src/resident-registry.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
+const {readStoredPair}=await createNativeStorageReader();
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();assert.equal(head,process.env.WORLD_BOUND_SHA);
 const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));setHouseholdAutonomy(seed,false);
 const object=actionId=>({type:'object',actionId,targetInstanceId:'home-'+actionId+'-1'}),q=seed.actionQueues;
@@ -27,7 +29,7 @@ const root=p=>p.evaluate(()=>JSON.parse(__LifeSimWorldReadQA.rootBytes()));
 // rootBytes is a serialized observation, not a branded native household.
 // The checkpoint restored below is still inspected through the native API.
 function observedMiraAction(snapshot,mode){
- const actor=mode==='bound'?snapshot.people?.mira?.actor:snapshot.otherSim;
+ const actor=snapshot.people?.mira?.actor??snapshot.otherSim;
  assert.ok(actor,'expected serialized Mira owner for '+mode);
  return actor.action;
 }
@@ -37,6 +39,36 @@ const pendingRemove='#queue-items li:not([data-state="blocked"]) button[aria-lab
 const retry='#queue-items li[data-state="blocked"] button[aria-label^="Вернуть в очередь"]';
 const blockedRemove='#queue-items li[data-state="blocked"] button[aria-label^="Удалить отложенное"]';
 async function tap(p,selector){const l=p.locator(selector).first();await l.waitFor({state:'visible'});const n=await p.evaluate(()=>window.__queueTouches);await l.tap();assert.ok(await p.evaluate(n=>window.__queueTouches>n,n));}
+async function closeUncertainRecovery(p,mode){
+ const modal=p.locator('.city-recovery-dialog:modal'),warning=p.locator('#save-uncertainty');
+ const inline=p.locator('.city-recovery-dialog:modal #city-recovery-uncertainty');
+ assert.equal(await modal.count(),1,'uncertain queue write opens actual modal recovery');
+ assert.equal(await warning.count(),1);assert.ok(await warning.isVisible(),'canonical sticky alert is retained');
+ assert.equal(await inline.count(),1);assert.ok(await inline.isVisible(),'uncertainty is visible in the top-layer modal');
+ assert.equal(await inline.getAttribute('role'),'alert');
+ assert.equal(await modal.getAttribute('aria-describedby'),'city-recovery-uncertainty');
+ assert.match(await inline.innerText(),/Запись заблокирована.*Перезагрузите/s);
+ const text=n=>[n.querySelector('strong')?.textContent,n.querySelector('span')?.textContent];
+ assert.deepEqual(await inline.evaluate(text),await warning.evaluate(text),'recovery mirrors the canonical sticky warning');
+ const before=await bytes(p),live=await root(p);
+ await p.evaluate(({key,bound})=>{
+  const set=Storage.prototype.setItem;let writes=0;
+  Storage.prototype.setItem=function(k,v){if(this===localStorage&&(k===key||k===bound))writes++;return set.call(this,k,v);};
+  window.__queueRecoveryEnd=()=>{Storage.prototype.setItem=set;delete window.__queueRecoveryEnd;return writes;};
+ },{key,bound});
+ let writes;
+ try{
+  await tap(p,'#city-recovery-close');
+  await p.locator('.city-recovery-dialog').waitFor({state:'detached'});
+ }finally{writes=await p.evaluate(()=>window.__queueRecoveryEnd());}
+ assert.equal(writes,0,'closing recovery cannot write or retry the uncertain command');
+ assert.deepEqual(await bytes(p),before);assert.deepEqual(await root(p),live);
+ const observed=await status(p);
+ assert.ok(observed.boundWriteUncertain&&observed.locked&&!observed.adopted,'closing recovery retains the writer and reader fence');
+ assert.equal(await p.locator('dialog:modal').count(),0);
+ assert.ok(await warning.isVisible());assert.match(await warning.innerText(),/Запись заблокирована.*Перезагрузите/s);
+ console.log('WORLD_QUEUE_RECOVERY_CLOSED',JSON.stringify({mode,trustedTouch:true,writes,bytesUnchanged:true,liveUnchanged:true,locked:true}));
+}
 async function arm(p,selector,target,fault){
  await p.evaluate(({selector,target,fault})=>{
   const listener=e=>{if(!e.target.closest?.(selector))return;document.removeEventListener('click',listener,true);
@@ -65,14 +97,20 @@ async function bootFixture(mode,fixture){
   localStorage.setItem(tour,'done');window.__queueTouches=0;document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__queueTouches++;},true);
  },{key,bound,source,envelope,tour:UI_TOUR_STORAGE_KEY});
  const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
- await p.goto(url,{waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});
+ await p.goto(url,{waitUntil:'domcontentloaded'});await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
  assert.ok((await status(p)).lease&&!(await status(p)).locked);
+   assert.equal(readStoredPair(...await bytes(p)).format,'city','native ingress adopted city');
  await tap(p,'#plan-peek');await tap(p,'#queue-mira');assert.equal((await status(p)).queue,'mira');assert.equal((await status(p)).selected,'alex');
  return {c,p};
 }
 const blank=(date='2026-11-21')=>{const r=loadHousehold(JSON.parse(JSON.stringify(newHousehold(date))));setHouseholdAutonomy(r,false);return r;};
 
-function durable(mode,values){if(mode==='v1')return JSON.parse(values[0]).actionQueues;const s=openIndependentStorageSession(makeStorage(...values),key,bound);assert.equal(s.status,'ready',s.reason);return s.root.actionQueues;}
+function storedRoot(values){
+ const observed=readStoredPair(...values);
+ assert.equal(observed.format,'city','valid '+JSON.parse(values[1])?.kind+' authority must use the city path');
+ return observed.root;
+}
+function durable(mode,values){return storedRoot(values).actionQueues;}
 const edited=(q,type,seq,minutes)=>{const r=prepareQueueEdit(q,{type,residentId:'mira',seq},minutes);assert.equal(r.ok,true,r.reason);return r.queues;};
 try{
  for(const mode of ['v1','bound']){
@@ -83,12 +121,13 @@ try{
     if(!sessionStorage.getItem('queue-seeded')){localStorage.setItem(key,raw);if(outer!==null)localStorage.setItem(bound,outer);sessionStorage.setItem('queue-seeded','1');}
     window.__queueAtBoot=[localStorage.getItem(key),localStorage.getItem(bound)];localStorage.setItem(tour,'done');window.__queueTouches=0;document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__queueTouches++;},true);
    },{key,bound,raw,outer:mode==='bound'?outer:null,tour:UI_TOUR_STORAGE_KEY});
-   const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(url,{waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});
+   const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(url,{waitUntil:'domcontentloaded'});await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
    assert.ok((await status(p)).lease&&!(await status(p)).locked);
+   assert.equal(readStoredPair(...await bytes(p)).format,'city','native ingress adopted city');
    await tap(p,'#plan-peek');await p.locator('#queue-panel').waitFor({state:'visible'});
    await p.evaluate(sel=>{window.__oldQueueButton=document.querySelector(sel);},pendingRemove);
    await tap(p,'#queue-mira');assert.equal((await status(p)).queue,'mira');assert.equal((await status(p)).selected,'alex');
-   const start=await root(p),initialBytes=await bytes(p),target=mode==='v1'?key:bound;
+   const start=await root(p),initialBytes=await bytes(p),target=bound;
    const stale=await p.evaluate(({key,bound})=>{
     const button=window.__oldQueueButton;const set=Storage.prototype.setItem;let writes=0;
     Storage.prototype.setItem=function(k,v){if(k===key||k===bound)writes++;return set.call(this,k,v);};
@@ -108,9 +147,10 @@ try{
    assert.deepEqual((await root(p)).actionQueues,retried,'uncertainty must not adopt detached queue');
    const saved=await bytes(p),expected=edited(retried,'remove-blocked',b2.seq,start.minutes);
    assert.deepEqual(durable(mode,saved),expected);assert.equal((await status(p)).locked,true);assert.ok(await p.locator('#save-uncertainty').isVisible());
+   await closeUncertainRecovery(p,mode);
    await arm(p,pendingRemove,target,'none');await tap(p,pendingRemove);assert.equal(await finish(p),0,'uncertain document cannot edit again');assert.deepEqual(await bytes(p),saved);
-   if(mode==='bound')assert.equal(saved[0],initialBytes[0]);
-   await p.reload({waitUntil:'domcontentloaded'});await p.locator('#loading').waitFor({state:'hidden',timeout:110000});
+   assert.equal(saved[0],initialBytes[0],'city commands preserve the native source');
+   await p.reload({waitUntil:'domcontentloaded'});await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
    assert.deepEqual(await p.evaluate(()=>window.__queueAtBoot),saved);assert.deepEqual((await root(p)).actionQueues,expected);assert.equal((await status(p)).locked,false);
    console.log('WORLD_QUEUE_COMMAND_PASS',JSON.stringify({mode,peer:'mira',controlled:'alex',staleWrites:stale,quotaUnchanged:true,removePending:true,retryFreshSeq:true,removeBlockedDurable:true,uncertainLiveUnchanged:true,fencedWrites:0,bootExact:true}));
   }finally{await c.close();}
@@ -129,7 +169,7 @@ try{
    try{
     const before=await root(p),saved=await bytes(p),feedback=await p.locator('#queue-feedback').innerText();
     assert.equal(before.careerSystem.byResident[unavailable].currentShift.phase,'departing');
-    await arm(p,retry,mode==='v1'?key:bound,'none');await tap(p,retry);assert.equal(await finish(p),0);
+    await arm(p,retry,bound,'none');await tap(p,retry);assert.equal(await finish(p),0);
     assert.deepEqual(await root(p),before);assert.deepEqual(await bytes(p),saved);
     assert.match(await p.locator('#toast').innerText(),/участник на работе или в дороге/);assert.equal(await p.locator('#queue-feedback').innerText(),feedback);
     console.log('WORLD_QUEUE_WORK_GUARD_PASS',JSON.stringify({mode,unavailable,zeroWrites:true,rootUnchanged:true,durableUnchanged:true}));
@@ -157,7 +197,7 @@ try{
      };
      window.__queueWriteTrace=()=>{Storage.prototype.setItem=set;delete window.__queueWriteTrace;return rows;};
     };document.addEventListener('click',listener,true);
-   },{selector:retry,target:mode==='v1'?key:bound});
+   },{selector:retry,target:bound});
    await tap(p,retry);
    const writes=await p.evaluate(()=>window.__queueWriteTrace());
    const commandWrites=writes.filter(w=>/executeOwnerQueueEdit@|executeOwnerQueueEdit\s*\(/.test(w.stack));
@@ -166,7 +206,7 @@ try{
    const expectedQueues=edited(parked.actionQueues,'retry-blocked',task.seq,parked.minutes);
    for(const w of writes){
     if(!commandWrites.includes(w))assert.match(w.stack,/(?:^|\n)save@|\bat save\s*\(/,'unexpected extra writer: '+w.stack);
-    const values=mode==='v1'?[w.value,null]:[parkedBytes[0],w.value];
+    const values=[parkedBytes[0],w.value];
     assert.deepEqual(durable(mode,values),expectedQueues,'every captured write preserves exactly one retry');
    }
    console.log('WORLD_QUEUE_RETRY_WRITE_TRACE',JSON.stringify({mode,commandWrites:commandWrites.length,autosaves:autosaves.length}));
@@ -175,16 +215,10 @@ try{
    assert.equal(await staleClick(p),0);assert.deepEqual(await root(p),retried);assert.deepEqual(await bytes(p),retriedBytes);
    await retain(p,pendingRemove);
    await tap(p,'#view-toggle');await tap(p,'#reset-btn');
-   if(mode==='v1'){
-    const after=await root(p),afterBytes=await bytes(p);assert.equal(after.actionQueues.byResident.mira.length,0);
-    // Reset may hide, rather than detach, the previous DOM node. Its retained
-    // listener must still reject because the actual root/lifetime was retired.
-    const writes=await p.evaluate(({key,bound})=>{const b=window.__retainedQueueButton;assertButton(b);function assertButton(x){if(!x)throw Error('missing retained reset callback');}const set=Storage.prototype.setItem;let n=0;Storage.prototype.setItem=function(k,v){if(k===key||k===bound)n++;return set.call(this,k,v);};try{b.click();}finally{Storage.prototype.setItem=set;}return n;},{key,bound});
-    assert.equal(writes,0);assert.deepEqual((await root(p)).actionQueues,after.actionQueues);assert.deepEqual(await bytes(p),afterBytes);
-   }else{
-    await p.waitForFunction(()=>window.__retainedQueueButton===undefined&&!!window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
-    await p.locator('#loading').waitFor({state:'hidden',timeout:110000});assert.equal((await root(p)).actionQueues.byResident.mira.length,0);
-   }
+   await p.waitForFunction(()=>window.__retainedQueueButton===undefined&&!!window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
+   await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
+   assert.equal((await root(p)).actionQueues.byResident.mira.length,0);
+   assert.equal(storedRoot(await bytes(p)).actionQueues.byResident.mira.length,0);
    console.log('WORLD_QUEUE_LIFETIME_PASS',JSON.stringify({mode,closeReopen:true,nativePark:true,freshSeq:true,staleWrites:0,rootReset:true}));
   }finally{await c.close();}
  }
@@ -210,15 +244,15 @@ try{
    assert.ok(await p.locator('#queue-active button[aria-label^="Прервать текущее действие"]').isVisible());
    assert.equal((await status(p)).selected,'alex');assert.equal((await status(p)).queue,'mira');
    const expected=edited(before.actionQueues,'remove-pending',future.seq,before.minutes);
-   await arm(p,pendingRemove,mode==='v1'?key:bound,'none');await tap(p,pendingRemove);assert.equal(await finish(p),1);
+   await arm(p,pendingRemove,bound,'none');await tap(p,pendingRemove);assert.equal(await finish(p),1);
    const after=await root(p),values=await bytes(p);
    assert.deepEqual(after,{...before,actionQueues:expected});
    assert.deepEqual(observedMiraAction(after,mode),active);
    assert.deepEqual(after.actionQueues.blockedByResident.alex,before.actionQueues.blockedByResident.alex);
    assert.deepEqual(durable(mode,values),expected);
-   const persisted=mode==='v1'?JSON.parse(values[0]):openIndependentStorageSession(makeStorage(...values),key,bound).root;
+   const persisted=storedRoot(values);
    assert.deepEqual(savedResidentActor(persisted,'mira').action,active);
-   if(mode==='bound')assert.equal(values[0],saved[0]);
+   assert.equal(values[0],saved[0],'city commands preserve the native source');
    assert.equal((await status(p)).selected,'alex');assert.equal((await status(p)).queue,'mira');
    assert.match(await p.locator('#queue-feedback').innerText(),/Мира: убрано будущее действие/);
    assert.equal(await p.evaluate(()=>document.activeElement?.id),'queue-mira');

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {webkit,chromium} from 'playwright';
-import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
+import {inspectV1Save} from '../src/qsk-09-save-safety.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {getActor} from '../src/household.js';
 import {ACTIONS} from '../src/simulation.js';
@@ -12,10 +13,12 @@ import {wardrobeCase,SOURCE_GOLDEN,FOOTWEAR_GOLDEN,STANDING_ENDPOINTS,SUPPORTED_
 const flags=process.argv.slice(3);
 assert.ok(flags.length<=1&&flags.every(v=>v.startsWith('--wardrobe-case=')),'one declared wardrobe case or the unchanged baseline');
 const wardrobe=flags.length?wardrobeCase(flags[0].slice('--wardrobe-case='.length)):null;
+const {readStoredPair}=await createNativeStorageReader();
 const seed=JSON.parse(readFileSync('studio-cold-seed.json','utf8')),engine=process.argv[2];
 assert.ok(['webkit','chromium'].includes(engine),'unknown browser engine');
 const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
-const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=JSON.stringify({...JSON.parse(seed.raw),paused:true});
+// The seed producer already proved this exact native V1 input; do not make it ineligible for City cutover.
+const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=seed.raw;
 const dir='artifacts/cas-studio-host';mkdirSync(dir,{recursive:true});
 const results=[],maleScenario=wardrobe?.sex==='male',modes=wardrobe?['activation']:['activation','legacy-quota'];
 const scenarioSuffix=wardrobe?'-wardrobe-'+wardrobe.id:'';
@@ -87,7 +90,7 @@ try{
   const tap=id=>page.locator('#'+id).tap();
   let boots=0;
   const boot=async()=>{
-   await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
+   await page.waitForFunction(()=>document.getElementById('loading')?.hidden===true,null,{timeout:120000});
    const receipt=await page.evaluate(async()=>{
     const bare=await import('playcanvas'),direct=await import('./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b');
     const map=JSON.parse(document.querySelector('script[type="importmap"]').textContent);
@@ -104,9 +107,16 @@ try{
    console.log('STUDIO_PRODUCTION_ENGINE_BOOT_PASS',engine,JSON.stringify({mode,boot:++boots,alias:receipt.alias,sameModule:receipt.sameModule,app:receipt.app,timingEntries:receipt.urls.length,requestWitnesses:engineRequests.length}));
   };
   const bytes=()=>page.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key,bound});
-  const read=async()=>{const [source,outer]=await bytes();if(outer===null)return JSON.parse(source);
-   const storage={getItem:k=>k===key?source:k===bound?outer:null,setItem(){throw Error('read only')}};
-   const s=openIndependentStorageSession(storage,key,bound,{allowPortableBackup:true});assert.equal(s.status,'ready',s.reason);return s.root;};
+  const read=async()=>{
+   const pair=await bytes();
+   if(mode==='legacy-quota'){
+    assert.equal(pair[1],null,'quota fallback remains native V1');
+    const root=JSON.parse(pair[0]),checked=inspectV1Save(root);
+    assert.equal(checked.ok,true,checked.reason);return root;
+   }
+   const observed=readStoredPair(...pair);
+   assert.equal(observed.format,'city');return observed.root;
+  };
   const globals=()=>page.evaluate(()=>({studio:typeof window.__CASStudioQA,mob:typeof window.__LifeSimMOBR4QA,world:typeof window.__A5World,read:typeof window.__LifeSimWorldReadQA,search:location.search}));
   const noDiagnostics=async()=>assert.deepEqual(await globals(),{studio:'undefined',mob:'undefined',world:'undefined',read:'undefined',search:''});
   const menu=async()=>{if(!await page.locator('#menu-cas-create-btn').isVisible())await tap('view-toggle');};
@@ -159,7 +169,11 @@ try{
   try{
    await page.goto(url,{waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
    if(mode==='activation'){
-    await menu();await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:60000}),tap('menu-cas-create-btn')]);await boot();assert.ok((await bytes())[1]);await noDiagnostics();
+    // The automatic ready-gated cutover has already reloaded before the
+    // loading screen disappears. Opening Characters must use that session.
+    assert.equal(readStoredPair(...await bytes()).format,'city');
+    assert.equal((await bytes())[0],raw,'automatic cutover preserves exact V1 bytes');
+    await noDiagnostics();
    }
    await registry();
    if(mode==='legacy-quota'){assert.ok(await page.evaluate(()=>__ordinaryQuotaAttempts>0));assert.equal((await bytes())[1],null);}
