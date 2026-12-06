@@ -1,0 +1,28 @@
+{
+  "id": "WORLD-03-P1-R2",
+  "version": 2,
+  "baseline": {
+    "commit": "7316f8cf8e1085dfef419b31256f56d08b1d1a37",
+    "tree": "e90f9115ed4211ece98385c79ba709596c64d93e",
+    "playcanvas": "2.24.1",
+    "playwright": "1.56.1",
+    "node": "22",
+    "nativeSeed": "tests/mob-r4-browser-seed.mjs",
+    "nativeSeedBlob": "df13aebb2990dfa2f04c1be83ad190018954c9d9"
+  },
+  "execution": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    }
+  },
+  "budget": {
+    "maxIterations": 3,
+    "maxRunnerMinutes": 36,
+    "perJobTimeoutMinutes": 12,
+    "browserWallMs": 360000,
+    "maxAdditionalPaidCost": 0,
+    "artifactMaximumBytes": 25000000
+  },
+  "privateProtocolSha256": "9419a7e57be7b8e423651e18d75647c3f95c1241fe75f5a7c163841b2deaa5bd"
+}

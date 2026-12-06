@@ -1,0 +1,80 @@
+name: WORLD-03 P1 — scoped resource ownership
+on:
+  push:
+    branches: [diagnostic/world-03-resources-20261206]
+    paths:
+      - diagnostic/world-03/**
+      - .github/workflows/world-03-resource-p1.yml
+permissions:
+  contents: read
+concurrency:
+  group: world03-resource-p1-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  resource-p1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      WORLD03_HEAD_SHA: ${{ github.sha }}
+      WORLD03_CONFIG_SHA256: 8449de246d6909a48be4ed72848313ad779981cd15f3a937fa7f5706311b6aa5
+      WORLD03_FIXTURE_SHA256: 290bfb1f7a677d98a1675cbf9d6d0623e6f0363bcc406b713c4d7944a9274ae7
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '1000'
+      npm_config_fetch_retry_maxtimeout: '10000'
+      npm_config_fetch_timeout: '30000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static diagnostic checks and unchanged production boundary
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WORLD03_HEAD_SHA"
+          node --check diagnostic/world-03/resource-controller.mjs
+          node --check diagnostic/world-03/browser.mjs
+          git diff --name-only 7316f8cf8e1085dfef419b31256f56d08b1d1a37 HEAD
+      - name: Assemble existing native home and CAS with unchanged tools
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci --ignore-scripts
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          python3 scripts/cas-pages-layout.py --qa site
+          mkdir -p site/diagnostic/world-03 artifacts/world-03-p1
+          cp diagnostic/world-03/resource-controller.mjs diagnostic/world-03/fixture.json diagnostic/world-03/config.json site/diagnostic/world-03/
+      - name: Actual paused home/CAS plus scoped resource lifecycle
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >artifacts/world-03-p1/http.log 2>&1 &
+          curl --fail --silent --show-error --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8765/ >/dev/null
+          timeout 365s node diagnostic/world-03/browser.mjs 2>&1 | tee artifacts/world-03-p1/browser.log
+      - name: Preserve bounded evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-03-p1-${{ github.sha }}
+          path: artifacts/world-03-p1/
+          retention-days: 7
+          if-no-files-found: warn

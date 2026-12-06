@@ -1,0 +1,361 @@
+{
+  "schema": 2,
+  "id": "world03-resource-p1-v2",
+  "baseline": "7316f8cf8e1085dfef419b31256f56d08b1d1a37",
+  "catalog": {
+    "schema": 1,
+    "cityId": "p1-city",
+    "revision": 1,
+    "districts": [
+      {
+        "id": "d-copper",
+        "nameKey": "district.copper",
+        "transform": {
+          "x": 0,
+          "z": 0,
+          "yaw": 0
+        },
+        "available": true
+      },
+      {
+        "id": "d-willow",
+        "nameKey": "district.willow",
+        "transform": {
+          "x": 48,
+          "z": -32,
+          "yaw": 1.5707963267948966
+        },
+        "available": true
+      }
+    ],
+    "lots": [
+      {
+        "id": "lot-c12",
+        "districtId": "d-copper",
+        "addressKey": "address.c12",
+        "kind": "residential",
+        "transform": {
+          "x": -7,
+          "z": 4,
+          "yaw": 0
+        },
+        "bounds": {
+          "minX": -5,
+          "maxX": 5,
+          "minZ": -5,
+          "maxZ": 5
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "p1-shared-sofa"
+      },
+      {
+        "id": "lot-c27",
+        "districtId": "d-copper",
+        "addressKey": "address.c27",
+        "kind": "residential",
+        "transform": {
+          "x": 8,
+          "z": 7,
+          "yaw": 1.5707963267948966
+        },
+        "bounds": {
+          "minX": -5,
+          "maxX": 5,
+          "minZ": -5,
+          "maxZ": 5
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "p1-shared-sofa"
+      },
+      {
+        "id": "lot-w09",
+        "districtId": "d-willow",
+        "addressKey": "address.w09",
+        "kind": "residential",
+        "transform": {
+          "x": 3,
+          "z": -2,
+          "yaw": 3.141592653589793
+        },
+        "bounds": {
+          "minX": -4,
+          "maxX": 6,
+          "minZ": -6,
+          "maxZ": 4
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "p1-distinct-bed"
+      }
+    ],
+    "portals": [
+      {
+        "id": "gate-c12",
+        "lotId": "lot-c12",
+        "point": {
+          "x": 0,
+          "z": 4
+        }
+      },
+      {
+        "id": "gate-c27",
+        "lotId": "lot-c27",
+        "point": {
+          "x": 0,
+          "z": -4
+        }
+      },
+      {
+        "id": "gate-w09",
+        "lotId": "lot-w09",
+        "point": {
+          "x": 0,
+          "z": 3
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "road-c12-c27",
+        "from": "gate-c12",
+        "to": "gate-c27",
+        "cost": 20,
+        "enabled": true
+      },
+      {
+        "id": "road-c27-w09",
+        "from": "gate-c27",
+        "to": "gate-w09",
+        "cost": 60,
+        "enabled": true
+      },
+      {
+        "id": "road-w09-c27",
+        "from": "gate-w09",
+        "to": "gate-c27",
+        "cost": 60,
+        "enabled": true
+      },
+      {
+        "id": "road-c27-c12",
+        "from": "gate-c27",
+        "to": "gate-c12",
+        "cost": 20,
+        "enabled": true
+      }
+    ],
+    "legacyMappings": []
+  },
+  "heldOut": {
+    "district": {
+      "id": "d-quartz",
+      "nameKey": "district.quartz",
+      "transform": {
+        "x": -34,
+        "z": 57,
+        "yaw": 4.71238898038469
+      },
+      "available": true
+    },
+    "lots": [
+      {
+        "id": "lot-q73",
+        "districtId": "d-quartz",
+        "addressKey": "address.q73",
+        "kind": "residential",
+        "transform": {
+          "x": -4,
+          "z": 6,
+          "yaw": 1.5707963267948966
+        },
+        "bounds": {
+          "minX": -7,
+          "maxX": 3,
+          "minZ": -3,
+          "maxZ": 7
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "p1-shared-sofa"
+      }
+    ],
+    "portals": [
+      {
+        "id": "gate-q73",
+        "lotId": "lot-q73",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "road-w09-q73",
+        "from": "gate-w09",
+        "to": "gate-q73",
+        "cost": 80,
+        "enabled": true
+      }
+    ]
+  },
+  "assets": [
+    {
+      "key": "p1-sofa",
+      "path": "assets/furniture/meshy-room-v1/sofa.comfort.glb",
+      "gitBlob": "7d73474410bf4f3418e7a0ec9bc2858822e74fa7",
+      "bytes": 343792,
+      "type": "container"
+    },
+    {
+      "key": "p1-bed",
+      "path": "assets/furniture/meshy-room-v1/bed.platform.glb",
+      "gitBlob": "06037095d1dc04faad42e99e9116f2cffc683008",
+      "bytes": 357560,
+      "type": "container"
+    }
+  ],
+  "manifests": [
+    {
+      "id": "p1-shared-sofa",
+      "assetKey": "p1-sofa",
+      "scale": 1
+    },
+    {
+      "id": "p1-distinct-bed",
+      "assetKey": "p1-bed",
+      "scale": 1
+    }
+  ],
+  "expected": {
+    "cycleCount": 20,
+    "maxStagedRoots": 1,
+    "maxActiveRoots": 1,
+    "pointSamples": [
+      {
+        "x": 0,
+        "z": 0
+      },
+      {
+        "x": 1.5,
+        "z": -2
+      },
+      {
+        "x": -2,
+        "z": 2.5
+      }
+    ],
+    "transformTolerance": 1e-08,
+    "renderTransformTolerance": 1e-05,
+    "cityPointsByLot": {
+      "lot-c12": [
+        {
+          "x": -7,
+          "z": 4
+        },
+        {
+          "x": -5.5,
+          "z": 2
+        },
+        {
+          "x": -9,
+          "z": 6.5
+        }
+      ],
+      "lot-c27": [
+        {
+          "x": 8,
+          "z": 7
+        },
+        {
+          "x": 10,
+          "z": 8.5
+        },
+        {
+          "x": 5.5,
+          "z": 5
+        }
+      ],
+      "lot-w09": [
+        {
+          "x": 50,
+          "z": -29
+        },
+        {
+          "x": 48,
+          "z": -30.5
+        },
+        {
+          "x": 52.5,
+          "z": -27
+        }
+      ],
+      "lot-q73": [
+        {
+          "x": -28,
+          "z": 61
+        },
+        {
+          "x": -26.5,
+          "z": 59
+        },
+        {
+          "x": -30,
+          "z": 63.5
+        }
+      ]
+    },
+    "orientationByLot": {
+      "lot-c12": {
+        "origin": {
+          "x": -7,
+          "z": 4
+        },
+        "positiveXCityAxis": {
+          "x": 1,
+          "z": 0
+        },
+        "catalogYawRadians": 0,
+        "playcanvasYawDegrees": 0
+      },
+      "lot-c27": {
+        "origin": {
+          "x": 8,
+          "z": 7
+        },
+        "positiveXCityAxis": {
+          "x": 0,
+          "z": 1
+        },
+        "catalogYawRadians": 1.5707963267948966,
+        "playcanvasYawDegrees": -90
+      },
+      "lot-w09": {
+        "origin": {
+          "x": 50,
+          "z": -29
+        },
+        "positiveXCityAxis": {
+          "x": 0,
+          "z": -1
+        },
+        "catalogYawRadians": 4.71238898038469,
+        "playcanvasYawDegrees": 90
+      },
+      "lot-q73": {
+        "origin": {
+          "x": -28,
+          "z": 61
+        },
+        "positiveXCityAxis": {
+          "x": 1,
+          "z": 0
+        },
+        "catalogYawRadians": 0,
+        "playcanvasYawDegrees": 0
+      }
+    }
+  }
+}
