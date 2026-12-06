@@ -187,10 +187,11 @@ const C=__CONFIG__;
  const canvas=document.getElementById('canvas');
  const app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:true,preserveDrawingBuffer:true}});
  app.setCanvasFillMode(pc.FILLMODE_NONE,960,960);app.setCanvasResolution(pc.RESOLUTION_FIXED,960,960);
- app.scene.ambientLight=new pc.Color(.52,.52,.52);
- for(const [name,intensity,rotation] of [['Key',2.2,[45,-25,0]],['Fill',.8,[30,135,0]]]){
+ app.scene.ambientLight=new pc.Color(.70,.70,.70);
+ const previewLights=[];
+ for(const [name,intensity,rotation] of [['Key',.30,[45,-25,0]],['Fill',.12,[30,135,0]]]){
   const light=new pc.Entity(name);light.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false});
-  app.root.addChild(light);light.setEulerAngles(...rotation);
+  app.root.addChild(light);light.setEulerAngles(...rotation);previewLights.push(light);
  }
  const bytes=await fetch(C.assetUrl).then(r=>{ensure(r.ok,'Asset fetch failed');return r.arrayBuffer()});
  ensure(bytes.byteLength===C.asset.bytes,'Browser asset byte count differs');
@@ -293,7 +294,10 @@ const C=__CONFIG__;
    beforeRenderVersion:beforeVersion,afterRenderVersion:device.renderVersion,completedRenders:device.renderVersion-beforeVersion,
    shaderViewMatrix:scopeMatrix('matrix_view'),shaderViewProjectionMatrix:scopeMatrix('matrix_viewProjection'),
    capture:'one fresh page per view/mode; normal frameend; WebGL finish; original canvas.toDataURL',
-   lighting:'neutral ambient/key/fill; source materials intact; no shadows',autoRenderAtCapture:app.autoRender},pngDataUrl};
+   lighting:{ambient:[app.scene.ambientLight.r,app.scene.ambientLight.g,app.scene.ambientLight.b],
+    directional:previewLights.map(e=>({name:e.name,intensity:e.light.intensity,
+     color:[e.light.color.r,e.light.color.g,e.light.color.b],rotationEulerDegrees:e.getLocalEulerAngles().toArray(),castShadows:e.light.castShadows})),
+    purpose:'Neutral bounded studio light for material review; source materials intact; no pixel retouch'},autoRenderAtCapture:app.autoRender},pngDataUrl};
 })().catch(error=>{window.__previewError=String(error);console.error(error)});
 </script>'''
 
