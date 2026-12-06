@@ -117,7 +117,7 @@ def build_sex(stage,sex):
   bounds[name]=[y_bounds(g,part,idx) for part in [u,l]];sources[name]=g;masks[name]=json.loads((i2/(name+'-coverage.json')).read_text())
  body=parse((i2/(sex+'-d1.glb')).read_bytes());lattice=parse((i2/(sex+'-c.glb')).read_bytes());bp=body[0]['meshes'][0]['primitives'];lm=lattice[0]['meshes'][0];grids=['grid_111']+[n for n in lm['extras']['targetNames'] if n.startswith('grid_')];need(len(grids)==27,'body grid')
  result={}
- for upper,lower,name in ([('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')] if sex=='female' else [('male_elegantsuit01','male_casualsuit02','male_mix_elegant_casual')]):
+ for upper,lower,name in ([('female_sportsuit01','female_casualsuit02','female_mix_sport_casual')] if sex=='female' else [('male_elegantsuit01','male_casualsuit02','male_mix_elegant_casual'),('male_casualsuit02','male_elegantsuit01','male_mix_casual_elegant')]):
   if sex=='male':exact_male_bind(sources[upper],sources[lower])
   kept=[];counts=[]
   for pi,p in enumerate(bp):
@@ -149,4 +149,7 @@ def build_sex(stage,sex):
 def build(stage):
  female=build_sex(stage,'female')
  need(female=={'i2/female_mix_sport_casual-opaque.glb':{'bytes':5872020,'sha256':'3288897a3be15d5b5757816ff00ef0180eff6ada3350e7df9fab9c738928e979'},'i2/female_mix_sport_casual-coverage.json':{'bytes':407537,'sha256':'de03c60e04760976ed669eb082481c395de54deabc953e356de279728811b2c7'}},'published female byte parity')
- return {**female,**build_sex(stage,'male')}
+ male=build_sex(stage,'male')
+ published={'i2/male_mix_elegant_casual-opaque.glb':{'bytes':9714176,'sha256':'e03a9ae105f53de010e8ec2ef387547c1983073228d093a40da0c74858c8a4e3'},'i2/male_mix_elegant_casual-coverage.json':{'bytes':338804,'sha256':'fad2a01b8d89165add1c926b9eef1d741ce3a293136f24563c11d325f655a22c'}}
+ need(all(male.get(n)==m for n,m in published.items()),'published male byte parity')
+ return {**female,**male}

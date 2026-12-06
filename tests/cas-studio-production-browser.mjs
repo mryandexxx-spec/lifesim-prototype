@@ -4,19 +4,32 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {webkit,chromium} from 'playwright';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
+import {getActor} from '../src/household.js';
+import {ACTIONS} from '../src/simulation.js';
 const seed=JSON.parse(readFileSync('studio-cold-seed.json','utf8')),engine=process.argv[2];
 const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
 const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=JSON.stringify({...JSON.parse(seed.raw),paused:true});
 const dir='artifacts/cas-studio-host';mkdirSync(dir,{recursive:true});
-const results=[],maleWardrobe=process.argv.includes('--male-wardrobe'),modes=maleWardrobe?['activation']:['activation','legacy-quota'];
+const trousersFlags=process.argv.filter(v=>v.startsWith('--male-trousers='));
+assert.ok(trousersFlags.length<=1,'one trousers variant');
+const maleTrousers=trousersFlags[0]?.slice('--male-trousers='.length)??null;
+assert.ok(maleTrousers===null||['elegant','casual'].includes(maleTrousers),'unknown trousers variant');
+const results=[],maleWardrobe=process.argv.includes('--male-wardrobe'),maleScenario=maleWardrobe||!!maleTrousers,modes=maleScenario?['activation']:['activation','legacy-quota'];
+assert.ok(!(maleWardrobe&&maleTrousers),'choose one male scenario');
+const scenarioSuffix=maleTrousers?'-male-trousers-'+maleTrousers:maleWardrobe?'-male-wardrobe':'';
+const trousersAxes=[.5,-.4,.35],trousersUpper=maleTrousers==='casual'?'male_casualsuit02':'male_elegantsuit01';
 try{
  for(const mode of modes){
   const ctx=await browser.newContext({viewport:mode==='activation'?{width:390,height:844}:{width:320,height:568},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
-  const errors=[],http=[],engineRequests=[],page=await ctx.newPage();
+  const errors=[],http=[],engineRequests=[],seatResponses=[],worldEvidence=[],page=await ctx.newPage();
+  let trousersLandscape=null;
   const engineURL='./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';
   const expectedEngine=new URL(engineURL,url).href;
   page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/vendor/playcanvas.mjs'))engineRequests.push(r.url())});
-  page.on('pageerror',e=>errors.push(String(e)));page.on('response',r=>{if(r.status()>=400)http.push(r.url())});
+  page.on('pageerror',e=>errors.push(String(e)));page.on('response',r=>{
+   if(r.status()>=400)http.push(r.url());
+   if(maleTrousers&&/\/a5-preview\/i2\/mobile\/male_elegantsuit01-seat\.json(?:\.casgz)?$/.test(new URL(r.url()).pathname))seatResponses.push({url:r.url(),status:r.status()});
+  });
   page.on('dialog',d=>void d.accept());
   await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
    const response=await route.fetch(),source=await response.text();
@@ -95,7 +108,7 @@ try{
    assert.ok(result.rows[0].bottom<=result.rows[1].top||result.rows[1].bottom<=result.rows[0].top,JSON.stringify(result));
    return result;
   };
-  const shot=label=>page.screenshot({path:dir+'/'+engine+'-production-'+mode+(maleWardrobe?'-male-wardrobe':'')+'-'+label+'.png'});
+  const shot=label=>page.screenshot({path:dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-'+label+'.png'});
   try{
    await page.goto(url,{waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
    if(mode==='activation'){
@@ -107,7 +120,7 @@ try{
    const sourceBefore=(await bytes())[0],prior=before.characterLibrary?.profilesById??{};
    await tap('cas-new');await ready();await noDiagnostics();
    const portrait=await layout();await page.locator('#studio-first-name').fill('Обычная студия');
-   if(mode==='legacy-quota'||maleWardrobe){await page.locator('#studio-sex').selectOption('male');await ready();}
+   if(mode==='legacy-quota'||maleScenario){await page.locator('#studio-sex').selectOption('male');await ready();}
    await tap('studio-creator-next');assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-category-face');
    await page.setViewportSize({width:844,height:390});await page.waitForTimeout(600);const landscape=await layout();await shot('landscape');
    await page.setViewportSize(mode==='activation'?{width:390,height:844}:{width:320,height:568});await page.waitForTimeout(600);await layout();
@@ -120,12 +133,43 @@ try{
    }
    await shot('custom-face');
    await tap('studio-creator-next');assert.equal(await page.locator('#studio-chapter-4').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[id^="studio-tile-outfit-"]').count(),2);assert.equal(await page.locator('#studio-native-stage button').count(),0);
-   const shoes=mode==='activation'&&!maleWardrobe?['ballet','mary_jane']:['sneakers','sneakers'];
+   const shoes=mode==='activation'&&!maleScenario?['ballet','mary_jane']:['sneakers','sneakers'];
    for(const shoe of [...shoes,'none',shoes[1]]){await page.locator('#studio-field-footwear').selectOption(shoe);await ready();assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoe);}
-   const outfits=mode==='activation'&&!maleWardrobe?['female_casualsuit02','female_sportsuit01']:['male_worksuit01','male_casualsuit02'];
+   const outfits=mode==='activation'&&!maleScenario?['female_casualsuit02','female_sportsuit01']:['male_worksuit01','male_casualsuit02'];
    for(const outfit of outfits){await tap('studio-tile-outfit-'+outfit);await ready();assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoes[1]);}
    await shot('independent-footwear');
-   if(mode==='activation'&&!maleWardrobe){
+   if(maleTrousers){
+    const selectGarment=async(field,value)=>{await page.locator('#studio-field-'+field).selectOption(value);await ready();assert.equal(await page.locator('#studio-field-'+field).inputValue(),value);};
+    const pairIs=async(upper,lower)=>{assert.equal(await page.locator('#studio-field-upper').inputValue(),upper);assert.equal(await page.locator('#studio-field-lower').inputValue(),lower);assert.equal(await page.locator('#studio-field-footwear').inputValue(),'sneakers');};
+    await selectGarment('upper','male_elegantsuit01');await pairIs('male_elegantsuit01','male_casualsuit02');
+    await selectGarment('lower','male_elegantsuit01');
+    if(maleTrousers==='casual')await selectGarment('upper','male_casualsuit02');
+    await pairIs(trousersUpper,'male_elegantsuit01');await shot('trousers-first');
+    for(const shoe of ['none','sneakers']){
+     await page.locator('#studio-field-footwear').selectOption(shoe);await ready();
+     assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoe);
+     assert.equal(await page.locator('#studio-field-upper').inputValue(),trousersUpper);
+     assert.equal(await page.locator('#studio-field-lower').inputValue(),'male_elegantsuit01');
+    }
+    // Return through both already-published male pairs before the final choice.
+    await selectGarment('lower','male_casualsuit02');await pairIs(trousersUpper,'male_casualsuit02');
+    await selectGarment('upper','male_casualsuit02');await pairIs('male_casualsuit02','male_casualsuit02');
+    await selectGarment('upper','male_elegantsuit01');await pairIs('male_elegantsuit01','male_casualsuit02');await shot('old-jacket-jeans-return');
+    await selectGarment('lower','male_elegantsuit01');
+    if(maleTrousers==='casual')await selectGarment('upper','male_casualsuit02');
+    await pairIs(trousersUpper,'male_elegantsuit01');
+    // Actual standing frames at two endpoints, then the saved non-diagonal body.
+    for(const [label,axes] of [['000',[-1,-1,-1]],['222',[1,1,1]],['mixed',trousersAxes]]){
+     await tap('studio-chapter-1');await tap('studio-category-body');
+     for(const [i,v] of axes.entries()){
+      await page.locator('#studio-field-axis'+i).evaluate((n,value)=>{n.value=String(value);n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}))},v);
+      await ready();assert.equal(Number(await page.locator('#studio-field-axis'+i).inputValue()),v);
+     }
+     await tap('studio-chapter-4');await ready();await pairIs(trousersUpper,'male_elegantsuit01');await shot('trousers-body-'+label);
+    }
+    await page.setViewportSize({width:844,height:390});await page.waitForTimeout(600);trousersLandscape=await layout();await pairIs(trousersUpper,'male_elegantsuit01');await shot('trousers-landscape');
+    await page.setViewportSize({width:390,height:844});await page.waitForTimeout(600);await layout();await pairIs(trousersUpper,'male_elegantsuit01');
+   }else if(mode==='activation'&&!maleScenario){
     for(const [field,value,label] of [['lower','female_casualsuit02','sport-casual'],['upper','female_casualsuit02','same-casual'],['upper','female_sportsuit01','sport-casual-again'],['lower','female_sportsuit01','same-sport'],['lower','female_casualsuit02','final-mixed']]){
      await page.locator('#studio-field-'+field).selectOption(value);await ready();assert.equal(await page.locator('#studio-field-'+field).inputValue(),value);assert.equal(await page.locator('#studio-field-footwear').inputValue(),shoes[1]);await shot(label);
     }
@@ -137,7 +181,8 @@ try{
    await page.locator('#cas-create-dialog[open]').waitFor();await noDiagnostics();
    const after=await read(),added=Object.keys(after.characterLibrary?.profilesById??{}).filter(id=>!Object.hasOwn(prior,id));
    assert.equal(added.length,1);const id=added[0],created=after.characterLibrary.profilesById[id];
-   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});assert.deepEqual(created.appearance.slots.upper,{model:maleWardrobe?'male_elegantsuit01':mode==='activation'?'female_sportsuit01':'male_casualsuit02',color:'original'});assert.deepEqual(created.appearance.slots.lower,{model:mode==='activation'&&!maleWardrobe?'female_casualsuit02':'male_casualsuit02',color:'original'});
+   assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});assert.deepEqual(created.appearance.slots.upper,{model:maleTrousers?trousersUpper:maleWardrobe?'male_elegantsuit01':mode==='activation'?'female_sportsuit01':'male_casualsuit02',color:'original'});assert.deepEqual(created.appearance.slots.lower,{model:maleTrousers?'male_elegantsuit01':mode==='activation'&&!maleScenario?'female_casualsuit02':'male_casualsuit02',color:'original'});
+   if(maleTrousers){assert.deepEqual(created.appearance.base.axes,trousersAxes);assert.equal(created.appearance.base.outfitId,'male_elegantsuit01');}
    if(mode==='activation'){assert.deepEqual(residentIdsForSimulation(after),idsBefore);assert.equal((await bytes())[0],sourceBefore);}else assert.equal((await bytes())[1],null);
    await findCreated(id);
    await shot('registry');
@@ -152,6 +197,7 @@ try{
     assert.deepEqual(admitted.people[id].visual.appearance,created.appearance);await noDiagnostics();
     // Read actual visible GPU morph weights, not a recipe echo or QA endpoint.
     const expected={jaw_neg:.8,jaw_pos:0,cheeks_neg:0,cheeks_pos:.45,nose_neg:0,nose_pos:.75,eyes_neg:.65};
+    const garmentCounts=maleTrousers?(maleTrousers==='elegant'?[14956*3]:[2408*3,2626*3]):[(maleWardrobe?12330:1724)*3,(maleWardrobe?1712:2964)*3];
     const rendered=async()=>{
      const handle=await page.waitForFunction(async expected=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -171,9 +217,10 @@ try{
     const mixDraws=async()=>{
      const deadline=Date.now()+120000;let witness=null;
      do{
-      witness=await page.evaluate(async expected=>{
+      witness=await page.evaluate(async({expected,actorId})=>{
        const pc=await import('playcanvas'),app=pc.Application.getApplication();
-       const draws=app.root.findComponents('render').flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m})=>m.visible&&m.node?.enabled!==false&&m.morphInstance);
+       const root=actorId?app.root.findByName('CAS resident '+actorId):app.root;
+       const draws=(root?.findComponents('render')??[]).flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m,entity})=>m.visible&&m.node?.enabled!==false&&m.morphInstance&&(!actorId||root.enabledInHierarchy&&entity.enabledInHierarchy&&m.node?.enabledInHierarchy!==false));
        const matches=draws.filter(({m})=>m.material.name==='skin'&&Object.entries(expected).every(([name,v])=>{
         const i=m.morphInstance.morph.targets.findIndex(t=>t.name===name);return i>=0&&Math.abs(m.morphInstance.getWeight(i)-v)<1e-5;
        }));
@@ -181,20 +228,87 @@ try{
        const details=({m,entity})=>({entity:entity.name,node:m.node?.name??null,material:m.material.name,count:m.mesh.primitive[0]?.count??0,bones:m.skinInstance?.bones?.length??0,targets:m.morphInstance.morph.targets.length,grid:m.morphInstance.morph.targets.map(t=>t.name).filter(n=>/^grid_[012]{3}$/.test(n)).length});
        const same=bones?.length===104?draws.filter(({m})=>m.skinInstance?.bones?.length===104&&m.skinInstance.bones.every((b,i)=>b===bones[i])):[];
        return {skinMatches:matches.length,actor:same.map(details),all:draws.map(details)};
-      },expected);
-      const top=witness.actor.find(m=>m.count===(maleWardrobe?12330:1724)*3&&m.targets===26&&m.grid===26),bottom=witness.actor.find(m=>m.count===(maleWardrobe?1712:2964)*3&&m.targets===26&&m.grid===26);
-      if(witness.skinMatches===1&&top&&bottom){
+      },{expected,actorId:maleTrousers?id:null});
+      const garments=garmentCounts.map(count=>witness.actor.find(m=>m.count===count&&m.targets===26&&m.grid===26));
+      if(witness.skinMatches===1&&garments.every(Boolean)){
        const stable=({material,count,bones,targets,grid})=>({material,count,bones,targets,grid});
-       return [stable(top),stable(bottom)];
+       return garments.map(stable);
       }
       await page.waitForTimeout(250);
      }while(Date.now()<deadline);
      assert.fail('missing positive mixed geometry witness on admitted resident: '+JSON.stringify(witness));
     };
-    const mixFirst=await mixDraws();assert.equal(mixFirst.length,2);const first=await rendered(),shoeFirst=await footwearDraws();await shot('admitted');
+    const mixFirst=await mixDraws();assert.equal(mixFirst.length,garmentCounts.length);const first=await rendered(),shoeFirst=await footwearDraws();await shot('admitted');
     await page.reload({waitUntil:'domcontentloaded'});await boot();await noDiagnostics();
     assert.deepEqual((await read()).people[id].visual.appearance,created.appearance);
     const reloaded=await rendered(),shoeReloaded=await footwearDraws();assert.deepEqual(shoeReloaded,shoeFirst);assert.deepEqual(await mixDraws(),mixFirst);console.log('STUDIO_WARDROBE_WORLD_PASS',engine,JSON.stringify({id,upper:created.appearance.slots.upper,lower:created.appearance.slots.lower,draws:mixFirst}));await shot('admitted-reload');
+    if(maleTrousers){
+     // Observe production scene data only. No runtime QA endpoint, pose write or clock write.
+     const scene=()=>page.evaluate(async({id,expected,garmentCounts})=>{
+      const pc=await import('playcanvas'),app=pc.Application.getApplication(),root=app.root.findByName('CAS resident '+id);
+      const visible=!!root?.enabledInHierarchy;
+      const anims=(root?.findComponents('anim')??[]).filter(a=>a.enabled&&a.entity.enabledInHierarchy);
+      const draws=(root?.findComponents('render')??[]).filter(c=>c.enabled&&c.entity.enabledInHierarchy).flatMap(c=>(c.meshInstances??[]).map(m=>({m,entity:c.entity}))).filter(({m})=>m.visible&&m.node?.enabledInHierarchy!==false&&m.morphInstance);
+      const skins=draws.filter(({m})=>m.material.name==='skin'&&Object.entries(expected).every(([name,v])=>{const i=m.morphInstance.morph.targets.findIndex(t=>t.name===name);return i>=0&&Math.abs(m.morphInstance.getWeight(i)-v)<1e-5}));
+      const bones=skins[0]?.m.skinInstance?.bones;
+      const same=bones?.length===104?draws.filter(({m})=>m.skinInstance?.bones?.length===104&&m.skinInstance.bones.every((b,i)=>b===bones[i])):[];
+      const garments=garmentCounts.map(count=>same.find(({m})=>m.mesh.primitive[0]?.count===count&&m.morphInstance.morph.targets.length===26&&m.morphInstance.morph.targets.filter(t=>/^grid_[012]{3}$/.test(t.name)).length===26));
+      const shoes=same.filter(({entity,m})=>entity.name==='Ready_footwear'&&m.morphInstance.morph.targets.length===26);
+      const layer=anims[0]?.baseLayer,position=root?.getPosition(),camera=app.root.findByName('Camera')?.camera,box=skins[0]?.m.aabb;
+      let bounds=null;
+      if(camera&&box){const points=[];for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){const p=camera.worldToScreen(new pc.Vec3(box.center.x+x*box.halfExtents.x,box.center.y+y*box.halfExtents.y,box.center.z+z*box.halfExtents.z));points.push(p)}const xs=points.map(p=>p.x),ys=points.map(p=>p.y);bounds={left:Math.min(...xs),right:Math.max(...xs),top:Math.min(...ys),bottom:Math.max(...ys)};}
+      return {actorNode:root?.name??null,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoes.length===1,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
+     },{id,expected,garmentCounts});
+     const waitScene=async(predicate,label,timeout=30000)=>{const end=Date.now()+timeout;let r;do{r=await scene();if(r.positive&&r.finite&&predicate(r))return r;await page.waitForTimeout(50)}while(Date.now()<end);assert.fail(label+': '+JSON.stringify(r));};
+     const pause=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');await tap('pause-btn');const saved=await read();assert.equal(saved.paused,true);const actor=getActor(saved,id);assert.ok(actor,'decoded bound actor');return {minutes:saved.minutes,action:actor.action?JSON.parse(JSON.stringify(actor.action)):null,position:{...actor.position},appearance:saved.people[id].visual.appearance};};
+     const resume=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');await tap('pause-btn');assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');};
+     const frame=async label=>{
+      await menu();if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')==='true')await tap('item-labels-btn');await tap('menu-find-resident-btn');await page.waitForTimeout(1500);
+      const c=await page.locator('#game-canvas').boundingBox();assert.ok(c);
+      await page.mouse.move(c.x+c.width/2,c.y+c.height/2);await page.mouse.wheel(0,-850);await page.waitForTimeout(250);
+      let r=await scene();assert.ok(r.positive&&r.bounds,JSON.stringify(r));
+      const dx=r.viewport.width/2-(r.bounds.left+r.bounds.right)/2,dy=(85+r.viewport.height-115)/2-(r.bounds.top+r.bounds.bottom)/2;
+      if(Math.abs(dx)>12||Math.abs(dy)>12){const x=c.x+c.width/2,y=c.y+c.height/2;await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+Math.max(-110,Math.min(110,dx)),y+Math.max(-150,Math.min(150,dy)),{steps:12});await page.mouse.up();await page.waitForTimeout(250);}
+      r=await scene();assert.ok(r.positive&&r.finite&&r.bounds&&r.bounds.bottom-r.bounds.top>=160,JSON.stringify(r));
+      assert.ok(r.bounds.left>=0&&r.bounds.right<=r.viewport.width&&r.bounds.top>=55&&r.bounds.bottom<=r.viewport.height-70,'actual resident must fit visible WORLD frame: '+JSON.stringify(r.bounds));
+      await noDiagnostics();await shot('trousers-world-'+label);return r;
+     };
+     const compact=({pose,...rest})=>rest;
+     await tap('pick-'+id);assert.equal(await page.locator('#pick-'+id).getAttribute('aria-pressed'),'true');
+     await menu();if(await page.locator('#auto-btn').getAttribute('aria-pressed')==='true')await tap('auto-btn');
+     if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')!=='true')await tap('item-labels-btn');
+     await tap('view-close');assert.equal(await page.locator('#speed-btn').innerText(),'1×');
+     const idle=await waitScene(r=>r.clip==='Toyxyz_Idle_relaxed','ordinary idle');
+     const idleFrame=await frame('idle');assert.equal(idleFrame.clip,'Toyxyz_Idle_relaxed');
+     worldEvidence.push({state:'idle',scene:compact(idleFrame)});
+     // Restore the ordinary room view to choose a real installed sofa label.
+     await menu();await tap('menu-reset-camera-btn');if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')!=='true')await tap('item-labels-btn');await tap('view-close');await page.waitForTimeout(250);
+     const sofa=page.locator('.hotspot[data-action-id="sofa"]:visible').first();await sofa.waitFor({state:'visible',timeout:10000});
+     const targetId=await sofa.getAttribute('data-instance-id');assert.ok(targetId);
+     await sofa.tap();await page.locator('#action-sheet').waitFor({state:'visible'});await tap('action-button');
+     const start=await scene();let previousWalk=null,walkFirst=null;
+     await resume();
+     const moving=await waitScene(r=>{
+      if(r.clip!=='Toyxyz_Walk_forwards'||!(r.speed>0)||Math.hypot(r.position[0]-start.position[0],r.position[2]-start.position[2])<=.05)return false;
+      const ok=previousWalk&&Math.abs(r.time-previousWalk.time)>1e-5&&Math.hypot(r.position[0]-previousWalk.position[0],r.position[2]-previousWalk.position[2])>1e-5;
+      if(!walkFirst)walkFirst=r;previousWalk=r;return !!ok;
+     },'real sofa approach with advancing walk and position');
+     const walkingSave=await pause();assert.equal(walkingSave.action?.id,'sofa');assert.equal(walkingSave.action?.phase,'walking');assert.equal(walkingSave.action?.targetInstanceId,targetId);
+     assert.deepEqual(walkingSave.appearance,created.appearance);
+     const walkFrame=await frame('walk');assert.equal(walkFrame.clip,'Toyxyz_Walk_forwards');
+     worldEvidence.push({state:'walk',source:'UI sofa approach',targetId,saved:walkingSave,first:compact(walkFirst),moving:compact(moving),scene:compact(walkFrame)});
+     await resume();await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&r.playing===false&&Math.abs(r.time)<1e-6,'real seated hold');
+     const seatedSave=await pause();assert.equal(seatedSave.action?.id,'sofa');assert.equal(seatedSave.action?.phase,'using');assert.equal(seatedSave.action?.targetInstanceId,targetId);
+     assert.ok(seatedSave.action.elapsed>=3&&seatedSave.action.elapsed<=ACTIONS.sofa.duration-3,JSON.stringify(seatedSave.action));assert.deepEqual(seatedSave.appearance,created.appearance);
+     const seated=await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&Math.abs(r.time)<1e-6,'paused seat draw');
+     await page.waitForTimeout(300);const still=await scene();assert.ok(still.positive&&still.finite);assert.equal(still.clip,seated.clip);assert.ok(Math.abs(still.time-seated.time)<1e-8);assert.equal(still.pose.length,416);assert.equal(seated.pose.length,416);
+     const poseDelta=Math.max(...still.pose.map((v,i)=>Math.abs(v-seated.pose[i])));assert.ok(poseDelta<.0001,'paused seated pose drift '+poseDelta);
+     assert.ok(seatResponses.some(r=>r.status===200),'actual elegant compact seat reference response missing');
+     const seatFrame=await frame('sit');assert.equal(seatFrame.clip,seated.clip);assert.ok(Math.abs(seatFrame.time)<1e-6);
+     worldEvidence.push({state:'sit',source:'UI sofa action; persisted using phase; visible native rig',targetId,saved:seatedSave,scene:compact(seatFrame),pausedPoseMaxDelta:poseDelta,seatResponses:[...seatResponses]});
+     assert.deepEqual(await mixDraws(),mixFirst);assert.deepEqual(await footwearDraws(),shoeFirst);await noDiagnostics();
+     console.log('STUDIO_TROUSERS_WORLD_PASS',engine,JSON.stringify({variant:maleTrousers,id,bodyAxes:trousersAxes,garmentIndices:garmentCounts,ordinaryURL:page.url(),worldEvidence}));
+    }
     console.log('STUDIO_FACE_WORLD_PASS',engine,JSON.stringify({id,faceValues,first,reloaded}));
    }
    if(mode==='legacy-quota'){
@@ -247,8 +361,8 @@ try{
     console.log('STUDIO_R2_01_02_LEGACY_FAULT_PASS',engine,JSON.stringify({quotaRejected:true,terminalCleanup:true,recoverySaveFailed:true,noExtraWrites:true,uncertainRecovered:1,noUnconfirmedPortrait:true}));
    }
    assert.ok(engineRequests.every(u=>u===expectedEngine),JSON.stringify(engineRequests));
-   assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
+   assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true,...(maleTrousers?{trousersVariant:maleTrousers,bodyAxes:trousersAxes,standingEndpoints:[[-1,-1,-1],[1,1,1]],trousersLandscape,worldEvidence}: {})};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
   }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}
  }
-}finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+(maleWardrobe?'-male-wardrobe':'')+'.json',JSON.stringify(results,null,2));}
+}finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+scenarioSuffix+'.json',JSON.stringify(results,null,2));}
 assert.equal(results.length,modes.length);
