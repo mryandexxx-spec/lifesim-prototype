@@ -12,7 +12,7 @@ import {furniturePose} from '../src/furniture-transform.js';
 import {lotActorHeight} from '../src/lot-surface.js';
 import {poolSwimVisualFrame} from '../src/pool-swim-visual.js';
 import {hasFittedPrep} from '../src/prep-board-visual.mjs';
-import {hasFittedCookware,kitchenMotionFrame} from '../src/a5-kitchen-motion.mjs';
+import {hasFittedCookware,kitchenMotionFrame,nativeStandingKitchenPrefab} from '../src/a5-kitchen-motion.mjs';
 
 const motion=readFileSync(new URL('../src/a5-kitchen-motion.mjs',import.meta.url),'utf8');
 function actualFunction(name,bindings){
@@ -58,7 +58,7 @@ test('prep frames retain the reserved or directly addressed instance when both f
 const gameSource=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
 const actorPoseSource=gameSource.match(/const ACTOR_POSES = \{([^]*?)\n  \};/);
 assert.ok(actorPoseSource,'missing actual actor pose table');
-const actorPoses=Object.fromEntries(['prep','cook'].map(kind=>{
+const actorPoses=Object.fromEntries(['prep','cook','wash'].map(kind=>{
  const match=actorPoseSource[1].match(new RegExp('^    '+kind+':\\s*(\\{[^}\\n]*\\})','m'));
  assert.ok(match,'missing actual '+kind+' pose');
  return [kind,{...vm.runInNewContext('('+match[1]+')')}];
@@ -71,7 +71,7 @@ const pausedAngle=vm.runInNewContext('('+angleSource[1]+')');
 function actualLegacyRigPose(game){
  return vm.runInNewContext('('+legacyPoseSource[1]+')',{
   game,sceneActor:id=>activeResidentActor(game,id),poolSwimVisualFrame,
-  kitchenMotionFrame,hasFittedPrep,hasFittedCookware,furniturePose,
+  kitchenMotionFrame,hasFittedPrep,hasFittedCookware,nativeStandingKitchenPrefab,furniturePose,
   ACTOR_POSES:actorPoses,lotActorHeight
  });
 }
@@ -168,7 +168,7 @@ function admissionFixture(){
  const pc={Vec3:class{},Quat:class{},Color:class{},StandardMaterial:Material,
   Application:{getApplication:()=>({root})}};
  const create=actualFunction('createKitchenOverlay',{
-  hasFittedPrep,hasFittedCookware,chefKnifeAsset:()=>({}),
+  hasFittedPrep,hasFittedCookware,nativeStandingKitchenPrefab,chefKnifeAsset:()=>({}),
   beginPrepBoardStroke:fixture=>{boards.push(fixture);return {waiting:true,layout:null};}
  });
  const overlay=create(pc,{wrapper:{}},new Map());
@@ -262,10 +262,11 @@ function nativeFixture(){
   },clear(){owned.release();prop.enabled=false;events.push(['clear']);},destroy(){this.clear();events.push(['destroy']);},
   refreshCookProps(){cookProps++;},restoreCookStance(){cookStance++;},
   prepHoldIdentity(){return fixture.parent&&imported.parent===fixture?
-   {fixture,fixtureParent:fixture.parent,model:imported,modelParent:imported.parent}:null;}
+   {fixture,fixtureParent:fixture.parent,model:imported,modelParent:imported.parent}:null;},
+  washHoldIdentity(){return this.prepHoldIdentity();}
  };
  const create=actualFunction('createNativeKitchenMotion',{
-  hasFittedPrep,hasFittedCookware,createKitchenOverlay:(_pc,actor)=>{
+  hasFittedPrep,hasFittedCookware,nativeStandingKitchenPrefab,createKitchenOverlay:(_pc,actor)=>{
    assert.equal(actor.prepVisualRoot,model);assert.equal(actor.wrapper,avatar);return overlay;
   }
  });
@@ -332,9 +333,10 @@ function nativeHierarchyFixture(){
    return {prop,cookingReady:s.kind==='cook'};
   },clear(){owned.release();prop.enabled=false;},destroy(){this.clear();},
   refreshCookProps(){},restoreCookStance(){},
-  prepHoldIdentity(){return {fixture,fixtureParent:fixture.parent,model:imported,modelParent:fixture};}
+  prepHoldIdentity(){return {fixture,fixtureParent:fixture.parent,model:imported,modelParent:fixture};},
+  washHoldIdentity(){return this.prepHoldIdentity();}
  };
- const create=actualFunction('createNativeKitchenMotion',{hasFittedPrep,hasFittedCookware,createKitchenOverlay:()=>overlay});
+ const create=actualFunction('createNativeKitchenMotion',{hasFittedPrep,hasFittedCookware,nativeStandingKitchenPrefab,createKitchenOverlay:()=>overlay});
  const controller=create({},model,avatar);assert.equal(controller.ready,true);
  const heldNodes=[armature,hips,spine,spine1,spine2,shoulders.Right,shoulders.Left,
   ...['Right','Left'].flatMap(side=>['Arm','ForeArm','Hand'].map(part=>bones.get('mixamorig:'+side+part))),bones.get('mixamorig:RightHandIndex1')];
@@ -559,7 +561,7 @@ test('actual fitted overlay never solves or exposes a fallback knife before real
    const pc={Entity,Vec3:class{},Quat:class{},Color:class{},StandardMaterial:Material,
     Application:{getApplication:()=>({root:{findByName:()=>fixture}})}};
    const create=actualFunction('createKitchenOverlay',{
-    hasFittedPrep,hasFittedCookware,chefKnifeAsset:()=>resource,
+    hasFittedPrep,hasFittedCookware,nativeStandingKitchenPrefab,chefKnifeAsset:()=>resource,
     beginPrepBoardStroke:()=>({waiting:false,layout:{}})
    });
    const overlay=create(pc,{wrapper:avatar},new Map()),s=frame(sku);
@@ -581,4 +583,45 @@ test('actual fitted overlay never solves or exposes a fallback knife before real
    overlay.destroy();
   }
  }
+});
+
+// Generic standing hold: the wash lifecycle is independent of SKU and shares
+// the actual prep ancestor closure, not a second skeletal writer.
+test('native wash uses the same addressed cold pose for both sink products and every cardinal yaw',()=>{
+ for(const sku of ['sink.farm','sink.steel'])for(const who of ['alex','mira'])for(const yaw of [0,90,180,270]){
+  const game=newHousehold();game.paused=true;
+  const selected={instanceId:'wash-selected',prefabId:'sink',itemDefinitionId:sku,x:9,z:1,yaw,location:'home'};
+  game.world.furniture.instances.push({...selected,instanceId:'wash-decoy',x:12,yaw:90},selected);
+  const actor=activeResidentActor(game,who),expected=furniturePose(game.world,'sink',actorPoses.wash,selected.instanceId);
+  actor.position={x:expected.x,z:expected.z};
+  actor.action={id:'wash',phase:'using',elapsed:3,targetInstanceId:selected.instanceId};
+  const save=JSON.stringify(game),loaded=JSON.parse(save),state=kitchenMotionFrame(loaded.world,activeResidentActor(loaded,who));
+  assert.equal(state.kind,'wash');assert.equal(state.frame.targetId,selected.instanceId);
+  assert.equal(nativeStandingKitchenPrefab(state),'sink');
+  assert.deepEqual({...actualLegacyRigPose(loaded)(who)},{...expected,roll:0});
+  assert.equal(JSON.stringify(loaded),save);
+ }
+ assert.equal(nativeStandingKitchenPrefab({kind:'wash',frame:{sku:'sink.third',targetId:'a'}}),'sink');
+ assert.equal(nativeStandingKitchenPrefab({kind:'wash',frame:{sku:'sink.farm'}}),null);
+ assert.equal(nativeStandingKitchenPrefab({kind:'prep',frame:{sku:'prep.future',targetId:'a'}}),null);
+});
+for(const sku of ['sink.farm','sink.steel','sink.third'])test(sku+': common standing hold restores actual ancestor transforms and addressed tool without another solve',()=>{
+ const f=nativeHierarchyFixture(),state={kind:'wash',frame:{sku,targetId:'wash-a',elapsed:3}};
+ f.controller.setFrame(state);f.controller.apply();assert.equal(f.solves(),0);
+ f.lateBase();f.controller.restorePaused();assert.equal(f.solves(),1);
+ const solved=f.snapshot(),hand=f.hand.getPosition(),tool=f.prop.getPosition();
+ assert.ok(hand.distance(tool)<1e-10);
+ f.earlyAnim();assert.ok(f.hand.getPosition().distance(tool)>.002);
+ f.controller.setFrame(state,true);f.controller.apply();f.lateBase();f.controller.restorePaused();
+ assert.equal(f.solves(),1);assert.equal(f.snapshot(),solved);
+ assert.ok(f.hand.getPosition().distance(hand)<1e-10);assert.ok(f.prop.getPosition().distance(tool)<1e-10);
+ for(let i=0;i<3;i++){f.earlyAnim();f.lateBase();f.controller.restorePaused();assert.equal(f.solves(),1);assert.equal(f.snapshot(),solved);}
+ f.controller.setFrame({...state,frame:{...state.frame,elapsed:4}},false);f.lateBase();f.controller.restorePaused();
+ assert.equal(f.solves(),2);assert.notEqual(f.snapshot(),solved);
+ f.controller.setFrame({...state,frame:{...state.frame,targetId:'wash-b'}},true);assert.equal(f.prop.enabled,false);
+ f.lateBase();f.controller.restorePaused();assert.equal(f.solves(),3);
+ f.controller.setFrame(frame('prep.stone','wash-b'),true);assert.equal(f.prop.enabled,false,'cross-kind same target may not replay old hold');
+ f.lateBase();f.controller.restorePaused();assert.equal(f.solves(),4);
+ f.controller.setFrame(null,true);assert.equal(f.prop.enabled,false);
+ f.controller.restorePaused();assert.equal(f.solves(),4);f.controller.destroy();
 });

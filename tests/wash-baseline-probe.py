@@ -19,11 +19,19 @@ def prepare():
    const r=homeKitchen();
    r.kitchen.dirtyDishes=7;
    for(const id of residentIdsForSimulation(r))getActor(r,id).autonomy.enabled=false;
-   const goal=furnitureActionApproach(r.world,'wash','shop-sink-903');
+   const item=r.world.furniture.instances.find(i=>i.instanceId==='shop-sink-903');
+   // Same original mesh, one rotated native case per rig. Prefer a legal 180
+   // turn; if another resident blocks it, try other cardinal orientations.
+   let goal=null;
+   for(const yaw of (who==='alex'||who==='mira'?[180,90,270]:[0])){
+    item.yaw=yaw;r.world.furniture.revision++;
+    const candidate=furnitureActionApproach(r.world,'wash',item.instanceId);
+    if(candidate&&isWalkable(candidate.x,candidate.z,r.world)&&residentCollisionFree(r,who,candidate)){goal=candidate;break;}
+   }
    check(goal&&residentCollisionFree(r,who,goal),'wash baseline approach '+who);
    const actor=getActor(r,who);actor.position={...goal};
    check(!actor.action,'wash baseline fresh action '+who);
-   r.paused=true;washBaseline.push({who,root:copy(r)});
+   r.paused=true;washBaseline.push({who,yaw:item.yaw,root:copy(r)});
   }
 """
  seed.write_text(old.decode().replace(anchor,extra+anchor.replace('food,care','food,washBaseline,care')))
@@ -104,7 +112,7 @@ async def run(*,fresh,rows,out,cases):
    before=await read()
    assert before['paused'] and before['action'] is None and before['dirtyDishes']==7,before
    await page.locator('#pick-'+who).tap()
-   hit=await focus(page,target,35,native_tap=True)
+   hit=await focus(page,target,35-case['yaw'],native_tap=True)
    assert hit['ok'],hit
    tap=hit['after']['nativeHit'];await page.touchscreen.tap(tap['x'],tap['y'])
    await page.locator('#action-sheet').wait_for(state='visible')
@@ -126,7 +134,7 @@ async def run(*,fresh,rows,out,cases):
    # Observe cold recovery even when the real tool is missing: do not wait
    # for a passing visual result, do not manipulate action/bones.
    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
-   camera=await focus(page,target,35);assert camera['ok'],camera
+   camera=await focus(page,target,35-case['yaw']);assert camera['ok'],camera
    cold=await read();await page.wait_for_timeout(250);cold_still=await read()
    assert cold['paused'] and cold['action']['id']=='wash' and cold['action']['targetInstanceId']==target,cold
    assert cold['dirtyDishes']==7 and cold['minutes']==held['minutes'] and cold['position']==held['position'],(held,cold)
@@ -137,6 +145,15 @@ async def run(*,fresh,rows,out,cases):
    report={'who':who,'scope':'baseline evidence only; not a contact/visual PASS','before':before,'trace':trace,'held':held,'still':still,'cold':cold,'coldStill':cold_still,
     'finding':{'activeToolSamples':sum(s['owned']==1 and s['plate'] is not None for s in trace),'activeSamples':len(trace),'heldTool':held['owned'],'coldTool':cold['owned'],'heldBoneDriftM':drift,'coldRootFixture':cold['rootFixture'],'plateFrontSamples':sum(bool(s['plate'] and s['plate']['verticesInFrontOfFootprint']) for s in trace)}}
    (folder/(who+'.json')).write_text(json.dumps(report,indent=2))
+   # Strict shared lifecycle gates. Physical basin contact remains OPEN.
+   assert held['owned']==still['owned']==cold['owned']==cold_still['owned']==1,report
+   assert drift is not None and drift<=.002,report
+   for left,right in [(held,still),(cold,cold_still)]:
+    assert left['bones'].keys()==right['bones'].keys() and len(left['bones'])==8,report
+    assert max(math.dist(v,right['bones'][k]) for k,v in left['bones'].items())<=.002,report
+    assert math.dist(left['plate']['center'],right['plate']['center'])<=.002,report
+   assert held['model']['modelId']==still['model']['modelId'] and not cold['model']['fallbackEnabled'],report
+   print('WASH_SHARED_HOLD_PASS',who,case['yaw'],json.dumps(report['finding']),flush=True)
    # Existing queue UI cancel, no completion reward. Capture cleanup.
    await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
    await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap()
@@ -155,7 +172,7 @@ async def run(*,fresh,rows,out,cases):
    return await asyncio.wait_for(bounded(),timeout=80)
   finally:await ctx.close()
  for case in cases:reports.append(await one(case))
- (folder/'summary.json').write_text(json.dumps({'status':'OBSERVED_NOT_QUALIFIED','cases':reports},indent=2))
- print('WASH_BASELINE_CAPTURE_COMPLETE',len(reports),'NOT_QUALIFIED',flush=True)
+ (folder/'summary.json').write_text(json.dumps({'status':'LIFECYCLE_ONLY_PASS','cases':reports},indent=2))
+ print('WASH_SHARED_HOLD_COMPLETE',len(reports),'CONTACT_NOT_QUALIFIED',flush=True)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()

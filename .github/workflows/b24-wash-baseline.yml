@@ -1,7 +1,7 @@
-name: DIAG — B2.4 shared wash baseline (not qualification)
+name: DIAG — B2.4 shared standing hold (lifecycle only)
 on:
   push:
-    branches: [diag/b24-wash-baseline-20261206]
+    branches: [diag/b24-wash-shared-hold-20261206]
 permissions:
   contents: read
 concurrency:
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   wash-native-baseline:
-    # Read-only baseline: green means evidence captured, not corrected wash.
+    # Lifecycle candidate only: geometry/contact is still unqualified.
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -69,7 +69,7 @@ jobs:
         timeout-minutes: 8
         run: |
           set -euo pipefail
-          (cd game && node --test tests/life-dish-r1.test.js tests/f4g-kitchen.test.js && node tests/wash-baseline-geometry.mjs)
+          (cd game && node --test tests/life-dish-r1.test.js tests/f4g-kitchen.test.js tests/fitted-prep-routing.test.js tests/native-cooking-base.test.js && node tests/wash-baseline-geometry.mjs)
           python -m py_compile game/tests/wash-baseline-probe.py
           python -u game/tests/wash-baseline-probe.py --prepare
           python -m py_compile game/tests/a5-world-browser.py
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wash-baseline-${{ matrix.sku }}
+          name: wash-shared-hold-${{ matrix.sku }}
           path: evidence/
           retention-days: 7
           if-no-files-found: warn

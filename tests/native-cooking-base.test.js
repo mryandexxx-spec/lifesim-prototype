@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import {newHousehold} from '../src/household.js';
 import {activeResidentActor} from '../src/resident-registry.js';
 import {hasFittedPrep} from '../src/prep-board-visual.mjs';
-import {kitchenMotionFrame} from '../src/a5-kitchen-motion.mjs';
+import {kitchenMotionFrame,nativeStandingKitchenPrefab} from '../src/a5-kitchen-motion.mjs';
 
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const sources={
@@ -60,7 +60,7 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
   frame=next;paused=freeze;
   if(!next){model.pose='released';events.push(['release']);}
  },apply(){
-  if(!frame||frame.kind==='prep')return;
+  if(!frame||nativeStandingKitchenPrefab(frame)!==null)return;
   events.push(['kitchen-apply',paused,frame.frame.elapsed]);
   assert.equal(layer.activeState,idle,'controller must observe the admitted base clip');
   assert.equal(layer.activeStateCurrentTime,0,'controller must observe the admitted source frame');
@@ -69,7 +69,7 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
   model.pose=held;model.position=[0,.03,.12];
  },restorePaused(){
   events.push(['restore',paused]);
-  if(prepController&&controllerReady&&frame?.kind==='prep'&&hasFittedPrep(frame.frame.sku)){
+  if(prepController&&controllerReady&&nativeStandingKitchenPrefab(frame)!==null){
    // The controlled late consumer admits only an evaluated source pose.
    // Merely changing the layer's state label does not evaluate its joints.
    if(paused&&held){model.pose=held;model.position=[0,.03,.30];return;}
@@ -97,7 +97,7 @@ function fixture(who,{clip='Listening_Gesture',time=2.7,blending=true,controller
  const visual=vm.runInNewContext('({'+source.slice(start,end)+'})',{
   state,requested:false,legacyRenderers:[{enabled:false}],
   canShowMeshy:o=>Boolean(o.preferred&&o.ready),canShowMiraMeshy:o=>Boolean(o.preferred&&o.ready),
-  hasFittedCookware,hasFittedPrep,playLegacyClipImmediately,
+  hasFittedCookware,hasFittedPrep,nativeStandingKitchenPrefab,playLegacyClipImmediately,
   MESHY_SOFA_CLIP:'Sit_to_Stand_Transition_M',MIRA_SOFA_CLIP:'Look_Back_and_Sit',
   ALEX_GREETING_CLIP:'Wave_One_Hand',ALEX_ALTERNATE_IDLE_CLIP:'Idle_4',
   alexGreetingClipTime:()=>null,alexIdleClipFor:()=>idle,
@@ -245,7 +245,7 @@ for(const who of ['alex','mira']){
   const prep={kind:'prep',frame:{sku:'prep.stone',targetId:'prep-a',elapsed:3.6}};
   const alternatives=[
    {frame:{...prep,frame:{...prep.frame,sku:'prep.future'}},actionId:'prep'},
-   {frame:{kind:'wash',frame:{sku:'sink.farm',targetId:'sink-a',elapsed:3}},actionId:'wash'},
+   {frame:{kind:'wash',frame:{sku:'sink.farm',elapsed:3}},actionId:'wash'},
    {frame:frames('stove.future'),actionId:'cook'},
    {frame:null,actionId:'lamp'},
    {frame:null,actionId:'prep',walking:true},
@@ -261,3 +261,18 @@ for(const who of ['alex','mira']){
   }
  });
 }
+
+for(const who of ['alex','mira'])test(who+': cold paused wash evaluates the selected clip before the common late hold',()=>{
+ for(const sku of ['sink.farm','sink.steel','sink.third']){
+  const idle=who==='alex'?'Idle_3':'Idle_7',f=fixture(who,{clip:idle,time:0,blending:false,prepController:true});
+  const state={kind:'wash',frame:{sku,targetId:'wash-a',elapsed:3}};
+  const input={...f.input(state,true),actionId:'wash'};
+  f.update(input);
+  assert.equal(f.counts('reset'),1);assert.equal(f.counts('transition'),0);
+  assert.equal(f.counts('prep-solve'),1);assert.equal(f.layer.activeState,'Listening_Gesture');
+  assert.equal(f.layer.activeStateCurrentTime,0);assert.equal(f.layer.transitioning,false);
+  const held=f.model.pose;
+  for(let i=0;i<6;i++)f.engineFrame(input,.2);
+  assert.equal(f.model.pose,held);assert.equal(f.counts('prep-solve'),1);assert.equal(f.counts('reset'),1);
+ }
+});

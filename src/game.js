@@ -114,7 +114,7 @@ import {HOBBY_ACTIVITIES,HOBBY_SKILLS,HOBBY_CONTENT,READING_ACTIVITY_ID,READING_
 import {skillProfileRows} from './skill-presentation.js';
 import {musicMovementFrame} from './music-movement.js';
 import {createA5CarePresentation} from './a5-care-presentation.mjs';
-import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware} from './a5-kitchen-motion.mjs';
+import {kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
 import {hasFittedPrep,attachPrepBoard,syncPrepBoard,PREP_BOARD,prepBoardReceipt} from './prep-board-visual.mjs';
 import {attachPrepBowl,syncPrepBowl,prepBowlReceipt} from './prep-bowl-visual.mjs';
 import {attachPrepIngredients,syncPrepIngredients,prepIngredientsReceipt} from './prep-ingredients-visual.mjs';
@@ -5582,8 +5582,9 @@ function boot() {
       const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
       if(pose)return {...pose,roll:0};
     }
-    if(kitchen?.kind==='prep'&&hasFittedPrep(kitchen.frame?.sku)){
-      const pose=furniturePose(game.world,'prep',ACTOR_POSES.prep,kitchen.frame.targetId);
+    const standing=nativeStandingKitchenPrefab(kitchen);
+    if(standing){
+      const pose=furniturePose(game.world,standing,ACTOR_POSES[kitchen.kind],kitchen.frame.targetId);
       if(pose)return {...pose,roll:0};
     }
     const p=actor?.position;
