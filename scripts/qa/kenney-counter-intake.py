@@ -5,8 +5,9 @@ Run only in the authorized PUBLIC diagnostic runner. Verify the fresh official
 page/inline/ID against observed V3 evidence, use its normal GET download-link
 contract, inventory the official archive and inspect at most two base GLBs.
 The signed archive URL stays in memory. No model is declared qualified.
-Writes only provenance/inventory/license reports, never a source archive
-or model. The recorded page discovery evidence is bounded public HTML data.
+By default writes only provenance/inventory/license reports. An explicit
+--extract-selected-counter flag copies the single root-selected pinned GLB,
+its exact license and three exact author previews, never the source archive.
 """
 import argparse
 import hashlib
@@ -34,6 +35,17 @@ OBSERVED_PAGE_SHA256 = "5e0297f3e0d9ff2dab9cf69749b687d3121ab246ecee8f60026e7eb6
 OBSERVED_INLINE_SHA256 = "a4a81964b55f8a97d084f8e301470a6e54af6a20bce8f9ad7c87a9705aca5485"
 OBSERVED_DOWNLOAD_ID = "6173736574732f6675726e69747572652d6b6974"
 OBSERVED_DOWNLOAD_PREFIX = "https://kenney.nl/download-link/"
+REVIEWED_ARCHIVE_SHA256 = "e67652d0932cee41683f74711c03d3e192a2af9979ef8e6b237711f5482d46b0"
+REVIEWED_ARCHIVE_BYTES = 5130729
+ARTIFACT_LIMIT = 25_000_000
+SELECTED_MODEL = "Models/GLTF format/kitchenCabinetDrawer.glb"
+SELECTED_FILES = {
+    SELECTED_MODEL: {"bytes": 15384, "sha256": "6f784807e3cadb15b4d2d3db726d93357ea5e6c4f2b6e4c9c064048a2d1d9cfc", "role": "unchanged-source-model"},
+    "License.txt": {"bytes": 614, "sha256": "bc0de1a0742cb490f9ed4bae0bd284286ebb27e23149b9917c7d8c0d590b8b29", "role": "exact-source-license"},
+    "Isometric/kitchenCabinetDrawer_NE.png": {"bytes": 2616, "role": "unchanged-author-preview"},
+    "Isometric/kitchenCabinetDrawer_NW.png": {"bytes": 2672, "role": "unchanged-author-preview"},
+    "Side/kitchenCabinetDrawer.png": {"bytes": 2303, "role": "unchanged-author-preview"},
+}
 
 
 def sha(data):
@@ -315,7 +327,71 @@ def inspect_glb(raw):
             "limits": ["Stored geometry count, not scene instancing or actual contact proof", "Accessor bounds are not independently measured triangle support", "No candidate ART or mobile runtime qualification"]}
 
 
-def run(out, page_only=False, contract_only=False):
+def copy_selected_counter(z, out, report):
+    """Copy only the five exact root-selected members from the reviewed archive."""
+    if report["archive"]["sha256"] != REVIEWED_ARCHIVE_SHA256 or report["archive"]["bytes"] != REVIEWED_ARCHIVE_BYTES:
+        raise RuntimeError("Archive differs from manually reviewed V4 source; no extraction")
+    data = {}
+    records = []
+    for name, spec in SELECTED_FILES.items():
+        info = z.getinfo(name)
+        if info.is_dir() or info.file_size != spec["bytes"] or info.file_size > MEMBER_LIMIT:
+            raise RuntimeError("Selected source member identity/size changed; no extraction")
+        raw = z.read(info)  # CRC checked; the complete archive is independently SHA256-pinned.
+        digest = sha(raw)
+        if spec.get("sha256") and digest != spec["sha256"]:
+            raise RuntimeError("Selected GLB or LICENSE SHA256 differs from reviewed source; no extraction")
+        record = {"archivePath": name, "outputPath": "source/" + name, "role": spec["role"],
+                  "bytes": len(raw), "sha256": digest, "crc32": f"{info.CRC:08x}", "modified": False}
+        if name.endswith(".png"):
+            if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+                raise RuntimeError("Selected author preview is not a PNG; no extraction")
+            width, height = struct.unpack_from(">II", raw, 16)
+            record.update({"width": width, "height": height})
+        data[name] = raw
+        records.append(record)
+    model_header = inspect_glb(data[SELECTED_MODEL])
+    chunk_length = struct.unpack_from("<I", data[SELECTED_MODEL], 12)[0]
+    gltf = json.loads(data[SELECTED_MODEL][20:20 + chunk_length])
+    def reject_external_uri(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key == "uri" and (not isinstance(child, str) or not child.startswith("data:")):
+                    raise RuntimeError("Selected source GLB references an external resource; no extraction")
+                reject_external_uri(child)
+        elif isinstance(value, list):
+            for child in value:
+                reject_external_uri(child)
+    reject_external_uri(gltf)
+    report["selectedSource"] = {"archiveMember": SELECTED_MODEL, "files": records, "fileCount": len(records),
+        "sourceBytes": sum(len(raw) for raw in data.values()), "externalUris": False, "derived": False,
+        "qualification": False, "runtimeAdmission": False, "completeArchiveWritten": False,
+        "manualSourceRightsReview": {"reviewer": "root", "evidence": "V4 run 47658275182, exact License.txt read before source selection",
+            "license": "CC0-1.0", "creditOptional": True, "additionalLegalDocuments": "Only License.txt found in the pinned archive inventory",
+            "archiveLicenseVersion": "Furniture Kit (2.0)", "earlierListingVersion": "1.0",
+            "versionNote": "Actual downloaded archive license identifies 2.0; the earlier web listing label is not substituted for this exact source receipt."},
+        "modelHeader": model_header,
+        "purpose": "Exact source and author-preview review only. No adaptation, generated art, model conversion, action changes or runtime publication."}
+    report["rightsReview"] = {"status": "PINNED_SOURCE_LICENSE_MANUALLY_REVIEWED_BY_ROOT",
+        "automaticPublicAdmission": False, "evidence": "V4 run 47658275182 exact LICENSE and complete legal-document inventory; hashes pinned above",
+        "instruction": "Source reuse rights reviewed; geometry/contact/ART/mobile runtime qualification and production admission remain pending."}
+    # Reserve covers final status/next fields and budget metadata added after this check.
+    report_size = len(json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8")) + 1
+    projected = report["selectedSource"]["sourceBytes"] + report_size + 65536
+    if projected >= ARTIFACT_LIMIT:
+        raise RuntimeError("Selected source plus report exceeds strict 25 MB artifact bound; no extraction")
+    report["selectedSource"]["artifactBudget"] = {"strictLimitBytes": ARTIFACT_LIMIT,
+        "sourcePlusReportBytesAtCheck": report["selectedSource"]["sourceBytes"] + report_size,
+        "reservedAdditionalReportBytes": 65536, "upperBoundBytes": projected}
+    for name, raw in data.items():
+        destination = out / "source" / pathlib.PurePosixPath(name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(raw)
+
+
+def run(out, page_only=False, contract_only=False, extract_selected=False):
+    if extract_selected and (page_only or contract_only):
+        raise RuntimeError("Exact source extraction cannot be combined with discovery-only modes")
     if out.exists() and any(out.iterdir()):
         raise RuntimeError("Use a fresh empty evidence directory; do not overwrite or mix receipts")
     out.mkdir(parents=True, exist_ok=True)
@@ -339,6 +415,8 @@ def run(out, page_only=False, contract_only=False):
                 discover_download_contract(parser, report)
             return
         archive = fetch_contract_archive(parser, identity, report, opener)
+        if extract_selected and (report["archive"]["sha256"] != REVIEWED_ARCHIVE_SHA256 or report["archive"]["bytes"] != REVIEWED_ARCHIVE_BYTES):
+            raise RuntimeError("Archive changed since manually reviewed V4; no extraction")
         z = zipfile.ZipFile(io.BytesIO(archive))
         infos = z.infolist()
         if len(infos) > 4096 or sum(i.file_size for i in infos) > 256 * 1024 * 1024:
@@ -388,6 +466,10 @@ def run(out, page_only=False, contract_only=False):
                     "note": "Non-GLB inventory only; no implicit converter or contact qualification"})
         report["status"] = "READ_ONLY_INTAKE_COMPLETE" if report["modelHeaders"] else "LICENSE_AND_INVENTORY_ONLY_NO_BASE_MATCH"
         report["next"] = "Select one actual plain kitchen base from inventory and inspect source previews plus full triangle geometry; filenames and header budget are not qualification."
+        if extract_selected:
+            copy_selected_counter(z, out, report)
+            report["status"] = "SELECTED_SOURCE_EXTRACTED_FOR_REVIEW_NOT_QUALIFIED"
+            report["next"] = "Review the exact selected source/author previews and full triangle geometry against the prep.stone contract before adaptation or ART. No runtime admission."
     except Exception as error:
         report["status"] = "BLOCKED"
         report["error"] = {"type": type(error).__name__, "message": str(error)}
@@ -402,5 +484,6 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--page-only", action="store_true", help="Record bounded public page discovery without any archive GET")
     parser.add_argument("--download-contract-only", action="store_true", help="Read bounded literal inline/referenced official JS source, without any endpoint or archive request")
+    parser.add_argument("--extract-selected-counter", action="store_true", help="Copy only the root-selected, archive/GLB/LICENSE-pinned counter and three exact author previews for review")
     args = parser.parse_args()
-    run(args.out, args.page_only, args.download_contract_only)
+    run(args.out, args.page_only, args.download_contract_only, args.extract_selected_counter)
