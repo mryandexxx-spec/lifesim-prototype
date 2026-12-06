@@ -295,10 +295,22 @@ function unwrapRows(rows,domain,limit,binding,intake){
   });
 }
 
-function ownerTables(tables,people){
+function rewardOwners(people,registry){
+  const ids=new Set(Object.keys(people));
+  // Native lifecycle commands keep these historical watermarks when an
+  // actor is archived or deleted. Such an owner never becomes a live actor.
+  for(const [id,profile] of Object.entries(registry.characterLibrary?.profilesById||{}))
+    if(profile?.lifeArchive)ids.add(id);
+  for(const [id,entry] of Object.entries(registry.deletedCharacters?.byId||{}))
+    if(entry?.hasLived===true)ids.add(id);
+  return ids;
+}
+function ownerTables(tables,people,registry){
   closed(tables,PERSON_TABLES,[],'person-tables');
-  for(const rows of Object.values(tables)){
-    requireValue(record(rows)&&Object.keys(rows).every(id=>residentId(id)&&own(people,id)),'city-person-owner');
+  const historicRewards=rewardOwners(people,registry);
+  for(const [name,rows] of Object.entries(tables)){
+    requireValue(record(rows)&&Object.keys(rows).every(id=>residentId(id)&&
+      (name==='gardenRewards'?historicRewards.has(id):own(people,id))),'city-person-owner');
   }
 }
 function partitionLayout(layout,binding,intake){
@@ -397,7 +409,7 @@ function partitionLayout(layout,binding,intake){
           const match=/^(alex|mira|resident_(?:[3-9]|[1-9][0-9]{1,7}))Last(Admire|Talk)At$/.exec(key);
           requireValue(match,'city-garden-reward-key');
           const [,id,kind]=match;
-          if(own(people,id)){
+          if(rewardOwners(people,s).has(id)){
             const row=P.gardenRewards[id]||(P.gardenRewards[id]={});
             row[kind==='Admire'?'admire':'talk']=at;
           }else{
@@ -458,7 +470,7 @@ function partitionLayout(layout,binding,intake){
       default:throw new Error('city-unclassified-native-field');
     }
   }
-  ownerTables(P,people);
+  ownerTables(P,people,R);
   const state={schema:1,nativeFields:SHARED_FIELDS.filter(key=>own(s,key)),clock:layout.clock,
     control,registry:R,people,personRows:P,households:{[m.householdId]:H},
     dwellings:{[m.dwellingId]:{householdId:m.householdId,lotId:m.lotId}},
@@ -500,7 +512,7 @@ function stateLayout(state,binding,intake){
   closed(L.sessions,SESSION_KEYS,[],'lot-sessions');
   closed(S,SYSTEM_KEYS,[],'system-fields');closed(X,HISTORY_KEYS,[],'history-fields');
   requireValue(record(state.people)&&record(R.linksByResident),'city-people');
-  ownerTables(P,state.people);
+  ownerTables(P,state.people,R);
   const people={},runtimeClockByResident={};
   for(const [id,row] of Object.entries(state.people)){
     requireValue(residentId(id)&&exact(row,['id','identity','visual','actor','clock'])&&row.id===id,'city-person');
@@ -586,7 +598,7 @@ function stateLayout(state,binding,intake){
         const byPerson=p('gardenRewards'),legacy=take(X,'legacyGardenNulls'),value={schema:1};
         closed(legacy,['alex','mira'],[],'legacy-garden-nulls');
         for(const [id,at] of Object.entries(legacy)){
-          requireValue(at===null&&!own(people,id),'city-legacy-garden-owner');
+          requireValue(at===null&&!rewardOwners(people,R).has(id),'city-legacy-garden-owner');
           value[id+'LastAdmireAt']=null;
         }
         for(const [id,row] of Object.entries(byPerson)){
