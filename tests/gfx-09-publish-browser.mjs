@@ -313,13 +313,13 @@ async function snapshot(page,label){
     await page.waitForFunction(async()=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication();
       if(window.__CASStudioQA.state().active)return false;
-      return !app.graphicsDevice.isWebGPU||!(await import('/gfx09/runtime.mjs')).portraitBusy(app);
+      return !app.graphicsDevice.isWebGPU||!(await import('./runtime.mjs')).portraitBusy(app);
     },null,{timeout:45000});
     capture.claim=await bounded(page.evaluate(async label=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication(),d=app.graphicsDevice;
       if(window.__gfx09CaptureOwner)throw Error('capture already owned');
       if(document.hidden||window.__CASStudioQA.state().active)throw Error('world capture is hidden or Studio owns presentation');
-      const gfxRuntime=d.isWebGPU?await import('/gfx09/runtime.mjs'):null;
+      const gfxRuntime=d.isWebGPU?await import('./runtime.mjs'):null;
       if(gfxRuntime?.portraitBusy(app))throw Error('portrait still owns the render flags');
       const owner={label,app,previous:{autoRender:app.autoRender,renderNextFrame:app.renderNextFrame},
         violations:[],allowNext:false,allowedFrames:0,style:null,frameHandler:null,
