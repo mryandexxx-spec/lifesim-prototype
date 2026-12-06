@@ -236,7 +236,11 @@ function readIntake(intake,binding,recovery){
  * The token cannot be supplied as a mutable list of exceptions. */
 export function createCityLegacyIntake(recovery,binding){
   return guarded(()=>{
-    const {owner}=readBinding(binding),material=rawRecovery(recovery),rows=new Map();
+    const {owner}=readBinding(binding);
+    requireValue(record(recovery),'city-recovery-shape');
+    // Capture once before validation so the branded cache can only describe
+    // these exact immutable bytes, including for caller-provided accessors.
+    const savedRecovery=Object.freeze({...recovery}),material=rawRecovery(savedRecovery),rows=new Map();
     let root=null;
     if(material.sourceKind==='native-v1'){
       const migrated=prepareIndependentCheckpointMigration(material.source);
@@ -266,7 +270,6 @@ export function createCityLegacyIntake(recovery,binding){
     requireValue(rows.size<=168,'city-intake-limit');
     const intake=Object.freeze({kind:'city-legacy-intake'});
     // Only strings and a bounded derived index survive; no second native root.
-    const savedRecovery=Object.freeze({...recovery});
     intakeData.set(intake,{binding,recovery:savedRecovery,rows});
     return success({intake});
   });
@@ -741,8 +744,10 @@ export function encodeCityEnvelope({root,binding,meta,recovery,sourceFence,intak
   });
 }
 /** A present city envelope always takes the closed city reader. No native
- * fallback or ownership-stripping compatibility path exists here. */
-export function parseCityEnvelope(bytes,catalog,mapping){
+ * fallback or ownership-stripping compatibility path exists here. A branded
+ * intake only caches immutable recovery for an exact matching full binding.
+ * The current state still passes the complete strict native inverse. */
+export function parseCityEnvelope(bytes,catalog,mapping,verifiedIntake){
   return guarded(()=>{
     requireValue(typeof bytes==='string'&&bytes.length<=CITY_LIMIT,'city-envelope-size');
     let envelope;
@@ -756,9 +761,13 @@ export function parseCityEnvelope(bytes,catalog,mapping){
     requireValue(equal(envelope.binding,selected.binding),'city-binding-mismatch');
     const binding=selected.binding;
     rawRecovery(envelope.recovery);sourceFenceValue(envelope);
-    const admitted=createCityLegacyIntake(envelope.recovery,binding);
-    requireValue(admitted.ok,admitted.reason||'city-intake');
-    const intake=admitted.intake,checked=restorePartition(envelope.state,binding,intake);
+    let intake=verifiedIntake;
+    if(intake===undefined){
+      const admitted=createCityLegacyIntake(envelope.recovery,binding);
+      requireValue(admitted.ok,admitted.reason||'city-intake');
+      intake=admitted.intake;
+    }else envelope.recovery=readIntake(intake,binding,envelope.recovery).recovery;
+    const checked=restorePartition(envelope.state,binding,intake);
     sealedState(envelope.state,binding,intake);freeze(envelope);
     return success({envelope,root:checked.root,layout:checked.layout,binding,intake});
   });

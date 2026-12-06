@@ -8,6 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {webkit,chromium} from 'playwright';
 import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {readableTime} from '../src/simulation.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
@@ -183,17 +184,24 @@ async function ready(page,{lab=true}={}){
   const r=await page.evaluate(()=>__GFX09Lab());
   assert.equal(r.build,manifest.buildId);assert.equal(r.controller,workerURL);assert.equal(r.scope,labURL);assert.equal(r.gameStarted,true);assert.equal(r.failure,null);
  }
- await page.waitForFunction(()=>{
+ const readySnapshot=await page.waitForFunction(()=>{
   const loading=document.getElementById('loading');
-  return loading!==null&&loading.hidden===true&&window.__LifeSimWorldReadQA?.status().ready===true;
+  if(loading===null||loading.hidden!==true||window.__LifeSimWorldReadQA?.status().ready!==true)return false;
+  // Capture controls at first readiness, without polling until their labels pass.
+  const root=JSON.parse(__LifeSimWorldReadQA.rootBytes());
+  return {paused:root.paused,minutes:root.minutes,speed:root.speed,autonomy:root.autonomy.enabled,
+   pause:document.getElementById('pause-btn').getAttribute('aria-label'),icon:document.getElementById('pause-icon').textContent,
+   speedLabel:document.getElementById('speed-btn').textContent,clock:document.getElementById('time-label').textContent,
+   autoPressed:document.getElementById('auto-btn').getAttribute('aria-pressed')};
  },null,{timeout:120000});
+ const firstReady=await readySnapshot.jsonValue();await readySnapshot.dispose();
  if(lab){
   const r=await page.evaluate(()=>__GFX09Lab());
   assert.equal(r.state,'running');assert.equal(r.build,manifest.buildId);assert.equal(r.controller,workerURL);assert.equal(r.scope,labURL);assert.equal(r.gameStarted,true);assert.equal(r.failure,null);
  }
  const s=await page.evaluate(()=>__LifeSimWorldReadQA.status());assert.ok(s.lease&&s.adopted&&!s.locked);
  if(await page.locator('#tour-skip').isVisible())await page.locator('#tour-skip').tap();
- return s;
+ return {...s,firstReady};
 }
 async function menu(page){if(!await page.locator('#save-btn').isVisible())await page.locator('#view-toggle').tap();}
 async function save(page){
@@ -310,11 +318,29 @@ try{
   // Leave the clock-control route through ordinary navigation. The adopted
   // city checkpoint preserves pause and already owns the native registry.
   await pauseAndDisableAutonomy(page);await save(page);await audit(page);
-  assert.equal((await readLab(page)).format,'city');
+  const navigationCheckpoint=await readLab(page);assert.equal(navigationCheckpoint.format,'city');
   const normal=new URL(page.url());normal.searchParams.delete('furniture');normal.searchParams.delete('garden-start-paused');
-  await page.goto(normal.href,{waitUntil:'domcontentloaded'});await ready(page);
+  await page.goto(normal.href,{waitUntil:'domcontentloaded'});const resumed=await ready(page);
   const adopted=await readLab(page);assert.equal(adopted.format,'city');assert.equal(adopted.root.paused,true);
+  assert.equal(adopted.root.minutes,navigationCheckpoint.root.minutes,'paused navigation preserves the durable clock');
+  const pauseReady=resumed.firstReady;
+  assert.equal(pauseReady.paused,true,'first ready observation retains live native pause');
+  assert.equal(pauseReady.minutes,adopted.root.minutes,'no clock advance before readiness');
+  assert.equal(pauseReady.pause,'Продолжить');assert.equal(pauseReady.icon,'▶');
+  assert.equal(pauseReady.speed,adopted.root.speed);assert.equal(pauseReady.speedLabel,adopted.root.speed+'×');
+  assert.equal(pauseReady.autonomy,false);assert.equal(pauseReady.autoPressed,'false');
+  assert.equal(pauseReady.clock,readableTime(adopted.root.minutes).time,'clock HUD matches the adopted native root at readiness');
   assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');
+  const pauseFrames=await page.evaluate(async()=>{
+   const frames=[];
+   for(let i=0;i<4;i++){
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const root=JSON.parse(__LifeSimWorldReadQA.rootBytes());
+    frames.push({paused:root.paused,minutes:root.minutes,label:document.getElementById('pause-btn').getAttribute('aria-label'),clock:document.getElementById('time-label').textContent});
+   }
+   return frames;
+  });
+  for(const frame of pauseFrames){assert.equal(frame.paused,true);assert.equal(frame.minutes,pauseReady.minutes,'paused live clock stays fixed across rendered frames');assert.equal(frame.label,'Продолжить');assert.equal(frame.clock,pauseReady.clock);}
   assert.equal(await page.locator('#auto-btn').getAttribute('aria-pressed'),'false');await save(page);
   // Open the existing city registry and native Studio through player controls.
   const registryURL=page.url();await menu(page);await page.locator('#menu-cas-create-btn').tap();
@@ -366,7 +392,7 @@ try{
   assert.equal(await page.evaluate(()=>navigator.serviceWorker.controller.scriptURL),new URL('sw.js',origin).href);
   assert.equal(await owner.evaluate(name=>navigator.locks.request(name,{ifAvailable:true},lock=>Boolean(lock)),LAB_SAVE_LOCK),true,'lab grant released on actual return');
   unchanged(nextBaseline,await ownerSnapshot(owner));
-  return {head,tree,build:manifest.buildId,owner:summary(nextBaseline),negativeControls:['unscoped-owner-write','production-cold-model-cache'],labSaved:true,reloaded:true,duplicateDenied:true,returnedHome:true,backend,layout390,layout320,workerReceipt,iframeReceipt,portraitDatabase:LAB_PORTRAIT_DB};
+  return {head,tree,build:manifest.buildId,owner:summary(nextBaseline),negativeControls:['unscoped-owner-write','production-cold-model-cache'],labSaved:true,reloaded:true,duplicateDenied:true,returnedHome:true,backend,layout390,layout320,pauseReady,pauseFrames,workerReceipt,iframeReceipt,portraitDatabase:LAB_PORTRAIT_DB};
  });
 
  for(const fault of ['sw-unavailable','wrong-handshake','locks-unavailable'])await runCase(fault,async(ctx,observed)=>{

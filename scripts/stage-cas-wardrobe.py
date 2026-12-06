@@ -1,4 +1,6 @@
-"""Wire exact generated mixed outfits into the shared existing worker."""
+"""Stage independent item descriptors and a common shared-worker compositor.
+The three published mixed assets remain byte-identical for stale clients only.
+"""
 import json,re,pathlib,importlib.util,subprocess
 P=pathlib.Path
 def patch(s,a,b):
@@ -31,21 +33,55 @@ def install(stage):
   raw=(stage/name).read_bytes()
   if receipt!={'bytes':len(raw),'sha256':m.sha(raw)}:raise ValueError('wardrobe seat asset digest '+name)
  assets.update(extra)
+ # Keep the fixed historical assets above; new pairs use only original sources.
+ (stage/'wardrobe-compose.mjs').write_bytes(P(__file__).with_name('cas-wardrobe-compose.mjs').read_bytes())
+ spec=importlib.util.spec_from_file_location('wardrobe_items',P(__file__).with_name('cas-wardrobe-items.py'));items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
+ assets.update(items.build(stage))
+ manifest=json.loads((stage/'wardrobe-items.json').read_text())
+ subprocess.run(['node',str(P(__file__).with_name('cas-wardrobe-qualification.mjs')),str(stage)],check=True)
  cache=stage/'editor-verified-cache.mjs';s=cache.read_text();s=patch(s,'export async function fetchOriginal(','Object.assign(assets,'+json.dumps(assets,separators=(',',':'))+');\nexport async function fetchOriginal(');cache.write_text(s)
  worker=stage/'editor-body-worker.mjs';s=worker.read_text()
- s=patch(s,"male:['male_casualsuit02','male_worksuit01']","male:['male_casualsuit02','male_worksuit01','male_elegantsuit01']")
+ module_hash=m.sha((stage/'wardrobe-compose.mjs').read_bytes())
+ s="import {resolveWardrobe,prepareWardrobe,wardrobeCacheIdentity} from './wardrobe-compose.mjs?v="+module_hash+"';\n"+s
+ original_outfits={'male':['male_casualsuit02','male_worksuit01'],'female':['female_sportsuit01','female_casualsuit02']}
+ admitted={sex:list(dict.fromkeys(original_outfits[sex]+[name for name,entry in manifest['sources'].items() if entry['sex']==sex and 'lower' in entry['items']])) for sex in original_outfits}
+ s=patch(s,"{male:['male_casualsuit02','male_worksuit01'],female:['female_sportsuit01','female_casualsuit02']}",json.dumps(admitted,separators=(',',':')))
  s=patch(s,'data:{id,sex,axes,outfit,footwear=null}','data:{id,sex,axes,outfit,footwear=null,wardrobe=null}')
- s=patch(s,'  const w=weights(axes);',"  const separates={female:{female_mix_sport_casual:'female_casualsuit02'},male:{male_mix_elegant_casual:'male_casualsuit02',male_mix_casual_elegant:'male_elegantsuit01'}};\n  if(wardrobe!==null&&separates[sex]?.[wardrobe]!==outfit)throw Error('unsupported separates');\n  const renderOutfit=wardrobe??outfit;\n  const w=weights(axes);")
- s=patch(s,"const key='composed-shoes1-'+sex+'-'+outfit","const key='composed-shoes1-'+sex+'-'+renderOutfit+(wardrobe?'-qualified-r5':'')")
+ s=patch(s,'self.onmessage=async',"""let wardrobeManifestPromise=null;
+function wardrobeManifest(){
+ if(!wardrobeManifestPromise)wardrobeManifestPromise=verifiedFetch('./wardrobe-items.json').then(r=>r.json()).catch(e=>{wardrobeManifestPromise=null;throw e});
+ return wardrobeManifestPromise;
+}
+self.onmessage=async""")
+ s=patch(s,'  const w=weights(axes);',"""  const manifest=wardrobe===null?null:await wardrobeManifest();
+  const plan=wardrobe===null?null:resolveWardrobe(manifest,sex,outfit,wardrobe);
+  const w=weights(axes);""")
+ s=patch(s,"  const key='composed-shoes1-'+sex+'-'+outfit+'-'+(footwear??'barefoot')+'-'+(isRef?'reference':'latest'),label='generated/'+outfit+'.glb',axisKey=JSON.stringify(axes);\n  const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');","""  const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('');
+  const inputIdentity=plan?wardrobeCacheIdentity(manifest,plan,footwear):null;
+  const key=plan?'composed-wardrobe1-'+sex+'-'+plan.selection.upper+'-'+plan.selection.lower+'-'+await digest(new TextEncoder().encode(inputIdentity))+'-'+(isRef?'reference':'latest'):'composed-shoes1-'+sex+'-'+outfit+'-'+(footwear??'barefoot')+'-'+(isRef?'reference':'latest');
+  const label='generated/'+outfit+'.glb',axisKey=JSON.stringify(axes);""")
+ s=patch(s,'if(hit?.axes===axisKey&&hit.bytes instanceof ArrayBuffer','if(hit?.axes===axisKey&&(!plan||hit.wardrobeInputIdentity===inputIdentity)&&hit.bytes instanceof ArrayBuffer')
  s=patch(s,"prebuiltPath=footwear?null:","prebuiltPath=footwear||wardrobe?null:")
- s=patch(s,"input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true)","input(renderOutfit+'-opaque.glb'),input(renderOutfit+'-coverage.json',true)")
+ s=patch(s,"   const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),mobileLattice(sex,axes),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);\n   editorReport(label,'generating');\n   const inputs={body,lattice,garment,coverage,rig,sex,axes};","""   let inputs;
+   if(plan){
+    const [body,lattice,upper,lower,rig]=await Promise.all([input(sex+'-d1.glb'),mobileLattice(sex,axes),input(plan.upper.garment.path.slice(3)),input(plan.lower.garment.path.slice(3)),input('rig.json',true)]);
+    const {garment,coverage}=prepareWardrobe({body,upper,lower,manifest,selection:plan.selection,sex});
+    inputs={body,lattice,garment,coverage,rig,sex,axes};
+   }else{
+    const [body,lattice,garment,coverage,rig]=await Promise.all([input(sex+'-d1.glb'),mobileLattice(sex,axes),input(outfit+'-opaque.glb'),input(outfit+'-coverage.json',true),input('rig.json',true)]);
+    inputs={body,lattice,garment,coverage,rig,sex,axes};
+   }
+   editorReport(label,'generating');""")
+ s=patch(s,'cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data)})','cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data),...(plan?{wardrobeInputIdentity:inputIdentity}:{})})')
  worker.write_text(s)
+ # The copied editor recipe resolves the same canonical public source catalog.
+ recipe=stage/'editor-recipe.mjs';recipe.write_text(patch(recipe.read_text(),"'./cas-wardrobe-catalog.mjs'","'../src/cas-wardrobe-catalog.mjs?v=wardrobe-items1'"))
  for name in ['editor-browser_lab.mjs','world-g2-runtime-phase.mjs']:
   p=stage/name;s=p.read_text()
   # Import same canonical helper from the existing recipe module URL.
   matches=re.findall(r"from ['\"]((?:\./editor-recipe|\.\./src/appearance-recipe)\.mjs[^'\"]*)['\"]",s)
   if len(set(matches))!=1:raise ValueError('wardrobe recipe import '+name+' '+str(matches))
-  s="import {wardrobeKey} from "+json.dumps(matches[0])+";\n"+s
+  s="import {wardrobeSelection} from "+json.dumps(matches[0])+";\n"+s
   s=patch(s,'function configureBody(sex,axes,outfit,footwear=null){','function configureBody(sex,axes,outfit,footwear=null,wardrobe=null){')
   s=patch(s,'w.postMessage({id,sex,axes,outfit,footwear})','w.postMessage({id,sex,axes,outfit,footwear,wardrobe})')
   s=patch(s,"check(baseMeshes.length===3+footwear.length,'I2 configured body+outfit+footwear');const outfit=[...part(model,'Ready_outfit').meshInstances,...footwear];","const clothes=part(model,'Ready_outfit').meshInstances;check([1,2].includes(clothes.length)&&baseMeshes.length===2+clothes.length+footwear.length,'I2 configured body+outfit+footwear');const outfit=[...clothes,...footwear];")
@@ -53,15 +89,15 @@ def install(stage):
   if name.startswith('world'):
    s="import {qualifiedRuntimeAppearance} from '../src/cas-runtime-catalog.mjs';\n"+s
    s=patch(s,"check(['male_casualsuit02','male_worksuit01','female_casualsuit02','female_sportsuit01'].includes(base.outfitId),'unqualified outfit');","check(qualifiedRuntimeAppearance(r??raw),'unqualified outfit');")
-   s=patch(s,'editor-body-worker.mjs?mob=2e&footwear=1&cas-world-session=','editor-body-worker.mjs?mob=2e&footwear=1&separates=5&cas-world-session=')
-   s=patch(s,"const exact=!footwear&&profiles.find","const wardrobe=r?wardrobeKey(r):null;const exact=!footwear&&!wardrobe&&profiles.find")
+   s=patch(s,'editor-body-worker.mjs?mob=2e&footwear=1&cas-world-session=','editor-body-worker.mjs?mob=2e&footwear=1&separates=6&cas-world-session=')
+   s=patch(s,"const exact=!footwear&&profiles.find","const wardrobe=r?wardrobeSelection(r):null;const exact=!footwear&&!wardrobe&&profiles.find")
    s=patch(s,'await configureBody(base.sex,base.axes,base.outfitId,footwear);','await configureBody(base.sex,base.axes,base.outfitId,footwear,wardrobe);')
-  else:s=patch(s,'await configureBody(old.p.sex,axes,outfit,(selection||old.r).slots.footwear?.model??null)','await configureBody(old.p.sex,axes,outfit,(selection||old.r).slots.footwear?.model??null,wardrobeKey(selection||old.r))')
-  s=s.replace('editor-body-worker.mjs?v=shoes1','editor-body-worker.mjs?v=shoes1-separates5').replace('appearance-recipe.mjs?v=face1-footwear1','appearance-recipe.mjs?v=face1-footwear1-separates5')
+  else:s=patch(s,'await configureBody(old.p.sex,axes,outfit,(selection||old.r).slots.footwear?.model??null)','await configureBody(old.p.sex,axes,outfit,(selection||old.r).slots.footwear?.model??null,wardrobeSelection(selection||old.r))')
+  s=s.replace('editor-body-worker.mjs?v=shoes1','editor-body-worker.mjs?v=shoes1-separates6').replace('appearance-recipe.mjs?v=face1-footwear1','appearance-recipe.mjs?v=face1-footwear1-separates6')
   p.write_text(s)
  for p in stage.glob('*.mjs'):
   s=p.read_text()
   for n in ['editor-browser_lab.mjs','editor-recipe.mjs','editor-verified-cache.mjs','world-g2-runtime-phase.mjs','world-g2-seat-phase.mjs']:
-   s=re.sub(r'([\'\"]\./'+re.escape(n)+r')(\?[^\'\"]*)?([\'\"])',lambda m:m[1]+(m[2]+'&' if m[2] else '?')+'separates=5'+m[3],s)
+   s=re.sub(r'([\'\"]\./'+re.escape(n)+r')(\?[^\'\"]*)?([\'\"])',lambda m:m[1]+(m[2]+'&' if m[2] else '?')+'separates=6'+m[3],s)
   p.write_text(s)
- p=stage/'editor.html';p.write_text(patch(p.read_text(),'editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1','editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1&separates=5'))
+ p=stage/'editor.html';p.write_text(patch(p.read_text(),'editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1','editor-browser_lab.mjs?mob=2e-r13-skin1-face1&footwear=1&separates=6'))

@@ -111,20 +111,35 @@ async function choosePortable(p,text){
  await chooser.setFiles({name:'world-c-portable.json',mimeType:'application/json',buffer:Buffer.from(text)});
  await p.locator('#backup-review[open]').waitFor({state:'visible'});
 }
-async function recoveryLayout(p){
+async function recoveryLayout(p,{uncertainty=false}={}){
  const info=await p.evaluate(()=>{
-  const panel=document.querySelector('#city-save-recovery'),box=panel.getBoundingClientRect();
-  const buttons=[...panel.querySelectorAll('button')].filter(e=>!e.hidden&&e.getClientRects().length).map(e=>{
+  const panel=document.querySelector('#city-save-recovery'),box=panel.getBoundingClientRect(),dialog=panel.closest('dialog');
+  const notice=panel.querySelector('#city-recovery-uncertainty'),noticeBox=notice?.getBoundingClientRect(),dialogBox=dialog?.getBoundingClientRect();
+  const buttons=[...panel.querySelectorAll('button'),...(dialog?[dialog.querySelector('#city-recovery-close')]:[])].filter(e=>e&&!e.hidden&&e.getClientRects().length).map(e=>{
    const r=e.getBoundingClientRect();return {id:e.id,w:r.width,h:r.height,label:e.textContent?.trim()||e.getAttribute('aria-label')};
   });
+  const message=n=>[n?.querySelector('strong')?.textContent,n?.querySelector('span')?.textContent];
   return {viewport:innerWidth,scroll:document.documentElement.scrollWidth,box:{x:box.x,w:box.width},buttons,
    region:panel.getAttribute('role'),label:panel.getAttribute('aria-labelledby'),
-   status:document.querySelector('#city-recovery-status')?.getAttribute('aria-live')};
+   status:document.querySelector('#city-recovery-status')?.getAttribute('aria-live'),
+   notice:notice?{role:notice.getAttribute('role'),hidden:notice.hidden,inline:notice.classList.contains('save-uncertainty-inline'),
+    message:message(notice),canonical:message(document.getElementById('save-uncertainty')),
+    unique:document.querySelectorAll('#city-recovery-uncertainty').length===1,entries:notice.querySelectorAll('[data-save-recovery]').length,
+    focused:document.activeElement===notice,described:dialog?.getAttribute('aria-describedby'),
+    exportDescribed:panel.querySelector('#city-recovery-export')?.getAttribute('aria-describedby'),
+    within:Boolean(dialogBox&&noticeBox.width>0&&noticeBox.height>0&&noticeBox.top>=dialogBox.top&&noticeBox.bottom<=dialogBox.bottom&&noticeBox.left>=dialogBox.left&&noticeBox.right<=dialogBox.right)}:null};
  });
  assert.ok(info.scroll<=info.viewport+1,'no horizontal page overflow');
  assert.ok(info.box.w<=info.viewport+1);
  assert.equal(info.region,'region');assert.ok(info.label);assert.equal(info.status,'polite');
  for(const b of info.buttons){assert.ok(b.w>=43.5&&b.h>=43.5,b.id+' has 44px touch target');assert.ok(b.label);}
+ if(uncertainty){
+  assert.equal(info.viewport,320);assert.ok(info.notice,'uncertain import shows an in-modal warning at 320px');
+  const n=info.notice;assert.equal(n.role,'alert');assert.equal(n.hidden,false);assert.equal(n.inline,true);
+  assert.deepEqual(n.message,n.canonical);assert.match(n.message.join(' '),/Запись заблокирована.*Перезагрузите/);
+  assert.equal(n.unique,true);assert.equal(n.entries,0);assert.equal(n.focused,true);assert.equal(n.within,true);
+  assert.equal(n.described,'city-recovery-uncertainty');assert.equal(n.exportDescribed,'city-recovery-uncertainty');
+ }
  return info;
 }
 async function selectRecoveryBranch(p){
@@ -336,10 +351,17 @@ async function boundedWork(){
  assert.equal(await clean.p.evaluate(()=>window.__cEndFault()),1);
  const uncertainPair=await stored(clean.p);assert.notEqual(uncertainPair.bound,beforeUncertain.bound);
  assert.equal(uncertainPair.source,null);assert.deepEqual(registry.snapshotIndependentHousehold(parse(uncertainPair).root),expected);
- const uncertainStatus=await status(clean.p);assert.ok(uncertainStatus.locked&&uncertainStatus.boundWriteUncertain);
- const uncertainLayout=await recoveryLayout(clean.p);await rawExport(clean.p);equalPair(await stored(clean.p),uncertainPair);
+ const uncertainStatus=await status(clean.p);assert.ok(uncertainStatus.locked&&uncertainStatus.boundWriteUncertain&&!uncertainStatus.adopted);assert.equal(uncertainStatus.sessionLocked,true);
+ const uncertainCounts=await counters(clean.p),initialUncertainLayout=await recoveryLayout(clean.p,{uncertainty:true});
+ await tap(clean.p,'#city-recovery-close');await clean.p.locator('.city-recovery-dialog').waitFor({state:'detached'});
+ assert.equal(await clean.p.locator('dialog:modal').count(),0,'the global warning is no longer behind a modal');
+ assert.ok(await clean.p.locator('#save-uncertainty').isVisible());assert.match(await clean.p.locator('#save-uncertainty').innerText(),/Запись заблокирована.*Перезагрузите/s);
+ await tap(clean.p,'#save-uncertainty [data-save-recovery]');
+ const uncertainLayout=await recoveryLayout(clean.p,{uncertainty:true});await rawExport(clean.p);equalPair(await stored(clean.p),uncertainPair);
+ assert.deepEqual(await counters(clean.p),uncertainCounts,'recovery close/reopen/export cannot retry an uncertain write');
+ const reopenedStatus=await status(clean.p);assert.ok(reopenedStatus.locked&&reopenedStatus.boundWriteUncertain&&!reopenedStatus.adopted);
  await clean.p.screenshot({path:'artifacts/world-02-c/recovery-uncertain-320.png'});
- recordResult({stage:'uncertain-write-recovery',viewport:320,layout:uncertainLayout});
+ recordResult({stage:'uncertain-write-recovery',viewport:320,initialLayout:initialUncertainLayout,layout:uncertainLayout,zeroWritesAfterFence:true});
  await clean.c.close();contexts.splice(contexts.indexOf(clean.c),1);
 
  // Use a same-origin helper containing the pinned pre-MOB writer function and

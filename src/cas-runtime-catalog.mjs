@@ -1,13 +1,13 @@
 /** Exact body/outfit/head combinations present in the pinned runtime release.
  * Restore preserves future recipes; new creation/admission requires these assets.
  */
-import {restoreRecipe,migrateLegacy,project} from './appearance-recipe.mjs';
+import {restoreRecipe,migrateLegacy,project,WARDROBE_SLOT_SOURCES} from './appearance-recipe.mjs';
 export const CAS_RUNTIME_OUTFITS=Object.freeze({
  male:Object.freeze(['male_casualsuit02','male_worksuit01']),
  female:Object.freeze(['female_casualsuit02','female_sportsuit01'])
 });
 // A separate-only base is never a full-outfit card or an eligible bare recipe.
-export const CAS_RUNTIME_SEPARATE_BASES=Object.freeze({male:Object.freeze(['male_elegantsuit01']),female:Object.freeze([])});
+export const CAS_RUNTIME_SEPARATE_BASES=Object.freeze(Object.fromEntries(['male','female'].map(sex=>[sex,Object.freeze(WARDROBE_SLOT_SOURCES[sex].lower.filter(id=>!CAS_RUNTIME_OUTFITS[sex].includes(id)))])));
 export const CAS_RUNTIME_HAIR=Object.freeze({male:Object.freeze(['short02','afro01']),female:Object.freeze(['ponytail01','short02'])});
 export const CAS_RUNTIME_FOOTWEAR=Object.freeze({male:Object.freeze(['sneakers']),female:Object.freeze(['mary_jane','ballet'])});
 export function qualifiedRuntimeAppearance(raw){

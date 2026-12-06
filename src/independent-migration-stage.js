@@ -984,7 +984,10 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
        bytes=encoded.bytes;
       }
      }
-     validate=value=>parseCityEnvelope(value,catalog,mapping);
+     // Ordinary writes retain the exact recovery and full selected binding.
+     // Reuse only their branded immutable intake; both validations still
+     // strictly restore the entire newly encoded/current city state.
+     validate=value=>parseCityEnvelope(value,catalog,mapping,replacement?undefined:cityRecord.intake);
     }else{
      bytes=boundBytes(source,proposal.bytes);
      if(bytes.length>LIMIT*2+1024)return fail('bound-save-too-large');

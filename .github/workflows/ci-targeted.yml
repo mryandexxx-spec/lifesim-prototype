@@ -298,12 +298,7 @@ jobs:
           sleep 2
           node tests/cas-studio-engine-cache-browser.mjs webkit
           node tests/cas-studio-production-browser.mjs webkit
-          if [[ "$GITHUB_HEAD_REF" == 'feature/cas-wardrobe-02-elegant' ]]; then
-            node tests/cas-studio-production-browser.mjs webkit --male-wardrobe
-          elif [[ "$GITHUB_HEAD_REF" == 'feature/cas-wardrobe-03-trousers' ]]; then
-            node tests/cas-studio-production-browser.mjs webkit --male-trousers=elegant
-            node tests/cas-studio-production-browser.mjs webkit --male-trousers=casual
-          fi
+          node tests/cas-studio-wardrobe-browser.mjs webkit
           if [[ "$C_PROBE" == 'true' ]]; then
             WORLD_BOUND_SHA="$GITHUB_SHA" timeout 240s node tests/world-02-c-browser.mjs
           fi
@@ -2165,7 +2160,7 @@ jobs:
           if test -f tests/cas-studio-host-browser.mjs; then
             if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
               required=true
-            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
               required=true
             elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true
@@ -2190,7 +2185,8 @@ jobs:
               src/ui-onboarding.js src/hud-panel.js src/meshy-visual-policy.js \
               src/world-material-render.js src/world-color-render.js src/world-contact-render.js src/day-night-render.js \
               index.html styles.css sw.js package.json package-lock.json \
-              'scripts/stage-cas-*.py' scripts/cas-wardrobe-derive.py scripts/patch-playcanvas-skin.mjs \
+              'scripts/stage-cas-*.py' scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/patch-playcanvas-skin.mjs \
+              src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs \
               scripts/stage-hunter-art.py scripts/cas-pages-layout.py \
               scripts/cas-studio-pages-candidate.py scripts/ci-cd-r1-c-rehearsal.py \
               .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
@@ -2312,6 +2308,9 @@ jobs:
       npm_config_fetch_timeout: '30000'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - name: Trust only this runner's checked-out repository
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -2320,6 +2319,28 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Download same-run original C corpus
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.targeted.outputs.c_corpus_name }}
+          path: .world02-c-corpus
+      - name: Verify original C corpus before real mobile smoke
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
       - name: Install Chromium and start real PlayCanvas server
         run: |
           timeout 120s npm ci

@@ -240,10 +240,12 @@ test('C-F05 actual pinned pre-MOB writer races cutover and later changes V1: ret
 });
 
 test('C-F06 city ownership cannot be stripped or disguised; only genuine native untagged intake remains absent in the inverse',async t=>{
- const c=await activated(t,'BPAID'),valid=c.st.pair().bound;
+ const c=await activated(t,'BPAID'),valid=c.st.pair().bound,paidIntake=readCity(c).intake;
  for(const field of ['address','nativeTag']){
   const e=JSON.parse(valid);delete e.state.households[top.mapping.householdId].homeMarket.orders[0][field];
-  refused(city.parseCityEnvelope(mutationSeal('strip-'+field,e),top.catalog,top.mapping));
+  const bytes=mutationSeal('strip-'+field,e);
+  refused(city.parseCityEnvelope(bytes,top.catalog,top.mapping));
+  refused(city.parseCityEnvelope(bytes,top.catalog,top.mapping,paidIntake));
  }
  const e=JSON.parse(valid);e.kind='mob-independent-bound-save';
  const st=memory({source:c.st.pair().source,bound:mutationSeal('spoof-native-discriminator',e)});
@@ -255,7 +257,42 @@ test('C-F06 city ownership cannot be stripped or disguised; only genuine native 
  for(const row of [...h.kitchen.deliveries,...h.kitchen.pantryDeliveries])assert.equal(row.nativeTag,'legacy-intake');
  for(const row of [...decoded.root.kitchen.deliveries,...decoded.root.kitchen.pantryDeliveries])assert.equal(Object.hasOwn(row,'ownedEffect'),false);
  const forged=JSON.parse(old.st.pair().bound);forged.state.households[top.mapping.householdId].kitchen.deliveries[0].payload.dueAt+=1;
- refused(city.parseCityEnvelope(mutationSeal('forged-legacy-intake-payload',forged),top.catalog,top.mapping));
+ const forgedBytes=mutationSeal('forged-legacy-intake-payload',forged);
+ refused(city.parseCityEnvelope(forgedBytes,top.catalog,top.mapping));
+ refused(city.parseCityEnvelope(forgedBytes,top.catalog,top.mapping,decoded.intake));
+
+ // Reusing recovery proof never supplies authority for a different state,
+ // catalog, owner or semantically equal recovery with different raw bytes.
+ const bytes=old.st.pair().bound,before=old.st.pair();
+ const cached=ok(city.parseCityEnvelope(bytes,top.catalog,top.mapping,decoded.intake));
+ assert.equal(cached.intake,decoded.intake);equalNative(cached.root,old.f.expected);
+ for(const unbranded of [{...decoded.intake},null])
+  assert.equal(refused(city.parseCityEnvelope(bytes,top.catalog,top.mapping,unbranded)).reason,'city-unbranded-intake');
+ const changedCatalog=copy(ok(catalog.catalogSnapshot(top.catalog)).value);
+ changedCatalog.districts[0].transform.x+=1;
+ const foreignCatalog=ok(catalog.createCityCatalog(changedCatalog)).catalog;
+ for(const foreignBinding of [
+  ok(city.createCityBinding(top.catalog,{...top.mapping,householdId:'foreign-household'})).binding,
+  ok(city.createCityBinding(foreignCatalog,top.mapping)).binding
+ ]){
+  const foreignIntake=ok(city.createCityLegacyIntake(decoded.envelope.recovery,foreignBinding)).intake;
+  assert.equal(refused(city.parseCityEnvelope(bytes,top.catalog,top.mapping,foreignIntake)).reason,'city-unbranded-intake');
+ }
+ assert.equal(decoded.envelope.recovery.kind,'native-v1');
+ const selectedRecovery={...decoded.envelope.recovery};
+ const fixedIntake=ok(city.createCityLegacyIntake(selectedRecovery,decoded.binding)).intake;
+ selectedRecovery.bytes+='\n';
+ const changedEnvelope=JSON.parse(bytes);changedEnvelope.recovery=selectedRecovery;
+ const changedBytes=mutationSeal('same-native-value-different-recovery-bytes',changedEnvelope);
+ equalNative(ok(city.parseCityEnvelope(changedBytes,top.catalog,top.mapping)).root,old.f.expected);
+ assert.equal(refused(city.parseCityEnvelope(changedBytes,top.catalog,top.mapping,fixedIntake)).reason,'city-intake-recovery-mismatch');
+ equalNative(ok(city.parseCityEnvelope(bytes,top.catalog,top.mapping,fixedIntake)).root,old.f.expected,
+  'mutating caller recovery cannot change the captured proof');
+ let recoveryReads=0;
+ const unstableRecovery={kind:'native-v1',get bytes(){return ++recoveryReads===1?'{':decoded.envelope.recovery.bytes;}};
+ refused(city.createCityLegacyIntake(unstableRecovery,decoded.binding));
+ assert.equal(recoveryReads,1,'capture precedes validation; later valid bytes cannot replace captured malformed bytes');
+ noWrite(old.st,before);
 });
 
 test('C-F07 interruption boundaries reopen one durable authority without duplicate migration, command or tick',async t=>{
@@ -447,14 +484,22 @@ test('C-F11 native to city to portable clean-profile import/reload preserves bus
 });
 
 test('C-F12 mature/dormant identities, native limits, unknown owners, encoded occupancy and frozen baseline CPU ceilings',{timeout:120000},async t=>{
+ console.log(JSON.stringify({kind:'world-02-c-process-class',manifestSha256:corpus.seal,
+  actual:{platform:process.platform,arch:process.arch,node:process.version},frozen:corpus.manifest.processClass,
+  timingPolicy:'unchanged frozen wall-time ceilings; process CPU is diagnostic only'}));
  for(const id of ['V1_4','BPAID','BMATURE','B500']){
   const limit=corpus.manifest.timings[id];assert.equal(limit.nativeStrictRoundtripMs.length,5);
   const migrations=[],writes=[];
   for(let n=0;n<5;n++){
    const c=await context(t,id),measured={setItemMs:0,readbackGetMs:0},originalGet=c.st.getItem.bind(c.st),originalSet=c.st.setItem.bind(c.st);
-   let afterSet=false;
+   let afterSet=false,ordinary=null;
    c.st.getItem=k=>{const at=performance.now();try{return originalGet(k);}finally{if(afterSet)measured.readbackGetMs+=performance.now()-at;}};
-   c.st.setItem=(k,v)=>{const at=performance.now();afterSet=true;try{return originalSet(k,v);}finally{measured.setItemMs+=performance.now()-at;}};
+   c.st.setItem=(k,v)=>{
+    const at=performance.now();afterSet=true;if(ordinary)ordinary.setStart=at;
+    try{return originalSet(k,v);}finally{
+     const end=performance.now();measured.setItemMs+=end-at;if(ordinary)ordinary.setEnd=end;
+    }
+   };
    const started=performance.now(),capture=c.capture(),capturedAt=performance.now();
    const proposal=ok(transport.prepareCityMigration(capture)).proposal,preparedAt=performance.now();
    ok(commit(c,proposal));const committedAt=performance.now(),migration=committedAt-started;
@@ -463,7 +508,19 @@ test('C-F12 mature/dormant identities, native limits, unknown owners, encoded oc
    migrations.push(migration);assert.ok(migration<=limit.migrationLimitMs,id+' migration '+migration+' ms exceeded frozen '+limit.migrationLimitMs+' ms ceiling');
    const s=session(c);equalNative(s.root,c.f.expected);
    assert.ok(activity.setIndependentHouseholdControls(s.root,{paused:!s.root.paused}));
-   const at=performance.now();ok(s.write());const write=performance.now()-at;writes.push(write);
+   ordinary={setStart:null,setEnd:null};
+   const storageAt={...measured},cpuAt=process.cpuUsage();
+   const at=performance.now();ok(s.write());const ended=performance.now(),write=ended-at;
+   const cpu=process.cpuUsage(cpuAt);writes.push(write);
+   console.log(JSON.stringify({kind:'world-02-c-ordinary-write-observation',fixture:id,iteration:n+1,
+    wallMs:write,frozenLimitMs:limit.ordinaryWriteLimitMs,
+    processCpuMs:{user:cpu.user/1000,system:cpu.system/1000,total:(cpu.user+cpu.system)/1000},
+    phases:{beforeSetMs:ordinary.setStart===null?null:ordinary.setStart-at,
+     syntheticSetItemMs:measured.setItemMs-storageAt.setItemMs,
+     afterSetMs:ordinary.setEnd===null?null:ended-ordinary.setEnd,
+     syntheticGetMs:measured.readbackGetMs-storageAt.readbackGetMs},
+    scope:'Map storage; before/after set include validation and adoption. Whole-process CPU can include GC/background work; it neither replaces the wall-time gate nor proves scheduler delay.'}));
+   ordinary=null;
    assert.ok(write<=limit.ordinaryWriteLimitMs,id+' ordinary write '+write+' ms exceeded frozen '+limit.ordinaryWriteLimitMs+' ms ceiling');
    const pair=c.st.pair(),strictStart=performance.now(),r=readCity(c);stages.strictRestoreMs=performance.now()-strictStart;
    const encodeStart=performance.now();

@@ -169,12 +169,33 @@ try{
      try{
       await second.goto('http://127.0.0.1:8765/?mob=qa&furniture=qa&cas-studio=qa',{waitUntil:'domcontentloaded'});
       await second.locator('#startup-retry').waitFor({state:'visible',timeout:60000});
-      const reason=await second.locator('.startup-error-details').textContent();
-      assert.match(reason,/save-lease-busy/);
+      const reason=await second.locator('#city-save-recovery .city-recovery-code').textContent();
+      assert.equal(reason?.trim(),'Код: save-lease-busy');
       assert.equal(await second.locator('#cas-studio-native').count(),0);
       assert.deepEqual(secondErrors,[]);
       assert.deepEqual(await saveBytes(),saved);
       row.twoTabs={denied:true,reason};
+     }catch(error){
+      // Capture the denied document before finally closes it. The outer
+      // failure image belongs to the first tab and cannot prove this reason.
+      const evidence={error:String(error.stack||error),errors:[...secondErrors]};
+      row.twoTabsFailure=evidence;
+      try{
+       evidence.observed=await second.evaluate(key=>({
+        url:location.href,
+        reason:document.querySelector('#city-save-recovery .city-recovery-code')?.textContent??null,
+        recovery:document.getElementById('city-save-recovery')?.outerHTML??null,
+        loading:document.getElementById('loading')?.outerHTML??null,
+        studioCount:document.querySelectorAll('#cas-studio-native').length,
+        saved:Object.fromEntries(Object.keys(localStorage).filter(k=>k===key||k.startsWith(key+'.')).sort().map(k=>[k,localStorage.getItem(k)]))
+       }),seed.key);
+      }catch(captureError){evidence.captureError=String(captureError)}
+      try{writeFileSync(dir+'/'+engine+'-'+sex+'-second-tab-failure.html',await second.content())}
+      catch(captureError){evidence.domError=String(captureError)}
+      try{await second.screenshot({path:dir+'/'+engine+'-'+sex+'-second-tab-failure.png',timeout:5000})}
+      catch(captureError){evidence.screenshotError=String(captureError)}
+      writeFileSync(dir+'/'+engine+'-'+sex+'-second-tab-failure.json',JSON.stringify(evidence,null,2));
+      throw error;
      }finally{await second.close();await page.bringToFront()}
      assert.equal((await state()).active,true);
      assert.deepEqual((await state()).world,before.world);

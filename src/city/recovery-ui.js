@@ -14,7 +14,7 @@ function describe(summary){
  return parts.length?parts.join(' · '):'Данные проверены перед заменой.';
 }
 export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,mapping,allowRestore=true,
- getLease,requestLease,beforeRestore,onRestored,getWitness,onOpen,onClose}){
+ getLease,requestLease,beforeRestore,onRestored,getWitness,getUncertaintyNotice,onOpen,onClose}){
  const win=document.defaultView;
  let panel=null,dialog=null,status=null,receipt=null,preview=null,localWitness=null,latestCapture=null;
  let controls=null,opened=false,busy=false;
@@ -168,6 +168,15 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   const actions=element('div');actions.className='city-recovery-actions';
   const exportButton=button('city-recovery-export','Скачать данные для восстановления',download);
+  // A global alert is behind a native modal. Reuse its canonical message
+  // inside recovery, including when the fence opened us before it was shown.
+  const notice=getUncertaintyNotice?.()?.cloneNode(true)??null;
+  if(notice){
+   notice.id='city-recovery-uncertainty';notice.hidden=false;notice.tabIndex=-1;
+   notice.classList.add('save-uncertainty-inline');notice.setAttribute('role','alert');
+   for(const entry of notice.querySelectorAll('[data-save-recovery]'))entry.remove();
+   panel.setAttribute('aria-describedby',notice.id);exportButton.setAttribute('aria-describedby',notice.id);
+  }
   const input=element('input','city-recovery-file');input.type='file';input.accept='.json,application/json';input.hidden=true;
   input.setAttribute('aria-label','Выбрать резервную копию игры');input.addEventListener('change',chooseFile);
   const importButton=button('city-recovery-import','Выбрать резервную копию…',()=>{input.value='';input.click();});
@@ -195,8 +204,8 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   const cancel=button('city-recovery-cancel','Отменить выбор',()=>{clearPreview();say('Замена отменена. Данные на устройстве не менялись.');});
   const confirmActions=element('div');confirmActions.className='city-recovery-actions';confirmActions.append(cancel,applyButton);
   previewBox.append(fileLabel,currentLabel,current,incomingLabel,incoming,warning,ackLabel,confirmActions);
-  panel.append(title,intro,status,actions,branches,previewBox);
-  controls={export:exportButton,import:importButton,input,retry,branches,branch,branchApply,branchDownload,preview:previewBox,filename,current,incoming,ack,apply:applyButton,cancel};
+  panel.append(title);if(notice)panel.append(notice);panel.append(intro,status,actions,branches,previewBox);
+  controls={notice,export:exportButton,import:importButton,input,retry,branches,branch,branchApply,branchDownload,preview:previewBox,filename,current,incoming,ack,apply:applyButton,cancel};
   // The reason is a bounded diagnostic code, never raw save contents.
   if(reason){const detail=element('small',null,'Код: '+String(reason).slice(0,120));detail.className='city-recovery-code';panel.append(detail);}
   refreshControls();return panel;
@@ -210,11 +219,12 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   opened=true;onOpen?.();
   dialog=element('dialog');dialog.className='city-recovery-dialog';
   dialog.setAttribute('aria-label','Восстановление сохранения');dialog.append(build(options));
+  if(controls.notice)dialog.setAttribute('aria-describedby',controls.notice.id);
   const close=button('city-recovery-close','Закрыть',()=>dialog.close());
   close.className='city-recovery-close';dialog.append(close);
   dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
   dialog.addEventListener('close',()=>{clearPreview();receipt=null;latestCapture=null;opened=false;onClose?.();dialog.remove();dialog=null;panel=null;controls=null;status=null;});
-  document.body.append(dialog);dialog.showModal();controls.export.focus({preventScroll:true});
+  document.body.append(dialog);dialog.showModal();(controls.notice??controls.export).focus({preventScroll:true});
  }
  return Object.freeze({mount,open,download,get isOpen(){return opened;}});
 }

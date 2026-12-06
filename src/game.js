@@ -339,6 +339,7 @@ const saveRecoveryUI=createSaveRecoveryUI({
  catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
  getLease:()=>citySaveLease,requestLease:requestRecoveryLease,
  getWitness:()=>cityRecoveryWitness??independentStorageSession?.recoveryWitness,
+ getUncertaintyNotice:()=>v1WriteUncertain||boundWriteUncertain?$('save-uncertainty'):null,
  onOpen:()=>{portablePreviewPaused=true;},
  onClose:()=>{portablePreviewPaused=false;},
  beforeRestore:()=>{beforeCityRecoveryRestore();},
@@ -12670,6 +12671,13 @@ function boot() {
       }
       // Only a genuinely unchanged refusal keeps this same native writer.
     }
+    // Render the selected native root synchronously. The first throttled UI
+    // frame may arrive after readiness has already dismissed loading.
+    const initialDate=calendarAt(game.calendar,game.minutes);
+    $('day-label').textContent=formatCalendarDay(initialDate);
+    $('calendar-anchor-toggle').title=formatCalendarDay(initialDate,{includeYear:true})+' · День '+initialDate.gameDay+' · открыть календарь и события';
+    $('time-label').textContent=readableTime(game.minutes).time;
+    renderPauseButton();timeUI.renderSpeed(game.speed);updateAutoButton();
     bootReadyToSave=true;
     if(mobR4QA){
       if(!casReady||!independentStorageSession.verify()||!save(true)){

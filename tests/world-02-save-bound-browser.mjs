@@ -61,6 +61,37 @@ async function arm(p,selector,fault){
 }
 const finish=p=>p.evaluate(()=>window.__boundEnd());
 async function warning(p){const l=p.locator('#save-uncertainty');assert.ok(await l.isVisible());assert.match(await l.innerText(),/Запись заблокирована.*Перезагрузите/s);assert.equal(await p.locator('dialog:modal').count(),0,'global warning is not behind a native dialog');}
+async function recoveryWarning(p){
+ const l=p.locator('.city-recovery-dialog:modal #city-recovery-uncertainty');
+ assert.equal(await l.count(),1);assert.ok(await l.isVisible());assert.match(await l.innerText(),/Запись заблокирована.*Перезагрузите/s);
+ assert.equal(await p.locator('#save-uncertainty').count(),1,'canonical alert keeps its unique ID');
+ assert.equal(await l.locator('[data-save-recovery]').count(),0,'recovery does not contain its own entry control');
+ const canonical=await p.locator('#save-uncertainty').evaluate(n=>[n.querySelector('strong')?.textContent,n.querySelector('span')?.textContent]);
+ assert.deepEqual(await l.evaluate(n=>[n.querySelector('strong')?.textContent,n.querySelector('span')?.textContent]),canonical);
+ const view=await l.evaluate(n=>{
+  const d=n.closest('dialog'),a=n.getBoundingClientRect(),b=d.getBoundingClientRect(),close=d.querySelector('#city-recovery-close').getBoundingClientRect();
+  return {role:n.getAttribute('role'),inline:n.classList.contains('save-uncertainty-inline'),focused:document.activeElement===n,
+   described:d.getAttribute('aria-describedby'),exportDescribed:d.querySelector('#city-recovery-export').getAttribute('aria-describedby'),
+   within:a.width>0&&a.height>0&&a.top>=b.top&&a.bottom<=b.bottom&&a.left>=b.left&&a.right<=b.right,
+   overflow:document.documentElement.scrollWidth>innerWidth+1,close:{w:close.width,h:close.height}};
+ });
+ assert.equal(view.role,'alert');assert.equal(view.inline,true);assert.equal(view.focused,true,'uncertainty receives accessible focus in the top-layer modal');
+ assert.equal(view.described,'city-recovery-uncertainty');assert.equal(view.exportDescribed,'city-recovery-uncertainty');
+ assert.equal(view.within,true,'inline warning is visible inside recovery');assert.equal(view.overflow,false);
+ assert.ok(view.close.w>=43.5&&view.close.h>=43.5,'recovery close has a 44px touch target');
+}
+async function closeRecoveryWarning(p){
+ await recoveryWarning(p);const before=await bytes(p);
+ await p.evaluate(({key,bound})=>{
+  const set=Storage.prototype.setItem;let writes=0;
+  Storage.prototype.setItem=function(k,v){if(this===localStorage&&(k===key||k===bound))writes++;return set.call(this,k,v);};
+  window.__boundRecoveryEnd=()=>{Storage.prototype.setItem=set;delete window.__boundRecoveryEnd;return writes;};
+ },{key,bound});
+ await tap(p,'#city-recovery-close');await p.locator('.city-recovery-dialog').waitFor({state:'detached'});
+ assert.equal(await p.evaluate(()=>window.__boundRecoveryEnd()),0,'closing recovery cannot write or retry');
+ assert.deepEqual(await bytes(p),before);const s=await status(p);
+ assert.ok(s.boundWriteUncertain&&s.locked&&!s.adopted,'closing recovery retains the writer and reader fence');
+}
 async function inlineWarning(p){
  const l=p.locator('#cas-create-dialog:modal .save-uncertainty-inline');assert.equal(await l.count(),1);assert.ok(await l.isVisible());assert.match(await l.innerText(),/Запись заблокирована.*Перезагрузите/s);
  assert.ok(await l.evaluate(n=>{const a=n.getBoundingClientRect(),d=n.closest('dialog').getBoundingClientRect();return a.width>0&&a.height>0&&a.top>=d.top&&a.bottom<=d.bottom&&a.left>=d.left&&a.right<=d.right;}),'inline alert lies within top-layer dialog');
@@ -70,6 +101,7 @@ async function fenced(p){
  assert.deepEqual(await p.evaluate(()=>__LifeSimWorldReadQA.read()),{ok:false,reason:'read-session-not-adopted'});await warning(p);
  const before=await bytes(p);
  await p.evaluate(({key,bound})=>{const set=Storage.prototype.setItem;let writes=0;Storage.prototype.setItem=function(k,v){if(k===key||k===bound)writes++;return set.call(this,k,v);};window.__stopBound=()=>{Storage.prototype.setItem=set;return writes;};},{key,bound});
+ await tap(p,'#save-uncertainty [data-save-recovery]');await closeRecoveryWarning(p);await warning(p);
  await tap(p,'#pick-'+(s.selected==='alex'?'mira':'alex'));await warning(p);await p.waitForTimeout(2800);await warning(p);
  await menu(p);await tap(p,'#save-btn');await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
  await menu(p);await tap(p,'#reset-btn');await menu(p);await p.locator('#backup-file').setInputFiles({name:'second.json',mimeType:'application/json',buffer:Buffer.from(raw)});
@@ -93,11 +125,11 @@ try{
    }
    if(scenario==='cas-entry'){
     await menu(p);await arm(p,'#menu-cas-create-btn','after-throw');await tap(p,'#menu-cas-create-btn');report=await finish(p);
-    assert.equal(await p.locator('#cas-create-dialog[open]').count(),0);await warning(p);
+    assert.equal(await p.locator('#cas-create-dialog[open]').count(),0);await closeRecoveryWarning(p);await warning(p);
    }else if(scenario==='cas-open'){
     await menu(p);await tap(p,'#menu-cas-create-btn');await p.locator('#cas-create-dialog[open]').waitFor();
     await tap(p,'#cas-profile-mira');await arm(p,'#cas-evict-mira','after-throw');await tap(p,'#cas-evict-mira');report=await finish(p);
-    assert.equal((await status(p)).locked,true);await inlineWarning(p);
+    assert.equal((await status(p)).locked,true);await closeRecoveryWarning(p);await inlineWarning(p);
     await p.waitForTimeout(2800);await inlineWarning(p);
     await tap(p,'#cas-create-dialog button[aria-label="Закрыть редактор"]');await p.locator('#cas-create-dialog[open]').waitFor({state:'hidden'});await warning(p);
    }else if(scenario==='backup-open'){
@@ -113,7 +145,7 @@ try{
     assert.equal(await p.locator('#backup-review[open]').count(),1);assert.equal((await status(p)).locked,false);
     await tap(p,'#backup-cancel');assert.equal(await p.locator('#backup-review[open]').count(),0);
     await arm(p,null,'after-throw');await p.evaluate(()=>window.dispatchEvent(new Event('pagehide')));report=await finish(p);
-    await warning(p);
+    await closeRecoveryWarning(p);await warning(p);
     console.log('WORLD_BOUND_PREVIEW_SUSPENDED',JSON.stringify({writes:suspended.writes,cancelled:true,nativePauseUnchanged:true}));
    }else if(scenario==='backup'){
     const shifted=JSON.parse(raw);shifted.minutes+=60;const next=loadHousehold(shifted);await menu(p);await p.locator('#backup-file').setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(next))});await p.locator('#backup-review[open]').waitFor();await arm(p,'#backup-apply','after-throw');await tap(p,'#backup-apply');report=await finish(p);
@@ -122,7 +154,9 @@ try{
    }else{
     await arm(p,'#pick-mira',scenario);await tap(p,'#pick-mira');report=await finish(p);
    }
-   assert.equal(report.writes,1);const saved=await fenced(p);
+   assert.equal(report.writes,1);
+   if(!['cas-entry','cas-open','backup-open'].includes(scenario))await closeRecoveryWarning(p);
+   const saved=await fenced(p);
    assert.equal(saved[0],before[0],'preserved original source');
    if(scenario==='noop')assert.equal(saved[1],before[1]);else assert.notEqual(saved[1],before[1]);
    const expected=readStoredPair(...saved);assert.equal(expected.format,'city');
