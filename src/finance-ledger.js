@@ -4,6 +4,7 @@
  */
 import {SHOP_MAX_CREDITS,SHOP_SCHEMA} from './furniture-shop.js';
 import {isIndependentSoloHousehold,activeResidentActor,INDEPENDENT_SOLO_KIND,DETACHED_HOUSEHOLD_KIND} from './resident-registry.js';
+import {hasOwnedRows,readOwnedEffect} from './city/effect-address.js';
 
 export const FINANCE_SCHEMA=1;
 export const FINANCE_HISTORY_LIMIT=120;
@@ -30,18 +31,29 @@ function validEntry(e){
 }
 /** An old save is a known beginning-of-history boundary, not a zero balance. */
 export function restoreFinancialHistory(raw){
+  const owned=hasOwnedRows(raw?.entries);
+  const validNextId=Number.isSafeInteger(raw?.nextId)&&
+    raw.nextId>=1&&raw.nextId<=MAX_SEQUENCE;
+  if(owned&&(!raw||typeof raw!=='object'||Array.isArray(raw)||
+     raw.schema!==FINANCE_SCHEMA||!Array.isArray(raw.entries)||
+     raw.entries.length>FINANCE_HISTORY_LIMIT||!validNextId))
+    throw new Error('invalid-owned-effect');
   if(raw?.schema!==FINANCE_SCHEMA)return newFinancialHistory();
   const seen=new Set(),entries=[];
   const input=Array.isArray(raw.entries)?raw.entries.slice(-FINANCE_HISTORY_LIMIT):[];
   for(const entry of input){
-    if(!validEntry(entry)||seen.has(entry.id))continue;
+    const ownedEffect=readOwnedEffect(entry,'finance');
+    if(!validEntry(entry)||seen.has(entry.id)){
+      if(owned)throw new Error('invalid-owned-effect');
+      continue;
+    }
     seen.add(entry.id);
     entries.push({id:entry.id,kind:entry.kind,delta:entry.delta,
       atGameMinute:entry.atGameMinute,sourceId:entry.sourceId,
-      actorId:entry.actorId,balanceAfter:entry.balanceAfter});
+      actorId:entry.actorId,balanceAfter:entry.balanceAfter,
+      ...(ownedEffect?{ownedEffect}:{})});
   }
-  const nextId=Number.isSafeInteger(raw.nextId)&&
-    raw.nextId>=1&&raw.nextId<=MAX_SEQUENCE?raw.nextId:1;
+  const nextId=validNextId?raw.nextId:1;
   return {schema:FINANCE_SCHEMA,nextId,entries};
 }
 /** Pure pre-commit projection: both shop and journal are applied in the same

@@ -5,6 +5,7 @@ import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalo
 import {findPath} from './navigation.js';
 import {readyMeal} from './ready-meal-catalog.js';
 import {GRILL_RECIPES,grillRecipe} from './grill-catalog.js';
+import {hasOwnedRows,readOwnedEffect} from './city/effect-address.js';
 
 export const KITCHEN_SCHEMA=1;
 export const KITCHEN_PREPARED_LIMIT=12;
@@ -77,6 +78,17 @@ export function newKitchen(){
 }
 export function restoreKitchen(raw){
   const state=newKitchen();
+  const ownedReady=hasOwnedRows(raw?.deliveries);
+  const ownedPantry=hasOwnedRows(raw?.pantryDeliveries);
+  if((ownedReady||ownedPantry)&&
+     (!raw||typeof raw!=='object'||Array.isArray(raw)||raw.schema!==KITCHEN_SCHEMA))
+    throw new Error('invalid-owned-effect');
+  if(ownedReady&&(!Array.isArray(raw.deliveries)||
+     raw.deliveries.length>KITCHEN_PREPARED_LIMIT))
+    throw new Error('invalid-owned-effect');
+  if(ownedPantry&&(!Array.isArray(raw.pantryDeliveries)||
+     raw.pantryDeliveries.length>KITCHEN_PANTRY_DELIVERY_LIMIT))
+    throw new Error('invalid-owned-effect');
   if(!raw||raw.schema!==KITCHEN_SCHEMA||typeof raw!=='object')return state;
   if(raw.pantry&&['vegetables','grains','dairy'].every(id=>
     finiteInt(raw.pantry[id])&&raw.pantry[id]<=30))
@@ -102,16 +114,22 @@ export function restoreKitchen(raw){
   // unknown entries, duplicate order IDs, or stock beyond physical capacity.
   if(Array.isArray(raw.deliveries)&&raw.deliveries.length<=KITCHEN_PREPARED_LIMIT){
     const seen=new Set();
-    let reserved=state.prepared.reduce((n,x)=>n+x.portions,0);
+    // Paid destinations may fill while delivery waits; validate the pending queue separately.
+    let reserved=ownedReady?0:state.prepared.reduce((n,x)=>n+x.portions,0);
     for(const order of raw.deliveries){
+      const ownedEffect=readOwnedEffect(order,'delivery.ready');
       if(!readyMeal(order?.recipeId)||typeof order.id!=='string'||
          !/^ready-order-[1-9][0-9]*$/.test(order.id)||seen.has(order.id)||
          !finiteInt(order.dueAt)||order.dueAt>2_000_000_000||
          !finiteInt(order.orderedAt)||order.orderedAt>order.dueAt||
-         reserved>=KITCHEN_PREPARED_LIMIT)continue;
+         reserved>=KITCHEN_PREPARED_LIMIT){
+        if(ownedReady)throw new Error('invalid-owned-effect');
+        continue;
+      }
       seen.add(order.id);
       state.deliveries.push({id:order.id,recipeId:order.recipeId,
-        orderedAt:order.orderedAt,dueAt:order.dueAt});
+        orderedAt:order.orderedAt,dueAt:order.dueAt,
+        ...(ownedEffect?{ownedEffect}:{})});
       reserved++;
     }
   }
@@ -120,8 +138,9 @@ export function restoreKitchen(raw){
   if(Array.isArray(raw.pantryDeliveries)&&
       raw.pantryDeliveries.length<=KITCHEN_PANTRY_DELIVERY_LIMIT){
     const seen=new Set(),reserved=Object.fromEntries(
-      Object.keys(PANTRY_START).filter(k=>k!=='herbs').map(k=>[k,state.pantry[k]]));
+      Object.keys(PANTRY_START).filter(k=>k!=='herbs').map(k=>[k,ownedPantry?0:state.pantry[k]]));
     for(const row of raw.pantryDeliveries){
+      const ownedEffect=readOwnedEffect(row,'delivery.pantry');
       const ingredientId=row?.ingredientId;
       const units=['meat','chicken'].includes(ingredientId)?3:5;
       if(!Object.hasOwn(reserved,ingredientId)||
@@ -129,10 +148,14 @@ export function restoreKitchen(raw){
         typeof row.id!=='string'||!/^pantry-order-[1-9][0-9]*$/.test(row.id)||
         seen.has(row.id)||!finiteInt(row.orderedAt)||!finiteInt(row.dueAt)||
         row.dueAt<row.orderedAt||row.dueAt>2_000_000_000||
-        reserved[ingredientId]+units>30)continue;
+        reserved[ingredientId]+units>30){
+        if(ownedPantry)throw new Error('invalid-owned-effect');
+        continue;
+      }
       reserved[ingredientId]+=units;seen.add(row.id);
       state.pantryDeliveries.push({id:row.id,ingredientId,units,
-        orderedAt:row.orderedAt,dueAt:row.dueAt});
+        orderedAt:row.orderedAt,dueAt:row.dueAt,
+        ...(ownedEffect?{ownedEffect}:{})});
     }
   }
   if(finiteInt(raw.dirtyDishes))state.dirtyDishes=Math.min(32,raw.dirtyDishes);

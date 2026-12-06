@@ -78,7 +78,12 @@ test('FRIDGE-UX-R2: existing fridge actions, purchases, save rollback and FIFOs 
   assert.match(game,/fridge-cook-button/);
   assert.match(game,/fridge-ready-buy-button/);
   assert.match(game,/fridge-buy-button/);
-  assert.match(game,/proposeKitchenRestock\(/);
+  // The actual fridge handler delegates the confirmed quote to the existing owner checkout.
+  const restock=game.slice(game.indexOf("$('fridge-buy-button').addEventListener('click'"),game.indexOf('// Ready meals use the same fridge inventory'));
+  assert.match(restock,/const quote=quoteKitchenRestock\(game,itemId\);/);
+  assert.match(restock,/if\(!window\.confirm\([\s\S]*?\)\)return;\s*const transaction=executeLocalEconomy\(activeHudResident\(\),\{type:'restock',itemId\}\);/);
+  const economy=read('src/city/economy-owner.js');
+  assert.match(economy,/case 'restock':tx=proposeKitchenRestock\(root,itemId,s\.actorId\);break;/);
   assert.match(game,/buyReadyMeal\(/);
   assert.match(game,/scheduleCommand\(/);
   assert.match(css,/\.fridge-r2-tabs/);

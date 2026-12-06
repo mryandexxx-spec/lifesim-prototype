@@ -1,3 +1,4 @@
+import {prepareHouseholdEffectStep} from './household-clock.js';
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
@@ -1641,7 +1642,8 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
+export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
+ prepareHouseholdEffectStep(root,ownerToken);
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
  if(root.paused||dialogueNeedsDecision(root)||!Number.isFinite(minutes)||minutes<=0)return false;
@@ -1677,7 +1679,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
  }
  beginHouseholdStockTime(root);
  root.minutes+=minutes;
- settleHouseholdStockTime(root);
+ settleHouseholdStockTime(root,ownerToken);
  settleHouseholdGardenTime(root);
  tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null,null,meals);
  if(social){dispatchAddressedSocial(root);tickAddressedSocial(root,minutes);}

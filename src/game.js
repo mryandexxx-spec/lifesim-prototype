@@ -126,6 +126,7 @@ import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,quoteCookingRecipe} from './k
 import {READY_MEAL_IDS,readyMeal} from './ready-meal-catalog.js';
 import {quoteReadyMeal} from './ready-food.js';
 import {captureEconomyIntent,commitV1EconomyIntent} from './city/economy-owner.js';
+import {captureNativeEffectOwner} from './city/native-effect-owner.js';
 import {dirtyDishVisualPlan,DISH_VISUAL_CAP} from './dirty-dishes-visual.js';
 import {easelPaintingPose,studioArtworkPose} from './painting-visual.js';
 import {PAINT_WALL_SLOTS,availablePaintingWallSlots,artworkDisplayPose,
@@ -723,7 +724,9 @@ function executeLocalEconomy(actorId,command){
  if(economyWriting||careerApplicationWriting||queueEditWriting||!canWriteGameSave()||
     !legacyOwnerTopology.ok||activeHudResident()!==actorId||dialogueNeedsDecision(game)||
     buildMode||furnishMode||outdoorMode)return {ok:false,reason:'economy-unavailable'};
- const mapping=legacyOwnerTopology.mapping,token=captureEconomyIntent(game,actorId,mapping,command);
+ const mapping=legacyOwnerTopology.mapping;
+ const ownerToken=captureNativeEffectOwner(game,legacyOwnerTopology);
+ const token=captureEconomyIntent(game,actorId,mapping,command,ownerToken);
  if(!token)return {ok:false,reason:'economy-unavailable'};
  economyWriting=true;
  try{
@@ -10723,7 +10726,7 @@ function boot() {
         const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography,priorStories=game.lifeStories,priorChains=game.lifeChains;
         automaticMealReceipts.length=0;
         if(perf)perf.quanta++;
-        const careerEvents=advanceHouseholdRuntime(game,.30,automaticMealReceipts)||[];
+        const careerEvents=advanceHouseholdRuntime(game,.30,automaticMealReceipts,captureNativeEffectOwner(game,legacyOwnerTopology))||[];
         for(const id of automaticMealReceipts){
           // Successful storage is already a completed step, not a new idle
           // episode. Skip only the repeated real-time wait, not Utility or FIFO.
