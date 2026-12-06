@@ -149,16 +149,23 @@ async def direct_prep(page,rows,case,fixture,out,label,*,reload=False,old_fixtur
  target=await focus_ready(page,fixture,210-case['yaw'],native_tap=True)
  (out/(label+'-target.json')).write_text(json.dumps(target,indent=2));assert target['ok'],('no ready native target tap',target)
  tap=target['after']['nativeHit']
- await page.touchscreen.tap(tap['x'],tap['y']);await page.locator('#action-sheet').wait_for(state='visible');await page.locator('#action-button').tap()
+ await page.touchscreen.tap(tap['x'],tap['y']);await page.locator('#action-sheet').wait_for(state='visible')
+ admission=await read();admission_sequence=admission['sequence']
+ target['admissionEpoch']={'sequence':admission_sequence,'priorAction':admission['action'],
+  'priorTrialPhase':(admission['trial'] or {}).get('phase'),'priorTrialElapsed':(admission['trial'] or {}).get('elapsed')}
+ (out/(label+'-target.json')).write_text(json.dumps(target,indent=2))
+ await page.locator('#action-button').tap()
  await set_pause(page,read,False)
- contacts=[];last=-1;trace=[]
+ contacts=[];last=admission_sequence;trace=[]
  while True:
   s=await read();a=s['action'] or {}
   assert s['model']['modelId']==identity and s['model']['modelMeshes']==PROFILES[case['sku']]['meshes'] and not s['model']['fallbackEnabled'],s
-  trace.append({'action':a,'position':s['position'],'knives':s['knives'],'minutes':s['minutes']})
+  trace.append({'action':a,'position':s['position'],'knives':s['knives'],'minutes':s['minutes'],
+   'sequence':s['sequence'],'freshTrial':s['sequence']>admission_sequence,'trialElapsed':(s['trial'] or {}).get('elapsed')})
   if a.get('id')=='prep' and a.get('phase')=='using':
    assert a.get('targetInstanceId')==fixture,a
-   t=s['trial']
+   # reportPrep retains its last record across clear/cancel; accept this admission's new records only.
+   t=s['trial'] if s['sequence']>admission_sequence else None
    if t and t.get('phase')=='working' and s['sequence']!=last:
     last=s['sequence'];live_qualify(s,fixture,{'vegetables'},direct=True);contacts.append(t)
     if len(contacts)>=2 and contacts[-1]['elapsed']-contacts[0]['elapsed']>=1.5:break
