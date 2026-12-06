@@ -10,6 +10,7 @@ import {outdoorGrill} from './grill-r1.js';
 import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 import {hasFittedPrep,beginPrepBoardStroke,prepStrokePoint,prepBoardReceipt} from './prep-board-visual.mjs';
+import {washProfileForSku,createWashWorkspace} from './wash-workspace.mjs';
 // One immutable catalog resource per application; per-actor instances share it.
 
 /** B2.1 cookware and bounded render-only cooking pose/grip repair.
@@ -440,7 +441,7 @@ export function createKitchenOverlay(pc,a,names){
   a.prepVisualRoot?a.prepVisualRoot.findByName('mixamorig:RightHand'+label+(j+1)):names.get('finger'+(i+1)+'-'+(j+1)+'.R')));
  const hand=names.get('wrist.R'),gripBones=[hand,...digits.flatMap(d=>d.slice(0,3))].filter(Boolean);
  let gripWrites=null,cookLean=null,cookPose=null,cookArmWrites=null;
- let cookStance=null,prepStance=null;
+ let cookStance=null,prepStance=null,washWorkspace=null;
  const cookFingerFits=new WeakMap();
  const cookThumbFits=new WeakMap(),cookBindPadAxes=new WeakMap();
  const cookLeafAxes=new WeakMap();
@@ -1083,6 +1084,7 @@ export function createKitchenOverlay(pc,a,names){
    worldDelta:delta.toArray(),worldShift:delta.length()};
  }
  function clear(){
+  washWorkspace?.clear();
   releaseGrip();
   if(cookArmWrites)for(const [bone,record] of cookArmWrites)if(record.after&&qdot(bone.getLocalRotation(),record.after)>.999999)bone.setLocalRotation(record.before);
   cookArmWrites=null;
@@ -1121,6 +1123,12 @@ export function createKitchenOverlay(pc,a,names){
     prepFixtureId=f.targetId;
    }
    if(!prepFixture?.enabled)return {prop:null,targetError:null,leftError:null};
+  }
+  if(kind==='wash'&&washProfileForSku(f.sku)){
+   washWorkspace??=createWashWorkspace({pc,a,names,reach,applyStance:applyPrepStance,releaseStance:releasePrepStance});
+   const result=washWorkspace.apply(f,prepFixture,prop(kind));
+   if(qa)window.__WashTrial=result.washTrial;
+   return result;
   }
   if(kind==='prep'&&hasFittedPrep(f.sku)){
    const item=prepFixture;
@@ -1225,6 +1233,7 @@ export function createKitchenOverlay(pc,a,names){
   const rightError=reach('R',right,cookPose?.pole);
   const leftError=left?reach('L',left):null;
   const root=prop(kind),wrist=names.get('wrist.R').getPosition();
+  if(kind==='wash')root.setLocalScale(1,1,1);
   if(grip)closeGrip(grip);
   if(cookArmWrites)for(const [bone,record] of cookArmWrites)record.after=bone.getLocalRotation().clone();
   root.setPosition(grip?wrist.clone().add(grip.rootOffset):wrist);root.setEulerAngles(trial?45:kind==='prep'?15:kind==='wash'?12:25,yaw||0,0);root.enabled=true;
@@ -1315,6 +1324,7 @@ export function createKitchenOverlay(pc,a,names){
   // the previous hold; a detached or disabled owner can never be replayed.
   const selected=prepFixture.findByName('Meshy furniture '+f.sku);
   const model=selected?.parent&&selected.enabled?selected:null;
+  if(washProfileForSku(f.sku)&&!model)return null;
   return {fixture:prepFixture,fixtureParent:prepFixture.parent,model,modelParent:model?.parent??null,
    tool:root,toolParent:root.parent,plate,plateParent:plate.parent};
  }
@@ -1334,15 +1344,21 @@ export function createNativeKitchenMotion(pc,model,avatar){
  // Prep inherits animated Hips/Spine/Shoulder transforms. The first paused
  // Anim update precedes the adapter disabling playback, so hold the complete
  // last-solved local chain, not only the IK rotations beneath those parents.
- const prepJoints=[],prepSeen=new Set();let prepHierarchyReady=true;
- for(const joint of joints){
-  const chain=[],visiting=new Set();let node=joint;
-  while(node&&node!==model&&!visiting.has(node)){chain.push(node);visiting.add(node);node=node.parent;}
-  if(node!==model){prepHierarchyReady=false;break;}
-  for(const node of chain)if(!prepSeen.has(node)){
-   prepSeen.add(node);prepJoints.push({node,parent:node.parent});
+ function ancestorClosure(input){
+  const nodes=[],seen=new Set();let ready=true;
+  for(const joint of input){
+   const chain=[],visiting=new Set();let node=joint;
+   while(node&&node!==model&&!visiting.has(node)){chain.push(node);visiting.add(node);node=node.parent;}
+   if(node!==model){ready=false;break;}
+   for(const node of chain)if(!seen.has(node)){seen.add(node);nodes.push({node,parent:node.parent});}
   }
+  return {nodes,ready};
  }
+ const prepHierarchy=ancestorClosure(joints);
+ // Only wash needs both complete hand chains. Preserve prep/cook scopes.
+ const washHierarchy=ancestorClosure([...joints,...['Right','Left'].flatMap(side=>
+  ['Thumb','Index','Middle','Ring','Pinky'].flatMap(d=>[1,2,3].map(i=>model.findByName('mixamorig:'+side+'Hand'+d+i)))).filter(Boolean)]);
+ const standingHierarchy=s=>s?.kind==='wash'?washHierarchy:prepHierarchy;
  const isStanding=s=>nativeStandingKitchenPrefab(s)!==null;
  const standingOwner=s=>s.kind==='prep'?overlay.prepHoldIdentity(s.frame):overlay.washHoldIdentity(s.frame);
  const isHeld=s=>isStanding(s)||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
@@ -1350,9 +1366,10 @@ export function createNativeKitchenMotion(pc,model,avatar){
  function capture(prop){
   return {targetId:frame.frame.targetId,kind:frame.kind,position:model.getLocalPosition().clone(),
    rotations:isStanding(frame)?null:joints.map(b=>b.getLocalRotation().clone()),
-   prepPose:isStanding(frame)?prepJoints.map(({node})=>({node,position:node.getLocalPosition().clone(),
+   prepPose:isStanding(frame)?standingHierarchy(frame).nodes.map(({node})=>({node,position:node.getLocalPosition().clone(),
     rotation:node.getLocalRotation().clone(),scale:node.getLocalScale().clone()})):null,
    prop,propPosition:prop.getLocalPosition().clone(),propRotation:prop.getLocalRotation().clone(),
+   propScale:frame.kind==='wash'?prop.getLocalScale().clone():null,
    prepOwner:isStanding(frame)?standingOwner(frame):null};
  }
  function restore(){
@@ -1363,13 +1380,15 @@ export function createNativeKitchenMotion(pc,model,avatar){
    p.node.setLocalPosition(p.position);p.node.setLocalRotation(p.rotation);p.node.setLocalScale(p.scale);
   }
   else joints.forEach((b,i)=>b.setLocalRotation(held.rotations[i]));
-  held.prop.setLocalPosition(held.propPosition);held.prop.setLocalRotation(held.propRotation);held.prop.enabled=true;
+  held.prop.setLocalPosition(held.propPosition);held.prop.setLocalRotation(held.propRotation);
+  if(held.propScale)held.prop.setLocalScale(held.propScale);
+  held.prop.enabled=true;
   if(frame?.kind==='cook')overlay.refreshCookProps(frame.frame);
  }
  function applyCurrent(){
   if(!frame)return;
   if(isStanding(frame)&&(model.parent!==nativeParent||!nativeParent||prepProp&&prepProp.parent!==avatar||
-   !prepHierarchyReady||prepJoints.some(p=>p.node.parent!==p.parent))){
+   !standingHierarchy(frame).ready||standingHierarchy(frame).nodes.some(p=>p.node.parent!==p.parent))){
    held=null;overlay.clear();return;
   }
   if(!isHeld(frame)){if(!paused)overlay.apply(frame);return;}
