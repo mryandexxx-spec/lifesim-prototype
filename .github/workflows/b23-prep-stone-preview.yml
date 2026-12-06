@@ -49,6 +49,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Trust exact checkout path in the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Verify exact public preview inputs
         run: |
           set -euo pipefail
