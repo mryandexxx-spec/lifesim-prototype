@@ -322,7 +322,19 @@ try{
   unchanged(nextBaseline,await ownerSnapshot(owner));await leaseHeld(owner,ownerLock);await leaseHeld(page,LAB_SAVE_LOCK);await audit(page);
   assert.ok(observed.rows.workers.length>0&&observed.rows.workers.every(url=>new URL(url).pathname.startsWith(labPath)),'all actually created workers remain under lab scope');
   assert.equal(await owner.evaluate(()=>navigator.serviceWorker.controller.scriptURL),new URL('sw.js',origin).href);
-  return {head,tree,build:manifest.buildId,owner:summary(nextBaseline),negativeControls:['unscoped-owner-write','production-cold-model-cache'],labSaved:true,reloaded:true,duplicateDenied:true,backend,layout390,layout320,workerReceipt,iframeReceipt,portraitDatabase:LAB_PORTRAIT_DB};
+  // The actual return button must preserve the project prefix and release only
+  // the laboratory writer. The still-open owner correctly denies this second
+  // ordinary entry instead of letting the lab's grant authorize a root write.
+  observed.expectedConsole.set(page,row=>row.message.startsWith('Блин’С startup failed')&&row.message.includes('save-lease-busy'));
+  await page.locator('#gfx09-details').tap();
+  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:45000}),page.locator('#gfx09-home').tap()]);
+  assert.equal(page.url(),origin);await page.locator('#startup-retry').waitFor({timeout:30000});
+  assert.match(await page.locator('.startup-error-details').innerText(),/save-lease-busy/);
+  assert.equal(await page.evaluate(()=>typeof window.__GFX09Lab),'undefined');
+  assert.equal(await page.evaluate(()=>navigator.serviceWorker.controller.scriptURL),new URL('sw.js',origin).href);
+  assert.equal(await owner.evaluate(name=>navigator.locks.request(name,{ifAvailable:true},lock=>Boolean(lock)),LAB_SAVE_LOCK),true,'lab grant released on actual return');
+  unchanged(nextBaseline,await ownerSnapshot(owner));
+  return {head,tree,build:manifest.buildId,owner:summary(nextBaseline),negativeControls:['unscoped-owner-write','production-cold-model-cache'],labSaved:true,reloaded:true,duplicateDenied:true,returnedHome:true,backend,layout390,layout320,workerReceipt,iframeReceipt,portraitDatabase:LAB_PORTRAIT_DB};
  });
 
  for(const fault of ['sw-unavailable','wrong-handshake','locks-unavailable'])await runCase(fault,async(ctx,observed)=>{
