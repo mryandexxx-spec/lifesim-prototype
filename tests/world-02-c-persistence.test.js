@@ -205,6 +205,9 @@ test('C-F05 actual pinned pre-MOB writer races cutover and later changes V1: ret
   c.st.arm();const raw=ok(transport.captureRecovery(c.st,{sourceKey:SOURCE_KEY,key:BOUND_KEY,catalog:top.catalog,mapping:top.mapping}));
   assert.equal(raw.stable,true);assert.equal(raw.readable,true);
   const exported=JSON.parse(raw.text);assert.ok(strings(exported).includes(durable.source));assert.ok(strings(exported).includes(durable.bound));
+  const branch=raw.summary.branches.find(x=>x.format==='city');assert.ok(branch);
+  assert.equal(ok(transport.exportRecoveryBranch(raw.capture,branch.id)).text,durable.bound);
+  refused(transport.exportRecoveryBranch(raw.capture,'unvalidated-branch'));
   ok(transport.recordRecoveryExport(raw.capture));noWrite(c.st,durable);
   refused(commit(c,proposal));noWrite(c.st,durable);
  }
@@ -329,6 +332,8 @@ test('C-F10 one-shot portable/recovery previews bind exact predecessor and lease
   const locks=lockProvider(),grant=await transport.acquireSaveLease(locks,BOUND_KEY),lease=grant.lease;assert.ok(lease);t.after(()=>transport.releaseSaveLease(lease));
   const capture=ok(transport.captureRecovery(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,catalog:top.catalog,mapping:top.mapping}));
   const receipt=ok(transport.recordRecoveryExport(capture.capture)).receipt;
+  refused(transport.previewRecoveryRestore(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease:{},catalog:top.catalog,mapping:top.mapping,exportReceipt:receipt,text:chosen}));
+  assert.equal(broken.boundWrites(),0,'read-only export does not manufacture an exclusive lease');
   const preview=ok(transport.previewRecoveryRestore(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease,catalog:top.catalog,mapping:top.mapping,exportReceipt:receipt,text:chosen})).preview;
   const before=broken.pair();refused(transport.commitRecoveryRestore(preview,{savedExportConfirmed:false}));noWrite(broken,before);
   const preview2=ok(transport.previewRecoveryRestore(broken,{sourceKey:SOURCE_KEY,key:BOUND_KEY,lease,catalog:top.catalog,mapping:top.mapping,exportReceipt:receipt,text:chosen})).preview;
@@ -395,9 +400,13 @@ test('C-F11 native to city to portable clean-profile import/reload preserves bus
    target=await context(t,'BPAID',top,memory({source:fixture('BPAID').pair.source,bound:reordered}));
    ok(commit(target));
   }
-  const live=session(target),r=live.root,retained=copy(r.financialHistory.entries),wallet=r.shop.credits;
-  equalNative(r,baseline,'row key order changes no imported values');
-  ok(live.write());
+  const first=session(target);
+  equalNative(first.root,baseline,'row key order changes no imported values');
+  household.advanceHouseholdRuntime(first.root,.30,null,owners.captureNativeEffectOwner(first.root,top));
+  ok(first.write());
+  const live=session(target),r=live.root;ok(live.write());
+  household.advanceHouseholdRuntime(r,.30,null,owners.captureNativeEffectOwner(r,top));
+  const retained=copy(r.financialHistory.entries),wallet=r.shop.credits;
   const actorId=activity.residentIdsForSimulation(r).at(-1);
   const added=ok(finance.recordFinanceChange(r,{...r.shop,credits:wallet-1},{
    kind:'purchase',sourceId:'world-c-key-order',actorId,atGameMinute:Math.floor(r.minutes),receiptId:'c-order-'+format
@@ -416,19 +425,34 @@ test('C-F12 mature/dormant identities, native limits, unknown owners, encoded oc
   const limit=corpus.manifest.timings[id];assert.equal(limit.nativeStrictRoundtripMs.length,5);
   const migrations=[],writes=[];
   for(let n=0;n<5;n++){
-   const c=await context(t,id),started=performance.now();ok(commit(c));const migration=performance.now()-started;
+   const c=await context(t,id),measured={setItemMs:0,readbackGetMs:0},originalGet=c.st.getItem.bind(c.st),originalSet=c.st.setItem.bind(c.st);
+   let afterSet=false;
+   c.st.getItem=k=>{const at=performance.now();try{return originalGet(k);}finally{if(afterSet)measured.readbackGetMs+=performance.now()-at;}};
+   c.st.setItem=(k,v)=>{const at=performance.now();afterSet=true;try{return originalSet(k,v);}finally{measured.setItemMs+=performance.now()-at;}};
+   const started=performance.now(),capture=c.capture(),capturedAt=performance.now();
+   const proposal=ok(transport.prepareCityMigration(capture)).proposal,preparedAt=performance.now();
+   ok(commit(c,proposal));const committedAt=performance.now(),migration=committedAt-started;
+   const stages={captureMs:capturedAt-started,prepareAndVerifyMs:preparedAt-capturedAt,guardedCommitMs:committedAt-preparedAt,
+    syntheticSetItemMs:measured.setItemMs,syntheticReadbackGetMs:measured.readbackGetMs};
    migrations.push(migration);assert.ok(migration<=limit.migrationLimitMs,id+' frozen migration ceiling');
    const s=session(c);equalNative(s.root,c.f.expected);
    assert.ok(activity.setIndependentHouseholdControls(s.root,{paused:!s.root.paused}));
    const at=performance.now();ok(s.write());const write=performance.now()-at;writes.push(write);
    assert.ok(write<=limit.ordinaryWriteLimitMs,id+' frozen ordinary write ceiling');
-   const pair=c.st.pair(),r=readCity(c);
+   const pair=c.st.pair(),strictStart=performance.now(),r=readCity(c);stages.strictRestoreMs=performance.now()-strictStart;
+   const encodeStart=performance.now();
+   ok(city.encodeCityEnvelope({root:r.root,binding:r.binding,meta:r.envelope.meta,recovery:r.envelope.recovery,sourceFence:r.envelope.sourceFence,intake:r.intake,previousState:r.envelope.state}));
+   stages.pureEncodeMs=performance.now()-encodeStart;
+   if(n===0)console.log(JSON.stringify({kind:'world-02-c-operation-stages',fixture:id,stages,storageTimingScope:'actual intercepted operations on injected Map storage; browser storage is reported separately',phaseNote:'capture/prepare/commit partition the aggregate; pure encode and strict-restore probes overlap its responsibilities and must not be added to it'}));
    assert.ok(pair.bound.length<=32000000);assert.ok(JSON.stringify(r.envelope.state).length<=8000000);
    assert.ok(JSON.stringify(r.envelope.binding.catalog).length<=1000000);
    if(n===0)console.log(JSON.stringify({kind:'world-02-c-occupancy',fixture:id,
     sourceUtf16:pair.source?.length||0,cityUtf16:pair.bound.length,
     durableUtf16:(pair.source?.length||0)+pair.bound.length,
     durableUtf8:Buffer.byteLength(pair.source||'')+Buffer.byteLength(pair.bound),
+    maxInitialCurrentUtf16:Math.max(c.f.meta.storageUtf16,(pair.source?.length||0)+pair.bound.length),
+    maxInitialCurrentUtf8:Math.max(c.f.meta.storageUtf8,Buffer.byteLength(pair.source||'')+Buffer.byteLength(pair.bound)),
+    immutableRecoveryUtf8:Buffer.byteLength(JSON.stringify(r.envelope.recovery)),
     portableUtf8:Buffer.byteLength(ok(s.exportBound()).text)}));
   }
   console.log(JSON.stringify({kind:'world-02-c-frozen-timing',fixture:id,baseline:limit,migrationMs:migrations,ordinaryWriteMs:writes}));
