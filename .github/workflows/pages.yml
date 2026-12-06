@@ -516,6 +516,7 @@ jobs:
           cp src/camera-gestures.js site/src/
           cp src/mobile-gesture-policy.js site/src/
           cp src/viewport-health.js site/src/
+          cp src/graphics-runtime.mjs src/graphics-settings.mjs src/graphics-settings.css site/src/
           cp src/construction.js site/src/
           cp src/build-tool-palette.js site/src/
           cp src/parcel-editor-ui.js site/src/
@@ -727,3 +728,4 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+

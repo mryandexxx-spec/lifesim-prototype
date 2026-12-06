@@ -270,6 +270,13 @@ async function switchMode(page,mode){
 async function screenshot(page,label){
  // Bounded capture ownership only: stop the software submission backlog,
  // request one normal engine frame, fence it, then expose only canvas pixels.
+ // UI readiness permits an outstanding startup portrait read; wait for its
+ // actual settlement instead of mistaking that legitimate owner for a failure.
+ await page.waitForFunction(async()=>{
+  const pc=await import('playcanvas'),app=pc.Application.getApplication();
+  const runtime=await import('./src/graphics-runtime.mjs');
+  return !!app&&!runtime.portraitBusy(app)&&!window.__gfxMainStudio?.active();
+ },null,{timeout:60000});
  let claimed=false;
  try{
   await page.evaluate(async()=>{
@@ -406,29 +413,49 @@ async function run(browser,id,options,execute){
 }
 async function saveFault(browser,fault,width){
  await run(browser,'webkit-owner-'+fault,{width,height:844},async({page,row})=>{
-  row.boot=await ready(page);const prior=await owner(page),oldRealm=await realm(page);
+  row.boot=await ready(page);const oldRealm=await realm(page);
   await settings(page);await page.locator('#graphics-renderer').selectOption('webgpu');
-  await page.evaluate(fault=>{window.__gfxMainAudit.fault=fault;window.__gfxMainAudit.writes=[];window.__gfxMainAudit.preferenceWrites=[];},fault);
-  await page.locator('#graphics-apply').tap();
+  // Both production handlers are synchronous. Make a real unsaved speed UI
+  // change, then inject and observe Apply in one task so the eight-second
+  // autosave cannot race the durable baseline or consume the injected fault.
+  const transaction=await page.evaluate(({fault,key,bound,pref})=>{
+   const bytes=()=>[localStorage.getItem(key),localStorage.getItem(bound)];
+   const before=bytes(),liveBefore=JSON.parse(window.__LifeSimWorldReadQA.rootBytes());
+   document.getElementById('speed-btn').click();
+   const dirty=JSON.parse(window.__LifeSimWorldReadQA.rootBytes()),beforeFault=bytes();
+   if(dirty.speed===liveBefore.speed)throw Error('real speed UI did not make an unsaved change');
+   if(JSON.stringify(beforeFault)!==JSON.stringify(before))throw Error('speed UI unexpectedly saved before Apply');
+   const audit=window.__gfxMainAudit;audit.fault=fault;audit.writes=[];audit.preferenceWrites=[];
+   try{
+    document.getElementById('graphics-apply').click();
+    return {before,after:bytes(),liveBeforeSpeed:liveBefore.speed,dirtySpeed:dirty.speed,
+     audit:{writes:audit.writes.slice(),preferenceWrites:audit.preferenceWrites.slice()},
+     status:window.__LifeSimWorldReadQA.status(),preference:localStorage.getItem(pref),
+     message:document.getElementById('graphics-settings-message').textContent};
+   }finally{audit.fault=null;}
+  },{fault,key:KEY,bound:BOUND,pref:PREF});
+  const durable=readStoredPair(...transaction.before);assert.equal(durable.format,'city');
+  assert.equal(transaction.liveBeforeSpeed,durable.root.speed,'initial speed matches confirmed checkpoint');
+  assert.notEqual(transaction.dirtySpeed,durable.root.speed,'real UI change is still unsaved at the fault boundary');
   await page.waitForFunction(()=>document.getElementById('graphics-settings-message')?.textContent.length>0);
   assert.equal(await realm(page),oldRealm);assert.equal((await receipt(page)).actual,'webgl2');
-  const afterAttempt=await pair(page),audit=await page.evaluate(()=>window.__gfxMainAudit);
+  const afterAttempt=transaction.after,audit=transaction.audit;
   assert.equal(audit.writes.length,1,'one canonical save attempt');
   assert.deepEqual(audit.preferenceWrites,[],'unconfirmed owner save never reaches preference writer');
-  assert.equal(await page.evaluate(key=>localStorage.getItem(key),PREF),null);
+  assert.equal(transaction.preference,null);assert.ok(transaction.message.length>0);
   if(fault==='quota'){
-   assert.deepEqual(afterAttempt,prior.bytes);assert.equal((await status(page)).locked,false);
+   assert.deepEqual(afterAttempt,transaction.before);assert.equal(transaction.status.locked,false);
   }else{
-   const s=await status(page);assert.ok(s.locked&&s.boundWriteUncertain&&!s.adopted);
-   await page.evaluate(()=>{window.__gfxMainAudit.fault=null;window.__gfxMainAudit.writes=[];});
+   const s=transaction.status;assert.ok(s.locked&&s.boundWriteUncertain&&!s.adopted);
    await page.evaluate(()=>{document.getElementById('save-btn').click();window.dispatchEvent(new Event('pagehide'));document.dispatchEvent(new Event('visibilitychange'));});
    await page.waitForTimeout(8500);
-   assert.deepEqual(await pair(page),afterAttempt);assert.deepEqual(await page.evaluate(()=>window.__gfxMainAudit.writes),[]);
+   assert.deepEqual(await pair(page),afterAttempt);
+   assert.deepEqual(await page.evaluate(index=>window.__gfxMainAudit.writes.slice(index),audit.writes.length),[]);
    assert.equal(await realm(page),oldRealm);
   }
-  await page.evaluate(()=>{window.__gfxMainAudit.fault=null;});
-  row.failureClosed={fault,pairBefore:digestPair(prior.bytes),pairAfter:digestPair(afterAttempt),sameDocument:true,
-   attempts:audit.writes,preferenceWrites:audit.preferenceWrites,status:await status(page)};
+  row.failureClosed={fault,pairBefore:digestPair(transaction.before),pairAfter:digestPair(afterAttempt),sameDocument:true,
+   dirtySpeed:{confirmed:durable.root.speed,live:transaction.dirtySpeed},
+   attempts:audit.writes,preferenceWrites:audit.preferenceWrites,statusAtAttempt:transaction.status,status:await status(page)};
  });
 }
 let regular,web,native;
