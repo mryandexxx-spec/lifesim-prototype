@@ -9,7 +9,7 @@ import {FRIDGE_LAYOUT,fridgeActionFrame} from './fridge-interaction.js';
 import {outdoorGrill} from './grill-r1.js';
 import {diningPlatePosition} from './dining.js';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
-import {beginPrepBoardStroke,prepStrokePoint,prepBoardReceipt} from './prep-board-visual.mjs';
+import {hasFittedPrep,beginPrepBoardStroke,prepStrokePoint,prepBoardReceipt} from './prep-board-visual.mjs';
 // One immutable catalog resource per application; per-actor instances share it.
 
 /** B2.1 cookware and bounded render-only cooking pose/grip repair.
@@ -1080,7 +1080,7 @@ export function createKitchenOverlay(pc,a,names){
    yaw=Math.atan2(front.x,front.z)*180/Math.PI;
   }
   let trial=null,grip=null;
-  if(kind==='prep'&&f.sku==='prep.oak'){
+  if(kind==='prep'&&hasFittedPrep(f.sku)){
    // The domain frame selects the SKU and instance; only the real render
    // root owns the fixture transform. Do not retain a detached instance.
    if(prepFixtureId!==f.targetId||!prepFixture?.parent||!prepFixture.enabled){
@@ -1088,7 +1088,7 @@ export function createKitchenOverlay(pc,a,names){
     prepFixtureId=f.targetId;
    }
    const item=prepFixture;
-   if(!item?.enabled||!item.findByName('Meshy furniture prep.oak')?.enabled)
+   if(!item?.enabled||!item.findByName('Meshy furniture '+f.sku)?.enabled)
     return {prop:null,targetError:null,leftError:null};
    const board=beginPrepBoardStroke(item);
    if(board.waiting){reportPrep({phase:'settling',elapsed:f.elapsed,reason:'board-loading'});return {prop:null,targetError:null,leftError:null};}
@@ -1265,7 +1265,7 @@ export function createNativeKitchenMotion(pc,model,avatar){
  if([...names.values()].some(b=>!b))return {ready:false,setFrame(){},apply(){}};
  const overlay=createKitchenOverlay(pc,{wrapper:avatar,prepVisualRoot:model},names);let frame=null,paused=false,held=null;
  const joints=[...new Set([model.findByName('mixamorig:Spine'),...['R','L'].flatMap(side=>['upperarm01','lowerarm01','wrist'].map(b=>names.get(b+'.'+side))),...overlay.gripBones].filter(Boolean))];
- const isHeld=s=>s?.kind==='prep'&&s.frame?.sku==='prep.oak'||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
+ const isHeld=s=>s?.kind==='prep'&&hasFittedPrep(s.frame?.sku)||s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  const isCopper=s=>s?.kind==='cook'&&hasFittedCookware(s.frame?.sku);
  function capture(prop){
   return {targetId:frame.frame.targetId,kind:frame.kind,position:model.getLocalPosition().clone(),
