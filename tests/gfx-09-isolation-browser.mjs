@@ -183,8 +183,14 @@ async function ready(page,{lab=true}={}){
   const r=await page.evaluate(()=>__GFX09Lab());
   assert.equal(r.build,manifest.buildId);assert.equal(r.controller,workerURL);assert.equal(r.scope,labURL);assert.equal(r.gameStarted,true);assert.equal(r.failure,null);
  }
- await page.locator('#loading').waitFor({state:'hidden',timeout:120000});
- await page.waitForFunction(()=>window.__LifeSimWorldReadQA?.status().ready===true,null,{timeout:10000});
+ await page.waitForFunction(()=>{
+  const loading=document.getElementById('loading');
+  return loading!==null&&loading.hidden===true&&window.__LifeSimWorldReadQA?.status().ready===true;
+ },null,{timeout:120000});
+ if(lab){
+  const r=await page.evaluate(()=>__GFX09Lab());
+  assert.equal(r.state,'running');assert.equal(r.build,manifest.buildId);assert.equal(r.controller,workerURL);assert.equal(r.scope,labURL);assert.equal(r.gameStarted,true);assert.equal(r.failure,null);
+ }
  const s=await page.evaluate(()=>__LifeSimWorldReadQA.status());assert.ok(s.lease&&s.adopted&&!s.locked);
  if(await page.locator('#tour-skip').isVisible())await page.locator('#tour-skip').tap();
  return s;
