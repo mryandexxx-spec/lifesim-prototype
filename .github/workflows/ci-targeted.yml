@@ -275,7 +275,7 @@ jobs:
           WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
         run: |
           set -euo pipefail
-          input_ref=92956db5eb7e12fdd3bf794063d3e81b17a62bba
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
           git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
           for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
             git show "$input_ref:$path" | cmp - "$path"
@@ -1216,7 +1216,7 @@ jobs:
           WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
         run: |
           set -euo pipefail
-          input_ref=92956db5eb7e12fdd3bf794063d3e81b17a62bba
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
           git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
           for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
             git show "$input_ref:$path" | cmp - "$path"
@@ -1308,7 +1308,7 @@ jobs:
           WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
         run: |
           set -euo pipefail
-          input_ref=92956db5eb7e12fdd3bf794063d3e81b17a62bba
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
           git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
           for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
             git show "$input_ref:$path" | cmp - "$path"
@@ -1910,7 +1910,7 @@ jobs:
           from pathlib import Path
           repo=os.environ['GITHUB_REPOSITORY']
           api_root=os.environ['GITHUB_API_URL'].rstrip('/')
-          prefix='world-02-c-corpus-92956db5eb7e12fdd3bf794063d3e81b17a62bba-'
+          prefix='world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-'
           pattern=re.compile(re.escape(prefix)+r'([0-9a-f]{64})-a([1-9][0-9]*)$')
           def api(path,query=None):
               url=api_root+'/repos/'+repo+'/'+path
@@ -1989,7 +1989,7 @@ jobs:
           for run in runs:found.extend(artifacts(run))
           hashes={item['manifest_sha256'] for item in found}
           if len(hashes)>1:raise RuntimeError('Conflicting original C corpus hashes for this PR/input seal')
-          record={'inputSeal':'92956db5eb7e12fdd3bf794063d3e81b17a62bba',
+          record={'inputSeal':'1af0ccc6530c3f49205b31ca62484bcf2bc402ac',
               'pullRequest':pr['number'] if pr else None,'observedRunAttempts':count,
               'runs':[{'id':run['id'],'attempts':run.get('run_attempt',1),'status':run['status'],'conclusion':run.get('conclusion')} for run in runs]}
           if found:
@@ -2026,7 +2026,7 @@ jobs:
         if: ${{ steps.c_corpus.outputs.enabled == 'true' && steps.c_corpus.outputs.source_run == '' }}
         run: |
           set -euo pipefail
-          input_ref=92956db5eb7e12fdd3bf794063d3e81b17a62bba
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
           git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
           for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
             git show "$input_ref:$path" | cmp - "$path"
@@ -2035,7 +2035,7 @@ jobs:
             git fetch --no-tags origin "$ref"
             git cat-file -e "$ref^{commit}"
           done
-          CI=true node scripts/world-02-c-prepare.mjs --prepare --input-ref 92956db5eb7e12fdd3bf794063d3e81b17a62bba --out .world02-c-corpus
+          CI=true node scripts/world-02-c-prepare.mjs --prepare --input-ref 1af0ccc6530c3f49205b31ca62484bcf2bc402ac --out .world02-c-corpus
       - name: Verify and seal original C corpus
         id: c_seal
         if: ${{ steps.c_corpus.outputs.enabled == 'true' }}
@@ -2043,7 +2043,7 @@ jobs:
           WORLD02_C_CORPUS_SHA256: ${{ steps.c_corpus.outputs.expected_sha }}
         run: |
           set -euo pipefail
-          input_ref=92956db5eb7e12fdd3bf794063d3e81b17a62bba
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
           git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
           for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
             git show "$input_ref:$path" | cmp - "$path"
@@ -2058,7 +2058,7 @@ jobs:
           assert hashlib.sha256((root/'manifest.json').read_bytes()).hexdigest()==seal
           expected=os.environ.get('WORLD02_C_CORPUS_SHA256')
           assert not expected or expected==seal
-          name='world-02-c-corpus-92956db5eb7e12fdd3bf794063d3e81b17a62bba-'+seal+'-a'+os.environ['GITHUB_RUN_ATTEMPT']
+          name='world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-'+seal+'-a'+os.environ['GITHUB_RUN_ATTEMPT']
           with open(os.environ['GITHUB_OUTPUT'],'a') as out:
               out.write('sha256='+seal+'\nartifact_name='+name+'\n')
           with open(os.environ['GITHUB_ENV'],'a') as out:
@@ -2886,7 +2886,7 @@ jobs:
           WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
         run: |
           set -euo pipefail
-          input_ref=92956db5eb7e12fdd3bf794063d3e81b17a62bba
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
           git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
           for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
             git show "$input_ref:$path" | cmp - "$path"

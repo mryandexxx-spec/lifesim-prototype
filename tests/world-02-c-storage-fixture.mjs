@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 
 export const SOURCE_KEY='lifesim.room01.v1';
 export const BOUND_KEY=SOURCE_KEY+'.population-v1';
-export const INPUT_SEAL='92956db5eb7e12fdd3bf794063d3e81b17a62bba';
+export const INPUT_SEAL='1af0ccc6530c3f49205b31ca62484bcf2bc402ac';
 export const BASELINE='beedb74f6f479e298c75e24e2b236f01376af071';
 export const copy=x=>JSON.parse(JSON.stringify(x));
 export const ok=x=>{assert.equal(x?.ok,true,x?.reason||'expected success');return x;};

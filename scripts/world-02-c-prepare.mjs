@@ -99,6 +99,8 @@ if(process.argv.includes('--verify')){
   const jobs=await imp('src/career-job-board.js');
   const scheduler=await imp('src/career-scheduler.js');
   const work=await imp('src/career-work.js');
+  const psychology=await imp('src/psychology.js');
+  const emotions=await imp('src/emotion-engine.js');
   const biography=await imp('src/life-biography.js');
   const topology=await imp('src/city/live-owner-read.js');
   const owners=await imp('src/city/native-effect-owner.js');
@@ -231,10 +233,56 @@ if(process.argv.includes('--verify')){
   wf.root.careerSystem=ok(jobs.acceptCareerOffer(wf.root,worker,'editorial')).careerSystem;
   assert.ok(biography.recordBiographyCareer(wf.root,worker,'hire'));
   settleShift(wf.root,worker);const workingShift=armShift(wf.root,worker);
+  // A controlled clock jump is not a native temporal tick. Keep the saved
+  // memories; let ONE real tick expire their transient reactions before save.
+  const inspectWorkingMind=stage=>{
+   const actor=registry.savedResidentActor(wf.root,worker),mind=copy(actor.mind),shadow=copy(actor);
+   psychology.restoreMind(copy(mind),shadow);
+   assert.deepEqual(actor.mind,mind,'diagnostic restoreMind must affect only its copy');
+   const contract=wf.root.careerSystem.byResident[worker];
+   const diagnostic={kind:'world-02-c-baseline-clock-diagnostic',fixture:'BWORK',stage,
+    baseline:plan.baseline.commit,worker,rootMinutes:wf.root.minutes,workerMinutes:actor.minutes,
+    residentMinutes:Object.fromEntries(activity.residentIdsForSimulation(wf.root)
+     .map(id=>[id,registry.savedResidentActor(wf.root,id).minutes])),
+    currentShift:copy(contract.currentShift),lastShift:copy(contract.lastShift),
+    lastFeeling:contract.workLife.lastFeeling,mind,
+    restoredMind:{memories:shadow.mind.memories,emotions:shadow.mind.emotions,wish:shadow.mind.wish},
+    salaryIds:wf.root.financialHistory.entries.filter(row=>row.kind==='salary').map(row=>row.id),
+    settlementIds:[...wf.root.careerSystem.settlementIds]};
+   log(diagnostic);return diagnostic;
+  };
+  const beforeWorkingTick=inspectWorkingMind('before-native-tick');
+  assert.equal(beforeWorkingTick.workerMinutes,beforeWorkingTick.rootMinutes);
+  assert.ok(beforeWorkingTick.mind.emotions.some(row=>
+   row.source===beforeWorkingTick.lastFeeling&&row.at===beforeWorkingTick.lastShift.finishedAt&&
+   row.until===row.at+emotions.EMOTION_DURATION&&row.until<=beforeWorkingTick.workerMinutes),
+   'unticked BWORK clock must retain the now-expired first salary reaction');
+  assert.notDeepEqual(beforeWorkingTick.mind.emotions,beforeWorkingTick.restoredMind.emotions,
+   'native restoreMind copy must detect the pre-tick noncanonical CAS emotions');
+  assert.deepEqual(beforeWorkingTick.mind.memories,beforeWorkingTick.restoredMind.memories,
+   'first salary memories remain valid at the later clock');
+  const staleWorking=native.prepareIndependentCheckpointMigration(JSON.stringify(normalized(wf.root)));
+  log({kind:'world-02-c-baseline-clock-admission',fixture:'BWORK',stage:'before-native-tick',
+   ok:staleWorking.ok,reason:staleWorking.reason??null});
+  assert.equal(staleWorking.ok,false);
+  assert.equal(staleWorking.reason,'checkpoint-invalid-mind-emotions');
+  const workingToken=owners.captureNativeEffectOwner(wf.root,legacy);
+  hh.advanceHouseholdRuntime(wf.root,.30,null,workingToken);
+  const afterWorkingTick=inspectWorkingMind('after-native-tick');
+  assert.ok(Math.abs(afterWorkingTick.rootMinutes-(beforeWorkingTick.rootMinutes+.30))<1e-8);
+  assert.equal(afterWorkingTick.workerMinutes,afterWorkingTick.rootMinutes);
+  assert.ok(Math.abs(workingShift.end-afterWorkingTick.rootMinutes-2.85)<1e-8);
+  assert.equal(afterWorkingTick.currentShift.id,workingShift.id);
+  assert.equal(afterWorkingTick.currentShift.phase,'working');
+  assert.ok(!afterWorkingTick.settlementIds.includes(workingShift.id));
+  assert.deepEqual(afterWorkingTick.salaryIds,beforeWorkingTick.salaryIds);
+  assert.deepEqual(afterWorkingTick.settlementIds,beforeWorkingTick.settlementIds);
+  assert.deepEqual(afterWorkingTick.mind.memories,beforeWorkingTick.mind.memories);
+  assert.deepEqual(afterWorkingTick.mind.emotions,afterWorkingTick.restoredMind.emotions);
   const working=open(JSON.stringify(normalized(wf.root)));
   assert.equal(work.residentWorkPhase(working.s.root,worker),'working');
   assert.ok(!working.s.root.careerSystem.settlementIds.includes(workingShift.id));
-  add('BWORK',pair(working),{worker,pendingShiftId:workingShift.id});
+  add('BWORK',pair(working),{worker,pendingShiftId:workingShift.id,pendingRemainingMinutes:workingShift.end-working.s.root.minutes});
 
   const mf=v1(4),matureWorker=mf.ids[0],former=mf.ids[1];
   assert.ok(graph.markAcquainted(mf.root.socialGraph,former,'mira',mf.root.minutes));
