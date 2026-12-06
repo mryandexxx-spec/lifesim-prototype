@@ -296,7 +296,11 @@ try{
   // actual activation; no lab fixture or direct state mutation is introduced.
   await pauseAndDisableAutonomy(page);await save(page);await audit(page);
   const normal=new URL(page.url());normal.searchParams.delete('furniture');normal.searchParams.delete('garden-start-paused');
-  await page.goto(normal.href,{waitUntil:'domcontentloaded'});await ready(page);await pauseAndDisableAutonomy(page);await save(page);
+  await page.goto(normal.href,{waitUntil:'domcontentloaded'});await ready(page);
+  // The canonical v1 loader resumes time. Native registry activation compares
+  // that normalized shape exactly; pausing again would request its safe refusal.
+  assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');
+  assert.equal(await page.locator('#auto-btn').getAttribute('aria-pressed'),'false');await save(page);
   // Reuse ordinary registry activation and native Studio to reach the worker
   // and cache boundary through the actual player path.
   await menu(page);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:60000}),page.locator('#menu-cas-create-btn').tap()]);
