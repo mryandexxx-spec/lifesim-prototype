@@ -36,7 +36,11 @@ export function validateTravelAction(spatial,actor){
     if(!row||row.edge.from!==previous)return false;
     previous=row.edge.to;
   }
-  if(previous!==to.id)return false;
+  if(previous!==to.id||!canEnterSpatialLot(spatial,to.lotId))return false;
+  // A traveler can leave an already occupied disabled edge, but the remaining
+  // itinerary must never authorize entry onto a newly closed edge.
+  const firstFuture=a.stage==='exit'?0:a.stage==='street'?a.edgeIndex+1:a.edgeIds.length;
+  if(a.edgeIds.slice(firstFuture).some(id=>!spatialEdgeOpen(spatial,id)))return false;
   if(a.stage==='exit')return Boolean(from.lotId&&p.kind==='lot'&&p.lotId===from.lotId&&a.edgeIndex===0);
   if(a.stage==='arrival')return p.kind==='lot'&&p.lotId===to.lotId&&a.edgeIndex===a.edgeIds.length;
   return a.stage==='street'&&p.kind==='street'&&a.edgeIndex<a.edgeIds.length&&

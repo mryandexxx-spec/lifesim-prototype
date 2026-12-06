@@ -322,7 +322,11 @@ test('A5F3E canonical picker blocks closed boundaries and invalid targets; both 
  assert.match(card,/const target=relationshipPeer,legacy=!independentRuntime\(\)&&HOUSEHOLD_IDS.includes\(id\)&&HOUSEHOLD_IDS.includes\(target\)/);
  assert.ok(card.includes('addressedBranchChoices(game,id,target)'));
  assert.ok(card.includes('if(!live.some(x=>x.id===request.actionId&&x.enabled))return false;'));
- assert.ok(card.includes('queueAddressedSocial(game,id,target,request.actionId)'));
+ assert.ok(card.includes('queueLocalSocial(id,target,request.actionId)'));
+ const gate=source.slice(source.indexOf('function queueLocalSocial('),source.indexOf('function queueLocalConversation('));
+ assert.ok(gate.includes("const request={type:['talk','argue'].includes(actionId)?'social':'branch',targetId:target,actionId}"));
+ assert.ok(gate.includes('qualifiedLocalCommand(id,request).ok?queueAddressedSocial(game,id,target,actionId):null'));
+ assert.ok(source.includes('return qualifyLocalInteraction(localCommandOwner(id),game,legacyOwnerTopology.mapping,command)'));
  assert.ok(source.includes('appendAddressedBranchPicker(options,game.selectedSim,addressedSocialPeers'));
 });
 
@@ -369,7 +373,11 @@ test('A5F3E legacy and CAS shared UI use actual addressed recipient',()=>{
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
  const card=source.slice(source.indexOf('function renderRelationshipCard('),source.indexOf('function showSocialCategory('));
  assert.ok(card.includes('relationshipPeer!==target'));
- assert.ok(card.includes('queueAddressedShared(game,id,target,request.mode,request.choiceId,request.targetInstanceId)'));
+ assert.ok(card.includes('queueLocalShared(id,target,request.mode,request.choiceId,request.targetInstanceId)'));
+ const gate=source.slice(source.indexOf('function queueLocalShared('),source.indexOf('function scheduleCommand('));
+ assert.ok(gate.includes("const request={type:'shared',targetId:target,mode,choiceId,...(targetInstanceId?{targetInstanceId}:{})}"));
+ assert.ok(gate.includes('qualifiedLocalCommand(id,request).ok?queueAddressedShared(game,id,target,mode,choiceId,targetInstanceId):null'));
+ assert.ok(source.includes('return qualifyLocalInteraction(localCommandOwner(id),game,legacyOwnerTopology.mapping,command)'));
  assert.ok(card.includes('if(legacy)return scheduleCommand({targetId:target,...request},id)'));
  assert.ok(card.includes('for(const item of gifts)add('));
  assert.ok(card.includes('for(const targetInstanceId of stations[choiceId])add('));

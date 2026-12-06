@@ -302,7 +302,8 @@ export function dispatchActionQueues(queues,{canStart,start,beforeStart,onRefuse
   const started=[];
   for(const {residentId,command} of queueHeads(queues)){
     // Travel refs are consumed only by the atomic group admission.
-    if(command.type==='travel'||!canStart(residentId,command))continue;
+    if(command.type==='travel')continue;
+    if(!canStart(residentId,command))continue;
     // Keep the "resource busy" retry semantics separate from an actual
     // initiator refusal, evaluated only when the head could start.
     const refusal=typeof beforeStart==='function'

@@ -207,4 +207,7 @@ test('occupied disabled edge may exit but no new admission into it',()=>{
  assert.ok(validateTravelAction(s,onRoad));
  const moved=ok(stepTravel(s,onRoad,.3,f.nav));
  assert.equal(moved.status,'moving');assert.ok(dist(onRoad.position,moved.position)>.29);
+ const returning=ok(planTravelAction(f.spatial,{...onRoad,action:null},{travelId:4,toPortalId:'p-home',arrivalPoint:f.gate},f.nav));
+ const closedFuture=copy(f.catalog);closedFuture.edges.find(e=>e.id==='e-back').enabled=false;
+ assert.equal(validateTravelAction(f.make(closedFuture,f.spec),{...onRoad,action:returning.action}),false);
 });
