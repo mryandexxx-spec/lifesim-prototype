@@ -1,4 +1,4 @@
-/** Source-derived rectangular-bar hand calibrations. Generated from measured
+/** Source-derived rectangular-bar hand calibrations. Generated from qualified
  * immutable skin/bind geometry; no resident identities or SKU selectors.
  * Native-action and physical-device qualification remain separate. */
 export const STORAGE_HAND_CALIBRATIONS=Object.freeze([
@@ -79,25 +79,25 @@ export const STORAGE_HAND_CALIBRATIONS=Object.freeze([
     "span": 0.132,
     "back": 0.074,
     "parameters": [
-      0.0313,
-      -0.036,
+      0.014000000000000005,
+      -0.03900000000000001,
+      9,
       12,
-      22.5,
-      31,
-      38.5,
-      103.5,
-      46,
-      -10,
-      12,
-      73,
+      35,
       25,
-      99,
-      20,
-      28,
-      50.6,
-      33.3,
-      22.949999999999992,
-      -35
+      51,
+      51,
+      33,
+      48,
+      73,
+      3,
+      45,
+      73,
+      3,
+      39,
+      64,
+      24,
+      12
     ],
     "clearanceMargin": 0.0004
   },

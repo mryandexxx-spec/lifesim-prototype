@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {meshyFurnitureSpec} from '../src/meshy-furniture-policy.js';
-import {storageInspectionState,storageHandleFrame,validStorageHandle,solveStorageArm,STORAGE_CONTACT_CYCLE,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness,STORAGE_SOURCE_FRAMES,storageSegmentBoxGap,storageDigitEvidence,fitStorageDigit} from '../src/storage-contact.mjs';
+import {storageInspectionState,storageHandleFrame,validStorageHandle,solveStorageArm,solveStorageArmTransition,STORAGE_CONTACT_CYCLE,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness,STORAGE_SOURCE_FRAMES,storageSegmentBoxGap,storageDigitEvidence,fitStorageDigit} from '../src/storage-contact.mjs';
 const spec=meshyFurnitureSpec('dresser.reed'),profile=spec.articulation;
 const action=(elapsed,id='dresser',targetInstanceId='a',phase='using')=>({id,elapsed,targetInstanceId,phase});
 test('native elapsed owns a single continuous cycle and the selected top drawer only',()=>{
@@ -122,4 +122,22 @@ test('storage digit geometry uses the whole measured segment, including a crossi
  assert.ok(fit?.evidence.ready);
  assert.ok(Math.abs(fit.evidence.lengths[0]-.045)<1e-8&&Math.abs(fit.evidence.lengths[1]-.042)<1e-8);
  assert.equal(fitStorageDigit({base:[0,.022,-.025],lengths:[.004,.004],section,span,back}),null);
+});
+
+test('near-straight source transition uses only real limb length and never admits an unreachable grip',()=>{
+ const p={shoulder:[0,0,0],elbow:[.26,0,0],wrist:[.519,.0227815715,0],target:[.535,0,0],pole:[.2,.2,0]};
+ assert.equal(solveStorageArm(p),null,'the full-contact margin is unchanged');
+ const r=solveStorageArmTransition({...p,reachWeight:.3});assert.ok(r?.projected);assert.ok(r.pathResidual>0&&r.pathResidual<.04);
+ const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);assert.ok(Math.abs(d({x:0,y:0,z:0},r.knee)-r.lengthUpper)<1e-10);assert.ok(Math.abs(d(r.knee,r.ankle)-r.lengthLower)<1e-10);
+ assert.equal(solveStorageArmTransition({...p,target:[.8,0,0],reachWeight:.3}),null,'large intermediate corrections fail closed');
+ for(const reachWeight of [0,1,.9999,NaN,-.1])assert.equal(solveStorageArmTransition({...p,reachWeight}),null,'partial helper cannot admit contact or idle');
+});
+
+test('partial arm returns continuously to its actual source bend without extending it straighter',()=>{
+ const p={shoulder:[0,0,0],elbow:[.26,0,0],wrist:[.519,.0227815715,0],pole:[.2,.2,0]},w=1e-8;
+ const target=p.wrist.map((v,i)=>v+w*([.535,0,0][i]-v));
+ const r=solveStorageArmTransition({...p,target,reachWeight:w});assert.ok(r);
+ assert.ok(Math.hypot(r.knee.x-p.elbow[0],r.knee.y-p.elbow[1],r.knee.z-p.elbow[2])<1e-7);
+ assert.ok(Math.hypot(r.ankle.x,r.ankle.y,r.ankle.z)<=Math.hypot(...p.wrist)+1e-10);
+ assert.equal(solveStorageArmTransition({...p,elbow:[.001,0,0],target,reachWeight:.5}),null);
 });

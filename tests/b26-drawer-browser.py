@@ -309,7 +309,7 @@ PROBE="""async ({who,fixture})=>{
     return {name:names[i],count:chain.length,coords,evidence:e};
    });
    fingerCheck={digits,ready:digits.length===5&&digits.every(d=>d.count===(legacy?4:3)&&d.evidence?.ready)};
-   if(state?.reachWeight>=.9999&&['opening','inspect','closing'].includes(state.phase)){
+   if(['reach','opening','inspect','closing','release'].includes(state?.phase)){
     try{skinCheck=readHandSurface(reach.side,frame,h);}
     catch(e){skinCheck={ready:false,reason:String(e?.stack||e),side:reach.side};}
    }
@@ -345,8 +345,64 @@ async def run(*,fresh,rows,out,cases):
  assert len(cases)==4 and [c['yaw'] for c in cases]==[0,90,180,270] and [c['who'] for c in cases][-2:]==['alex','mira']
  folder=out/'drawer-retail';folder.mkdir(parents=True,exist_ok=True)
  reports=[]
+ async def retail_ownership(page,case,closed):
+  target=case['fixture'];who=case['who'];wallet=closed['credits'];original=closed['item'];identity=closed['model']['modelId']
+  action=lambda name:page.locator('[data-parcel-action="'+name+'"]')
+  read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
+  async def model_ready():
+   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='dresser.reed'&&s.modelMeshes===14&&!s.fallbackEnabled&&s.nativeParts.length===3}",arg=target,timeout=30000)
+  await page.locator('#home-open').tap();await page.locator('#home-furnish').tap()
+  await action('group:owned').tap();await action('select:'+target).tap();await action('move').tap();await action('auto').tap()
+  assert await action('apply').is_enabled(),await page.locator('#parcel-editor').inner_text()
+  # Select a position which the real domain admits in both orientations.
+  # This is read-only preflight; only a trusted canvas touch changes preview.
+  pose=await page.evaluate("""async(id)=>{
+   const {proposeFurnitureMove}=await import('/src/furniture-layout.js'),{getActor}=await import('/src/household.js'),{residentIdsForSimulation}=await import('/src/resident-activity-runtime.js');
+   const root=__A5World.snapshot(),item=root.world.furniture.instances.find(i=>i.instanceId===id),opts={residents:residentIdsForSimulation(root).map(who=>getActor(root,who).position),construction:root.world.construction,outdoors:root.world.outdoors};
+   return [[8.5,-2.5],[10.5,-2.5],[12,-2.5],[8.5,0],[10.5,0],[12,0],[8.5,2.5]].map(([x,z])=>({x,z,yaw:item.yaw})).find(p=>(p.x!==item.x||p.z!==item.z)&&[0,90].every(turn=>proposeFurnitureMove(root.world.furniture,id,{...p,yaw:(p.yaw+turn)%360},opts).ok))??null;
+  }""",target)
+  assert pose,('no safe native dual-orientation editor position',who)
+  project="""async(p)=>{const pc=await import('playcanvas'),app=pc.Application.getApplication(),c=app.root.findComponents('camera').find(c=>c.enabled&&c.entity.enabled),canvas=document.querySelector('#game-canvas'),rect=canvas.getBoundingClientRect(),s=c.worldToScreen(new pc.Vec3(p.x,0,p.z)),x=Math.round(rect.left+s.x),y=Math.round(rect.top+s.y);return {x,y,canvas:document.elementFromPoint(x,y)===canvas};}"""
+  point=None
+  for _ in range(12):
+   point=await page.evaluate(project,pose)
+   if point['canvas']:break
+   await action('zoom-out').tap();await page.evaluate('()=>new Promise(requestAnimationFrame)')
+  assert point and point['canvas'],('placement point not reachable by canvas touch',pose,point)
+  await page.touchscreen.tap(point['x'],point['y'])
+  assert await action('apply').is_enabled(),await page.locator('#parcel-editor').inner_text()
+  await action('apply').tap();moved=await read();qualify(moved,identity)
+  assert abs(moved['item']['x']-pose['x'])<=.001 and abs(moved['item']['z']-pose['z'])<=.001,moved
+  assert (moved['item']['x'],moved['item']['z'])!=(original['x'],original['z']) and moved['credits']==wallet,moved
+  await action('group:owned').tap();await action('select:'+target).tap();await action('rotate').tap()
+  blocked=[];rotation=90
+  for rotation in (90,180,270):
+   if await action('apply').is_enabled():break
+   rejected=await read();qualify(rejected,identity)
+   assert rejected['item']==moved['item'] and rejected['credits']==wallet,rejected
+   blocked.append({'delta':rotation,'feedback':await page.locator('#parcel-editor').inner_text()})
+   if rotation<270:await action('turn').tap()
+  assert await action('apply').is_enabled(),('no safe native changed cardinal rotation',blocked)
+  await action('apply').tap();rotated=await read();qualify(rotated,identity)
+  assert rotated['item']['yaw']==(moved['item']['yaw']+rotation)%360 and rotated['credits']==wallet,rotated
+  await action('group:owned').tap();await action('select:'+target).tap();await action('store').tap()
+  await page.wait_for_function("(id)=>__A5World.snapshot().world.furniture.instances.find(i=>i.instanceId===id).location==='storage'",arg=target)
+  stored=await page.evaluate('()=>__A5World.snapshot()');visual=await page.evaluate('(id)=>__LifeSimFurnitureVisualQA?.()[id]??null',target)
+  assert not visual or visual['modelMeshes']==0,visual
+  assert stored['shop']['credits']==wallet and len([i for i in stored['world']['furniture']['instances'] if i['instanceId']==target])==1,stored
+  await action('group:storage').tap();card=page.locator('.furnish-storage-card').filter(has_text='№'+target);await card.get_by_role('button',name='↩ Разместить',exact=True).tap()
+  assert await action('apply').is_enabled(),await page.locator('#parcel-editor').inner_text()
+  await action('apply').tap();await model_ready();restored=await read();qualify(restored)
+  assert restored['item']['location']=='home' and restored['item']['purchasePriceCredits']==305 and restored['credits']==wallet and restored['item']['instanceId']==target,restored
+  # Residents are intentionally hidden in the furniture editor. Their normal
+  # visibility gate applies again only after leaving it and reloading life.
+  await action('exit').tap();await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2);await model_ready();cold=await read();qualify(cold)
+  assert cold['item']==restored['item'] and cold['credits']==wallet and cold['version']==1,cold
+  await page.screenshot(path=str(folder/(who+'-retail-cold.png')))
+  print('B26_RETAIL_OWNERSHIP_PASS',who,flush=True)
+  return {'original':original,'moved':moved,'rotationDelta':rotation,'blockedPreviews':blocked,'rotated':rotated,'storedVisual':visual,'restored':restored,'cold':cold}
  async def one(case):
-  who=case['who'];target=case['fixture'];ctx,page=await fresh(case['root'])
+  who=case['who'];target=case['fixture'];ctx,page=await fresh(case['root'],record=case['yaw'] in (0,180))
   read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
   async def ready():
    await rows(page,2)
@@ -445,6 +501,15 @@ async def run(*,fresh,rows,out,cases):
    # trial remains a failure, with actual evidence retained for diagnosis.
    reach_samples=[s for s in using+tail if s['storagePhase']['phase'] in ('opening','inspect','closing') and s['storagePhase']['reachWeight']>=.9999]+[held,still,cold,cold_still]+[x['state'] for x in held_review+cold_review]
    reach_failures=[];finger_failures=[];skin_failures=[]
+   transition_samples=[s for s in using+tail if (s.get('storagePhase') or {}).get('phase') in ('reach','release') and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1 and s.get('skinCheck')]
+   release_samples=[s for s in tail if (s.get('storagePhase') or {}).get('phase')=='release' and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1]
+   (folder/(who+'-release-observation.json')).write_text(json.dumps(release_samples,indent=2))
+   assert all((s.get('reach') or {}).get('status') in ('preparing','palm-contact-preview') and s.get('skinCheck') for s in release_samples),('release lost its real owned hand pose',who,[(s['storagePhase']['reachWeight'],s.get('reach')) for s in release_samples])
+   transition_failures=[s for s in transition_samples if not s['skinCheck'].get('complete') or s['skinCheck'].get('paletteError',1)>.0001 or s['skinCheck'].get('overlappingFaces',1)!=0 or s['skinCheck'].get('insideVertexOccurrences',1)!=0]
+   assert any(s['storagePhase']['phase']=='reach' for s in transition_samples),('missing actual partial reach skin witness',who)
+   if complete:assert any(s['storagePhase']['phase']=='release' and s['storagePhase']['reachWeight']<=.8 for s in transition_samples),('missing partial release skin witness',who)
+   (folder/(who+'-transition-failures.json')).write_text(json.dumps(transition_failures,indent=2))
+   print('B26_TRANSITION_RESULT',who,len(transition_samples),'failed',len(transition_failures),flush=True)
    held_rig=held.get('rigLocal') or {};held_reach=held.get('reach') or {}
    def plan_key(r):return tuple(r.get(k) for k in ['handle','side','plannedLean','plannedDown','plannedForward'])
    def all_points(r):
@@ -486,17 +551,21 @@ async def run(*,fresh,rows,out,cases):
    (folder/(who+'-skin-failures.json')).write_text(json.dumps(skin_failures,indent=2))
    print('B26_SKIN_RESULT',who,len(reach_samples),'failed',len(skin_failures),flush=True)
    receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled','heldReview':held_review,'coldReview':cold_review}
+   receipt['retail']=await retail_ownership(page,case,done)
    (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
-   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures),'skinFailures':len(skin_failures)}
+   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures),'skinFailures':len(skin_failures),'transitionSamples':len(transition_samples),'transitionFailures':len(transition_failures),'retailPass':True}
   try:
    await ready()
-   return await asyncio.wait_for(bounded(),timeout=100)
-  finally:await ctx.close()
+   return await asyncio.wait_for(bounded(),timeout=135)
+  finally:
+   await ctx.close()
+   if page.video:
+    video=P(await page.video.path());video.replace(folder/(who+'-native-lifecycle.webm'))
  for case in cases:reports.append(await one(case))
  palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
  finger_pass=all(r['fingerFailures']==0 for r in reports)
- skin_pass=all(r['skinFailures']==0 for r in reports)
- (folder/'summary.json').write_text(json.dumps({'status':'SKIN_PREVIEW_PASS' if palm_pass and finger_pass and skin_pass else 'SKIN_PREVIEW_FAIL','palmPass':palm_pass,'fingerPass':finger_pass,'skinPass':skin_pass,'cases':reports,'scope':'actual upper drawer, existing palm and digit-chain gates, selected weighted hand/arm skin against actual bars and supports; other cabinet/body skin, natural transitions, Q-D2 ART, ownership and second geometry remain open'},indent=2))
+ skin_pass=all(r['skinFailures']==0 and r['transitionFailures']==0 for r in reports)
+ (folder/'summary.json').write_text(json.dumps({'status':'SKIN_PREVIEW_PASS' if palm_pass and finger_pass and skin_pass else 'SKIN_PREVIEW_FAIL','palmPass':palm_pass,'fingerPass':finger_pass,'skinPass':skin_pass,'cases':reports,'scope':'actual upper drawer, existing palm and digit-chain gates, selected weighted hand/arm skin against actual bars and supports; other cabinet/body skin, natural transitions, Q-D2 ART and second geometry remain open; selected hand/arm partial reach/release and actual retail move/rotate/store/restore/reload included, not continuous collision certification'},indent=2))
  print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),'PALM',palm_pass,flush=True)
  assert palm_pass,('actual common palm reach not yet qualified',reports)
  assert finger_pass,('actual common storage digit contact not yet qualified',reports)

@@ -58,6 +58,21 @@ export function solveStorageArm({shoulder,elbow,wrist,target,pole}={}){
  return result.reachable?{...result,margin}:null;
 }
 
+// A source idle arm may naturally be straighter than the contact safety
+// envelope. A blended intermediate waypoint is not a grip target: project it
+// onto the measured source reach circle, with a bounded 40mm path correction.
+// This helper cannot admit full contact; that always uses solveStorageArm.
+export function solveStorageArmTransition({shoulder,elbow,wrist,target,pole,reachWeight}={}){
+ if(!Number.isFinite(reachWeight)||reachWeight<=0||reachWeight>=.9999||![shoulder,elbow,wrist,target,pole].every(triple))return null;
+ const vec=a=>({x:a[0],y:a[1],z:a[2]}),distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+ const upper=distance(vec(shoulder),vec(elbow)),lower=distance(vec(elbow),vec(wrist)),sourceRadius=distance(vec(shoulder),vec(wrist));
+ if(upper<.02||lower<.02||sourceRadius<=Math.abs(upper-lower)+.001)return null;
+ const sourceStretch=Math.min(1,sourceRadius/(upper+lower)),blendedPole=elbow.map((v,i)=>v+(pole[i]-v)*reachWeight);
+ const result=solveTwoBoneTargets({hip:vec(shoulder),knee:vec(elbow),ankle:vec(wrist),target:vec(target),pole:vec(blendedPole),maxStretch:sourceStretch});
+ const pathResidual=distance(result.ankle,vec(target));
+ return pathResidual<=.04?{...result,projected:!result.reachable,pathResidual}:null;
+}
+
 // Render-only conservative body envelope checks. A box is authored from
 // actual fixture geometry, not an actor-dependent correction. Segment
 // proxies are sampled at <=20 mm with half-step padding, so the gap
