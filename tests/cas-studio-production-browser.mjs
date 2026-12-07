@@ -207,6 +207,8 @@ try{
      if(beforeOther!=='none')assert.equal(await page.locator('#studio-field-'+other).inputValue(),beforeOther,'changing one slot must retain its selected partner');
     };
     const pairIs=async(upper,lower)=>{assert.equal(await page.locator('#studio-field-upper').inputValue(),upper);assert.equal(await page.locator('#studio-field-lower').inputValue(),lower);assert.equal(await page.locator('#studio-field-footwear').inputValue(),wardrobe.footwear);};
+    // Choose the qualified original casual set before its upper; do not cross the held sport-bottom pair.
+    if(wardrobe.initial==='female_casualsuit02'){await tap('studio-tile-outfit-'+wardrobe.initial);await ready();}
     await selectGarment('upper',wardrobe.initial);await pairIs(wardrobe.initial,wardrobe.initial);
     if(wardrobe.failureSource){
      const stored=await bytes(),previous=await previewWitness();
