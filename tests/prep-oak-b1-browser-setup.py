@@ -5,7 +5,7 @@ historical diagnostics only: the production witness always starts case['journey'
 from pathlib import Path as P
 import hashlib, shutil, subprocess
 
-BASE_BROWSER = '05f762b0be56de1ee2e0684bf1e1a1f1cc2111a6'
+BASE_BROWSER = '7ab0911b566a3e55bab5959417e162bf32c56c1b'
 BASE_SEED = '054062a69f2240a07fc6cbd6f0be06e7b6a8345e'
 def blob(data):
  return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()

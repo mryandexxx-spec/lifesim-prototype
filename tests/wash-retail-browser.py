@@ -11,7 +11,7 @@ def prepare():
  seed=P('game/tests/a5-world-seed.mjs');browser=P('game/tests/a5-world-browser.py')
  old=seed.read_bytes();driver=browser.read_bytes()
  assert blob(old)=='054062a69f2240a07fc6cbd6f0be06e7b6a8345e'
- assert blob(driver)=='05f762b0be56de1ee2e0684bf1e1a1f1cc2111a6'
+ assert blob(driver)=='7ab0911b566a3e55bab5959417e162bf32c56c1b'
  anchor='  motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};'
  assert old.decode().count(anchor)==1
  extra="""  const washBaseline=[];
