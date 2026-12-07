@@ -11,14 +11,14 @@ concurrency:
 jobs:
   prep-oak-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && (((github.head_ref == 'fix/furniture-visual-ownership-b0' || ((github.head_ref == 'feat/furniture-b2-3-prep-stone' || github.head_ref == 'feat/furniture-b2-4-sink-farm') && github.base_ref == 'fix/furniture-visual-ownership-b0')) && needs.targeted.outputs.domain_phase == 'true') || github.head_ref == 'fix/kprop-01-chef-knife' || github.head_ref == 'fix/kprop-02-cutting-board' || github.head_ref == 'fix/kprop-03-prep-bowl' || github.head_ref == 'fix/kprop-04-ingredients') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && (((github.head_ref == 'fix/furniture-visual-ownership-b0' || ((github.head_ref == 'feat/furniture-b2-3-prep-stone' || github.head_ref == 'feat/furniture-b2-4-sink-farm' || github.head_ref == 'feat/furniture-b2-5-sink-steel') && github.base_ref == 'fix/furniture-visual-ownership-b0')) && needs.targeted.outputs.domain_phase == 'true') || github.head_ref == 'fix/kprop-01-chef-knife' || github.head_ref == 'fix/kprop-02-cutting-board' || github.head_ref == 'fix/kprop-03-prep-bowl' || github.head_ref == 'fix/kprop-04-ingredients') && github.event.pull_request.head.repo.full_name == github.repository }}
     # Four native journeys per exact SKU checkout keep the existing time budget.
     # Legacy KPROP callers retain oak; B2.3 and the aggregate prove both worktops.
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        sku: ${{ fromJSON((github.head_ref == 'fix/furniture-visual-ownership-b0' || github.head_ref == 'feat/furniture-b2-3-prep-stone' || github.head_ref == 'feat/furniture-b2-4-sink-farm') && '["prep.oak","prep.stone"]' || '["prep.oak"]') }}
+        sku: ${{ fromJSON((github.head_ref == 'fix/furniture-visual-ownership-b0' || github.head_ref == 'feat/furniture-b2-3-prep-stone' || github.head_ref == 'feat/furniture-b2-4-sink-farm' || github.head_ref == 'feat/furniture-b2-5-sink-steel') && '["prep.oak","prep.stone"]' || '["prep.oak"]') }}
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.
@@ -1661,7 +1661,14 @@ jobs:
     uses: ./.github/workflows/cf-cpu-portability.yml
   wash-farm-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'fix/furniture-visual-ownership-b0' || (github.head_ref == 'feat/furniture-b2-4-sink-farm' && github.base_ref == 'fix/furniture-visual-ownership-b0')) && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'fix/furniture-visual-ownership-b0' || ((github.head_ref == 'feat/furniture-b2-4-sink-farm' || github.head_ref == 'feat/furniture-b2-5-sink-steel') && github.base_ref == 'fix/furniture-visual-ownership-b0')) && github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sku: ['sink.farm','sink.steel']
+    env:
+      WASH_RETAIL_SKU: ${{ matrix.sku }}
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.
@@ -1712,7 +1719,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd game && node tests/a5-world-seed.mjs ../seed.json && python -u scripts/cas-pages-layout.py --qa site)
-      - name: Actual farm wash contact and owned lifecycle on exact candidate
+      - name: Actual qualified wash contact and owned lifecycle on exact candidate
         timeout-minutes: 8
         run: |
           set -euo pipefail
@@ -1724,7 +1731,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wash-farm-integrated
+          name: wash-retail-${{ matrix.sku }}-integrated
           path: evidence/
           retention-days: 7
           if-no-files-found: warn

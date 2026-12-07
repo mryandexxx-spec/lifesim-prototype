@@ -21,6 +21,7 @@ const MODEL_FILES=new Set([
   'assets/furniture/meshy-room-v3/prep.stone.q-a1-6d5ea218.glb',
   'assets/furniture/meshy-room-v2/prep.oak.b1-81b9e607.glb',
   'assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.glb',
+  'assets/furniture/meshy-room-v3/sink.steel.q-s1-2348a4ee.glb',
   'assets/props/chef-knife-a2-b7ca78a3.glb',
   'assets/props/cutting-board-a2-528c764a.glb',
   'assets/props/prep-bowl-a1-0062fdf0.glb',

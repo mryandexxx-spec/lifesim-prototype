@@ -12,7 +12,8 @@ export const WASH_WORKSPACE=Object.freeze({
  wristLimit:.025,palmLimit:.002
 });
 export const WASH_ASSETS=Object.freeze({
- '72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8':Object.freeze({assetFile:'sink.farm.q-a1-72ded944.glb',bytes:35132})
+ '72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8':Object.freeze({assetFile:'sink.farm.q-a1-72ded944.glb',bytes:35132}),
+ '2348a4ee9a11007dca5cced777c45a8c1565609e34082edbbbc0100e8cd08694':Object.freeze({assetFile:'sink.steel.q-s1-2348a4ee.glb',bytes:35168})
 });
 export function washProfileForSpec(spec,assets=WASH_ASSETS){
  if(!spec||spec.prefabId!=='sink'||spec.authoredSpace!=='instance-local'||
