@@ -145,7 +145,9 @@ def material(raw,id,style,a,b):
     return result
 
 mp=stage/'wardrobe-items.json';old_raw=mp.read_bytes();old=json.loads(old_raw)
-need(rec(old_raw)=={'bytes':653711,'sha256':'772ec36465daf53cb643c72bbf07b6bb826ac00066d159c16e73c7f37bb35ad2'},'exact published W07 descriptor')
+print('W08_BASE_DESCRIPTOR',json.dumps(rec(old_raw),separators=(',',':')),flush=True)
+# Exact deployed W07 site passport, not the pre-integration diagnostic receipt.
+need(rec(old_raw)=={'bytes':653711,'sha256':'8b0d16a57edbd0b783953763887190c1cd737f59eb514f158a10398c9a2e328a'},'exact published W07 descriptor')
 need(old['schema']==1 and len(old['sources'])==12,'stock W07 sources')
 need(old['holds']==[{'upper':'female_casualsuit02','lower':'female_sportsuit01','reason':'existing-unqualified-pair'}],'preserve original female reverse HOLD')
 family=old['families']['female'];body_raw=checked((stage/family['body']['path']).read_bytes(),family['body']);body=unpack(body_raw)
