@@ -1,0 +1,86 @@
+name: CAS template W08 — female upper family transfer
+on:
+  push:
+    branches: [diagnostic/cas-template-w08-female]
+    paths:
+      - 'experiments/cas-template-w08/**'
+      - '.github/workflows/cas-template-w08.yml'
+permissions:
+  contents: read
+jobs:
+  female-template:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [top, sport]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse authoring source before restoration
+        run: python3 -m py_compile experiments/cas-template-w08/stage.py
+      - name: Restore exact W07 and author four standalone female uppers
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor artifacts/cas-studio-host/w08
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          export PYTHONPATH="$RUNNER_TEMP/cas-pillow"
+          python3 scripts/stage-cas-runtime.py a5-preview
+          python3 experiments/cas-template-w08/stage.py a5-preview artifacts/cas-studio-host/w08
+          node --check src/cas-wardrobe-catalog.mjs
+          node --check experiments/cas-template-w08/cases.generated.mjs
+          node --check tests/cas-w08-native.generated.mjs
+          node --check scripts/cas-w08-qualification.generated.mjs
+          node --check a5-preview/editor-verified-cache.mjs
+      - name: Exact affected structural compilation and inherited HOLD controls
+        if: matrix.kind == 'top'
+        run: |
+          set -euo pipefail
+          mv a5-preview/wardrobe-items-qualification.json artifacts/cas-studio-host/w08/base-qualification.json
+          timeout 8m node scripts/cas-w08-qualification.generated.mjs a5-preview
+          cp a5-preview/wardrobe-items-qualification.json artifacts/cas-studio-host/w08/batch-qualification.json
+      - name: Ordinary CAS and world WebKit on admitted female pairs
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 scripts/cas-pages-layout.py --qa site
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/w08-http.log 2>&1 &
+          sleep 2
+          mapfile -t cases < <(node --input-type=module -e "import {WARDROBE_CASES} from './experiments/cas-template-w08/cases.generated.mjs'; for(const c of WARDROBE_CASES)if(c.upper.startsWith('female_'+process.env.KIND+'_'))console.log(c.id)")
+          if [ "$KIND" = top ]; then test "${#cases[@]}" -eq 2; else test "${#cases[@]}" -eq 4; fi
+          for case_id in "${cases[@]}"; do
+            timeout 7m node tests/cas-w08-native.generated.mjs webkit "--wardrobe-case=$case_id"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w08-${{ matrix.kind }}
+          path: artifacts/cas-studio-host/
+          if-no-files-found: warn
+          retention-days: 7
