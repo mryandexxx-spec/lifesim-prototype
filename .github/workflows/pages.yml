@@ -189,6 +189,8 @@ jobs:
           node --check src/meshy-furniture-visual.js
           node --check src/storage-contact.mjs
           node --check src/storage-reach-preview.mjs
+          node --check src/storage-hand-calibration.mjs
+          node --check src/storage-hand-calibrations.mjs
           node --check src/dining.js
           node --check src/grill-catalog.js
           node --check src/grill-r1.js
@@ -407,7 +409,7 @@ jobs:
           cp src/mounted-lighting.js site/src/
           cp src/window-mount.js site/src/
           cp src/furniture-products.js src/furniture-procedural-library.js src/furniture-thumbnails.js src/seat-furniture.js src/dining.js src/furniture-interactions.js site/src/
-          cp src/meshy-furniture-policy.js src/meshy-furniture-visual.js src/storage-contact.mjs src/storage-reach-preview.mjs src/bed-bedding-fit.mjs src/of-interior-assets.js src/of-vegetation-assets.js src/of-vegetation-far-data.js src/of-vegetation-visual.js src/of-garden-assets.js src/of-garden-visual.js src/of-outdoor-assets.js src/of-outdoor-visual.js site/src/
+          cp src/meshy-furniture-policy.js src/meshy-furniture-visual.js src/storage-contact.mjs src/storage-reach-preview.mjs src/storage-hand-calibration.mjs src/storage-hand-calibrations.mjs src/bed-bedding-fit.mjs src/of-interior-assets.js src/of-vegetation-assets.js src/of-vegetation-far-data.js src/of-vegetation-visual.js src/of-garden-assets.js src/of-garden-visual.js src/of-outdoor-assets.js src/of-outdoor-visual.js site/src/
           cp src/meshy-room-v2-data.js site/src/
           cp src/meshy-room-v3-data.js site/src/
           cp src/object-definition-registry.js src/object-effect-engine.js src/object-legacy-adapter.js src/shop-catalog-selector.js site/src/

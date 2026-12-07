@@ -10127,6 +10127,13 @@ function boot() {
   if(furnitureVisualMode==='qa')window.__LifeSimPrepBoardQA=id=>{
     const fixture=decorNodes.get(id);return fixture?prepBoardReceipt(pc,fixture):null;
   };
+  if(furnitureVisualMode==='qa')window.__LifeSimFocusStorageGripQA=(id,yaw,pitch=25,distance=.85)=>{
+    const action=getActor(game,id)?.action,receipt=storageReachPreview.receipt(id);
+    if(action?.phase!=='using'||!receipt?.handle||![yaw,pitch,distance].every(Number.isFinite)||pitch<6||pitch>80||distance<.35||distance>3)return false;
+    const fixture=decorNodes.get(action.targetInstanceId),frame=meshyFurniture.fixtureContactFrame(fixture)?.handles.find(h=>h.id===receipt.handle);
+    if(!frame?.point?.every(Number.isFinite))return false;
+    const [x,y,z]=frame.point;cameraFocus=null;setView({centerX:x,centerY:y,centerZ:z,yaw,pitch,distance});return true;
+  };
   if(furnitureVisualMode==='qa')window.__LifeSimFocusKnifeQA=(yaw)=>{
     const grip=window.__PrepLiveContact?.()?.grip;
     if(!grip?.handleWorld?.every(Number.isFinite))return false;
@@ -11796,13 +11803,13 @@ function boot() {
     // are current. Tests only observe its receipt, never manipulate joints.
     const storageOwners=new Set();
     for(const id of residentIdsForSimulation(game)){
-      const actor=getActor(game,id),action=actor?.action;
+      const actor=getActor(game,id),action=actor?.action,rig=storageRigFor(id);
+      storageReachPreview.prepare(rig);
       if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))continue;
       const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId),spec=item&&meshyFurnitureSpec(item.itemDefinitionId);
       const phase=item&&storageInspectionState(action,item.instanceId,spec?.articulation);
       if(!phase||phase.phase==='idle'||!spec.articulation.parts.some(p=>p.handles?.some(h=>h.status==='grasp-preview'||h.status==='grasp-qualified')))continue;
       const fixture=decorNodes.get(item.instanceId);
-      const rig=storageRigFor(id);
       storageOwners.add(id);
       storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount),spec.articulation.bodyClearance,actor.position);
     }

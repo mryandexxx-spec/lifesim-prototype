@@ -1,14 +1,17 @@
 /** Diagnostic common storage palm-contact candidate. The existing action,
  * moving GLB part and actual measured skeleton are authoritative. No domain
  * mutation, bone scaling, navigation-root/foot shift, props or new animation assets.
- * This is not a finger grasp or full skin-clearance qualification.
+ * Anatomical hand metadata covers only admitted source/handle pairs; actual
+ * weighted-skin contact and full furniture qualification remain separate gates.
  */
-import {solveStorageArm,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness,fitStorageDigit,storageDigitEvidence} from './storage-contact.mjs';
+import {solveStorageArm,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness} from './storage-contact.mjs';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
+import {readStorageHandCalibrationSource,storageHandSourceKey,storageHandCalibrationFits,applyStorageHandCalibration} from './storage-hand-calibration.mjs';
+import {STORAGE_HAND_CALIBRATIONS} from './storage-hand-calibrations.mjs';
 const qdot=(a,b)=>Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
 const xyz=v=>[v.x,v.y,v.z];
 export function createStorageReachPreview(pc){
- const owners=new Map(),rigCache=new WeakMap(),receipts=new Map(),leafAxes=new WeakMap(),fingerFits=new WeakMap();
+ const owners=new Map(),rigCache=new WeakMap(),receipts=new Map(),handProfiles=new WeakMap();
  const V=p=>new pc.Vec3(...p),targetVec=p=>new pc.Vec3(p.x,p.y,p.z);
  const visible=n=>{for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true};
  const ancestor=(node,root)=>{for(let n=node;n;n=n.parent)if(n===root)return true;return false};
@@ -49,7 +52,7 @@ export function createStorageReachPreview(pc){
   forward.sub(across.clone().mulScalar(acrossOffset));const length=forward.length();if(!(length>=.02&&length<=.16))return null;forward.normalize();
   return {w,across,forward,normal:new pc.Vec3().cross(forward,across).normalize(),width,length,acrossOffset};
  }
- function target(h,p){
+ function target(h,p,profile){
   if(!h?.section||!['R','L'].includes(h.side))return null;
   const across=V(h.axis).mulScalar(h.side==='R'?-1:1),palmar=V(h.outward).mulScalar(-1);
   const normal=palmar.clone().mulScalar(h.side==='R'?-1:1),forward=new pc.Vec3().cross(across,normal).normalize();
@@ -58,7 +61,9 @@ export function createStorageReachPreview(pc){
   // Centre the measured knuckle row on the clear span and leave it one
   // section half-height + 10mm beyond the shaft for inward finger flexion.
   const gripForward=p.length-h.section[0]/2-.010;if(gripForward<.005)return null;
-  return {across,palmar,forward,anchor,gripForward,wrist:anchor.clone().sub(across.clone().mulScalar(p.acrossOffset)).sub(forward.clone().mulScalar(gripForward)).sub(palmar.clone().mulScalar(.16*p.width))};
+  const wrist=anchor.clone().sub(across.clone().mulScalar(p.acrossOffset)).sub(forward.clone().mulScalar(gripForward)).sub(palmar.clone().mulScalar(.16*p.width));
+  if(profile)wrist.add(forward.clone().mulScalar(profile.parameters[0])).add(palmar.clone().mulScalar(profile.parameters[1]));
+  return {across,palmar,forward,anchor,gripForward,wrist};
  }
  function turn(bone,tip,goal){
   const from=tip.getPosition().clone().sub(bone.getPosition()),to=goal.clone().sub(bone.getPosition());
@@ -67,70 +72,33 @@ export function createStorageReachPreview(pc){
   bone.setRotation(swing.mul(bone.getRotation()));
  }
 
- // Same inverse-bind leaf guide used by the proven kitchen grip. A CAS
- // terminal bone without a child is never reported as an actual skin tip.
- function leafAxis(model,leaf,parent){
-  const cached=leafAxes.get(leaf);if(cached?.parent===parent)return cached.axis;
-  for(const render of model.findComponents('render'))for(const mi of render.meshInstances||[]){
-   const skin=mi.skinInstance,bones=skin?.bones,binds=skin?.skin?.inverseBindPose;
-   if(!bones||!binds)continue;
-   const i=bones.indexOf(leaf),j=bones.indexOf(parent);if(i<0||j<0||!binds[i]||!binds[j])continue;
-   const end=new pc.Mat4().copy(binds[i]).invert().getTranslation(new pc.Vec3()),
-    start=new pc.Mat4().copy(binds[j]).invert().getTranslation(new pc.Vec3()),
-    axis=binds[i].transformVector(end.sub(start),new pc.Vec3());
-   if(axis.length()<1e-8||!xyz(axis).every(Number.isFinite))continue;
-   axis.normalize();leafAxes.set(leaf,{parent,axis});return axis;
-  }
-  return null;
+ // The asset factory owns source-specific skin calibration data. The
+ // interaction sees only the exact anonymous geometry key and a measured
+ // handle class. Resolving a profile never writes a live actor or fixture.
+ function handCalibration(bones,h,side){
+  const cached=handProfiles.get(h.wrist);if(cached&&cached.model===bones.model)return cached;
+  const state={model:bones.model,status:'pending',key:null,source:null,profile:null};handProfiles.set(h.wrist,state);
+  try{
+   state.source=readStorageHandCalibrationSource(pc,bones.model,h,side);
+   if(!state.source){state.status='invalid-source';return state;}
+   storageHandSourceKey(state.source).then(key=>{
+    state.key=key;state.profile=STORAGE_HAND_CALIBRATIONS.find(p=>p.key===key&&p.side===side)??null;
+    state.status=state.profile?'ready':'unsupported-source';
+   }).catch(error=>{state.status='invalid-source';state.error=String(error);});
+  }catch(error){state.status='invalid-source';state.error=String(error);}
+  return state;
  }
- function closeDigits(bones,h,p,handle,weight,writes){
-  const palmar=p.normal.clone().mulScalar(handle.side==='R'?-1:1);
-  // A virtual copy of the bar follows the current palm during reach and
-  // release. At weight 1 its position coincides with the actual moving bar.
-  const centre=p.w.clone().add(p.across.clone().mulScalar(p.acrossOffset))
-   .add(p.forward.clone().mulScalar(p.length-handle.section[0]/2-.010))
-   .add(palmar.clone().mulScalar(.16*p.width+handle.section[1]/2));
-  const axes=[p.across,p.forward,palmar],project=v=>axes.map(axis=>v.clone().sub(centre).dot(axis)),
-   world=v=>axes.reduce((a,axis,i)=>a.add(axis.clone().mulScalar(v[i])),centre.clone()),
-   direction=v=>axes.reduce((a,axis,i)=>a.add(axis.clone().mulScalar(v[i])),new pc.Vec3()).normalize();
-  const names=['Thumb','Index','Middle','Ring','Pinky'],trials=[];
-  for(let i=0;i<5;i++){
-   const chain=h.digits[i],name=names[i];
-   if(chain.length!==(bones.native?4:3)||chain.slice(1).some((b,j)=>!ancestor(b,chain[j]))){trials.push({name,reason:'missing-chain'});continue;}
-   const points=chain.map(b=>b.getPosition().clone()),base=project(points[0]),
-    lengths=points.slice(1).map((v,j)=>v.distance(points[j])),
-    signature=[...base,...lengths,...handle.section,handle.clearSpan,handle.backClearance];
-   let cached=fingerFits.get(chain[0]);
-   if(!cached||signature.length!==cached.signature.length||signature.some((v,j)=>Math.abs(v-cached.signature[j])>1e-4)){
-    cached={signature,fit:fitStorageDigit({base,lengths,section:handle.section,span:handle.clearSpan,back:handle.backClearance,thumb:i===0})};
-    fingerFits.set(chain[0],cached);
-   }
-   const axis=chain.length===3?leafAxis(bones.model,chain[2],chain[1]):null;
-   trials.push({name,chain,lengths,base,fit:cached.fit,axis,reason:!cached.fit?'no-safe-section-fit':chain.length===3&&!axis?'missing-skin-bind-axis':null});
-  }
-  // The preview may report a failed geometric fit, but never silently
-  // qualify or apply a half-configured hand. Keep the R6 palm witness.
-  if(trials.some(t=>t.reason))return {ready:false,reason:'digit-plan-unavailable',digits:trials.map(({name,lengths,base,reason})=>({name,lengths,base,reason}))};
-  const blend=weight*weight*(3-2*weight),details=[];
-  for(const t of trials){
-   const {chain,fit,axis,lengths,name}=t;
-   turn(chain[0],chain[1],world(fit.middle));turn(chain[1],chain[2],world(fit.end));
-   const desired=direction(fit.direction);
-   if(chain[3])turn(chain[2],chain[3],chain[2].getPosition().clone().add(desired));
-   else{
-    const current=chain[2].getWorldTransform().transformVector(axis,new pc.Vec3()).normalize();
-    chain[2].setRotation(new pc.Quat().setFromDirections(current,desired).mul(chain[2].getRotation()));
-   }
-   const rotations=chain.slice(0,3).map(b=>b.getLocalRotation().clone());
-   for(let j=0;j<3;j++)chain[j].setLocalRotation(new pc.Quat().slerp(writes.get(chain[j]).before,rotations[j],blend));
-   const actual=chain.map(b=>project(b.getPosition())),e=storageDigitEvidence(actual,handle.section,handle.clearSpan,handle.backClearance,name==='Thumb');
-   const drift=e?Math.max(...e.lengths.map((v,i)=>Math.abs(v-lengths[i]))):Infinity;
-   const actualAxis=chain[3]?chain[3].getPosition().clone().sub(chain[2].getPosition()).normalize():
-    chain[2].getWorldTransform().transformVector(axis,new pc.Vec3()).normalize();
-   details.push({name,sourceLengths:lengths,actual,evidence:e,drift,terminal:chain[3]?'actual-child':'bind-axis-guide',
-    terminalAlignment:actualAxis.dot(desired),plannedDirection:fit.direction,planned:fit.evidence});
-  }
-  return {ready:details.every(d=>d.evidence?.ready&&d.drift<=.001&&d.terminalAlignment>=.98),digits:details,blend};
+ function closeDigits(h,calibration,weight,writes){
+  const lengths=h.digits.map(chain=>chain.slice(1).map((b,j)=>b.getPosition().distance(chain[j].getPosition())));
+  const applied=applyStorageHandCalibration(pc,calibration.source,calibration.profile,weight,writes);
+  const names=['Thumb','Index','Middle','Ring','Pinky'];
+  const digits=h.digits.map((chain,i)=>{
+   const actualLengths=chain.slice(1).map((b,j)=>b.getPosition().distance(chain[j].getPosition()));
+   const drift=Math.max(...actualLengths.map((v,j)=>Math.abs(v-lengths[i][j])));
+   return {name:names[i],sourceLengths:lengths[i],actualLengths,drift};
+  });
+  return {ready:applied&&digits.every(d=>d.drift<=.001),method:'source-calibrated-anatomical',key:calibration.key,digits,
+   scope:'exact calibrated local rotations and preserved real joint lengths; live weighted skin contact is independently qualified'};
  }
  function apply(id,rig,fixture,phase,actual,predict,bodyBoxes,actorPosition){
   let r=owners.get(id);release(r);
@@ -161,6 +129,10 @@ export function createStorageReachPreview(pc){
    if(!r.contactLocked){r.plan=null;r.planBasis=null;r.failedBasis=null;}
    return fail('source-not-settled',{sourceReadyFrames,sourceBaseError,sourceClip,facing:xyz(facing),base:xyz(base),contactLocked:!!r.contactLocked});
   }
+  const calibrations=Object.fromEntries(Object.entries(hands).map(([side,h])=>[side,handCalibration(bones,h,side)]));
+  const calibrationInfo=Object.fromEntries(Object.entries(calibrations).map(([side,c])=>[side,{status:c.status,key:c.key,error:c.error??null}]));
+  if(Object.values(calibrations).some(c=>c.status==='pending'))return fail('hand-calibration-pending',{calibrations:calibrationInfo});
+  if(!Object.values(calibrations).some(c=>c.status==='ready'))return fail('hand-calibration-unavailable',{calibrations:calibrationInfo});
   if(phase.reachWeight<=0)return fail('reach-not-started',{sourceReadyFrames,sourceBaseError,sourceClip});
   const legs=values.map(h=>({h,foot:h.foot.getPosition().clone(),rotation:h.foot.getRotation().clone(),
    upper:h.thigh.getPosition().distance(h.shin.getPosition()),lower:h.shin.getPosition().distance(h.foot.getPosition())}));
@@ -220,14 +192,14 @@ export function createStorageReachPreview(pc){
    const armLength=h.upper.getPosition().distance(h.fore.getPosition())+h.fore.getPosition().distance(h.wrist.getPosition());
    const shoulder=h.upper.getPosition();let margin=Infinity;
    for(const frame of frames){
-    const t=target(frame.handles.find(v=>v.id===handle.id),p);if(!t)return null;
+    const t=target(frame.handles.find(v=>v.id===handle.id),p,calibrations[handle.side].profile);if(!t)return null;
     const dist=shoulder.distance(t.wrist),lower=h.fore.getPosition().distance(h.wrist.getPosition()),upper=shoulder.distance(h.fore.getPosition());
     margin=Math.min(margin,.985*armLength-dist,dist-Math.abs(upper-lower)-.001);
    }
    bestMargin=Math.max(bestMargin,margin);
    return margin>=.012?{id:handle.id,side:handle.side,margin}:null;
   }
-  const eligible=actual.handles.filter(h=>['grasp-preview','grasp-qualified'].includes(h.status)).sort((a,b)=>b.side.localeCompare(a.side));
+  const eligible=actual.handles.filter(h=>['grasp-preview','grasp-qualified'].includes(h.status)&&calibrations[h.side]?.status==='ready'&&storageHandCalibrationFits(calibrations[h.side].profile,h)).sort((a,b)=>b.side.localeCompare(a.side));
   let plan=null;
   function evaluate(candidate,preferred=null){
    if(!setUpper(candidate,1))return null;
@@ -258,7 +230,7 @@ export function createStorageReachPreview(pc){
   if(!setUpper(plan,weight))return rollback('stance-transition-unavailable',{plan:r.plan});
   const planted=plantLegs(plan,weight),clearance=planted&&bodyClearance();
   if(!planted||!clearance||clearance.gap<0)return rollback('stance-transition-clearance',{plan:r.plan,planted,clearance});
-  const h=hands[plan.side],p=palm(h),handle=actual.handles.find(v=>v.id===plan.id),t=p&&target(handle,p);
+  const h=hands[plan.side],p=palm(h),handle=actual.handles.find(v=>v.id===plan.id),calibration=calibrations[plan.side],t=p&&target(handle,p,calibration.profile);
   if(!t)return rollback('palm-frame-unavailable',{plan:r.plan});
   const shoulder=h.upper.getPosition().clone(),elbow=h.fore.getPosition().clone(),wrist=h.wrist.getPosition().clone();
   const dest=wrist.clone().lerp(wrist,t.wrist,weight),pole=shoulder.clone().add(world.transformVector(V([plan.side==='R'?-.5:.5,-.4,-.20])));
@@ -269,11 +241,11 @@ export function createStorageReachPreview(pc){
   const first=new pc.Quat().setFromDirections(pre.across,t.across),second=new pc.Quat().setFromDirections(first.transformVector(pre.forward),t.forward),rotation=new pc.Quat().mul2(second,first).mul(h.wrist.getRotation());
   h.wrist.setRotation(new pc.Quat().slerp(h.wrist.getRotation().clone(),rotation,weight));
   const after=palm(h);if(!after)return rollback('palm-frame-after-rotation');
-  const palmar=after.normal.clone().mulScalar(plan.side==='R'?-1:1),contact=after.w.clone().add(after.across.clone().mulScalar(after.acrossOffset)).add(after.forward.clone().mulScalar(after.length-handle.section[0]/2-.010)).add(palmar.clone().mulScalar(.16*after.width));
-  const fingerContact=closeDigits(bones,h,after,handle,weight,r.writes);
+  const palmar=after.normal.clone().mulScalar(plan.side==='R'?-1:1),contact=after.w.clone().add(after.across.clone().mulScalar(after.acrossOffset)).add(after.forward.clone().mulScalar(after.length-handle.section[0]/2-.010-calibration.profile.parameters[0])).add(palmar.clone().mulScalar(.16*after.width-calibration.profile.parameters[1]));
+  const fingerContact=closeDigits(h,calibration,weight,r.writes);
   const footDrift=Math.max(...Object.values(hands).map((h,i)=>h.foot.getPosition().distance(feet[i]))),rootDrift=bones.base.getPosition().distance(root);
   const limbDrift=Math.max(Math.abs(h.upper.getPosition().distance(h.fore.getPosition())-arm.lengthUpper),Math.abs(h.fore.getPosition().distance(h.wrist.getPosition())-arm.lengthLower)),error=after.w.distance(dest),residual=contact.distance(t.anchor);
-  const detail={fingerContact,sourceReadyFrames,sourceBaseError,sourceClip,phase:phase.phase,weight,amount:phase.amount,handle:plan.id,side:plan.side,lean:lean(),plannedLean:plan.lean,plannedDown:plan.down,plannedForward:plan.forward,bodyGap:clearance.gap,bodyProxy:clearance,legDrift:planted.legDrift,margin:plan.margin,footDrift,rootDrift,limbDrift,error,residual,palmAlignment:palmar.dot(t.palmar),spine:spine.name,pelvis:xyz(local(pelvis.getPosition())),base:xyz(base),facing:xyz(facing),anchor:xyz(local(t.anchor)),actual:xyz(local(contact)),head:xyz(local(head.getPosition())),shoulder:xyz(local(h.upper.getPosition())),elbow:xyz(local(h.fore.getPosition())),wrist:xyz(local(h.wrist.getPosition())),palmWidth:after.width,palmLength:after.length,attempt};
+  const detail={handCalibration:{key:calibration.key,side:plan.side,parameters:[...calibration.profile.parameters],sourceVertices:calibration.source.vertices,sourceFaces:calibration.source.faces},fingerContact,sourceReadyFrames,sourceBaseError,sourceClip,phase:phase.phase,weight,amount:phase.amount,handle:plan.id,side:plan.side,lean:lean(),plannedLean:plan.lean,plannedDown:plan.down,plannedForward:plan.forward,bodyGap:clearance.gap,bodyProxy:clearance,legDrift:planted.legDrift,margin:plan.margin,footDrift,rootDrift,limbDrift,error,residual,palmAlignment:palmar.dot(t.palmar),spine:spine.name,pelvis:xyz(local(pelvis.getPosition())),base:xyz(base),facing:xyz(facing),anchor:xyz(local(t.anchor)),actual:xyz(local(contact)),head:xyz(local(head.getPosition())),shoulder:xyz(local(h.upper.getPosition())),elbow:xyz(local(h.fore.getPosition())),wrist:xyz(local(h.wrist.getPosition())),palmWidth:after.width,palmLength:after.length,attempt};
   if(footDrift>.001||rootDrift>.001||limbDrift>.001||planted.legDrift>.001||error>.025||weight>=.9999&&(residual>.002||detail.palmAlignment<.98))return rollback('actual-contact-residual',detail);
   finishWrites();if(weight>=.9999)r.contactLocked=true;
   const receipt={status:weight>=.9999?'palm-contact-preview':'preparing',...detail};receipts.set(id,receipt);return receipt;
@@ -285,5 +257,5 @@ export function createStorageReachPreview(pc){
   const point=n=>xyz(n.getPosition());
   return {head:point(b.head),spine:point(b.spine),pelvis:point(b.pelvis),base:point(b.base),clip:b.model.anim?.baseLayer?.activeState??null,animationTime:b.model.anim?.baseLayer?.activeStateCurrentTime??null,hands:Object.fromEntries(Object.entries(b.hands).map(([side,h])=>[side,{shoulder:point(h.upper),elbow:point(h.fore),wrist:point(h.wrist),thigh:point(h.thigh),shin:point(h.shin),foot:point(h.foot),knuckles:h.knuckles.map(point),digits:h.digits.map(chain=>chain.map(point))}]))};
  }
- return {apply,clear,observe,beginFrame(){for(const r of owners.values())release(r);},receipt:id=>receipts.get(id)??null,retain(ids){for(const id of owners.keys())if(!ids.has(id))clear(id);for(const id of receipts.keys())if(!ids.has(id))receipts.delete(id);}};
+ return {apply,clear,observe,prepare(rig){const b=resolve(rig);if(b)for(const [side,h] of Object.entries(b.hands))handCalibration(b,h,side);},beginFrame(){for(const r of owners.values())release(r);},receipt:id=>receipts.get(id)??null,retain(ids){for(const id of owners.keys())if(!ids.has(id))clear(id);for(const id of receipts.keys())if(!ids.has(id))receipts.delete(id);}};
 }

@@ -33,7 +33,7 @@ def prepare():
 
 PROBE="""async ({who,fixture})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
- const {storageInspectionState,storageBodyProxyClearance,storageDigitEvidence}=await import('/src/storage-contact.mjs');
+ const {storageInspectionState,storageBodyProxyClearance,storageDigitEvidence,storageSegmentBoxGap}=await import('/src/storage-contact.mjs');
  const {meshyFurnitureSpec}=await import('/src/meshy-furniture-policy.js');
  await new Promise((resolve,reject)=>{const done=()=>{clearTimeout(timer);resolve();};const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('frameend timeout'));},2500);app.once('frameend',done);});
  const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
@@ -183,7 +183,7 @@ PROBE="""async ({who,fixture})=>{
   const wristName=legacy?'mixamorig:'+word+'Hand':'wrist.'+side;
   const groups=['Palm',...digits,'Forearm','UpperArm'],stats=Object.fromEntries(groups.map(name=>[name,{vertices:0,nearVertices:0,minBarGap:null}]));
   function groupOf(name){
-   if(name===wristName)return 'Palm';
+   if(name===wristName||!legacy&&/^metacarpal\\d+\\.[RL]$/.test(name)&&name.endsWith('.'+side))return 'Palm';
    if(legacy){
     for(const d of digits)if(name.startsWith('mixamorig:'+word+'Hand'+d))return d;
     if(name==='mixamorig:'+word+'ForeArm')return 'Forearm';
@@ -294,14 +294,18 @@ PROBE="""async ({who,fixture})=>{
    across.normalize();const forward=pts.reduce((a,p)=>a.add(p),new pc.Vec3()).mulScalar(.25).sub(w);forward.sub(across.clone().mulScalar(forward.dot(across)));const length=forward.length();forward.normalize();
    const palmar=new pc.Vec3().cross(forward,across).normalize().mulScalar(reach.side==='R'?-1:1);
    const acrossOffset=pts.reduce((a,p)=>a.add(p),new pc.Vec3()).mulScalar(.25).sub(w).dot(across);
-   const p=w.clone().add(across.clone().mulScalar(acrossOffset)).add(forward.clone().mulScalar(length-frame.section[0]/2-.010)).add(palmar.clone().mulScalar(.16*width)),anchor=new pc.Vec3(...frame.point).add(new pc.Vec3(...frame.outward).mulScalar(frame.section[1]/2));
+   const {STORAGE_HAND_CALIBRATIONS}=await import('/src/storage-hand-calibrations.mjs'),calibration=STORAGE_HAND_CALIBRATIONS.find(p=>p.key===reach.handCalibration?.key&&p.side===reach.side),parameters=calibration?.parameters;
+   const p=w.clone().add(across.clone().mulScalar(acrossOffset)).add(forward.clone().mulScalar(length-frame.section[0]/2-.010-(parameters?.[0]??0))).add(palmar.clone().mulScalar(.16*width-(parameters?.[1]??0))),anchor=new pc.Vec3(...frame.point).add(new pc.Vec3(...frame.outward).mulScalar(frame.section[1]/2));
    palmCheck={residual:p.distance(anchor),alignment:palmar.dot(new pc.Vec3(...frame.outward).mulScalar(-1)),actual:xyz(p),anchor:xyz(anchor),wrist:xyz(w),foot:Object.values(rig.hands).map(h=>local(new pc.Vec3(...h.foot)))};
    // Independent completed-frame positions in the actual moving bar frame.
    const centre=new pc.Vec3(...frame.point),axis=new pc.Vec3(...frame.axis).mulScalar(reach.side==='R'?-1:1),inward=new pc.Vec3(...frame.outward).mulScalar(-1),normal=inward.clone().mulScalar(reach.side==='R'?-1:1),f=new pc.Vec3().cross(axis,normal).normalize();
    const names=['Thumb','Index','Middle','Ring','Pinky'];
    const digits=(h.digits||[]).map((chain,i)=>{
     const coords=chain.map(v=>{const q=inv.transformPoint(new pc.Vec3(...v)).sub(centre);return [q.dot(axis),q.dot(f),q.dot(inward)];});
-    const e=storageDigitEvidence(coords,frame.section,frame.clearSpan,frame.backClearance,i===0);
+    // Only physical bone safety is inferred from joint centres. Surface
+    // contact/proximity comes from the independently reconstructed skin.
+    const lengths=coords.slice(1).map((p,j)=>Math.hypot(...p.map((v,k)=>v-coords[j][k]))),gap=Math.min(...coords.slice(1).map((p,j)=>storageSegmentBoxGap(coords[j],p,[.09,frame.section[0]/2,frame.section[1]/2])));
+    const e={lengths,gap,ready:coords.every(p=>p.every(Number.isFinite))&&lengths.every(v=>v>=.004&&v<=.15)&&gap>=.001};
     return {name:names[i],count:chain.length,coords,evidence:e};
    });
    fingerCheck={digits,ready:digits.length===5&&digits.every(d=>d.count===(legacy?4:3)&&d.evidence?.ready)};
@@ -360,6 +364,15 @@ async def run(*,fresh,rows,out,cases):
     assert state['paused'] and state['action']==held['action'] and state['parts']==held['parts'],state
     assert state['cameraLocal'][2]<-1 and abs(state['cameraLocal'][0])>1,state
     assert state['visible']['fixture'] and state['visible']['actor'],state
+    await page.screenshot(path=str(folder/(who+'-'+label+'-'+name+'.png')))
+    receipts.append({'view':name,'state':state})
+   # Close views supplement the normal game camera; only the camera moves.
+   # Keep the actual action, articulated parts and actor pose pinned.
+   for name,yaw in [('grip-front-right',125-case['yaw']),('grip-front-left',235-case['yaw'])]:
+    assert await page.evaluate('(a)=>__LifeSimFocusStorageGripQA(a.id,a.yaw,25,.85)',{'id':who,'yaw':yaw})
+    await page.evaluate('()=>new Promise(requestAnimationFrame)')
+    state=await read();qualify(state,held['model']['modelId'])
+    assert state['paused'] and state['action']==held['action'] and state['parts']==held['parts'],state
     await page.screenshot(path=str(folder/(who+'-'+label+'-'+name+'.png')))
     receipts.append({'view':name,'state':state})
    (folder/(who+'-'+label+'-review.json')).write_text(json.dumps(receipts,indent=2))
@@ -451,7 +464,7 @@ async def run(*,fresh,rows,out,cases):
      finger_failures.append({'phase':s['storagePhase']['phase'],'amount':s['weight'],'actual':observed,'fit':reported})
     else:
      for actual,fit in zip(observed['digits'],reported['digits']):
-      if actual['name']!=fit['name'] or len(actual['evidence']['lengths'])!=len(fit['sourceLengths']) or max(abs(a-b) for a,b in zip(actual['evidence']['lengths'],fit['sourceLengths']))>.001 or fit['terminalAlignment']<.98:
+      if actual['name']!=fit['name'] or len(actual['evidence']['lengths'])!=len(fit['sourceLengths']) or max(abs(a-b) for a,b in zip(actual['evidence']['lengths'],fit['sourceLengths']))>.001 or fit.get('drift',100)>.001:
        finger_failures.append({'phase':s['storagePhase']['phase'],'digit':actual,'fit':fit})
     leg_ok=len(lengths)==len(reference_lengths)==4 and max(abs(a-b) for a,b in zip(lengths,reference_lengths))<=.001
     feet_ok=len(feet)==len(reference_feet)==2 and max(math.dist(a,b) for a,b in zip(feet,reference_feet))<=.002
