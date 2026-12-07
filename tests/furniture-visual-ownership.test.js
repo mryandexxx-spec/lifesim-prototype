@@ -194,16 +194,16 @@ function drawerImport({missing=false,duplicate=false,nested=false,scaled=false}=
  if(scaled)parts[1].setLocalScale(2,1,1);
  return {root,parts};
 }
-test('B2.6 actual renderer owns all three drawer nodes, including requested amount before load and close',async()=>{
+test('B2.6 only upper drawer moves, including requested amount before load and close',async()=>{
  const f=fixture('dresser.reed');assert.equal(f.visual.attach(f.node,f.sku),true);
  f.visual.setFixtureMotion(f.node,.5);assert.equal(f.visual.presentationStatus(f.node).phase,'loading');
  const {root,parts}=drawerImport();f.pending[0].resource={instantiateRenderEntity:()=>root};f.pending[0].ok();
  await settle();const first=f.visual.presentationStatus(f.node);assert.equal(first.phase,'ready');assert.equal(first.modelMeshes,4);assert.equal(first.fallbackEnabled,0);
- assert.equal(first.nativeParts.length,3);assert.ok(parts.every(p=>p.p[2]===-.155));
+ assert.equal(first.nativeParts.length,3);assert.deepEqual(parts.map(p=>p.p[2]),[0,0,-.155]);
  for(const weight of [1,.75,.2,0,1,0]){
   f.visual.setFixtureMotion(f.node,weight);const s=f.visual.presentationStatus(f.node);
   assert.equal(s.modelId,first.modelId);assert.equal(s.modelMeshes,4);assert.equal(s.fallbackEnabled,0);
-  assert.ok(parts.every(p=>p.p[2]===-.31*weight&&p.p[0]===0&&p.p[1]===0));
+  assert.deepEqual(parts.map(p=>p.p),[[0,0,0],[0,0,0],[0,0,-.31*weight]]);
   assert.deepEqual(root.findByName('carcass').p,[0,0,0]);
  }
  f.node.destroy();assert.equal(f.visual.presentationStatus(f.node),null);
@@ -219,7 +219,7 @@ test('B2.6 invalid native part hierarchy fails before model admission, retaining
 test('B2.6 local articulation validates data and rejects nonfinite motion, no special SKU branch',()=>{
  const {root,parts}=drawerImport(),spec=meshyFurnitureSpec('dresser.reed'),fit=meshyFurnitureFit('dresser.reed');
  const valid=bindNativeFurnitureParts(root,{...spec,sku:'any-valid-geometry'},fit);assert.equal(valid.length,3);
- applyNativeFurnitureParts(valid,1);assert.ok(parts.every(p=>p.p[2]===-.31));
+ applyNativeFurnitureParts(valid,1);assert.deepEqual(parts.map(p=>p.p[2]),[0,0,-.31]);
  assert.throws(()=>applyNativeFurnitureParts(valid,NaN));
  assert.throws(()=>applyNativeFurnitureParts(valid,1.01));
  for(const patch of [{sha256:'bad'},{bytes:0},{authoredSpace:undefined},{prefabId:'sink'},{articulation:{...spec.articulation,parts:[{name:'drawer-0',translation:[0,0,10],rotation:[0,0,0]}]}}])

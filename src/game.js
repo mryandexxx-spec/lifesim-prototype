@@ -151,7 +151,8 @@ import {furnitureProduct,FURNITURE_APPEARANCES,FURNITURE_SHOP_TYPES,
   PROCEDURAL_NEW_PREFABS,PROCEDURAL_DEFAULT_SKU} from './furniture-products.js';
 import {proceduralFurnitureModel} from './furniture-procedural-library.js';
 import {createMeshyFurnitureVisual,markFurnitureOverlay,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
-import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl} from './meshy-furniture-policy.js';
+import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
+import {storageInspectionState} from './storage-contact.mjs';
 import {ofInteriorDiningPlateY,ofInteriorOverlay} from './of-interior-assets.js';
 import {createOutdoorVegetationVisual} from './of-vegetation-visual.js?v=pf-12';
 import {createGardenVisual} from './of-garden-visual.js';
@@ -3689,6 +3690,7 @@ function boot() {
       poolSize:dirtyDishNodes.length
     });
   const decorNodes=new Map();
+  if(furnitureVisualMode==='qa')window.__LifeSimStorageContactQA=id=>meshyFurniture.fixtureContactFrame(decorNodes.get(id));
   if(furnitureVisualMode==='qa')window.__LifeSimFurnitureVisualQA=()=>Object.fromEntries(
     [...decorNodes].map(([id,node])=>[id,meshyFurniture.presentationStatus(node)]).filter(([,state])=>state));
   if(typeof window!=='undefined'&&window.location?.search?.includes('fandom-r2-b=qa'))
@@ -11688,7 +11690,9 @@ function boot() {
         glint?.setLocalPosition(0,1.36,fit?.glintZ??-.16);
       }
       const utilityUsers=residentIdsForSimulation(game).map(id=>getActor(game,id)?.action);
+      const storageProfile=meshyFurnitureSpec(item.itemDefinitionId)?.articulation;
       const weight=Math.max(0,...residentIdsForSimulation(game).map(id=>
+        storageInspectionState(getActor(game,id)?.action,item.instanceId,storageProfile)?.amount??
         furnitureUseWeight(getActor(game,id)?.action,item.instanceId)));
       // Procedural door animation is only for genuinely unavailable GLBs.
       // Fused cabinet meshes need qualified, named native parts; never swap.
@@ -11705,9 +11709,13 @@ function boot() {
       };
       if(item.prefabId==='dresser'){
         const sku=furnitureProduct(item.itemDefinitionId)?.modelKey;
-        if(sku==='dresser.reed')for(let i=0;i<3;i++){
-          reposition(node.findByName('SKU dresser.reed dresser drawer '+i),0,-.31*weight);
-          reposition(node.findByName('SKU dresser.reed drawer pull '+i),0,-.31*weight);
+        if(sku==='dresser.reed')for(const desc of storageProfile?.parts??[]){
+          // The same declared part selection drives the old fallback names.
+          if(desc.stationary)continue;
+          const i=desc.name.match(/^drawer-([0-2])$/)?.[1];
+          if(i===undefined)continue;
+          reposition(node.findByName('SKU dresser.reed dresser drawer '+i),desc.translation[0]*weight,desc.translation[2]*weight);
+          reposition(node.findByName('SKU dresser.reed drawer pull '+i),desc.translation[0]*weight,desc.translation[2]*weight);
         }
         if(sku==='dresser.arch')for(const sign of [-1,1]){
           const side=sign===-1?'-0.41':'0.41';

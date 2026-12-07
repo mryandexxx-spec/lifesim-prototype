@@ -33,7 +33,8 @@ def prepare():
 
 PROBE="""async ({who,fixture})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
- const {furnitureUseWeight}=await import('/src/furniture-interactions.js');
+ const {storageInspectionState}=await import('/src/storage-contact.mjs');
+ const {meshyFurnitureSpec}=await import('/src/meshy-furniture-policy.js');
  await new Promise((resolve,reject)=>{const done=()=>{clearTimeout(timer);resolve();};const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('frameend timeout'));},2500);app.once('frameend',done);});
  const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
  const actor=legacy?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
@@ -84,8 +85,14 @@ PROBE="""async ({who,fixture})=>{
   bones,boneNodes,clip:legacy?owner?.anim?.baseLayer?.activeState??null:__A5World.stats().find(r=>r.id===who)?.clip??null,
   facing:__A5World.facingFrame(who),casStats:legacy?null:__A5World.stats().find(r=>r.id===who)??null,
   actorFixture:local(new pc.Vec3(actor.position.x,item.getPosition().y,actor.position.z)),ownerPosition:pos(owner)};
- return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,
-  weight:furnitureUseWeight(actor.action,fixture),item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
+ const profile=meshyFurnitureSpec(model.sku)?.articulation,state=storageInspectionState(actor.action,fixture,profile);
+ const contact=window.__LifeSimStorageContactQA?.(fixture),contactLocal=contact?{...contact,handles:contact.handles.map(h=>({...h,point:local(new pc.Vec3(...h.point)),axis:xyz(inv.transformVector(new pc.Vec3(...h.axis)).normalize()),outward:xyz(inv.transformVector(new pc.Vec3(...h.outward)).normalize())}))}:null;
+ const reachObserved=contactLocal?.handles.map(h=>({id:h.id,distances:['R','L'].map(side=>{
+  const a=bones[side+'-arm'],e=bones[side+'-fore'],w=bones[side+'-hand'];
+  return a&&e&&w?{side,armLength:Math.hypot(...a.map((v,k)=>v-e[k]))+Math.hypot(...e.map((v,k)=>v-w[k])),shoulderToSurface:Math.hypot(...a.map((v,k)=>v-h.point[k])),wristToSurface:Math.hypot(...w.map((v,k)=>v-h.point[k]))}:null;
+ })}))??[];
+ return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,
+  weight:state?.amount??0,item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
   version:root.version,rig:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
 }"""
 
@@ -96,8 +103,17 @@ def qualify(s,identity=None):
  assert s['parts'][0]['name']=='carcass' and s['parts'][0]['meshes']==2 and math.dist(s['parts'][0]['position'],[0,0,0])<=1e-5,s
  for i,p in enumerate(s['parts'][1:]):
   assert p['name']=='drawer-'+str(i) and p['meshes']==4,s
-  assert math.dist(p['position'],[0,0,-.31*s['weight']])<=.001,s
+  assert math.dist(p['position'],[0,0,-.31*s['weight'] if i==2 else 0])<=.001,s
   assert math.dist(p['rotation'],[0,0,0])<=.001,s
+ contact=s['contactLocal'];assert contact and contact['modelId']==m['modelId'] and abs(contact['amount']-s['weight'])<=.001,s
+ assert len(contact['handles'])==2 and all(h['part']=='drawer-2' and h['status']=='surface-preview' for h in contact['handles']),s
+ for h,x in zip(contact['handles'],[-.3925634649935935,.3925634649935935]):
+  assert math.dist(h['point'],[x,.9383613146836111,-.429-.31*s['weight']])<=.001,s
+  assert math.dist(h['axis'],[1,0,0])<=.001 and math.dist(h['outward'],[0,0,-1])<=.001,s
+ phase=s['storagePhase'];assert phase and 0<=phase['amount']<=1 and 0<=phase['reachWeight']<=1,s
+ if phase['phase']=='reach':assert phase['amount']==0,s
+ if phase['phase'] in ('opening','inspect','closing'):assert phase['reachWeight']==1,s
+ if phase['phase']=='release':assert phase['amount']==0,s
  assert s['version']==1 and s['item']['itemDefinitionId']=='dresser.reed' and s['item']['purchasePriceCredits']==305,s
 
 async def run(*,fresh,rows,out,cases):
@@ -154,7 +170,8 @@ async def run(*,fresh,rows,out,cases):
     await page.wait_for_timeout(50)
    (folder/(who+'-trace.json')).write_text(json.dumps(trace,indent=2))
    assert route and using and using[-1]['weight']>=.99,('no native opening',trace[-5:])
-   assert any(s['weight']>0 and s['weight']<.99 for s in using),('no observed partial opening',using)
+   assert any(s['storagePhase']['phase']=='reach' and s['weight']==0 for s in using),('no reach lead-in',using)
+   assert any(s['storagePhase']['phase']=='opening' and 0<s['weight']<.99 for s in using),('no observed partial opening',using)
    assert math.hypot(using[-1]['position']['x']-case['goal']['x'],using[-1]['position']['z']-case['goal']['z'])<=.065,using[-1]
    assert math.dist([before['position']['x'],before['position']['z']],[using[-1]['position']['x'],using[-1]['position']['z']])>=.9,using[-1]
    await pause(True);await page.wait_for_timeout(200)
@@ -178,7 +195,8 @@ async def run(*,fresh,rows,out,cases):
      s=await read();qualify(s,identity);tail.append(s)
      if not s['action'] and s['weight']==0:break
      await page.wait_for_timeout(50)
-    assert tail and any(0<s['weight']<.99 for s in tail),('missing closing motion',tail[-5:])
+    assert tail and any(s['storagePhase']['phase']=='closing' and 0<s['weight']<.99 for s in tail),('missing closing motion',tail[-5:])
+    assert any(s['storagePhase']['phase']=='release' and s['weight']==0 for s in tail),('missing closed release phase',tail[-5:])
    else:
     await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
     await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap();await page.locator('#queue-close').tap()
@@ -198,7 +216,7 @@ async def run(*,fresh,rows,out,cases):
    return await asyncio.wait_for(bounded(),timeout=100)
   finally:await ctx.close()
  for case in cases:reports.append(await one(case))
- (folder/'summary.json').write_text(json.dumps({'status':'NATIVE_DRAWER_PREVIEW_PASS','cases':reports,'scope':'actual drawer transforms and front-side pose observations; ART, full skin clearance, ownership move/store and second geometry pending'},indent=2))
+ (folder/'summary.json').write_text(json.dumps({'status':'NATIVE_DRAWER_PREVIEW_PASS','cases':reports,'scope':'upper drawer only and moving-part contact surface targets, synchronized reach/open/inspect/close/release phases; ART accepted for unchanged Q-D1; actual grip/skin, ownership move/store and second geometry pending'},indent=2))
  print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),flush=True)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()

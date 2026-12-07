@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           timeout --kill-after=15s 150s python -u game/tests/b26-dresser-thumbnail.py
           cp evidence/dresser.reed.q-d1-bc617937.png game/assets/furniture/meshy-room-v1/thumbnails/dresser.reed.q-d1-bc617937.png
-          (cd game && python -u scripts/stage-furniture-a2.py && node --test tests/furniture-visual-ownership.test.js tests/furniture-f4e-utility.test.js tests/a5-f3b-utility.test.js tests/fixture-motion.test.js)
+          (cd game && python -u scripts/stage-furniture-a2.py && node --test tests/furniture-visual-ownership.test.js tests/furniture-f4e-utility.test.js tests/a5-f3b-utility.test.js tests/fixture-motion.test.js tests/storage-contact.test.js)
       - name: Prepare exact existing native kitchen seed and disposable site
         timeout-minutes: 2
         run: |

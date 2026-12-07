@@ -8,6 +8,7 @@
  */
 import {meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
 import {BED_BEDDING_PROVENANCE,fitBedBeddingMesh} from './bed-bedding-fit.mjs';
+import {validStorageHandle,storageHandleFrame,STORAGE_CONTACT_CYCLE} from './storage-contact.mjs';
 
 // Explicit roles inherited by children and copied with PlayCanvas templates.
 // Do not infer roles from display names, enabled flags or current action.
@@ -151,7 +152,8 @@ export function bindNativeFurnitureParts(root,spec,fit){
     !fit||fit.rotationX!==0||fit.rotationY!==0||!near(xyz(fit.scale),[1,1,1])||!near(xyz(fit.offset),[0,0,0])||
     !Array.isArray(profile.parts)||!profile.parts.length||profile.parts.length>12)
     throw Error('Invalid native furniture articulation profile');
-  const names=new Set(),nodes=[];
+  const names=new Set(),handleIds=new Set(),nodes=[];
+  if(profile.contactCycle!==undefined&&profile.contactCycle!==STORAGE_CONTACT_CYCLE)throw Error('Unknown storage contact cycle');
   function walk(n){nodes.push(n);for(const child of n.children||[])walk(child);}
   walk(root);
   const bound=[];
@@ -159,8 +161,13 @@ export function bindNativeFurnitureParts(root,spec,fit){
     if(!desc||typeof desc.name!=='string'||! /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(desc.name)||names.has(desc.name)||
       !triple(desc.translation)||!triple(desc.rotation)||Math.hypot(...desc.translation)>.8||
       desc.rotation.some(v=>Math.abs(v)>110)||desc.rotation.filter(v=>v!==0).length>1||
-      !(Math.hypot(...desc.translation)>0||Math.hypot(...desc.rotation)>0))
+      (desc.stationary!==undefined&&typeof desc.stationary!=='boolean')||
+      (desc.stationary===true?(Math.hypot(...desc.translation)>0||Math.hypot(...desc.rotation)>0):!(Math.hypot(...desc.translation)>0||Math.hypot(...desc.rotation)>0)))
       throw Error('Invalid native furniture part descriptor');
+    const handles=desc.handles??[];
+    if(!Array.isArray(handles)||handles.length>4||(desc.stationary&&handles.length)||
+      handles.some(h=>!validStorageHandle(h)||handleIds.has(h.id)||(handleIds.add(h.id),false)))
+      throw Error('Invalid storage handle declaration '+desc.name);
     names.add(desc.name);
     const matches=nodes.filter(n=>n.name===desc.name);
     if(matches.length!==1||matches[0]===root)throw Error('Missing or duplicate native furniture part '+desc.name);
@@ -171,15 +178,18 @@ export function bindNativeFurnitureParts(root,spec,fit){
       if(!identityBasis(n))throw Error('Unexpected native furniture part basis '+desc.name);
       if(n===root)break;
     }
-    bound.push({part,rest,translation:[...desc.translation],rotation:[...desc.rotation]});
+    bound.push({part,rest,stationary:desc.stationary===true,translation:[...desc.translation],rotation:[...desc.rotation],handles:handles.map(h=>({...h,point:[...h.point],axis:[...h.axis],outward:[...h.outward]}))});
   }
   for(const b of bound)for(let n=b.part.parent;n&&n!==root;n=n.parent)
     if(bound.some(p=>p.part===n))throw Error('Nested native furniture motion parts');
+  if(!bound.some(b=>!b.stationary))throw Error('No moving native furniture part');
+  if(profile.contactCycle===STORAGE_CONTACT_CYCLE&&!bound.some(b=>b.handles.length))throw Error('Missing storage contact surface');
   return bound;
 }
 export function applyNativeFurnitureParts(bound,amount){
   if(!Array.isArray(bound)||!Number.isFinite(amount)||amount<0||amount>1)throw Error('Invalid native furniture motion amount');
   for(const b of bound){
+    if(b.stationary)continue;
     b.part.setLocalPosition(b.rest[0]+b.translation[0]*amount,b.rest[1]+b.translation[1]*amount,b.rest[2]+b.translation[2]*amount);
     if(b.rotation.some(v=>v!==0))b.part.setLocalEulerAngles(b.rotation[0]*amount,b.rotation[1]*amount,b.rotation[2]*amount);
   }
@@ -403,6 +413,22 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
     if(r.sku==='fixture.shower')r.part.setLocalPosition(-r.travel*amount,0,0);
     if(r.sku==='fixture.toilet')r.part.setLocalPosition(0,-.024*amount,0);
   }
+  function fixtureContactFrame(node){
+    const r=instances.get(node);
+    if(!r||r.phase!=='ready'||!r.visual?.enabled||!r.nativeParts||!effectiveVisible(node))return null;
+    const handles=[];
+    for(const b of r.nativeParts){
+      if(!b.handles.length)continue;
+      if(!b.part.parent||!effectiveVisible(b.part))return null;
+      const world=b.part.getWorldTransform(),xyz=p=>[p.x,p.y,p.z];
+      for(const h of b.handles){
+        const f=storageHandleFrame(h,p=>xyz(world.transformPoint(new pc.Vec3(...p))),p=>xyz(world.transformVector(new pc.Vec3(...p))));
+        if(!f)return null;
+        handles.push({...f,part:b.part.name});
+      }
+    }
+    return handles.length?{sku:r.sku,modelId:r.modelId,amount:r.amount,handles}:null;
+  }
   // Read-only QA receipt, computed on demand from actual render components.
   function presentationStatus(node){
     const r=instances.get(node);
@@ -418,7 +444,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
         role:SURFACE_ROLES.find(role=>o.tags.has(OVERLAY_TAG+':'+role))||'effect'}))};
   }
   return Object.freeze({
-    attach,setBedCover,setCasBedCover,casBedCoverStatus,presentationStatus,
+    attach,setBedCover,setCasBedCover,casBedCoverStatus,presentationStatus,fixtureContactFrame,
     bedBeddingFitStatus(node){const r=node&&instances.get(node);return r?.bedding?{...r.bedding,visible:!!r.visual?.enabled}:null;},
     setFixtureMotion(node,amount){
       const r=instances.get(node);
