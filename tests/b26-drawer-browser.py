@@ -320,6 +320,14 @@ PROBE="""async ({who,fixture})=>{
   version:root.version,rigStatus:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
 }"""
 
+
+# Tests inject this independent observer only for bounded whole-cabinet
+# witnesses. These files are never copied into the production Pages runtime.
+BODY_PROBE=PROBE.replace('async ({who,fixture})=>{','async ({who,fixture,bodySurface=true})=>{')
+_BODY_MARKER=' return {minutes:root.minutes,paused:root.paused,action:actor.action'
+assert _BODY_MARKER in BODY_PROBE
+BODY_PROBE=BODY_PROBE.replace(_BODY_MARKER,P('game/tests/storage-triangle-surface.mjs').read_text().replace('export ','')+'\n'+P('game/tests/b26-body-surface-block.js').read_text()+'\n return {fullSurfaceCheck,minutes:root.minutes,paused:root.paused,action:actor.action')
+
 def qualify(s,identity=None):
  m=s['model'];assert m['phase']=='ready' and m['sku']=='dresser.reed' and m['modelMeshes']==14 and not m['fallbackEnabled'] and not m['missingParts'],s
  if identity is not None:assert m['modelId']==identity,s
@@ -404,6 +412,19 @@ async def run(*,fresh,rows,out,cases):
  async def one(case):
   who=case['who'];target=case['fixture'];ctx,page=await fresh(case['root'],record=case['yaw'] in (0,180))
   read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
+  body_receipts=[]
+  async def body_read(label,expected=None):
+   try:s=await page.evaluate(BODY_PROBE,{'who':who,'fixture':target})
+   except Exception as error:
+    s=await read();s['fullSurfaceCheck']={'ready':False,'complete':False,'error':str(error)}
+   qualify(s,expected);body=s.get('fullSurfaceCheck') or {}
+   if label in ('closing','release') and s['storagePhase']['phase']!=label:
+    body={**body,'ready':False,'requestedPhaseMismatch':{'expected':label,'actual':s['storagePhase']}};s['fullSurfaceCheck']=body
+   body_receipts.append({'label':label,'state':s})
+   (folder/(who+'-body-surface.json')).write_text(json.dumps(body_receipts,indent=2))
+   # Collect every independent actor before the new gate; an unavailable
+   # observation is retained as a failure and can never become a skipped PASS.
+   return s
   async def ready():
    await rows(page,2)
    await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='dresser.reed'&&s.modelMeshes===14&&!s.fallbackEnabled&&s.nativeParts.length===3}",arg=target,timeout=30000)
@@ -456,6 +477,7 @@ async def run(*,fresh,rows,out,cases):
       route.append(s)
      elif a.get('phase')=='using':
       using.append(s)
+      if s['storagePhase']['reachWeight']>=.9999 and not body_receipts:await body_read('contact-start',identity)
       if s['weight']>=.99 and s['visible']['fixture'] and s['visible']['actor']:break
     await page.wait_for_timeout(50)
    (folder/(who+'-trace.json')).write_text(json.dumps(trace,indent=2))
@@ -465,14 +487,14 @@ async def run(*,fresh,rows,out,cases):
    assert math.hypot(using[-1]['position']['x']-case['goal']['x'],using[-1]['position']['z']-case['goal']['z'])<=.065,using[-1]
    assert math.dist([before['position']['x'],before['position']['z']],[using[-1]['position']['x'],using[-1]['position']['z']])>=.9,using[-1]
    await pause(True);await page.wait_for_timeout(200)
-   held=await read();await page.wait_for_timeout(250);still=await read()
+   held=await read();await body_read('held-open',identity);await page.wait_for_timeout(250);still=await read()
    qualify(held,identity);qualify(still,identity)
    assert held['paused'] and held['weight']>=.99 and held['action']==still['action'] and held['minutes']==still['minutes'] and held['parts']==still['parts'],(held,still)
    await page.screenshot(path=str(folder/(who+'-held.png')))
    held_review=await front_review('held',held)
    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
    camera=await focus(page,target,35-case['yaw']);assert camera['ok'],camera
-   cold=await read();qualify(cold);await page.wait_for_timeout(250);cold_still=await read();qualify(cold_still)
+   cold=await read();qualify(cold);await body_read('cold-open',cold['model']['modelId']);await page.wait_for_timeout(250);cold_still=await read();qualify(cold_still)
    assert cold['paused'] and cold['action']==held['action'] and cold['minutes']==held['minutes'] and cold['position']==held['position'],(held,cold)
    assert abs(cold['weight']-held['weight'])<=1e-6 and cold['parts']==cold_still['parts'],(cold,cold_still)
    for p,q in zip(held['parts'],cold['parts']):assert math.dist(p['position'],q['position'])<=.00001,(p,q)
@@ -485,6 +507,9 @@ async def run(*,fresh,rows,out,cases):
     await pause(False);deadline=time.monotonic()+25
     while time.monotonic()<deadline:
      s=await read();qualify(s,identity);tail.append(s)
+     labels={r['label'] for r in body_receipts}
+     if s['storagePhase']['phase']=='closing' and .2<s['weight']<.8 and 'closing' not in labels:await body_read('closing',identity)
+     if s['storagePhase']['phase']=='release' and .2<s['storagePhase']['reachWeight']<.8 and 'release' not in labels:await body_read('release',identity)
      if not s['action'] and s['weight']==0:break
      await page.wait_for_timeout(50)
     assert tail and any(s['storagePhase']['phase']=='closing' and 0<s['weight']<.99 for s in tail),('missing closing motion',tail[-5:])
@@ -499,6 +524,13 @@ async def run(*,fresh,rows,out,cases):
     await pause(False)
    await page.wait_for_timeout(300);done=await read();qualify(done,identity)
    assert not done['action'] and done['weight']==0 and done['credits']==before['credits'] and done['item']==before['item'],done
+   await body_read('exit',identity)
+   body_labels={r['label'] for r in body_receipts}
+   required_body={'contact-start','held-open','cold-open','exit'}|({'closing','release'} if complete else set())
+   body_failures=[r for r in body_receipts if not r['state'].get('fullSurfaceCheck',{}).get('ready')]
+   body_failures.extend({'missingLabel':label} for label in required_body-body_labels)
+   (folder/(who+'-body-surface-failures.json')).write_text(json.dumps(body_failures,indent=2))
+   print('B26_BODY_SURFACE_RESULT',who,len(body_receipts),'failed',len(body_failures),flush=True)
    await page.screenshot(path=str(folder/(who+'-exit.png')))
    # Collect all four rigs before applying the new palm gate. A failed
    # trial remains a failure, with actual evidence retained for diagnosis.
@@ -556,7 +588,7 @@ async def run(*,fresh,rows,out,cases):
    receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled','heldReview':held_review,'coldReview':cold_review}
    receipt['retail']=await retail_ownership(page,case,done)
    (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
-   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures),'skinFailures':len(skin_failures),'transitionSamples':len(transition_samples),'transitionFailures':len(transition_failures),'retailPass':True}
+   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures),'skinFailures':len(skin_failures),'bodySurfaceSamples':len(body_receipts),'bodySurfaceFailures':len(body_failures),'transitionSamples':len(transition_samples),'transitionFailures':len(transition_failures),'retailPass':True}
   try:
    await ready()
    return await asyncio.wait_for(bounded(),timeout=135)
@@ -568,10 +600,12 @@ async def run(*,fresh,rows,out,cases):
  palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
  finger_pass=all(r['fingerFailures']==0 for r in reports)
  skin_pass=all(r['skinFailures']==0 and r['transitionFailures']==0 for r in reports)
- (folder/'summary.json').write_text(json.dumps({'status':'SKIN_PREVIEW_PASS' if palm_pass and finger_pass and skin_pass else 'SKIN_PREVIEW_FAIL','palmPass':palm_pass,'fingerPass':finger_pass,'skinPass':skin_pass,'cases':reports,'scope':'actual upper drawer, existing palm and digit-chain gates, selected weighted hand/arm skin against actual bars and supports; other cabinet/body skin, natural transitions, Q-D2 ART and second geometry remain open; selected hand/arm partial reach/release and actual retail move/rotate/store/restore/reload included, not continuous collision certification'},indent=2))
+ body_surface_pass=all(r['bodySurfaceFailures']==0 and r['bodySurfaceSamples']>=4 for r in reports)
+ (folder/'summary.json').write_text(json.dumps({'status':'SKIN_PREVIEW_PASS' if palm_pass and finger_pass and skin_pass and body_surface_pass else 'SKIN_PREVIEW_FAIL','palmPass':palm_pass,'fingerPass':finger_pass,'skinPass':skin_pass,'bodySurfacePass':body_surface_pass,'cases':reports,'scope':'actual upper drawer, existing palm and digit-chain gates, selected weighted hand/arm skin against actual bars and supports; natural motion/ART and second geometry remain open; whole actor/cabinet noncoplanar transverse surface checks included, not solid containment, coplanar overlap, GPU readback or continuous proof; selected hand/arm partial reach/release and actual retail move/rotate/store/restore/reload included, not continuous collision certification'},indent=2))
  print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),'PALM',palm_pass,flush=True)
  assert palm_pass,('actual common palm reach not yet qualified',reports)
  assert finger_pass,('actual common storage digit contact not yet qualified',reports)
  assert skin_pass,('actual common storage skin contact not yet qualified',reports)
+ assert body_surface_pass,('actual full cabinet surface witness not qualified',reports)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()
