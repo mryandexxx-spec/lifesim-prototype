@@ -220,7 +220,7 @@ for(const test of SUPPORTED_PAIR_GOLDEN.filter(p=>standaloneIds.includes(p.upper
  metrics.push({pair:name,sourcePaths,originalGarmentInputsBytes:sourcePaths.reduce((sum,path)=>sum+read(path).length,0),temporaryMergedGarmentBufferBytes:actual.garment.b.byteLength,descriptorBytes:manifestRaw.length,coldGarmentAndDescriptorBytes:manifestRaw.length+sourcePaths.reduce((sum,path)=>sum+read(path).length,0),newPairAssetRequests:0});
 }
 for(const id of standaloneIds)assert.ok(standalonePairs.some(p=>p.upper===id),'every new upper exercised in a real declared pair');
-assert.equal(standaloneSources.length,2);assert.equal(standalonePairs.length,4);assert.equal(standaloneSamples.length,32);
+assert.equal(standaloneSources.length,8);assert.equal(standalonePairs.length,16);assert.equal(standaloneSamples.length,128);
 const {inputs:good,plan:goodPlan}=negativeFixture;
 const reject=(label,fn,pattern)=>{assert.throws(fn,pattern,label);negativeControls.push(label)};
 reject('unknown old wardrobe alias',()=>resolveWardrobe(manifest,'male','male_elegantsuit01','male_future_mix'),/unknown legacy wardrobe alias/);
