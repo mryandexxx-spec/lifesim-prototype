@@ -145,6 +145,26 @@ def material(raw,id,style,a,b):
     return result
 
 
+# Validate exact adapter anchors before writing any new garment bytes.
+def copy_replace(src,dst,replacements):
+    s=src.read_text()
+    for a,b in replacements:
+        need(s.count(a)==1,'test reuse anchor '+a)
+        s=s.replace(a,b,1)
+    dst.write_text(s)
+copy_replace(ROOT/'tests/cas-studio-production-browser.mjs',ROOT/'tests/cas-w09-native.generated.mjs',[
+ ("from './cas-studio-wardrobe-cases.mjs'","from '../experiments/cas-template-w09/cases.generated.mjs'"),
+ ("      await page.locator('#studio-field-upper').selectOption(wardrobe.upper);","      const faultSlot=wardrobe.failureSource===wardrobe.lower?'lower':'upper';\n      await page.locator('#studio-field-'+faultSlot).selectOption(wardrobe[faultSlot]);"),
+ ("assert.equal(created.appearance.base.outfitId,wardrobe.lower);","assert.equal(created.appearance.base.outfitId,wardrobe.baseSource??wardrobe.lower);"),
+])
+# Execute unchanged previous qualification checks against the patched compiler
+# and manifest. Restrict its original upper-only loop to upper-only sources;
+# lower-only additions get the separate, explicit W09 qualification below.
+copy_replace(ROOT/'scripts/cas-wardrobe-qualification.mjs',ROOT/'scripts/cas-w09-previous.generated.mjs',[
+ ("from '../tests/cas-studio-wardrobe-cases.mjs'","from '../experiments/cas-template-w09/cases.generated.mjs'"),
+ ("const standaloneIds=Object.keys(SOURCE_GOLDEN).filter(id=>!Object.hasOwn(sourcePins,id));","const standaloneIds=Object.keys(SOURCE_GOLDEN).filter(id=>!Object.hasOwn(sourcePins,id)&&Object.hasOwn(SOURCE_GOLDEN[id],'upperIndices'));")
+])
+
 mp=stage/'wardrobe-items.json';old_raw=mp.read_bytes();old=json.loads(old_raw)
 print('W09_BASE_DESCRIPTOR',json.dumps(rec(old_raw),separators=(',',':')),flush=True)
 # Actual deployed W08 Pages site-passport, not the pre-integration overlay.
@@ -332,24 +352,6 @@ cases_path.write_text("import {SOURCE_GOLDEN as oldSources,SUPPORTED_PAIR_GOLDEN
  'export const W09_PAIRS=Object.freeze('+enc(pairs).decode()+');\n'+
  'export const WARDROBE_CASES=Object.freeze('+enc(cases).decode()+');\n'+
  "export function wardrobeCase(id){const c=WARDROBE_CASES.find(v=>v.id===id);if(!c)throw Error('unknown W09 case '+id);return c;}\n")
-def copy_replace(src,dst,replacements):
-    s=src.read_text()
-    for a,b in replacements:
-        need(s.count(a)==1,'test reuse anchor '+a)
-        s=s.replace(a,b,1)
-    dst.write_text(s)
-copy_replace(ROOT/'tests/cas-studio-production-browser.mjs',ROOT/'tests/cas-w09-native.generated.mjs',[
- ("from './cas-studio-wardrobe-cases.mjs'","from '../experiments/cas-template-w09/cases.generated.mjs'"),
- ("       await page.locator('#studio-field-upper').selectOption(wardrobe.upper);","       const faultSlot=wardrobe.failureSource===wardrobe.lower?'lower':'upper';\n       await page.locator('#studio-field-'+faultSlot).selectOption(wardrobe[faultSlot]);"),
- ("assert.equal(created.appearance.base.outfitId,wardrobe.lower);","assert.equal(created.appearance.base.outfitId,wardrobe.baseSource??wardrobe.lower);"),
-])
-# Execute unchanged previous qualification checks against the patched compiler
-# and manifest. Restrict its original upper-only loop to upper-only sources;
-# lower-only additions get the separate, explicit W09 qualification below.
-copy_replace(script('cas-wardrobe-qualification.mjs'),script('cas-w09-previous.generated.mjs'),[
- ("from '../tests/cas-studio-wardrobe-cases.mjs'","from '../experiments/cas-template-w09/cases.generated.mjs'"),
- ("const standaloneIds=Object.keys(SOURCE_GOLDEN).filter(id=>!Object.hasOwn(sourcePins,id));","const standaloneIds=Object.keys(SOURCE_GOLDEN).filter(id=>!Object.hasOwn(sourcePins,id)&&Object.hasOwn(SOURCE_GOLDEN[id],'upperIndices'));")
-])
 for path,rows in [('cases.json',cases),('pairs.json',pairs),('catalog-additions.json',catalog),('source-goldens.json',goldens)]:
     (out/path).write_bytes(enc(rows))
 (out/'manufacture.json').write_bytes(enc({'schema':1,'scope':'unpublished lower material derivatives','originalManifest':rec(old_raw),'candidateManifest':rec(mp.read_bytes()),'items':reports,'oldDescriptorsUnchanged':True,'geometryEdits':0,'newHidden':0,'nativeCases':len(cases),'newPairs':len(pairs),'holdsUnchanged':True,'batchBytes':sum(v['bytes'] for k,v in files.items() if k.startswith('i2/'))}))
