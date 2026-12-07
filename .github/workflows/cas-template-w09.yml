@@ -1,0 +1,96 @@
+name: CAS template W09 — independent lower garment contract
+on:
+  push:
+    branches: [diagnostic/cas-template-w09-lower]
+    paths:
+      - 'experiments/cas-template-w09/**'
+      - '.github/workflows/cas-template-w09.yml'
+permissions:
+  contents: read
+jobs:
+  lower-template:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        sex: [male, female]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse authoring and qualification source
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/cas-template-w09/stage.py
+          node --check experiments/cas-template-w09/qualify.mjs
+      - name: Restore exact W08 and author four lower material derivatives
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor artifacts/cas-studio-host/w09
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          export PYTHONPATH="$RUNNER_TEMP/cas-pillow"
+          python3 scripts/stage-cas-runtime.py a5-preview
+          python3 experiments/cas-template-w09/stage.py a5-preview artifacts/cas-studio-host/w09
+          node --check src/cas-wardrobe-catalog.mjs
+          node --check src/appearance-recipe.mjs
+          node --check src/cas-runtime-catalog.mjs
+          node --check src/cas-studio-creator-model.mjs
+          node --check a5-preview/editor-recipe.mjs
+          node --check a5-preview/editor-body-worker.mjs
+          node --check a5-preview/wardrobe-compose.mjs
+          node --check a5-preview/editor-verified-cache.mjs
+          node --check experiments/cas-template-w09/cases.generated.mjs
+          node --check scripts/cas-w09-previous.generated.mjs
+          node --check tests/cas-w09-native.generated.mjs
+      - name: Old exact byte parity and all new lower pairs on patched compiler
+        if: matrix.sex == 'male'
+        run: |
+          set -euo pipefail
+          mv a5-preview/wardrobe-items-qualification.json artifacts/cas-studio-host/w09/base-qualification.json
+          timeout 8m node scripts/cas-w09-previous.generated.mjs a5-preview
+          cp a5-preview/wardrobe-items-qualification.json artifacts/cas-studio-host/w09/previous-qualification.json
+          timeout 8m node experiments/cas-template-w09/qualify.mjs a5-preview artifacts/cas-studio-host/w09
+      - name: Ordinary CAS and world WebKit with independent lowers
+        env:
+          SEX: ${{ matrix.sex }}
+        run: |
+          set -euo pipefail
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 scripts/cas-pages-layout.py --qa site
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/w09-http.log 2>&1 &
+          sleep 2
+          mapfile -t cases < <(node --input-type=module -e "import {WARDROBE_CASES} from './experiments/cas-template-w09/cases.generated.mjs'; for(const c of WARDROBE_CASES)if(c.sex===process.env.SEX)console.log(c.id)")
+          test "${#cases[@]}" -eq 3
+          for case_id in "${cases[@]}"; do
+            timeout 7m node tests/cas-w09-native.generated.mjs webkit "--wardrobe-case=$case_id"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w09-${{ matrix.sex }}
+          path: artifacts/cas-studio-host/
+          if-no-files-found: warn
+          retention-days: 7
