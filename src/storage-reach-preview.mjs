@@ -3,7 +3,7 @@
  * mutation, bone scaling, navigation-root/foot shift, props or new animation assets.
  * This is not a finger grasp or full skin-clearance qualification.
  */
-import {solveStorageArm,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES} from './storage-contact.mjs';
+import {solveStorageArm,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness} from './storage-contact.mjs';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 const qdot=(a,b)=>Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
 const xyz=v=>[v.x,v.y,v.z];
@@ -62,19 +62,36 @@ export function createStorageReachPreview(pc){
   const swing=new pc.Quat().setFromDirections(from.normalize(),to.normalize());
   bone.setRotation(swing.mul(bone.getRotation()));
  }
- function apply(id,rig,fixture,phase,actual,predict,bodyBoxes){
+ function apply(id,rig,fixture,phase,actual,predict,bodyBoxes,actorPosition){
   let r=owners.get(id);release(r);
   const fail=(reason,detail={})=>{release(r);const receipt={status:'waiting',reason,...detail};receipts.set(id,receipt);return receipt};
-  if(!phase||phase.phase==='idle'||phase.reachWeight<=0){clear(id);return null;}
+  if(!phase||phase.phase==='idle'||(phase.phase==='release'&&phase.reachWeight<=0)){clear(id);return null;}
   const bones=resolve(rig);
   if(!bones||!fixture?.parent||!visible(fixture)||!actual?.handles?.length)return fail('rig-or-parts-not-ready',{rig:!!rig,bones:!!bones,fixture:!!fixture,parts:!!actual});
   if(!r||r.model!==bones.model||r.fixture!==fixture||r.modelId!==actual.modelId||phase.progress<r.progress){r={model:bones.model,fixture,modelId:actual.modelId,writes:null,plan:null,frames:null};owners.set(id,r);}
   r.progress=phase.progress;
   const world=fixture.getWorldTransform(),inv=new pc.Mat4().copy(world).invert(),local=p=>inv.transformPoint(p);
   const facing=inv.transformVector(bones.base.getWorldTransform().transformVector(V([0,0,1]))).normalize(),base=local(bones.base.getPosition());
-  if(facing.z<.999999||Math.abs(facing.x)>.0015||Math.abs(base.y)>.025)return fail('source-facing-or-floor',{facing:xyz(facing),base:xyz(base)});
   const {spine,pelvis,hands,head}=bones,root=bones.base.getPosition().clone();
   const values=Object.values(hands),pelvisBase=pelvis.getPosition().clone(),pelvisLocal=pelvis.getLocalPosition().clone();
+  const layer=bones.model.anim?.baseLayer;
+  const sourceBaseError=actorPosition&&Number.isFinite(actorPosition.x)&&Number.isFinite(actorPosition.z)?
+   Math.hypot(root.x-actorPosition.x,root.z-actorPosition.z,base.y):Infinity;
+  const sourceClip=layer?.activeState??null;
+  const eligibleSource=sourceBaseError<=.001&&facing.z>=.999999&&Math.abs(facing.x)<=.0015&&
+   typeof sourceClip==='string'&&!layer.transitioning&&layer.activeStateCurrentTime===0&&bones.model.anim.speed===0;
+  const landmarks=[xyz(base),xyz(local(pelvisBase)),xyz(local(spine.getPosition())),xyz(local(head.getPosition())),
+   ...values.flatMap(h=>[h.upper,h.fore,h.wrist,h.thigh,h.shin,h.foot,...h.knuckles].map(n=>xyz(local(n.getPosition()))))];
+  r.sourceGate=storageSourceReadiness(r.sourceGate,landmarks,eligibleSource);
+  const sourceReadyFrames=r.sourceGate.frames;
+  if(!r.sourceGate.ready){
+   // A plan built from a pre-arrival source must never survive into the
+   // first real grasp. Once contact has actually begun, retain the chosen
+   // handle/stance and fail closed instead of silently switching hands.
+   if(!r.contactLocked){r.plan=null;r.planBasis=null;r.failedBasis=null;}
+   return fail('source-not-settled',{sourceReadyFrames,sourceBaseError,sourceClip,facing:xyz(facing),base:xyz(base),contactLocked:!!r.contactLocked});
+  }
+  if(phase.reachWeight<=0)return fail('reach-not-started',{sourceReadyFrames,sourceBaseError,sourceClip});
   const legs=values.map(h=>({h,foot:h.foot.getPosition().clone(),rotation:h.foot.getRotation().clone(),
    upper:h.thigh.getPosition().distance(h.shin.getPosition()),lower:h.shin.getPosition().distance(h.foot.getPosition())}));
   const feet=legs.map(l=>l.foot),bodyBones=[spine,...values.flatMap(h=>[h.thigh,h.shin,h.foot])];
@@ -126,7 +143,7 @@ export function createStorageReachPreview(pc){
   const frames=r.frames;if(frames.some(f=>!f))return rollback('part-prediction-unavailable');
   // Quantized solely to avoid repeating an already failed stable-source
   // search every render; a fresh actual geometry/rig/pose invalidates it.
-  const basis=[...xyz(base),...xyz(local(pelvisBase)),...values.flatMap(h=>[...xyz(local(h.upper.getPosition())),...xyz(local(h.foot.getPosition()))])].map(v=>Math.round(v*10000)).join(',');
+  const basis=r.sourceGate.reference.flat().map(v=>Math.round(v*10000)).join(',');
   const attempt=[];let bestMargin=-Infinity,bestClearance=-Infinity;
   function budget(handle){
    const h=hands[handle.side],p=palm(h);if(!p)return null;
@@ -185,9 +202,10 @@ export function createStorageReachPreview(pc){
   const palmar=after.normal.clone().mulScalar(plan.side==='R'?-1:1),contact=after.w.clone().add(after.forward.clone().mulScalar(.72*after.length)).add(palmar.clone().mulScalar(.16*after.width));
   const footDrift=Math.max(...Object.values(hands).map((h,i)=>h.foot.getPosition().distance(feet[i]))),rootDrift=bones.base.getPosition().distance(root);
   const limbDrift=Math.max(Math.abs(h.upper.getPosition().distance(h.fore.getPosition())-arm.lengthUpper),Math.abs(h.fore.getPosition().distance(h.wrist.getPosition())-arm.lengthLower)),error=after.w.distance(dest),residual=contact.distance(t.anchor);
-  const detail={phase:phase.phase,weight,amount:phase.amount,handle:plan.id,side:plan.side,lean:lean(),plannedLean:plan.lean,plannedDown:plan.down,plannedForward:plan.forward,bodyGap:clearance.gap,bodyProxy:clearance,legDrift:planted.legDrift,margin:plan.margin,footDrift,rootDrift,limbDrift,error,residual,palmAlignment:palmar.dot(t.palmar),spine:spine.name,pelvis:xyz(local(pelvis.getPosition())),base:xyz(base),facing:xyz(facing),anchor:xyz(local(t.anchor)),actual:xyz(local(contact)),head:xyz(local(head.getPosition())),shoulder:xyz(local(h.upper.getPosition())),elbow:xyz(local(h.fore.getPosition())),wrist:xyz(local(h.wrist.getPosition())),palmWidth:after.width,palmLength:after.length,attempt};
+  const detail={sourceReadyFrames,sourceBaseError,sourceClip,phase:phase.phase,weight,amount:phase.amount,handle:plan.id,side:plan.side,lean:lean(),plannedLean:plan.lean,plannedDown:plan.down,plannedForward:plan.forward,bodyGap:clearance.gap,bodyProxy:clearance,legDrift:planted.legDrift,margin:plan.margin,footDrift,rootDrift,limbDrift,error,residual,palmAlignment:palmar.dot(t.palmar),spine:spine.name,pelvis:xyz(local(pelvis.getPosition())),base:xyz(base),facing:xyz(facing),anchor:xyz(local(t.anchor)),actual:xyz(local(contact)),head:xyz(local(head.getPosition())),shoulder:xyz(local(h.upper.getPosition())),elbow:xyz(local(h.fore.getPosition())),wrist:xyz(local(h.wrist.getPosition())),palmWidth:after.width,palmLength:after.length,attempt};
   if(footDrift>.001||rootDrift>.001||limbDrift>.001||planted.legDrift>.001||error>.025||weight>=.9999&&(residual>.002||detail.palmAlignment<.98))return rollback('actual-contact-residual',detail);
-  finishWrites();const receipt={status:weight>=.9999?'palm-contact-preview':'preparing',...detail};receipts.set(id,receipt);return receipt;
+  finishWrites();if(weight>=.9999)r.contactLocked=true;
+  const receipt={status:weight>=.9999?'palm-contact-preview':'preparing',...detail};receipts.set(id,receipt);return receipt;
  }
  // Independent completed-frame read of the actual rig, not a plan or
  // cached target. Only used by the native visual evidence observer.

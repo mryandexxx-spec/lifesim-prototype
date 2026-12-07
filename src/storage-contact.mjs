@@ -89,3 +89,19 @@ export const STORAGE_STANCE_CANDIDATES=Object.freeze(
   Object.freeze({down,forward,lean,cost:2*down+2*forward+lean/100})
  ))).sort((a,b)=>a.cost-b.cost||a.lean-b.lean||a.down-b.down||a.forward-b.forward)
 );
+
+// Storage pose selection starts only after the actual source landmarks
+// have settled relative to the furniture. Animation state/time alone is
+// insufficient: the render root can still be catching up to native arrival.
+// Compare to the first sample, not the previous one (no cumulative drift).
+export const STORAGE_SOURCE_FRAMES=3;
+export const STORAGE_SOURCE_TOLERANCE=.0001;
+export function storageSourceReadiness(previous,landmarks,eligible){
+ const reset=()=>({reference:null,frames:0,ready:false});
+ if(!eligible||!Array.isArray(landmarks)||!landmarks.length||!landmarks.every(triple))return reset();
+ const same=previous?.reference?.length===landmarks.length&&
+  landmarks.every((p,i)=>Math.hypot(...p.map((v,k)=>v-previous.reference[i][k]))<=STORAGE_SOURCE_TOLERANCE);
+ const reference=same?previous.reference:landmarks.map(p=>[...p]);
+ const frames=same?Math.min(STORAGE_SOURCE_FRAMES,previous.frames+1):1;
+ return {reference,frames,ready:frames===STORAGE_SOURCE_FRAMES};
+}

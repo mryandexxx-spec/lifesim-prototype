@@ -11804,7 +11804,7 @@ function boot() {
       const fixture=decorNodes.get(item.instanceId);
       const rig=storageRigFor(id);
       storageOwners.add(id);
-      storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount),spec.articulation.bodyClearance);
+      storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount),spec.articulation.bodyClearance,actor.position);
     }
     storageReachPreview.retain(storageOwners);
     // A TV only plays while one of its OWN watchers is actually using it.
