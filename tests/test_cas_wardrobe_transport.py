@@ -247,6 +247,56 @@ class WardrobeTransportContract(unittest.TestCase):
             self.assertEqual((fixture.stage / path).read_bytes(), fixture.payload[name])
             self.assertEqual(result[path], digest_row(fixture.payload[name]))
 
+    def test_v2_only_allows_the_exact_eight_reviewed_ids(self):
+        # Independent literal expected IDs, not sourced from the stager.
+        expected = (
+            'male_crewneck01', 'male_knit_grid01', 'male_knit_relaxed01',
+            'male_knit_sage01', 'male_sweater01', 'male_tee_navy01',
+            'male_tee_relaxed01', 'male_tee_stripe01',
+        )
+        for accepted, reason in (
+            (list(expected[:-1]), 'accepted v2 batch size'),
+            (list(expected) + ['male_unreviewed'], 'accepted v2 batch size'),
+            (list(expected[:-1]) + ['male_unreviewed'], 'exact v2 runtime aliases'),
+            (list(expected[:-1]) + [expected[0]], 'duplicate runtime alias'),
+        ):
+            with self.subTest(accepted=accepted):
+                fixture = self.fixture()
+                fixture.lock.update(package='cas-wardrobe-template-v2', accepted=accepted)
+                fixture.write_lock()
+                before = stage_snapshot(fixture.stage)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.install(fixture, coverage_policy='template-inherited-upper-v1')
+                self.assertEqual(stage_snapshot(fixture.stage), before)
+        fixture = self.fixture()
+        fixture.lock.update(package='cas-wardrobe-template-v2', accepted=list(expected))
+        fixture.write_lock()
+        self.rejected_without_writes(fixture, 'v2 coverage policy')
+        # An arbitrary package cannot gain the eight-item exception.
+        fixture = self.fixture()
+        fixture.lock['accepted'] = list(expected)
+        fixture.write_lock()
+        self.rejected_without_writes(fixture, 'accepted batch size')
+
+    def test_v2_checked_manifest_retains_both_v1_assets_byte_pinned(self):
+        v1 = ROOT / 'assets/cas-wardrobe-template-v1'
+        v2 = ROOT / 'assets/cas-wardrobe-template-v2'
+        manifest_raw = (v2 / 'manifest.json').read_bytes()
+        manifest = json.loads(manifest_raw)
+        lock = json.loads((v2 / 'lock.json').read_bytes())
+        self.assertEqual(lock['manifest'], digest_row(manifest_raw))
+        self.assertEqual(set(lock['accepted']), set(manifest['assets']))
+        self.assertEqual(len(manifest['assets']), 8)
+        self.assertEqual(len(manifest['files']), 18)
+        previous = json.loads((v1 / 'manifest.json').read_bytes())
+        for id, asset in previous['assets'].items():
+            self.assertEqual(manifest['assets'][id], asset)
+            for name in ('models/' + id + '-garment.glb', 'coverage/' + id + '-coverage.json'):
+                self.assertEqual(manifest['files'][name], previous['files'][name])
+        for name in ('licenses/CC0-1.0.md', 'licenses/NOTICE.md'):
+            self.assertEqual(manifest['files'][name], digest_row((v2 / name).read_bytes()))
+        self.assertEqual(manifest['files']['licenses/CC0-1.0.md'], previous['files']['licenses/CC0-1.0.md'])
+
     def test_unrecognized_coverage_policy_rejects_before_writes(self):
         fixture = self.fixture()
         fixture.change_coverage(ALIASES[0], coveragePolicy='unreviewed-policy')

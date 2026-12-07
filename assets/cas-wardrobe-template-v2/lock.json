@@ -1,0 +1,23 @@
+{
+  "accepted": [
+    "male_crewneck01",
+    "male_knit_grid01",
+    "male_knit_relaxed01",
+    "male_knit_sage01",
+    "male_sweater01",
+    "male_tee_navy01",
+    "male_tee_relaxed01",
+    "male_tee_stripe01"
+  ],
+  "manifest": {
+    "bytes": 4328,
+    "sha256": "ff490dc8653acb71bf967aa6c433209c5e3634a4b9f4b209a24017bbd645186c"
+  },
+  "package": "cas-wardrobe-template-v2",
+  "release": {
+    "bytes": 12634193,
+    "sha256": "c48d2ecd701161c48bae72d25e3dd1df401af63d630068eaac7692d6456b9f4c",
+    "url": "https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-wardrobe-template-v2/cas-wardrobe-template-v2.zip"
+  },
+  "schema": 1
+}

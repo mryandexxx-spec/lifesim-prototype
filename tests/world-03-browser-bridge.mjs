@@ -398,6 +398,98 @@ async function fourSceneScenario(page,input){
  report.four.checks.push('independent groups overlap, real preparation/activation failures, exact recovery, completed routes, released interior after resident selection');
  report.four.ok=true;
 }
+
+/** Map UI on both approved phone viewports. Trusted WebKit taps and mouse
+ * drag are distinct from injected touch PointerEvents (not native pinch). */
+async function mapGestureScenario(page){
+ const {observe,tap,pair,stored,openMap}=bridge(page);
+ const selector='#world03-map svg',lot='sage-cottage';
+ const view=()=>page.locator(selector).getAttribute('viewBox').then(v=>v.split(/\s+/).map(Number));
+ const selected=()=>page.locator('#world03-map [data-lot-id][aria-pressed=true]').count();
+ const point=()=>page.evaluate(({selector,lot})=>{
+  const g=document.querySelector(selector).querySelector('[data-lot="'+lot+'"]'),r=g.getBoundingClientRect();
+  for(const fy of [.5,.3,.7,.15,.85])for(const fx of [.5,.3,.7,.15,.85]){
+   const x=Math.round(r.left+r.width*fx),y=Math.round(r.top+r.height*fy);
+   if(document.elementFromPoint(x,y)?.closest('[data-lot]')===g)return {x,y};
+  }
+  throw Error('No visible SVG hit area for '+lot);
+ },{selector,lot});
+ const scroll=()=>page.evaluate(()=>({x:window.scrollX,y:window.scrollY,left:document.scrollingElement.scrollLeft,top:document.scrollingElement.scrollTop}));
+ const snapshot=r=>({minutes:r.minutes,positions:Object.fromEntries(Object.entries(r.people).map(([id,p])=>[id,{place:p.actor.place,position:p.actor.position,action:p.actor.action}])),queues:r.actionQueues,groups:r.travelGroups});
+ report.mapGestures=[];
+ await page.evaluate(selector=>{
+  const svg=document.querySelector(selector);window.__world03MapEvents=[];
+  for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])svg.addEventListener(type,e=>window.__world03MapEvents.push({type:e.type,trusted:e.isTrusted,pointerType:e.pointerType}),{capture:true});
+ },selector);
+ for(const size of [{width:320,height:568},{width:390,height:844}]){
+  await page.setViewportSize(size);
+  const before=snapshot(await stored()),pageScroll=await scroll(),source=(await pair())[0];
+  await openMap();const paused=await observe();
+  assert.equal(paused.manualPause,true);assert.equal(paused.mapPause,true);
+  await page.evaluate(()=>{window.__world03MapEvents.length=0;});
+  const layout=await page.evaluate(selector=>{
+   const d=document.querySelector('#world03-map'),s=document.querySelector(selector),g=document.querySelector('#world03-go'),c=d.querySelector('.world03-map-close');
+   const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
+   return {dialog:rect(d),surface:rect(s),go:rect(g),close:rect(c),width:innerWidth,height:innerHeight,touchAction:getComputedStyle(s).touchAction};
+  },selector);
+  for(const r of [layout.dialog,layout.surface,layout.go,layout.close]){
+   assert.ok(r.width>0&&r.height>0&&r.left>=-1&&r.top>=-1&&r.right<=layout.width+1&&r.bottom<=layout.height+1,'map bounds '+JSON.stringify(layout));
+  }
+  assert.equal(layout.touchAction,'none');
+  const initial=await view();assert.equal(await selected(),0);assert.equal(await page.locator('#world03-go').isDisabled(),true);
+  const reset=async()=>{await tap('#world03-map [aria-label="Весь район"]');assert.deepEqual(await view(),initial);};
+  await tap('#world03-map [aria-label="Приблизить"]');assert.ok((await view())[2]<initial[2]);await reset();
+  const hit=await point();
+  await page.mouse.move(hit.x,hit.y);await page.mouse.down();
+  await page.mouse.move(hit.x-24,hit.y+10,{steps:4});await page.mouse.up();
+  assert.notDeepEqual(await view(),initial,'trusted drag pans the SVG');
+  assert.equal(await selected(),0,'drag must not select a destination');
+  const mouse=await page.evaluate(()=>window.__world03MapEvents.slice());
+  assert.ok(mouse.some(e=>e.type==='pointerdown'&&e.trusted&&e.pointerType==='mouse'));
+  assert.ok(mouse.some(e=>e.type==='pointerup'&&e.trusted&&e.pointerType==='mouse'));
+  await reset();
+  const hit2=await point();
+  const synthetic=await page.evaluate(({selector,hit})=>{
+   const svg=document.querySelector(selector),r=svg.getBoundingClientRect(),target=document.elementFromPoint(hit.x,hit.y);
+   const v=()=>svg.getAttribute('viewBox').split(/\s+/).map(Number);
+   const active=()=>document.querySelectorAll('#world03-map [data-lot-id][aria-pressed=true]').length;
+   const send=(node,type,id,x,y)=>node.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'touch',pointerId:id,clientX:x,clientY:y,button:0,buttons:type==='pointerup'||type==='pointercancel'?0:1,isPrimary:id===8101}));
+   send(target,'pointerdown',8101,hit.x,hit.y);send(svg,'pointermove',8101,hit.x-24,hit.y+10);send(svg,'pointerup',8101,hit.x-24,hit.y+10);
+   const pan=v(),afterPan=active();
+   const x=r.left+r.width*.28,y=r.top+r.height*.46,x2=r.left+r.width*.61;
+   send(svg,'pointerdown',8101,x,y);send(svg,'pointerdown',8102,x2,y);send(svg,'pointermove',8102,r.left+r.width*.83,y);
+   const pinch=v();send(svg,'pointerup',8102,r.left+r.width*.83,y);send(svg,'pointermove',8101,x+12,y+5);send(svg,'pointerup',8101,x+12,y+5);
+   const afterPinch=active();
+   send(svg,'pointerdown',8101,x,y);send(svg,'pointerdown',8102,x2,y);send(svg,'pointercancel',8102,x2,y);send(svg,'pointerup',8101,x,y);
+   const afterCancel=active(),cancelView=v();
+   send(svg,'pointerdown',8101,x,y);send(svg,'lostpointercapture',8101,x,y);send(svg,'pointermove',8101,x+30,y+10);send(svg,'pointerup',8101,x+30,y+10);
+   return {pan,pinch,afterPan,afterPinch,afterCancel,afterLost:active(),cancelView,lostView:v()};
+  },{selector,hit:hit2});
+  assert.notDeepEqual(synthetic.pan,initial,'touch-pointer pan');
+  assert.ok(synthetic.pinch[2]<synthetic.pan[2],'two touch pointers zoom');
+  assert.deepEqual([synthetic.afterPan,synthetic.afterPinch,synthetic.afterCancel,synthetic.afterLost],[0,0,0,0]);
+  assert.deepEqual(synthetic.cancelView,synthetic.lostView,'lost capture ends gesture');
+  await reset();
+  const hit3=await point(),taps=await page.evaluate(()=>window.__world03TrustedTaps);
+  await page.touchscreen.tap(hit3.x,hit3.y);
+  assert.ok(await page.evaluate(n=>window.__world03TrustedTaps>n,taps),'trusted SVG touchscreen tap');
+  assert.equal(await page.locator('#world03-map [data-lot-id="'+lot+'"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#world03-go').isEnabled(),true);
+  const events=await page.evaluate(()=>window.__world03MapEvents);
+  assert.ok(events.some(e=>e.trusted&&e.pointerType==='touch'&&e.type==='pointerdown'));
+  assert.ok(events.some(e=>e.trusted&&e.pointerType==='touch'&&e.type==='pointerup'));
+  assert.ok(events.some(e=>!e.trusted&&e.pointerType==='touch'&&e.type==='pointercancel'));
+  assert.deepEqual(await scroll(),pageScroll,'map gesture must not scroll the page');
+  await page.locator('#world03-map').screenshot({path:dir+'/map-'+size.width+'.png'});
+  await tap('.world03-map-close');assert.equal(await page.locator('#world03-map[open]').count(),0);
+  assert.equal((await observe()).mapPause,false);assert.equal((await observe()).manualPause,true);
+  assert.deepEqual(snapshot(await stored()),before,'map gestures/close are read-only for native state');
+  assert.equal((await pair())[0],source);
+  report.mapGestures.push({viewport:size,layout,initial,synthetic,trustedMouseDrag:true,trustedSvgTouch:true,nativeMultitouch:false,readOnly:true,closed:true});
+ }
+ report.checks.push('map phone bounds, trusted SVG touch/buttons and pointer drag, synthetic touch-pointer pinch/cancel/lostcapture, read-only close');
+}
+
 try{
  const first=await freshContext();context=first.context;const page=first.page;
  await page.goto(url.href,{waitUntil:'domcontentloaded'});
@@ -411,6 +503,7 @@ try{
  await page.waitForFunction(m=>window.__LifeSimWorld03QA.observe().minutes>m,paused.minutes);
  await pause();await openMap();await tap('.world03-map-close');assert.equal((await observe()).manualPause,true);
  report.checks.push('modal pause separate from native manual pause');
+ await mapGestureScenario(page);
  await openMap();await select('sage-cottage');assert.equal(await page.locator('#world03-go').isEnabled(),true);
  await page.locator('#world03-map').screenshot({path:dir+'/map.png'});
  await tap('#world03-go');assert.equal((await observe()).manualPause,true);await stored();

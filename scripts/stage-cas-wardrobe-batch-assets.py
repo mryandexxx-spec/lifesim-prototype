@@ -21,6 +21,18 @@ CC0_BYTES = 6962
 CC0_SHA256 = 'f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c'
 PUBLIC_RELEASE_PATH = '/mryandexxx-spec/lifesim-prototype/releases/download/'
 RECEIPT_PATH = 'wardrobe-batch-assets.json'
+# W07 admits exactly the reviewed eight upper IDs for this one version.
+# Generic fixture and earlier-package intake remains bounded to 2–4 items.
+TEMPLATE_V2_IDS = frozenset((
+    'male_crewneck01',
+    'male_knit_grid01',
+    'male_knit_relaxed01',
+    'male_knit_sage01',
+    'male_sweater01',
+    'male_tee_navy01',
+    'male_tee_relaxed01',
+    'male_tee_stripe01',
+))
 
 
 def need(condition, reason):
@@ -118,9 +130,16 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
     package = lock['package']
     need(type(package) is str and re.fullmatch(r'cas-wardrobe-[a-z0-9]+(?:-[a-z0-9]+)*', package), 'package name')
     accepted = lock['accepted']
-    need(type(accepted) is list and 2 <= len(accepted) <= 4, 'accepted batch size')
+    need(type(accepted) is list, 'accepted batch size')
+    if package == 'cas-wardrobe-template-v2':
+        need(len(accepted) == 8, 'accepted v2 batch size')
+    else:
+        need(2 <= len(accepted) <= 4, 'accepted batch size')
     need(all(type(item) is str and re.fullmatch(r'(?:male|female)_[a-z][a-z0-9_]{0,47}', item) for item in accepted), 'runtime aliases')
     need(len(accepted) == len(set(accepted)), 'duplicate runtime alias')
+    if package == 'cas-wardrobe-template-v2':
+        need(set(accepted) == TEMPLATE_V2_IDS, 'exact v2 runtime aliases')
+        need(coverage_policy == 'template-inherited-upper-v1', 'v2 coverage policy')
     accepted = sorted(accepted)
     checked = lock_path.resolve().parent
     manifest_path = checked / 'manifest.json'
