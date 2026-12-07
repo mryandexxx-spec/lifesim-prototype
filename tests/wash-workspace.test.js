@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WASH_WORKSPACE as P,WASH_ASSETS,washProfileForSpec,washProfileForSku,washPalmTarget,washReachBudget,washHandKnuckles,washCenterAllowed,chooseWashCenter,settledWashDisplayPose,createWashPlanLock} from '../src/wash-workspace.mjs';
-test('wash workspace admits only exact farm geometry and rejects unqualified sinks',()=>{
- assert.deepEqual(Object.keys(WASH_ASSETS),['72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8']);
+test('wash workspace admits only exact qualified farm and steel geometries and rejects unqualified sinks',()=>{
+ assert.deepEqual(Object.keys(WASH_ASSETS),['72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8','2348a4ee9a11007dca5cced777c45a8c1565609e34082edbbbc0100e8cd08694']);
  assert.equal(washProfileForSku('sink.farm'),P);
- for(const sku of ['sink.steel','sink.future','sink.qa.control','sink.qa.farm.q-a1',null])assert.equal(washProfileForSku(sku),null);
+ assert.equal(washProfileForSku('sink.steel'),P);
+ for(const sku of ['sink.future','sink.qa.control','sink.qa.farm.q-a1',null])assert.equal(washProfileForSku(sku),null);
  const sha='a'.repeat(64),assets={[sha]:{assetFile:'control.glb',bytes:100}};
  const s={sku:'sink.arbitrary',prefabId:'sink',authoredSpace:'instance-local',mount:'floor',orientation:'upright',rotationY:0,sha256:sha,assetFile:'control.glb',bytes:100};
  assert.equal(washProfileForSpec(s,assets),P);

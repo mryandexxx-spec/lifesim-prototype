@@ -176,7 +176,7 @@ for(const who of ['alex','mira']){
 
  test(who+': unrelated preparation, cookers and missing controllers retain their clip path',()=>{
   const alternatives=[frames('stove.future'),{kind:'prep',frame:{sku:'prep.oak',targetId:'prep-a',elapsed:2}},
-   {kind:'wash',frame:{sku:'sink.steel',targetId:'sink-a',elapsed:2}}];
+   {kind:'wash',frame:{sku:'sink.future',targetId:'sink-a',elapsed:2}}];
   for(const frame of alternatives){
    const f=fixture(who);f.update({...f.input(frame),actionId:frame.kind});
    assert.equal(f.state.cookBaseTargetId,null);assert.equal(f.counts('reset'),0);
@@ -250,7 +250,7 @@ for(const who of ['alex','mira']){
   const prep={kind:'prep',frame:{sku:'prep.stone',targetId:'prep-a',elapsed:3.6}};
   const alternatives=[
    {frame:{...prep,frame:{...prep.frame,sku:'prep.future'}},actionId:'prep'},
-   {frame:{kind:'wash',frame:{sku:'sink.steel',elapsed:3}},actionId:'wash'},
+   {frame:{kind:'wash',frame:{sku:'sink.future',elapsed:3}},actionId:'wash'},
    {frame:frames('stove.future'),actionId:'cook'},
    {frame:null,actionId:'lamp'},
    {frame:null,actionId:'prep',walking:true},
@@ -268,7 +268,7 @@ for(const who of ['alex','mira']){
 }
 
 for(const who of ['alex','mira'])test(who+': cold paused wash evaluates the selected clip before the common late hold',()=>{
- for(const sku of ['sink.steel','sink.third']){
+ for(const sku of ['sink.future','sink.third']){
   const idle=who==='alex'?'Idle_3':'Idle_7',f=fixture(who,{clip:idle,time:0,blending:false,prepController:true});
   const state={kind:'wash',frame:{sku,targetId:'wash-a',elapsed:3}};
   const input={...f.input(state,true),actionId:'wash'};
@@ -282,8 +282,8 @@ for(const who of ['alex','mira'])test(who+': cold paused wash evaluates the sele
  }
 });
 
-for(const who of ['alex','mira'])test(who+': admitted wash uses common stable base from first active frame, pause, reload and exit',()=>{
- const state={kind:'wash',frame:{sku:'sink.farm',targetId:'wash-a',elapsed:0}};
+for(const who of ['alex','mira'])for(const sku of ['sink.farm','sink.steel'])test(who+': admitted wash '+sku+' uses common stable base from first active frame, pause, reload and exit',()=>{
+ const state={kind:'wash',frame:{sku,targetId:'wash-a',elapsed:0}};
  const f=fixture(who,{prepController:true,admittedWash:true});
  const input=(elapsed,paused=false)=>({...f.input({...state,frame:{...state.frame,elapsed}},paused),actionId:'wash'});
  f.update(input(0));

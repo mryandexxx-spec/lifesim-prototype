@@ -178,22 +178,23 @@
     },
     {
       "sku": "sink.steel",
-      "glb": "sink.steel.glb",
-      "bytes": 270888,
-      "sha256": "1c746df92945965314c16f68c255a561890cfc24f191185074aab2a9436d8968",
-      "source_bytes": 1345952,
-      "saved_percent": 79.87,
-      "triangles": 1222,
-      "texture_changes": [
-        {
-          "image_view": 2,
-          "old_bytes": 1270064,
-          "new_bytes": 194938,
-          "from_mime": "image/png",
-          "to_mime": "image/jpeg"
-        }
-      ],
-      "status": "optimized-static-asset-not-wired"
+      "glb": "sink.steel.q-s1-2348a4ee.glb",
+      "bytes": 35168,
+      "sha256": "2348a4ee9a11007dca5cced777c45a8c1565609e34082edbbbc0100e8cd08694",
+      "triangles": 444,
+      "vertices": 1332,
+      "materials": 5,
+      "textures": 0,
+      "texture_changes": [],
+      "status": "native-space-q-s1-integration-candidate",
+      "source": "Kitchen_Sink by Quaternius, derived through Q-A1",
+      "license": "CC0-1.0",
+      "replaces_sha256": "1c746df92945965314c16f68c255a561890cfc24f191185074aab2a9436d8968",
+      "thumbnail": "sink.steel.q-s1-2348a4ee.png",
+      "thumbnail_sha256": "eff5244bbdd790bf21fa2fdb59b32ad6cb30d0b1482de3ebb6bf7764ffb13b03",
+      "notice": "sink.steel.q-s1-2348a4ee.NOTICE.txt",
+      "notice_sha256": "9a0ae0ce1ebd2650a54208839d3359f14a1819644148a9a81814094685db3e50",
+      "release": "furniture-sink-steel-q-s1"
     },
     {
       "sku": "easel.starter",

@@ -41,7 +41,8 @@ test('B2.4 real farm SKU retains price, prefab, exact asset and native thumbnail
  assert.equal(j.meshes[0].primitives.length,5);assert.equal(j.materials.length,5);
  assert.equal(j.meshes[0].primitives.reduce((n,p)=>n+j.accessors[p.attributes.POSITION].count,0),1332);
  assert.ok(!j.skins&&!j.animations&&!j.images&&!j.textures);
- assert.equal(washProfileForSku(sku),P);assert.equal(washProfileForSku('sink.steel'),null);
+ assert.equal(washProfileForSku(sku),P);assert.equal(washProfileForSku('sink.steel'),P);
+ assert.equal(washProfileForSku('sink.future'),null);
  assert.equal(washProfileForSpec({...s,sha256:'f'.repeat(64)}),null);
  const notice=read(folder+'sink.farm.q-a1-72ded944.NOTICE.txt').toString('utf8');
  assert.ok(notice.includes('Quaternius')&&notice.includes('CC0 1.0 Universal')&&notice.includes(sha));
@@ -51,6 +52,56 @@ test('B2.4 real farm SKU retains price, prefab, exact asset and native thumbnail
 test('B2.4 actual derived geometry supports every existing stack and leaves complete basin workspace open',()=>{
  const scene=furnitureTriangles(sku);assert.equal(scene.assetSHA256,sha);assert.equal(scene.triangles.length,444);
  const plan=dirtyDishVisualPlan({dirtyDishes:32},{furniture:{instances:[{instanceId:'farm',prefabId:'sink',itemDefinitionId:sku,x:0,z:0,yaw:0,location:'home'}]}});
+ assert.equal(plan.visible.length,32);assert.equal(plan.unplaced,0);
+ let stackRays=0,workRays=0;
+ for(const p of plan.visible.filter(p=>p.height===0))
+  for(let i=-5;i<=5;i++)for(let j=-5;j<=5;j++){
+   const dx=i*.025,dz=j*.025;if(Math.hypot(dx,dz)>.125+1e-8)continue;
+   const y=topAt(scene.triangles,p.x+dx,p.z+dz);
+   assert.ok(Number.isFinite(y)&&Math.abs(p.y-.0125-y)<=.002,JSON.stringify({p,dx,dz,y}));stackRays++;
+  }
+ for(let step=0;step<=Math.round((P.center[2]-P.centerZMin)/P.centerStep);step++){
+  const z=Math.round((P.center[2]-step*P.centerStep)*100)/100;
+  for(let i=-12;i<=12;i++)for(let j=-12;j<=12;j++){
+   const dx=i*.01,dz=j*.01;if(Math.hypot(dx,dz)>.125)continue;
+   const y=topAt(scene.triangles,P.center[0]+dx,z+dz);
+   assert.ok(Number.isFinite(y)&&Math.abs(y-.86)<1e-5);workRays++;
+  }
+ }
+ assert.equal(stackRays,324);assert.equal(workRays,1956);
+});
+
+
+test('B2.5 exact accepted steel SKU retains price, prefab, native mesh and thumbnail, with rollback source',()=>{
+ const sku='sink.steel',s=meshyFurnitureSpec(sku),fit=meshyFurnitureFit(sku),product=MARKET_OFFERS.find(i=>i.itemId===sku);
+ const sha='2348a4ee9a11007dca5cced777c45a8c1565609e34082edbbbc0100e8cd08694',file='sink.steel.q-s1-2348a4ee.glb',thumb='sink.steel.q-s1-2348a4ee.png',folder='assets/furniture/meshy-room-v3/';
+ assert.equal(product.price,310);assert.equal(product.prefabId,'sink');
+ assert.equal(s.assetFile,file);assert.equal(s.sha256,sha);assert.equal(s.bytes,35168);
+ assert.equal(s.thumbnailFile,thumb);assert.equal(s.thumbnailSha256,'eff5244bbdd790bf21fa2fdb59b32ad6cb30d0b1482de3ebb6bf7764ffb13b03');
+ assert.equal(s.authoredSpace,'instance-local');assert.equal(s.boundsSpace,'scene');
+ assert.deepEqual(fit.scale,{x:1,y:1,z:1});assert.deepEqual(fit.offset,{x:0,y:0,z:0});
+ assert.equal(fit.rotationX,0);assert.equal(fit.rotationY,0);
+ assert.equal(meshyFurnitureUrl(sku),'./'+folder+file);
+ assert.equal(meshyFurnitureThumbnailUrl(sku),'./'+folder+'thumbnails/'+thumb);
+ const raw=read(folder+file),png=read(folder+'thumbnails/'+thumb),notice=read(folder+s.noticeFile);
+ assert.equal(raw.length,35168);assert.equal(digest(raw),sha);assert.equal(png.length,4548);assert.equal(digest(png),s.thumbnailSha256);
+ assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),300);assert.equal(png.readUInt32BE(20),225);
+ assert.equal(digest(notice),'9a0ae0ce1ebd2650a54208839d3359f14a1819644148a9a81814094685db3e50');assert.equal(s.noticeSha256,digest(notice));
+ assert.ok(notice.toString('utf8').includes('Quaternius')&&notice.toString('utf8').includes('CC0 1.0 Universal')&&notice.toString('utf8').includes(sha));
+ assert.equal(digest(read(folder+'sink.steel.glb')),'1c746df92945965314c16f68c255a561890cfc24f191185074aab2a9436d8968');
+ const glb=JSON.parse(raw.toString('utf8',20,20+raw.readUInt32LE(12)));
+ assert.equal(glb.meshes[0].primitives.length,5);assert.equal(glb.materials.length,5);
+ assert.equal(glb.meshes[0].primitives.reduce((n,p)=>n+glb.accessors[p.attributes.POSITION].count,0),1332);
+ assert.ok(!glb.skins&&!glb.animations&&!glb.images&&!glb.textures);
+ assert.equal(washProfileForSku(sku),P);assert.equal(washProfileForSku('sink.farm'),P);
+ for(const patch of [{sha256:'1c746df92945965314c16f68c255a561890cfc24f191185074aab2a9436d8968'},{bytes:35167},{assetFile:'sink.steel.glb'}])
+  assert.equal(washProfileForSpec({...s,...patch}),null);
+ assert.ok(read('.github/workflows/pages.yml').toString('utf8').includes(folder+s.noticeFile));
+ assert.ok(read('sw.js').toString('utf8').includes(folder+file));
+});
+test('B2.5 steel exact GLB supports every plate and preserves the entire qualified basin workspace',()=>{
+ const sku='sink.steel',scene=furnitureTriangles(sku);assert.equal(scene.assetSHA256,'2348a4ee9a11007dca5cced777c45a8c1565609e34082edbbbc0100e8cd08694');assert.equal(scene.triangles.length,444);
+ const plan=dirtyDishVisualPlan({dirtyDishes:32},{furniture:{instances:[{instanceId:'steel',prefabId:'sink',itemDefinitionId:sku,x:0,z:0,yaw:0,location:'home'}]}});
  assert.equal(plan.visible.length,32);assert.equal(plan.unplaced,0);
  let stackRays=0,workRays=0;
  for(const p of plan.visible.filter(p=>p.height===0))

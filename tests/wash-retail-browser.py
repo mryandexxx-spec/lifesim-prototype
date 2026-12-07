@@ -1,9 +1,13 @@
-"""Exact retail sink.farm lifecycle on native WebKit.
+"""Exact qualified retail sink lifecycle on native WebKit.
 No runtime overlays, geometry mutation or pose/state writes after boot.
 Only the disposable existing seed and driver are adapted.
 """
-import asyncio, json, math, sys, time, hashlib, subprocess, runpy
+import asyncio, json, math, sys, time, hashlib, subprocess, runpy, os
 from pathlib import Path as P
+
+SKU=os.environ.get('WASH_RETAIL_SKU','sink.farm')
+PRICE={'sink.farm':250,'sink.steel':310}[SKU]
+LABEL=SKU.split('.')[1]
 
 def blob(data):return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
 
@@ -57,6 +61,7 @@ def prepare():
    washBaseline.push(chosen);
   }
 """
+ extra=extra.replace('sink.farm',SKU).replace('!==250','!=='+str(PRICE)).replace('===250','==='+str(PRICE)).replace('actual farm restored','actual '+LABEL+' restored').replace('farm route and ownership fixture',LABEL+' route and ownership fixture')
  seed.write_text(old.decode().replace(anchor,extra+anchor.replace('food,care','food,washBaseline,care')))
  try:subprocess.run(['node','tests/a5-world-seed.mjs','../seed.json'],cwd='game',check=True)
  finally:seed.write_bytes(old)
@@ -71,7 +76,7 @@ def prepare():
     completed.append('kitchen')
 """
  browser.write_text(t[:start]+replacement+t[end:])
- print('WASH_RETAIL_READY four purchased farm route cases, unchanged runtime',flush=True)
+ print('WASH_RETAIL_READY four purchased',SKU,'route cases, unchanged runtime',flush=True)
 
 PROBE="""async ({who,fixture})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -174,7 +179,7 @@ async def run(*,fresh,rows,out,cases):
   read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
   async def ready():
    await rows(page,2)
-   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.farm'&&s.modelMeshes===5&&!s.fallbackEnabled}",arg=target,timeout=30000)
+   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.farm'&&s.modelMeshes===5&&!s.fallbackEnabled}".replace('sink.farm',SKU),arg=target,timeout=30000)
    if native:
     await page.wait_for_function("""async who=>{
      const pc=await import('playcanvas'),app=pc.Application.getApplication();
@@ -241,7 +246,7 @@ async def run(*,fresh,rows,out,cases):
    drift=None
    if held['bones'] and held['bones'].keys()==still['bones'].keys():
     drift=max(math.dist(p,still['bones'][k]) for k,p in held['bones'].items())
-   report={'who':who,'scope':'exact farm native lifecycle; sampled projection and palm proxies, not full skin collision or iPhone','before':before,'trace':trace,'held':held,'still':still,'cold':cold,'coldStill':cold_still,
+   report={'who':who,'scope':'exact '+SKU+' native lifecycle; sampled projection and palm proxies, not full skin collision or iPhone','before':before,'trace':trace,'held':held,'still':still,'cold':cold,'coldStill':cold_still,
     'finding':{'activeToolSamples':sum(s['owned']==1 and s['plate'] is not None for s in trace),'activeSamples':len(trace),'heldTool':held['owned'],'coldTool':cold['owned'],'heldBoneDriftM':drift,'coldRootFixture':cold['rootFixture'],'plateFrontSamples':sum(bool(s['plate'] and s['plate']['verticesInFrontOfFootprint']) for s in trace)}}
    (folder/(who+'.json')).write_text(json.dumps(report,indent=2))
    # Preserve strict lifecycle gates and add same-frame actual contact.
@@ -297,18 +302,18 @@ async def run(*,fresh,rows,out,cases):
    action=lambda s:page.locator('[data-parcel-action="'+s+'"]')
    before=await page.evaluate('()=>__A5World.snapshot()');ids={i['instanceId'] for i in before['world']['furniture']['instances']}
    await page.locator('#home-open').tap();await page.locator('#home-furnish').tap()
-   await action('group:shop').tap();product=page.locator('[data-item-id="sink.farm"]');await product.scroll_into_view_if_needed();await product.tap();await action('try').tap()
+   await action('group:shop').tap();product=page.locator('[data-item-id="'+SKU+'"]');await product.scroll_into_view_if_needed();await product.tap();await action('try').tap()
    if not await action('apply').is_enabled():await action('auto').tap()
    assert await action('apply').is_enabled(),await page.locator('#parcel-editor').inner_text()
    await action('apply').tap()
    after=await page.evaluate('()=>__A5World.snapshot()');added=[i for i in after['world']['furniture']['instances'] if i['instanceId'] not in ids]
    assert len(added)==1,added
    item=added[0];id=item['instanceId'];credits=after['shop']['credits']
-   assert item['itemDefinitionId']=='sink.farm' and item['purchasePriceCredits']==250 and item['location']=='home' and not item.get('support'),item
-   assert before['shop']['credits']-credits==250
+   assert item['itemDefinitionId']==SKU and item['purchasePriceCredits']==PRICE and item['location']=='home' and not item.get('support'),item
+   assert before['shop']['credits']-credits==PRICE
    await action('exit').tap()
    async def ready_model():
-    await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.farm'&&s.modelMeshes===5&&!s.fallbackEnabled}",arg=id,timeout=30000)
+    await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='sink.farm'&&s.modelMeshes===5&&!s.fallbackEnabled}".replace('sink.farm',SKU),arg=id,timeout=30000)
    async def state():
     return await page.evaluate("""async id=>{
      const {SAVE_KEY}=await import('/src/simulation.js'),pc=await import('playcanvas'),r=JSON.parse(localStorage.getItem(SAVE_KEY));
@@ -317,7 +322,7 @@ async def run(*,fresh,rows,out,cases):
       transform:root?{world:root.getPosition().toArray(),rotation:root.getRotation().toArray()}:null};
     }""",id)
    def placed(s,identity=None):
-    it=s['item'];assert it['itemDefinitionId']=='sink.farm' and it['purchasePriceCredits']==250 and s['credits']==credits and s['version']==1,s
+    it=s['item'];assert it['itemDefinitionId']==SKU and it['purchasePriceCredits']==PRICE and s['credits']==credits and s['version']==1,s
     assert it['location']=='home' and s['model']['modelMeshes']==5 and not s['model']['fallbackEnabled'],s
     if identity is not None:assert s['model']['modelId']==identity,s
     assert math.hypot(s['transform']['world'][0]-it['x'],s['transform']['world'][2]-it['z'])<=.00001,s
@@ -343,13 +348,13 @@ async def run(*,fresh,rows,out,cases):
    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2);await ready_model()
    reloaded=await state();placed(reloaded);assert reloaded['item']==restored['item'],(reloaded,restored)
    final=await page.evaluate('()=>__A5World.snapshot()')
-   assert any(i['instanceId']==case['fixture'] and i['itemDefinitionId']=='sink.farm' for i in final['world']['furniture']['instances']),final['world']['furniture']
+   assert any(i['instanceId']==case['fixture'] and i['itemDefinitionId']==SKU for i in final['world']['furniture']['instances']),final['world']['furniture']
    receipt={'initial':initial,'moved':moved,'rotated':rotated,'stored':stored,'restored':restored,'reloaded':reloaded,'creditsBefore':before['shop']['credits'],'creditsAfter':credits}
    (folder/'floor-ownership.json').write_text(json.dumps(receipt,indent=2));await page.screenshot(path=str(folder/'floor-ownership-reloaded.png'))
    print('WASH_RETAIL_OWNERSHIP_PASS',id,flush=True)
   await asyncio.wait_for(ownership(),timeout=80)
  finally:await ctx.close()
- (folder/'summary.json').write_text(json.dumps({'status':'FARM_RETAIL_LIFECYCLE_PASS','cases':reports,'ownership':True},indent=2))
- print('WASH_RETAIL_COMPLETE',len(reports),'OWNER_ART_ACCEPTED_IPHONE_NOT_RUN',flush=True)
+ (folder/'summary.json').write_text(json.dumps({'status':LABEL.upper()+'_RETAIL_LIFECYCLE_PASS','sku':SKU,'cases':reports,'ownership':True},indent=2))
+ print('WASH_RETAIL_COMPLETE',SKU,len(reports),'OWNER_ART_ACCEPTED_IPHONE_NOT_RUN',flush=True)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()
