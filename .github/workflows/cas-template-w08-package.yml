@@ -1,0 +1,98 @@
+name: CAS template W08 — permanent asset package
+on:
+  push:
+    branches: [package/cas-wardrobe-template-v3]
+    paths:
+      - 'experiments/cas-template-w08-package/**'
+      - '.github/workflows/cas-template-w08-package.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate packaging source
+        run: python3 -m py_compile experiments/cas-template-w08-package/assemble.py
+      - name: Fetch exact published v2 and two reviewed W08 artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/w08"
+          curl --fail --location --silent --show-error --max-time 120 \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/cas-wardrobe-template-v2/cas-wardrobe-template-v2.zip" -o "$RUNNER_TEMP/w08/v2.zip"
+          for id in 16054615048 16054301223; do
+            curl --fail --location --silent --show-error --max-time 120 \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" \
+              -o "$RUNNER_TEMP/w08/$id.zip"
+          done
+      - name: Freeze exact reviewed runtime-only assets
+        run: python3 experiments/cas-template-w08-package/assemble.py package-out "$RUNNER_TEMP/w08/v2.zip" "$RUNNER_TEMP/w08/16054615048.zip" "$RUNNER_TEMP/w08/16054301223.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cas-wardrobe-template-v3-package
+          path: package-out/
+          if-no-files-found: error
+          retention-days: 7
+  publish-asset-prerelease:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cas-wardrobe-template-v3-package
+          path: package-out
+      - name: Verify and publish a new immutable asset version only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=cas-wardrobe-template-v3
+          test "$GITHUB_REPOSITORY" = "mryandexxx-spec/lifesim-prototype"
+          python3 - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          p=pathlib.Path('package-out')
+          rec=lambda b:{'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()}
+          lock=json.loads((p/'lock.json').read_bytes())
+          manifest=(p/'manifest.json').read_bytes()
+          b=(p/'cas-wardrobe-template-v3.zip').read_bytes()
+          expected={'male_crewneck01','male_sweater01','male_tee_navy01','male_tee_stripe01','male_tee_relaxed01','male_knit_sage01','male_knit_grid01','male_knit_relaxed01','female_top_plum01','female_top_stripe01','female_sport_teal01','female_sport_graphite01'}
+          assert set(lock['accepted'])==expected and len(lock['accepted'])==12
+          assert lock['package']=='cas-wardrobe-template-v3'
+          assert lock['release']=={'url':'https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-wardrobe-template-v3/cas-wardrobe-template-v3.zip',**rec(b)}
+          assert lock['manifest']==rec(manifest)
+          m=json.loads(manifest)
+          assert set(m['assets'])==expected and m['license']=='CC0-1.0'
+          assert set(m['files'])=={'models/'+i+'-garment.glb' for i in expected}|{'coverage/'+i+'-coverage.json' for i in expected}|{'licenses/CC0-1.0.md','licenses/NOTICE.md'}
+          with zipfile.ZipFile(p/'cas-wardrobe-template-v3.zip') as z:
+              assert len(z.namelist())==27 and set(z.namelist())==set(m['files'])|{'MANIFEST.json'} and z.testzip() is None
+              assert z.read('MANIFEST.json')==manifest
+              for name,row in m['files'].items():assert row==rec(z.read(name))
+          PY
+          for endpoint in "releases/tags/$tag" "git/ref/tags/$tag"; do
+            status=$(curl --silent --show-error --max-time 20 -o /tmp/w08-release-check -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/$endpoint")
+            test "$status" = 404
+          done
+          gh release create "$tag" "package-out/$tag.zip" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "LifeSim template tops v3 — asset inputs only" \
+            --notes "Twelve exact CC0 runtime-only uppers: eight unchanged v2 assets and four reviewed W08 female derivatives. No game or Pages publication. Production admission remains separate."
+          curl --fail --location --silent --show-error --max-time 120 \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$tag.zip" -o /tmp/w08-release-readback.zip
+          cmp "package-out/$tag.zip" /tmp/w08-release-readback.zip
+          echo "W08_ASSET_PRERELEASE_READBACK_PASS $tag"
