@@ -239,6 +239,10 @@ jobs:
   cas-studio-pages-candidate:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.targeted.outputs.cas_candidate_lanes) }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -248,10 +252,7 @@ jobs:
         shell: bash
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: ${{ fromJSON(needs.targeted.outputs.cas_candidate_lanes) }}
+    # Twenty-one declared native wardrobe cases; no coverage reduction.
     timeout-minutes: 60
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
@@ -2174,11 +2175,14 @@ jobs:
           if test -f tests/cas-studio-host-browser.mjs; then
             if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
               required=true
-            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' scripts/ci-studio-candidate.mjs 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/stage-cas-wardrobe-batch-assets.py tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py assets/cas-wardrobe-template-v1 assets/cas-wardrobe-template-v2 assets/cas-wardrobe-template-v3 scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/stage-cas-wardrobe-batch-assets.py tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py assets/cas-wardrobe-template-v1 assets/cas-wardrobe-template-v2 assets/cas-wardrobe-template-v3 scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
               required=true
             elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true
             fi
+          fi
+          if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- scripts/ci-studio-candidate.mjs tests/ci-studio-candidate.test.js; then
+            required=true
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
       - name: Partition selected production browser cases
