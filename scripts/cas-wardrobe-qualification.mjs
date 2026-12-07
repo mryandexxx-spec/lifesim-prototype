@@ -7,7 +7,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {performance} from 'node:perf_hooks';
-import {SOURCE_GOLDEN,LOWER_PART_GOLDEN,SUPPORTED_PAIR_GOLDEN} from '../tests/cas-studio-wardrobe-cases.mjs';
+import {SOURCE_GOLDEN,LOWER_PART_GOLDEN,SUPPORTED_PAIR_GOLDEN,W08_HOLDS} from '../tests/cas-studio-wardrobe-cases.mjs';
 const root=resolve(process.argv[2]),scriptRoot=dirname(fileURLToPath(import.meta.url)),started=performance.now();
 const sha=b=>createHash('sha256').update(b).digest('hex'),receipt=b=>({bytes:b.byteLength,sha256:sha(b)});
 const read=p=>readFileSync(resolve(root,p)),parseJSON=p=>JSON.parse(read(p));
@@ -154,7 +154,7 @@ for(const id of standaloneIds){
  assert.equal(mask.bodySourceSHA256,manifest.families[golden.sex].body.sha256);assert.deepEqual(mask.axes,[0,0,0]);
  if(golden.templateMask){
   assert.equal(mask.coveragePolicy,'template-inherited-upper-v1');
-  assert.equal(entry.coveragePolicy,'template-inherited-upper-v1');assert.equal(entry.templateSource,'male_casualsuit02');
+  assert.equal(entry.coveragePolicy,'template-inherited-upper-v1');assert.equal(entry.templateSource,golden.templateSource??'male_casualsuit02');
   const actualHidden=entry.items.upper.hiddenTriangleIds,maximum=manifest.sources[entry.templateSource].items.upper.hiddenTriangleIds;
   assert.equal(sha(JSON.stringify(mask.indices)),golden.templateMask.visibleIndicesJSONSHA256,'exact native R4 visible skin sequence');
   assert.equal(sha(JSON.stringify(actualHidden)),golden.templateMask.hiddenTriangleIdsJSONSHA256,'exact native R4 authored mask');
@@ -220,7 +220,9 @@ for(const test of SUPPORTED_PAIR_GOLDEN.filter(p=>standaloneIds.includes(p.upper
  metrics.push({pair:name,sourcePaths,originalGarmentInputsBytes:sourcePaths.reduce((sum,path)=>sum+read(path).length,0),temporaryMergedGarmentBufferBytes:actual.garment.b.byteLength,descriptorBytes:manifestRaw.length,coldGarmentAndDescriptorBytes:manifestRaw.length+sourcePaths.reduce((sum,path)=>sum+read(path).length,0),newPairAssetRequests:0});
 }
 for(const id of standaloneIds)assert.ok(standalonePairs.some(p=>p.upper===id),'every new upper exercised in a real declared pair');
-assert.equal(standaloneSources.length,8);assert.equal(standalonePairs.length,16);assert.equal(standaloneSamples.length,128);
+assert.equal(standaloneSources.length,12);assert.equal(standalonePairs.length,22);assert.equal(standaloneSamples.length,176);
+assert.equal(W08_HOLDS.length,2);
+for(const h of W08_HOLDS){assert.equal(compatibleWardrobe('female',h.upper,h.lower),false);assert.throws(()=>resolveWardrobe(manifest,'female',h.lower,{schema:1,upper:h.upper,lower:h.lower}),/held pair/);}
 const {inputs:good,plan:goodPlan}=negativeFixture;
 const reject=(label,fn,pattern)=>{assert.throws(fn,pattern,label);negativeControls.push(label)};
 reject('unknown old wardrobe alias',()=>resolveWardrobe(manifest,'male','male_elegantsuit01','male_future_mix'),/unknown legacy wardrobe alias/);

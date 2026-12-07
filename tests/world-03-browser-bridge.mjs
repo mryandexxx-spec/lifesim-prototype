@@ -7,7 +7,7 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {webkit,chromium} from 'playwright';
-import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.js';
+import {newHousehold,loadHousehold,setHouseholdAutonomy,enableArtMarketPilot} from '../src/household.js';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
@@ -67,6 +67,12 @@ async function freshContext(input={raw,checkpoint}){
      const counter=k===key?'world03-source-writes':'world03-bound-writes';
      set.call(sessionStorage,counter,String(Number(get.call(sessionStorage,counter)||0)+1));
      if(k===bound){
+      // Observe the first physical import write before the next document
+      // can run its existing startup domains. The real writer stays untouched.
+      if(get.call(sessionStorage,'world03-import-armed')==='1'&&!get.call(sessionStorage,'world03-import-committed')){
+       set.call(sessionStorage,'world03-import-committed',String(v));
+       set.call(sessionStorage,'world03-import-readback',get.call(this,k));
+      }
       let row;try{row=JSON.parse(String(v))}catch{}
       if(row?.kind==='lifesim-city-save'&&row.schema===1&&!get.call(sessionStorage,'world03-first-city2'))set.call(sessionStorage,'world03-last-city1',String(v));
       if(row?.kind==='lifesim-city-save'&&row.schema===2&&!get.call(sessionStorage,'world03-first-city2'))set.call(sessionStorage,'world03-first-city2',String(v));
@@ -563,18 +569,41 @@ async function coldBootScenario(page,input,{importOld=false,ordinary=false}={}){
   // Backup import leaves menu closed after preview; the next invocation
   // goes through the same actual file picker.
   await preview();
+  await page.evaluate(()=>sessionStorage.setItem('world03-import-armed','1'));
   const navigation=page.waitForNavigation({waitUntil:'domcontentloaded'});
   await tap('#backup-apply');await navigation;await ready();
   const imported=await pair(),decoded=parseCityEnvelope(imported[1],top.catalog,top.mapping,undefined,top.spatial);
   assert.equal(decoded.ok,true,decoded.reason);
   assert.equal(imported[0],input.raw);
-  // Compare the actual durable inverse on the selected lineage. Normal boot
-  // can refresh transient manual pause; compare the canonical partition after
-  // normalizing only the explicit QA pause, not data/position/queues.
-  const expected=upgrade.parsed.root,actual=decoded.root;
-  assert.deepEqual(snapshotIndependentHousehold(actual),snapshotIndependentHousehold(expected),'schema1 portable import/reload preserves the upgraded native state');
+  // Separate exact import commit from the existing startup art-market
+  // activation. R12 observed this one real, deterministic post-import effect.
+  // Never strip a domain from the comparison or accept arbitrary mutations.
+  const witness=await page.evaluate(()=>({
+   committed:sessionStorage.getItem('world03-import-committed'),
+   readback:sessionStorage.getItem('world03-import-readback'),
+   atBoot:window.__world03AtBoot
+  }));
+  assert.ok(witness.committed,'observed real portable replacement write');
+  assert.equal(witness.readback,witness.committed,'physical storage readback at import');
+  assert.deepEqual(witness.atBoot,[input.raw,witness.committed],'next document starts from that exact committed replacement');
+  const committed=parseCityEnvelope(witness.committed,top.catalog,top.mapping,undefined,top.spatial);
+  assert.equal(committed.ok,true,committed.reason);
+  const oldMeta=JSON.parse(before[1]).meta;
+  assert.equal(committed.envelope.meta.lineageId,prev.envelope.meta.lineageId);
+  assert.notEqual(committed.envelope.meta.epoch,oldMeta.epoch);
+  assert.equal(committed.envelope.meta.generation,1);
+  assert.deepEqual(committed.envelope.recovery,prev.envelope.recovery);
+  const sourceFence=readCitySourceFence(committed.envelope);assert.equal(sourceFence.ok,true,sourceFence.reason);assert.equal(sourceFence.source,input.raw);
+  assert.deepEqual(committed.layout,upgrade.parsed.layout,'physical import commit preserves every upgraded native field');
+  const expected=committed.root;
+  const needsArtActivation=!Object.hasOwn(expected,'artMarket');
+  if(needsArtActivation)assert.equal(enableArtMarketPilot(expected),true,'same native startup initializer must admit the frozen quiescent fixture');
+  assert.deepEqual(snapshotIndependentHousehold(decoded.root),snapshotIndependentHousehold(expected),'post-reload state equals exact committed inverse plus only the native startup initialization');
+  assert.equal(decoded.envelope.meta.epoch,committed.envelope.meta.epoch);
+  assert.equal(decoded.envelope.meta.lineageId,committed.envelope.meta.lineageId);
   assert.equal((await capture()).sourceWrites,0);
-  row.import={source:'actual prior city1',cancelReadOnly:true,reloaded:true,sourcePreserved:true,sha:digest(imported[1])};
+  row.import={source:'actual prior city1',cancelReadOnly:true,committedExact:true,committedSha:digest(witness.committed),bootExact:true,
+   artMarketActivation:needsArtActivation,reloaded:true,sourcePreserved:true,sha:digest(imported[1])};
  }
  if(ordinary){
   const before=await pair();
