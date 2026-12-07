@@ -721,3 +721,90 @@ test('C compatibility: classic trousers keep exact recipes through city create, 
   assert.deepEqual(readCity(c).envelope.recovery,origin,'wardrobe commands retain immutable origin recovery');
  }
 });
+
+
+// R14: a separate bounded diagnostic after the frozen C-F12 gate. The
+// inspector is never active in the actual timed acceptance samples.
+// Each of the three samples uses a fresh migrated B500 authority and
+// changes the same pause field as C-F12, then checks real durable adoption.
+test('C diagnostic: B500 bounded CPU profile of ordinary write',{timeout:30000},async t=>{
+ const {Session}=await import('node:inspector/promises');
+ const limit=corpus.manifest.timings.B500.ordinaryWriteLimitMs;
+ const report=[];
+ for(let iteration=1;iteration<=3;iteration++){
+  const c=await context(t,'B500');
+  ok(commit(c));
+  const s=session(c);equalNative(s.root,c.f.expected);
+  const old=c.st.pair();
+  assert.ok(activity.setIndependentHouseholdControls(s.root,{paused:!s.root.paused}));
+  c.st.arm();
+  const originalSet=c.st.setItem.bind(c.st);
+  let setStart=null,setEnd=null;
+  c.st.setItem=(key,value)=>{
+   if(key===BOUND_KEY)setStart=performance.now();
+   try{return originalSet(key,value);}
+   finally{if(key===BOUND_KEY)setEnd=performance.now();}
+  };
+  const profiler=new Session();
+  profiler.connect();
+  let profile,saved,wallMs,cpu,beforeSetMs,afterSetMs,setItemMs;
+  try{
+   await profiler.post('Profiler.enable');
+   await profiler.post('Profiler.setSamplingInterval',{interval:500});
+   await profiler.post('Profiler.start');
+   try{
+    const cpuAt=process.cpuUsage(),at=performance.now();
+    saved=s.write();
+    const ended=performance.now();cpu=process.cpuUsage(cpuAt);wallMs=ended-at;
+    beforeSetMs=setStart===null?null:setStart-at;
+    afterSetMs=setEnd===null?null:ended-setEnd;
+    setItemMs=setStart===null||setEnd===null?null:setEnd-setStart;
+   }finally{
+    ({profile}=await profiler.post('Profiler.stop'));
+   }
+  }finally{profiler.disconnect();}
+  ok(saved);assert.equal(saved.writeState,'confirmed');assert.equal(saved.changed,true);
+  assert.equal(c.st.boundWrites(),1);assert.equal(c.st.sourceWrites(),0);
+  assert.equal(c.st.pair().source,old.source);assert.notEqual(c.st.pair().bound,old.bound);
+  equalNative(readCity(c).root,snap(s.root),'profiled write retains exact durable native inverse');
+
+  // CDP time deltas are sampling intervals, not a second wall-time gate.
+  // Aggregate each frame once per sampled stack for inclusive weight,
+  // and the leaf for self weight; recursive calls cannot inflate inclusive.
+  const nodes=new Map(profile.nodes.map(node=>[node.id,node])),parents=new Map();
+  for(const node of profile.nodes)for(const child of node.children??[])parents.set(child,node.id);
+  const frameKey=node=>{
+   const f=node.callFrame;
+   const url=f.url.replace(/^file:\/\//,'').replace(/^.*\/lifesim-prototype\//,'');
+   return (f.functionName||'(anonymous)')+' @ '+(url||'(native)')+':'+(f.lineNumber+1);
+  };
+  const self=new Map(),inclusive=new Map();
+  const inc=(map,key,weight)=>map.set(key,(map.get(key)||0)+weight);
+  const samples=profile.samples??[],deltas=profile.timeDeltas??[];
+  assert.ok(samples.length>0&&samples.length===deltas.length,'actual CPU sampling witness');
+  for(let i=0;i<samples.length;i++){
+   const node=nodes.get(samples[i]);if(!node)continue;
+   const weight=deltas[i]/1000;
+   inc(self,frameKey(node),weight);
+   const seen=new Set(),keys=new Set();
+   let id=node.id;
+   while(nodes.has(id)&&!seen.has(id)){
+    seen.add(id);keys.add(frameKey(nodes.get(id)));id=parents.get(id);
+   }
+   for(const key of keys)inc(inclusive,key,weight);
+  }
+  const topRows=map=>[...map.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20)
+   .map(([frame,sampleWeightMs])=>({frame,sampleWeightMs:Math.round(sampleWeightMs*100)/100}));
+  const row={kind:'world-02-c-b500-profile',fixture:'B500',iteration,wallMs,
+   frozenLimitMs:limit,processCpuMs:(cpu.user+cpu.system)/1000,
+   phases:{beforeSetMs,setItemMs,afterSetMs},sampleCount:samples.length,
+   samplingIntervalUs:500,profileElapsedMs:(profile.endTime-profile.startTime)/1000,
+   gcSampleWeightMs:[...self].filter(([key])=>key.startsWith('(garbage collector)')).reduce((n,[,ms])=>n+ms,0),
+   topSelf:topRows(self),topInclusive:topRows(inclusive),
+   scope:'Node inspector on separately migrated synthetic Map B500 write only; sample weights are approximate and inclusive overlaps. Profiled timing cannot replace C-F12, excuse a failure, or measure physical iPhone performance.'};
+  console.log(JSON.stringify(row));
+  report.push({iteration,wallMs,sampleCount:samples.length});
+  s.retire();
+ }
+ console.log(JSON.stringify({kind:'world-02-c-b500-profile-complete',samples:report,frozenLimitMs:limit}));
+});
