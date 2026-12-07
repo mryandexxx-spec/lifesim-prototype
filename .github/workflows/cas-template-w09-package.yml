@@ -1,3 +1,4 @@
+# One controlled post-recovery activation after the 2026-12-07 Actions incident.
 name: CAS template W09 — permanent asset package
 run-name: 'W09 v4 asset package — ${{ github.sha }}'
 on:
