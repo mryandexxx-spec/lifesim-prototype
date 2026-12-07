@@ -4,8 +4,12 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {webkit,chromium} from 'playwright';
 import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {inspectV1Save} from '../src/qsk-09-save-safety.js';
-import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
+import {residentIdsForSimulation,residentCollisionFree,residentSegmentClear} from '../src/resident-activity-runtime.js';
 import {getActor} from '../src/household.js';
+import {findResidentAdmissionPoint} from '../src/a5-admission.mjs';
+import {prepareIndependentCheckpointMigration} from '../src/independent-migration-stage.js';
+import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
+import {findPath,isWalkable,ROOM} from '../src/navigation.js';
 import {ACTIONS} from '../src/simulation.js';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
@@ -16,9 +20,67 @@ const wardrobe=flags.length?wardrobeCase(flags[0].slice('--wardrobe-case='.lengt
 const {readStoredPair}=await createNativeStorageReader();
 const seed=JSON.parse(readFileSync('studio-cold-seed.json','utf8')),engine=process.argv[2];
 assert.ok(['webkit','chromium'].includes(engine),'unknown browser engine');
+// Wardrobe motion cases need enough native walking time for two distinct
+// moving frames and the real pause touch. Qualify an initial arrangement;
+// no live position/clock writes, pose substitution or relaxed motion gate.
+const MIN_SOFA_APPROACH=8;
+function sofaRouteWitness(root,id,from,targetId){
+ const goal=furnitureActionApproach(root.world,'sofa',targetId);
+ if(!goal||!from||!residentCollisionFree(root,id,goal))return null;
+ const clear=(a,b)=>residentSegmentClear(root,id,a,b);
+ const route=findPath(from,goal,root.world,clear);
+ if(!route?.length)return null;
+ let distance=0,previous=from;
+ for(const p of route){
+  if(!clear(previous,p))return null;
+  distance+=Math.hypot(p.x-previous.x,p.z-previous.z);previous=p;
+ }
+ return {targetId,from:{...from},goal,route,distance,direct:Math.hypot(goal.x-from.x,goal.z-from.z)};
+}
+function prepareWardrobeApproach(raw){
+ const root=JSON.parse(raw);
+ assert.deepEqual(residentIdsForSimulation(root),['alex','mira']);
+ assert.ok(!root.action&&!root.otherSim.action&&!root.autonomy.enabled&&!root.otherSim.autonomy.enabled,'quiescent wardrobe fixture');
+ root.paused=true;root.otherSim.paused=true;root.selectedSim='alex';
+ assert.equal(root.speed,1);assert.equal(root.otherSim.speed,1);
+ const target=resolveActionFurniture(root.world,'sofa');
+ assert.ok(target,'existing installed sofa');
+ const goal=furnitureActionApproach(root.world,'sofa',target.instanceId);
+ assert.ok(goal);
+ const id='resident_'+(root.characterLibrary?.nextResidentSerial??3);
+ const candidates=[];
+ for(let x=Math.ceil(ROOM.minX+1);x<=ROOM.maxX-1;x+=.5)
+  for(let z=Math.ceil(ROOM.minZ+1);z<=ROOM.maxZ-1;z+=.5){
+   const direct=Math.hypot(x-goal.x,z-goal.z);
+   if(direct>=MIN_SOFA_APPROACH+1&&direct<=12)candidates.push({x,z,direct});
+  }
+ candidates.sort((a,b)=>Math.abs(a.direct-10.5)-Math.abs(b.direct-10.5));
+ let witness=null;
+ for(const {x,z} of candidates){
+  const point={x,z};
+  if(!isWalkable(x,z,root.world)||!residentCollisionFree(root,'alex',point))continue;
+  root.position=point;
+  const start=findResidentAdmissionPoint(root,id);
+  const route=sofaRouteWitness(root,id,start,target.instanceId);
+  if(!route||route.direct<MIN_SOFA_APPROACH||route.distance>18)continue;
+  const text=JSON.stringify(root),qualified=prepareIndependentCheckpointMigration(text);
+  if(!qualified.ok)continue;
+  const admitted=findResidentAdmissionPoint(qualified.root,id);
+  const nativeRoute=sofaRouteWitness(qualified.root,id,admitted,target.instanceId);
+  if(nativeRoute&&nativeRoute.direct>=MIN_SOFA_APPROACH&&nativeRoute.distance<=18){
+   assert.equal(inspectV1Save(JSON.parse(text)).ok,true);
+   witness={raw:text,id,anchor:point,...nativeRoute};break;
+  }
+ }
+ assert.ok(witness,'native long wardrobe sofa approach preflight');
+ return witness;
+}
+const wardrobeApproach=wardrobe?prepareWardrobeApproach(seed.raw):null;
+if(wardrobeApproach){const {raw:_,...receipt}=wardrobeApproach;console.log('STUDIO_WARDROBE_APPROACH_FIXTURE',JSON.stringify(receipt));}
 const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
-// The seed producer already proved this exact native V1 input; do not make it ineligible for City cutover.
-const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=seed.raw;
+// The unchanged cold seed is used by ordinary compatibility cases. Each
+// wardrobe case uses its independently requalified native V1 approach fixture.
+const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=wardrobeApproach?.raw??seed.raw;
 const dir='artifacts/cas-studio-host';mkdirSync(dir,{recursive:true});
 const results=[],maleScenario=wardrobe?.sex==='male',modes=wardrobe?['activation']:['activation','legacy-quota'];
 const scenarioSuffix=wardrobe?'-wardrobe-'+wardrobe.id:'';
@@ -450,7 +512,10 @@ try{
      // Restore the ordinary room view to choose a real installed sofa label.
      await menu();await tap('menu-reset-camera-btn');if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')!=='true')await tap('item-labels-btn');await tap('view-close');await page.waitForTimeout(250);
      const sofa=page.locator('.hotspot[data-action-id="sofa"]:visible').first();await sofa.waitFor({state:'visible',timeout:10000});
-     const targetId=await sofa.getAttribute('data-instance-id');assert.ok(targetId);
+     const targetId=await sofa.getAttribute('data-instance-id');assert.equal(targetId,wardrobeApproach.targetId);
+      const beforeApproach=await read();assert.equal(id,wardrobeApproach.id);
+      const nativeApproach=sofaRouteWitness(beforeApproach,id,getActor(beforeApproach,id)?.position,targetId);
+      assert.ok(nativeApproach&&nativeApproach.direct>=MIN_SOFA_APPROACH&&nativeApproach.distance<=18,'actual admitted native route must leave observation time: '+JSON.stringify(nativeApproach));
      await sofa.tap();await page.locator('#action-sheet').waitFor({state:'visible'});await tap('action-button');
      const start=await scene();let previousWalk=null,walkFirst=null;
      await resume();
@@ -459,10 +524,12 @@ try{
       const ok=previousWalk&&Math.abs(r.time-previousWalk.time)>1e-5&&Math.hypot(r.position[0]-previousWalk.position[0],r.position[2]-previousWalk.position[2])>1e-5;
       if(!walkFirst)walkFirst=r;previousWalk=r;return !!ok;
      },'real sofa approach with advancing walk and position');
-     const walkingSave=await pause();assert.equal(walkingSave.action?.id,'sofa');assert.equal(walkingSave.action?.phase,'walking');assert.equal(walkingSave.action?.targetInstanceId,targetId);
+     const walkingSave=await pause();
+      writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-approach-observation.json',JSON.stringify({nativeApproach,start:compact(start),first:compact(walkFirst),moving:compact(moving),saved:walkingSave},null,2));
+      assert.equal(walkingSave.action?.id,'sofa');assert.equal(walkingSave.action?.phase,'walking');assert.equal(walkingSave.action?.targetInstanceId,targetId);
      assert.deepEqual(walkingSave.appearance,created.appearance);
      const walkFrame=await frame('walk');assert.equal(walkFrame.clip,'Toyxyz_Walk_forwards');
-     worldEvidence.push({state:'walk',source:'UI sofa approach',targetId,saved:walkingSave,first:compact(walkFirst),moving:compact(moving),scene:compact(walkFrame)});
+     worldEvidence.push({state:'walk',source:'UI sofa approach',targetId,nativeApproach,saved:walkingSave,first:compact(walkFirst),moving:compact(moving),scene:compact(walkFrame)});
      await resume();await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&r.playing===false&&Math.abs(r.time)<1e-6,'real seated hold');
      const seatedSave=await pause();assert.equal(seatedSave.action?.id,'sofa');assert.equal(seatedSave.action?.phase,'using');assert.equal(seatedSave.action?.targetInstanceId,targetId);
      assert.ok(seatedSave.action.elapsed>=3&&seatedSave.action.elapsed<=ACTIONS.sofa.duration-3,JSON.stringify(seatedSave.action));assert.deepEqual(seatedSave.appearance,created.appearance);
