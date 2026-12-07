@@ -1,0 +1,173 @@
+{
+  "assets": {
+    "female_sport_graphite01": {
+      "bodySourceSHA256": "de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6",
+      "sex": "female",
+      "slot": "upper"
+    },
+    "female_sport_teal01": {
+      "bodySourceSHA256": "de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6",
+      "sex": "female",
+      "slot": "upper"
+    },
+    "female_top_plum01": {
+      "bodySourceSHA256": "de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6",
+      "sex": "female",
+      "slot": "upper"
+    },
+    "female_top_stripe01": {
+      "bodySourceSHA256": "de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6",
+      "sex": "female",
+      "slot": "upper"
+    },
+    "male_crewneck01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_knit_grid01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_knit_relaxed01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_knit_sage01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_sweater01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_tee_navy01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_tee_relaxed01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_tee_stripe01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    }
+  },
+  "files": {
+    "coverage/female_sport_graphite01-coverage.json": {
+      "bytes": 411933,
+      "sha256": "46c099de5c846bd22db92a26056ee458a37b10ca4a0bbac9b3a286a344aa9007"
+    },
+    "coverage/female_sport_teal01-coverage.json": {
+      "bytes": 411929,
+      "sha256": "de35cbbcdaa8a13898ae5dac5557570bff19b3383fd95ed313a94843f44931fe"
+    },
+    "coverage/female_top_plum01-coverage.json": {
+      "bytes": 392407,
+      "sha256": "e5b3b5dd738c31a5d9832c69efb3f8c23e8f506a5a36f8f1816843ba3e6e5f0f"
+    },
+    "coverage/female_top_stripe01-coverage.json": {
+      "bytes": 392409,
+      "sha256": "ef78902f61bec885a02dedb4606f1b73a902e5d1ba2e5f39b8cf7b76ae01fab0"
+    },
+    "coverage/male_crewneck01-coverage.json": {
+      "bytes": 390425,
+      "sha256": "ea1af7d610d9e527c0e2b4a3a1517ff88e425f4cc011653b746722173389c182"
+    },
+    "coverage/male_knit_grid01-coverage.json": {
+      "bytes": 368980,
+      "sha256": "c4065544d9b414bafd7c35c6f46b25cb25aadcc62295fbd18652d4c288b83929"
+    },
+    "coverage/male_knit_relaxed01-coverage.json": {
+      "bytes": 368983,
+      "sha256": "3648b9d1d8d14fcf3431e3174453afe9ab130c5cad7c69c33212c97bd34dfcde"
+    },
+    "coverage/male_knit_sage01-coverage.json": {
+      "bytes": 368980,
+      "sha256": "2bf830597121a9f4d3cdfabe960558dc54f9c4b9a02d0c77625e9d3b188a3b39"
+    },
+    "coverage/male_sweater01-coverage.json": {
+      "bytes": 368978,
+      "sha256": "0040b50a54cf744c019fef55641b3e7245bec57352b77e9c0b48a866e13a715d"
+    },
+    "coverage/male_tee_navy01-coverage.json": {
+      "bytes": 390425,
+      "sha256": "a4280ceffa3f5729c2fca43433a0f71398a4e14d3f6d484cf374fd94d697e6de"
+    },
+    "coverage/male_tee_relaxed01-coverage.json": {
+      "bytes": 390428,
+      "sha256": "bb750f95d771828049d1da6e1a7ec98fc2519dd3180308f17bca41f1ca2cf7b7"
+    },
+    "coverage/male_tee_stripe01-coverage.json": {
+      "bytes": 390427,
+      "sha256": "a35dec7d2a63f975617841783ec96290020ad02e1343d11e63299a5134cdf804"
+    },
+    "licenses/CC0-1.0.md": {
+      "bytes": 6962,
+      "sha256": "f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c"
+    },
+    "licenses/NOTICE.md": {
+      "bytes": 4037,
+      "sha256": "f8099de2f5167a0e49f3f73a070ba90a3e482c1dde461a665e56a0b405cb3671"
+    },
+    "models/female_sport_graphite01-garment.glb": {
+      "bytes": 748512,
+      "sha256": "96d4c08ecedd508eaab6044babaf60d922c543c64a652fb4889cbac72d007ae6"
+    },
+    "models/female_sport_teal01-garment.glb": {
+      "bytes": 747352,
+      "sha256": "0401a5341badac3091f3cc69a1b9063e9469f6b906b5742e78586e4f8594dd5b"
+    },
+    "models/female_top_plum01-garment.glb": {
+      "bytes": 1040868,
+      "sha256": "8b25f4275b6f0c9d698f5be6ff85bdec49f4364e70b357872c259204b580a600"
+    },
+    "models/female_top_stripe01-garment.glb": {
+      "bytes": 1041892,
+      "sha256": "d511a19c8483b2bc2cfb184a1171a8b13898aedd3343139df6cefe2171a856c5"
+    },
+    "models/male_crewneck01-garment.glb": {
+      "bytes": 614812,
+      "sha256": "514c53c3aa2276ff099cabc2f9aec2c78baae2c9f2ec8fa750e44b2ced96b15c"
+    },
+    "models/male_knit_grid01-garment.glb": {
+      "bytes": 2545448,
+      "sha256": "9073eab5f061d073aa4b5a32655510479781e385dc5594ef31057ed01b3b85d4"
+    },
+    "models/male_knit_relaxed01-garment.glb": {
+      "bytes": 3394280,
+      "sha256": "f374be8dc51c15d17ef3e84a43ca4cf16c23713a7935cdff433d2d557351363e"
+    },
+    "models/male_knit_sage01-garment.glb": {
+      "bytes": 2545632,
+      "sha256": "e98080cb41aa8ff40e1895d2de93754bc1e861c5ffd181ccd6540963ae87d0dc"
+    },
+    "models/male_sweater01-garment.glb": {
+      "bytes": 2544272,
+      "sha256": "b6deaf302ea8f3570cd1ada466fff6ed51acd0c9ef60f9f9e888253323111e9a"
+    },
+    "models/male_tee_navy01-garment.glb": {
+      "bytes": 614856,
+      "sha256": "1ebc5222c365cbff4bf779a0121885ab7ae33b85b8fd8bc2b483ec270bb71758"
+    },
+    "models/male_tee_relaxed01-garment.glb": {
+      "bytes": 1158792,
+      "sha256": "98ffada1e9ca0e132848da0808bf3f04bcecb36996837641e943237344b1f805"
+    },
+    "models/male_tee_stripe01-garment.glb": {
+      "bytes": 615880,
+      "sha256": "8b019dffe89f0ee38219f3b1eeabe7b5351f27fbd665d1980da9e41b13df7be7"
+    }
+  },
+  "license": "CC0-1.0",
+  "package": "cas-wardrobe-template-v3",
+  "schema": 1
+}
