@@ -121,7 +121,7 @@ def material(raw,id,style,a,b):
     p=j['meshes'][0]['primitives'][0]
     need(len(j['meshes'])==1 and len(j['meshes'][0]['primitives'])==1,'one garment primitive')
     need(len(j['materials'])==1 and p['material']==0,'one authored garment material')
-    m={'name':'LifeSim.W07.'+id,'doubleSided':True,'alphaMode':'OPAQUE',
+    m={'name':'LifeSim.W08.'+id,'doubleSided':True,'alphaMode':'OPAQUE',
        'pbrMetallicRoughness':{'baseColorFactor':[srgb_linear(v) for v in a]+[1],'metallicFactor':0,'roughnessFactor':.91}}
     if style!='solid':
         need('TEXCOORD_0' in p['attributes'],'qualified texture coordinates')
