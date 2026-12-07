@@ -22,22 +22,27 @@ test('native elapsed owns a single continuous cycle and the selected top drawer 
  const wardrobe={...profile,capability:'clothing.organize'};
  assert.equal(storageInspectionState(action(11,'wardrobe'),'a',wardrobe).amount,1,'same timing normalized to existing wardrobe duration');
 });
-test('exact Q-D1 surface points lie on the two actual top drawer metal front triangles, not lower handles',()=>{
- const raw=readFileSync('assets/furniture/meshy-room-v1/dresser.reed.q-d1-bc617937.glb');assert.equal(raw.length,43660);assert.equal(createHash('sha256').update(raw).digest('hex'),'bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8');
- const n=raw.readUInt32LE(12),doc=JSON.parse(raw.toString('utf8',20,20+n)),bin=28+n,node=doc.nodes.find(n=>n.name==='drawer-2');
- const mesh=doc.meshes[node.mesh],pull=mesh.primitives.find(p=>p.material===2),acc=doc.accessors[pull.attributes.POSITION],view=doc.bufferViews[acc.bufferView];
- assert.ok(pull&&!pull.indices&&acc.count%3===0);
- const points=Array.from({length:acc.count},(_,i)=>[0,1,2].map(k=>raw.readFloatLE(bin+view.byteOffset+i*12+k*4)));
- const front=Math.min(...points.map(p=>p[2]));
- for(const h of profile.parts[2].handles){
-  assert.ok(validStorageHandle(h));assert.equal(h.status,'surface-preview');assert.ok(Math.abs(h.point[2]-front)<1e-6);
-  let hits=0;for(let i=0;i<points.length;i+=3){const [a,b,c]=points.slice(i,i+3);if([a,b,c].some(p=>Math.abs(p[2]-front)>1e-6))continue;
-   const dx=b[0]-a[0],dy=b[1]-a[1],ex=c[0]-a[0],ey=c[1]-a[1],det=dx*ey-dy*ex;if(Math.abs(det)<1e-12)continue;
-   const u=((h.point[0]-a[0])*ey-(h.point[1]-a[1])*ex)/det,v=(dx*(h.point[1]-a[1])-dy*(h.point[0]-a[0]))/det;if(u>=-1e-6&&v>=-1e-6&&u+v<=1.000001)hits++;
-  }
-  assert.ok(hits>0,h.id+' lies on exact rendered metal face');
+test('exact Q-D2 retains lower geometry and supplies a real behind-bar finger corridor',()=>{
+ const dir='assets/furniture/meshy-room-v1/',raw=readFileSync(dir+'dresser.reed.q-d2-5f6d0817.glb'),old=readFileSync(dir+'dresser.reed.q-d1-bc617937.glb');
+ assert.equal(raw.length,47412);assert.equal(createHash('sha256').update(raw).digest('hex'),'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3');assert.equal(createHash('sha256').update(old).digest('hex'),'bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8');
+ function parse(b){const n=b.readUInt32LE(12),doc=JSON.parse(b.toString('utf8',20,20+n)),bin=28+n;return {doc,stream(id){const a=doc.accessors[id],v=doc.bufferViews[a.bufferView];assert.equal(a.componentType,5126);return b.subarray(bin+(v.byteOffset||0),bin+(v.byteOffset||0)+v.byteLength);}};}
+ const A=parse(old),B=parse(raw);assert.equal(B.doc.meshes.length,4);let unchanged=0;
+ for(let m=0;m<3;m++)for(let p=0;p<A.doc.meshes[m].primitives.length;p++)for(const attr of ['POSITION','NORMAL']){
+  assert.deepEqual(A.stream(A.doc.meshes[m].primitives[p].attributes[attr]),B.stream(B.doc.meshes[m].primitives[p].attributes[attr]));unchanged++;
  }
- assert.ok(profile.parts.slice(0,2).every(p=>p.handles.length===0));
+ assert.equal(unchanged,20);
+ const tris=[];for(const p of B.doc.meshes[3].primitives){const b=B.stream(p.attributes.POSITION);
+  for(let i=0;i<b.length;i+=36)tris.push({material:p.material,pts:[0,12,24].map(j=>[0,4,8].map(k=>b.readFloatLE(i+j+k)))});
+ }
+ function ray(x,y){const out=[];for(const {material,pts:[a,b,c]} of tris){const dx=b[0]-a[0],dy=b[1]-a[1],ex=c[0]-a[0],ey=c[1]-a[1],det=dx*ey-dy*ex;if(Math.abs(det)<1e-12)continue;const u=((x-a[0])*ey-(y-a[1])*ex)/det,v=(dx*(y-a[1])-dy*(x-a[0]))/det;if(u>=-1e-6&&v>=-1e-6&&u+v<=1.000001)out.push({material,z:a[2]+u*(b[2]-a[2])+v*(c[2]-a[2])});}return out;}
+ let rays=0;for(const h of profile.parts[2].handles){
+  assert.ok(validStorageHandle(h));assert.equal(h.status,'grasp-preview');assert.deepEqual(h.section,[.020,.020]);assert.equal(h.backClearance,.074);assert.equal(h.clearSpan,.132);
+  for(let i=-5;i<=5;i++)for(let j=-4;j<=4;j++){const hit=ray(h.point[0]+i*.01,h.point[1]+j*.008);assert.ok(!hit.some(v=>v.z>-.407&&v.z<-.337));
+   if(j===0){const metal=hit.filter(v=>v.material===2).map(v=>v.z),wood=hit.filter(v=>v.material!==2&&v.z>-.407).map(v=>v.z);assert.ok(Math.abs(Math.min(...metal)+.429)<1e-6&&Math.abs(Math.max(...metal)+.409)<1e-6&&Math.abs(Math.min(...wood)+.335)<1e-6);assert.ok(Math.abs(Math.min(...wood)-Math.max(...metal)-.074)<1e-6);}
+   rays++;
+  }
+ }
+ assert.equal(rays,198);assert.ok(profile.parts.slice(0,2).every(p=>p.handles.length===0));
 });
 test('contact frames follow the actual local part transform for translations and hinges',()=>{
  const h=profile.parts[2].handles[0];
@@ -48,7 +53,7 @@ test('contact frames follow the actual local part transform for translations and
  // Mathematical hinge control: actual second real asset still required.
  const rotate=([x,y,z])=>[z,y,-x],hinge=storageHandleFrame(h,p=>rotate(p).map((v,i)=>v+[2,0,1][i]),rotate);
  assert.deepEqual(hinge.point,[h.point[2]+2,h.point[1],-h.point[0]+1]);assert.deepEqual(hinge.axis,[0,0,-1]);assert.deepEqual(hinge.outward,[-1,0,0]);
- for(const bad of [{...h,axis:[0,0,-1]},{...h,point:[NaN,0,0]},{...h,status:'unknown'},{...h,axis:[2,0,0]}])assert.equal(storageHandleFrame(bad,p=>p,p=>p),null);
+ for(const bad of [{...h,axis:[0,0,-1]},{...h,point:[NaN,0,0]},{...h,status:'unknown'},{...h,axis:[2,0,0]},{...h,backClearance:.005},{...h,side:'X'},{...h,section:null}])assert.equal(storageHandleFrame(bad,p=>p,p=>p),null);
  assert.equal(storageHandleFrame(h,p=>p,p=>[0,0,0]),null);
 });
 test('reuse the existing two-bone solver but reject a clamped, unreachable handle target',()=>{

@@ -1,11 +1,11 @@
-"""Render the unapproved dresser Q-D1 candidate with the pinned PlayCanvas runtime.
+"""Render the unapproved dresser Q-D2 candidate with the pinned PlayCanvas runtime.
 Public QA only; no runtime patches, no source-asset mutation, no credentials."""
 import base64, hashlib, http.server, json, pathlib, threading, io
 from PIL import Image,ImageChops
 from playwright.sync_api import sync_playwright
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-ASSET=ROOT/'assets/furniture/meshy-room-v1/dresser.reed.q-d1-bc617937.glb'
-EXPECTED='bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8'
+ASSET=ROOT/'assets/furniture/meshy-room-v1/dresser.reed.q-d2-5f6d0817.glb'
+EXPECTED='5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3'
 assert hashlib.sha256(ASSET.read_bytes()).hexdigest()==EXPECTED
 HTML="""<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html,body{margin:0;width:300px;height:225px;background:#eeeae2;overflow:hidden}canvas{display:block;width:300px;height:225px}</style>
@@ -24,16 +24,16 @@ import * as pc from '/node_modules/playcanvas/build/playcanvas.mjs';
   const light=new pc.Entity(name);light.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false});
   app.root.addChild(light);light.setEulerAngles(...rotation);
  }
- const asset=new pc.Asset('exact dresser Q-D1','container',{url:'/assets/furniture/meshy-room-v1/dresser.reed.q-d1-bc617937.glb'});
+ const asset=new pc.Asset('exact dresser Q-D2','container',{url:'/assets/furniture/meshy-room-v1/dresser.reed.q-d2-5f6d0817.glb'});
  app.assets.add(asset);await new Promise((ok,fail)=>{asset.ready(ok);asset.on('error',fail);app.assets.load(asset)});
  const model=asset.resource.instantiateRenderEntity();app.root.addChild(model);
  const meshes=model.findComponents('render').flatMap(c=>c.meshInstances);
  if(pc.version!=='2.24.1'||meshes.length!==14)throw Error('wrong engine or mesh count');
  const pos=[];for(const mi of meshes){const stream=[];mi.mesh.getPositions(stream);pos.push(...stream);}
- if(pos.length!==1512*3||pos.some(v=>!Number.isFinite(v)))throw Error('wrong mesh geometry');
+ if(pos.length!==1668*3||pos.some(v=>!Number.isFinite(v)))throw Error('wrong mesh geometry');
  app.start();
  await new Promise(resolve=>{let frames=0;app.on('postrender',()=>{if(++frames===5)resolve()})});
- window.__thumbReady={vertices:pos.length/3,sha:'bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8'};
+ window.__thumbReady={vertices:pos.length/3,sha:'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3'};
 })().catch(e=>{window.__thumbError=String(e);console.error(e)});
 </script>"""
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -52,7 +52,7 @@ try:
   page.goto(f'http://127.0.0.1:{server.server_port}/prep-thumb.html')
   page.wait_for_function('window.__thumbReady||window.__thumbError',timeout=60000)
   assert not page.evaluate('window.__thumbError||null'),page.evaluate('window.__thumbError')
-  assert page.evaluate('window.__thumbReady.vertices')==1512
+  assert page.evaluate('window.__thumbReady.vertices')==1668
   assert page.evaluate("document.querySelector('canvas').width===300&&document.querySelector('canvas').height===225")
   data=page.locator('canvas').screenshot()
   with Image.open(io.BytesIO(data)) as im:
@@ -61,7 +61,7 @@ try:
    assert box and box[0]>2 and box[1]>2 and box[2]<298 and box[3]<223,('missing geometry or framing',box)
   browser.close()
  out=ROOT.parent/'evidence';out.mkdir(exist_ok=True)
- file=out/'dresser.reed.q-d1-bc617937.png';file.write_bytes(data)
+ file=out/'dresser.reed.q-d2-5f6d0817.png';file.write_bytes(data)
  assert data[:8]==b'\x89PNG\r\n\x1a\n' and 2000<len(data)<300000
  receipt={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'modelSha256':EXPECTED,'width':300,'height':225}
  (out/'thumbnail-receipt.json').write_text(json.dumps(receipt,indent=2))

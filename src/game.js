@@ -153,6 +153,7 @@ import {proceduralFurnitureModel} from './furniture-procedural-library.js';
 import {createMeshyFurnitureVisual,markFurnitureOverlay,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
 import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
 import {storageInspectionState} from './storage-contact.mjs';
+import {createStorageReachPreview} from './storage-reach-preview.mjs';
 import {ofInteriorDiningPlateY,ofInteriorOverlay} from './of-interior-assets.js';
 import {createOutdoorVegetationVisual} from './of-vegetation-visual.js?v=pf-12';
 import {createGardenVisual} from './of-garden-visual.js';
@@ -3690,7 +3691,13 @@ function boot() {
       poolSize:dirtyDishNodes.length
     });
   const decorNodes=new Map();
-  if(furnitureVisualMode==='qa')window.__LifeSimStorageContactQA=id=>meshyFurniture.fixtureContactFrame(decorNodes.get(id));
+  const storageReachPreview=createStorageReachPreview(pc);
+  const storageRigFor=id=>id==='alex'?meshyAlex.storageRig:id==='mira'?meshyMira.storageRig:a5World?.storageRig?.(id);
+  if(furnitureVisualMode==='qa'){
+    window.__LifeSimStorageContactQA=id=>meshyFurniture.fixtureContactFrame(decorNodes.get(id));
+    window.__LifeSimStorageReachQA=id=>storageReachPreview.receipt(id);
+    window.__LifeSimStorageBonesQA=id=>storageReachPreview.observe(storageRigFor(id));
+  }
   if(furnitureVisualMode==='qa')window.__LifeSimFurnitureVisualQA=()=>Object.fromEntries(
     [...decorNodes].map(([id,node])=>[id,meshyFurniture.presentationStatus(node)]).filter(([,state])=>state));
   if(typeof window!=='undefined'&&window.location?.search?.includes('fandom-r2-b=qa'))
@@ -11084,6 +11091,14 @@ function boot() {
       const settled=settledWashDisplayPose(display,pose);
       if(settled)Object.assign(display,settled);
     }
+    // Restore the authoritative target-facing pose on a cold paused hold.
+    if(pose&&alexAction?.phase==='using'&&['dresser','wardrobe'].includes(alexAction.id)){
+      const spec=meshyFurnitureSpec(resolveActionFurniture(game.world,alexAction.id,alexAction.targetInstanceId)?.itemDefinitionId);
+      if(spec?.articulation?.contactCycle){
+        if(!frameActive){Object.assign(display,pose,{roll:0});facing=pose.yaw;}
+        else {const settled=settledWashDisplayPose(display,pose);if(settled)Object.assign(display,settled);}
+      }
+    }
     avatar.setPosition(display.x,display.y,display.z);
     avatar.setEulerAngles(display.pitch,display.yaw,display.roll);
     if(frameActive)effectTime+=dt*householdSpeed.read(game);
@@ -11279,6 +11294,14 @@ function boot() {
     if(miraUseId==='wash'&&miraPose&&washProfileForSku(resolveActionFurniture(game.world,'wash',miraAction.targetInstanceId)?.itemDefinitionId)){
       const settled=settledWashDisplayPose(miraDisplay,miraPose);
       if(settled)Object.assign(miraDisplay,settled);
+    }
+    // Restore the authoritative target-facing pose on a cold paused hold.
+    if(miraPose&&miraAction?.phase==='using'&&['dresser','wardrobe'].includes(miraAction.id)){
+      const spec=meshyFurnitureSpec(resolveActionFurniture(game.world,miraAction.id,miraAction.targetInstanceId)?.itemDefinitionId);
+      if(spec?.articulation?.contactCycle){
+        if(!frameActive){Object.assign(miraDisplay,miraPose,{roll:0});miraFacing=miraPose.yaw;}
+        else {const settled=settledWashDisplayPose(miraDisplay,miraPose);if(settled)Object.assign(miraDisplay,settled);}
+      }
     }
     miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     miraAvatar.setEulerAngles(miraDisplay.pitch,miraDisplay.yaw,miraDisplay.roll);
@@ -11759,6 +11782,21 @@ function boot() {
         }
       }
     }
+    // Shared late render writer: both actor bases and actual moving part
+    // are current. Tests only observe its receipt, never manipulate joints.
+    const storageOwners=new Set();
+    for(const id of residentIdsForSimulation(game)){
+      const actor=getActor(game,id),action=actor?.action;
+      if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))continue;
+      const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId),spec=item&&meshyFurnitureSpec(item.itemDefinitionId);
+      const phase=item&&storageInspectionState(action,item.instanceId,spec?.articulation);
+      if(!phase||phase.phase==='idle'||!spec.articulation.parts.some(p=>p.handles?.some(h=>h.status==='grasp-preview'||h.status==='grasp-qualified')))continue;
+      const fixture=decorNodes.get(item.instanceId);
+      const rig=storageRigFor(id);
+      storageOwners.add(id);
+      storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount));
+    }
+    storageReachPreview.retain(storageOwners);
     // A TV only plays while one of its OWN watchers is actually using it.
     // Each instance keeps its own small procedural screen and no video files.
     for(const item of game.world.furniture.instances){

@@ -91,7 +91,19 @@ PROBE="""async ({who,fixture})=>{
   const a=bones[side+'-arm'],e=bones[side+'-fore'],w=bones[side+'-hand'];
   return a&&e&&w?{side,armLength:Math.hypot(...a.map((v,k)=>v-e[k]))+Math.hypot(...e.map((v,k)=>v-w[k])),shoulderToSurface:Math.hypot(...a.map((v,k)=>v-h.point[k])),wristToSurface:Math.hypot(...w.map((v,k)=>v-h.point[k]))}:null;
  })}))??[];
- return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,
+ const reach=window.__LifeSimStorageReachQA?.(who)??null,rig=window.__LifeSimStorageBonesQA?.(who)??null;
+ let palmCheck=null;
+ if(rig&&reach?.side&&reach?.handle){
+  const h=rig.hands[reach.side],frame=contactLocal?.handles.find(h=>h.id===reach.handle);
+  if(h&&frame){
+   const w=inv.transformPoint(new pc.Vec3(...h.wrist)),pts=h.knuckles.map(p=>inv.transformPoint(new pc.Vec3(...p))),across=pts[0].clone().sub(pts[3]),width=across.length();
+   across.normalize();const forward=pts.reduce((a,p)=>a.add(p),new pc.Vec3()).mulScalar(.25).sub(w);forward.sub(across.clone().mulScalar(forward.dot(across)));const length=forward.length();forward.normalize();
+   const palmar=new pc.Vec3().cross(forward,across).normalize().mulScalar(reach.side==='R'?-1:1);
+   const p=w.clone().add(forward.clone().mulScalar(.72*length)).add(palmar.clone().mulScalar(.16*width)),anchor=new pc.Vec3(...frame.point).add(new pc.Vec3(...frame.outward).mulScalar(frame.section[1]/2));
+   palmCheck={residual:p.distance(anchor),alignment:palmar.dot(new pc.Vec3(...frame.outward).mulScalar(-1)),actual:xyz(p),anchor:xyz(anchor),wrist:xyz(w),foot:Object.values(rig.hands).map(h=>local(new pc.Vec3(...h.foot)))};
+  }
+ }
+ return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,reach,rig,palmCheck,
   weight:state?.amount??0,item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
   version:root.version,rig:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
 }"""
@@ -106,9 +118,9 @@ def qualify(s,identity=None):
   assert math.dist(p['position'],[0,0,-.31*s['weight'] if i==2 else 0])<=.001,s
   assert math.dist(p['rotation'],[0,0,0])<=.001,s
  contact=s['contactLocal'];assert contact and contact['modelId']==m['modelId'] and abs(contact['amount']-s['weight'])<=.001,s
- assert len(contact['handles'])==2 and all(h['part']=='drawer-2' and h['status']=='surface-preview' for h in contact['handles']),s
+ assert len(contact['handles'])==2 and all(h['part']=='drawer-2' and h['status']=='grasp-preview' for h in contact['handles']),s
  for h,x in zip(contact['handles'],[-.3925634649935935,.3925634649935935]):
-  assert math.dist(h['point'],[x,.9383613146836111,-.429-.31*s['weight']])<=.001,s
+  assert math.dist(h['point'],[x,.9383613146836111,-.419-.31*s['weight']])<=.001,s
   assert math.dist(h['axis'],[1,0,0])<=.001 and math.dist(h['outward'],[0,0,-1])<=.001,s
  phase=s['storagePhase'];assert phase and 0<=phase['amount']<=1 and 0<=phase['reachWeight']<=1,s
  if phase['phase']=='reach':assert phase['amount']==0,s
@@ -148,8 +160,8 @@ async def run(*,fresh,rows,out,cases):
   async def bounded():
    before=await read();qualify(before);identity=before['model']['modelId']
    assert before['paused'] and before['action'] is None and before['weight']==0,before
-   pin=await page.evaluate("""async()=>{const r=await fetch('/assets/furniture/meshy-room-v1/dresser.reed.q-d1-bc617937.glb');if(!r.ok)throw Error('asset HTTP '+r.status);const b=await r.arrayBuffer();return {bytes:b.byteLength,sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('')};}""")
-   assert pin=={'bytes':43660,'sha256':'bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8'},pin
+   pin=await page.evaluate("""async()=>{const r=await fetch('/assets/furniture/meshy-room-v1/dresser.reed.q-d2-5f6d0817.glb');if(!r.ok)throw Error('asset HTTP '+r.status);const b=await r.arrayBuffer();return {bytes:b.byteLength,sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('')};}""")
+   assert pin=={'bytes':47412,'sha256':'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3'},pin
    await page.locator('#pick-'+who).tap()
    front=await focus(page,target,215-case['yaw']);assert front['ok'],front
    await page.screenshot(path=str(folder/(who+'-closed.png')))
@@ -208,15 +220,31 @@ async def run(*,fresh,rows,out,cases):
    await page.wait_for_timeout(300);done=await read();qualify(done,identity)
    assert not done['action'] and done['weight']==0 and done['credits']==before['credits'] and done['item']==before['item'],done
    await page.screenshot(path=str(folder/(who+'-exit.png')))
+   # Collect all four rigs before applying the new palm gate. A failed
+   # trial remains a failure, with actual evidence retained for diagnosis.
+   reach_samples=[s for s in using+tail if s['storagePhase']['phase'] in ('opening','inspect','closing') and s['storagePhase']['reachWeight']>=.9999]+[held,still,cold,cold_still]
+   reach_failures=[]
+   for s in reach_samples:
+    r=s.get('reach') or {};p=s.get('palmCheck') or {}
+    if r.get('status')!='palm-contact-preview' or r.get('footDrift',1)>.001 or r.get('rootDrift',1)>.001 or r.get('limbDrift',1)>.001 or p.get('residual',1)>.002 or p.get('alignment',0)<.98:
+     reach_failures.append({'phase':s['storagePhase']['phase'],'amount':s['weight'],'reach':r,'palm':p})
+   if held.get('palmCheck') and still.get('palmCheck') and math.dist(held['palmCheck']['actual'],still['palmCheck']['actual'])>.002:
+    reach_failures.append({'reason':'paused-palm-drift'})
+   if cold.get('palmCheck') and cold_still.get('palmCheck') and math.dist(cold['palmCheck']['actual'],cold_still['palmCheck']['actual'])>.002:
+    reach_failures.append({'reason':'cold-paused-palm-drift'})
+   print('B26_PALM_RESULT',who,len(reach_samples),'failed',len(reach_failures),flush=True)
+   (folder/(who+'-reach-failures.json')).write_text(json.dumps(reach_failures,indent=2))
    receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled','heldReview':held_review,'coldReview':cold_review}
    (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
-   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using)}
+   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures)}
   try:
    await ready()
    return await asyncio.wait_for(bounded(),timeout=100)
   finally:await ctx.close()
  for case in cases:reports.append(await one(case))
- (folder/'summary.json').write_text(json.dumps({'status':'NATIVE_DRAWER_PREVIEW_PASS','cases':reports,'scope':'upper drawer only and moving-part contact surface targets, synchronized reach/open/inspect/close/release phases; ART accepted for unchanged Q-D1; actual grip/skin, ownership move/store and second geometry pending'},indent=2))
- print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),flush=True)
+ palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
+ (folder/'summary.json').write_text(json.dumps({'status':'PALM_CONTACT_PREVIEW_PASS' if palm_pass else 'PALM_CONTACT_PREVIEW_FAIL','cases':reports,'scope':'real upper drawer lifecycle and palm reach candidate; finger wrap, skin clearance, Q-D2 ART, ownership and second geometry remain open'},indent=2))
+ print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),'PALM',palm_pass,flush=True)
+ assert palm_pass,('actual common palm reach not yet qualified',reports)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()

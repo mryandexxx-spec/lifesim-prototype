@@ -413,21 +413,30 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
     if(r.sku==='fixture.shower')r.part.setLocalPosition(-r.travel*amount,0,0);
     if(r.sku==='fixture.toilet')r.part.setLocalPosition(0,-.024*amount,0);
   }
-  function fixtureContactFrame(node){
+  function fixtureContactFrame(node,predictedAmount=null){
     const r=instances.get(node);
     if(!r||r.phase!=='ready'||!r.visual?.enabled||!r.nativeParts||!effectiveVisible(node))return null;
+    if(predictedAmount!==null&&(!Number.isFinite(predictedAmount)||predictedAmount<0||predictedAmount>1))return null;
     const handles=[];
     for(const b of r.nativeParts){
       if(!b.handles.length)continue;
       if(!b.part.parent||!effectiveVisible(b.part))return null;
-      const world=b.part.getWorldTransform(),xyz=p=>[p.x,p.y,p.z];
+      const xyz=p=>[p.x,p.y,p.z];
+      let world=b.part.getWorldTransform();
+      // Predict from the same declared part motion, without changing the scene.
+      if(predictedAmount!==null){
+        const position=new pc.Vec3(...b.rest.map((v,i)=>v+b.translation[i]*predictedAmount));
+        const rotation=new pc.Quat().setFromEulerAngles(...b.rotation.map(v=>v*predictedAmount));
+        const local=new pc.Mat4().setTRS(position,rotation,new pc.Vec3(1,1,1));
+        world=new pc.Mat4().mul2(b.part.parent.getWorldTransform(),local);
+      }
       for(const h of b.handles){
         const f=storageHandleFrame(h,p=>xyz(world.transformPoint(new pc.Vec3(...p))),p=>xyz(world.transformVector(new pc.Vec3(...p))));
         if(!f)return null;
         handles.push({...f,part:b.part.name});
       }
     }
-    return handles.length?{sku:r.sku,modelId:r.modelId,amount:r.amount,handles}:null;
+    return handles.length?{sku:r.sku,modelId:r.modelId,amount:predictedAmount??r.amount,handles}:null;
   }
   // Read-only QA receipt, computed on demand from actual render components.
   function presentationStatus(node){

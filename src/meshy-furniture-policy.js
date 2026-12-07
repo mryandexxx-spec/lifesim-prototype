@@ -100,13 +100,13 @@ const SINK_FARM_Q_A1=Object.freeze({...MESHY_ROOM_V2_SPECS['sink.farm'],
 // the motion consumer is shared with other compatible cabinet assets.
 const AUTHORED_V1_SPECS=Object.freeze({
   'dresser.reed':Object.freeze({...MESHY_FURNITURE_SPECS['dresser.reed'],
-    assetFile:'dresser.reed.q-d1-bc617937.glb',thumbnailFile:'dresser.reed.q-d1-bc617937.png',
-    sha256:'bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8',bytes:43660,
+    assetFile:'dresser.reed.q-d2-5f6d0817.glb',thumbnailFile:'dresser.reed.q-d2-5f6d0817.png',
+    sha256:'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3',bytes:47412,
     height:1.190000057220459,rotationY:0,authoredSpace:'instance-local',boundsSpace:'scene',
     bounds:Object.freeze({min:Object.freeze([-.8999999761581421,0,-.42899999022483826]),max:Object.freeze([.8999999761581421,1.190000057220459,.3799999952316284])}),
     articulation:Object.freeze({version:1,capability:'storage.inspect',contactCycle:'storage.contact.v1',parts:Object.freeze([0,1,2].map(i=>Object.freeze({name:'drawer-'+i,stationary:i!==2,translation:Object.freeze([0,0,i===2?-.31:0]),rotation:Object.freeze([0,0,0]),handles:Object.freeze(i===2?[
-      Object.freeze({id:'pull-left',point:Object.freeze([-0.3925634649935935,0.9383613146836111,-.429]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'surface-preview'}),
-      Object.freeze({id:'pull-right',point:Object.freeze([0.3925634649935935,0.9383613146836111,-.429]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'surface-preview'})
+      Object.freeze({id:'pull-left',point:Object.freeze([-0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'R',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074}),
+      Object.freeze({id:'pull-right',point:Object.freeze([0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'L',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074})
     ]:[])})))})
   })
 });

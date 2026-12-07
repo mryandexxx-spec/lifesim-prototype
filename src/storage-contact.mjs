@@ -32,7 +32,9 @@ export function storageInspectionState(action,instanceId,profile){
 export function validStorageHandle(handle){
  return !!handle&&typeof handle.id==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(handle.id)&&
   triple(handle.point)&&norm(handle.point)<=4&&unit(handle.axis)&&unit(handle.outward)&&Math.abs(dot(handle.axis,handle.outward))<=1e-5&&
-  ['surface-preview','grasp-qualified'].includes(handle.status);
+  (handle.status==='surface-preview'||(['grasp-preview','grasp-qualified'].includes(handle.status)&&
+   ['R','L'].includes(handle.side)&&Array.isArray(handle.section)&&handle.section.length===2&&handle.section.every(v=>Number.isFinite(v)&&v>=.008&&v<=.05)&&
+   Number.isFinite(handle.clearSpan)&&handle.clearSpan>=.08&&Number.isFinite(handle.backClearance)&&handle.backClearance>=.035));
 }
 export function storageHandleFrame(handle,transformPoint,transformVector){
  if(!validStorageHandle(handle)||typeof transformPoint!=='function'||typeof transformVector!=='function')return null;
@@ -40,7 +42,7 @@ export function storageHandleFrame(handle,transformPoint,transformVector){
  if(!triple(point)||!triple(axis)||!triple(outward)||norm(axis)<1e-8||norm(outward)<1e-8)return null;
  const a=axis.map(v=>v/norm(axis)||0),n=outward.map(v=>v/norm(outward)||0);
  if(Math.abs(dot(a,n))>1e-5)return null;
- return {id:handle.id,status:handle.status,point,axis:a,outward:n};
+ return {id:handle.id,status:handle.status,point,axis:a,outward:n,...(handle.section?{side:handle.side,section:[...handle.section],clearSpan:handle.clearSpan,backClearance:handle.backClearance}:{})};
 }
 // Once a qualified grip supplies a calibrated wrist target, use the existing
 // arm/leg two-bone solver; never accept its clamped unreachable endpoint.

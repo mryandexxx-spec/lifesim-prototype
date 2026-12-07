@@ -95,6 +95,10 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,sleepWork:row.current?.specialAdapter?.sleepWork()??null,specialError:row.specialError??null,animationTime:")
  # Diagnostic reader only: no mutation of the actual playback controller.
  runtime=replace_exact(runtime,"  remove,carryAnchor,\n  distinctBones()",'''  remove,carryAnchor,
+  storageRig(id){
+   const row=rows.get(id),a=row?.current;
+   return a?.wrapper.enabled&&row.present?{model:a.model,base:a.wrapper,bones:a.bones,native:false}:null;
+  },
   headPosition(id){
    const row=rows.get(id),a=row?.current,visible=!!(a?.wrapper.enabled&&row.present);
    const p=visible?a.bones.find(b=>b.name==='head')?.getPosition():null;
