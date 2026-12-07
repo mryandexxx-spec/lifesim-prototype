@@ -44,12 +44,19 @@ export function resolveWardrobe(manifest,sex,outfit,selection){
  }
  check(selection&&Object.keys(selection).length===3&&selection.schema===1&&identity.test(selection.upper)&&identity.test(selection.lower),'selection shape');
  const {upper,lower}=selection;
- check(upper!==lower&&outfit===lower,'mixed lower base');
+ check(upper!==lower,'mixed lower base');
  check(own(manifest.sources,upper)&&own(manifest.sources,lower)&&own(manifest.families,sex),'known source');
  const u=manifest.sources[upper],l=manifest.sources[lower],family=manifest.families[sex];
+ const baseSource=l.baseSource??lower;
+ check(outfit===baseSource,'mixed lower base');
  check(u.sex===sex&&l.sex===sex&&u.bodyFamily===l.bodyFamily&&u.bodyFamily===family.bodyFamily&&u.interface===l.interface,'body interface');
- check(!manifest.holds.some(p=>p.upper===upper&&p.lower===lower),'held pair');
  check(u.items?.upper&&l.items?.lower,'slot identity');
+ if(l.baseSource!==undefined){
+  const b=own(manifest.sources,baseSource)?manifest.sources[baseSource]:null;
+  check(l.partition?.kind==='whole-slot-v1'&&l.partition.slot==='lower'&&l.templateSource===baseSource&&l.coveragePolicy==='template-inherited-lower-v1'&&b?.partition?.kind==='legacy-components-v1'&&b.items?.lower&&b.sex===sex&&b.bodyFamily===l.bodyFamily&&b.interface===l.interface,'qualified lower base');
+  check(same(l.items.lower.hiddenTriangleIds,b.items.lower.hiddenTriangleIds)&&l.parts.lower.triangles===b.parts.lower.triangles,'exact inherited lower contract');
+ }else check(l.partition?.kind==='legacy-components-v1','qualified lower base');
+ check(!manifest.holds.some(p=>p.upper===upper&&(p.lower===lower||p.lower===baseSource)),'held pair');
  const item=(entry,slot,id)=>{
   const p=entry.items[slot];
   check(p.source===id&&p.slot===slot&&p.bodyFamily===entry.bodyFamily&&p.interface===entry.interface&&/^[a-f0-9]{64}$/.test(p.fingerprint),'item contract');
@@ -68,7 +75,7 @@ export function wardrobeCacheIdentity(manifest,plan,footwear){
  return JSON.stringify([1,manifest.compositionVersion,plan.sex,plan.selection.upper,plan.selection.lower,
   family.body,family.lattice,family.rig,
   upper.garment,upper.coverage,upper.items.upper.fingerprint,
-  lower.garment,lower.coverage,lower.coverageTemplate,lower.items.lower.fingerprint,
+  lower.garment,lower.coverage,lower.coverageTemplate,lower.items.lower.fingerprint,...(lower.baseSource?[lower.baseSource]:[]),
   footwear,shoes]);
 }
 function selected(g,entry,slot,family){
@@ -116,9 +123,10 @@ function merged(a,b,au,bl,name){
  j.buffers[0].byteLength=length;
  return {j,b:binary};
 }
-export function prepareWardrobe({body,upper,lower,manifest,selection,sex}){
+export function prepareWardrobe({body,upper,lower,manifest,selection,sex,outfit}){
  check(body?.j&&upper?.j&&lower?.j,'required garment sources');
- const plan=resolveWardrobe(manifest,sex,selection?.lower,selection),{family}=plan;
+ const baseSource=manifest?.sources?.[selection?.lower]?.baseSource??selection?.lower;
+ const plan=resolveWardrobe(manifest,sex,outfit??baseSource,selection),{family}=plan;
  check(body.j.meshes?.length===1,'one canonical body mesh');
  assertFrame(body,family.bodyFrame,'body');
  const au=selected(upper,plan.upper,'upper',family),bl=selected(lower,plan.lower,'lower',family);

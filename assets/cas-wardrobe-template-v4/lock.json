@@ -1,0 +1,31 @@
+{
+  "accepted": [
+    "female_shorts_olive01",
+    "female_sport_graphite01",
+    "female_sport_navy01",
+    "female_sport_teal01",
+    "female_top_plum01",
+    "female_top_stripe01",
+    "male_crewneck01",
+    "male_jeans_indigo01",
+    "male_knit_grid01",
+    "male_knit_relaxed01",
+    "male_knit_sage01",
+    "male_sweater01",
+    "male_tee_navy01",
+    "male_tee_relaxed01",
+    "male_tee_stripe01",
+    "male_trousers_sand01"
+  ],
+  "manifest": {
+    "bytes": 8351,
+    "sha256": "ff957792c70701953b26c531a2bf90f8296a59b0773c02b038c90e66a016cd7c"
+  },
+  "package": "cas-wardrobe-template-v4",
+  "release": {
+    "bytes": 19341021,
+    "sha256": "6f736d9c81ccc2823d5e930b2844d7ff01daa661173ce3794b98b929b2883012",
+    "url": "https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-wardrobe-template-v4/cas-wardrobe-template-v4.zip"
+  },
+  "schema": 1
+}
