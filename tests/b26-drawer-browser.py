@@ -114,7 +114,7 @@ PROBE="""async ({who,fixture})=>{
    const centre=new pc.Vec3(...frame.point),axis=new pc.Vec3(...frame.axis).mulScalar(reach.side==='R'?-1:1),inward=new pc.Vec3(...frame.outward).mulScalar(-1),normal=inward.clone().mulScalar(reach.side==='R'?-1:1),f=new pc.Vec3().cross(axis,normal).normalize();
    const names=['Thumb','Index','Middle','Ring','Pinky'];
    const digits=(h.digits||[]).map((chain,i)=>{
-    const coords=chain.map(v=>{const q=local(new pc.Vec3(...v)).sub(centre);return [q.dot(axis),q.dot(f),q.dot(inward)];});
+    const coords=chain.map(v=>{const q=inv.transformPoint(new pc.Vec3(...v)).sub(centre);return [q.dot(axis),q.dot(f),q.dot(inward)];});
     const e=storageDigitEvidence(coords,frame.section,frame.clearSpan,frame.backClearance,i===0);
     return {name:names[i],count:chain.length,coords,evidence:e};
    });
