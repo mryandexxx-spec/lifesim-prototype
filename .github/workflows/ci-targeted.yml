@@ -189,6 +189,7 @@ jobs:
       fail-fast: false
       matrix:
         engine: [webkit, chromium]
+        suite: [host, entry]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -212,7 +213,7 @@ jobs:
           node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
-          if [[ '${{ matrix.engine }}' == 'webkit' ]]; then node tests/cas-studio-live-morph-parity.mjs a5-preview; fi
+          if [[ '${{ matrix.engine }}' == 'webkit' && '${{ matrix.suite }}' == 'host' ]]; then node tests/cas-studio-live-morph-parity.mjs a5-preview; fi
           grep -nE 'createWorldRuntime|new Worker|function dispose|function remove|async function build|rows.get\(row.id\)|queue=|whenIdle|\.destroy\(|\.unload\(|createObjectURL|revokeObjectURL|terminate\(' a5-preview/world-g2-runtime-phase.mjs
           node tests/mob-r4-browser-seed.mjs seed.json
           node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
@@ -221,7 +222,9 @@ jobs:
         run: |
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-native-http.log 2>&1 &
           sleep 2
-          node tests/cas-studio-host-browser.mjs ${{ matrix.engine }}
+          if [[ '${{ matrix.suite }}' == 'host' ]]; then
+            exec node tests/cas-studio-host-browser.mjs ${{ matrix.engine }}
+          fi
           node tests/cas-studio-create-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-cold-browser.mjs ${{ matrix.engine }}
           node tests/cas-studio-engine-cache-browser.mjs ${{ matrix.engine }}
@@ -229,7 +232,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-studio-native-${{ matrix.engine }}
+          name: cas-studio-native-${{ matrix.engine }}-${{ matrix.suite }}
           path: artifacts/cas-studio-host/
           retention-days: 3
           if-no-files-found: warn
@@ -245,12 +248,16 @@ jobs:
         shell: bash
     permissions:
       contents: read
-    # Twenty-one declared native wardrobe cases; no coverage reduction.
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.targeted.outputs.cas_candidate_lanes) }}
     timeout-minutes: 60
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      CAS_CANDIDATE_LANE: ${{ matrix.lane }}
       C_PROBE: ${{ needs.targeted.outputs.c_probe }}
     steps:
       - uses: actions/checkout@v4
@@ -299,16 +306,18 @@ jobs:
           node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-pages-http.log 2>&1 &
           sleep 2
+          if [[ "$CAS_CANDIDATE_LANE" != baseline ]]; then
+            exec node tests/cas-studio-wardrobe-browser.mjs webkit
+          fi
           node tests/cas-studio-engine-cache-browser.mjs webkit
           node tests/cas-studio-production-browser.mjs webkit
-          node tests/cas-studio-wardrobe-browser.mjs webkit
           if [[ "$C_PROBE" == 'true' ]]; then
             WORLD_BOUND_SHA="$GITHUB_SHA" timeout 240s node tests/world-02-c-browser.mjs
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-studio-pages-candidate
+          name: ${{ matrix.lane == 'baseline' && 'cas-studio-pages-candidate' || format('cas-studio-pages-candidate-{0}', matrix.lane) }}
           path: |
             artifacts/cas-studio-host/
             artifacts/ci-cd-r1-c/site-passport.json
@@ -1847,6 +1856,7 @@ jobs:
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       lp02_picker: ${{ steps.lp02_plan.outputs.required }}
       cas_create_qa: ${{ steps.cas_create_plan.outputs.required }}
+      cas_candidate_lanes: ${{ steps.cas_candidate.outputs.lanes }}
       cas_studio_native: ${{ steps.cas_studio_plan.outputs.required }}
       cas_world_qa: ${{ steps.cas_world_plan.outputs.required }}
       cas_world_scopes: ${{ steps.cas_world_plan.outputs.scopes }}
@@ -2164,13 +2174,19 @@ jobs:
           if test -f tests/cas-studio-host-browser.mjs; then
             if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
               required=true
-            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/stage-cas-wardrobe-batch-assets.py tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py assets/cas-wardrobe-template-v1 assets/cas-wardrobe-template-v2 assets/cas-wardrobe-template-v3 scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' scripts/ci-studio-candidate.mjs 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/stage-cas-wardrobe-batch-assets.py tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py assets/cas-wardrobe-template-v1 assets/cas-wardrobe-template-v2 assets/cas-wardrobe-template-v3 scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
               required=true
             elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true
             fi
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: Partition selected production browser cases
+        id: cas_candidate
+        if: steps.cas_studio_plan.outputs.required == 'true'
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-studio-candidate.mjs
       - name: Resolve affected ordinary-entry graphics qualification
         id: gfx09_main_plan
         env:

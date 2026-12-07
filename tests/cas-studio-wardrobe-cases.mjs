@@ -119,6 +119,7 @@ export function wardrobeCasePlan(changedPaths,{knownBase=true}={}){
  if(!Array.isArray(changedPaths)||changedPaths.some(v=>typeof v!=='string'))throw new TypeError('Expected changed repository paths');
  const paths=[...new Set(changedPaths.map(v=>v.replaceAll('\\','/').replace(/^\.\//,'')))].sort();
  const owners=[
+  /^scripts\/ci-studio-candidate\.mjs$/,
   /^src\/(?:appearance-recipe|cas-runtime-catalog|cas-wardrobe-catalog|cas-studio-creator-model)\.mjs$/,
   /^scripts\/(?:stage-cas-[^/]+\.py|cas-wardrobe-[^/]+\.(?:mjs|py)|cas-pages-layout\.py|cas-studio-pages-candidate\.py)$/,
   /^tests\/(?:cas-studio-production-browser\.mjs|cas-studio-wardrobe-[^/]+\.(?:mjs|js)|test_cas_wardrobe_(?:items|transport)\.py)$/,
