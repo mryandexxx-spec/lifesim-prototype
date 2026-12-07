@@ -170,6 +170,37 @@ class StandaloneDescriptorContract(unittest.TestCase):
                 bad_kept = items.source_mask_kept(bad_mask, bad_entry, bad_mask['asset'], 'male', BODY_SHA256, BODY_TRIANGLES)
                 items.inherited_upper_hidden(bad_entry, bad_mask, BODY_TRIANGLES, bad_kept, bad_prior)
 
+    def test_lower_template_requires_exact_original_base_and_mask(self):
+        policy = 'template-inherited-lower-v1'
+        entry = {**whole('lower', 1), 'sex': 'male', 'bodyFamily': 'test-male',
+                 'interface': 'waist-v1', 'coveragePolicy': policy,
+                 'templateSource': 'male_casualsuit02', 'baseSource': 'male_casualsuit02'}
+        parent = {'sex': 'male', 'bodyFamily': 'test-male', 'interface': 'waist-v1',
+                  'partition': {'kind': 'legacy-components-v1'},
+                  'items': {'lower': {'triangleIds': [0], 'hiddenTriangleIds': [[1], []]}}}
+        prior = {'male_casualsuit02': parent}
+        mask = {**coverage(), 'asset': 'male_fixture_lower', 'coveragePolicy': policy}
+        kept = items.source_mask_kept(mask, entry, mask['asset'], 'male', BODY_SHA256, BODY_TRIANGLES)
+        before = copy.deepcopy((entry, mask, prior))
+        self.assertEqual(items.inherited_lower_hidden(entry, mask, BODY_TRIANGLES, kept, prior), [[1], []])
+        self.assertEqual((entry, mask, prior), before)
+        for bad_entry, bad_mask, bad_prior in (
+            ({**entry, 'baseSource': 'male_unqualified'}, mask, prior),
+            ({**entry, 'templateSource': 'missing', 'baseSource': 'missing'}, mask, prior),
+            ({**entry, 'sex': 'female'}, mask, prior),
+            ({**entry, 'bodyFamily': 'wrong'}, mask, prior),
+            ({**entry, 'partition': {'kind': 'whole-slot-v1', 'slot': 'upper'}}, mask, prior),
+            ({**entry, 'parts': whole('lower', 2)['parts']}, mask, prior),
+            (entry, {**mask, 'coveragePolicy': 'template-inherited-upper-v1'}, prior),
+            (entry, {**mask, 'indices': [[0, 1, 2, 2, 1, 3], [4, 5, 6]]}, prior),
+            (entry, {**mask, 'indices': [[], [4, 5, 6]]}, prior),
+            (entry, {**mask, 'indices': [[0, 1, 2, 0, 1, 2], [4, 5, 6]]}, prior),
+            (entry, mask, {'male_casualsuit02': {**parent, 'partition': {'kind': 'whole-slot-v1', 'slot': 'lower'}}}),
+        ):
+            with self.subTest(entry=bad_entry, mask=bad_mask), self.assertRaises(ValueError):
+                bad_kept = items.source_mask_kept(bad_mask, bad_entry, bad_mask['asset'], 'male', BODY_SHA256, BODY_TRIANGLES)
+                items.inherited_lower_hidden(bad_entry, bad_mask, BODY_TRIANGLES, bad_kept, bad_prior)
+
     def test_frozen_legacy_mask_body_receipt_exception_stays_scoped(self):
         mask = coverage()
         mask['asset'] = 'male_casualsuit02'

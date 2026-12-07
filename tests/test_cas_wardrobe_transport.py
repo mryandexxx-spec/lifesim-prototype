@@ -61,8 +61,10 @@ def stage_snapshot(root):
 class TransportFixture:
     """Every generated hash belongs only to a temporary, test-only package."""
 
-    def __init__(self, root):
+    def __init__(self, root, package=PACKAGE, aliases=ALIASES):
         self.root = root
+        self.package = package
+        self.aliases = aliases
         self.stage = root / 'stage'
         self.checked = root / 'checked'
         self.archive = root / 'transport-test-only.zip'
@@ -79,10 +81,10 @@ class TransportFixture:
             'licenses/NOTICE.md': b'TEST ONLY: transport fixtures, not a production distribution.\n',
         }
         self.destination_for = {
-            'licenses/CC0-1.0.md': 'licenses/' + PACKAGE + '/CC0-1.0.md',
-            'licenses/NOTICE.md': 'licenses/' + PACKAGE + '/NOTICE.md',
+            'licenses/CC0-1.0.md': 'licenses/' + self.package + '/CC0-1.0.md',
+            'licenses/NOTICE.md': 'licenses/' + self.package + '/NOTICE.md',
         }
-        for alias in ALIASES:
+        for alias in self.aliases:
             sex = alias.split('_', 1)[0]
             body = self.body_bytes[sex]
             (self.stage / 'i2' / (sex + '-d1.glb')).write_bytes(body)
@@ -110,7 +112,7 @@ class TransportFixture:
         """Re-pin the outer archive after mutations to exercise inner checks."""
         self.manifest = {
             'schema': 1,
-            'package': PACKAGE,
+            'package': self.package,
             'license': 'CC0-1.0',
             'assets': self.assets,
             'files': {name: digest_row(data) for name, data in self.payload.items()},
@@ -127,8 +129,8 @@ class TransportFixture:
                 archive.writestr(info, data)
         self.lock = {
             'schema': 1,
-            'package': PACKAGE,
-            'accepted': list(ALIASES),
+            'package': self.package,
+            'accepted': list(self.aliases),
             'manifest': digest_row(self.manifest_raw),
             'release': {
                 # This URL is a protocol-shaped fixture. It is never fetched.
@@ -159,10 +161,10 @@ class WardrobeTransportContract(unittest.TestCase):
             network.assert_not_called()
         return result
 
-    def rejected_without_writes(self, fixture, reason):
+    def rejected_without_writes(self, fixture, reason, **kwargs):
         before = stage_snapshot(fixture.stage)
         with self.assertRaisesRegex(ValueError, reason):
-            self.install(fixture)
+            self.install(fixture, **kwargs)
         self.assertEqual(stage_snapshot(fixture.stage), before, 'a rejected bundle must not create directories, alter body bytes, or write any package payload')
 
     def test_exact_inventory_installs_bytes_and_independent_receipts(self):
@@ -357,6 +359,111 @@ class WardrobeTransportContract(unittest.TestCase):
                 'bodySourceSHA256': 'de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6'})
         for name in ('licenses/CC0-1.0.md', 'licenses/NOTICE.md'):
             self.assertEqual(manifest['files'][name], digest_row((v3 / name).read_bytes()))
+        self.assertEqual(manifest['files']['licenses/CC0-1.0.md'], previous['files']['licenses/CC0-1.0.md'])
+
+    def v4_fixture(self):
+        # Synthetic container headers only, independent literal inventory.
+        expected = (
+            'female_shorts_olive01', 'female_sport_graphite01',
+            'female_sport_navy01', 'female_sport_teal01',
+            'female_top_plum01', 'female_top_stripe01',
+            'male_crewneck01', 'male_jeans_indigo01',
+            'male_knit_grid01', 'male_knit_relaxed01', 'male_knit_sage01',
+            'male_sweater01', 'male_tee_navy01', 'male_tee_relaxed01',
+            'male_tee_stripe01', 'male_trousers_sand01',
+        )
+        lower = {'female_shorts_olive01', 'female_sport_navy01',
+                 'male_jeans_indigo01', 'male_trousers_sand01'}
+        temporary = tempfile.TemporaryDirectory(prefix='cas-wardrobe-v4-test-')
+        self.addCleanup(temporary.cleanup)
+        fixture = TransportFixture(pathlib.Path(temporary.name),
+                                   package='cas-wardrobe-template-v4', aliases=expected)
+        for id in expected:
+            slot = 'lower' if id in lower else 'upper'
+            fixture.assets[id]['slot'] = slot
+            path = 'coverage/' + id + '-coverage.json'
+            mask = json.loads(fixture.payload[path])
+            mask['coveragePolicy'] = 'template-inherited-' + slot + '-v1'
+            fixture.payload[path] = encoded(mask)
+        fixture.write_bundle()
+        return fixture
+
+    def test_v4_exact_mixed_slot_inventory_preserves_every_byte(self):
+        fixture = self.v4_fixture()
+        self.rejected_without_writes(fixture, 'v4 coverage policy',
+                                     coverage_policy='template-inherited-upper-v1')
+        result = self.install(fixture, coverage_policy='template-inherited-slots-v1')
+        for name, data in fixture.payload.items():
+            dest = fixture.destination_for[name]
+            self.assertEqual((fixture.stage / dest).read_bytes(), data)
+            self.assertEqual(result[dest], digest_row(data))
+        receipt = json.loads((fixture.stage / 'wardrobe-batch-assets.json').read_bytes())
+        self.assertEqual(receipt['assets'], fixture.assets)
+
+    def test_v4_rejects_unreviewed_ids_slot_and_policy_before_writes(self):
+        policy = 'template-inherited-slots-v1'
+        for change, reason in (
+            ('missing', 'accepted v4 batch size'),
+            ('extra', 'accepted v4 batch size'),
+            ('unknown', 'exact v4 runtime aliases'),
+            ('duplicate', 'duplicate runtime alias'),
+            ('wrong-package', 'accepted v3 batch size'),
+        ):
+            with self.subTest(change=change):
+                fixture = self.v4_fixture()
+                ids = list(fixture.lock['accepted'])
+                if change == 'missing':
+                    ids.pop()
+                elif change == 'extra':
+                    ids.append('male_unreviewed')
+                elif change == 'unknown':
+                    ids[-1] = 'male_unreviewed'
+                elif change == 'duplicate':
+                    ids[-1] = ids[0]
+                else:
+                    fixture.lock['package'] = 'cas-wardrobe-template-v3'
+                fixture.lock['accepted'] = ids
+                fixture.write_lock()
+                self.rejected_without_writes(fixture, reason, coverage_policy=policy)
+        for id, slot in (('male_jeans_indigo01', 'upper'), ('male_crewneck01', 'lower')):
+            fixture = self.v4_fixture()
+            fixture.assets[id]['slot'] = slot
+            fixture.write_bundle()
+            self.rejected_without_writes(fixture, 'exact v4 slot ' + id, coverage_policy=policy)
+        for id, wrong in (('male_jeans_indigo01', 'template-inherited-upper-v1'),
+                          ('male_crewneck01', 'template-inherited-lower-v1')):
+            fixture = self.v4_fixture()
+            fixture.change_coverage(id, coveragePolicy=wrong)
+            self.rejected_without_writes(fixture, 'coverage policy ' + id, coverage_policy=policy)
+        self.rejected_without_writes(self.fixture(), 'mixed slot policy requires exact v4 package',
+                                     coverage_policy=policy)
+
+    def test_v4_checked_manifest_retains_all_twelve_v3_assets_byte_pinned(self):
+        v3 = ROOT / 'assets/cas-wardrobe-template-v3'
+        v4 = ROOT / 'assets/cas-wardrobe-template-v4'
+        raw = (v4 / 'manifest.json').read_bytes()
+        manifest = json.loads(raw)
+        lock = json.loads((v4 / 'lock.json').read_bytes())
+        self.assertEqual(lock['manifest'], digest_row(raw))
+        self.assertEqual(set(lock['accepted']), set(manifest['assets']))
+        self.assertEqual(len(manifest['assets']), 16)
+        self.assertEqual(len(manifest['files']), 34)
+        previous = json.loads((v3 / 'manifest.json').read_bytes())
+        for id, asset in previous['assets'].items():
+            self.assertEqual(manifest['assets'][id], asset)
+            for name in ('models/' + id + '-garment.glb', 'coverage/' + id + '-coverage.json'):
+                self.assertEqual(manifest['files'][name], previous['files'][name])
+        lower_ids = {'female_shorts_olive01', 'female_sport_navy01',
+                     'male_jeans_indigo01', 'male_trousers_sand01'}
+        self.assertEqual(set(manifest['assets']) - set(previous['assets']), lower_ids)
+        bodies = {'male': '64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e',
+                  'female': 'de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6'}
+        for id in lower_ids:
+            sex = id.split('_', 1)[0]
+            self.assertEqual(manifest['assets'][id],
+                             {'sex': sex, 'slot': 'lower', 'bodySourceSHA256': bodies[sex]})
+        for name in ('licenses/CC0-1.0.md', 'licenses/NOTICE.md'):
+            self.assertEqual(manifest['files'][name], digest_row((v4 / name).read_bytes()))
         self.assertEqual(manifest['files']['licenses/CC0-1.0.md'], previous['files']['licenses/CC0-1.0.md'])
 
     def test_unrecognized_coverage_policy_rejects_before_writes(self):
