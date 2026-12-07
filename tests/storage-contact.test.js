@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {meshyFurnitureSpec} from '../src/meshy-furniture-policy.js';
-import {storageInspectionState,storageHandleFrame,validStorageHandle,solveStorageArm,STORAGE_CONTACT_CYCLE,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness,STORAGE_SOURCE_FRAMES} from '../src/storage-contact.mjs';
+import {storageInspectionState,storageHandleFrame,validStorageHandle,solveStorageArm,STORAGE_CONTACT_CYCLE,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness,STORAGE_SOURCE_FRAMES,storageSegmentBoxGap,storageDigitEvidence,fitStorageDigit} from '../src/storage-contact.mjs';
 const spec=meshyFurnitureSpec('dresser.reed'),profile=spec.articulation;
 const action=(elapsed,id='dresser',targetInstanceId='a',phase='using')=>({id,elapsed,targetInstanceId,phase});
 test('native elapsed owns a single continuous cycle and the selected top drawer only',()=>{
@@ -107,4 +107,19 @@ test('storage source admission waits for settled native arrival and rejects accu
  state=storageSourceReadiness(state,cumulatively,true);assert.equal(state.frames,1);assert.equal(state.ready,false);
  state=storageSourceReadiness(state,initial,false);assert.equal(state.reference,null);
  assert.equal(storageSourceReadiness(state,[[NaN,0,0]],true).ready,false);
+});
+
+test('storage digit geometry uses the whole measured segment, including a crossing between safe endpoints',()=>{
+ assert.equal(storageSegmentBoxGap([0,.03,0],[0,-.03,0],[.066,.01,.01]),0);
+ assert.ok(Math.abs(storageSegmentBoxGap([0,.02,-.03],[0,.02,.03],[.066,.01,.01])-.01)<1e-10);
+ const section=[.020,.020],span=.132,back=.074;
+ const wrap=[[0,.022,-.025],[0,.022,.020],[0,-.020,.020]];
+ assert.ok(storageDigitEvidence(wrap,section,span,back).ready);
+ assert.equal(storageDigitEvidence([[0,.022,-.025],[0,0,0],[0,-.020,.020]],section,span,back).ready,false);
+ assert.equal(storageDigitEvidence(wrap.map(p=>[.065,p[1],p[2]]),section,span,back).ready,false);
+ assert.equal(storageDigitEvidence([[0,.022,-.025],[0,.022,.09],[0,-.020,.09]],section,span,back).ready,false);
+ const fit=fitStorageDigit({base:[0,.022,-.025],lengths:[.045,.042],section,span,back});
+ assert.ok(fit?.evidence.ready);
+ assert.ok(Math.abs(fit.evidence.lengths[0]-.045)<1e-8&&Math.abs(fit.evidence.lengths[1]-.042)<1e-8);
+ assert.equal(fitStorageDigit({base:[0,.022,-.025],lengths:[.004,.004],section,span,back}),null);
 });

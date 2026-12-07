@@ -105,3 +105,112 @@ export function storageSourceReadiness(previous,landmarks,eligible){
  const frames=same?Math.min(STORAGE_SOURCE_FRAMES,previous.frames+1):1;
  return {reference,frames,ready:frames===STORAGE_SOURCE_FRAMES};
 }
+
+
+// Same measured-section/absolute joint direction principle as the existing
+// cooking grip. Storage uses the actual declared rectangular bar, not the
+// spoon's hardcoded section or a per-resident curl. Metres in handle axes:
+// [across the bar, palm-forward, inward]. This is a bone-centreline proxy;
+// skinned pads and the terminal CAS skin surface still need qualification.
+export const STORAGE_FINGER_PAD=.006;
+const add3=(a,b)=>a.map((v,i)=>v+b[i]),sub3=(a,b)=>a.map((v,i)=>v-b[i]),mul3=(a,s)=>a.map(v=>v*s);
+const len3=a=>Math.hypot(...a),unit3=a=>{const l=len3(a);return l>1e-9?mul3(a,1/l):null;};
+const angle3=(a,b)=>{const u=unit3(a),v=unit3(b);return u&&v?Math.acos(Math.max(-1,Math.min(1,dot(u,v))))*180/Math.PI:NaN;};
+const rad=d=>d*Math.PI/180;
+// Exact minimum over the piecewise quadratic point-to-box distance along a
+// segment, including crossings between sampled endpoints. No sparse ray
+// approximation and no missed intersection between bone joints.
+export function storageSegmentBoxGap(a,b,half){
+ if(![a,b,half].every(triple)||half.some(x=>x<=0))return null;
+ const d=sub3(b,a),cuts=[0,1];
+ for(let k=0;k<3;k++)if(Math.abs(d[k])>1e-12)for(const edge of [-half[k],half[k]]){
+  const t=(edge-a[k])/d[k];if(t>0&&t<1)cuts.push(t);
+ }
+ cuts.sort((x,y)=>x-y);
+ const dist=t=>Math.hypot(...a.map((v,i)=>Math.max(0,Math.abs(v+t*d[i])-half[i])));
+ let result=Math.min(dist(0),dist(1));
+ for(let j=1;j<cuts.length;j++){
+  const lo=cuts[j-1],hi=cuts[j],mid=(lo+hi)/2;let aa=0,bb=0;
+  for(let k=0;k<3;k++){
+   const x=a[k]+mid*d[k];
+   if(Math.abs(x)>half[k]){const e=a[k]-Math.sign(x)*half[k];aa+=d[k]*d[k];bb+=e*d[k];}
+  }
+  result=Math.min(result,dist(lo),dist(hi),aa>1e-16?dist(Math.max(lo,Math.min(hi,-bb/aa))):dist(mid));
+ }
+ return result;
+}
+function gripHalf(section,span,back){
+ if(!Array.isArray(section)||section.length!==2||section.some(v=>!Number.isFinite(v)||v<.008||v>.05)||
+   !Number.isFinite(span)||span<.08||span>.8||!Number.isFinite(back)||back<.035||back>.5)return null;
+ return [span/2,section[0]/2,section[1]/2];
+}
+export function storageDigitEvidence(points,section,span,back,thumb=false){
+ const half=gripHalf(section,span,back),pad=STORAGE_FINGER_PAD;
+ if(!half||!Array.isArray(points)||points.length<3||points.length>4||!points.every(triple))return null;
+ let gap=Infinity,spanSafe=true,backSafe=true;
+ for(let i=1;i<points.length;i++){
+  const a=points[i-1],b=points[i],d=sub3(b,a);gap=Math.min(gap,storageSegmentBoxGap(a,b,half));
+  // The declared clear span excludes the end supports. Beyond the front
+  // face, no digit segment may enter their envelope or the backing panel.
+  const relevant=[a,b].filter(p=>p[2]>=-half[2]-pad);
+  if(Math.abs(d[2])>1e-12){const t=(-half[2]-pad-a[2])/d[2];if(t>0&&t<1)relevant.push(add3(a,mul3(d,t)));}
+  if(relevant.some(p=>Math.abs(p[0])>half[0]-pad+1e-7))spanSafe=false;
+  if(Math.max(a[2],b[2])>half[2]+back-pad+1e-7)backSafe=false;
+ }
+ const lengths=points.slice(1).map((p,i)=>len3(sub3(p,points[i]))),bend=angle3(sub3(points[1],points[0]),sub3(points[2],points[1]));
+ const opposed=thumb?points.slice(1).some(p=>p[1]<=-half[1]-pad+1e-7):
+   points.slice(1).some(p=>p[2]>=half[2]+pad-1e-7);
+ return {gap,spanSafe,backSafe,opposed,bend,lengths,
+  ready:lengths.every(v=>v>=.004&&v<=.15)&&Number.isFinite(bend)&&bend>=(thumb?15:25)&&bend<=130&&gap>=pad-1e-7&&gap<=.014&&spanSafe&&backSafe&&opposed};
+}
+// A bounded, geometry-parameterized fit. Keep the two real phalanx lengths
+// and (when present) the actual third child length. CAS terminal guide is a
+// direction only, reconstructed from its skin bind axis by the adapter.
+export function fitStorageDigit({base,lengths,section,span,back,thumb=false}={}){
+ const half=gripHalf(section,span,back),pad=STORAGE_FINGER_PAD;
+ if(!half||!triple(base)||!Array.isArray(lengths)||![2,3].includes(lengths.length)||
+    lengths.some(v=>!Number.isFinite(v)||v<.004||v>.15))return null;
+ let best=null,score=Infinity;
+ function evaluate(middle,end,direction){
+  const points=[base,middle,end];if(lengths.length===3)points.push(add3(end,mul3(direction,lengths[2])));
+  const e=storageDigitEvidence(points,section,span,back,thumb);if(!e?.ready)return;
+  const terminalBend=angle3(sub3(end,middle),direction);
+  if(!Number.isFinite(terminalBend)||terminalBend<15||terminalBend>110)return;
+  const cost=Math.abs(e.gap-.008)*100+Math.abs(e.bend-75)/200+Math.abs(terminalBend-55)/300+
+   Math.abs(end[0]-base[0])*.4;
+  if(cost<score){score=cost;best={middle,end,direction,points,evidence:e,terminalBend};}
+ }
+ if(!thumb){
+  // Absolute flexion directions around the bar, rather than cumulative
+  // Euler offsets. A small abduction range accommodates the true knuckles.
+  for(const side of [0,-.15,.15]){
+   const dir=a=>[side,Math.sqrt(1-side*side)*Math.cos(rad(a)),Math.sqrt(1-side*side)*Math.sin(rad(a))];
+   for(let first=40;first<=110;first+=10)for(let bend=30;bend<=120;bend+=10){
+    const second=first+bend,middle=add3(base,mul3(dir(first),lengths[0])),end=add3(middle,mul3(dir(second),lengths[1]));
+    for(let terminal=25;terminal<=95;terminal+=10)evaluate(middle,end,dir(second+terminal));
+   }
+  }
+ }else{
+  // Oppose the curled digits on the upper side of the bar. The same
+  // measured two-bone circle construction as the existing reach solver,
+  // with a bounded 3D pole set for thumb abduction, never a fixed thumb
+  // length or a rig-specific Euler angle.
+  const bound=half[0]-pad,clampA=x=>Math.max(-bound,Math.min(bound,x));
+  const across=[clampA(base[0]),clampA(base[0]*.6),clampA(base[0]*.2),0];
+  const dirs=[[1,0,0],[-1,0,0],[0,-1,0],[0,0,-1],[0,0,1],[0,-1,-1],[1,-1,0],[-1,-1,0]];
+  for(const a of across)for(const f of [-half[1]-pad,-half[1]-pad-.004,-half[1]-pad-.009])
+   for(const n of [-half[2]-pad,-half[2]-pad-.005,0,half[2]+pad]){
+    const end=[a,f,n],delta=sub3(end,base),distance=len3(delta),u=unit3(delta);
+    if(!u||distance<=Math.abs(lengths[0]-lengths[1])+1e-6||distance>=(lengths[0]+lengths[1])*.995)continue;
+    const along=(lengths[0]**2-lengths[1]**2+distance**2)/(2*distance),height=Math.sqrt(Math.max(0,lengths[0]**2-along**2));
+    for(const pole of dirs){
+     const perpendicular=unit3(sub3(pole,mul3(u,dot(pole,u))));if(!perpendicular)continue;
+     const middle=add3(add3(base,mul3(u,along)),mul3(perpendicular,height));
+     for(const raw of [[-Math.sign(a)||1,0,0],[-Math.sign(a)||1,0,-.6],[-Math.sign(a)||1,-.4,.4],[0,-1,0],[0,0,-1],[0,0,1],[0,-1,-1]]){
+      const direction=unit3(raw);evaluate(middle,end,direction);
+     }
+    }
+   }
+ }
+ return best;
+}

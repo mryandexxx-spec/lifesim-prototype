@@ -33,7 +33,7 @@ def prepare():
 
 PROBE="""async ({who,fixture})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
- const {storageInspectionState,storageBodyProxyClearance}=await import('/src/storage-contact.mjs');
+ const {storageInspectionState,storageBodyProxyClearance,storageDigitEvidence}=await import('/src/storage-contact.mjs');
  const {meshyFurnitureSpec}=await import('/src/meshy-furniture-policy.js');
  await new Promise((resolve,reject)=>{const done=()=>{clearTimeout(timer);resolve();};const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('frameend timeout'));},2500);app.once('frameend',done);});
  const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
@@ -92,7 +92,7 @@ PROBE="""async ({who,fixture})=>{
   return a&&e&&w?{side,armLength:Math.hypot(...a.map((v,k)=>v-e[k]))+Math.hypot(...e.map((v,k)=>v-w[k])),shoulderToSurface:Math.hypot(...a.map((v,k)=>v-h.point[k])),wristToSurface:Math.hypot(...w.map((v,k)=>v-h.point[k]))}:null;
  })}))??[];
  const reach=window.__LifeSimStorageReachQA?.(who)??null,rig=window.__LifeSimStorageBonesQA?.(who)??null;
- const rigLocal=rig?{...rig,head:local(new pc.Vec3(...rig.head)),spine:local(new pc.Vec3(...rig.spine)),pelvis:local(new pc.Vec3(...rig.pelvis)),base:local(new pc.Vec3(...rig.base)),hands:Object.fromEntries(Object.entries(rig.hands).map(([side,h])=>[side,Object.fromEntries(Object.entries(h).map(([k,p])=>[k,k==='knuckles'?p.map(v=>local(new pc.Vec3(...v))):local(new pc.Vec3(...p))]))]))}:null;
+ const rigLocal=rig?{...rig,head:local(new pc.Vec3(...rig.head)),spine:local(new pc.Vec3(...rig.spine)),pelvis:local(new pc.Vec3(...rig.pelvis)),base:local(new pc.Vec3(...rig.base)),hands:Object.fromEntries(Object.entries(rig.hands).map(([side,h])=>[side,Object.fromEntries(Object.entries(h).map(([k,p])=>[k,k==='digits'?p.map(chain=>chain.map(v=>local(new pc.Vec3(...v)))):k==='knuckles'?p.map(v=>local(new pc.Vec3(...v))):local(new pc.Vec3(...p))]))]))}:null;
  let bodyCheck=null;
  if(rigLocal){
   const r=rigLocal,h=Object.values(r.hands),sh=h.map(v=>v.shoulder),centre=sh[0].map((v,i)=>(v+sh[1][i])/2),width=Math.hypot(...sh[0].map((v,i)=>v-sh[1][i])),radius=Math.min(.14,Math.max(.09,.30*width));
@@ -100,18 +100,28 @@ PROBE="""async ({who,fixture})=>{
     ...h.flatMap((v,i)=>[{name:'shoulder-'+i,a:sh[i],b:sh[i],radius:.09},{name:'thigh-'+i,a:v.thigh,b:v.shin,radius:.09},{name:'shin-'+i,a:v.shin,b:v.foot,radius:.07},{name:'foot-'+i,a:v.foot,b:v.foot,radius:.075}])];
   bodyCheck=storageBodyProxyClearance(profile?.bodyClearance,segments);
  }
- let palmCheck=null;
+ let palmCheck=null,fingerCheck=null;
  if(rig&&reach?.side&&reach?.handle){
   const h=rig.hands[reach.side],frame=contactLocal?.handles.find(h=>h.id===reach.handle);
   if(h&&frame){
    const w=inv.transformPoint(new pc.Vec3(...h.wrist)),pts=h.knuckles.map(p=>inv.transformPoint(new pc.Vec3(...p))),across=pts[0].clone().sub(pts[3]),width=across.length();
    across.normalize();const forward=pts.reduce((a,p)=>a.add(p),new pc.Vec3()).mulScalar(.25).sub(w);forward.sub(across.clone().mulScalar(forward.dot(across)));const length=forward.length();forward.normalize();
    const palmar=new pc.Vec3().cross(forward,across).normalize().mulScalar(reach.side==='R'?-1:1);
-   const p=w.clone().add(forward.clone().mulScalar(.72*length)).add(palmar.clone().mulScalar(.16*width)),anchor=new pc.Vec3(...frame.point).add(new pc.Vec3(...frame.outward).mulScalar(frame.section[1]/2));
+   const acrossOffset=pts.reduce((a,p)=>a.add(p),new pc.Vec3()).mulScalar(.25).sub(w).dot(across);
+   const p=w.clone().add(across.clone().mulScalar(acrossOffset)).add(forward.clone().mulScalar(length-frame.section[0]/2-.010)).add(palmar.clone().mulScalar(.16*width)),anchor=new pc.Vec3(...frame.point).add(new pc.Vec3(...frame.outward).mulScalar(frame.section[1]/2));
    palmCheck={residual:p.distance(anchor),alignment:palmar.dot(new pc.Vec3(...frame.outward).mulScalar(-1)),actual:xyz(p),anchor:xyz(anchor),wrist:xyz(w),foot:Object.values(rig.hands).map(h=>local(new pc.Vec3(...h.foot)))};
+   // Independent completed-frame positions in the actual moving bar frame.
+   const centre=new pc.Vec3(...frame.point),axis=new pc.Vec3(...frame.axis).mulScalar(reach.side==='R'?-1:1),inward=new pc.Vec3(...frame.outward).mulScalar(-1),normal=inward.clone().mulScalar(reach.side==='R'?-1:1),f=new pc.Vec3().cross(axis,normal).normalize();
+   const names=['Thumb','Index','Middle','Ring','Pinky'];
+   const digits=(h.digits||[]).map((chain,i)=>{
+    const coords=chain.map(v=>{const q=local(new pc.Vec3(...v)).sub(centre);return [q.dot(axis),q.dot(f),q.dot(inward)];});
+    const e=storageDigitEvidence(coords,frame.section,frame.clearSpan,frame.backClearance,i===0);
+    return {name:names[i],count:chain.length,coords,evidence:e};
+   });
+   fingerCheck={digits,ready:digits.length===5&&digits.every(d=>d.count===(legacy?4:3)&&d.evidence?.ready)};
   }
  }
- return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,reach,rig,rigLocal,bodyCheck,palmCheck,
+ return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,reach,rig,rigLocal,bodyCheck,palmCheck,fingerCheck,
   weight:state?.amount??0,item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
   version:root.version,rigStatus:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
 }"""
@@ -231,7 +241,7 @@ async def run(*,fresh,rows,out,cases):
    # Collect all four rigs before applying the new palm gate. A failed
    # trial remains a failure, with actual evidence retained for diagnosis.
    reach_samples=[s for s in using+tail if s['storagePhase']['phase'] in ('opening','inspect','closing') and s['storagePhase']['reachWeight']>=.9999]+[held,still,cold,cold_still]+[x['state'] for x in held_review+cold_review]
-   reach_failures=[]
+   reach_failures=[];finger_failures=[]
    held_rig=held.get('rigLocal') or {};held_reach=held.get('reach') or {}
    def plan_key(r):return tuple(r.get(k) for k in ['handle','side','plannedLean','plannedDown','plannedForward'])
    def all_points(r):
@@ -245,6 +255,13 @@ async def run(*,fresh,rows,out,cases):
    for s in reach_samples:
     r=s.get('reach') or {};p=s.get('palmCheck') or {};rig=s.get('rigLocal') or {};body=s.get('bodyCheck') or {}
     lengths=leg_lengths(rig);reference_lengths=leg_lengths(held_rig);feet=foot_points(rig);reference_feet=foot_points(held_rig)
+    observed=s.get('fingerCheck') or {};reported=r.get('fingerContact') or {}
+    if not observed.get('ready') or not reported.get('ready'):
+     finger_failures.append({'phase':s['storagePhase']['phase'],'amount':s['weight'],'actual':observed,'fit':reported})
+    else:
+     for actual,fit in zip(observed['digits'],reported['digits']):
+      if actual['name']!=fit['name'] or len(actual['evidence']['lengths'])!=len(fit['sourceLengths']) or max(abs(a-b) for a,b in zip(actual['evidence']['lengths'],fit['sourceLengths']))>.001 or fit['terminalAlignment']<.98:
+       finger_failures.append({'phase':s['storagePhase']['phase'],'digit':actual,'fit':fit})
     leg_ok=len(lengths)==len(reference_lengths)==4 and max(abs(a-b) for a,b in zip(lengths,reference_lengths))<=.001
     feet_ok=len(feet)==len(reference_feet)==2 and max(math.dist(a,b) for a,b in zip(feet,reference_feet))<=.002
     if r.get('status')!='palm-contact-preview' or r.get('sourceReadyFrames',0)<3 or r.get('sourceBaseError',1)>.001 or r.get('sourceClip')!=expected_clip or r.get('footDrift',1)>.001 or r.get('rootDrift',1)>.001 or r.get('limbDrift',1)>.001 or r.get('legDrift',1)>.001 or p.get('residual',1)>.002 or p.get('alignment',0)<.98 or r.get('plannedLean',100)>50 or body.get('gap',-1)<0 or not leg_ok or not feet_ok or plan_key(r)!=plan_key(held_reach) or rig.get('clip')!=expected_clip or abs(rig.get('animationTime') if isinstance(rig.get('animationTime'),(float,int)) else 100)>.001:
@@ -260,17 +277,21 @@ async def run(*,fresh,rows,out,cases):
     reach_failures.append({'reason':'cold-paused-palm-drift'})
    print('B26_PALM_RESULT',who,len(reach_samples),'failed',len(reach_failures),flush=True)
    (folder/(who+'-reach-failures.json')).write_text(json.dumps(reach_failures,indent=2))
+   (folder/(who+'-finger-failures.json')).write_text(json.dumps(finger_failures,indent=2))
+   print('B26_FINGER_RESULT',who,len(reach_samples),'failed',len(finger_failures),flush=True)
    receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled','heldReview':held_review,'coldReview':cold_review}
    (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
-   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures)}
+   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures)}
   try:
    await ready()
    return await asyncio.wait_for(bounded(),timeout=100)
   finally:await ctx.close()
  for case in cases:reports.append(await one(case))
  palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
- (folder/'summary.json').write_text(json.dumps({'status':'PALM_CONTACT_PREVIEW_PASS' if palm_pass else 'PALM_CONTACT_PREVIEW_FAIL','cases':reports,'scope':'real upper drawer lifecycle, deterministic planted-leg palm contact and sampled body proxies; finger wrap, skin clearance, Q-D2 ART, ownership and second geometry remain open'},indent=2))
+ finger_pass=all(r['fingerFailures']==0 for r in reports)
+ (folder/'summary.json').write_text(json.dumps({'status':'DIGIT_PREVIEW_PASS' if palm_pass and finger_pass else 'DIGIT_PREVIEW_FAIL','palmPass':palm_pass,'fingerPass':finger_pass,'cases':reports,'scope':'actual upper drawer, recalibrated palm, real digit-chain centreline and terminal bind guides; skin/pad clearance, natural transitions, Q-D2 ART, ownership and second geometry remain open'},indent=2))
  print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),'PALM',palm_pass,flush=True)
  assert palm_pass,('actual common palm reach not yet qualified',reports)
+ assert finger_pass,('actual common storage digit contact not yet qualified',reports)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()
