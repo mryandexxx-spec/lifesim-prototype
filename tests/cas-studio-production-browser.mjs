@@ -4,12 +4,8 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {webkit,chromium} from 'playwright';
 import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {inspectV1Save} from '../src/qsk-09-save-safety.js';
-import {residentIdsForSimulation,residentCollisionFree,residentSegmentClear} from '../src/resident-activity-runtime.js';
+import {residentIdsForSimulation} from '../src/resident-activity-runtime.js';
 import {getActor} from '../src/household.js';
-import {findResidentAdmissionPoint} from '../src/a5-admission.mjs';
-import {prepareIndependentCheckpointMigration} from '../src/independent-migration-stage.js';
-import {resolveActionFurniture,furnitureActionApproach} from '../src/furniture-catalog.js';
-import {findPath,isWalkable,ROOM} from '../src/navigation.js';
 import {ACTIONS} from '../src/simulation.js';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
@@ -20,67 +16,9 @@ const wardrobe=flags.length?wardrobeCase(flags[0].slice('--wardrobe-case='.lengt
 const {readStoredPair}=await createNativeStorageReader();
 const seed=JSON.parse(readFileSync('studio-cold-seed.json','utf8')),engine=process.argv[2];
 assert.ok(['webkit','chromium'].includes(engine),'unknown browser engine');
-// Wardrobe motion cases need enough native walking time for two distinct
-// moving frames and the real pause touch. Qualify an initial arrangement;
-// no live position/clock writes, pose substitution or relaxed motion gate.
-const MIN_SOFA_APPROACH=8;
-function sofaRouteWitness(root,id,from,targetId){
- const goal=furnitureActionApproach(root.world,'sofa',targetId);
- if(!goal||!from||!residentCollisionFree(root,id,goal))return null;
- const clear=(a,b)=>residentSegmentClear(root,id,a,b);
- const route=findPath(from,goal,root.world,clear);
- if(!route?.length)return null;
- let distance=0,previous=from;
- for(const p of route){
-  if(!clear(previous,p))return null;
-  distance+=Math.hypot(p.x-previous.x,p.z-previous.z);previous=p;
- }
- return {targetId,from:{...from},goal,route,distance,direct:Math.hypot(goal.x-from.x,goal.z-from.z)};
-}
-function prepareWardrobeApproach(raw){
- const root=JSON.parse(raw);
- assert.deepEqual(residentIdsForSimulation(root),['alex','mira']);
- assert.ok(!root.action&&!root.otherSim.action&&!root.autonomy.enabled&&!root.otherSim.autonomy.enabled,'quiescent wardrobe fixture');
- root.paused=true;root.otherSim.paused=true;root.selectedSim='alex';
- assert.equal(root.speed,1);assert.equal(root.otherSim.speed,1);
- const target=resolveActionFurniture(root.world,'sofa');
- assert.ok(target,'existing installed sofa');
- const goal=furnitureActionApproach(root.world,'sofa',target.instanceId);
- assert.ok(goal);
- const id='resident_'+(root.characterLibrary?.nextResidentSerial??3);
- const candidates=[];
- for(let x=Math.ceil(ROOM.minX+1);x<=ROOM.maxX-1;x+=.5)
-  for(let z=Math.ceil(ROOM.minZ+1);z<=ROOM.maxZ-1;z+=.5){
-   const direct=Math.hypot(x-goal.x,z-goal.z);
-   if(direct>=MIN_SOFA_APPROACH+1&&direct<=12)candidates.push({x,z,direct});
-  }
- candidates.sort((a,b)=>Math.abs(a.direct-10.5)-Math.abs(b.direct-10.5));
- let witness=null;
- for(const {x,z} of candidates){
-  const point={x,z};
-  if(!isWalkable(x,z,root.world)||!residentCollisionFree(root,'alex',point))continue;
-  root.position=point;
-  const start=findResidentAdmissionPoint(root,id);
-  const route=sofaRouteWitness(root,id,start,target.instanceId);
-  if(!route||route.direct<MIN_SOFA_APPROACH||route.distance>18)continue;
-  const text=JSON.stringify(root),qualified=prepareIndependentCheckpointMigration(text);
-  if(!qualified.ok)continue;
-  const admitted=findResidentAdmissionPoint(qualified.root,id);
-  const nativeRoute=sofaRouteWitness(qualified.root,id,admitted,target.instanceId);
-  if(nativeRoute&&nativeRoute.direct>=MIN_SOFA_APPROACH&&nativeRoute.distance<=18){
-   assert.equal(inspectV1Save(JSON.parse(text)).ok,true);
-   witness={raw:text,id,anchor:point,...nativeRoute};break;
-  }
- }
- assert.ok(witness,'native long wardrobe sofa approach preflight');
- return witness;
-}
-const wardrobeApproach=wardrobe?prepareWardrobeApproach(seed.raw):null;
-if(wardrobeApproach){const {raw:_,...receipt}=wardrobeApproach;console.log('STUDIO_WARDROBE_APPROACH_FIXTURE',JSON.stringify(receipt));}
 const browser=await (engine==='chromium'?chromium.launch({args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):webkit.launch());
-// The unchanged cold seed is used by ordinary compatibility cases. Each
-// wardrobe case uses its independently requalified native V1 approach fixture.
-const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=wardrobeApproach?.raw??seed.raw;
+// The seed producer already proved this exact native V1 input; do not make it ineligible for City cutover.
+const url='http://127.0.0.1:8765/',key=seed.key,bound=key+'.population-v1',raw=seed.raw;
 const dir='artifacts/cas-studio-host';mkdirSync(dir,{recursive:true});
 const results=[],maleScenario=wardrobe?.sex==='male',modes=wardrobe?['activation']:['activation','legacy-quota'];
 const scenarioSuffix=wardrobe?'-wardrobe-'+wardrobe.id:'';
@@ -98,7 +36,7 @@ try{
    const pathname=new URL(r.url()).pathname;
    if(wardrobe){
     const legacy=SUPPORTED_PAIR_GOLDEN.some(v=>v.legacy&&pathname.startsWith('/a5-preview/i2/'+v.legacy+'-'));
-    const source=Object.keys(SOURCE_GOLDEN).find(id=>[id+'-opaque.glb',id+'-opaque.glb.casgz'].some(n=>pathname==='/a5-preview/i2/'+n));
+    const source=Object.keys(SOURCE_GOLDEN).find(id=>[SOURCE_GOLDEN[id].path,SOURCE_GOLDEN[id].path+'.casgz'].some(n=>pathname==='/a5-preview/'+n));
     if(legacy||source||pathname==='/a5-preview/wardrobe-items.json')garmentRequests.push({url:r.url(),path:pathname,legacy,source:source??null});
    }
   });
@@ -107,7 +45,7 @@ try{
    const pathname=new URL(r.url()).pathname;
    if(wardrobe&&[wardrobe.seatSource+'-seat.json',wardrobe.seatSource+'-seat.json.casgz'].some(v=>pathname==='/a5-preview/i2/mobile/'+v))seatResponses.push({url:r.url(),status:r.status()});
    if(wardrobe){
-    const source=Object.keys(SOURCE_GOLDEN).find(id=>[id+'-opaque.glb',id+'-opaque.glb.casgz'].some(n=>pathname==='/a5-preview/i2/'+n));
+    const source=Object.keys(SOURCE_GOLDEN).find(id=>[SOURCE_GOLDEN[id].path,SOURCE_GOLDEN[id].path+'.casgz'].some(n=>pathname==='/a5-preview/'+n));
     const legacy=SUPPORTED_PAIR_GOLDEN.some(v=>v.legacy&&pathname.startsWith('/a5-preview/i2/'+v.legacy+'-'));
     const descriptor=pathname==='/a5-preview/wardrobe-items.json';
     if(source||legacy||descriptor){
@@ -184,7 +122,7 @@ try{
   const menu=async()=>{if(!await page.locator('#menu-cas-create-btn').isVisible())await tap('view-toggle');};
   const registry=async()=>{await menu();await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor({timeout:30000});assert.equal(await page.locator('#cas-studio-qa-open').count(),0);};
   const ready=async()=>{await page.locator('#cas-studio-native[open]').waitFor({timeout:120000});await page.waitForFunction(()=>{const n=document.getElementById('studio-creator-next'),s=document.querySelector('#cas-studio-native .studio-status');return n&&s?.textContent==='Модель готова'&&!document.getElementById('studio-first-name')?.disabled},{},{timeout:120000});};
-  const layout=async()=>{const v=await page.evaluate(()=>{const d=document.getElementById('cas-studio-native'),s=document.getElementById('studio-native-stage'),c=document.getElementById('game-canvas'),n=document.getElementById('studio-creator-next'),b=document.getElementById('studio-native-close'),r=e=>e.getBoundingClientRect().toJSON();return {dialog:r(d),stage:r(s),canvas:r(c),next:r(n),close:r(b),w:innerWidth,h:innerHeight}});assert.ok(v.stage.width>80&&v.stage.height>80,JSON.stringify(v));for(const r of [v.dialog,v.next,v.close])assert.ok(r.left>=-1&&r.top>=-1&&r.right<=v.w+1&&r.bottom<=v.h+1,JSON.stringify(v));assert.ok(v.next.height>=44&&v.close.height>=44);return {width:v.w,height:v.h,stage:[v.stage.width,v.stage.height]};};
+  const layout=async()=>{const v=await page.evaluate(()=>{const d=document.getElementById('cas-studio-native'),s=document.getElementById('studio-native-stage'),c=document.getElementById('game-canvas'),n=document.getElementById('studio-creator-next'),b=document.getElementById('studio-native-close'),r=e=>{if(!e)throw Error('Studio closed or required layout node missing');return e.getBoundingClientRect().toJSON()};return {dialog:r(d),stage:r(s),canvas:r(c),next:r(n),close:r(b),w:innerWidth,h:innerHeight}});assert.ok(v.stage.width>80&&v.stage.height>80,JSON.stringify(v));for(const r of [v.dialog,v.next,v.close])assert.ok(r.left>=-1&&r.top>=-1&&r.right<=v.w+1&&r.bottom<=v.h+1,JSON.stringify(v));assert.ok(v.next.height>=44&&v.close.height>=44);return {width:v.w,height:v.h,stage:[v.stage.width,v.stage.height]};};
   const findCreated=async id=>{
    const search=page.locator('#cas-registry-search');
    if(mode==='activation'){await search.fill('Обычная студия');}
@@ -275,7 +213,7 @@ try{
      assert.equal(previous.skinMatches,1);assert.equal(previous.bones,104);
      assert.ok(previous.draws.length>0&&previous.draws.every(r=>Number.isInteger(r.meshId)),'positive previous GPU mesh identities');
      assert.ok(previous.draws.some(r=>r.count===SOURCE_GOLDEN[wardrobe.initial].upperIndices+SOURCE_GOLDEN[wardrobe.initial].lowerIndices),'complete original outfit before fault');
-     const sourcePath='/a5-preview/i2/'+wardrobe.failureSource+'-opaque.glb';
+     const sourcePath='/a5-preview/'+SOURCE_GOLDEN[wardrobe.failureSource].path;
      assert.equal(garmentNetwork.filter(r=>r.source===wardrobe.failureSource&&r.status===200&&!r.injected).length,0,'second input must be cold, not eagerly downloaded');
      const matcher=u=>[sourcePath,sourcePath+'.casgz'].includes(new URL(u).pathname);
      const corrupt=async route=>{injectedRequests.add(route.request());await route.fulfill({status:200,contentType:'application/octet-stream',body:Buffer.from('WARDROBE_SECOND_INPUT_CORRUPT')});};
@@ -422,7 +360,7 @@ try{
     const reloaded=await rendered(),shoeReloaded=await footwearDraws();assert.deepEqual(shoeReloaded,shoeFirst);assert.deepEqual(await mixDraws(),mixFirst);console.log('STUDIO_WARDROBE_WORLD_PASS',engine,JSON.stringify({id,upper:created.appearance.slots.upper,lower:created.appearance.slots.lower,draws:mixFirst}));await shot('admitted-reload');
     if(wardrobe){
      // Observe production scene data only. No runtime QA endpoint, pose write or clock write.
-     const scene=()=>page.evaluate(async({id,expected,garmentCounts,footwearCounts})=>{
+     const scene=(walkPause=null)=>page.evaluate(async({id,expected,garmentCounts,footwearCounts,walkPause})=>{
       const pc=await import('playcanvas'),app=pc.Application.getApplication(),root=app.root.findByName('CAS resident '+id);
       // PlayCanvas 2.24.1 enabled includes the inherited hierarchy state.
       const visible=root?.enabled===true;
@@ -439,12 +377,33 @@ try{
       const layer=anims[0]?.baseLayer,position=root?.getPosition(),camera=app.root.findByName('Camera')?.camera,box=skins[0]?.m.aabb;
       let bounds=null;
       if(camera&&box){const points=[];for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){const p=camera.worldToScreen(new pc.Vec3(box.center.x+x*box.halfExtents.x,box.center.y+y*box.halfExtents.y,box.center.z+z*box.halfExtents.z));points.push(p)}const xs=points.map(p=>p.x),ys=points.map(p=>p.y);bounds={left:Math.min(...xs),right:Math.max(...xs),top:Math.min(...ys),bottom:Math.max(...ys)};}
-      return {actorNode:root?.name??null,rootEnabled:visible,skinMatches:skins.length,animCandidates,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoesMatch,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,footwearIndices:shoeIndices,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
-     },{id,expected,garmentCounts,footwearCounts});
-     const waitScene=async(predicate,label,timeout=30000)=>{
+      const observed={actorNode:root?.name??null,rootEnabled:visible,skinMatches:skins.length,animCandidates,positive:visible&&anims.length===1&&skins.length===1&&garments.every(Boolean)&&shoesMatch,clip:layer?.activeState??null,time:layer?.activeStateCurrentTime??null,playing:layer?.playing??null,speed:anims[0]?.speed??null,position:position?[position.x,position.y,position.z]:null,bones:bones?.length??0,garmentIndices:garments.map(v=>v?.m.mesh.primitive[0]?.count??null),footwearDraws:shoes.length,footwearIndices:shoeIndices,finite:!!bones&&bones.every(b=>Array.from(b.getWorldTransform().data).every(Number.isFinite)),pose:bones?.flatMap(b=>Array.from(b.getLocalRotation().toArray()))??[],bounds,viewport:{width:innerWidth,height:innerHeight}};
+      const previous=walkPause?.previous;
+      if(previous?.positive&&previous.finite&&previous.clip==='Toyxyz_Walk_forwards'&&previous.speed>0&&observed.positive&&observed.finite&&observed.clip==='Toyxyz_Walk_forwards'&&observed.speed>0&&
+       Math.hypot(observed.position[0]-walkPause.start[0],observed.position[2]-walkPause.start[2])>.05&&
+       Math.abs(observed.time-previous.time)>1e-5&&Math.hypot(observed.position[0]-previous.position[0],observed.position[2]-previous.position[2])>1e-5){
+       // Final advancing sample and UI pause share this browser task: no Node IPC/actionability gap.
+       const button=document.getElementById('pause-btn'),rect=button?.getBoundingClientRect(),style=button&&getComputedStyle(button);
+       const hit=rect?document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)?.closest('button'):null;
+       const before={label:button?.getAttribute('aria-label')??null,disabled:button?.disabled??true,rect:rect?.toJSON()??null,hit:hit?.id??null,
+        display:style?.display??null,visibility:style?.visibility??null,opacity:style?.opacity??null};
+       const actionable=button instanceof HTMLButtonElement&&!button.disabled&&!button.closest('[inert]')&&before.label==='Пауза'&&hit===button&&
+        rect.width>=44&&rect.height>=44&&rect.left>=0&&rect.top>=0&&rect.right<=innerWidth&&rect.bottom<=innerHeight&&style.display!=='none'&&style.visibility==='visible'&&Number(style.opacity)>0;
+       observed.uiPause={method:'HTMLElement.click through registered pause UI handler',before,clicked:false,ok:false,previous};
+       if(actionable){
+        const eventReceipt=e=>{observed.uiPause.event={type:e.type,isTrusted:e.isTrusted,target:e.target?.id??null};};
+        button.addEventListener('click',eventReceipt,{once:true,capture:true});
+        try{button.click();observed.uiPause.clicked=true;}finally{button.removeEventListener('click',eventReceipt,{capture:true});}
+        observed.uiPause.after={label:button.getAttribute('aria-label')};
+        observed.uiPause.ok=observed.uiPause.event?.type==='click'&&observed.uiPause.after.label==='Продолжить';
+       }
+      }
+      return observed;
+     },{id,expected,garmentCounts,footwearCounts,walkPause});
+     const waitScene=async(predicate,label,timeout=30000,sampleScene=scene)=>{
       const started=Date.now(),end=started+timeout,history=[];let r,lastSignature=null,lastSample=-Infinity,droppedSamples=0;
       do{
-       r=await scene();const now=Date.now(),{pose,...sample}=r;
+       r=await sampleScene();const now=Date.now(),{pose,...sample}=r;
        const signature=JSON.stringify([r.positive,r.clip,r.playing,r.speed,r.garmentIndices,r.footwearIndices,r.animCandidates.map(a=>[a.componentEnabled,a.entityEnabled,a.parentEnabled,a.clip,a.playing,a.speed])]);
        if(signature!==lastSignature||now-lastSample>=250){history.push({elapsedMs:now-started,...sample});if(history.length>256){history.splice(1,1);droppedSamples++;}lastSignature=signature;lastSample=now;}
        if(r.positive&&r.finite&&predicate(r))return r;
@@ -457,7 +416,8 @@ try{
       writeFileSync(path,JSON.stringify(receipt,null,2));
       assert.fail(label+': '+JSON.stringify({receipt:path,last:r,saved,savedReadError}));
      };
-     const pause=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');await tap('pause-btn');const saved=await read();assert.equal(saved.paused,true);const actor=getActor(saved,id);assert.ok(actor,'decoded bound actor');return {minutes:saved.minutes,action:actor.action?JSON.parse(JSON.stringify(actor.action)):null,position:{...actor.position},appearance:saved.people[id].visual.appearance};};
+     const pausedSeatSnapshot=async()=>{const saved=await read();assert.equal(saved.paused,true);const actor=getActor(saved,id);assert.ok(actor,'decoded bound actor');return {minutes:saved.minutes,action:actor.action?JSON.parse(JSON.stringify(actor.action)):null,position:{...actor.position},appearance:saved.people[id].visual.appearance};};
+     const pause=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');await tap('pause-btn');return pausedSeatSnapshot();};
      const resume=async()=>{assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');await tap('pause-btn');assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Пауза');};
      // DOM touch PointerEvents enter the production handlers; WebKit mobile has no mouse wheel.
      const touchCamera=(kind,delta)=>page.evaluate(async({kind,delta})=>{
@@ -512,24 +472,22 @@ try{
      // Restore the ordinary room view to choose a real installed sofa label.
      await menu();await tap('menu-reset-camera-btn');if(await page.locator('#item-labels-btn').getAttribute('aria-pressed')!=='true')await tap('item-labels-btn');await tap('view-close');await page.waitForTimeout(250);
      const sofa=page.locator('.hotspot[data-action-id="sofa"]:visible').first();await sofa.waitFor({state:'visible',timeout:10000});
-     const targetId=await sofa.getAttribute('data-instance-id');assert.equal(targetId,wardrobeApproach.targetId);
-      const beforeApproach=await read();assert.equal(id,wardrobeApproach.id);
-      const nativeApproach=sofaRouteWitness(beforeApproach,id,getActor(beforeApproach,id)?.position,targetId);
-      assert.ok(nativeApproach&&nativeApproach.direct>=MIN_SOFA_APPROACH&&nativeApproach.distance<=18,'actual admitted native route must leave observation time: '+JSON.stringify(nativeApproach));
+     const targetId=await sofa.getAttribute('data-instance-id');assert.ok(targetId);
      await sofa.tap();await page.locator('#action-sheet').waitFor({state:'visible'});await tap('action-button');
      const start=await scene();let previousWalk=null,walkFirst=null;
      await resume();
      const moving=await waitScene(r=>{
       if(r.clip!=='Toyxyz_Walk_forwards'||!(r.speed>0)||Math.hypot(r.position[0]-start.position[0],r.position[2]-start.position[2])<=.05)return false;
       const ok=previousWalk&&Math.abs(r.time-previousWalk.time)>1e-5&&Math.hypot(r.position[0]-previousWalk.position[0],r.position[2]-previousWalk.position[2])>1e-5;
+      if(ok)assert.equal(r.uiPause?.ok,true,'live advancing witness must synchronously activate the visible pause control: '+JSON.stringify(r.uiPause));
       if(!walkFirst)walkFirst=r;previousWalk=r;return !!ok;
-     },'real sofa approach with advancing walk and position');
-     const walkingSave=await pause();
-      writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-approach-observation.json',JSON.stringify({nativeApproach,start:compact(start),first:compact(walkFirst),moving:compact(moving),saved:walkingSave},null,2));
-      assert.equal(walkingSave.action?.id,'sofa');assert.equal(walkingSave.action?.phase,'walking');assert.equal(walkingSave.action?.targetInstanceId,targetId);
+     },'real sofa approach with advancing walk and position',30000,()=>scene({start:start.position,previous:previousWalk?{positive:previousWalk.positive,finite:previousWalk.finite,clip:previousWalk.clip,speed:previousWalk.speed,time:previousWalk.time,position:previousWalk.position}:null}));
+     assert.equal(await page.locator('#pause-btn').getAttribute('aria-label'),'Продолжить');
+     // A rendered walk may lag logical arrival. Keep the actual saved phase strict and fail closed.
+     const walkingSave=await pausedSeatSnapshot();assert.equal(walkingSave.action?.id,'sofa');assert.equal(walkingSave.action?.phase,'walking');assert.equal(walkingSave.action?.targetInstanceId,targetId);
      assert.deepEqual(walkingSave.appearance,created.appearance);
      const walkFrame=await frame('walk');assert.equal(walkFrame.clip,'Toyxyz_Walk_forwards');
-     worldEvidence.push({state:'walk',source:'UI sofa approach',targetId,nativeApproach,saved:walkingSave,first:compact(walkFirst),moving:compact(moving),scene:compact(walkFrame)});
+     worldEvidence.push({state:'walk',source:'UI sofa approach',targetId,saved:walkingSave,first:compact(walkFirst),moving:compact(moving),scene:compact(walkFrame)});
      await resume();await waitScene(r=>r.clip==='Toyxyz_Sit_to_Stand_Transition_M'&&r.playing===false&&Math.abs(r.time)<1e-6,'real seated hold');
      const seatedSave=await pause();assert.equal(seatedSave.action?.id,'sofa');assert.equal(seatedSave.action?.phase,'using');assert.equal(seatedSave.action?.targetInstanceId,targetId);
      assert.ok(seatedSave.action.elapsed>=3&&seatedSave.action.elapsed<=ACTIONS.sofa.duration-3,JSON.stringify(seatedSave.action));assert.deepEqual(seatedSave.appearance,created.appearance);

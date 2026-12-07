@@ -2168,7 +2168,7 @@ jobs:
           if test -f tests/cas-studio-host-browser.mjs; then
             if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
               required=true
-            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/stage-cas-wardrobe-batch-assets.py tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py assets/cas-wardrobe-template-v1 scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
               required=true
             elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true
@@ -2198,7 +2198,7 @@ jobs:
               src/ui-onboarding.js src/hud-panel.js src/meshy-visual-policy.js \
               src/world-material-render.js src/world-color-render.js src/world-contact-render.js src/day-night-render.js \
               index.html styles.css sw.js package.json package-lock.json \
-              'scripts/stage-cas-*.py' scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/patch-playcanvas-skin.mjs \
+              'scripts/stage-cas-*.py' assets/cas-wardrobe-template-v1 tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/patch-playcanvas-skin.mjs \
               src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs \
               scripts/stage-hunter-art.py scripts/cas-pages-layout.py \
               scripts/cas-studio-pages-candidate.py scripts/ci-cd-r1-c-rehearsal.py \

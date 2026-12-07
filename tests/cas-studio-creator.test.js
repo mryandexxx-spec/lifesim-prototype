@@ -5,6 +5,8 @@ import {createHash} from 'node:crypto';
 import {initialRecipe,editStudioRecipe,studioAppearanceFields,studioCreationPayload,studioRecipeKey,studioThumbnail} from '../src/cas-studio-creator-model.mjs';
 import {qualifiedRuntimeAppearance} from '../src/cas-runtime-catalog.mjs';
 import {restoreRecipe,migrateLegacy,faceAxes,appearanceFaceWeights,FACE_DEFAULT} from '../src/appearance-recipe.mjs';
+import {SOURCE_GOLDEN,SUPPORTED_PAIR_GOLDEN} from './cas-studio-wardrobe-cases.mjs';
+const legacyGarments=new Set(['male_casualsuit02','male_elegantsuit01','female_casualsuit02','female_sportsuit01']);
 const draft={firstName:'Вера',lastName:'Тест',traits:['temperament.calm','habits.neat'],preferences:{likes:[],dislikes:[]},aspirationId:'career'};
 const receipt=r=>({ready:true,pending:null,error:null,appearance:r,lastRender:{recipeKey:studioRecipeKey(r)},rows:[{status:'ready',visible:true,fallback:false,bones:104,recipe:r}]});
 test('existing complete appearance controls and sex-specific catalogue are retained',()=>{
@@ -46,7 +48,8 @@ test('legacy catalog parity and body axis endpoints across outfit/hair/hat permu
  for(const sex of ['female','male']){
   const male=sex==='male',r=initialRecipe(sex);
   const garments=male?['none','male_casualsuit02']:['none','female_casualsuit02','female_sportsuit01'];
-  const expected={upper:male?[...garments,'male_elegantsuit01']:['none','female_sportsuit01'],lower:male?[...garments,'male_elegantsuit01']:garments,footwear:male?['none','sneakers']:['none','mary_jane','ballet'],outfit:male?['male_casualsuit02','male_worksuit01']:['female_sportsuit01','female_casualsuit02'],
+  const extra=slot=>Object.entries(SOURCE_GOLDEN).filter(([id,golden])=>!legacyGarments.has(id)&&golden.sex===sex&&Object.hasOwn(golden,slot+'Indices')&&SUPPORTED_PAIR_GOLDEN.some(pair=>pair[slot]===id&&pair[slot==='upper'?'lower':'upper']===r.base.outfitId)).map(([id])=>id);
+  const expected={upper:[...(male?[...garments,'male_elegantsuit01']:['none','female_sportsuit01']),...extra('upper')],lower:[...(male?[...garments,'male_elegantsuit01']:garments),...extra('lower')],footwear:male?['none','sneakers']:['none','mary_jane','ballet'],outfit:male?['male_casualsuit02','male_worksuit01']:['female_sportsuit01','female_casualsuit02'],
    'hair-model':male?['short02','afro01']:['ponytail01','short02'],hair:colors,brows:colors,
    skin:['original','fair','light','medium','tan','deep'],iris:['brown','hazel','green','blue','grey'],
    headwear:['none','original','blue','red'],...(male?{beard:['none','viking','faun'],moustache:['none','viking'],stubble:['none',...colors.slice(1)]}:{})};
@@ -78,6 +81,23 @@ test('legacy catalog parity and body axis endpoints across outfit/hair/hat permu
  assert.equal(rejected,162);
 });
 
+for(const [id,golden] of Object.entries(SOURCE_GOLDEN))if(Object.hasOwn(golden,'upperIndices')&&!Object.hasOwn(golden,'lowerIndices'))test('restored standalone top never becomes an implied lower partner: '+id,()=>{
+ const r=initialRecipe(golden.sex);r.base.outfitId=id;
+ const stored=JSON.stringify(r);
+ assert.equal(qualifiedRuntimeAppearance(r),false,'a restored top-only base remains ineligible');
+ const fields=studioAppearanceFields(r).find(group=>group.id==='clothing').fields;
+ assert.ok(fields.find(field=>field.id==='upper').options.some(([value])=>value===id),'there is no invented lower partner to suppress the authored upper');
+ assert.equal(fields.find(field=>field.id==='lower').options.some(([value])=>value===id),false);
+ const expectedLower=SUPPORTED_PAIR_GOLDEN.filter(pair=>pair.upper===id).map(pair=>pair.lower).sort();
+ assert.deepEqual(fields.find(field=>field.id==='lower').options.map(([value])=>value).filter(value=>value!=='none').sort(),expectedLower);
+ assert.equal(fields.find(field=>field.id==='outfit').options.some(([value])=>value===id),false);
+ const repaired=editStudioRecipe(r,'upper',id);
+ assert.ok(qualifiedRuntimeAppearance(repaired),'an explicit edit completes a real compatible pair');
+ assert.equal(repaired.slots.upper.model,id);assert.notEqual(repaired.slots.lower.model,id);
+ assert.equal(repaired.base.outfitId,repaired.slots.lower.model);
+ assert.equal(JSON.stringify(r),stored,'reading fields and explicit repair never mutate restored data');
+});
+
 // Keep the shipped module cache identity and direct-manipulation direction linked to the UI.
 test('studio drag follows direct manipulation and ships a fresh module URL',()=>{
  const ui=readFileSync(new URL('../src/cas-studio-creator-ui.mjs',import.meta.url),'utf8');
@@ -92,7 +112,11 @@ test('legacy and native body axis names follow the original lattice order and ve
  const entry=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.ok(legacy.includes("const axisLabels=['Полнота','Мускулатура','Пропорции'];"));
  assert.ok(entry.includes('./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1'));
- assert.ok(entry.includes('"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9":"./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9-axislabels1"'));
+ const importmap=entry.match(/<script type="importmap">\s*([\s\S]*?)<\/script>/);assert.ok(importmap,'actual importmap');
+ const imports=JSON.parse(importmap[1]).imports;
+ const legacyAlias='./src/cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9';
+ assert.equal(imports[legacyAlias],legacyAlias+'-axislabels1');
+ assert.equal(imports['./src/cas-create-ui.js'],imports[legacyAlias],'both entry paths use the same corrected axis labels');
  assert.ok(entry.includes('./src/cas-studio-creator-model.mjs?v=studio-morph1-axislabels1'));
 });
 
