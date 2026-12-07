@@ -100,7 +100,193 @@ PROBE="""async ({who,fixture})=>{
     ...h.flatMap((v,i)=>[{name:'shoulder-'+i,a:sh[i],b:sh[i],radius:.09},{name:'thigh-'+i,a:v.thigh,b:v.shin,radius:.09},{name:'shin-'+i,a:v.shin,b:v.foot,radius:.07},{name:'foot-'+i,a:v.foot,b:v.foot,radius:.075}])];
   bodyCheck=storageBodyProxyClearance(profile?.bodyClearance,segments);
  }
- let palmCheck=null,fingerCheck=null;
+ // Diagnostic only. Follow the actual visible rig's skin weights and the
+ // actual loaded metal triangles, not the digit plan's centreline proxy.
+ // The pinned PlayCanvas 2.24.1 matrices transform model-space vertices
+ // into the same completed render frame; active positional morph deltas
+ // are included. Never ask the engine to update pose or skin here.
+ function readHandSurface(side,frame,h){
+  const eps=1e-6,areaEps=1e-14,padNear=.004;
+  const sub=(a,b)=>a.map((v,i)=>v-b[i]),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const finite=a=>a.length===3&&a.every(Number.isFinite);
+  const distance=(a,b)=>Math.hypot(...sub(a,b));
+  const require=(ok,reason)=>{if(!ok)throw Error(reason);};
+  const bounds=pts=>({min:[0,1,2].map(k=>Math.min(...pts.map(p=>p[k]))),max:[0,1,2].map(k=>Math.max(...pts.map(p=>p[k])))});
+  const gap=(p,b)=>Math.hypot(...p.map((v,k)=>Math.max(b.min[k]-v,0,v-b.max[k])));
+  const area=poly=>{
+   let a=0;
+   for(let i=1;i<poly.length-1;i++)a+=Math.hypot(...cross(sub(poly[i],poly[0]),sub(poly[i+1],poly[0])))/2;
+   return a;
+  };
+  function interiorArea(tri,b){
+   let poly=tri;
+   for(let k=0;k<3;k++)for(const sign of [-1,1]){
+    const bound=sign===1?b.max[k]-eps:b.min[k]+eps;
+    const next=[];
+    for(let i=0;i<poly.length;i++){
+     const a=poly[i],z=poly[(i+1)%poly.length],da=sign*(a[k]-bound),dz=sign*(z[k]-bound);
+     if(da<=0)next.push(a);
+     if((da<=0)!==(dz<=0)){const t=da/(da-dz);next.push(a.map((v,j)=>v+(z[j]-v)*t));}
+    }
+    poly=next;if(!poly.length)return 0;
+   }
+   return area(poly);
+  }
+  // Controls include an entirely embedded triangle, mere contact and a
+  // crossing triangle with all three source vertices outside the volume.
+  const unit={min:[-1,-1,-1],max:[1,1,1]},flat=z=>[[0,0,z],[.5,0,z],[0,.5,z]];
+  require(Math.abs(interiorArea(flat(0),unit)-.125)<1e-12&&interiorArea(flat(1),unit)===0&&
+   interiorArea(flat(2),unit)===0&&interiorArea([[-2,0,0],[2,0,0],[0,2,0]],unit)>0,'skin clipping controls');
+  // Work with the actual base/count/indexed primitive used for rendering.
+  function geometry(mesh){
+   const positions=[],indices=[];mesh.getPositions(positions);
+   require(positions.length>0&&positions.length%3===0,'missing loaded POSITION');
+   const count=positions.length/3,primitive=mesh.primitive?.[0];
+   require(primitive?.type===pc.PRIMITIVE_TRIANGLES&&Number.isInteger(primitive.base)&&Number.isInteger(primitive.count)&&primitive.count%3===0,'unsupported rendered topology');
+   if(primitive.indexed)mesh.getIndices(indices);
+   const ids=primitive.indexed?indices.slice(primitive.base,primitive.base+primitive.count):Array.from({length:primitive.count},(_,i)=>primitive.base+i);
+   require(ids.length===primitive.count&&ids.every(i=>Number.isInteger(i)&&i>=0&&i<count),'invalid actual triangle indices');
+   return {positions,count,ids};
+  }
+  // The pinned Q-D2 upper metal primitive is six closed, separately
+  // authored cuboids. Recover their actual loaded faces in fixture space;
+  // verify all eight corners, six faces and two triangles per face. Do not
+  // substitute the smaller clear-span proxy for the physical bar length.
+  const upper=glb?.findByName('drawer-2');
+  require(!!upper,'missing actual moving part');
+  const metal=upper.findComponents('render').filter(r=>r.enabled&&effective(r.entity)).flatMap(r=>r.meshInstances||[]).filter(mi=>mi.visible!==false).map(mi=>({mi,g:geometry(mi.mesh)})).filter(({g})=>g.ids.length===216);
+  require(metal.length===1,'actual six-box metal primitive ambiguous');
+  const {mi:metalMi,g:metalG}=metal[0],metalWorld=metalMi.node.getWorldTransform(),boxes=[];
+  const point=i=>local(metalWorld.transformPoint(new pc.Vec3(...metalG.positions.slice(i*3,i*3+3))));
+  for(let offset=0;offset<metalG.ids.length;offset+=36){
+   const pts=metalG.ids.slice(offset,offset+36).map(point),b=bounds(pts),corners=new Set(),counts=[0,0,0,0,0,0];
+   require(pts.every(finite)&&b.max.every((v,k)=>v-b.min[k]>.005),'invalid actual metal box');
+   for(const p of pts){
+    const bits=p.map((v,k)=>Math.abs(v-b.min[k])<1e-5?0:Math.abs(v-b.max[k])<1e-5?1:-1);
+    require(!bits.includes(-1),'metal primitive is not a cuboid');corners.add(bits.join(''));
+   }
+   for(let i=0;i<pts.length;i+=3){
+    const tri=pts.slice(i,i+3),planes=[];
+    for(let k=0;k<3;k++)for(const bit of [0,1])if(tri.every(p=>Math.abs(p[k]-(bit?b.max[k]:b.min[k]))<1e-5))planes.push(k*2+bit);
+    require(planes.length===1&&area(tri)>1e-8,'invalid actual metal face');counts[planes[0]]++;
+   }
+   require(corners.size===8&&counts.every(n=>n===2),'incomplete actual metal cuboid');
+   b.centre=b.min.map((v,k)=>(v+b.max[k])/2);b.size=sub(b.max,b.min);
+   b.kind=Math.abs(b.size[0]-.18)<1e-5&&Math.abs(b.size[1]-.02)<1e-5&&Math.abs(b.size[2]-.02)<1e-5?'bar':
+    Math.abs(b.size[0]-.022)<1e-5&&Math.abs(b.size[1]-.024)<1e-5&&Math.abs(b.size[2]-.074)<1e-5?'support':'unknown';
+   require(b.kind!=='unknown','unexpected loaded metal dimensions');boxes.push(b);
+  }
+  require(boxes.length===6&&boxes.filter(b=>b.kind==='bar').length===2,'incomplete loaded hardware');
+  const bars=boxes.filter(b=>b.kind==='bar'&&distance(b.centre,frame.point)<1e-5);
+  require(bars.length===1,'actual bar does not match chosen moving handle');
+  const bar=bars[0],digits=['Thumb','Index','Middle','Ring','Pinky'],word=side==='R'?'Right':'Left';
+  const wristName=legacy?'mixamorig:'+word+'Hand':'wrist.'+side;
+  const groups=['Palm',...digits,'Forearm','UpperArm'],stats=Object.fromEntries(groups.map(name=>[name,{vertices:0,nearVertices:0,minBarGap:null}]));
+  function groupOf(name){
+   if(name===wristName)return 'Palm';
+   if(legacy){
+    for(const d of digits)if(name.startsWith('mixamorig:'+word+'Hand'+d))return d;
+    if(name==='mixamorig:'+word+'ForeArm')return 'Forearm';
+    if(name==='mixamorig:'+word+'Arm')return 'UpperArm';
+   }else{
+    for(let i=0;i<digits.length;i++)if(name.startsWith('finger'+(i+1)+'-')&&name.endsWith('.'+side))return digits[i];
+    if(/^lowerarm\\d+\\.[RL]$/.test(name)&&name.endsWith('.'+side))return 'Forearm';
+    if(/^upperarm\\d+\\.[RL]$/.test(name)&&name.endsWith('.'+side))return 'UpperArm';
+   }
+   return null;
+  }
+  const visibleMeshes=app.root.findComponents('render').filter(r=>r.enabled&&effective(r.entity)).flatMap(r=>r.meshInstances||[]).filter(mi=>mi.visible!==false&&mi.skinInstance);
+  const matching=visibleMeshes.filter(mi=>mi.skinInstance.bones?.some(b=>b.name===wristName&&b.getPosition().distance(new pc.Vec3(...h.wrist))<1e-5));
+  const wristNodes=new Set(matching.flatMap(mi=>mi.skinInstance.bones.filter(b=>b.name===wristName&&b.getPosition().distance(new pc.Vec3(...h.wrist))<1e-5)));
+  require(matching.length>0&&wristNodes.size===1,'actual selected skin owner unresolved');
+  const wrist=[...wristNodes][0],cache=window.__B26SkinTopologyCache||(window.__B26SkinTopologyCache=new WeakMap());
+  let meshCount=0,vertexCount=0,faceCount=0,overlappingFaces=0,insideVertexOccurrences=0,areaInside=0,maxDepth=0,paletteError=0,maxMorphDelta=0;
+  const sources=[],examples=[];
+  for(const mi of matching){
+   const skin=mi.skinInstance,binds=skin.skin?.inverseBindPose,bones=skin.bones,names=bones.map(b=>b.name);
+   require(bones.includes(wrist)&&binds?.length===bones.length&&skin.matrices?.length===bones.length,'missing actual skin bind/palette');
+   const key=side+':'+names.join('|');let source=cache.get(mi);
+   if(!source||source.mesh!==mi.mesh||source.key!==key){
+    const g=geometry(mi.mesh),joints=[],weights=[];
+    mi.mesh.getVertexStream(pc.SEMANTIC_BLENDINDICES,joints);mi.mesh.getVertexStream(pc.SEMANTIC_BLENDWEIGHT,weights);
+    require(joints.length===g.count*4&&weights.length===g.count*4,'missing four-weight skin data');
+    const labels=names.map(groupOf),members=new Map(),vertices=new Map();
+    for(let i=0;i<g.count;i++){
+     const member={};let sum=0;
+     for(let k=0;k<4;k++){
+      const j=joints[i*4+k],w=weights[i*4+k];
+      require(Number.isFinite(w)&&w>=0&&Number.isInteger(j)&&j>=0&&j<bones.length,'invalid actual skin weight');
+      sum+=w;const label=labels[j];if(label&&w>0)member[label]=(member[label]||0)+w;
+     }
+     if(Object.values(member).some(w=>w>1e-6)){require(Math.abs(sum-1)<1e-4,'unnormalized selected skin weight');members.set(i,member);}
+    }
+    const faces=[];
+    for(let i=0;i<g.ids.length;i+=3){const ids=g.ids.slice(i,i+3);if(ids.some(id=>members.has(id)))faces.push(ids);}
+    for(const id of new Set(faces.flat())){
+     const influences=[];
+     let sum=0;
+     for(let k=0;k<4;k++){const w=weights[id*4+k],j=joints[id*4+k];sum+=w;if(w>0)influences.push([j,w]);}
+     require(Math.abs(sum-1)<1e-4&&influences.length>0,'unnormalized adjacent face weight');
+     vertices.set(id,{point:g.positions.slice(id*3,id*3+3),influences,member:members.get(id)||{}});
+    }
+    source={mesh:mi.mesh,key,count:g.count,faces,vertices};cache.set(mi,source);
+   }
+   if(!source.faces.length)continue;
+   meshCount++;
+   const matrices=bones.map((b,j)=>new pc.Mat4().mul2(b.getWorldTransform(),binds[j])),modelWorld=mi.node.getWorldTransform(),morph=mi.morphInstance;
+   const targets=morph?.morph?.targets||[],active=[];
+   for(let i=0;i<targets.length;i++){
+    const weight=morph.getWeight(i);
+    require(Number.isFinite(weight),'nonfinite active morph weight');
+    if(Math.abs(weight)>1e-5&&targets[i].morphPositions){
+     const deltas=targets[i].deltaPositions;
+     require(deltas?.length===source.count*3,'active morph source unavailable');active.push({weight,deltas});
+    }
+   }
+   const actual=new Map();
+   for(const [id,v] of source.vertices){
+    const p=new pc.Vec3(...v.point),delta=new pc.Vec3();
+    for(const target of active)delta.add(new pc.Vec3(target.deltas[id*3],target.deltas[id*3+1],target.deltas[id*3+2]).mulScalar(target.weight));
+    maxMorphDelta=Math.max(maxMorphDelta,delta.length());p.add(delta);
+    const world=new pc.Vec3(),palette=new pc.Vec3();
+    for(const [j,w] of v.influences){
+     world.add(matrices[j].transformPoint(p).mulScalar(w));
+     palette.add(skin.matrices[j].transformPoint(p).mulScalar(w));
+    }
+    const worldPalette=modelWorld.transformPoint(palette);
+    paletteError=Math.max(paletteError,world.distance(worldPalette));
+    const q=local(worldPalette);require(finite(q),'nonfinite actual skin vertex');actual.set(id,q);
+    for(const [name,weight] of Object.entries(v.member))if(weight>=.5){
+     const s=stats[name],d=gap(q,bar);s.vertices++;if(d<=padNear)s.nearVertices++;
+     s.minBarGap=s.minBarGap===null?d:Math.min(s.minBarGap,d);
+    }
+    for(const b of boxes){
+     const depth=Math.min(...q.flatMap((v,k)=>[v-b.min[k],b.max[k]-v]));
+     if(depth>eps){insideVertexOccurrences++;maxDepth=Math.max(maxDepth,depth);}
+    }
+   }
+   vertexCount+=actual.size;faceCount+=source.faces.length;
+   for(let i=0;i<source.faces.length;i++){
+    const tri=source.faces[i].map(id=>actual.get(id));
+    for(let j=0;j<boxes.length;j++){
+     const b=boxes[j];
+     if([0,1,2].some(k=>tri.every(p=>p[k]<b.min[k]+eps)||tri.every(p=>p[k]>b.max[k]-eps)))continue;
+     const a=interiorArea(tri,b);
+     if(a>areaEps){overlappingFaces++;areaInside+=a;if(examples.length<12)examples.push({mesh:mi.node.name,face:i,box:j,kind:b.kind,area:a,triangle:tri});}
+    }
+   }
+   sources.push({node:mi.node.name,vertices:actual.size,faces:source.faces.length,activePositionMorphs:active.length});
+  }
+  const complete=meshCount>0&&vertexCount>0&&faceCount>0&&['Palm',...digits].every(d=>stats[d].vertices>0);
+  // A true grasp needs a sampled skin surface near the bar, not just
+  // a legal bone path: two long digits and an opposing thumb or palm.
+  const nearDigits=digits.slice(1).filter(d=>stats[d].nearVertices>0);
+  const nearOpposition=stats.Thumb.nearVertices>0||stats.Palm.nearVertices>0;
+  return {ready:complete&&paletteError<=.0001&&overlappingFaces===0&&insideVertexOccurrences===0&&nearDigits.length>=2&&nearOpposition,
+   complete,side,boxes,stats,sources,meshCount,vertexCount,faceCount,overlappingFaces,insideVertexOccurrences,areaInside,maxDepth,paletteError,maxMorphDelta,nearDigits,nearOpposition,examples,
+   scope:'selected hand and arm weighted triangle surface versus both actual bars and four supports; nominal active morph data and completed skin palette, not full cabinet/body collision or GPU pixel readback',boundaryEpsilon:eps,nearThreshold:padNear};
+ }
+ let palmCheck=null,fingerCheck=null,skinCheck=null;
  if(rig&&reach?.side&&reach?.handle){
   const h=rig.hands[reach.side],frame=contactLocal?.handles.find(h=>h.id===reach.handle);
   if(h&&frame){
@@ -119,9 +305,13 @@ PROBE="""async ({who,fixture})=>{
     return {name:names[i],count:chain.length,coords,evidence:e};
    });
    fingerCheck={digits,ready:digits.length===5&&digits.every(d=>d.count===(legacy?4:3)&&d.evidence?.ready)};
+   if(state?.reachWeight>=.9999&&['opening','inspect','closing'].includes(state.phase)){
+    try{skinCheck=readHandSurface(reach.side,frame,h);}
+    catch(e){skinCheck={ready:false,reason:String(e?.stack||e),side:reach.side};}
+   }
   }
  }
- return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,reach,rig,rigLocal,bodyCheck,palmCheck,fingerCheck,
+ return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,reach,rig,rigLocal,bodyCheck,palmCheck,fingerCheck,skinCheck,
   weight:state?.amount??0,item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
   version:root.version,rigStatus:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
 }"""
@@ -241,7 +431,7 @@ async def run(*,fresh,rows,out,cases):
    # Collect all four rigs before applying the new palm gate. A failed
    # trial remains a failure, with actual evidence retained for diagnosis.
    reach_samples=[s for s in using+tail if s['storagePhase']['phase'] in ('opening','inspect','closing') and s['storagePhase']['reachWeight']>=.9999]+[held,still,cold,cold_still]+[x['state'] for x in held_review+cold_review]
-   reach_failures=[];finger_failures=[]
+   reach_failures=[];finger_failures=[];skin_failures=[]
    held_rig=held.get('rigLocal') or {};held_reach=held.get('reach') or {}
    def plan_key(r):return tuple(r.get(k) for k in ['handle','side','plannedLean','plannedDown','plannedForward'])
    def all_points(r):
@@ -255,7 +445,8 @@ async def run(*,fresh,rows,out,cases):
    for s in reach_samples:
     r=s.get('reach') or {};p=s.get('palmCheck') or {};rig=s.get('rigLocal') or {};body=s.get('bodyCheck') or {}
     lengths=leg_lengths(rig);reference_lengths=leg_lengths(held_rig);feet=foot_points(rig);reference_feet=foot_points(held_rig)
-    observed=s.get('fingerCheck') or {};reported=r.get('fingerContact') or {}
+    observed=s.get('fingerCheck') or {};reported=r.get('fingerContact') or {};skin=s.get('skinCheck') or {}
+    if not skin.get('ready'):skin_failures.append({'phase':s['storagePhase']['phase'],'amount':s['weight'],'skin':skin})
     if not observed.get('ready') or not reported.get('ready'):
      finger_failures.append({'phase':s['storagePhase']['phase'],'amount':s['weight'],'actual':observed,'fit':reported})
     else:
@@ -279,9 +470,11 @@ async def run(*,fresh,rows,out,cases):
    (folder/(who+'-reach-failures.json')).write_text(json.dumps(reach_failures,indent=2))
    (folder/(who+'-finger-failures.json')).write_text(json.dumps(finger_failures,indent=2))
    print('B26_FINGER_RESULT',who,len(reach_samples),'failed',len(finger_failures),flush=True)
+   (folder/(who+'-skin-failures.json')).write_text(json.dumps(skin_failures,indent=2))
+   print('B26_SKIN_RESULT',who,len(reach_samples),'failed',len(skin_failures),flush=True)
    receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled','heldReview':held_review,'coldReview':cold_review}
    (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
-   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures)}
+   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures),'skinFailures':len(skin_failures)}
   try:
    await ready()
    return await asyncio.wait_for(bounded(),timeout=100)
@@ -289,9 +482,11 @@ async def run(*,fresh,rows,out,cases):
  for case in cases:reports.append(await one(case))
  palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
  finger_pass=all(r['fingerFailures']==0 for r in reports)
- (folder/'summary.json').write_text(json.dumps({'status':'DIGIT_PREVIEW_PASS' if palm_pass and finger_pass else 'DIGIT_PREVIEW_FAIL','palmPass':palm_pass,'fingerPass':finger_pass,'cases':reports,'scope':'actual upper drawer, recalibrated palm, real digit-chain centreline and terminal bind guides; skin/pad clearance, natural transitions, Q-D2 ART, ownership and second geometry remain open'},indent=2))
+ skin_pass=all(r['skinFailures']==0 for r in reports)
+ (folder/'summary.json').write_text(json.dumps({'status':'SKIN_PREVIEW_PASS' if palm_pass and finger_pass and skin_pass else 'SKIN_PREVIEW_FAIL','palmPass':palm_pass,'fingerPass':finger_pass,'skinPass':skin_pass,'cases':reports,'scope':'actual upper drawer, existing palm and digit-chain gates, selected weighted hand/arm skin against actual bars and supports; other cabinet/body skin, natural transitions, Q-D2 ART, ownership and second geometry remain open'},indent=2))
  print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),'PALM',palm_pass,flush=True)
  assert palm_pass,('actual common palm reach not yet qualified',reports)
  assert finger_pass,('actual common storage digit contact not yet qualified',reports)
+ assert skin_pass,('actual common storage skin contact not yet qualified',reports)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()
