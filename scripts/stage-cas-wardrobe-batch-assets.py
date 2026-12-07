@@ -34,6 +34,14 @@ TEMPLATE_V2_IDS = frozenset((
     'male_tee_stripe01',
 ))
 
+# W08 adds exactly four reviewed female uppers, preserving all v2 IDs.
+TEMPLATE_V3_IDS = TEMPLATE_V2_IDS | frozenset((
+    'female_sport_graphite01',
+    'female_sport_teal01',
+    'female_top_plum01',
+    'female_top_stripe01',
+))
+
 
 def need(condition, reason):
     if not condition:
@@ -131,13 +139,18 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
     need(type(package) is str and re.fullmatch(r'cas-wardrobe-[a-z0-9]+(?:-[a-z0-9]+)*', package), 'package name')
     accepted = lock['accepted']
     need(type(accepted) is list, 'accepted batch size')
-    if package == 'cas-wardrobe-template-v2':
+    if package == 'cas-wardrobe-template-v3':
+        need(len(accepted) == 12, 'accepted v3 batch size')
+    elif package == 'cas-wardrobe-template-v2':
         need(len(accepted) == 8, 'accepted v2 batch size')
     else:
         need(2 <= len(accepted) <= 4, 'accepted batch size')
     need(all(type(item) is str and re.fullmatch(r'(?:male|female)_[a-z][a-z0-9_]{0,47}', item) for item in accepted), 'runtime aliases')
     need(len(accepted) == len(set(accepted)), 'duplicate runtime alias')
-    if package == 'cas-wardrobe-template-v2':
+    if package == 'cas-wardrobe-template-v3':
+        need(set(accepted) == TEMPLATE_V3_IDS, 'exact v3 runtime aliases')
+        need(coverage_policy == 'template-inherited-upper-v1', 'v3 coverage policy')
+    elif package == 'cas-wardrobe-template-v2':
         need(set(accepted) == TEMPLATE_V2_IDS, 'exact v2 runtime aliases')
         need(coverage_policy == 'template-inherited-upper-v1', 'v2 coverage policy')
     accepted = sorted(accepted)

@@ -297,6 +297,68 @@ class WardrobeTransportContract(unittest.TestCase):
             self.assertEqual(manifest['files'][name], digest_row((v2 / name).read_bytes()))
         self.assertEqual(manifest['files']['licenses/CC0-1.0.md'], previous['files']['licenses/CC0-1.0.md'])
 
+    def test_v3_only_allows_the_exact_twelve_reviewed_ids(self):
+        # Independent literal inventory; no broad acceptance of future IDs.
+        expected = (
+            'female_sport_graphite01', 'female_sport_teal01',
+            'female_top_plum01', 'female_top_stripe01',
+            'male_crewneck01', 'male_knit_grid01', 'male_knit_relaxed01',
+            'male_knit_sage01', 'male_sweater01', 'male_tee_navy01',
+            'male_tee_relaxed01', 'male_tee_stripe01',
+        )
+        for accepted, reason in (
+            (list(expected[:-1]), 'accepted v3 batch size'),
+            (list(expected) + ['female_unreviewed'], 'accepted v3 batch size'),
+            (list(expected[:-1]) + ['female_unreviewed'], 'exact v3 runtime aliases'),
+            (list(expected[:-1]) + [expected[0]], 'duplicate runtime alias'),
+        ):
+            with self.subTest(accepted=accepted):
+                fixture = self.fixture()
+                fixture.lock.update(package='cas-wardrobe-template-v3', accepted=accepted)
+                fixture.write_lock()
+                before = stage_snapshot(fixture.stage)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.install(fixture, coverage_policy='template-inherited-upper-v1')
+                self.assertEqual(stage_snapshot(fixture.stage), before)
+        fixture = self.fixture()
+        fixture.lock.update(package='cas-wardrobe-template-v3', accepted=list(expected))
+        fixture.write_lock()
+        self.rejected_without_writes(fixture, 'v3 coverage policy')
+        fixture = self.fixture()
+        fixture.lock['accepted'] = list(expected)
+        fixture.write_lock()
+        self.rejected_without_writes(fixture, 'accepted batch size')
+        fixture = self.fixture()
+        fixture.lock.update(package='cas-wardrobe-template-v2', accepted=list(expected))
+        fixture.write_lock()
+        self.rejected_without_writes(fixture, 'accepted v2 batch size')
+
+    def test_v3_checked_manifest_retains_all_eight_v2_assets_byte_pinned(self):
+        v2 = ROOT / 'assets/cas-wardrobe-template-v2'
+        v3 = ROOT / 'assets/cas-wardrobe-template-v3'
+        manifest_raw = (v3 / 'manifest.json').read_bytes()
+        manifest = json.loads(manifest_raw)
+        lock = json.loads((v3 / 'lock.json').read_bytes())
+        self.assertEqual(lock['manifest'], digest_row(manifest_raw))
+        self.assertEqual(set(lock['accepted']), set(manifest['assets']))
+        self.assertEqual(len(manifest['assets']), 12)
+        self.assertEqual(len(manifest['files']), 26)
+        previous = json.loads((v2 / 'manifest.json').read_bytes())
+        for id, asset in previous['assets'].items():
+            self.assertEqual(manifest['assets'][id], asset)
+            for name in ('models/' + id + '-garment.glb', 'coverage/' + id + '-coverage.json'):
+                self.assertEqual(manifest['files'][name], previous['files'][name])
+        female_ids = {'female_sport_graphite01', 'female_sport_teal01',
+                      'female_top_plum01', 'female_top_stripe01'}
+        self.assertEqual(set(manifest['assets']) - set(previous['assets']), female_ids)
+        for id in female_ids:
+            self.assertEqual(manifest['assets'][id], {
+                'sex': 'female', 'slot': 'upper',
+                'bodySourceSHA256': 'de980437012b0eb38ad0bfda26018a15d46ddb0b46e302b652ef628c0c1ff7f6'})
+        for name in ('licenses/CC0-1.0.md', 'licenses/NOTICE.md'):
+            self.assertEqual(manifest['files'][name], digest_row((v3 / name).read_bytes()))
+        self.assertEqual(manifest['files']['licenses/CC0-1.0.md'], previous['files']['licenses/CC0-1.0.md'])
+
     def test_unrecognized_coverage_policy_rejects_before_writes(self):
         fixture = self.fixture()
         fixture.change_coverage(ALIASES[0], coveragePolicy='unreviewed-policy')
