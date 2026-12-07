@@ -10,7 +10,14 @@ def read(path,expected):
  b=path.read_bytes()
  assert blob(b)==expected,(path,blob(b))
  return b.decode()
-assert subprocess.check_output(['git','rev-parse','HEAD^'],cwd=ROOT,text=True).strip()=='fdcd29baec62a1b7df2c73450f75ac1b3879c047'
+# Pin the original aggregate, not the immediately preceding diagnostic revision.
+BASE='fdcd29baec62a1b7df2c73450f75ac1b3879c047'
+subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
+expected_paths=set([".github/workflows/b25-steel-preview.yml","tests/b25-steel-geometry.mjs","tests/b25-steel-preview.py","tests/b25-steel-thumbnail.py","tests/fixtures/sink.steel.q-s1-2348a4ee.NOTICE.txt","tests/fixtures/sink.steel.q-s1-2348a4ee.glb"])
+committed_paths=set(subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines())
+assert committed_paths==expected_paths,committed_paths
+assert not subprocess.check_output(['git','diff','--name-only',BASE,'HEAD','--','src','assets'],cwd=ROOT,text=True).strip()
+print('B25_EXACT_DIAGNOSTIC_BASE_PASS',BASE,flush=True)
 src=ROOT/'src'
 fixtures=ROOT/'tests/fixtures'
 asset=fixtures/'sink.steel.q-s1-2348a4ee.glb'
