@@ -1,0 +1,92 @@
+name: CAS template W07 — six upper candidates
+on:
+  push:
+    branches: [diagnostic/cas-template-w07-batch]
+    paths:
+      - 'experiments/cas-template-w07/**'
+      - '.github/workflows/cas-template-w07.yml'
+permissions:
+  contents: read
+jobs:
+  native-batch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [tee, knit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse authoring scripts
+        run: |
+          set -euo pipefail
+          node --check experiments/cas-template-w07/fit.mjs
+          python3 -m py_compile experiments/cas-template-w07/stage.py
+      - name: Restore exact published runtime and author six variants
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor artifacts/cas-studio-host/w07 "$RUNNER_TEMP/w07-fit"
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          export PYTHONPATH="$RUNNER_TEMP/cas-pillow"
+          python3 scripts/stage-cas-runtime.py a5-preview
+          for master in male_crewneck01 male_sweater01; do
+            node experiments/cas-template-w07/fit.mjs a5-preview "$RUNNER_TEMP/w07-fit" "$master"
+          done
+          python3 experiments/cas-template-w07/stage.py a5-preview "$RUNNER_TEMP/w07-fit" artifacts/cas-studio-host/w07
+          node --check src/cas-wardrobe-catalog.mjs
+          node --check experiments/cas-template-w07/cases.generated.mjs
+          node --check tests/cas-w07-native.generated.mjs
+          node --check scripts/cas-w07-qualification.generated.mjs
+          node --check a5-preview/editor-verified-cache.mjs
+      - name: Exact affected structural compilation for both lowers and four shape states
+        if: matrix.kind == 'tee'
+        run: |
+          set -euo pipefail
+          mv a5-preview/wardrobe-items-qualification.json artifacts/cas-studio-host/w07/base-qualification.json
+          timeout 8m node scripts/cas-w07-qualification.generated.mjs a5-preview
+          cp a5-preview/wardrobe-items-qualification.json artifacts/cas-studio-host/w07/batch-qualification.json
+      - name: Assemble ordinary game and run four representative native cases
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 scripts/cas-pages-layout.py --qa site
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/w07-http.log 2>&1 &
+          sleep 2
+          mapfile -t cases < <(node --input-type=module -e "import {WARDROBE_CASES} from './experiments/cas-template-w07/cases.generated.mjs'; for(const c of WARDROBE_CASES)if(c.upper.startsWith('male_'+process.env.KIND+'_'))console.log(c.id)")
+          test "${#cases[@]}" -eq 4
+          for case_id in "${cases[@]}"; do
+            timeout 7m node tests/cas-w07-native.generated.mjs webkit "--wardrobe-case=$case_id"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w07-${{ matrix.kind }}
+          path: artifacts/cas-studio-host/
+          if-no-files-found: warn
+          retention-days: 7
