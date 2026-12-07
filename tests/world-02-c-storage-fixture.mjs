@@ -107,16 +107,18 @@ export function currentWriteKey(pair){
  * It never writes, applies effects, or makes malformed current data fall back.
  */
 export async function createNativeStorageReader(){
- const [native,state,owner,registry]=await Promise.all([
-  import('../src/independent-migration-stage.js'),import('../src/city/persisted-state.js'),import('../src/city/live-owner-read.js'),import('../src/resident-registry.js')
+ const [native,state,owner,registry,neighborhood]=await Promise.all([
+  import('../src/independent-migration-stage.js'),import('../src/city/persisted-state.js'),import('../src/city/live-owner-read.js'),import('../src/resident-registry.js'),import('../src/city/neighborhood-content.js')
  ]);
- const top=ok(owner.createLegacyLocalOwnerTopology());
+ const top=ok(owner.createLegacyLocalOwnerTopology()),city2=ok(neighborhood.createNeighborhoodTopology());
  function readPair(values){
   const pair=Array.isArray(values)?{source:values[0],bound:values[1]}:values;
   if(pair.bound!==null){
-   const kind=JSON.parse(pair.bound)?.kind;
-   if(kind==='lifesim-city-save'){
-    const decoded=ok(state.parseCityEnvelope(pair.bound,top.catalog,top.mapping));
+   const header=JSON.parse(pair.bound);
+   if(header?.kind==='lifesim-city-save'){
+    assert.ok(header.schema===1||header.schema===2,'known selected city schema');
+    const selected=header.schema===2?city2:top;
+    const decoded=ok(state.parseCityEnvelope(pair.bound,selected.catalog,selected.mapping,undefined,selected.spatial));
     assert.equal(ok(state.readCitySourceFence(decoded.envelope)).source,pair.source,'city source fence');
     return decoded.root;
    }

@@ -125,8 +125,8 @@ try{
    const observed=readStoredPair(...pair);
    assert.equal(observed.format,'city');return observed.root;
   };
-  const globals=()=>page.evaluate(()=>({studio:typeof window.__CASStudioQA,mob:typeof window.__LifeSimMOBR4QA,world:typeof window.__A5World,read:typeof window.__LifeSimWorldReadQA,search:location.search}));
-  const noDiagnostics=async()=>assert.deepEqual(await globals(),{studio:'undefined',mob:'undefined',world:'undefined',read:'undefined',search:''});
+  const globals=()=>page.evaluate(()=>({studio:typeof window.__CASStudioQA,mob:typeof window.__LifeSimMOBR4QA,world:typeof window.__A5World,read:typeof window.__LifeSimWorldReadQA,neighborhood:typeof window.__LifeSimWorld03QA,search:location.search}));
+  const noDiagnostics=async()=>assert.deepEqual(await globals(),{studio:'undefined',mob:'undefined',world:'undefined',read:'undefined',neighborhood:'undefined',search:''});
   const menu=async()=>{if(!await page.locator('#menu-cas-create-btn').isVisible())await tap('view-toggle');};
   const registry=async()=>{await menu();await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor({timeout:30000});assert.equal(await page.locator('#cas-studio-qa-open').count(),0);};
   const ready=async()=>{await page.locator('#cas-studio-native[open]').waitFor({timeout:120000});await page.waitForFunction(()=>{const n=document.getElementById('studio-creator-next'),s=document.querySelector('#cas-studio-native .studio-status');return n&&s?.textContent==='Модель готова'&&!document.getElementById('studio-first-name')?.disabled},{},{timeout:120000});};
@@ -221,6 +221,7 @@ try{
     // The automatic ready-gated cutover has already reloaded before the
     // loading screen disappears. Opening Characters must use that session.
     assert.equal(readStoredPair(...await bytes()).format,'city');
+    assert.equal(JSON.parse((await bytes())[1]).schema,2,'ordinary entry activates the qualified neighborhood');
     assert.equal((await bytes())[0],raw,'automatic cutover preserves exact V1 bytes');
     await noDiagnostics();
    }

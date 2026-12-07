@@ -319,6 +319,9 @@ let v1WriteUncertain=false,boundWriteUncertain=false;
 const mobDiagnostic=new URLSearchParams(location.search).get('mob')==='qa';
 const registryReleaseKey=SAVE_KEY+'.population-v1';
 const legacyDiagnostic=new URLSearchParams(location.search).get('furniture')==='qa';
+// Normal entry upgrades the selected city1 owner after native preflight.
+// Keep the isolated furniture/legacy and MOB diagnostic controls intact.
+const world03Activation=!mobDiagnostic&&(world03QA||!legacyDiagnostic);
 // Both production formats share the original production registry lock.
 // The native root must not be read/adopted before the exclusive grant.
 let releaseSaveLease=null,saveLeaseRetired=false;
@@ -346,7 +349,7 @@ let mobR4QA=mobDiagnostic;
 if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=saveStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
 const mobR4Key=mobDiagnostic?SAVE_KEY+'.mob-r4-qa':registryReleaseKey;
 // Never interpret a selected city2 envelope using the old one-lot catalog.
-// New cutover remains explicitly QA-only until the full browser gate.
+// Already selected city2 is never downgraded by diagnostic query flags.
 if(saveWriteLease&&mobR4QA&&!mobDiagnostic){
  try{
   const header=JSON.parse(saveStorage.getItem(mobR4Key));
@@ -356,7 +359,7 @@ if(saveWriteLease&&mobR4QA&&!mobDiagnostic){
   }
  }catch{/* The strict session reports malformed bytes. */}
 }
-const recoveryTopology=world03QA&&neighborhoodTopology.ok?neighborhoodTopology:legacyOwnerTopology;
+const recoveryTopology=world03Activation&&neighborhoodTopology.ok?neighborhoodTopology:legacyOwnerTopology;
 let independentStorageSession=null,mobStartupError=null;
 const saveRecoveryUI=createSaveRecoveryUI({
  document,storage:saveStorage,sourceKey:SAVE_KEY,key:mobR4Key,allowRestore:!mobDiagnostic,
@@ -12935,7 +12938,7 @@ async function boot() {
         lockIndependentStorage();toast('Реестр: запись не допущена, исходное сохранение не изменено');
       }
     }
-    if(world03QA&&casReady&&canWriteGameSave()&&!boundWriteUncertain&&!spatialContext(game)&&neighborhoodTopology.ok&&mobR4QA&&!mobDiagnostic&&independentStorageSession?.format==='city'){
+    if(world03Activation&&casReady&&canWriteGameSave()&&!boundWriteUncertain&&!spatialContext(game)&&neighborhoodTopology.ok&&mobR4QA&&!mobDiagnostic&&independentStorageSession?.format==='city'){
       let candidateScene=null,cutoverStarted=false;
       try{
         candidateScene=createNeighborhoodScene({pc,app,topology:neighborhoodTopology});

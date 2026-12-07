@@ -620,6 +620,50 @@ async function coldBootScenario(page,input,{importOld=false,ordinary=false}={}){
  }
  return await pair();
 }
+/** Real query-free activation. Inspect committed migration bytes rather
+ * than assuming that live time has stopped on the normal production URL. */
+async function ordinaryActivationScenario(page,input,origin){
+ const {pair,tap}=bridge(page,input.raw);
+ await page.goto(new URL(base).href,{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.getElementById('loading')?.hidden===true,null,{timeout:120000});
+ const boot=await page.evaluate(()=>({
+  city1:sessionStorage.getItem('world03-last-city1'),city2:sessionStorage.getItem('world03-first-city2'),
+  sourceWrites:Number(sessionStorage.getItem('world03-source-writes')||0),
+  boundWrites:Number(sessionStorage.getItem('world03-bound-writes')||0),
+  atBoot:window.__world03AtBoot,search:location.search,
+  diagnostics:[typeof window.__LifeSimWorld03QA,typeof window.__LifeSimWorldReadQA,typeof window.__CASStudioQA,typeof window.__LifeSimMOBR4QA]
+ }));
+ assert.equal(boot.search,'');assert.deepEqual(boot.diagnostics,Array(4).fill('undefined'));
+ assert.equal(boot.sourceWrites,0);
+ const predecessor=boot.city1??input.checkpoint;
+ assert.ok(predecessor&&boot.city2,'actual selected city1 and first city2 write');
+ assert.ok(boot.boundWrites>=(input.checkpoint===null?2:1));
+ const prev=parseCityEnvelope(predecessor,top.legacyCatalog,top.mapping);
+ assert.equal(prev.ok,true,prev.reason);
+ const next=upgradeCityEnvelopeForTravel(predecessor,{legacyCatalog:top.legacyCatalog,catalog:top.catalog,mapping:top.mapping,spatial:top.spatial});
+ assert.equal(next.ok,true,next.reason);
+ const first=parseCityEnvelope(boot.city2,top.catalog,top.mapping,undefined,top.spatial);
+ assert.equal(first.ok,true,first.reason);
+ assert.deepEqual(first.layout,next.parsed.layout,'ordinary first durable spatial migration equals strict selected city1 inverse');
+ assert.deepEqual(first.envelope.recovery,prev.envelope.recovery);
+ assert.equal(first.envelope.meta.lineageId,prev.envelope.meta.lineageId);
+ assert.equal(first.envelope.meta.epoch,prev.envelope.meta.epoch);
+ assert.equal(first.envelope.meta.generation,prev.envelope.meta.generation+1);
+ assert.equal(first.envelope.recovery.kind,input.raw===null?'new':'native-v1');
+ if(input.raw!==null)assert.equal(first.envelope.recovery.bytes,input.raw);
+ assert.equal(parseCityEnvelope(boot.city2,top.legacyCatalog,top.mapping).ok,false);
+ assert.deepEqual(boot.atBoot,[input.raw,boot.city2],'reload starts from confirmed first city2');
+ const root=await pair();parse(root,input.raw);
+ assert.equal(await page.locator('#menu-world03-map').getAttribute('hidden'),null);
+ await tap('#view-toggle');await tap('#menu-world03-map');
+ await page.locator('#world03-map[open]').waitFor({state:'visible'});
+ await page.screenshot({path:dir+'/ordinary-'+origin+'-map.png'});
+ await tap('.world03-map-close');
+ parse(await pair(),input.raw);
+ assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem('world03-source-writes')||0)),0);
+ report.ordinaryActivation.push({origin,sourcePreserved:true,sourceWrites:0,firstCity2Sha:digest(boot.city2),predecessorSha:digest(predecessor),exactInverse:true,reloaded:true,mapOpened:true,noDiagnostics:true});
+}
+
 async function unsupportedColdScenario(page,input){
  const b=bridge(page,input.raw);
  await page.goto(new URL(base).href,{waitUntil:'domcontentloaded'});
@@ -751,7 +795,15 @@ try{
  const coldInput={raw:null,checkpoint:null,captureBootWrites:true},cold=await freshContext(coldInput);context=cold.context;
  const coldPair=await coldBootScenario(cold.page,coldInput,{ordinary:true});await context.close();context=null;
  const legacyInput={raw,checkpoint:null,captureBootWrites:true},legacy=await freshContext(legacyInput);context=legacy.context;
- await coldBootScenario(legacy.page,legacyInput,{importOld:true});await context.close();context=null;
+ await coldBootScenario(legacy.page,legacyInput,{importOld:true});
+ const priorCity1=await legacy.page.evaluate(()=>sessionStorage.getItem('world03-last-city1'));assert.ok(priorCity1);
+ await context.close();context=null;
+ report.ordinaryActivation=[];
+ for(const [origin,input] of [['fresh',coldInput],['v1',legacyInput],['city1',{raw,checkpoint:priorCity1,captureBootWrites:true}]]){
+  const profile=await freshContext(input);context=profile.context;
+  await ordinaryActivationScenario(profile.page,input,origin);await context.close();context=null;
+ }
+ report.checks.push('query-free fresh, V1 and existing city1 activate exact city2 through real boot, no QA globals');
  const future=JSON.parse(coldPair[1]);future.schema=99;
  const futureInput={raw:coldPair[0],checkpoint:JSON.stringify(future),captureBootWrites:true};
  const bad=await freshContext(futureInput);context=bad.context;
