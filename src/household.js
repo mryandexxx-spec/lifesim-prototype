@@ -95,7 +95,7 @@ import {newSkillProgress,restoreSkillProgress,creditActivityPractice} from './sk
 import {getObjectItem} from './object-definition-registry.js';
 import {newObjectOnceLedger,restoreObjectOnceLedger} from './object-once-ledger.js';
 import {legacyObjectRegistry} from './object-legacy-adapter.js';
-import {furnitureActionApproach} from './furniture-catalog.js';
+import {furnitureActionApproach,requiresKitchenStandingFloor} from './furniture-catalog.js';
 import {chooseMusicListeningSpot,validMusicListeningSpot} from './music-listening.js';
 import {switchLampAtArrival,MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP} from './furniture-interactions.js';
 import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_WORKS_LIMIT,canPaintContent,restoreCreatedWorks,finishPainting} from './painting.js';
@@ -305,6 +305,13 @@ export function loadHousehold(raw,suggestedDate=DEFAULT_CIVIL_DATE) {
       const object=resolveActionFurniture(root.world,sim.action.id,sim.action.targetInstanceId);
       if(object)sim.action.targetInstanceId=object.instanceId;
       else sim.action=null; // no phantom action or silent rerouting to another item
+    }
+    // An old placement can have a yard-side standing approach. Keep the
+    // furniture, money and queue; stop only the physically unsupported use.
+    if(sim.action&&requiresKitchenStandingFloor(sim.action.id)&&
+      (!furnitureActionApproach(root.world,sim.action.id,sim.action.targetInstanceId)||
+       sim.action.id==='cook'&&sim.action.prepInstanceId&&!furnitureActionApproach(root.world,'prep',sim.action.prepInstanceId))){
+      sim.action=null;sim.event='Кухонный предмет недоступен: нужно место на полу перед ним';
     }
     // Restored training still needs the exact real reachable mirror.
     if(sim.action?.id==='mirror'&&sim.action.mirrorPractice===true){
@@ -661,6 +668,7 @@ export function furnitureAvailable(root,itemId,residentId='alex',targetInstanceI
   if(itemId==='bed')return bedSlotFor(root,residentId,item.instanceId)!==null;
   if(extraReservesFurniture(root,itemId,item.instanceId))return false;
   if(itemId==='wash'&&!(root.kitchen?.dirtyDishes>0))return false;
+  if(requiresKitchenStandingFloor(itemId)&&!furnitureActionApproach(root.world,itemId,item.instanceId))return false;
   const other=getActor(root,residentId==='alex'?'mira':'alex');
   if(itemId==='cook'){
     // One cooking resident owns the shared fridge/prep pipeline at a time.
@@ -1108,16 +1116,17 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
       actor.action=null;actor.event='Пение прервано: душ недоступен';
     }
   }
-  // A removed/moved sink cannot clean dishes from afar or from storage.
+  // A removed/moved/unsupported standing work fixture cannot finish an
+  // action from afar or from a different floor level.
   for(const id of HOUSEHOLD_IDS){
     const actor=getActor(root,id),action=actor?.action;
-    if(action?.id!=='wash')continue;
-    const target=furnitureActionApproach(root.world,'wash',action.targetInstanceId);
-    if(!target||root.kitchen.dirtyDishes===0||
+    if(!['prep','wash'].includes(action?.id))continue;
+    const target=furnitureActionApproach(root.world,action.id,action.targetInstanceId);
+    if(!target||action.id==='wash'&&root.kitchen.dirtyDishes===0||
       (action.phase==='using'&&Math.hypot(
         actor.position.x-target.x,actor.position.z-target.z)>.5)){
       actor.action=null;
-      actor.event='Мойка недоступна или посуды больше нет';
+      actor.event=action.id==='wash'?'Мойка недоступна или посуды больше нет':'Столешница недоступна';
     }
   }
   // LOT-B3: only a physically valid, occupied bench can restore Fun.

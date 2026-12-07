@@ -42,7 +42,11 @@ test('B2.1 cookware is present in actual Pages and immutable asset cache invento
 });
 test('B2.1/B2.2 real game binds cookware only to the native active qualified fixture',()=>{
  const source=read('src/game.js');
- assert.match(source,/import \{kitchenMotionFrame,attachCopperPot,syncCopperPot,hasFittedCookware\} from '\.\/a5-kitchen-motion\.mjs';/);
+ const binding=source.match(/import\s*\{([^}]+)\}\s*from\s*'\.\/a5-kitchen-motion\.mjs';/);
+ assert.ok(binding,'missing native kitchen motion import');
+ const imported=new Set(binding[1].split(',').map(name=>name.trim()));
+ for(const name of ['kitchenMotionFrame','attachCopperPot','syncCopperPot','hasFittedCookware'])
+  assert.ok(imported.has(name),'missing required cookware binding '+name);
  assert.match(source,/if\(hasFittedCookware\(item\.itemDefinitionId\)&&furnitureVisualMode!=='legacy'\)attachCopperPot\(pc,app,node,pot,markFurnitureOverlay\);/);
  const start=source.indexOf('// F4G appliance animation is visual-only;');
  const end=source.indexOf('// Every visible plate',start);

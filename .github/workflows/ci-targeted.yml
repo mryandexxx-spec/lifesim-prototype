@@ -11,14 +11,14 @@ concurrency:
 jobs:
   prep-oak-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && (((github.head_ref == 'fix/furniture-visual-ownership-b0' || (github.head_ref == 'feat/furniture-b2-3-prep-stone' && github.base_ref == 'fix/furniture-visual-ownership-b0')) && needs.targeted.outputs.domain_phase == 'true') || github.head_ref == 'fix/kprop-01-chef-knife' || github.head_ref == 'fix/kprop-02-cutting-board' || github.head_ref == 'fix/kprop-03-prep-bowl' || github.head_ref == 'fix/kprop-04-ingredients') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && (((github.head_ref == 'fix/furniture-visual-ownership-b0' || ((github.head_ref == 'feat/furniture-b2-3-prep-stone' || github.head_ref == 'feat/furniture-b2-4-sink-farm') && github.base_ref == 'fix/furniture-visual-ownership-b0')) && needs.targeted.outputs.domain_phase == 'true') || github.head_ref == 'fix/kprop-01-chef-knife' || github.head_ref == 'fix/kprop-02-cutting-board' || github.head_ref == 'fix/kprop-03-prep-bowl' || github.head_ref == 'fix/kprop-04-ingredients') && github.event.pull_request.head.repo.full_name == github.repository }}
     # Four native journeys per exact SKU checkout keep the existing time budget.
     # Legacy KPROP callers retain oak; B2.3 and the aggregate prove both worktops.
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        sku: ${{ fromJSON((github.head_ref == 'fix/furniture-visual-ownership-b0' || github.head_ref == 'feat/furniture-b2-3-prep-stone') && '["prep.oak","prep.stone"]' || '["prep.oak"]') }}
+        sku: ${{ fromJSON((github.head_ref == 'fix/furniture-visual-ownership-b0' || github.head_ref == 'feat/furniture-b2-3-prep-stone' || github.head_ref == 'feat/furniture-b2-4-sink-farm') && '["prep.oak","prep.stone"]' || '["prep.oak"]') }}
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.
@@ -1659,6 +1659,75 @@ jobs:
     needs: targeted
     if: ${{ needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'cf-cpu-portability') && (github.event_name == 'pull_request' && github.head_ref == 'infra/cf-infra-01-cpu-pilot' && github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: ./.github/workflows/cf-cpu-portability.yml
+  wash-farm-webkit:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'fix/furniture-visual-ownership-b0' || (github.head_ref == 'feat/furniture-b2-4-sink-farm' && github.base_ref == 'fix/furniture-visual-ownership-b0')) && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    # Match the existing Python Playwright version. The official image includes
+    # browsers and system libraries, eliminating per-job apt mirror downloads.
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify pinned preinstalled WebKit environment
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u - <<'PY'
+          import importlib.metadata, pathlib
+          from playwright.sync_api import sync_playwright
+          assert importlib.metadata.version('playwright') == '1.57.0'
+          with sync_playwright() as p:
+              assert pathlib.Path(p.webkit.executable_path).is_file(), p.webkit.executable_path
+              b = p.webkit.launch(timeout=30000)
+              print('CAS_WEBKIT_READY', b.version, p.webkit.executable_path, flush=True)
+              b.close()
+          PY
+      - name: Restore exact published runtime and mandatory licenses
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
+          for f in game/src/a5-admission.mjs game/src/resident-population.js game/src/cas-create-ui.js game/src/game.js game/a5-preview/world-runtime.mjs game/a5-preview/world-motion.mjs game/a5-preview/world-g2-runtime.mjs game/a5-preview/world-g2-motion.mjs game/a5-preview/world-g2-seat.mjs game/a5-preview/world-g2-seat-phase.mjs game/a5-preview/world-g2-runtime-phase.mjs game/src/a5-g2-phase.mjs game/src/a5-g2-marker.mjs; do node --check "$f"; done
+      - name: Prepare exact existing native kitchen seed and disposable site
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          (cd game && node tests/a5-world-seed.mjs ../seed.json && python -u scripts/cas-pages-layout.py --qa site)
+      - name: Actual farm wash contact and owned lifecycle on exact candidate
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          (cd game && node --test tests/sink-farm-contact.test.js tests/wash-workspace.test.js tests/life-dish-r1.test.js tests/f4g-kitchen.test.js tests/fitted-prep-routing.test.js tests/native-cooking-base.test.js)
+          python -m py_compile game/tests/wash-retail-browser.py
+          python -u game/tests/wash-retail-browser.py --prepare
+          python -m py_compile game/tests/a5-world-browser.py
+          timeout --kill-after=15s 430s python -u game/tests/a5-world-browser.py webkit kitchen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wash-farm-integrated
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
   targeted:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

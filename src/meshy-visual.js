@@ -1,5 +1,5 @@
-import {createNativeKitchenMotion,hasFittedCookware} from './a5-kitchen-motion.mjs';
-import {hasFittedPrep} from './prep-board-visual.mjs';
+import {createNativeKitchenMotion,hasFittedCookware,nativeStandingKitchenPrefab} from './a5-kitchen-motion.mjs';
+import {washProfileForSku} from './wash-workspace.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {canShowMeshy, meshClipFor, availableMeshClips,
   MESHY_ASSET_URL, meshPlacement,MESHY_SEAT_RIG_PROFILE,
@@ -324,7 +324,10 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       state.kitchenRuntime?.setFrame(kitchenFrame,paused);
       const fittedCooking=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='cook'&&
         hasFittedCookware(kitchenFrame.frame?.sku));
-      if(!fittedCooking)state.cookBaseTargetId=null;
+      const fittedWash=Boolean(state.kitchenRuntime?.ready&&kitchenFrame?.kind==='wash'&&
+        washProfileForSku(kitchenFrame.frame?.sku));
+      const fixedKitchenBase=fittedCooking||fittedWash;
+      if(!fixedKitchenBase)state.cookBaseTargetId=null;
       state.hugRuntime?.setFrame(hugFrame,paused);
       state.kissRuntime?.setFrame(kissFrame,paused);
       // Game updates the pose; postUpdate applies joint rotations after Anim.
@@ -513,11 +516,13 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
         return true;
       }
-      if(fittedCooking){
-        // The admitted cold working pose uses this existing source frame.
-        // A looping social gesture otherwise carries the pelvis sideways
-        // underneath the fixture-relative R8 hand targets.
-        const clip='Idle_3',layer=anim.baseLayer,targetId=kitchenFrame.frame.targetId;
+      if(fixedKitchenBase){
+        // One already established stable source-pose lifecycle for admitted
+        // contact actions. A looping gesture must not move the shoulder
+        // workspace underneath either the stove or the wash plate.
+        const clip='Idle_3',layer=anim.baseLayer;
+        const targetId=fittedCooking?kitchenFrame.frame.targetId:
+          'wash:'+kitchenFrame.frame.targetId+':'+kitchenFrame.frame.sku;
         const resetBase=state.cookBaseTargetId!==targetId||state.clip!==clip||
           layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0;
         if(resetBase)playLegacyClipImmediately(layer,clip);
@@ -528,7 +533,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         // has just evaluated base joints, so finish the same rendered frame
         // with the existing kitchen controller. Steady frames solve only in
         // postUpdate; this late writer restores their owned stance/held pose.
-        if(resetBase)state.kitchenRuntime.apply();
+        if(resetBase&&fittedCooking)state.kitchenRuntime.apply();
         state.kitchenRuntime.restorePaused?.();
         return true;
       }
@@ -548,7 +553,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         // Cold pause cannot advance an idle-to-prep crossfade. Evaluate the
         // same selected source clip before the late prep admission/hold.
         if(paused&&target==='Listening_Gesture'&&state.kitchenRuntime?.ready&&
-          kitchenFrame?.kind==='prep'&&hasFittedPrep(kitchenFrame.frame?.sku))
+          nativeStandingKitchenPrefab(kitchenFrame)!==null)
           playLegacyClipImmediately(anim.baseLayer,target);
         else anim.baseLayer.transition(target,
           target===ALEX_ALTERNATE_IDLE_CLIP||state.clip===ALEX_ALTERNATE_IDLE_CLIP

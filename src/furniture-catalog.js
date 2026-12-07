@@ -7,6 +7,7 @@ import {SHOWER_LAYOUT} from './shower-interaction.js';
 import {TOILET_LAYOUT} from './toilet-interaction.js';
 import {TV_APPROACH} from './tv-interaction.js';
 import {compatibleFurnitureProduct} from './furniture-products.js';
+import {constructionContains} from './construction.js';
 import {recoverFurnitureSupports,recoverSupportHeight,placeableObstacle} from './furniture-attachments.js';
 
 export const FURNITURE_SCHEMA=1;
@@ -274,11 +275,32 @@ export function resolveActionFurniture(world,actionId,targetInstanceId=null){
       FURNITURE_CATALOG[item.prefabId]?.actionId===actionId);
   return target||null;
 }
+// Indoor standing work is supported by the same plane as the cabinet.
+// This is an action/placement invariant, independent of any visual SKU.
+// A legal walking route through the yard does not authorize working from
+// 53cm below the house. Cover the canonical approach and the existing
+// bounded forward standing pose/foot spread, including the edges of cells.
+// Pure furniture-only geometry callers still receive the authored point.
+export const requiresKitchenStandingFloor=id=>['cook','prep','wash'].includes(id);
+export function kitchenStandingFloorSupported(world,actionId,item){
+  if(!requiresKitchenStandingFloor(actionId)||world?.construction?.schema!==1)return true;
+  const anchor=FURNITURE_CATALOG[item?.prefabId]?.approach;
+  if(!anchor||!constructionContains(world,item.x,item.z))return false;
+  // Cardinal rotations keep this rectangle axis-aligned in the lot grid.
+  // .45m side clearance, .40m rear, .65m forward cover the existing
+  // approach and owned stance (max .30m shift + actual feet/toes).
+  // Step <= .25m samples every intersected .5m construction cell.
+  for(let ix=0;ix<=4;ix++)for(let iz=0;iz<=5;iz++){
+    const pt=rotateLocal(anchor.x-.45+ix*.225,anchor.z-.40+iz*.21,item.yaw);
+    if(!constructionContains(world,item.x+pt.x,item.z+pt.z))return false;
+  }
+  return true;
+}
 export function furnitureActionApproach(world,actionId,targetInstanceId=null){
   const instance=resolveActionFurniture(world,actionId,targetInstanceId);
   if(!instance)return null;
   const anchor=FURNITURE_CATALOG[instance.prefabId].approach;
-  if(!anchor)return null; // bed still has independently reserved two physical slots
+  if(!anchor||!kitchenStandingFloorSupported(world,actionId,instance))return null;
   const pt=rotateLocal(anchor.x,anchor.z,instance.yaw);
   return {x:instance.x+pt.x,z:instance.z+pt.z};
 }

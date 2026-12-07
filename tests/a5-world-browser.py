@@ -347,14 +347,43 @@ async def main():
      stat=lambda:page.evaluate("(id)=>__A5World.stats().find(r=>r.id===id)",m['dancer'])
      first=await stat()
      assert first['special']['propVisible'],first['special']
-     if kind!='fridge':
+     # A fitted plate is positioned at the basin, not parented to the wrist.
+     # Select the actual geometry admission, never an optional metric fallback.
+     fitted_wash=kind=='wash' and await page.evaluate(
+      "async sku=>Boolean((await import('/src/wash-workspace.mjs')).washProfileForSku(sku))",visual_before['sku'])
+     if fitted_wash:
+      import runpy
+      witness=runpy.run_path('game/tests/wash-retail-browser.py')
+      wash_samples=[]
+      assert first['special']['palmGripDistance'] is not None and first['special']['palmGripDistance']<=.002,first['special']
+      assert first['special']['targetError']<=.025 and first['special']['leftError']<=.025,first['special']
+      async def observe_wash(label,paused):
+       s=await page.evaluate(witness['PROBE'],{'who':m['dancer'],'fixture':furniture_id})
+       assert s['paused']==paused and s['action']['id']=='wash' and s['action']['phase']=='using' and s['action']['targetInstanceId']==furniture_id,s
+       assert s['model']['modelId']==visual_before['modelId'] and s['model']['sku']==visual_before['sku'],s
+       residuals=witness['qualify'](s,furniture_id)
+       wash_samples.append({'label':label,'residuals':residuals,'frame':s})
+       (out/'world-motion-wash-contact.json').write_text(json.dumps(wash_samples,indent=2))
+       return s
+      held_wash=await observe_wash('held',True)
+     elif kind!='fridge':
+      # Preserve every existing unfitted/other kitchen prop predicate.
       assert (first['special']['palmGripDistance'] if kind=='prep' and first['special'].get('palmGripDistance') is not None else first['special']['wristDistance'])<.02,first['special']
       assert first['special']['targetError']<.45,first['special']
      await page.wait_for_timeout(250);again=await stat()
      assert max(abs(a-b) for a,b in zip(first['pose'],again['pose']))<.0001,'kitchen pause '+kind
+     if fitted_wash:
+      still_wash=await observe_wash('still',True)
+      assert held_wash['action']==still_wash['action'] and held_wash['minutes']==still_wash['minutes'] and held_wash['dirtyDishes']==still_wash['dirtyDishes'],wash_samples
+      assert math.dist(held_wash['plate']['center'],still_wash['plate']['center'])<=.002,wash_samples
      await page.screenshot(path=str(out/('world-motion-kitchen-'+kind+'.png')))
      await page.locator('#pause-btn').tap()
      await page.wait_for_function("(x)=>{const r=__A5World.stats().find(r=>r.id===x.id);return r?.special?.kind===x.kind&&r.special.applied&&r.pose.some((v,i)=>Math.abs(v-x.pose[i])>.001)}",arg={'id':m['dancer'],'kind':kind,'pose':again['pose']},timeout=15000)
+     if fitted_wash:
+      resumed_wash=await observe_wash('resumed',False)
+      assert resumed_wash['trial']['elapsed']>still_wash['trial']['elapsed'],wash_samples
+      assert math.dist(held_wash['plate']['center'],resumed_wash['plate']['center'])<=.002,wash_samples
+      print('CAS_FITTED_WASH_CONTACT_PASS',json.dumps({'sku':visual_before['sku'],'samples':len(wash_samples),'maxPalmResidual':max(v for s in wash_samples for v in s['residuals'].values())}),flush=True)
      if kind=='cook':
       # Wait for the real admitted cookware, never qualify the primitive fallback.
       await page.wait_for_function("""async(id)=>{

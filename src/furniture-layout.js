@@ -1,6 +1,6 @@
 /** F0 headless placement transaction; F1 UI will call this after safe preview. */
 import {FURNITURE_CATALOG,instanceRect,restoreFurnitureWorld,
-  furnitureObstacles,furnitureActionApproach} from './furniture-catalog.js';
+  furnitureObstacles,furnitureActionApproach,requiresKitchenStandingFloor} from './furniture-catalog.js';
 import {ROOM,isWalkable,findPath} from './navigation.js';
 import {constructionContains} from './construction.js';
 import {BED_SLOTS} from './bed-layout.js';
@@ -80,8 +80,13 @@ export function proposeFurnitureMove(world,instanceId,pose,options={}){
   const diningPoint=diningTables.length
     ?diningTables.map(t=>diningSeatApproach(nav,t.instanceId,instanceId))
       .find(Boolean)||null:null;
+  const targetAction=FURNITURE_CATALOG[target.prefabId].actionId;
   const targetApproach=diningTables.length?diningPoint:
-    furnitureActionApproach(candidate,FURNITURE_CATALOG[target.prefabId].actionId,instanceId);
+    furnitureActionApproach(requiresKitchenStandingFloor(targetAction)?nav:candidate,targetAction,instanceId);
+  // Placement and dispatch consume the same floor-supported approach. Do
+  // not move, erase or resize any pre-existing saved appliance.
+  if(requiresKitchenStandingFloor(targetAction)&&construction?.schema===1&&!targetApproach)
+    return {ok:false,reason:'kitchen-floor-support'};
   // Moving a table must not create an overlapping dining pair with no side access.
   // Standalone tables and non-overlapping chairs retain their existing placement rules.
   const tuckedSeats=target.prefabId==='diningtable'

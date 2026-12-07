@@ -409,3 +409,9 @@ test('B2.3 fitted target and held-state contracts stay affected by either live h
  for(const file of ['src/prep-board-visual.mjs','src/prep-worktop-profile.mjs','src/a5-kitchen-motion.mjs','tests/fitted-prep-routing.test.js'])
   assert.ok(planAffectedChanges([file]).tests.includes('tests/fitted-prep-routing.test.js'),file);
 });
+
+test('B2.4 farm geometry and workspace select exact contact, wash and dish settlement tests',()=>{
+ for(const path of ['src/wash-workspace.mjs','src/a5-kitchen-motion.mjs','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.glb','assets/furniture/meshy-room-v2/sink.farm.q-a1-72ded944.NOTICE.txt','assets/furniture/meshy-room-v2/thumbnails/sink.farm.q-a1-72ded944.png','tests/wash-retail-browser.py']){
+  const plan=planAffectedChanges([path]);for(const test of ['tests/wash-workspace.test.js','tests/sink-farm-contact.test.js','tests/life-dish-r1.test.js','tests/f4g-kitchen.test.js','tests/native-cooking-base.test.js'])assert.ok(plan.tests.includes(test),path+' '+test);
+ }
+});
