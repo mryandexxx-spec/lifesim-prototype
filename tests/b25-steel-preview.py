@@ -50,6 +50,24 @@ s,n=re.subn(r'(?<=[=!])250\b','310',s)
 assert n==5
 s=s.replace('sink.farm','sink.steel').replace('farm','steel').replace('FARM_RETAIL_LIFECYCLE_PASS','STEEL_RETAIL_LIFECYCLE_PASS').replace('OWNER_ART_ACCEPTED_IPHONE_NOT_RUN','OWNER_ART_PENDING_IPHONE_NOT_RUN')
 driver.write_text(s)
+# Preserve every negative/positive assertion, adapting only qualification status.
+# Existing sink.steel negatives are now invalid after the deliberate admission.
+native=ROOT/'tests/native-cooking-base.test.js'
+t=read(native,'ce63ccc044afb8b487f97a5713bd954a24dab6ed')
+old_negative="sku:'sink.steel'"
+assert t.count(old_negative)==2
+t=t.replace(old_negative,"sku:'sink.future'")
+old_loop="for(const sku of ['sink.steel','sink.third'])"
+assert t.count(old_loop)==1
+t=t.replace(old_loop,"for(const sku of ['sink.future','sink.third'])")
+old_positive="for(const who of ['alex','mira'])test(who+': admitted wash uses common stable base from first active frame, pause, reload and exit',()=>{\\n const state={kind:'wash',frame:{sku:'sink.farm',targetId:'wash-a',elapsed:0}};"
+new_positive="for(const who of ['alex','mira'])for(const sku of ['sink.farm','sink.steel'])test(who+': admitted wash '+sku+' uses common stable base from first active frame, pause, reload and exit',()=>{\\n const state={kind:'wash',frame:{sku,targetId:'wash-a',elapsed:0}};"
+# Explicit newline in the JS test source; no change to the test body or limits.
+old_positive=old_positive.replace('\\n','\n')
+new_positive=new_positive.replace('\\n','\n')
+assert t.count(old_positive)==1
+native.write_text(t.replace(old_positive,new_positive))
+print('B25_NATIVE_TEST_FIXTURES_ADAPTED both admitted sinks, two unqualified controls',flush=True)
 changes=subprocess.check_output(['git','diff','--name-only','HEAD','--','src'],cwd=ROOT,text=True).splitlines()
 assert set(changes)=={'src/meshy-room-v3-data.js','src/wash-workspace.mjs'},changes
 # Verify all pinned consumer bytes, not just filenames.
