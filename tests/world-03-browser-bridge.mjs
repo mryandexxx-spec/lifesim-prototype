@@ -11,7 +11,9 @@ import {newHousehold,loadHousehold,setHouseholdAutonomy} from '../src/household.
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
-import {parseCityEnvelope} from '../src/city/persisted-state.js';
+import {parseCityEnvelope,readCitySourceFence,upgradeCityEnvelopeForTravel} from '../src/city/persisted-state.js';
+import {snapshotIndependentHousehold} from '../src/resident-registry.js';
+import {previewOutdoorFeatureEdit} from '../src/outdoor-proposals.js';
 import {spatialPositionToCity} from '../src/city/spatial.js';
 import {validateSpatialRuntime} from '../src/city/spatial-runtime.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
@@ -35,7 +37,7 @@ assert.equal(initial.status,'ready',initial.reason);assert.equal(initial.write()
 const checkpoint=storage.getItem(bound);
 assert.equal(JSON.parse(checkpoint).schema,1);
 const browser=await type.launch({headless:true,...(engine==='chromium'?{args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}: {})});
-const url=new URL(base);url.searchParams.set('furniture','qa');url.searchParams.set('world03','qa');url.searchParams.set('garden-start-paused','1');
+const url=new URL(base);url.searchParams.set('furniture','qa');url.searchParams.set('world03','qa');url.searchParams.set('garden-start-paused','1');url.searchParams.set('world-read','qa');
 const home=top.mapping.lotId,ids=['alex','mira'];
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const locate=(state,id='alex')=>state.residents.find(r=>r.id===id);
@@ -43,18 +45,40 @@ const sceneKey=place=>place.kind==='street'?'street':place.lotId===home?'home':'
 const parse=(pair,expectedRaw=raw)=>{
  assert.equal(pair[0],expectedRaw,'retained native source bytes');
  const parsed=parseCityEnvelope(pair[1],top.catalog,top.mapping,undefined,top.spatial);
- assert.equal(parsed.ok,true,parsed.reason);return parsed.root;
+ assert.equal(parsed.ok,true,parsed.reason);
+ const fence=readCitySourceFence(parsed.envelope);assert.equal(fence.ok,true,fence.reason);assert.equal(fence.source,pair[0]);
+ return parsed.root;
 };
 let context=null;
 async function freshContext(input={raw,checkpoint}){
  const c=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
- await c.addInitScript(({key,bound,raw,checkpoint,tour})=>{
+ await c.addInitScript(({key,bound,raw,checkpoint,tour,captureBootWrites})=>{
   if(location.protocol!=='http:'||window.top!==window)return;
-  if(!sessionStorage.getItem('world03-seeded')){localStorage.setItem(key,raw);localStorage.setItem(bound,checkpoint);sessionStorage.setItem('world03-seeded','1');}
+  if(!sessionStorage.getItem('world03-seeded')){
+   if(raw!==null)localStorage.setItem(key,raw);
+   if(checkpoint!==null)localStorage.setItem(bound,checkpoint);
+   sessionStorage.setItem('world03-seeded','1');
+  }
+  if(captureBootWrites){
+   const set=Storage.prototype.setItem,get=Storage.prototype.getItem;
+   Storage.prototype.setItem=function(k,v){
+    const result=set.call(this,k,v);
+    if(this===localStorage&&(k===key||k===bound)){
+     const counter=k===key?'world03-source-writes':'world03-bound-writes';
+     set.call(sessionStorage,counter,String(Number(get.call(sessionStorage,counter)||0)+1));
+     if(k===bound){
+      let row;try{row=JSON.parse(String(v))}catch{}
+      if(row?.kind==='lifesim-city-save'&&row.schema===1&&!get.call(sessionStorage,'world03-first-city2'))set.call(sessionStorage,'world03-last-city1',String(v));
+      if(row?.kind==='lifesim-city-save'&&row.schema===2&&!get.call(sessionStorage,'world03-first-city2'))set.call(sessionStorage,'world03-first-city2',String(v));
+     }
+    }
+    return result;
+   };
+  }
   window.__world03AtBoot=[localStorage.getItem(key),localStorage.getItem(bound)];
   localStorage.setItem(tour,'done');window.__world03TrustedTaps=0;
   document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__world03TrustedTaps++;},true);
- },{key:SAVE_KEY,bound,raw:input.raw,checkpoint:input.checkpoint,tour:UI_TOUR_STORAGE_KEY});
+ },{key:SAVE_KEY,bound,raw:input.raw,checkpoint:input.checkpoint,tour:UI_TOUR_STORAGE_KEY,captureBootWrites:!!input.captureBootWrites});
  const page=await c.newPage();page.on('pageerror',e=>report.errors.push(e.message));page.on('crash',()=>report.errors.push('renderer crash'));
  return {context:c,page};
 }
@@ -490,6 +514,166 @@ async function mapGestureScenario(page){
  report.checks.push('map phone bounds, trusted SVG touch/buttons and pointer drag, synthetic touch-pointer pinch/cancel/lostcapture, read-only close');
 }
 
+
+/** Cold authority qualification. Seed only isolated storage; the application
+ * performs both real migrations, reload, portable preview and confirmation. */
+async function coldBootScenario(page,input,{importOld=false,ordinary=false}={}){
+ const b=bridge(page,input.raw),{ready,observe,pair,stored,tap}=b;
+ const capture=()=>page.evaluate(()=>({
+  city1:sessionStorage.getItem('world03-last-city1'),city2:sessionStorage.getItem('world03-first-city2'),
+  sourceWrites:Number(sessionStorage.getItem('world03-source-writes')||0),
+  boundWrites:Number(sessionStorage.getItem('world03-bound-writes')||0)
+ }));
+ await page.goto(url.href,{waitUntil:'domcontentloaded'});await ready();
+ const boot=await capture();assert.equal(boot.sourceWrites,0,'cold migration never writes the original V1 key');
+ assert.ok(boot.city1&&boot.city2,'real selected city1 and first city2 writes');
+ assert.ok(boot.boundWrites>=2);
+ const prev=parseCityEnvelope(boot.city1,top.legacyCatalog,top.mapping);
+ assert.equal(prev.ok,true,prev.reason);
+ const upgrade=upgradeCityEnvelopeForTravel(boot.city1,{legacyCatalog:top.legacyCatalog,catalog:top.catalog,mapping:top.mapping,spatial:top.spatial});
+ assert.equal(upgrade.ok,true,upgrade.reason);
+ const first=parseCityEnvelope(boot.city2,top.catalog,top.mapping,undefined,top.spatial);
+ assert.equal(first.ok,true,first.reason);
+ assert.deepEqual(first.layout,upgrade.parsed.layout,'actual first committed city2 equals the strict selected city1 inverse');
+ assert.deepEqual(first.envelope.recovery,prev.envelope.recovery);
+ assert.equal(first.envelope.meta.lineageId,prev.envelope.meta.lineageId);
+ assert.equal(first.envelope.meta.generation,prev.envelope.meta.generation+1);
+ assert.equal(first.envelope.recovery.kind,input.raw===null?'new':'native-v1');
+ if(input.raw!==null)assert.equal(first.envelope.recovery.bytes,input.raw);
+ assert.equal(parseCityEnvelope(boot.city2,top.legacyCatalog,top.mapping).ok,false,'legacy binding cannot silently read new envelope');
+ const root=await stored();assert.ok(ids.every(id=>root.people[id].actor.place.lotId===home));
+ assert.equal((await observe()).scene.key,'home');assert.equal((await observe()).locked,false);
+ const row={origin:input.raw===null?'fresh':'v1',sourcePreserved:true,sourceWrites:boot.sourceWrites,boundWrites:boot.boundWrites,
+  city1Sha:digest(boot.city1),firstCity2Sha:digest(boot.city2),lineagePreserved:true,legacyBindingRefuses:true};
+ report.cold.push(row);
+ if(importOld){
+  const before=await pair(),counts=await capture();
+  // Native UI chooses the actual prior city1 export, not an invented city2.
+  const preview=async()=>{
+   await tap('#view-toggle');
+   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),tap('#backup-import-btn')]);
+   await chooser.setFiles({name:'world03-prior-city1.json',mimeType:'application/json',buffer:Buffer.from(boot.city1)});
+   await page.locator('#backup-review[open]').waitFor({state:'visible'});
+   assert.deepEqual(await pair(),before,'portable preview is read-only');
+   assert.equal((await capture()).boundWrites,counts.boundWrites);
+  };
+  await preview();await tap('#backup-cancel');
+  assert.equal(await page.locator('#backup-review[open]').count(),0);
+  assert.deepEqual(await pair(),before,'cancel preserves exact native storage');
+  // Backup import leaves menu closed after preview; the next invocation
+  // goes through the same actual file picker.
+  await preview();
+  const navigation=page.waitForNavigation({waitUntil:'domcontentloaded'});
+  await tap('#backup-apply');await navigation;await ready();
+  const imported=await pair(),decoded=parseCityEnvelope(imported[1],top.catalog,top.mapping,undefined,top.spatial);
+  assert.equal(decoded.ok,true,decoded.reason);
+  assert.equal(imported[0],input.raw);
+  // Compare the actual durable inverse on the selected lineage. Normal boot
+  // can refresh transient manual pause; compare the canonical partition after
+  // normalizing only the explicit QA pause, not data/position/queues.
+  const expected=upgrade.parsed.root,actual=decoded.root;
+  assert.deepEqual(snapshotIndependentHousehold(actual),snapshotIndependentHousehold(expected),'schema1 portable import/reload preserves the upgraded native state');
+  assert.equal((await capture()).sourceWrites,0);
+  row.import={source:'actual prior city1',cancelReadOnly:true,reloaded:true,sourcePreserved:true,sha:digest(imported[1])};
+ }
+ if(ordinary){
+  const before=await pair();
+  await page.goto(new URL(base).href,{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.getElementById('loading')?.hidden===true,null,{timeout:120000});
+  assert.equal(await page.evaluate(()=>typeof window.__LifeSimWorld03QA),'undefined');
+  assert.equal(await page.evaluate(()=>typeof window.__LifeSimWorldReadQA),'undefined');
+  assert.equal(await page.locator('#menu-world03-map').getAttribute('hidden'),null,'selected city2 is supported at ordinary entry');
+  await tap('#view-toggle');await tap('#menu-world03-map');await page.locator('#world03-map[open]').waitFor({state:'visible'});
+  await tap('.world03-map-close');
+  const current=await pair();assert.equal(current[0],before[0]);parse(current,input.raw);
+  assert.equal((await capture()).sourceWrites,0);
+  row.ordinary={query:new URL(page.url()).search,city2:true,mapOpened:true,noDiagnostics:true};
+ }
+ return await pair();
+}
+async function unsupportedColdScenario(page,input){
+ const b=bridge(page,input.raw);
+ await page.goto(new URL(base).href,{waitUntil:'domcontentloaded'});
+ await page.locator('#city-save-recovery').waitFor({state:'visible',timeout:30000});
+ await page.waitForTimeout(1000);
+ assert.deepEqual(await b.pair(),[input.raw,input.checkpoint],'unknown future save remains byte exact');
+ assert.equal(await page.evaluate(()=>typeof window.__LifeSimWorld03QA),'undefined');
+ const writes=await page.evaluate(()=>[Number(sessionStorage.getItem('world03-source-writes')||0),Number(sessionStorage.getItem('world03-bound-writes')||0)]);
+ assert.deepEqual(writes,[0,0],'startup recovery performs no source or bound writes');
+ await page.screenshot({path:dir+'/future-recovery.png'});
+ report.cold.push({origin:'future-schema',locked:true,sourceWrites:writes[0],boundWrites:writes[1],exactBytes:true});
+}
+async function localOwnerScenario(page,{away}){
+ const {observe,stored,pair,tap}=bridge(page);
+ const root=await stored(),before=await pair(),live=await observe();
+ const read=await page.evaluate(()=>window.__LifeSimWorldReadQA.read());
+ assert.equal(read.ok,true,read.reason);
+ assert.equal(read.view.mapping.lotId,home);assert.equal(read.view.mapping.catalogRevision,2);
+ assert.equal(read.view.mapping.householdId,top.mapping.householdId);
+ assert.deepEqual([...read.view.localIds].sort(),[...ids].sort());
+ // The existing READ-P2 projection deliberately reports membership and
+ // unknown presence; physical location is the separate native spatial owner.
+ assert.equal(read.view.hudId,live.selected);
+ assert.equal(live.selected,'alex');assert.equal(live.manualPause,true);
+ assert.equal(away,root.people.alex.actor.place.lotId!==home);
+ assert.deepEqual(await pair(),before,'read-only owner projection');
+ await tap('#home-open');await tap('#home-outdoors');
+ if(away){
+  assert.equal(await page.locator('#parcel-editor').isVisible(),false,'foreign lot must never acquire home editor');
+  assert.match(await page.locator('#toast').innerText(),/выбери жителя дома/);
+  if(await page.locator('#home-close').isVisible())await tap('#home-close');
+  const denied=await stored();
+  assert.deepEqual(denied.world,root.world);assert.deepEqual(denied.shop,root.shop);
+  assert.deepEqual(denied.financialHistory,root.financialHistory);
+  assert.deepEqual(denied.people.alex.actor.place,root.people.alex.actor.place);
+  report.local={awayDenied:true,homeOwnerRead:true};return;
+ }
+ // Reuse WORLD-02 C's qualified editor flow, but run it against the real
+ // returned schema2 actor and the same original home owner.
+ const sku='garden.flower.calendula',candidates=[];
+ for(let x=15;x<=23;x+=2)for(let z=-9;z<=9;z+=2){
+  const pose={x,z,yaw:0},proposal=previewOutdoorFeatureEdit(root,{operation:'place',itemId:sku,pose});
+  if(proposal.ok)candidates.push({pose,cost:proposal.cost});
+ }
+ assert.ok(candidates.length,'native home placements');
+ const parcel=action=>'[data-parcel-action="'+action+'"]';
+ await tap(parcel('group:garden'));await tap(parcel('pick:'+sku));
+ const project=()=>page.evaluate(async candidates=>{
+  const {Application,Vec3}=await import('playcanvas');
+  const camera=Application.getApplication().root.findByName('Camera').camera;
+  const canvas=document.querySelector('#game-canvas'),rect=canvas.getBoundingClientRect();
+  for(const candidate of candidates){
+   const point=candidate.pose,v=camera.worldToScreen(new Vec3(point.x,-.53,point.z));
+   const x=Math.round(v.x+rect.left),y=Math.round(v.y+rect.top);
+   if([[0,0],[-5,0],[5,0],[0,-5],[0,5]].every(([dx,dy])=>document.elementFromPoint(x+dx,y+dy)===canvas))return {x,y,cost:candidate.cost};
+  }return null;
+ },candidates);
+ let point=await project();
+ for(let n=0;!point&&n<3;n++){await tap(parcel('zoom-out'));point=await project();}
+ assert.ok(point,'unoccluded home placement');
+ const touches=await page.evaluate(()=>window.__world03TrustedTaps);
+ await page.touchscreen.tap(point.x,point.y);
+ assert.ok(await page.evaluate(n=>window.__world03TrustedTaps>n,touches),'actual trusted home edit touch');
+ assert.equal(await page.locator(parcel('apply')).isEnabled(),true);
+ const pre=await stored();
+ await tap(parcel('apply'));
+ const after=await stored();
+ assert.equal(after.shop.credits,pre.shop.credits-point.cost);
+ assert.equal(after.world.outdoors.features.length,pre.world.outdoors.features.length+1);
+ assert.equal(after.financialHistory.nextId,pre.financialHistory.nextId+1);
+ assert.deepEqual(after.financialHistory.entries.slice(0,-1),pre.financialHistory.entries);
+ const row=after.financialHistory.entries.at(-1);
+ assert.equal(row.delta,-point.cost);assert.equal(row.kind,'purchase');
+ assert.equal(row.ownedEffect?.domain,'finance');assert.equal(row.ownedEffect?.householdId,top.mapping.householdId);assert.equal(row.ownedEffect?.lotId,home);
+ assert.deepEqual(after.people.alex.actor.place,pre.people.alex.actor.place);
+ assert.equal((await pair())[0],before[0]);
+ await page.screenshot({path:dir+'/home-edit.png'});
+ await tap(parcel('exit'));await page.reload({waitUntil:'domcontentloaded'});await bridge(page).ready();
+ const reloaded=await stored();assert.deepEqual(reloaded.world.outdoors,after.world.outdoors);
+ assert.deepEqual(reloaded.financialHistory,after.financialHistory);assert.equal(reloaded.shop.credits,after.shop.credits);
+ report.local={...report.local,homeEdit:true,price:point.cost,receiptId:row.id,owner:row.ownedEffect,reload:true};
+}
+
 try{
  const first=await freshContext();context=first.context;const page=first.page;
  await page.goto(url.href,{waitUntil:'domcontentloaded'});
@@ -519,10 +703,12 @@ try{
  await page.waitForFunction(()=>window.__LifeSimWorld03QA.observe().residents.some(r=>r.id==='alex'&&r.place.lotId==='sage-cottage'&&r.action===null),null,{timeout:120000});
  await pause();const arrived=await observe();assert.equal(arrived.scene.key,'lot:sage-cottage');assert.equal(arrived.scene.interiors,1);assert.equal(arrived.visualFault,false);
  await page.locator('#game-canvas').screenshot({path:dir+'/interior.png'});
+ await localOwnerScenario(page,{away:true});
  await openMap();await select(top.mapping.lotId);assert.equal(await page.locator('#world03-go').isEnabled(),true);await tap('#world03-go');await resume();
  await page.waitForFunction(home=>window.__LifeSimWorld03QA.observe().residents.some(r=>r.id==='alex'&&r.place.lotId===home&&r.action===null),top.mapping.lotId,{timeout:150000});
  await pause();const returned=await observe();assert.equal(returned.scene.key,'home');assert.equal(returned.scene.interiors,0);assert.equal(returned.locked,false);assert.equal(returned.visualFault,false);
- await stored();assert.deepEqual(report.errors,[]);report.checks.push('empty interior visit and physical return; released preview; no browser exceptions');
+ await stored();await localOwnerScenario(page,{away:false});assert.deepEqual(report.errors,[]);report.checks.push('empty interior visit and physical return; released preview; no browser exceptions');
+ report.checks.push('scoped owner read, foreign-lot editor denial, real home edit and exact reload');
  await context.close();context=null;
  const second=await freshContext();context=second.context;
  await groupScenario(second.page);assert.deepEqual(report.errors,[]);
@@ -531,6 +717,18 @@ try{
  const four=makeFourBrowserFixture(),third=await freshContext(four);context=third.context;
  await fourSceneScenario(third.page,four);assert.deepEqual(report.errors,[]);
  report.checks.push('actual four-person routes, two independent groups, PlayCanvas failure cleanup and exact reload');
+ await context.close();context=null;
+ report.cold=[];
+ const coldInput={raw:null,checkpoint:null,captureBootWrites:true},cold=await freshContext(coldInput);context=cold.context;
+ const coldPair=await coldBootScenario(cold.page,coldInput,{ordinary:true});await context.close();context=null;
+ const legacyInput={raw,checkpoint:null,captureBootWrites:true},legacy=await freshContext(legacyInput);context=legacy.context;
+ await coldBootScenario(legacy.page,legacyInput,{importOld:true});await context.close();context=null;
+ const future=JSON.parse(coldPair[1]);future.schema=99;
+ const futureInput={raw:coldPair[0],checkpoint:JSON.stringify(future),captureBootWrites:true};
+ const bad=await freshContext(futureInput);context=bad.context;
+ await unsupportedColdScenario(bad.page,futureInput);
+ assert.deepEqual(report.errors,[]);
+ report.checks.push('actual cold new/V1 city1-city2 migrations, schema1 portable cancel/import, ordinary selected city2 boot and future recovery');
  report.ok=true;
 }catch(error){report.failure=String(error?.stack??error);const page=context?.pages().at(-1);if(page){try{report.last=await page.evaluate(()=>window.__LifeSimWorld03QA?.observe()??{loading:document.getElementById('loading')?.textContent});await page.screenshot({path:dir+'/failure.png',timeout:5000});}catch{}}throw error;
 }finally{writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));await context?.close();await browser.close();}
