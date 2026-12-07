@@ -185,6 +185,9 @@ export function createWashWorkspace({pc,a,names,reach,applyStance,releaseStance}
   const sourceAxis=v=>inv.transformVector(a.wrapper.getWorldTransform().transformVector(V(v))).normalize();
   const sourceFront=sourceAxis([0,0,1]),sourceUp=sourceAxis([0,1,0]);
   const sourceFrame={position:xyz(sourcePos),forward:xyz(sourceFront),up:xyz(sourceUp)};
+  // All rigs require the actual supported floor, not merely reachable wrists.
+  // A yard-side stance was formerly admitted for CAS at y=-.53m.
+  if(Math.abs(sourcePos.y)>.0001)return fail('standing-floor-mismatch',{sourceFrame});
   if(a.prepVisualRoot&&(
    Math.hypot(sourcePos.x,sourcePos.y,sourcePos.z+1.05)>.0001||
    sourceFront.distance(V([0,0,1]))>.0001||sourceUp.distance(V([0,1,0]))>.0001))

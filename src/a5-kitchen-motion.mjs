@@ -3,7 +3,7 @@
  * No kitchen stock, time, XP, movement or persisted fields are changed.
  */
 import {ACTIONS} from './simulation.js';
-import {resolveActionFurniture,rotateLocal} from './furniture-catalog.js';
+import {resolveActionFurniture,rotateLocal,furnitureActionApproach} from './furniture-catalog.js';
 import {fixtureContactLayout} from './furniture-transform.js';
 import {FRIDGE_LAYOUT,fridgeActionFrame} from './fridge-interaction.js';
 import {outdoorGrill} from './grill-r1.js';
@@ -409,6 +409,7 @@ export function kitchenMotionFrame(world,actor){
  const item=kind==='grill'?outdoorGrill(world,a.targetInstanceId):
  resolveActionFurniture(world,kind,kind==='prep'&&a.id==='cook'?a.prepInstanceId:a.targetInstanceId);
  if(!item||!Number.isFinite(item.x)||!Number.isFinite(item.z))return null;
+ if(kind!=='grill'&&!furnitureActionApproach(world,kind,item.instanceId))return null;
  const t=a.elapsed*2*Math.PI/(kind==='prep'?1.5:kind==='cook'?3.2:kind==='grill'?3.8:2.4);
  // Markers correspond to the existing front rim/work surface; utensils extend
  // from the grip into the worktop rather than forcing unreachable wrists.
