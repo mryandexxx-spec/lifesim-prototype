@@ -50,7 +50,41 @@ PROBE="""async ({who,fixture})=>{
  const camera=app.root.findByName('Camera'),rect=app.graphicsDevice.canvas.getBoundingClientRect();
  const project=p=>{const s=camera.camera.worldToScreen(p);return s.z>0&&s.x>=0&&s.x<=rect.width&&s.y>=0&&s.y<=rect.height};
  const visible={fixture:project(item.getPosition().clone().add(new pc.Vec3(0,.65,0))),actor:project(new pc.Vec3(actor.position.x,1.25,actor.position.z))};
- return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,
+ const inv=new pc.Mat4().copy(item.getWorldTransform()).invert(),local=p=>xyz(inv.transformPoint(p));
+ const cameraLocal=local(camera.getPosition());
+ // Actual rig samples only, not a skin-contact solver. For configured
+ // residents, resolve the unique visible wrist-pair rig nearest the
+ // addressed actor, never the hidden procedural fallback.
+ const effective=n=>{for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true;};
+ const legacyOwner=legacy?app.root.findByName(who==='alex'?'Meshy Alex visual':'Meshy Mira visual')?.children?.[0]:null;
+ const pos=n=>n?xyz(n.getPosition()):null;
+ const visibleHeads=[];
+ if(!legacy){
+  const walk=n=>{if(n.name==='head'&&effective(n))visibleHeads.push(n);for(const c of n.children||[])walk(c);};walk(app.root);
+ }
+ const owners=[];
+ for(const h of visibleHeads){
+  let n=h;while(n&&n!==app.root&&!n.findByName('wrist.R'))n=n.parent;
+  if(!n||n===app.root||!n.findByName('wrist.L')||!effective(n.findByName('wrist.R'))||!effective(n.findByName('wrist.L')))continue;
+  const hp=h.getPosition(),dist=Math.hypot(hp.x-actor.position.x,hp.z-actor.position.z);
+  owners.push({n,dist});
+ }
+ owners.sort((a,b)=>a.dist-b.dist);
+ const identified=owners.length&&owners[0].dist<=.45&&(owners.length===1||owners[1].dist-owners[0].dist>.30);
+ const owner=legacy?legacyOwner:identified?owners[0].n:null;
+ const bones={},boneNodes={};
+ if(owner){
+  for(const side of ['R','L'])for(const [part,cas,native] of [['arm','upperarm01','Arm'],['fore','lowerarm01','ForeArm'],['hand','wrist','Hand'],['foot','foot','Foot']]){
+   const b=owner.findByName(legacy?'mixamorig:'+(side==='R'?'Right':'Left')+native:cas+'.'+side);
+   if(b&&effective(b)){bones[side+'-'+part]=local(b.getPosition());boneNodes[side+'-'+part]=b.name;}
+  }
+  const h=owner.findByName(legacy?'mixamorig:Head':'head');if(h&&effective(h))bones.head=local(h.getPosition());
+ }
+ const pose={available:!!owner,owner:owner?.name??null,candidates:owners.map(x=>({name:x.n.name,distance:x.dist})),
+  bones,boneNodes,clip:legacy?owner?.anim?.baseLayer?.activeState??null:__A5World.stats().find(r=>r.id===who)?.clip??null,
+  facing:__A5World.facingFrame(who),casStats:legacy?null:__A5World.stats().find(r=>r.id===who)??null,
+  actorFixture:local(new pc.Vec3(actor.position.x,item.getPosition().y,actor.position.z)),ownerPosition:pos(owner)};
+ return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,
   weight:furnitureUseWeight(actor.action,fixture),item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
   version:root.version,rig:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
 }"""
@@ -80,6 +114,21 @@ async def run(*,fresh,rows,out,cases):
   async def pause(value):
    if (await read())['paused']!=value:await page.locator('#pause-btn').tap()
    assert (await read())['paused']==value
+  async def front_review(label,held):
+   # Both views from the front hemisphere in instance coordinates; actual
+   # camera is measured after completed-frame focus, not assumed by yaw.
+   receipts=[]
+   for name,yaw in [('front-right',125-case['yaw']),('front-left',235-case['yaw'])]:
+    view=await focus(page,target,yaw);assert view['ok'],view
+    state=await read();qualify(state,held['model']['modelId'])
+    assert state['paused'] and state['action']==held['action'] and state['parts']==held['parts'],state
+    assert state['cameraLocal'][2]<-1 and abs(state['cameraLocal'][0])>1,state
+    assert state['visible']['fixture'] and state['visible']['actor'],state
+    await page.screenshot(path=str(folder/(who+'-'+label+'-'+name+'.png')))
+    receipts.append({'view':name,'state':state})
+   (folder/(who+'-'+label+'-review.json')).write_text(json.dumps(receipts,indent=2))
+   print('B26_FRONT_REVIEW',who,label,[(r['view'],r['state']['cameraLocal']) for r in receipts],flush=True)
+   return receipts
   async def bounded():
    before=await read();qualify(before);identity=before['model']['modelId']
    assert before['paused'] and before['action'] is None and before['weight']==0,before
@@ -113,6 +162,7 @@ async def run(*,fresh,rows,out,cases):
    qualify(held,identity);qualify(still,identity)
    assert held['paused'] and held['weight']>=.99 and held['action']==still['action'] and held['minutes']==still['minutes'] and held['parts']==still['parts'],(held,still)
    await page.screenshot(path=str(folder/(who+'-held.png')))
+   held_review=await front_review('held',held)
    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
    camera=await focus(page,target,35-case['yaw']);assert camera['ok'],camera
    cold=await read();qualify(cold);await page.wait_for_timeout(250);cold_still=await read();qualify(cold_still)
@@ -120,6 +170,7 @@ async def run(*,fresh,rows,out,cases):
    assert abs(cold['weight']-held['weight'])<=1e-6 and cold['parts']==cold_still['parts'],(cold,cold_still)
    for p,q in zip(held['parts'],cold['parts']):assert math.dist(p['position'],q['position'])<=.00001,(p,q)
    await page.screenshot(path=str(folder/(who+'-cold.png')))
+   cold_review=await front_review('cold',cold)
    tail=[];identity=cold['model']['modelId'];complete=case['yaw'] in (90,180)
    if complete:
     await pause(False);deadline=time.monotonic()+25
@@ -139,7 +190,7 @@ async def run(*,fresh,rows,out,cases):
    await page.wait_for_timeout(300);done=await read();qualify(done,identity)
    assert not done['action'] and done['weight']==0 and done['credits']==before['credits'] and done['item']==before['item'],done
    await page.screenshot(path=str(folder/(who+'-exit.png')))
-   receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled'}
+   receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled','heldReview':held_review,'coldReview':cold_review}
    (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
    return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using)}
   try:
@@ -147,7 +198,7 @@ async def run(*,fresh,rows,out,cases):
    return await asyncio.wait_for(bounded(),timeout=100)
   finally:await ctx.close()
  for case in cases:reports.append(await one(case))
- (folder/'summary.json').write_text(json.dumps({'status':'NATIVE_DRAWER_PREVIEW_PASS','cases':reports,'scope':'sampled actual drawer transforms; ART, full skin clearance, ownership move/store and second geometry pending'},indent=2))
+ (folder/'summary.json').write_text(json.dumps({'status':'NATIVE_DRAWER_PREVIEW_PASS','cases':reports,'scope':'actual drawer transforms and front-side pose observations; ART, full skin clearance, ownership move/store and second geometry pending'},indent=2))
  print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),flush=True)
 
 if __name__=='__main__' and '--prepare' in sys.argv:prepare()
