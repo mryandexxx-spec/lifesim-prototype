@@ -1,4 +1,4 @@
-/** Independent qualification goldens pinned to original W03 and W06 source assets.
+/** Independent qualification goldens pinned to original W03, W06 and reviewed W07 source assets.
  * This is test data, not the runtime's compatibility or asset manifest.
  */
 const freeze=value=>{if(value&&typeof value==='object'){for(const v of Object.values(value))freeze(v);Object.freeze(value)}return value};
@@ -8,7 +8,13 @@ export const SOURCE_GOLDEN=freeze({
  female_casualsuit02:{sex:'female',path:'i2/female_casualsuit02-opaque.glb',bytes:3678512,sha256:'c1d8af4ae7b06a0ce0e8cb338733aa955d9f0fd118f48ba9eedc15aa0213cfb8',upperIndices:7572,lowerIndices:8892},
  female_sportsuit01:{sex:'female',path:'i2/female_sportsuit01-opaque.glb',bytes:2164204,sha256:'eff0b093a1e5fae594320234fd6db5aeb292c3ec88747d60a0bb4d08824f0271',upperIndices:5172,lowerIndices:5136},
  male_sweater01:{"sex":"male","path":"i2/male_sweater01-garment.glb","bytes":2544272,"sha256":"b6deaf302ea8f3570cd1ada466fff6ed51acd0c9ef60f9f9e888253323111e9a","upperIndices":6792,"coverage":{"path":"i2/male_sweater01-coverage.json","bytes":368978,"sha256":"0040b50a54cf744c019fef55641b3e7245bec57352b77e9c0b48a866e13a715d"},"templateMask":{"hidden":3862,"hiddenTriangleIdsJSONSHA256":"c0140348d7cda9e735e9593053b77b5cbdd00540466c58b868881d5c70dfb44b","visibleIndicesJSONSHA256":"254b569be4ff1d4903cbd27649693c8fa2c3b3d3425165ece028de80e19ab8da"}},
- male_crewneck01:{"sex":"male","path":"i2/male_crewneck01-garment.glb","bytes":614812,"sha256":"514c53c3aa2276ff099cabc2f9aec2c78baae2c9f2ec8fa750e44b2ced96b15c","upperIndices":4104,"coverage":{"path":"i2/male_crewneck01-coverage.json","bytes":390425,"sha256":"ea1af7d610d9e527c0e2b4a3a1517ff88e425f4cc011653b746722173389c182"},"templateMask":{"hidden":2534,"hiddenTriangleIdsJSONSHA256":"b340bcd21aa7ff9da2f5473d5e4bc748e52e0e53843711383a063e9027f26278","visibleIndicesJSONSHA256":"e7287c888ccd3c5a9bec0a461e8676535b503d57a651a890585f99aec48be512"}}
+ male_crewneck01:{"sex":"male","path":"i2/male_crewneck01-garment.glb","bytes":614812,"sha256":"514c53c3aa2276ff099cabc2f9aec2c78baae2c9f2ec8fa750e44b2ced96b15c","upperIndices":4104,"coverage":{"path":"i2/male_crewneck01-coverage.json","bytes":390425,"sha256":"ea1af7d610d9e527c0e2b4a3a1517ff88e425f4cc011653b746722173389c182"},"templateMask":{"hidden":2534,"hiddenTriangleIdsJSONSHA256":"b340bcd21aa7ff9da2f5473d5e4bc748e52e0e53843711383a063e9027f26278","visibleIndicesJSONSHA256":"e7287c888ccd3c5a9bec0a461e8676535b503d57a651a890585f99aec48be512"}},
+ male_tee_navy01:{"sex":"male","path":"i2/male_tee_navy01-garment.glb","bytes":614856,"sha256":"1ebc5222c365cbff4bf779a0121885ab7ae33b85b8fd8bc2b483ec270bb71758","upperIndices":4104,"coverage":{"path":"i2/male_tee_navy01-coverage.json","bytes":390425,"sha256":"a4280ceffa3f5729c2fca43433a0f71398a4e14d3f6d484cf374fd94d697e6de"},"templateMask":{"hidden":2534,"hiddenTriangleIdsJSONSHA256":"b340bcd21aa7ff9da2f5473d5e4bc748e52e0e53843711383a063e9027f26278","visibleIndicesJSONSHA256":"e7287c888ccd3c5a9bec0a461e8676535b503d57a651a890585f99aec48be512"}},
+ male_tee_stripe01:{"sex":"male","path":"i2/male_tee_stripe01-garment.glb","bytes":615880,"sha256":"8b019dffe89f0ee38219f3b1eeabe7b5351f27fbd665d1980da9e41b13df7be7","upperIndices":4104,"coverage":{"path":"i2/male_tee_stripe01-coverage.json","bytes":390427,"sha256":"a35dec7d2a63f975617841783ec96290020ad02e1343d11e63299a5134cdf804"},"templateMask":{"hidden":2534,"hiddenTriangleIdsJSONSHA256":"b340bcd21aa7ff9da2f5473d5e4bc748e52e0e53843711383a063e9027f26278","visibleIndicesJSONSHA256":"e7287c888ccd3c5a9bec0a461e8676535b503d57a651a890585f99aec48be512"}},
+ male_tee_relaxed01:{"sex":"male","path":"i2/male_tee_relaxed01-garment.glb","bytes":1158792,"sha256":"98ffada1e9ca0e132848da0808bf3f04bcecb36996837641e943237344b1f805","upperIndices":4104,"coverage":{"path":"i2/male_tee_relaxed01-coverage.json","bytes":390428,"sha256":"bb750f95d771828049d1da6e1a7ec98fc2519dd3180308f17bca41f1ca2cf7b7"},"templateMask":{"hidden":2534,"hiddenTriangleIdsJSONSHA256":"b340bcd21aa7ff9da2f5473d5e4bc748e52e0e53843711383a063e9027f26278","visibleIndicesJSONSHA256":"e7287c888ccd3c5a9bec0a461e8676535b503d57a651a890585f99aec48be512"}},
+ male_knit_sage01:{"sex":"male","path":"i2/male_knit_sage01-garment.glb","bytes":2545632,"sha256":"e98080cb41aa8ff40e1895d2de93754bc1e861c5ffd181ccd6540963ae87d0dc","upperIndices":6792,"coverage":{"path":"i2/male_knit_sage01-coverage.json","bytes":368980,"sha256":"2bf830597121a9f4d3cdfabe960558dc54f9c4b9a02d0c77625e9d3b188a3b39"},"templateMask":{"hidden":3862,"hiddenTriangleIdsJSONSHA256":"c0140348d7cda9e735e9593053b77b5cbdd00540466c58b868881d5c70dfb44b","visibleIndicesJSONSHA256":"254b569be4ff1d4903cbd27649693c8fa2c3b3d3425165ece028de80e19ab8da"}},
+ male_knit_grid01:{"sex":"male","path":"i2/male_knit_grid01-garment.glb","bytes":2545448,"sha256":"9073eab5f061d073aa4b5a32655510479781e385dc5594ef31057ed01b3b85d4","upperIndices":6792,"coverage":{"path":"i2/male_knit_grid01-coverage.json","bytes":368980,"sha256":"c4065544d9b414bafd7c35c6f46b25cb25aadcc62295fbd18652d4c288b83929"},"templateMask":{"hidden":3862,"hiddenTriangleIdsJSONSHA256":"c0140348d7cda9e735e9593053b77b5cbdd00540466c58b868881d5c70dfb44b","visibleIndicesJSONSHA256":"254b569be4ff1d4903cbd27649693c8fa2c3b3d3425165ece028de80e19ab8da"}},
+ male_knit_relaxed01:{"sex":"male","path":"i2/male_knit_relaxed01-garment.glb","bytes":3394280,"sha256":"f374be8dc51c15d17ef3e84a43ca4cf16c23713a7935cdff433d2d557351363e","upperIndices":6792,"coverage":{"path":"i2/male_knit_relaxed01-coverage.json","bytes":368983,"sha256":"3648b9d1d8d14fcf3431e3174453afe9ab130c5cad7c69c33212c97bd34dfcde"},"templateMask":{"hidden":3862,"hiddenTriangleIdsJSONSHA256":"c0140348d7cda9e735e9593053b77b5cbdd00540466c58b868881d5c70dfb44b","visibleIndicesJSONSHA256":"254b569be4ff1d4903cbd27649693c8fa2c3b3d3425165ece028de80e19ab8da"}}
 });
 // Frozen W04 published descriptor 465ccd1cfc1ffe4d5dac6c2aca8555d3d10a3d2db6845a704505e86e4430c5f0;
 // selected original lower index bytes are little-endian uint32, independent of W05.
@@ -53,7 +59,19 @@ export const SUPPORTED_PAIR_GOLDEN=freeze([
  {"sex":"male","upper":"male_sweater01","lower":"male_casualsuit02","legacy":null},
  {"sex":"male","upper":"male_sweater01","lower":"male_elegantsuit01","legacy":null},
  {"sex":"male","upper":"male_crewneck01","lower":"male_casualsuit02","legacy":null},
- {"sex":"male","upper":"male_crewneck01","lower":"male_elegantsuit01","legacy":null}
+ {"sex":"male","upper":"male_crewneck01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_tee_navy01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_tee_navy01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_tee_stripe01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_tee_stripe01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_tee_relaxed01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_tee_relaxed01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_knit_sage01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_knit_sage01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_knit_grid01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_knit_grid01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_knit_relaxed01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_knit_relaxed01","lower":"male_elegantsuit01","legacy":null}
 ]);
 export const WARDROBE_CASES=freeze([
  {id:'male-jacket-jeans',sex:'male',upper:'male_elegantsuit01',lower:'male_casualsuit02',initial:'male_casualsuit02',footwear:'sneakers',indices:[36990,5136],bodyAxes:[.5,-.4,.35],seatSource:'male_casualsuit02',failureSource:'male_elegantsuit01'},
@@ -62,7 +80,15 @@ export const WARDROBE_CASES=freeze([
  {"id":"male-template-sweater-jeans","sex":"male","upper":"male_sweater01","lower":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[6792,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":null},
  {"id":"male-template-sweater-trousers","sex":"male","upper":"male_sweater01","lower":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[6792,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null},
  {"id":"male-template-crewneck-jeans","sex":"male","upper":"male_crewneck01","lower":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[4104,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":"male_crewneck01"},
- {"id":"male-template-crewneck-trousers","sex":"male","upper":"male_crewneck01","lower":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[4104,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null}
+ {"id":"male-template-crewneck-trousers","sex":"male","upper":"male_crewneck01","lower":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[4104,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null},
+ {"id":"male_tee_navy01-jeans","sex":"male","upper":"male_tee_navy01","lower":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[4104,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":"male_tee_navy01"},
+ {"id":"male_tee_stripe01-trousers","sex":"male","upper":"male_tee_stripe01","lower":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[4104,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null},
+ {"id":"male_tee_relaxed01-jeans","sex":"male","upper":"male_tee_relaxed01","lower":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[4104,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":null},
+ {"id":"male_tee_relaxed01-trousers","sex":"male","upper":"male_tee_relaxed01","lower":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[4104,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null},
+ {"id":"male_knit_sage01-trousers","sex":"male","upper":"male_knit_sage01","lower":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[6792,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null},
+ {"id":"male_knit_grid01-jeans","sex":"male","upper":"male_knit_grid01","lower":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[6792,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":null},
+ {"id":"male_knit_relaxed01-jeans","sex":"male","upper":"male_knit_relaxed01","lower":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[6792,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":null},
+ {"id":"male_knit_relaxed01-trousers","sex":"male","upper":"male_knit_relaxed01","lower":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[6792,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null}
 ]);
 export const STANDING_ENDPOINTS=freeze([[-1,-1,-1],[1,1,1]]);
 export function wardrobeCase(id){
