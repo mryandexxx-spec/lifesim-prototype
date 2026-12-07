@@ -10,21 +10,35 @@ export function neighborhoodSceneKey(place,homeId){
 export function createNeighborhoodScene({pc,app,topology}){
  const data=neighborhoodProjection(topology);if(!data)throw Error('Invalid neighborhood');
  const material=new Map(),houseShells=new Map();let district=null,active=null,staged=null,generation=0,disposed=false;
- const keys=new WeakMap(),lots=new Map(data.lots.map(l=>[l.id,l]));
+ const keys=new WeakMap(),lots=new Map(data.lots.map(l=>[l.id,l])),ownedRoots=new Set();
+ let cleanupErrors=0;
  function mat(color){if(!material.has(color)){
-  const m=new pc.StandardMaterial();m.diffuse=new pc.Color().fromString(color);m.roughness=.84;m.update();material.set(color,m);
+  const m=new pc.StandardMaterial();
+  try{m.diffuse=new pc.Color().fromString(color);m.roughness=.84;m.update();material.set(color,m);}
+  catch(error){try{m.destroy();}catch{cleanupErrors++;}throw error;}
  }return material.get(color);}
- const root=name=>{const e=new pc.Entity(name);e.enabled=false;app.root.addChild(e);return e;};
+ function releaseRoot(e){
+  if(!ownedRoots.has(e))return;
+  e.destroy();ownedRoots.delete(e);
+ }
+ function root(name){
+  const e=new pc.Entity(name);ownedRoots.add(e);
+  try{e.enabled=false;app.root.addChild(e);return e;}
+  catch(error){try{releaseRoot(e);}catch{cleanupErrors++;}throw error;}
+ }
  function mesh(parent,name,x,y,z,sx,sy,sz,color,type='box',yaw=0){
-  const e=new pc.Entity(name);e.addComponent('render',{type,material:mat(color),castShadows:true});
-  e.setLocalPosition(x,y,z);e.setLocalScale(sx,sy,sz);if(yaw)e.setLocalEulerAngles(0,yaw,0);parent.addChild(e);return e;
+  const e=new pc.Entity(name);
+  // Attach before allocating GPU/component state. A failed component or
+  // transform remains under the staged owner's recursive cleanup.
+  parent.addChild(e);e.addComponent('render',{type,material:mat(color),castShadows:true});
+  e.setLocalPosition(x,y,z);e.setLocalScale(sx,sy,sz);if(yaw)e.setLocalEulerAngles(0,yaw,0);return e;
  }
  function strip(parent,name,a,b,width,color,y=.012,thickness=.06){
   const dx=b.x-a.x,dz=b.z-a.z,l=Math.hypot(dx,dz);if(l<1e-6)return;
   mesh(parent,name,(a.x+b.x)/2,y,(a.z+b.z)/2,width,thickness,l+.03,color,'box',Math.atan2(dx,dz)*180/Math.PI);
  }
  function local(parent,lot,name){
-  const e=new pc.Entity(name);e.setLocalPosition(lot.origin.x,0,lot.origin.z);e.setLocalEulerAngles(0,-lot.yaw*180/Math.PI,0);parent.addChild(e);return e;
+  const e=new pc.Entity(name);parent.addChild(e);e.setLocalPosition(lot.origin.x,0,lot.origin.z);e.setLocalEulerAngles(0,-lot.yaw*180/Math.PI,0);return e;
  }
  function tree(parent,x,z,variant){
   mesh(parent,'Tree trunk',x,.95,z,.26,1.9,.26,'#92755c','cylinder');
@@ -78,7 +92,7 @@ export function createNeighborhoodScene({pc,app,topology}){
    // Continue visual roads past catalog bounds without inventing walkable
    // destinations. The map shows only actual route geometry.
    district=next;return district;
-  }catch(e){next.destroy();houseShells.clear();throw e;}
+  }catch(e){try{releaseRoot(next);}catch{cleanupErrors++;}houseShells.clear();throw e;}
  }
  function buildInterior(l){
   const e=root('WORLD03 empty interior '+l.id);
@@ -97,35 +111,54 @@ export function createNeighborhoodScene({pc,app,topology}){
    mesh(n,'Window vertical bar',cx,1.62,b.maxZ-.16,.10,1.16,.05,trim);
    mesh(n,'Window sill',cx,.91,b.maxZ-.18,2.75,.12,.32,trim);
    return e;
-  }catch(error){e.destroy();throw error;}
+  }catch(error){try{releaseRoot(e);}catch{cleanupErrors++;}throw error;}
  }
- function clearStage(){if(staged?.interior&&staged.interior!==active?.interior)staged.interior.destroy();staged=null;}
+ function clearStage(){const row=staged;staged=null;if(row){keys.delete(row.token);if(row.interior&&row.interior!==active?.interior)releaseRoot(row.interior);}}
  function prepare(place){
   if(disposed)return {ok:false,reason:'scene-disposed'};
   const key=neighborhoodSceneKey(place,data.homeId);if(!key||place.kind==='lot'&&!lots.has(place.lotId))return {ok:false,reason:'unknown-place'};
   const lot=place.kind==='lot'?lots.get(place.lotId):null;
   if(lot?.access==='closed')return {ok:false,reason:'closed-lot'};
-  clearStage();const id=++generation;
+  const id=++generation;
   try{
+   clearStage();
    if(key!=='home')buildDistrict();
    const interior=lot?.style==='interior'?(active?.key===key?active.interior:buildInterior(lot)):null;
    const token=Object.freeze({});staged={key,id,token,interior};keys.set(token,staged);
    return {ok:true,token,key};
-  }catch{clearStage();return {ok:false,reason:'scene-preparation-failed'};}
+  }catch{try{clearStage();}catch{cleanupErrors++;}if(cleanupErrors)dispose();return {ok:false,reason:'scene-preparation-failed'};}
  }
  function activate(token,committedPlace){
   const row=keys.get(token),key=neighborhoodSceneKey(committedPlace,data.homeId);
   if(disposed||row!==staged||!row||row.id!==generation||row.key!==key)return false;
-  if(active?.interior&&active.interior!==row.interior)active.interior.destroy();
-  for(const shell of houseShells.values())shell.enabled=true;
-  if(district)district.enabled=key!=='home';
-  if(row.interior){
-   houseShells.get(committedPlace.lotId).enabled=false;row.interior.enabled=true;
+  try{
+   const previous=active?.interior;
+   for(const shell of houseShells.values())shell.enabled=true;
+   if(district)district.enabled=key!=='home';
+   if(row.interior){
+    houseShells.get(committedPlace.lotId).enabled=false;row.interior.enabled=true;
+   }
+   if(previous&&previous!==row.interior)releaseRoot(previous);
+   active=row;staged=null;keys.delete(token);return true;
+  }catch{
+   // A caller may already have confirmed the durable frame transition.
+   // Do not present a partially activated scene as either valid frame.
+   // Dispose only this owner's resources; the browser must reload its
+   // canonical saved location, never roll back the committed actor.
+   dispose();return false;
   }
-  active=row;staged=null;keys.delete(token);return true;
  }
- function cancel(token){if(!staged||staged.token!==token)return false;clearStage();generation++;return true;}
- return {prepare,activate,cancel,projection:data,status:()=>({key:active?.key??null,staged:staged?.key??null,exterior:!!district?.enabled,interiors:Number(!!active?.interior)+Number(!!staged?.interior&&staged.interior!==active?.interior),materials:material.size}),
-  dispose(){if(disposed)return;disposed=true;clearStage();active?.interior?.destroy();district?.destroy();for(const m of material.values())m.destroy();material.clear();houseShells.clear();active=null;district=null;generation++;}
- };
+ function cancel(token){
+  if(!staged||staged.token!==token)return false;
+  generation++;try{clearStage();return true;}catch{cleanupErrors++;dispose();return false;}
+ }
+ function dispose(){
+  if(disposed)return;disposed=true;generation++;
+  if(staged)keys.delete(staged.token);if(active)keys.delete(active.token);
+  staged=null;active=null;district=null;houseShells.clear();
+  for(const e of [...ownedRoots])try{releaseRoot(e);}catch{cleanupErrors++;}
+  for(const m of material.values())try{m.destroy();}catch{cleanupErrors++;}
+  material.clear();
+ }
+ return {prepare,activate,cancel,projection:data,status:()=>({key:active?.key??null,staged:staged?.key??null,exterior:!!district?.enabled,interiors:Number(!!active?.interior)+Number(!!staged?.interior&&staged.interior!==active?.interior),materials:material.size,disposed,ownedRoots:ownedRoots.size,cleanupErrors}),dispose};
 }

@@ -6741,6 +6741,27 @@ async function boot() {
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
   const view={...CAMERA_INITIAL};
   const selectedCityPlace=()=>getActor(game,activeHudResident())?.place;
+  function fenceWorld03VisualFault(message){
+    if(world03VisualFault)return;
+    world03VisualFault=true;
+    // The durable native outcome remains authoritative. Stop writers and
+    // input in this document, rather than reverting a confirmed handoff.
+    retireOwnerReadForReload();
+    independentStorageSession?.retire?.();
+    retireSaveLease();
+    neighborhoodScene?.dispose();
+    const dialog=document.createElement('dialog');
+    dialog.id='world03-visual-recovery';dialog.className='city-recovery-dialog';
+    dialog.setAttribute('aria-label','Восстановление 3D-сцены');
+    const title=document.createElement('h2');title.textContent='Не удалось показать участок';
+    const detail=document.createElement('p');detail.textContent=message;
+    const retry=document.createElement('button');retry.type='button';retry.id='world03-visual-reload';
+    retry.className='startup-retry';retry.textContent='Перезагрузить игру';
+    retry.addEventListener('click',()=>window.location.reload());
+    dialog.append(title,detail,retry);document.body.append(dialog);
+    dialog.addEventListener('cancel',e=>e.preventDefault());
+    dialog.showModal();retry.focus({preventScroll:true});
+  }
   function syncCityScene(place){
     if(!neighborhoodScene||!place)return false;
     if(neighborhoodScene.status().key===neighborhoodSceneKey(place,legacyOwnerTopology.mapping.lotId))return true;
@@ -7134,15 +7155,20 @@ async function boot() {
       // other residents still receive an exact guarded physical handoff.
       const displayPlace=id===activeHudResident()?proposal.place:selectedCityPlace();
       const stage=neighborhoodScene.prepare(displayPlace);
-      if(!stage.ok){cityRetryAt=performance.now()+1500;toast('Не удалось подготовить участок');break;}
+      if(!stage.ok){
+        if(neighborhoodScene.status().disposed){fenceWorld03VisualFault('Сцена недоступна. Последнее подтверждённое сохранение не изменено.');return null;}
+        cityRetryAt=performance.now()+1500;toast('Не удалось подготовить участок');break;
+      }
       const committed=independentStorageSession.commitTravelHandoff(game,proposal.token);
       if(!committed.ok){
-        neighborhoodScene.cancel(stage.token);verifyIndependentStorage();
+        const canceled=neighborhoodScene.cancel(stage.token);
+        verifyIndependentStorage();
         if(saveStorageLocked||boundWriteUncertain)return null;
+        if(!canceled){fenceWorld03VisualFault('Не удалось освободить сцену. Перезагрузи игру.');return null;}
         cityRetryAt=performance.now()+1500;toast('Переход не подтверждён: '+committed.reason);break;
       }
       if(!neighborhoodScene.activate(stage.token,displayPlace)){
-        world03VisualFault=true;toast('Переход сохранён. Перезагрузи игру для восстановления 3D.');return null;
+        fenceWorld03VisualFault('Переход сохранён. Перезагрузи игру для восстановления 3D.');return null;
       }
     }
     return events;
@@ -11521,7 +11547,7 @@ async function boot() {
     if(neighborhoodScene&&bootReadyToSave&&!world03VisualFault){
       const editing=buildMode||furnishMode||outdoorMode;
       if(cityEditing!==editing){cityEditing=editing;if(!editing)applyCityCameraBounds();}
-      if(!editing&&!syncCityScene(selectedCityPlace())){world03VisualFault=true;toast('Не удалось показать участок. Перезагрузи игру.');}
+      if(!editing&&!syncCityScene(selectedCityPlace())){fenceWorld03VisualFault('Местоположение сохранено. Перезагрузи игру для восстановления 3D.');return;}
       const actor=getActor(game,activeHudResident()),point=residentRenderPoint(game,activeHudResident());
       if(point&&cityFollow&&!editing&&!world03MapPause&&!cameraGesture.count()&&(actor?.action?.id==='travel'||!residentAtHome(game,activeHudResident()))){
         setView(stepCameraFocus(view,point,dt,6.5));

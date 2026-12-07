@@ -15,6 +15,7 @@ import {parseCityEnvelope} from '../src/city/persisted-state.js';
 import {spatialPositionToCity} from '../src/city/spatial.js';
 import {validateSpatialRuntime} from '../src/city/spatial-runtime.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
+import {fourResidentFixture} from './world-03-four-fixture.mjs';
 const engine=process.env.WORLD03_ENGINE??'webkit',base=process.env.WORLD03_URL??'http://127.0.0.1:8765/';
 const type=engine==='webkit'?webkit:chromium,dir='artifacts/world03-c2-'+engine;
 mkdirSync(dir,{recursive:true});
@@ -39,13 +40,13 @@ const home=top.mapping.lotId,ids=['alex','mira'];
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const locate=(state,id='alex')=>state.residents.find(r=>r.id===id);
 const sceneKey=place=>place.kind==='street'?'street':place.lotId===home?'home':'lot:'+place.lotId;
-const parse=pair=>{
- assert.equal(pair[0],raw,'retained native source bytes');
+const parse=(pair,expectedRaw=raw)=>{
+ assert.equal(pair[0],expectedRaw,'retained native source bytes');
  const parsed=parseCityEnvelope(pair[1],top.catalog,top.mapping,undefined,top.spatial);
  assert.equal(parsed.ok,true,parsed.reason);return parsed.root;
 };
 let context=null;
-async function freshContext(){
+async function freshContext(input={raw,checkpoint}){
  const c=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
  await c.addInitScript(({key,bound,raw,checkpoint,tour})=>{
   if(location.protocol!=='http:'||window.top!==window)return;
@@ -53,16 +54,16 @@ async function freshContext(){
   window.__world03AtBoot=[localStorage.getItem(key),localStorage.getItem(bound)];
   localStorage.setItem(tour,'done');window.__world03TrustedTaps=0;
   document.addEventListener('touchstart',e=>{if(e.isTrusted)window.__world03TrustedTaps++;},true);
- },{key:SAVE_KEY,bound,raw,checkpoint,tour:UI_TOUR_STORAGE_KEY});
+ },{key:SAVE_KEY,bound,raw:input.raw,checkpoint:input.checkpoint,tour:UI_TOUR_STORAGE_KEY});
  const page=await c.newPage();page.on('pageerror',e=>report.errors.push(e.message));page.on('crash',()=>report.errors.push('renderer crash'));
  return {context:c,page};
 }
-function bridge(page){
+function bridge(page,expectedRaw=raw){
  const ready=()=>page.waitForFunction(()=>window.__LifeSimWorld03QA?.observe().ready===true&&document.getElementById('loading')?.hidden===true,null,{timeout:120000});
  const observe=()=>page.evaluate(()=>window.__LifeSimWorld03QA.observe());
  const tap=async selector=>{const before=await page.evaluate(()=>window.__world03TrustedTaps);await page.locator(selector).tap();assert.ok(await page.evaluate(n=>window.__world03TrustedTaps>n,before),'trusted touch '+selector);};
  const pair=()=>page.evaluate(({key,bound})=>[localStorage.getItem(key),localStorage.getItem(bound)],{key:SAVE_KEY,bound});
- const stored=async()=>parse(await pair());
+ const stored=async()=>parse(await pair(),expectedRaw);
  const openMap=async()=>{await tap('#view-toggle');await tap('#menu-world03-map');await page.locator('#world03-map[open]').waitFor();};
  const pause=async()=>{if(!(await observe()).manualPause)await tap('#pause-btn');};
  const resume=async()=>{if((await observe()).manualPause)await tap('#pause-btn');};
@@ -236,6 +237,167 @@ async function groupScenario(page){
  report.group.cancelled=nativePositions(last);
  report.group.ok=true;
 }
+function makeFourBrowserFixture(){
+ const seed=fourResidentFixture(),source=JSON.stringify(seed.root),data=new Map([[SAVE_KEY,source]]);
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const native=openIndependentStorageSession(storage,SAVE_KEY,bound);
+ assert.equal(native.status,'ready',native.reason);assert.equal(native.write().ok,true);
+ const checkpoint=data.get(bound);assert.equal(JSON.parse(checkpoint).schema,1);
+ return {raw:source,checkpoint,ids:seed.ids,extras:seed.extras};
+}
+async function fourSceneScenario(page,input){
+ const {ready,observe,tap,pair,stored,openMap,pause,resume,select}=bridge(page,input.raw);
+ const ids=input.ids,extras=input.extras,left=ids.slice(0,2),right=ids.slice(2);
+ const actor=(root,id)=>root.people[id].actor;
+ const groups=root=>Object.values(root.travelGroups.byId);
+ const member=id=>'#world03-map [data-resident-id="'+id+'"]';
+ const position=(root,id)=>({place:actor(root,id).place,position:actor(root,id).position});
+ report.four={checks:[],faults:[]};
+ await page.goto(url.href,{waitUntil:'domcontentloaded'});await ready();await pause();
+ const initial=await stored();assert.deepEqual(Object.keys(initial.people).sort(),[...ids].sort());
+ assert.ok(ids.every(id=>actor(initial,id).place.lotId===home&&!actor(initial,id).action));
+ const rigs=async()=>page.evaluate(()=>({rows:window.__A5World.stats().map(({id,status,bones,visible,fallback,mode,position})=>({id,status,bones,visible,fallback,mode,position})),distinct:window.__A5World.distinctBones()}));
+ const readyRigs=()=>page.waitForFunction(n=>window.__A5World?.stats().length===n&&window.__A5World.stats().every(r=>r.status==='ready'&&r.bones===104&&r.visible&&!r.fallback)&&window.__A5World.distinctBones()===104*n,extras.length,{timeout:120000});
+ await readyRigs();
+ async function command(lot,members){
+  await openMap();await select(lot);
+  for(const id of ids){const pressed=await page.locator(member(id)).getAttribute('aria-pressed');if((pressed==='true')!==members.includes(id))await tap(member(id));}
+  assert.equal(await page.locator('#world03-go').isEnabled(),true);
+  assert.match(await page.locator('#world03-map-status').innerText(),new RegExp(members.length+' чел'));
+  const before=await stored(),previous=new Set(groups(before).map(g=>g.id));
+  await tap('#world03-go');const queued=await stored(),added=groups(queued).filter(g=>!previous.has(g.id));
+  assert.equal(added.length,1);const g=added[0];
+  assert.equal(g.toPortalId,lot+'-in');assert.deepEqual(g.participants.map(p=>p.residentId).sort(),[...members].sort());
+  assert.equal(new Set(g.participants.map(p=>p.seq)).size,members.length);
+  for(const p of g.participants)assert.ok(queued.actionQueues.byResident[p.residentId].some(q=>q.type==='travel'&&q.travelId===g.id&&q.seq===p.seq));
+  for(const id of ids)assert.deepEqual(position(queued,id),position(before,id),'enqueue never relocates');
+  return g;
+ }
+ const arrival=async(assignments,timeout=180000)=>page.waitForFunction(targets=>window.__LifeSimWorld03QA.observe().residents.every(a=>a.place.lotId===targets[a.id]&&a.action===null),assignments,{timeout});
+ const first=await command('sun-court',ids);
+ if(await page.locator('#speed-btn').innerText()==='1×')await tap('#speed-btn');
+ await resume();
+ for(const id of extras)await page.waitForFunction(id=>{
+  const a=window.__LifeSimWorld03QA.observe().residents.find(r=>r.id===id),rig=window.__A5World?.stats().find(r=>r.id===id);
+  return a?.place.kind==='street'&&a.action==='travel'&&rig?.mode==='Toyxyz_Walk_forwards'&&rig.visible&&!rig.fallback&&rig.bones===104;
+ },id,{timeout:120000});
+ await arrival(Object.fromEntries(ids.map(id=>[id,'sun-court'])));await pause();
+ const courtyard=await stored();assert.equal(groups(courtyard).length,0);assert.ok(validateSpatialRuntime(courtyard,{physical:true}));
+ for(const p of first.participants){assert.equal(actor(courtyard,p.residentId).place.lotId,'sun-court');assert.deepEqual(actor(courtyard,p.residentId).position,p.arrivalPoint);}
+ assert.equal((await observe()).scene.key,'lot:sun-court');await readyRigs();
+ report.four.courtyard={positions:ids.map(id=>({id,...position(courtyard,id)})),rigs:await rigs()};
+ await page.locator('#game-canvas').screenshot({path:dir+'/four-courtyard.png'});
+ report.four.checks.push('four admitted owners, two real distinct CAS skeletons in street walk, exact four arrival slots');
+ const g1=await command('sage-cottage',left),g2=await command('birch-court',right);
+ assert.notEqual(g1.id,g2.id);assert.equal(groups(await stored()).length,2);
+ // Inject at the real PlayCanvas allocation/enable boundary. No game
+ // callback, actor mutation, time manipulation or storage replacement.
+ await page.evaluate(async({key,bound,extras})=>{
+  const pc=await import('playcanvas'),app=pc.Application.getApplication(),proto=pc.Entity.prototype,add=proto.addComponent,set=Storage.prototype.setItem;
+  const watched=extras.map(id=>app.root.findByName('CAS resident '+id));assertPositive(watched.every(Boolean),'existing CAS roots');
+  function assertPositive(v,message){if(!v)throw Error(message);}
+  const camera=app.root.findByName('Camera'),failedNodes=[];
+  const data={phase:'prepare',attempts:0,activation:null,hookError:null,first:null,crossingWrites:0,boundWrites:0,sourceWrites:0};
+  const getPair=()=>[localStorage.getItem(key),localStorage.getItem(bound)];
+  function interior(node){for(let p=node;p;p=p.parent)if(p.name==='WORLD03 empty interior sage-cottage')return p;return null;}
+  Storage.prototype.setItem=function(k,v){
+   if(this===localStorage){
+    if(k===key)data.sourceWrites++;
+    if(k===bound){
+     data.boundWrites++;
+     const live=window.__LifeSimWorld03QA.observe(),a=live.residents.find(r=>r.id==='alex');
+     const candidate=JSON.parse(String(v));
+     if(a?.place.kind==='street'&&candidate?.state?.people?.alex?.actor?.place?.lotId==='sage-cottage')data.crossingWrites++;
+    }
+   }
+   return set.call(this,k,v);
+  };
+  proto.addComponent=function(...args){
+   const result=add.apply(this,args),owner=this.name==='Oak floor'&&interior(this);
+   if(!owner)return result;
+   if(data.phase==='prepare'){
+    data.attempts++;failedNodes.push(this);
+    if(!data.first)data.first={live:window.__LifeSimWorld03QA.observe(),pair:getPair(),allocated:!!this.render};
+    throw Error('WORLD03 injected component failure after allocation');
+   }
+   if(data.phase==='activate'){
+    let at=owner,descriptor=null;
+    while(at&&!descriptor){descriptor=Object.getOwnPropertyDescriptor(at,'enabled');at=Object.getPrototypeOf(at);}
+    if(!descriptor?.get||!descriptor?.set){data.hookError='missing engine enabled accessor';throw Error(data.hookError);}
+    Object.defineProperty(owner,'enabled',{configurable:true,get(){return descriptor.get.call(this);},set(value){
+     descriptor.set.call(this,value);
+     if(value===true&&!data.activation){
+      data.activation={live:window.__LifeSimWorld03QA.observe(),pair:getPair(),enabled:descriptor.get.call(this)};
+      data.phase='done';throw Error('WORLD03 injected activation failure after enable');
+     }
+    }});
+   }
+   return result;
+  };
+  window.__world03SceneProbe={
+   phase:value=>{data.phase=value;},
+   snapshot:()=>({...data,failedReleased:failedNodes.length>0&&failedNodes.every(n=>!n.parent&&!n.render),borrowedIntact:watched.every((n,i)=>app.root.findByName('CAS resident '+extras[i])===n)&&app.root.findByName('Camera')===camera&&pc.Application.getApplication()===app,ownedVisible:app.root.children.filter(n=>n.name.startsWith('WORLD03 ')).map(n=>n.name)}),
+   restore(){proto.addComponent=add;Storage.prototype.setItem=set;}
+  };
+ },{key:SAVE_KEY,bound,extras});
+ const probe=()=>page.evaluate(()=>window.__world03SceneProbe.snapshot());
+ await resume();
+ // Both independently admitted groups share this directed street.
+ await page.waitForFunction(({left,right})=>{const s=window.__LifeSimWorld03QA.observe().residents;return left.some(id=>s.find(a=>a.id===id)?.place.kind==='street')&&right.some(id=>s.find(a=>a.id===id)?.place.kind==='street');},{left,right},{timeout:120000});
+ report.four.overlap=await observe();
+ await page.locator('#game-canvas').screenshot({path:dir+'/four-shared-road.png'});
+ await page.waitForFunction(()=>window.__world03SceneProbe.snapshot().attempts>0&&window.__LifeSimWorld03QA.observe().scene.staged===null,null,{timeout:150000});
+ await pause();
+ const denied=await probe(),held=await observe();
+ assert.ok(denied.first?.allocated&&denied.failedReleased&&denied.borrowedIntact);
+ assert.equal(denied.sourceWrites,0);assert.equal(denied.crossingWrites,0);
+ assert.equal(held.scene.key,'street');assert.equal(held.scene.interiors,0);assert.equal(held.scene.staged,null);
+ assert.equal(held.scene.disposed,false);assert.equal(held.scene.cleanupErrors,0);assert.equal(held.visualFault,false);
+ assert.equal(locate(held).place.kind,'street');assert.equal(actor(await stored(),'alex').place.kind,'street');
+ assert.deepEqual(locate(held).position,locate(denied.first.live).position,'failed stage never adopts frame or moves through boundary');
+ report.four.faults.push({stage:'prepare',attempts:denied.attempts,allocated:denied.first.allocated,released:denied.failedReleased,borrowedIntact:denied.borrowedIntact,committedCrossings:denied.crossingWrites,scene:held.scene});
+ await page.evaluate(()=>window.__world03SceneProbe.phase('activate'));await resume();
+ await page.waitForFunction(()=>{const p=window.__world03SceneProbe.snapshot();return p.hookError||p.activation&&window.__LifeSimWorld03QA.observe().visualFault;},null,{timeout:120000});
+ const failed=await probe(),frozen=await observe();
+ assert.equal(failed.hookError,null);assert.ok(failed.activation?.enabled&&failed.borrowedIntact);
+ assert.equal(failed.crossingWrites,1);assert.equal(failed.sourceWrites,0);
+ assert.equal(failed.activation.live.scene.staged,'lot:sage-cottage');
+ const durable=parse(failed.activation.pair,input.raw);assert.equal(actor(durable,'alex').place.lotId,'sage-cottage');
+ assert.equal(locate(frozen).place.lotId,'sage-cottage','confirmed native destination must not roll back');
+ assert.equal(frozen.visualFault,true);assert.equal(frozen.scene.disposed,true);assert.equal(frozen.scene.ownedRoots,0);
+ assert.equal(frozen.scene.materials,0);assert.equal(frozen.scene.interiors,0);assert.equal(frozen.scene.cleanupErrors,0);
+ assert.deepEqual(failed.ownedVisible,[]);
+ await page.locator('#world03-visual-recovery[open]').waitFor({state:'visible'});
+ await page.screenshot({path:dir+'/four-visual-recovery.png'});
+ await page.waitForTimeout(8500);
+ const after=await observe(),afterProbe=await probe();
+ assert.equal(after.minutes,frozen.minutes);assert.deepEqual(after.residents,frozen.residents);
+ assert.equal(afterProbe.boundWrites,failed.boundWrites,'visual fence blocks periodic writes');
+ assert.deepEqual(await pair(),failed.activation.pair);
+ report.four.faults.push({stage:'activate',committedCrossings:failed.crossingWrites,borrowedIntact:failed.borrowedIntact,durableSha:digest(failed.activation.pair[1]),scene:frozen.scene,autosaveFenced:true});
+ await page.evaluate(()=>{
+  window.__world03SceneProbe.restore();
+  sessionStorage.removeItem('world03-visual-trusted');
+  document.addEventListener('touchstart',e=>{if(e.isTrusted&&e.target.closest?.('#world03-visual-reload'))sessionStorage.setItem('world03-visual-trusted','1');},true);
+ });
+ await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:120000}),page.locator('#world03-visual-reload').tap()]);
+ await ready();await pause();
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem('world03-visual-trusted')),'1');
+ assert.deepEqual(await page.evaluate(()=>window.__world03AtBoot),failed.activation.pair,'reload selects exact confirmed bytes');
+ const recovered=await observe();assert.equal(recovered.scene.key,'lot:sage-cottage');
+ assert.equal(recovered.scene.interiors,1);assert.equal(recovered.visualFault,false);assert.equal(recovered.locked,false);await readyRigs();
+ await resume();await arrival(Object.fromEntries([...left.map(id=>[id,'sage-cottage']),...right.map(id=>[id,'birch-court'])]));await pause();
+ const last=await stored();assert.equal(groups(last).length,0);assert.ok(validateSpatialRuntime(last,{physical:true}));
+ for(const g of [g1,g2])for(const p of g.participants)assert.deepEqual(actor(last,p.residentId).position,p.arrivalPoint);
+ await page.locator('#game-canvas').screenshot({path:dir+'/four-interior.png'});
+ await tap('#pick-'+right[0]);
+ await page.waitForFunction(()=>window.__LifeSimWorld03QA.observe().scene.key==='lot:birch-court',null,{timeout:15000});
+ const switched=await observe();assert.equal(switched.scene.interiors,0);assert.equal(switched.scene.ownedRoots,1);assert.equal(switched.visualFault,false);
+ await readyRigs();await page.locator('#game-canvas').screenshot({path:dir+'/four-other-courtyard.png'});
+ report.four.final={positions:ids.map(id=>({id,...position(last,id)})),rigs:await rigs(),scene:switched.scene};
+ report.four.checks.push('independent groups overlap, real preparation/activation failures, exact recovery, completed routes, released interior after resident selection');
+ report.four.ok=true;
+}
 try{
  const first=await freshContext();context=first.context;const page=first.page;
  await page.goto(url.href,{waitUntil:'domcontentloaded'});
@@ -272,6 +434,10 @@ try{
  const second=await freshContext();context=second.context;
  await groupScenario(second.page);assert.deepEqual(report.errors,[]);
  report.checks.push('actual two-resident map, group cancellation, quota and uncertain handoff recovery');
+ await context.close();context=null;
+ const four=makeFourBrowserFixture(),third=await freshContext(four);context=third.context;
+ await fourSceneScenario(third.page,four);assert.deepEqual(report.errors,[]);
+ report.checks.push('actual four-person routes, two independent groups, PlayCanvas failure cleanup and exact reload');
  report.ok=true;
 }catch(error){report.failure=String(error?.stack??error);const page=context?.pages().at(-1);if(page){try{report.last=await page.evaluate(()=>window.__LifeSimWorld03QA?.observe()??{loading:document.getElementById('loading')?.textContent});await page.screenshot({path:dir+'/failure.png',timeout:5000});}catch{}}throw error;
 }finally{writeFileSync(dir+'/report.json',JSON.stringify(report,null,2));await context?.close();await browser.close();}
