@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {createMeshyFurnitureVisual,markFurnitureOverlay,FURNITURE_SURFACES,FURNITURE_ASSET_HOLDS,furnitureOverlayPose} from '../src/meshy-furniture-visual.js';
-import {meshyFurnitureFit,meshyFurnitureUrl} from '../src/meshy-furniture-policy.js';
+import {meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureSpec} from '../src/meshy-furniture-policy.js';
+import {bindNativeFurnitureParts,applyNativeFurnitureParts} from '../src/meshy-furniture-visual.js';
 
 class Entity{
  constructor(name){this.name=name;this.enabled=true;this.parent=null;this.children=[];this.handlers=new Map();const tags=new Set();this.tags={add:(...v)=>v.forEach(x=>tags.add(x)),has:x=>tags.has(x)};this.p=[0,0,0];this.s=[1,1,1];this.r=[0,0,0];}
@@ -181,4 +182,47 @@ test('B2.1 scene-authored cooker preserves imported root scale; legacy fit uncha
  const old=ready(legacy,{scale});await settle();
  const fit=meshyFurnitureFit(legacy.sku).scale;
  assert.deepEqual(old.s,[fit.x,fit.y,fit.z],'legacy normalized assets retain old fit');
+});
+
+function drawerImport({missing=false,duplicate=false,nested=false,scaled=false}={}){
+ const root=new Entity('cabinet root');root.addChild(new Entity('carcass').addRender());
+ const parts=[0,1,2].map(i=>new Entity('drawer-'+i).addRender());
+ for(let i=0;i<parts.length;i++)if(!(missing&&i===2)){
+  if(nested&&i===2)parts[0].addChild(parts[i]);else root.addChild(parts[i]);
+ }
+ if(duplicate)root.addChild(new Entity('drawer-0').addRender());
+ if(scaled)parts[1].setLocalScale(2,1,1);
+ return {root,parts};
+}
+test('B2.6 actual renderer owns all three drawer nodes, including requested amount before load and close',async()=>{
+ const f=fixture('dresser.reed');assert.equal(f.visual.attach(f.node,f.sku),true);
+ f.visual.setFixtureMotion(f.node,.5);assert.equal(f.visual.presentationStatus(f.node).phase,'loading');
+ const {root,parts}=drawerImport();f.pending[0].resource={instantiateRenderEntity:()=>root};f.pending[0].ok();
+ await settle();const first=f.visual.presentationStatus(f.node);assert.equal(first.phase,'ready');assert.equal(first.modelMeshes,4);assert.equal(first.fallbackEnabled,0);
+ assert.equal(first.nativeParts.length,3);assert.ok(parts.every(p=>p.p[2]===-.155));
+ for(const weight of [1,.75,.2,0,1,0]){
+  f.visual.setFixtureMotion(f.node,weight);const s=f.visual.presentationStatus(f.node);
+  assert.equal(s.modelId,first.modelId);assert.equal(s.modelMeshes,4);assert.equal(s.fallbackEnabled,0);
+  assert.ok(parts.every(p=>p.p[2]===-.31*weight&&p.p[0]===0&&p.p[1]===0));
+  assert.deepEqual(root.findByName('carcass').p,[0,0,0]);
+ }
+ f.node.destroy();assert.equal(f.visual.presentationStatus(f.node),null);
+});
+test('B2.6 invalid native part hierarchy fails before model admission, retaining fallback',async()=>{
+ for(const bad of [{missing:true},{duplicate:true},{nested:true},{scaled:true}]){
+  const f=fixture('dresser.reed');f.visual.attach(f.node,f.sku);f.visual.setFixtureMotion(f.node,1);
+  const {root}=drawerImport(bad);f.pending[0].resource={instantiateRenderEntity:()=>root};f.pending[0].ok();
+  await settle();const s=f.visual.presentationStatus(f.node);assert.equal(s.phase,'failed');assert.equal(s.modelMeshes,0);
+  assert.equal(s.fallbackEnabled,1);assert.equal(f.errors.length,1);
+ }
+});
+test('B2.6 local articulation validates data and rejects nonfinite motion, no special SKU branch',()=>{
+ const {root,parts}=drawerImport(),spec=meshyFurnitureSpec('dresser.reed'),fit=meshyFurnitureFit('dresser.reed');
+ const valid=bindNativeFurnitureParts(root,{...spec,sku:'any-valid-geometry'},fit);assert.equal(valid.length,3);
+ applyNativeFurnitureParts(valid,1);assert.ok(parts.every(p=>p.p[2]===-.31));
+ assert.throws(()=>applyNativeFurnitureParts(valid,NaN));
+ assert.throws(()=>applyNativeFurnitureParts(valid,1.01));
+ for(const patch of [{sha256:'bad'},{bytes:0},{authoredSpace:undefined},{prefabId:'sink'},{articulation:{...spec.articulation,parts:[{name:'drawer-0',translation:[0,0,10],rotation:[0,0,0]}]}}])
+  assert.throws(()=>bindNativeFurnitureParts(root,{...spec,...patch},fit));
+ assert.equal(bindNativeFurnitureParts(root,{...spec,articulation:null},fit),null);
 });

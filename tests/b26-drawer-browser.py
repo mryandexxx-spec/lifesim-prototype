@@ -1,0 +1,153 @@
+"""B2.6 candidate only: actual native dresser interaction, named mesh transforms.
+No runtime overlays, scene transform writes or save writes after boot; use real touch.
+The furniture source is a diagnostic candidate, never merge this branch.
+"""
+import asyncio, json, math, sys, time, hashlib, subprocess, runpy
+from pathlib import Path as P
+
+def blob(data):return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+
+def prepare():
+ seed=P('game/tests/a5-world-seed.mjs');browser=P('game/tests/a5-world-browser.py')
+ old=seed.read_bytes();driver=browser.read_bytes()
+ assert blob(old)=='054062a69f2240a07fc6cbd6f0be06e7b6a8345e'
+ assert blob(driver)=='7ab0911b566a3e55bab5959417e162bf32c56c1b'
+ anchor='  motions={standing,carry,reading,watering,swimming,food,care,finalStages,dancer,speaker};'
+ assert old.decode().count(anchor)==1
+ extra="  const dresserCases=[];\n  for(const [who,yaw] of [[dancer,0],[speaker,90],['alex',180],['mira',270]]){\n   const r=loadHousehold(copy(world));\n   const ids=residentIdsForSimulation(r);\n   for(const id of ids)getActor(r,id).autonomy.enabled=false;\n   const opts={residents:ids.map(id=>({...getActor(r,id).position})),construction:r.world.construction,outdoors:r.world.outdoors};\n   const poses=[{x:10,z:1.5,yaw},{x:11.5,z:1.5,yaw},{x:9,z:0,yaw}];\n   for(let z=-2.5;z<=2.5;z+=.5)for(let x=6;x<=13;x+=.5)poses.push({x,z,yaw});\n   let chosen=null;\n   for(const pose of poses){\n    const bought=buyMarketItem(r.world.furniture,r.shop,'dresser.reed',pose,opts);\n    if(!bought.ok)continue;\n    const trial=copy(r);trial.world.furniture=bought.world;trial.shop=bought.shop;\n    const item=trial.world.furniture.instances.find(i=>i.instanceId===bought.instanceId);\n    if(!item||item.yaw!==yaw||item.purchasePriceCredits!==305)continue;\n    const goal=furnitureActionApproach(trial.world,'dresser',item.instanceId);\n    if(!goal||!isWalkable(goal.x,goal.z,trial.world)||!residentCollisionFree(trial,who,goal))continue;\n    const dx=goal.x-item.x,dz=goal.z-item.z,len=Math.hypot(dx,dz);\n    for(const distance of [1.5,1.8,1.2])for(const turn of [0,Math.PI/2,-Math.PI/2,Math.PI/4,-Math.PI/4]){\n     if(chosen)break;\n     const c=Math.cos(turn),s=Math.sin(turn),from={x:goal.x+distance*(dx*c-dz*s)/len,z:goal.z+distance*(dx*s+dz*c)/len};\n     if(!isWalkable(from.x,from.z,trial.world)||!isClearLine(from,goal,trial.world)||!findPath(from,goal,trial.world))continue;\n     if(!Array.from({length:11},(_,i)=>({x:from.x+(goal.x-from.x)*i/10,z:from.z+(goal.z-from.z)*i/10})).every(p=>residentCollisionFree(trial,who,p)))continue;\n     const actor=getActor(trial,who);actor.position={...from};\n     check(!actor.action,'fresh dresser action '+who);\n     trial.paused=true;const loaded=loadHousehold(copy(trial));\n     check(loaded.world.furniture.instances.some(i=>i.instanceId===item.instanceId&&i.itemDefinitionId==='dresser.reed'&&i.yaw===yaw),'actual dresser restored '+who);\n     check(Math.hypot(getActor(loaded,who).position.x-from.x,getActor(loaded,who).position.z-from.z)<.001,'actual route spawn restored '+who);\n     chosen={who,yaw,fixture:item.instanceId,goal,from,root:copy(loaded),creditsBefore:r.shop.credits,creditsAfter:loaded.shop.credits};\n    }\n    if(chosen)break;\n   }\n   check(chosen&&chosen.creditsBefore-chosen.creditsAfter===305,'dresser route and ownership fixture '+who+' '+yaw);\n   dresserCases.push(chosen);\n  }\n"
+ seed.write_text(old.decode().replace(anchor,extra+anchor.replace('food,care','food,dresserCases,care')))
+ try:subprocess.run(['node','tests/a5-world-seed.mjs','../seed.json'],cwd='game',check=True)
+ finally:seed.write_bytes(old)
+ assert blob(seed.read_bytes())=='054062a69f2240a07fc6cbd6f0be06e7b6a8345e'
+ t=driver.decode()
+ start=t.index("   if scope in ('all','kitchen'):")
+ end=t.index("   if scope in ('all','care'):",start)
+ replacement="""   if scope=='kitchen':
+    import runpy
+    drawer=runpy.run_path('game/tests/b26-drawer-browser.py')
+    await drawer['run'](fresh=fresh,rows=rows,out=out,cases=m['dresserCases'])
+    completed.append('kitchen')
+"""
+ browser.write_text(t[:start]+replacement+t[end:])
+ print('B26_NATIVE_SEED_READY',flush=True)
+
+PROBE="""async ({who,fixture})=>{
+ const pc=await import('playcanvas'),app=pc.Application.getApplication();
+ const {furnitureUseWeight}=await import('/src/furniture-interactions.js');
+ await new Promise((resolve,reject)=>{const done=()=>{clearTimeout(timer);resolve();};const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('frameend timeout'));},2500);app.once('frameend',done);});
+ const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
+ const actor=legacy?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
+ const item=app.root.findByName('F2 purchased / '+fixture),model=__LifeSimFurnitureVisualQA()[fixture];
+ if(!item||!model)throw Error('Missing actual furniture '+fixture);
+ const glb=item.findByName('Meshy furniture dresser.reed');
+ const xyz=v=>[v.x,v.y,v.z],parts=[];
+ if(glb)for(const name of ['carcass','drawer-0','drawer-1','drawer-2']){
+  const node=glb.findByName(name);
+  if(!node)throw Error('Missing actual part '+name);
+  parts.push({name,position:xyz(node.getLocalPosition()),world:xyz(node.getPosition()),rotation:xyz(node.getLocalEulerAngles()),
+    meshes:node.findComponents('render').flatMap(c=>c.meshInstances).length});
+ }
+ const camera=app.root.findByName('Camera'),rect=app.graphicsDevice.canvas.getBoundingClientRect();
+ const project=p=>{const s=camera.camera.worldToScreen(p);return s.z>0&&s.x>=0&&s.x<=rect.width&&s.y>=0&&s.y<=rect.height};
+ const visible={fixture:project(item.getPosition().clone().add(new pc.Vec3(0,.65,0))),actor:project(new pc.Vec3(actor.position.x,1.25,actor.position.z))};
+ return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,
+  weight:furnitureUseWeight(actor.action,fixture),item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
+  version:root.version,rig:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
+}"""
+
+def qualify(s,identity=None):
+ m=s['model'];assert m['phase']=='ready' and m['sku']=='dresser.reed' and m['modelMeshes']==14 and not m['fallbackEnabled'] and not m['missingParts'],s
+ if identity is not None:assert m['modelId']==identity,s
+ assert len(m['nativeParts'])==3 and len(s['parts'])==4,s
+ assert s['parts'][0]['name']=='carcass' and s['parts'][0]['meshes']==2 and math.dist(s['parts'][0]['position'],[0,0,0])<=1e-5,s
+ for i,p in enumerate(s['parts'][1:]):
+  assert p['name']=='drawer-'+str(i) and p['meshes']==4,s
+  assert math.dist(p['position'],[0,0,-.31*s['weight']])<=.001,s
+  assert math.dist(p['rotation'],[0,0,0])<=.001,s
+ assert s['version']==1 and s['item']['itemDefinitionId']=='dresser.reed' and s['item']['purchasePriceCredits']==305,s
+
+async def run(*,fresh,rows,out,cases):
+ helper=runpy.run_path('game/tests/prep-worktop-browser.py');focus=helper['focus_ready']
+ assert len(cases)==4 and [c['yaw'] for c in cases]==[0,90,180,270] and [c['who'] for c in cases][-2:]==['alex','mira']
+ folder=out/'drawer-retail';folder.mkdir(parents=True,exist_ok=True)
+ reports=[]
+ async def one(case):
+  who=case['who'];target=case['fixture'];ctx,page=await fresh(case['root'])
+  read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
+  async def ready():
+   await rows(page,2)
+   await page.wait_for_function("(id)=>{const s=__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='dresser.reed'&&s.modelMeshes===14&&!s.fallbackEnabled&&s.nativeParts.length===3}",arg=target,timeout=30000)
+  async def pause(value):
+   if (await read())['paused']!=value:await page.locator('#pause-btn').tap()
+   assert (await read())['paused']==value
+  async def bounded():
+   before=await read();qualify(before);identity=before['model']['modelId']
+   assert before['paused'] and before['action'] is None and before['weight']==0,before
+   pin=await page.evaluate("""async()=>{const r=await fetch('/assets/furniture/meshy-room-v1/dresser.reed.q-d1-bc617937.glb');if(!r.ok)throw Error('asset HTTP '+r.status);const b=await r.arrayBuffer();return {bytes:b.byteLength,sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('')};}""")
+   assert pin=={'bytes':43660,'sha256':'bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8'},pin
+   await page.locator('#pick-'+who).tap()
+   front=await focus(page,target,215-case['yaw']);assert front['ok'],front
+   await page.screenshot(path=str(folder/(who+'-closed.png')))
+   hit=await focus(page,target,35-case['yaw'],native_tap=True);assert hit['ok'],hit
+   tap=hit['after']['nativeHit'];await page.touchscreen.tap(tap['x'],tap['y'])
+   await page.locator('#action-sheet').wait_for(state='visible');await page.locator('#action-button').tap()
+   await pause(False);trace=[];route=[];using=[];deadline=time.monotonic()+26
+   while time.monotonic()<deadline:
+    s=await read();qualify(s,identity);a=s['action'] or {};trace.append(s)
+    if a.get('id')=='dresser':
+     assert a.get('targetInstanceId')==target,a
+     if a.get('phase')=='walking':
+      assert s['weight']==0,s
+      route.append(s)
+     elif a.get('phase')=='using':
+      using.append(s)
+      if s['weight']>=.99 and s['visible']['fixture'] and s['visible']['actor']:break
+    await page.wait_for_timeout(50)
+   (folder/(who+'-trace.json')).write_text(json.dumps(trace,indent=2))
+   assert route and using and using[-1]['weight']>=.99,('no native opening',trace[-5:])
+   assert any(s['weight']>0 and s['weight']<.99 for s in using),('no observed partial opening',using)
+   assert math.hypot(using[-1]['position']['x']-case['goal']['x'],using[-1]['position']['z']-case['goal']['z'])<=.065,using[-1]
+   assert math.dist([before['position']['x'],before['position']['z']],[using[-1]['position']['x'],using[-1]['position']['z']])>=.9,using[-1]
+   await pause(True);await page.wait_for_timeout(200)
+   held=await read();await page.wait_for_timeout(250);still=await read()
+   qualify(held,identity);qualify(still,identity)
+   assert held['paused'] and held['weight']>=.99 and held['action']==still['action'] and held['minutes']==still['minutes'] and held['parts']==still['parts'],(held,still)
+   await page.screenshot(path=str(folder/(who+'-held.png')))
+   await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
+   camera=await focus(page,target,35-case['yaw']);assert camera['ok'],camera
+   cold=await read();qualify(cold);await page.wait_for_timeout(250);cold_still=await read();qualify(cold_still)
+   assert cold['paused'] and cold['action']==held['action'] and cold['minutes']==held['minutes'] and cold['position']==held['position'],(held,cold)
+   assert abs(cold['weight']-held['weight'])<=1e-6 and cold['parts']==cold_still['parts'],(cold,cold_still)
+   for p,q in zip(held['parts'],cold['parts']):assert math.dist(p['position'],q['position'])<=.00001,(p,q)
+   await page.screenshot(path=str(folder/(who+'-cold.png')))
+   tail=[];identity=cold['model']['modelId'];complete=case['yaw'] in (90,180)
+   if complete:
+    await pause(False);deadline=time.monotonic()+25
+    while time.monotonic()<deadline:
+     s=await read();qualify(s,identity);tail.append(s)
+     if not s['action'] and s['weight']==0:break
+     await page.wait_for_timeout(50)
+    assert tail and any(0<s['weight']<.99 for s in tail),('missing closing motion',tail[-5:])
+   else:
+    await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
+    await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap();await page.locator('#queue-close').tap()
+    for _ in range(60):
+     s=await read();qualify(s,identity);tail.append(s)
+     if not s['action'] and s['weight']==0:break
+     await page.wait_for_timeout(35)
+    await pause(False)
+   await page.wait_for_timeout(300);done=await read();qualify(done,identity)
+   assert not done['action'] and done['weight']==0 and done['credits']==before['credits'] and done['item']==before['item'],done
+   await page.screenshot(path=str(folder/(who+'-exit.png')))
+   receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled'}
+   (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
+   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using)}
+  try:
+   await ready()
+   return await asyncio.wait_for(bounded(),timeout=100)
+  finally:await ctx.close()
+ for case in cases:reports.append(await one(case))
+ (folder/'summary.json').write_text(json.dumps({'status':'NATIVE_DRAWER_PREVIEW_PASS','cases':reports,'scope':'sampled actual drawer transforms; ART, full skin clearance, ownership move/store and second geometry pending'},indent=2))
+ print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),flush=True)
+
+if __name__=='__main__' and '--prepare' in sys.argv:prepare()

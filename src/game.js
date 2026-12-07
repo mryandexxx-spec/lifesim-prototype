@@ -11692,7 +11692,10 @@ function boot() {
         furnitureUseWeight(getActor(game,id)?.action,item.instanceId)));
       // Procedural door animation is only for genuinely unavailable GLBs.
       // Fused cabinet meshes need qualified, named native parts; never swap.
-      if(item.prefabId!=='mirror'&&meshyFurniture.hasModel(node))continue;
+      if(item.prefabId!=='mirror'){
+        meshyFurniture.setFixtureMotion(node,weight);
+        if(meshyFurniture.hasModel(node))continue;
+      }
       const reposition=(part,dx=0,dz=0)=>{
         if(!part)return;
         let base=f4eOriginalPositions.get(part);
