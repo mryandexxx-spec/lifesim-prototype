@@ -33,7 +33,7 @@ def prepare():
 
 PROBE="""async ({who,fixture})=>{
  const pc=await import('playcanvas'),app=pc.Application.getApplication();
- const {storageInspectionState}=await import('/src/storage-contact.mjs');
+ const {storageInspectionState,storageBodyProxyClearance}=await import('/src/storage-contact.mjs');
  const {meshyFurnitureSpec}=await import('/src/meshy-furniture-policy.js');
  await new Promise((resolve,reject)=>{const done=()=>{clearTimeout(timer);resolve();};const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('frameend timeout'));},2500);app.once('frameend',done);});
  const root=__A5World.snapshot(),legacy=who==='alex'||who==='mira';
@@ -92,6 +92,14 @@ PROBE="""async ({who,fixture})=>{
   return a&&e&&w?{side,armLength:Math.hypot(...a.map((v,k)=>v-e[k]))+Math.hypot(...e.map((v,k)=>v-w[k])),shoulderToSurface:Math.hypot(...a.map((v,k)=>v-h.point[k])),wristToSurface:Math.hypot(...w.map((v,k)=>v-h.point[k]))}:null;
  })}))??[];
  const reach=window.__LifeSimStorageReachQA?.(who)??null,rig=window.__LifeSimStorageBonesQA?.(who)??null;
+ const rigLocal=rig?{...rig,head:local(new pc.Vec3(...rig.head)),spine:local(new pc.Vec3(...rig.spine)),pelvis:local(new pc.Vec3(...rig.pelvis)),base:local(new pc.Vec3(...rig.base)),hands:Object.fromEntries(Object.entries(rig.hands).map(([side,h])=>[side,Object.fromEntries(Object.entries(h).map(([k,p])=>[k,k==='knuckles'?p.map(v=>local(new pc.Vec3(...v))):local(new pc.Vec3(...p))]))]))}:null;
+ let bodyCheck=null;
+ if(rigLocal){
+  const r=rigLocal,h=Object.values(r.hands),sh=h.map(v=>v.shoulder),centre=sh[0].map((v,i)=>(v+sh[1][i])/2),width=Math.hypot(...sh[0].map((v,i)=>v-sh[1][i])),radius=Math.min(.14,Math.max(.09,.30*width));
+  const segments=[{name:'pelvis',a:r.pelvis,b:r.pelvis,radius:.13},{name:'trunk',a:r.pelvis,b:r.spine,radius},{name:'chest',a:r.spine,b:centre,radius},{name:'neck',a:centre,b:r.head,radius:.09},{name:'head',a:r.head,b:r.head,radius:.12},
+    ...h.flatMap((v,i)=>[{name:'shoulder-'+i,a:sh[i],b:sh[i],radius:.09},{name:'thigh-'+i,a:v.thigh,b:v.shin,radius:.09},{name:'shin-'+i,a:v.shin,b:v.foot,radius:.07},{name:'foot-'+i,a:v.foot,b:v.foot,radius:.075}])];
+  bodyCheck=storageBodyProxyClearance(profile?.bodyClearance,segments);
+ }
  let palmCheck=null;
  if(rig&&reach?.side&&reach?.handle){
   const h=rig.hands[reach.side],frame=contactLocal?.handles.find(h=>h.id===reach.handle);
@@ -103,9 +111,9 @@ PROBE="""async ({who,fixture})=>{
    palmCheck={residual:p.distance(anchor),alignment:palmar.dot(new pc.Vec3(...frame.outward).mulScalar(-1)),actual:xyz(p),anchor:xyz(anchor),wrist:xyz(w),foot:Object.values(rig.hands).map(h=>local(new pc.Vec3(...h.foot)))};
   }
  }
- return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,reach,rig,palmCheck,
+ return {minutes:root.minutes,paused:root.paused,action:actor.action,position:actor.position,model,parts,visible,cameraLocal,pose,storagePhase:state,contactLocal,reachObserved,reach,rig,rigLocal,bodyCheck,palmCheck,
   weight:state?.amount??0,item:root.world.furniture.instances.find(i=>i.instanceId===fixture),credits:root.shop.credits,
-  version:root.version,rig:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
+  version:root.version,rigStatus:legacy?null:__A5World.stats().find(r=>r.id===who)?.status};
 }"""
 
 def qualify(s,identity=None):
@@ -222,12 +230,30 @@ async def run(*,fresh,rows,out,cases):
    await page.screenshot(path=str(folder/(who+'-exit.png')))
    # Collect all four rigs before applying the new palm gate. A failed
    # trial remains a failure, with actual evidence retained for diagnosis.
-   reach_samples=[s for s in using+tail if s['storagePhase']['phase'] in ('opening','inspect','closing') and s['storagePhase']['reachWeight']>=.9999]+[held,still,cold,cold_still]
+   reach_samples=[s for s in using+tail if s['storagePhase']['phase'] in ('opening','inspect','closing') and s['storagePhase']['reachWeight']>=.9999]+[held,still,cold,cold_still]+[x['state'] for x in held_review+cold_review]
    reach_failures=[]
+   held_rig=held.get('rigLocal') or {};held_reach=held.get('reach') or {}
+   def plan_key(r):return tuple(r.get(k) for k in ['handle','side','plannedLean','plannedDown','plannedForward'])
+   def all_points(r):
+    if not r:return {}
+    return {'base':r['base'],'head':r['head'],'pelvis':r['pelvis'],'spine':r['spine'],**{side+'-'+part:h[part] for side,h in r['hands'].items() for part in ['shoulder','elbow','wrist','thigh','shin','foot']}}
+   def leg_lengths(r):
+    return [math.dist(h[a],h[b]) for h in r.get('hands',{}).values() for a,b in [('thigh','shin'),('shin','foot')]]
+   def foot_points(r):
+    return [h['foot'] for h in r.get('hands',{}).values()]
+   expected_clip={'alex':'Idle_3','mira':'Idle_7'}.get(who,'Toyxyz_Idle_relaxed')
    for s in reach_samples:
-    r=s.get('reach') or {};p=s.get('palmCheck') or {}
-    if r.get('status')!='palm-contact-preview' or r.get('footDrift',1)>.001 or r.get('rootDrift',1)>.001 or r.get('limbDrift',1)>.001 or p.get('residual',1)>.002 or p.get('alignment',0)<.98:
-     reach_failures.append({'phase':s['storagePhase']['phase'],'amount':s['weight'],'reach':r,'palm':p})
+    r=s.get('reach') or {};p=s.get('palmCheck') or {};rig=s.get('rigLocal') or {};body=s.get('bodyCheck') or {}
+    lengths=leg_lengths(rig);reference_lengths=leg_lengths(held_rig);feet=foot_points(rig);reference_feet=foot_points(held_rig)
+    leg_ok=len(lengths)==len(reference_lengths)==4 and max(abs(a-b) for a,b in zip(lengths,reference_lengths))<=.001
+    feet_ok=len(feet)==len(reference_feet)==2 and max(math.dist(a,b) for a,b in zip(feet,reference_feet))<=.002
+    if r.get('status')!='palm-contact-preview' or r.get('footDrift',1)>.001 or r.get('rootDrift',1)>.001 or r.get('limbDrift',1)>.001 or r.get('legDrift',1)>.001 or p.get('residual',1)>.002 or p.get('alignment',0)<.98 or r.get('plannedLean',100)>50 or body.get('gap',-1)<0 or not leg_ok or not feet_ok or plan_key(r)!=plan_key(held_reach) or rig.get('clip')!=expected_clip or abs(rig.get('animationTime') if isinstance(rig.get('animationTime'),(float,int)) else 100)>.001:
+     reach_failures.append({'phase':s['storagePhase']['phase'],'amount':s['weight'],'reach':r,'palm':p,'body':body,'rig':rig,'expectedPlan':plan_key(held_reach),'legsOK':leg_ok,'feetOK':feet_ok})
+   reference=all_points(held_rig)
+   for label,s in [('still',still),('cold',cold),('coldStill',cold_still)]+[(x['view'],x['state']) for x in held_review+cold_review]:
+    actual=all_points(s.get('rigLocal') or {})
+    drift=max((math.dist(v,actual[k]) for k,v in reference.items()),default=100) if reference and reference.keys()==actual.keys() else 100
+    if drift>.002:reach_failures.append({'reason':'held-cold-rig-drift','sample':label,'drift':drift})
    if held.get('palmCheck') and still.get('palmCheck') and math.dist(held['palmCheck']['actual'],still['palmCheck']['actual'])>.002:
     reach_failures.append({'reason':'paused-palm-drift'})
    if cold.get('palmCheck') and cold_still.get('palmCheck') and math.dist(cold['palmCheck']['actual'],cold_still['palmCheck']['actual'])>.002:
@@ -243,7 +269,7 @@ async def run(*,fresh,rows,out,cases):
   finally:await ctx.close()
  for case in cases:reports.append(await one(case))
  palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
- (folder/'summary.json').write_text(json.dumps({'status':'PALM_CONTACT_PREVIEW_PASS' if palm_pass else 'PALM_CONTACT_PREVIEW_FAIL','cases':reports,'scope':'real upper drawer lifecycle and palm reach candidate; finger wrap, skin clearance, Q-D2 ART, ownership and second geometry remain open'},indent=2))
+ (folder/'summary.json').write_text(json.dumps({'status':'PALM_CONTACT_PREVIEW_PASS' if palm_pass else 'PALM_CONTACT_PREVIEW_FAIL','cases':reports,'scope':'real upper drawer lifecycle, deterministic planted-leg palm contact and sampled body proxies; finger wrap, skin clearance, Q-D2 ART, ownership and second geometry remain open'},indent=2))
  print('B26_NATIVE_PREVIEW_COMPLETE',len(reports),'PALM',palm_pass,flush=True)
  assert palm_pass,('actual common palm reach not yet qualified',reports)
 

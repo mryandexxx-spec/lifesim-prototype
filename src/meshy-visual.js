@@ -276,7 +276,7 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
       toiletBusy=false,toiletFrame=null,fridgeBusy=false,
       socialInitiator=false,socialElapsed=null,hugFrame=null,kissFrame=null,fridgeFrame=null,
       worldMinutes=null,mood=null,energy=null,readingElapsed=null,
-      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null}={}){
+      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null,storageContact=false}={}){
       requested=preferred;
       const useMeshy=canShowMeshy({
         preferred:requested&&(!hugFrame?.active||Boolean(state.hugRuntime?.ready))&&
@@ -515,6 +515,17 @@ export function createMeshyVisual({pc,app,rig,footIK=true,footPlant=false,
         anim.playing=true;
         anim.baseLayer.activeStateCurrentTime=greetingTime;
         state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        return true;
+      }
+      if(storageContact&&!walking&&['dresser','wardrobe'].includes(actionId)){
+        // Same deterministic authored idle source on live and cold entry.
+        // The shared storage solver runs after both body and furniture.
+        const clip='Idle_3',layer=anim.baseLayer;
+        if(state.clip!==clip||layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0)
+          playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
         return true;
       }
       if(fixedKitchenBase){

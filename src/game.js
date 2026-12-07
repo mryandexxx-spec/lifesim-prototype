@@ -3693,6 +3693,12 @@ function boot() {
   const decorNodes=new Map();
   const storageReachPreview=createStorageReachPreview(pc);
   const storageRigFor=id=>id==='alex'?meshyAlex.storageRig:id==='mira'?meshyMira.storageRig:a5World?.storageRig?.(id);
+  const storageGraspProfile=action=>{
+    if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))return null;
+    const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId);
+    const profile=item&&meshyFurnitureSpec(item.itemDefinitionId)?.articulation;
+    return profile?.parts.some(p=>p.handles?.some(h=>h.status==='grasp-preview'||h.status==='grasp-qualified'))?profile:null;
+  };
   if(furnitureVisualMode==='qa'){
     window.__LifeSimStorageContactQA=id=>meshyFurniture.fixtureContactFrame(decorNodes.get(id));
     window.__LifeSimStorageReachQA=id=>storageReachPreview.receipt(id);
@@ -5384,6 +5390,7 @@ function boot() {
       }
       const actor=getActor(game,id);
       let motion=a5WorldMotion(game,id,actor);
+      if(motion&&storageGraspProfile(actor?.action))motion={...motion,clip:A5_MOTION_CLIPS.idle,storageContact:true};
       if(!casCarePresentation.has(id))casCarePresentation.set(id,createA5CarePresentation());
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
@@ -10307,6 +10314,7 @@ function boot() {
   const approachAngle=(a,b,rate,dt)=>a+((((b-a+540)%360)+360)%360-180)*(1-Math.exp(-rate*dt));
   let vegetationTimer=0;
   app.on('update',dt=>{
+    storageReachPreview.beginFrame();
     const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
     const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
     sleepPerfFrame=perf;
@@ -11385,6 +11393,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:miraAction.elapsed}:null,
+      storageContact:!!storageGraspProfile(miraAction),
       kitchenFrame:kitchenMotionFrame(game.world,miraActor),
       paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:miraAction?.elapsed||0}:null,
       sofaBusy:sofaStates.mira.progress>0,
@@ -11439,6 +11448,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:alexAction.elapsed}:null,
+      storageContact:!!storageGraspProfile(alexAction),
       kitchenFrame:kitchenMotionFrame(game.world,alexActor),
       paintingFrame:useId==='paint'?{phase:'using',elapsed:alexAction?.elapsed||0}:null,
       sofaBusy:sofaStates.alex.progress>0,
@@ -11794,7 +11804,7 @@ function boot() {
       const fixture=decorNodes.get(item.instanceId);
       const rig=storageRigFor(id);
       storageOwners.add(id);
-      storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount));
+      storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount),spec.articulation.bodyClearance);
     }
     storageReachPreview.retain(storageOwners);
     // A TV only plays while one of its OWN watchers is actually using it.

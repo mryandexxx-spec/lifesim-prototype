@@ -57,3 +57,35 @@ export function solveStorageArm({shoulder,elbow,wrist,target,pole}={}){
  const result=solveTwoBoneTargets({hip:vec(shoulder),knee:vec(elbow),ankle:vec(wrist),target:vec(target),pole:vec(pole),maxStretch:.985});
  return result.reachable?{...result,margin}:null;
 }
+
+// Render-only conservative body envelope checks. A box is authored from
+// actual fixture geometry, not an actor-dependent correction. Segment
+// proxies are sampled at <=20 mm with half-step padding, so the gap
+// calculation cannot miss an intervening point of the centreline.
+// This is a conservative proxy check, not a skinned collision solver.
+export function storageBodyProxyClearance(boxes,segments){
+ if(!Array.isArray(boxes)||!boxes.length||boxes.length>16||
+    boxes.some(b=>!triple(b?.min)||!triple(b?.max)||b.min.some((v,i)=>v>=b.max[i]))||
+    !Array.isArray(segments)||!segments.length||
+    segments.some(s=>!triple(s?.a)||!triple(s?.b)||!Number.isFinite(s.radius)||s.radius<=0||s.radius>.3))return null;
+ let gap=Infinity,limiting=null;
+ for(const s of segments){
+  const length=Math.hypot(...s.a.map((v,i)=>v-s.b[i])),steps=Math.max(1,Math.ceil(length/.020)),padding=length/(2*steps);
+  for(let i=0;i<=steps;i++){
+   const p=s.a.map((v,j)=>v+(s.b[j]-v)*i/steps);
+   for(let j=0;j<boxes.length;j++){
+    const b=boxes[j],d=Math.hypot(...p.map((v,k)=>Math.max(b.min[k]-v,0,v-b.max[k])))-s.radius-padding;
+    if(d<gap){gap=d;limiting={segment:s.name??null,box:j,point:p};}
+   }
+  }
+ }
+ return {gap,limiting};
+}
+// One bounded search shared by the actual Mixamo and CAS rigs. Neither
+// actor identity nor SKU selects an offset. Rank modest torso bend and
+// pelvis displacement ahead of more extreme candidates.
+export const STORAGE_STANCE_CANDIDATES=Object.freeze(
+ [0,.08,.12,.16,.20,.24,.28,.32].flatMap(down=>[0,.04,.08,.12,.16].flatMap(forward=>[15,25,35,40,45,50].map(lean=>
+  Object.freeze({down,forward,lean,cost:2*down+2*forward+lean/100})
+ ))).sort((a,b)=>a.cost-b.cost||a.lean-b.lean||a.down-b.down||a.forward-b.forward)
+);

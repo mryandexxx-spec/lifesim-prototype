@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {meshyFurnitureSpec} from '../src/meshy-furniture-policy.js';
-import {storageInspectionState,storageHandleFrame,validStorageHandle,solveStorageArm,STORAGE_CONTACT_CYCLE} from '../src/storage-contact.mjs';
+import {storageInspectionState,storageHandleFrame,validStorageHandle,solveStorageArm,STORAGE_CONTACT_CYCLE,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES} from '../src/storage-contact.mjs';
 const spec=meshyFurnitureSpec('dresser.reed'),profile=spec.articulation;
 const action=(elapsed,id='dresser',targetInstanceId='a',phase='using')=>({id,elapsed,targetInstanceId,phase});
 test('native elapsed owns a single continuous cycle and the selected top drawer only',()=>{
@@ -64,4 +64,28 @@ test('reuse the existing two-bone solver but reject a clamped, unreachable handl
  assert.ok(Math.abs(Math.hypot(...coords(plan.knee).map((v,i)=>v-shoulder[i]))-.25)<1e-8);
  assert.ok(Math.abs(Math.hypot(...coords(plan.ankle).map((v,i)=>v-coords(plan.knee)[i]))-.25)<1e-8);
  assert.equal(solveStorageArm({shoulder,elbow:shoulder,wrist,target,pole}),null);
+});
+
+test('Q-D2 conservative body envelopes enclose all actual closed geometry and the entire upper drawer sweep',()=>{
+ const raw=readFileSync('assets/furniture/meshy-room-v1/dresser.reed.q-d2-5f6d0817.glb');
+ const n=raw.readUInt32LE(12),doc=JSON.parse(raw.toString('utf8',20,20+n)),bin=28+n,boxes=profile.bodyClearance;
+ assert.equal(boxes.length,2);
+ const inside=(p,b)=>p.every((v,i)=>v>=b.min[i]&&v<=b.max[i]);
+ let samples=0;
+ for(let m=0;m<doc.meshes.length;m++)for(const p of doc.meshes[m].primitives){
+  const a=doc.accessors[p.attributes.POSITION],v=doc.bufferViews[a.bufferView];assert.equal(a.componentType,5126);
+  for(let i=0;i<a.count;i++){
+   const point=[0,1,2].map(k=>raw.readFloatLE(bin+v.byteOffset+i*12+k*4));assert.ok(inside(point,boxes[0]),point);
+   if(m===3)for(let j=0;j<=16;j++){assert.ok(inside([point[0],point[1],point[2]-.31*j/16],boxes[1]),point);samples++;}
+  }
+ }
+ assert.equal(samples,498*17);
+});
+test('bounded common stance search and conservative proxy do not miss a segment passing through cabinet',()=>{
+ assert.ok(STORAGE_STANCE_CANDIDATES.length>0&&STORAGE_STANCE_CANDIDATES.length<=240);
+ assert.ok(STORAGE_STANCE_CANDIDATES.every((c,i)=>c.lean<=50&&c.down<=.32&&c.forward<=.16&&(!i||c.cost>=STORAGE_STANCE_CANDIDATES[i-1].cost)));
+ const box=[{min:[-.1,0,-.1],max:[.1,1,.1]}];
+ const clear=storageBodyProxyClearance(box,[{name:'body',a:[0,1.3,0],b:[0,1.5,0],radius:.1}]);assert.ok(clear.gap>.18);
+ const hit=storageBodyProxyClearance(box,[{name:'leg',a:[-1,.5,0],b:[1,.5,0],radius:.09}]);assert.ok(hit.gap<-.09);assert.equal(hit.limiting.segment,'leg');
+ assert.equal(storageBodyProxyClearance([],[{a:[0,0,0],b:[1,0,0],radius:.1}]),null);
 });

@@ -104,7 +104,13 @@ const AUTHORED_V1_SPECS=Object.freeze({
     sha256:'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3',bytes:47412,
     height:1.190000057220459,rotationY:0,authoredSpace:'instance-local',boundsSpace:'scene',
     bounds:Object.freeze({min:Object.freeze([-.8999999761581421,0,-.42899999022483826]),max:Object.freeze([.8999999761581421,1.190000057220459,.3799999952316284])}),
-    articulation:Object.freeze({version:1,capability:'storage.inspect',contactCycle:'storage.contact.v1',parts:Object.freeze([0,1,2].map(i=>Object.freeze({name:'drawer-'+i,stationary:i!==2,translation:Object.freeze([0,0,i===2?-.31:0]),rotation:Object.freeze([0,0,0]),handles:Object.freeze(i===2?[
+    articulation:Object.freeze({version:1,capability:'storage.inspect',contactCycle:'storage.contact.v1',
+      // Conservative fixture-local occupied envelopes, checked against
+      // exact closed vertices and the selected drawer's entire translation.
+      bodyClearance:Object.freeze([
+        Object.freeze({min:Object.freeze([-.900001,0,-.429001]),max:Object.freeze([.900001,1.190001,.380001])}),
+        Object.freeze({min:Object.freeze([-.775001,.809999,-.739001]),max:Object.freeze([.775001,1.050002,.290001])})
+      ]),parts:Object.freeze([0,1,2].map(i=>Object.freeze({name:'drawer-'+i,stationary:i!==2,translation:Object.freeze([0,0,i===2?-.31:0]),rotation:Object.freeze([0,0,0]),handles:Object.freeze(i===2?[
       Object.freeze({id:'pull-left',point:Object.freeze([-0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'R',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074}),
       Object.freeze({id:'pull-right',point:Object.freeze([0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'L',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074})
     ]:[])})))})
