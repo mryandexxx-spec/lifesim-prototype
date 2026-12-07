@@ -203,7 +203,8 @@ test('B2.6 only upper drawer moves, including requested amount before load and c
  for(const weight of [1,.75,.2,0,1,0]){
   f.visual.setFixtureMotion(f.node,weight);const s=f.visual.presentationStatus(f.node);
   assert.equal(s.modelId,first.modelId);assert.equal(s.modelMeshes,4);assert.equal(s.fallbackEnabled,0);
-  assert.deepEqual(parts.map(p=>p.p),[[0,0,0],[0,0,0],[0,0,-.31*weight]]);
+  // Exact closed rest position is +0; multiplication by zero gives -0.
+  assert.deepEqual(parts.map(p=>p.p),[[0,0,0],[0,0,0],[0,0,weight===0?0:-.31*weight]]);
   assert.deepEqual(root.findByName('carcass').p,[0,0,0]);
  }
  f.node.destroy();assert.equal(f.visual.presentationStatus(f.node),null);
