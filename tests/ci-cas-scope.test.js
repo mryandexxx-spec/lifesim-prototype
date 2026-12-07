@@ -15,7 +15,7 @@ test('CAS affected lane planning is conservative and retains milestone coverage'
   assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
  for(const p of ['src/resident-activity-runtime.js','a5-preview/world-motion.mjs','tests/a5-world-seed.mjs','tests/a5-unknown.test.js','scripts/ci-cas-scope.mjs','scripts/patch-playcanvas-skin.mjs','.github/workflows/cas-a5-world.yml'])
   assert.deepEqual(planCasScopes([p]),CAS_SCOPES,p);
- for(const p of ['src/cas-wardrobe-catalog.mjs','scripts/stage-cas-wardrobe.py','scripts/cas-wardrobe-items.py','scripts/cas-wardrobe-compose.mjs','scripts/cas-wardrobe-qualification.mjs','scripts/cas-wardrobe-derive.py','scripts/cas-wardrobe-seat.mjs','scripts/cas-footwear-compose.mjs','assets/cas-footwear-v1/sneakers.glb'])
+ for(const p of ['src/cas-wardrobe-catalog.mjs','scripts/stage-cas-wardrobe.py','scripts/stage-cas-wardrobe-batch-assets.py','tests/test_cas_wardrobe_items.py','tests/test_cas_wardrobe_transport.py','tests/cas-studio-wardrobe-transport.test.js','assets/cas-wardrobe-batch-v1/lock.json','assets/cas-wardrobe-template-v1/lock.json','scripts/cas-wardrobe-items.py','scripts/cas-wardrobe-compose.mjs','scripts/cas-wardrobe-qualification.mjs','scripts/cas-wardrobe-derive.py','scripts/cas-wardrobe-seat.mjs','scripts/cas-footwear-compose.mjs','assets/cas-footwear-v1/sneakers.glb'])
   assert.deepEqual(planCasScopes([p]),CAS_SCOPES,p);
  assert.deepEqual(planCasScopes(['src/a5-admission.mjs','src/household.js']),CAS_SCOPES);
  assert.deepEqual(planCasScopes([],{knownBase:false}),CAS_SCOPES);
@@ -40,7 +40,12 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  }
  assert.ok(browser.includes('assert completed==expected'));
  assert.ok(browser.includes("snapshot=seed['admittedRoot']"));
- assert.ok(browser.includes('assert actual==snapshot'));
+ // The live recovery fixture now checks both original V1 and bound storage strings,
+ // rather than comparing an obsolete decoded snapshot object.
+ assert.ok(browser.includes("admitted_pair=admitted['pair']"));
+ assert.ok(browser.includes("assert admitted_pair['source']==admission_source"));
+ assert.ok(browser.includes("actual=await fault.evaluate(\"(key)=>({source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')})\",seed['key'])"));
+ assert.ok(browser.includes("assert actual==admitted_pair,'failed 3D startup must not write either storage string'"));
  assert.ok(read('tests/a5-world-seed.mjs').includes('admittedRoot:world'));
  assert.ok(w.includes('python -u game/tests/a5-seat-browser.py'));
 });
@@ -51,9 +56,11 @@ test('world regression uses the same pinned derivative as Pages and a single ver
  assert.ok(w.includes('node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs'));
  assert.ok(w.includes('game/site/vendor/playcanvas.mjs\' | sha256sum -c -')&&w.includes(digest));
  assert.ok(w.includes('GET /vendor/'+alias+' HTTP/')&&w.includes('CAS_WORLD_RELEASE_ENGINE_PASS'));
- assert.ok(html.includes('"playcanvas":"./vendor/'+alias+'"'));
+ const importmap=html.match(/<script type="importmap">\s*([\s\S]*?)<\/script>/);assert.ok(importmap,'actual importmap');
+ assert.equal(JSON.parse(importmap[1]).imports.playcanvas,'./vendor/'+alias);
  assert.ok(stage.includes('../vendor/'+alias)&&stage.includes('2e-r13-skin1'));
  assert.ok(game.includes('world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1'));
  assert.ok(read('src/cas-create-ui.js').includes('&rev=13'));
 });
+
 

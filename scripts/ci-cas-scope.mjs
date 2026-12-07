@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 export const CAS_SCOPES=Object.freeze(["admission","locomotion","overlays","kitchen","care","final","seat"]);
 const all=()=>[...CAS_SCOPES];
 const oldTrigger=p=>/^(?:src\/(?:a5-admission\.mjs|appearance-recipe\.mjs|cas-create-ui\.js|character-library\.js|resident-population\.js)|scripts\/(?:stage-cas-runtime\.py|patch-playcanvas-skin\.mjs)|tests\/a5-.*|licenses\/cas-a5(?:\/.*)?|\.github\/workflows\/cas-a5-world\.yml)$/.test(p);
-const wardrobe=p=>/^(?:src\/cas-wardrobe-catalog\.mjs|scripts\/(?:stage-cas-wardrobe\.py|cas-wardrobe-(?:items\.py|compose\.mjs|qualification\.mjs|derive\.py|seat\.mjs)|cas-footwear-compose\.mjs)|assets\/cas-footwear-v1\/.*)$/.test(p);
+const wardrobe=p=>/^(?:src\/cas-wardrobe-catalog\.mjs|scripts\/(?:stage-cas-wardrobe(?:-batch-assets)?\.py|cas-wardrobe-(?:items\.py|compose\.mjs|qualification\.mjs|derive\.py|seat\.mjs)|cas-footwear-compose\.mjs)|tests\/(?:test_cas_wardrobe_(?:items|transport)\.py|cas-studio-wardrobe-transport\.test\.js)|assets\/(?:cas-footwear-v1|cas-wardrobe-(?:batch|template)-[^/]+)\/.*)$/.test(p);
 const specific=p=>wardrobe(p)||oldTrigger(p)||/^(?:a5-preview\/|src\/(?:a5-|cas-runtime-|resident-activity-runtime\.js$|resident-registry\.js$)|scripts\/(?:cas-pages-layout\.py$|ci-cas-scope\.mjs$)|tests\/ci-cas-scope\.test\.js$)/.test(p);
 const shared=/^(?:src\/(?:game|household|simulation|navigation|action-queue)\.js|index\.html|styles\.css|sw\.js|package(?:-lock)?\.json)$/;
 export function planCasScopes(paths,{milestone=false,knownBase=true}={}){
@@ -38,4 +38,5 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  appendFileSync(process.env.GITHUB_OUTPUT,'required='+(scopes.length>0)+'\nscopes='+JSON.stringify(scopes)+'\n');
  console.log('CAS_SCOPE_PLAN '+JSON.stringify({milestone,known,scopes}));
 }
+
 

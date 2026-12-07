@@ -1,0 +1,43 @@
+{
+  "assets": {
+    "male_crewneck01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    },
+    "male_sweater01": {
+      "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+      "sex": "male",
+      "slot": "upper"
+    }
+  },
+  "files": {
+    "coverage/male_crewneck01-coverage.json": {
+      "bytes": 390425,
+      "sha256": "ea1af7d610d9e527c0e2b4a3a1517ff88e425f4cc011653b746722173389c182"
+    },
+    "coverage/male_sweater01-coverage.json": {
+      "bytes": 368978,
+      "sha256": "0040b50a54cf744c019fef55641b3e7245bec57352b77e9c0b48a866e13a715d"
+    },
+    "licenses/CC0-1.0.md": {
+      "bytes": 6962,
+      "sha256": "f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c"
+    },
+    "licenses/NOTICE.md": {
+      "bytes": 1993,
+      "sha256": "0191df7ed1dce6fa5b51b8ef31bccd091ac4b3b345f8fb0362fd860a0e4eec5a"
+    },
+    "models/male_crewneck01-garment.glb": {
+      "bytes": 614812,
+      "sha256": "514c53c3aa2276ff099cabc2f9aec2c78baae2c9f2ec8fa750e44b2ced96b15c"
+    },
+    "models/male_sweater01-garment.glb": {
+      "bytes": 2544272,
+      "sha256": "b6deaf302ea8f3570cd1ada466fff6ed51acd0c9ef60f9f9e888253323111e9a"
+    }
+  },
+  "license": "CC0-1.0",
+  "package": "cas-wardrobe-template-v1",
+  "schema": 1
+}
