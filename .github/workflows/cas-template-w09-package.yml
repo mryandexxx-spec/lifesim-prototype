@@ -1,4 +1,5 @@
 name: CAS template W09 — permanent asset package
+run-name: 'W09 v4 asset package — ${{ github.sha }}'
 on:
   push:
     branches: [package/cas-wardrobe-template-v4]
