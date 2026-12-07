@@ -231,8 +231,12 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(ready,/if\(migrated.recoveryRequired\|\|!\['unchanged','not-attempted'\].includes\(migrated.writeState\)\)\{\s*markOwnerStorageLocked\(\);independentStorageSession\?\.lock\(\);[\s\S]*?saveRecoveryUI.open\(\{reason:migrated.reason\|\|'migration-unconfirmed'\}\);\s*return;/);
   // WORLD-03 admits a separate city1 -> city2 upgrade only after the same
   // required-3D readiness and shared save authority. Neither call is early boot.
-  const upgrade=section('    if(world03QA&&casReady&&canWriteGameSave()','    if(saveStorageLocked)toast(');
-  assert.match(upgrade,/^    if\(world03QA&&casReady&&canWriteGameSave\(\)&&!boundWriteUncertain&&!spatialContext\(game\)&&neighborhoodTopology\.ok&&mobR4QA&&!mobDiagnostic&&independentStorageSession\?\.format==='city'\)\{/,
+  assert.match(startup,/const world03Activation=!mobDiagnostic&&\(world03QA\|\|!legacyDiagnostic\);/,
+    'ordinary boot enables spatial activation while explicit legacy and isolated MOB diagnostics retain their control');
+  assert.match(startup,/const recoveryTopology=world03Activation&&neighborhoodTopology\.ok\?neighborhoodTopology:legacyOwnerTopology;/,
+    'recovery receives the trusted spatial binding for an enabled upgrade');
+  const upgrade=section('    if(world03Activation&&casReady&&canWriteGameSave()','    if(saveStorageLocked)toast(');
+  assert.match(upgrade,/^    if\(world03Activation&&casReady&&canWriteGameSave\(\)&&!boundWriteUncertain&&!spatialContext\(game\)&&neighborhoodTopology\.ok&&mobR4QA&&!mobDiagnostic&&independentStorageSession\?\.format==='city'\)\{/,
     'upgrade requires ready 3D, writable authority, no uncertain write and a selected old city session');
   assert.match(upgrade,/candidateScene=createNeighborhoodScene\(\{pc,app,topology:neighborhoodTopology\}\);[\s\S]*?if\(!staged\.ok\)throw Error\(staged\.reason\);\s*candidateScene\.cancel\(staged\.token\);\s*const captured=captureCityMigration\(saveStorage,\{/);
   assert.match(upgrade,/sourceKey:SAVE_KEY,key:registryReleaseKey,lease:citySaveLease,catalog:neighborhoodTopology\.catalog,mapping:neighborhoodTopology\.mapping,\s*spatial:neighborhoodTopology\.spatial,legacyCatalog:neighborhoodTopology\.legacyCatalog,expectedRuntimeRoot:game/);
