@@ -18,6 +18,10 @@ def prepare():
   for(const [who,yaw] of [[dancer,0],[speaker,90],['alex',180],['mira',270]]){
    const r=loadHousehold(copy(world));
    r.kitchen.dirtyDishes=7;
+   if(yaw===90){
+    const negative=buyMarketItem(r.world.furniture,r.shop,'sink.farm',{x:13,z:1.5,yaw},{construction:r.world.construction,outdoors:r.world.outdoors});
+    check(!negative.ok&&negative.reason==='kitchen-floor-support','previous green cross-level fixture must be rejected '+JSON.stringify(negative));
+   }
    const ids=residentIdsForSimulation(r);
    for(const id of ids)getActor(r,id).autonomy.enabled=false;
    const residents=ids.map(id=>({...getActor(r,id).position}));
@@ -74,6 +78,7 @@ PROBE="""async ({who,fixture})=>{
  await new Promise((resolve,reject)=>{const done=()=>{clearTimeout(timer);resolve();};
   const timer=setTimeout(()=>{app.off('frameend',done);reject(Error('frameend timeout'));},2500);app.once('frameend',done);});
  const root=__A5World.snapshot(),native=who==='alex'||who==='mira';
+ const {lotActorHeight}=await import('/src/lot-surface.js');
  const actor=native?__LifeSimGardenSessionQA().actors[who]:root.population.residentsById[who].actor;
  const item=app.root.findByName('F2 purchased / '+fixture);
  if(!item)throw Error('Missing fixture');
@@ -117,7 +122,11 @@ PROBE="""async ({who,fixture})=>{
  if(component){project('fixture',item.getPosition().clone().add(new pc.Vec3(0,1.0,0)));project('actor-position',new pc.Vec3(actor.position.x,1.2,actor.position.z));
   if(owner){const head=owner.findByName(native?'mixamorig:Head':'head');if(head)project('head',head.getPosition());for(const [k,v] of Object.entries(bones))project(k,item.getWorldTransform().transformPoint(new pc.Vec3(...v)));}if(tool)project('plate',tool.getPosition());}
  const view=camera?[...xyz(camera.getPosition()),...camera.getRotation().toArray(),component.fov,component.aspectRatio]:null;
- return {who,markers,view,paused:root.paused,minutes:root.minutes,dirtyDishes:root.kitchen.dirtyDishes,action:actor.action,position:actor.position,
+ const footSupport={};for(const side of ['R','L'])if(bones[side+'-foot']){
+  const p=item.getWorldTransform().transformPoint(new pc.Vec3(...bones[side+'-foot']));
+  footSupport[side]={world:[p.x,p.y,p.z],floor:lotActorHeight(root.world,p),fixtureY:item.getPosition().y};
+ }
+ return {who,markers,view,footSupport,actorFloor:lotActorHeight(root.world,actor.position),paused:root.paused,minutes:root.minutes,dirtyDishes:root.kitchen.dirtyDishes,action:actor.action,position:actor.position,
   model:__LifeSimFurnitureVisualQA()[fixture],tools:tools.length,owned:owned.length,ownerAvailable:!!owner,
   rootLocal:owner?xyz(owner.getLocalPosition()):null,rootFixture:owner?local(owner.getPosition()):null,bones,palms,nativeFacing,trial:window.__WashTrial??null,
   plate:tool?{center:local(tool.getPosition()),vertices:points.length,bounds,verticesInFrontOfFootprint:count}:null,
@@ -130,6 +139,11 @@ def qualify(s,target):
  assert s['owned']==1 and s['tools']==1 and s['plate'] and s['trial'] and s['trial']['phase']=='working',s
  t=s['trial'];assert t['targetId']==target and t['budget']['reachable'] and t['budget']['margin']>=.003 and t['footResidual']<=.001,s
  assert s['model']['phase']=='ready' and not s['model']['fallbackEnabled'],s
+ # Actual common ground/fixture plane and feet, not just wrist contact.
+ assert abs(t['sourceFrame']['position'][1])<=.0001 and abs(s['actorFloor'])<=.0001,s
+ assert set(s['footSupport'])=={'R','L'},s
+ for foot in s['footSupport'].values():
+  assert abs(foot['floor']-foot['fixtureY'])<=.0001 and foot['world'][1]>=foot['floor']-.002,s
  p=s['plate'];assert p['vertices']>100 and p['verticesInFrontOfFootprint']==0,s
  center=t['center'];assert abs(center[0])<=1e-8 and 1.18-1e-8<=center[1]<=1.30+1e-8 and -.20-1e-8<=center[2]<=-.17+1e-8,s
  assert math.dist(p['center'],center)<=.002,s

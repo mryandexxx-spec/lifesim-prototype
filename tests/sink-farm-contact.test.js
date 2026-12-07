@@ -6,8 +6,18 @@ import {meshyFurnitureSpec,meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureThu
 import {furnitureTriangles,topAt} from '../scripts/furniture-support-geometry.mjs';
 import {dirtyDishVisualPlan} from '../src/dirty-dishes-visual.js';
 import {WASH_WORKSPACE as P,washProfileForSku,washProfileForSpec} from '../src/wash-workspace.mjs';
-import {FURNITURE_CATALOG} from '../src/furniture-catalog.js';
-import {MARKET_OFFERS} from '../src/furniture-shop.js';
+import {FURNITURE_CATALOG,furnitureActionApproach,requiresKitchenStandingFloor,kitchenStandingFloorSupported,resolveActionFurniture} from '../src/furniture-catalog.js';
+import {MARKET_OFFERS,buyMarketItem,storeMarketItem,restoreMarketItem} from '../src/furniture-shop.js';
+import {proposeFurnitureMove} from '../src/furniture-layout.js';
+import {newHousehold,loadHousehold,getActor,chooseResidentAction,tickHousehold,furnitureAvailable} from '../src/household.js';
+import {constructionContains} from '../src/construction.js';
+import {lotActorHeight} from '../src/lot-surface.js';
+import {isWalkable} from '../src/navigation.js';
+import {kitchenMotionFrame} from '../src/a5-kitchen-motion.mjs';
+import {settlePhysicalDishWash} from '../src/kitchen.js';
+import {ACTIONS} from '../src/simulation.js';
+import {enqueueAction,pendingActions} from '../src/action-queue.js';
+import {withPopulation} from './lp-03-d2-fixture.mjs';
 const sku='sink.farm',asset='sink.farm.q-a1-72ded944.glb',thumb='sink.farm.q-a1-72ded944.png';
 const sha='72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8',thumbnailSha='bee87ee8c4efa0dabb785c7cb13d3ba29b2563f42d46d8d30a53bfa9df58e760';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
@@ -58,4 +68,88 @@ test('B2.4 actual derived geometry supports every existing stack and leaves comp
   }
  }
  assert.equal(stackRays,324);assert.equal(workRays,1956);
+});
+
+const floorOptions=root=>({construction:root.world.construction,outdoors:root.world.outdoors});
+const kitchenProducts=[['sink.farm','sink','wash'],['sink.steel','sink','wash'],['prep.oak','prep','prep'],['prep.stone','prep','prep'],['stove.copper','stove','cook'],['stove.modern','stove','cook']];
+const edgePose={x:13,z:1.5,yaw:90};
+test('standing kitchen floor contract rejects the observed cross-level purchase for every compatible product, not just farm',()=>{
+ for(const [sku,prefab,action] of kitchenProducts){
+  const root=newHousehold(),opts=floorOptions(root),before=JSON.stringify(root);
+  assert.equal(root.world.construction.schema,1);
+  assert.ok(requiresKitchenStandingFloor(action));
+  assert.ok(constructionContains(root.world,edgePose.x,edgePose.z));
+  const item={instanceId:'shop-edge-1',itemDefinitionId:sku,prefabId:prefab,...edgePose,location:'home'};
+  const world=structuredClone(root.world);world.furniture.instances.push(item);
+  const old=furnitureActionApproach(world.furniture,action,item.instanceId);
+  assert.ok(old&&!constructionContains(world,old.x,old.z),sku);
+  assert.equal(kitchenStandingFloorSupported(world,action,item),false);
+  assert.equal(furnitureActionApproach(world,action,item.instanceId),null);
+  const refused=buyMarketItem(root.world.furniture,root.shop,sku,edgePose,opts);
+  assert.deepEqual(refused,{ok:false,reason:'kitchen-floor-support'},sku);
+  assert.equal(JSON.stringify(root),before,'failed placement must preserve wallet and entire save');
+  for(const yaw of [0,90,180,270]){
+   const pose={x:10,z:1.5,yaw},buy=buyMarketItem(root.world.furniture,root.shop,sku,pose,opts);
+   assert.ok(buy.ok,JSON.stringify({sku,yaw,buy}));
+   const actual={...root.world,furniture:buy.world};
+   const goal=furnitureActionApproach(actual,action,buy.instanceId);
+   assert.ok(goal&&constructionContains(actual,goal.x,goal.z),sku);
+   assert.equal(lotActorHeight(actual,goal),0);
+   assert.deepEqual(proposeFurnitureMove(buy.world,buy.instanceId,edgePose,opts),{ok:false,reason:'kitchen-floor-support'});
+   const stored=storeMarketItem(buy.world,buy.shop,buy.instanceId,opts);assert.ok(stored.ok,stored);
+   const frozen=JSON.stringify(stored);
+   assert.deepEqual(restoreMarketItem(stored.world,stored.shop,buy.instanceId,edgePose,opts),{ok:false,reason:'kitchen-floor-support'});
+   assert.equal(JSON.stringify(stored),frozen);
+   const restored=restoreMarketItem(stored.world,stored.shop,buy.instanceId,pose,opts);
+   assert.ok(restored.ok,restored);assert.equal(restored.shop.credits,stored.shop.credits);
+  }
+ }
+ assert.equal(requiresKitchenStandingFloor('grill'),false);
+ assert.equal(requiresKitchenStandingFloor('seat'),false);
+});
+function oldEdgeHousehold(withCas=false){
+ const h=withCas?withPopulation():newHousehold();
+ h.autonomy.enabled=false;h.otherSim.autonomy.enabled=false;h.kitchen.dirtyDishes=7;
+ // This was an actual legal retail purchase in the preceding exact CI.
+ const item={instanceId:'shop-sink-901',prefabId:'sink',itemDefinitionId:'sink.farm',location:'home',purchasePriceCredits:250,...edgePose};
+ h.world.furniture.instances.push(item);h.world.furniture.revision++;
+ h.shop.credits-=250;h.shop.nextId=902;
+ return {h,item};
+}
+test('legacy saved edge sink remains owned but cannot authorize a phantom wash or settlement',()=>{
+ for(const who of ['alex','mira']){
+  const {h,item}=oldEdgeHousehold();h.paused=true;
+  const a=getActor(h,who),goal=furnitureActionApproach(h.world.furniture,'wash',item.instanceId);
+  assert.deepEqual(goal,{x:14.05,z:1.5});
+  assert.equal(lotActorHeight(h.world,goal),-.53);assert.ok(isWalkable(goal.x,goal.z,h.world),'real yard still walkable');
+  a.position={...goal};
+  const snapshot=JSON.stringify(h);
+  assert.equal(furnitureAvailable(h,'wash',who,item.instanceId),false);
+  assert.equal(chooseResidentAction(h,'wash',false,who,item.instanceId),false);
+  assert.equal(JSON.stringify(h),snapshot);
+  a.action={id:'wash',phase:'using',elapsed:2,automatic:false,targetInstanceId:item.instanceId};
+  assert.equal(kitchenMotionFrame(h.world,a),null);
+  const restored=loadHousehold(JSON.parse(JSON.stringify(h))),actor=getActor(restored,who);
+  assert.equal(actor.action,null);assert.equal(restored.kitchen.dirtyDishes,7);
+  assert.deepEqual(restored.world.furniture.instances.find(i=>i.instanceId===item.instanceId),item);
+  assert.equal(restored.shop.credits,h.shop.credits);assert.equal(restored.version,1);
+  actor.event=ACTIONS.wash.label+' — готово';
+  assert.equal(settlePhysicalDishWash(restored,actor,{id:'wash',phase:'using',elapsed:ACTIONS.wash.duration,targetInstanceId:item.instanceId},ACTIONS.wash),0);
+  assert.equal(restored.kitchen.dirtyDishes,7);
+ }
+});
+test('CAS manual FIFO preserves the old addressed sink while refusing unsupported floor admission',()=>{
+ const {h,item}=oldEdgeHousehold(true);const who='resident_4',a=getActor(h,who);
+ a.position=furnitureActionApproach(h.world.furniture,'wash',item.instanceId);
+ assert.ok(enqueueAction(h.actionQueues,who,{type:'object',actionId:'wash',targetInstanceId:item.instanceId}));
+ const credits=h.shop.credits;h.paused=false;
+ for(let i=0;i<10;i++)tickHousehold(h,.1);
+ assert.equal(getActor(h,who).action,null);
+ assert.equal(h.kitchen.dirtyDishes,7);assert.equal(h.shop.credits,credits);
+ assert.ok(pendingActions(h.actionQueues,who).some(c=>c.actionId==='wash'&&c.targetInstanceId===item.instanceId));
+ assert.deepEqual(resolveActionFurniture(h.world,'wash',item.instanceId),item);
+ const restored=loadHousehold(JSON.parse(JSON.stringify(h)));
+ assert.equal(restored.shop.credits,credits);assert.equal(restored.kitchen.dirtyDishes,7);
+ assert.deepEqual(resolveActionFurniture(restored.world,'wash',item.instanceId),item);
+ assert.ok(pendingActions(restored.actionQueues,who).some(c=>c.targetInstanceId===item.instanceId));
 });

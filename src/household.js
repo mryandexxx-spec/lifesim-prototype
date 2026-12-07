@@ -1116,16 +1116,17 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
       actor.action=null;actor.event='Пение прервано: душ недоступен';
     }
   }
-  // A removed/moved sink cannot clean dishes from afar or from storage.
+  // A removed/moved/unsupported standing work fixture cannot finish an
+  // action from afar or from a different floor level.
   for(const id of HOUSEHOLD_IDS){
     const actor=getActor(root,id),action=actor?.action;
-    if(action?.id!=='wash')continue;
-    const target=furnitureActionApproach(root.world,'wash',action.targetInstanceId);
-    if(!target||root.kitchen.dirtyDishes===0||
+    if(!['prep','wash'].includes(action?.id))continue;
+    const target=furnitureActionApproach(root.world,action.id,action.targetInstanceId);
+    if(!target||action.id==='wash'&&root.kitchen.dirtyDishes===0||
       (action.phase==='using'&&Math.hypot(
         actor.position.x-target.x,actor.position.z-target.z)>.5)){
       actor.action=null;
-      actor.event='Мойка недоступна или посуды больше нет';
+      actor.event=action.id==='wash'?'Мойка недоступна или посуды больше нет':'Столешница недоступна';
     }
   }
   // LOT-B3: only a physically valid, occupied bench can restore Fun.
