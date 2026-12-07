@@ -95,6 +95,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,resume:resume?.creator??null,request:r=>work(sc=>preview.request(r,sc)),previewAxis:(i,v)=>!working&&!closing&&lease?.state().phase==='ready'&&preview?.previewAxis(i,v),resetAxes:()=>{try{return preview?.resetAxes()}catch(e){void shutdown('preview-fault');return false}},undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
   async function shutdown(reason){
    if(!lease||terminalCleanup)return;
+   if(!closing&&!['user','created','escape','pagehide','pagehide-persisted'].includes(reason))console.warn('CAS_STUDIO_SHUTDOWN',reason);
    if(!closing&&!committed&&creation&&reason==='context-lost'){
     const appearance=preview?.recovery();
     recovered=appearance?{appearance,creator:creator.snapshot()}:resume??{appearance:{recipe:initialRecipe(sex),history:[],camera:{yaw:15,focus:'body'}},creator:creator.snapshot()};
@@ -136,7 +137,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
      if(graphicsLost(app.graphicsDevice))throw Error('Studio graphics device lost');
      s.pauseAnimations();
      app.scene.ambientLight=new pc.Color(.40,.41,.39);
-     preview=createStudioPreview({pc,app,runtime,scope:sc,stage,initial:resume?.appearance.recipe??initialRecipe(sex),resume:resume?.appearance??null,namespace:'native-'+cycle,enableMorph:!!creation,onState:showState,onFault:()=>void shutdown('frame-fault')});s.preview=preview;
+     preview=createStudioPreview({pc,app,runtime,scope:sc,stage,initial:resume?.appearance.recipe??initialRecipe(sex),resume:resume?.appearance??null,namespace:'native-'+cycle,enableMorph:!!creation,onState:showState,onFault:e=>{console.warn('CAS_STUDIO_FRAME_FAULT',String(e?.message??e));void shutdown('frame-fault')}});s.preview=preview;
      await preview.initial();sc.assertLive();refresh();
     }
    });

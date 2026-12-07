@@ -26,7 +26,8 @@ const wardrobeAxes=wardrobe?.bodyAxes??null;
 try{
  for(const mode of modes){
   const ctx=await browser.newContext({viewport:mode==='activation'?{width:390,height:844}:{width:320,height:568},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
-  const errors=[],http=[],engineRequests=[],seatResponses=[],worldEvidence=[],page=await ctx.newPage();
+  const errors=[],http=[],engineRequests=[],seatResponses=[],worldEvidence=[],studioFaults=[],page=await ctx.newPage();
+  page.on('console',message=>{const value=message.text();if(/CAS_STUDIO_(?:FRAME_FAULT|SHUTDOWN)/.test(value))studioFaults.push(value);});
   let wardrobeLandscape=null,wardrobeNetworkEvidence=null,wardrobeRecovery=null;
   const garmentRequests=[],garmentNetwork=[],networkReads=[],networkErrors=[],injectedRequests=new Set();
   const engineURL='./vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b';
@@ -557,7 +558,7 @@ try{
    assert.ok(engineRequests.every(u=>u===expectedEngine),JSON.stringify(engineRequests));
    if(wardrobe){wardrobeNetworkEvidence.final=await networkSnapshot('completed create admit reload and motion');assert.equal(worldEvidence.length,3);if(wardrobe.failureSource)assert.equal(wardrobeRecovery?.recovered,true);}
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true,...(wardrobe?{wardrobeCase:wardrobe.id,upper:wardrobe.upper,lower:wardrobe.lower,bodyAxes:wardrobeAxes,standingEndpoints:STANDING_ENDPOINTS,wardrobeLandscape,worldEvidence,inputs:wardrobeNetworkEvidence,recovery:wardrobeRecovery}: {})};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
-  }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}
+  }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e),JSON.stringify({wardrobeCase:wardrobe?.id??null,studioFaults,pageErrors:errors,http,viewport:page.viewportSize()}));throw e}finally{await ctx.close();}
  }
 }finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+scenarioSuffix+'.json',JSON.stringify(results,null,2));}
 assert.equal(results.length,modes.length);
