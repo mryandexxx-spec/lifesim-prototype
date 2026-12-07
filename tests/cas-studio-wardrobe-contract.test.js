@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {WARDROBE_CATALOG,WARDROBE_SLOT_SOURCES,compatibleWardrobe,wardrobeSelection} from '../src/cas-wardrobe-catalog.mjs';
+import {WARDROBE_CATALOG,WARDROBE_SLOT_SOURCES,compatibleWardrobe,wardrobeSelection,wardrobeBaseSource} from '../src/cas-wardrobe-catalog.mjs';
 import {restoreRecipe,migrateLegacy,wardrobeKey,listModels,project} from '../src/appearance-recipe.mjs';
 import {initialRecipe,editStudioRecipe,studioAppearanceFields} from '../src/cas-studio-creator-model.mjs';
 import {qualifiedRuntimeAppearance,CAS_RUNTIME_OUTFITS,CAS_RUNTIME_SEPARATE_BASES} from '../src/cas-runtime-catalog.mjs';
@@ -37,7 +37,8 @@ const legacyId=id=>Object.hasOwn(LEGACY_SOURCE_GOLDEN,id);
 const nonClothing=r=>({base:Object.fromEntries(Object.entries(r.base).filter(([k])=>k!=='outfitId')),slots:Object.fromEntries(Object.entries(r.slots).filter(([k])=>k!=='upper'&&k!=='lower'))});
 function startRecipe(pair){
  let r=initialRecipe(pair.sex);
- const outfit=CAS_RUNTIME_OUTFITS[pair.sex].includes(pair.lower)?pair.lower:r.base.outfitId;
+ const baseSource=pair.baseSource??pair.lower;
+ const outfit=CAS_RUNTIME_OUTFITS[pair.sex].includes(baseSource)?baseSource:r.base.outfitId;
  r=editStudioRecipe(r,'outfit',outfit);
  for(const [index,value] of [.5,-.4,.35].entries())r=editStudioRecipe(r,'axis'+index,value);
  for(const [index,value] of [-.8,.45,.75].entries())r=editStudioRecipe(r,'axis'+(index+3),value);
@@ -82,7 +83,8 @@ test('every admitted source has exactly its independently declared slots and inp
    assert.equal(source.garment.path,'i2/'+id+'-garment.glb');
    assert.equal(source.garment.bytes,golden.bytes,'independent qualified export size');
    assert.deepEqual(source.coverage,golden.coverage);
-   if(golden.templateMask){assert.equal(source.coveragePolicy,'template-inherited-upper-v1');assert.equal(source.templateSource,golden.templateSource??'male_casualsuit02');}
+   if(golden.templateMask){assert.equal(source.coveragePolicy,'template-inherited-'+slots[0]+'-v1');assert.equal(source.templateSource,golden.templateSource??'male_casualsuit02');}
+   if(slots[0]==='lower'){assert.equal(source.baseSource,golden.baseSource);assert.equal(wardrobeBaseSource(golden.sex,id),golden.baseSource);assert.ok(legacyId(golden.baseSource));}
   }
   for(const slot of ['upper','lower']){
    assert.equal(WARDROBE_SLOT_SOURCES[golden.sex][slot].includes(id),slots.includes(slot));
@@ -114,7 +116,7 @@ test('all supported pairs are independent expectations and the seven historical 
 
 for(const pair of SUPPORTED_PAIR_GOLDEN)test('stable recipe, UI choice and explicit full-outfit exits: '+pairId(pair),()=>{
  const before=startRecipe(pair),r=choosePair(pair);
- assert.equal(r.schema,2);assert.equal(r.base.outfitId,pair.lower);
+ assert.equal(r.schema,2);assert.equal(r.base.outfitId,pair.baseSource??pair.lower);
  assert.deepEqual(r.slots.upper,{model:pair.upper,color:'original'});
  assert.deepEqual(r.slots.lower,{model:pair.lower,color:'original'});
  assert.deepEqual(nonClothing(r),nonClothing(before));
@@ -139,7 +141,7 @@ for(const pair of SUPPORTED_PAIR_GOLDEN)test('stable recipe, UI choice and expli
 for(const [id,golden] of Object.entries(SOURCE_GOLDEN))if(goldenSlots(golden).length===1)test('standalone item is eligible only in its authored slot: '+id,()=>{
  const [slot]=goldenSlots(golden),other=slot==='upper'?'lower':'upper',sex=golden.sex;
  assert.equal(CAS_RUNTIME_OUTFITS[sex].includes(id),false,'a partial source is never a full outfit');
- if(slot==='upper')assert.equal(CAS_RUNTIME_SEPARATE_BASES[sex].includes(id),false,'a top cannot become a lower base or seat source');
+ assert.equal(CAS_RUNTIME_SEPARATE_BASES[sex].includes(id),false,'a standalone item cannot become a lower base or seat source');
  for(const outfit of CAS_RUNTIME_OUTFITS[sex]){
   const baseline=editStudioRecipe(initialRecipe(sex),'outfit',outfit),stored=JSON.stringify(baseline);
   const fields=studioAppearanceFields(baseline).flatMap(group=>group.fields);
@@ -181,6 +183,35 @@ test('W08 recolors cannot inherit the unqualified female reverse pair',()=>{
   assert.throws(()=>editStudioRecipe(casual,'lower','female_sportsuit01'));
   const forged=clone(casual);forged.base.outfitId='female_sportsuit01';forged.slots.lower={model:'female_sportsuit01',color:'original'};
   const restored=restoreRecipe(forged);assert.deepEqual(restored,forged);assert.equal(qualifiedRuntimeAppearance(restored),false);assert.throws(()=>wardrobeSelection(restored));
+ }
+});
+
+test('standalone lower selection preserves the exact original base and all inherited holds',()=>{
+ const baseBefore=initialRecipe('female');
+ for(const [id,golden] of Object.entries(SOURCE_GOLDEN))if(golden.baseSource){
+  assert.equal(wardrobeBaseSource(golden.sex,id),golden.baseSource);
+  assert.equal(wardrobeBaseSource(golden.sex==='male'?'female':'male',id),null);
+  for(const pair of SUPPORTED_PAIR_GOLDEN.filter(p=>p.lower===id)){
+   const r=choosePair(pair),saved=JSON.stringify(r),forged=clone(r);
+   forged.base.outfitId=id;
+   assert.deepEqual(restoreRecipe(forged),forged);
+   assert.equal(qualifiedRuntimeAppearance(forged),false);
+   assert.throws(()=>wardrobeSelection(forged));
+   const previous=editStudioRecipe(r,'lower',golden.baseSource);
+   assert.deepEqual(previous.slots.upper,r.slots.upper);
+   assert.equal(previous.base.outfitId,r.base.outfitId);
+   assert.deepEqual(editStudioRecipe(previous,'lower',id),r);
+   assert.equal(JSON.stringify(r),saved);
+  }
+ }
+ for(const upper of ['female_casualsuit02','female_top_plum01','female_top_stripe01']){
+  const r=editStudioRecipe(baseBefore,'lower','female_sport_navy01');
+  assert.equal(compatibleWardrobe('female',upper,'female_sport_navy01'),false);
+  assert.throws(()=>editStudioRecipe(r,'upper',upper));
+  const held=clone(r);held.slots.upper={model:upper,color:'original'};
+  assert.deepEqual(restoreRecipe(held),held);
+  assert.equal(qualifiedRuntimeAppearance(held),false);
+  assert.throws(()=>wardrobeSelection(held));
  }
 });
 
@@ -232,7 +263,7 @@ test('historical cases stay exact and bounded risk cases cover every new standal
   assert.ok(admitted.has(pairId(row)),'real risk case must be an independently admitted pair');
   assert.notEqual(row.upper,row.lower,'separate whole-source input path');
   assert.deepEqual(row.indices,[SOURCE_GOLDEN[row.upper].upperIndices,SOURCE_GOLDEN[row.lower].lowerIndices]);
-  assert.equal(row.seatSource,row.lower);
+  assert.equal(row.seatSource,row.baseSource??row.lower);
   assert.equal(row.bodyAxes.length,3);assert.ok(row.bodyAxes.every(v=>Number.isFinite(v)&&v>=-1&&v<=1));
   assert.deepEqual(STANDING_ENDPOINTS,[[-1,-1,-1],[1,1,1]]);
   assert.ok(FOOTWEAR_GOLDEN[row.footwear]);assert.ok(FOOTWEAR_GOLDEN[row.footwear].indices.length>0);
@@ -253,11 +284,11 @@ test('generic case trigger follows explicit owned inputs, never a branch name or
  const all=WARDROBE_CASES.map(v=>v.id);
  for(const file of [
   'src/cas-wardrobe-catalog.mjs','src/appearance-recipe.mjs','src/cas-runtime-catalog.mjs','src/cas-studio-creator-model.mjs',
-  'scripts/cas-wardrobe-compose.mjs','scripts/cas-wardrobe-items.py','scripts/cas-wardrobe-qualification.mjs','scripts/cas-wardrobe-seat.mjs',
+  'scripts/cas-wardrobe-compose.mjs','scripts/cas-wardrobe-items.py','scripts/cas-wardrobe-qualification.mjs','scripts/cas-wardrobe-lower-qualification.mjs','scripts/cas-wardrobe-seat.mjs',
   'scripts/stage-cas-wardrobe.py','scripts/stage-cas-runtime.py','scripts/cas-pages-layout.py','scripts/cas-studio-pages-candidate.py',
   'tests/cas-studio-production-browser.mjs','tests/cas-studio-wardrobe-cases.mjs','tests/cas-studio-wardrobe-contract.test.js',
   'scripts/cas-footwear-compose.mjs','assets/cas-footwear-v1/male_sneakers.glb',
-  'assets/cas-elegant-v1/new-source.glb','assets/cas-wardrobe-template-v1/lock.json','assets/cas-wardrobe-template-v2/lock.json','assets/cas-wardrobe-template-v3/lock.json','scripts/stage-cas-wardrobe-batch-assets.py','tests/test_cas_wardrobe_items.py','tests/test_cas_wardrobe_transport.py','.github/workflows/pages.yml','.github/workflows/ci-targeted.yml'
+  'assets/cas-elegant-v1/new-source.glb','assets/cas-wardrobe-template-v1/lock.json','assets/cas-wardrobe-template-v2/lock.json','assets/cas-wardrobe-template-v3/lock.json','assets/cas-wardrobe-template-v4/lock.json','scripts/stage-cas-wardrobe-batch-assets.py','tests/test_cas_wardrobe_items.py','tests/test_cas_wardrobe_transport.py','.github/workflows/pages.yml','.github/workflows/ci-targeted.yml'
  ]){
   const plan=wardrobeCasePlan([file]);assert.equal(plan.required,true,file);assert.deepEqual(plan.caseIds,all);assert.deepEqual(plan.affectedPaths,[file]);
  }

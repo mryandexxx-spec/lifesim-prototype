@@ -221,7 +221,8 @@ try{
      const corrupt=async route=>{injectedRequests.add(route.request());await route.fulfill({status:200,contentType:'application/octet-stream',body:Buffer.from('WARDROBE_SECOND_INPUT_CORRUPT')});};
      await ctx.route(matcher,corrupt);
      try{
-      await page.locator('#studio-field-upper').selectOption(wardrobe.upper);
+      const faultSlot=wardrobe.failureSource===wardrobe.lower?'lower':'upper';
+      await page.locator('#studio-field-'+faultSlot).selectOption(wardrobe[faultSlot]);
       await page.waitForFunction(()=>document.querySelector('#cas-studio-native .studio-status')?.textContent.startsWith('Не удалось примерить образ:'),null,{timeout:120000});
       assert.ok(injectedRequests.size>0,'real second source request was corrupted');
       assert.equal(await page.locator('#studio-creator-next').isDisabled(),true);
@@ -279,7 +280,7 @@ try{
    const after=await read(),added=Object.keys(after.characterLibrary?.profilesById??{}).filter(id=>!Object.hasOwn(prior,id));
    assert.equal(added.length,1);const id=added[0],created=after.characterLibrary.profilesById[id];
    assert.equal(created.identity.firstName,'Обычная студия');assert.deepEqual(created.appearance.slots.footwear,{model:shoes[1],color:'original'});assert.deepEqual(created.appearance.base.face,{version:1,axes:faceValues});assert.deepEqual(created.appearance.slots.upper,{model:wardrobe?.upper??(mode==='activation'?'female_sportsuit01':'male_casualsuit02'),color:'original'});assert.deepEqual(created.appearance.slots.lower,{model:wardrobe?.lower??(mode==='activation'?'female_casualsuit02':'male_casualsuit02'),color:'original'});
-   if(wardrobe){assert.deepEqual(created.appearance.base.axes,wardrobeAxes);assert.equal(created.appearance.base.outfitId,wardrobe.lower);}
+   if(wardrobe){assert.deepEqual(created.appearance.base.axes,wardrobeAxes);assert.equal(created.appearance.base.outfitId,wardrobe.baseSource??wardrobe.lower);}
    if(mode==='activation'){assert.deepEqual(residentIdsForSimulation(after),idsBefore);assert.equal((await bytes())[0],sourceBefore);}else assert.equal((await bytes())[1],null);
    await findCreated(id);
    await shot('registry');
