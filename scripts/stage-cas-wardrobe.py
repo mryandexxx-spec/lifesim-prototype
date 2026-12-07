@@ -6,7 +6,19 @@ P=pathlib.Path
 def patch(s,a,b):
  if s.count(a)!=1:raise ValueError('wardrobe anchor '+a)
  return s.replace(a,b,1)
+def relocate_editor_recipe(stage):
+ # editor_runtime already copies current src/appearance-recipe.mjs.
+ # Never reapply semantic changes to that copy. Only relocate its catalog import.
+ recipe=stage/'editor-recipe.mjs'
+ canonical=(P(__file__).resolve().parents[1]/'src/appearance-recipe.mjs').read_text()
+ current=recipe.read_text()
+ if current!=canonical:raise ValueError('wardrobe editor recipe must match canonical source before relocation')
+ relocated=patch(current,"'./cas-wardrobe-catalog.mjs'","'../src/cas-wardrobe-catalog.mjs?v=wardrobe-template4'")
+ recipe.write_text(relocated)
+
 def install(stage):
+ # Check source ownership before the more expensive asset assembly.
+ relocate_editor_recipe(stage)
  spec=importlib.util.spec_from_file_location('cas_elegant',P(__file__).with_name('stage-cas-elegant.py'));e=importlib.util.module_from_spec(spec);spec.loader.exec_module(e);e.install(stage)
  spec=importlib.util.spec_from_file_location('wardrobe_derive',P(__file__).with_name('cas-wardrobe-derive.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);assets=m.build(stage)
  # Foot support references use the complete body accessor, independent of render masks.
@@ -77,12 +89,6 @@ self.onmessage=async""")
    editorReport(label,'generating');""")
  s=patch(s,'cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data)})','cacheWrite(key,{axes:axisKey,bytes:data,sha256:await digest(data),...(plan?{wardrobeInputIdentity:inputIdentity}:{})})')
  worker.write_text(s)
- # The copied editor recipe resolves the same canonical public source catalog.
- recipe=stage/'editor-recipe.mjs';s=patch(recipe.read_text(),"'./cas-wardrobe-catalog.mjs'","'../src/cas-wardrobe-catalog.mjs?v=wardrobe-template4'")
- s=patch(s,"compatibleWardrobe,wardrobeLabel,wardrobeSelection} from","compatibleWardrobe,wardrobeLabel,wardrobeSelection,wardrobeBaseSource} from")
- s=patch(s,"compatibleWardrobe,wardrobeLabel,wardrobeSelection};","compatibleWardrobe,wardrobeLabel,wardrobeSelection,wardrobeBaseSource};")
- s=patch(s,"r.base.outfitId!==l.model","r.base.outfitId!==wardrobeBaseSource(r.base.sex,l.model)")
- recipe.write_text(s)
  for name in ['editor-browser_lab.mjs','world-g2-runtime-phase.mjs']:
   p=stage/name;s=p.read_text()
   # Import same canonical helper from the existing recipe module URL.

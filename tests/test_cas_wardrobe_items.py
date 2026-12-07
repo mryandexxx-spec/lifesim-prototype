@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import pathlib
 import struct
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ def load(name, file):
 
 items = load('wardrobe_items_under_test', 'cas-wardrobe-items.py')
 legacy = load('wardrobe_legacy_oracle', 'cas-wardrobe-derive.py')
+stager = load('wardrobe_stage_under_test', 'stage-cas-wardrobe.py')
 
 
 def geometry():
@@ -211,6 +213,41 @@ class StandaloneDescriptorContract(unittest.TestCase):
         mask['bodySourceSHA256'] = 'wrong-body'
         with self.assertRaises(ValueError):
             items.source_mask_kept(mask, original_partition(), mask['asset'], 'male', BODY_SHA256, BODY_TRIANGLES)
+
+
+class EditorRecipeRelocationContract(unittest.TestCase):
+    def test_current_canonical_recipe_is_relocated_once_without_semantic_changes(self):
+        canonical = (ROOT / 'src/appearance-recipe.mjs').read_text()
+        old = "'./cas-wardrobe-catalog.mjs'"
+        new = "'../src/cas-wardrobe-catalog.mjs?v=wardrobe-template4'"
+        self.assertEqual(canonical.count(old), 1)
+        self.assertIn('r.base.outfitId!==wardrobeBaseSource(r.base.sex,l.model)', canonical)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = pathlib.Path(tmp)
+            recipe = stage / 'editor-recipe.mjs'
+            recipe.write_text(canonical)
+            stager.relocate_editor_recipe(stage)
+            actual = recipe.read_text()
+            self.assertEqual(actual, canonical.replace(old, new))
+            self.assertEqual(actual.replace(new, old), canonical)
+            with self.assertRaisesRegex(ValueError, 'match canonical source'):
+                stager.relocate_editor_recipe(stage)
+            self.assertEqual(recipe.read_text(), actual)
+
+    def test_stale_or_altered_editor_recipe_fails_before_writes(self):
+        canonical = (ROOT / 'src/appearance-recipe.mjs').read_text()
+        stale = canonical.replace('r.base.outfitId!==wardrobeBaseSource(r.base.sex,l.model)',
+                                  'r.base.outfitId!==l.model')
+        self.assertNotEqual(stale, canonical)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = pathlib.Path(tmp)
+            recipe = stage / 'editor-recipe.mjs'
+            for value in (stale, canonical + '\n// unexpected editor-only change\n'):
+                with self.subTest(value=value[-64:]):
+                    recipe.write_text(value)
+                    with self.assertRaisesRegex(ValueError, 'match canonical source'):
+                        stager.relocate_editor_recipe(stage)
+                    self.assertEqual(recipe.read_text(), value)
 
 
 if __name__ == '__main__':
