@@ -141,3 +141,9 @@ test('partial arm returns continuously to its actual source bend without extendi
  assert.ok(Math.hypot(r.ankle.x,r.ankle.y,r.ankle.z)<=Math.hypot(...p.wrist)+1e-10);
  assert.equal(solveStorageArmTransition({...p,elbow:[.001,0,0],target,reachWeight:.5}),null);
 });
+
+test('a bent source arm can extend continuously toward an admitted contact without a late projection',()=>{
+ const p={shoulder:[0,0,0],elbow:[.26,0,0],wrist:[.26,.26,0],target:[.5,0,0],pole:[.2,.2,0]};
+ assert.ok(solveStorageArm(p),'the actual target is admitted by the unchanged contact solve');
+ const r=solveStorageArmTransition({...p,reachWeight:.98876953125});assert.ok(r?.reachable);assert.equal(r.projected,false);assert.ok(r.pathResidual<1e-12);
+});

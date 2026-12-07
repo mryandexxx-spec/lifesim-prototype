@@ -445,6 +445,7 @@ async def run(*,fresh,rows,out,cases):
    hit=await focus(page,target,35-case['yaw'],native_tap=True);assert hit['ok'],hit
    tap=hit['after']['nativeHit'];await page.touchscreen.tap(tap['x'],tap['y'])
    await page.locator('#action-sheet').wait_for(state='visible');await page.locator('#action-button').tap()
+   assert await page.evaluate('(a)=>__LifeSimFocusObjectQA(a.id,a.yaw)',{'id':target,'yaw':125-case['yaw']})
    await pause(False);trace=[];route=[];using=[];deadline=time.monotonic()+26
    while time.monotonic()<deadline:
     s=await read();qualify(s,identity);a=s['action'] or {};trace.append(s)
@@ -478,6 +479,8 @@ async def run(*,fresh,rows,out,cases):
    await page.screenshot(path=str(folder/(who+'-cold.png')))
    cold_review=await front_review('cold',cold)
    tail=[];identity=cold['model']['modelId'];complete=case['yaw'] in (90,180)
+   assert await page.evaluate('(a)=>__LifeSimFocusObjectQA(a.id,a.yaw)',{'id':target,'yaw':125-case['yaw']})
+   await page.evaluate('()=>new Promise(requestAnimationFrame)')
    if complete:
     await pause(False);deadline=time.monotonic()+25
     while time.monotonic()<deadline:
