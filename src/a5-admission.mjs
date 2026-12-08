@@ -3,6 +3,7 @@ import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {restoreCharacterLibrary,normalizeLibrarySchema} from './character-library.js';
 import {restorePopulation,commitPopulationSave} from './resident-population.js';
 import {newGame} from './simulation.js';
+import {createMind,refreshMind} from './psychology.js';
 import {MAX_PEOPLE,MAX_PAIRS} from './social-graph.js';
 import {loadHousehold} from './household.js';
 import {prepareNewResidentAspiration} from './life-aspirations.js';
@@ -57,6 +58,9 @@ export function proposeResidentAdmission(root,id){
   pop.linksByResident[id]={...link};
   const actor=newGame(profile.personality);actor.minutes=root.minutes;actor.paused=root.paused;actor.speed=root.speed;
   actor.position={x:point.x,z:point.z};actor.autonomy={enabled:root.autonomy.enabled,nextAt:root.minutes};
+ // A new resident starts at the actual admission time, not newGame's demo
+ // 08:00 clock. Match independent first admission; never reset an old life.
+ actor.mind=createMind(root.minutes);refreshMind(actor,root.world);
   pop.residentsById[id]={id,identity:clone(profile.identity),appearance:restoreResidentAppearance(profile.appearance),actor};
   pop.nextResidentSerial=Math.max(pop.nextResidentSerial,lib.nextResidentSerial);
   delete lib.profilesById[id];
