@@ -2,12 +2,14 @@
  * Evidence is taken only from existing canonical shift and work-incident receipts.
  */
 import {CAREER_CATALOG} from './career-catalog.js';
-import {workScenario} from './career-incidents.js';
+import {workScenario,WORK_INCIDENT_CATALOG} from './career-incidents.js';
 import {currentSkillLevel} from './skills-engine.js';
 import {HOBBY_SKILLS} from './hobby-reading.js';
 import {savedResidentActor} from './resident-registry.js';
 
-const VALID_TIME=n=>Number.isSafeInteger(n)&&n>=0&&n<=5256000000;
+// Work incidents and recognition use the canonical fractional game clock.
+// Keep the exact finite timestamp, rather than dropping a valid receipt on reload.
+const VALID_TIME=n=>Number.isFinite(n)&&n>=0&&n<=5256000000;
 const MAX_SHIFTS=4;
 const residentIds=system=>Object.keys(system?.byResident||{});
 const SKILL_BY_CAREER=Object.freeze({
@@ -66,7 +68,10 @@ function cleanCareer(raw,careerId){
       /^e[1-9]\d{0,8}@[0-9]+@[0-9]+$/.test(receipt)&&receipt.length<=96)
   )].slice(-MAX_SHIFTS);
   if(raw.scenes&&typeof raw.scenes==='object'&&!Array.isArray(raw.scenes)){
-    for(const scenarioId of ['legacy',...DEFINITIONS[careerId].flatMap(x=>x[3])]){
+    // The producer and journal backfill both retain positive authored scenes,
+    // not only the scenes used by the two current recognition goals. Preserve
+    // those bounded catalogue proofs even after the journal rotates.
+    for(const {id:scenarioId} of WORK_INCIDENT_CATALOG[careerId]??[]){
       const proof=raw.scenes[scenarioId];
       if(workScenario(careerId,scenarioId)&&properId(proof?.receiptId)&&
         VALID_TIME(proof.at)&&!item.scenes[scenarioId])

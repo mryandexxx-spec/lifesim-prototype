@@ -24,13 +24,13 @@ function shiftFor(root,contract,from=0){
   }
   throw Error('Missing scheduled shift');
 }
-function work(st,{day=0,scenario=null,option=0}={}){
+function work(st,{day=0,scenario=null,option=0,fractional=false}={}){
   const {root,id,contract}=st;
   const chosen=shiftFor(root,contract,day);
   const shift=chosen.shift;
   contract.currentShift={...shift,phase:'working',departedAt:shift.start,
     warn15:false,warn60:false,readiness:78,incident:null};
-  root.minutes=shift.start+Math.ceil((shift.end-shift.start)/2)+1;
+  root.minutes=shift.start+Math.ceil((shift.end-shift.start)/2)+1+(fractional?.25:0);
   root.otherSim.minutes=root.minutes;
   if(scenario!==null){
     assert.equal(startWorkIncident(root,id,root.minutes),true);
@@ -40,7 +40,8 @@ function work(st,{day=0,scenario=null,option=0}={}){
     const result=decideWorkIncident(root,id,workScenario(contract.careerId,scenario).options[option].id);
     assert.equal(result.ok,true);
   }
-  const messages=progressCareerWork(root,shift.end-1,shift.end);
+  if(fractional){root.minutes=shift.end-.25;root.otherSim.minutes=root.minutes;}
+  const messages=progressCareerWork(root,fractional?root.minutes:shift.end-1,shift.end);
   assert.equal(contract.currentShift.phase,'returning');
   assert.equal(finishCareerReturn(root,id),true);
   root.minutes=shift.end;root.otherSim.minutes=root.minutes;
@@ -207,4 +208,24 @@ test('saved working/pending incident and old employment ranks preserve once-only
   assert.equal(decideWorkIncident(saved,'alex','coordinate').ok,false);
   assert.equal(saved.shop.credits,balance);
   assert.equal(saved.careerSystem.professionalGoals.byResident.alex['city-services'].shifts,0);
+});
+
+
+test('fractional native incident proof and recognition timestamps survive legacy reload and journal eviction',()=>{
+  const st=setup('city-services');
+  const first=work(st,{scenario:'legacy',option:1,fractional:true});
+  const second=work(st,{day:first.day+1,fractional:true});
+  const goals=st.root.careerSystem.professionalGoals.byResident.alex['city-services'];
+  const expectedIncident=first.shift.start+Math.ceil(first.shift.duration/2)+1.25;
+  const goalId=PROFESSIONAL_GOALS['city-services'][0].id;
+  assert.equal(goals.scenes.legacy.at,expectedIncident);
+  assert.equal(goals.awarded[goalId],second.shift.end-.25);
+  assert.equal(professionalGoalsView(st.root,'alex').earned,1);
+  const old=copy(st.root);
+  old.careerSystem.incidentHistory.alex=[]; // simulate rotation of the bounded journal
+  const loaded=loadHousehold(old);
+  assert.deepEqual(loaded.careerSystem.professionalGoals.byResident.alex['city-services'],goals);
+  assert.equal(professionalGoalsView(loaded,'alex').completed[0].recognizedAt,second.shift.end-.25);
+  assert.equal(loaded.shop.credits,st.root.shop.credits);
+  assert.deepEqual(loaded.careerSystem.settlementIds,st.root.careerSystem.settlementIds);
 });
