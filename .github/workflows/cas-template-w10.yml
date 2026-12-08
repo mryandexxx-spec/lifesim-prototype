@@ -1,0 +1,31 @@
+name: CAS template W10 — mid-sleeve topology pilot
+on:
+  push:
+    branches: [diagnostic/cas-template-w10-cut]
+    paths:
+      - 'experiments/cas-template-w10/**'
+      - '.github/workflows/cas-template-w10.yml'
+permissions:
+  contents: read
+jobs:
+  topology:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse authoring source
+        run: python3 -m py_compile experiments/cas-template-w10/probe.py
+      - name: Derive bounded diagnostic contour from exact W06 masters in v4
+        run: python3 experiments/cas-template-w10/probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w10-topology-NOT-RUNTIME
+          path: artifacts/cas-template-w10/
+          if-no-files-found: warn
+          retention-days: 7
