@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "id": "WORLD-04-P1-R4-reference",
+  "stage": "REFERENCE_ONLY_FROZEN_INPUTS_REVIEW_REQUIRED",
+  "baseline": {
+    "commit": "632e5c43c427fc9900bdeed7dd7529be947093cd",
+    "tree": "d35c3c1073a31329be757cda0e5300fcf04d5903",
+    "node": "22.23.5",
+    "source": "clean git archive of exact public commit; no candidate imports"
+  },
+  "budget": {
+    "maxAttemptsTotal": 3,
+    "maxRunnerMinutesTotal": 30,
+    "maxCostUSD": 0,
+    "referencePreparation": {
+      "maxAttempts": 1,
+      "timeoutMinutes": 8,
+      "processTimeoutSeconds": 330,
+      "killGraceSeconds": 5,
+      "previousConsumed": 1,
+      "totalAllocated": 2
+    },
+    "candidate": {
+      "maxAttempts": 1,
+      "timeoutMinutes": 10
+    },
+    "rule": "Original overall 3 attempts/30 runner-min/USD0; R3 consumed one reference attempt, owner authorized reallocating one remaining attempt to R4 reference; at most one candidate attempt remains. No automatic retries.",
+    "priorAttempt": {
+      "runId": 48011868557,
+      "attempt": 1,
+      "status": "INVALID",
+      "jobElapsedSeconds": 17,
+      "conservativeRunnerMinutes": 1
+    }
+  },
+  "cases": [
+    {
+      "id": "work-valid",
+      "seeds": [
+        101,
+        202,
+        701,
+        907
+      ],
+      "employmentIds": [
+        "e1",
+        "e2"
+      ],
+      "prepare": "native working shift to floor(now)=end-18, real paid home+pantry orders; capture before crossing",
+      "steps": 80
+    },
+    {
+      "id": "work-collision",
+      "seeds": [
+        101,
+        701
+      ],
+      "employmentIds": [
+        "e1",
+        "e1"
+      ],
+      "prepare": "same real work, same native shift raw ID; prove both native oracles pay, candidate unsafe aggregation must reject before any effect",
+      "steps": 80
+    },
+    {
+      "id": "bill-midnight",
+      "seeds": [
+        101,
+        202,
+        701,
+        907
+      ],
+      "prepare": "fresh explicitly constructed synthetic v1 at day7 boundary -0.15; load, strict inverse, native bill activation day0, prior pantry day6",
+      "steps": 5
+    },
+    {
+      "id": "sports-due",
+      "seeds": [
+        101,
+        202,
+        701,
+        907
+      ],
+      "prepare": "fresh synthetic state before first native match end, native admitted TV watcher and idle fan, one global league state",
+      "steps": 5
+    }
+  ],
+  "developmentSeeds": [
+    101,
+    202
+  ],
+  "heldOutSeeds": [
+    701,
+    907
+  ],
+  "owners": {
+    "A": {
+      "householdId": "legacy-local-household",
+      "dwellingId": "dwelling_1",
+      "lotId": "legacy-local-lot",
+      "active": [
+        "alex",
+        "mira"
+      ]
+    },
+    "B": {
+      "householdId": "ref-house-b",
+      "dwellingId": "ref-dwelling-b",
+      "lotId": "ref-lot-b",
+      "active": [
+        "resident_3"
+      ],
+      "unhoused": [
+        "resident_4"
+      ],
+      "waiting": [
+        "resident_5"
+      ]
+    },
+    "legacyMap": "A only in common catalog; standalone B oracle mapping not used in candidate"
+  },
+  "tick": {
+    "gameMinutes": 0.3,
+    "arithmetic": "native repeated IEEE-754 addition, no elapsed-time jump",
+    "pausedSteps": 2,
+    "threeX": "three canonical steps, not one .9 step"
+  },
+  "requiredPositive": [
+    "actual positive native salary each H",
+    "same raw shift ID collision on work-collision",
+    "actual same local furniture order+instance and pantry order settled each H",
+    "native bill-issued each H with unchanged wallet",
+    "one native league completion, watcher reaction and idle non-reaction",
+    "waiting and unhoused canonical snapshots unchanged"
+  ],
+  "negative": [
+    "duplicate dwelling",
+    "duplicate person incl known",
+    "missing residence link",
+    "foreign tagged destination",
+    "stale/foreign capability",
+    "duplicate phase invocation even if no due",
+    "duplicate actor advance",
+    "unsafe raw shift merge",
+    "no due-event execution",
+    "fault after first H settlement before second H commit, retry",
+    "reordered catalog and controlled household"
+  ],
+  "outputs": [
+    "source tree inventory and SHA256 manifest",
+    "actual strict initial checkpoint bytes and SHA256",
+    "per-owner independent RNG initial/pre-window/end state/count",
+    "native ordered event trace and new receipts, per-step canonical AND raw native layout SHA256, exact full-tree replay comparison and order witnesses",
+    "final checkpoint bytes and hashes",
+    "common catalog and mapping fixture",
+    "elapsed wall/process CPU, heap/RSS",
+    "explicit INVALID/FAIL/PASS by scope"
+  ],
+  "excluded": [
+    "real city2->new durable migration and lease/recovery proof",
+    "NPC pending dismissal policy",
+    "actual smaller neighboring geometry",
+    "offscreen autonomy/new social decisions",
+    "global story/history/allocator mutation",
+    "long 7/30/365d supported parity, city extensibility stress",
+    "real iPhone/ART/GAME"
+  ],
+  "execution": "One additional isolated PUBLIC push-only reference job only after targeted independent exact checkpoint disposition of comparator/evidence change. This is overall attempt 2 of 3, not an additional overall attempt. Candidate and production HOLD; any missing/partial/timeout/nonzero is INVALID and consumed.",
+  "referenceProtocol": {
+    "artifactGroups": {
+      "development": {
+        "seeds": [
+          101,
+          202
+        ],
+        "pairs": 7,
+        "owners": 14
+      },
+      "heldout": {
+        "seeds": [
+          701,
+          907
+        ],
+        "pairs": 7,
+        "owners": 14
+      }
+    },
+    "expectedPairs": 14,
+    "expectedOwners": 28,
+    "expectedFilesPerGroup": 43,
+    "initial": "Original native bytes persisted, reread and raw SHA256-verified. Independent strict restore from sealed bytes with same RNG stamp. Complete exact parsed JSON tree equality, only plain-object key-order differences allowed and recorded. Neither stored bytes nor runtime state are canonicalized.",
+    "rng": "Scoped role-local test RNG, all other Math.random calls counted and forbidden; strict capture/restore/import/inspection no draws, including caught attempts.",
+    "x3": "Independent restored copies at speed 3; driver loops three native .30 calls vs explicit three calls; identical step trace, bytes and RNG. Not production UI/clock driver proof.",
+    "paired": "Actual directory, membership, complete known IDs, distinct H/D/L, same clock/interval and league state, full destination and actual same due step, both positive salaries and same local receipt IDs in collision.",
+    "league": "Observed before/after hashes and appended native result rows every step; no season rollover in P1; due and no-due, fan vs idle; invocation count remains candidate gate.",
+    "holdout": "Separate raw artifacts. Only summary group manifest hash/count/timing exposed to author until candidate freeze. Procedural, not access control; PUBLIC artifact holders can access both. Reviewer sees sealed heldout; no raw heldout console output.",
+    "seal": "Atomic terminal VALID only after all expected pairs, inventory and byte rechecks. Group manifest hash transitively binds each raw file. Workflow marks nonzero, timeout or missing valid terminal INVALID; partial raw data not published as usable reference.",
+    "replay": "Compare every full original/restored native per-step layout tree (all keys/values, ordered arrays, exact numbers), canonical layout SHA256 and separately observed raw layout hashes with first key-order witness. Full ordered event/receipt/arrival/league/time/RNG traces exact; only separately verified raw layout SHA excluded from replay trace equality. Final full tree exact, both raw and canonical hashes recorded. Pause and x3 byte-identical controls unchanged. No real data difference accepted.",
+    "comparatorControls": "Actual runner accepts equal nested object-key permutation, rejects changed value, missing key, extra key, array reordering, type change, raw SHA tampering and raw length tampering; any failed control INVALID before native execution.",
+    "errorEvidence": "On initial/final tree difference emit first semantic mismatch path/kind, not a truncated whole snapshot. On later failure preserve initial inverse order witness and available replay summary in group-scoped failure artifact. Heldout raw/failure reviewer-only procedurally."
+  }
+}

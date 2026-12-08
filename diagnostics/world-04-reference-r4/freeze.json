@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "WORLD-04-P1-R4-reference",
+  "baseline": "632e5c43c427fc9900bdeed7dd7529be947093cd",
+  "tree": "d35c3c1073a31329be757cda0e5300fcf04d5903",
+  "node": "22.23.5",
+  "runnerSha256": "ea3d906e9a8160e68146c6101340f5d87b422bb71e886dca6a546fc03f21d77d",
+  "planSha256": "43641d94441611b9c5def64a01e877aa1798de168e8ccd06be881fe738dcc59b",
+  "workflowSha256": "e15bf19f57f6c175d3ae6972f9b8cf30f3a6cbadc69e12e32d87f55af511877c"
+}
