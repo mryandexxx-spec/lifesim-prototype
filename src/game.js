@@ -5613,6 +5613,11 @@ function boot() {
     if(tv)return {...tv.pose,roll:0};
     const sharedStand=sharedTvStandingPose(game,id);
     if(sharedStand)return {...sharedStand,roll:0};
+    const savedPainter=getActor(game,id);
+    if(savedPainter?.action?.id==='paint'&&savedPainter.action.phase==='using'){
+      const pose=easelPaintingPose(game.world,savedPainter.action.targetInstanceId,savedPainter.position);
+      if(pose)return pose;
+    }
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
     const kitchen=kitchenMotionFrame(game.world,actor);
