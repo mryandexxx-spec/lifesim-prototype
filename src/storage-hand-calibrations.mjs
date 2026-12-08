@@ -5,6 +5,7 @@ export const STORAGE_HAND_CALIBRATIONS=Object.freeze([
   {
     "version": 1,
     "key": "af5a4b82a66ff2df6af5823f35645cab38a33a406e3e794de27477782f28c6fe",
+    "path": {"version": 1, "kind": "normal-dock", "bow": 0},
     "side": "R",
     "section": [
       0.02,
@@ -38,6 +39,7 @@ export const STORAGE_HAND_CALIBRATIONS=Object.freeze([
   {
     "version": 1,
     "key": "66c5d6b89d1ca9b9192bc7e4f4bf73bf4433035c47654732130c2f498736d732",
+    "path": {"version": 1, "kind": "normal-dock", "bow": 1},
     "side": "R",
     "section": [
       0.02,
@@ -71,6 +73,7 @@ export const STORAGE_HAND_CALIBRATIONS=Object.freeze([
   {
     "version": 1,
     "key": "935132aecd51a98984a26b900724eb88a3b4aa56ff797daa3ba6d382b274e0ab",
+    "path": {"version": 1, "kind": "normal-dock", "bow": 0},
     "side": "L",
     "section": [
       0.02,
@@ -104,6 +107,7 @@ export const STORAGE_HAND_CALIBRATIONS=Object.freeze([
   {
     "version": 1,
     "key": "f851a42c2ac329658be7aabb1bc938692bab7070c85901f280704b9e9fd62d70",
+    "path": {"version": 1, "kind": "normal-dock", "bow": 1},
     "side": "L",
     "section": [
       0.02,
@@ -134,4 +138,4 @@ export const STORAGE_HAND_CALIBRATIONS=Object.freeze([
     ],
     "clearanceMargin": 0.0004
   }
-].map(p=>Object.freeze({...p,section:Object.freeze(p.section),parameters:Object.freeze(p.parameters)})));
+].map(p=>Object.freeze({...p,section:Object.freeze(p.section),parameters:Object.freeze(p.parameters),path:Object.freeze(p.path)})));

@@ -15,15 +15,26 @@ const norm=a=>Math.hypot(...a);
 const unit=a=>triple(a)&&Math.abs(norm(a)-1)<=1e-5;
 const capAction=Object.freeze({'storage.inspect':'dresser','clothing.organize':'wardrobe'});
 const idle=()=>({phase:'idle',amount:0,reachWeight:0,progress:0});
-// Release opens the fingers at the admitted wrist target before the hand
-// retreats. A curled thumb must not be dragged through the closed shaft.
-// Other native phases retain the previously qualified reach schedule.
+// Fingers and wrist settle at a hand-sized clear waypoint. Only the
+// calibrated hand shape docks near the shaft; release reverses that path.
 export function storageHandMotionWeights(phase,weight){
  if(!['reach','opening','inspect','closing','release'].includes(phase)||
     !Number.isFinite(weight)||weight<0||weight>1)return null;
- if(phase!=='release')return {arm:weight,wrist:Math.min(1,weight/.9),digits:Math.min(1,weight/.9),stage:'reach'};
- const arm=smooth(weight/.8),digits=smooth((weight-.8)/.2);
- return {arm,wrist:arm,digits,stage:weight>.8?'ungrip':'retreat'};
+ const preparation=smooth(weight/.8),docking=smooth((weight-.8)/.2);
+ return {preparation,docking,wrist:preparation,digits:preparation,
+  stage:phase==='release'?(weight>.8?'withdraw':'retreat'):(weight>.8?'dock':'prepare')};
+}
+export function validStorageDockingPath(path){
+ return path?.version===1&&path.kind==='normal-dock'&&[-1,0,1].includes(path.bow);
+}
+export function storageHandDockingPoint({source,target,outward,forward,clearance,sectionHeight,path,motion}={}){
+ if(![source,target].every(triple)||!unit(outward)||!unit(forward)||Math.abs(dot(outward,forward))>1e-5||
+    !Number.isFinite(clearance)||clearance<.02||clearance>1||!Number.isFinite(sectionHeight)||sectionHeight<.008||sectionHeight>.05||
+    !validStorageDockingPath(path)||!motion||![motion.preparation,motion.docking].every(v=>Number.isFinite(v)&&v>=0&&v<=1))return null;
+ const waypoint=target.map((v,i)=>v+outward[i]*clearance);
+ if(motion.preparation<1)return source.map((v,i)=>v+(waypoint[i]-v)*motion.preparation);
+ const u=1-motion.docking,bow=path.bow*sectionHeight*u*(1-u);
+ return target.map((v,i)=>v+outward[i]*clearance*u+forward[i]*bow);
 }
 export function storageInspectionState(action,instanceId,profile){
  if(profile?.contactCycle!==STORAGE_CONTACT_CYCLE)return null;

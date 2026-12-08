@@ -542,7 +542,7 @@ async def run(*,fresh,rows,out,cases):
    transition_samples=[s for s in using+tail if (s.get('storagePhase') or {}).get('phase') in ('reach','release') and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1 and s.get('skinCheck')]
    release_samples=[s for s in tail if (s.get('storagePhase') or {}).get('phase')=='release' and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1]
    release_stages=sorted({(s.get('reach') or {}).get('handMotion',{}).get('stage','missing') for s in release_samples})
-   if complete:assert set(release_stages)=={'ungrip','retreat'},('missing ordered actual release stages',who,release_stages)
+   if complete:assert set(release_stages)=={'withdraw','retreat'},('missing ordered actual release stages',who,release_stages)
    (folder/(who+'-release-observation.json')).write_text(json.dumps(release_samples,indent=2))
    assert all((s.get('reach') or {}).get('status') in ('preparing','palm-contact-preview') and s.get('skinCheck') for s in release_samples),('release lost its real owned hand pose',who,[(s['storagePhase']['reachWeight'],s.get('reach')) for s in release_samples])
    transition_failures=[s for s in transition_samples if not s['skinCheck'].get('complete') or s['skinCheck'].get('paletteError',1)>.0001 or s['skinCheck'].get('overlappingFaces',1)!=0 or s['skinCheck'].get('insideVertexOccurrences',1)!=0]
