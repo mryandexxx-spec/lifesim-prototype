@@ -8,7 +8,7 @@ import {FURNITURE_SUPPORT_SURFACES} from '../src/furniture-support-surfaces.js';
 import {MESHY_ROOM_V3_ENTRIES} from '../src/meshy-room-v3-data.js';
 const spec=meshyFurnitureSpec('wardrobe.open'),digest=b=>createHash('sha256').update(b).digest('hex');
 function exact(b){
- assert.equal(digest(b),'d46cfa445c8e9e30fb52a72f18b87eb9f72f3058a1f0be41a0a5d848c4a885ca');assert.equal(b.length,535148);assert.equal(b.readUInt32LE(8),b.length);assert.equal(b.toString('ascii',0,4),'glTF');
+ assert.equal(digest(b),'5344530ed87e28bb85c298f9502cb5286f89f6b2a44df3434517b77c8aaba84e');assert.equal(b.length,535148);assert.equal(b.readUInt32LE(8),b.length);assert.equal(b.toString('ascii',0,4),'glTF');
  const g=JSON.parse(b.subarray(20,20+b.readUInt32LE(12)).toString());
  assert.equal(g.extensionsRequired?.length??0,0);assert.equal(g.animations?.length??0,0);assert.equal(g.skins?.length??0,0);
  const primitives=g.meshes.flatMap(m=>m.primitives);assert.equal(primitives.length,9);assert.equal(g.materials.length,8);assert.equal(g.images.length,2);assert.equal(primitives.reduce((a,p)=>a+g.accessors[p.indices].count/3,0),13222);
