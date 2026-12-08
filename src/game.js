@@ -224,7 +224,7 @@ import {TV_WATCH_POSE,tvScreenFrame} from './tv-interaction.js';
 import {sportsTvFrame,paintSportsTv,sportsWatchOpportunity} from './sports-tv.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
 import {chooseTvSofa,tvSofaView,restoredTvSeat} from './tv-seating.js?v=tv-recovery1';
-import {planSharedTv,liveSharedTv,liveAddressedTv,restoredSharedTvSeat} from './tv-together.js';
+import {planSharedTv,liveSharedTv,liveAddressedTv,restoredSharedTvSeat,sharedTvStandingPose} from './tv-together.js';
 import {planPairedHobby,livePairedHobby,liveAddressedPairedHobby} from './paired-hobby.js';
 import {createBedTransition,advanceBedTransition,bedTransitionPose,bedBeddingPose} from './bed-transition.js';
 import {FRIDGE_LAYOUT,FRIDGE_FACING_YAW,fridgeActionFrame,carriedFridgePortion,closeFridgeDoor,mealRouteMetersPerSecond} from './fridge-interaction.js';
@@ -5405,6 +5405,8 @@ function boot() {
       }
       const actor=getActor(game,id);
       let motion=a5WorldMotion(game,id,actor);
+      const sharedStand=sharedTvStandingPose(game,id);
+      if(sharedStand)motion={clip:A5_MOTION_CLIPS.idle,yaw:sharedStand.yaw};
       if(motion&&storageGraspProfile(id,actor?.action))motion={...motion,clip:A5_MOTION_CLIPS.idle,storageContact:true};
       if(!casCarePresentation.has(id))casCarePresentation.set(id,createA5CarePresentation());
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
@@ -5609,6 +5611,8 @@ function boot() {
   const legacyRigPose=id=>{
     const tv=restoredTvSeat(game.world,getActor(game,id)?.action)||restoredSharedTvSeat(game,id);
     if(tv)return {...tv.pose,roll:0};
+    const sharedStand=sharedTvStandingPose(game,id);
+    if(sharedStand)return {...sharedStand,roll:0};
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
     const kitchen=kitchenMotionFrame(game.world,actor);

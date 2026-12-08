@@ -4,10 +4,10 @@ import {isIndependentSoloHousehold,activeResidentActor} from './resident-registr
  * people into the same F3b one-seat pose. No PlayCanvas, HUD or clock.
  */
 import {furnitureActionApproach} from './furniture-catalog.js';
-import {furniturePoint} from './furniture-transform.js';
+import {furniturePoint,furniturePose} from './furniture-transform.js';
 import {findPath,isWalkable} from './navigation.js';
 import {tvSofaView,restoredTvSeat} from './tv-seating.js';
-import {TV_APPROACH} from './tv-interaction.js';
+import {TV_APPROACH,TV_WATCH_POSE} from './tv-interaction.js';
 const legacyIds=['alex','mira'];
 const actor=(root,id)=>isIndependentSoloHousehold(root)?activeResidentActor(root,id):id==='alex'?root:id==='mira'?root?.otherSim:root?.population?.residentsById?.[id]?.actor;
 const pairIds=(initiator,partner)=>[initiator,partner??(initiator==='alex'?'mira':'alex')];
@@ -142,4 +142,16 @@ export function restoredSharedTvSeat(root,id){
  const s=root.socialAction||root.additionalSocial;
  if(!validSharedTvPlan(root,plan,s.initiator,{partner:s.partner??(s.initiator==='alex'?'mira':'alex'),requireRoutes:false}))return null;
  return restoredTvSeat(root.world,{id:'tv',phase:'using',watchSeatInstanceId:seatId,targetInstanceId:plan.tvId});
+}
+
+/** The paired standing watcher faces the same selected screen after reload.
+ * This is render input only; the native plan still owns position and consent.
+ */
+export function sharedTvStandingPose(root,id){
+ const plan=liveSharedTv(root)||liveAddressedTv(root),p=plan?.places?.[id];
+ if(!p||p.seatId)return null;
+ const s=root.socialAction||root.additionalSocial;
+ if(!validSharedTvPlan(root,plan,s.initiator,{partner:s.partner??(s.initiator==='alex'?'mira':'alex'),requireRoutes:false}))return null;
+ const facing=furniturePose(root.world,'tv',TV_WATCH_POSE,plan.tvId);
+ return facing?{x:p.x,z:p.z,y:0,pitch:0,yaw:facing.yaw}:null;
 }
