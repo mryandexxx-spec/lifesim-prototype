@@ -32,7 +32,7 @@ export function createMeshyPaintingController({pc,model,avatar}={}){
   const from=new pc.Vec3(),to=new pc.Vec3(),point=new pc.Vec3(),
     pole=new pc.Vec3(),worldPole=new pc.Vec3(),swing=new pc.Quat(),
     next=new pc.Quat(),mix=new pc.Quat(),neckDelta=new pc.Quat();
-  let current=null,paused=false,healthy=true;
+  let current=null,paused=false,healthy=true,applied=false;
   const xyz=v=>({x:v.x,y:v.y,z:v.z});
   const finite=v=>v&&[v.x,v.y,v.z].every(Number.isFinite);
   function swingBone(bone,oldEnd,target,weight,maxDegrees){
@@ -53,9 +53,12 @@ export function createMeshyPaintingController({pc,model,avatar}={}){
       current=healthy?paintingStrokeFrame(frame):null;
       paused=Boolean(freeze);
       brush.enabled=Boolean(current);
+      if(!current)applied=false;
     },
     apply(){
-      if(!healthy||!current||paused)return false;
+      // A paused cold load has no previous hand/prop pose to freeze. Build
+      // that first owned pose once, without advancing the action or animation.
+      if(!healthy||!current||(paused&&applied))return false;
       try{
       // +Z is the easel-facing direction of the existing character rig.
       const transform=avatar.getWorldTransform();
@@ -84,6 +87,7 @@ export function createMeshyPaintingController({pc,model,avatar}={}){
         neckDelta.setFromEulerAngles(7,0,0);
         mix.mul2(neck.getLocalRotation(),neckDelta);neck.setLocalRotation(mix);
       }
+      applied=true;
       return true;
       }catch(error){
         // A bad bone or browser-specific quaternion MUST NOT poison the

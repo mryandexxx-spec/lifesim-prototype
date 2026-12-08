@@ -69,6 +69,58 @@ jobs:
           path: evidence/
           retention-days: 7
           if-no-files-found: warn
+  ready02-easel-native:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'qualify/ready02-easel' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        actor: [alex, mira, resident_3, resident_4]
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pinned WebKit and exact runtime
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt && python -u scripts/stage-furniture-a2.py)
+      - name: Native fixtures and affected painting contracts
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          (cd game && node --test tests/ready02-easel.test.js tests/hobbies-h5.test.js tests/hobbies-h5a.test.js tests/hobbies-h5b.test.js tests/hobbies-h5c.test.js tests/a5-f3b-utility.test.js tests/gc-04-09-art-market-household.test.js tests/furniture-visual-ownership.test.js && node tests/a5-world-seed.mjs ../g2-seed.json --g2 && node tests/ready02-easel-seed.mjs ../g2-seed.json ../easel-seed.json && python -u scripts/cas-pages-layout.py --qa site)
+          mkdir -p game/site/qa
+          cp game/tests/ready02-easel-observer.js game/site/qa/
+      - name: Real canvas and native painting lifecycle
+        timeout-minutes: 5
+        env:
+          EASEL_ACTOR: ${{ matrix.actor }}
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 280s python -u game/tests/ready02-easel-browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ready02-easel-${{ matrix.actor }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
   tv-shared-native:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'qualify/tv-shared-ready01' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
