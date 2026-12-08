@@ -64,6 +64,7 @@ async def main():
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("f=>{const r=__A5World.snapshot(),a=f.id==='alex'?r:f.id==='mira'?r.otherSim:r.population.residentsById[f.id].actor;return !a.action&&!r.actionQueues.byResident[f.id].length&&!__LifeSimFurnitureVisualQA()[f.easelId].overlays.find(o=>o.role==='paint-canvas').visible}",arg=f,timeout=90000)
      await page.locator('#pause-btn').tap();await page.wait_for_timeout(200);end=await observe('end');await page.screenshot(path=str(out/(f['key']+'-end.png')))
+     assert end['market']['byResident'][f['id']]['active'] is None
      assert end['item']==active['item'] and end['credits']==active['credits'] and not end['surface']['enabled'] and not end['brushes'] and len(end['works'])==(1 if f['exit']=='complete' else 0) and not any(w for _,w in end['otherWorks'])
      if end['works']:
       w=end['works'][0];assert w['ownerId']==f['id'] and w['easelInstanceId']==f['easelId'] and w['contentId']==active['action']['contentId'] and w['id']=='work:'+active['session']['sessionId'] and w['seed']==active['expectedSeed']
