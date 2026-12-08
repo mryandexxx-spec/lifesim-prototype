@@ -8,7 +8,7 @@ import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
 import {captureCityMigration,prepareCityMigration,commitCityMigration,acquireSaveLease,releaseSaveLease} from '../src/city/persistence-session.js';
 import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState} from '../src/city/city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts} from '../src/city/city3-owner-state.js';
 import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
@@ -18,7 +18,8 @@ import {partitionDetachedOwnerSlice} from '../src/city/persisted-state.js';
 import {ownedEffectKey} from '../src/city/effect-address.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from '../src/city/economy-owner.js';
-import {homeMarketListing} from '../src/marketplace-home.js';
+import {homeMarketListing,proposeHomeDelivery} from '../src/marketplace-home.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope} from '../src/city/city3-envelope.js';
 import {enqueueAction} from '../src/action-queue.js';
 
 const copy=x=>JSON.parse(JSON.stringify(x));
@@ -303,4 +304,104 @@ test('WORLD-04 B1 closed multi-owner inverse rejects dropped/orphaned or readdre
  ])reject(edit);
  assert.equal(verifyCityOwnerMigration(x.source,built.bytes,top).ok,false,'initial migration cannot smuggle a new family');
  assert.equal(restoreCityOwnerState(x.source,built.bytes,top,top.catalog).ok,false,'wrong catalog');
+});
+
+
+// B2b.2 qualification: this synthetic already-admitted two-owner image is
+// ONLY a pure codec fixture. No production admission command exists yet.
+function currentFixture(x){
+ const initial=ok(prepareCity3InitialEnvelope(x.source,top)),state=ok(assembleCityOwnerState(x.source,top,{catalog:x.catalog,neighbors:[x.b]})).state;
+ const envelope={...copy(initial.envelope),phase:'current',meta:{...initial.envelope.meta,generation:initial.envelope.meta.generation+1},
+  currentCatalog:copy(ok(catalogSnapshot(x.catalog)).value),state};
+ return {initial,bytes:JSON.stringify(envelope),state};
+}
+function nativeFromLayout(layout,spatial=null){
+ return ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial})).root;
+}
+function refused(result,reason){assert.equal(result.ok,false);if(reason)assert.equal(result.reason,reason);}
+test('WORLD-04 B2b.2 current City3 envelope roundtrip after actual purchases in two existing native households',async t=>{
+ const x=await two(t),f=currentFixture(x),before=x.f.writes(),hid=top.mapping.householdId;
+ const prior=ok(parseCity3Envelope(f.bytes,top,x.catalog));
+ assert.equal(prior.phase,'current');assert.deepEqual(prior.state,undefined);
+ assert.deepEqual(prior.layouts[hid],x.a.layout);
+ assert.deepEqual(prior.layouts[B.householdId],snapshotIndependentHousehold(x.bNative.root));
+ assert.equal(prior.envelope.recovery.bytes,x.source);assert.equal(prior.source,x.f.original);
+ refused(parseCity3InitialEnvelope(f.bytes,top));
+ refused(parseCity3Envelope(f.bytes,top));
+ const a=nativeFromLayout(prior.layouts[hid],top.spatial),b=nativeFromLayout(prior.layouts[B.householdId]);
+ const oldA=a.shop.credits,oldB=b.shop.credits;
+ buyNative(a,top,'alex','home','legacy.plant');buyNative(b,x.oracle,'resident_3','home','legacy.plant');
+ assert.ok(a.shop.credits<oldA&&b.shop.credits<oldB);
+ const layouts={[hid]:snapshotIndependentHousehold(a),[B.householdId]:snapshotIndependentHousehold(b)};
+ const projected=ok(projectCityOwnerLayouts(x.source,JSON.stringify(f.state),layouts,top,x.catalog));
+ assert.deepEqual(projected.layouts,layouts);
+ const saved=ok(prepareCity3CurrentEnvelope(f.bytes,projected.bytes,top,x.catalog));
+ assert.equal(saved.changed,true);assert.equal(saved.parsed.envelope.meta.generation,prior.envelope.meta.generation+1);
+ assert.equal(saved.parsed.envelope.recovery.bytes,x.source);
+ assert.deepEqual(saved.parsed.envelope.sourceFence,prior.envelope.sourceFence);
+ const cold=ok(parseCity3Envelope(saved.bytes,top,x.catalog));assert.deepEqual(cold.layouts,layouts);
+ const aRows=cold.envelope.state.households[hid].domains.homeMarket.orders,bRows=cold.envelope.state.households[B.householdId].domains.homeMarket.orders;
+ assert.equal(aRows.length,2);assert.equal(bRows.length,2);
+ assert.equal(aRows[1].payload.id,bRows[1].payload.id);
+ assert.notEqual(ownedEffectKey(aRows[1].address),ownedEffectKey(bRows[1].address));
+ assert.deepEqual(aRows[0],f.state.households[hid].domains.homeMarket.orders[0]);
+ assert.deepEqual(bRows[0],f.state.households[B.householdId].domains.homeMarket.orders[0]);
+ const noop=ok(prepareCity3CurrentEnvelope(saved.bytes,projected.bytes,top,x.catalog));
+ assert.equal(noop.changed,false);assert.equal(noop.bytes,saved.bytes);
+ assert.equal(x.f.storage.getItem('bound'),x.source);assert.equal(x.f.writes(),before);
+});
+test('WORLD-04 B2b.2 initial and current formats cannot masquerade, and the complete catalog is pinned',async t=>{
+ const x=await two(t),f=currentFixture(x),raw=JSON.parse(f.bytes);
+ for(const edit of [
+  y=>{y.phase='unknown';},y=>{delete y.phase;},y=>{y.meta.generation--;},y=>{y.meta.epoch='0'.repeat(32);},
+  y=>{y.meta.lineageId='1'.repeat(32);},y=>{y.recovery.bytes=f.bytes;},y=>{y.binding.catalog.revision++;},
+  y=>{y.currentCatalog.lots.find(z=>z.id===B.lotId).transform.x+=1;},y=>{y.sourceFence={kind:'missing'};},
+  y=>{y.state.households[B.householdId].projection.extra=true;}
+ ]){
+  const bad=copy(raw);edit(bad);refused(parseCity3Envelope(JSON.stringify(bad),top,x.catalog));
+ }
+ const different=copy(x.raw);different.lots.find(z=>z.id===B.lotId).transform.x+=1;
+ refused(parseCity3Envelope(f.bytes,top,ok(createCityCatalog(different)).catalog),'city3-current-catalog-mismatch');
+ refused(parseCity3Envelope(f.initial.bytes,top,x.catalog),'city3-initial-catalog-mismatch');
+ const single=ok(parseCity3Envelope(f.initial.bytes,top));assert.equal(single.phase,'initial');assert.deepEqual(single.layout,x.a.layout);
+ // The ordinary continuation factory never admits a second owner/catalog
+ // simply because the input is a valid multi-owner structural image.
+ refused(prepareCity3CurrentEnvelope(f.initial.bytes,JSON.stringify(f.state),top,x.catalog));
+ assert.equal(x.f.storage.getItem('bound'),x.source);
+});
+test('WORLD-04 B2b.2 exact continuity rejects structurally valid receipt rewrites and counter rollback for either owner',async t=>{
+ const x=await two(t),f=currentFixture(x),hid=top.mapping.householdId;
+ for(const owner of [hid,B.householdId]){
+  const altered=copy(f.state),row=altered.households[owner].domains.homeMarket.orders[0];
+  row.payload.dueAt+=1;
+  const candidate=JSON.stringify(altered);ok(restoreCityOwnerState(x.source,candidate,top,x.catalog));
+  refused(prepareCity3CurrentEnvelope(f.bytes,candidate,top,x.catalog),'city3-retained-effect-changed');
+ }
+ // Native shop allocation may advance beyond retained rows; a second
+ // structurally valid checkpoint may not roll its durable watermark back.
+ const raised=copy(f.state);raised.households[B.householdId].domains.shop.nextId+=10;
+ const advanced=ok(prepareCity3CurrentEnvelope(f.bytes,JSON.stringify(raised),top,x.catalog));
+ refused(prepareCity3CurrentEnvelope(advanced.bytes,JSON.stringify(f.state),top,x.catalog),'city3-watermark-regressed');
+ // Use a freshly built single-owner projection for the extended catalog,
+ // rather than mutating frozen state or faking a native neighbor mapping.
+ const reduced=ok(assembleCityOwnerState(x.source,top,{catalog:x.catalog})).state;
+ refused(prepareCity3CurrentEnvelope(f.bytes,JSON.stringify(reduced),top,x.catalog),'city3-owner-set-changed');
+ const incomplete=copy(ok(parseCity3Envelope(f.bytes,top,x.catalog)).layouts);delete incomplete[B.householdId];
+ refused(projectCityOwnerLayouts(x.source,JSON.stringify(f.state),incomplete,top,x.catalog),'city3-layout-owner-set');
+});
+test('WORLD-04 B2b.2 legacy intake can be retired but cannot be resurrected by a current-state continuation',async t=>{
+ const root=fresh(),paid=ok(proposeHomeDelivery(root,'legacy.plant','alex'));
+ root.shop=paid.shop;root.financialHistory=paid.financialHistory;root.homeMarket=paid.homeMarket;
+ const f=await fixture(t,root),source=f.storage.getItem('bound'),hid=top.mapping.householdId;
+ const initial=ok(prepareCity3InitialEnvelope(source,top)),state=initial.envelope.state,old=state.households[hid].domains.homeMarket.orders[0];
+ assert.equal(old.nativeTag,'legacy-intake');
+ // Synthetic structural retirement control only: no claim of an actual
+ // delivery settlement or authorization to mutate a user's save.
+ const retired=copy(state);retired.households[hid].domains.homeMarket.orders=[];
+ ok(restoreCityOwnerState(source,JSON.stringify(retired),top));
+ const next=ok(prepareCity3CurrentEnvelope(initial.bytes,JSON.stringify(retired),top));
+ assert.equal(next.changed,true);
+ refused(prepareCity3CurrentEnvelope(next.bytes,JSON.stringify(state),top),'city3-legacy-effect-resurrected');
+ assert.equal(ok(parseCity3Envelope(next.bytes,top)).envelope.state.households[hid].domains.homeMarket.orders.length,0);
+ assert.equal(f.storage.getItem('bound'),source);
 });

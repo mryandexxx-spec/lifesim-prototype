@@ -5,7 +5,7 @@
  * native-sized geometry only. All native projection metadata is read-only
  * transport, never an allocator or an independent gameplay root.
  */
-import {parseCityEnvelope,restoreCityPartition,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice} from './persisted-state.js';
+import {parseCityEnvelope,restoreCityPartition,partitionNativeCheckpoint,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice} from './persisted-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
@@ -265,5 +265,34 @@ export function verifyCityOwnerMigration(sourceBytes,candidateBytes,topology){
   same(candidate,expected.state,'city3-initial-image-mismatch');
   const checked=ok(restoreCityOwnerState(sourceBytes,candidateBytes,topology));
   return Object.freeze({ok:true,state:checked.state,layout:checked.layouts[topology.mapping.householdId]});
+ });
+}
+
+/** B2b.2: reconstruct a candidate from exact per-owner native layouts.
+ * Fixed owner address set only. No admission, live root adoption, tick, or
+ * storage capability is granted by this structural projection. */
+export function projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog);
+  const old=previous.state,ids=sorted(Object.keys(old.households));
+  need(exact(layouts,ids),'city3-layout-owner-set');
+  const slices=[];
+  for(const hid of ids){
+   const address=addressOf(old,hid),layout=layouts[hid];
+   jsonTree(layout);
+   let slice;
+   if(hid===old.control.householdId){
+    const made=ok(partitionNativeCheckpoint(layout,parsed.binding,parsed.intake));
+    slice=originSlice(parsed,made.state);
+   }else{
+    const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
+    slice={address,...ok(partitionDetachedOwnerSlice(bytes,catalog,address))};
+   }
+   same(slice.layout,layout,'city3-projected-native-inverse');
+   slices.push(slice);
+  }
+  const state=assemble(slices,parsed,catalog),validated=checkState(state,parsed,catalog);
+  for(const hid of ids)same(validated.layouts[hid],layouts[hid],'city3-projected-native-inverse');
+  return Object.freeze({ok:true,state:validated.state,bytes:JSON.stringify(validated.state),layouts:validated.layouts});
  });
 }
