@@ -1,0 +1,126 @@
+name: WORLD-04 bounded staged candidate P1 C1
+on:
+  push:
+    branches: [diagnostic/world-04-p1-c1]
+    paths:
+      - 'diagnostics/world-04-p1-c1/**'
+      - '.github/workflows/world-04-p1-c1.yml'
+      - 'src/city/p1-staged-city.js'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: packet
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 26e6bca2c1f53eeb6ceb906aef1445115b1604c7
+          path: baseline
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Fetch exact baseline tree into shallow packet for diff only
+        run: git -C "$GITHUB_WORKSPACE/packet" fetch --no-tags --depth=1 "$GITHUB_WORKSPACE/baseline" 26e6bca2c1f53eeb6ceb906aef1445115b1604c7
+      - name: Download sealed reference summary
+        uses: actions/download-artifact@v4
+        with:
+          name: world04-reference-summary
+          path: ${{ runner.temp }}/reference/summary
+          github-token: ${{ github.token }}
+          run-id: 48119862486
+      - name: Download sealed development corpus
+        uses: actions/download-artifact@v4
+        with:
+          name: world04-reference-development
+          path: ${{ runner.temp }}/reference/development
+          github-token: ${{ github.token }}
+          run-id: 48119862486
+      - name: Download sealed heldout corpus after candidate freeze
+        uses: actions/download-artifact@v4
+        with:
+          name: world04-reference-heldout
+          path: ${{ runner.temp }}/reference/heldout
+          github-token: ${{ github.token }}
+          run-id: 48119862486
+      - name: Execute only the exact frozen staged candidate
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE/packet"
+          p="$repo/diagnostics/world-04-p1-c1"
+          w="$repo/.github/workflows/world-04-p1-c1.yml"
+          ref="$RUNNER_TEMP/reference"
+          out="$RUNNER_TEMP/world04-p1-c1"
+          test "$(git -C "$repo" rev-parse HEAD^)" = 'cc43fd4471d07f1858b3b27161ae89035be32210'
+          test "$(git -C "$repo" rev-parse 'cc43fd4471d07f1858b3b27161ae89035be32210^{tree}')" = '0129f82946401e25b5aedf9e3b348fdaeac06501'
+          for f in src/city/p1-staged-city.js src/city/native-effect-owner.js src/household-clock.js src/resident-activity-runtime.js diagnostics/world-04-p1-c1/candidate.mjs; do node --check "$repo/$f"; done
+          start=$SECONDS
+          set +e
+          timeout --signal=TERM --kill-after=5s 450s node "$p/candidate.mjs" "$GITHUB_WORKSPACE/baseline" "$ref/summary" "$ref/development" "$ref/heldout" "$out" "$p/plan.json" "$p/freeze.json" "$w"
+          rc=$?
+          set -e
+          mkdir -p "$out/summary" "$out/failure"
+          node --input-type=module - "$out" "$rc" "$((SECONDS-start))" <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import {createHash} from 'node:crypto';
+          const [out,rcText,elapsedText]=process.argv.slice(2),rc=Number(rcText),elapsedSeconds=Number(elapsedText);
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          let terminal;try{terminal=JSON.parse(fs.readFileSync(path.join(out,'summary','terminal.json'),'utf8'));}catch{}
+          let valid=rc===0&&terminal?.status==='PASS'&&terminal?.completedPairs===14&&terminal?.exactMultiOwnerPairs===12&&terminal?.expectedCollisionRefusals===2&&terminal?.forbiddenDraws===0;
+          if(valid)try{
+            for(const name of ['development','heldout']){
+              const seal=terminal.groups[name],mBytes=fs.readFileSync(path.join(out,name,'manifest.json')),m=JSON.parse(mBytes);
+              if(hash(mBytes)!==seal.manifest.sha256||mBytes.length!==seal.manifest.bytes||m.group!==name||m.pairCount!==7||m.files.length!==8||m.referenceManifestSha256!==seal.referenceManifestSha256)throw Error('manifest');
+              const files=new Set();
+              for(const x of m.files){
+                if(!x.file.startsWith(name+'/')||x.file.includes('..')||x.file.slice(name.length+1).includes('/')||files.has(x.file))throw Error('path');
+                files.add(x.file);
+                const b=fs.readFileSync(path.join(out,x.file));if(b.length!==x.bytes||hash(b)!==x.sha256)throw Error('digest');
+              }
+              if(JSON.stringify(fs.readdirSync(path.join(out,name)).sort())!==JSON.stringify([...files].map(x=>x.split('/').at(-1)).concat('manifest.json').sort()))throw Error('inventory');
+            }
+          }catch{valid=false;}
+          const outcome={schema:1,status:valid?'PASS':terminal?.status==='FAIL'&&rc!==0?'FAIL':'INVALID',scope:'CANDIDATE_P1_ONLY',exitCode:rc,elapsedSeconds,reason:valid?'complete-and-rechecked':rc===124||rc===137?'timeout':'failed-or-incomplete-candidate-seal'};
+          fs.writeFileSync(path.join(out,'summary','attempt.json'),JSON.stringify(outcome),{flag:'wx'});
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'valid='+String(valid)+'\n');
+          console.log(JSON.stringify(outcome));if(!valid)process.exitCode=1;
+          JS
+      - name: Preserve candidate summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-p1-c1-summary
+          path: ${{ runner.temp }}/world04-p1-c1/summary
+          if-no-files-found: warn
+      - name: Publish sealed development candidate evidence only on PASS
+        if: steps.candidate.outputs.valid == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-p1-c1-development
+          path: ${{ runner.temp }}/world04-p1-c1/development
+          if-no-files-found: error
+      - name: Publish sealed heldout candidate evidence (procedural reviewer scope)
+        if: steps.candidate.outputs.valid == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-p1-c1-heldout
+          path: ${{ runner.temp }}/world04-p1-c1/heldout
+          if-no-files-found: error
+      - name: Preserve isolated failure details
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-p1-c1-failure
+          path: ${{ runner.temp }}/world04-p1-c1/failure
+          if-no-files-found: ignore

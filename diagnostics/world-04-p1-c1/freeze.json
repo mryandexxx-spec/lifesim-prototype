@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "WORLD-04-P1-C1",
+  "baseline": "26e6bca2c1f53eeb6ceb906aef1445115b1604c7",
+  "baselineTree": "7121ea9ead5fd564db7266a1fec489fb787e7ad3",
+  "implementationCommit": "cc43fd4471d07f1858b3b27161ae89035be32210",
+  "implementationTree": "0129f82946401e25b5aedf9e3b348fdaeac06501",
+  "runnerSha256": "e222a8e839d48956d34c03da3743ec44fae7b92fbafc271b8b8eb1d43194654c",
+  "planSha256": "3e41197113af5bb11fe8c2303a39c20402a68d5b18fd82f6e35fe900e8928a57",
+  "workflowSha256": "396f7545f0733ca420b0ba9f1e1b1ac7f99a1d8909371ff0674c07f4a581e0c0"
+}

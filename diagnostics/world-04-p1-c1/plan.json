@@ -1,0 +1,207 @@
+{
+  "schema": 1,
+  "id": "WORLD-04-P1-C1",
+  "stage": "FROZEN_CANDIDATE_REVIEW_REQUIRED",
+  "baseline": {
+    "commit": "26e6bca2c1f53eeb6ceb906aef1445115b1604c7",
+    "tree": "7121ea9ead5fd564db7266a1fec489fb787e7ad3",
+    "node": "22.23.5"
+  },
+  "implementation": {
+    "commit": "cc43fd4471d07f1858b3b27161ae89035be32210",
+    "tree": "0129f82946401e25b5aedf9e3b348fdaeac06501",
+    "files": [
+      {
+        "path": "src/city/p1-staged-city.js",
+        "blob": "510fbf69f1c8fcac2727650224875a8489811538",
+        "sha256": "a02c2ea5279d2d2d43fef84663c41482b9a45a4348b1c1178dea039697c3188f"
+      },
+      {
+        "path": "src/city/native-effect-owner.js",
+        "blob": "6ebc5dc82bad22bc38d529dde2d3883b31802e15",
+        "sha256": "1be0c63b23c668842b05a7c982d6ccf8d4dd1cfda09eb42d09003119b2e712f4"
+      },
+      {
+        "path": "src/household-clock.js",
+        "blob": "24ee064fd189e0b4a15c5298319677701266d37d",
+        "sha256": "8b11b8c77b1d0f30e7a17af1a40ea7c1a657cb4539116c2732abbcf967874bae"
+      },
+      {
+        "path": "src/resident-activity-runtime.js",
+        "blob": "d7e78a51f378574efcdf156c6c1a6f1df122aa33",
+        "sha256": "87b916346f28295063c42b287801ac4f61f10eca2368fb8f105f0d864db811c3"
+      },
+      {
+        "path": "diagnostics/world-04-p1-c1/candidate.mjs",
+        "blob": "18c337c7d015881b0938f3c688f9005a0151ccce",
+        "sha256": "e222a8e839d48956d34c03da3743ec44fae7b92fbafc271b8b8eb1d43194654c"
+      }
+    ]
+  },
+  "allowlist": [
+    "src/city/p1-staged-city.js",
+    "src/city/native-effect-owner.js",
+    "src/household-clock.js",
+    "src/resident-activity-runtime.js",
+    "diagnostics/world-04-p1-c1/candidate.mjs",
+    "diagnostics/world-04-p1-c1/plan.json",
+    "diagnostics/world-04-p1-c1/freeze.json",
+    ".github/workflows/world-04-p1-c1.yml"
+  ],
+  "packetOnly": [
+    "diagnostics/world-04-p1-c1/plan.json",
+    "diagnostics/world-04-p1-c1/freeze.json",
+    ".github/workflows/world-04-p1-c1.yml"
+  ],
+  "reference": {
+    "runId": 48119862486,
+    "attempt": 1,
+    "head": "a3478c9ba31e633f7b4e721159e7a5b6d1c82d5f",
+    "cityId": "legacy-local-city",
+    "catalogRevision": 3,
+    "terminalSha256": "a35e4c34959fb1c4d667085a2b12f73351497b4e23cacbe3ef44137b4bbf35fb",
+    "attemptSha256": "69aab99d52d5d761b6c22b32b7dd23b99c63862b5308aaf0a9ba4650eace934b",
+    "sourceSha256": "6515554dcf575f5d4f9468d50a6d9823d982c4f12e46364d9260523558389bdd",
+    "commonSha256": "b584b8ffe758f56b06d181434d39497f436b31ae723869daad4837b1d4a97aea",
+    "summary": {
+      "artifactId": 16194612883,
+      "zipSha256": "70d20600b3f2d0671819303089e10004adeed4472b0ba7d1c33370f3a7f77fdb"
+    },
+    "pins": {
+      "id": "WORLD-04-P1-R6-reference",
+      "baseline": "26e6bca2c1f53eeb6ceb906aef1445115b1604c7",
+      "tree": "7121ea9ead5fd564db7266a1fec489fb787e7ad3",
+      "node": "22.23.5",
+      "runnerSha256": "49b17c5f5bfd55e4ee50b772fadfd8705250cff6532f1e099900984f00f480bd",
+      "planSha256": "27e54a203e607460143b24703f5a92e93e99cc3a27bf07a92e051ed3e4d699c7",
+      "workflowSha256": "3f9909fc9f8fb0f9d10792cb44ca830557673baaa827c218894ab96444252c29",
+      "freezeSha256": "143df286ca5b91df4797f43c5331e0f41cad0aa3b478e40fa3862588409ae5e7"
+    },
+    "groups": {
+      "development": {
+        "seeds": [
+          101,
+          202
+        ],
+        "artifactId": 16195355777,
+        "zipSha256": "fd9fab119c2966c044b1d802f9021d85783919e85888fa19b52909513ea18c9f",
+        "manifestSha256": "065a427c23d41ac1e56c99ba8276c6a6356d8c11f96344810246bb6903bd3b72"
+      },
+      "heldout": {
+        "seeds": [
+          701,
+          907
+        ],
+        "artifactId": 16195715555,
+        "zipSha256": "9fbf285ad6b2c327fcb7d151cfee58081299a63cceb335f903d854a5fcecdb3d",
+        "manifestSha256": "51dc8db156d74534d9e92e220e9251aee8ca0fcf3c013f6da9eb2ca7e087ccb6"
+      }
+    }
+  },
+  "budget": {
+    "priorReferenceAttempts": 4,
+    "priorReferenceJobSeconds": [
+      17,
+      16,
+      13,
+      28
+    ],
+    "priorConservativeRunnerMinutes": 4,
+    "maxCandidateAttempts": 1,
+    "maxAttemptsTotal": 5,
+    "maxRunnerMinutesTotal": 30,
+    "maxCostUSD": 0,
+    "jobTimeoutMinutes": 10,
+    "processTimeoutSeconds": 450,
+    "killGraceSeconds": 5,
+    "rule": "One isolated standard public runner only after independent exact candidate admission. Count all failure/invalid attempts. No rerun or merge. Reference corpus is immutable."
+  },
+  "cases": [
+    {
+      "id": "work-valid",
+      "seeds": [
+        101,
+        202,
+        701,
+        907
+      ],
+      "steps": 80
+    },
+    {
+      "id": "work-collision",
+      "seeds": [
+        101,
+        701
+      ],
+      "steps": 80
+    },
+    {
+      "id": "bill-midnight",
+      "seeds": [
+        101,
+        202,
+        701,
+        907
+      ],
+      "steps": 5
+    },
+    {
+      "id": "sports-due",
+      "seeds": [
+        101,
+        202,
+        701,
+        907
+      ],
+      "steps": 5
+    }
+  ],
+  "requiredNegativeReceipts": [
+    "duplicateDwelling",
+    "duplicateLot",
+    "duplicateKnownPerson",
+    "duplicateWaitingProfile",
+    "missingResidence",
+    "staleCatalog",
+    "foreign-token",
+    "missing-token",
+    "duplicate-phase",
+    "duplicate-iterator",
+    "duplicate-actor",
+    "duplicate-league",
+    "omittedDueLeague",
+    "foreignDestination",
+    "windowFault",
+    "oneStepFault",
+    "missingActualSalaryDetected",
+    "reorderedCatalogAndControl"
+  ],
+  "thresholds": {
+    "pairs": 14,
+    "exactMultiOwnerPairs": 12,
+    "expectedCollisionRefusals": 2,
+    "sourceFiles": 349,
+    "perGroupPairs": 7,
+    "perGroupReferenceFiles": 43,
+    "perGroupCandidateFiles": 8,
+    "tick": 0.3,
+    "pausedSteps": 2,
+    "x3Steps": 3,
+    "semanticTolerance": 0,
+    "clockAndLeagueCallsPerStep": 1,
+    "forbiddenDraws": 0,
+    "missingOrInvalid": "INVALID",
+    "candidateMismatch": "FAIL"
+  },
+  "protocol": {
+    "source": "Verify each actual 349-file source inventory byte hash against clean pinned native baseline; untouched candidate files must match. Exact allowlist and implementation/tree/hash pins. Candidate imports only after verification.",
+    "reference": "Actual R6 terminal/attempt and both 43-file group manifests and every file digest verified. Ordered case/seed/role coverage; no regenerated fixture authority. Unmodified pinned baseline direct replay verifies sealed per-step semantic trace, raw replay and final digests, and x3. Direct ordinary candidate driver compared exactly to unchanged native baseline.",
+    "architecture": "One immutable committed C/H/L/P city state, common catalog and registry/graph/profile union; common clock/calendar/league, local native transport projections only. Restore strict staged local native facades once per bounded transaction window; actual native phase iterator, one clock advance, one actual global sports invocation, native fan reactions, actual actor-loop claim, no full-root tick in staged execution. Read-only city projections and allocation watermarks; reject unsupported state/effect changes. Only synthetic native-sized lots and no enabled autonomy or new allocation.",
+    "ownership": "Actual native identities/directory/membership and disjoint known owners, common H/D/L with no B legacy map authority; read-only spatial compatibility geometry A. WeakMap token bound to live stage, interval/generation/catalog/revision/root/world/person references; phase and actor counts; no untagged/foreign paid effects. Collision e1/e1 rejected before candidate combined tick; both actual native single owners still settle independently; e1/e2 positive wages and distinct scoped keys.",
+    "compare": "All actual candidate trace rows versus sealed canonical layout SHA256 and exact ordered events/receipts/arrivals/time/league/RNG; raw layout hash retained separately, only excluded from semantic trace equality. Exact final full tree and strict native writer/inverse. A-only and B-only trajectory equality versus A+B. Full actual direct-native differential, pause and x3 parity. No numerical tolerance or omitted state fields.",
+    "faults": "Full 80-step and one-step transactions at actual due step59. After first H actual positive salary and both deliveries, before second H post-clock delivery settlement; second pre-clock salary may already be staged. No external effects until synchronous CAS publication. Discard, unchanged committed bytes/sink/RNG, revoke token, retry exact reference once-only. Other actual negative probes above; actual missing salary trace comparator negative. Reordered input/catalog/control-independent result.",
+    "holdout": "No raw heldout accessed during authoring. Execution only after exact candidate frozen and independent admission; both groups read under same immutable code in sole job. No heldout-specific tuning, no raw heldout console output; raw evidence separate and reviewer-scoped procedurally.",
+    "output": "Raw per-pair actual staged traces including full layout JSON, actual direct baseline/ordinary candidate traces, strict final trees, pause/x3 and measured per-case data; sealed reports and manifests with exact hashes. Summary terminal must PASS and wrapper rechecks both group raw manifests/files. Failure-only raw error artifact, no usable partial results. Wall/CPU/RSS informational, not production/device performance.",
+    "exclusions": "No production city writer/schema/lease/recovery, actual occupied smaller geometry, arbitrary city scalability, offscreen autonomy, new employment allocator, protected NPC dismissal, story/graph mutations, travel or cross-household interactions, 7/30/365d parity, Safari device or player release. A01-A08 remain open."
+  }
+}
