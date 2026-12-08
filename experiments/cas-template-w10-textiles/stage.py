@@ -148,6 +148,15 @@ for id,label,style,a,b in [(ID,'Контроль R2',None,None,None)]+DESIGNS:
     for i in range(len(master_glb[0]['accessors'])):
         need(raw_accessor(model,i)==raw_accessor(master_glb,i),'exact source accessor '+id+' '+str(i))
     cov=payload['mid-sleeve-coverage.json'] if style is None else enc({**mask,'asset':id})
+
+    # First attempt already manufactured these exact bytes; no new designs or
+    # tolerated drift in the retry. Independently read failed-run artifact pins.
+    frozen={
+      'male_mid_sleeve_navy01':('96b1312a68732fead20b67a92ae8c5040d885dc6dabef3b1f7caf0f7b2278b1c','30dce9d199bd551b691f2e8d8554028507810e55f3f7cbb8011fee833b19c863'),
+      'male_mid_sleeve_cream01':('ae61778b60d8c0e50aae16d06995a1dc9fc2c5894fcc63be58997c51fa9ea646','ca4385dfe28a20efc367aa6e5e5ca5fc21df862016e16b94e0c3a360c66f4104'),
+      'male_mid_sleeve_burgundy01':('f5eec287759640adba120ce5452e35b7e1d64c48fd6332743ea512a8fb33242e','042fe20bf39664ec028a8c5abd3109c7e199d127d8eb83b722b6a455d8005698')
+    }
+    if style is not None:need((sha(raw),sha(cov))==frozen[id],'exact previously manufactured textile '+id)
     c=json.loads(cov)
     need({k:v for k,v in c.items() if k!='asset'}=={k:v for k,v in mask.items() if k!='asset'},'exact R2 coverage '+id)
     gp='i2/'+id+'-garment.glb';cp='i2/'+id+'-coverage.json'

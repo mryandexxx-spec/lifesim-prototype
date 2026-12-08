@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {accessorReceipt} from './accessor-receipt.mjs';
 const stage=resolve(process.argv[2]),out=resolve(process.argv[3]);
 const {parseGlb,dense,configure}=await import(pathToFileURL(resolve(stage,'editor-configure-avatar.mjs')).href);
 const {prepareWardrobe}=await import(pathToFileURL(resolve(stage,'wardrobe-compose.mjs')).href);
@@ -18,12 +19,13 @@ const profiles=[['000',[-1,-1,-1]],['111',[0,0,0]],['222',[1,1,1]],['offgrid',[.
 const bottoms=['male_casualsuit02','male_elegantsuit01','male_jeans_indigo01','male_trousers_sand01'];
 const models=resolve(stage,'w10-models');mkdirSync(models,{recursive:true});
 const cases=[],rows=[];
+let sparseWitnesses=0;
 function geometry(g){
- const r=[];for(const m of g.j.meshes)for(const p of m.primitives){
-  const one=i=>{const a=dense(g,i);return receipt(new Uint8Array(a.buffer,a.byteOffset,a.byteLength))};
-  r.push({indices:one(p.indices),attributes:Object.fromEntries(Object.entries(p.attributes).sort().map(([k,v])=>[k,one(v)])),targets:(p.targets??[]).map(t=>Object.fromEntries(Object.entries(t).sort().map(([k,v])=>[k,one(v)])))});
- }
- return r;
+ const one=i=>{const r=accessorReceipt(g,i);if(r.overrides!==null)sparseWitnesses++;return r};
+ const attrs=a=>Object.fromEntries(Object.entries(a).sort().map(([k,v])=>[k,one(v)]));
+ const meshes=g.j.meshes.map(m=>({targetNames:m.extras?.targetNames,weights:m.weights,primitives:m.primitives.map(p=>({mode:p.mode??4,indices:one(p.indices),attributes:attrs(p.attributes),targets:(p.targets??[]).map(attrs)}))}));
+ const skin=g.j.skins[0],joints=skin.joints.map(i=>{const n=g.j.nodes[i];return Object.fromEntries(['name','matrix','translation','rotation','scale'].filter(k=>Object.hasOwn(n,k)).map(k=>[k,n[k]]))});
+ return {meshes,joints,binds:one(skin.inverseBindMatrices)};
 }
 for(const [i,[profile,axes]] of profiles.entries())for(const [j,bottom] of bottoms.entries()){
  const lower=parseGlb(checked(manifest.sources[bottom].garment)),pair={profile,axes,bottom,models:{}};
@@ -47,6 +49,6 @@ for(const [i,[profile,axes]] of profiles.entries())for(const [j,bottom] of botto
  }
  if(i===j)cases.push(pair);
 }
-assert.equal(rows.length,64);assert.equal(cases.length,4);
-writeFileSync(resolve(stage,'w10-cases.json'),JSON.stringify(cases));writeFileSync(resolve(out,'qualification.json'),JSON.stringify({rows,cases:cases.length,configured:64,newConfigured:48,geometryParity:true},null,2));
-console.log('W10_TEXTILES_CONFIGURED_PASS',JSON.stringify({newPairs:12,newConfigured:48,controlConfigured:16,renderCases:4,geometryParity:true}));
+assert.equal(rows.length,64);assert.equal(cases.length,4);assert.ok(sparseWitnesses>0,'actual sparse geometry exercised');
+writeFileSync(resolve(stage,'w10-cases.json'),JSON.stringify(cases));writeFileSync(resolve(out,'qualification.json'),JSON.stringify({rows,cases:cases.length,configured:64,newConfigured:48,geometryParity:true,sparseWitnesses},null,2));
+console.log('W10_TEXTILES_CONFIGURED_PASS',JSON.stringify({newPairs:12,newConfigured:48,controlConfigured:16,renderCases:4,geometryParity:true,sparseWitnesses}));

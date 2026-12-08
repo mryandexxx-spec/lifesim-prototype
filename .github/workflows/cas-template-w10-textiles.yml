@@ -40,6 +40,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile experiments/cas-template-w10-textiles/stage.py
           for f in experiments/cas-template-w10-textiles/*.mjs; do node --check "$f"; done
+          node --test experiments/cas-template-w10-textiles/accessor-receipt.test.mjs
           mkdir -p "$RUNNER_TEMP/w10"
           curl --fail --location --silent --show-error --max-time 120 \
             -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
