@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "WORLD-04-P1-C1",
+  "id": "WORLD-04-P1-C2",
   "stage": "FROZEN_CANDIDATE_REVIEW_REQUIRED",
   "baseline": {
     "commit": "26e6bca2c1f53eeb6ceb906aef1445115b1604c7",
@@ -8,13 +8,13 @@
     "node": "22.23.5"
   },
   "implementation": {
-    "commit": "cc43fd4471d07f1858b3b27161ae89035be32210",
-    "tree": "0129f82946401e25b5aedf9e3b348fdaeac06501",
+    "commit": "ae7adcdf45fd1c0148d925dad155fc3bf20b3d83",
+    "tree": "dc6b30b7ac514e28d1137bfec831becca6c619d2",
     "files": [
       {
         "path": "src/city/p1-staged-city.js",
-        "blob": "510fbf69f1c8fcac2727650224875a8489811538",
-        "sha256": "a02c2ea5279d2d2d43fef84663c41482b9a45a4348b1c1178dea039697c3188f"
+        "blob": "a54accf4f2f9462ea80b36e6c8981b32e7765e45",
+        "sha256": "75ee2e73a1684e090c3c5ccbc5d917f25f09687a68634cd606a9b8be83ce7ee9"
       },
       {
         "path": "src/city/native-effect-owner.js",
@@ -33,8 +33,8 @@
       },
       {
         "path": "diagnostics/world-04-p1-c1/candidate.mjs",
-        "blob": "18c337c7d015881b0938f3c688f9005a0151ccce",
-        "sha256": "e222a8e839d48956d34c03da3743ec44fae7b92fbafc271b8b8eb1d43194654c"
+        "blob": "2ae4ce3989c50119aa43fb7768c8b780184f4e9e",
+        "sha256": "56b78d0a91d9c19cc06babe213251fedc8fec1bce2916283bcab786c6e4b4a52"
       }
     ]
   },
@@ -174,7 +174,8 @@
     "windowFault",
     "oneStepFault",
     "missingActualSalaryDetected",
-    "reorderedCatalogAndControl"
+    "reorderedCatalogAndControl",
+    "nativeGraphMetadataReadOnly"
   ],
   "thresholds": {
     "pairs": 14,
@@ -196,10 +197,10 @@
   "protocol": {
     "source": "Verify each actual 349-file source inventory byte hash against clean pinned native baseline; untouched candidate files must match. Exact allowlist and implementation/tree/hash pins. Candidate imports only after verification.",
     "reference": "Actual R6 terminal/attempt and both 43-file group manifests and every file digest verified. Ordered case/seed/role coverage; no regenerated fixture authority. Unmodified pinned baseline direct replay verifies sealed per-step semantic trace, raw replay and final digests, and x3. Direct ordinary candidate driver compared exactly to unchanged native baseline.",
-    "architecture": "One immutable committed C/H/L/P city state, common catalog and registry/graph/profile union; common clock/calendar/league, local native transport projections only. Restore strict staged local native facades once per bounded transaction window; actual native phase iterator, one clock advance, one actual global sports invocation, native fan reactions, actual actor-loop claim, no full-root tick in staged execution. Read-only city projections and allocation watermarks; reject unsupported state/effect changes. Only synthetic native-sized lots and no enabled autonomy or new allocation.",
+    "architecture": "One immutable committed C/H/L/P city state, common catalog and registry/graph/profile union; common clock/calendar/league, local native transport projections only. Restore strict staged local native facades once per bounded transaction window; actual native phase iterator, one clock advance, one actual global sports invocation, native fan reactions, actual actor-loop claim, no full-root tick in staged execution. Read-only city projections and allocation watermarks; reject unsupported state/effect changes. Only synthetic native-sized lots and no enabled autonomy or new allocation. C2 preserves the strict native restored graph's non-enumerable history-only Set and native lazy adjacency Map; warm via actual listRelationsFor before seal, read-only collection views including nested Sets, native read and transport parity at every stage. Actual development inactive/active native graph probe refuses 16 mutation routes and aborts unchanged.",
     "ownership": "Actual native identities/directory/membership and disjoint known owners, common H/D/L with no B legacy map authority; read-only spatial compatibility geometry A. WeakMap token bound to live stage, interval/generation/catalog/revision/root/world/person references; phase and actor counts; no untagged/foreign paid effects. Collision e1/e1 rejected before candidate combined tick; both actual native single owners still settle independently; e1/e2 positive wages and distinct scoped keys.",
     "compare": "All actual candidate trace rows versus sealed canonical layout SHA256 and exact ordered events/receipts/arrivals/time/league/RNG; raw layout hash retained separately, only excluded from semantic trace equality. Exact final full tree and strict native writer/inverse. A-only and B-only trajectory equality versus A+B. Full actual direct-native differential, pause and x3 parity. No numerical tolerance or omitted state fields.",
-    "faults": "Full 80-step and one-step transactions at actual due step59. After first H actual positive salary and both deliveries, before second H post-clock delivery settlement; second pre-clock salary may already be staged. No external effects until synchronous CAS publication. Discard, unchanged committed bytes/sink/RNG, revoke token, retry exact reference once-only. Other actual negative probes above; actual missing salary trace comparator negative. Reordered input/catalog/control-independent result.",
+    "faults": "Full 80-step and one-step transactions at actual due step59. After first H actual positive salary and both deliveries, before second H post-clock delivery settlement; second pre-clock salary may already be staged. No external effects until synchronous CAS publication. Discard, unchanged committed bytes/sink/RNG, revoke token, retry exact reference once-only. Other actual negative probes above; actual missing salary trace comparator negative. Reordered input/catalog/control-independent result. C2 requires actual m.inspect().sink = prior committed journal + exact reference-backed returned buffer, unique owned effect keys in the accumulated journal and precisely one committed generation per successful window, including prefix, one-step retry and tail. Six due effects actually published once; final split-window committed city and journal equal uninterrupted commit (normalize only local sink step indices).",
     "holdout": "No raw heldout accessed during authoring. Execution only after exact candidate frozen and independent admission; both groups read under same immutable code in sole job. No heldout-specific tuning, no raw heldout console output; raw evidence separate and reviewer-scoped procedurally.",
     "output": "Raw per-pair actual staged traces including full layout JSON, actual direct baseline/ordinary candidate traces, strict final trees, pause/x3 and measured per-case data; sealed reports and manifests with exact hashes. Summary terminal must PASS and wrapper rechecks both group raw manifests/files. Failure-only raw error artifact, no usable partial results. Wall/CPU/RSS informational, not production/device performance.",
     "exclusions": "No production city writer/schema/lease/recovery, actual occupied smaller geometry, arbitrary city scalability, offscreen autonomy, new employment allocator, protected NPC dismissal, story/graph mutations, travel or cross-household interactions, 7/30/365d parity, Safari device or player release. A01-A08 remain open."
