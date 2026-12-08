@@ -65,7 +65,7 @@ def phase_runtime(stage):
  # Apply existing original game controllers to the verified CAS joints.
  runtime=replace_exact(runtime,"import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';","import {A5_MOTION_CLIPS,a5CarryAnchor,a5TravelPlaybackRate,easeStandingYaw} from '../src/a5-world-motion-policy.mjs';\nimport {createA5SpecialMotion} from '../src/a5-world-special-motion.mjs';\nimport {weights as bodyWeights} from './editor-configure-avatar.mjs';")
  runtime=replace_exact(runtime,"function dispose(a){\n a.wrapper.destroy();","function dispose(a){\n a.specialAdapter?.destroy();a.wrapper.destroy();")
- runtime=replace_exact(runtime,"  const a=row.current;let show=!!(a&&row.present&&row.supported);","  const a=row.current;let show=!!(a&&row.present&&row.supported);\n  const special=row.motion?.special;\n  if(a?.specialClock&&(!special||row.contact)){if(!row.contact){a.model.anim.baseLayer.playing=true;a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);a.worldMode=A5_MOTION_CLIPS.idle;}a.specialClock=false;}")
+ runtime=replace_exact(runtime,"  const a=row.current;let show=!!(a&&row.present&&row.supported);","  const a=row.current;let show=!!(a&&row.present&&row.supported);\n  const special=row.motion?.special;\n  if(a?.storageClock&&!row.motion?.storageContact){a.storageClock=false;a.model.anim.baseLayer.playing=true;a.model.anim.speed=row.paused?0:1;}\n  if(a?.specialClock&&(!special||row.contact)){if(!row.contact){a.model.anim.baseLayer.playing=true;a.model.anim.baseLayer.play(A5_MOTION_CLIPS.idle);a.worldMode=A5_MOTION_CLIPS.idle;}a.specialClock=false;}")
  runtime=replace_exact(runtime,"  if(!show||row.contact&&a.seatAdapter)return;",'''  row.specialError=null;
   if(!show||!special)a.specialAdapter?.clear();
   function applySpecial(){
@@ -88,6 +88,14 @@ def phase_runtime(stage):
    a.model.anim.speed=0;
    a.worldMode='special:'+special.kind;applySpecial();return;
   }
+  if(row.motion?.storageContact){
+   const layer=a.model.anim.baseLayer;
+   if(!a.storageClock||layer.activeState!==A5_MOTION_CLIPS.idle||layer.transitioning||layer.activeStateCurrentTime!==0){
+    layer.reset();layer.play(A5_MOTION_CLIPS.idle);layer.update(1e-6);
+   }
+   a.storageClock=true;layer.playing=true;layer.activeStateCurrentTime=0;layer.update(0);
+   a.model.anim.speed=0;a.worldMode=A5_MOTION_CLIPS.idle;return;
+  }
   if(a.worldMode!==mode){a.model.anim.baseLayer.transition(mode,.2,0);a.worldMode=mode;}
   if(row.travel&&(mode===A5_MOTION_CLIPS.walk||mode===A5_MOTION_CLIPS.carry))
    a.model.anim.speed=row.paused?0:a5TravelPlaybackRate(row.travel.distance,row.travel.elapsed);''')
@@ -95,6 +103,10 @@ def phase_runtime(stage):
  runtime=replace_exact(runtime,"carry:carryAnchor(row.id),animationTime:","carry:carryAnchor(row.id),special:row.current?.specialAdapter?.info??null,sleepWork:row.current?.specialAdapter?.sleepWork()??null,specialError:row.specialError??null,animationTime:")
  # Diagnostic reader only: no mutation of the actual playback controller.
  runtime=replace_exact(runtime,"  remove,carryAnchor,\n  distinctBones()",'''  remove,carryAnchor,
+  storageRig(id){
+   const row=rows.get(id),a=row?.current;
+   return a?.wrapper.enabled&&row.present?{model:a.model,base:a.wrapper,bones:a.bones,native:false}:null;
+  },
   headPosition(id){
    const row=rows.get(id),a=row?.current,visible=!!(a?.wrapper.enabled&&row.present);
    const p=visible?a.bones.find(b=>b.name==='head')?.getPosition():null;

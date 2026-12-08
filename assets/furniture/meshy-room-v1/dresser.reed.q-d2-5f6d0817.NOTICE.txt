@@ -1,0 +1,9 @@
+LifeSim dresser.reed Q-D2 — recessed bronze stand-off pull adaptation
+Source: Quaternius, Drawer_5.obj / Drawer_5.mtl, Ultimate Home Interior.
+https://quaternius.com/packs/ultimatehomeinterior.html
+Source license CC0 1.0 Universal; https://creativecommons.org/publicdomain/zero/1.0/
+Source OBJ SHA256 76d4b740f48fc20eee6b183731e14adb8c2be29663bd77059614da5729ded065
+Source MTL SHA256 537c98c5e838d6f2de96f986d4efc62161b3f109230c88dc09ddffc2bc4fa68d
+Parent Q-D1 GLB SHA256 bc617937f2ffb232fad62d2b627f91df26f2c24b7d6ad5b4c0160f61ff48c8d8
+Modifications: only upper inset depth, rear face and actual stand-off bars, tray join; preserve all other geometry streams, materials and footprint. Derived GLB SHA256 5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3.
+This notice does not assign a license to LifeSim code.

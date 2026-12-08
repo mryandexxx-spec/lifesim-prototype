@@ -151,7 +151,9 @@ import {furnitureProduct,FURNITURE_APPEARANCES,FURNITURE_SHOP_TYPES,
   PROCEDURAL_NEW_PREFABS,PROCEDURAL_DEFAULT_SKU} from './furniture-products.js';
 import {proceduralFurnitureModel} from './furniture-procedural-library.js';
 import {createMeshyFurnitureVisual,markFurnitureOverlay,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
-import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl} from './meshy-furniture-policy.js';
+import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
+import {storageInspectionState,storageExitElapsed} from './storage-contact.mjs';
+import {createStorageReachPreview} from './storage-reach-preview.mjs';
 import {ofInteriorDiningPlateY,ofInteriorOverlay} from './of-interior-assets.js';
 import {createOutdoorVegetationVisual} from './of-vegetation-visual.js?v=pf-12';
 import {createGardenVisual} from './of-garden-visual.js';
@@ -2409,6 +2411,15 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
       const social=addressed&&[addressed.initiator,addressed.partner].includes(residentId)?addressed:game.socialAction;
       const shared=Boolean(social&&(social.initiator===residentId||social.partner===residentId));
       if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active,{shared})))return;
+      const storageAction=getActor(game,residentId)?.action;
+      const storageItem=storageAction&&resolveActionFurniture(game.world,storageAction.id,storageAction.targetInstanceId);
+      const storageExit=storageExitElapsed(storageAction,storageItem?.instanceId,storageItem&&meshyFurnitureSpec(storageItem.itemDefinitionId)?.articulation);
+      if(storageExit!==null){
+        storageAction.elapsed=storageExit;
+        renderQueuePanel(true);save(true);
+        toast('Закрываем мебель и отпускаем ручку');
+        return;
+      }
       if(social&&(social.initiator===residentId||social.partner===residentId)){
         if(social===addressed){if(!cancelAddressedSocial(game,residentId))return;}
         else cancelSocial(game);
@@ -3689,6 +3700,21 @@ function boot() {
       poolSize:dirtyDishNodes.length
     });
   const decorNodes=new Map();
+  const storageReachPreview=createStorageReachPreview(pc,{measure:furnitureVisualMode==='qa'});
+  const storageRigFor=id=>id==='alex'?meshyAlex.storageRig:id==='mira'?meshyMira.storageRig:a5World?.storageRig?.(id);
+  const storageGraspProfile=(id,action)=>{
+    if(!storageReachPreview.allowsSourcePose(id))return null;
+    if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))return null;
+    const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId);
+    const profile=item&&meshyFurnitureSpec(item.itemDefinitionId)?.articulation;
+    return profile?.parts.some(p=>p.handles?.some(h=>h.status==='grasp-preview'||h.status==='grasp-qualified'))?profile:null;
+  };
+  if(furnitureVisualMode==='qa'){
+    window.__LifeSimStorageContactQA=id=>meshyFurniture.fixtureContactFrame(decorNodes.get(id));
+    window.__LifeSimStorageReachQA=id=>storageReachPreview.receipt(id);
+    window.__LifeSimStorageTimingsQA=reset=>storageReachPreview.timings(reset);
+    window.__LifeSimStorageBonesQA=id=>storageReachPreview.observe(storageRigFor(id));
+  }
   if(furnitureVisualMode==='qa')window.__LifeSimFurnitureVisualQA=()=>Object.fromEntries(
     [...decorNodes].map(([id,node])=>[id,meshyFurniture.presentationStatus(node)]).filter(([,state])=>state));
   if(typeof window!=='undefined'&&window.location?.search?.includes('fandom-r2-b=qa'))
@@ -5375,6 +5401,7 @@ function boot() {
       }
       const actor=getActor(game,id);
       let motion=a5WorldMotion(game,id,actor);
+      if(motion&&storageGraspProfile(id,actor?.action))motion={...motion,clip:A5_MOTION_CLIPS.idle,storageContact:true};
       if(!casCarePresentation.has(id))casCarePresentation.set(id,createA5CarePresentation());
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
@@ -10111,6 +10138,13 @@ function boot() {
   if(furnitureVisualMode==='qa')window.__LifeSimPrepBoardQA=id=>{
     const fixture=decorNodes.get(id);return fixture?prepBoardReceipt(pc,fixture):null;
   };
+  if(furnitureVisualMode==='qa')window.__LifeSimFocusStorageGripQA=(id,yaw,pitch=25,distance=.85)=>{
+    const action=getActor(game,id)?.action,receipt=storageReachPreview.receipt(id);
+    if(action?.phase!=='using'||!receipt?.handle||![yaw,pitch,distance].every(Number.isFinite)||pitch<6||pitch>80||distance<.35||distance>3)return false;
+    const fixture=decorNodes.get(action.targetInstanceId),frame=meshyFurniture.fixtureContactFrame(fixture)?.handles.find(h=>h.id===receipt.handle);
+    if(!frame?.point?.every(Number.isFinite))return false;
+    const [x,y,z]=frame.point;cameraFocus=null;setView({centerX:x,centerY:y,centerZ:z,yaw,pitch,distance});return true;
+  };
   if(furnitureVisualMode==='qa')window.__LifeSimFocusKnifeQA=(yaw)=>{
     const grip=window.__PrepLiveContact?.()?.grip;
     if(!grip?.handleWorld?.every(Number.isFinite))return false;
@@ -10298,6 +10332,7 @@ function boot() {
   const approachAngle=(a,b,rate,dt)=>a+((((b-a+540)%360)+360)%360-180)*(1-Math.exp(-rate*dt));
   let vegetationTimer=0;
   app.on('update',dt=>{
+    storageReachPreview.beginFrame();
     const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
     const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
     sleepPerfFrame=perf;
@@ -11082,6 +11117,14 @@ function boot() {
       const settled=settledWashDisplayPose(display,pose);
       if(settled)Object.assign(display,settled);
     }
+    // Restore the authoritative target-facing pose on a cold paused hold.
+    if(pose&&alexAction?.phase==='using'&&['dresser','wardrobe'].includes(alexAction.id)){
+      const spec=meshyFurnitureSpec(resolveActionFurniture(game.world,alexAction.id,alexAction.targetInstanceId)?.itemDefinitionId);
+      if(spec?.articulation?.contactCycle){
+        if(!frameActive){Object.assign(display,pose,{roll:0});facing=pose.yaw;}
+        else {const settled=settledWashDisplayPose(display,pose);if(settled)Object.assign(display,settled);}
+      }
+    }
     avatar.setPosition(display.x,display.y,display.z);
     avatar.setEulerAngles(display.pitch,display.yaw,display.roll);
     if(frameActive)effectTime+=dt*householdSpeed.read(game);
@@ -11278,6 +11321,14 @@ function boot() {
       const settled=settledWashDisplayPose(miraDisplay,miraPose);
       if(settled)Object.assign(miraDisplay,settled);
     }
+    // Restore the authoritative target-facing pose on a cold paused hold.
+    if(miraPose&&miraAction?.phase==='using'&&['dresser','wardrobe'].includes(miraAction.id)){
+      const spec=meshyFurnitureSpec(resolveActionFurniture(game.world,miraAction.id,miraAction.targetInstanceId)?.itemDefinitionId);
+      if(spec?.articulation?.contactCycle){
+        if(!frameActive){Object.assign(miraDisplay,miraPose,{roll:0});miraFacing=miraPose.yaw;}
+        else {const settled=settledWashDisplayPose(miraDisplay,miraPose);if(settled)Object.assign(miraDisplay,settled);}
+      }
+    }
     miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     miraAvatar.setEulerAngles(miraDisplay.pitch,miraDisplay.yaw,miraDisplay.roll);
     animationStates.mira=stepAnimation(animationStates.mira,{
@@ -11360,6 +11411,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:miraAction.elapsed}:null,
+      storageContact:!!storageGraspProfile('mira',miraAction),
       kitchenFrame:kitchenMotionFrame(game.world,miraActor),
       paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:miraAction?.elapsed||0}:null,
       sofaBusy:sofaStates.mira.progress>0,
@@ -11414,6 +11466,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:alexAction.elapsed}:null,
+      storageContact:!!storageGraspProfile('alex',alexAction),
       kitchenFrame:kitchenMotionFrame(game.world,alexActor),
       paintingFrame:useId==='paint'?{phase:'using',elapsed:alexAction?.elapsed||0}:null,
       sofaBusy:sofaStates.alex.progress>0,
@@ -11688,11 +11741,16 @@ function boot() {
         glint?.setLocalPosition(0,1.36,fit?.glintZ??-.16);
       }
       const utilityUsers=residentIdsForSimulation(game).map(id=>getActor(game,id)?.action);
+      const storageProfile=meshyFurnitureSpec(item.itemDefinitionId)?.articulation;
       const weight=Math.max(0,...residentIdsForSimulation(game).map(id=>
+        storageInspectionState(getActor(game,id)?.action,item.instanceId,storageProfile)?.amount??
         furnitureUseWeight(getActor(game,id)?.action,item.instanceId)));
       // Procedural door animation is only for genuinely unavailable GLBs.
       // Fused cabinet meshes need qualified, named native parts; never swap.
-      if(item.prefabId!=='mirror'&&meshyFurniture.hasModel(node))continue;
+      if(item.prefabId!=='mirror'){
+        meshyFurniture.setFixtureMotion(node,weight);
+        if(meshyFurniture.hasModel(node))continue;
+      }
       const reposition=(part,dx=0,dz=0)=>{
         if(!part)return;
         let base=f4eOriginalPositions.get(part);
@@ -11702,9 +11760,13 @@ function boot() {
       };
       if(item.prefabId==='dresser'){
         const sku=furnitureProduct(item.itemDefinitionId)?.modelKey;
-        if(sku==='dresser.reed')for(let i=0;i<3;i++){
-          reposition(node.findByName('SKU dresser.reed dresser drawer '+i),0,-.31*weight);
-          reposition(node.findByName('SKU dresser.reed drawer pull '+i),0,-.31*weight);
+        if(sku==='dresser.reed')for(const desc of storageProfile?.parts??[]){
+          // The same declared part selection drives the old fallback names.
+          if(desc.stationary)continue;
+          const i=desc.name.match(/^drawer-([0-2])$/)?.[1];
+          if(i===undefined)continue;
+          reposition(node.findByName('SKU dresser.reed dresser drawer '+i),desc.translation[0]*weight,desc.translation[2]*weight);
+          reposition(node.findByName('SKU dresser.reed drawer pull '+i),desc.translation[0]*weight,desc.translation[2]*weight);
         }
         if(sku==='dresser.arch')for(const sign of [-1,1]){
           const side=sign===-1?'-0.41':'0.41';
@@ -11748,6 +11810,21 @@ function boot() {
         }
       }
     }
+    // Shared late render writer: both actor bases and actual moving part
+    // are current. Tests only observe its receipt, never manipulate joints.
+    const storageOwners=new Set();
+    for(const id of residentIdsForSimulation(game)){
+      const actor=getActor(game,id),action=actor?.action,rig=storageRigFor(id);
+      storageReachPreview.prepare(rig);
+      if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))continue;
+      const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId),spec=item&&meshyFurnitureSpec(item.itemDefinitionId);
+      const phase=item&&storageInspectionState(action,item.instanceId,spec?.articulation);
+      if(!phase||phase.phase==='idle'||!spec.articulation.parts.some(p=>p.handles?.some(h=>h.status==='grasp-preview'||h.status==='grasp-qualified')))continue;
+      const fixture=decorNodes.get(item.instanceId);
+      storageOwners.add(id);
+      storageReachPreview.apply(id,rig,fixture,phase,meshyFurniture.fixtureContactFrame(fixture),amount=>meshyFurniture.fixtureContactFrame(fixture,amount),spec.articulation.bodyClearance,actor.position);
+    }
+    storageReachPreview.retain(storageOwners);
     // A TV only plays while one of its OWN watchers is actually using it.
     // Each instance keeps its own small procedural screen and no video files.
     for(const item of game.world.furniture.instances){
