@@ -43,19 +43,20 @@ test('all 15 owner-approved existing SKUs are bound to their actual optimized GL
   const spec=meshyFurnitureSpec(item.sku);
   assert.ok(spec,item.sku);
   assert.equal(FURNITURE_PRODUCT_BY_ID[item.sku].prefabId,spec.prefabId);
-  assert.equal(meshyFurnitureUrl(item.sku),
-    './assets/furniture/meshy-room-v1/'+item.sku+'.glb');
-  const file=readFileSync(new URL('../'+item.file,import.meta.url));
-  assert.equal(file.length,item.bytes,item.sku+' byte length');
-  assert.equal(hash(file),item.sha256,item.sku+' sha256');
-  const glb=parseGLB(file),mesh=glb.meshes?.[0];
-  assert.ok(mesh&&mesh.primitives.length>=1);
-  for(const primitive of mesh.primitives){
-   const pos=glb.accessors[primitive.attributes.POSITION];
-   for(let i=0;i<3;i++){
-    assert.ok(Math.abs(pos.min[i]-spec.bounds.min[i])<.003,item.sku+' min '+i);
-    assert.ok(Math.abs(pos.max[i]-spec.bounds.max[i])<.003,item.sku+' max '+i);
-   }
+  // Original manifest assets remain intact. Independently pin the admitted
+  // articulated replacement; its bounds belong to the complete part assembly.
+  const original=readFileSync(new URL('../'+item.file,import.meta.url));
+  assert.equal(original.length,item.bytes);assert.equal(hash(original),item.sha256);
+  const active=item.sku==='dresser.reed'?{file:'assets/furniture/meshy-room-v1/dresser.reed.q-d2-5f6d0817.glb',bytes:47412,sha256:'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3'}:item;
+  assert.equal(meshyFurnitureUrl(item.sku),'./'+active.file);
+  const file=readFileSync(new URL('../'+active.file,import.meta.url));
+  assert.equal(file.length,active.bytes,item.sku+' byte length');
+  assert.equal(hash(file),active.sha256,item.sku+' sha256');
+  const glb=parseGLB(file),positions=(glb.meshes??[]).flatMap(mesh=>mesh.primitives.map(p=>glb.accessors[p.attributes.POSITION]));
+  assert.ok(positions.length>0&&positions.every(p=>p.min?.length===3&&p.max?.length===3));
+  for(let i=0;i<3;i++){
+   assert.ok(Math.abs(Math.min(...positions.map(p=>p.min[i]))-spec.bounds.min[i])<.003,item.sku+' min '+i);
+   assert.ok(Math.abs(Math.max(...positions.map(p=>p.max[i]))-spec.bounds.max[i])<.003,item.sku+' max '+i);
   }
  }
 });

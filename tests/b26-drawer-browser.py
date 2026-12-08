@@ -536,10 +536,15 @@ async def run(*,fresh,rows,out,cases):
     requested_root=await page.evaluate('()=>__A5World.snapshot()')
     await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
     resumed=await read();assert resumed['paused'] and resumed['action']==requested['action'] and resumed['parts']==requested['parts'],(requested,resumed)
-    identity=resumed['model']['modelId'];await pause(False)
+    identity=resumed['model']['modelId']
+    camera=await focus(page,target,125-case['yaw']);assert camera['ok'],camera
+    await page.wait_for_function("id=>__LifeSimStorageReachQA?.(id)?.status==='palm-contact-preview'",arg=who,timeout=30000)
+    restored_grasp=await read();qualify(restored_grasp,identity);assert restored_grasp['skinCheck']['ready'],restored_grasp
+    await pause(False)
     deadline=time.monotonic()+12
     while time.monotonic()<deadline:
      s=await read();qualify(s,identity);tail.append(s)
+     assert s['visible']['fixture'] and s['visible']['actor'],s
      labels={r['label'] for r in body_receipts}
      if s['storagePhase']['phase']=='closing' and .2<s['weight']<.8 and 'closing' not in labels:await body_read('closing',identity)
      if s['storagePhase']['phase']=='release' and .2<s['storagePhase']['reachWeight']<.8 and 'release' not in labels:await body_read('release',identity)
