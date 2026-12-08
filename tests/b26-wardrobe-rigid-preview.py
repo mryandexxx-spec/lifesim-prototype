@@ -24,7 +24,7 @@ import {storageInspectionState,storageHandleFrame} from '/src/storage-contact.mj
  const bytes=await (await fetch('/assets/qa/b26-q-w1/'+spec.assetFile)).arrayBuffer();
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
  require(digest===spec.sha256&&bytes.byteLength===spec.bytes,'exact input identity');
- const canvas=document.getElementById('canvas'),app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:false,preserveDrawingBuffer:true}});
+ const canvas=document.getElementById('canvas'),app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:false,alpha:false,preserveDrawingBuffer:true}});
  require(pc.version==='2.24.1','pinned engine');
  app.setCanvasFillMode(pc.FILLMODE_NONE,450,550);app.setCanvasResolution(pc.RESOLUTION_FIXED,450,550);app.scene.ambientLight=new pc.Color(.52,.52,.52);
  const camera=new pc.Entity('Exact cabinet preview camera');camera.addComponent('camera',{clearColor:new pc.Color(.933,.918,.886),projection:pc.PROJECTION_ORTHOGRAPHIC,orthoHeight:1.55,nearClip:.01,farClip:20});app.root.addChild(camera);camera.setPosition(3,2.5,-4);camera.lookAt(0,1.12,0);
@@ -60,7 +60,7 @@ import {storageInspectionState,storageHandleFrame} from '/src/storage-contact.mj
  for(const [name,mutate] of [['capability',p=>p.articulation.capability='storage.inspect'],['motion',p=>p.articulation.parts[0].rotation=[0,111,0]]]){const p=JSON.parse(JSON.stringify(spec));mutate(p);let rejected=false;try{bindNativeFurnitureParts(model,p,fit)}catch(e){rejected=true}require(rejected,'invalid '+name+' accepted');negative.push(name);}
  const renamed=bound[1].part,oldName=renamed.name;renamed.name='missing-control-door';let rejected=false;try{bindNativeFurnitureParts(model,spec,fit)}catch(e){rejected=true}renamed.name=oldName;require(rejected,'missing real part accepted');negative.push('actual-missing-door');
  app.start();await new Promise(resolve=>{let frames=0;app.on('postrender',()=>{if(++frames===5)resolve()})});
- window.__qw={status:'ACTUAL_RIGID_BINDING_PASS',sha256:digest,bytes:bytes.byteLength,engine:pc.version,vertices,triangles,observations,negative,clock:quarter,scope:'actual GLB/native rigid articulation and measured surface only; no human interaction or full reuse claim'};
+ window.__qw={status:'ACTUAL_RIGID_BINDING_PASS',sha256:digest,bytes:bytes.byteLength,engine:pc.version,previewGraphics:{antialiasRequested:false,preserveDrawingBuffer:true,samples:app.graphicsDevice.samples,context:app.graphicsDevice.gl.getContextAttributes(),scope:'isolated rigid screenshot fixture; native game graphics unchanged'},vertices,triangles,observations,negative,clock:quarter,scope:'actual GLB/native rigid articulation and measured surface only; no human interaction or full reuse claim'};
  window.__qwView=async(amount,front=false)=>{inspect(amount);if(front)camera.setPosition(0,1.6,-4);else camera.setPosition(3,2.5,-4);camera.lookAt(0,1.12,0);await new Promise(r=>{let frames=0;const done=()=>{if(++frames===3){app.off('frameend',done);r();}};app.on('frameend',done)});return {...inspect(amount),renderMeshWorld:original.map(mi=>({name:mi.node.name,matrix:Array.from(mi.node.getWorldTransform().data)})),cameraWorld:Array.from(camera.getWorldTransform().data),drawCalls:app.stats.drawCalls.total}};
  window.__qwPixels=()=>{
   const gl=app.graphicsDevice.gl;require(gl&&!gl.isContextLost(),'live actual WebGL context required');
