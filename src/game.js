@@ -3702,7 +3702,8 @@ function boot() {
   const decorNodes=new Map();
   const storageReachPreview=createStorageReachPreview(pc,{measure:furnitureVisualMode==='qa'});
   const storageRigFor=id=>id==='alex'?meshyAlex.storageRig:id==='mira'?meshyMira.storageRig:a5World?.storageRig?.(id);
-  const storageGraspProfile=action=>{
+  const storageGraspProfile=(id,action)=>{
+    if(!storageReachPreview.allowsSourcePose(id))return null;
     if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))return null;
     const item=resolveActionFurniture(game.world,action.id,action.targetInstanceId);
     const profile=item&&meshyFurnitureSpec(item.itemDefinitionId)?.articulation;
@@ -5400,7 +5401,7 @@ function boot() {
       }
       const actor=getActor(game,id);
       let motion=a5WorldMotion(game,id,actor);
-      if(motion&&storageGraspProfile(actor?.action))motion={...motion,clip:A5_MOTION_CLIPS.idle,storageContact:true};
+      if(motion&&storageGraspProfile(id,actor?.action))motion={...motion,clip:A5_MOTION_CLIPS.idle,storageContact:true};
       if(!casCarePresentation.has(id))casCarePresentation.set(id,createA5CarePresentation());
       const care=casCarePresentation.get(id).sample(game.world,actor?.action,dt,paused);
       if(care){
@@ -11410,7 +11411,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:miraDining?{phase:'using',activityId:'dining.meal',elapsed:miraAction.elapsed}:null,
-      storageContact:!!storageGraspProfile(miraAction),
+      storageContact:!!storageGraspProfile('mira',miraAction),
       kitchenFrame:kitchenMotionFrame(game.world,miraActor),
       paintingFrame:miraUseId==='paint'?{phase:'using',elapsed:miraAction?.elapsed||0}:null,
       sofaBusy:sofaStates.mira.progress>0,
@@ -11465,7 +11466,7 @@ function boot() {
       }:pairedMusic?{phase:'using',activityId:MUSIC_ACTIVITY_ID,
         contentId:'music.calm',elapsed:game.socialAction.elapsed}:null,
       diningFrame:alexDining?{phase:'using',activityId:'dining.meal',elapsed:alexAction.elapsed}:null,
-      storageContact:!!storageGraspProfile(alexAction),
+      storageContact:!!storageGraspProfile('alex',alexAction),
       kitchenFrame:kitchenMotionFrame(game.world,alexActor),
       paintingFrame:useId==='paint'?{phase:'using',elapsed:alexAction?.elapsed||0}:null,
       sofaBusy:sofaStates.alex.progress>0,

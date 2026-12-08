@@ -99,6 +99,8 @@ export function createStorageReachPreview(pc,{measure=false}={}){
   if(!bones||!fixture?.parent||!visible(fixture)||!actual?.handles?.length)return fail('rig-or-parts-not-ready',{rig:!!rig,bones:!!bones,fixture:!!fixture,parts:!!actual});
   if(!r||r.model!==bones.model||r.fixture!==fixture||r.modelId!==actual.modelId||phase.progress<r.progress){r={model:bones.model,fixture,modelId:actual.modelId,writes:null,plan:null,frames:null,refreshSource:true};owners.set(id,r);}
   r.progress=phase.progress;
+  if(r.sourceChangedDuringContact)return fail('hand-source-changed-during-contact');
+  if(r.unsupportedInfo)return fail('hand-calibration-unavailable',{calibrations:r.unsupportedInfo});
   const world=fixture.getWorldTransform(),inv=new pc.Mat4().copy(world).invert(),local=p=>inv.transformPoint(p);
   const facing=inv.transformVector(bones.base.getWorldTransform().transformVector(V([0,0,1]))).normalize(),base=local(bones.base.getPosition());
   const {spine,pelvis,hands,head}=bones,root=bones.base.getPosition().clone();
@@ -130,7 +132,7 @@ export function createStorageReachPreview(pc,{measure=false}={}){
   if(r.sourceChangedDuringContact)return fail('hand-source-changed-during-contact');
   const calibrationInfo=Object.fromEntries(Object.entries(calibrations).map(([side,c])=>[side,{status:c.status,key:c.key,error:c.error??null}]));
   if(Object.values(calibrations).some(c=>c.status==='pending'))return fail('hand-calibration-pending',{calibrations:calibrationInfo});
-  if(!Object.values(calibrations).some(c=>c.status==='ready'))return fail('hand-calibration-unavailable',{calibrations:calibrationInfo});
+  if(!Object.values(calibrations).some(c=>c.status==='ready')){r.unsupportedInfo=calibrationInfo;return fail('hand-calibration-unavailable',{calibrations:calibrationInfo});}
   if(phase.reachWeight<=0)return fail('reach-not-started',{sourceReadyFrames,sourceBaseError,sourceClip});
   const legs=values.map(h=>({h,foot:h.foot.getPosition().clone(),rotation:h.foot.getRotation().clone(),
    upper:h.thigh.getPosition().distance(h.shin.getPosition()),lower:h.shin.getPosition().distance(h.foot.getPosition())}));
@@ -270,5 +272,5 @@ export function createStorageReachPreview(pc,{measure=false}={}){
   return {head:point(b.head),spine:point(b.spine),pelvis:point(b.pelvis),base:point(b.base),clip:b.model.anim?.baseLayer?.activeState??null,animationTime:b.model.anim?.baseLayer?.activeStateCurrentTime??null,hands:Object.fromEntries(Object.entries(b.hands).map(([side,h])=>[side,{shoulder:point(h.upper),elbow:point(h.fore),wrist:point(h.wrist),thigh:point(h.thigh),shin:point(h.shin),foot:point(h.foot),knuckles:h.knuckles.map(point),digits:h.digits.map(chain=>chain.map(point))}]))};
  }
  const measuredApply=(...args)=>{const start=performance.now();try{return apply(...args);}finally{if(timings.length===512)timings.shift();timings.push({id:args[0],ms:performance.now()-start,status:receipts.get(args[0])?.status??null});}};
- return {apply:measure?measuredApply:apply,timings(reset=false){if(!timings)return null;const result=timings.map(v=>({...v}));if(reset)timings.length=0;return result;},clear,observe,prepare(rig){const b=resolve(rig);if(b)for(const [side,h] of Object.entries(b.hands))handCalibration(b,h,side);},beginFrame(){for(const r of owners.values())release(r);},receipt:id=>receipts.get(id)??null,retain(ids){for(const id of owners.keys())if(!ids.has(id))clear(id);for(const id of receipts.keys())if(!ids.has(id))receipts.delete(id);}};
+ return {allowsSourcePose(id){const r=owners.get(id);return !r?.unsupportedInfo&&!r?.sourceChangedDuringContact;},apply:measure?measuredApply:apply,timings(reset=false){if(!timings)return null;const result=timings.map(v=>({...v}));if(reset)timings.length=0;return result;},clear,observe,prepare(rig){const b=resolve(rig);if(b)for(const [side,h] of Object.entries(b.hands))handCalibration(b,h,side);},beginFrame(){for(const r of owners.values())release(r);},receipt:id=>receipts.get(id)??null,retain(ids){for(const id of owners.keys())if(!ids.has(id))clear(id);for(const id of receipts.keys())if(!ids.has(id))receipts.delete(id);}};
 }

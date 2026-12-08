@@ -45,6 +45,7 @@ async def unsupported_probe(*,fresh,rows,case,focus,probe,qualify,folder):
   await page.locator('#action-sheet').wait_for(state='visible');await page.locator('#action-button').tap()
   if (await read())['paused']:await page.locator('#pause-btn').tap()
   await page.wait_for_function("id=>__LifeSimStorageReachQA?.(id)?.reason==='hand-calibration-unavailable'",arg=who,timeout=30000)
+  await page.wait_for_function("id=>{const r=__A5World.stats().find(r=>r.id===id);return r?.mode==='Toyxyz_Action_interact'&&r.animationTime>.05}",arg=who,timeout=10000)
   await page.locator('#pause-btn').tap();rejected=await read();qualify(rejected)
   canonical=await page.evaluate('()=>__A5World.snapshot()');await page.wait_for_timeout(300);stable=await read()
   receipt={'change':changed,'rejected':rejected,'stable':stable,'canonicalUnchanged':canonical==await page.evaluate('()=>__A5World.snapshot()')}
@@ -52,6 +53,7 @@ async def unsupported_probe(*,fresh,rows,case,focus,probe,qualify,folder):
   assert rejected['paused'] and rejected['action']['phase']=='using',receipt
   assert all(c['status']=='unsupported-source' for c in rejected['reach']['calibrations'].values()),receipt
   assert stable['reach']['status']=='waiting' and receipt['canonicalUnchanged'],receipt
+  assert stable['pose']['casStats']['mode']=='Toyxyz_Action_interact' and stable['pose']['casStats']['animationTime']>.05,receipt
   await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
   if (await read())['paused']:await page.locator('#pause-btn').tap()
   await page.wait_for_function("id=>__LifeSimStorageReachQA?.(id)?.status==='palm-contact-preview'",arg=who,timeout=30000)
