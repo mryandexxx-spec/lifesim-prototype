@@ -151,7 +151,7 @@ test('Live native studio entry is available normally; diagnostics stay explicit 
  assert.match(source,/app\.on\('prerender',\(\)=>\{\s*if\(studioSuspended\)return;/);
  assert.match(source,/app\.on\('postrender',\(\)=>\{\s*if\(studioSuspended\|\|graphicsRestartRequired\)return;\s*const now=performance\.now\(\);viewportHealth\.markRender/);
  assert.match(source,/async function captureWorldPortrait\(id,\{explicit=false\}=\{\}\)\{\s*if\(studioSuspended\)return null;/);
- assert.match(source,/canvas\.addEventListener\('pointerdown',event=>\{\s*if\(studioSuspended\)return;/);
+ assert.match(source,/canvas\.addEventListener\('pointerdown',event=>\{\s*if\(studioSuspended\|\|world03MapPause\|\|world03VisualFault\)return;/);
  assert.match(source,/const endPointer=event=>\{\s*if\(studioSuspended\)return;/);
  assert.match(source,/const retireGraphicsDocument=\(\)=>\{\s*retireOwnerReadForReload\(\);independentStorageSession\?\.retire\?\.\(\);retireSaveLease\(\);\s*\};/);
  assert.match(source,/recover:\(\)=>\{if\(graphicsRestartRequired\)return graphicsSettings\.recoverWithoutWrite\(\);if\(!save\(true\)\)return false;retireGraphicsDocument\(\);location\.reload\(\);return true\}/);

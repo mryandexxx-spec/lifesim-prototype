@@ -6,6 +6,8 @@ import {activeResidentActor,currentResidenceId,isIndependentSoloHousehold} from 
 import {sanitizeQueueCommand} from '../action-queue.js';
 import {activeResidenceIds} from '../resident-registry.js';
 import {residentUnavailableForHome} from '../career-work.js';
+import {residentAtHome,spatialContext} from './spatial-context.js';
+import {spatialHomeLotId} from './spatial.js';
 import {dialogueNeedsDecision} from '../dialogue-decision.js';
 import {resolveActionFurniture} from '../furniture-catalog.js';
 import {scopedNativeLotTarget} from './native-lot.js';
@@ -21,7 +23,7 @@ const fail=reason=>({ok:false,reason});
 const localActor=(root,id)=>root&&activeResidentActor(root,id);
 export function captureLocalCommandOwner(root,id,mapping){
  const actor=localActor(root,id);
- if(!actor||!mapping||typeof mapping.lotId!=='string'||!mapping.lotId||
+ if(!actor||!mapping||!residentAtHome(root,id)||spatialContext(root)&&mapping.lotId!==spatialHomeLotId(spatialContext(root))||typeof mapping.lotId!=='string'||!mapping.lotId||
     typeof mapping.householdId!=='string'||!mapping.householdId||
     currentResidenceId(root)!==mapping.dwellingId||!root.world)return null;
  const token=Object.freeze({});
@@ -31,7 +33,7 @@ export function captureLocalCommandOwner(root,id,mapping){
 }
 function scope(token,root,mapping){
  const s=scopes.get(token);
- if(!s||s.root!==root||s.mapping!==mapping||s.world!==root.world||
+ if(!s||s.root!==root||s.mapping!==mapping||s.world!==root.world||!residentAtHome(root,s.id)||
     s.actor!==localActor(root,s.id)||s.dwellingId!==currentResidenceId(root)||
     s.dwellingId!==mapping.dwellingId||s.lotId!==mapping.lotId||
     s.householdId!==mapping.householdId)return null;
@@ -48,7 +50,7 @@ export function qualifyLocalInteraction(token,root,mapping,raw){
  if((task.targetId||['grill','garden','outdoor','pool','move'].includes(task.type))&&
     residentUnavailableForHome(root,s.id))return fail('owner-away');
  if(task.targetId&&(!localActor(root,task.targetId)||
-    residentUnavailableForHome(root,task.targetId)))return fail('target-away-or-foreign');
+    !residentAtHome(root,task.targetId)||residentUnavailableForHome(root,task.targetId)))return fail('target-away-or-foreign');
  const world=s.world;
  const target=(kind,id,extra={})=>scopedNativeLotTarget(world,s.lotId,{lotId:s.lotId,kind,id,...extra});
  if(task.type==='pool'){

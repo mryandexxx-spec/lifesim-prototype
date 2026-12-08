@@ -5,6 +5,8 @@ import {pendingActions} from './action-queue.js';
 import {residentWorkPhase,residentWorkStatus,residentAwayAtWork} from './career-work.js';
 import {careerDefinition} from './career-catalog.js';
 import {careerRankForContract} from './career-specializations.js';
+import {spatialContext,residentAtHome} from './city/spatial-context.js';
+import {spatialPositionToCity} from './city/spatial.js';
 const LEGACY=Object.freeze({alex:'Алекс',mira:'Мира'});
 const NEEDS=['hunger','energy','hygiene','fun','social','bladder'];
 const finite=n=>Number.isFinite(n);
@@ -17,8 +19,8 @@ export function residentDisplayName(root,id){
 }
 export function residentScenePose(root,id){
  if(!validHudSelection(root,id)||!isIndependentSoloHousehold(root)&&Object.hasOwn(LEGACY,id)||residentAwayAtWork(root,id))return null;
- const p=savedAdditionalActor(root,id)?.position;
- return finite(p?.x)&&finite(p?.z)?{x:p.x,z:p.z}:null;
+ const a=savedAdditionalActor(root,id);
+ return residentRenderPoint(root,id,a?.position);
 }
 export function residentRoster(root,selectedId){
  const selected=effectiveHudSelection(root,selectedId);
@@ -60,6 +62,15 @@ export function syncResidentPickerWorkStatus(root,buttonFor){
  * person is never an editor collider, door trigger or light sensor. Away
  * workers retain a HUD row, not a physical scene occupant. */
 export function residentSceneOccupants(root){
- return activeResidentEntries(root).filter(([id,a])=>!residentAwayAtWork(root,id)&&
+ return activeResidentEntries(root).filter(([id,a])=>residentAtHome(root,id)&&!residentAwayAtWork(root,id)&&
    finite(a.position?.x)&&finite(a.position?.z)).map(([id,a])=>({id,x:a.position.x,z:a.position.z}));
+}
+
+/** Renderer city frame, not the home-only collision/interaction projection. */
+export function residentRenderPoint(root,id,p=savedResidentActor(root,id)?.position){
+ if(!finite(p?.x)||!finite(p?.z))return null;
+ const s=spatialContext(root);
+ if(!s)return {x:p.x,z:p.z};
+ const a=savedResidentActor(root,id),r=a&&spatialPositionToCity(s,a.place,{x:p.x,z:p.z});
+ return r?.ok?r.point:null;
 }

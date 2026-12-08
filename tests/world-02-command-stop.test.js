@@ -102,7 +102,7 @@ test('native ordinary stop ingress uses both scoped gates and one confirmed pers
  assert.match(s,/result=commitV1OrdinaryPersonalStop\(game,id,action,next=>writeGameCandidate\(next,queueEditWriteToken\),fenceUncertainV1Write\)/);
  assert.match(s,/function fenceUncertainV1Write\(\)\{\s*if\(v1WriteUncertain\)return;\s*v1WriteUncertain=true;markOwnerStorageLocked\(\);showSaveUncertainty\(\);/);
  assert.match(s,/function markOwnerStorageLocked\(\)\{saveStorageLocked=true;queueGate\.clear\(\);clearStopGates\(\);ownerReader\.revoke\(\);\}/);
- assert.match(s,/const canWriteGameSave=\(\)=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease/);
+ assert.match(s,/const canWriteGameSave=\(\)=>bootReadyToSave&&!graphicsRestartRequired&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused;/);
  assert.match(s,/function clearStopGates\(\)\{queueStopGate\.clear\(\);profileStopGate\.clear\(\);\}/);
 });
 

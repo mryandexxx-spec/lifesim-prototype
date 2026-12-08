@@ -125,13 +125,19 @@ test('B3 actual game checkout and .30 ingress supply the native owner through bo
  const start=source.indexOf('function executeLocalEconomy('),end=source.indexOf('function buyReadyMeal(',start);
  assert.ok(start>=0&&end>start,'actual economy ingress');
  const checkout=source.slice(start,end);
- const call=source.match(/const careerEvents=advanceHouseholdRuntime\([^;]+;/)?.[0];
+ const qStart=source.indexOf('function advanceWorld03Quantum(receipts){'),qEnd=source.indexOf('// User may view the entire lot',qStart);
+ assert.ok(qStart>=0&&qEnd>qStart,'actual native quantum wrapper');
+ const quantum=source.slice(qStart,qEnd);
+ const call=source.match(/const careerEvents=advanceWorld03Quantum\(automaticMealReceipts\);/)?.[0];
  assert.ok(call,'actual fixed-step runtime ingress');
+ assert.equal((quantum.match(/advanceHouseholdRuntime\(/g)||[]).length,1,'one native sweep in the actual wrapper');
+ assert.equal((source.match(/advanceHouseholdRuntime\(/g)||[]).length,1,'no second native sweep outside wrapper');
  for(const mode of ['v1','bound'])for(const type of types){
   const f=fixture(mode),root=f.root,top=topology(),actorId=residentIdsForSimulation(root).at(-1);
   let writes=0,canWrite=true;
   const context=createContext({
    game:root,legacyOwnerTopology:top,captureNativeEffectOwner,captureEconomyIntent,commitV1EconomyIntent,advanceHouseholdRuntime,
+   neighborhoodScene:null, // Both pre-spatial native modes have no city renderer.
    economyWriting:false,careerApplicationWriting:false,queueEditWriting:false,buildMode:false,furnishMode:false,outdoorMode:false,
    canWriteGameSave:()=>canWrite,activeHudResident:()=>actorId,dialogueNeedsDecision:()=>false,mobR4QA:mode==='bound',
    independentStorageSession:mode==='bound'?f.s:null,writeGameCandidate:next=>{writes++;f.persisted=bytes(next);return {ok:true};},
@@ -145,7 +151,7 @@ test('B3 actual game checkout and .30 ingress supply the native owner through bo
   assert.equal(mode==='bound'?f.st.writes():writes,1);
   if(mode==='v1')assert.equal(bytes(root),f.persisted);
   clocks(root,order.dueAt-.15);const at=root.minutes,before=quantity(root,type,order),paid=bytes(root.financialHistory);
-  runInContext(call+'\ncareerEvents;',context);
+  runInContext(quantum+'\n'+call+'\ncareerEvents;',context);
   assert.ok(Math.abs(root.minutes-at-.30)<1e-8);assert.equal(queues[type](root).length,0);
   assert.equal(quantity(root,type,order),before+deliveredUnits(type,order));assert.equal(bytes(root.financialHistory),paid);
   canWrite=false;const stopped=bytes(root);

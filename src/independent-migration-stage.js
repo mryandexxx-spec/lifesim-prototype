@@ -10,7 +10,11 @@ import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
 import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop} from './resident-activity-runtime.js';
-import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions} from './action-queue.js';
+import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues} from './action-queue.js';
+import {spatialContext,residentAtHome} from './city/spatial-context.js';
+import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
+import {spatialHomeLotId} from './city/spatial.js';
+import {newTravelGroups} from './city/travel-groups.js';
 import {activeResidentActor} from './resident-registry.js';
 import {socialCommandBlockedByWork} from './career-work.js';
 import {captureLocalCommandOwner,localSpecialStopKind,localSpecialStopTarget,applyLocalSpecialStop} from './city/command-owner.js';
@@ -231,14 +235,14 @@ export function takeIndependentCheckpointEncodingProof(proposal,root,layout){
  const encodingRoot=meta.encodingRoot;meta.encodingRoot=null;
  if(root!==meta.root&&root!==encodingRoot)return fail('checkpoint-city-encoding-root');
  try{
-  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout});
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:layout.schema,layout});
   // A changed but still potentially valid state gets the full strict reader.
   // It can never borrow the earlier snapshot's qualification.
   if(bytes!==meta.verifiedBytes)return {ok:true,layout:null};
   // Keep the already validated immutable bytes, not another retained object
   // graph. Materialize a frozen, non-aliased snapshot only on consumption.
   const verifiedLayout=freezeCheckpointLayout(JSON.parse(meta.verifiedBytes).layout);
-  assert(JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:verifiedLayout})===meta.verifiedBytes,
+  assert(JSON.stringify({kind:CHECKPOINT_KIND,schema:verifiedLayout.schema,layout:verifiedLayout})===meta.verifiedBytes,
    'checkpoint-proof-bytes');
   return {ok:true,layout:verifiedLayout};
  }catch{return fail('checkpoint-city-encoding-state');}
@@ -374,10 +378,10 @@ function validateCheckpointWork(root,index){
   if(s.incident)assert(s.incident.createdAt<=at&&(s.incident.resolvedAt===null||s.incident.resolvedAt<=at),'checkpoint-work-incident');
  }
 }
-function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null){
+function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null,spatial=null){
  assertJsonTree(layout);
  assert(exact(layout,['kind','schema','clock','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','people','shared','runtimeClockByResident']),'checkpoint-layout');
- const index=createDetachedHouseholdIndex(layout),ids=index.activeIds,s=layout.shared;
+ const index=createDetachedHouseholdIndex(layout,spatial),ids=index.activeIds,s=layout.shared;
  assert(exact(layout.runtimeClockByResident,index.ids),'checkpoint-clocks');
  // A native addressed session and a native call may coexist only for
  // four distinct, currently admitted residents. Each session still passes
@@ -392,18 +396,25 @@ function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null){
    index.ids.every(id=>ids.includes(id)||!s.careerSystem?.byResident?.[id]?.currentShift)&&
    index.ids.every(id=>ids.includes(id)||
      (layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession)),'checkpoint-unsupported-session');
- nativeEqual(s.actionQueues,restoreActionQueues(s.actionQueues,ids),'queues');
- const detached=copy(layout);
- detached.autonomyEnabled=false;
- detached.shared.actionQueues=newActionQueues(ids);
+ nativeEqual(s.actionQueues,spatial?restoreTravelActionQueues(s.actionQueues,ids,spatialHomeLotId(spatial)):restoreActionQueues(s.actionQueues,ids),'queues');
+ // Bootstrap changes only the active actors and a handful of shared
+ // session fields. The sole deep ownership copy belongs to
+ // createIndependentSoloHousehold, after its complete structural validation.
+ // Do not clone the entire dormant registry twice on every strict read.
+ const detached={...layout,autonomyEnabled:false,shared:{...s},people:{...layout.people}};
+ detached.shared.actionQueues=spatial?upgradeActionQueuesForTravel(newActionQueues(ids),ids,spatialHomeLotId(spatial)):newActionQueues(ids);
+ if(spatial)detached.shared.travelGroups=newTravelGroups();
  detached.shared.additionalSocial=null;
- if(detached.shared.phoneCalls)detached.shared.phoneCalls.active=null;
+ if(s.phoneCalls)detached.shared.phoneCalls={...s.phoneCalls,active:null};
+ if(s.careerSystem?.byResident)detached.shared.careerSystem={...s.careerSystem,byResident:{...s.careerSystem.byResident}};
  for(const id of ids){
-  detached.people[id].actor.action=null;
-  if(detached.shared.careerSystem?.byResident?.[id])detached.shared.careerSystem.byResident[id].currentShift=null;
-  if(own(detached.people[id].actor,'activitySession'))detached.people[id].actor.activitySession=null;
+  const row=layout.people[id],actor={...row.actor,action:null};
+  if(own(actor,'activitySession'))actor.activitySession=null;
+  detached.people[id]={...row,actor};
+  if(s.careerSystem?.byResident?.[id])
+   detached.shared.careerSystem.byResident[id]={...s.careerSystem.byResident[id],currentShift:null};
  }
- const root=createIndependentSoloHousehold(detached);
+ const root=createIndependentSoloHousehold(detached,spatial);
  for(const id of index.ids){
   const c=layout.runtimeClockByResident[id];
   assert(c.minutes<=root.minutes&&(!ids.includes(id)||equal(c,layout.clock)),'checkpoint-clock-scope');
@@ -418,6 +429,7 @@ function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null){
  nativeEqual(s.recruitmentSystem,root.recruitmentSystem,'recruitment');
  assertRecruitmentArchiveOwnership(root);
  root.actionQueues=copy(s.actionQueues);
+ if(spatial)root.travelGroups=copy(s.travelGroups);
  for(const id of ids){
   const actor=savedResidentActor(root,id),saved=layout.people[id].actor;
   actor.action=copy(saved.action);
@@ -466,12 +478,12 @@ function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null){
 }
 /** Strict native checkpoint reader; valid means reconstructable in this
  * isolated runtime, not that the production browser supports the format. */
-export function restoreIndependentCheckpointBytes(raw){
+export function restoreIndependentCheckpointBytes(raw,{spatial=null}={}){
  try{
   assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
   const envelope=JSON.parse(raw);
-  assert(exact(envelope,['kind','schema','layout'])&&envelope.kind===CHECKPOINT_KIND&&envelope.schema===CHECKPOINT_SCHEMA,'checkpoint-envelope');
-  return {ok:true,root:restoreNativeCheckpoint(envelope.layout)};
+  assert(exact(envelope,['kind','schema','layout'])&&envelope.kind===CHECKPOINT_KIND&&envelope.schema===(spatial?2:CHECKPOINT_SCHEMA)&&envelope.layout?.schema===envelope.schema,'checkpoint-envelope');
+  return {ok:true,root:restoreNativeCheckpoint(envelope.layout,null,null,spatial)};
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
 }
 function prepareCheckpointWrite(root,retainCityCandidate=false){
@@ -479,8 +491,8 @@ function prepareCheckpointWrite(root,retainCityCandidate=false){
   assert(isIndependentIntegratedHousehold(root),'checkpoint-unbranded');
   assertJsonTree(root);
   const layout=snapshotIndependentHousehold(root);
-  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout});
-  const checked=restoreIndependentCheckpointBytes(bytes);
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:layout.schema,layout});
+  const checked=restoreIndependentCheckpointBytes(bytes,{spatial:spatialContext(root)});
   if(!checked.ok)return checked;
   const proposal=Object.freeze({ok:true,bytes});
   checkpointProposals.set(proposal,{root,lineage:checkpointLineage.get(root)??null,
@@ -494,6 +506,23 @@ function prepareCheckpointWrite(root,retainCityCandidate=false){
 }
 export function prepareIndependentCheckpointWrite(root){
  return prepareCheckpointWrite(root);
+}
+/** Versioned pure conversion from the actual strict schema1 owner. The
+ * selected-save/lease authority remains the storage session. */
+export function upgradeIndependentCheckpointForTravel(root,spatial){
+ try{
+  assert(!spatialContext(root)&&spatialHomeLotId(spatial),'checkpoint-spatial-upgrade');
+  const base=prepareIndependentCheckpointWrite(root);if(!base.ok)return base;
+  const layout=JSON.parse(base.bytes).layout,index=createDetachedHouseholdIndex(layout);
+  layout.schema=2;
+  layout.shared.actionQueues=upgradeActionQueuesForTravel(layout.shared.actionQueues,index.activeIds,spatialHomeLotId(spatial));
+  assert(layout.shared.actionQueues,'checkpoint-spatial-queues');
+  layout.shared.travelGroups=newTravelGroups();
+  for(const id of index.activeIds)layout.people[id].actor.place={kind:'lot',lotId:spatialHomeLotId(spatial)};
+  const next=restoreNativeCheckpoint(layout,null,null,spatial);
+  nativeEqual(snapshotIndependentHousehold(next),layout,'spatial-upgrade');
+  return {ok:true,root:next,layout};
+ }catch(e){return fail(e?.message?.startsWith('checkpoint-')?e.message:'checkpoint-spatial-upgrade');}
 }
 /** Missing top-level fields from earlier feature generations may be supplied
  * only by the existing v1 loader. Never accept a change to any saved value,
@@ -631,7 +660,9 @@ export function prepareIndependentResidenceCommand(root,command){
  try{
   const base=prepareIndependentCheckpointWrite(root);
   if(!base.ok)return base;
-  const restored=restoreIndependentCheckpointBytes(base.bytes);
+  const spatial=spatialContext(root);
+  if(spatial&&type==='move-out'&&(!residentAtHome(root,id)||Object.values(root.travelGroups.byId).some(g=>g.participants.some(p=>p.residentId===id))))return fail('spatial-residence-busy');
+  const restored=restoreIndependentCheckpointBytes(base.bytes,{spatial});
   if(!restored.ok)return restored;
   const candidate=restored.root,directory=createPopulationDirectory(candidate),entry=directory.get(id);
   const local=directory.getDwellingResidents(candidate.activeDwellingId);
@@ -644,6 +675,7 @@ export function prepareIndependentResidenceCommand(root,command){
    cancelled=result.cancelled;
    layout=snapshotIndependentHousehold(candidate);
    layout.linksByResident[id].dwellingId=null;
+   if(spatial)delete layout.people[id].actor.place;
    delete layout.shared.actionQueues.byResident[id];delete layout.shared.actionQueues.blockedByResident[id];
    if(layout.selectedId===id)layout.selectedId=local.find(who=>who!==id);
   }else{
@@ -655,8 +687,9 @@ export function prepareIndependentResidenceCommand(root,command){
    if(!point)return fail('no-safe-start');
    layout=snapshotIndependentHousehold(candidate);
    resumeSavedPerson(layout,id,point);returningId=id;
+   if(spatial)layout.people[id].actor.place={kind:'lot',lotId:spatialHomeLotId(spatial)};
   }
-  const next=restoreNativeCheckpoint(layout,returningId);
+  const next=restoreNativeCheckpoint(layout,returningId,null,spatial);
   const nextDir=createPopulationDirectory(next);
   assert(nextDir.get(id)?.status===(type==='move-out'?'unhoused':'resident'),'checkpoint-residence-status');
   // The target stays the same actual person, and the unrelated shared world,
@@ -777,13 +810,13 @@ export function prepareIndependentProfileCommand(root,command){
  try{
   const base=prepareIndependentCheckpointWrite(root);
   if(!base.ok)return base;
-  const layout=snapshotIndependentHousehold(root),s=layout.shared,ownerView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
+  const spatial=spatialContext(root),layout=snapshotIndependentHousehold(root),s=layout.shared,ownerView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
   let id=command.id,next,choice=null;
   if(command.type==='create'){
    const allocated=allocateIndependentProfile(layout,command.draft);
    if(!allocated.ok)return allocated;
    id=allocated.id;layout.nextResidentSerial=allocated.nextResidentSerial;s.characterLibrary=allocated.library;
-   next=restoreNativeCheckpoint(layout);
+   next=restoreNativeCheckpoint(layout,null,null,spatial);
   }else{
    const lib=restoreCharacterLibrary(s.characterLibrary,ownerView),profile=lib.profilesById[id];
    if(!own(lib.profilesById,id))return fail('unknown-profile');
@@ -793,9 +826,9 @@ export function prepareIndependentProfileCommand(root,command){
     if(command.confirmed!==true)return fail('confirmation-required');
     if(s.socialGraph.persons.includes(id))return fail('identity-history-collision');
     delete lib.profilesById[id];normalizeLibrarySchema(lib);
-    s.characterLibrary=lib;next=restoreNativeCheckpoint(layout);
+    s.characterLibrary=lib;next=restoreNativeCheckpoint(layout,null,null,spatial);
    }else{
-    const index=createDetachedHouseholdIndex(layout);
+    const index=createDetachedHouseholdIndex(layout,spatial);
     if(index.activeIds.length>=4)return fail('house-full');
     if(own(s.deletedCharacters?.byId,id)||(!archived&&s.socialGraph.persons.includes(id)))return fail('identity-history-collision');
     if(!archived&&(s.socialGraph.persons.length>=MAX_PEOPLE||Object.keys(s.socialGraph.pairs).length>=MAX_PAIRS))return fail('history-capacity');
@@ -808,7 +841,8 @@ export function prepareIndependentProfileCommand(root,command){
     if(archived)transferArchivedOwner(layout,id,profile,point);
     else{initializeNewOwner(layout,id,profile,point,familyId);choice=profile.aspirationId;}
     delete lib.profilesById[id];normalizeLibrarySchema(lib);s.characterLibrary=lib;
-    next=restoreNativeCheckpoint(layout,id,choice);
+    if(spatial)layout.people[id].actor.place={kind:'lot',lotId:spatialHomeLotId(spatial)};
+    next=restoreNativeCheckpoint(layout,id,choice,spatial);
    }
   }
   for(const who of Object.keys(root.people)){
@@ -879,7 +913,7 @@ function prepareIndependentFormerDeletion(root,command){
   const view={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
   s.characterLibrary=restoreCharacterLibrary(lib,view);
   s.deletedCharacters=restoreDeletedCharacters(deleted,view,s.characterLibrary,layout.clock.minutes);
-  const next=restoreNativeCheckpoint(layout);
+  const next=restoreNativeCheckpoint(layout,null,null,spatialContext(root));
   const dir=createPopulationDirectory(next);
   assert(dir.get(id)?.status==='deleted'&&!savedResidentActor(next,id)&&!own(next.characterLibrary.profilesById,id),'checkpoint-deletion-result');
   for(const who of Object.keys(next.people)){
@@ -915,7 +949,7 @@ function decodeBoundSave(bytes){
   return x;
  }catch{return null;}
 }
-export function openIndependentStorageSession(storage,sourceKey,key,{allowPortableBackup=false,lease,catalog,mapping}={}){
+export function openIndependentStorageSession(storage,sourceKey,key,{allowPortableBackup=false,lease,catalog,mapping,spatial=null,legacyCatalog=null}={}){
  if(!validKeys(sourceKey,key))return {status:'locked',reason:'invalid-keys'};
  try{
   const first=readStoragePair(storage,sourceKey,key);
@@ -930,7 +964,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
   if(lease!==undefined&&!saveLeaseMatches(lease,key,sessionLeaseGeneration))return {status:'locked',reason:'lease-unavailable'};
   if(format==='city'){
    if(!saveLeaseHeld(lease)||!catalog||!mapping)return {status:'locked',reason:'city-session-context-required'};
-   const parsed=parseCityEnvelope(outer,catalog,mapping);
+   const parsed=parseCityEnvelope(outer,catalog,mapping,undefined,spatial);
    if(!parsed.ok)return {status:'locked',reason:parsed.reason};
    const fence=readCitySourceFence(parsed.envelope);
    if(!fence.ok||fence.source!==source)return {status:'locked',reason:'city-source-fork'};
@@ -939,6 +973,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    if(!checkpoint.ok)return {status:'locked',reason:checkpoint.reason};
    previous=checkpoint.bytes;
   }else{
+   if(spatial)return {status:'locked',reason:'city-spatial-upgrade-required'};
    if(typeof source!=='string'||source.length>LIMIT)return {status:'locked',reason:'missing-or-invalid-v1-source'};
    if(outer!==null){
     const bound=decodeBoundSave(outer);
@@ -958,7 +993,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
   function contextCurrent(){
    if(lease!==undefined&&!saveLeaseMatches(lease,key,sessionLeaseGeneration))return false;
    if(format!=='city')return true;
-   const binding=createCityBinding(catalog,mapping);
+   const binding=createCityBinding(catalog,mapping,spatial);
    return binding.ok&&equal(binding.binding,cityRecord.binding);
   }
   const verify=()=>{
@@ -984,12 +1019,13 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    writing=true;
    try{
     assertJsonTree(meta.root);
-    const current=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:snapshotIndependentHousehold(meta.root)});
+    const currentLayout=snapshotIndependentHousehold(meta.root);
+    const current=JSON.stringify({kind:CHECKPOINT_KIND,schema:currentLayout.schema,layout:currentLayout});
     if(current!==proposal.bytes)return fail('stale-runtime');
     let bytes,nativeBytes=proposal.bytes,validate;
     if(format==='city'){
      if(replacement){
-      const parsed=parseCityEnvelope(replacement.bytes,catalog,mapping);
+      const parsed=parseCityEnvelope(replacement.bytes,catalog,mapping,undefined,spatial);
       if(!parsed.ok||!equal(parsed.layout,snapshotIndependentHousehold(meta.root)))return fail('checkpoint-replacement-mismatch');
       const fence=readCitySourceFence(parsed.envelope);
       if(!fence.ok||fence.source!==source)return fail('checkpoint-replacement-source');
@@ -998,7 +1034,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
       // Scope only a proved finance append on a detached native candidate.
       // No live owner changes until the durable city readback is confirmed.
       const retained=meta.cityCandidate;meta.cityCandidate=null;
-      const candidate=retained?{ok:true,root:retained}:restoreIndependentCheckpointBytes(proposal.bytes);
+      const candidate=retained?{ok:true,root:retained}:restoreIndependentCheckpointBytes(proposal.bytes,{spatial});
       if(!candidate.ok)return fail('checkpoint-city-native');
       // Key insertion order is not save semantics. Validate equality before
       // canonical ordering on this detached copy, then use the native cursor.
@@ -1027,7 +1063,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      // Ordinary writes retain the exact recovery and full selected binding.
      // Reuse only their branded immutable intake; both validations still
      // strictly restore the entire newly encoded/current city state.
-     validate=value=>parseCityEnvelope(value,catalog,mapping,replacement?undefined:cityRecord.intake);
+     validate=value=>parseCityEnvelope(value,catalog,mapping,replacement?undefined:cityRecord.intake,spatial);
     }else{
      bytes=boundBytes(source,proposal.bytes);
      if(bytes.length>LIMIT*2+1024)return fail('bound-save-too-large');
@@ -1046,7 +1082,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     finally{nativeStorageWriteCapabilities.delete(capability);}
     if(!result.ok)return failed(result);
     attempt=result.changed?{threw:false}:null;
-    if(format==='city')nativeBytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:CHECKPOINT_SCHEMA,layout:result.validated.layout});
+    if(format==='city')nativeBytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:result.validated.layout.schema,layout:result.validated.layout});
     pendingCommit={outer:bytes,bytes:nativeBytes,parsed:result.validated,candidate:meta.root,changed:result.changed};
     checkpointLineage.set(meta.root,{source,previous:nativeBytes});
     return {ok:true,bytes:nativeBytes,writeState:'confirmed',changed:result.changed};
@@ -1132,7 +1168,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     try{
      const base=prepareIndependentCheckpointWrite(root);
      if(!base.ok)return base;
-     const restored=restoreIndependentCheckpointBytes(base.bytes);
+     const restored=restoreIndependentCheckpointBytes(base.bytes,{spatial});
      if(!restored.ok)return restored;
      const candidate=restored.root;
      const plan=prepareCareerApplication(root,candidate,id,careerId,knownBiographyKeys);
@@ -1159,7 +1195,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     try{
      const base=prepareIndependentCheckpointWrite(root);
      if(!base.ok)return base;
-     const restored=restoreIndependentCheckpointBytes(base.bytes);
+     const restored=restoreIndependentCheckpointBytes(base.bytes,{spatial});
      if(!restored.ok)return restored;
      const candidate=restored.root;
      const plan=prepareCareerDeparture(root,candidate,id,employmentId,shiftId,knownBiographyKeys);
@@ -1186,7 +1222,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     try{
      const base=prepareIndependentCheckpointWrite(root);
      if(!base.ok)return base;
-     const restored=restoreIndependentCheckpointBytes(base.bytes);
+     const restored=restoreIndependentCheckpointBytes(base.bytes,{spatial});
      if(!restored.ok)return restored;
      const candidate=restored.root;
      const plan=prepareRecruitmentStep(root,candidate,id,expectedApp,command,knownBiographyKeys);
@@ -1227,6 +1263,66 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     if(!finishAdoption(saved.root))return markUncertain();
     checkpointLineage.delete(root);root=saved.root;return saved;
    },
+   // WORLD-03: exact user travel operations share the existing exclusive
+   // durable write boundary. A detached native candidate is adopted only after
+   // confirmed readback; caller cannot supply a replacement actor or save.
+   travelCommand(expectedRoot,command){
+    if(!spatial||format!=='city'||applicationWriting||expectedRoot!==root||!writable()||previous===null)return fail('stale-travel-command');
+    applicationWriting=true;let committed=false;
+    try{
+     const layout=snapshotIndependentHousehold(root),candidate=restoreNativeCheckpoint(layout,null,null,spatial);
+     let result;
+     if(exact(command,['type','request'])&&command.type==='enqueue')result=enqueueNativeTravel(candidate,command.request);
+     else if(exact(command,['type','travelId'])&&command.type==='cancel')result=cancelNativeTravel(candidate,command.travelId);
+     else if(exact(command,['type','residentId','seq'])&&command.type==='park-home-head')result=parkAwayHomeHead(candidate,command.residentId,command.seq)?{ok:true}:fail('travel-head-not-parked');
+     else return fail('invalid-travel-command');
+     if(!result.ok)return result;
+     const expected=copy(layout);expected.shared.actionQueues=copy(candidate.actionQueues);expected.shared.travelGroups=copy(candidate.travelGroups);
+     for(const id of Object.keys(expected.people)){
+      expected.people[id].actor.action=copy(candidate.people[id].actor.action);
+      expected.people[id].actor.event=candidate.people[id].actor.event;
+     }
+     nativeEqual(snapshotIndependentHousehold(candidate),expected,'travel-command-scope');
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);if(!proposal.ok)return proposal;
+     const saved=commitCheckpoint(proposal);if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();committed=true;
+     root.actionQueues=copy(candidate.actionQueues);root.travelGroups=copy(candidate.travelGroups);
+     for(const id of Object.keys(root.people)){
+      const a=savedResidentActor(root,id),b=savedResidentActor(candidate,id);
+      if(!equal(a.action,b.action))a.action=copy(b.action);
+      if(a.event!==b.event)a.event=b.event;
+     }
+     if(!finishAdoption(root,candidate))return markUncertain();
+     return {...saved,...result};
+    }catch(e){return committed||attempt?markUncertain():fail(e?.message?.startsWith('checkpoint-')?e.message:'travel-command-unqualified');}
+    finally{applicationWriting=false;}
+   },
+   /** One confirmed zero-distance spatial frame change. Scene staging
+    * precedes this operation in the composition root. The existing native
+    * lease/readback is the only physical writer. */
+   commitTravelHandoff(expectedRoot,token){
+    if(!spatial||format!=='city'||applicationWriting||expectedRoot!==root||!writable()||previous===null)return fail('stale-travel-handoff');
+    applicationWriting=true;let committed=false;
+    try{
+     const layout=snapshotIndependentHousehold(root),candidate=restoreNativeCheckpoint(layout,null,null,spatial);
+     const result=applyNativeTravelHandoff(root,token,candidate);if(!result.ok)return result;
+     const id=result.residentId,expected=copy(layout),row=expected.people[id].actor,next=candidate.people[id].actor;
+     for(const k of ['position','place','action','event','autonomy'])row[k]=copy(next[k]);
+     expected.shared.travelGroups=copy(candidate.travelGroups);
+     nativeEqual(snapshotIndependentHousehold(candidate),expected,'travel-handoff-scope');
+     checkpointLineage.set(candidate,checkpointLineage.get(root));
+     const proposal=prepareIndependentCheckpointWrite(candidate);if(!proposal.ok)return proposal;
+     const saved=commitCheckpoint(proposal);if(!saved.ok)return failed(saved);
+     if(!accept(saved.bytes))return readbackFailure();committed=true;
+     const actor=savedResidentActor(root,id);
+     for(const k of ['position','place','action','event','autonomy'])actor[k]=copy(next[k]);
+     root.travelGroups=copy(candidate.travelGroups);
+     if(!finishAdoption(root,candidate))return markUncertain();
+     return {...saved,...result};
+    }catch(e){return committed||attempt?markUncertain():fail(e?.message?.startsWith('checkpoint-')?e.message:'travel-handoff-unqualified');}
+    finally{applicationWriting=false;}
+   },
    // COMMAND: exactly three existing queue operations, not a generic root edit.
    editQueue(expectedRoot,command){
     if(applicationWriting||expectedRoot!==root||!writable()||previous===null)return fail('stale-bound-save');
@@ -1242,7 +1338,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      if(!edited.ok)return edited;
      const layout=snapshotIndependentHousehold(root);
      layout.shared.actionQueues=copy(edited.queues);
-     const candidate=restoreNativeCheckpoint(layout);
+     const candidate=restoreNativeCheckpoint(layout,null,null,spatial);
      nativeEqual(candidate.actionQueues,edited.queues,'queue-edit');
      checkpointLineage.set(candidate,checkpointLineage.get(root));
      const proposal=prepareIndependentCheckpointWrite(candidate);
@@ -1266,7 +1362,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     let committed=false;
     try{
      const layout=snapshotIndependentHousehold(root);
-     const candidate=restoreNativeCheckpoint(layout);
+     const candidate=restoreNativeCheckpoint(layout,null,null,spatial);
      const actor=activeResidentActor(candidate,id);
      if(!applyOrdinaryPersonalStop(candidate,id,actor?.action))return fail('stop-unqualified');
      const expected=copy(layout),row=expected.people[id].actor;
@@ -1294,7 +1390,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     let committed=false;
     try{
      const layout=snapshotIndependentHousehold(root);
-     const candidate=restoreNativeCheckpoint(layout);
+     const candidate=restoreNativeCheckpoint(layout,null,null,spatial);
      const actor=activeResidentActor(candidate,id);
      if(!applyPlayerPoolStop(candidate,id,actor?.action))return fail('pool-stop-unqualified');
      const expected=copy(layout),row=expected.people[id].actor,a=row.action;
@@ -1332,7 +1428,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
     let committed=false;
     try{
      const layout=snapshotIndependentHousehold(root),expected=copy(layout);
-     const candidate=restoreNativeCheckpoint(layout);
+     const candidate=restoreNativeCheckpoint(layout,null,null,spatial);
      if(kind==='personal'){
       const row=expected.people[id].actor,active=expected.shared.artMarket?.byResident?.[id]?.active;
       if(row.action.id==='paint'&&active){
@@ -1372,7 +1468,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      if(!plan.ok)return plan;
      const expected=snapshotIndependentHousehold(root);
      for(const [k,v] of Object.entries(plan.changes))expected.shared[k]=copy(v);
-     const candidate=restoreNativeCheckpoint(expected);
+     const candidate=restoreNativeCheckpoint(expected,null,null,spatial);
      nativeEqual(snapshotIndependentHousehold(candidate),expected,'economy-checkout');
      checkpointLineage.set(candidate,checkpointLineage.get(root));
      const proposal=prepareIndependentCheckpointWrite(candidate);
@@ -1401,7 +1497,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      for(const k of Object.keys(root))if(!allowed.includes(k))nativeEqual(root[k],next[k],'edit-'+k);
      const layout=snapshotIndependentHousehold(root);
      for(const k of allowed)layout.shared[k]=copy(next[k]);
-     const candidate=restoreNativeCheckpoint(layout);
+     const candidate=restoreNativeCheckpoint(layout,null,null,spatial);
      checkpointLineage.set(candidate,checkpointLineage.get(root));
      const proposal=prepareIndependentCheckpointWrite(candidate);
      if(!proposal.ok)return proposal;
@@ -1418,10 +1514,10 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    previewBound(text){
     if(!writable()||previous===null)return fail('stale-bound-save');
     if(format==='city'){
-     const selected=prepareCityPortableReplacement(text,{source,catalog,mapping});
+     const selected=prepareCityPortableReplacement(text,{source,catalog,mapping,spatial,legacyCatalog});
      if(!selected.ok)return selected;
      if(!verify())return fail('stale-bound-save');
-     const preview=Object.freeze({ok:true,summary:selected.summary,currentSummary:nativeBackupSummary(restoreIndependentCheckpointBytes(previous).root)});
+     const preview=Object.freeze({ok:true,summary:selected.summary,currentSummary:nativeBackupSummary(restoreIndependentCheckpointBytes(previous,{spatial}).root)});
      backupPreviews.set(preview,{candidate:selected.root,replacement:selected,outer,source,generation:operationGeneration});
      activeBackupPreview=preview;return preview;
     }
@@ -1468,7 +1564,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
      const prepared=prepareIndependentCheckpointMigration(JSON.stringify(loadHousehold(copy(fresh))));
      if(!prepared.ok)return prepared;
      if(format==='city'){
-      const replacement=prepareCityReset(prepared.root,{source,catalog,mapping,recovery:cityRecord.envelope.recovery});
+      const replacement=prepareCityReset(prepared.root,{source,catalog,mapping,recovery:cityRecord.envelope.recovery,spatial});
       return replacement.ok?replaceCheckpoint(replacement.root,replacement):replacement;
      }
      return replaceCheckpoint(prepared.root);

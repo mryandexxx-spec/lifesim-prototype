@@ -3,11 +3,12 @@
  * fallback household or second storage key lives here. Native commands use
  * the same guarded write boundary as cutover and explicit replacement.
  */
-import {prepareIndependentCheckpointMigration,restoreIndependentCheckpointBytes,prepareIndependentCheckpointWrite,takeIndependentStorageWriteCapability} from '../independent-migration-stage.js';
-import {snapshotIndependentHousehold} from '../resident-registry.js';
+import {prepareIndependentCheckpointMigration,restoreIndependentCheckpointBytes,prepareIndependentCheckpointWrite,takeIndependentStorageWriteCapability,upgradeIndependentCheckpointForTravel} from '../independent-migration-stage.js';
+import {snapshotIndependentHousehold,isIndependentIntegratedHousehold} from '../resident-registry.js';
+import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
-import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial} from './persisted-state.js';
+import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
 
 const NATIVE_LIMIT=8_000_000,BOUND_LIMIT=16_001_024,CITY_LIMIT=32_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
@@ -169,13 +170,30 @@ export function createCityNewGameSeed(calendarSuggestion){
  seeds.set(seed,{root,bytes:JSON.stringify(root)});
  return Object.freeze({root,seed});
 }
-export function captureCityMigration(storage,{sourceKey,key,lease,catalog,mapping,expectedRuntimeRoot,newGameSeed}={}){
+export function captureCityMigration(storage,{sourceKey,key,lease,catalog,mapping,expectedRuntimeRoot,newGameSeed,spatial=null,legacyCatalog=null}={}){
  if(!record(expectedRuntimeRoot)||retiredRuntimeRoots.has(expectedRuntimeRoot)||!leaseMatches(lease,key))return fail('migration-session-unavailable',{writeState:'not-attempted',recoveryRequired:true});
  const pair=readStoragePair(storage,sourceKey,key);
  if(!pair.ok)return {...pair,writeState:'not-attempted',recoveryRequired:true};
- const selected=selectedNative(pair.source,pair.outer,newGameSeed,expectedRuntimeRoot);
+ let selected=selectedNative(pair.source,pair.outer,newGameSeed,expectedRuntimeRoot),preparedBytes=null;
+ if(spatial&&pair.outer!==null){
+  let kind;try{kind=JSON.parse(pair.outer)?.kind;}catch{}
+  if(kind==='lifesim-city-save'){
+   const upgrade=upgradeCityEnvelopeForTravel(pair.outer,{legacyCatalog,catalog,mapping,spatial});
+   if(!upgrade.ok)return {...upgrade,writeState:'not-attempted',recoveryRequired:true};
+   const before=upgrade.previous,fence=readCitySourceFence(before.envelope);
+   if(!fence.ok||fence.source!==pair.source||!isIndependentIntegratedHousehold(expectedRuntimeRoot)||
+     !equal(snapshotIndependentHousehold(expectedRuntimeRoot),before.layout))return fail('stale-selected-city-root',{writeState:'not-attempted',recoveryRequired:true});
+   selected={ok:true,root:upgrade.parsed.root,recovery:before.envelope.recovery,sourceKind:'city-v1'};
+   preparedBytes=upgrade.bytes;
+  }
+ }
  if(!selected.ok)return {...selected,writeState:'not-attempted'};
- const made=createCityBinding(catalog,mapping);
+ if(spatial&&!preparedBytes){
+  const upgraded=upgradeIndependentCheckpointForTravel(selected.root,spatial);
+  if(!upgraded.ok)return {...upgraded,writeState:'not-attempted'};
+  selected={...selected,root:upgraded.root};
+ }
+ const made=createCityBinding(catalog,mapping,spatial);
  if(!made.ok)return {...made,writeState:'not-attempted'};
  const native=snapshotBytes(selected.root);
  if(!native.ok)return {...native,writeState:'not-attempted'};
@@ -184,7 +202,7 @@ export function captureCityMigration(storage,{sourceKey,key,lease,catalog,mappin
  if(!pairMatches(readStoragePair(storage,sourceKey,key),pair.source,pair.outer))return fail('stale-predecessor',{writeState:'not-attempted',recoveryRequired:true});
  const capture=token();
  captures.set(capture,{storage,sourceKey,key,lease,leaseGeneration:saveLeaseGeneration(lease),catalog,mapping,
-  runtimeRoot:expectedRuntimeRoot,...pair,sourceKind:selected.sourceKind,recovery:selected.recovery,
+  runtimeRoot:expectedRuntimeRoot,spatial,preparedBytes,runtimeStamp:spatial?JSON.stringify(expectedRuntimeRoot):null,...pair,sourceKind:selected.sourceKind,recovery:selected.recovery,
   root:selected.root,nativeBytes:native.bytes,layout:native.layout,binding:made.binding,intake:intake.intake});
  return {ok:true,capture};
 }
@@ -192,10 +210,11 @@ export function prepareCityMigration(capture){
  const x=captures.get(capture);if(!x)return fail('invalid-migration-capture',{writeState:'not-attempted'});
  captures.delete(capture);
  try{
-  const meta=newMeta(),sourceFence=x.source===null?{kind:'missing'}:{kind:'origin-source'};
-  const encoded=encodeCityEnvelope({root:x.root,binding:x.binding,meta,recovery:x.recovery,sourceFence,intake:x.intake});
+  const meta=x.preparedBytes?null:newMeta(),sourceFence=x.source===null?{kind:'missing'}:{kind:'origin-source'};
+  if(x.spatial&&JSON.stringify(x.runtimeRoot)!==x.runtimeStamp)return fail('stale-migration-root',{writeState:'not-attempted'});
+  const encoded=x.preparedBytes?{ok:true,bytes:x.preparedBytes}:encodeCityEnvelope({root:x.root,binding:x.binding,meta,recovery:x.recovery,sourceFence,intake:x.intake});
   if(!encoded.ok)return {...encoded,writeState:'not-attempted'};
-  const restored=parseCityEnvelope(encoded.bytes,x.catalog,x.mapping);
+  const restored=parseCityEnvelope(encoded.bytes,x.catalog,x.mapping,undefined,x.spatial);
   if(!restored.ok||!equal(restored.layout,x.layout))return fail('migration-inverse-mismatch',{writeState:'not-attempted'});
   const proposal=Object.freeze({bytes:encoded.bytes});
   migrations.set(proposal,{...x,capture,bytes:encoded.bytes});
@@ -206,13 +225,14 @@ export function commitCityMigration(proposal,{expectedRuntimeRoot}={}){
  const x=migrations.get(proposal);
  if(!x)return fail('invalid-migration-proposal',{writeState:'not-attempted'});
  migrations.delete(proposal);captures.delete(x.capture);
- if(expectedRuntimeRoot!==x.runtimeRoot||retiredRuntimeRoots.has(x.runtimeRoot))return fail('stale-migration-root',{writeState:'not-attempted',recoveryRequired:true});
+ if(expectedRuntimeRoot!==x.runtimeRoot||retiredRuntimeRoots.has(x.runtimeRoot)||x.spatial&&JSON.stringify(x.runtimeRoot)!==x.runtimeStamp)return fail('stale-migration-root',{writeState:'not-attempted',recoveryRequired:true});
  if(!leaseMatches(x.lease,x.key,x.leaseGeneration))return fail('lease-retired',{writeState:'not-attempted',recoveryRequired:true});
- const current=createCityBinding(x.catalog,x.mapping);
+ const current=createCityBinding(x.catalog,x.mapping,x.spatial);
  if(!current.ok||!equal(current.binding,x.binding))return fail('stale-catalog-binding',{writeState:'not-attempted',recoveryRequired:true});
  const validate=bytes=>{
-  const parsed=parseCityEnvelope(bytes,x.catalog,x.mapping);
-  return parsed.ok&&equal(parsed.layout,x.layout)?parsed:fail('migration-inverse-mismatch');
+  const parsed=parseCityEnvelope(bytes,x.catalog,x.mapping,undefined,x.spatial);
+  const fence=parsed.ok&&readCitySourceFence(parsed.envelope);
+  return parsed.ok&&equal(parsed.layout,x.layout)&&fence.ok&&fence.source===x.source?parsed:fail('migration-inverse-mismatch');
  };
  const result=writeStorageEnvelope(x.storage,x.sourceKey,x.key,{source:x.source,previous:x.outer,bytes:x.bytes,
   lease:x.lease,leaseGeneration:x.leaseGeneration,validate});
@@ -228,26 +248,31 @@ export function nativeBackupSummary(root){
   queued:Object.values(root.actionQueues?.byResident||{}).reduce((n,rows)=>n+(Array.isArray(rows)?rows.length:0),0)});
 }
 /** Pure selected portable timeline; never an ordinary-command capability. */
-export function readPortableCityBackup(text,{catalog,mapping}={}){
+export function readPortableCityBackup(text,{catalog,mapping,spatial=null,legacyCatalog=null}={}){
  if(typeof text!=='string'||!text.length||text.length>CITY_LIMIT)return fail('backup-size');
  let raw;
  try{raw=JSON.parse(text);}catch{return fail('backup-json');}
  if(raw?.kind==='lifesim-city-save'){
-  const parsed=parseCityEnvelope(text,catalog,mapping);
+  let parsed;
+  if(spatial&&raw.schema===1){const upgrade=upgradeCityEnvelopeForTravel(text,{legacyCatalog,catalog,mapping,spatial});parsed=upgrade.ok?upgrade.parsed:upgrade;}
+  else parsed=parseCityEnvelope(text,catalog,mapping,undefined,spatial);
   return parsed.ok?{...parsed,format:'city',text,recovery:parsed.envelope.recovery,
    lineageId:parsed.envelope.meta.lineageId,summary:nativeBackupSummary(parsed.root)}:parsed;
  }
  if(raw?.kind==='mob-independent-bound-save'){
   const decoded=decodeNativeBoundEnvelope(text);
   if(!decoded.ok)return decoded;
-  return {ok:true,format:'native-bound',text,root:decoded.root,recovery:{kind:'native-bound',bytes:text},
-   lineageId:null,summary:nativeBackupSummary(decoded.root)};
+  const selected=spatial?upgradeIndependentCheckpointForTravel(decoded.root,spatial):decoded;
+  return selected.ok?{ok:true,format:'native-bound',text,root:selected.root,recovery:{kind:'native-bound',bytes:text},
+   lineageId:null,summary:nativeBackupSummary(selected.root)}:selected;
  }
  // A declared unknown/future kind is never reinterpreted as a v1 backup.
  if(own(raw,'kind'))return fail('unsupported-backup-kind');
  const prepared=prepareIndependentCheckpointMigration(text);
- return prepared.ok?{ok:true,format:'native-v1',text,root:prepared.root,recovery:{kind:'native-v1',bytes:text},
-  lineageId:null,summary:nativeBackupSummary(prepared.root)}:prepared;
+ if(!prepared.ok)return prepared;
+ const selected=spatial?upgradeIndependentCheckpointForTravel(prepared.root,spatial):prepared;
+ return selected.ok?{ok:true,format:'native-v1',text,root:selected.root,recovery:{kind:'native-v1',bytes:text},
+  lineageId:null,summary:nativeBackupSummary(selected.root)}:selected;
 }
 function fenceForSource(source,recovery){
  if(source===null)return {ok:true,sourceFence:{kind:'missing'}};
@@ -258,10 +283,10 @@ function fenceForSource(source,recovery){
 }
 /** Internal replacement factory shared by normal import and recovery import.
  * Its output still needs the invoking session's branded preview and predecessor. */
-export function prepareCityPortableReplacement(text,{source,catalog,mapping}={}){
- const incoming=readPortableCityBackup(text,{catalog,mapping});
+export function prepareCityPortableReplacement(text,{source,catalog,mapping,spatial=null,legacyCatalog=null}={}){
+ const incoming=readPortableCityBackup(text,{catalog,mapping,spatial,legacyCatalog});
  if(!incoming.ok)return incoming;
- const made=createCityBinding(catalog,mapping);
+ const made=createCityBinding(catalog,mapping,spatial);
  if(!made.ok)return made;
  const intake=createCityLegacyIntake(incoming.recovery,made.binding);
  if(!intake.ok)return intake;
@@ -271,14 +296,17 @@ export function prepareCityPortableReplacement(text,{source,catalog,mapping}={})
   const encoded=encodeCityEnvelope({root:incoming.root,binding:made.binding,meta:newMeta(incoming.lineageId),
    recovery:incoming.recovery,sourceFence:fence.sourceFence,intake:intake.intake});
   if(!encoded.ok)return encoded;
-  const parsed=parseCityEnvelope(encoded.bytes,catalog,mapping);
+  const parsed=parseCityEnvelope(encoded.bytes,catalog,mapping,undefined,spatial);
   if(!parsed.ok)return parsed;
   if(!equal(parsed.layout,snapshotIndependentHousehold(incoming.root)))return fail('backup-inverse-mismatch');
   return {ok:true,bytes:encoded.bytes,root:parsed.root,parsed,summary:incoming.summary,format:incoming.format};
  }catch{return fail('backup-preparation-failed');}
 }
-export function prepareCityReset(root,{source,catalog,mapping,recovery}={}){
- const made=createCityBinding(catalog,mapping);
+export function prepareCityReset(root,{source,catalog,mapping,recovery,spatial=null}={}){
+ if(spatial&&!spatialContext(root)){
+  const upgraded=upgradeIndependentCheckpointForTravel(root,spatial);if(!upgraded.ok)return upgraded;root=upgraded.root;
+ }
+ const made=createCityBinding(catalog,mapping,spatial);
  if(!made.ok)return made;
  const intake=createCityLegacyIntake(recovery,made.binding);
  if(!intake.ok)return intake;
@@ -288,17 +316,17 @@ export function prepareCityReset(root,{source,catalog,mapping,recovery}={}){
   const encoded=encodeCityEnvelope({root,binding:made.binding,meta:newMeta(),recovery,
    sourceFence:fence.sourceFence,intake:intake.intake});
   if(!encoded.ok)return encoded;
-  const parsed=parseCityEnvelope(encoded.bytes,catalog,mapping);
+  const parsed=parseCityEnvelope(encoded.bytes,catalog,mapping,undefined,spatial);
   return parsed.ok?{ok:true,bytes:encoded.bytes,root:parsed.root,parsed}:parsed;
  }catch{return fail('reset-preparation-failed');}
 }
-function validRawBranch(text,catalog,mapping){
- const read=readPortableCityBackup(text,{catalog,mapping});
+function validRawBranch(text,catalog,mapping,spatial,legacyCatalog){
+ const read=readPortableCityBackup(text,{catalog,mapping,spatial,legacyCatalog});
  return read.ok?{text,format:read.format,summary:read.summary,recovery:read.recovery}:null;
 }
 /** Two observations are not a cross-document transaction. Preserve both when
  * they differ, and preserve unreadable as distinct from missing. */
-export function captureRecovery(storage,{sourceKey,key,catalog,mapping,witness}={}){
+export function captureRecovery(storage,{sourceKey,key,catalog,mapping,witness,spatial=null,legacyCatalog=null}={}){
  if(!validKeys(sourceKey,key))return fail('invalid-keys');
  const observations=[observePair(storage,sourceKey,key),observePair(storage,sourceKey,key)];
  const readable=observations.every(x=>x.source.status!=='unreadable'&&x.bound.status!=='unreadable');
@@ -310,7 +338,7 @@ export function captureRecovery(storage,{sourceKey,key,catalog,mapping,witness}=
  const add=(id,text,label)=>{
   if(typeof text!=='string'||seen.has(text))return;
   seen.add(text);
-  const branch=validRawBranch(text,catalog,mapping);
+  const branch=validRawBranch(text,catalog,mapping,spatial,legacyCatalog);
   if(branch)branchMap.set(id,{...branch,id,label});
  };
  for(let i=0;i<observations.length;i++){
@@ -318,8 +346,8 @@ export function captureRecovery(storage,{sourceKey,key,catalog,mapping,witness}=
   if(pair.bound.status==='value'){
    add('bound-'+i,pair.bound.bytes,'Текущее сохранение');
    if(catalog&&mapping){
-    const parsed=parseCityEnvelope(pair.bound.bytes,catalog,mapping);
-    if(parsed.ok){
+    const parsed=readPortableCityBackup(pair.bound.bytes,{catalog,mapping,spatial,legacyCatalog});
+    if(parsed.ok&&parsed.format==='city'){
      const old=nativeRecoveryMaterial(parsed.envelope.recovery);
      if(old.ok)add('origin-'+i,old.bound??old.source,'Сохранение перед обновлением');
     }
@@ -335,7 +363,7 @@ export function captureRecovery(storage,{sourceKey,key,catalog,mapping,witness}=
  const last=observations[1];
  let reason=!readable?'storage-unreadable':!stable?'observation-changed':'empty',currentFormat=null,currentSummary=null;
  if(stable&&last.bound.status==='value'){
-  const text=last.bound.bytes,parsed=readPortableCityBackup(text,{catalog,mapping});
+  const text=last.bound.bytes,parsed=readPortableCityBackup(text,{catalog,mapping,spatial,legacyCatalog});
   if(parsed.ok){
    currentFormat=parsed.format;
    const source=observedValue(last.source);
@@ -349,7 +377,7 @@ export function captureRecovery(storage,{sourceKey,key,catalog,mapping,witness}=
    if(reason!=='source-fork')currentSummary=parsed.summary;
   }else reason='unsupported-or-damaged-bound';
  }else if(stable&&last.source.status==='value'){
-  const parsed=readPortableCityBackup(last.source.bytes,{catalog,mapping});
+  const parsed=readPortableCityBackup(last.source.bytes,{catalog,mapping,spatial,legacyCatalog});
   reason=parsed.ok&&parsed.format==='native-v1'?'current-native-v1':'unsupported-or-damaged-source';
   if(reason==='current-native-v1'){currentFormat=parsed.format;currentSummary=parsed.summary;}
  }
@@ -371,7 +399,7 @@ export function exportRecoveryBranch(capture,branchId){
  const x=recoveryCaptures.get(capture),branch=x?.branchMap.get(branchId);
  return branch?{ok:true,text:branch.text,format:branch.format,summary:branch.summary}:fail('unvalidated-recovery-branch');
 }
-export function previewRecoveryRestore(storage,{sourceKey,key,lease,catalog,mapping,exportReceipt,text}={}){
+export function previewRecoveryRestore(storage,{sourceKey,key,lease,catalog,mapping,exportReceipt,text,spatial=null,legacyCatalog=null}={}){
  const exported=exportReceipts.get(exportReceipt);
  if(!exported||exported.storage!==storage||exported.sourceKey!==sourceKey||exported.key!==key)
   return fail('recovery-export-required');
@@ -380,12 +408,12 @@ export function previewRecoveryRestore(storage,{sourceKey,key,lease,catalog,mapp
  const pair=readStoragePair(storage,sourceKey,key),old=exported.observations[1];
  if(!pairMatches(pair,observedValue(old.source),observedValue(old.bound)))
   return fail(pair.ok?'recovery-export-stale':pair.reason);
- const selected=prepareCityPortableReplacement(text,{source:pair.source,catalog,mapping});
+ const selected=prepareCityPortableReplacement(text,{source:pair.source,catalog,mapping,spatial,legacyCatalog});
  if(!selected.ok)return selected;
  if(!pairMatches(readStoragePair(storage,sourceKey,key),pair.source,pair.outer))return fail('recovery-export-stale');
  const preview=token();
  recoveryPreviews.set(preview,{storage,sourceKey,key,lease,leaseGeneration:saveLeaseGeneration(lease),
-  catalog,mapping,source:pair.source,previous:pair.outer,bytes:selected.bytes,exportReceipt});
+  catalog,mapping,spatial,source:pair.source,previous:pair.outer,bytes:selected.bytes,exportReceipt});
  return {ok:true,preview,summary:selected.summary,currentSummary:exported.summary.currentSummary};
 }
 export function cancelRecoveryRestore(preview){return recoveryPreviews.delete(preview);}
@@ -399,6 +427,6 @@ export function commitRecoveryRestore(preview,{savedExportConfirmed=false}={}){
  // operation. A failed replacement leaves recovery available, never live play.
  retireSaveLeaseSessions(x.lease);
  const result=writeStorageEnvelope(x.storage,x.sourceKey,x.key,{source:x.source,previous:x.previous,bytes:x.bytes,
-  lease:x.lease,leaseGeneration:saveLeaseGeneration(x.lease),validate:bytes=>parseCityEnvelope(bytes,x.catalog,x.mapping)});
+  lease:x.lease,leaseGeneration:saveLeaseGeneration(x.lease),validate:bytes=>parseCityEnvelope(bytes,x.catalog,x.mapping,undefined,x.spatial)});
  return result.ok?{ok:true,writeState:'confirmed',reloadRequired:true}:result;
 }

@@ -229,7 +229,26 @@ test('CAS-01.3 game boot/write paths are fail-closed on load errors',()=>{
   assert.match(ready,/if\(migrated.ok\)\{\s*independentStorageSession\?\.retire\?\.\(\);retireOwnerReadForReload\(\);\s*retireSaveLease\(\);window.location.reload\(\);return;/,
     'confirmed cutover retires old authority and reloads before enabling ordinary saves');
   assert.match(ready,/if\(migrated.recoveryRequired\|\|!\['unchanged','not-attempted'\].includes\(migrated.writeState\)\)\{\s*markOwnerStorageLocked\(\);independentStorageSession\?\.lock\(\);[\s\S]*?saveRecoveryUI.open\(\{reason:migrated.reason\|\|'migration-unconfirmed'\}\);\s*return;/);
-  assert.equal((source.match(/commitCityMigration\(/g)||[]).length,1,'one post-required-3D cutover call');
+  // WORLD-03 admits a separate city1 -> city2 upgrade only after the same
+  // required-3D readiness and shared save authority. Neither call is early boot.
+  assert.match(startup,/const world03Activation=!mobDiagnostic&&\(world03QA\|\|!legacyDiagnostic\);/,
+    'ordinary boot enables spatial activation while explicit legacy and isolated MOB diagnostics retain their control');
+  assert.match(startup,/const recoveryTopology=world03Activation&&neighborhoodTopology\.ok\?neighborhoodTopology:legacyOwnerTopology;/,
+    'recovery receives the trusted spatial binding for an enabled upgrade');
+  const upgrade=section('    if(world03Activation&&casReady&&canWriteGameSave()','    if(saveStorageLocked)toast(');
+  assert.match(upgrade,/^    if\(world03Activation&&casReady&&canWriteGameSave\(\)&&!boundWriteUncertain&&!spatialContext\(game\)&&neighborhoodTopology\.ok&&mobR4QA&&!mobDiagnostic&&independentStorageSession\?\.format==='city'\)\{/,
+    'upgrade requires ready 3D, writable authority, no uncertain write and a selected old city session');
+  assert.match(upgrade,/candidateScene=createNeighborhoodScene\(\{pc,app,topology:neighborhoodTopology\}\);[\s\S]*?if\(!staged\.ok\)throw Error\(staged\.reason\);\s*candidateScene\.cancel\(staged\.token\);\s*const captured=captureCityMigration\(saveStorage,\{/);
+  assert.match(upgrade,/sourceKey:SAVE_KEY,key:registryReleaseKey,lease:citySaveLease,catalog:neighborhoodTopology\.catalog,mapping:neighborhoodTopology\.mapping,\s*spatial:neighborhoodTopology\.spatial,legacyCatalog:neighborhoodTopology\.legacyCatalog,expectedRuntimeRoot:game/);
+  assert.match(upgrade,/const prepared=captured\.ok\?prepareCityMigration\(captured\.capture\):captured;\s*cutoverStarted=prepared\.ok;\s*const migrated=prepared\.ok\?commitCityMigration\(prepared\.proposal,\{expectedRuntimeRoot:game\}\):prepared;/);
+  assert.match(upgrade,/if\(migrated\.ok\)\{\s*independentStorageSession\.retire\(\);retireOwnerReadForReload\(\);retireSaveLease\(\);window\.location\.reload\(\);return;/);
+  assert.match(upgrade,/if\(migrated\.recoveryRequired\|\|!\['unchanged','not-attempted'\]\.includes\(migrated\.writeState\)\)\{markOwnerStorageLocked\(\);independentStorageSession\.lock\(\);\$\('loading'\)\.hidden=true;saveRecoveryUI\.open\(\{reason:migrated\.reason\|\|'migration-unconfirmed'\}\);return;\}/);
+  assert.match(upgrade,/catch\(error\)\{\s*if\(cutoverStarted\)\{fenceUncertainBoundWrite\(\);\$\('loading'\)\.hidden=true;return;\}/,
+    'unexpected exception after entering the durable cutover must fence the old writer');
+  assert.ok(source.indexOf(upgrade)>source.indexOf('    bootReadyToSave=true;'));
+  assert.equal((ready.match(/commitCityMigration\(/g)||[]).length,1,'one original post-required-3D cutover');
+  assert.equal((upgrade.match(/commitCityMigration\(/g)||[]).length,1,'one protected spatial upgrade');
+  assert.equal((source.match(/commitCityMigration\(/g)||[]).length,2,'no third or unguarded cutover call');
   assert.equal((source.match(/writeGameCandidate\(/g)||[]).length,19,'existing protected writers plus local economy checkout and editor money commits');
   assert.match(source,/commitV1EconomyIntent\(token,game,mapping,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/);
   assert.match(source,/commitV1LocalSpecialStop\(owner,game,mapping,expected,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/,'special stop must use the existing protected writer and fence');

@@ -62,7 +62,15 @@ try{
     }
    }
   });
-  page.on('dialog',d=>void d.accept());
+  const shutdownWitnesses=[],dialogWitnesses=[],rotationResults=[];let lastRotationRows=null;
+  page.on('console',m=>{
+   const line=m.text(),prefix='STUDIO_SHUTDOWN_WITNESS ';
+   if(!line.startsWith(prefix))return;
+   let row;try{row=JSON.parse(line.slice(prefix.length))}catch{row={unparsed:line.slice(0,1800)}}
+   shutdownWitnesses.push(row);if(shutdownWitnesses.length>32)shutdownWitnesses.shift();
+   console.log('STUDIO_OBSERVED_SHUTDOWN',engine,mode,JSON.stringify(row));
+  });
+  page.on('dialog',d=>{dialogWitnesses.push({type:d.type(),message:d.message().slice(0,240)});if(dialogWitnesses.length>32)dialogWitnesses.shift();void d.accept();});
   await page.route('**/src/cas-studio-native-scope.mjs*',async route=>{
    const response=await route.fetch(),source=await response.text();
    const anchor='for(const handle of rows.keys())remove(handle);';
@@ -117,12 +125,53 @@ try{
    const observed=readStoredPair(...pair);
    assert.equal(observed.format,'city');return observed.root;
   };
-  const globals=()=>page.evaluate(()=>({studio:typeof window.__CASStudioQA,mob:typeof window.__LifeSimMOBR4QA,world:typeof window.__A5World,read:typeof window.__LifeSimWorldReadQA,search:location.search}));
-  const noDiagnostics=async()=>assert.deepEqual(await globals(),{studio:'undefined',mob:'undefined',world:'undefined',read:'undefined',search:''});
+  const globals=()=>page.evaluate(()=>({studio:typeof window.__CASStudioQA,mob:typeof window.__LifeSimMOBR4QA,world:typeof window.__A5World,read:typeof window.__LifeSimWorldReadQA,neighborhood:typeof window.__LifeSimWorld03QA,search:location.search}));
+  const noDiagnostics=async()=>assert.deepEqual(await globals(),{studio:'undefined',mob:'undefined',world:'undefined',read:'undefined',neighborhood:'undefined',search:''});
   const menu=async()=>{if(!await page.locator('#menu-cas-create-btn').isVisible())await tap('view-toggle');};
   const registry=async()=>{await menu();await tap('menu-cas-create-btn');await page.locator('#cas-create-dialog[open]').waitFor({timeout:30000});assert.equal(await page.locator('#cas-studio-qa-open').count(),0);};
   const ready=async()=>{await page.locator('#cas-studio-native[open]').waitFor({timeout:120000});await page.waitForFunction(()=>{const n=document.getElementById('studio-creator-next'),s=document.querySelector('#cas-studio-native .studio-status');return n&&s?.textContent==='Модель готова'&&!document.getElementById('studio-first-name')?.disabled},{},{timeout:120000});};
   const layout=async()=>{const v=await page.evaluate(()=>{const d=document.getElementById('cas-studio-native'),s=document.getElementById('studio-native-stage'),c=document.getElementById('game-canvas'),n=document.getElementById('studio-creator-next'),b=document.getElementById('studio-native-close'),r=e=>{if(!e)throw Error('Studio closed or required layout node missing');return e.getBoundingClientRect().toJSON()};return {dialog:r(d),stage:r(s),canvas:r(c),next:r(n),close:r(b),w:innerWidth,h:innerHeight}});assert.ok(v.stage.width>80&&v.stage.height>80,JSON.stringify(v));for(const r of [v.dialog,v.next,v.close])assert.ok(r.left>=-1&&r.top>=-1&&r.right<=v.w+1&&r.bottom<=v.h+1,JSON.stringify(v));assert.ok(v.next.height>=44&&v.close.height>=44);return {width:v.w,height:v.h,stage:[v.stage.width,v.stage.height]};};
+
+  // Passive geometry/lifetime observation; no synthetic resize/close hooks,
+  // no bypass of the real frame-camera bounds or native loss handlers.
+  const startRotationProbe=()=>page.evaluate(()=>{
+   if(window.__ordinaryStudioRotation)throw Error('rotation probe already installed');
+   const original=document.getElementById('cas-studio-native');if(!original?.open)throw Error('rotation requires open studio');
+   const rows=[],removers=[];let raf=0,stopped=false,last='';
+   const rect=node=>{if(!node)return null;const r=node.getBoundingClientRect();return [r.left,r.top,r.width,r.height,r.right,r.bottom];};
+   const sample=kind=>{
+    const d=document.getElementById('cas-studio-native'),s=document.getElementById('studio-native-stage'),c=document.getElementById('game-canvas'),v=window.visualViewport;
+    const fields={view:[innerWidth,innerHeight],visual:v?[v.width,v.height,v.offsetLeft,v.offsetTop,v.scale]:null,
+     stage:rect(s),canvas:rect(c),dialog:rect(d),buffer:c?[c.width,c.height]:null,open:!!d?.open,
+     sameStudio:d===original&&original.isConnected,registry:!!document.getElementById('cas-create-dialog')?.open,
+     hidden:document.hidden,focus:document.activeElement?.id??null};
+    const key=JSON.stringify(fields);
+    if(kind==='frame'&&key===last)return;
+    last=key;rows.push({kind,t:Math.round(performance.now()),...fields});if(rows.length>96)rows.shift();
+   };
+   const listen=(target,type)=>{if(!target)return;const fn=()=>sample(type);target.addEventListener(type,fn,true);removers.push(()=>target.removeEventListener(type,fn,true));};
+   for(const name of ['resize','orientationchange','pagehide','blur'])listen(window,name);
+   listen(window.visualViewport,'resize');listen(window.visualViewport,'scroll');
+   for(const name of ['webglcontextlost','webglcontextrestored','cancel','close','visibilitychange'])listen(document,name);
+   const observer=new MutationObserver(()=>sample('body-child-change'));observer.observe(document.body,{childList:true});
+   const tick=()=>{if(stopped)return;sample('frame');raf=requestAnimationFrame(tick);};
+   window.__ordinaryStudioRotation={
+    sameStudio:()=>original.isConnected&&original.open&&document.getElementById('cas-studio-native')===original,
+    read:()=>rows.slice(),
+    stop:()=>{sample('finish');stopped=true;cancelAnimationFrame(raf);observer.disconnect();for(const remove of removers)remove();return rows.slice();}
+   };
+   sample('start');raf=requestAnimationFrame(tick);
+  });
+  const rotationTrace=async()=>await page.evaluate(()=>window.__ordinaryStudioRotation?.read()??null)??lastRotationRows;
+  const rotateAndQualify=async size=>{
+   await page.setViewportSize(size);await page.waitForTimeout(600);
+   const measured=await layout();
+   assert.equal(await page.evaluate(()=>window.__ordinaryStudioRotation?.sameStudio()),true,'rotation must retain the original open studio');
+   assert.equal(await page.locator('#studio-chapter-1').getAttribute('aria-pressed'),'true','rotation retains appearance chapter');
+   assert.equal(await page.locator('#studio-category-face').getAttribute('aria-pressed'),'true','rotation retains face category');
+   rotationResults.push({requested:size,measured});return measured;
+  };
+  const rotationEvidence=()=>({rotations:rotationResults.slice(),shutdowns:shutdownWitnesses.slice(),dialogs:dialogWitnesses.slice()});
   const findCreated=async id=>{
    const search=page.locator('#cas-registry-search');
    if(mode==='activation'){await search.fill('Обычная студия');}
@@ -172,6 +221,7 @@ try{
     // The automatic ready-gated cutover has already reloaded before the
     // loading screen disappears. Opening Characters must use that session.
     assert.equal(readStoredPair(...await bytes()).format,'city');
+    assert.equal(JSON.parse((await bytes())[1]).schema,2,'ordinary entry activates the qualified neighborhood');
     assert.equal((await bytes())[0],raw,'automatic cutover preserves exact V1 bytes');
     await noDiagnostics();
    }
@@ -183,8 +233,22 @@ try{
    const portrait=await layout();await page.locator('#studio-first-name').fill('Обычная студия');
    if(mode==='legacy-quota'||maleScenario){await page.locator('#studio-sex').selectOption('male');await ready();}
    await tap('studio-creator-next');assert.equal(await page.locator('#studio-native-stage button').count(),0);await tap('studio-category-face');
-   await page.setViewportSize({width:844,height:390});await page.waitForTimeout(600);const landscape=await layout();await shot('landscape');
-   await page.setViewportSize(mode==='activation'?{width:390,height:844}:{width:320,height:568});await page.waitForTimeout(600);await layout();
+   const shutdownCount=shutdownWitnesses.length,dialogCount=dialogWitnesses.length;
+   await startRotationProbe();
+   const portraitSize=mode==='activation'?{width:390,height:844}:{width:320,height:568};
+   const landscapeSize={width:844,height:390};
+   const landscape=await rotateAndQualify(landscapeSize);await shot('landscape');
+   await rotateAndQualify(portraitSize);
+   // One bounded stress sequence per ordinary baseline mode, not a retry:
+   // every transition must pass, in both engines, on the same live draft.
+   if(!wardrobe)for(let round=0;round<3;round++){
+    await rotateAndQualify(landscapeSize);await rotateAndQualify(portraitSize);
+   }
+   lastRotationRows=await page.evaluate(()=>{const rows=window.__ordinaryStudioRotation.stop();delete window.__ordinaryStudioRotation;return rows;});
+   assert.equal(shutdownWitnesses.length,shutdownCount,'no studio shutdown during rotation');
+   assert.equal(dialogWitnesses.length,dialogCount,'no native confirmation during rotation');
+   writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-rotation.json',JSON.stringify({...rotationEvidence(),rows:lastRotationRows},null,2));
+   console.log('STUDIO_ROTATION_PASS',engine,mode,JSON.stringify({transitions:rotationResults.length,retainedOriginal:true,viewport:portraitSize}));
    await tap('studio-category-face');
    const faceValues=[-.8,.45,.75];
    for(const [i,v] of faceValues.entries()){
@@ -556,7 +620,14 @@ try{
    assert.ok(engineRequests.every(u=>u===expectedEngine),JSON.stringify(engineRequests));
    if(wardrobe){wardrobeNetworkEvidence.final=await networkSnapshot('completed create admit reload and motion');assert.equal(worldEvidence.length,3);if(wardrobe.failureSource)assert.equal(wardrobeRecovery?.recovered,true);}
    assert.deepEqual(errors,[]);assert.deepEqual(http,[]);const result={mode,id,portrait,landscape,created:true,reload:true,admitted:mode==='activation',noDiagnostics:true,...(wardrobe?{wardrobeCase:wardrobe.id,upper:wardrobe.upper,lower:wardrobe.lower,bodyAxes:wardrobeAxes,standingEndpoints:STANDING_ENDPOINTS,wardrobeLandscape,worldEvidence,inputs:wardrobeNetworkEvidence,recovery:wardrobeRecovery}: {})};results.push(result);console.log('STUDIO_PRODUCTION_ENTRY_PASS',engine,JSON.stringify(result));
-  }catch(e){try{await shot('failure')}catch{};console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e}finally{await ctx.close();}
+  }catch(e){
+   try{await shot('failure')}catch{}
+   let rows=null;try{rows=await rotationTrace()}catch{}
+   const evidence={...rotationEvidence(),rows,errors:[...errors],http:[...http],failure:String(e.stack||e)};
+   writeFileSync(dir+'/'+engine+'-production-'+mode+scenarioSuffix+'-failure.json',JSON.stringify(evidence,null,2));
+   console.error('STUDIO_FAILURE_WITNESS',engine,mode,JSON.stringify({...rotationEvidence(),rows:rows?.slice(-10)??null,errors:[...errors]}));
+   console.error('STUDIO_PRODUCTION_ENTRY_FAILURE',engine,mode,String(e.stack||e));throw e
+  }finally{await ctx.close();}
  }
 }finally{await browser.close();writeFileSync(dir+'/report-production-'+engine+scenarioSuffix+'.json',JSON.stringify(results,null,2));}
 assert.equal(results.length,modes.length);
