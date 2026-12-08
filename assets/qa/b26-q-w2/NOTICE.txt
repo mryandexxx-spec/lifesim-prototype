@@ -1,0 +1,9 @@
+Q-W2 diagnostic articulated two-door cabinet
+Source facade geometry: Quaternius, Ultimate Home Interior, Kitchen_Cabinet1.obj / Kitchen_Cabinet1.mtl.
+Official pack: https://quaternius.com/packs/ultimatehomeinterior.html
+Source license: CC0 1.0 Universal; https://creativecommons.org/publicdomain/zero/1.0/
+OBJ SHA256 005bd751c143b4d841ab254f4435f7639e9cacaf590c69330debabe07d633093
+MTL SHA256 ed6f582213a0614bd1b0e6749e9656c4e24167296701a0bf148c032fe09355ec
+Exact source License.txt SHA256 83d8959f9fc56353ed571fbe2dc52e4bcd64508e2399501cd45ac2ce3df0bf8c
+Modifications: eighteen actual source front quads retained across two reconstructed lower leaves, Y0.18..1.42 with permanently open upper shelving; native metre fit, hollow case, independent door pivots, complete backs/edges, rectangular handles and material finishes. No texture, skin or animation.
+Derived GLB SHA256 06500d1e582b3d6221b3db1a8e6bc2f31b2eed3f34ed8f91b4ce317e47d24d0b;24148 bytes. Diagnostic source-adapted geometry, no production or character-interaction qualification implied. This notice assigns no license to LifeSim code.

@@ -541,6 +541,8 @@ async def run(*,fresh,rows,out,cases):
    reach_failures=[];finger_failures=[];skin_failures=[]
    transition_samples=[s for s in using+tail if (s.get('storagePhase') or {}).get('phase') in ('reach','release') and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1 and s.get('skinCheck')]
    release_samples=[s for s in tail if (s.get('storagePhase') or {}).get('phase')=='release' and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1]
+   release_stages=sorted({(s.get('reach') or {}).get('handMotion',{}).get('stage','missing') for s in release_samples})
+   if complete:assert set(release_stages)=={'ungrip','retreat'},('missing ordered actual release stages',who,release_stages)
    (folder/(who+'-release-observation.json')).write_text(json.dumps(release_samples,indent=2))
    assert all((s.get('reach') or {}).get('status') in ('preparing','palm-contact-preview') and s.get('skinCheck') for s in release_samples),('release lost its real owned hand pose',who,[(s['storagePhase']['reachWeight'],s.get('reach')) for s in release_samples])
    transition_failures=[s for s in transition_samples if not s['skinCheck'].get('complete') or s['skinCheck'].get('paletteError',1)>.0001 or s['skinCheck'].get('overlappingFaces',1)!=0 or s['skinCheck'].get('insideVertexOccurrences',1)!=0]
@@ -591,7 +593,7 @@ async def run(*,fresh,rows,out,cases):
    receipt={'who':who,'yaw':case['yaw'],'routeSamples':len(route),'usingSamples':len(using),'before':before,'held':held,'still':still,'cold':cold,'coldStill':cold_still,'tail':tail,'done':done,'settlement':'completed' if complete else 'cancelled','heldReview':held_review,'coldReview':cold_review}
    receipt['retail']=await retail_ownership(page,case,done)
    (folder/(who+'.json')).write_text(json.dumps(receipt,indent=2));print('B26_DRAWER_NATIVE_PASS',who,case['yaw'],receipt['settlement'],len(route),len(using),flush=True)
-   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures),'skinFailures':len(skin_failures),'bodySurfaceSamples':len(body_receipts),'bodySurfaceFailures':len(body_failures),'transitionSamples':len(transition_samples),'transitionFailures':len(transition_failures),'retailPass':True}
+   return {'who':who,'yaw':case['yaw'],'settlement':receipt['settlement'],'routeSamples':len(route),'usingSamples':len(using),'reachSamples':len(reach_samples),'reachFailures':len(reach_failures),'fingerFailures':len(finger_failures),'skinFailures':len(skin_failures),'bodySurfaceSamples':len(body_receipts),'bodySurfaceFailures':len(body_failures),'transitionSamples':len(transition_samples),'transitionFailures':len(transition_failures),'releaseStages':release_stages,'retailPass':True}
   try:
    await ready()
    return await asyncio.wait_for(bounded(),timeout=135)

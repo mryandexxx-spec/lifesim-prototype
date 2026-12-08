@@ -5,6 +5,7 @@ import {storageBodyProxyClearance} from '../src/storage-contact.mjs';
 
 const profile=JSON.parse(readFileSync(new URL('./b26-wardrobe-control-profile.json',import.meta.url)));
 const boxes=profile.articulation.bodyClearance;
+const initialBoxes=JSON.parse(readFileSync(new URL('./fixtures/b26-q-w1-r13-profile.json',import.meta.url))).articulation.bodyClearance;
 const rotate=(p,a)=>[Math.cos(a)*p[0]+Math.sin(a)*p[2],p[1],-Math.sin(a)*p[0]+Math.cos(a)*p[2]];
 const rad=d=>d*Math.PI/180;
 const inside=(p,b)=>p.every((v,k)=>v>=b.min[k]&&v<=b.max[k]);
@@ -29,7 +30,7 @@ test('upright OBB capsules retain conservative distances under a common rotation
 });
 
 test('all actual cabinet triangles remain enclosed over every complete primitive sweep',()=>{
- const raw=readFileSync(new URL('../assets/qa/b26-q-w1/'+profile.assetFile,import.meta.url));
+ const raw=readFileSync(new URL('../assets/qa/b26-q-w2/'+profile.assetFile,import.meta.url));
  const n=raw.readUInt32LE(12),doc=JSON.parse(raw.toString('utf8',20,20+n)),bin=28+n;
  assert.equal(boxes.length,15);let vertices=0,extrema=0,required=0,boxIndex=1;
  for(const node of doc.nodes.filter(n=>n.mesh!==undefined)){
@@ -39,6 +40,7 @@ test('all actual cabinet triangles remain enclosed over every complete primitive
    assert.equal(a.componentType,5126);assert.equal(a.type,'VEC3');
    for(let i=0;i<a.count;i++)points.push([0,1,2].map(k=>raw.readFloatLE(bin+v.byteOffset+12*i+4*k)));
    vertices+=points.length;
+   if(node.name!=='carcass')assert.ok(points.every(p=>p[1]<=1.420001),'lower moving leaves preserve open upper head space');
    if(node.name==='carcass'){
     for(const p of points)assert.ok(inside(p,boxes[0]),p);
     continue;
@@ -79,13 +81,13 @@ test('a known empty sweep corner is clear while a real swept panel remains block
  // Exact failing sample from the previous native diagnostic. This only
  // discriminates that frozen head; actual body/skin journeys stay required.
  const point=[2.6702880859375e-5,1.7903612852096558,-.8622353076934814];
- const safe=storageBodyProxyClearance(boxes,[{name:'head',a:point,b:point,radius:.12}]);
+ const safe=storageBodyProxyClearance(initialBoxes,[{name:'head',a:point,b:point,radius:.12}]);
  assert.ok(safe.gap>.003&&safe.gap<.021,safe);
  const shoulder=[-.21274757385253906,1.5666816234588623,-.9980069398880005];
- const shoulderSafe=storageBodyProxyClearance(boxes,[{name:'shoulder',a:shoulder,b:shoulder,radius:.09}]);
+ const shoulderSafe=storageBodyProxyClearance(initialBoxes,[{name:'shoulder',a:shoulder,b:shoulder,radius:.09}]);
  assert.ok(shoulderSafe.gap>.003&&shoulderSafe.gap<.071,shoulderSafe);
  const panel=rotate([.5,1,-.006],rad(17.5)).map((v,k)=>v+[-.785,0,-.4][k]);
  assert.ok(storageBodyProxyClearance(boxes,[{name:'actual-panel',a:panel,b:panel,radius:.12}]).gap<0);
- const legacy=boxes.map(b=>({...b,yaw:undefined}));
+ const legacy=initialBoxes.map(b=>({...b,yaw:undefined}));
  assert.ok(storageBodyProxyClearance(legacy,[{name:'head',a:point,b:point,radius:.12}]).gap<0,'ignoring orientation must fail the empty-corner regression');
 });

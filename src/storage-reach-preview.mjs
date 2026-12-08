@@ -4,7 +4,7 @@
  * Anatomical hand metadata covers only admitted source/handle pairs; actual
  * weighted-skin contact and full furniture qualification remain separate gates.
  */
-import {solveStorageArm,solveStorageArmTransition,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness} from './storage-contact.mjs';
+import {solveStorageArm,solveStorageArmTransition,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness,storageHandMotionWeights} from './storage-contact.mjs';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
 import {createStorageHandCalibrationCache,storageHandCalibrationFits,applyStorageHandCalibration} from './storage-hand-calibration.mjs';
 import {STORAGE_HAND_CALIBRATIONS} from './storage-hand-calibrations.mjs';
@@ -224,7 +224,10 @@ export function createStorageReachPreview(pc){
    r.plan={id:plan.id,side:plan.side,lean:plan.lean,down:plan.down,forward:plan.forward,margin:plan.margin,clearance:plan.clearance};r.planBasis=basis;
   }
   const weight=phase.reachWeight;
-  const stanceT=Math.min(1,weight/.65),stanceWeight=stanceT*stanceT*(3-2*stanceT);
+  const motion=storageHandMotionWeights(phase.phase,weight);
+  if(!motion)return rollback('invalid-hand-motion-stage');
+  const armWeight=motion.arm;
+  const stanceT=Math.min(1,armWeight/.65),stanceWeight=stanceT*stanceT*(3-2*stanceT);
   // Prepare the supported body before the last reach, and keep it prepared
   // until the hand has retreated. Otherwise a short arm can lose its target
   // halfway through standing up during release.
@@ -234,24 +237,24 @@ export function createStorageReachPreview(pc){
   const h=hands[plan.side],p=palm(h),handle=actual.handles.find(v=>v.id===plan.id),calibration=calibrations[plan.side],t=p&&target(handle,p,calibration.profile);
   if(!t)return rollback('palm-frame-unavailable',{plan:r.plan});
   const shoulder=h.upper.getPosition().clone(),elbow=h.fore.getPosition().clone(),wrist=h.wrist.getPosition().clone();
-  const dest=wrist.clone().lerp(wrist,t.wrist,weight);
+  const dest=wrist.clone().lerp(wrist,t.wrist,armWeight);
   // Approach below the shaft, align/curl before contact. The same bounded
   // arc reverses on release; its offset vanishes at both endpoints.
-  dest.add(world.transformVector(V([0,-.10*weight*(1-weight),0])));
-  const gripWeight=Math.min(1,weight/.9),pole=shoulder.clone().add(world.transformVector(V([plan.side==='R'?-.5:.5,-.4,-.20])));
+  dest.add(world.transformVector(V([0,-.10*armWeight*(1-armWeight),0])));
+  const pole=shoulder.clone().add(world.transformVector(V([plan.side==='R'?-.5:.5,-.4,-.20])));
   const armInput={shoulder:xyz(shoulder),elbow:xyz(elbow),wrist:xyz(wrist),target:xyz(dest),pole:xyz(pole)};
-  const arm=weight>=.9999?solveStorageArm(armInput):solveStorageArmTransition({...armInput,reachWeight:weight});
+  const arm=armWeight>=.9999?solveStorageArm(armInput):solveStorageArmTransition({...armInput,reachWeight:armWeight});
   if(!arm)return rollback('current-reach-unavailable',{phase,plan:r.plan,attempt});
   turn(h.upper,h.fore,targetVec(arm.knee));turn(h.fore,h.wrist,targetVec(arm.ankle));
   const pre=palm(h);if(!pre)return rollback('palm-frame-after-ik');
   const first=new pc.Quat().setFromDirections(pre.across,t.across),second=new pc.Quat().setFromDirections(first.transformVector(pre.forward),t.forward),rotation=new pc.Quat().mul2(second,first).mul(h.wrist.getRotation());
-  h.wrist.setRotation(new pc.Quat().slerp(h.wrist.getRotation().clone(),rotation,gripWeight));
+  h.wrist.setRotation(new pc.Quat().slerp(h.wrist.getRotation().clone(),rotation,motion.wrist));
   const after=palm(h);if(!after)return rollback('palm-frame-after-rotation');
   const palmar=after.normal.clone().mulScalar(plan.side==='R'?-1:1),contact=after.w.clone().add(after.across.clone().mulScalar(after.acrossOffset)).add(after.forward.clone().mulScalar(after.length-handle.section[0]/2-.010-calibration.profile.parameters[0])).add(palmar.clone().mulScalar(.16*after.width-calibration.profile.parameters[1]));
-  const fingerContact=closeDigits(h,calibration,gripWeight,r.writes);
+  const fingerContact=closeDigits(h,calibration,motion.digits,r.writes);
   const footDrift=Math.max(...Object.values(hands).map((h,i)=>h.foot.getPosition().distance(feet[i]))),rootDrift=bones.base.getPosition().distance(root);
   const limbDrift=Math.max(Math.abs(h.upper.getPosition().distance(h.fore.getPosition())-arm.lengthUpper),Math.abs(h.fore.getPosition().distance(h.wrist.getPosition())-arm.lengthLower)),error=after.w.distance(targetVec(arm.ankle)),residual=contact.distance(t.anchor);
-  const detail={handCalibration:{key:calibration.key,side:plan.side,parameters:[...calibration.profile.parameters],sourceVertices:calibration.source.vertices,sourceFaces:calibration.source.faces},fingerContact,sourceReadyFrames,sourceBaseError,sourceClip,phase:phase.phase,weight,transitionProjected:!!arm.projected,transitionGoalResidual:arm.pathResidual??0,amount:phase.amount,handle:plan.id,side:plan.side,lean:lean(),plannedLean:plan.lean,plannedDown:plan.down,plannedForward:plan.forward,bodyGap:clearance.gap,bodyProxy:clearance,legDrift:planted.legDrift,margin:plan.margin,footDrift,rootDrift,limbDrift,error,residual,palmAlignment:palmar.dot(t.palmar),spine:spine.name,pelvis:xyz(local(pelvis.getPosition())),base:xyz(base),facing:xyz(facing),anchor:xyz(local(t.anchor)),actual:xyz(local(contact)),head:xyz(local(head.getPosition())),shoulder:xyz(local(h.upper.getPosition())),elbow:xyz(local(h.fore.getPosition())),wrist:xyz(local(h.wrist.getPosition())),palmWidth:after.width,palmLength:after.length,attempt};
+  const detail={handCalibration:{key:calibration.key,side:plan.side,parameters:[...calibration.profile.parameters],sourceVertices:calibration.source.vertices,sourceFaces:calibration.source.faces},fingerContact,handMotion:motion,sourceReadyFrames,sourceBaseError,sourceClip,phase:phase.phase,weight,transitionProjected:!!arm.projected,transitionGoalResidual:arm.pathResidual??0,amount:phase.amount,handle:plan.id,side:plan.side,lean:lean(),plannedLean:plan.lean,plannedDown:plan.down,plannedForward:plan.forward,bodyGap:clearance.gap,bodyProxy:clearance,legDrift:planted.legDrift,margin:plan.margin,footDrift,rootDrift,limbDrift,error,residual,palmAlignment:palmar.dot(t.palmar),spine:spine.name,pelvis:xyz(local(pelvis.getPosition())),base:xyz(base),facing:xyz(facing),anchor:xyz(local(t.anchor)),actual:xyz(local(contact)),head:xyz(local(head.getPosition())),shoulder:xyz(local(h.upper.getPosition())),elbow:xyz(local(h.fore.getPosition())),wrist:xyz(local(h.wrist.getPosition())),palmWidth:after.width,palmLength:after.length,attempt};
   if(footDrift>.001||rootDrift>.001||limbDrift>.001||planted.legDrift>.001||error>.025||weight>=.9999&&(residual>.002||detail.palmAlignment<.98))return rollback('actual-contact-residual',detail);
   finishWrites();if(weight>=.9999)r.contactLocked=true;
   const receipt={status:weight>=.9999?'palm-contact-preview':'preparing',...detail};receipts.set(id,receipt);return receipt;

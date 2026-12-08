@@ -15,6 +15,16 @@ const norm=a=>Math.hypot(...a);
 const unit=a=>triple(a)&&Math.abs(norm(a)-1)<=1e-5;
 const capAction=Object.freeze({'storage.inspect':'dresser','clothing.organize':'wardrobe'});
 const idle=()=>({phase:'idle',amount:0,reachWeight:0,progress:0});
+// Release opens the fingers at the admitted wrist target before the hand
+// retreats. A curled thumb must not be dragged through the closed shaft.
+// Other native phases retain the previously qualified reach schedule.
+export function storageHandMotionWeights(phase,weight){
+ if(!['reach','opening','inspect','closing','release'].includes(phase)||
+    !Number.isFinite(weight)||weight<0||weight>1)return null;
+ if(phase!=='release')return {arm:weight,wrist:Math.min(1,weight/.9),digits:Math.min(1,weight/.9),stage:'reach'};
+ const arm=smooth(weight/.8),digits=smooth((weight-.8)/.2);
+ return {arm,wrist:arm,digits,stage:weight>.8?'ungrip':'retreat'};
+}
 export function storageInspectionState(action,instanceId,profile){
  if(profile?.contactCycle!==STORAGE_CONTACT_CYCLE)return null;
  const id=capAction[profile.capability],duration=UTILITY_FURNITURE[id]?.duration;

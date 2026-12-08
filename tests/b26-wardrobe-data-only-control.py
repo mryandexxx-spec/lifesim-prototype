@@ -1,19 +1,19 @@
-"""Disposable data-only Q-W1 admission. Runtime consumers stay byte-identical.
+"""Disposable data-only Q-W2 admission. Runtime consumers stay byte-identical.
 The inherited native checks keep their physical thresholds; observers adapt to
 actual hinged geometry, count and local hardware frames, never to actor IDs.
 """
 import hashlib,json,pathlib,shutil,subprocess,sys
 P=pathlib.Path;game=P('game');blob=lambda b:hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
-source=game/'tests/b26-drawer-browser.py';original=source.read_text();assert blob(source.read_bytes())=='c406a7bbe244a37751b6ea5a6958d2beaa10a702'
+source=game/'tests/b26-drawer-browser.py';original=source.read_text();assert blob(source.read_bytes())=='873691c626446fbf39bd5e919de1ea7e5ab846ca'
 assert blob((game/'tests/b26-body-surface-block.js').read_bytes())=='3fbd88ea383fa3f274581144cdae18ea035e1681'
 frozen={str(p.relative_to(game)):blob(p.read_bytes()) for p in (game/'src').rglob('*') if p.suffix in ('.js','.mjs')}
-profile=json.loads((game/'tests/b26-wardrobe-control-profile.json').read_text());sku=profile['sku'];assert sku=='wardrobe.qa.control' and profile['sha256']=='f8a70d6522d9b4cfab7ca022da6660fe261ecbe236762cd0767695aac6717ef5'
+profile=json.loads((game/'tests/b26-wardrobe-control-profile.json').read_text());sku=profile['sku'];assert sku=='wardrobe.qa.control' and profile['sha256']=='06500d1e582b3d6221b3db1a8e6bc2f31b2eed3f34ed8f91b4ce317e47d24d0b'
 thumb=profile['assetFile'].replace('.glb','.png');profile['thumbnailFile']=thumb
-dest=game/'assets/furniture/meshy-room-v1';shutil.copyfile(game/'assets/qa/b26-q-w1'/profile['assetFile'],dest/profile['assetFile']);shutil.copyfile('evidence/q-w1-closed.png',dest/'thumbnails'/thumb)
+dest=game/'assets/furniture/meshy-room-v1';shutil.copyfile(game/'assets/qa/b26-q-w2'/profile['assetFile'],dest/profile['assetFile']);shutil.copyfile('evidence/q-w1-closed.png',dest/'thumbnails'/thumb)
 policy=game/'src/meshy-furniture-policy.js';text=policy.read_text();anchor='const AUTHORED_V1_SPECS=Object.freeze({';assert text.count(anchor)==1
 policy.write_text(text.replace(anchor,anchor+'\n  '+json.dumps(sku)+':Object.freeze('+json.dumps(profile)+'),',1))
 products=game/'src/furniture-products.js';text=products.read_text();anchor='const offered=[';assert text.count(anchor)==1
-entry={'itemId':sku,'prefabId':'wardrobe','price':510,'name':'Q-W1 контрольный шкаф','typeCategoryId':'type.storage.wardrobes','modelKey':sku,'description':'Диагностический двухдверный шкаф'}
+entry={'itemId':sku,'prefabId':'wardrobe','price':510,'name':'Q-W2 контрольный шкаф','typeCategoryId':'type.storage.wardrobes','modelKey':sku,'description':'Диагностический двухдверный шкаф'}
 products.write_text(text.replace(anchor,anchor+'\n  '+json.dumps(entry,ensure_ascii=False)+',',1))
 changed=[n for n,h in frozen.items() if blob((game/n).read_bytes())!=h];assert sorted(changed)==['src/furniture-products.js','src/meshy-furniture-policy.js'],changed
 def once(text,old,new):

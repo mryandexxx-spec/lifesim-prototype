@@ -4,10 +4,10 @@ from PIL import Image,ImageChops
 from playwright.sync_api import sync_playwright
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 profile=json.loads((ROOT/'tests/b26-wardrobe-control-profile.json').read_text())
-asset=ROOT/'assets/qa/b26-q-w1'/profile['assetFile']
+asset=ROOT/'assets/qa/b26-q-w2'/profile['assetFile']
 assert len(asset.read_bytes())==profile['bytes'] and hashlib.sha256(asset.read_bytes()).hexdigest()==profile['sha256']
 CONSUMERS=['src/meshy-furniture-visual.js','src/storage-contact.mjs','src/storage-reach-preview.mjs','src/storage-hand-calibration.mjs','src/storage-hand-calibrations.mjs','src/game.js']
-EXPECTED=['21d6d70557a34182862c3c03e7234641ea196a1c','7489c0f287d6aac97cac06ae32e6a03f45f0138c','fd6f0131686abb654dff7e4fac1467dee1d2f75f','425290b3aab435f6880cf5bdd5dd39ca7081a496','d19692fc5b29b9323aadb3e3feb70d2914a034ad','aad3585a99ebc977b1642c886fc8956e3b2ac6cd']
+EXPECTED=['21d6d70557a34182862c3c03e7234641ea196a1c', '18d334413d7166c32150e03456d873404cc5034b', '37afbf71a333501b3da2d9bdac632a0bc56f0903', '425290b3aab435f6880cf5bdd5dd39ca7081a496', 'd19692fc5b29b9323aadb3e3feb70d2914a034ad', 'aad3585a99ebc977b1642c886fc8956e3b2ac6cd']
 def blob(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
 assert [blob((ROOT/n).read_bytes()) for n in CONSUMERS]==EXPECTED
 HTML='''<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -21,7 +21,7 @@ import {storageInspectionState,storageHandleFrame} from '/src/storage-contact.mj
 (async()=>{
  const require=(v,m)=>{if(!v)throw Error(m)};
  const spec=await (await fetch('/tests/b26-wardrobe-control-profile.json')).json();
- const bytes=await (await fetch('/assets/qa/b26-q-w1/'+spec.assetFile)).arrayBuffer();
+ const bytes=await (await fetch('/assets/qa/b26-q-w2/'+spec.assetFile)).arrayBuffer();
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
  require(digest===spec.sha256&&bytes.byteLength===spec.bytes,'exact input identity');
  const canvas=document.getElementById('canvas'),app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:false,alpha:false,preserveDrawingBuffer:true}});
@@ -29,7 +29,7 @@ import {storageInspectionState,storageHandleFrame} from '/src/storage-contact.mj
  app.setCanvasFillMode(pc.FILLMODE_NONE,450,550);app.setCanvasResolution(pc.RESOLUTION_FIXED,450,550);app.scene.ambientLight=new pc.Color(.52,.52,.52);
  const camera=new pc.Entity('Exact cabinet preview camera');camera.addComponent('camera',{clearColor:new pc.Color(.933,.918,.886),projection:pc.PROJECTION_ORTHOGRAPHIC,orthoHeight:1.55,nearClip:.01,farClip:20});app.root.addChild(camera);camera.setPosition(3,2.5,-4);camera.lookAt(0,1.12,0);
  for(const [name,intensity,rotation] of [['Key',2.2,[45,-25,0]],['Fill',.8,[30,135,0]]]){const light=new pc.Entity(name);light.addComponent('light',{type:'directional',color:new pc.Color(1,1,1),intensity,castShadows:false});app.root.addChild(light);light.setEulerAngles(...rotation);}
- const asset=new pc.Asset('exact Q-W1 cabinet','container',{url:'/assets/qa/b26-q-w1/'+spec.assetFile});app.assets.add(asset);await new Promise((ok,fail)=>{asset.ready(ok);asset.on('error',fail);app.assets.load(asset)});
+ const asset=new pc.Asset('exact Q-W2 cabinet','container',{url:'/assets/qa/b26-q-w2/'+spec.assetFile});app.assets.add(asset);await new Promise((ok,fail)=>{asset.ready(ok);asset.on('error',fail);app.assets.load(asset)});
  const model=asset.resource.instantiateRenderEntity();app.root.addChild(model);
  const meshList=()=>model.findComponents('render').flatMap(c=>c.meshInstances),original=meshList();require(original.length===6,'actual primitive count');
  let triangles=0,vertices=0;for(const mi of original){const p=[];mi.mesh.getPositions(p);require(p.every(Number.isFinite),'finite loaded stream');vertices+=p.length/3;triangles+=mi.mesh.primitive[0].count/3;}
