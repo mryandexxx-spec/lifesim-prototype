@@ -1,6 +1,6 @@
 /** Headless navigation: room geometry in world X/Z coordinates, no PlayCanvas dependency. */
 import {FRIDGE_LAYOUT} from './fridge-interaction.js';
-import {BUILD_LOT,constructionContains,constructionWallAt} from './construction.js';
+import {constructionContains,constructionWallAt,constructionParcelBounds,isCompactConstruction} from './construction.js';
 import {insideLot,legacyLotWallAt,OUTDOORS_SCHEMA} from './lot-surface.js';
 import {poolWaterNear,poolWaterAlongSegment} from './pool-topology.js';
 import {outdoorFeatureObstacles} from './outdoor-catalog.js';
@@ -12,7 +12,7 @@ export const ACTOR_RADIUS = 0.26;
 export const FURNITURE = Object.freeze(furnitureObstacles(newFurnitureWorld()));
 const layoutCache=new WeakMap();
 // Function declaration is hoisted before the historic static-grid initialization.
-function dynamicConstruction(layout){return layout?.construction?.schema===1&&
+function dynamicConstruction(layout){return (layout?.construction?.schema===1||isCompactConstruction(layout))&&
   (!layout.construction.legacy||layout?.outdoors?.schema===OUTDOORS_SCHEMA);}
 function furnitureData(layout){
   return layout?.furniture?.instances?layout.furniture:layout?.instances?layout:null;
@@ -36,8 +36,9 @@ function canWalk(x,z,obstacles){
 
 /** Obstacles include a walking clearance radius to protect the body. */
 export function isWalkable(x,z,layout=null){
-  if(layout?.outdoors?.schema===OUTDOORS_SCHEMA&&layout?.construction?.schema===1)
-    return insideLot(x,z)&&!poolWaterNear(layout.outdoors,x,z,ACTOR_RADIUS)&&
+  if(layout?.construction?.schema===2&&!isCompactConstruction(layout))return false;
+  if(layout?.outdoors?.schema===OUTDOORS_SCHEMA&&(layout?.construction?.schema===1||isCompactConstruction(layout)))
+    return insideLot(x,z,ACTOR_RADIUS,constructionParcelBounds(layout))&&!poolWaterNear(layout.outdoors,x,z,ACTOR_RADIUS)&&
       !legacyLotWallAt(layout.construction,x,z,ACTOR_RADIUS)&&
       !constructionWallAt(layout,x,z,ACTOR_RADIUS)&&
       !obstaclesFor(layout).some(rect=>x>=rect.minX-ACTOR_RADIUS&&x<=rect.maxX+ACTOR_RADIUS&&
@@ -78,7 +79,7 @@ function segmentHitsObstacle(from,to,rect){
 export function isClearLine(from,to,layout=null){
   if (!isWalkable(from.x, from.z,layout) || !isWalkable(to.x, to.z,layout)) return false;
   if(obstaclesFor(layout).some(rect=>segmentHitsObstacle(from,to,rect)))return false;
-  if(layout?.outdoors?.schema===OUTDOORS_SCHEMA&&layout?.construction?.schema===1&&
+  if(layout?.outdoors?.schema===OUTDOORS_SCHEMA&&(layout?.construction?.schema===1||isCompactConstruction(layout))&&
     (poolWaterAlongSegment(layout.outdoors,from,to,ACTOR_RADIUS)||
       outdoorFeatureObstacles(layout).some(rect=>segmentHitsObstacle(from,to,rect))))return false;
   const dist = Math.hypot(to.x-from.x, to.z-from.z);
@@ -130,10 +131,11 @@ const nearestNode = (point,layout,connect=null) => {
 
 /** Repair an old save position if it is inside a newly defined obstacle. */
 export function nearestWalkable(point,layout=null) {
+  if(layout?.construction?.schema===2&&!isCompactConstruction(layout))return null;
   if(dynamicConstruction(layout)){
     if(isWalkable(point.x,point.z,layout))return {x:point.x,z:point.z};
     const dynamic=dynamicGrid(layout),idx=dynamicNearest(point,dynamic);
-    return idx<0?{x:0,z:0}:dynamic.point(idx);
+    return idx<0?(isCompactConstruction(layout)?null:{x:0,z:0}):dynamic.point(idx);
   }
   if (isWalkable(point.x,point.z,layout)) return { x: point.x, z: point.z };
   const index=nearestNode(point,layout);
@@ -163,6 +165,7 @@ function simplify(start,points,clear) {
  * resident discs). Never mutate or cache transient occupancy in the static grid.
  */
 export function findPath(from,to,layout=null,canTraverse=null){
+  if(layout?.construction?.schema===2&&!isCompactConstruction(layout))return null;
   if(dynamicConstruction(layout)){
     const route=dynamicFindPath(from,to,layout,canTraverse);
     // A precise, dry approach can be separated from its nearest grid node
@@ -236,10 +239,11 @@ function dynamicGrid(layout){
   // Undo/reload can replace a component with different geometry at the same revision.
   // Keep only the last grid for this construction, and never cache live occupancy.
   if(prior?.revision===revision&&prior.furniture===furniture&&prior.outdoors===outdoors)return prior.grid;
-  const nx=Math.floor((BUILD_LOT.maxX-BUILD_LOT.minX)/DSTEP)+1;
-  const nz=Math.floor((BUILD_LOT.maxZ-BUILD_LOT.minZ)/DSTEP)+1;
-  const point=index=>({x:BUILD_LOT.minX+(index%nx)*DSTEP,
-    z:BUILD_LOT.minZ+Math.floor(index/nx)*DSTEP});
+  const bounds=constructionParcelBounds(construction);
+  const nx=Math.floor((bounds.maxX-bounds.minX)/DSTEP)+1;
+  const nz=Math.floor((bounds.maxZ-bounds.minZ)/DSTEP)+1;
+  const point=index=>({x:bounds.minX+(index%nx)*DSTEP,
+    z:bounds.minZ+Math.floor(index/nx)*DSTEP});
   const walk=new Uint8Array(nx*nz);
   for(let k=0;k<walk.length;k++){
     const p=point(k);walk[k]=isWalkable(p.x,p.z,layout)?1:0;
@@ -261,6 +265,7 @@ function dynamicFindPath(from,to,layout,canTraverse,connected=false){
   if(!Number.isFinite(from?.x)||!Number.isFinite(from?.z)||
     !isWalkable(to?.x,to?.z,layout))return null;
   const start=nearestWalkable(from,layout);
+  if(!start)return null;
   if(canTraverse&&(!canTraverse(start,start)||!canTraverse(to,to)))return null;
   if(clear(start,to))return [to];
   const grid=dynamicGrid(layout),connect=(canTraverse||connected)?clear:null;

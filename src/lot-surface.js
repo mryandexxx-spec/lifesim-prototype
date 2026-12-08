@@ -1,7 +1,7 @@
 /** LOT-A/B: one canonical parcel surface shared by navigation, touch, renderer.
  * Optional outdoor entries extend root-v1 without replacing indoor construction.
  */
-import {BUILD_LOT,BUILD_STEP,constructionContains} from './construction.js';
+import {BUILD_LOT,BUILD_STEP,constructionContains,constructionParcelBounds} from './construction.js';
 import {GARDEN_LIMIT,isGardenItem,restoreGardens} from './gardening.js';
 import {POOL_MAX_CELLS,POOL_MAX_COMPONENTS,validPoolId,poolIdNumber,
   canonicalPoolCells,poolComponents,poolCellBounds,poolWaterNear,poolRectOverlaps}
@@ -230,14 +230,14 @@ export function outdoorGroundKind(outdoors,x,z){
   return cached.map.get(cell)||'lawn';
 }
 
-export function insideLot(x,z,margin=LOT_ACTOR_CLEARANCE){
-  return Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(margin)&&margin>=0&&
-    x>=BUILD_LOT.minX+margin&&x<=BUILD_LOT.maxX-margin&&
-    z>=BUILD_LOT.minZ+margin&&z<=BUILD_LOT.maxZ-margin;
+export function insideLot(x,z,margin=LOT_ACTOR_CLEARANCE,bounds=BUILD_LOT){
+  return Boolean(bounds&&Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(margin)&&margin>=0&&
+    x>=bounds.minX+margin&&x<=bounds.maxX-margin&&
+    z>=bounds.minZ+margin&&z<=bounds.maxZ-margin);
 }
 /** Classify the *topmost* physical ground; never treat a yard tile as a roofable room. */
 export function lotSurfaceAt(world,x,z){
-  if(!insideLot(x,z))return {kind:'outside',y:null,walkable:false};
+  if(!insideLot(x,z,LOT_ACTOR_CLEARANCE,constructionParcelBounds(world)))return {kind:'outside',y:null,walkable:false};
   if(constructionContains(world,x,z))
     return {kind:'floor',y:HOUSE_SURFACE_Y,walkable:true};
   const poolId=poolWaterNear(world?.outdoors,x,z);

@@ -2,11 +2,16 @@
  * no duplicate save, remote simulation, or alternate construction solver.
  * First neighborhood uses the already supported native residential footprint.
  */
-import {BUILD_LOT,BUILD_STEP} from '../construction.js';
+import {BUILD_LOT,BUILD_STEP,createCompactConstructionProfile,newCompactConstructionWorld,restoreCompactConstructionWorld,
+ constructionContains,constructionParcelBounds} from '../construction.js';
 import {currentResidenceId} from '../resident-registry.js';
-import {findPath} from '../navigation.js';
+import {findPath,isWalkable,isClearLine} from '../navigation.js';
+import {newOutdoorsWorld,insideLot} from '../lot-surface.js';
+import {FURNITURE_CATALOG,restoreFurnitureWorld,instanceRect,furnitureActionApproach} from '../furniture-catalog.js';
+import {proposeFurnitureMove} from '../furniture-layout.js';
+import {spatialCatalogSnapshot,spatialHomeLotId,spatialLotPortals} from './spatial.js';
 import {OUTDOOR_CATALOG} from '../outdoor-catalog.js';
-import {getLot,getDistrict,resolveLegacyLot,localToCity,cityToLocal} from './catalog.js';
+import {getLot,getDistrict,resolveLegacyLot,localToCity,cityToLocal,catalogSnapshot} from './catalog.js';
 const nativeFootprint=lot=>lot?.kind==='residential'&&lot.available&&lot.step===BUILD_STEP&&
  Object.keys(BUILD_LOT).every(k=>lot.bounds[k]===BUILD_LOT[k]);
 /** Read a target only from the caller's already admitted native lot.
@@ -91,4 +96,136 @@ export function captureNativeLotEdit(root,topology){
 export function matchesNativeLotEdit(token,root,topology){
  return Boolean(token&&token.root===root&&token.topology===topology&&
   localNativeLot(root,topology)?.lotId===token.lotId);
+}
+
+
+/** WORLD-04 B2c.1: actual compact residential geometry. This is a read-only
+ * native world/route admission seam, NOT owner permission, CAS admission,
+ * a city save reader or permission to build on somebody else's parcel.
+ * Preview access and the original legacy mapping remain unchanged.
+ */
+const compactGeometries=new WeakMap(),compactWorldGeometry=new WeakMap();
+const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const exact=(x,ks)=>record(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
+const copy=x=>JSON.parse(JSON.stringify(x));
+function equal(a,b){
+ if(a===b)return true;
+ if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i]));
+ return record(a)&&record(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k]));
+}
+function freeze(x){if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))freeze(v);Object.freeze(x);}return x;}
+const fail=reason=>Object.freeze({ok:false,reason});
+const ok=value=>Object.freeze({ok:true,...value});
+/** The existing interior manifest is the only currently authored lattice-
+ * aligned residential shell. Courtyard-only facades are not houses yet.
+ * No hardcoded lot ID or change to the trusted city catalog.
+ */
+export function createCompactResidentialGeometry(topology,lotId){
+ try{
+  const c=topology?.catalog,spatial=topology?.spatial,lot=getLot(c,lotId);
+  const a=catalogSnapshot(c),b=spatialCatalogSnapshot(spatial);
+  if(!topology?.ok||!a.ok||!b.ok||!equal(a.value,b.value)||lotId===spatialHomeLotId(spatial)||
+     lot?.kind!=='residential'||!lot.available||!getDistrict(c,lot.districtId)?.available||lot.step!==BUILD_STEP)
+   return fail('compact-lot-context');
+  const access=spatial.lotAccess.find(row=>row.lotId===lotId);
+  if(access?.access!=='preview'||!access.walkArea||lot.manifestId!=='world03.interior')
+   return fail('compact-residential-manifest-pending');
+  const area=access.walkArea,starter={west:area.minX/BUILD_STEP,east:area.maxX/BUILD_STEP,
+   north:area.minZ/BUILD_STEP,south:area.maxZ/BUILD_STEP};
+  const made=createCompactConstructionProfile(lot.bounds,starter);if(!made.ok)return made;
+  // Derive actual front door cells from catalog portals. The native door
+  // width is three half-meter sections; exact visual alignment is later.
+  const portals=spatialLotPortals(spatial,lotId),used=new Set(),openings=[];
+  if(!portals.length)return fail('compact-residential-portal');
+  for(const portal of portals){
+   const {x,z}=portal.point;
+   if(z<area.minZ+.32||z>area.minZ+1.1)return fail('compact-residential-portal');
+   const i=Math.floor(x/BUILD_STEP),ids=[i-1,i,i+1];
+   if(ids.some(j=>j<starter.west||j>=starter.east||used.has(j)))return fail('compact-residential-portal');
+   ids.forEach(j=>used.add(j));
+   openings.push({id:'opening-'+(openings.length+1),type:'door',edgeIds:ids.map(j=>'starter:north:'+j)});
+  }
+  const geometry=freeze({cityId:c.cityId,revision:c.revision,lotId,bounds:{...lot.bounds},step:lot.step,
+   shell:{...starter},portalIds:portals.map(p=>p.id),access:'preview'});
+  compactGeometries.set(geometry,{catalog:c,spatial,profile:made.profile,portals,openings:freeze(openings)});
+  return ok({geometry});
+ }catch{return fail('compact-lot-unqualified');}
+}
+function floorRect(construction,r){
+ const bounds=constructionParcelBounds(construction);
+ if(!bounds||r.minX<bounds.minX||r.maxX>bounds.maxX||r.minZ<bounds.minZ||r.maxZ>bounds.maxZ)return false;
+ // Every half-meter floor cell overlapped by the full footprint must
+ // actually exist. This is the native floor predicate, not a second solver.
+ for(let i=Math.floor(r.minX/BUILD_STEP);i<Math.ceil(r.maxX/BUILD_STEP);i++)
+  for(let j=Math.floor(r.minZ/BUILD_STEP);j<Math.ceil(r.maxZ/BUILD_STEP);j++)
+   if(!constructionContains(construction,(i+.5)*BUILD_STEP,(j+.5)*BUILD_STEP))return false;
+ return true;
+}
+export function restoreCompactResidentialWorld(raw,geometry){
+ try{
+  const context=compactGeometries.get(geometry);
+  if(!context||!exact(raw,['construction','furniture','outdoors']))return fail('compact-world-context');
+  const made=restoreCompactConstructionWorld(raw.construction,context.profile);
+  if(!made.ok)return made;
+  // First stage intentionally has no outdoor edit state. Pool/ground indices
+  // and mounted/support-surface rules require their own qualification.
+  if(!equal(raw.outdoors,newOutdoorsWorld()))return fail('compact-outdoor-domain-pending');
+  const construction=made.world,furniture=restoreFurnitureWorld(raw.furniture),outdoors=newOutdoorsWorld();
+  if(!equal(raw.furniture,furniture))return fail('compact-furniture-inverse');
+  const world={construction,furniture,outdoors};
+  for(const item of furniture.instances){
+   if(item.location!=='home')continue;
+   const def=FURNITURE_CATALOG[item.prefabId];
+   if(!def||item.mount)return fail('compact-furniture-domain-pending');
+   if(![def.footprint,...def.extras.map(e=>e.footprint)].every(rect=>floorRect(construction,instanceRect(item,rect))))
+    return fail('compact-furniture-floor');
+   // Reuse the native placement/collision transaction at the same pose.
+   // Nothing is adopted; only its validation result is used.
+   const placement=proposeFurnitureMove(furniture,item.instanceId,{x:item.x,z:item.z,yaw:item.yaw},{construction,outdoors});
+   if(!placement.ok)return fail('compact-furniture-'+placement.reason);
+   const approach=def.actionId&&furnitureActionApproach(world,def.actionId,item.instanceId);
+   if(approach&&!isWalkable(approach.x,approach.z,world))return fail('compact-furniture-approach');
+  }
+  if(context.portals.some(p=>!isWalkable(p.point.x,p.point.z,world)))return fail('compact-portal-blocked');
+  // Interior gates must connect using the real native A* and swept clearance.
+  for(const p of context.portals.slice(1)){
+   const from=context.portals[0].point,route=findPath(from,p.point,world);
+   if(!route||!route.every((point,i)=>isClearLine(i?route[i-1]:from,point,world)))return fail('compact-portal-unreachable');
+  }
+  const restored=freeze(world);compactWorldGeometry.set(restored,geometry);
+  return ok({world:restored});
+ }catch{return fail('compact-world-unqualified');}
+}
+export function createCompactResidentialWorld(geometry){
+ const context=compactGeometries.get(geometry);
+ if(!context)return fail('compact-world-context');
+ const made=newCompactConstructionWorld(context.profile);
+ if(!made.ok)return made;
+ const construction=copy(made.world);
+ construction.openings=copy(context.openings);construction.nextId=construction.openings.length+1;
+ return restoreCompactResidentialWorld({construction,furniture:{schema:1,revision:0,instances:[]},outdoors:newOutdoorsWorld()},geometry);
+}
+/** Only the qualified compact world/geometry pair can be queried. No route
+ * snapping from a foreign lot, and no use of preview access as home authority.
+ */
+export function compactNativeLotView(geometry,world){
+ const context=compactGeometries.get(geometry);
+ if(!context||compactWorldGeometry.get(world)!==geometry)return null;
+ const {catalog}=context,lotId=geometry.lotId;
+ const localRoute=(from,to)=>{
+  if(!exact(from,['x','z'])||!exact(to,['x','z'])||
+     !insideLot(from.x,from.z,.26,geometry.bounds)||!insideLot(to.x,to.z,.26,geometry.bounds)||
+     !isWalkable(from.x,from.z,world)||!isWalkable(to.x,to.z,world))return null;
+  const route=findPath(from,to,world);
+  return route&&route.every((p,i)=>isClearLine(i?route[i-1]:from,p,world))?freeze(route):null;
+ };
+ return Object.freeze({lotId,bounds:geometry.bounds,step:geometry.step,localRoute,
+  target(ref){return scopedNativeLotTarget(world,lotId,ref);},
+  cityRoute(from,to){
+   const a=cityToLocal(catalog,lotId,from),b=cityToLocal(catalog,lotId,to);
+   if(!a.ok||!b.ok)return null;
+   const route=localRoute(a.point,b.point);if(!route)return null;
+   const mapped=route.map(p=>localToCity(catalog,lotId,p));
+   return mapped.every(p=>p.ok)?freeze(mapped.map(p=>p.point)):null;
+  }});
 }

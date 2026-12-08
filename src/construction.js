@@ -73,6 +73,60 @@ export const STARTER_SHELL=Object.freeze({
   west:BASE.minI,east:BASE.maxI,north:BASE.minJ,south:BASE.maxJ
 });
 const STARTER_SIDE=Object.freeze({west:-1,east:1,north:-1,south:1});
+// WORLD-04: explicit compact native construction profiles. A serialized
+// lot rectangle is not authority to change the construction lattice.
+// The old schema1 path keeps precisely its original profile and bytes.
+const LEGACY_PROFILE=Object.freeze({bounds:BUILD_LOT,starter:STARTER_SHELL,base:BASE});
+const compactProfiles=new WeakSet(),compactWorlds=new WeakMap();
+const profileOf=world=>compactWorlds.get(world?.construction??world)??LEGACY_PROFILE;
+const withProfile=(world,profile)=>{
+ if(profile!==LEGACY_PROFILE)compactWorlds.set(world,profile);
+ return world;
+};
+const exactKeys=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
+ Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
+function equalTree(a,b){
+ if(a===b)return true;
+ if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equalTree(v,b[i]));
+ return a!==null&&b!==null&&typeof a==='object'&&typeof b==='object'&&
+  Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&equalTree(a[k],b[k]));
+}
+function freezeTree(value){
+ if(value!==null&&typeof value==='object'&&!Object.isFrozen(value)){
+  for(const v of Object.values(value))freezeTree(v);
+  Object.freeze(value);
+ }
+ return value;
+}
+/** Numeric compatibility envelope, NOT a gameplay city/lot capacity cap.
+ * Native outdoor and roof grids still use legacy indices. Admit only compact
+ * rectangles within that lattice until those separate domains are adapted.
+ */
+export function createCompactConstructionProfile(bounds,starter){
+ if(!exactKeys(bounds,['minX','maxX','minZ','maxZ'])||
+    !Object.values(bounds).every(v=>Number.isSafeInteger(v/BUILD_STEP))||
+    bounds.minX<BUILD_LOT.minX||bounds.maxX>BUILD_LOT.maxX||
+    bounds.minZ<BUILD_LOT.minZ||bounds.maxZ>BUILD_LOT.maxZ||
+    bounds.maxX<=bounds.minX||bounds.maxZ<=bounds.minZ||equalTree(bounds,BUILD_LOT)||
+    !exactKeys(starter,['west','east','north','south'])||
+    !Object.values(starter).every(Number.isSafeInteger)||
+    starter.west<bounds.minX/BUILD_STEP||starter.east>bounds.maxX/BUILD_STEP||
+    starter.north<bounds.minZ/BUILD_STEP||starter.south>bounds.maxZ/BUILD_STEP||
+    starter.east-starter.west<4||starter.south-starter.north<4)
+  return {ok:false,reason:'compact-construction-profile'};
+ const profile=freezeTree({bounds:{...bounds},starter:{...starter},
+  base:{minI:starter.west,maxI:starter.east,minJ:starter.north,maxJ:starter.south}});
+ compactProfiles.add(profile);
+ return Object.freeze({ok:true,profile});
+}
+export function isCompactConstruction(world){
+ const state=world?.construction??world;
+ return state?.schema===2&&compactWorlds.has(state);
+}
+export function constructionParcelBounds(world){
+ const state=world?.construction??world;
+ return state?.schema===2&&!isCompactConstruction(state)?null:profileOf(state).bounds;
+}
 // Original-house walls have the same per-cell identity as constructed walls.
 // Stable orthogonal indices survive moving the entire starter side.
 const starterSide=id=>typeof id==='string'
@@ -82,18 +136,20 @@ const starterIndex=id=>{
   const match=/^starter:(west|east|north|south):(-?[0-9]+)$/.exec(id||'');
   return match?Number(match[2]):null;
 };
-function validStarter(raw){
-  if(!raw||!Object.keys(STARTER_SHELL).every(k=>Number.isSafeInteger(raw[k])))
-    return {...STARTER_SHELL};
+function validStarter(raw,profile=LEGACY_PROFILE){
+  const minimum=profile.starter,bounds=profile.bounds;
+  if(!raw||!Object.keys(minimum).every(k=>Number.isSafeInteger(raw[k])))
+    return {...minimum};
   const s={west:raw.west,east:raw.east,north:raw.north,south:raw.south};
-  if(s.west>STARTER_SHELL.west||s.east<STARTER_SHELL.east||
-    s.north>STARTER_SHELL.north||s.south<STARTER_SHELL.south||
-    s.west<BUILD_LOT.minX/BUILD_STEP||s.east>BUILD_LOT.maxX/BUILD_STEP||
-    s.north<BUILD_LOT.minZ/BUILD_STEP||s.south>BUILD_LOT.maxZ/BUILD_STEP)return {...STARTER_SHELL};
+  if(s.west>minimum.west||s.east<minimum.east||
+    s.north>minimum.north||s.south<minimum.south||
+    s.west<bounds.minX/BUILD_STEP||s.east>bounds.maxX/BUILD_STEP||
+    s.north<bounds.minZ/BUILD_STEP||s.south>bounds.maxZ/BUILD_STEP)return {...minimum};
   return s;
 }
 export function starterShellSegments(world){
-  const s=validStarter(world?.starterShell),segments=[];
+  if(world?.schema===2&&!isCompactConstruction(world))return [];
+  const s=validStarter(world?.starterShell,profileOf(world)),segments=[];
   for(let j=s.north;j<s.south;j++)for(const [side,i] of [['west',s.west],['east',s.east]])
     segments.push({id:starterEdgeId(side,j),axis:'v',i,j,starterSide:side,sideId:'starter:'+side});
   for(let i=s.west;i<s.east;i++)for(const [side,j] of [['north',s.north],['south',s.south]])
@@ -133,8 +189,8 @@ export function constructionOpeningEdgeIds(world,types=null){
   return ids;
 }
 export function starterShellOffset(world,side){
-  const s=validStarter(world?.starterShell);
-  return (s[side]-STARTER_SHELL[side])*BUILD_STEP;
+  const profile=profileOf(world),s=validStarter(world?.starterShell,profile);
+  return (s[side]-profile.starter[side])*BUILD_STEP;
 }
 const finite=Number.isFinite;
 const cell=(i,j)=>i+','+j;
@@ -153,50 +209,73 @@ function topology(state){
   return found;
 }
 const fail=reason=>({ok:false,reason});
-function isBase(i,j){return i>=BASE.minI&&i<BASE.maxI&&j>=BASE.minJ&&j<BASE.maxJ;}
-function lotCell(i,j){return i>=BUILD_LOT.minX/BUILD_STEP&&i<BUILD_LOT.maxX/BUILD_STEP&&j>=BUILD_LOT.minZ/BUILD_STEP&&j<BUILD_LOT.maxZ/BUILD_STEP;}
+function isBase(i,j,base=BASE){return i>=base.minI&&i<base.maxI&&j>=base.minJ&&j<base.maxJ;}
+function lotCell(i,j,bounds=BUILD_LOT){return i>=bounds.minX/BUILD_STEP&&i<bounds.maxX/BUILD_STEP&&j>=bounds.minZ/BUILD_STEP&&j<bounds.maxZ/BUILD_STEP;}
 // Walls occupy the *edges* of cells, so the east/south outer boundary is
 // legal even though no floor cell may start at that maximum coordinate.
-function lotEdge(w){
-  const a=BUILD_LOT.minX/BUILD_STEP,b=BUILD_LOT.maxX/BUILD_STEP;
-  const c=BUILD_LOT.minZ/BUILD_STEP,d=BUILD_LOT.maxZ/BUILD_STEP;
+function lotEdge(w,bounds=BUILD_LOT){
+  const a=bounds.minX/BUILD_STEP,b=bounds.maxX/BUILD_STEP;
+  const c=bounds.minZ/BUILD_STEP,d=bounds.maxZ/BUILD_STEP;
   return w.axis==='h'?w.i>=a&&w.i<b&&w.j>=c&&w.j<=d:
     w.i>=a&&w.i<=b&&w.j>=c&&w.j<d;
 }
-export function newConstructionWorld(){
+function newConstructionFor(profile){
+  const {base,bounds,starter}=profile,compact=profile!==LEGACY_PROFILE;
   const floorCells=[];
-  for(let i=BASE.minI;i<BASE.maxI;i++)for(let j=BASE.minJ;j<BASE.maxJ;j++)floorCells.push(cell(i,j));
-  return {schema:1,revision:0,lot:{...BUILD_LOT},step:BUILD_STEP,floorCells,wallEdges:[],openings:[],
-    materials:{floor:{},wall:{}},roofModules:[],legacy:true,nextId:1,
-    starterShell:{...STARTER_SHELL},starterOwned:[],starterRemoved:[],starterSolidSides:[]};
+  for(let i=base.minI;i<base.maxI;i++)for(let j=base.minJ;j<base.maxJ;j++)floorCells.push(cell(i,j));
+  return withProfile({schema:compact?2:1,revision:0,lot:{...bounds},step:BUILD_STEP,floorCells,wallEdges:[],openings:[],
+    materials:{floor:{},wall:{}},roofModules:[],legacy:!compact,nextId:1,
+    starterShell:{...starter},starterOwned:[],starterRemoved:[],starterSolidSides:compact?['east','south']:[]},profile);
+}
+export function newConstructionWorld(){return newConstructionFor(LEGACY_PROFILE);}
+export function newCompactConstructionWorld(profile){
+ if(!compactProfiles.has(profile))return {ok:false,reason:'compact-construction-profile'};
+ return Object.freeze({ok:true,world:freezeTree(newConstructionFor(profile))});
 }
 export function restoreConstructionWorld(raw){
-  const initial=newConstructionWorld();
-  if(raw?.schema!==1||raw.step!==BUILD_STEP||!Array.isArray(raw.floorCells)||
+  // The legacy reader must never silently expand a known compact save into
+  // the old starter house. Compact state requires its trusted profile.
+  if(raw?.schema===2)throw new TypeError('compact-construction-profile-required');
+  return restoreConstructionFor(raw,LEGACY_PROFILE);
+}
+export function restoreCompactConstructionWorld(raw,profile){
+ if(!compactProfiles.has(profile)||raw?.schema!==2||raw.legacy!==false||
+    !equalTree(raw.lot,profile.bounds)||Object.hasOwn(raw,'porches'))
+  return {ok:false,reason:'compact-construction-context'};
+ try{
+  const world=restoreConstructionFor(raw,profile);
+  if(!equalTree(raw,world)||!['east','south'].every(side=>world.starterSolidSides.includes(side)))
+   return {ok:false,reason:'compact-construction-inverse'};
+  return Object.freeze({ok:true,world:freezeTree(world)});
+ }catch{return {ok:false,reason:'compact-construction-inverse'};}
+}
+function restoreConstructionFor(raw,profile){
+  const initial=newConstructionFor(profile),{base,bounds,starter}=profile;
+  if(raw?.schema!==initial.schema||raw.step!==BUILD_STEP||!Array.isArray(raw.floorCells)||
     !Array.isArray(raw.wallEdges)||!Array.isArray(raw.openings)||
     raw.floorCells.length>5000||raw.wallEdges.length>6000||raw.openings.length>600)return initial;
   const floors=new Set(initial.floorCells);
   for(const key of raw.floorCells){
     if(typeof key!=='string'||!/^[-]?\d+,[-]?\d+$/.test(key))return initial;
     const [i,j]=key.split(',').map(Number);
-    if(!Number.isSafeInteger(i)||!Number.isSafeInteger(j)||!lotCell(i,j))return initial;
+    if(!Number.isSafeInteger(i)||!Number.isSafeInteger(j)||!lotCell(i,j,bounds))return initial;
     floors.add(cell(i,j));
   }
-  const shell=validStarter(raw.starterShell),owned=new Set();
+  const shell=validStarter(raw.starterShell,profile),owned=new Set();
   if(Array.isArray(raw.starterOwned)&&raw.starterOwned.length<=5000){
     for(const key of raw.starterOwned){
       if(typeof key!=='string'||!/^[-]?\d+,[-]?\d+$/.test(key))continue;
       const [i,j]=key.split(',').map(Number);
-      if(!isBase(i,j)&&i>=shell.west&&i<shell.east&&j>=shell.north&&j<shell.south&&
+      if(!isBase(i,j,base)&&i>=shell.west&&i<shell.east&&j>=shell.north&&j<shell.south&&
         floors.has(key))owned.add(key);
     }
   }
   // Defensive recovery: partial saves may contain shell bounds without strips.
   for(let i=shell.west;i<shell.east;i++)for(let j=shell.north;j<shell.south;j++){
     const key=cell(i,j);
-    if(!floors.has(key)){floors.add(key);if(!isBase(i,j))owned.add(key);}
+    if(!floors.has(key)){floors.add(key);if(!isBase(i,j,base))owned.add(key);}
   }
-  const virtual=new Set(starterShellSegments({starterShell:shell}).map(w=>w.id));
+  const virtual=new Set(starterShellSegments(withProfile({starterShell:shell},profile)).map(w=>w.id));
   const starterRemoved=Array.isArray(raw.starterRemoved)&&raw.starterRemoved.length<500
     ?[...new Set(raw.starterRemoved.filter(id=>typeof id==='string'&&virtual.has(id)))]:[];
   const starterSolidSides=Array.isArray(raw.starterSolidSides)
@@ -204,7 +283,7 @@ export function restoreConstructionWorld(raw){
   const walls=[],keys=new Set();
   for(const value of raw.wallEdges){
     if(!value||!['h','v'].includes(value.axis)||!Number.isSafeInteger(value.i)||!Number.isSafeInteger(value.j)||
-      !lotEdge(value)||!/^([hv]):[-]?\d+,[-]?\d+$/.test(value.id||'')||
+      !lotEdge(value,bounds)||!/^([hv]):[-]?\d+,[-]?\d+$/.test(value.id||'')||
       value.id!==edge(value.axis,value.i,value.j)||keys.has(value.id))return initial;
     keys.add(value.id);
     walls.push({id:value.id,axis:value.axis,i:value.i,j:value.j,heightClass:'normal'});
@@ -269,7 +348,7 @@ export function restoreConstructionWorld(raw){
   }
   // Porches are anchored to immutable door IDs; never trust user-supplied mesh
   // coordinates, and never add their exterior deck to the automatic roof floor.
-  const originalWalls=[...walls,...starterShellSegments({starterShell:shell})
+  const originalWalls=[...walls,...starterShellSegments(withProfile({starterShell:shell},profile))
     .filter(w=>!starterRemoved.includes(w.id))];
   const originalWorld={floorCells:[...floors],openings,wallEdges:walls,
     starterShell:shell,starterRemoved,starterSolidSides};
@@ -299,21 +378,22 @@ export function restoreConstructionWorld(raw){
   const rebuiltAuto=autoSettings?roofAutomaticModules(floors,autoSettings):null;
   const cleanRoofs=rebuiltAuto||roofModules;
   const roofAuto=Boolean(rebuiltAuto);
-  return {...initial,materials,roofModules:cleanRoofs,...(roofAuto?{roofAuto:true}:{}),
+  return withProfile({...initial,materials,roofModules:cleanRoofs,...(roofAuto?{roofAuto:true}:{}),
     ...(wallHeightClass!=='normal'?{wallHeightClass}:{}),
     ...(porches.length?{porches}:{}),
     revision:Number.isSafeInteger(raw.revision)?Math.min(raw.revision,1e8):0,
-    legacy:raw.legacy===true&&walls.length===0&&openings.length===0&&starterRemoved.length===0&&
+    legacy:profile===LEGACY_PROFILE&&raw.legacy===true&&walls.length===0&&openings.length===0&&starterRemoved.length===0&&
       starterSolidSides.length===0&&floors.size===initial.floorCells.length&&
-      Object.keys(STARTER_SHELL).every(k=>shell[k]===STARTER_SHELL[k]),
+      Object.keys(starter).every(k=>shell[k]===starter[k]),
     starterShell:shell,starterOwned:[...owned],starterRemoved,starterSolidSides,
     nextId:Number.isSafeInteger(raw.nextId)&&raw.nextId>=1&&raw.nextId<1e8?raw.nextId:1,
-    floorCells:[...floors],wallEdges:walls,openings};
+    floorCells:[...floors],wallEdges:walls,openings},profile);
 }
 export function constructionContains(world,x,z){
   if(!finite(x)||!finite(z))return false;
   const state=world?.construction||world;
-  if(!state||state.schema!==1)return x>=-4.62&&x<=13.86&&z>=-3.96&&z<=3.98;
+  if(state?.schema===2&&!isCompactConstruction(state))return false;
+  if(!state||state.schema!==1&&!isCompactConstruction(state))return x>=-4.62&&x<=13.86&&z>=-3.96&&z<=3.98;
   if(state.legacy)return x>=-4.62&&x<=13.86&&z>=-3.96&&z<=3.98;
   const topo=topology(state),key=cell(floorIndex(x),floorIndex(z));
   return topo.floors.has(key)||topo.porches.has(key);
@@ -321,11 +401,12 @@ export function constructionContains(world,x,z){
 /** A full wall can never be traversed, windows never act as doors. */
 export function constructionWallAt(world,x,z,radius=.26){
   const state=world?.construction||world;
+  if(state?.schema===2&&!isCompactConstruction(state))return true;
   if(!state||state.legacy)return false;
   const topo=topology(state),opened=topo.doors;
   // East/south were cosmetic cutaway in historic saves. An explicit user
   // opening turns that side into a real wall with a proper navigation portal.
-  const shell=validStarter(state.starterShell);
+  const shell=validStarter(state.starterShell,profileOf(state));
   const clear=(side,index)=>topo.removed.has(starterEdgeId(side,index))||
     opened.has(starterEdgeId(side,index))||
     ((side==='east'||side==='south')&&!topo.solid.has(side));
@@ -503,6 +584,7 @@ export function constructionRoomSelection(raw,at,{allowStarter=false}={}){
 }
 /** Pure preview; no state, queue, furniture, money or localStorage mutation. */
 export function proposeConstructionEdit(raw,command,{furniture=[],furnitureBoxes=[],residents=[],wallDecor=[],movableFurnitureIds=[]}={}){
+  if(raw?.schema===2)return fail('compact-construction-edit-pending');
   const world=restoreConstructionWorld(raw);
   if(!command||typeof command.type!=='string')return fail('invalid-command');
   let floors=new Set(world.floorCells),walls=new Map(world.wallEdges.map(w=>[w.id,w]));
