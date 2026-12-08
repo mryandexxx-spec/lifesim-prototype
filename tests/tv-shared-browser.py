@@ -16,7 +16,7 @@ async def main():
    await page.wait_for_function("()=>__A5World.stats().length===2&&__A5World.stats().every(r=>r.status==='ready'&&r.visible&&!r.fallback)",timeout=90000)
    await page.wait_for_function("id=>__LifeSimFurnitureVisualQA()[id]?.phase==='ready'",arg=f['tvId'],timeout=30000)
    await page.evaluate("async f=>{window.sharedFixture=f;window.tvObserve=(await import('/qa/tv-shared-observer.js')).observe}",f)
-   assert await page.evaluate("f=>__LifeSimFocusObjectQA(f.tvId,270)",f)
+   assert await page.evaluate("f=>__LifeSimFocusObjectQA(f.tvId,245)",f)
    await page.wait_for_timeout(250)
   async def observe(label):
    r=await page.evaluate("""async f=>{const r=__A5World.snapshot(),s=r.socialAction||r.additionalSocial,p=s?.shared?.tvPlan||s?.pairPlan,rows=[];for(const id of f.ids)rows.push({id,...await tvObserve({...f,id}),other:__LifeSimFurnitureVisualQA()[f.otherTvId]??null});const {getPair}=await import('/src/social-graph.js');return {session:s,plan:p,rows,minutes:r.minutes,paused:r.paused,seq:r.socialGraph.nextSeq,events:getPair(r.socialGraph,...f.ids)?.events||[],saved:localStorage.getItem('lifesim.room01.v1')}}""",f)
@@ -55,7 +55,7 @@ async def main():
    await page.locator('#pause-btn').tap();await page.wait_for_function('()=>__A5World.snapshot().paused');await page.wait_for_timeout(150)
    active=await observe('active');validate(active);await page.screenshot(path=str(out/(f['key']+'-active.png')))
    assert await page.evaluate('f=>__LifeSimFocusObjectQA(f.seatId,270)',f);await page.wait_for_timeout(300);await page.screenshot(path=str(out/(f['key']+'-viewing.png')))
-   assert await page.evaluate('f=>__LifeSimFocusObjectQA(f.tvId,270)',f);await page.wait_for_timeout(150)
+   assert await page.evaluate('f=>__LifeSimFocusObjectQA(f.tvId,245)',f);await page.wait_for_timeout(150)
    saved=await page.evaluate('key=>localStorage.getItem(key)',seed['key']);assert json.loads(saved)==await page.evaluate('()=>__A5World.snapshot()')
    await page.wait_for_timeout(400);still=await observe('paused');assert still['session']==active['session'] and still['minutes']==active['minutes'] and still['seq']==active['seq']
    for p,q in zip(active['rows'],still['rows']):
