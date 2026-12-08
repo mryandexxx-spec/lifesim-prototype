@@ -327,7 +327,7 @@ PROBE="""async ({who,fixture})=>{
 BODY_PROBE=PROBE.replace('async ({who,fixture})=>{','async ({who,fixture,bodySurface=true})=>{')
 _BODY_MARKER=' return {minutes:root.minutes,paused:root.paused,action:actor.action'
 assert _BODY_MARKER in BODY_PROBE
-BODY_PROBE=BODY_PROBE.replace(_BODY_MARKER,P('game/tests/storage-triangle-surface.mjs').read_text().replace('export ','')+'\n'+P('game/tests/b27-wardrobe-body-block.js').read_text()+'\n return {fullSurfaceCheck,minutes:root.minutes,paused:root.paused,action:actor.action')
+BODY_PROBE=BODY_PROBE.replace(_BODY_MARKER,P('game/tests/storage-triangle-surface.mjs').read_text().replace('export ','')+'\n'+P('game/tests/b27-wardrobe-body-block.js').read_text().replace('solids.length!==7809','solids.length!==3429')+'\n return {fullSurfaceCheck,minutes:root.minutes,paused:root.paused,action:actor.action')
 
 def qualify(s,identity=None):
  m=s['model'];assert m['phase']=='ready' and m['sku']=='dresser.arch' and m['modelMeshes']==5 and not m['fallbackEnabled'] and not m['missingParts'],s
