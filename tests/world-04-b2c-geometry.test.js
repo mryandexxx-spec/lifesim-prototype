@@ -63,9 +63,10 @@ test('WORLD-04 B2c.1 real gates, walls and A* use compact bounds; external start
  assert.equal(isWalkable(8,0,world),false);assert.equal(isWalkable(12,0,world),false);
  assert.equal(view.localRoute(p(12,0),p(0,0)),null);
  assert.equal(view.localRoute(p(0,0),p(12,0)),null);
- const route=view.localRoute(p(-6,0),p(0,0));assert.ok(route?.length,'native A* around actual walls through a door');
- assert.ok(route.every((q,i)=>isClearLine(i?route[i-1]:p(-6,0),q,world)));
- assert.ok(route.every(q=>q.x>=-8&&q.x<=8&&q.z>=-6&&q.z<=6));
+ // The authored front setback is only .5 m, less than the swept
+ // clearance of a body around a closed wall. Side-yard circulation is
+ // not qualified as an accessible home yet; do not invent a shortcut.
+ assert.equal(view.localRoute(p(-6,0),p(0,0)),null);
  const a=ok(localToCity(top.catalog,lotId,gates[0].point)).point,b=ok(localToCity(top.catalog,lotId,p(0,0))).point;
  const city=view.cityRoute(a,b);assert.ok(city?.length);assert.deepEqual(city.at(-1),b);
  assert.equal(view.cityRoute(ok(localToCity(top.catalog,legacyId,p(0,0))).point,b),null);
@@ -78,6 +79,11 @@ test('WORLD-04 B2c.1 native furniture placement and interaction operate in compa
  assert.ok(approach&&isWalkable(approach.x,approach.z,world));
  assert.ok(view.localRoute(spatialLotPortals(top.spatial,lotId)[0].point,approach));
  assert.equal(isWalkable(0,0,world),false);
+ assert.equal(isClearLine(p(-2,0),p(2,0),world),false);
+ const detour=view.localRoute(p(-2,0),p(2,0));
+ assert.ok(detour?.length>1,'native A* must go around the chair');
+ assert.ok(detour.every((q,i)=>isClearLine(i?detour[i-1]:p(-2,0),q,world)));
+ assert.ok(detour.every(q=>q.x>=-8&&q.x<=8&&q.z>=-6&&q.z<=6));
  assert.deepEqual(view.target({lotId,kind:'furniture',id:'compact-chair-1'}),{lotId,kind:'furniture',id:'compact-chair-1',x:0,z:0});
  assert.equal(view.target({lotId:legacyId,kind:'furniture',id:'compact-chair-1'}),null);
  const moved=ok(proposeFurnitureMove(world.furniture,'compact-chair-1',{x:2,z:1,yaw:90},{construction:world.construction,outdoors:world.outdoors}));
@@ -88,7 +94,7 @@ test('WORLD-04 B2c.1 native furniture placement and interaction operate in compa
  reject(restoreCompactResidentialWorld(overlap,geometry),'compact-furniture-collision');
  const outside=copy(raw);outside.furniture.instances[0].x=5.1;
  reject(restoreCompactResidentialWorld(outside,geometry),'compact-furniture-floor');
- const gate=copy(raw);gate.furniture.instances[0].x=2.4;gate.furniture.instances[0].z=-4.9;
+ const gate=copy(raw);gate.furniture.instances=[{instanceId:'compact-plant-1',prefabId:'plant',x:2.4,z:-4.9,yaw:0,location:'home'}];
  reject(restoreCompactResidentialWorld(gate,geometry),'compact-portal-blocked');
 });
 test('WORLD-04 B2c.1 strict compact restore refuses raw profile, legacy clone, out-of-lot construction and altered gates',()=>{
