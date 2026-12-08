@@ -12,6 +12,27 @@ export const NEIGHBORHOOD_ART=freeze([
  {id:'sage-cottage',name:'Зелёный дом',detail:'Пустой демонстрационный интерьер',style:'interior',x:0,z:32,wall:'#bfd3bb',roof:'#506d65',trim:'#f3ebd8',walkArea:rect(-5,5,-5.5,4.5)},
  {id:'sun-court',name:'Солнечный двор',detail:'Открытый двор · дом закрыт',style:'courtyard',x:23,z:32,wall:'#ead6a1',roof:'#af7858',trim:'#fff1d2',walkArea:rect(-6.5,6.5,-5.5,-2)}
 ]);
+// WORLD-04: prospective residential content, deliberately separate from
+// WORLD03 public preview, which remains the trusted City2 migration geometry.
+// These are original technical qualification layouts, not occupied homes,
+// new gifts, selected residents, or a revision of the published catalog.
+const RESIDENCE_PLANS=freeze([
+ {lotId:'birch-court',id:'world04.birch-residence.v1',manifestId:'world03.courtyard',
+  shell:{west:-12,east:12,north:-3,south:9},
+  furniture:[
+   ['bed',-3,2.5,0],['shower',-4.3,-.25,0],['toilet',-.9,-.6,180],
+   ['fridge',4.5,-.35,0],['sofa',2.7,3.1,0]]},
+ {lotId:'sage-cottage',id:'world04.sage-residence.v1',manifestId:'world03.interior',
+  shell:{west:-10,east:10,north:-7,south:9},
+  furniture:[
+   ['bed',-2.5,2.5,0],['shower',-3.5,-1.8,0],['toilet',-.65,-2.75,180],
+   ['fridge',3.5,-1.8,0],['sofa',2.5,2.7,0]]},
+ {lotId:'sun-court',id:'world04.sun-residence.v1',manifestId:'world03.courtyard',
+  shell:{west:-11,east:11,north:-4,south:8},
+  furniture:[
+   ['bed',-2.8,2.3,0],['shower',-3.9,-.6,0],['toilet',0,-1.2,180],
+   ['fridge',4,-.7,0],['sofa',2.7,2.7,0]]}
+]);
 let cached=null;
 export function createNeighborhoodTopology(){
  if(cached)return cached;
@@ -48,6 +69,16 @@ export function createNeighborhoodTopology(){
  cached=Object.freeze({ok:true,catalog:made.catalog,mapping:old.mapping,legacyCatalog:old.catalog,spatial:geometry.spatial,
   art:NEIGHBORHOOD_ART});
  return cached;
+}
+/** Only the installed trusted topology can select these authored plans.
+ * Saved bytes, caller-supplied art and manifest-looking copies have no
+ * authority. Version changes are a separate future migration contract.
+ */
+export function neighborhoodResidencePlan(topology,lotId){
+ const trusted=createNeighborhoodTopology();
+ if(!trusted.ok||topology?.catalog!==trusted.catalog||topology?.spatial!==trusted.spatial)return null;
+ const plan=RESIDENCE_PLANS.find(row=>row.lotId===lotId);
+ return plan??null;
 }
 /** Detached catalog-derived map/scene projection. No hardcoded home or
  * neighbor IDs in the generic projection; authored labels are optional. */

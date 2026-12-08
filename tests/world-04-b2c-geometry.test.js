@@ -8,10 +8,10 @@ import {newOutdoorsWorld,lotSurfaceAt} from '../src/lot-surface.js';
 import {isWalkable,findPath,isClearLine} from '../src/navigation.js';
 import {newFurnitureWorld,restoreFurnitureWorld,furnitureActionApproach} from '../src/furniture-catalog.js';
 import {proposeFurnitureMove} from '../src/furniture-layout.js';
-import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
+import {createNeighborhoodTopology,neighborhoodResidencePlan,neighborhoodProjection} from '../src/city/neighborhood-content.js';
 import {getLot,catalogSnapshot,createCityCatalog,resolveLegacyLot,localToCity} from '../src/city/catalog.js';
 import {spatialLotPortals,createSpatialGeometry,canEnterSpatialLot} from '../src/city/spatial.js';
-import {createCompactResidentialGeometry,createCompactResidentialWorld,restoreCompactResidentialWorld,compactNativeLotView,nativeLotView} from '../src/city/native-lot.js';
+import {createCompactResidentialGeometry,createProspectiveResidentialGeometry,createCompactResidentialWorld,restoreCompactResidentialWorld,compactNativeLotView,nativeLotView} from '../src/city/native-lot.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const reject=(x,reason)=>{assert.equal(x?.ok,false);if(reason)assert.equal(x.reason,reason);};
@@ -139,4 +139,72 @@ test('WORLD-04 B2c.1 existing legacy construction and native navigation retain o
  const g=profile(),compact=worldFor(g);
  assert.equal(constructionParcelBounds(compact).maxX,8);
  assert.equal(JSON.stringify(construction),bytes);assert.ok(isWalkable(12,0,world));
+});
+
+
+// B2c.2: planned native residence content is separate from unchanged WORLD03
+// preview topology. No family, durable record, money or home-access grant.
+const realLots=['birch-court','sage-cottage','sun-court'];
+function planned(id){return ok(createProspectiveResidentialGeometry(top,id)).geometry;}
+test('WORLD-04 B2c.2 three distinct actual parcel plans retain exact preview and legacy mapping',()=>{
+ const before=JSON.stringify(neighborhoodProjection(top)),catalog=JSON.stringify(ok(catalogSnapshot(top.catalog)).value),spatial=JSON.stringify(top.spatial);
+ const plans=[];
+ for(const id of realLots){
+  const g=planned(id),w=worldFor(g),view=compactNativeLotView(g,w);
+  assert.equal(g.lotId,id);assert.equal(g.purpose,'prospective-residence');assert.equal(g.access,'preview');
+  assert.equal(g.residencePlanId,neighborhoodResidencePlan(top,id).id);
+  assert.deepEqual(g.bounds,getLot(top.catalog,id).bounds);
+  assert.deepEqual(w.construction.lot,g.bounds);assert.equal(w.construction.schema,2);assert.equal(w.construction.legacy,false);
+  assert.equal(w.furniture.instances.length,5);assert.equal(view.sites.length,11);
+  assert.ok(w.furniture.instances.every(i=>i.instanceId.startsWith('compact-')));
+  assert.ok(w.furniture.instances.every(i=>i.location==='home'));
+  assert.ok(Object.isFrozen(w)&&Object.isFrozen(view.sites));
+  assert.deepEqual(ok(restoreCompactResidentialWorld(copy(w),g)).world,w);
+  plans.push(JSON.stringify(g.shell));
+ }
+ assert.equal(new Set(plans).size,3);
+ assert.equal(JSON.stringify(neighborhoodProjection(top)),before);
+ assert.equal(JSON.stringify(ok(catalogSnapshot(top.catalog)).value),catalog);assert.equal(JSON.stringify(top.spatial),spatial);
+ assert.equal(ok(resolveLegacyLot(top.catalog,1)).lot.id,legacyId);
+ assert.equal(worldFor(profile()).construction.floorCells.length,400);
+ reject(createCompactResidentialGeometry(top,'birch-court'),'compact-residential-manifest-pending');
+ reject(createCompactResidentialGeometry(top,'sun-court'),'compact-residential-manifest-pending');
+});
+test('WORLD-04 B2c.2 actual native gate routes reach all yard sides and essential furniture contacts in each residence',()=>{
+ for(const id of realLots){
+  const g=planned(id),w=worldFor(g),view=compactNativeLotView(g,w);
+  assert.ok(view.sites.some(s=>s.id==='bed:left'));assert.ok(view.sites.some(s=>s.id==='bed:right'));
+  for(const gate of spatialLotPortals(top.spatial,id)){
+   for(const site of view.sites){
+    const route=view.localRoute(gate.point,site.point);assert.ok(route?.length,id+' '+gate.id+' '+site.id);
+    assert.deepEqual(route.at(-1),site.point);
+    assert.ok(route.every((q,i)=>isClearLine(i?route[i-1]:gate.point,q,w)));
+    assert.ok(route.every(q=>q.x>=g.bounds.minX&&q.x<=g.bounds.maxX&&q.z>=g.bounds.minZ&&q.z<=g.bounds.maxZ));
+   }
+  }
+  for(const site of view.sites.filter(x=>x.id.endsWith('-yard')))assert.equal(lotSurfaceAt(w,site.point.x,site.point.z).kind,'yard');
+  assert.ok(view.localRoute(view.sites.find(s=>s.id==='rear-yard').point,view.sites.find(s=>s.id==='interior').point));
+ }
+});
+test('WORLD-04 B2c.2 residence plan, shell, essential furnishing and foreign-lot identity fail closed',()=>{
+ const a=planned('sage-cottage'),b=planned('birch-court'),w=worldFor(a);
+ assert.equal(neighborhoodResidencePlan({...top,spatial:copy(top.spatial)},lotId),null);
+ assert.equal(neighborhoodResidencePlan(top,legacyId),null);
+ reject(createProspectiveResidentialGeometry({...top,catalog:ok(createCityCatalog(copy(ok(catalogSnapshot(top.catalog)).value))).catalog},lotId),'compact-residence-plan-required');
+ reject(createProspectiveResidentialGeometry(top,legacyId),'compact-residence-plan-required');
+ assert.equal(compactNativeLotView(b,w),null);
+ reject(restoreCompactResidentialWorld(copy(w),b));
+ for(const edit of [
+  x=>{x.construction.starterRemoved=['starter:west:0'];},
+  x=>{x.furniture.instances=x.furniture.instances.filter(i=>i.prefabId!=='toilet');},
+  x=>{x.furniture.instances.find(i=>i.prefabId==='bed').x=12;},
+  x=>{x.furniture.instances.find(i=>i.prefabId==='fridge').location='storage';},
+  x=>{x.outdoors.ground=[{cell:0,kind:'stone'}];}
+ ]){
+  const bad=copy(w);edit(bad);reject(restoreCompactResidentialWorld(bad,a));
+ }
+ const view=compactNativeLotView(a,w);
+ assert.equal(view.target({lotId:'birch-court',kind:'furniture',id:'compact-bed-1'}),null);
+ assert.equal(view.localRoute(p(12,0),p(0,0)),null);
+ assert.equal(view.target({lotId,kind:'furniture',id:'compact-bed-1'}).id,'compact-bed-1');
 });
