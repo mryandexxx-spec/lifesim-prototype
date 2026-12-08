@@ -9,6 +9,7 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope} from './city3-envelope.js';
 
 const NATIVE_LIMIT=8_000_000,BOUND_LIMIT=16_001_024,CITY_LIMIT=32_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
@@ -239,6 +240,79 @@ export function commitCityMigration(proposal,{expectedRuntimeRoot}={}){
  if(result.ok){retireCityRuntimeRoot(x.runtimeRoot);retireSaveLeaseSessions(x.lease);return {ok:true,writeState:'confirmed',reloadRequired:true};}
  if(result.recoveryRequired){retireCityRuntimeRoot(x.runtimeRoot);retireSaveLeaseSessions(x.lease);}
  return result;
+}
+
+/** WORLD-04 B2a: inactive, initial city2 -> city3 durable migration.
+ * The existing game/session/recovery UI must not call this before the full
+ * city3 adoption/recovery gate. No alternate key or generic write capability.
+ * Branded capture/proposal binds the exact persisted predecessor, original
+ * source fence, live native root stamp, trusted geometry and lease generation.
+ */
+const city3Captures=new WeakMap(),city3Migrations=new WeakMap();
+function city3RootMatches(x,root){
+ try{return root===x.runtimeRoot&&!retiredRuntimeRoots.has(root)&&
+   isIndependentIntegratedHousehold(root)&&spatialContext(root)===x.topology.spatial&&
+   JSON.stringify(snapshotIndependentHousehold(root))===x.runtimeStamp;}
+ catch{return false;}
+}
+function city3Preflight(x,root){
+ if(!city3RootMatches(x,root))return fail('stale-city3-runtime',{writeState:'not-attempted'});
+ if(!leaseMatches(x.lease,x.key,x.leaseGeneration))return fail('lease-retired',{writeState:'not-attempted',recoveryRequired:true});
+ const pair=readStoragePair(x.storage,x.sourceKey,x.key);
+ if(!pairMatches(pair,x.source,x.previous))return fail(pair.ok?'stale-predecessor':pair.reason,{writeState:'not-attempted',recoveryRequired:true});
+ return {ok:true};
+}
+export function captureCity3InitialMigration(storage,{sourceKey,key,lease,catalog,mapping,spatial,expectedRuntimeRoot}={}){
+ const no=(reason,extra={})=>fail(reason,{writeState:'not-attempted',...extra});
+ try{
+  if(!validKeys(sourceKey,key)||!leaseMatches(lease,key)||!spatial||
+     !isIndependentIntegratedHousehold(expectedRuntimeRoot)||retiredRuntimeRoots.has(expectedRuntimeRoot)||
+     spatialContext(expectedRuntimeRoot)!==spatial)return no('city3-migration-context');
+  const leaseGeneration=saveLeaseGeneration(lease),pair=readStoragePair(storage,sourceKey,key);
+  if(!pair.ok)return no(pair.reason,{recoveryRequired:true});
+  if(pair.outer===null)return no('city3-selected-city2-required');
+  const topology=Object.freeze({catalog,mapping:Object.freeze(copy(mapping)),spatial});
+  const selected=parseCityEnvelope(pair.outer,catalog,topology.mapping,undefined,spatial);
+  if(!selected.ok||selected.envelope.schema!==2)return no('city3-selected-city2-required',{recoveryRequired:true});
+  const fence=readCitySourceFence(selected.envelope);
+  if(!fence.ok||fence.source!==pair.source)return no('city3-source-fork',{recoveryRequired:true});
+  const layout=snapshotIndependentHousehold(expectedRuntimeRoot);
+  if(!equal(layout,selected.layout))return no('stale-selected-city3-root');
+  const x={storage,sourceKey,key,lease,leaseGeneration,topology,source:pair.source,previous:pair.outer,
+   runtimeRoot:expectedRuntimeRoot,runtimeStamp:JSON.stringify(layout),layout:copy(layout)};
+  const fresh=city3Preflight(x,expectedRuntimeRoot);if(!fresh.ok)return fresh;
+  const capture=token();city3Captures.set(capture,x);
+  return {ok:true,capture};
+ }catch{return no('city3-migration-unqualified');}
+}
+export function prepareCity3InitialMigration(capture){
+ const x=city3Captures.get(capture);if(!x)return fail('invalid-city3-capture',{writeState:'not-attempted'});
+ city3Captures.delete(capture);
+ const current=city3Preflight(x,x.runtimeRoot);if(!current.ok)return current;
+ const made=prepareCity3InitialEnvelope(x.previous,x.topology);
+ if(!made.ok)return {...made,writeState:'not-attempted'};
+ if(made.source!==x.source||!equal(made.layout,x.layout))return fail('city3-migration-inverse',{writeState:'not-attempted'});
+ const fresh=city3Preflight(x,x.runtimeRoot);if(!fresh.ok)return fresh;
+ const proposal=Object.freeze({bytes:made.bytes});
+ city3Migrations.set(proposal,{...x,bytes:made.bytes});
+ return {ok:true,proposal};
+}
+export function commitCity3InitialMigration(proposal,{expectedRuntimeRoot}={}){
+ const x=city3Migrations.get(proposal);if(!x)return fail('invalid-city3-proposal',{writeState:'not-attempted'});
+ city3Migrations.delete(proposal);
+ const current=city3Preflight(x,expectedRuntimeRoot);if(!current.ok)return current;
+ const validate=bytes=>{
+  if(!city3RootMatches(x,expectedRuntimeRoot))return fail('stale-city3-runtime');
+  const parsed=parseCity3InitialEnvelope(bytes,x.topology);
+  return parsed.ok&&bytes===x.bytes&&parsed.envelope.recovery.bytes===x.previous&&
+    parsed.source===x.source&&equal(parsed.layout,x.layout)?parsed:fail('city3-migration-inverse');
+ };
+ const result=writeStorageEnvelope(x.storage,x.sourceKey,x.key,{source:x.source,previous:x.previous,bytes:x.bytes,
+  lease:x.lease,leaseGeneration:x.leaseGeneration,validate});
+ if(result.ok||result.recoveryRequired){retireCityRuntimeRoot(x.runtimeRoot);retireSaveLeaseSessions(x.lease);}
+ // Intentionally no new executable root or live adoption. The tested writer
+ // is not wired to game startup, portable restore, or ordinary save commands.
+ return result.ok?{ok:true,writeState:'confirmed',reloadRequired:true,activationPending:true}:result;
 }
 
 export function nativeBackupSummary(root){
