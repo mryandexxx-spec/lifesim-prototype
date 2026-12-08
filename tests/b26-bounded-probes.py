@@ -53,7 +53,9 @@ async def unsupported_probe(*,fresh,rows,case,focus,probe,qualify,folder):
   assert all(c['status']=='unsupported-source' for c in rejected['reach']['calibrations'].values()),receipt
   assert stable['reach']['status']=='waiting' and receipt['canonicalUnchanged'],receipt
   await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
+  if (await read())['paused']:await page.locator('#pause-btn').tap()
   await page.wait_for_function("id=>__LifeSimStorageReachQA?.(id)?.status==='palm-contact-preview'",arg=who,timeout=30000)
+  await page.locator('#pause-btn').tap()
   recovered=await read();qualify(recovered);receipt['recovered']=recovered
   assert recovered['skinCheck']['ready'],recovered
   (folder/'unsupported-source.json').write_text(json.dumps(receipt,indent=2))
