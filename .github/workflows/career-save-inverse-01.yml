@@ -1,0 +1,28 @@
+name: Career save inverse addressed diagnostic
+on:
+  push:
+    branches: [diagnostic/career-save-inverse-01]
+    paths:
+      - 'diagnostics/career-save-inverse-01.mjs'
+      - '.github/workflows/career-save-inverse-01.yml'
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Reproduce only first native career inverse difference
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '632e5c43c427fc9900bdeed7dd7529be947093cd'
+          test -z "$(git diff --name-only HEAD^ HEAD -- src package.json package-lock.json)"
+          node --check diagnostics/career-save-inverse-01.mjs
+          timeout 90s node diagnostics/career-save-inverse-01.mjs
