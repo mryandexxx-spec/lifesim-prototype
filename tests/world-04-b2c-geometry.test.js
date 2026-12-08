@@ -17,7 +17,7 @@ const ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
 const reject=(x,reason)=>{assert.equal(x?.ok,false);if(reason)assert.equal(x.reason,reason);};
 const top=ok(createNeighborhoodTopology()),lotId='sage-cottage',legacyId=top.mapping.lotId;
 const profile=()=>ok(createCompactResidentialGeometry(top,lotId)).geometry;
-const worldFor=g=>ok(createCompactResidentialWorld(g)).world;
+const worldFor=g=>{const made=createCompactResidentialWorld(g);assert.equal(made.ok,true,g.lotId+': '+made.reason);return made.world;};
 const p=(x,z)=>({x,z});
 function chair(x=0,z=0){
  return {instanceId:'compact-chair-1',prefabId:'chair',x,z,yaw:0,location:'home'};
@@ -175,6 +175,8 @@ test('WORLD-04 B2c.2 actual native gate routes reach all yard sides and essentia
   const g=planned(id),w=worldFor(g),view=compactNativeLotView(g,w);
   assert.ok(view.sites.some(s=>s.id==='bed:left'));assert.ok(view.sites.some(s=>s.id==='bed:right'));
   for(const gate of spatialLotPortals(top.spatial,id)){
+   const threshold=p(gate.point.x,g.shell.north*BUILD_STEP+.65);
+   assert.ok(isClearLine(gate.point,threshold,w),id+' '+gate.id+' swept door threshold');
    for(const site of view.sites){
     const route=view.localRoute(gate.point,site.point);assert.ok(route?.length,id+' '+gate.id+' '+site.id);
     assert.deepEqual(route.at(-1),site.point);
@@ -207,4 +209,17 @@ test('WORLD-04 B2c.2 residence plan, shell, essential furnishing and foreign-lot
  assert.equal(view.target({lotId:'birch-court',kind:'furniture',id:'compact-bed-1'}),null);
  assert.equal(view.localRoute(p(12,0),p(0,0)),null);
  assert.equal(view.target({lotId,kind:'furniture',id:'compact-bed-1'}).id,'compact-bed-1');
+});
+
+
+test('WORLD-04 B2c.2 regression: previous Sage shower pose blocks actual door threshold and remains inadmissible',()=>{
+ const g=planned('sage-cottage'),w=worldFor(g),view=compactNativeLotView(g,w);
+ const gate=spatialLotPortals(top.spatial,'sage-cottage').find(row=>row.point.x<0);
+ assert.ok(gate);
+ const threshold=p(gate.point.x,g.shell.north*BUILD_STEP+.65);
+ assert.ok(isClearLine(gate.point,threshold,w));
+ assert.ok(view.localRoute(gate.point,view.sites.find(row=>row.id==='bed:left').point));
+ const blocked=copy(w),shower=blocked.furniture.instances.find(row=>row.prefabId==='shower');
+ shower.x=-3.5;shower.z=-1.8;
+ reject(restoreCompactResidentialWorld(blocked,g),'compact-portal-blocked');
 });

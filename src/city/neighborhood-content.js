@@ -16,6 +16,8 @@ export const NEIGHBORHOOD_ART=freeze([
 // WORLD03 public preview, which remains the trusted City2 migration geometry.
 // These are original technical qualification layouts, not occupied homes,
 // new gifts, selected residents, or a revision of the published catalog.
+// Preserve swept clearance at both door thresholds and both bed approaches;
+// do not reduce actor radius or enlarge the trusted parcel to fit furniture.
 const RESIDENCE_PLANS=freeze([
  {lotId:'birch-court',id:'world04.birch-residence.v1',manifestId:'world03.courtyard',
   shell:{west:-12,east:12,north:-3,south:9},
@@ -25,12 +27,12 @@ const RESIDENCE_PLANS=freeze([
  {lotId:'sage-cottage',id:'world04.sage-residence.v1',manifestId:'world03.interior',
   shell:{west:-10,east:10,north:-7,south:9},
   furniture:[
-   ['bed',-2.5,2.5,0],['shower',-3.5,-1.8,0],['toilet',-.65,-2.75,180],
+   ['bed',-2.5,2.5,0],['shower',-3.8,-2.1,0],['toilet',-.65,-2.75,180],
    ['fridge',3.5,-1.8,0],['sofa',2.5,2.7,0]]},
  {lotId:'sun-court',id:'world04.sun-residence.v1',manifestId:'world03.courtyard',
   shell:{west:-11,east:11,north:-4,south:8},
   furniture:[
-   ['bed',-2.8,2.3,0],['shower',-3.9,-.6,0],['toilet',0,-1.2,180],
+   ['bed',-2.8,2.3,0],['shower',-3.9,-.9,0],['toilet',0,-1.2,180],
    ['fridge',4,-.7,0],['sofa',2.7,2.7,0]]}
 ]);
 let cached=null;
