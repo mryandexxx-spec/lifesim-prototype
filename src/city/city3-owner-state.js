@@ -179,7 +179,8 @@ function assemble(slices,parsed,catalog){
   const {householdId:_,...nativeControl}=old.control;
   state.households[hid]={nativeSchema:old.schema,nativeFields:old.nativeFields,nativePersonOrder:Object.keys(old.people),
    nativeControl,domains:old.households[hid],systems:local,histories:old.histories,
-   projection:{nextResidentSerial:r.nextResidentSerial,allocators,globalFields,personTables:Object.keys(old.personRows),
+   // Field inventories represent key sets, not native execution order. Lowering may rebuild objects in another insertion order.
+   projection:{nextResidentSerial:r.nextResidentSerial,allocators,globalFields:sorted(globalFields),personTables:sorted(Object.keys(old.personRows)),
     graph:{persons:g.persons,pairKeys:Object.keys(g.pairs),stageKeys:Object.keys(g.lifeStages),nextSeq:g.nextSeq},
     librarySchema:r.characterLibrary?.schema??null}};
   state.dwellings[did]=old.dwellings[did];state.lots[lid]=old.lots[lid];

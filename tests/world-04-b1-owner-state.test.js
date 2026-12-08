@@ -51,6 +51,9 @@ function check(f){
  assert.deepEqual(verified.layout,before.layout);
  assert.deepEqual(verified.state,state);
  assert.equal(state.schema,3);assert.ok(Object.isFrozen(state)&&Object.isFrozen(state.registry));
+ const metadata=state.households[top.mapping.householdId].projection;
+ assert.deepEqual(metadata.globalFields,[...metadata.globalFields].sort());
+ assert.deepEqual(metadata.personTables,[...metadata.personTables].sort());
  const hid=top.mapping.householdId,h=state.households[hid];
  assert.deepEqual(h.domains,before.envelope.state.households[hid]);
  assert.deepEqual(state.people,before.envelope.state.people);
@@ -134,7 +137,7 @@ function cleanSyntheticB(r,address){
  for(const id of old){delete l.people[id];delete l.linksByResident[id];delete l.runtimeClockByResident[id];}
  l.activeDwellingId=address.dwellingId;
  l.linksByResident.resident_3={familyId:'fixture-family-b',dwellingId:address.dwellingId};
- l.linksByResident.resident_4={familyId:'ref-family-b',dwellingId:null};
+ l.linksByResident.resident_4={familyId:'fixture-family-b',dwellingId:null};
  assert.equal(l.kinship.length,0);
  for(const map of [s.careerSystem.byResident,s.careerSystem.incidentHistory,s.careerSystem.endedContracts,s.careerSystem.portableLeave,s.careerSystem.professionalGoals?.byResident,s.recruitmentSystem.byResident,s.recruitmentSystem.history,s.recruitmentSystem.cooldowns,s.inventory,s.gardenRoutine?.byResident,s.gardenMilestones?.byResident,s.poolAutoRoutine?.byResident,s.recurringTasks?.byResident,s.lifeAspirations?.byResident,s.lifeBiography?.byResident,s.artMarket?.byResident])remove(map);
  const g=s.socialGraph;
@@ -179,7 +182,7 @@ function expanded(){
  // This compatibility mapping is ONLY for the standalone native oracle
  // producing actual paid orders, never an input to the candidate codec.
  const oracleRaw=copy(raw);oracleRaw.legacyMappings=[{sourceSchema:1,lotId:B.lotId}];
- const oracle={catalog:ok(createCityCatalog(oracleRaw)).catalog,mapping:{sourceSchema:1,...B}};
+ const oracle={ok:true,catalog:ok(createCityCatalog(oracleRaw)).catalog,mapping:{sourceSchema:1,...B}};
  return {raw,catalog,oracle};
 }
 function buyNative(r,oracle,id,type,itemId){
