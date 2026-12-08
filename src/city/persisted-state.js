@@ -9,7 +9,8 @@ import {snapshotIndependentHousehold,isIndependentIntegratedHousehold} from '../
 import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof,upgradeIndependentCheckpointForTravel} from '../independent-migration-stage.js';
 import {spatialCatalogSnapshot,spatialHomeLotId} from './spatial.js';
 import {spatialContext} from './spatial-context.js';
-import {createCityCatalog,catalogSnapshot,getDistrict,resolveLegacyLot} from './catalog.js';
+import {createCityCatalog,catalogSnapshot,getDistrict,getLot,resolveLegacyLot} from './catalog.js';
+import {createPopulationDirectory} from '../population-directory.js';
 import {createOwnedEffect,readOwnedEffect,sameOwnedDestination} from './effect-address.js';
 
 const KIND='lifesim-city-save';
@@ -711,6 +712,46 @@ function restorePartition(state,binding,intake){
 }
 export function restoreCityPartition(state,binding,intake){
   return guarded(()=>success(restorePartition(state,binding,intake)));
+}
+/** WORLD-04 B1: a detached native-sized owner slice, with no legacy mapping,
+ * lease, gameplay root or writer capability returned. Non-origin slices cannot
+ * introduce legacy-intake effects. Schema2 neighbor geometry is a later gate.
+ * This reuses the actual strict city partition/inverse, not a second codec. */
+function detachedOwnerSliceContext(catalog,address){
+  const snapshot=catalogSnapshot(catalog);
+  requireValue(snapshot.ok&&exact(address,['householdId','dwellingId','lotId'])&&ownerId(address.householdId)&&dwellingId(address.dwellingId)&&ownerId(address.lotId),'city-owner-slice-address');
+  jsonTree(snapshot.value);encoded(snapshot.value,CATALOG_LIMIT,'city-catalog-size');
+  const lot=getLot(catalog,address.lotId);
+  requireValue(lot?.kind==='residential'&&lot.available&&getDistrict(catalog,lot.districtId)?.available&&lot.step===BUILD_STEP&&equal(lot.bounds,BUILD_LOT),'city-owner-slice-native-lot');
+  const binding=freeze({schema:1,catalog:copy(snapshot.value),mapping:copy(address)});
+  const owner=freeze({cityId:catalog.cityId,...address}),recovery=Object.freeze({kind:'new'});
+  bindingData.set(binding,{owner,spatial:null});
+  const intake=Object.freeze({kind:'city-detached-owner-slice'});
+  intakeData.set(intake,{binding,recovery,rows:new Map()});
+  return {binding,intake};
+}
+function ownerSliceResult(state,checked){
+  const directory=createPopulationDirectory(checked.root);
+  return success({state:freeze(copy(state)),layout:freeze(copy(checked.layout)),
+    identities:freeze(copy(directory.list())),referenceOnlyIds:freeze([...directory.referenceOnlyIds])});
+}
+export function partitionDetachedOwnerSlice(bytes,catalog,address){
+  return guarded(()=>{
+    const {binding,intake}=detachedOwnerSliceContext(catalog,address);
+    const decoded=restoreIndependentCheckpointBytes(bytes);
+    requireValue(decoded.ok,decoded.reason||'city-owner-slice-native');
+    const layout=snapshotIndependentHousehold(decoded.root);
+    const raw=JSON.parse(bytes);
+    requireValue(equal(raw.layout,layout)&&raw.schema===1,'city-owner-slice-inverse');
+    const checked=strictLayout(layout,binding),state=partitionLayout(checked.layout,binding,intake);
+    return ownerSliceResult(state,restorePartition(state,binding,intake));
+  });
+}
+export function restoreDetachedOwnerSlice(state,catalog,address){
+  return guarded(()=>{
+    const {binding,intake}=detachedOwnerSliceContext(catalog,address);
+    return ownerSliceResult(state,restorePartition(state,binding,intake));
+  });
 }
 function stateEffects(state,binding){
   const h=state.households[binding.mapping.householdId],groups=[],result=new Map();

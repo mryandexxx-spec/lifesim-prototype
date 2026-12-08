@@ -1,12 +1,15 @@
 /**
- * WORLD-04 B1: initial owner-partition migration, not an installed save reader.
- * Accept the existing strict city2 reader and its original recovery/intake.
- * No storage write, root adoption, scheduler, assignment or authorization.
- * Only the initial single-owner image of the selected city2 source is admitted
- * here. Multi-owner restore and the guarded writer must be qualified separately.
+ * WORLD-04 B1: canonical detached city owner partition and closed native inverse.
+ * NOT an installed save reader or authorization to mutate storage or simulate.
+ * Origin remains selected city2; neighbor slices are strict native schema1 and
+ * native-sized geometry only. All native projection metadata is read-only
+ * transport, never an allocator or an independent gameplay root.
  */
-import {parseCityEnvelope,restoreCityPartition} from './persisted-state.js';
+import {parseCityEnvelope,restoreCityPartition,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice} from './persisted-state.js';
+import {catalogSnapshot} from './catalog.js';
 import {createPopulationDirectory} from '../population-directory.js';
+import {indexPopulationIdentities} from '../population-directory.js';
+import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
 
 const own=(o,k)=>Object.hasOwn(o,k);
 const record=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
@@ -14,101 +17,252 @@ const copy=o=>JSON.parse(JSON.stringify(o));
 const need=(v,why)=>{if(!v)throw Error(why);};
 const equal=(a,b)=>a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>equal(x,b[i]))||
  record(a)&&record(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>own(b,k)&&equal(a[k],b[k]));
+const same=(a,b,why)=>need(equal(a,b),why);
+const ok=r=>{need(r?.ok===true,r?.reason??'city3-unqualified');return r;};
+const sorted=a=>[...a].sort();
 function freeze(o){
  if(o&&typeof o==='object'&&!Object.isFrozen(o)){for(const v of Object.values(o))freeze(v);Object.freeze(o);}
  return o;
 }
-const guarded=fn=>{try{return fn();}catch(e){return Object.freeze({ok:false,reason:/^city3-/.test(e?.message??'')?e.message:'city3-unqualified'});}};
+const guarded=fn=>{try{return fn();}catch(e){return Object.freeze({ok:false,reason:/^(city3-|city-|checkpoint-)/.test(e?.message??'')?e.message:'city3-unqualified'});}};
 const GLOBAL_SYSTEMS=['calendar','sportsWorld','socialGraph','artMarket'];
 const LOCAL_SYSTEMS=['career','recruitment','actionQueues','travelGroups'];
+const ALLOC=[['career','nextEmploymentId'],['recruitment','nextApplicationId']];
 const STATE_LIMIT=8_000_000;
+function jsonTree(o,depth=0,budget={nodes:0}){
+ need(++budget.nodes<=500000&&depth<=40,'city3-json-bounds');
+ if(o===null||typeof o==='boolean')return;
+ if(typeof o==='string'){need(o.length<=100000,'city3-string-bounds');return;}
+ if(typeof o==='number'){need(Number.isFinite(o),'city3-nonfinite');return;}
+ need(Array.isArray(o)||record(o),'city3-json-tree');
+ for(const [k,v] of Object.entries(o)){need(k.length<=300&&!['__proto__','constructor','prototype'].includes(k),'city3-property');jsonTree(v,depth+1,budget);}
+}
+function insert(map,key,value,reason){need(!own(map,key)&&!['__proto__','constructor','prototype'].includes(key),reason);map[key]=value;}
+const merge=(dst,src,why)=>{for(const [k,v] of Object.entries(src))insert(dst,k,v,why);};
+const pick=(map,keys)=>Object.fromEntries(keys.map(k=>{need(own(map,k),'city3-missing-row');return [k,map[k]];}));
+const select=(map,predicate)=>Object.fromEntries(Object.entries(map).filter(([k])=>predicate(k)));
+const exact=(x,keys)=>record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>own(x,k));
 function selected(bytes,topology){
  need(topology?.spatial,'city3-selected-spatial-required');
  const parsed=parseCityEnvelope(bytes,topology.catalog,topology.mapping,undefined,topology.spatial);
  need(parsed.ok&&parsed.envelope.schema===2&&parsed.envelope.state.schema===2,'city3-selected-city2-required');
  return parsed;
 }
-function lift(parsed){
- const old=copy(parsed.envelope.state),{householdId,dwellingId,lotId}=parsed.binding.mapping;
- need(Object.keys(old.households).length===1&&own(old.households,householdId)&&Object.keys(old.dwellings).length===1&&own(old.dwellings,dwellingId)&&Object.keys(old.lots).length===1&&own(old.lots,lotId),'city3-initial-owner-count');
- const directory=createPopulationDirectory(parsed.root),global={},local={},allocators={};
- for(const [key,value] of Object.entries(old.systems)){
-  if(GLOBAL_SYSTEMS.includes(key))global[key]=value;
-  else if(LOCAL_SYSTEMS.includes(key))local[key]=value;
-  else throw Error('city3-unclassified-system');
+function commonCatalog(parsed,catalog){
+ const old=parsed.binding.catalog,next=ok(catalogSnapshot(catalog)).value;
+ need(old.cityId===next.cityId&&next.revision>=old.revision,'city3-catalog-revision');
+ same(next.legacyMappings,old.legacyMappings,'city3-legacy-mapping');
+ for(const k of ['districts','lots','portals','edges'])for(const row of old[k])
+  same(next[k].find(x=>x.id===row.id),row,'city3-origin-catalog-changed');
+ if(next.revision===old.revision)same(next,old,'city3-unversioned-catalog-change');
+ return {cityId:next.cityId,revision:next.revision};
+}
+function addressOf(state,hid){
+ const ds=Object.entries(state.dwellings).filter(([,d])=>d.householdId===hid);
+ need(ds.length===1,'city3-dwelling-owner');
+ const [dwellingId,d]=ds[0];return {householdId:hid,dwellingId,lotId:d.lotId};
+}
+function originSlice(parsed,state=parsed.envelope.state){
+ const restored=ok(restoreCityPartition(state,parsed.binding,parsed.intake)),d=createPopulationDirectory(restored.root);
+ return {address:{householdId:parsed.binding.mapping.householdId,dwellingId:parsed.binding.mapping.dwellingId,lotId:parsed.binding.mapping.lotId},
+  state:copy(state),layout:restored.layout,identities:copy(d.list()),referenceOnlyIds:[...d.referenceOnlyIds]};
+}
+function edgeOwned(edge,owner,lookup,keys){
+ return keys.every(k=>lookup[edge[k]]===owner);
+}
+// Scan actual retained employment/application identifiers including archived
+// rows and historical proof-only IDs; local counters are never city authority.
+function proofIds(s,kind){
+ const ids=new Set(),re=kind==='employment'?/^e([1-9]\d{0,8})(?:@\d+@\d+(?:#work)?)?$/:/^a([1-9]\d{0,8})$/;
+ function walk(v){
+  if(typeof v==='string'){const m=re.exec(v);if(m)ids.add(Number(m[1]));return;}
+  if(v&&typeof v==='object')for(const [k,x] of Object.entries(v)){walk(k);walk(x);}
  }
- // Native proofs and sequences must not share a household-local ledger.
- // Only the allocation watermark moves to city scope; the old native inverse
- // puts it back without renumbering a single contract, receipt or application.
- for(const [system,field] of [['career','nextEmploymentId'],['recruitment','nextApplicationId']]){
-  if(own(local,system)){
-   need(own(local[system],field),'city3-allocator-missing');
-   allocators[field]=local[system][field];delete local[system][field];
+ const p=s.personRows;
+ if(kind==='employment'){
+  for(const key of ['careerContract','careerHistory','careerIncidents','careerGoals'])walk(p[key]);
+  walk(s.systems.career?.settlementIds);walk(s.systems.career?.incidentIds);
+  for(const h of Object.values(s.households))for(const x of h.financialHistory?.entries??[]){
+   if(['salary','paid-leave'].includes(x.payload.kind)){walk(x.payload.sourceId);walk(x.payload.id.replace(/^salary:/,''));}
   }
+ }else{walk(p.recruitmentApplication);walk(p.recruitmentHistory);}
+ for(const profile of Object.values(s.registry.characterLibrary?.profilesById??{})){
+  const a=profile.lifeArchive?.rows;if(!a)continue;
+  if(kind==='employment')for(const key of ['careerContract','careerHistory','careerIncidents','careerGoals'])walk(a[key]);
+  else{walk(a.recruitmentApplication);walk(a.recruitmentHistory);}
  }
- const {householdId:controlled,...nativeControl}=old.control;
- need(controlled===householdId,'city3-control-owner');
- const identityHistoryOwner=Object.fromEntries(directory.ids.map(id=>[id,householdId]));
- // History provenance is not occupancy or tick eligibility. References with
- // no identity row remain historical references in the original graph only.
- const state={schema:3,clock:old.clock,control:{householdId},
-  registry:{...old.registry,allocators,identityHistoryOwner},
-  people:old.people,personRows:old.personRows,
-  households:{[householdId]:{nativeSchema:old.schema,nativeFields:old.nativeFields,
-   nativePersonOrder:Object.keys(old.people),nativeControl,domains:old.households[householdId],
-   systems:local,histories:old.histories}},
-  dwellings:old.dwellings,lots:old.lots,systems:global};
+ return ids;
+}
+function assemble(slices,parsed,catalog){
+ const origin=parsed.binding.mapping.householdId,scope=commonCatalog(parsed,catalog);
+ need(slices.length>=1,'city3-no-owners');
+ const ordered=[...slices].sort((a,b)=>a.address.householdId<b.address.householdId?-1:1);
+ const first=ordered[0].state;
+ const state={schema:3,catalog:scope,clock:copy(first.clock),control:{householdId:origin},
+  registry:{nextResidentSerial:3,linksByResident:{},kinship:[],allocators:{},identityHistoryOwner:{},referenceOwner:{}},
+  people:{},personRows:{},households:{},dwellings:{},lots:{},systems:{}};
+ const R=state.registry,identities=[],employment=new Map(),application=new Map(),graph={schema:1,persons:[],nextSeq:1,pairs:{},lifeStages:{},familyLinks:[]};
+ let historicalGraphs=0;
+ const families=new Map();
+ for(const slice of ordered){
+  const old=copy(slice.state),{householdId:hid,dwellingId:did,lotId:lid}=slice.address;
+  need(!own(state.households,hid),'city3-duplicate-household');
+  need(!own(state.dwellings,did),'city3-duplicate-dwelling');
+  need(!own(state.lots,lid),'city3-duplicate-lot');
+  need(exact(old.households,[hid])&&exact(old.dwellings,[did])&&exact(old.lots,[lid])&&old.dwellings[did].householdId===hid&&old.dwellings[did].lotId===lid&&old.control.householdId===hid,'city3-owner-link');
+  same(old.clock,state.clock,'city3-common-clock');
+  for(const row of slice.identities){
+   need(!own(R.referenceOwner,row.id),'city3-known-reference-collision');
+   insert(R.identityHistoryOwner,row.id,hid,'city3-duplicate-known-person');
+   if(row.familyId!==null){need(!families.has(row.familyId)||families.get(row.familyId)===hid,'city3-cross-household-family-pending');families.set(row.familyId,hid);}
+   need(row.dwellingId===null||row.dwellingId===did,'city3-foreign-residence');
+   const serial=/^resident_(\d+)$/.exec(row.id);
+   if(serial)R.nextResidentSerial=Math.max(R.nextResidentSerial,Number(serial[1])+1);
+   identities.push(row);
+  }
+  for(const id of slice.referenceOnlyIds){
+   need(!own(R.identityHistoryOwner,id),'city3-known-reference-collision');
+   insert(R.referenceOwner,id,hid,'city3-duplicate-reference');
+   const serial=/^resident_(\d+)$/.exec(id);
+   if(serial)R.nextResidentSerial=Math.max(R.nextResidentSerial,Number(serial[1])+1);
+  }
+  const lookup={...R.identityHistoryOwner,...R.referenceOwner},belongs=id=>lookup[id]===hid;
+  const r=old.registry;
+  R.nextResidentSerial=Math.max(R.nextResidentSerial,r.nextResidentSerial);
+  merge(state.people,old.people,'city3-duplicate-person');merge(R.linksByResident,r.linksByResident,'city3-duplicate-link');
+  need(r.kinship.every(e=>edgeOwned(e,hid,lookup,['fromId','toId'])),'city3-cross-household-kinship-pending');R.kinship.push(...r.kinship);
+  for(const [key,rows] of Object.entries(old.personRows)){
+   need(Object.keys(rows).every(belongs),'city3-person-table-owner');
+   if(!own(state.personRows,key))state.personRows[key]={};
+   merge(state.personRows[key],rows,'city3-duplicate-person-row');
+  }
+  for(const [key,field] of [['characterLibrary','profilesById'],['deletedCharacters','byId']]){
+   if(!own(r,key))continue;
+   if(!own(R,key))R[key]={schema:r[key].schema,[field]:{}};
+   R[key].schema=Math.max(R[key].schema,r[key].schema);
+   need(Object.keys(r[key][field]).every(belongs),'city3-registry-row-owner');
+   merge(R[key][field],r[key][field],'city3-duplicate-registry-row');
+  }
+  if(own(r,'dormantKinship')){
+   need(r.dormantKinship.edges.every(e=>edgeOwned(e,hid,lookup,['fromId','toId'])),'city3-cross-household-kinship-pending');
+   if(!own(R,'dormantKinship'))R.dormantKinship={schema:1,edges:[]};
+   R.dormantKinship.edges.push(...r.dormantKinship.edges);
+  }
+  const local={},globalFields=[],allocators={};
+  for(const [key,value] of Object.entries(old.systems)){
+   if(GLOBAL_SYSTEMS.includes(key)){
+    globalFields.push(key);
+    if(key!=='socialGraph'){
+     if(own(state.systems,key))same(state.systems[key],value,'city3-common-'+key);
+     else state.systems[key]=value;
+    }
+   }else if(LOCAL_SYSTEMS.includes(key))local[key]=value;
+   else throw Error('city3-unclassified-system');
+  }
+  const g=old.systems.socialGraph;
+  need(g?.schema===1&&g.persons.every(belongs)&&Object.keys(g.lifeStages).every(belongs)&&Object.values(g.pairs).every(p=>p.ids.every(belongs))&&g.familyLinks.every(e=>edgeOwned(e,hid,lookup,['from','to'])),'city3-graph-owner');
+  // Until cross-owner social proof/cursor semantics are qualified, only one
+  // historical sequence namespace may be nonempty. No renumber or truncation.
+  if(g.nextSeq>1)historicalGraphs++;
+  need(historicalGraphs<=1,'city3-social-history-collision');
+  graph.nextSeq=Math.max(graph.nextSeq,g.nextSeq);graph.persons.push(...g.persons);graph.familyLinks.push(...g.familyLinks);
+  merge(graph.pairs,g.pairs,'city3-duplicate-pair');merge(graph.lifeStages,g.lifeStages,'city3-duplicate-life-stage');
+  for(const [system,field] of ALLOC){
+   if(!own(local,system))continue;
+   const n=local[system][field];need(Number.isSafeInteger(n)&&n>=1,'city3-allocator-missing');
+   allocators[field]=n;delete local[system][field];
+   const proofs=proofIds(old,system==='career'?'employment':'application'),seen=system==='career'?employment:application;
+   let next=n;
+   for(const id of proofs){need(!seen.has(id)||seen.get(id)===hid,'city3-'+(system==='career'?'employment':'application')+'-collision');seen.set(id,hid);next=Math.max(next,id+1);}
+   R.allocators[field]=Math.max(R.allocators[field]??1,next);
+  }
+  const {householdId:_,...nativeControl}=old.control;
+  state.households[hid]={nativeSchema:old.schema,nativeFields:old.nativeFields,nativePersonOrder:Object.keys(old.people),
+   nativeControl,domains:old.households[hid],systems:local,histories:old.histories,
+   projection:{nextResidentSerial:r.nextResidentSerial,allocators,globalFields,personTables:Object.keys(old.personRows),
+    graph:{persons:g.persons,pairKeys:Object.keys(g.pairs),stageKeys:Object.keys(g.lifeStages),nextSeq:g.nextSeq},
+    librarySchema:r.characterLibrary?.schema??null}};
+  state.dwellings[did]=old.dwellings[did];state.lots[lid]=old.lots[lid];
+ }
+ need(own(state.households,origin),'city3-origin-owner');
+ need(R.nextResidentSerial<=100000000&&Object.values(R.allocators).every(n=>n<=999999999),'city3-allocator-exhausted');
+ need(new Set(graph.persons).size===graph.persons.length&&graph.persons.length<=MAX_PEOPLE&&Object.keys(graph.pairs).length<=MAX_PAIRS&&graph.familyLinks.length<=2048,'city3-graph-bounds');
+ state.systems.socialGraph=graph;
+ const directory=indexPopulationIdentities(identities,{activeDwellingId:parsed.binding.mapping.dwellingId,referenceIds:graph.persons,
+  kinship:[...R.kinship,...(R.dormantKinship?.edges??[])]});
+ same(sorted(directory.referenceOnlyIds),sorted(Object.keys(R.referenceOwner)),'city3-directory-references');
+ for(const [hid,h] of Object.entries(state.households)){
+  const {dwellingId}=addressOf(state,hid);
+  const localIds=directory.getDwellingResidents(dwellingId);
+  need(localIds.length>=1&&localIds.length<=4&&localIds.includes(h.nativeControl.selectedId),'city3-household-membership');
+ }
+ jsonTree(state);need(JSON.stringify(state).length<=STATE_LIMIT,'city3-state-size');
  return state;
 }
-function lowerInitial(state,parsed){
- const {householdId,dwellingId,lotId}=parsed.binding.mapping;
- need(state.schema===3&&state.control.householdId===householdId&&Object.keys(state.households).length===1&&Object.keys(state.dwellings).length===1&&Object.keys(state.lots).length===1,'city3-initial-only');
- const h=state.households[householdId],d=state.dwellings[dwellingId];
- need(h?.nativeSchema===2&&d?.householdId===householdId&&d.lotId===lotId&&own(state.lots,lotId),'city3-owner-link');
- need(equal(h.nativePersonOrder,Object.keys(state.people)),'city3-native-person-order');
- const {allocators,identityHistoryOwner,...registry}=state.registry;
- const expectedOwners=Object.fromEntries(createPopulationDirectory(parsed.root).ids.map(id=>[id,householdId]));
- need(equal(identityHistoryOwner,expectedOwners),'city3-history-owner');
- const systems=copy({...state.systems,...h.systems});
- for(const [system,field] of [['career','nextEmploymentId'],['recruitment','nextApplicationId']]){
+function lower(state,hid){
+ const h=state.households[hid],a=addressOf(state,hid),R=state.registry,p=h.projection;
+ const belongs=id=>R.identityHistoryOwner[id]===hid,graphOwner=id=>belongs(id)||R.referenceOwner[id]===hid;
+ need(exact(h,['nativeSchema','nativeFields','nativePersonOrder','nativeControl','domains','systems','histories','projection']),'city3-household-shape');
+ const people=pick(state.people,h.nativePersonOrder);
+ need(Object.keys(people).every(belongs),'city3-person-owner');
+ const registry={nextResidentSerial:p.nextResidentSerial,linksByResident:pick(R.linksByResident,h.nativePersonOrder),
+  kinship:R.kinship.filter(e=>belongs(e.fromId)&&belongs(e.toId))};
+ if(h.nativeFields.includes('characterLibrary'))registry.characterLibrary={schema:p.librarySchema,profilesById:select(R.characterLibrary.profilesById,belongs)};
+ if(h.nativeFields.includes('deletedCharacters'))registry.deletedCharacters={schema:1,byId:select(R.deletedCharacters.byId,belongs)};
+ if(h.nativeFields.includes('dormantKinship'))registry.dormantKinship={schema:1,edges:R.dormantKinship.edges.filter(e=>belongs(e.fromId)&&belongs(e.toId))};
+ const personRows={};for(const k of p.personTables)personRows[k]=select(state.personRows[k],belongs);
+ const systems=copy({...pick(state.systems,p.globalFields.filter(k=>k!=='socialGraph')),...h.systems});
+ const g=state.systems.socialGraph;
+ systems.socialGraph={schema:1,persons:p.graph.persons,nextSeq:p.graph.nextSeq,pairs:pick(g.pairs,p.graph.pairKeys),
+  lifeStages:pick(g.lifeStages,p.graph.stageKeys),familyLinks:g.familyLinks.filter(e=>graphOwner(e.from)&&graphOwner(e.to))};
+ for(const [system,field] of ALLOC){
   if(own(systems,system)){
-   need(own(allocators,field)&&!own(systems[system],field),'city3-allocator-scope');
-   systems[system][field]=allocators[field];
-  }else need(!own(allocators,field),'city3-orphan-allocator');
+   need(own(p.allocators,field)&&!own(systems[system],field),'city3-allocator-scope');systems[system][field]=p.allocators[field];
+  }else need(!own(p.allocators,field),'city3-orphan-allocator');
  }
- return {schema:2,nativeFields:h.nativeFields,clock:state.clock,control:{householdId,...h.nativeControl},
-  registry,people:state.people,personRows:state.personRows,households:{[householdId]:h.domains},
-  dwellings:state.dwellings,lots:state.lots,systems,histories:h.histories};
+ return {schema:h.nativeSchema,nativeFields:h.nativeFields,clock:state.clock,control:{householdId:hid,...h.nativeControl},registry,
+  people,personRows,households:{[hid]:h.domains},dwellings:{[a.dwellingId]:state.dwellings[a.dwellingId]},
+  lots:{[a.lotId]:state.lots[a.lotId]},systems,histories:h.histories};
 }
-function prove(state,parsed){
- const old=lowerInitial(state,parsed);
- need(equal(old,parsed.envelope.state),'city3-lossy-partition');
- const restored=restoreCityPartition(old,parsed.binding,parsed.intake);
- need(restored.ok&&equal(restored.layout,parsed.layout),'city3-native-inverse');
- // Reuse the validated native inverse. No second stored native root.
- return restored.layout;
+function checkState(state,parsed,catalog){
+ jsonTree(state);
+ need(state.schema===3&&state.control.householdId===parsed.binding.mapping.householdId,'city3-control-owner');
+ same(state.catalog,commonCatalog(parsed,catalog),'city3-catalog-pin');
+ const origin=state.control.householdId,slices=[];
+ for(const hid of sorted(Object.keys(state.households))){
+  const address=addressOf(state,hid),old=lower(state,hid);
+  if(hid===origin)slices.push(originSlice(parsed,old));
+  else slices.push({address,...ok(restoreDetachedOwnerSlice(old,catalog,address))});
+ }
+ const canonical=assemble(slices,parsed,catalog);
+ same(state,canonical,'city3-partition-inverse');
+ return Object.freeze({ok:true,state:freeze(copy(state)),layouts:freeze(Object.fromEntries(slices.map(s=>[s.address.householdId,copy(s.layout)])))});
 }
-export function prepareCityOwnerMigration(sourceBytes,topology){
+function decode(bytes){need(typeof bytes==='string'&&bytes.length<=STATE_LIMIT,'city3-state-size');let x;try{x=JSON.parse(bytes);}catch{throw Error('city3-state-json');}return x;}
+/** Pure assembly from strict native data, not a population or save command. */
+export function assembleCityOwnerState(sourceBytes,topology,{catalog=topology?.catalog,neighbors=[]}={}){
  return guarded(()=>{
-  const parsed=selected(sourceBytes,topology),state=lift(parsed);
-  prove(state,parsed);
-  const bytes=JSON.stringify(state);
-  need(bytes.length<=STATE_LIMIT,'city3-state-size');
-  return Object.freeze({ok:true,state:freeze(state),bytes});
+  const parsed=selected(sourceBytes,topology),first=originSlice(parsed);
+  need(Array.isArray(neighbors),'city3-neighbors');
+  const slices=[first,...neighbors.map(n=>{need(exact(n,['address','bytes']),'city3-neighbor-shape');return {address:copy(n.address),...ok(partitionDetachedOwnerSlice(n.bytes,catalog,n.address))};})];
+  const state=assemble(slices,parsed,catalog),checked=checkState(state,parsed,catalog);
+  for(const slice of slices)same(checked.layouts[slice.address.householdId],slice.layout,'city3-native-inverse');
+  return Object.freeze({ok:true,state:checked.state,bytes:JSON.stringify(checked.state)});
  });
 }
-/** Pure verification of the initial migration image, NOT a general city3
- * reader. A caller cannot choose a different valid household as a migration.
- * Selection/lease/predecessor authorization belongs to the later writer.
- */
+/** The selected origin is used only for the existing immutable legacy intake
+ * and trusted spatial inverse. Structural validity is NOT save provenance. */
+export function restoreCityOwnerState(sourceBytes,candidateBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>checkState(decode(candidateBytes),selected(sourceBytes,topology),catalog));
+}
+export function prepareCityOwnerMigration(sourceBytes,topology){
+ return assembleCityOwnerState(sourceBytes,topology);
+}
 export function verifyCityOwnerMigration(sourceBytes,candidateBytes,topology){
  return guarded(()=>{
-  need(typeof candidateBytes==='string'&&candidateBytes.length<=STATE_LIMIT,'city3-state-size');
-  const parsed=selected(sourceBytes,topology);
-  let candidate;try{candidate=JSON.parse(candidateBytes);}catch{throw Error('city3-state-json');}
-  const expected=lift(parsed);
-  need(equal(candidate,expected),'city3-initial-image-mismatch');
-  const layout=prove(candidate,parsed);
-  return Object.freeze({ok:true,state:freeze(candidate),layout:freeze(layout)});
+  const expected=ok(prepareCityOwnerMigration(sourceBytes,topology)),candidate=decode(candidateBytes);
+  same(candidate,expected.state,'city3-initial-image-mismatch');
+  const checked=ok(restoreCityOwnerState(sourceBytes,candidateBytes,topology));
+  return Object.freeze({ok:true,state:checked.state,layout:checked.layouts[topology.mapping.householdId]});
  });
 }
