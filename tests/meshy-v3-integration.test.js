@@ -33,9 +33,16 @@ test('13 real V3 GLB are exact, independently-identified SKU/fixture models, no 
       assert.equal(FURNITURE_PRODUCT_BY_ID[spec.sku].prefabId,spec.prefabId);
       assert.equal(meshyFurnitureDisplaySku(spec.sku),spec.sku);
     }
+    const live=meshyFurnitureSpec(spec.sku);
+    if(live.sha256===spec.sha256){
     assert.equal(meshyFurnitureUrl(spec.sku),'./assets/furniture/meshy-room-v3/'+(spec.assetFile??spec.sku+'.glb'));
     assert.equal(meshyFurnitureThumbnailUrl(spec.sku),
       './assets/furniture/meshy-room-v3/thumbnails/'+(spec.thumbnailFile??spec.sku+'.png'));
+    }else{
+      assert.equal(live.authoredSpace,'instance-local');assert.equal(live.boundsSpace,'scene');
+      assert.equal(meshyFurnitureUrl(spec.sku),'./assets/furniture/meshy-room-v1/'+live.assetFile);
+      assert.equal(meshyFurnitureThumbnailUrl(spec.sku),'./assets/furniture/meshy-room-v1/thumbnails/'+live.thumbnailFile);
+    }
   }
   assert.equal(meshyStarterFurnitureSku('sofa'),'sofa.comfort');
   assert.equal(meshyStarterFurnitureSku('bed'),'bed.platform');

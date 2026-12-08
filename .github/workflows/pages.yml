@@ -503,6 +503,7 @@ jobs:
           mkdir -p site/assets/furniture/meshy-room-v1
           cp assets/furniture/meshy-room-v1/*.glb site/assets/furniture/meshy-room-v1/
           cp assets/furniture/meshy-room-v1/manifest.json site/assets/furniture/meshy-room-v1/
+          cp assets/furniture/meshy-room-v1/wardrobe.open.o1-d46cfa44.NOTICE.txt site/assets/furniture/meshy-room-v1/
           mkdir -p site/assets/furniture/meshy-room-v1/thumbnails
           cp assets/furniture/meshy-room-v1/thumbnails/*.png site/assets/furniture/meshy-room-v1/thumbnails/
           mkdir -p site/assets/furniture/meshy-room-v2/thumbnails
