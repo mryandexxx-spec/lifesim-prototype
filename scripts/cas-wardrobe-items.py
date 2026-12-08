@@ -91,6 +91,27 @@ def inherited_upper_hidden(entry, mask, full_parts, kept_parts, prior):
   result.append(hidden)
  return result
 
+def inherited_lower_hidden(entry, mask, full_parts, kept_parts, prior):
+ policy='template-inherited-lower-v1'
+ need(entry.get('coveragePolicy')==policy and mask.get('coveragePolicy')==policy,'explicit inherited lower coverage policy')
+ need(entry.get('partition')=={'kind':'whole-slot-v1','slot':'lower'},'template lower ownership')
+ parent_id=entry.get('templateSource')
+ need(isinstance(parent_id,str) and entry.get('baseSource')==parent_id and parent_id in prior,'explicit qualified lower base')
+ parent=prior[parent_id]
+ need(parent.get('partition')=={'kind':'legacy-components-v1'} and 'lower' in parent.get('items',{}),'qualified original lower base')
+ need(all(entry.get(k)==parent.get(k) for k in ('sex','bodyFamily','interface')),'lower template body family/interface')
+ parent_hidden=parent['items']['lower']['hiddenTriangleIds']
+ need(entry['parts']['lower']['triangles']==len(parent['items']['lower']['triangleIds']),'unchanged lower topology count')
+ need(len(full_parts)==len(kept_parts)==len(parent_hidden)==len(mask['indices']),'lower mask primitive count')
+ result=[]
+ for full,kept,maximum,visible in zip(full_parts,kept_parts,parent_hidden,mask['indices']):
+  expected=[v for t in full if t in kept for v in t]
+  need(visible==expected,'canonical lower visible triangle sequence')
+  hidden=[i for i,t in enumerate(full) if t not in kept]
+  need(hidden==maximum,'exact original lower hiding')
+  result.append(hidden)
+ return result
+
 def build(stage):
  start=time.perf_counter();catalog=load_catalog()
  spec=importlib.util.spec_from_file_location('legacy_wardrobe_oracle',P(__file__).with_name('cas-wardrobe-derive.py'));old=importlib.util.module_from_spec(spec);spec.loader.exec_module(old)
@@ -143,7 +164,9 @@ def build(stage):
    current_frame=frame(g)
    if 'garmentFrame' not in family:family['garmentFrame']=current_frame
    need(current_frame==family['garmentFrame'],'same source bind/rest frame '+name)
-   inherited=inherited_upper_hidden(entry,mask,[full for full,y in body_parts],kept_parts,sources)
+   lower_policy=entry.get('coveragePolicy')=='template-inherited-lower-v1'
+   need('baseSource' not in entry or lower_policy,'lower base requires exact inherited lower policy')
+   inherited=(inherited_lower_hidden if lower_policy else inherited_upper_hidden)(entry,mask,[full for full,y in body_parts],kept_parts,sources)
    bounds={slot:old.y_bounds(g,part,idx) for slot,part in parts.items()};items={}
    for slot,triangles in parts.items():
     hidden=[]

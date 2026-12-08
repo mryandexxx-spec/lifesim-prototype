@@ -1,5 +1,5 @@
-import {WARDROBE_CATALOG,WARDROBE_SOURCES,WARDROBE_SLOT_SOURCES,WARDROBE_MIXES,compatibleWardrobe,wardrobeLabel,wardrobeSelection} from './cas-wardrobe-catalog.mjs';
-export {WARDROBE_SOURCES,WARDROBE_SLOT_SOURCES,WARDROBE_MIXES,compatibleWardrobe,wardrobeLabel,wardrobeSelection};
+import {WARDROBE_CATALOG,WARDROBE_SOURCES,WARDROBE_SLOT_SOURCES,WARDROBE_MIXES,compatibleWardrobe,wardrobeLabel,wardrobeSelection,wardrobeBaseSource} from './cas-wardrobe-catalog.mjs';
+export {WARDROBE_SOURCES,WARDROBE_SLOT_SOURCES,WARDROBE_MIXES,compatibleWardrobe,wardrobeLabel,wardrobeSelection,wardrobeBaseSource};
 // A5A isolated semantic contract. No production assets are admitted by green diagnostic CI.
 export const SCHEMA=2;
 export const SLOTS=Object.freeze(['skin','iris','hair','brows','lashes','beard','moustache','stubble','footwear','upper','lower','socks','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
@@ -79,7 +79,7 @@ export function project(raw,{mode='production'}={}){
  }
  const u=effective.upper,l=effective.lower;
  if(own(r.slots,'upper')||own(r.slots,'lower')){
-  if(u.kind!=='asset'||l.kind!=='asset'||r.base.outfitId!==l.model||!compatibleWardrobe(r.base.sex,u.model,l.model)){issues.push({slot:'upper',reason:'unqualified-wardrobe-pair'},{slot:'lower',reason:'unqualified-wardrobe-pair'});effective.upper={kind:'legacy'};effective.lower={kind:'legacy'};}
+  if(u.kind!=='asset'||l.kind!=='asset'||r.base.outfitId!==wardrobeBaseSource(r.base.sex,l.model)||!compatibleWardrobe(r.base.sex,u.model,l.model)){issues.push({slot:'upper',reason:'unqualified-wardrobe-pair'},{slot:'lower',reason:'unqualified-wardrobe-pair'});effective.upper={kind:'legacy'};effective.lower={kind:'legacy'};}
  }
  for(const k of Object.keys(r.slots))if(!SLOTS.includes(k))issues.push({slot:k,reason:'unknown-slot'});
  return {effective,issues};

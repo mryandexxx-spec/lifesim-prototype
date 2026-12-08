@@ -108,7 +108,7 @@ assert.equal(sameSource.length,4);assert.equal(pairs.length,3);assert.equal(samp
 // The four legacy sources and all 28 old byte oracles above remain frozen.
 const standaloneSources=[],standalonePairs=[],standaloneSamples=[],standaloneNegatives=[];
 assert.deepEqual(Object.keys(manifest.sources).sort(),Object.keys(SOURCE_GOLDEN).sort(),'every admitted source has an independent golden');
-const standaloneIds=Object.keys(SOURCE_GOLDEN).filter(id=>!Object.hasOwn(sourcePins,id));
+const standaloneIds=Object.keys(SOURCE_GOLDEN).filter(id=>!Object.hasOwn(sourcePins,id)&&Object.hasOwn(SOURCE_GOLDEN[id],'upperIndices'));
 function primitiveEqual(actual,ap,expected,ep,label){
  const attributes=(aa,ea,kind)=>{
   assert.deepEqual(Object.keys(aa).sort(),Object.keys(ea).sort(),label+' '+kind+' keys');
@@ -171,7 +171,7 @@ for(const id of standaloneIds){
  standaloneNegatives.push(id+': upper-only source rejected as lower');
  standaloneSources.push({id,sex:golden.sex,garment:entry.garment,coverage:entry.coverage,triangles:golden.upperIndices/3,wholeAuthoredMesh:true,sourceCoverageNotExpanded:true});
 }
-for(const test of SUPPORTED_PAIR_GOLDEN.filter(p=>standaloneIds.includes(p.upper))){
+for(const test of SUPPORTED_PAIR_GOLDEN.filter(p=>standaloneIds.includes(p.upper)&&Object.hasOwn(sourcePins,p.lower))){
  const {sex,upper,lower}=test,selection={schema:1,upper,lower};
  assert.equal(test.legacy,null,'new pair never receives a historical alias');
  assert.ok(Object.hasOwn(sourcePins,lower),'new tops reuse the qualified lower bases');

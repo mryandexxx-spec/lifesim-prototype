@@ -1,5 +1,5 @@
 /** Canonical creation draft adapter; no storage or renderer ownership. */
-import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES,WARDROBE_SLOT_SOURCES,compatibleWardrobe,wardrobeLabel} from './appearance-recipe.mjs';
+import {migrateLegacy,restoreRecipe,proposeSelection,listModels,faceAxes,withFaceAxes,FACE_RANGES,WARDROBE_SLOT_SOURCES,compatibleWardrobe,wardrobeLabel,wardrobeBaseSource} from './appearance-recipe.mjs';
 import {qualifiedRuntimeAppearance,CAS_RUNTIME_HAIR,CAS_RUNTIME_OUTFITS,CAS_RUNTIME_FOOTWEAR,CAS_RUNTIME_SEPARATE_BASES} from './cas-runtime-catalog.mjs';
 import {createProfile,PREFERENCE_CATALOG} from './trait-catalog.js';
 import {ASPIRATIONS} from './life-aspirations.js';
@@ -28,7 +28,7 @@ export function editStudioRecipe(raw,field,value){
  else if(field==='upper'||field==='lower'){
   const sources=WARDROBE_SLOT_SOURCES[sex];
   if(value==='none'){delete slots.upper;delete slots.lower;if(CAS_RUNTIME_SEPARATE_BASES[sex].includes(r.base.outfitId))r.base.outfitId=initialRecipe(sex).base.outfitId;}
-  else{if(!sources[field].includes(value))throw Error('Предмет одежды недоступен');const other=field==='upper'?'lower':'upper';slots[field]={model:value,color:'original'};if(!slots[other]){const same=sources[other].includes(r.base.outfitId)?r.base.outfitId:null;const fallback=same??sources[other].find(model=>{const [u,l]=field==='upper'?[value,model]:[model,value];return compatibleWardrobe(sex,u,l)});if(!fallback)throw Error('Нет совместимой вещи');slots[other]={model:fallback,color:'original'};}r.base.outfitId=slots.lower.model;}
+  else{if(!sources[field].includes(value))throw Error('Предмет одежды недоступен');const other=field==='upper'?'lower':'upper';slots[field]={model:value,color:'original'};if(!slots[other]){const same=sources[other].includes(r.base.outfitId)?r.base.outfitId:null;const fallback=same??sources[other].find(model=>{const [u,l]=field==='upper'?[value,model]:[model,value];return compatibleWardrobe(sex,u,l)});if(!fallback)throw Error('Нет совместимой вещи');slots[other]={model:fallback,color:'original'};}r.base.outfitId=wardrobeBaseSource(sex,slots.lower.model);}
  }
  else if(/^axis[012]$/.test(field)){r.base.axes[Number(field.at(-1))]=Number(value)}
  else if(/^axis[345]$/.test(field)){const a=faceAxes(r.base);a[Number(field.at(-1))-3]=Number(value);r.base=withFaceAxes(r.base,a)}

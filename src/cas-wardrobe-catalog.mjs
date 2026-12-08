@@ -38,7 +38,11 @@ export const WARDROBE_CATALOG=freeze({
   female_top_plum01:{...wholeSource('female','female_top_plum01','upper','i2/female_top_plum01-garment.glb',1040868,'8b25f4275b6f0c9d698f5be6ff85bdec49f4364e70b357872c259204b580a600',392407,'e5b3b5dd738c31a5d9832c69efb3f8c23e8f506a5a36f8f1816843ba3e6e5f0f','Сливовый топ',2524),coveragePolicy:'template-inherited-upper-v1',templateSource:'female_casualsuit02'},
   female_top_stripe01:{...wholeSource('female','female_top_stripe01','upper','i2/female_top_stripe01-garment.glb',1041892,'d511a19c8483b2bc2cfb184a1171a8b13898aedd3343139df6cefe2171a856c5',392409,'ef78902f61bec885a02dedb4606f1b73a902e5d1ba2e5f39b8cf7b76ae01fab0','Полосатый топ',2524),coveragePolicy:'template-inherited-upper-v1',templateSource:'female_casualsuit02'},
   female_sport_teal01:{...wholeSource('female','female_sport_teal01','upper','i2/female_sport_teal01-garment.glb',747352,'0401a5341badac3091f3cc69a1b9063e9469f6b906b5742e78586e4f8594dd5b',411929,'de35cbbcdaa8a13898ae5dac5557570bff19b3383fd95ed313a94843f44931fe','Бирюзовый спорттоп',1724),coveragePolicy:'template-inherited-upper-v1',templateSource:'female_sportsuit01'},
-  female_sport_graphite01:{...wholeSource('female','female_sport_graphite01','upper','i2/female_sport_graphite01-garment.glb',748512,'96d4c08ecedd508eaab6044babaf60d922c543c64a652fb4889cbac72d007ae6',411933,'46c099de5c846bd22db92a26056ee458a37b10ca4a0bbac9b3a286a344aa9007','Графитовый спорттоп',1724),coveragePolicy:'template-inherited-upper-v1',templateSource:'female_sportsuit01'}
+  female_sport_graphite01:{...wholeSource('female','female_sport_graphite01','upper','i2/female_sport_graphite01-garment.glb',748512,'96d4c08ecedd508eaab6044babaf60d922c543c64a652fb4889cbac72d007ae6',411933,'46c099de5c846bd22db92a26056ee458a37b10ca4a0bbac9b3a286a344aa9007','Графитовый спорттоп',1724),coveragePolicy:'template-inherited-upper-v1',templateSource:'female_sportsuit01'},
+  male_jeans_indigo01:{...wholeSource('male','male_jeans_indigo01','lower','i2/male_jeans_indigo01-garment.glb',709632,'ff1061255a54cc34302d9de6c22e9b8a603f66ade2700aac3f02c0cbd06858ac',401716,'8bbe43c2604dd28b28c4804963df241741f886f1a0526628c06da2876779e474','Джинсы индиго',1712),coveragePolicy:'template-inherited-lower-v1',templateSource:'male_casualsuit02',baseSource:'male_casualsuit02'},
+  male_trousers_sand01:{...wholeSource('male','male_trousers_sand01','lower','i2/male_trousers_sand01-garment.glb',1046504,'d4875f04726e288949cefaa69acfebffe0b3ff04e34fe172f404ff01c3d8aae5',404313,'1716102eee9a3cbdfd798a2f7bbf1d71b7c2437c30e2f35dbd482e71b35082c2','Песочные брюки',2626),coveragePolicy:'template-inherited-lower-v1',templateSource:'male_elegantsuit01',baseSource:'male_elegantsuit01'},
+  female_shorts_olive01:{...wholeSource('female','female_shorts_olive01','lower','i2/female_shorts_olive01-garment.glb',1207076,'baba3a9ec0cf59b03eebbabc3c72e77aeb2b9cc86b545e96ee6edb14609e5893',425743,'159bbedbcf8f82decb2a40b2dbcca094972dec0f87c650255c43bec2683535cc','Оливковые шорты',2964),coveragePolicy:'template-inherited-lower-v1',templateSource:'female_casualsuit02',baseSource:'female_casualsuit02'},
+  female_sport_navy01:{...wholeSource('female','female_sport_navy01','lower','i2/female_sport_navy01-garment.glb',708640,'f0044c90f274ff2bb24646d70799eace4c80b954c857e03cdd467c9c915bb6e5',391044,'049bef2a84b44e06ca7ba7874230fdccb14473226f8064e463cb08bcdfa8ce74','Синие спортбрюки',1712),coveragePolicy:'template-inherited-lower-v1',templateSource:'female_sportsuit01',baseSource:'female_sportsuit01'}
  },
  holds:[{upper:'female_casualsuit02',lower:'female_sportsuit01',reason:'existing-unqualified-pair'},{upper:'female_top_plum01',lower:'female_sportsuit01',reason:'inherited-parent-held-pair'},{upper:'female_top_stripe01',lower:'female_sportsuit01',reason:'inherited-parent-held-pair'}],
  // Historical names remain stable for receipts and stale clients. They do not
@@ -52,14 +56,25 @@ export const WARDROBE_CATALOG=freeze({
 export const WARDROBE_SOURCES=freeze(Object.fromEntries(['male','female'].map(sex=>[sex,Object.keys(WARDROBE_CATALOG.sources).filter(id=>WARDROBE_CATALOG.sources[id].sex===sex)])));
 export const WARDROBE_SLOT_SOURCES=freeze(Object.fromEntries(['male','female'].map(sex=>[sex,Object.fromEntries(['upper','lower'].map(slot=>[slot,WARDROBE_SOURCES[sex].filter(id=>WARDROBE_CATALOG.sources[id].parts[slot])]))])));
 export const WARDROBE_MIXES=WARDROBE_CATALOG.legacyMixes;
+// Independent lower selections retain an explicitly qualified legacy base.
+export function wardrobeBaseSource(sex,lower){
+ const sources=WARDROBE_CATALOG.sources;
+ if(typeof lower!=='string'||!Object.hasOwn(sources,lower))return null;
+ const l=sources[lower];if(l.sex!==sex||!l.parts.lower)return null;
+ if(l.baseSource===undefined)return l.partition.kind==='legacy-components-v1'?lower:null;
+ const b=Object.hasOwn(sources,l.baseSource)?sources[l.baseSource]:null;
+ if(l.partition.kind!=='whole-slot-v1'||l.partition.slot!=='lower'||l.templateSource!==l.baseSource||l.coveragePolicy!=='template-inherited-lower-v1'||!b||b.partition.kind!=='legacy-components-v1'||!b.parts.lower||b.sex!==sex||b.bodyFamily!==l.bodyFamily||b.interface!==l.interface)return null;
+ return l.baseSource;
+}
 export function compatibleWardrobe(sex,upper,lower){
- const u=WARDROBE_CATALOG.sources[upper],l=WARDROBE_CATALOG.sources[lower];
- return !!(u&&l&&u.sex===sex&&l.sex===sex&&u.parts.upper&&l.parts.lower&&u.bodyFamily===l.bodyFamily&&u.interface===l.interface&&!WARDROBE_CATALOG.holds.some(p=>p.upper===upper&&p.lower===lower));
+ const sources=WARDROBE_CATALOG.sources,base=wardrobeBaseSource(sex,lower);
+ const u=Object.hasOwn(sources,upper)?sources[upper]:null,l=base?sources[lower]:null;
+ return !!(u&&l&&u.sex===sex&&u.parts.upper&&u.bodyFamily===l.bodyFamily&&u.interface===l.interface&&!WARDROBE_CATALOG.holds.some(p=>p.upper===upper&&(p.lower===lower||p.lower===base)));
 }
 export function wardrobeLabel(slot,id){return WARDROBE_CATALOG.sources[id]?.parts[slot]?.label??id}
 export function wardrobeSelection(r){
  const upper=r?.slots?.upper?.model,lower=r?.slots?.lower?.model;
  if(upper===undefined&&lower===undefined)return null;
- if(!compatibleWardrobe(r?.base?.sex,upper,lower)||r?.base?.outfitId!==lower)throw new TypeError('appearance: unqualified wardrobe selection');
+ if(!compatibleWardrobe(r?.base?.sex,upper,lower)||r?.base?.outfitId!==wardrobeBaseSource(r?.base?.sex,lower))throw new TypeError('appearance: unqualified wardrobe selection');
  return upper===lower?null:{schema:1,upper,lower};
 }

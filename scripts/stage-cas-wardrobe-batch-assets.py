@@ -42,6 +42,15 @@ TEMPLATE_V3_IDS = TEMPLATE_V2_IDS | frozenset((
     'female_top_stripe01',
 ))
 
+# W09: exact reviewed lower set, not a generic mixed-slot intake.
+TEMPLATE_V4_LOWER_IDS = frozenset((
+    'female_shorts_olive01',
+    'female_sport_navy01',
+    'male_jeans_indigo01',
+    'male_trousers_sand01',
+))
+TEMPLATE_V4_IDS = TEMPLATE_V3_IDS | TEMPLATE_V4_LOWER_IDS
+
 
 def need(condition, reason):
     if not condition:
@@ -126,7 +135,7 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
     stage is the existing CAS staging directory. No cache/catalog/module is
     patched here. Every payload and notice is verified before any write.
     """
-    need(coverage_policy in ('source-delete-rays-3profile-v1', 'template-inherited-upper-v1'), 'known coverage policy')
+    need(coverage_policy in ('source-delete-rays-3profile-v1', 'template-inherited-upper-v1', 'template-inherited-slots-v1'), 'known coverage policy')
     stage, lock_path = P(stage), P(lock_path)
     need(stage.is_dir() and not stage.is_symlink(), 'existing regular stage directory')
     stage = stage.resolve()
@@ -139,7 +148,9 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
     need(type(package) is str and re.fullmatch(r'cas-wardrobe-[a-z0-9]+(?:-[a-z0-9]+)*', package), 'package name')
     accepted = lock['accepted']
     need(type(accepted) is list, 'accepted batch size')
-    if package == 'cas-wardrobe-template-v3':
+    if package == 'cas-wardrobe-template-v4':
+        need(len(accepted) == 16, 'accepted v4 batch size')
+    elif package == 'cas-wardrobe-template-v3':
         need(len(accepted) == 12, 'accepted v3 batch size')
     elif package == 'cas-wardrobe-template-v2':
         need(len(accepted) == 8, 'accepted v2 batch size')
@@ -147,12 +158,16 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
         need(2 <= len(accepted) <= 4, 'accepted batch size')
     need(all(type(item) is str and re.fullmatch(r'(?:male|female)_[a-z][a-z0-9_]{0,47}', item) for item in accepted), 'runtime aliases')
     need(len(accepted) == len(set(accepted)), 'duplicate runtime alias')
-    if package == 'cas-wardrobe-template-v3':
+    if package == 'cas-wardrobe-template-v4':
+        need(set(accepted) == TEMPLATE_V4_IDS, 'exact v4 runtime aliases')
+        need(coverage_policy == 'template-inherited-slots-v1', 'v4 coverage policy')
+    elif package == 'cas-wardrobe-template-v3':
         need(set(accepted) == TEMPLATE_V3_IDS, 'exact v3 runtime aliases')
         need(coverage_policy == 'template-inherited-upper-v1', 'v3 coverage policy')
     elif package == 'cas-wardrobe-template-v2':
         need(set(accepted) == TEMPLATE_V2_IDS, 'exact v2 runtime aliases')
         need(coverage_policy == 'template-inherited-upper-v1', 'v2 coverage policy')
+    need(coverage_policy != 'template-inherited-slots-v1' or package == 'cas-wardrobe-template-v4', 'mixed slot policy requires exact v4 package')
     accepted = sorted(accepted)
     checked = lock_path.resolve().parent
     manifest_path = checked / 'manifest.json'
@@ -174,7 +189,11 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
         item = manifest['assets'][asset]
         exact_keys(item, ('sex', 'slot', 'bodySourceSHA256'), 'asset ' + asset)
         need(item['sex'] in ('male', 'female') and asset.startswith(item['sex'] + '_'), 'asset sex ' + asset)
-        need(item['slot'] == 'upper', 'standalone upper slot ' + asset)
+        if package == 'cas-wardrobe-template-v4':
+            expected_slot = 'lower' if asset in TEMPLATE_V4_LOWER_IDS else 'upper'
+            need(item['slot'] == expected_slot, 'exact v4 slot ' + asset)
+        else:
+            need(item['slot'] == 'upper', 'standalone upper slot ' + asset)
         need(type(item['bodySourceSHA256']) is str and re.fullmatch(r'[0-9a-f]{64}', item['bodySourceSHA256']), 'body SHA ' + asset)
         body_path = stage_path(stage, 'i2/' + item['sex'] + '-d1.glb')
         need(body_path.is_file(), 'staged D1 body ' + asset)
@@ -219,7 +238,8 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
             need(mask['asset'] == asset and mask['sex'] == item['sex'], 'coverage identity ' + asset)
             need(mask['bodySourceSHA256'] == item['bodySourceSHA256'], 'coverage D1 body digest ' + asset)
             need(type(mask['axes']) is list and len(mask['axes']) == 3 and all(type(value) in (int, float) and value == 0 for value in mask['axes']), 'coverage neutral axes ' + asset)
-            need(mask['coveragePolicy'] == coverage_policy, 'coverage policy ' + asset)
+            expected_policy = ('template-inherited-' + item['slot'] + '-v1') if package == 'cas-wardrobe-template-v4' else coverage_policy
+            need(mask['coveragePolicy'] == expected_policy, 'coverage policy ' + asset)
             need(type(mask['indices']) is list and bool(mask['indices']), 'coverage primitive arrays ' + asset)
             need(all(type(indices) is list and len(indices) % 3 == 0 and all(type(index) is int and index >= 0 for index in indices) for indices in mask['indices']), 'coverage triangle indices ' + asset)
     payload['licenses/' + package + '/MANIFEST.json'] = manifest_raw
@@ -258,6 +278,6 @@ if __name__ == '__main__':
     parser.add_argument('stage')
     parser.add_argument('lock')
     parser.add_argument('--archive')
-    parser.add_argument('--coverage-policy', default='source-delete-rays-3profile-v1', choices=('source-delete-rays-3profile-v1','template-inherited-upper-v1'))
+    parser.add_argument('--coverage-policy', default='source-delete-rays-3profile-v1', choices=('source-delete-rays-3profile-v1','template-inherited-upper-v1','template-inherited-slots-v1'))
     args = parser.parse_args()
     install(args.stage, args.lock, archive=args.archive, coverage_policy=args.coverage_policy)

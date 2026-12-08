@@ -20,11 +20,42 @@ function modelBounds(node){
 }
 const corners=b=>{const out=[];for(const x of [b.min[0],b.max[0]])for(const y of [b.min[1],b.max[1]])for(const z of [b.min[2],b.max[2]])out.push([x,y,z]);return out};
 const pose={x:0,y:0,z:0,yaw:0},actor={action:null};
+// Mobile viewport updates can temporarily change the dialog and canvas in
+// different frames. Keep the last valid camera rect; reject a persistent
+// mismatch rather than destroying the session on the first transient sample.
+// The deadline belongs to the whole invalid interval, not each new rect.
+export function createStudioLayoutGate(maxWaitMs=1500){
+ if(!Number.isFinite(maxWaitMs)||maxWaitMs<=0)throw new TypeError('Invalid studio layout deadline');
+ let invalidSince=null;
+ const values=r=>[r.left,r.top,r.width,r.height];
+ return Object.freeze({
+  pending:()=>invalidSince!==null,
+  sample(stage,canvas,now){
+   const sv=values(stage),cv=values(canvas);
+   if(!Number.isFinite(now)||![...sv,...cv].every(Number.isFinite)||sv[2]<0||sv[3]<0||cv[2]<0||cv[3]<0)throw Error('Invalid studio layout geometry');
+   if(stage.width>0&&stage.height>0&&canvas.width>0&&canvas.height>0){
+    const x=(stage.left-canvas.left)/canvas.width,y=(canvas.top+canvas.height-stage.top-stage.height)/canvas.height,w=stage.width/canvas.width,h=stage.height/canvas.height;
+    if(x>=-.002&&y>=-.002&&x+w<=1.002&&y+h<=1.002){
+     const left=Math.max(0,x),bottom=Math.max(0,y),right=Math.min(1,x+w),top=Math.min(1,y+h);
+     if(right>left&&top>bottom){
+      invalidSince=null;
+      return [left,bottom,right-left,top-bottom];
+     }
+    }
+   }
+   invalidSince??=now;
+   if(now-invalidSince>=maxWaitMs)throw Error('Studio stage outside game canvas after layout settle: '+JSON.stringify({stage:sv,canvas:cv,elapsed:now-invalidSince}));
+   return null;
+  }
+ });
+}
+const frameLayoutKey=(s,c)=>[s.left,s.top,s.width,s.height,c.left,c.top,c.width,c.height].join(':');
 export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=null,namespace,enableMorph=false,onState=()=>{},onFault=()=>{}}){
  let liveDraft=null,liveDraftAxis=null;
  let state=createStudioAppearanceSession(initial,resume?.history??[]),active=null,candidate=null,disposed=false,room=null,layer,root,camera,backdrop;
  let yaw=resume?.camera?.yaw??15,focus=resume?.camera?.focus??'body',viewKey='',rendered=0,lastRender=null,contactBones=null;
  const doc=stage.ownerDocument,canvas=app.graphicsDevice.canvas,composition=app.scene.layers;
+ const layoutGate=createStudioLayoutGate();
  const media=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)'),reactions=createStudioReactionController();
  const reactionsAllowed=()=>!media.matches&&!doc.hidden&&!disposed&&!scope.signal.aborted&&!graphicsLost(app.graphicsDevice);
  const reactionReady=()=>!!active&&!liveDraft&&!candidate&&!state.pending&&!state.error&&reactionsAllowed();
@@ -53,10 +84,14 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
  function frameCamera(){
   if(graphicsLost(app.graphicsDevice))return;
   const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();
-  if(!s.width||!s.height||!c.width||!c.height)return;
-  const x=(s.left-c.left)/c.width,y=(c.bottom-s.bottom)/c.height,w=s.width/c.width,h=s.height/c.height;
-  if(x<-.002||y<-.002||x+w>1.002||y+h>1.002)throw Error('Studio stage outside game canvas');
-  camera.camera.rect=new pc.Vec4(Math.max(0,x),Math.max(0,y),Math.min(w,1),Math.min(h,1));
+  const rect=layoutGate.sample(s,c,doc.defaultView.performance.now());
+  if(!rect){
+   // A previous frame is no longer a valid creation/portrait witness.
+   // Do not install an invalid rect or mark the new layout rendered.
+   if(lastRender){lastRender=null;notify()}
+   return false;
+  }
+  camera.camera.rect=new pc.Vec4(...rect);
   const aspect=s.width/s.height;camera.camera.aspectRatio=aspect;
   const b=active?.bounds??{min:[-.4,0,-.2],max:[.4,1.8,.2],h:1.8};
   const a=yaw*Math.PI/180,sn=Math.sin(a),cs=Math.cos(a),tan=Math.tan(camera.camera.fov*Math.PI/360);
@@ -64,9 +99,9 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
   if(focus==='face'){target=headTarget(b);distance=Math.max(b.h*.18/tan,b.h*.14/(tan*aspect))+.16}
   else distance=Math.max(...corners(b).map(([x,y,z])=>{const dx=x-target[0],dy=y-target[1],dz=z-target[2];return sn*dx+cs*dz+Math.max(Math.abs(dy)/(tan*.91),Math.abs(cs*dx-sn*dz)/(tan*aspect*.91))}))+.025;
   camera.setPosition(target[0]+sn*distance,target[1],target[2]+cs*distance);camera.lookAt(...target);backdrop.setEulerAngles(0,yaw,0);
-  app.renderNextFrame=true;viewKey=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');
+  app.renderNextFrame=true;viewKey=frameLayoutKey(s,c);return true;
  }
- function resize(){const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();const key=[s.left,s.top,s.width,s.height,c.width,c.height].join(':');if(key!==viewKey)frameCamera()}
+ function resize(){const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();if(layoutGate.pending()||frameLayoutKey(s,c)!==viewKey)frameCamera()}
  function receipt(){return {ready:!!active&&!state.pending&&!graphicsLost(app.graphicsDevice),appearance:state.committed,pending:state.pending?.ticket??null,error:state.error,history:state.history.length,rows:native.stats(),owned:native.state(),camera:{yaw,focus},rendered,lastRender,room:room?.receipt(),deviceAlive:!graphicsLost(app.graphicsDevice),layerId:layer.id,reaction:reactions.state(),reactionsAllowed:reactionReady(),liveDraft:liveDraft?.slice()??null,liveDraftAxis}}
  function notify(){onState(receipt())}
  function updateRig(r,dt,paused){
@@ -93,6 +128,7 @@ export function createStudioPreview({pc,app,runtime,scope,stage,initial,resume=n
  function postrender(){
   if(disposed||scope.signal.aborted||graphicsLost(app.graphicsDevice))return;rendered++;if(!active)return;
   const s=stage.getBoundingClientRect(),c=canvas.getBoundingClientRect();
+  if(layoutGate.pending()||frameLayoutKey(s,c)!==viewKey){if(lastRender){lastRender=null;notify()}return;}
   const project=v=>{const p=camera.camera.worldToScreen(new pc.Vec3(...v),undefined,c.width,c.height);return [p.x+c.left-s.left,p.y+c.top-s.top]};
   const pts=corners(active.bounds).map(project);
   const priorKey=lastRender?.recipeKey;
