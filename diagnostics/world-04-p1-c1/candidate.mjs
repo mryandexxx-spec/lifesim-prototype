@@ -42,7 +42,7 @@ try{
  assert.equal(process.argv.length,10,'baseline, summary, dev, heldout, out, plan, freeze, workflow');
  const planBytes=read(planFile),freezeBytes=read(freezeFile),jobBytes=read(workflowFile),plan=JSON.parse(planBytes),frozen=JSON.parse(freezeBytes);
  const runnerSha256=hash(read(new URL(import.meta.url))),planSha256=hash(planBytes),workflowSha256=hash(jobBytes);
- same(frozen,{schema:1,id:'WORLD-04-P1-C1',baseline:plan.baseline.commit,baselineTree:plan.baseline.tree,
+ same(frozen,{schema:1,id:'WORLD-04-P1-C2',baseline:plan.baseline.commit,baselineTree:plan.baseline.tree,
   implementationCommit:plan.implementation.commit,implementationTree:plan.implementation.tree,runnerSha256,planSha256,workflowSha256},'freeze pins');
  inputs={...frozen,freezeSha256:hash(freezeBytes)};
  assert.equal(process.versions.node,'22.23.5');assert.equal(plan.baseline.node,process.versions.node);
@@ -194,6 +194,17 @@ try{
   same(result.sink,expectedSink,'buffered actual outputs');
   return out;
  }
+ // Result.sink was already compared to exact reference-backed trace rows.
+ // Independently inspect the committed envelope, not just the returned buffer.
+ function verifyPublishedWindow(m,result,before){
+  const after=m.inspect();
+  assert.equal(after.generation,before.generation+1,'one committed generation per successful window');
+  same(after.sink,[...before.sink,...result.sink],'actual accumulated committed sink');
+  const keys=after.sink.filter(x=>x.kind!=='event').map(x=>candidateNative.ownedEffectKey(x.value.ownedEffect));
+  assert.equal(new Set(keys).size,keys.length,'duplicate effect in published accumulated sink');
+  return {generationBefore:before.generation,generationAfter:after.generation,publishedRows:after.sink.length,
+   publishedSinkSha256:hash(canonical(after.sink)),uniqueEffectKeys:keys.length};
+ }
  function expectCreationRefusal(inputRows,reason,options={}){
   let error=null;try{machine(inputRows,options);}catch(e){error=e;}
   assert.ok(error,'unsafe city accepted');if(typeof reason==='string')assert.equal(error.message,reason);else assert.match(error.message,reason);
@@ -228,6 +239,11 @@ try{
    result.duplicateWaitingProfile=expectCreationRefusal([duplicateWaiting,b],'p1-duplicate-known-person');
    result.missingResidence=expectCreationRefusal([inputWith(a,l=>{delete l.linksByResident[ar.known.active[0]];}),b],/^(checkpoint-|p1-)/);
    result.staleCatalog=expectCreationRefusal(items,'p1-stale-catalog',{expectedRevision:reference.catalogRevision+1});
+   const graphProbe=expectAbort(machine(items),{steps:1,fault:{kind:'graph-readonly'}},'p1-graph-readonly-probe-complete');
+   assert.equal(graphProbe.witness.phase,'graph-readonly');assert.equal(graphProbe.witness.nativeReadParity,true);
+   assert.ok(graphProbe.witness.inactiveHistoryOnly>0&&graphProbe.witness.activeNotHistoryOnly>0);
+   same(graphProbe.witness.denied,['persons','pairs','history-add','history-delete','history-clear','index-set','index-delete','index-clear','index-entry-add','index-entry-clear','index-replace','history-replace','index-callback','history-callback','native-map-set','native-set-add'],'native metadata mutation refusals');
+   result.nativeGraphMetadataReadOnly=graphProbe.witness;
    for(const [kind,reason] of [['foreign-token','p1-foreign-or-missing-token'],['missing-token','p1-foreign-or-missing-token'],['duplicate-phase','p1-duplicate-or-out-of-order-phase'],['duplicate-iterator','p1-duplicate-native-iterator'],['duplicate-actor','p1-duplicate-actor'],['duplicate-league','p1-duplicate-global-phase']]){
     assert.equal(traces[0][0].league.completed.length,0,'duplicate phase negative includes no-due step');
     const m=machine(items);expectAbort(m,{steps:1,fault:{kind}},reason);result[kind]=true;
@@ -240,21 +256,35 @@ try{
   if(pair.caseId==='work-valid'&&pair.seed===101){
    const bad=inputWith(a,l=>{const tag=l.shared.homeMarket.orders[0].ownedEffect;Object.assign(tag,b.address);});
    result.foreignDestination=expectCreationRefusal([bad,b],'p1-foreign-or-untagged-effect');
-   const m=machine(items),due=pair.due.step;
+   const m=machine(items),due=pair.due.step,windowBefore=m.inspect();
    assert.ok(due>0);
    const failed=expectAbort(m,{steps:traces[0].length,fault:{kind:'after-first-due',step:due}},'p1-injected-after-first-due');
    assert.equal(failed.witness.phase,'fault-after-first-due');assert.equal(failed.witness.step,due);assert.ok(failed.witness.secondPostNotStarted);
    assert.equal(failed.witness.stagedSalary.length,1);assert.equal(failed.witness.arrivedHome.length,1);assert.equal(failed.witness.arrivedPantry.length,1);
-   const retry=m.execute({steps:traces[0].length});verifyWindow(m,retry,rows,traces,{finals});result.windowFault={witness:failed.witness,retry:true};
+   const retry=m.execute({steps:traces[0].length});verifyWindow(m,retry,rows,traces,{finals});
+   const windowPublished=verifyPublishedWindow(m,retry,windowBefore);
+   const whole=m.inspect();
+   assert.equal(whole.sink.filter(x=>x.step===due&&x.kind!=='event').length,6,'six real due effects in committed sink');
+   result.windowFault={witness:failed.witness,retry:true,published:windowPublished};
    // Separate one-step transaction exactly at the real same-due boundary.
-   const one=machine(items),prefix=one.execute({steps:due});
+   const one=machine(items),prefixBefore=one.inspect(),prefix=one.execute({steps:due});
    verifyWindow(one,prefix,rows,traces.map(t=>t.slice(0,due)));
+   const prefixPublished=verifyPublishedWindow(one,prefix,prefixBefore),oneBefore=one.inspect();
    const oneFailed=expectAbort(one,{steps:1,fault:{kind:'after-first-due',step:0}},'p1-injected-after-first-due');
    assert.equal(oneFailed.witness.phase,'fault-after-first-due');
+   assert.equal(oneFailed.witness.stagedSalary.length,1);assert.equal(oneFailed.witness.arrivedHome.length,1);assert.equal(oneFailed.witness.arrivedPantry.length,1);assert.ok(oneFailed.witness.secondPostNotStarted);
    const oneRetry=one.execute({steps:1});verifyWindow(one,oneRetry,rows,traces.map(t=>t.slice(due,due+1)),{offset:due});
-   const rest=traces[0].length-due-1;
-   if(rest){const tail=one.execute({steps:rest});verifyWindow(one,tail,rows,traces.map(t=>t.slice(due+1)),{offset:due+1,finals});}
-   result.oneStepFault={witness:oneFailed.witness,retry:true};
+   const onePublished=verifyPublishedWindow(one,oneRetry,oneBefore),afterRetry=one.inspect();
+   assert.equal(afterRetry.sink.slice(oneBefore.sink.length).filter(x=>x.kind!=='event').length,6,'six real due effects published once on retry');
+   const rest=traces[0].length-due-1;assert.ok(rest>0);
+   const tail=one.execute({steps:rest});verifyWindow(one,tail,rows,traces.map(t=>t.slice(due+1)),{offset:due+1,finals});
+   const tailPublished=verifyPublishedWindow(one,tail,afterRetry),stitched=one.inspect();
+   same(stitched.state,whole.state,'split and uninterrupted committed city parity');
+   const globalSteps=(rows,offset)=>rows.map(x=>({...x,step:x.step+offset}));
+   same([...globalSteps(stitched.sink.slice(0,oneBefore.sink.length),0),
+    ...globalSteps(stitched.sink.slice(oneBefore.sink.length,afterRetry.sink.length),due),
+    ...globalSteps(stitched.sink.slice(afterRetry.sink.length),due+1)],whole.sink,'actual accumulated journal equals uninterrupted commit after local step normalization');
+   result.oneStepFault={witness:oneFailed.witness,retry:true,prefixPublished,onePublished,tailPublished,committedJournalParity:true};
    const altered=copy(retry);altered.trace[due][hidA].receipts=[];
    assert.throws(()=>verifyWindow(m,altered,rows,traces,{finals}));result.missingActualSalaryDetected=true;
   }

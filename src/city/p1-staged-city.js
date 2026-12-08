@@ -15,6 +15,8 @@ import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointWrite} fro
 import {openP1NativePhases,setIndependentHouseholdControls} from '../resident-activity-runtime.js';
 import {settleHouseholdSportsReactions} from '../household-clock.js';
 import {advanceSportsWorld} from '../sports-league.js';
+import {listRelationsFor} from '../social-graph.js';
+import {historyOnlyPerson} from '../romance.js';
 import {captureNativeFinanceCursor,scopeNativeFinanceSince,requireNativeEffectOwner} from './native-effect-owner.js';
 
 const DT=.30,MAX_STEPS=80;
@@ -209,6 +211,81 @@ function readonlyView(value,cache=new WeakMap()){
  const proxy=new Proxy(value,{get:(o,k)=>readonlyView(Reflect.get(o,k),cache),set:denied,deleteProperty:denied,defineProperty:denied,setPrototypeOf:denied,preventExtensions:denied});
  cache.set(value,proxy);return proxy;
 }
+// The strict native restore owns the non-enumerable graph metadata. Materialize
+// its lazy adjacency with the native reader before sealing, not by reconstructing
+// a graph from the JSON transport. Native Map/Set reads remain valid; no mutable
+// collection or callback receiver escapes these scoped views.
+function readOnlyCollection(collection){
+ const denied=()=>{throw Error('p1-global-write');};
+ let proxy;
+ proxy=new Proxy(collection,{
+  get(target,key){
+   if(key==='size')return target.size;
+   if(['set','add','delete','clear'].includes(key))return denied;
+   if(key==='forEach')return (fn,thisArg)=>target.forEach((value,k)=>fn.call(thisArg,value,k,proxy));
+   if(key===Symbol.iterator||['get','has','keys','values','entries'].includes(key)){
+    const method=target[key];return typeof method==='function'?method.bind(target):undefined;
+   }
+   return Reflect.get(target,key,proxy);
+  },
+  set:denied,deleteProperty:denied,defineProperty:denied,setPrototypeOf:denied,preventExtensions:denied
+ });
+ return proxy;
+}
+function graphReads(graph){
+ return graph.persons.map(id=>({id,historyOnly:historyOnlyPerson(graph,id),relations:listRelationsFor(graph,id)}));
+}
+function sealNativeGraph(root,canonical,inactiveIds){
+ const graph=root.socialGraph;
+ same(graph,canonical,'p1-native-graph-projection');
+ const before=copy(graphReads(graph));
+ need(graph._historyOnly instanceof Set&&graph._links instanceof Map,'p1-native-graph-metadata');
+ same(sorted(graph._historyOnly),sorted(inactiveIds),'p1-native-history-only');
+ // Native adjacency is already built. Wrap every nested Set before the Map;
+ // neither a frozen Map alone nor a shallow read-only graph protects its entries.
+ const links=new Map([...graph._links].map(([id,keys])=>{
+  need(keys instanceof Set,'p1-native-graph-index');
+  return [id,readOnlyCollection(new Set(keys))];
+ }));
+ Object.defineProperty(graph,'_historyOnly',{value:readOnlyCollection(new Set(graph._historyOnly)),enumerable:false,configurable:true});
+ Object.defineProperty(graph,'_links',{value:readOnlyCollection(links),enumerable:false,configurable:true});
+ freeze(graph);
+ same(graphReads(graph),before,'p1-native-graph-read-parity');
+ same(graph,canonical,'p1-native-graph-transport-parity');
+ return graph;
+}
+function probeNativeGraph(root,active,inactive){
+ const graph=root.socialGraph,before=copy(graphReads(graph)),bytes=JSON.stringify(graph);
+ need(inactive.length>0&&active.length>0,'p1-graph-probe-owner');
+ need(inactive.every(id=>historyOnlyPerson(graph,id))&&active.every(id=>!historyOnlyPerson(graph,id)),'p1-graph-probe-history');
+ need(Object.isFrozen(graph)&&!Object.keys(graph).includes('_links')&&!Object.keys(graph).includes('_historyOnly'),'p1-graph-probe-descriptors');
+ const id=inactive[0],activeId=active[0],denied=[];
+ const attempts=[
+  ['persons',()=>graph.persons.push(activeId)],
+  ['pairs',()=>{graph.pairs['p1-probe']=null;}],
+  ['history-add',()=>graph._historyOnly.add(activeId)],
+  ['history-delete',()=>graph._historyOnly.delete(id)],
+  ['history-clear',()=>graph._historyOnly.clear()],
+  ['index-set',()=>graph._links.set(id,new Set())],
+  ['index-delete',()=>graph._links.delete(id)],
+  ['index-clear',()=>graph._links.clear()],
+  ['index-entry-add',()=>graph._links.get(id).add('p1-probe')],
+  ['index-entry-clear',()=>graph._links.get(id).clear()],
+  ['index-replace',()=>Object.defineProperty(graph,'_links',{value:new Map()})],
+  ['history-replace',()=>Object.defineProperty(graph,'_historyOnly',{value:new Set()})],
+  ['index-callback',()=>graph._links.forEach((keys,k,map)=>map.clear())],
+  ['history-callback',()=>graph._historyOnly.forEach((value,k,set)=>set.clear())],
+  ['native-map-set',()=>Map.prototype.set.call(graph._links,id,new Set())],
+  ['native-set-add',()=>Set.prototype.add.call(graph._historyOnly,activeId)]
+ ];
+ for(const [name,attempt] of attempts){
+  let refused=false;try{attempt();}catch(e){refused=e instanceof TypeError||e.message==='p1-global-write';}
+  need(refused,'p1-graph-write-accepted:'+name);denied.push(name);
+ }
+ same(graphReads(graph),before,'p1-graph-probe-read-changed');
+ need(JSON.stringify(graph)===bytes,'p1-graph-probe-transport-changed');
+ return {nativeReadParity:true,inactiveHistoryOnly:inactive.length,activeNotHistoryOnly:active.length,denied};
+}
 function openStage(base,catalog,spatials,generation){
  const s={live:true,catalog,base,generation,clock:copy(base.clock),global:{sportsWorld:copy(base.league)},
   owners:new Map(),people:new Map(),lots:new Map(),rng:copy(base.rng),interval:null,trace:[],sink:[],counts:[],cache:new WeakMap(),witness:null};
@@ -233,7 +310,7 @@ function openStage(base,catalog,spatials,generation){
   readOnlyGetter(root,'careerSystem',()=>career);readOnlyGetter(root,'recruitmentSystem',()=>recruitment);
   readOnlyGetter(root,'calendar',()=>base.calendar);
   readOnlyGetter(root,'sportsWorld',()=>readonlyView(s.global.sportsWorld,s.cache));
-  const graph=freeze(graphProjection(base,h));readOnlyGetter(root,'socialGraph',()=>graph);
+  const graph=sealNativeGraph(root,graphProjection(base,h),h.personIds.filter(id=>!h.active.includes(id)));readOnlyGetter(root,'socialGraph',()=>graph);
   if(h.library){const library=freeze(libraryProjection(base,h));readOnlyGetter(root,'characterLibrary',()=>library);}
  }
  return s;
@@ -312,6 +389,13 @@ function actualStep(s,index,fault){
  const rows=[...work.values()];
  if(fault?.kind==='foreign-token'){need(rows.length===2,'p1-probe-two-owners');requireP1StagedOwner(rows[0].o.root,rows[1].token);}
  if(fault?.kind==='missing-token')requireNativeEffectOwner(rows[0].o.root,undefined);
+ if(fault?.kind==='graph-readonly'){
+  const w=rows.find(x=>Object.keys(x.o.root.people).some(id=>!x.o.active.includes(id)));
+  need(w,'p1-graph-probe-inactive-owner');
+  const inactive=Object.keys(w.o.root.people).filter(id=>!w.o.active.includes(id));
+  s.witness={step:index,phase:'graph-readonly',...probeNativeGraph(w.o.root,w.o.active,inactive)};
+  throw Error('p1-graph-readonly-probe-complete');
+ }
  for(const w of rows){
   s.witness={step:index,phase:'pre',owner:w.o.hid};
   phase(w.o.root,w.token,'new','pre');
