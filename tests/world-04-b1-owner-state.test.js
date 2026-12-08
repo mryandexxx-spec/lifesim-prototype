@@ -21,7 +21,8 @@ async function fixture(t,root){
  const original=JSON.stringify(root),map=new Map([['source',original]]);
  let writes=0;
  const storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>{assert.equal(k,'bound');writes++;map.set(k,v);}};
- const lease=ok(await acquireSaveLease({request:(_n,_o,fn)=>fn({name:'bound'})},'bound')).lease;
+ const grant=await acquireSaveLease({request:(_n,_o,fn)=>fn({name:'bound'})},'bound');
+ assert.equal(grant.status,'held');const lease=grant.lease;assert.ok(lease);
  t.after(()=>releaseSaveLease(lease));
  const native=openIndependentStorageSession(storage,'source','bound');
  assert.equal(native.status,'ready',native.reason);
