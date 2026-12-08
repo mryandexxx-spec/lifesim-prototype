@@ -1,0 +1,45 @@
+name: B2.6 R12 Q-W1 rigid two-door qualification (DO NOT MERGE)
+on:
+  push:
+    branches: [diag/b26-wardrobe-geometry-20261208]
+permissions:
+  contents: read
+jobs:
+  rigid-cabinet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pinned engine and existing WebKit environment
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          npm ci
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+      - name: Actual second GLB through unchanged native part controller
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -m py_compile tests/b26-wardrobe-rigid-preview.py
+          timeout --kill-after=15s 150s python -u tests/b26-wardrobe-rigid-preview.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b26-r12-q-w1-rigid-preview
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
