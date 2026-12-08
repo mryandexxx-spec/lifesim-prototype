@@ -1,7 +1,6 @@
 name: B2.6 dresser aggregate extraction qualification
 on:
-  push:
-    branches: [integrate/b26-dresser-r16]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
