@@ -466,6 +466,108 @@ class WardrobeTransportContract(unittest.TestCase):
             self.assertEqual(manifest['files'][name], digest_row((v4 / name).read_bytes()))
         self.assertEqual(manifest['files']['licenses/CC0-1.0.md'], previous['files']['licenses/CC0-1.0.md'])
 
+    def v5_fixture(self):
+        # Synthetic container headers only, independent literal inventory.
+        expected = (
+            'female_shorts_olive01', 'female_sport_graphite01',
+            'female_sport_navy01', 'female_sport_teal01',
+            'female_top_plum01', 'female_top_stripe01',
+            'male_crewneck01', 'male_jeans_indigo01',
+            'male_knit_grid01', 'male_knit_relaxed01', 'male_knit_sage01',
+            'male_sweater01', 'male_tee_navy01', 'male_tee_relaxed01',
+            'male_tee_stripe01', 'male_trousers_sand01',
+            'male_mid_sleeve_navy01', 'male_mid_sleeve_cream01', 'male_mid_sleeve_burgundy01',
+        )
+        lower = {'female_shorts_olive01', 'female_sport_navy01',
+                 'male_jeans_indigo01', 'male_trousers_sand01'}
+        temporary = tempfile.TemporaryDirectory(prefix='cas-wardrobe-v5-test-')
+        self.addCleanup(temporary.cleanup)
+        fixture = TransportFixture(pathlib.Path(temporary.name),
+                                   package='cas-wardrobe-template-v5', aliases=expected)
+        for id in expected:
+            slot = 'lower' if id in lower else 'upper'
+            fixture.assets[id]['slot'] = slot
+            path = 'coverage/' + id + '-coverage.json'
+            mask = json.loads(fixture.payload[path])
+            mask['coveragePolicy'] = 'template-inherited-' + slot + '-v1'
+            fixture.payload[path] = encoded(mask)
+        fixture.write_bundle()
+        return fixture
+
+    def test_v5_exact_mixed_slot_inventory_preserves_every_byte(self):
+        fixture = self.v5_fixture()
+        self.rejected_without_writes(fixture, 'v5 coverage policy',
+                                     coverage_policy='template-inherited-upper-v1')
+        result = self.install(fixture, coverage_policy='template-inherited-slots-v1')
+        for name, data in fixture.payload.items():
+            dest = fixture.destination_for[name]
+            self.assertEqual((fixture.stage / dest).read_bytes(), data)
+            self.assertEqual(result[dest], digest_row(data))
+        receipt = json.loads((fixture.stage / 'wardrobe-batch-assets.json').read_bytes())
+        self.assertEqual(receipt['assets'], fixture.assets)
+
+    def test_v5_rejects_unreviewed_ids_slot_and_policy_before_writes(self):
+        policy = 'template-inherited-slots-v1'
+        for change, reason in (
+            ('missing', 'accepted v5 batch size'),
+            ('extra', 'accepted v5 batch size'),
+            ('unknown', 'exact v5 runtime aliases'),
+            ('duplicate', 'duplicate runtime alias'),
+            ('wrong-package', 'accepted v4 batch size'),
+        ):
+            with self.subTest(change=change):
+                fixture = self.v5_fixture()
+                ids = list(fixture.lock['accepted'])
+                if change == 'missing':
+                    ids.pop()
+                elif change == 'extra':
+                    ids.append('male_unreviewed')
+                elif change == 'unknown':
+                    ids[-1] = 'male_unreviewed'
+                elif change == 'duplicate':
+                    ids[-1] = ids[0]
+                else:
+                    fixture.lock['package'] = 'cas-wardrobe-template-v4'
+                fixture.lock['accepted'] = ids
+                fixture.write_lock()
+                self.rejected_without_writes(fixture, reason, coverage_policy=policy)
+        for id, slot in (('male_jeans_indigo01', 'upper'), ('male_mid_sleeve_navy01', 'lower')):
+            fixture = self.v5_fixture()
+            fixture.assets[id]['slot'] = slot
+            fixture.write_bundle()
+            self.rejected_without_writes(fixture, 'exact v5 slot ' + id, coverage_policy=policy)
+        for id, wrong in (('male_jeans_indigo01', 'template-inherited-upper-v1'),
+                          ('male_mid_sleeve_navy01', 'template-inherited-lower-v1')):
+            fixture = self.v5_fixture()
+            fixture.change_coverage(id, coveragePolicy=wrong)
+            self.rejected_without_writes(fixture, 'coverage policy ' + id, coverage_policy=policy)
+        self.rejected_without_writes(self.fixture(), 'mixed slot policy requires exact v4 package or exact v5 package',
+                                     coverage_policy=policy)
+
+    def test_v5_checked_manifest_retains_all_sixteen_v4_assets_byte_pinned(self):
+        v4 = ROOT / 'assets/cas-wardrobe-template-v4'
+        v5 = ROOT / 'assets/cas-wardrobe-template-v5'
+        raw = (v5 / 'manifest.json').read_bytes()
+        manifest = json.loads(raw)
+        lock = json.loads((v5 / 'lock.json').read_bytes())
+        self.assertEqual(lock['manifest'], digest_row(raw))
+        self.assertEqual(set(lock['accepted']), set(manifest['assets']))
+        self.assertEqual(len(manifest['assets']), 19)
+        self.assertEqual(len(manifest['files']), 40)
+        previous = json.loads((v4 / 'manifest.json').read_bytes())
+        for id, asset in previous['assets'].items():
+            self.assertEqual(manifest['assets'][id], asset)
+            for name in ('models/' + id + '-garment.glb', 'coverage/' + id + '-coverage.json'):
+                self.assertEqual(manifest['files'][name], previous['files'][name])
+        new_ids = {'male_mid_sleeve_navy01', 'male_mid_sleeve_cream01', 'male_mid_sleeve_burgundy01'}
+        self.assertEqual(set(manifest['assets']) - set(previous['assets']), new_ids)
+        for id in new_ids:
+            self.assertEqual(manifest['assets'][id], {'sex': 'male', 'slot': 'upper',
+                'bodySourceSHA256': '64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e'})
+        for name in ('licenses/CC0-1.0.md', 'licenses/NOTICE.md'):
+            self.assertEqual(manifest['files'][name], digest_row((v5 / name).read_bytes()))
+        self.assertEqual(manifest['files']['licenses/CC0-1.0.md'], previous['files']['licenses/CC0-1.0.md'])
+
     def test_unrecognized_coverage_policy_rejects_before_writes(self):
         fixture = self.fixture()
         fixture.change_coverage(ALIASES[0], coveragePolicy='unreviewed-policy')

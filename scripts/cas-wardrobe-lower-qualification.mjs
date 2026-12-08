@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {SOURCE_GOLDEN,LOWER_PART_GOLDEN,SUPPORTED_PAIR_GOLDEN,W09_LOWER_GOLDEN,W09_PAIRS} from '../tests/cas-studio-wardrobe-cases.mjs';
+import {SOURCE_GOLDEN,LOWER_PART_GOLDEN,SUPPORTED_PAIR_GOLDEN,W09_LOWER_GOLDEN,W09_PAIRS,W10_DERIVED_PAIRS} from '../tests/cas-studio-wardrobe-cases.mjs';
 import {WARDROBE_CATALOG,WARDROBE_SLOT_SOURCES,compatibleWardrobe,wardrobeSelection,wardrobeBaseSource} from '../src/cas-wardrobe-catalog.mjs';
 import {restoreRecipe,project} from '../src/appearance-recipe.mjs';
 import {initialRecipe,editStudioRecipe,studioAppearanceFields} from '../src/cas-studio-creator-model.mjs';
@@ -128,8 +128,8 @@ for(const sex of ['male','female'])for(const upper of WARDROBE_SLOT_SOURCES[sex]
  if(compatibleWardrobe(sex,upper,lower))allActual.push(pairId({sex,upper,lower}));
 }
 assert.deepEqual(allActual.sort(),SUPPORTED_PAIR_GOLDEN.map(pairId).sort(),'every old and new pair has an explicit independent expectation');
-assert.equal(W09_PAIRS.length,29);
-for(const test of W09_PAIRS){
+assert.equal(W09_PAIRS.length,29);assert.equal(W10_DERIVED_PAIRS.length,6);
+for(const test of [...W09_PAIRS,...W10_DERIVED_PAIRS]){
  const {sex,upper,lower,baseSource}=test,selection={schema:1,upper,lower};
  const u=source(upper),l=source(lower),name=upper+'__'+lower;
  const plan=resolveWardrobe(manifest,sex,baseSource,selection),inputs={body:body(sex),upper:u,lower:l,manifest,selection,sex,outfit:baseSource};
@@ -220,7 +220,10 @@ const bad=clone(manifest);bad.sources[ex.lower].baseSource='female_casualsuit02'
 reject('cross-family donor metadata',()=>resolveWardrobe(bad,ex.sex,'female_casualsuit02',sel),/qualified lower base/);
 const badMask=clone(manifest);badMask.sources[ex.lower].items.lower.hiddenTriangleIds[0].pop();
 reject('changed lower contact mask metadata',()=>resolveWardrobe(badMask,ex.sex,ex.baseSource,sel),/exact inherited lower contract/);
-assert.equal(newSources.length,4);assert.equal(pairEvidence.length,29);assert.equal(samples.length,232);
-const report={schema:1,success:true,manifest:receipt(raw),newSources,pairs:pairEvidence,samples,negativeControls,totals:{newLowerSources:4,newPairs:29,qualifiedPairs:58,configuredSamples:232,negatives:negativeControls.length,oldSchema:2,newPairAssets:0,geometryEdits:0,newHidden:0},elapsedMs:Date.now()-started};
+assert.equal(newSources.length,4);
+assert.equal(pairEvidence.filter(x=>!x.upper.startsWith('male_mid_sleeve_')).length,29);
+assert.equal(samples.filter(x=>!x.pair.startsWith('male_mid_sleeve_')).length,232);
+assert.equal(pairEvidence.length,35);assert.equal(samples.length,280);
+const report={schema:1,success:true,manifest:receipt(raw),newSources,pairs:pairEvidence,samples,negativeControls,totals:{newLowerSources:4,newPairs:35,qualifiedPairs:70,configuredSamples:280,negatives:negativeControls.length,w09Pairs:29,w09Samples:232,w10DerivedPairs:6,oldSchema:2,newPairAssets:0,geometryEdits:0,newHidden:0},elapsedMs:Date.now()-started};
 writeFileSync(resolve(out,'wardrobe-lower-qualification.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
 console.log('W09_LOWER_QUALIFICATION',JSON.stringify(report.totals));

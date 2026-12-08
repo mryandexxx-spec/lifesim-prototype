@@ -50,6 +50,12 @@ TEMPLATE_V4_LOWER_IDS = frozenset((
     'male_trousers_sand01',
 ))
 TEMPLATE_V4_IDS = TEMPLATE_V3_IDS | TEMPLATE_V4_LOWER_IDS
+# W10 adds exactly the three reviewed mid-sleeve uppers; lower ownership unchanged.
+TEMPLATE_V5_IDS = TEMPLATE_V4_IDS | frozenset((
+    'male_mid_sleeve_burgundy01',
+    'male_mid_sleeve_cream01',
+    'male_mid_sleeve_navy01',
+))
 
 
 def need(condition, reason):
@@ -148,7 +154,9 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
     need(type(package) is str and re.fullmatch(r'cas-wardrobe-[a-z0-9]+(?:-[a-z0-9]+)*', package), 'package name')
     accepted = lock['accepted']
     need(type(accepted) is list, 'accepted batch size')
-    if package == 'cas-wardrobe-template-v4':
+    if package == 'cas-wardrobe-template-v5':
+        need(len(accepted) == 19, 'accepted v5 batch size')
+    elif package == 'cas-wardrobe-template-v4':
         need(len(accepted) == 16, 'accepted v4 batch size')
     elif package == 'cas-wardrobe-template-v3':
         need(len(accepted) == 12, 'accepted v3 batch size')
@@ -158,7 +166,10 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
         need(2 <= len(accepted) <= 4, 'accepted batch size')
     need(all(type(item) is str and re.fullmatch(r'(?:male|female)_[a-z][a-z0-9_]{0,47}', item) for item in accepted), 'runtime aliases')
     need(len(accepted) == len(set(accepted)), 'duplicate runtime alias')
-    if package == 'cas-wardrobe-template-v4':
+    if package == 'cas-wardrobe-template-v5':
+        need(set(accepted) == TEMPLATE_V5_IDS, 'exact v5 runtime aliases')
+        need(coverage_policy == 'template-inherited-slots-v1', 'v5 coverage policy')
+    elif package == 'cas-wardrobe-template-v4':
         need(set(accepted) == TEMPLATE_V4_IDS, 'exact v4 runtime aliases')
         need(coverage_policy == 'template-inherited-slots-v1', 'v4 coverage policy')
     elif package == 'cas-wardrobe-template-v3':
@@ -167,7 +178,7 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
     elif package == 'cas-wardrobe-template-v2':
         need(set(accepted) == TEMPLATE_V2_IDS, 'exact v2 runtime aliases')
         need(coverage_policy == 'template-inherited-upper-v1', 'v2 coverage policy')
-    need(coverage_policy != 'template-inherited-slots-v1' or package == 'cas-wardrobe-template-v4', 'mixed slot policy requires exact v4 package')
+    need(coverage_policy != 'template-inherited-slots-v1' or package in ('cas-wardrobe-template-v4', 'cas-wardrobe-template-v5'), 'mixed slot policy requires exact v4 package or exact v5 package')
     accepted = sorted(accepted)
     checked = lock_path.resolve().parent
     manifest_path = checked / 'manifest.json'
@@ -189,9 +200,9 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
         item = manifest['assets'][asset]
         exact_keys(item, ('sex', 'slot', 'bodySourceSHA256'), 'asset ' + asset)
         need(item['sex'] in ('male', 'female') and asset.startswith(item['sex'] + '_'), 'asset sex ' + asset)
-        if package == 'cas-wardrobe-template-v4':
+        if package in ('cas-wardrobe-template-v4', 'cas-wardrobe-template-v5'):
             expected_slot = 'lower' if asset in TEMPLATE_V4_LOWER_IDS else 'upper'
-            need(item['slot'] == expected_slot, 'exact v4 slot ' + asset)
+            need(item['slot'] == expected_slot, 'exact ' + package[-2:] + ' slot ' + asset)
         else:
             need(item['slot'] == 'upper', 'standalone upper slot ' + asset)
         need(type(item['bodySourceSHA256']) is str and re.fullmatch(r'[0-9a-f]{64}', item['bodySourceSHA256']), 'body SHA ' + asset)
@@ -238,7 +249,7 @@ def install(stage, lock_path, archive=None, *, coverage_policy='source-delete-ra
             need(mask['asset'] == asset and mask['sex'] == item['sex'], 'coverage identity ' + asset)
             need(mask['bodySourceSHA256'] == item['bodySourceSHA256'], 'coverage D1 body digest ' + asset)
             need(type(mask['axes']) is list and len(mask['axes']) == 3 and all(type(value) in (int, float) and value == 0 for value in mask['axes']), 'coverage neutral axes ' + asset)
-            expected_policy = ('template-inherited-' + item['slot'] + '-v1') if package == 'cas-wardrobe-template-v4' else coverage_policy
+            expected_policy = ('template-inherited-' + item['slot'] + '-v1') if package in ('cas-wardrobe-template-v4', 'cas-wardrobe-template-v5') else coverage_policy
             need(mask['coveragePolicy'] == expected_policy, 'coverage policy ' + asset)
             need(type(mask['indices']) is list and bool(mask['indices']), 'coverage primitive arrays ' + asset)
             need(all(type(indices) is list and len(indices) % 3 == 0 and all(type(index) is int and index >= 0 for index in indices) for indices in mask['indices']), 'coverage triangle indices ' + asset)

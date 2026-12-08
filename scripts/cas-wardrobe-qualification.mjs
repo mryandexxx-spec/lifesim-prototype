@@ -157,7 +157,14 @@ for(const id of standaloneIds){
   assert.equal(entry.coveragePolicy,'template-inherited-upper-v1');assert.equal(entry.templateSource,golden.templateSource??'male_casualsuit02');
   const actualHidden=entry.items.upper.hiddenTriangleIds,maximum=manifest.sources[entry.templateSource].items.upper.hiddenTriangleIds;
   assert.equal(sha(JSON.stringify(mask.indices)),golden.templateMask.visibleIndicesJSONSHA256,'exact native R4 visible skin sequence');
-  assert.equal(sha(JSON.stringify(actualHidden)),golden.templateMask.hiddenTriangleIdsJSONSHA256,'exact native R4 authored mask');
+  if(golden.templateMask.restoredTriangleIds){
+   assert.equal(entry.templateSource,'male_sweater01','W10 exact parent');
+   assert.equal(sha(JSON.stringify(maximum)),SOURCE_GOLDEN[entry.templateSource].templateMask.hiddenTriangleIdsJSONSHA256,'frozen parent mask');
+   const restored=golden.templateMask.restoredTriangleIds;
+   assert.equal(restored.length,maximum.length);assert.equal(restored.flat().length,212);
+   for(const [i,ids] of restored.entries())assert.ok(new Set(ids).size===ids.length&&ids.every(t=>maximum[i].includes(t)),'exact reviewed restored subset');
+   assert.deepEqual(actualHidden,maximum.map((ids,i)=>ids.filter(t=>!restored[i].includes(t))),'exact native R2 authored mask');
+  }else assert.equal(sha(JSON.stringify(actualHidden)),golden.templateMask.hiddenTriangleIdsJSONSHA256,'exact native R4 authored mask');
   assert.equal(actualHidden.reduce((s,a)=>s+a.length,0),golden.templateMask.hidden);
   for(const [i,ids] of actualHidden.entries())assert.ok(ids.every(t=>maximum[i].includes(t)),'no newly hidden template skin');
  }
@@ -220,7 +227,11 @@ for(const test of SUPPORTED_PAIR_GOLDEN.filter(p=>standaloneIds.includes(p.upper
  metrics.push({pair:name,sourcePaths,originalGarmentInputsBytes:sourcePaths.reduce((sum,path)=>sum+read(path).length,0),temporaryMergedGarmentBufferBytes:actual.garment.b.byteLength,descriptorBytes:manifestRaw.length,coldGarmentAndDescriptorBytes:manifestRaw.length+sourcePaths.reduce((sum,path)=>sum+read(path).length,0),newPairAssetRequests:0});
 }
 for(const id of standaloneIds)assert.ok(standalonePairs.some(p=>p.upper===id),'every new upper exercised in a real declared pair');
-assert.equal(standaloneSources.length,12);assert.equal(standalonePairs.length,22);assert.equal(standaloneSamples.length,176);
+const w10Upper=id=>id.startsWith('male_mid_sleeve_');
+assert.equal(standaloneSources.filter(x=>!w10Upper(x.id)).length,12);
+assert.equal(standalonePairs.filter(x=>!w10Upper(x.upper)).length,22);
+assert.equal(standaloneSamples.filter(x=>!w10Upper(x.pair)).length,176);
+assert.equal(standaloneSources.length,15);assert.equal(standalonePairs.length,28);assert.equal(standaloneSamples.length,224);
 assert.equal(W08_HOLDS.length,2);
 for(const h of W08_HOLDS){assert.equal(compatibleWardrobe('female',h.upper,h.lower),false);assert.throws(()=>resolveWardrobe(manifest,'female',h.lower,{schema:1,upper:h.upper,lower:h.lower}),/held pair/);}
 const {inputs:good,plan:goodPlan}=negativeFixture;
