@@ -2,7 +2,7 @@
  * Native diagnostics and production city envelopes share the physical write
  * boundary; explicit staging APIs retain their isolated diagnostic contract. */
 import {prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} from './career-application-command.js';
-import {commitNativeStorageCapability,readStoragePair,saveLeaseHeld,saveLeaseGeneration,saveLeaseMatches,retireSaveLeaseSessions,retireCityRuntimeRoot,nativeBackupSummary,prepareCityPortableReplacement,prepareCityReset} from './city/persistence-session.js';
+import {commitNativeStorageCapability,readStoragePair,saveLeaseHeld,saveLeaseGeneration,saveLeaseMatches,retireSaveLeaseSessions,retireCityRuntimeRoot,nativeBackupSummary,prepareCityPortableReplacement,prepareCityReset,captureCity3InitialMigration} from './city/persistence-session.js';
 import {createCityBinding,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence} from './city/persisted-state.js';
 import {captureNativeFinanceCursor,scopeNativeFinanceSince,captureNativeEffectOwner,requireNativeEffectOwner} from './city/native-effect-owner.js';
 import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
@@ -248,6 +248,14 @@ export function takeIndependentCheckpointEncodingProof(proposal,root,layout){
  }catch{return fail('checkpoint-city-encoding-state');}
 }
 const nativeStorageWriteCapabilities=new WeakMap();
+const city3MigrationAuthorities=new WeakMap();
+/** Consumed only by the City3 initial-migration factory. Callers cannot
+ * mint a session identity by supplying an independently restored root. */
+export function takeCity3MigrationAuthority(capability){
+ const value=city3MigrationAuthorities.get(capability);
+ if(value)city3MigrationAuthorities.delete(capability);
+ return value??null;
+}
 /** Internal one-shot handoff to the physical writer, never caller supplied bytes. */
 export function takeIndependentStorageWriteCapability(capability){
  const value=nativeStorageWriteCapabilities.get(capability);
@@ -956,7 +964,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
   if(!first.ok)return {status:'locked',reason:first.reason};
   const source=first.source;
   let outer=first.outer,previous=null,root,locked=false,uncertain=false,attempt=null,cityRecord=null;
-  let recoveryWitness=null,pendingCommit=null,lastAccepted=null,operationGeneration=0,activeBackupPreview=null,writing=false;
+  let recoveryWitness=null,pendingCommit=null,lastAccepted=null,operationGeneration=0,activeBackupPreview=null,writing=false,city3Transition=null;
   const sessionLeaseGeneration=lease===undefined?null:saveLeaseGeneration(lease);
   let kind=null;
   if(outer!==null){try{kind=JSON.parse(outer)?.kind;}catch{}}
@@ -1002,7 +1010,7 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    if(contextCurrent()&&pair.ok&&pair.source===source&&pair.outer===outer)return true;
    locked=true;activeBackupPreview=null;retireCityRuntimeRoot(root);return false;
   };
-  const writable=()=>!writing&&activeBackupPreview===null&&verify();
+  const writable=()=>!writing&&city3Transition===null&&activeBackupPreview===null&&verify();
   const markUncertain=()=>{retireCityRuntimeRoot(root);uncertain=true;locked=true;attempt=null;pendingCommit=null;lastAccepted=null;activeBackupPreview=null;return {ok:false,reason:'uncertain-write',writeState:'uncertain',recoveryRequired:true,...(recoveryWitness?{witness:recoveryWitness}:{})};};
   const failed=result=>{
    if(result?.witness)recoveryWitness=result.witness;
@@ -1151,6 +1159,24 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
    lock(){locked=true;activeBackupPreview=null;operationGeneration++;retireCityRuntimeRoot(root);},
    retire(){locked=true;activeBackupPreview=null;operationGeneration++;retireCityRuntimeRoot(root);checkpointLineage.delete(root);},
    cancelBackupPreview(preview){backupPreviews.delete(preview);if(activeBackupPreview===preview)activeBackupPreview=null;return true;},
+   /** Inactive WORLD-04 cutover seam. Only this live native session
+    * can mint its exact current migration authority. */
+   captureCity3InitialMigration(expectedRoot=root){
+    if(format!=='city'||cityRecord.envelope.schema!==2||!spatial||expectedRoot!==root||
+       previous===null||locked||writing||applicationWriting||city3Transition!==null||
+       pendingCommit!==null||lastAccepted!==null||attempt!==null||activeBackupPreview!==null||
+       !contextCurrent())return {...fail('city3-migration-session-unavailable'),writeState:'not-attempted'};
+    const capability=Object.freeze({}),capturedRoot=root,capturedOuter=outer,capturedGeneration=operationGeneration;
+    const current=()=>!locked&&!writing&&!applicationWriting&&
+      (city3Transition===null||city3Transition===capability)&&pendingCommit===null&&lastAccepted===null&&attempt===null&&
+      activeBackupPreview===null&&root===capturedRoot&&outer===capturedOuter&&operationGeneration===capturedGeneration&&contextCurrent();
+    const begin=()=>{if(city3Transition!==null||!current())return false;city3Transition=capability;return true;};
+    const end=()=>{if(city3Transition===capability)city3Transition=null;};
+    city3MigrationAuthorities.set(capability,{storage,sourceKey,key,lease,leaseGeneration:sessionLeaseGeneration,
+      catalog,mapping,spatial,source,previous:capturedOuter,runtimeRoot:capturedRoot,current,begin,end});
+    try{return captureCity3InitialMigration(capability);}
+    finally{city3MigrationAuthorities.delete(capability);}
+   },
    write(expectedRoot=root){
     if(applicationWriting||expectedRoot!==root||!writable())return fail('stale-bound-save');
     const proposal=format==='city'?prepareCheckpointWrite(root,true):prepareIndependentCheckpointWrite(root);

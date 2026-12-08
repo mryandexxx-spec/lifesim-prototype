@@ -7,7 +7,9 @@ import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
 import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state.js';
 import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope} from '../src/city/city3-envelope.js';
 import {acquireSaveLease,releaseSaveLease,saveLeaseGeneration,captureCityMigration,prepareCityMigration,commitCityMigration,
- captureCity3InitialMigration,prepareCity3InitialMigration,commitCity3InitialMigration,captureRecovery,readPortableCityBackup} from '../src/city/persistence-session.js';
+ captureCity3InitialMigration,prepareCity3InitialMigration,commitCity3InitialMigration,captureRecovery,readPortableCityBackup,
+ captureCity3InitialRecovery,recordRecoveryExport,exportRecoveryBranch,previewRecoveryRestore,
+ previewCity3InitialRecoveryRestore,cancelCity3InitialRecoveryRestore,commitCity3InitialRecoveryRestore} from '../src/city/persistence-session.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {captureEconomyIntent} from '../src/city/economy-owner.js';
 import {enqueueAction} from '../src/action-queue.js';
@@ -34,7 +36,7 @@ async function setup(t,{paid=false}={}){
  const prior=storage.pair(),layout=copy(snapshotIndependentHousehold(old.root)),generation=saveLeaseGeneration(lease);
  storage.arm();
  return {storage,locks,lease,old,prior,layout,generation,
-  capture:()=>ok(captureCity3InitialMigration(storage,options(lease,old.root))).capture};
+  capture:()=>ok(old.captureCity3InitialMigration()).capture};
 }
 const prepare=f=>ok(prepareCity3InitialMigration(f.capture())).proposal;
 const commit=(f,p)=>commitCity3InitialMigration(p,{expectedRuntimeRoot:f.old.root});
@@ -99,11 +101,11 @@ test('WORLD-04 B2a selected predecessor/source fork are checked before write, no
  f.storage.values.set(SOURCE_KEY,f.prior.source+' ');
  const current=f.storage.pair();
  reject(commit(f,p),'stale-predecessor');assert.deepEqual(f.storage.pair(),current);assert.equal(f.storage.boundWrites(),0);
- reject(captureCity3InitialMigration(f.storage,options(f.lease,f.old.root)),'city3-source-fork');
+ reject(f.old.captureCity3InitialMigration(),'city3-source-fork');
  f.storage.values.set(SOURCE_KEY,f.prior.source);f.storage.values.set(BOUND_KEY,'{broken');
- reject(captureCity3InitialMigration(f.storage,options(f.lease,f.old.root)),'city3-selected-city2-required');
+ reject(f.old.captureCity3InitialMigration(),'city3-selected-city2-required');
  f.storage.values.delete(BOUND_KEY);
- reject(captureCity3InitialMigration(f.storage,options(f.lease,f.old.root)),'city3-selected-city2-required');
+ reject(f.old.captureCity3InitialMigration(),'city3-selected-city2-required');
  assert.equal(f.storage.boundWrites(),0);assert.equal(f.storage.sourceWrites(),0);
 });
 test('WORLD-04 B2a known quota refusal preserves old bytes and permits a fresh prepared retry',async t=>{
@@ -130,4 +132,91 @@ test('WORLD-04 B2a uncertain write retains actual attempted and previous bytes i
  assert.equal(recovery.summary.reason,'unsupported-or-damaged-bound');
  assert.equal(f.storage.boundWrites(),1);assert.equal(f.storage.sourceWrites(),0);
  reject(commit(f,p),'invalid-city3-proposal');
+});
+
+test('WORLD-04 B2b only the actual idle native session mints City3 authority; copied root and active preview refuse',async t=>{
+ const f=await setup(t);
+ const foreign=ok(restoreIndependentCheckpointBytes(ok(prepareIndependentCheckpointWrite(f.old.root)).bytes,{spatial:top.spatial})).root;
+ assert.deepEqual(snapshotIndependentHousehold(foreign),f.layout);
+ reject(captureCity3InitialMigration(f.storage,options(f.lease,foreign)),'invalid-city3-session-authority');
+ reject(captureCity3InitialMigration({storage:f.storage,root:f.old.root,current:()=>true}),'invalid-city3-session-authority');
+ reject(f.old.captureCity3InitialMigration(foreign),'city3-migration-session-unavailable');
+ const p=prepare(f),preview=ok(f.old.previewBound(f.prior.bound));
+ assert.equal(f.old.backupPreviewPending,true);
+ reject(f.old.captureCity3InitialMigration(),'city3-migration-session-unavailable');
+ reject(commit(f,p),'stale-city3-session');
+ assert.equal(f.old.cancelBackupPreview(preview),true);samePrior(f);assert.equal(f.storage.boundWrites(),0);
+ const fresh=prepare(f);
+ let nested=null,nestedCapture=null;
+ f.storage.onWrite(()=>{nested=f.old.write();nestedCapture=f.old.captureCity3InitialMigration();});
+ ok(commit(f,fresh));
+ reject(nested,'stale-bound-save');reject(nestedCapture,'city3-migration-session-unavailable');
+ assert.equal(f.storage.boundWrites(),1);assert.equal(f.storage.sourceWrites(),0);
+});
+test('WORLD-04 B2b a real intervening native save invalidates the previously issued migration authority',async t=>{
+ const f=await setup(t),p=prepare(f),root=f.old.root;
+ assert.ok(enqueueAction(root.actionQueues,'mira',{type:'object',actionId:'sofa'}));ok(f.old.write());
+ const changed=f.storage.pair();assert.notEqual(changed.bound,f.prior.bound);f.storage.arm();
+ // The same root object is not enough; the actual current snapshot/session
+ // generation changed. No write can overwrite the intervening FIFO.
+ reject(commit(f,p));assert.deepEqual(f.storage.pair(),changed);assert.equal(f.storage.boundWrites(),0);
+ const next=prepare(f);assert.equal(ok(parseCity3InitialEnvelope(next.bytes,top)).envelope.recovery.bytes,changed.bound);
+ ok(commit(f,next));assert.equal(f.storage.boundWrites(),1);
+});
+const recoveryOpts=(f,extra={})=>({...top,sourceKey:SOURCE_KEY,key:BOUND_KEY,lease:f.lease,...extra});
+function selectInitialRecovery(f,capture){
+ const branch=capture.summary.branches.find(x=>x.format==='city3-initial');assert.ok(branch);
+ const exported=ok(exportRecoveryBranch(capture.capture,branch.id));
+ const receipt=ok(recordRecoveryExport(capture.capture)).receipt;
+ return {branch,exported,receipt,preview:()=>previewCity3InitialRecoveryRestore(f.storage,recoveryOpts(f,{exportReceipt:receipt,branchId:branch.id}))};
+}
+test('WORLD-04 B2b confirmed initial City3 recovery inspection exposes exact City2 predecessor without activating or downgrading',async t=>{
+ const f=await setup(t,{paid:true}),p=prepare(f);ok(commit(f,p));f.storage.arm();
+ const inspected=ok(captureCity3InitialRecovery(f.storage,recoveryOpts(f)));
+ assert.equal(inspected.summary.reason,'current-city3-initial');assert.equal(inspected.summary.currentFormat,'city3-initial');
+ const selected=selectInitialRecovery(f,inspected);
+ assert.equal(selected.exported.text,p.bytes);
+ const city2=inspected.summary.branches.find(x=>x.format==='city'&&x.id.endsWith('-city2'));assert.ok(city2);
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,city2.id)).text,f.prior.bound);
+ reject(previewRecoveryRestore(f.storage,recoveryOpts(f,{exportReceipt:selected.receipt,text:f.prior.bound})),'recovery-export-required');
+ reject(previewCity3InitialRecoveryRestore(f.storage,recoveryOpts(f,{exportReceipt:selected.receipt,branchId:city2.id})),'city3-recovery-branch-required');
+ const cancelled=ok(selected.preview()).preview;assert.equal(cancelCity3InitialRecoveryRestore(cancelled),true);
+ reject(commitCity3InitialRecoveryRestore(cancelled,{savedExportConfirmed:true}),'invalid-city3-recovery-preview');
+ const preview=ok(selected.preview()).preview;
+ reject(commitCity3InitialRecoveryRestore(preview),'export-confirmation-required');
+ ok(commitCity3InitialRecoveryRestore(preview,{savedExportConfirmed:true}));
+ assert.equal(f.storage.boundWrites(),0,'exact already selected bytes need no replacement');
+ assert.equal(f.storage.pair().bound,p.bytes);assert.equal(f.storage.pair().source,f.prior.source);
+ assert.equal(openIndependentStorageSession(f.storage,SOURCE_KEY,BOUND_KEY,{...top,lease:f.lease}).status,'locked');
+});
+test('WORLD-04 B2b explicit recovery from an uncertain attempted City3 image after damaged bound, exact readback',async t=>{
+ const f=await setup(t,{paid:true}),p=prepare(f);f.storage.arm('after-throw');
+ const failed=reject(commit(f,p),'uncertain-write');
+ f.storage.values.set(BOUND_KEY,'{damaged');f.storage.arm();
+ const inspected=ok(captureCity3InitialRecovery(f.storage,recoveryOpts(f,{witness:failed.witness})));
+ assert.equal(inspected.summary.reason,'unsupported-or-damaged-bound');
+ const selected=selectInitialRecovery(f,inspected);assert.equal(selected.exported.text,p.bytes);
+ const old=inspected.summary.branches.find(x=>x.format==='city'&&x.id==='attempt-city2');assert.ok(old);
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,old.id)).text,f.prior.bound);
+ const preview=ok(selected.preview()).preview;
+ assert.equal(f.storage.boundWrites(),0);assert.equal(f.storage.pair().bound,'{damaged');
+ const restored=ok(commitCity3InitialRecoveryRestore(preview,{savedExportConfirmed:true}));
+ assert.equal(restored.activationPending,true);assert.equal(f.storage.boundWrites(),1);assert.equal(f.storage.sourceWrites(),0);
+ assert.equal(f.storage.pair().bound,p.bytes);assert.deepEqual(ok(parseCity3InitialEnvelope(p.bytes,top)).layout,f.layout);
+ reject(commitCity3InitialRecoveryRestore(preview,{savedExportConfirmed:true}),'invalid-city3-recovery-preview');
+});
+test('WORLD-04 B2b initial recovery refuses source fork, stale export/preview, and foreign receipts',async t=>{
+ const f=await setup(t),p=prepare(f);ok(commit(f,p));f.storage.arm();
+ const first=ok(captureCity3InitialRecovery(f.storage,recoveryOpts(f))),selected=selectInitialRecovery(f,first);
+ reject(previewCity3InitialRecoveryRestore(f.storage,recoveryOpts(f,{exportReceipt:{...selected.receipt},branchId:selected.branch.id})),'city3-recovery-export-required');
+ const preview=ok(selected.preview()).preview;
+ f.storage.values.set(BOUND_KEY,'{new-drift');const drift=f.storage.pair();
+ reject(commitCity3InitialRecoveryRestore(preview,{savedExportConfirmed:true}),'stale-predecessor');
+ assert.deepEqual(f.storage.pair(),drift);assert.equal(f.storage.boundWrites(),0);
+ f.storage.values.set(BOUND_KEY,p.bytes);f.storage.values.set(SOURCE_KEY,f.prior.source+' ');
+ const fork=ok(captureCity3InitialRecovery(f.storage,recoveryOpts(f)));
+ assert.equal(fork.summary.reason,'source-fork');assert.equal(fork.summary.currentSummary,null);
+ const foreign=selectInitialRecovery(f,fork);
+ reject(foreign.preview(),'city3-source-fork');assert.equal(f.storage.boundWrites(),0);
+ assert.equal(f.storage.sourceWrites(),0);
 });
