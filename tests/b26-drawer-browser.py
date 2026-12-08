@@ -503,7 +503,7 @@ async def run(*,fresh,rows,out,cases):
    await page.screenshot(path=str(folder/(who+'-cold.png')))
    cold_review=await front_review('cold',cold)
    if case is cases[0]:source_probe.update(case=case,root=await page.evaluate('()=>__A5World.snapshot()'))
-   tail=[];identity=cold['model']['modelId'];complete=case['yaw'] in (90,180)
+   tail=[];identity=cold['model']['modelId'];complete=case['yaw'] in (0,270)
    assert await page.evaluate('(a)=>__LifeSimFocusObjectQA(a.id,a.yaw)',{'id':target,'yaw':125-case['yaw']})
    await page.evaluate('()=>new Promise(requestAnimationFrame)')
    if complete:
