@@ -65,7 +65,7 @@ jobs:
           (cd game && node tests/a5-world-seed.mjs ../seed.json && python -u scripts/cas-pages-layout.py --qa site)
       - name: Actual native four-resident drawer preview
         env:
-          B26_R15: "1"
+          B26_R15: "cost"
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -77,6 +77,82 @@ jobs:
         if: always()
         with:
           name: b26-dresser-aggregate-extraction
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
+  unsupported-source:
+    runs-on: ubuntu-24.04
+    # Match the existing Python Playwright version. The official image includes
+    # browsers and system libraries, eliminating per-job apt mirror downloads.
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify pinned preinstalled WebKit environment
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u - <<'PY'
+          import importlib.metadata, pathlib
+          from playwright.sync_api import sync_playwright
+          assert importlib.metadata.version('playwright') == '1.57.0'
+          with sync_playwright() as p:
+              assert pathlib.Path(p.webkit.executable_path).is_file(), p.webkit.executable_path
+              b = p.webkit.launch(timeout=30000)
+              print('CAS_WEBKIT_READY', b.version, p.webkit.executable_path, flush=True)
+              b.close()
+          PY
+      - name: Restore exact published runtime and mandatory licenses
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
+          for f in game/src/a5-admission.mjs game/src/resident-population.js game/src/cas-create-ui.js game/src/game.js game/a5-preview/world-runtime.mjs game/a5-preview/world-motion.mjs game/a5-preview/world-g2-runtime.mjs game/a5-preview/world-g2-motion.mjs game/a5-preview/world-g2-seat.mjs game/a5-preview/world-g2-seat-phase.mjs game/a5-preview/world-g2-runtime-phase.mjs game/src/a5-g2-phase.mjs game/src/a5-g2-marker.mjs; do node --check "$f"; done
+      - name: Exact Q-D2 native thumbnail and focused drawer checks
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 150s python -u game/tests/b26-dresser-thumbnail.py
+          cp evidence/dresser.reed.q-d2-5f6d0817.png game/assets/furniture/meshy-room-v1/thumbnails/dresser.reed.q-d2-5f6d0817.png
+          (cd game && python -u scripts/stage-furniture-a2.py && node --test tests/furniture-visual-ownership.test.js tests/furniture-f4e-utility.test.js tests/a5-f3b-utility.test.js tests/fixture-motion.test.js tests/storage-contact.test.js tests/storage-hand-calibration.test.js tests/storage-triangle-surface.test.js tests/storage-hand-release.test.js tests/storage-cancellation.test.js)
+      - name: Prepare exact existing native kitchen seed and disposable site
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          (cd game && node tests/a5-world-seed.mjs ../seed.json && python -u scripts/cas-pages-layout.py --qa site)
+      - name: Actual native four-resident drawer preview
+        env:
+          B26_R15: "source-only"
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python -m py_compile game/tests/b26-drawer-browser.py
+          python -u game/tests/b26-drawer-browser.py --prepare
+          python -m py_compile game/tests/a5-world-browser.py
+          timeout --kill-after=15s 500s python -u game/tests/a5-world-browser.py webkit kitchen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b26-dresser-source-fallback
           path: evidence/
           retention-days: 7
           if-no-files-found: warn

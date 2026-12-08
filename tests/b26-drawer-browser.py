@@ -22,6 +22,11 @@ def prepare():
  finally:seed.write_bytes(old)
  assert blob(seed.read_bytes())=='054062a69f2240a07fc6cbd6f0be06e7b6a8345e'
  t=driver.decode()
+ # This scoped qualification adds steady measurements and persisted exits.
+ # Keep all native/skin gates; budget each explicit job independently.
+ if os.environ.get('B26_R15') in ('cost','source-only'):
+  budget=480 if os.environ['B26_R15']=='cost' else 180
+  t=t.replace("timeout=780 if scope=='all' else 420",f"timeout=780 if scope=='all' else {budget}")
  start=t.index("   if scope in ('all','kitchen'):")
  end=t.index("   if scope in ('all','care'):",start)
  replacement="""   if scope=='kitchen':
@@ -355,6 +360,10 @@ async def run(*,fresh,rows,out,cases):
  assert len(cases)==4 and [c['yaw'] for c in cases]==[0,90,180,270] and [c['who'] for c in cases][-2:]==['alex','mira']
  folder=out/'drawer-retail';folder.mkdir(parents=True,exist_ok=True)
  reports=[];source_probe={}
+ if os.environ.get('B26_R15')=='source-only':
+  await asyncio.wait_for(runpy.run_path('game/tests/b26-bounded-probes.py')['unsupported_probe'](fresh=fresh,rows=rows,case=cases[0],focus=focus,probe=PROBE,qualify=qualify,folder=folder),timeout=100)
+  (folder/'source-only-result.json').write_text(json.dumps({'status':'UNSUPPORTED_SOURCE_FALLBACK_PASS','scope':'one actual unknown source before native admission, original gesture preserved, canonical source recovery; not four-source lifecycle proof'},indent=2))
+  return
  async def retail_ownership(page,case,closed):
   target=case['fixture'];who=case['who'];wallet=closed['credits'];original=closed['item'];identity=closed['model']['modelId']
   action=lambda name:page.locator('[data-parcel-action="'+name+'"]')
@@ -494,7 +503,7 @@ async def run(*,fresh,rows,out,cases):
    assert held['paused'] and held['weight']>=.99 and held['action']==still['action'] and held['minutes']==still['minutes'] and held['parts']==still['parts'],(held,still)
    await page.screenshot(path=str(folder/(who+'-held.png')))
    held_review=await front_review('held',held)
-   if os.environ.get('B26_R15')=='1':await runpy.run_path('game/tests/b26-bounded-probes.py')['performance_probe'](page,who,folder)
+   if os.environ.get('B26_R15') in ('1','cost'):await runpy.run_path('game/tests/b26-bounded-probes.py')['performance_probe'](page,who,folder)
    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
    camera=await focus(page,target,35-case['yaw']);assert camera['ok'],camera
    cold=await read();qualify(cold);await body_read('cold-open',cold['model']['modelId']);await page.wait_for_timeout(250);cold_still=await read();qualify(cold_still)
