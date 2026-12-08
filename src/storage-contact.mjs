@@ -75,22 +75,29 @@ export function solveStorageArmTransition({shoulder,elbow,wrist,target,pole,reac
 }
 
 // Render-only conservative body envelope checks. A box is authored from
-// actual fixture geometry, not an actor-dependent correction. Segment
+// actual fixture geometry, not an actor-dependent correction. Optional yaw
+// describes an upright oriented box; min/max are in its rotated frame about
+// the fixture origin. Omitted yaw retains the original axis-aligned contract.
+// This keeps a hinged sweep conservative without filling its empty corners.
+// Segment
 // proxies are sampled at <=20 mm with half-step padding, so the gap
 // calculation cannot miss an intervening point of the centreline.
 // This is a conservative proxy check, not a skinned collision solver.
 export function storageBodyProxyClearance(boxes,segments){
  if(!Array.isArray(boxes)||!boxes.length||boxes.length>16||
-    boxes.some(b=>!triple(b?.min)||!triple(b?.max)||b.min.some((v,i)=>v>=b.max[i]))||
+    boxes.some(b=>!triple(b?.min)||!triple(b?.max)||b.min.some((v,i)=>v>=b.max[i])||
+      (b.yaw!==undefined&&(!Number.isFinite(b.yaw)||Math.abs(b.yaw)>180)))||
     !Array.isArray(segments)||!segments.length||
     segments.some(s=>!triple(s?.a)||!triple(s?.b)||!Number.isFinite(s.radius)||s.radius<=0||s.radius>.3))return null;
+ const frames=boxes.map(b=>{const a=(b.yaw??0)*Math.PI/180;return {b,c:Math.cos(a),q:Math.sin(a)};});
  let gap=Infinity,limiting=null;
  for(const s of segments){
   const length=Math.hypot(...s.a.map((v,i)=>v-s.b[i])),steps=Math.max(1,Math.ceil(length/.020)),padding=length/(2*steps);
   for(let i=0;i<=steps;i++){
    const p=s.a.map((v,j)=>v+(s.b[j]-v)*i/steps);
    for(let j=0;j<boxes.length;j++){
-    const b=boxes[j],d=Math.hypot(...p.map((v,k)=>Math.max(b.min[k]-v,0,v-b.max[k])))-s.radius-padding;
+    const {b,c,q}=frames[j],local=[c*p[0]-q*p[2],p[1],q*p[0]+c*p[2]];
+    const d=Math.hypot(...local.map((v,k)=>Math.max(b.min[k]-v,0,v-b.max[k])))-s.radius-padding;
     if(d<gap){gap=d;limiting={segment:s.name??null,box:j,point:p};}
    }
   }

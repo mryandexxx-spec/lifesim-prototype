@@ -50,6 +50,25 @@ qualify='''def qualify(s,identity=None):
  assert s['version']==1 and s['item']['itemDefinitionId']=='wardrobe.qa.control' and s['item']['purchasePriceCredits']==510,s
 '''
 t=t[:start]+qualify+t[end:]
+
+# Test camera correction through the ordinary wheel input, preserving the
+# original 41-degree lens. The taller fixture needs the normal 8.9m view;
+# only camera distance changes. No actor, model or action is edited.
+t=once(t,"helper=runpy.run_path('game/tests/prep-worktop-browser.py');focus=helper['focus_ready']","""helper=runpy.run_path('game/tests/prep-worktop-browser.py');original_focus=helper['focus_ready']
+ async def focus(page,fixture,yaw,*,native_tap=False):
+  first=await original_focus(page,fixture,yaw,native_tap=native_tap)
+  assert first['ok'],first
+  canvas=await page.locator('#game-canvas').bounding_box();assert canvas,first
+  await page.mouse.move(canvas['x']+canvas['width']/2,canvas['y']+canvas['height']/2)
+  await page.mouse.wheel(0,200)
+  observation=await page.evaluate('''async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();await new Promise(r=>{let n=0;const done=()=>{if(++n===3){app.off('frameend',done);r();}};app.on('frameend',done)});const c=app.root.findByName('Camera');return {position:[c.getPosition().x,c.getPosition().y,c.getPosition().z],fov:c.camera.fov};}''')
+  assert observation['fov']==first['after']['fov']==41,observation
+  first['ordinaryWheelCamera']=observation
+  return first""")
+for expression in ["assert await page.evaluate('(a)=>__LifeSimFocusObjectQA(a.id,a.yaw)',{'id':target,'yaw':125-case['yaw']})"]:
+ assert t.count(expression)==2,t.count(expression)
+ t=t.replace(expression,"camera=await focus(page,target,125-case['yaw']);assert camera['ok'],camera")
+
 # Real oriented-box skin witness. Each leaf has a separate three-cuboid metal
 # primitive. Reconstruct in its own loaded mesh frame; never use the inflated
 # fixture AABB of a rotated bar as a substitute for its real metal volume.
@@ -87,5 +106,5 @@ body=(game/'tests/b26-body-surface-block.js').read_text();assert body.count('sol
 (game/'tests/b26-wardrobe-body-block.js').write_text(body.replace('solids.length!==556','solids.length!==284'))
 subprocess.run([sys.executable,'game/tests/b26-wardrobe-active.py','--prepare'],check=True)
 after={n:blob((game/n).read_bytes()) for n in frozen};assert sorted(n for n in frozen if frozen[n]!=after[n])==['src/furniture-products.js','src/meshy-furniture-policy.js']
-receipt={'status':'TWO_TABLE_DATA_ONLY_PREPARATION_PASS','baseline':'973129db37811070bbdd2d09a26a0c7f978dc4f1','asset':profile,'changedSourceModules':['src/furniture-products.js','src/meshy-furniture-policy.js'],'unchangedSourceModules':len(frozen)-2,'before':frozen,'after':after,'scope':'preparation only; actual new native journeys must pass separately; existing drawer observer thresholds retained with exact hinge/OBB geometry interpretation'}
+receipt={'status':'TWO_TABLE_DATA_ONLY_PREPARATION_PASS','baseline':'common-oriented-envelope-candidate','asset':profile,'changedSourceModules':['src/furniture-products.js','src/meshy-furniture-policy.js'],'unchangedSourceModules':len(frozen)-2,'before':frozen,'after':after,'scope':'preparation only; actual new native journeys must pass separately; existing drawer observer thresholds retained with exact hinge/OBB geometry interpretation'}
 P('evidence/wardrobe-data-only-receipt.json').write_text(json.dumps(receipt,indent=2));print('B26_WARDROBE_DATA_ONLY_PREPARED',len(frozen)-2,flush=True)

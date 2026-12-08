@@ -7,7 +7,7 @@ profile=json.loads((ROOT/'tests/b26-wardrobe-control-profile.json').read_text())
 asset=ROOT/'assets/qa/b26-q-w1'/profile['assetFile']
 assert len(asset.read_bytes())==profile['bytes'] and hashlib.sha256(asset.read_bytes()).hexdigest()==profile['sha256']
 CONSUMERS=['src/meshy-furniture-visual.js','src/storage-contact.mjs','src/storage-reach-preview.mjs','src/storage-hand-calibration.mjs','src/storage-hand-calibrations.mjs','src/game.js']
-EXPECTED=['21d6d70557a34182862c3c03e7234641ea196a1c','c24484dbebedc8c8e23831cd7468b98bcb0cddf2','fd6f0131686abb654dff7e4fac1467dee1d2f75f','425290b3aab435f6880cf5bdd5dd39ca7081a496','d19692fc5b29b9323aadb3e3feb70d2914a034ad','aad3585a99ebc977b1642c886fc8956e3b2ac6cd']
+EXPECTED=['21d6d70557a34182862c3c03e7234641ea196a1c','7489c0f287d6aac97cac06ae32e6a03f45f0138c','fd6f0131686abb654dff7e4fac1467dee1d2f75f','425290b3aab435f6880cf5bdd5dd39ca7081a496','d19692fc5b29b9323aadb3e3feb70d2914a034ad','aad3585a99ebc977b1642c886fc8956e3b2ac6cd']
 def blob(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
 assert [blob((ROOT/n).read_bytes()) for n in CONSUMERS]==EXPECTED
 HTML='''<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
