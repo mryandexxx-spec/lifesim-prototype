@@ -558,3 +558,15 @@ test('WORLD-04 B2b.3 uncertain no-op write and stale recovery selection never ad
  assert.deepEqual(x.storage.pair(),current);assert.equal(x.storage.boundWrites(),0);
  assert.equal(s.state,old);assert.equal(x.open().reason,'city3-recovery-required');
 });
+
+test('WORLD-04 B2b.3 lease lost during final predecessor read refuses physical write',async t=>{
+ const x=await city3SessionFixture(t),s=x.session,old=s.state,p=purchase(s);
+ let boundReads=0;
+ x.storage.onRead(key=>{
+  if(key===BOUND_KEY&&++boundReads===2)releaseSaveLease(x.lease);
+ });
+ const failure=s.commitEconomy(p);
+ refused(failure,'lease-retired');assert.equal(failure.writeState,'not-attempted');
+ assert.equal(boundReads,2);assert.equal(x.storage.boundWrites(),0);assert.equal(x.storage.sourceWrites(),0);
+ assert.equal(s.state,old);assert.equal(s.locked,true);assert.equal(x.storage.pair().bound,x.bytes);
+});
