@@ -1,0 +1,95 @@
+name: WORLD-04 bounded native reference R6
+on:
+  push:
+    branches: [diagnostic/world-04-reference-r6]
+    paths:
+      - 'diagnostics/world-04-reference-r6/**'
+      - '.github/workflows/world-04-reference-r6.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: packet
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 26e6bca2c1f53eeb6ceb906aef1445115b1604c7
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Verify frozen reference packet and prepare only
+        id: reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          p="$GITHUB_WORKSPACE/packet/diagnostics/world-04-reference-r6"
+          w="$GITHUB_WORKSPACE/packet/.github/workflows/world-04-reference-r6.yml"
+          out="$RUNNER_TEMP/world04-reference"
+          node --check "$p/reference.mjs"
+          start=$SECONDS
+          set +e
+          timeout --signal=TERM --kill-after=5s 330s node "$p/reference.mjs" "$GITHUB_WORKSPACE/baseline" "$out" "$p/plan.json" "$p/freeze.json" "$w"
+          rc=$?
+          set -e
+          mkdir -p "$out/summary" "$out/failure"
+          node --input-type=module - "$out" "$rc" "$((SECONDS-start))" <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import {createHash} from 'node:crypto';
+          const [out,rcText,elapsedText]=process.argv.slice(2);
+          const rc=Number(rcText),elapsedSeconds=Number(elapsedText);
+          const target=path.join(out,'summary','terminal.json');
+          let terminal;try{terminal=JSON.parse(fs.readFileSync(target,'utf8'));}catch{}
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          let valid=rc===0&&terminal?.status==='VALID'&&terminal?.completedPairs===14&&terminal?.ownerCount===28&&terminal?.comparatorControls?.objectKeyPermutation==='accepted-exact-tree'&&terminal?.comparatorControls?.rejected?.join(',')==='changed-value,missing-key,extra-key,array-order,type-change'&&terminal?.comparatorControls?.rawTampering==='rejected'&&terminal?.comparatorControls?.rawLengthTampering==='rejected';
+          if(valid)try{
+            for(const name of ['development','heldout']){
+              const manifest=fs.readFileSync(path.join(out,name,'manifest.json'));
+              const receipt=terminal.groups[name],m=JSON.parse(manifest);
+              if(hash(manifest)!==receipt.manifestSha256||m.files.length!==43||m.pairCount!==7||m.ownerCount!==14)throw Error('manifest');
+              for(const x of m.files){
+                if(!x.file.startsWith(name+'/')||x.file.includes('..'))throw Error('path');
+                const b=fs.readFileSync(path.join(out,x.file));if(b.length!==x.bytes||hash(b)!==x.sha256)throw Error('digest');
+              }
+            }
+          }catch{valid=false;}
+          const outcome={schema:1,status:valid?'VALID':'INVALID',scope:'REFERENCE_ONLY',exitCode:rc,elapsedSeconds,reason:valid?'complete-and-rechecked':rc===124||rc===137?'timeout':'failed-or-incomplete-seal'};
+          fs.writeFileSync(path.join(out,'summary','attempt.json'),JSON.stringify(outcome),{flag:'wx'});
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'valid='+String(valid)+'\n');
+          console.log(JSON.stringify(outcome));if(!valid)process.exitCode=1;
+          JS
+      - name: Publish sealed reference summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-reference-summary
+          path: ${{ runner.temp }}/world04-reference/summary
+          if-no-files-found: warn
+      - name: Publish development raw reference only
+        if: steps.reference.outputs.valid == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-reference-development
+          path: ${{ runner.temp }}/world04-reference/development
+          if-no-files-found: error
+      - name: Publish heldout raw reference (reviewer only until candidate freeze, procedural)
+        if: steps.reference.outputs.valid == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-reference-heldout
+          path: ${{ runner.temp }}/world04-reference/heldout
+          if-no-files-found: error
+      - name: Preserve isolated failure details
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world04-reference-failure
+          path: ${{ runner.temp }}/world04-reference/failure
+          if-no-files-found: ignore
