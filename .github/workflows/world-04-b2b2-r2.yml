@@ -1,0 +1,40 @@
+name: WORLD-04 B2b.2 bounded detached codec qualification
+on:
+  push:
+    branches: [diagnostic/world-04-b2b2-r2]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '930a5ee86bd836fe0dfef3d527c33ac120b645ad'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and unchanged shared contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '930a5ee86bd836fe0dfef3d527c33ac120b645ad'
+          test "$(git rev-parse 'HEAD^{tree}')" = '45170c80d972a6565816687f24d3930ab88d575e'
+          test "$(git rev-parse HEAD^)" = '22dba1607fc7236d0d617db71dcfb68f2108e01e'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/city/city3-owner-state.js
+          node --check src/city/city3-envelope.js
+          node --check tests/world-04-b1-owner-state.test.js
+          git show --stat --oneline HEAD
+      - name: Exact affected detached owner and migration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 160s node --test tests/world-04-b1-owner-state.test.js tests/world-04-b2a-migration.test.js tests/world-03-native-integration.test.js
+          test -z "$(git status --porcelain --untracked-files=all)"
