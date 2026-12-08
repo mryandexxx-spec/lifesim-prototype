@@ -16,7 +16,7 @@ for(const [index,[a,b]] of [['alex','mira'],['mira','alex'],['resident_3','resid
  let r=loadHousehold(copy(base));r.paused=false;
  for(const id of ids){const p=getActor(r,id);p.autonomy.enabled=false;p.action=null;r.actionQueues.byResident[id]=[];Object.assign(p.needs,{energy:95,hunger:95,bladder:95,hygiene:95,fun:40,social:95});p.mind.mood.value=90;}
  // Initial fixture positions only. Arrival is always native queued movement.
- for(const id of [...ids.filter(id=>![a,b].includes(id)),a,b]){const points=[a,b].includes(id)?[[-.8,.5],[0,-1.4],[-1.2,1.3],[2.5,2.9]]:[[-3.2,0],[-3.2,-1.8],[-3.2,2.8],[-2.8,-3.2],[-.5,3.2],[-4,0]];const p=points.map(([x,z])=>({x,z})).find(p=>isWalkable(p.x,p.z,r.world)&&residentCollisionFree(r,id,p));if(!p)throw Error('spawn '+id);getActor(r,id).position=p;}
+ for(const id of [...ids.filter(id=>![a,b].includes(id)),a,b]){const points=[a,b].includes(id)?[[-.8,.5],[0,-1.4],[-1.2,1.3],[2.5,2.9]]:Array.from({length:16},(_,i)=>[-4.3+(i%4)*.45,-3.5+Math.floor(i/4)*.55]).concat([[-.5,3.2],[-4,0],[.5,3.2],[-2,3.2]]);const p=points.map(([x,z])=>({x,z})).find(p=>isWalkable(p.x,p.z,r.world)&&residentCollisionFree(r,id,p));if(!p)throw Error('spawn '+id);getActor(r,id).position=p;}
  const match=sportsFixtures(r.sportsWorld)[0];if(index%2)r.minutes=match.kickoff+20;
  for(const id of ids)getActor(r,id).minutes=r.minutes;
  const extra=buyMarketItem(r.world.furniture,r.shop,'legacy.tv',{x:9,z:0,yaw:0},{residents:ids.map(id=>getActor(r,id).position),construction:r.world.construction,outdoors:r.world.outdoors});if(!extra.ok)throw Error('unrelated TV '+extra.reason);r.world.furniture=extra.world;r.shop=extra.shop;
