@@ -62,6 +62,13 @@ import {storageInspectionState,storageHandleFrame} from '/src/storage-contact.mj
  app.start();await new Promise(resolve=>{let frames=0;app.on('postrender',()=>{if(++frames===5)resolve()})});
  window.__qw={status:'ACTUAL_RIGID_BINDING_PASS',sha256:digest,bytes:bytes.byteLength,engine:pc.version,vertices,triangles,observations,negative,clock:quarter,scope:'actual GLB/native rigid articulation and measured surface only; no human interaction or full reuse claim'};
  window.__qwView=async(amount,front=false)=>{inspect(amount);if(front)camera.setPosition(0,1.6,-4);else camera.setPosition(3,2.5,-4);camera.lookAt(0,1.12,0);await new Promise(r=>{let frames=0;const done=()=>{if(++frames===3){app.off('frameend',done);r();}};app.on('frameend',done)});return {...inspect(amount),renderMeshWorld:original.map(mi=>({name:mi.node.name,matrix:Array.from(mi.node.getWorldTransform().data)})),cameraWorld:Array.from(camera.getWorldTransform().data),drawCalls:app.stats.drawCalls.total}};
+ window.__qwPixels=()=>{
+  const gl=app.graphicsDevice.gl;require(gl&&!gl.isContextLost(),'live actual WebGL context required');
+  const width=gl.drawingBufferWidth,height=gl.drawingBufferHeight,data=new Uint8Array(width*height*4);gl.finish();gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,data);require(gl.getError()===gl.NO_ERROR,'actual framebuffer read failed');
+  let text='';for(let i=0;i<data.length;i+=4096)text+=String.fromCharCode(...data.subarray(i,i+4096));
+  const uniform=name=>{const s=app.graphicsDevice.scope.resolve(name),v=s.getValue?.()??s.value;return v?Array.from(v.data??v):null;};
+  return {width,height,rgbaB64:btoa(text),defaultFramebuffer:gl.getParameter(gl.FRAMEBUFFER_BINDING)===null,appFrame:app.frame,autoRender:app.autoRender,modelUniform:uniform('matrix_model'),viewProjectionUniform:uniform('matrix_viewProjection')};
+ };
 })().catch(e=>{window.__qwError=String(e.stack||e);console.error(e)});
 </script>'''
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -82,11 +89,14 @@ try:
   for label,amount,front in [('closed',0,False),('open',1,False),('open-front',1,True),('reclosed',0,False)]:
    actual=page.evaluate('async a=>__qwView(a.amount,a.front)',{'amount':amount,'front':front});page.wait_for_timeout(120)
    compositor=page.locator('canvas').screenshot()
-   data=base64.b64decode(page.evaluate("()=>document.querySelector('canvas').toDataURL('image/png').split(',')[1]"))
+   canvas_png=base64.b64decode(page.evaluate("()=>document.querySelector('canvas').toDataURL('image/png').split(',')[1]"))
+   native=page.evaluate('()=>__qwPixels()');raw=base64.b64decode(native.pop('rgbaB64'));assert (native['width'],native['height'])==(450,550)
+   native['sha256']=hashlib.sha256(raw).hexdigest();(out/('q-w1-'+label+'.rgba')).write_bytes(raw)
+   im=Image.frombytes('RGBA',(450,550),raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM);buf=io.BytesIO();im.save(buf,format='PNG');data=buf.getvalue()
    with Image.open(io.BytesIO(data)) as im:
     assert im.size==(450,550);rgb=im.convert('RGB');bg=rgb.getpixel((0,0));box=ImageChops.difference(rgb,Image.new('RGB',rgb.size,bg)).point(lambda p:255 if p>8 else 0).getbbox();assert box and box[0]>2 and box[1]>2 and box[2]<448 and box[3]<548,box
-   (out/('q-w1-'+label+'.png')).write_bytes(data);(out/('q-w1-'+label+'-compositor.png')).write_bytes(compositor)
-   result['renderedViews'].append({'view':label,'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'actual':actual,'pixelSource':'actual WebGL canvas PNG readback','compositorSha256':hashlib.sha256(compositor).hexdigest()})
+   (out/('q-w1-'+label+'.png')).write_bytes(data);(out/('q-w1-'+label+'-compositor.png')).write_bytes(compositor);(out/('q-w1-'+label+'-canvas.png')).write_bytes(canvas_png)
+   result['renderedViews'].append({'view':label,'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'actual':actual,'pixelSource':'actual WebGL framebuffer RGBA, normal top-down PNG encoding','nativeRead':native,'canvasSha256':hashlib.sha256(canvas_png).hexdigest(),'compositorSha256':hashlib.sha256(compositor).hexdigest()})
   browser.close()
  (out/'rigid-preview-result.json').write_text(json.dumps(result,indent=2))
  assert result['renderedViews'][0]['sha256']==result['renderedViews'][-1]['sha256'],'reclosed image differs from the original closed model'
