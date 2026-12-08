@@ -59,6 +59,14 @@ async def main():
       assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
     else:assert active['legacy'] and active['legacy']['meshes']>0 and len(active['legacy']['pose'])>=240,active['legacy']
     await page.screenshot(path=str(out/(f['key']+'-active.png')))
+    if f['seated']:
+     # The same gameplay Camera, framed on the occupied sofa, shows the real
+     # viewer and television together; the preceding TV close view proves image.
+     assert await page.evaluate('f=>__LifeSimFocusObjectQA(f.seatId,270-f.yaw)',f)
+     await page.wait_for_timeout(300);await page.screenshot(path=str(out/(f['key']+'-viewing.png')))
+     await page.wait_for_timeout(700)
+     assert await page.evaluate('f=>__LifeSimFocusObjectQA(f.tvId,270-f.yaw)',f)
+     await page.wait_for_timeout(200)
     saved=await page.evaluate('key=>localStorage.getItem(key)',seed['key']);live=await page.evaluate('()=>JSON.stringify(__A5World.snapshot())');assert json.loads(saved)==json.loads(live)
     await page.wait_for_timeout(400);still=await observe('paused')
     assert still['action']==active['action'] and still['minutes']==active['minutes'] and still['texture']==active['texture'] and still['colour']==active['colour']

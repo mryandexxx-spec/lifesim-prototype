@@ -9,6 +9,20 @@ import {furnitureOverlayPose} from '../src/meshy-furniture-visual.js';
 import {tvScreenFrame} from '../src/tv-interaction.js';
 import {canShowMeshy} from '../src/meshy-visual-policy.js';
 import {canShowMiraMeshy} from '../src/meshy-mira-policy.js';
+import {restoredTvSeat} from '../src/tv-seating.js';
+import {newHousehold} from '../src/household.js';
+import vm from 'node:vm';
+test('actual scene bootstrap restores a persisted TV seat without advancing simulation',()=>{
+ const root=newHousehold();root.paused=true;root.action={id:'tv',phase:'using',elapsed:8,targetInstanceId:'home-tv-1',watchSeatInstanceId:'home-sofa-1'};
+ const before=JSON.stringify(root),hold=restoredTvSeat(root.world,root.action);
+ assert.equal(hold.progress,1);assert.equal(hold.seatId,'home-sofa-1');
+ const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8');
+ const body=source.match(/const legacyRigPose=id=>\{([\s\S]*?)\n  \};\n  const display=/)?.[1];assert.ok(body,'actual bootstrap function missing');
+ const pose=vm.runInNewContext('(id=>{'+body+'})',{restoredTvSeat,game:root,getActor:r=>r})('alex');
+ assert.deepEqual(JSON.parse(JSON.stringify(pose)),{...hold.pose,roll:0});assert.equal(JSON.stringify(root),before);
+ for(const change of [{phase:'walking'},{id:'sofa'},{watchSeatInstanceId:undefined},{watchSeatInstanceId:'missing-sofa'},{targetInstanceId:'missing-tv'}])assert.equal(restoredTvSeat(root.world,{...root.action,...change}),null);
+ const stored=structuredClone(root.world);stored.furniture.instances.find(i=>i.instanceId==='home-sofa-1').location='storage';assert.equal(restoredTvSeat(stored,root.action),null);
+});
 test('real legacy skins remain admitted in standing and seated TV, with readiness and privacy guards',()=>{
  for(const canShow of [canShowMeshy,canShowMiraMeshy]){
   const tv={preferred:true,ready:true,actionId:'tv',sofaReady:true};
