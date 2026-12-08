@@ -1,7 +1,7 @@
-name: CAS template W10 P2a — skin coverage and matched motion
+name: CAS template W10 P2a R2 — authored cuff row
 on:
   push:
-    branches: [diagnostic/cas-template-w10-p2a]
+    branches: [diagnostic/cas-template-w10-p2r2]
     paths:
       - 'experiments/cas-template-w10-p2a/**'
       - '.github/workflows/cas-template-w10-p2a.yml'
@@ -45,7 +45,11 @@ jobs:
             -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/16142593477/zip" \
             -o "$RUNNER_TEMP/w10/p1.zip"
-          python3 experiments/cas-template-w10-p2a/extract.py "$RUNNER_TEMP/w10/p1.zip" "$RUNNER_TEMP/w10/p1"
+          curl --fail --location --silent --show-error --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/16149152138/zip" \
+            -o "$RUNNER_TEMP/w10/r1.zip"
+          python3 experiments/cas-template-w10-p2a/extract.py "$RUNNER_TEMP/w10/p1.zip" "$RUNNER_TEMP/w10/p1" "$RUNNER_TEMP/w10/r1.zip" "$RUNNER_TEMP/w10/r1"
       - name: Restore exact released W09 runtime
         run: |
           set -euo pipefail
@@ -60,8 +64,8 @@ jobs:
       - name: Compact frozen topology, restore skin and configure actual bodies
         run: |
           set -euo pipefail
-          node experiments/cas-template-w10-p2a/derive.mjs a5-preview w10-evidence "$RUNNER_TEMP/w10/p1"
-      - name: Matched long short and mid-sleeve native clip views in WebKit
+          node experiments/cas-template-w10-p2a/derive.mjs a5-preview w10-evidence "$RUNNER_TEMP/w10/p1" "$RUNNER_TEMP/w10/r1"
+      - name: Matched long, rejected R1 and corrected R2 native clip views in WebKit
         run: |
           set -euo pipefail
           cp experiments/cas-template-w10-p2a/lab.html a5-preview/w10.html
@@ -72,7 +76,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-template-w10-p2a-models
+          name: cas-template-w10-p2r2-models
           path: |
             w10-evidence/*.glb
             w10-evidence/*.json
@@ -81,14 +85,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-template-w10-p2a-legacy
+          name: cas-template-w10-p2r2-legacy
           path: w10-evidence/legacy/
           if-no-files-found: warn
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cas-template-w10-p2a-derived
+          name: cas-template-w10-p2r2-derived
           path: w10-evidence/derived/
           if-no-files-found: warn
           retention-days: 7

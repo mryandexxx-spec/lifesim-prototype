@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {selectCuffRows} from './cuff-row.mjs';
 // Compare the visible byte ranges, not the JavaScript view prototypes.
 function assertExactBytes(actual,expected,label){
  assert.ok(actual instanceof Uint8Array&&expected instanceof Uint8Array,label+' byte views');
@@ -18,7 +19,7 @@ assertExactBytes(bufferControl,byteControl,'reverse mixed byte view control');
 assert.throws(()=>assertExactBytes(byteControl,Buffer.from([137,80,79,71]),'changed byte'),/changed byte byte content/);
 assert.throws(()=>assertExactBytes(byteControl,bufferControl.subarray(0,3),'truncated bytes'),/truncated bytes byte length/);
 console.log('W10_EXACT_BYTE_COMPARISON_CONTROLS_PASS');
-const stage=resolve(process.argv[2]),out=resolve(process.argv[3]),p1=resolve(process.argv[4]);
+const stage=resolve(process.argv[2]),out=resolve(process.argv[3]),p1=resolve(process.argv[4]),r1=resolve(process.argv[5]);
 mkdirSync(out,{recursive:true});
 const {parseGlb,dense,configure}=await import(pathToFileURL(resolve(stage,'editor-configure-avatar.mjs')).href);
 const {prepareWardrobe}=await import(pathToFileURL(resolve(stage,'wardrobe-compose.mjs')).href);
@@ -28,7 +29,7 @@ const receipt=b=>({bytes:b.byteLength,sha256:sha(b)});
 const read=p=>readFileSync(resolve(stage,p));
 const checked=d=>{const b=read(d.path);assert.deepEqual(receipt(b),{bytes:d.bytes,sha256:d.sha256},d.path);return b};
 const manifest=JSON.parse(read('wardrobe-items.json')),family=manifest.families.male;
-const long='male_sweater01',short='male_crewneck01',mid='w10_mid_sleeve';
+const long='male_sweater01',short='male_crewneck01',old='w10_mid_sleeve',mid='w10_mid_sleeve_r2';
 const src=manifest.sources[long],shortSrc=manifest.sources[short];
 assert.equal(src.garment.sha256,'b6deaf302ea8f3570cd1ada466fff6ed51acd0c9ef60f9f9e888253323111e9a');
 assert.equal(shortSrc.garment.sha256,'514c53c3aa2276ff099cabc2f9aec2c78baae2c9f2ec8fa750e44b2ced96b15c');
@@ -37,15 +38,20 @@ const cut=JSON.parse(readFileSync(resolve(p1,'cut-plan.json'))),draftRaw=readFil
 assert.deepEqual(receipt(draftRaw),{bytes:2567280,sha256:'4e915bacb9cd5bd6db46b2f6521598081b872a613dd56b792545da253b8f3a53'});
 assert.equal(cut.sourceSHA256,sha(raw));assert.equal(cut.shortControlSHA256,sha(shortRaw));
 const mesh=original.j.meshes[0],p=mesh.primitives[0],pos=dense(original,p.attributes.POSITION),idx=dense(original,p.indices),vertexCount=pos.length/3;
-const retained=cut.retainedTriangleIds,tri=t=>Array.from(idx.subarray(3*t,3*t+3));
-assert.equal(idx.length,2264*3);assert.equal(retained.length,1904);assert.ok(retained.every((v,i)=>Number.isInteger(v)&&v>=0&&v<2264&&(i===0||v>retained[i-1])));
+const priorRetained=cut.retainedTriangleIds,tri=t=>Array.from(idx.subarray(3*t,3*t+3));
+assert.equal(idx.length,2264*3);assert.equal(priorRetained.length,1904);assert.ok(priorRetained.every((v,i)=>Number.isInteger(v)&&v>=0&&v<2264&&(i===0||v>priorRetained[i-1])));
 const removed=new Set([...cut.cuts['-1'].removedTriangleIds,...cut.cuts['1'].removedTriangleIds]);
-assert.equal(removed.size,360);assert.deepEqual(retained,Array.from({length:2264},(_,i)=>i).filter(i=>!removed.has(i)));
-assert.deepEqual(Array.from(dense(draft,draft.j.meshes[0].primitives[0].indices)),retained.flatMap(tri));
+assert.equal(removed.size,360);assert.deepEqual(priorRetained,Array.from({length:2264},(_,i)=>i).filter(i=>!removed.has(i)));
+assert.deepEqual(Array.from(dense(draft,draft.j.meshes[0].primitives[0].indices)),priorRetained.flatMap(tri));
 assert.deepEqual(draft.b.subarray(0,original.b.length),original.b);
 assert.deepEqual(draft.j.accessors.slice(0,-1),original.j.accessors);
+const prior=JSON.parse(readFileSync(resolve(r1,'geometry.json'))),oldRaw=readFileSync(resolve(r1,'mid-sleeve.glb')),oldMaskRaw=readFileSync(resolve(r1,'mid-sleeve-coverage.json'));
+assert.deepEqual(receipt(oldRaw),{bytes:2415572,sha256:'7cb81504ec45e726062237e161487714c122284e9ec4640bcaaf303c5b55ca3d'});
+assert.deepEqual(receipt(oldMaskRaw),{bytes:375248,sha256:'597ba0524afbb88447fefa525f3841d4d56ba21dee7e97d348ad5d6a0c0d59b3'});
+assert.equal(prior.variant.sha256,sha(oldRaw));assert.deepEqual(prior.mask,receipt(oldMaskRaw));assert.deepEqual(prior.p1,receipt(draftRaw));
+const oldG=parseGlb(oldRaw),oldMask=JSON.parse(oldMaskRaw);assert.equal(oldMask.asset,old);
+const chosen=selectCuffRows(pos,idx),{retained,cuffVertices}=chosen;
 const used=[...new Set(retained.flatMap(tri))].sort((a,b)=>a-b),remap=new Map(used.map((v,i)=>[v,i]));
-const cuffVertices={L:cut.cuts['1'].ringSourceVertices,R:cut.cuts['-1'].ringSourceVertices};
 // UV seam duplicates are welded for P1 only. A representative may be unused
 // after cutting, but must have an exactly coincident retained neutral vertex.
 for(const vs of Object.values(cuffVertices))for(const i of vs){
@@ -115,7 +121,11 @@ for(const g of gridNames){
   const axis=d.map(v=>v/len),project=x=>dot(minus(x,origin),axis);
   const ring=cuffVertices[side].map(i=>xyz(G,i)),proj=ring.map(project),minimum=Math.min(...proj),maximum=Math.max(...proj),minSideX=Math.min(...ring.map(x=>sign*x[0]));
   assert.ok(minimum>-.08&&maximum<len+.03&&minSideX>.10,'plausible forearm sleeve boundary '+g+' '+side);
-  bounds[side]={sign,project,minimum,maximum,minSideX,wristY:wrist[1],len};
+  const before=prior.coverage.nodes.find(n=>n.grid===g)?.cuffs[side];assert.ok(before&&before.maximum>before.minimum);
+  const spread=maximum-minimum,oldSpread=before.maximum-before.minimum,center=(minimum+maximum)/(2*len);
+  assert.ok(spread<=.025&&spread<=.25*oldSpread,'anatomical cuff spread must improve >=75% and be <=25mm '+g+' '+side);
+  assert.ok(center>=.45&&center<=.75,'three-quarter sleeve forearm center '+g+' '+side);
+  bounds[side]={sign,project,minimum,maximum,minSideX,wristY:wrist[1],len,spread,oldSpread,center};
  }
  const hits={L:0,R:0};
  for(const info of bodyInfo){
@@ -130,7 +140,7 @@ for(const g of gridNames){
   }
   for(const t of info.eligible){const vs=Array.from(info.I.subarray(3*t,3*t+3));for(const side of ['L','R'])if(vs.some(i=>exposed[side].has(i))){info.restore.add(t);hits[side]++}}
  }
- coverageNodes.push({grid:g,hits,cuffs:Object.fromEntries(Object.entries(bounds).map(([s,a])=>[s,{minimum:a.minimum,maximum:a.maximum,minSideX:a.minSideX,forearmLength:a.len}]))});
+ coverageNodes.push({grid:g,hits,cuffs:Object.fromEntries(Object.entries(bounds).map(([s,a])=>[s,{minimum:a.minimum,maximum:a.maximum,minSideX:a.minSideX,forearmLength:a.len,spreadM:a.spread,priorSpreadM:a.oldSpread,centerFraction:a.center}]))});
 }
 const oldHidden=bodyInfo.map(x=>x.hidden),restored=bodyInfo.map(x=>[...x.restore].sort((a,b)=>a-b)),newHidden=bodyInfo.map(x=>x.hidden.filter(t=>!x.restore.has(t)));
 const count=a=>a.reduce((s,x)=>s+x.length,0),lowerIds=['male_casualsuit02','male_elegantsuit01','male_jeans_indigo01','male_trousers_sand01'];
@@ -143,18 +153,26 @@ for(const [i,info] of bodyInfo.entries()){
 }
 const mask={...clone(src.coverageTemplate),asset:mid,indices:bodyInfo.map((info,i)=>{const hide=new Set(newHidden[i]),kept=[];for(let t=0;t<info.I.length/3;t++)if(!hide.has(t))kept.push(...info.I.subarray(t*3,t*3+3));return kept})};
 const maskRaw=Buffer.from(JSON.stringify(mask));writeFileSync(resolve(out,'mid-sleeve-coverage.json'),maskRaw);
-const overlay=clone(manifest),item={...clone(src.items.upper),source:mid,triangleIds:Array.from({length:1904},(_,i)=>i),hiddenTriangleIds:newHidden};delete item.fingerprint;item.fingerprint=sha(JSON.stringify(item));
-const {indices:ignored,...coverageTemplate}=mask;
-overlay.sources[mid]={...clone(src),templateSource:long,garment:{path:'diagnostic/'+mid+'.glb',...receipt(b)},coverage:{path:'diagnostic/'+mid+'-coverage.json',...receipt(maskRaw)},coverageTemplate,sourceTriangleCount:1904,parts:{upper:{label:'W10 diagnostic mid sleeve',triangles:1904}},items:{upper:item}};
-overlay.compositionVersion=sha(manifest.compositionVersion+sha(b)+sha(maskRaw));
-assert.deepEqual(Object.fromEntries(Object.entries(overlay.sources).filter(([id])=>id!==mid)),manifest.sources);assert.deepEqual(overlay.holds,manifest.holds);
+const overlay=clone(manifest);
+const oldR1Hidden=bodyInfo.map((info,i)=>{const restore=new Set(prior.coverage.restoredIds[i]);assert.ok([...restore].every(t=>info.hidden.includes(t)));const h=info.hidden.filter(t=>!restore.has(t)),hide=new Set(h),kept=[];for(let t=0;t<info.I.length/3;t++)if(!hide.has(t))kept.push(...info.I.subarray(t*3,t*3+3));assert.deepEqual(kept,oldMask.indices[i],'exact frozen R1 canonical mask');return h});
+assert.equal(count(oldR1Hidden),3482);
+function register(id,modelRaw,coverageRaw,coverage,hidden,triangles,label){
+ const item={...clone(src.items.upper),source:id,triangleIds:Array.from({length:triangles},(_,i)=>i),hiddenTriangleIds:hidden};delete item.fingerprint;item.fingerprint=sha(JSON.stringify(item));
+ const {indices:ignored,...coverageTemplate}=coverage;
+ overlay.sources[id]={...clone(src),templateSource:long,garment:{path:'diagnostic/'+id+'.glb',...receipt(modelRaw)},coverage:{path:'diagnostic/'+id+'-coverage.json',...receipt(coverageRaw)},coverageTemplate,sourceTriangleCount:triangles,parts:{upper:{label,triangles}},items:{upper:item}};
+}
+register(old,oldRaw,oldMaskRaw,oldMask,oldR1Hidden,1904,'W10 diagnostic mid sleeve');
+register(mid,b,maskRaw,mask,newHidden,1944,'W10 diagnostic corrected cuff');
+overlay.compositionVersion=sha(manifest.compositionVersion+sha(b)+sha(maskRaw)+sha(oldRaw)+sha(oldMaskRaw));
+assert.deepEqual(Object.fromEntries(Object.entries(overlay.sources).filter(([id])=>id!==mid&&id!==old)),manifest.sources);assert.deepEqual(overlay.holds,manifest.holds);
 const models=resolve(stage,'w10-models');mkdirSync(models,{recursive:true});
-const tops={long:{id:long,g:original},short:{id:short,g:shortG},mid:{id:mid,g:variant}};
+const tops={long:{id:long,g:original},old:{id:old,g:oldG},mid:{id:mid,g:variant}};
 const profiles=[['000',[-1,-1,-1]],['111',[0,0,0]],['222',[1,1,1]],['offgrid',[.45,-.35,.2]]],cases=[];
 for(let i=0;i<profiles.length;i++){
  const [profile,axes]=profiles[i];
  for(const bottom of [lowerIds[i%2],lowerIds[2+i%2]]){
   const lower=parseGlb(checked(manifest.sources[bottom].garment)),pair={profile,axes,bottom,models:{},visible:{}};
+  const previous=prior.cases.find(c=>c.profile===profile&&c.bottom===bottom);assert.ok(previous);assert.deepEqual(previous.axes,axes);
   for(const [label,top] of Object.entries(tops)){
    const selection={schema:1,upper:top.id,lower:bottom};
    const inputs=prepareWardrobe({body,upper:top.g,lower,manifest:overlay,selection,sex:'male'});
@@ -167,12 +185,14 @@ for(let i=0;i<profiles.length;i++){
    const parents=new Map(g.j.nodes.flatMap((n,i)=>(n.children||[]).map(c=>[c,i]))),path=i=>parents.has(i)?[...path(parents.get(i)),g.j.nodes[i].name]:[g.j.nodes[i].name];
    pair.models[label]={file:'w10-models/'+file,...receipt(bytes),paths:Object.fromEntries(g.j.skins[0].joints.map(i=>[g.j.nodes[i].name,path(i)]))};
   }
-  assert.ok(pair.visible.long<pair.visible.mid&&pair.visible.mid<pair.visible.short,'strict intermediate visible body');
-  assert.deepEqual(pair.models.long.paths,pair.models.mid.paths);assert.deepEqual(pair.models.short.paths,pair.models.mid.paths);
+  assert.equal(pair.visible.long,previous.visible.long);assert.equal(pair.visible.old,previous.visible.mid);
+  assert.ok(pair.visible.long<pair.visible.mid&&pair.visible.mid<previous.visible.short,'strict intermediate visible body');
+  for(const [label,prev] of [['long','long'],['old','mid']]){assert.equal(pair.models[label].sha256,previous.models[prev].sha256,'exact frozen configured control '+label);assert.equal(pair.models[label].bytes,previous.models[prev].bytes);assert.deepEqual(pair.models[label].paths,previous.models[prev].paths)}
+  assert.deepEqual(pair.models.long.paths,pair.models.mid.paths);assert.deepEqual(pair.models.old.paths,pair.models.mid.paths);
   cases.push(pair);
  }
 }
 assert.equal(cases.length,8);
-const report={schema:1,scope:'P2a diagnostic only; ART/device/native OPEN',source:receipt(raw),shortControl:receipt(shortRaw),p1:receipt(draftRaw),variant:{...receipt(b),triangles:1904,vertices:used.length,refs},mask:receipt(maskRaw),coverage:{nodes:coverageNodes,oldHidden:count(oldHidden),newHidden:count(newHidden),shortHidden:count(bodyInfo.map(x=>[...x.shortHidden])),restored:count(restored),restoredIds:restored,addedHidden:0},cases};
+const report={schema:1,scope:'P2a R2 diagnostic only; ART/device/native OPEN',source:receipt(raw),shortControl:receipt(shortRaw),p1:receipt(draftRaw),priorVariant:receipt(oldRaw),priorMask:receipt(oldMaskRaw),cut:chosen.report,variant:{...receipt(b),triangles:1944,vertices:used.length,refs},mask:receipt(maskRaw),coverage:{nodes:coverageNodes,oldHidden:count(oldHidden),newHidden:count(newHidden),shortHidden:count(bodyInfo.map(x=>[...x.shortHidden])),restored:count(restored),restoredIds:restored,addedHidden:0},cases};
 writeFileSync(resolve(out,'geometry.json'),JSON.stringify(report,null,2));writeFileSync(resolve(stage,'w10-cases.json'),JSON.stringify(cases));
-console.log('W10_P2A_GEOMETRY_PASS',JSON.stringify({states:27,cases:cases.length,configuredModels:cases.length*3,triangles:1904,vertices:used.length,restored:count(restored),longHidden:count(oldHidden),midHidden:count(newHidden),shortHidden:report.coverage.shortHidden,addedHidden:0,model:report.variant.sha256,modelBytes:b.byteLength,mask:report.mask,art:'OPEN'}));
+console.log('W10_P2A_R2_GEOMETRY_PASS',JSON.stringify({states:27,cases:cases.length,configuredModels:cases.length*3,triangles:1944,maxCuffSpreadM:Math.max(...coverageNodes.flatMap(n=>Object.values(n.cuffs).map(c=>c.spreadM))),minImprovementFraction:Math.min(...coverageNodes.flatMap(n=>Object.values(n.cuffs).map(c=>1-c.spreadM/c.priorSpreadM))),vertices:used.length,restored:count(restored),longHidden:count(oldHidden),midHidden:count(newHidden),shortHidden:report.coverage.shortHidden,addedHidden:0,model:report.variant.sha256,modelBytes:b.byteLength,mask:report.mask,art:'OPEN'}));

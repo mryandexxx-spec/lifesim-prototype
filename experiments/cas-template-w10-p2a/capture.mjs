@@ -14,7 +14,7 @@ try{
   const dir=c.bottom.includes('indigo')||c.bottom.includes('sand')?'derived':'legacy';
   mkdirSync(resolve(out,dir),{recursive:true});
   const baseline=new Map(),samples=[[clips[0],.5,0],[clips[1],.25,.78],[clips[2],.5,0],[clips[3],.25,.78],[clips[3],.65,-.78]];
-  for(const label of ['long','short','mid']){
+  for(const label of ['long','old','mid']){
    await page.evaluate(spec=>window.w10.load(spec),c.models[label]);
    for(const [clip,fraction,angle] of samples){
     const pose=await page.evaluate(([clip,angle,fraction])=>window.w10.sample(clip,angle,fraction),[clip,angle,fraction]),key=clip+'-'+angle+'-'+fraction;
@@ -30,5 +30,5 @@ try{
  assert.equal(records.length,120,'complete matched frame inventory');
  assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.w10.errors),[]);
  writeFileSync(resolve(out,'render.json'),JSON.stringify({engine:'WebKit software WebGL',records,art:'REVIEW_REQUIRED',device:'NOT_TESTED'},null,2));
- console.log('W10_MATCHED_RENDER_PASS',records.length);
+ console.log('W10_R2_MATCHED_RENDER_PASS',records.length);
 }finally{await browser.close()}
