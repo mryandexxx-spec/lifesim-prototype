@@ -3,7 +3,7 @@ import {washProfileForSku} from './wash-workspace.mjs';
 import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {bedSkinSupport,placeBedSkin} from './meshy-bed-runtime.js';
 import {MIRA_MESHY_URL,miraHasClips,miraClipFor,
-  miraMeshPlacement,canShowMiraMeshy} from './meshy-mira-policy.js?v=1.2q';
+  miraMeshPlacement,canShowMiraMeshy} from './meshy-mira-policy.js?v=1.2q-tv1';
 import {MIRA_SOFA_CLIP,MIRA_SOFA_DURATION,miraSofaClipTime,miraSofaOffset}
   from './meshy-mira-sofa.js';
 import {MIRA_SLEEP_CLIP,MIRA_SLEEP_DURATION,miraBedPose,createMiraBedController}

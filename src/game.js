@@ -223,7 +223,7 @@ import {BED_SLOTS,BED_LAYOUT} from './bed-layout.js';
 import {TV_WATCH_POSE,tvScreenFrame} from './tv-interaction.js';
 import {sportsTvFrame,paintSportsTv,sportsWatchOpportunity} from './sports-tv.js';
 import {sportsAutoIntent,recordSportsAutoStart} from './sports-autonomy.js';
-import {chooseTvSofa,tvSofaView} from './tv-seating.js';
+import {chooseTvSofa,tvSofaView,restoredTvSeat} from './tv-seating.js?v=tv-recovery1';
 import {planSharedTv,liveSharedTv,liveAddressedTv} from './tv-together.js';
 import {planPairedHobby,livePairedHobby,liveAddressedPairedHobby} from './paired-hobby.js';
 import {createBedTransition,advanceBedTransition,bedTransitionPose,bedBeddingPose} from './bed-transition.js';
@@ -5223,7 +5223,11 @@ function boot() {
   };
   updatePhoneProps(careerPhone.isOpen()?game.selectedSim:null);
   const animationStates={alex:createAnimationState(),mira:createAnimationState()};
-  const sofaStates={alex:createSofaTransition(),mira:createSofaTransition()};
+  const initialLegacySofaState=id=>{
+    const restored=restoredTvSeat(game.world,getActor(game,id)?.action);
+    return restored?{progress:restored.progress}:createSofaTransition();
+  };
+  const sofaStates={alex:initialLegacySofaState('alex'),mira:initialLegacySofaState('mira')};
   const benchVisualTargets={alex:null,mira:null};
   if(furnitureVisualMode==='qa')window.__LifeSimOutdoorSeatQA=(id='alex')=>({progress:sofaStates[id].progress,target:benchVisualTargets[id],action:getActor(game,id).action?.id,position:{...(id==='alex'?display:miraDisplay)}});
   // F4F.1: entirely cosmetic chair draw-out. Keep the selected table/seat
@@ -5603,6 +5607,8 @@ function boot() {
   // An absent original rig has only an invisible render transform. Never
   // synthesize a resident/needs/queue or use a different person's position.
   const legacyRigPose=id=>{
+    const tv=restoredTvSeat(game.world,getActor(game,id)?.action);
+    if(tv)return {...tv.pose,roll:0};
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
     const kitchen=kitchenMotionFrame(game.world,actor);
@@ -6301,7 +6307,7 @@ function boot() {
     facing=0;gait=0;miraFacing=0;miraGait=0;fridgeOpen=0;
     for(const id of HOUSEHOLD_IDS){fridgeLeaving[id]=false;fridgeWasUsing[id]=false;}
     for(const id of HOUSEHOLD_IDS){
-      sofaStates[id]=createSofaTransition();
+      sofaStates[id]=initialLegacySofaState(id);
       diningVisual[id]=null;
       sofaVisualTargets[id]=null;
       romanticSofaSlots[id]=null;
@@ -10926,7 +10932,7 @@ function boot() {
       ['alex',alexActor,alexRig,meshyAlex,display],['mira',miraActor,miraRig,meshyMira,miraDisplay]]){
       const present=Boolean(actor);
       if(legacyScenePresence[id]!==present){
-        sofaStates[id]=createSofaTransition();bedStates[id]=createBedTransition();
+        sofaStates[id]=initialLegacySofaState(id);bedStates[id]=createBedTransition();
         showerStates[id]=createShowerTransition();toiletStates[id]=createToiletTransition();
         animationStates[id]=createAnimationState();sofaVisualTargets[id]=null;bedVisualTargets[id]=null;
         benchVisualTargets[id]=null;romanticSofaSlots[id]=null;diningVisual[id]=null;

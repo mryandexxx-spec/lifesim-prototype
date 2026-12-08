@@ -41,7 +41,7 @@ export function canShowMiraMeshy({preferred=false,ready=false,actionId=null,
   sofaBusy=false,sofaReady=false,
   bedBusy=false,bedReady=false,showerBusy=false,showerReady=false,
   fridgeBusy=false,fridgeReady=false,readingReady=false,musicBusy=false,musicReady=false,outdoorReady=false,kitchenReady=false,paintingReady=false,toiletBusy=false,toiletReady=false}={}){
-  const eligible=actionId===null||['lamp','mirror','dresser','wardrobe','cook','prep','wash'].includes(actionId)||
+  const eligible=actionId===null||actionId==='tv'||['lamp','mirror','dresser','wardrobe','cook','prep','wash'].includes(actionId)||
     (actionId==='music'&&(!musicBusy||musicReady))||(actionId==='hobby'&&readingReady)||
     (['swim','garden'].includes(actionId)&&outdoorReady)||
     (actionId==='paint'&&paintingReady)||(actionId==='grill'&&kitchenReady)||

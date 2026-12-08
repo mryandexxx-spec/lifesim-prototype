@@ -4,7 +4,7 @@ import {createOutdoorMotion} from './outdoor-character-motion.js';
 import {canShowMeshy, meshClipFor, availableMeshClips,
   MESHY_ASSET_URL, meshPlacement,MESHY_SEAT_RIG_PROFILE,
   ALEX_GREETING_CLIP,alexGreetingClipTime,ALEX_ALTERNATE_IDLE_CLIP,
-  alexIdleClipFor,playLegacyClipImmediately} from './meshy-visual-policy.js?v=1.2q';
+  alexIdleClipFor,playLegacyClipImmediately} from './meshy-visual-policy.js?v=1.2q-tv1';
 import {MESHY_SOFA_CLIP,meshySitClipTime,meshySofaOffset,meshySofaVerticalLift} from './meshy-sofa-pose.js';
 import {createSkinnedSeatController} from './meshy-seat-runtime.js';
 import {createMeshyFridgeController} from './meshy-fridge-runtime.js';

@@ -142,7 +142,7 @@ export function canShowMeshy({
   fridgeBusy = false, fridgeReady = false, readingReady = false, musicBusy = false, musicReady = false, outdoorReady = false, kitchenReady = false, paintingReady = false, bedReady = false,
   showerReady = false, toiletBusy = false, toiletReady = false
 } = {}) {
-  const eligible=actionId===null||actionId==='sofa'||
+  const eligible=actionId===null||actionId==='sofa'||actionId==='tv'||
     ['lamp','mirror','dresser','wardrobe','cook','prep','wash'].includes(actionId)||
     (actionId==='music'&&(!musicBusy||musicReady))||
     (actionId==='hobby'&&readingReady)||
