@@ -51,7 +51,7 @@ export const FURNITURE_SUPPORT_SURFACES=Object.freeze({
  })]),
  'dresser.arch':Object.freeze([Object.freeze({
   id:'top',version:SUPPORT_SURFACE_VERSION,sku:'dresser.arch',prefabId:'dresser',
-  assetPath:'assets/furniture/of-r2/dresser.arch.glb',assetSHA256:'27414c4f07224a9205db4bf94c723babda65f8cb205330e2c5e593b6bec80c2b',
+  assetPath:'assets/furniture/meshy-room-v1/dresser.arch.g-d1-9dcd0ab8.glb',assetSHA256:'9dcd0ab8c6040e4d13a4fdd6ab67b900d7483e905a9dd327e1ef6a479eeb2e9d',
   planeY:1.097499966621399,supportTolerance:.001,region:rect(-.78,.78,-.38,.38),edgeInset:.025,maxHeight:3.4,
   reserved:Object.freeze([Object.freeze({...zone('front-access',-.94,.94,-.55,-.42),height:.30})])
  })])
