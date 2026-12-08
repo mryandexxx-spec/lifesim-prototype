@@ -56,10 +56,14 @@ async def main():
      if f['seated']:
       c=active['rig']['contact'];assert c['targetId']==f['seatId'] and c['finite'] and c['support']['feasible'] and c['footChains']==2 and math.dist(c['contact'],c['target'])<.035,c
       assert all(x['residual']<.035 for x in c['feet']),c
+      assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
+    else:assert active['legacy'] and active['legacy']['meshes']>0 and len(active['legacy']['pose'])>=240,active['legacy']
     await page.screenshot(path=str(out/(f['key']+'-active.png')))
     saved=await page.evaluate('key=>localStorage.getItem(key)',seed['key']);live=await page.evaluate('()=>JSON.stringify(__A5World.snapshot())');assert json.loads(saved)==json.loads(live)
     await page.wait_for_timeout(400);still=await observe('paused')
     assert still['action']==active['action'] and still['minutes']==active['minutes'] and still['texture']==active['texture'] and still['colour']==active['colour']
+    poses=lambda r:r['rig']['pose'] if r['rig'] else r['legacy']['pose']
+    p,q=poses(active),poses(still);assert len(p)==len(q) and max(abs(x-y) for x,y in zip(p,q))<.0001,'paused actual rig drift'
     assert await page.evaluate('key=>localStorage.getItem(key)',seed['key'])==saved
     first_trace=await page.evaluate('()=>{stopTvTrace();return tvTrace}');assert not first_trace['violations'] and first_trace['walking'] and first_trace['using'],first_trace
     await boot(True);await wait_using();await page.wait_for_timeout(150);restored=await observe('restored')
@@ -74,7 +78,33 @@ async def main():
     await page.locator('#pause-btn').tap();await page.wait_for_timeout(200);end=await observe('end');assert not end['enabled'] and end['item']==active['item'] and end['credits']==active['credits']
     second_trace=await page.evaluate('()=>{stopTvTrace();return tvTrace}');assert not second_trace['violations'],second_trace
     assert not errors,errors;await page.screenshot(path=str(out/(f['key']+'-end.png')))
-    reports.append({'key':f['key'],'yaw':f['yaw'],'exit':f['exit'],'reload':True,'pause':True,'screen':True,'firstTrace':first_trace,'secondTrace':second_trace,'errors':errors})
+    retail=None
+    if f['seated'] and f['id']=='resident_3':
+     button=lambda name:page.locator('[data-parcel-action="'+name+'"]')
+     await page.locator('#home-open').tap();await page.locator('#home-furnish').tap()
+     await button('group:owned').tap();await button('select:'+f['tvId']).tap();await button('move').tap();await button('auto').tap()
+     pose=await page.evaluate("""async id=>{const {proposeFurnitureMove}=await import('/src/furniture-layout.js'),{getActor}=await import('/src/household.js'),{residentIdsForSimulation}=await import('/src/resident-activity-runtime.js');const r=__A5World.snapshot(),i=r.world.furniture.instances.find(i=>i.instanceId===id),opts={residents:residentIdsForSimulation(r).map(w=>getActor(r,w).position),construction:r.world.construction,outdoors:r.world.outdoors};return [[8.5,-2.5],[10.5,-2.5],[12,-2.5],[8.5,0],[10.5,0],[12,0],[8.5,2.5]].map(([x,z])=>({x,z,yaw:i.yaw})).find(p=>(p.x!==i.x||p.z!==i.z)&&[0,90].every(turn=>proposeFurnitureMove(r.world.furniture,id,{...p,yaw:(p.yaw+turn)%360},opts).ok))??null}""",f['tvId'])
+     assert pose,'no legal native move/turn proposal'
+     point=None
+     for _ in range(12):
+      point=await page.evaluate("""async p=>{const pc=await import('playcanvas'),app=pc.Application.getApplication(),c=app.root.findComponents('camera').find(c=>c.enabled&&c.entity.enabled),canvas=document.querySelector('#game-canvas'),rect=canvas.getBoundingClientRect(),s=c.worldToScreen(new pc.Vec3(p.x,0,p.z)),x=Math.round(rect.left+s.x),y=Math.round(rect.top+s.y);return {x,y,canvas:document.elementFromPoint(x,y)===canvas}}""",pose)
+      if point['canvas']:break
+      await button('zoom-out').tap();await page.evaluate('()=>new Promise(requestAnimationFrame)')
+     assert point and point['canvas'],point
+     await page.touchscreen.tap(point['x'],point['y']);assert await button('apply').is_enabled();await button('apply').tap()
+     moved=await observe('retail-move');assert moved['visual']['modelId']==end['visual']['modelId'] and moved['credits']==end['credits'] and abs(moved['item']['x']-pose['x'])<.001 and abs(moved['item']['z']-pose['z'])<.001
+     await button('group:owned').tap();await button('select:'+f['tvId']).tap();await button('rotate').tap();assert await button('apply').is_enabled();await button('apply').tap()
+     rotated=await observe('retail-rotate');assert rotated['item']['yaw']==(moved['item']['yaw']+90)%360 and rotated['visual']['modelId']==end['visual']['modelId'] and rotated['credits']==end['credits']
+     await button('group:owned').tap();await button('select:'+f['tvId']).tap();await button('store').tap()
+     await page.wait_for_function("id=>__A5World.snapshot().world.furniture.instances.find(i=>i.instanceId===id).location==='storage'",arg=f['tvId'])
+     stored=await page.evaluate('()=>__A5World.snapshot()');v=await page.evaluate('id=>__LifeSimFurnitureVisualQA()[id]??null',f['tvId']);assert not v or v['modelMeshes']==0
+     assert stored['shop']['credits']==end['credits'] and len([i for i in stored['world']['furniture']['instances'] if i['instanceId']==f['tvId']])==1
+     await button('group:storage').tap();card=page.locator('.furnish-storage-card').filter(has_text='№'+f['tvId']);await card.get_by_role('button',name='↩ Разместить',exact=True).tap();assert await button('apply').is_enabled();await button('apply').tap()
+     await page.wait_for_function("id=>__LifeSimFurnitureVisualQA()[id]?.phase==='ready'",arg=f['tvId']);restored_item=await observe('retail-restore')
+     assert restored_item['item']['purchasePriceCredits']==650 and restored_item['item']['itemDefinitionId']=='legacy.tv' and restored_item['credits']==end['credits']
+     await button('exit').tap();await boot(True);cold=await observe('retail-cold');assert cold['item']==restored_item['item'] and cold['credits']==end['credits'] and not cold['enabled']
+     await page.screenshot(path=str(out/(f['key']+'-retail-cold.png')));retail={'move':moved['item'],'rotated':rotated['item'],'restored':cold['item'],'credits':cold['credits'],'cold':True}
+    reports.append({'key':f['key'],'yaw':f['yaw'],'exit':f['exit'],'reload':True,'pause':True,'screen':True,'retail':retail,'firstTrace':first_trace,'secondTrace':second_trace,'errors':errors})
     (out/'tv-report.json').write_text(json.dumps(reports,indent=2));video=page.video;await ctx.close();await video.save_as(str(out/(f['key']+'.webm')))
     print('TV_PASS',f['key'],flush=True)
   finally:await browser.close();server.shutdown()

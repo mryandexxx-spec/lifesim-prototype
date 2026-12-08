@@ -12,12 +12,16 @@ export async function observe(f){
  const centre=screen.getPosition(),viewer=camera.entity.getPosition().clone().sub(centre).normalize();
  const source=screen.render.material.diffuseMap?.getSource();
  const texture=source?.getContext?{width:source.width,height:source.height,url:source.toDataURL('image/png')}:null;
+ const owner=['alex','mira'].includes(f.id)?app.root.findByName(f.id==='alex'?'Meshy Alex visual':'Meshy Mira visual')?.children?.[0]:null;
+ const visible=e=>{for(let n=e;n;n=n.parent)if(!n.enabled)return false;return true;};
+ const boneRows=[];const walk=e=>{if(e.name.startsWith('mixamorig:')){const q=e.getLocalRotation();boneRows.push(...[q.x,q.y,q.z,q.w]);}for(const c of e.children)walk(c);};if(owner)walk(owner);
+ const legacy=owner?{meshes:owner.findComponents('render').filter(c=>c.enabled&&visible(c.entity)).reduce((n,c)=>n+c.meshInstances.filter(m=>m.visible!==false).length,0),pose:boneRows,clip:owner.anim?.baseLayer?.activeState??null}:null;
  return {engine:pc.version,minutes:root.minutes,paused:root.paused,action:a.action,position:a.position,fun:a.needs.fun,
   visual:window.__LifeSimFurnitureVisualQA()[f.tvId],other:window.__LifeSimFurnitureVisualQA()['home-tv-1'],
   enabled:screen.enabled,colour:[screen.render.material.diffuse.r,screen.render.material.diffuse.g,screen.render.material.diffuse.b],texture,
   front,normal:[worldNormal.x,worldNormal.y,worldNormal.z],facing:worldNormal.dot(viewer),
   corners:[[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]].map(project),
-  rig:window.__A5World.stats().find(r=>r.id===f.id)||null,
+  rig:window.__A5World.stats().find(r=>r.id===f.id)||null,legacy,facingFrame:window.__A5World.facingFrame(f.id),
   legacySeat:['alex','mira'].includes(f.id)?window.__LifeSimOutdoorSeatQA(f.id):null,
   broadcast:window.__LifeSimSportsScreenStats?.(),item:root.world.furniture.instances.find(i=>i.instanceId===f.tvId),credits:root.shop.credits};
 }

@@ -99,7 +99,7 @@ jobs:
           set -euo pipefail
           python -m pip install Pillow==11.3.0 playwright==1.57.0
           python -u game/scripts/stage-cas-runtime.py game/a5-preview
-          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt && python -u scripts/stage-furniture-a2.py)
       - name: Native fixtures and affected television contracts
         timeout-minutes: 2
         run: |
