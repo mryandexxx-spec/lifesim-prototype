@@ -11,7 +11,7 @@ concurrency:
 jobs:
   b28-arch-native:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b28-gothic-arch-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b28-gothic-arch-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +71,7 @@ jobs:
           if-no-files-found: warn
   b29-open-wardrobe-native:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b29-open-closet-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b29-open-closet-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
     strategy:
       fail-fast: false
       matrix:
@@ -131,7 +131,7 @@ jobs:
           if-no-files-found: warn
   b27-wardrobe-native:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b27-grab3d-wardrobe-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b27-grab3d-wardrobe-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
     strategy:
       fail-fast: false
       matrix:
@@ -191,7 +191,7 @@ jobs:
           if-no-files-found: warn
   b26-dresser-native:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b26-dresser-r16' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b26-dresser-r16' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.
@@ -269,7 +269,7 @@ jobs:
 
   b26-source-fallback:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b26-dresser-r16' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b26-dresser-r16' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     # Match the existing Python Playwright version. The official image includes
     # browsers and system libraries, eliminating per-job apt mirror downloads.
