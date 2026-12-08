@@ -27,6 +27,7 @@ function inspect(root,topology,reason){
   dwellingId:mapping.dwellingId,lotId:mapping.lotId};
 }
 export function captureNativeEffectOwner(root,topology){
+ if(isP1StagedRoot(root))reject('p1-legacy-token-forbidden');
  const scope=inspect(root,topology,'invalid-native-effect-owner');
  const descriptor=Object.freeze({schema:1,cityId:scope.cityId,householdId:scope.householdId,
   dwellingId:scope.dwellingId,lotId:scope.lotId});

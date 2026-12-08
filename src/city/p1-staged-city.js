@@ -30,7 +30,7 @@ const freeze=o=>{if(o&&typeof o==='object'&&!Object.isFrozen(o)){for(const v of 
 const sorted=a=>[...a].sort();
 const validStamp=s=>record(s)&&Number.isSafeInteger(s.draws)&&s.draws>=0&&Number.isInteger(s.state)&&s.state>=0&&s.state<=0xffffffff;
 const GLOBAL=new Set(['calendar','sportsWorld','socialGraph','characterLibrary']);
-const MUTABLE=new Set(['world','shop','financialHistory','homeMarket','kitchen','careerSystem','recurringTasks','gardenRoutine','poolAutoRoutine','gardenMilestones','lifeAspirations']);
+const MUTABLE=new Set(['world','shop','financialHistory','homeMarket','kitchen','careerSystem','recurringTasks','gardenRoutine','poolAutoRoutine','gardenMilestones','lifeAspirations','householdBills']);
 const SHARED=new Set(['calendar','careerSystem','recruitmentSystem','relationship','socialGraph','inventory','actionQueues','world','shop','financialHistory','homeMarket','kitchen','gardenRewards','gardenRoutine','gardenMilestones','poolAutoRoutine','householdBills','socialAction','additionalSocial','phoneCalls','notificationHistory','sportsWorld','sportsSharedWatch','artMarket','lifeAspirations','lifeBiography','lifeStories','lifeChains','lifeOpportunities','recurringTasks','familyPlans','characterLibrary','deletedCharacters','dormantKinship','travelGroups']);
 const stageRoots=new WeakMap(),stageTokens=new WeakMap();
 export const isP1StagedRoot=root=>stageRoots.has(root);
@@ -244,6 +244,12 @@ export function requireP1StagedOwner(root,token,mapping){
  need(root.minutes===t.interval.before||root.minutes===t.interval.after,'p1-interval-clock');
  return o.address;
 }
+export function claimP1NativeIterator(root,token){
+ requireP1StagedOwner(root,token);
+ const t=stageTokens.get(token);
+ need(t.phase==='pre'&&!t.iteratorOpened&&root.minutes===t.interval.before,'p1-duplicate-native-iterator');
+ t.iteratorOpened=true;
+}
 export function claimP1Actor(root,id,token){
  requireP1StagedOwner(root,token);
  const t=stageTokens.get(token);
@@ -252,12 +258,13 @@ export function claimP1Actor(root,id,token){
 }
 function tokenFor(s,o,i){
  const token=Object.freeze({});
- stageTokens.set(token,{stage:s,owner:o,root:o.root,interval:i,generation:s.generation,catalog:s.catalog,revision:s.catalog.revision,phase:'new',actors:new Set()});
+ stageTokens.set(token,{stage:s,owner:o,root:o.root,interval:i,generation:s.generation,catalog:s.catalog,revision:s.catalog.revision,phase:'new',actors:new Set(),iteratorOpened:false});
  i.tokens.set(o.hid,token);return token;
 }
 function phase(root,token,from,to){
  requireP1StagedOwner(root,token);const t=stageTokens.get(token);
- need(t.phase===from,'p1-duplicate-or-out-of-order-phase');t.phase=to;
+ need(t.phase===from,'p1-duplicate-or-out-of-order-phase');
+ need(root.minutes===(to==='pre'?t.interval.before:t.interval.after),'p1-phase-clock');t.phase=to;
 }
 function stream(s,hid,fn){
  const stamp=s.rng[hid],old=Math.random;
@@ -303,6 +310,7 @@ function actualStep(s,index,fault){
   s.witness={step:index,phase:'pre',owner:w.o.hid};
   phase(w.o.root,w.token,'new','pre');
   w.iterator=openP1NativePhases(w.o.root,DT,w.events,w.token);
+  if(fault?.kind==='duplicate-iterator')openP1NativePhases(w.o.root,DT,w.events,w.token);
   const first=stream(s,w.o.hid,()=>w.iterator.next());
   need(!first.done&&first.value.phase==='clock'&&first.value.before===before&&first.value.after===after,'p1-native-pre-clock');
   if(fault?.kind==='duplicate-phase')phase(w.o.root,w.token,'new','pre');
@@ -363,7 +371,7 @@ function actualStep(s,index,fault){
    for(const value of values)s.sink.push({step:index,owner:copy(w.o.address),kind,value});
  }
  need(i.clockCalls===1&&i.leagueCalls===1,'p1-global-count');
- for(const w of rows)need(stageTokens.get(w.token).phase==='done','p1-incomplete-owner-phase');
+ for(const w of rows)need(stageTokens.get(w.token).phase==='done'&&stageTokens.get(w.token).iteratorOpened,'p1-incomplete-owner-phase');
  s.counts.push({step:index,clockCalls:i.clockCalls,leagueCalls:i.leagueCalls,actors:Object.fromEntries(rows.map(w=>[w.o.hid,[...stageTokens.get(w.token).actors]]))});
  s.trace.push(trace);s.interval=null; // all this interval's tokens become stale immediately
  return i;

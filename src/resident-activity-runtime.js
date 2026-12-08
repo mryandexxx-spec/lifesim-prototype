@@ -1,6 +1,6 @@
 import {prepareHouseholdEffectStep} from './household-clock.js';
 // Isolated WORLD-04 P1 experiment; never merge this diagnostic source.
-import {isP1StagedRoot,requireP1StagedOwner,claimP1Actor} from './city/p1-staged-city.js';
+import {isP1StagedRoot,requireP1StagedOwner,claimP1Actor,claimP1NativeIterator} from './city/p1-staged-city.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,outsidePeersClearForHome} from './city/spatial-runtime.js';
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
@@ -1735,7 +1735,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
 }
 // Diagnostic-only phase seam: an admitted staged token is mandatory.
 export function openP1NativePhases(root,minutes,eventSink,ownerToken){
- requireP1StagedOwner(root,ownerToken);
+ claimP1NativeIterator(root,ownerToken);
  return independentHouseholdPhases(root,minutes,eventSink,ownerToken);
 }
 
