@@ -1,4 +1,6 @@
 import {prepareHouseholdEffectStep} from './household-clock.js';
+// Isolated WORLD-04 P1 experiment; never merge this diagnostic source.
+import {isP1StagedRoot,requireP1StagedOwner,claimP1Actor} from './city/p1-staged-city.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,outsidePeersClearForHome} from './city/spatial-runtime.js';
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
@@ -1362,13 +1364,15 @@ export function startAdditionalResidentAutonomy(root,id,mealSequence=null,option
 /** Additional people share the canonical clock and core need tick. They
  * neither own nor settle household career, social, finance or inventory.
  */
-export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null,familyMealSamples=null){
+export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalOrder=null,familyMealSamples=null,p1Token=undefined){
+  if(isP1StagedRoot(root))requireP1StagedOwner(root,p1Token);
   if(!hasSoloRuntime(root)||root.paused||!Number.isFinite(minutes)||minutes<=0)return;
   if(!preparedRoots.has(root)){
     prepareAdditionalResidents(root);
     preparedRoots.add(root);
   }
   for(const id of nativeSoloIds(root)){
+    if(isP1StagedRoot(root))claimP1Actor(root,id,p1Token);
     const actor=savedAdditionalActor(root,id);
     actor.minutes=root.minutes-minutes;
     actor.paused=false;actor.speed=root.speed;
@@ -1650,7 +1654,7 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
+function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=undefined){
  prepareHouseholdEffectStep(root,ownerToken);
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
@@ -1687,16 +1691,16 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
   events.push(...beginHouseholdCareerTime(root,before,before+minutes));
  }
  beginHouseholdStockTime(root);
- root.minutes+=minutes;
+ yield {phase:'clock',before,after:before+minutes};
  settleHouseholdStockTime(root,ownerToken);
  settleHouseholdGardenTime(root);
- tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null,null,meals);
+ tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null,null,meals,ownerToken);
  if(social){dispatchAddressedSocial(root);tickAddressedSocial(root,minutes);}
  if(integrated){
    settleFamilyMeals(root,meals,before,root.minutes);
    reconcileFamilySocial(root);
    events.push(...progressPhoneCalls(root,root.minutes));
-   settleHouseholdSportsTime(root,before,minutes,watching,ids);
+   yield {phase:'sports',before,minutes,watching,ids};
    refreshGardenWishes(root);
    if(gameDayIndex(before)!==gameDayIndex(root.minutes)){
     syncRecurringTasks(root);
@@ -1710,6 +1714,29 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerTo
  events.push(...settleHouseholdBillTime(root,before));
  if(eventSink)eventSink.push(...events);
  return true;
+}
+// Ordinary one-home driver retains the exact original ordering and native clock.
+export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
+ if(isP1StagedRoot(root))throw Error('p1-whole-root-tick-forbidden');
+ const steps=independentHouseholdPhases(root,minutes,eventSink,ownerToken);
+ let result=steps.next();
+ if(result.done)return result.value;
+ if(result.value.phase!=='clock')throw Error('native-clock-phase');
+ root.minutes+=minutes;
+ result=steps.next();
+ if(!result.done){
+  const sample=result.value;
+  if(sample.phase!=='sports')throw Error('native-sports-phase');
+  settleHouseholdSportsTime(root,sample.before,sample.minutes,sample.watching,sample.ids);
+  result=steps.next();
+ }
+ if(!result.done)throw Error('native-incomplete-phase');
+ return result.value;
+}
+// Diagnostic-only phase seam: an admitted staged token is mandatory.
+export function openP1NativePhases(root,minutes,eventSink,ownerToken){
+ requireP1StagedOwner(root,ownerToken);
+ return independentHouseholdPhases(root,minutes,eventSink,ownerToken);
 }
 
 /** Narrow live migration admission: validate actual native movement and basic

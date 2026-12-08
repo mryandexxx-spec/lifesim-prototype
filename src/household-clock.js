@@ -30,6 +30,10 @@ export function beginHouseholdCareerTime(root,before,after){
 // at each completed match as before. No waiting or remote actor is admitted.
 export function settleHouseholdSportsTime(root,before,minutes,watching,ids=null){
  const completed=advanceSportsWorld(root);
+ settleHouseholdSportsReactions(root,before,minutes,watching,ids,completed);
+}
+// Same native reaction loop; P1 supplies the one city-wide completion witness.
+export function settleHouseholdSportsReactions(root,before,minutes,watching,ids,completed){
  if(!completed.length)return;
  const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
  for(const matchId of completed){

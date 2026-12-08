@@ -1,5 +1,6 @@
 /** Explicit native one-house context. This is not a CityState or save authority. */
 import {currentResidenceId,isIndependentIntegratedHousehold} from '../resident-registry.js';
+import {isP1StagedRoot,isP1StageToken,requireP1StagedOwner} from './p1-staged-city.js';
 import {resolveLegacyLot,getLot,getDistrict} from './catalog.js';
 import {restoreFinancialHistory,FINANCE_HISTORY_LIMIT} from '../finance-ledger.js';
 import {hasOwnedRows,readOwnedEffect,createOwnedEffect,sameOwnedDestination,invalidOwnedEffect} from './effect-address.js';
@@ -32,6 +33,7 @@ export function captureNativeEffectOwner(root,topology){
  const token=Object.freeze({});scopes.set(token,Object.freeze({...scope,descriptor}));return token;
 }
 export function requireNativeEffectOwner(root,token,mapping){
+ if(isP1StagedRoot(root)||isP1StageToken(token))return requireP1StagedOwner(root,token,mapping);
  if(token===undefined){
   if(mapping!==undefined)reject('missing-native-effect-owner');
   return undefined;
