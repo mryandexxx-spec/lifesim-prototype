@@ -219,7 +219,7 @@ class EditorRecipeRelocationContract(unittest.TestCase):
     def test_current_canonical_recipe_is_relocated_once_without_semantic_changes(self):
         canonical = (ROOT / 'src/appearance-recipe.mjs').read_text()
         old = "'./cas-wardrobe-catalog.mjs'"
-        new = "'../src/cas-wardrobe-catalog.mjs?v=wardrobe-template4'"
+        new = "'../src/cas-wardrobe-catalog.mjs?v=wardrobe-template5'"
         self.assertEqual(canonical.count(old), 1)
         self.assertIn('r.base.outfitId!==wardrobeBaseSource(r.base.sex,l.model)', canonical)
         with tempfile.TemporaryDirectory() as tmp:

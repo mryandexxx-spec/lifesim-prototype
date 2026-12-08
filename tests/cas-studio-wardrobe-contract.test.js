@@ -288,7 +288,7 @@ test('generic case trigger follows explicit owned inputs, never a branch name or
   'scripts/stage-cas-wardrobe.py','scripts/stage-cas-runtime.py','scripts/cas-pages-layout.py','scripts/cas-studio-pages-candidate.py',
   'tests/cas-studio-production-browser.mjs','tests/cas-studio-wardrobe-cases.mjs','tests/cas-studio-wardrobe-contract.test.js',
   'scripts/cas-footwear-compose.mjs','assets/cas-footwear-v1/male_sneakers.glb',
-  'assets/cas-elegant-v1/new-source.glb','assets/cas-wardrobe-template-v1/lock.json','assets/cas-wardrobe-template-v2/lock.json','assets/cas-wardrobe-template-v3/lock.json','assets/cas-wardrobe-template-v4/lock.json','scripts/stage-cas-wardrobe-batch-assets.py','tests/test_cas_wardrobe_items.py','tests/test_cas_wardrobe_transport.py','.github/workflows/pages.yml','.github/workflows/ci-targeted.yml'
+  'assets/cas-elegant-v1/new-source.glb','assets/cas-wardrobe-template-v1/lock.json','assets/cas-wardrobe-template-v2/lock.json','assets/cas-wardrobe-template-v3/lock.json','assets/cas-wardrobe-template-v4/lock.json','assets/cas-wardrobe-template-v5/lock.json','scripts/stage-cas-wardrobe-batch-assets.py','tests/test_cas_wardrobe_items.py','tests/test_cas_wardrobe_transport.py','.github/workflows/pages.yml','.github/workflows/ci-targeted.yml'
  ]){
   const plan=wardrobeCasePlan([file]);assert.equal(plan.required,true,file);assert.deepEqual(plan.caseIds,all);assert.deepEqual(plan.affectedPaths,[file]);
  }

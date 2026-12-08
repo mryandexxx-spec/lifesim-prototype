@@ -2,6 +2,8 @@
  * This is test data, not the runtime's compatibility or asset manifest.
  */
 const freeze=value=>{if(value&&typeof value==='object'){for(const v of Object.values(value))freeze(v);Object.freeze(value)}return value};
+// Exact 212 restored canonical triangles from the reviewed R2 geometry receipt.
+const W10_RESTORED_IDS=freeze([[5962,5963,5964,5965,5970,5971,5972,5973,5976,5977,5978,5979,5982,5983,5986,5987,5988,5989,5990,5991,5994,5995,5996,5997,5998,5999,6000,6001,6002,6003,6004,6005,6006,6007,6008,6009,6010,6011,6012,6013,6014,6015,6016,6017,6018,6019,6020,6021,6022,6023,6024,6025,6026,6027,6028,6029,6030,6031,6032,6033,6034,6035,6036,6037,6038,6039,6040,6041,6042,6043,6044,6045,6046,6047,6048,6049,6050,6051,6052,6053,6054,6055,6056,6057,6472,6473,6854,6855,6856,6857,6858,6859,7112,7114,7115,7116,7117,7136,7152,7153,7168,7169,7174,7175,7178,7179,19154,19155,19156,19157,19162,19163,19164,19165,19168,19169,19170,19171,19174,19175,19178,19179,19180,19181,19182,19183,19186,19187,19188,19189,19190,19191,19192,19193,19194,19195,19196,19197,19198,19199,19200,19201,19202,19203,19204,19205,19206,19207,19208,19209,19210,19211,19212,19213,19214,19215,19216,19217,19218,19219,19220,19221,19222,19223,19224,19225,19226,19227,19228,19229,19230,19231,19232,19233,19234,19235,19236,19237,19238,19239,19240,19241,19242,19243,19244,19245,19246,19247,19248,19249,19664,19665,20044,20045,20046,20047,20048,20049,20302,20304,20305,20306,20307,20327,20342,20343,20358,20359,20364,20365,20368,20369],[]]);
 export const SOURCE_GOLDEN=freeze({
  male_casualsuit02:{sex:'male',path:'i2/male_casualsuit02-opaque.glb',bytes:3236236,sha256:'886282b3d53bdad5eb781e6ca59148f5a37c6fbf41977b44bed06120fb52fdcf',upperIndices:7224,lowerIndices:5136},
  male_elegantsuit01:{sex:'male',path:'i2/male_elegantsuit01-opaque.glb',bytes:6336052,sha256:'a5f4840fd8cc2e251826a3f28a3bb0c316eac0e9a010cf14877512c88250f18f',upperIndices:36990,lowerIndices:7878},
@@ -22,7 +24,10 @@ export const SOURCE_GOLDEN=freeze({
  male_jeans_indigo01:{"sex":"male","path":"i2/male_jeans_indigo01-garment.glb","bytes":709632,"sha256":"ff1061255a54cc34302d9de6c22e9b8a603f66ade2700aac3f02c0cbd06858ac","lowerIndices":5136,"coverage":{"path":"i2/male_jeans_indigo01-coverage.json","bytes":401716,"sha256":"8bbe43c2604dd28b28c4804963df241741f886f1a0526628c06da2876779e474"},"templateMask":{"hidden":1721,"hiddenTriangleIdsJSONSHA256":"f6301abf2da34a29036fc9566122d70bf2ccb00a287b460a70c3b6ab6cf38e61","visibleIndicesJSONSHA256":"a448f296bc5272d57e24e9f3812d9f4e58f9a0c76e289877ddd2fa4951452198"},"templateSource":"male_casualsuit02","baseSource":"male_casualsuit02"},
  male_trousers_sand01:{"sex":"male","path":"i2/male_trousers_sand01-garment.glb","bytes":1046504,"sha256":"d4875f04726e288949cefaa69acfebffe0b3ff04e34fe172f404ff01c3d8aae5","lowerIndices":7878,"coverage":{"path":"i2/male_trousers_sand01-coverage.json","bytes":404313,"sha256":"1716102eee9a3cbdfd798a2f7bbf1d71b7c2437c30e2f35dbd482e71b35082c2"},"templateMask":{"hidden":1555,"hiddenTriangleIdsJSONSHA256":"029d6fb8286c968f7e88efcd0aa0d3a8e8301b96140e9cfcc7f587b83baf19dc","visibleIndicesJSONSHA256":"44bafaed3646eb0c3b57ea35ecf8e9a1eaf9c82e4f18c3616b66fcaa2d159001"},"templateSource":"male_elegantsuit01","baseSource":"male_elegantsuit01"},
  female_shorts_olive01:{"sex":"female","path":"i2/female_shorts_olive01-garment.glb","bytes":1207076,"sha256":"baba3a9ec0cf59b03eebbabc3c72e77aeb2b9cc86b545e96ee6edb14609e5893","lowerIndices":8892,"coverage":{"path":"i2/female_shorts_olive01-coverage.json","bytes":425743,"sha256":"159bbedbcf8f82decb2a40b2dbcca094972dec0f87c650255c43bec2683535cc"},"templateMask":{"hidden":264,"hiddenTriangleIdsJSONSHA256":"6b42ae2bae13d0173fb49c90d6e679b255326491ba4b55ad2bec79e4b516039c","visibleIndicesJSONSHA256":"12b620134172bbc5fffba4c60bc0831b810f3b5a2a031ee95d426a44855bd215"},"templateSource":"female_casualsuit02","baseSource":"female_casualsuit02"},
- female_sport_navy01:{"sex":"female","path":"i2/female_sport_navy01-garment.glb","bytes":708640,"sha256":"f0044c90f274ff2bb24646d70799eace4c80b954c857e03cdd467c9c915bb6e5","lowerIndices":5136,"coverage":{"path":"i2/female_sport_navy01-coverage.json","bytes":391044,"sha256":"049bef2a84b44e06ca7ba7874230fdccb14473226f8064e463cb08bcdfa8ce74"},"templateMask":{"hidden":2368,"hiddenTriangleIdsJSONSHA256":"65db03f9acea0a6f80eb9aa2004419f5426efb701c04611d78a5c45437284235","visibleIndicesJSONSHA256":"33d3e66a316d1510268dc4e94afdbe4cf62d4b93cfad266e228d79f6d59bd9a4"},"templateSource":"female_sportsuit01","baseSource":"female_sportsuit01"}
+ female_sport_navy01:{"sex":"female","path":"i2/female_sport_navy01-garment.glb","bytes":708640,"sha256":"f0044c90f274ff2bb24646d70799eace4c80b954c857e03cdd467c9c915bb6e5","lowerIndices":5136,"coverage":{"path":"i2/female_sport_navy01-coverage.json","bytes":391044,"sha256":"049bef2a84b44e06ca7ba7874230fdccb14473226f8064e463cb08bcdfa8ce74"},"templateMask":{"hidden":2368,"hiddenTriangleIdsJSONSHA256":"65db03f9acea0a6f80eb9aa2004419f5426efb701c04611d78a5c45437284235","visibleIndicesJSONSHA256":"33d3e66a316d1510268dc4e94afdbe4cf62d4b93cfad266e228d79f6d59bd9a4"},"templateSource":"female_sportsuit01","baseSource":"female_sportsuit01"},
+ male_mid_sleeve_navy01:{sex:'male',path:'i2/male_mid_sleeve_navy01-garment.glb',bytes:2426896,sha256:'96b1312a68732fead20b67a92ae8c5040d885dc6dabef3b1f7caf0f7b2278b1c',upperIndices:5832,coverage:{path:'i2/male_mid_sleeve_navy01-coverage.json',bytes:372484,sha256:'30dce9d199bd551b691f2e8d8554028507810e55f3f7cbb8011fee833b19c863'},templateMask:{hidden:3650,visibleIndicesJSONSHA256:'7fbd3ecd5bbc372ae2d95fa5ac14f752ee497175edd849e79855835d3f8ff204',restoredTriangleIds:W10_RESTORED_IDS},templateSource:'male_sweater01'},
+ male_mid_sleeve_cream01:{sex:'male',path:'i2/male_mid_sleeve_cream01-garment.glb',bytes:2428636,sha256:'ae61778b60d8c0e50aae16d06995a1dc9fc2c5894fcc63be58997c51fa9ea646',upperIndices:5832,coverage:{path:'i2/male_mid_sleeve_cream01-coverage.json',bytes:372485,sha256:'ca4385dfe28a20efc367aa6e5e5ca5fc21df862016e16b94e0c3a360c66f4104'},templateMask:{hidden:3650,visibleIndicesJSONSHA256:'7fbd3ecd5bbc372ae2d95fa5ac14f752ee497175edd849e79855835d3f8ff204',restoredTriangleIds:W10_RESTORED_IDS},templateSource:'male_sweater01'},
+ male_mid_sleeve_burgundy01:{sex:'male',path:'i2/male_mid_sleeve_burgundy01-garment.glb',bytes:2430120,sha256:'f5eec287759640adba120ce5452e35b7e1d64c48fd6332743ea512a8fb33242e',upperIndices:5832,coverage:{path:'i2/male_mid_sleeve_burgundy01-coverage.json',bytes:372488,sha256:'042fe20bf39664ec028a8c5abd3109c7e199d127d8eb83b722b6a455d8005698'},templateMask:{hidden:3650,visibleIndicesJSONSHA256:'7fbd3ecd5bbc372ae2d95fa5ac14f752ee497175edd849e79855835d3f8ff204',restoredTriangleIds:W10_RESTORED_IDS},templateSource:'male_sweater01'}
 });
 export const W09_LOWER_GOLDEN=freeze(Object.fromEntries(["male_jeans_indigo01","male_trousers_sand01","female_shorts_olive01","female_sport_navy01"].map(id=>[id,SOURCE_GOLDEN[id]])));
 // Frozen W04 published descriptor 465ccd1cfc1ffe4d5dac6c2aca8555d3d10a3d2db6845a704505e86e4430c5f0;
@@ -89,6 +94,23 @@ export const W09_PAIRS=freeze([
  {"sex":"female","upper":"female_sport_graphite01","lower":"female_sport_navy01","baseSource":"female_sportsuit01","legacy":null}
 ]);
 // All prior pairs remain independently declared; append the exact lower batch.
+// W10 exact reviewed upper variants, four independent lower choices each.
+export const W10_LEGACY_PAIRS=freeze([
+ {"sex":"male","upper":"male_mid_sleeve_navy01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_navy01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_cream01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_cream01","lower":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_burgundy01","lower":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_burgundy01","lower":"male_elegantsuit01","legacy":null}
+]);
+export const W10_DERIVED_PAIRS=freeze([
+ {"sex":"male","upper":"male_mid_sleeve_navy01","lower":"male_jeans_indigo01","baseSource":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_navy01","lower":"male_trousers_sand01","baseSource":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_cream01","lower":"male_jeans_indigo01","baseSource":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_cream01","lower":"male_trousers_sand01","baseSource":"male_elegantsuit01","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_burgundy01","lower":"male_jeans_indigo01","baseSource":"male_casualsuit02","legacy":null},
+ {"sex":"male","upper":"male_mid_sleeve_burgundy01","lower":"male_trousers_sand01","baseSource":"male_elegantsuit01","legacy":null}
+]);
 export const SUPPORTED_PAIR_GOLDEN=freeze([
  {sex:'male',upper:'male_casualsuit02',lower:'male_casualsuit02',legacy:null},
  {sex:'male',upper:'male_elegantsuit01',lower:'male_casualsuit02',legacy:'male_mix_elegant_casual'},
@@ -119,7 +141,9 @@ export const SUPPORTED_PAIR_GOLDEN=freeze([
  {"sex":"female","upper":"female_sport_teal01","lower":"female_sportsuit01","legacy":null},
  {"sex":"female","upper":"female_sport_graphite01","lower":"female_casualsuit02","legacy":null},
  {"sex":"female","upper":"female_sport_graphite01","lower":"female_sportsuit01","legacy":null},
- ...W09_PAIRS
+ ...W09_PAIRS,
+ ...W10_LEGACY_PAIRS,
+ ...W10_DERIVED_PAIRS
 ]);
 // Frozen W08 parent-pair exclusions: new colors cannot admit a held combination.
 export const W08_HOLDS=freeze([{"upper":"female_top_plum01","lower":"female_sportsuit01","reason":"inherited-parent-held-pair"},{"upper":"female_top_stripe01","lower":"female_sportsuit01","reason":"inherited-parent-held-pair"}]);
@@ -150,7 +174,10 @@ export const WARDROBE_CASES=freeze([
  {"id":"male_jeans_indigo01-male_sweater01","sex":"male","upper":"male_sweater01","lower":"male_jeans_indigo01","baseSource":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[6792,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":null},
  {"id":"female_shorts_olive01-female_top_plum01","sex":"female","upper":"female_top_plum01","lower":"female_shorts_olive01","baseSource":"female_casualsuit02","initial":"female_casualsuit02","footwear":"mary_jane","indices":[7572,8892],"bodyAxes":[0.9,0.9,0.9],"seatSource":"female_casualsuit02","failureSource":null},
  {"id":"female_sport_navy01-female_sport_teal01","sex":"female","upper":"female_sport_teal01","lower":"female_sport_navy01","baseSource":"female_sportsuit01","initial":"female_sportsuit01","footwear":"mary_jane","indices":[5172,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"female_sportsuit01","failureSource":null},
- {"id":"female_shorts_olive01-female_sportsuit01","sex":"female","upper":"female_sportsuit01","lower":"female_shorts_olive01","baseSource":"female_casualsuit02","initial":"female_sportsuit01","footwear":"mary_jane","indices":[5172,8892],"bodyAxes":[0.9,0.9,0.9],"seatSource":"female_casualsuit02","failureSource":null}
+ {"id":"female_shorts_olive01-female_sportsuit01","sex":"female","upper":"female_sportsuit01","lower":"female_shorts_olive01","baseSource":"female_casualsuit02","initial":"female_sportsuit01","footwear":"mary_jane","indices":[5172,8892],"bodyAxes":[0.9,0.9,0.9],"seatSource":"female_casualsuit02","failureSource":null},
+ {"id":"male_mid_sleeve_navy01-jeans","sex":"male","upper":"male_mid_sleeve_navy01","lower":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[5832,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":"male_mid_sleeve_navy01"},
+ {"id":"male_mid_sleeve_cream01-sand","sex":"male","upper":"male_mid_sleeve_cream01","lower":"male_trousers_sand01","baseSource":"male_elegantsuit01","initial":"male_casualsuit02","footwear":"sneakers","indices":[5832,7878],"bodyAxes":[0.9,0.9,0.9],"seatSource":"male_elegantsuit01","failureSource":null},
+ {"id":"male_mid_sleeve_burgundy01-indigo","sex":"male","upper":"male_mid_sleeve_burgundy01","lower":"male_jeans_indigo01","baseSource":"male_casualsuit02","initial":"male_casualsuit02","footwear":"sneakers","indices":[5832,5136],"bodyAxes":[0.5,-0.4,0.35],"seatSource":"male_casualsuit02","failureSource":null}
 ]);
 export const STANDING_ENDPOINTS=freeze([[-1,-1,-1],[1,1,1]]);
 export function wardrobeCase(id){
