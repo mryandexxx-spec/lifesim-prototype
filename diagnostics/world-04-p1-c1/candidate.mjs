@@ -50,7 +50,7 @@ try{
  assert.equal(git(baselineDir,'rev-parse','HEAD^{tree}'),plan.baseline.tree);
  assert.equal(git(baselineDir,'status','--porcelain','--untracked-files=all'),'');
  assert.equal(git(ROOT,'rev-parse','HEAD^'),plan.implementation.commit);
- assert.equal(git(ROOT,'rev-parse','HEAD^^{tree}'),plan.implementation.tree);
+ assert.equal(git(ROOT,'rev-parse',plan.implementation.commit+'^{tree}'),plan.implementation.tree);
  assert.equal(git(ROOT,'status','--porcelain','--untracked-files=all'),'');
  same(git(ROOT,'diff','--name-only',plan.baseline.commit,'HEAD').split('\n').sort(),plan.allowlist.slice().sort(),'exact isolated changes');
  same(git(ROOT,'diff','--name-only',plan.implementation.commit,'HEAD').split('\n').sort(),plan.packetOnly.slice().sort(),'frozen implementation unchanged');
@@ -86,7 +86,9 @@ try{
   // B's old-compatible mapping is used ONLY to replay the sealed single-root
   // oracle/direct-native differential; never passed to candidate stage authority.
   bRaw.legacyMappings=[{sourceSchema:1,lotId:common.owners[1].lotId}];
-  const topB={ok:true,catalog:ok(c.createCityCatalog(bRaw)).catalog,mapping:{sourceSchema:1,...common.owners[1]}};
+  const topB={ok:true,catalog:ok(c.createCityCatalog(bRaw)).catalog,mapping:copy(common.oracleTransport.B.mapping)};
+  same(topA.mapping,common.oracleTransport.A.mapping,'baseline A oracle transport');
+  assert.equal(topB.catalog.revision,common.oracleTransport.B.revision);
   const {ownedEffectKey}=await imp(dir,'src/city/effect-address.js');
   return {...m,...r,...o,...g,...t,topA,topB,ownedEffectKey};
  }
@@ -261,7 +263,7 @@ try{
  const seals={};
  for(const [name,dir] of [['development',developmentDir],['heldout',heldoutDir]]){
   group=name;stage='artifact-verification';caseEvidence=null;
-  const {report,load,manifestSha256}=verifyGroup(dir,name),outcomes=[],negativeReceipts={};
+  const {report,load,manifestSha256}=verifyGroup(dir,name),outcomes=[],negativeReceipts={},caseRecords=[];
   for(const pair of report.pairs){
    stage='candidate-case';caseEvidence={caseId:pair.caseId,seed:pair.seed};
    const rows=report.results.filter(x=>x.caseId===pair.caseId&&x.seed===pair.seed);
@@ -269,11 +271,13 @@ try{
    const initial=rows.map(x=>load(x.initial,true)),traces=rows.map(x=>load(x.trace)),finals=rows.map(x=>load(x.final).layout),steps=traces[0].length;
    const spec=plan.cases.find(c=>c.id===pair.caseId);assert.equal(steps,spec.steps);assert.equal(traces[1].length,steps);
    const items=rows.map((r,i)=>({address:r.known.owner,bytes:initial[i],rng:r.initialRng}));
-   const x3Oracle=[],pauseOracle=[],single=[];
+   const x3Oracle=[],pauseOracle=[],single=[],singleWitnesses=[],directWitnesses=[],measurements=[];
+   const caseStarted=performance.now();
+   function measured(label,fn){const t=performance.now(),c=process.cpuUsage();const value=fn();measurements.push({label,wallMs:performance.now()-t,cpu:process.cpuUsage(c),rss:process.memoryUsage().rss});return value;}
    // Actual pinned, unmodified native baseline replay + exact native split
    // driver's pass-to-pass differential. These are isolated test oracles.
    for(let j=0;j<2;j++){
-    const row=rows[j],baseline=direct(native,row,initial[j],steps),patched=direct(candidateNative,row,initial[j],steps);
+    const row=rows[j],baseline=measured('baseline-'+row.role,()=>direct(native,row,initial[j],steps)),patched=measured('ordinary-candidate-'+row.role,()=>direct(candidateNative,row,initial[j],steps));
     same(comparable(baseline.trace),comparable(traces[j]),'sealed baseline replay trace');
     assert.equal(hash(JSON.stringify(baseline.trace)),row.replay.rawTraceSha256,'sealed replay raw trace digest');
     same(baseline.layout,finals[j],'sealed baseline final tree');assert.equal(hash(baseline.bytes),row.replay.rawFinalSha256);
@@ -284,18 +288,19 @@ try{
     same(fast.rng,row.x3.endRng,'sealed x3 RNG');
     same(direct(candidateNative,row,initial[j],0,{paused:true}),paused,'native paused differential');
     same(direct(candidateNative,row,initial[j],3,{speed:3}),fast,'native x3 differential');
-    pauseOracle.push(paused);x3Oracle.push(fast);
-    const one=machine([items[j]]),run=one.execute({steps});
+    pauseOracle.push(paused);x3Oracle.push(fast);directWitnesses.push({role:row.role,baseline,patched,paused,fast});
+    const one=machine([items[j]]),run=measured('staged-single-'+row.role,()=>one.execute({steps}));
     const compared=verifyWindow(one,run,[row],[traces[j]],{finals:[finals[j]]});
-    single.push(compared[row.known.owner.householdId]);
+    single.push(compared[row.known.owner.householdId]);singleWitnesses.push({role:row.role,run,final:one.projection(row.known.owner.householdId)});
    }
    if(pair.caseId==='work-collision'){
     for(let j=0;j<2;j++)assert.ok(single[j].flatMap(x=>x.receipts).some(x=>x.kind==='salary'&&x.delta>0));
     const a=rows[0].positive.salary,b=rows[1].positive.salary;assert.equal(a.sourceId,b.sourceId);assert.equal(a.id,b.id);
     const reason=expectCreationRefusal(items,'p1-employment-collision');
-    outcomes.push({caseId:pair.caseId,seed:pair.seed,disposition:'EXPECTED_COLLISION_REFUSAL',reason,actualSingleOwners:2});
+    const evidence=write(name+'/'+pair.caseId+'-'+pair.seed+'.json',{caseId:pair.caseId,seed:pair.seed,referenceInputs:pair.inputs,reason,directWitnesses,singleWitnesses,measurements,caseWallMs:performance.now()-caseStarted});caseRecords.push(evidence);
+    outcomes.push({caseId:pair.caseId,seed:pair.seed,disposition:'EXPECTED_COLLISION_REFUSAL',reason,actualSingleOwners:2,evidence});
    }else{
-    const city=machine(items),result=city.execute({steps}),actual=verifyWindow(city,result,rows,traces,{finals});
+    const city=machine(items),result=measured('staged-pair',()=>city.execute({steps})),actual=verifyWindow(city,result,rows,traces,{finals});
     for(let j=0;j<2;j++)same(comparable(actual[items[j].address.householdId]),comparable(single[j]),'adding neighbor changes single-home trajectory');
     const pause=machine(items);pause.controls({paused:true});const pausedBytes=pause.bytes();
     for(let j=0;j<2;j++)same(pause.projection(items[j].address.householdId),pauseOracle[j].layout,'native pause projection');
@@ -320,7 +325,12 @@ try{
       const repeated=reverse.execute({steps});verifyWindow(reverse,repeated,rows,traces,{finals});same(repeated,result,'catalog/order/control independence');negativeReceipts.reorderedCatalogAndControl=true;
      }
     }
-    outcomes.push({caseId:pair.caseId,seed:pair.seed,disposition:'EXACT_MULTI_OWNER_PARITY',
+    const evidence=write(name+'/'+pair.caseId+'-'+pair.seed+'.json',{caseId:pair.caseId,seed:pair.seed,referenceInputs:pair.inputs,directWitnesses,singleWitnesses,
+     result,finals:Object.fromEntries(items.map(x=>[x.address.householdId,city.projection(x.address.householdId)])),
+     x3:{driver:fx,explicit:mx,finals:Object.fromEntries(items.map(x=>[x.address.householdId,fast.projection(x.address.householdId)]))},
+     pause:{unchanged:true,projections:Object.fromEntries(items.map(x=>[x.address.householdId,pause.projection(x.address.householdId)]))},
+     measurements,caseWallMs:performance.now()-caseStarted});caseRecords.push(evidence);
+    outcomes.push({caseId:pair.caseId,seed:pair.seed,disposition:'EXACT_MULTI_OWNER_PARITY',evidence,
      clockAndLeagueCalls:result.counts.length,actorCount:result.counts.reduce((n,x)=>n+Object.values(x.actors).reduce((a,b)=>a+b.length,0),0),
      traceSha256:Object.fromEntries(Object.entries(actual).map(([hid,t])=>[hid,hash(canonical(comparable(t)))])),
      finalSha256:Object.fromEntries(items.map(x=>[x.address.householdId,hash(canonical(city.projection(x.address.householdId)))])),
@@ -333,9 +343,13 @@ try{
   if(name==='development'){
    same(Object.keys(negativeReceipts).sort(),plan.requiredNegativeReceipts.slice().sort(),'every candidate negative actually executed');
   }else same(negativeReceipts,{},'no heldout-specific tuning controls');
-  const reportRecord=write(name+'/report.json',{...inputs,referenceManifestSha256:manifestSha256,outcomes,negativeReceipts});
-  fileMatch(reportRecord,read(path.join(outDir,reportRecord.file)));
-  seals[name]={referenceManifestSha256:manifestSha256,report:reportRecord,pairCount:outcomes.length};
+  assert.equal(caseRecords.length,7);
+  const reportRecord=write(name+'/report.json',{...inputs,referenceManifestSha256:manifestSha256,outcomes,negativeReceipts,caseRecords});
+  for(const record of [...caseRecords,reportRecord])fileMatch(record,read(path.join(outDir,record.file)));
+  const manifestRecord=write(name+'/manifest.json',{...inputs,group:name,referenceManifestSha256:manifestSha256,files:[...caseRecords,reportRecord],pairCount:7});
+  fileMatch(manifestRecord,read(path.join(outDir,manifestRecord.file)));
+  same(fs.readdirSync(path.join(outDir,name)).sort(),[...caseRecords,reportRecord,manifestRecord].map(x=>x.file.split('/').at(-1)).sort(),'candidate raw evidence inventory');
+  seals[name]={referenceManifestSha256:manifestSha256,report:reportRecord,manifest:manifestRecord,pairCount:outcomes.length};
  }
  assert.equal(completedPairs,14);assert.equal(forbiddenDraws,0);
  group='summary';stage='complete';caseEvidence=null;

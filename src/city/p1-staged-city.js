@@ -225,6 +225,12 @@ function openStage(base,catalog,spatials,generation){
   for(const id of h.personIds){need(!s.people.has(id),'p1-stage-person');s.people.set(id,root.people[id]);}
   s.lots.set(address.lotId,root.world);s.owners.set(hid,owner);stageRoots.set(root,{stage:s,owner});
   for(const k of ['minutes','speed','paused'])readOnlyGetter(root,k,()=>s.clock[k]);
+  // Native allocators are not enabled in P1. Keep only the exact old transport
+  // watermark projection; any attempt to allocate or replace the system aborts.
+  const career=root.careerSystem,recruitment=root.recruitmentSystem;
+  readOnlyGetter(career,'nextEmploymentId',()=>h.employmentProjection);
+  readOnlyGetter(recruitment,'nextApplicationId',()=>h.applicationProjection);
+  readOnlyGetter(root,'careerSystem',()=>career);readOnlyGetter(root,'recruitmentSystem',()=>recruitment);
   readOnlyGetter(root,'calendar',()=>base.calendar);
   readOnlyGetter(root,'sportsWorld',()=>readonlyView(s.global.sportsWorld,s.cache));
   const graph=freeze(graphProjection(base,h));readOnlyGetter(root,'socialGraph',()=>graph);
