@@ -71,9 +71,10 @@ async def main():
      await page.wait_for_function("f=>{const r=__A5World.snapshot(),a=f.id==='alex'?r:f.id==='mira'?r.otherSim:r.population.residentsById[f.id].actor;return !a.action&&!r.actionQueues.byResident[f.id].length&&!__LifeSimFurnitureVisualQA()[f.easelId].overlays.find(o=>o.role==='paint-canvas').visible}",arg=f,timeout=90000)
      await page.locator('#pause-btn').tap();await page.wait_for_timeout(200)
      # Widen the existing gameplay camera so the separate finished framed
-     # canvas and its source easel fit together. No scene/simulation edits.
+     # canvas and its source easel fit together. Synthetic camera framing only;
+     # mobile WebKit has no mouse.wheel API. Native action taps stay trusted.
      if f['exit']=='complete':
-      await page.mouse.move(f['width']*.5,f['height']*.5);await page.mouse.wheel(0,320);await page.wait_for_timeout(200)
+      await page.evaluate("()=>document.querySelector('#game-canvas').dispatchEvent(new WheelEvent('wheel',{deltaY:320,cancelable:true}))");await page.wait_for_timeout(200)
      end=await observe('end');await page.screenshot(path=str(out/(f['key']+'-end.png')))
      assert end['market']['byResident'][f['id']]['active'] is None
      assert end['item']==active['item'] and end['credits']==active['credits'] and not end['surface']['enabled'] and not end['brushes'] and len(end['works'])==(1 if f['exit']=='complete' else 0) and not any(w for _,w in end['otherWorks'])
@@ -84,7 +85,7 @@ async def main():
      await boot(True);cold=await observe('finished-cold');assert cold['works']==end['works'] and cold['item']==end['item'] and cold['credits']==end['credits'] and cold['market']==end['market'] and not cold['surface']['enabled'] and not cold['brushes']
      if end['art']:assert cold['art'][0]['texture']==end['art'][0]['texture'] and cold['art'][0]['visible']
      if f['exit']=='complete':
-      await page.mouse.move(f['width']*.5,f['height']*.5);await page.mouse.wheel(0,320);await page.wait_for_timeout(200);await page.screenshot(path=str(out/(f['key']+'-finished-cold.png')))
+      await page.evaluate("()=>document.querySelector('#game-canvas').dispatchEvent(new WheelEvent('wheel',{deltaY:320,cancelable:true}))");await page.wait_for_timeout(200);await page.screenshot(path=str(out/(f['key']+'-finished-cold.png')))
      assert not errors,errors;reports.append({'key':f['key'],'yaw':f['yaw'],'exit':f['exit'],'first':first,'second':second,'works':len(cold['works']),'errors':errors});(out/'easel-report.json').write_text(json.dumps(reports,indent=2));print('EASEL_PASS',f['key'],flush=True)
     except Exception:
      (out/'failure.json').write_text(json.dumps({'fixture':f['key'],'errors':errors,'snapshot':await page.evaluate('()=>window.__A5World?.snapshot()')},indent=2));await page.screenshot(path=str(out/'failure.png'));raise
