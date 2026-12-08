@@ -28,46 +28,51 @@ test('upright OBB capsules retain conservative distances under a common rotation
  assert.equal(storageBodyProxyClearance(Array(17).fill(box),s),null);
 });
 
-test('all actual cabinet triangles remain enclosed over the continuous fourteen hinge intervals',()=>{
+test('all actual cabinet triangles remain enclosed over every complete primitive sweep',()=>{
  const raw=readFileSync(new URL('../assets/qa/b26-q-w1/'+profile.assetFile,import.meta.url));
  const n=raw.readUInt32LE(12),doc=JSON.parse(raw.toString('utf8',20,20+n)),bin=28+n;
- assert.equal(boxes.length,15);let vertices=0,movingVertices=0,extrema=0;
+ assert.equal(boxes.length,15);let vertices=0,extrema=0,required=0,boxIndex=1;
  for(const node of doc.nodes.filter(n=>n.mesh!==undefined)){
-  const points=[];
-  for(const primitive of doc.meshes[node.mesh].primitives){
-   const a=doc.accessors[primitive.attributes.POSITION],v=doc.bufferViews[a.bufferView];
+  const primitives=doc.meshes[node.mesh].primitives;
+  for(const primitive of primitives){
+   const points=[],a=doc.accessors[primitive.attributes.POSITION],v=doc.bufferViews[a.bufferView];
    assert.equal(a.componentType,5126);assert.equal(a.type,'VEC3');
    for(let i=0;i<a.count;i++)points.push([0,1,2].map(k=>raw.readFloatLE(bin+v.byteOffset+12*i+4*k)));
-  }
-  vertices+=points.length;
-  if(node.name==='carcass'){
-   for(const p of points)assert.ok(inside(p,boxes[0]),p);
-   continue;
-  }
-  const sign=node.name==='door-left'?1:-1,start=sign===1?1:8;
-  movingVertices+=points.length;
-  for(let step=0;step<7;step++){
-   const box=boxes[start+step];assert.equal(box.yaw,sign*(step+.5)*5);
-   const lo=rad(Math.min(sign*step*5,sign*(step+1)*5)),hi=rad(Math.max(sign*step*5,sign*(step+1)*5));
-   for(const p of points){
-    // Independent analytic coordinate support: after inverse box yaw,
-    // each horizontal coordinate is A*cos(angle)+B*sin(angle)+constant.
-    // Endpoints and EVERY derivative zero bound the entire continuum;
-    // bounding every triangle vertex also bounds its convex interior.
-    const yaw=rad(box.yaw),c=Math.cos(yaw),s=Math.sin(yaw);
-    const coeff=[[c*p[0]+s*p[2],c*p[2]-s*p[0]],[-s*p[0]+c*p[2],s*p[2]+c*p[0]]];
-    const angles=[lo,hi];
-    for(const [a,b] of coeff)for(let k=-2;k<=2;k++){
-     const angle=Math.atan2(b,a)+k*Math.PI;if(angle>lo&&angle<hi)angles.push(angle);
-    }
-    for(const angle of angles){
-     const world=rotate(p,angle).map((v,k)=>v+node.translation[k]);
-     assert.ok(inside(rotate(world,-yaw),box),JSON.stringify({name:node.name,step,p,angle,box}));extrema++;
+   vertices+=points.length;
+   if(node.name==='carcass'){
+    for(const p of points)assert.ok(inside(p,boxes[0]),p);
+    continue;
+   }
+   assert.ok(['door-left','door-right'].includes(node.name));
+   assert.ok([1,2].includes(primitive.material));
+   // Separate real wood and metal primitives, especially their vertical
+   // extents. A shaft must not inflate the entire panel into its empty
+   // exterior backing space. This is asset geometry, never actor data.
+   const sign=node.name==='door-left'?1:-1,steps=primitive.material===2?1:6;
+   required+=points.length*steps*2;
+   for(let step=0;step<steps;step++){
+    const box=boxes[boxIndex++],expectedYaw=sign*(step+.5)*35/steps;
+    assert.equal(box.yaw,expectedYaw);
+    const lo=rad(Math.min(sign*step*35/steps,sign*(step+1)*35/steps)),hi=rad(Math.max(sign*step*35/steps,sign*(step+1)*35/steps));
+    for(const p of points){
+     // Exact independent support of A*cos(angle)+B*sin(angle)+constant.
+     // Endpoints and EVERY derivative zero bound the entire continuum;
+     // bounding all triangle vertices also bounds their convex interiors.
+     const yaw=rad(box.yaw),c=Math.cos(yaw),s=Math.sin(yaw);
+     const coeff=[[c*p[0]+s*p[2],c*p[2]-s*p[0]],[-s*p[0]+c*p[2],s*p[2]+c*p[0]]];
+     const angles=[lo,hi];
+     for(const [a,b] of coeff)for(let k=-2;k<=2;k++){
+      const angle=Math.atan2(b,a)+k*Math.PI;if(angle>lo&&angle<hi)angles.push(angle);
+     }
+     for(const angle of angles){
+      const world=rotate(p,angle).map((v,k)=>v+node.translation[k]);
+      assert.ok(inside(rotate(world,-yaw),box),JSON.stringify({name:node.name,step,p,angle,box}));extrema++;
+     }
     }
    }
   }
  }
- assert.equal(vertices,852);assert.ok(movingVertices>0&&extrema>=movingVertices*14);
+ assert.equal(vertices,852);assert.equal(boxIndex,boxes.length);assert.ok(required>0&&extrema>=required);
 });
 
 test('a known empty sweep corner is clear while a real swept panel remains blocked',()=>{
@@ -76,6 +81,9 @@ test('a known empty sweep corner is clear while a real swept panel remains block
  const point=[2.6702880859375e-5,1.7903612852096558,-.8622353076934814];
  const safe=storageBodyProxyClearance(boxes,[{name:'head',a:point,b:point,radius:.12}]);
  assert.ok(safe.gap>.003&&safe.gap<.021,safe);
+ const shoulder=[-.21274757385253906,1.5666816234588623,-.9980069398880005];
+ const shoulderSafe=storageBodyProxyClearance(boxes,[{name:'shoulder',a:shoulder,b:shoulder,radius:.09}]);
+ assert.ok(shoulderSafe.gap>.003&&shoulderSafe.gap<.071,shoulderSafe);
  const panel=rotate([.5,1,-.006],rad(17.5)).map((v,k)=>v+[-.785,0,-.4][k]);
  assert.ok(storageBodyProxyClearance(boxes,[{name:'actual-panel',a:panel,b:panel,radius:.12}]).gap<0);
  const legacy=boxes.map(b=>({...b,yaw:undefined}));

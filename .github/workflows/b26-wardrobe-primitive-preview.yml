@@ -1,0 +1,69 @@
+name: B2.6 R13 primitive-separated sweep and native wardrobe proof (DO NOT MERGE)
+on:
+  push:
+    branches: [diag/b26-wardrobe-primitives-20261208]
+permissions:
+  contents: read
+jobs:
+  rigid-cabinet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pinned engine and existing WebKit environment
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt)
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+      - name: Focused swept geometry, existing dresser and hand regression
+        run: |
+          set -euo pipefail
+          (cd game && python -u scripts/stage-furniture-a2.py && node --test tests/furniture-visual-ownership.test.js tests/furniture-f4e-utility.test.js tests/a5-f3b-utility.test.js tests/fixture-motion.test.js tests/storage-contact.test.js tests/storage-hand-calibration.test.js tests/storage-triangle-surface.test.js tests/storage-swept-box.test.js)
+      - name: Actual second GLB through unchanged native part controller
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -m py_compile game/tests/b26-wardrobe-rigid-preview.py
+          timeout --kill-after=15s 150s python -u game/tests/b26-wardrobe-rigid-preview.py
+      - name: Restore exact native actor runtime and existing furniture inputs
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && python -u scripts/stage-furniture-a2.py)
+      - name: Two data tables only, native source/module inventory unchanged
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          python -m py_compile game/tests/b26-wardrobe-data-only-control.py
+          python -u game/tests/b26-wardrobe-data-only-control.py
+          (cd game && python -u scripts/cas-pages-layout.py --qa site)
+      - name: Four actual wardrobe journeys, strict skin/body/transition and real retail
+        timeout-minutes: 9
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 430s python -u game/tests/a5-world-browser.py webkit kitchen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b26-r13-q-w1-primitive-preview
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
