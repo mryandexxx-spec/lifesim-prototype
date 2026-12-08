@@ -186,7 +186,14 @@ export function restoreCompactResidentialWorld(raw,geometry){
    const approach=def.actionId&&furnitureActionApproach(world,def.actionId,item.instanceId);
    if(approach&&!isWalkable(approach.x,approach.z,world))return fail('compact-furniture-approach');
   }
-  if(context.portals.some(p=>!isWalkable(p.point.x,p.point.z,world)))return fail('compact-portal-blocked');
+  // Do not admit a visually open preview as a residence without its
+  // actual authored gate apertures and a passable native door threshold.
+  for(const opening of context.openings)
+   if(!construction.openings.some(row=>equal(row,opening)))return fail('compact-portal-opening');
+  for(const p of context.portals){
+   const outside={x:p.point.x,z:geometry.shell.north*BUILD_STEP-.2};
+   if(!isWalkable(p.point.x,p.point.z,world)||!isClearLine(p.point,outside,world))return fail('compact-portal-blocked');
+  }
   // Interior gates must connect using the real native A* and swept clearance.
   for(const p of context.portals.slice(1)){
    const from=context.portals[0].point,route=findPath(from,p.point,world);
