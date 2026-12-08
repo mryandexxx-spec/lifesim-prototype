@@ -1,0 +1,24 @@
+name: B2.6 R12 exact CC0 cabinet source intake (DO NOT MERGE)
+on:
+  push:
+    branches: [diag/b26-wardrobe-source-20261208]
+permissions:
+  contents: read
+jobs:
+  source-intake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract one exact previously qualified catalog source
+        timeout-minutes: 3
+        run: python3 tests/b26-wardrobe-source-intake.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b26-r12-exact-cc0-source
+          path: source-evidence/
+          retention-days: 7
+          if-no-files-found: warn
