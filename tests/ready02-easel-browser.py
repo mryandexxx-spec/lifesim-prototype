@@ -5,6 +5,10 @@ P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');out.mkdir(exist_o
 seed=json.loads(P('easel-seed.json').read_text());actor=os.environ['EASEL_ACTOR'];fixtures=[f for f in seed['fixtures'] if f['id']==actor];assert len(fixtures)==2
 def pose(r):return r['rig']['pose'] if r['rig'] else r['legacy']['pose']
 def delta(a,b):return max(abs(x-y) for x,y in zip(a,b)) if len(a)==len(b) and a else 999
+def standing(r):
+ if r['feet']:
+  points=[f['position'] for f in r['feet']];assert len(points)==2 and all(p and all(math.isfinite(v) for v in p) for p in points),points
+  assert abs(points[0][1]-points[1][1])<.04 and max(p[1] for p in points)<.20,'painting retained a lifted walking foot: '+str(points)
 def oriented(plane):
  assert plane['facing']>.2,plane
  face=plane['face'];assert len(face)==4,face
@@ -47,6 +51,7 @@ async def main():
      assert active['engine']=='2.24.1' and active['surface']['enabled'] and active['surface']['texture']['colors']>90 and len(active['brushes'])==1,active
      assert active['credits']==before['credits']-20 and not active['works'] and not any(w for _,w in active['otherWorks'])
      oriented(active['surface']['plane']);assert active['action']['targetInstanceId']==f['easelId']
+     standing(active)
      saved=await page.evaluate('key=>localStorage.getItem(key)',seed['key']);assert json.loads(saved)==await page.evaluate('()=>__A5World.snapshot()')
      await page.wait_for_timeout(400);still=await observe('paused');assert still['action']==active['action'] and still['session']==active['session'] and still['minutes']==active['minutes'] and still['surface']['texture']==active['surface']['texture'] and delta(pose(still),pose(active))<.0001 and still['brushes']==active['brushes'],'paused painting drift'
      first=await page.evaluate('()=>{stopEaselTrace();return easelTrace}');assert not first['violations'] and first['walking'] and first['using'] and first['moved'],first
@@ -55,6 +60,7 @@ async def main():
      # Base idle clip phase is not a save field. Restore the owned painting
      # gesture/prop and native facing, then prove this cold pose stays frozen.
      assert len(restored['brushes'])==1 and restored['brushes'][0]['position'][1]>1 and all(math.isfinite(x) for x in pose(restored)),'cold paused brush/pose not restored'
+     standing(restored)
      assert math.cos(math.radians(restored['facingFrame']['yaw']+f['yaw']))>.999,'cold painter faces away'
      await page.wait_for_timeout(350);cold_still=await observe('unfinished-cold-still');assert delta(pose(cold_still),pose(restored))<.0001 and cold_still['brushes']==restored['brushes'] and cold_still['action']==restored['action'],'cold paused pose drift'
      oriented(restored['surface']['plane']);await trace()
@@ -63,7 +69,12 @@ async def main():
       if await page.locator('#queue-panel').is_visible():await page.locator('#queue-close').tap()
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
      await page.wait_for_function("f=>{const r=__A5World.snapshot(),a=f.id==='alex'?r:f.id==='mira'?r.otherSim:r.population.residentsById[f.id].actor;return !a.action&&!r.actionQueues.byResident[f.id].length&&!__LifeSimFurnitureVisualQA()[f.easelId].overlays.find(o=>o.role==='paint-canvas').visible}",arg=f,timeout=90000)
-     await page.locator('#pause-btn').tap();await page.wait_for_timeout(200);end=await observe('end');await page.screenshot(path=str(out/(f['key']+'-end.png')))
+     await page.locator('#pause-btn').tap();await page.wait_for_timeout(200)
+     # Widen the existing gameplay camera so the separate finished framed
+     # canvas and its source easel fit together. No scene/simulation edits.
+     if f['exit']=='complete':
+      await page.mouse.move(f['width']*.5,f['height']*.5);await page.mouse.wheel(0,320);await page.wait_for_timeout(200)
+     end=await observe('end');await page.screenshot(path=str(out/(f['key']+'-end.png')))
      assert end['market']['byResident'][f['id']]['active'] is None
      assert end['item']==active['item'] and end['credits']==active['credits'] and not end['surface']['enabled'] and not end['brushes'] and len(end['works'])==(1 if f['exit']=='complete' else 0) and not any(w for _,w in end['otherWorks'])
      if end['works']:
@@ -72,6 +83,8 @@ async def main():
      second=await page.evaluate('()=>{stopEaselTrace();return easelTrace}');assert not second['violations'],second
      await boot(True);cold=await observe('finished-cold');assert cold['works']==end['works'] and cold['item']==end['item'] and cold['credits']==end['credits'] and cold['market']==end['market'] and not cold['surface']['enabled'] and not cold['brushes']
      if end['art']:assert cold['art'][0]['texture']==end['art'][0]['texture'] and cold['art'][0]['visible']
+     if f['exit']=='complete':
+      await page.mouse.move(f['width']*.5,f['height']*.5);await page.mouse.wheel(0,320);await page.wait_for_timeout(200);await page.screenshot(path=str(out/(f['key']+'-finished-cold.png')))
      assert not errors,errors;reports.append({'key':f['key'],'yaw':f['yaw'],'exit':f['exit'],'first':first,'second':second,'works':len(cold['works']),'errors':errors});(out/'easel-report.json').write_text(json.dumps(reports,indent=2));print('EASEL_PASS',f['key'],flush=True)
     except Exception:
      (out/'failure.json').write_text(json.dumps({'fixture':f['key'],'errors':errors,'snapshot':await page.evaluate('()=>window.__A5World?.snapshot()')},indent=2));await page.screenshot(path=str(out/'failure.png'));raise
