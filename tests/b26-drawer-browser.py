@@ -521,8 +521,19 @@ async def run(*,fresh,rows,out,cases):
    else:
     await page.locator('#pick-'+who).tap();await page.locator('#plan-peek').tap()
     await page.locator('#queue-active').get_by_role('button',name='Прервать текущее действие',exact=False).tap();await page.locator('#queue-close').tap()
-    for _ in range(60):
+    # Requested exit keeps the existing native owner until the same closing
+    # and release timeline completes. Paused request remains paused/saveable.
+    requested=await read();assert requested['paused'] and requested['action'],requested
+    requested_root=await page.evaluate('()=>__A5World.snapshot()')
+    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
+    resumed=await read();assert resumed['paused'] and resumed['action']==requested['action'] and resumed['parts']==requested['parts'],(requested,resumed)
+    identity=resumed['model']['modelId'];await pause(False)
+    deadline=time.monotonic()+12
+    while time.monotonic()<deadline:
      s=await read();qualify(s,identity);tail.append(s)
+     labels={r['label'] for r in body_receipts}
+     if s['storagePhase']['phase']=='closing' and .2<s['weight']<.8 and 'closing' not in labels:await body_read('closing',identity)
+     if s['storagePhase']['phase']=='release' and .2<s['storagePhase']['reachWeight']<.8 and 'release' not in labels:await body_read('release',identity)
      if not s['action'] and s['weight']==0:break
      await page.wait_for_timeout(35)
     await pause(False)
@@ -530,7 +541,7 @@ async def run(*,fresh,rows,out,cases):
    assert not done['action'] and done['weight']==0 and done['credits']==before['credits'] and done['item']==before['item'],done
    await body_read('exit',identity)
    body_labels={r['label'] for r in body_receipts}
-   required_body={'contact-start','held-open','cold-open','exit'}|({'closing','release'} if complete else set())
+   required_body={'contact-start','held-open','cold-open','exit'}|{'closing','release'}
    body_failures=[r for r in body_receipts if not r['state'].get('fullSurfaceCheck',{}).get('ready')]
    body_failures.extend({'missingLabel':label} for label in required_body-body_labels)
    (folder/(who+'-body-surface-failures.json')).write_text(json.dumps(body_failures,indent=2))
@@ -543,12 +554,12 @@ async def run(*,fresh,rows,out,cases):
    transition_samples=[s for s in using+tail if (s.get('storagePhase') or {}).get('phase') in ('reach','release') and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1 and s.get('skinCheck')]
    release_samples=[s for s in tail if (s.get('storagePhase') or {}).get('phase')=='release' and 0<(s.get('storagePhase') or {}).get('reachWeight',0)<1]
    release_stages=sorted({(s.get('reach') or {}).get('handMotion',{}).get('stage','missing') for s in release_samples})
-   if complete:assert set(release_stages)=={'withdraw','retreat'},('missing ordered actual release stages',who,release_stages)
+   assert set(release_stages)=={'withdraw','retreat'},('missing ordered actual release stages',who,release_stages)
    (folder/(who+'-release-observation.json')).write_text(json.dumps(release_samples,indent=2))
    assert all((s.get('reach') or {}).get('status') in ('preparing','palm-contact-preview') and s.get('skinCheck') for s in release_samples),('release lost its real owned hand pose',who,[(s['storagePhase']['reachWeight'],s.get('reach')) for s in release_samples])
    transition_failures=[s for s in transition_samples if not s['skinCheck'].get('complete') or s['skinCheck'].get('paletteError',1)>.0001 or s['skinCheck'].get('overlappingFaces',1)!=0 or s['skinCheck'].get('insideVertexOccurrences',1)!=0]
    assert any(s['storagePhase']['phase']=='reach' for s in transition_samples),('missing actual partial reach skin witness',who)
-   if complete:assert any(s['storagePhase']['phase']=='release' and s['storagePhase']['reachWeight']<=.8 for s in transition_samples),('missing partial release skin witness',who)
+   assert any(s['storagePhase']['phase']=='release' and s['storagePhase']['reachWeight']<=.8 for s in transition_samples),('missing partial release skin witness',who)
    (folder/(who+'-transition-failures.json')).write_text(json.dumps(transition_failures,indent=2))
    print('B26_TRANSITION_RESULT',who,len(transition_samples),'failed',len(transition_failures),flush=True)
    held_rig=held.get('rigLocal') or {};held_reach=held.get('reach') or {}

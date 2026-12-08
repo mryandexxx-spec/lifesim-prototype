@@ -48,6 +48,19 @@ export function storageInspectionState(action,instanceId,profile){
  if(t<p.closeEnd)return {phase:'closing',amount:1-smooth((t-p.closeStart)/(p.closeEnd-p.closeStart)),reachWeight:1,progress:t};
  return {phase:'release',amount:0,reachWeight:1-smooth((t-p.closeEnd)/(1-p.closeEnd)),progress:t};
 }
+// Explicit UI safe exit reuses the native zero-benefit action owner and saved
+// elapsed. No detached pose tail or clock advancement. Inverse only the fixed
+// scalar timing curve; never fit a character or search contact geometry.
+export function storageExitElapsed(action,instanceId,profile){
+ const state=storageInspectionState(action,instanceId,profile);
+ if(!state||state.phase==='idle'||!profile.parts?.some(p=>p.handles?.some(h=>['grasp-preview','grasp-qualified'].includes(h.status))))return null;
+ if(['closing','release'].includes(state.phase))return action.elapsed;
+ const inverse=value=>{let lo=0,hi=1;for(let i=0;i<52;i++){const m=(lo+hi)/2;if(smooth(m)<value)lo=m;else hi=m;}return (lo+hi)/2;};
+ const p=STORAGE_CONTACT_TIMING,duration=UTILITY_FURNITURE[action.id].duration;
+ const progress=state.phase==='reach'?p.closeEnd+(1-p.closeEnd)*inverse(1-state.reachWeight):
+  p.closeStart+(p.closeEnd-p.closeStart)*inverse(1-state.amount);
+ return Math.max(action.elapsed,progress*duration);
+}
 // Coordinates belong to the moving node, NOT the cabinet root or an actor.
 // Geometry qualification (actual surface, clearance and contact) is separate.
 export function validStorageHandle(handle){

@@ -152,7 +152,7 @@ import {furnitureProduct,FURNITURE_APPEARANCES,FURNITURE_SHOP_TYPES,
 import {proceduralFurnitureModel} from './furniture-procedural-library.js';
 import {createMeshyFurnitureVisual,markFurnitureOverlay,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
 import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
-import {storageInspectionState} from './storage-contact.mjs';
+import {storageInspectionState,storageExitElapsed} from './storage-contact.mjs';
 import {createStorageReachPreview} from './storage-reach-preview.mjs';
 import {ofInteriorDiningPlateY,ofInteriorOverlay} from './of-interior-assets.js';
 import {createOutdoorVegetationVisual} from './of-vegetation-visual.js?v=pf-12';
@@ -2411,6 +2411,15 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
       const social=addressed&&[addressed.initiator,addressed.partner].includes(residentId)?addressed:game.socialAction;
       const shared=Boolean(social&&(social.initiator===residentId||social.partner===residentId));
       if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active,{shared})))return;
+      const storageAction=getActor(game,residentId)?.action;
+      const storageItem=storageAction&&resolveActionFurniture(game.world,storageAction.id,storageAction.targetInstanceId);
+      const storageExit=storageExitElapsed(storageAction,storageItem?.instanceId,storageItem&&meshyFurnitureSpec(storageItem.itemDefinitionId)?.articulation);
+      if(storageExit!==null){
+        storageAction.elapsed=storageExit;
+        renderQueuePanel(true);save(true);
+        toast('Закрываем мебель и отпускаем ручку');
+        return;
+      }
       if(social&&(social.initiator===residentId||social.partner===residentId)){
         if(social===addressed){if(!cancelAddressedSocial(game,residentId))return;}
         else cancelSocial(game);
