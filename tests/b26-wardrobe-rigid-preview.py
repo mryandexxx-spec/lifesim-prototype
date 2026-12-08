@@ -61,7 +61,7 @@ import {storageInspectionState,storageHandleFrame} from '/src/storage-contact.mj
  const renamed=bound[1].part,oldName=renamed.name;renamed.name='missing-control-door';let rejected=false;try{bindNativeFurnitureParts(model,spec,fit)}catch(e){rejected=true}renamed.name=oldName;require(rejected,'missing real part accepted');negative.push('actual-missing-door');
  app.start();await new Promise(resolve=>{let frames=0;app.on('postrender',()=>{if(++frames===5)resolve()})});
  window.__qw={status:'ACTUAL_RIGID_BINDING_PASS',sha256:digest,bytes:bytes.byteLength,engine:pc.version,vertices,triangles,observations,negative,clock:quarter,scope:'actual GLB/native rigid articulation and measured surface only; no human interaction or full reuse claim'};
- window.__qwView=async(amount,front=false)=>{inspect(amount);if(front)camera.setPosition(0,1.6,-4);else camera.setPosition(3,2.5,-4);camera.lookAt(0,1.12,0);await new Promise(r=>app.once('postrender',r));return inspect(amount)};
+ window.__qwView=async(amount,front=false)=>{inspect(amount);if(front)camera.setPosition(0,1.6,-4);else camera.setPosition(3,2.5,-4);camera.lookAt(0,1.12,0);await new Promise(r=>{let frames=0;const done=()=>{if(++frames===3){app.off('frameend',done);r();}};app.on('frameend',done)});return inspect(amount)};
 })().catch(e=>{window.__qwError=String(e.stack||e);console.error(e)});
 </script>'''
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -80,11 +80,13 @@ try:
   result=page.evaluate('window.__qw');result['consumerBlobs']={n:h for n,h in zip(CONSUMERS,EXPECTED)}
   result['renderedViews']=[]
   for label,amount,front in [('closed',0,False),('open',1,False),('open-front',1,True),('reclosed',0,False)]:
-   actual=page.evaluate('async a=>__qwView(a.amount,a.front)',{'amount':amount,'front':front});data=page.locator('canvas').screenshot()
+   actual=page.evaluate('async a=>__qwView(a.amount,a.front)',{'amount':amount,'front':front});page.wait_for_timeout(120);data=page.locator('canvas').screenshot()
    with Image.open(io.BytesIO(data)) as im:
     assert im.size==(450,550);rgb=im.convert('RGB');bg=rgb.getpixel((0,0));box=ImageChops.difference(rgb,Image.new('RGB',rgb.size,bg)).point(lambda p:255 if p>8 else 0).getbbox();assert box and box[0]>2 and box[1]>2 and box[2]<448 and box[3]<548,box
    (out/('q-w1-'+label+'.png')).write_bytes(data);result['renderedViews'].append({'view':label,'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'actual':actual})
   browser.close()
  assert result['renderedViews'][0]['sha256']==result['renderedViews'][-1]['sha256'],'reclosed image differs from the original closed model'
+ assert result['renderedViews'][0]['sha256']!=result['renderedViews'][1]['sha256'],'open view reused stale closed canvas'
+ assert result['renderedViews'][1]['sha256']!=result['renderedViews'][2]['sha256'],'front view reused stale camera canvas'
  (out/'rigid-preview-result.json').write_text(json.dumps(result,indent=2));print('Q_W1_RIGID_NATIVE_PASS',json.dumps({k:v for k,v in result.items() if k not in ('observations','renderedViews')}),flush=True)
 finally:server.shutdown()
