@@ -4,6 +4,20 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+// Compare the visible byte ranges, not the JavaScript view prototypes.
+function assertExactBytes(actual,expected,label){
+ assert.ok(actual instanceof Uint8Array&&expected instanceof Uint8Array,label+' byte views');
+ assert.equal(actual.byteLength,expected.byteLength,label+' byte length');
+ assert.ok(Buffer.from(actual.buffer,actual.byteOffset,actual.byteLength).equals(Buffer.from(expected.buffer,expected.byteOffset,expected.byteLength)),label+' byte content');
+}
+// Positive and negative controls run before restoring or modifying any model.
+const byteControl=new Uint8Array([99,137,80,78,71,98]).subarray(1,5);
+const bufferControl=Buffer.from([55,137,80,78,71,54]).subarray(1,5);
+assertExactBytes(byteControl,bufferControl,'mixed byte view control');
+assertExactBytes(bufferControl,byteControl,'reverse mixed byte view control');
+assert.throws(()=>assertExactBytes(byteControl,Buffer.from([137,80,79,71]),'changed byte'),/changed byte byte content/);
+assert.throws(()=>assertExactBytes(byteControl,bufferControl.subarray(0,3),'truncated bytes'),/truncated bytes byte length/);
+console.log('W10_EXACT_BYTE_COMPARISON_CONTROLS_PASS');
 const stage=resolve(process.argv[2]),out=resolve(process.argv[3]),p1=resolve(process.argv[4]);
 mkdirSync(out,{recursive:true});
 const {parseGlb,dense,configure}=await import(pathToFileURL(resolve(stage,'editor-configure-avatar.mjs')).href);
@@ -68,7 +82,8 @@ const t=new TextEncoder().encode(JSON.stringify(j)),n=(t.length+3)&~3,b=new Uint
 const variant=parseGlb(b);assert.deepEqual(variant.j.nodes,original.j.nodes);assert.deepEqual(variant.j.skins[0].joints,original.j.skins[0].joints);assert.deepEqual(dense(variant,variant.j.skins[0].inverseBindMatrices),iba);
 assert.deepEqual(variant.j.meshes[0].extras,mesh.extras);assert.deepEqual(dense(variant,q.indices),keptIndices);
 assert.deepEqual(variant.j.materials,original.j.materials);
-for(const [i,im] of (variant.j.images??[]).entries()){const v=variant.j.bufferViews[im.bufferView],o=original.j.bufferViews[original.j.images[i].bufferView];assert.deepEqual(variant.b.subarray(v.byteOffset||0,(v.byteOffset||0)+v.byteLength),original.b.subarray(o.byteOffset||0,(o.byteOffset||0)+o.byteLength))}
+assert.equal((variant.j.images??[]).length,(original.j.images??[]).length,'exact image count');
+for(const [i,im] of (variant.j.images??[]).entries()){const v=variant.j.bufferViews[im.bufferView],o=original.j.bufferViews[original.j.images[i].bufferView];assertExactBytes(variant.b.subarray(v.byteOffset||0,(v.byteOffset||0)+v.byteLength),original.b.subarray(o.byteOffset||0,(o.byteOffset||0)+o.byteLength),'texture '+i)}
 for(const r of refs){const a=dense(variant,r.to);assert.equal(sha(new Uint8Array(a.buffer,a.byteOffset,a.byteLength)),r.sha256,r.label)}
 assert.ok(b.byteLength<raw.byteLength&&b.byteLength<4500000,'compact derivative budget');
 writeFileSync(resolve(out,'mid-sleeve.glb'),b);
