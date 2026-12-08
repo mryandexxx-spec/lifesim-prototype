@@ -1,0 +1,25 @@
+name: CAS late admission and synthetic fixture diagnosis
+on:
+  push:
+    branches: [diagnostic/cas-late-admission-01]
+    paths: ['diagnostics/cas-late-admission-01.mjs','.github/workflows/cas-late-admission-01.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '33afc5d901ad235cb55c7179b14e618bd8a69e13'
+          test -z "$(git diff --name-only HEAD^ HEAD -- src package.json package-lock.json)"
+          node --check diagnostics/cas-late-admission-01.mjs
+          timeout 90s node diagnostics/cas-late-admission-01.mjs
