@@ -7,6 +7,16 @@ import {FURNITURE_CATALOG,rotateLocal} from '../src/furniture-catalog.js';
 import {meshyFurnitureSpec,meshyFurnitureUrl,meshyFurnitureFit} from '../src/meshy-furniture-policy.js';
 import {furnitureOverlayPose} from '../src/meshy-furniture-visual.js';
 import {tvScreenFrame} from '../src/tv-interaction.js';
+import {canShowMeshy} from '../src/meshy-visual-policy.js';
+import {canShowMiraMeshy} from '../src/meshy-mira-policy.js';
+test('real legacy skins remain admitted in standing and seated TV, with readiness and privacy guards',()=>{
+ for(const canShow of [canShowMeshy,canShowMiraMeshy]){
+  const tv={preferred:true,ready:true,actionId:'tv',sofaReady:true};
+  assert.equal(canShow(tv),true);assert.equal(canShow({...tv,sofaBusy:true}),true);
+  for(const guard of [{ready:false},{preferred:false},{showerBusy:true},{bedBusy:true},{fridgeBusy:true},{toiletBusy:true}])assert.equal(canShow({...tv,...guard}),false);
+ }
+ assert.equal(canShowMiraMeshy({preferred:true,ready:true,actionId:'tv',sofaBusy:true,sofaReady:false}),false);
+});
 test('TV qualification retains exact single-mesh original and canonical interaction geometry',()=>{
  const b=readFileSync(meshyFurnitureUrl('legacy.tv')),spec=meshyFurnitureSpec('legacy.tv');
  assert.equal(b.length,452836);assert.equal(createHash('sha256').update(b).digest('hex'),'8a834c7370db07ad88720a1cde69da58da59a4c63868c8596e1198ae55b44b6f');
