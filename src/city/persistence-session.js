@@ -9,7 +9,11 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope} from './city3-envelope.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope} from './city3-envelope.js';
+import {projectCityOwnerLayouts} from './city3-owner-state.js';
+import {catalogSnapshot} from './catalog.js';
+import {captureNativeEffectOwner} from './native-effect-owner.js';
+import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from './economy-owner.js';
 
 const NATIVE_LIMIT=8_000_000,BOUND_LIMIT=16_001_024,CITY_LIMIT=32_000_000;
 const own=(x,k)=>Object.hasOwn(x||{},k);
@@ -103,6 +107,8 @@ function writeStorageEnvelope(storage,sourceKey,key,{source,previous,bytes,lease
  if(!checked?.ok)return {...checked,ok:false,writeState:'not-attempted'};
  const before=readStoragePair(storage,sourceKey,key);
  if(!pairMatches(before,source,previous))return fail(before.ok?'stale-predecessor':before.reason,{writeState:'not-attempted',recoveryRequired:true});
+ if(lease!==undefined&&!leaseMatches(lease,key,leaseGeneration))
+  return fail('lease-retired',{writeState:'not-attempted',recoveryRequired:true});
  if(bytes===previous)return {ok:true,writeState:'confirmed',changed:false,bytes,validated:checked};
  let thrown=null;
  try{storage.setItem(key,bytes);}catch(error){thrown=error;}
@@ -403,6 +409,132 @@ export function prepareCityReset(root,{source,catalog,mapping,recovery,spatial=n
   return parsed.ok?{ok:true,bytes:encoded.bytes,root:parsed.root,parsed}:parsed;
  }catch{return fail('reset-preparation-failed');}
 }
+/** WORLD-04 B2b.3: opt-in, inactive canonical City3 session. One immutable
+ * city image and lease generation; no persistent per-household native roots.
+ * Only real, explicitly enumerated controlled-household economy commands can
+ * mint a write preview. The installed game still uses the old entrypoint.
+ */
+const city3SessionSlots=new WeakMap();
+function city3SessionContext({catalog,mapping,spatial,currentCatalog=catalog}={}){
+ if(!spatial)return null;
+ const binding=createCityBinding(catalog,mapping,spatial),current=catalogSnapshot(currentCatalog);
+ if(!binding.ok||!current.ok)return null;
+ return Object.freeze({ok:true,catalog,mapping:Object.freeze(copy(mapping)),spatial,currentCatalog});
+}
+export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}={}){
+ const unavailable=reason=>({status:'locked',reason});
+ if(!validKeys(sourceKey,key)||!leaseMatches(lease,key))return unavailable('city3-session-context');
+ const generation=saveLeaseGeneration(lease),priorSlot=city3SessionSlots.get(lease);
+ if(priorSlot?.blocked)return unavailable('city3-recovery-required');
+ if(priorSlot&&(priorSlot.busy||priorSlot.generation===generation))return unavailable('city3-session-already-open');
+ const slot={generation,busy:true,blocked:false,locked:false};
+ city3SessionSlots.set(lease,slot);
+ let opened=false;
+ try{
+  const topology=city3SessionContext(options);if(!topology)return unavailable('city3-session-context');
+  const pair=readStoragePair(storage,sourceKey,key);
+  if(!pair.ok||pair.outer===null)return unavailable(pair.ok?'city3-selected-save-required':pair.reason);
+  let current=parseCity3Envelope(pair.outer,topology,topology.currentCatalog),outer=pair.outer;
+  if(!current.ok)return unavailable(current.reason);
+  if(current.source!==pair.source)return unavailable('city3-source-fork');
+  const source=pair.source,previews=new WeakMap();
+  let uncertain=false,recoveryWitness=null;
+  const live=()=>!slot.locked&&city3SessionSlots.get(lease)===slot&&leaseMatches(lease,key,generation);
+  const close=(blocked=false)=>{
+   slot.locked=true;slot.blocked=blocked;
+   if(city3SessionSlots.get(lease)===slot){
+    if(leaseMatches(lease,key,generation))retireSaveLeaseSessions(lease);
+    if(!blocked)city3SessionSlots.delete(lease);
+   }
+  };
+  function checkPair(){
+   if(!live())return fail('stale-city3-session',{writeState:'not-attempted',recoveryRequired:true});
+   const observed=readStoragePair(storage,sourceKey,key);
+   if(!live()||!pairMatches(observed,source,outer)){
+    close(true);
+    return fail(observed.ok?'stale-predecessor':observed.reason,{writeState:'not-attempted',recoveryRequired:true});
+   }
+   return {ok:true};
+  }
+  if(!pairMatches(readStoragePair(storage,sourceKey,key),source,outer)||!live())return unavailable('stale-predecessor');
+  const session={
+   status:'ready',get state(){return current.envelope.state;},get meta(){return current.envelope.meta;},
+   get locked(){return !live();},get uncertain(){return uncertain;},get recoveryWitness(){return recoveryWitness;},
+   verify(){if(slot.busy)return false;slot.busy=true;try{return checkPair().ok;}finally{slot.busy=false;}},
+   exportBound(){if(slot.busy)return fail('city3-session-busy');slot.busy=true;try{const fresh=checkPair();return fresh.ok?{ok:true,text:outer}:fresh;}finally{slot.busy=false;}},
+   retire(){if(slot.busy)return false;close(slot.blocked);return true;},
+   cancelEconomy(preview){return previews.delete(preview);},
+   prepareEconomy(expectedState,actorId,command){
+    if(slot.busy)return fail('city3-session-busy',{writeState:'not-attempted'});
+    slot.busy=true;
+    try{
+     const fresh=checkPair();if(!fresh.ok)return fresh;
+     if(expectedState!==current.envelope.state)return fail('stale-city3-state');
+     if(!exact(command,['type','itemId'])||!['home','pantry'].includes(command.type)||
+        typeof command.itemId!=='string'||!command.itemId||typeof actorId!=='string')return fail('city3-command-unqualified');
+     const hid=current.envelope.state.control.householdId,layout=current.layouts[hid];
+     if(hid!==topology.mapping.householdId||!layout)return fail('city3-controlled-owner');
+     const actorLink=layout.linksByResident[actorId];
+     if(!own(layout.people,actorId)||actorLink?.dwellingId!==layout.activeDwellingId)return fail('city3-foreign-or-inactive-actor');
+     const native=restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:topology.spatial});
+     if(!native.ok||!equal(snapshotIndependentHousehold(native.root),layout))return fail('city3-command-native-inverse');
+     const root=native.root,owner=captureNativeEffectOwner(root,topology);
+     const intent=captureEconomyIntent(root,actorId,topology.mapping,{type:command.type,itemId:command.itemId},owner);
+     if(!intent)return fail('city3-command-unqualified');
+     const plan=projectEconomyIntent(intent,root,topology.mapping);if(!plan.ok)return plan;
+     // Exact command scope proof: no clock, neighbor, queue or identity change.
+     const expected=copy(layout),fields=['shop','financialHistory',command.type==='home'?'homeMarket':'kitchen'];
+     if(!exact(plan.changes,fields))return fail('city3-command-scope');
+     for(const field of fields)expected.shared[field]=copy(plan.changes[field]);
+     if(!adoptEconomyIntent(intent,root,topology.mapping,plan)||!equal(snapshotIndependentHousehold(root),expected))
+      return fail('city3-command-native-adoption');
+     const layouts={...current.layouts,[hid]:expected};
+     const projected=projectCityOwnerLayouts(current.envelope.recovery.bytes,JSON.stringify(current.envelope.state),layouts,topology,topology.currentCatalog);
+     if(!projected.ok)return projected;
+     const made=prepareCity3CurrentEnvelope(outer,projected.bytes,topology,topology.currentCatalog);
+     if(!made.ok)return made;
+     if(!made.changed||!equal(made.parsed.layouts,layouts)||made.parsed.source!==source)return fail('city3-command-inverse');
+     const still=checkPair();if(!still.ok)return still;
+     const preview=token(),summary=Object.freeze({householdId:hid,actorId,orderId:plan.tx.order.id,
+      price:-plan.tx.entry.delta,creditsAfter:plan.tx.entry.balanceAfter});
+     previews.set(preview,{previous:outer,state:expectedState,bytes:made.bytes,layouts:made.parsed.layouts,summary});
+     return {ok:true,preview,summary};
+    }catch{return fail('city3-command-unqualified');}
+    finally{slot.busy=false;}
+   },
+   commitEconomy(preview){
+    if(slot.busy)return fail('city3-session-busy',{writeState:'not-attempted'});
+    const made=previews.get(preview);
+    if(!made)return fail('invalid-city3-command-preview',{writeState:'not-attempted'});
+    previews.delete(preview);slot.busy=true;
+    try{
+     const fresh=checkPair();if(!fresh.ok)return fresh;
+     if(made.previous!==outer||made.state!==current.envelope.state)return fail('stale-city3-command-preview',{writeState:'not-attempted'});
+     const validate=bytes=>{
+      if(!live())return fail('stale-city3-session');
+      const parsed=parseCity3Envelope(bytes,topology,topology.currentCatalog);
+      return parsed.ok&&bytes===made.bytes&&parsed.source===source&&equal(parsed.layouts,made.layouts)?parsed:fail('city3-command-inverse');
+     };
+     const result=writeStorageEnvelope(storage,sourceKey,key,{source,previous:outer,bytes:made.bytes,lease,leaseGeneration:generation,validate});
+     if(!result.ok){
+      if(result.witness)recoveryWitness=result.witness;
+      if(result.writeState==='uncertain')uncertain=true;
+      if(result.recoveryRequired)close(true);
+      return result;
+     }
+     current=result.validated;outer=result.bytes;
+     return {ok:true,writeState:'confirmed',changed:result.changed,summary:made.summary};
+    }finally{slot.busy=false;}
+   }
+  };
+  opened=true;return Object.freeze(session);
+ }catch{return unavailable('city3-session-unqualified');}
+ finally{
+  slot.busy=false;
+  if(!opened&&city3SessionSlots.get(lease)===slot)city3SessionSlots.delete(lease);
+ }
+}
+
 function city3InitialSummary(layout){
  const s=layout.shared;
  return Object.freeze({residents:Object.values(layout.linksByResident).filter(x=>x.dwellingId===layout.activeDwellingId).length,
@@ -412,8 +544,19 @@ function city3InitialSummary(layout){
 }
 function readRecoveryBranch(text,catalog,mapping,spatial,legacyCatalog,city3Topology){
  if(city3Topology){
-  const read=parseCity3InitialEnvelope(text,city3Topology);
-  if(read.ok)return {...read,format:'city3-initial',text,summary:city3InitialSummary(read.layout),recovery:read.envelope.recovery};
+  const read=city3Topology.currentCatalog?parseCity3Envelope(text,city3Topology,city3Topology.currentCatalog):parseCity3InitialEnvelope(text,city3Topology);
+  if(read.ok){
+   const layout=read.layouts?.[city3Topology.mapping.householdId]??read.layout;
+   const format=read.phase==='current'?'city3-current':'city3-initial';
+   const summary=city3InitialSummary(layout);
+   return {...read,format,text,summary:format==='city3-current'?Object.freeze({...summary,households:Object.keys(read.layouts).length}):summary,recovery:read.envelope.recovery};
+  }
+  // An older exact initial image may be exported for inspection, not
+  // silently selected as the current image of an expanded catalog.
+  if(city3Topology.currentCatalog){
+   const initial=parseCity3InitialEnvelope(text,city3Topology);
+   if(initial.ok)return {...initial,format:'city3-initial',text,summary:city3InitialSummary(initial.layout),recovery:initial.envelope.recovery};
+  }
  }
  return readPortableCityBackup(text,{catalog,mapping,spatial,legacyCatalog});
 }
@@ -429,6 +572,12 @@ export function captureCity3InitialRecovery(storage,options={}){
  const binding=createCityBinding(catalog,mapping,spatial);
  if(!binding.ok)return binding;
  const topology=Object.freeze({catalog,mapping:Object.freeze(copy(mapping)),spatial});
+ return captureRecoveryInternal(storage,{...options,mapping:topology.mapping},topology);
+}
+/** Explicit opt-in current-image recovery inspection. No arbitrary import. */
+export function captureCity3Recovery(storage,options={}){
+ const topology=city3SessionContext(options);
+ if(!topology)return fail('city3-recovery-context');
  return captureRecoveryInternal(storage,{...options,mapping:topology.mapping},topology);
 }
 /** Two observations are not a cross-document transaction. Preserve both when
@@ -448,7 +597,7 @@ function captureRecoveryInternal(storage,{sourceKey,key,catalog,mapping,witness,
   const read=readRecoveryBranch(text,catalog,mapping,spatial,legacyCatalog,city3Topology);
   if(read.ok){
    branchMap.set(id,{text,format:read.format,summary:read.summary,recovery:read.recovery,id,label});
-   if(read.format==='city3-initial')add(id+'-city2',read.envelope.recovery.bytes,'Сохранение City2 перед переходом');
+   if(['city3-initial','city3-current'].includes(read.format))add(id+'-city2',read.envelope.recovery.bytes,'Сохранение City2 перед переходом');
   }
  };
  for(let i=0;i<observations.length;i++){
@@ -480,8 +629,8 @@ function captureRecoveryInternal(storage,{sourceKey,key,catalog,mapping,witness,
    if(parsed.format==='city'){
     const fence=readCitySourceFence(parsed.envelope);
     reason=fence.ok&&fence.source===source?'current-city':'source-fork';
-   }else if(parsed.format==='city3-initial'){
-    reason=parsed.source===source?'current-city3-initial':'source-fork';
+   }else if(['city3-initial','city3-current'].includes(parsed.format)){
+    reason=parsed.source===source?'current-'+parsed.format:'source-fork';
    }else{
     const bound=decodeNativeBoundEnvelope(text);
     reason=bound.ok&&bound.bound.source===source?'current-native-bound':'source-fork';
@@ -548,31 +697,50 @@ export function commitRecoveryRestore(preview,{savedExportConfirmed=false}={}){
  * The existing raw export/confirmation discipline and same-key writer apply.
  */
 const city3RecoveryPreviews=new WeakMap();
-export function previewCity3InitialRecoveryRestore(storage,{sourceKey,key,lease,exportReceipt,branchId}={}){
+export function previewCity3InitialRecoveryRestore(storage,options={}){
+ return previewCity3RecoveryBranch(storage,options,'city3-initial');
+}
+export function previewCity3RecoveryRestore(storage,options={}){
+ return previewCity3RecoveryBranch(storage,options,'city3-current');
+}
+function parseCity3RecoverySelection(bytes,topology,format){
+ if(format==='city3-initial')return parseCity3InitialEnvelope(bytes,topology);
+ const parsed=parseCity3Envelope(bytes,topology,topology.currentCatalog);
+ return parsed.ok&&parsed.phase==='current'?parsed:fail('city3-recovery-branch-required');
+}
+function previewCity3RecoveryBranch(storage,{sourceKey,key,lease,exportReceipt,branchId}={},format){
  const exported=exportReceipts.get(exportReceipt);
  if(!exported?.city3Topology||exported.storage!==storage||exported.sourceKey!==sourceKey||exported.key!==key)
   return fail('city3-recovery-export-required');
  if(!exported.stable||!exported.readable)return fail('recovery-observation-unstable');
  if(!leaseMatches(lease,key))return fail('lease-unavailable');
  const branch=exported.branchMap.get(branchId);
- if(branch?.format!=='city3-initial')return fail('city3-recovery-branch-required');
+ if(branch?.format!==format||format==='city3-current'&&!exported.city3Topology.currentCatalog)return fail('city3-recovery-branch-required');
  const pair=readStoragePair(storage,sourceKey,key),old=exported.observations[1],topology=exported.city3Topology;
  if(!pairMatches(pair,observedValue(old.source),observedValue(old.bound)))
   return fail(pair.ok?'recovery-export-stale':pair.reason);
- const selected=parseCity3InitialEnvelope(branch.text,topology);
+ const selected=parseCity3RecoverySelection(branch.text,topology,format);
  if(!selected.ok)return selected;
  if(selected.source!==pair.source)return fail('city3-source-fork');
  const leaseGeneration=saveLeaseGeneration(lease);
  if(!pairMatches(readStoragePair(storage,sourceKey,key),pair.source,pair.outer)||!leaseMatches(lease,key,leaseGeneration))return fail('recovery-export-stale');
  const preview=token();
  city3RecoveryPreviews.set(preview,{storage,sourceKey,key,lease,leaseGeneration,topology,source:pair.source,previous:pair.outer,
-  bytes:branch.text,exportReceipt,exported});
+  bytes:branch.text,exportReceipt,exported,format});
  return {ok:true,preview,summary:branch.summary,currentSummary:exported.summary.currentSummary};
 }
-export function cancelCity3InitialRecoveryRestore(preview){return city3RecoveryPreviews.delete(preview);}
-export function commitCity3InitialRecoveryRestore(preview,{savedExportConfirmed=false}={}){
+export function cancelCity3InitialRecoveryRestore(preview){return city3RecoveryPreviews.get(preview)?.format==='city3-initial'&&city3RecoveryPreviews.delete(preview);}
+export function cancelCity3RecoveryRestore(preview){return city3RecoveryPreviews.get(preview)?.format==='city3-current'&&city3RecoveryPreviews.delete(preview);}
+export function commitCity3InitialRecoveryRestore(preview,options={}){
+ return commitCity3RecoveryBranch(preview,options,'city3-initial');
+}
+export function commitCity3RecoveryRestore(preview,options={}){
+ return commitCity3RecoveryBranch(preview,options,'city3-current');
+}
+function commitCity3RecoveryBranch(preview,{savedExportConfirmed=false}={},format){
  const x=city3RecoveryPreviews.get(preview);
- if(!x)return fail('invalid-city3-recovery-preview',{writeState:'not-attempted'});
+ if(!x||x.format!==format)return fail('invalid-city3-recovery-preview',{writeState:'not-attempted'});
+ if(city3SessionSlots.get(x.lease)?.busy)return fail('city3-session-busy',{writeState:'not-attempted'});
  if(savedExportConfirmed!==true)return fail('export-confirmation-required',{writeState:'not-attempted'});
  city3RecoveryPreviews.delete(preview);
  if(exportReceipts.get(x.exportReceipt)!==x.exported)return fail('city3-recovery-export-stale',{writeState:'not-attempted'});
@@ -581,14 +749,20 @@ export function commitCity3InitialRecoveryRestore(preview,{savedExportConfirmed=
  const current=readStoragePair(x.storage,x.sourceKey,x.key);
  if(!pairMatches(current,x.source,x.previous))return fail(current.ok?'stale-predecessor':current.reason,{writeState:'not-attempted',recoveryRequired:true});
  const validate=bytes=>{
-  const parsed=parseCity3InitialEnvelope(bytes,x.topology);
+  const parsed=parseCity3RecoverySelection(bytes,x.topology,format);
   return parsed.ok&&bytes===x.bytes&&parsed.source===x.source?parsed:fail('city3-recovery-inverse');
  };
  const parsed=validate(x.bytes);if(!parsed.ok)return {...parsed,writeState:'not-attempted'};
  // Same explicit recovery policy as City2: retire old sessions before
  // replacement. Known quota refusal retains old bytes, not old writability.
+ if(!leaseMatches(x.lease,x.key,x.leaseGeneration))return fail('lease-retired',{writeState:'not-attempted',recoveryRequired:true});
  retireSaveLeaseSessions(x.lease);
- const result=writeStorageEnvelope(x.storage,x.sourceKey,x.key,{source:x.source,previous:x.previous,bytes:x.bytes,
-  lease:x.lease,leaseGeneration:saveLeaseGeneration(x.lease),validate});
- return result.ok?{ok:true,writeState:'confirmed',reloadRequired:true,activationPending:true}:result;
+ const recoverySlot={generation:saveLeaseGeneration(x.lease),busy:true,blocked:true,locked:true};
+ city3SessionSlots.set(x.lease,recoverySlot);
+ try{
+  const result=writeStorageEnvelope(x.storage,x.sourceKey,x.key,{source:x.source,previous:x.previous,bytes:x.bytes,
+   lease:x.lease,leaseGeneration:recoverySlot.generation,validate});
+  if(result.ok&&city3SessionSlots.get(x.lease)===recoverySlot)city3SessionSlots.delete(x.lease);
+  return result.ok?{ok:true,writeState:'confirmed',reloadRequired:true,activationPending:true}:result;
+ }finally{recoverySlot.busy=false;}
 }

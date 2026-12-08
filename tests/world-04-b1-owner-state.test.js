@@ -6,7 +6,11 @@ import {proposeCharacterCreation} from '../src/character-library.js';
 import {fourResidentFixture} from './world-03-four-fixture.mjs';
 import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
 import {openIndependentStorageSession} from '../src/independent-migration-stage.js';
-import {captureCityMigration,prepareCityMigration,commitCityMigration,acquireSaveLease,releaseSaveLease} from '../src/city/persistence-session.js';
+import {captureCityMigration,prepareCityMigration,commitCityMigration,acquireSaveLease,releaseSaveLease,saveLeaseGeneration,
+ openCity3StorageSession,captureCity3Recovery,captureRecovery,recordRecoveryExport,exportRecoveryBranch,
+ previewCity3RecoveryRestore,commitCity3RecoveryRestore,cancelCity3RecoveryRestore,previewRecoveryRestore,
+ previewCity3InitialRecoveryRestore,commitCity3InitialRecoveryRestore} from '../src/city/persistence-session.js';
+import {memory,lockProvider,SOURCE_KEY,BOUND_KEY} from './world-02-c-storage-fixture.mjs';
 import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state.js';
 import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts} from '../src/city/city3-owner-state.js';
 import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
@@ -404,4 +408,153 @@ test('WORLD-04 B2b.2 legacy intake can be retired but cannot be resurrected by a
  refused(prepareCity3CurrentEnvelope(next.bytes,JSON.stringify(state),top),'city3-legacy-effect-resurrected');
  assert.equal(ok(parseCity3Envelope(next.bytes,top)).envelope.state.households[hid].domains.homeMarket.orders.length,0);
  assert.equal(f.storage.getItem('bound'),source);
+});
+
+
+// B2b.3: actual same-key storage/session tests with the existing fault/lock
+// adapter. The already-admitted two-owner setup remains a synthetic fixture.
+async function city3SessionFixture(t,{multi=true}={}){
+ let source,bytes,catalog,fixtureRecord;
+ if(multi){
+  const x=await two(t),f=currentFixture(x);
+  source=x.f.original;bytes=f.bytes;catalog=x.catalog;fixtureRecord=x;
+ }else{
+  const f=await fixture(t,fresh());
+  source=f.original;bytes=ok(prepareCity3InitialEnvelope(f.storage.getItem('bound'),top)).bytes;catalog=top.catalog;
+ }
+ const storage=memory({source,bound:bytes}),locks=lockProvider();
+ const grant=await acquireSaveLease(locks,BOUND_KEY);assert.equal(grant.status,'held');
+ const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
+ const options={...top,currentCatalog:catalog,sourceKey:SOURCE_KEY,key:BOUND_KEY,lease};
+ const open=()=>openCity3StorageSession(storage,options),session=open();
+ assert.equal(session.status,'ready',session.reason);
+ const before=ok(parseCity3Envelope(bytes,top,catalog)),generation=saveLeaseGeneration(lease);
+ storage.arm();
+ return {storage,locks,lease,options,open,session,before,bytes,source,catalog,generation,fixtureRecord};
+}
+const purchase=(session,type='home',itemId='legacy.plant',actorId='alex')=>
+ ok(session.prepareEconomy(session.state,actorId,{type,itemId})).preview;
+test('WORLD-04 B2b.3 real City3 session commits native controlled-family purchase and preserves every other owner',async t=>{
+ const x=await city3SessionFixture(t),s=x.session,hid=top.mapping.householdId,old=s.state;
+ assert.ok(Object.isFrozen(old)&&Object.isFrozen(old.households[hid].domains));
+ assert.equal(s.root,undefined);assert.equal(s.write,undefined);
+ assert.equal(x.open().reason,'city3-session-already-open');
+ const oracle=nativeFromLayout(x.before.layouts[hid],top.spatial);
+ buyNative(oracle,top,'alex','home','legacy.plant');
+ const preview=ok(s.prepareEconomy(old,'alex',{type:'home',itemId:'legacy.plant'}));
+ assert.equal(preview.summary.householdId,hid);
+ assert.equal(s.state,old);assert.equal(x.storage.boundWrites(),0);
+ assert.equal(ok(s.exportBound()).text,x.bytes);
+ refused(s.commitEconomy({...preview.preview}),'invalid-city3-command-preview');
+ const saved=ok(s.commitEconomy(preview.preview));assert.equal(saved.writeState,'confirmed');
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);
+ assert.notEqual(s.state,old);assert.equal(s.meta.generation,x.before.envelope.meta.generation+1);
+ const cold=ok(parseCity3Envelope(x.storage.pair().bound,top,x.catalog));
+ assert.deepEqual(cold.layouts[hid],snapshotIndependentHousehold(oracle));
+ assert.deepEqual(cold.layouts[B.householdId],x.before.layouts[B.householdId]);
+ assert.deepEqual(cold.envelope.state.households[B.householdId],old.households[B.householdId]);
+ assert.deepEqual(cold.envelope.state.clock,old.clock);
+ assert.equal(cold.envelope.recovery.bytes,x.before.envelope.recovery.bytes);
+ assert.equal(x.storage.pair().source,x.source);
+ assert.equal(ok(s.exportBound()).text,x.storage.pair().bound);
+ refused(s.commitEconomy(preview.preview),'invalid-city3-command-preview');
+ assert.equal(s.retire(),true);
+ const reloaded=x.open();assert.equal(reloaded.status,'ready',reloaded.reason);
+ assert.deepEqual(reloaded.state,cold.envelope.state);assert.equal(reloaded.meta.generation,cold.envelope.meta.generation);
+ assert.equal(openIndependentStorageSession(x.storage,SOURCE_KEY,BOUND_KEY,{...top,lease:x.lease}).status,'locked');
+ assert.equal(x.storage.boundWrites(),1);
+});
+test('WORLD-04 B2b.3 initial session first command advances only once, stale previews and foreign residents refuse',async t=>{
+ const x=await city3SessionFixture(t,{multi:false}),s=x.session,old=s.state;
+ const oracle=nativeFromLayout(x.before.layout,top.spatial);buyNative(oracle,top,'alex','pantry','grains');
+ const p1=purchase(s,'pantry','grains'),p2=purchase(s,'pantry','grains');
+ const cancelled=purchase(s);assert.equal(s.cancelEconomy(cancelled),true);
+ refused(s.commitEconomy(cancelled),'invalid-city3-command-preview');
+ refused(s.prepareEconomy(copy(old),'alex',{type:'home',itemId:'legacy.plant'}),'stale-city3-state');
+ refused(s.prepareEconomy(old,'resident_3',{type:'home',itemId:'legacy.plant'}),'city3-foreign-or-inactive-actor');
+ refused(s.prepareEconomy(old,'alex',{type:'home',itemId:'legacy.plant',credits:0}),'city3-command-unqualified');
+ refused(s.prepareEconomy(old,'alex',{type:'restock',itemId:'grains'}),'city3-command-unqualified');
+ let nested=null,nestedOpen=null,nestedPrepare=null;
+ x.storage.onWrite(()=>{nested=s.commitEconomy(p2);nestedOpen=x.open();nestedPrepare=s.prepareEconomy(old,'alex',{type:'home',itemId:'legacy.plant'});});
+ ok(s.commitEconomy(p1));
+ refused(nested,'city3-session-busy');assert.equal(nestedOpen.status,'locked');refused(nestedPrepare,'city3-session-busy');
+ refused(s.commitEconomy(p2),'stale-city3-command-preview');
+ refused(s.prepareEconomy(old,'alex',{type:'home',itemId:'legacy.plant'}),'stale-city3-state');
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);
+ const cold=ok(parseCity3Envelope(x.storage.pair().bound,top));assert.equal(cold.phase,'current');
+ assert.deepEqual(cold.layouts[top.mapping.householdId],snapshotIndependentHousehold(oracle));
+ assert.equal(cold.envelope.meta.generation,x.before.envelope.meta.generation+1);
+});
+test('WORLD-04 B2b.3 quota refusal retains exact city and permits fresh single commit',async t=>{
+ const x=await city3SessionFixture(t),s=x.session,old=s.state,p=purchase(s);
+ for(const id of ['resident_3','resident_4','resident_5'])
+  refused(s.prepareEconomy(old,id,{type:'home',itemId:'legacy.plant'}),'city3-foreign-or-inactive-actor');
+ x.storage.arm('quota');const refusedWrite=s.commitEconomy(p);
+ refused(refusedWrite,'quota');assert.equal(refusedWrite.writeState,'unchanged');
+ assert.equal(x.storage.pair().bound,x.bytes);assert.equal(s.state,old);assert.equal(s.verify(),true);
+ assert.equal(saveLeaseGeneration(x.lease),x.generation);assert.equal(x.storage.boundWrites(),1);
+ refused(s.commitEconomy(p),'invalid-city3-command-preview');
+ x.storage.arm();ok(s.commitEconomy(purchase(s)));
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);
+ assert.equal(s.meta.generation,x.before.envelope.meta.generation+1);
+});
+test('WORLD-04 B2b.3 stale predecessor, stale lease and source fork fail closed',async t=>{
+ const x=await city3SessionFixture(t),s=x.session,old=s.state,p=purchase(s);
+ x.storage.values.set(SOURCE_KEY,x.source+' ');
+ const current=x.storage.pair();refused(s.commitEconomy(p),'stale-predecessor');
+ assert.deepEqual(x.storage.pair(),current);assert.equal(x.storage.boundWrites(),0);assert.equal(s.state,old);assert.equal(s.locked,true);
+ assert.equal(x.open().reason,'city3-recovery-required');
+ const fork=ok(captureCity3Recovery(x.storage,x.options));assert.equal(fork.summary.reason,'source-fork');
+ const branch=fork.summary.branches.find(b=>b.format==='city3-current');assert.ok(branch);
+ const receipt=ok(recordRecoveryExport(fork.capture)).receipt;
+ refused(previewCity3RecoveryRestore(x.storage,{...x.options,exportReceipt:receipt,branchId:branch.id}),'city3-source-fork');
+ const y=await city3SessionFixture(t,{multi:false}),pending=purchase(y.session);
+ releaseSaveLease(y.lease);refused(y.session.commitEconomy(pending),'stale-city3-session');
+ assert.equal(y.storage.boundWrites(),0);assert.equal(y.storage.pair().bound,y.bytes);
+});
+test('WORLD-04 B2b.3 uncertain actual current write preserves both branches and explicit recovery restores exact selected image',async t=>{
+ const x=await city3SessionFixture(t),s=x.session,old=s.state,p=purchase(s);
+ x.storage.arm('after-throw');const failure=s.commitEconomy(p);
+ refused(failure,'uncertain-write');assert.equal(failure.writeState,'uncertain');
+ assert.equal(s.state,old);assert.equal(s.locked,true);assert.equal(s.uncertain,true);assert.equal(s.recoveryWitness,failure.witness);
+ assert.equal(x.open().reason,'city3-recovery-required');assert.equal(x.storage.boundWrites(),1);
+ const attempted=x.storage.pair().bound;
+ assert.notEqual(attempted,x.bytes);const actual=ok(parseCity3Envelope(attempted,top,x.catalog));
+ x.storage.values.set(BOUND_KEY,'{damaged');x.storage.arm();
+ const inspected=ok(captureCity3Recovery(x.storage,{...x.options,witness:failure.witness}));
+ assert.equal(inspected.summary.reason,'unsupported-or-damaged-bound');
+ const raw=JSON.parse(inspected.text);
+ assert.equal(raw.witness.before.bound.bytes,x.bytes);assert.equal(raw.witness.attemptedBoundBytes,attempted);
+ const branches=inspected.summary.branches;
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,'attempt')).text,attempted);
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,'before-bound')).text,x.bytes);
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,'attempt-city2')).text,x.before.envelope.recovery.bytes);
+ assert.equal(branches.find(b=>b.id==='attempt').format,'city3-current');
+ const receipt=ok(recordRecoveryExport(inspected.capture)).receipt;
+ const options={...x.options,exportReceipt:receipt,branchId:'attempt'};
+ refused(previewRecoveryRestore(x.storage,{...options,text:x.before.envelope.recovery.bytes}),'recovery-export-required');
+ refused(previewCity3InitialRecoveryRestore(x.storage,options),'city3-recovery-branch-required');
+ const cancelled=ok(previewCity3RecoveryRestore(x.storage,options)).preview;
+ assert.equal(cancelCity3RecoveryRestore(cancelled),true);
+ refused(commitCity3RecoveryRestore(cancelled,{savedExportConfirmed:true}),'invalid-city3-recovery-preview');
+ const preview=ok(previewCity3RecoveryRestore(x.storage,options)).preview;
+ refused(commitCity3InitialRecoveryRestore(preview,{savedExportConfirmed:true}),'invalid-city3-recovery-preview');
+ refused(commitCity3RecoveryRestore(preview),'export-confirmation-required');
+ assert.equal(x.storage.boundWrites(),0);ok(commitCity3RecoveryRestore(preview,{savedExportConfirmed:true}));
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);assert.equal(x.storage.pair().bound,attempted);
+ const next=x.open();assert.equal(next.status,'ready',next.reason);assert.deepEqual(next.state,actual.envelope.state);
+ assert.equal(s.verify(),false);
+});
+test('WORLD-04 B2b.3 uncertain no-op write and stale recovery selection never adopt or overwrite',async t=>{
+ const x=await city3SessionFixture(t),s=x.session,old=s.state,p=purchase(s);
+ x.storage.arm('noop');const failure=s.commitEconomy(p);refused(failure,'uncertain-write');
+ assert.equal(s.state,old);assert.equal(s.locked,true);assert.equal(x.storage.pair().bound,x.bytes);
+ x.storage.arm();const inspected=ok(captureCity3Recovery(x.storage,{...x.options,witness:failure.witness}));
+ assert.equal(inspected.summary.reason,'current-city3-current');assert.equal(inspected.summary.currentSummary.households,2);
+ const receipt=ok(recordRecoveryExport(inspected.capture)).receipt;
+ const preview=ok(previewCity3RecoveryRestore(x.storage,{...x.options,exportReceipt:receipt,branchId:'attempt'})).preview;
+ x.storage.values.set(BOUND_KEY,'{external-drift');const current=x.storage.pair();
+ refused(commitCity3RecoveryRestore(preview,{savedExportConfirmed:true}),'stale-predecessor');
+ assert.deepEqual(x.storage.pair(),current);assert.equal(x.storage.boundWrites(),0);
+ assert.equal(s.state,old);assert.equal(x.open().reason,'city3-recovery-required');
 });
