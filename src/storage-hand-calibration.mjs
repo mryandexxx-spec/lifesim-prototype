@@ -79,6 +79,72 @@ export async function storageHandSourceKey(source){
  const bytes=new TextEncoder().encode(JSON.stringify(source.record)),hash=await crypto.subtle.digest('SHA-256',bytes);
  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
 }
+// Cheap revision reads contain no vertex/triangle extraction or hashing. Static
+// source buffers are immutable within an action; in-place CPU edits require
+// explicit invalidation. Every new action also re-reads the complete source.
+function visitStorageHandRevision(pc,model,hand,side,visit){
+ if(!model||!hand?.wrist||!['R','L'].includes(side))return false;
+ visit(model);visit(side);visit(hand.wrist);visit(hand.wrist.parent);
+ for(const chain of hand.digits||[])for(const bone of chain){visit(bone);visit(bone.parent);}
+ for(const bone of hand.knuckles||[])visit(bone);
+ const scale=hand.wrist.getWorldTransform().getScale(new pc.Vec3()),s=xyz(scale);
+ if(s.some(v=>!Number.isFinite(v)||v<=0)||Math.max(...s)-Math.min(...s)>1e-4)return false;
+ visit(Math.round((s[0]+s[1]+s[2])/3*1e4));
+ for(const render of model.findComponents('render')){
+  if(!render.enabled||!visible(render.entity))continue;
+  for(const mi of render.meshInstances||[]){
+   const skin=mi.skinInstance,bones=skin?.bones;
+   if(mi.visible===false||!bones?.includes(hand.wrist))continue;
+   const mesh=mi.mesh,binds=skin.skin?.inverseBindPose,morph=mi.morphInstance;
+   visit(render);visit(mi);visit(mesh);visit(skin);visit(skin.skin);
+   const vb=mesh?.vertexBuffer;visit(vb);visit(vb?.storage);visit(vb?.format);visit(vb?.numVertices);
+   for(const ib of mesh?.indexBuffer||[]){visit(ib);visit(ib?.storage);visit(ib?.format);}
+   const pr=mesh?.primitive?.[0];visit(pr?.type);visit(pr?.base);visit(pr?.count);visit(pr?.indexed);
+   visit(bones.length);visit(binds?.length);
+   for(let i=0;i<bones.length;i++){
+    const bone=bones[i];visit(bone);visit(bone?.name);visit(bone?.parent);
+    if(bone&&(within(bone,hand.wrist)||bone===hand.wrist.parent)){
+     if(!binds?.[i]?.data)return false;
+     for(const value of binds[i].data){if(!Number.isFinite(value))return false;visit(value);}
+    }
+   }
+   visit(morph);visit(morph?.morph);
+   const targets=morph?.morph?.targets||[];visit(targets.length);
+   for(let i=0;i<targets.length;i++){
+    const target=targets[i],weight=morph.getWeight(i);
+    if(!Number.isFinite(weight))return false;
+    visit(target);visit(target.morphPositions);visit(target.deltaPositions);visit(weight);
+   }
+  }
+ }
+ return true;
+}
+export function createStorageHandCalibrationCache(pc,profiles,hash=storageHandSourceKey){
+ const states=new WeakMap();
+ function current(state,model,hand,side){
+  let at=0,same=true;
+  const valid=visitStorageHandRevision(pc,model,hand,side,value=>{if(!Object.is(state.revision[at++],value))same=false;});
+  return valid&&same&&at===state.revision.length;
+ }
+ function get(model,hand,side,refresh=false){
+  const cached=states.get(hand.wrist);
+  if(!refresh&&cached&&current(cached,model,hand,side))return cached;
+  const state={model,status:'pending',key:null,source:null,profile:null,revision:[]};states.set(hand.wrist,state);
+  try{
+   if(!visitStorageHandRevision(pc,model,hand,side,value=>state.revision.push(value))){state.status='invalid-source';return state;}
+   state.source=readStorageHandCalibrationSource(pc,model,hand,side);
+   if(!state.source){state.status='invalid-source';return state;}
+   state.completion=Promise.resolve(hash(state.source)).then(key=>{
+    if(states.get(hand.wrist)!==state)return;
+    if(!current(state,model,hand,side)){state.status='stale-source';return;}
+    state.key=key;state.profile=profiles.find(p=>p.key===key&&p.side===side)??null;
+    state.status=state.profile?'ready':'unsupported-source';
+   }).catch(error=>{state.status='invalid-source';state.error=String(error);});
+  }catch(error){state.status='invalid-source';state.error=String(error);}
+  return state;
+ }
+ return {get,invalidate(wrist){states.delete(wrist);}};
+}
 export function validStorageHandCalibration(profile){
  return profile?.version===1&&/^[a-f0-9]{64}$/.test(profile.key||'')&&['R','L'].includes(profile.side)&&
   Array.isArray(profile.section)&&profile.section.length===2&&profile.section.every(v=>Number.isFinite(v)&&v>=.008&&v<=.05)&&

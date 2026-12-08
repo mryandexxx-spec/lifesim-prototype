@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as pc from 'playcanvas';
-import {readStorageHandCalibrationSource,storageHandSourceKey,validStorageHandCalibration,storageHandCalibrationFits,applyStorageHandCalibration} from '../src/storage-hand-calibration.mjs';
+import {readStorageHandCalibrationSource,storageHandSourceKey,createStorageHandCalibrationCache,validStorageHandCalibration,storageHandCalibrationFits,applyStorageHandCalibration} from '../src/storage-hand-calibration.mjs';
 import {STORAGE_HAND_CALIBRATIONS} from '../src/storage-hand-calibrations.mjs';
 function fixture(){
  const root=new pc.GraphNode('source'),wrist=new pc.GraphNode('wrist.R');root.addChild(wrist);
@@ -23,6 +23,53 @@ function fixture(){
  return {root,bones,binds,positions,joints,weights,ids,mi,components,model,hand};
 }
 const profile=key=>({version:1,key,side:'R',section:[.02,.02],span:.132,back:.074,parameters:[.02,-.03,20,...Array.from({length:5},()=>[45,60,30]).flat(),-20]});
+
+test('cached admitted skin is revoked immediately when active morph changes on the same live wrist',async()=>{
+ const f=fixture(),deltas=Array(f.positions.length).fill(0);deltas[0]=.004;let weight=0;
+ f.mi.morphInstance={morph:{targets:[{morphPositions:true,deltaPositions:deltas}]},getWeight:()=>weight};
+ const key=await storageHandSourceKey(readStorageHandCalibrationSource(pc,f.model,f.hand,'R'));
+ const cache=createStorageHandCalibrationCache(pc,[profile(key)]),read=()=>cache.get(f.model,f.hand,'R');
+ const first=read();await first.completion;assert.equal(first.status,'ready');
+ weight=1;const changed=read();assert.notEqual(changed,first);assert.equal(changed.profile,null);assert.equal(changed.status,'pending');
+ await changed.completion;assert.equal(changed.status,'unsupported-source');assert.notEqual(changed.key,key);
+ weight=0;const restored=read();assert.equal(restored.profile,null);await restored.completion;assert.equal(restored.status,'ready');
+});
+
+test('scale, bind and render-buffer revision cannot retain an earlier grip; new actions reread in-place source edits',async()=>{
+ for(const change of [f=>f.root.setLocalScale(1.02,1.02,1.02),f=>{f.binds[2].data[12]+=.002;},f=>{f.mi.mesh={...f.mi.mesh};f.positions[0]+=.002;}]){
+  const f=fixture(),key=await storageHandSourceKey(readStorageHandCalibrationSource(pc,f.model,f.hand,'R'));
+  const cache=createStorageHandCalibrationCache(pc,[profile(key)]),first=cache.get(f.model,f.hand,'R');await first.completion;assert.equal(first.status,'ready');
+  change(f);const changed=cache.get(f.model,f.hand,'R');assert.notEqual(changed,first);assert.equal(changed.profile,null);await changed.completion;assert.equal(changed.status,'unsupported-source');
+ }
+ const f=fixture(),key=await storageHandSourceKey(readStorageHandCalibrationSource(pc,f.model,f.hand,'R'));
+ const cache=createStorageHandCalibrationCache(pc,[profile(key)]);await cache.get(f.model,f.hand,'R').completion;
+ f.positions[0]+=.002;
+ const nextAction=cache.get(f.model,f.hand,'R',true);assert.equal(nextAction.profile,null);await nextAction.completion;assert.equal(nextAction.status,'unsupported-source');
+ // Buffer content has no PlayCanvas revision counter: explicit invalidation
+ // is required for an in-place CPU edit within the same action.
+ f.positions[0]-=.002;cache.invalidate(f.hand.wrist);
+ const invalidated=cache.get(f.model,f.hand,'R');assert.equal(invalidated.profile,null);await invalidated.completion;assert.equal(invalidated.status,'ready');
+});
+
+test('pending digest cannot admit a replaced or changed source after asynchronous completion',async()=>{
+ const f=fixture(),key=await storageHandSourceKey(readStorageHandCalibrationSource(pc,f.model,f.hand,'R')),pending=[];
+ const cache=createStorageHandCalibrationCache(pc,[profile(key)],()=>new Promise(resolve=>pending.push(resolve)));
+ const first=cache.get(f.model,f.hand,'R');f.mi.mesh={...f.mi.mesh};
+ const second=cache.get(f.model,f.hand,'R');pending[0](key);await first.completion;assert.equal(first.profile,null);assert.equal(second.status,'pending');
+ f.root.setLocalScale(1.02,1.02,1.02);pending[1](key);await second.completion;assert.equal(second.profile,null);assert.equal(second.status,'stale-source');
+});
+
+test('stable live-pose updates reuse the cache without extracting or hashing skin every frame',async()=>{
+ const f=fixture(),key=await storageHandSourceKey(readStorageHandCalibrationSource(pc,f.model,f.hand,'R'));
+ let reads=0,hashes=0;const positions=f.mi.mesh.getPositions;f.mi.mesh.getPositions=a=>{reads++;positions(a);};
+ const cache=createStorageHandCalibrationCache(pc,[profile(key)],source=>{hashes++;return storageHandSourceKey(source);});
+ const first=cache.get(f.model,f.hand,'R');await first.completion;assert.equal(first.status,'ready');
+ for(let i=0;i<120;i++){
+  f.root.setEulerAngles(0,i,0);f.root.setPosition(i,0,-i);f.hand.digits[2][1].setLocalEulerAngles(i,0,0);
+  assert.equal(cache.get(f.model,f.hand,'R'),first);
+ }
+ assert.equal(reads,1);assert.equal(hashes,1);
+});
 
 test('hand calibration source identity follows geometry, skin and topology, independently of live pose',async()=>{
  const f=fixture(),read=()=>readStorageHandCalibrationSource(pc,f.model,f.hand,'R');

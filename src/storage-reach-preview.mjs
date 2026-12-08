@@ -6,12 +6,12 @@
  */
 import {solveStorageArm,solveStorageArmTransition,storageBodyProxyClearance,STORAGE_STANCE_CANDIDATES,storageSourceReadiness} from './storage-contact.mjs';
 import {solveTwoBoneTargets} from './interaction-anchors.js';
-import {readStorageHandCalibrationSource,storageHandSourceKey,storageHandCalibrationFits,applyStorageHandCalibration} from './storage-hand-calibration.mjs';
+import {createStorageHandCalibrationCache,storageHandCalibrationFits,applyStorageHandCalibration} from './storage-hand-calibration.mjs';
 import {STORAGE_HAND_CALIBRATIONS} from './storage-hand-calibrations.mjs';
 const qdot=(a,b)=>Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
 const xyz=v=>[v.x,v.y,v.z];
 export function createStorageReachPreview(pc){
- const owners=new Map(),rigCache=new WeakMap(),receipts=new Map(),handProfiles=new WeakMap();
+ const owners=new Map(),rigCache=new WeakMap(),receipts=new Map(),handProfiles=createStorageHandCalibrationCache(pc,STORAGE_HAND_CALIBRATIONS);
  const V=p=>new pc.Vec3(...p),targetVec=p=>new pc.Vec3(p.x,p.y,p.z);
  const visible=n=>{for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true};
  const ancestor=(node,root)=>{for(let n=node;n;n=n.parent)if(n===root)return true;return false};
@@ -75,18 +75,8 @@ export function createStorageReachPreview(pc){
  // The asset factory owns source-specific skin calibration data. The
  // interaction sees only the exact anonymous geometry key and a measured
  // handle class. Resolving a profile never writes a live actor or fixture.
- function handCalibration(bones,h,side){
-  const cached=handProfiles.get(h.wrist);if(cached&&cached.model===bones.model)return cached;
-  const state={model:bones.model,status:'pending',key:null,source:null,profile:null};handProfiles.set(h.wrist,state);
-  try{
-   state.source=readStorageHandCalibrationSource(pc,bones.model,h,side);
-   if(!state.source){state.status='invalid-source';return state;}
-   storageHandSourceKey(state.source).then(key=>{
-    state.key=key;state.profile=STORAGE_HAND_CALIBRATIONS.find(p=>p.key===key&&p.side===side)??null;
-    state.status=state.profile?'ready':'unsupported-source';
-   }).catch(error=>{state.status='invalid-source';state.error=String(error);});
-  }catch(error){state.status='invalid-source';state.error=String(error);}
-  return state;
+ function handCalibration(bones,h,side,refresh=false){
+  return handProfiles.get(bones.model,h,side,refresh);
  }
  function closeDigits(h,calibration,weight,writes){
   const lengths=h.digits.map(chain=>chain.slice(1).map((b,j)=>b.getPosition().distance(chain[j].getPosition())));
@@ -106,7 +96,7 @@ export function createStorageReachPreview(pc){
   if(!phase||phase.phase==='idle'||(phase.phase==='release'&&phase.reachWeight<=0)){clear(id);return null;}
   const bones=resolve(rig);
   if(!bones||!fixture?.parent||!visible(fixture)||!actual?.handles?.length)return fail('rig-or-parts-not-ready',{rig:!!rig,bones:!!bones,fixture:!!fixture,parts:!!actual});
-  if(!r||r.model!==bones.model||r.fixture!==fixture||r.modelId!==actual.modelId||phase.progress<r.progress){r={model:bones.model,fixture,modelId:actual.modelId,writes:null,plan:null,frames:null};owners.set(id,r);}
+  if(!r||r.model!==bones.model||r.fixture!==fixture||r.modelId!==actual.modelId||phase.progress<r.progress){r={model:bones.model,fixture,modelId:actual.modelId,writes:null,plan:null,frames:null,refreshSource:true};owners.set(id,r);}
   r.progress=phase.progress;
   const world=fixture.getWorldTransform(),inv=new pc.Mat4().copy(world).invert(),local=p=>inv.transformPoint(p);
   const facing=inv.transformVector(bones.base.getWorldTransform().transformVector(V([0,0,1]))).normalize(),base=local(bones.base.getPosition());
@@ -129,7 +119,14 @@ export function createStorageReachPreview(pc){
    if(!r.contactLocked){r.plan=null;r.planBasis=null;r.failedBasis=null;}
    return fail('source-not-settled',{sourceReadyFrames,sourceBaseError,sourceClip,facing:xyz(facing),base:xyz(base),contactLocked:!!r.contactLocked});
   }
-  const calibrations=Object.fromEntries(Object.entries(hands).map(([side,h])=>[side,handCalibration(bones,h,side)]));
+  const calibrations=Object.fromEntries(Object.entries(hands).map(([side,h])=>[side,handCalibration(bones,h,side,r.refreshSource)]));
+  r.refreshSource=false;
+  if(r.calibrations&&Object.keys(calibrations).some(side=>calibrations[side]!==r.calibrations[side])){
+   if(r.contactLocked)r.sourceChangedDuringContact=true;
+   else{r.plan=null;r.planBasis=null;r.failedBasis=null;}
+  }
+  r.calibrations=calibrations;
+  if(r.sourceChangedDuringContact)return fail('hand-source-changed-during-contact');
   const calibrationInfo=Object.fromEntries(Object.entries(calibrations).map(([side,c])=>[side,{status:c.status,key:c.key,error:c.error??null}]));
   if(Object.values(calibrations).some(c=>c.status==='pending'))return fail('hand-calibration-pending',{calibrations:calibrationInfo});
   if(!Object.values(calibrations).some(c=>c.status==='ready'))return fail('hand-calibration-unavailable',{calibrations:calibrationInfo});

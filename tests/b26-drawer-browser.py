@@ -1,5 +1,7 @@
 """B2.6 candidate only: actual native dresser interaction, named mesh transforms.
-No runtime overlays, scene transform writes or save writes after boot; use real touch.
+No runtime overlays or save writes after boot; normal journeys use real touch.
+An isolated negative source-revision probe changes only a disposable CAS model
+scale after all unchanged journeys; it cannot supply positive contact evidence.
 The furniture source is a diagnostic candidate, never merge this branch.
 """
 import asyncio, json, math, sys, time, hashlib, subprocess, runpy
@@ -352,7 +354,7 @@ async def run(*,fresh,rows,out,cases):
  helper=runpy.run_path('game/tests/prep-worktop-browser.py');focus=helper['focus_ready']
  assert len(cases)==4 and [c['yaw'] for c in cases]==[0,90,180,270] and [c['who'] for c in cases][-2:]==['alex','mira']
  folder=out/'drawer-retail';folder.mkdir(parents=True,exist_ok=True)
- reports=[]
+ reports=[];source_probe={}
  async def retail_ownership(page,case,closed):
   target=case['fixture'];who=case['who'];wallet=closed['credits'];original=closed['item'];identity=closed['model']['modelId']
   action=lambda name:page.locator('[data-parcel-action="'+name+'"]')
@@ -500,6 +502,7 @@ async def run(*,fresh,rows,out,cases):
    for p,q in zip(held['parts'],cold['parts']):assert math.dist(p['position'],q['position'])<=.00001,(p,q)
    await page.screenshot(path=str(folder/(who+'-cold.png')))
    cold_review=await front_review('cold',cold)
+   if case is cases[0]:source_probe.update(case=case,root=await page.evaluate('()=>__A5World.snapshot()'))
    tail=[];identity=cold['model']['modelId'];complete=case['yaw'] in (90,180)
    assert await page.evaluate('(a)=>__LifeSimFocusObjectQA(a.id,a.yaw)',{'id':target,'yaw':125-case['yaw']})
    await page.evaluate('()=>new Promise(requestAnimationFrame)')
@@ -597,6 +600,45 @@ async def run(*,fresh,rows,out,cases):
    if page.video:
     video=P(await page.video.path());video.replace(folder/(who+'-native-lifecycle.webm'))
  for case in cases:reports.append(await one(case))
+ # Separate negative test: production sources and the four positive journeys
+ # above remain unchanged. Reload a real paused held action in a new context.
+ async def source_revision_probe():
+  case=source_probe['case'];who=case['who'];target=case['fixture']
+  ctx,page=await fresh(source_probe['root'],small=True)
+  read=lambda:page.evaluate(PROBE,{'who':who,'fixture':target})
+  try:
+   await rows(page,2)
+   await page.wait_for_function("id=>__LifeSimStorageReachQA?.(id)?.status==='palm-contact-preview'",arg=who,timeout=30000)
+   before=await read();qualify(before);canonical=await page.evaluate('()=>__A5World.snapshot()')
+   assert before['paused'] and before['weight']>=.99 and before['reach']['status']=='palm-contact-preview',before
+   changed=await page.evaluate("""async who=>{
+    const pc=await import('playcanvas'),app=pc.Application.getApplication(),observed=__LifeSimStorageBonesQA(who),reach=__LifeSimStorageReachQA(who);
+    const expected=new pc.Vec3(...observed.hands[reach.side].wrist),found=new Set();
+    for(const render of app.root.findComponents('render'))for(const mi of render.meshInstances||[])
+     for(const bone of mi.skinInstance?.bones||[])if(bone.name==='wrist.'+reach.side&&bone.getPosition().distance(expected)<1e-5)found.add(bone);
+    if(found.size!==1)throw Error('Ambiguous actual source wrist '+found.size);
+    let model=[...found][0];while(model&&!model.anim)model=model.parent;
+    if(!model||!model.findByName('wrist.R')||!model.findByName('wrist.L'))throw Error('Actual CAS animated source unavailable');
+    const original=model.getLocalScale().clone();window.__B26RestoreSource=()=>model.setLocalScale(original);
+    model.setLocalScale(original.clone().mulScalar(1.01));
+    return {model:model.name,scaleBefore:original.toArray(),scaleAfter:model.getLocalScale().toArray(),side:reach.side};
+   }""",who)
+   await page.wait_for_function("id=>__LifeSimStorageReachQA?.(id)?.reason==='hand-source-changed-during-contact'",arg=who,timeout=10000)
+   rejected=await read();qualify(rejected,before['model']['modelId'])
+   assert rejected['parts']==before['parts'] and await page.evaluate('()=>__A5World.snapshot()')==canonical,rejected
+   await page.evaluate('()=>__B26RestoreSource()');await page.wait_for_timeout(300)
+   retained=await read();assert retained['reach']['reason']=='hand-source-changed-during-contact',retained
+   # A fresh source admission may resume the same durable held action after
+   # a cold load. Never silently change profiles in an existing grasp.
+   await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await rows(page,2)
+   await page.wait_for_function("id=>__LifeSimStorageReachQA?.(id)?.status==='palm-contact-preview'",arg=who,timeout=30000)
+   recovered=await read();qualify(recovered)
+   assert recovered['skinCheck']['ready'] and await page.evaluate('()=>__A5World.snapshot()')==canonical,recovered
+   receipt={'status':'SOURCE_REVISION_PASS','viewport':[320,568],'change':changed,'before':before,'rejected':rejected,'retained':retained,'recovered':recovered,'canonicalUnchanged':True}
+   (folder/'source-revision.json').write_text(json.dumps(receipt,indent=2))
+   print('B26_SOURCE_REVISION_PASS',who,flush=True)
+  finally:await ctx.close()
+ await asyncio.wait_for(source_revision_probe(),timeout=65)
  palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
  finger_pass=all(r['fingerFailures']==0 for r in reports)
  skin_pass=all(r['skinFailures']==0 and r['transitionFailures']==0 for r in reports)
