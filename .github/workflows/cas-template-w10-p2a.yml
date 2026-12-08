@@ -1,0 +1,94 @@
+name: CAS template W10 P2a — skin coverage and matched motion
+on:
+  push:
+    branches: [diagnostic/cas-template-w10-p2a]
+    paths:
+      - 'experiments/cas-template-w10-p2a/**'
+      - '.github/workflows/cas-template-w10-p2a.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  matched-render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse all diagnostic source and restore frozen P1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for f in experiments/cas-template-w10-p2a/*.mjs; do node --check "$f"; done
+          python3 -m py_compile experiments/cas-template-w10-p2a/extract.py
+          mkdir -p "$RUNNER_TEMP/w10"
+          curl --fail --location --silent --show-error --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/16142593477/zip" \
+            -o "$RUNNER_TEMP/w10/p1.zip"
+          python3 experiments/cas-template-w10-p2a/extract.py "$RUNNER_TEMP/w10/p1.zip" "$RUNNER_TEMP/w10/p1"
+      - name: Restore exact released W09 runtime
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor w10-evidence
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+      - name: Compact frozen topology, restore skin and configure actual bodies
+        run: |
+          set -euo pipefail
+          node experiments/cas-template-w10-p2a/derive.mjs a5-preview w10-evidence "$RUNNER_TEMP/w10/p1"
+      - name: Matched long short and mid-sleeve native clip views in WebKit
+        run: |
+          set -euo pipefail
+          cp experiments/cas-template-w10-p2a/lab.html a5-preview/w10.html
+          cp experiments/cas-template-w10-p2a/lab.mjs a5-preview/w10-lab.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/w10-http.log 2>&1 &
+          sleep 2
+          node experiments/cas-template-w10-p2a/capture.mjs a5-preview w10-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w10-p2a-models
+          path: |
+            w10-evidence/*.glb
+            w10-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w10-p2a-legacy
+          path: w10-evidence/legacy/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-template-w10-p2a-derived
+          path: w10-evidence/derived/
+          if-no-files-found: warn
+          retention-days: 7
