@@ -9,6 +9,66 @@ concurrency:
   group: targeted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  b28-arch-native:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b28-gothic-arch-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { actor: resident_3, mode: cost }
+          - { actor: resident_4, mode: cost }
+          - { actor: alex, mode: cost }
+          - { actor: mira, mode: cost }
+          - { actor: resident_3, mode: source-only }
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pinned WebKit and exact runtime
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          python -m pip install Pillow==11.3.0 playwright==1.57.0
+          python -u game/scripts/stage-cas-runtime.py game/a5-preview
+          (cd game && npm ci && mkdir -p vendor && cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs && cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt vendor/PlayCanvas-LICENSE.txt && python -u scripts/stage-furniture-a2.py)
+      - name: Exact commode asset and shared contact contracts
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          (cd game && node --test tests/b28-arch-asset.test.js tests/fixture-motion.test.js tests/storage-contact.test.js tests/storage-hand-calibration.test.js tests/storage-triangle-surface.test.js tests/storage-hand-release.test.js tests/storage-cancellation.test.js)
+      - name: Real native commode journey
+        env:
+          B26_R15: ${{ matrix.mode }}
+          B28_CASE_ONLY: ${{ matrix.actor }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          python -m py_compile game/tests/b28-arch-active.py
+          python -u game/tests/b28-arch-active.py --prepare
+          (cd game && python -u scripts/cas-pages-layout.py --qa site)
+          timeout --kill-after=15s 280s python -u game/tests/a5-world-browser.py webkit kitchen
+          python -u game/tests/b28-shard-receipt.py "${B28_CASE_ONLY}" "${B26_R15}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b28-arch-${{ matrix.actor }}-${{ matrix.mode }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
   b27-wardrobe-native:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'integrate/b27-grab3d-wardrobe-r1' && github.base_ref == 'fix/furniture-visual-ownership-b0' && github.event.pull_request.head.repo.full_name == github.repository }}
