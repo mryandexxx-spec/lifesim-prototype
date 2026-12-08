@@ -4,7 +4,7 @@ actual hinged geometry, count and local hardware frames, never to actor IDs.
 """
 import hashlib,json,pathlib,shutil,subprocess,sys
 P=pathlib.Path;game=P('game');blob=lambda b:hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
-source=game/'tests/b26-drawer-browser.py';original=source.read_text();assert blob(source.read_bytes())=='82297486ada392ee226bb0125dbf0f3f929988f0'
+source=game/'tests/b26-drawer-browser.py';original=source.read_text();assert blob(source.read_bytes())=='3920131f924033cf0c4e57bb92b113f02cdcc9bd'
 assert blob((game/'tests/b26-body-surface-block.js').read_bytes())=='3fbd88ea383fa3f274581144cdae18ea035e1681'
 frozen={str(p.relative_to(game)):blob(p.read_bytes()) for p in (game/'src').rglob('*') if p.suffix in ('.js','.mjs')}
 profile=json.loads((game/'tests/b26-wardrobe-control-profile.json').read_text());sku=profile['sku'];assert sku=='wardrobe.qa.control' and profile['sha256']=='06500d1e582b3d6221b3db1a8e6bc2f31b2eed3f34ed8f91b4ce317e47d24d0b'

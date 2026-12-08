@@ -4,7 +4,7 @@ An isolated negative source-revision probe changes only a disposable CAS model
 scale after all unchanged journeys; it cannot supply positive contact evidence.
 The furniture source is a diagnostic candidate, never merge this branch.
 """
-import asyncio, json, math, sys, time, hashlib, subprocess, runpy
+import asyncio, json, math, sys, time, hashlib, subprocess, runpy, os
 from pathlib import Path as P
 
 def blob(data):return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
@@ -494,6 +494,7 @@ async def run(*,fresh,rows,out,cases):
    assert held['paused'] and held['weight']>=.99 and held['action']==still['action'] and held['minutes']==still['minutes'] and held['parts']==still['parts'],(held,still)
    await page.screenshot(path=str(folder/(who+'-held.png')))
    held_review=await front_review('held',held)
+   if os.environ.get('B26_R15')=='1':await runpy.run_path('game/tests/b26-bounded-probes.py')['performance_probe'](page,who,folder)
    await page.reload(wait_until='domcontentloaded');await page.locator('#loading').wait_for(state='hidden',timeout=90000);await ready()
    camera=await focus(page,target,35-case['yaw']);assert camera['ok'],camera
    cold=await read();qualify(cold);await body_read('cold-open',cold['model']['modelId']);await page.wait_for_timeout(250);cold_still=await read();qualify(cold_still)
@@ -641,6 +642,7 @@ async def run(*,fresh,rows,out,cases):
    print('B26_SOURCE_REVISION_PASS',who,flush=True)
   finally:await ctx.close()
  await asyncio.wait_for(source_revision_probe(),timeout=65)
+ if os.environ.get('B26_R15')=='1':await asyncio.wait_for(runpy.run_path('game/tests/b26-bounded-probes.py')['unsupported_probe'](fresh=fresh,rows=rows,case=cases[0],focus=focus,probe=PROBE,qualify=qualify,folder=folder),timeout=100)
  palm_pass=all(r['reachFailures']==0 and r['reachSamples']>=5 for r in reports)
  finger_pass=all(r['fingerFailures']==0 for r in reports)
  skin_pass=all(r['skinFailures']==0 and r['transitionFailures']==0 for r in reports)

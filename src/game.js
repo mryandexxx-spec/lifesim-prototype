@@ -3691,7 +3691,7 @@ function boot() {
       poolSize:dirtyDishNodes.length
     });
   const decorNodes=new Map();
-  const storageReachPreview=createStorageReachPreview(pc);
+  const storageReachPreview=createStorageReachPreview(pc,{measure:furnitureVisualMode==='qa'});
   const storageRigFor=id=>id==='alex'?meshyAlex.storageRig:id==='mira'?meshyMira.storageRig:a5World?.storageRig?.(id);
   const storageGraspProfile=action=>{
     if(action?.phase!=='using'||!['dresser','wardrobe'].includes(action.id))return null;
@@ -3702,6 +3702,7 @@ function boot() {
   if(furnitureVisualMode==='qa'){
     window.__LifeSimStorageContactQA=id=>meshyFurniture.fixtureContactFrame(decorNodes.get(id));
     window.__LifeSimStorageReachQA=id=>storageReachPreview.receipt(id);
+    window.__LifeSimStorageTimingsQA=reset=>storageReachPreview.timings(reset);
     window.__LifeSimStorageBonesQA=id=>storageReachPreview.observe(storageRigFor(id));
   }
   if(furnitureVisualMode==='qa')window.__LifeSimFurnitureVisualQA=()=>Object.fromEntries(

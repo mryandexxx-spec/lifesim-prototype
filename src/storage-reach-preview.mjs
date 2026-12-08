@@ -10,7 +10,8 @@ import {createStorageHandCalibrationCache,storageHandCalibrationFits,applyStorag
 import {STORAGE_HAND_CALIBRATIONS} from './storage-hand-calibrations.mjs';
 const qdot=(a,b)=>Math.abs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);
 const xyz=v=>[v.x,v.y,v.z];
-export function createStorageReachPreview(pc){
+export function createStorageReachPreview(pc,{measure=false}={}){
+ const timings=measure?[]:null;
  const owners=new Map(),rigCache=new WeakMap(),receipts=new Map(),handProfiles=createStorageHandCalibrationCache(pc,STORAGE_HAND_CALIBRATIONS);
  const V=p=>new pc.Vec3(...p),targetVec=p=>new pc.Vec3(p.x,p.y,p.z);
  const visible=n=>{for(let p=n;p;p=p.parent)if(!p.enabled)return false;return true};
@@ -268,5 +269,6 @@ export function createStorageReachPreview(pc){
   const point=n=>xyz(n.getPosition());
   return {head:point(b.head),spine:point(b.spine),pelvis:point(b.pelvis),base:point(b.base),clip:b.model.anim?.baseLayer?.activeState??null,animationTime:b.model.anim?.baseLayer?.activeStateCurrentTime??null,hands:Object.fromEntries(Object.entries(b.hands).map(([side,h])=>[side,{shoulder:point(h.upper),elbow:point(h.fore),wrist:point(h.wrist),thigh:point(h.thigh),shin:point(h.shin),foot:point(h.foot),knuckles:h.knuckles.map(point),digits:h.digits.map(chain=>chain.map(point))}]))};
  }
- return {apply,clear,observe,prepare(rig){const b=resolve(rig);if(b)for(const [side,h] of Object.entries(b.hands))handCalibration(b,h,side);},beginFrame(){for(const r of owners.values())release(r);},receipt:id=>receipts.get(id)??null,retain(ids){for(const id of owners.keys())if(!ids.has(id))clear(id);for(const id of receipts.keys())if(!ids.has(id))receipts.delete(id);}};
+ const measuredApply=(...args)=>{const start=performance.now();try{return apply(...args);}finally{if(timings.length===512)timings.shift();timings.push({id:args[0],ms:performance.now()-start,status:receipts.get(args[0])?.status??null});}};
+ return {apply:measure?measuredApply:apply,timings(reset=false){if(!timings)return null;const result=timings.map(v=>({...v}));if(reset)timings.length=0;return result;},clear,observe,prepare(rig){const b=resolve(rig);if(b)for(const [side,h] of Object.entries(b.hands))handCalibration(b,h,side);},beginFrame(){for(const r of owners.values())release(r);},receipt:id=>receipts.get(id)??null,retain(ids){for(const id of owners.keys())if(!ids.has(id))clear(id);for(const id of receipts.keys())if(!ids.has(id))receipts.delete(id);}};
 }
