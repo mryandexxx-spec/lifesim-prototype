@@ -1,6 +1,7 @@
 """Bounded real TV/FIFO/power/screen/save qualification; no production writes."""
 import asyncio,base64,functools,hashlib,http.server,json,math,os,pathlib,threading
 from playwright.async_api import async_playwright
+from PIL import Image,ImageStat
 P=pathlib.Path;game=P('game/site').resolve();out=P('evidence');out.mkdir(exist_ok=True)
 seed=json.loads(P('tv-seed.json').read_text());actor=os.environ['TV_ACTOR']
 fixtures=[f for f in seed['fixtures'] if f['id']==actor];assert len(fixtures)==2
@@ -62,8 +63,13 @@ async def main():
     if f['seated']:
      # The same gameplay Camera, framed on the occupied sofa, shows the real
      # viewer and television together; the preceding TV close view proves image.
-     assert await page.evaluate('f=>__LifeSimFocusObjectQA(f.seatId,270-f.yaw)',f)
-     await page.wait_for_timeout(300);await page.screenshot(path=str(out/(f['key']+'-viewing.png')))
+     # The north-edge 90-degree fixture needs an interior side view;
+     # its frontal sofa camera sits outside the house behind an opaque wall.
+     view_yaw=270 if f['yaw']==90 else 270-f['yaw']
+     assert await page.evaluate('x=>__LifeSimFocusObjectQA(x.id,x.yaw)',{'id':f['seatId'],'yaw':view_yaw})
+     await page.wait_for_timeout(300);view_path=out/(f['key']+'-viewing.png');await page.screenshot(path=str(view_path))
+     im=Image.open(view_path).convert('RGB');patch=im.crop((int(f['width']*.15),int(f['height']*.35),int(f['width']*.70),int(f['height']*.75)))
+     assert sum(ImageStat.Stat(patch).var)>150,'viewer view is occluded or blank'
      await page.wait_for_timeout(700)
      assert await page.evaluate('f=>__LifeSimFocusObjectQA(f.tvId,270-f.yaw)',f)
      await page.wait_for_timeout(200)
