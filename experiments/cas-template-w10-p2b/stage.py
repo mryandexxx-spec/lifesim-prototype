@@ -8,6 +8,7 @@ ID='w10_mid_sleeve_r2'
 def need(ok,msg):
     if not ok: raise ValueError('W10 P2b '+msg)
 def sha(b): return hashlib.sha256(b).hexdigest()
+def git_blob(b): return hashlib.sha1(('blob '+str(len(b))+'\0').encode()+b).hexdigest()
 def rec(b): return {'bytes':len(b),'sha256':sha(b)}
 def enc(j): return json.dumps(j,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()
 def checked(b,size,digest,label):
@@ -47,7 +48,7 @@ for name,source in [('i2/'+ID+'-garment.glb','mid-sleeve.glb'),('i2/'+ID+'-cover
 gp='i2/'+ID+'-garment.glb';cp='i2/'+ID+'-coverage.json'
 entry={'sex':'male','bodyFamily':parent['bodyFamily'],'interface':parent['interface'],'partition':{'kind':'whole-slot-v1','slot':'upper'},'coveragePolicy':'template-inherited-upper-v1','templateSource':'male_sweater01','garment':{'path':gp,**files[gp]},'coverage':{'path':cp,**files[cp]},'parts':{'upper':{'label':'Рукав три четверти','triangles':1944}}}
 catalog=ROOT/'src/cas-wardrobe-catalog.mjs'
-need(sha(catalog.read_bytes())=='93041b20d44f76807e3c0b3b05484be6f55ac3c5','exact stock catalog')
+need(git_blob(catalog.read_bytes())=='93041b20d44f76807e3c0b3b05484be6f55ac3c5','exact stock catalog')
 patch(catalog,'\n },\n holds:',',\n  '+ID+':'+enc(entry).decode()+'\n },\n holds:')
 spec=importlib.util.spec_from_file_location('w10_items',ROOT/'scripts/cas-wardrobe-items.py')
 items=importlib.util.module_from_spec(spec);spec.loader.exec_module(items)
@@ -80,7 +81,7 @@ casepath.write_text("import {SOURCE_GOLDEN as oldSources,SUPPORTED_PAIR_GOLDEN,F
 "export const WARDROBE_CASES=Object.freeze("+enc(cases).decode()+");\n"+
 "export function wardrobeCase(id){const c=WARDROBE_CASES.find(x=>x.id===id);if(!c)throw Error('unknown W10 case '+id);return c;}\n")
 test=ROOT/'tests/cas-studio-production-browser.mjs'
-need(sha(test.read_bytes())=='b96b96fa7faeca0fe8e29e44065847823c538b69','exact ordinary CAS test')
+need(git_blob(test.read_bytes())=='b96b96fa7faeca0fe8e29e44065847823c538b69','exact ordinary CAS test')
 patch(test,"from './cas-studio-wardrobe-cases.mjs'","from '../experiments/cas-template-w10-p2b/cases.generated.mjs'",ROOT/'tests/cas-w10-native.generated.mjs')
 (out/'w10-overlay.json').write_bytes(enc({'schema':1,'scope':'diagnostic only','source':entry,'baseDescriptor':rec(old_raw),'candidateDescriptor':rec(mp.read_bytes()),'oldSourcesUnchanged':True,'holdsUnchanged':True,'geometryChanged':False,'restored':212,'addedHidden':0,'cases':cases}))
 print('W10_P2B_OVERLAY_PASS',json.dumps({'sources':len(new['sources']),'cases':len(cases),'newItem':ID,'triangles':1944,'restored':212,'addedHidden':0,'descriptor':rec(mp.read_bytes())},separators=(',',':')),flush=True)
