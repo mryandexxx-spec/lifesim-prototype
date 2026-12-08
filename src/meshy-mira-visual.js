@@ -288,6 +288,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       controllerReady:Boolean(state.kissRuntime?.ready),
       ...(state.kissRuntime?.status?.()||{})};},
     get moodHead(){return state.visible?state.model?.findByName('mixamorig:Head')??null:null;},
+    get storageRig(){return state.ready&&state.visible&&state.model?{model:state.model,base:rig.avatar,native:true}:null;},
     get ready(){return state.ready;},
     get status(){return state.status;},
     get error(){return state.error;},
@@ -297,7 +298,7 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
       showerBusy=false,showerFrame=null,
       toiletBusy=false,toiletFrame=null,
       fridgeBusy=false,fridgeFrame=null,readingElapsed=null,
-      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null}={}){
+      readingStage=null,readingStepElapsed=0,outdoorFrame=null,musicFrame=null,diningFrame=null,paintingFrame=null,kitchenFrame=null,storageContact=false}={}){
       const show=canShowMiraMeshy({
         preferred:preferred&&(!hugFrame?.active||Boolean(state.hugRuntime?.ready))&&
           (!kissFrame?.active||Boolean(state.kissRuntime?.ready)),ready:state.ready,actionId,
@@ -507,6 +508,17 @@ export function createMiraMeshyVisual({pc,app,rig,fridgeLayout=null,partnerAvata
          anim.speed=1;anim.playing=!paused;
          return true;
        }
+      if(storageContact&&!walking&&['dresser','wardrobe'].includes(actionId)){
+        // Same deterministic authored idle source on live and cold entry.
+        // The shared storage solver runs after both body and furniture.
+        const clip='Idle_7',layer=anim.baseLayer;
+        if(state.clip!==clip||layer.activeState!==clip||layer.transitioning||layer.activeStateCurrentTime!==0)
+          playLegacyClipImmediately(layer,clip);
+        state.clip=clip;state.sofaRelease=null;
+        state.model.setLocalPosition(state.base.x,state.base.y,state.base.z);
+        anim.speed=0;anim.playing=true;layer.activeStateCurrentTime=0;
+        return true;
+      }
       if(fixedKitchenBase){
         // One already established stable source-pose lifecycle for admitted
         // contact actions. A looping gesture must not move the shoulder

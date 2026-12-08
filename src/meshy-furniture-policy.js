@@ -96,8 +96,30 @@ const SINK_FARM_Q_A1=Object.freeze({...MESHY_ROOM_V2_SPECS['sink.farm'],
   rotationY:0,authoredSpace:'instance-local',boundsSpace:'scene',
   bounds:Object.freeze({min:Object.freeze([-.5799999833106995,0,-.41999998688697815]),max:Object.freeze([.5799999833106995,1.2992682456970215,.41999998688697815])}),
   sha256:'72ded944669c15f70a64624b0820805766f4a0e83f08fe03e9660d426478aae8',bytes:35132});
+// Native authored V1 geometry. Only catalog data identifies this asset;
+// the motion consumer is shared with other compatible cabinet assets.
+const AUTHORED_V1_SPECS=Object.freeze({
+  'dresser.reed':Object.freeze({...MESHY_FURNITURE_SPECS['dresser.reed'],
+    assetFile:'dresser.reed.q-d2-5f6d0817.glb',thumbnailFile:'dresser.reed.q-d2-5f6d0817.png',
+    sha256:'5f6d08177ed9fb5ffc824806a9bdd65692389c77334fafcf89a859d2d4be2cd3',bytes:47412,
+    height:1.190000057220459,rotationY:0,authoredSpace:'instance-local',boundsSpace:'scene',
+    bounds:Object.freeze({min:Object.freeze([-.8999999761581421,0,-.42899999022483826]),max:Object.freeze([.8999999761581421,1.190000057220459,.3799999952316284])}),
+    articulation:Object.freeze({version:1,capability:'storage.inspect',contactCycle:'storage.contact.v1',
+      // Conservative fixture-local occupied envelopes, checked against
+      // exact closed vertices and the selected drawer's entire translation.
+      bodyClearance:Object.freeze([
+        Object.freeze({min:Object.freeze([-.900001,0,-.429001]),max:Object.freeze([.900001,1.190001,.380001])}),
+        Object.freeze({min:Object.freeze([-.775001,.809999,-.739001]),max:Object.freeze([.775001,1.050002,.290001])})
+      ]),parts:Object.freeze([0,1,2].map(i=>Object.freeze({name:'drawer-'+i,stationary:i!==2,translation:Object.freeze([0,0,i===2?-.31:0]),rotation:Object.freeze([0,0,0]),handles:Object.freeze(i===2?[
+      Object.freeze({id:'pull-left',point:Object.freeze([-0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'R',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074}),
+      Object.freeze({id:'pull-right',point:Object.freeze([0.3925634649935935,0.9383613146836111,-.419]),axis:Object.freeze([1,0,0]),outward:Object.freeze([0,0,-1]),status:'grasp-preview',side:'L',section:Object.freeze([.020,.020]),clearSpan:.132,backClearance:.074})
+    ]:[])})))})
+  })
+});
+
 export function meshyFurnitureSpec(sku){
   if(typeof sku!=='string')return null;
+  if(Object.hasOwn(AUTHORED_V1_SPECS,sku))return AUTHORED_V1_SPECS[sku];
   if(sku==='stove.modern')return STOVE_MODERN_B2;
   if(sku==='sink.farm')return SINK_FARM_Q_A1;
   if(sku==='prep.oak')return PREP_OAK_B1;
@@ -118,7 +140,7 @@ export function meshyFurnitureUrl(sku){
     return './assets/furniture/meshy-room-v3/'+(MESHY_ROOM_V3_SPECS[sku].assetFile??sku+'.glb');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
     ?'./assets/furniture/meshy-room-v2/'+MESHY_ROOM_V2_SPECS[sku].slug+'.glb'
-    :MESHY_FURNITURE_DIR+sku+'.glb';
+    :MESHY_FURNITURE_DIR+(meshyFurnitureSpec(sku).assetFile??sku+'.glb');
 }
 /** Store thumbnails always use the same actual mesh as 3D placement. */
 export function meshyFurnitureThumbnailUrl(sku){
@@ -129,7 +151,7 @@ export function meshyFurnitureThumbnailUrl(sku){
     return './assets/furniture/meshy-room-v3/thumbnails/'+(spec.thumbnailFile??sku+'.png');
   return Object.hasOwn(MESHY_ROOM_V2_SPECS,sku)
     ?'./assets/furniture/meshy-room-v2/thumbnails/'+(spec.thumbnailFile??spec.slug+'.png')
-    :'./assets/furniture/meshy-room-v1/thumbnails/'+sku+'.png';
+    :'./assets/furniture/meshy-room-v1/thumbnails/'+(spec.thumbnailFile??sku+'.png');
 }
 
 /**

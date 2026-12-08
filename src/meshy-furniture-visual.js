@@ -8,6 +8,7 @@
  */
 import {meshyFurnitureFit,meshyFurnitureUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
 import {BED_BEDDING_PROVENANCE,fitBedBeddingMesh} from './bed-bedding-fit.mjs';
+import {validStorageHandle,storageHandleFrame,STORAGE_CONTACT_CYCLE} from './storage-contact.mjs';
 
 // Explicit roles inherited by children and copied with PlayCanvas templates.
 // Do not infer roles from display names, enabled flags or current action.
@@ -129,6 +130,69 @@ export function casQuiltGeometry(slot,unfold,points,holdMargin=0){
     inside++;minClearance=Math.min(minClearance,top-p.y-p.r);
   }
   return {positions,indices,inside,points:points.length,minClearance:inside?minClearance:null,maxHeight};
+}
+
+// Data-defined native parts in authored instance metres. No SKU or actor
+// selection, no secondary render representation, no per-frame tree walk.
+// Bind atomically before hiding fallback; malformed data or a missing,
+// duplicated, nested, non-rendering or transformed joint cannot be admitted.
+export function bindNativeFurnitureParts(root,spec,fit){
+  const profile=spec?.articulation;
+  if(!profile)return null;
+  const capability={dresser:'storage.inspect',wardrobe:'clothing.organize'}[spec.prefabId];
+  const triple=a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite);
+  const xyz=v=>[v.x,v.y,v.z];
+  const near=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<1e-5);
+  const identityBasis=n=>near(xyz(n.getLocalScale()),[1,1,1])&&near(xyz(n.getLocalEulerAngles()),[0,0,0]);
+  if(!capability||profile.version!==1||profile.capability!==capability||
+    spec.authoredSpace!=='instance-local'||spec.boundsSpace!=='scene'||
+    spec.orientation!=='upright'||spec.mount!=='floor'||spec.rotationY!==0||
+    !/^[a-f0-9]{64}$/.test(spec.sha256||'')||!Number.isSafeInteger(spec.bytes)||spec.bytes<=0||
+    typeof spec.assetFile!=='string'||!spec.assetFile.endsWith('.glb')||
+    !fit||fit.rotationX!==0||fit.rotationY!==0||!near(xyz(fit.scale),[1,1,1])||!near(xyz(fit.offset),[0,0,0])||
+    !Array.isArray(profile.parts)||!profile.parts.length||profile.parts.length>12)
+    throw Error('Invalid native furniture articulation profile');
+  const names=new Set(),handleIds=new Set(),nodes=[];
+  if(profile.contactCycle!==undefined&&profile.contactCycle!==STORAGE_CONTACT_CYCLE)throw Error('Unknown storage contact cycle');
+  function walk(n){nodes.push(n);for(const child of n.children||[])walk(child);}
+  walk(root);
+  const bound=[];
+  for(const desc of profile.parts){
+    if(!desc||typeof desc.name!=='string'||! /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(desc.name)||names.has(desc.name)||
+      !triple(desc.translation)||!triple(desc.rotation)||Math.hypot(...desc.translation)>.8||
+      desc.rotation.some(v=>Math.abs(v)>110)||desc.rotation.filter(v=>v!==0).length>1||
+      (desc.stationary!==undefined&&typeof desc.stationary!=='boolean')||
+      (desc.stationary===true?(Math.hypot(...desc.translation)>0||Math.hypot(...desc.rotation)>0):!(Math.hypot(...desc.translation)>0||Math.hypot(...desc.rotation)>0)))
+      throw Error('Invalid native furniture part descriptor');
+    const handles=desc.handles??[];
+    if(!Array.isArray(handles)||handles.length>4||(desc.stationary&&handles.length)||
+      handles.some(h=>!validStorageHandle(h)||handleIds.has(h.id)||(handleIds.add(h.id),false)))
+      throw Error('Invalid storage handle declaration '+desc.name);
+    names.add(desc.name);
+    const matches=nodes.filter(n=>n.name===desc.name);
+    if(matches.length!==1||matches[0]===root)throw Error('Missing or duplicate native furniture part '+desc.name);
+    const part=matches[0],rest=xyz(part.getLocalPosition());
+    if(!rest.every(Number.isFinite)||!part.findComponents('render').some(c=>c.meshInstances?.length))
+      throw Error('Empty native furniture part '+desc.name);
+    for(let n=part;n;n=n.parent){
+      if(!identityBasis(n))throw Error('Unexpected native furniture part basis '+desc.name);
+      if(n===root)break;
+    }
+    bound.push({part,rest,stationary:desc.stationary===true,translation:[...desc.translation],rotation:[...desc.rotation],handles:handles.map(h=>({...h,point:[...h.point],axis:[...h.axis],outward:[...h.outward]}))});
+  }
+  for(const b of bound)for(let n=b.part.parent;n&&n!==root;n=n.parent)
+    if(bound.some(p=>p.part===n))throw Error('Nested native furniture motion parts');
+  if(!bound.some(b=>!b.stationary))throw Error('No moving native furniture part');
+  if(profile.contactCycle===STORAGE_CONTACT_CYCLE&&!bound.some(b=>b.handles.length))throw Error('Missing storage contact surface');
+  return bound;
+}
+export function applyNativeFurnitureParts(bound,amount){
+  if(!Array.isArray(bound)||!Number.isFinite(amount)||amount<0||amount>1)throw Error('Invalid native furniture motion amount');
+  for(const b of bound){
+    if(b.stationary)continue;
+    b.part.setLocalPosition(b.rest[0]+b.translation[0]*amount,b.rest[1]+b.translation[1]*amount,b.rest[2]+b.translation[2]*amount);
+    if(b.rotation.some(v=>v!==0))b.part.setLocalEulerAngles(b.rotation[0]*amount,b.rotation[1]*amount,b.rotation[2]*amount);
+  }
 }
 
 export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{},enabled=true}){
@@ -275,6 +339,7 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
         if(meshyFurnitureSpec(sku)?.boundsSpace!=='scene')
           renderEntity.setLocalScale(fit.scale.x,fit.scale.y,fit.scale.z);
         pivot.addChild(renderEntity);
+        record.nativeParts=bindNativeFurnitureParts(renderEntity,meshyFurnitureSpec(sku),fit);
         // Existing native fixture articulation, independent of body selection.
         const partName={'fixture.fridge':'upper-door','fixture.shower':'sliding-panel',
           'fixture.toilet':'flush-lever'}[sku];
@@ -340,11 +405,38 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
   }
   function applyFixtureMotion(r){
     const amount=r.requestedAmount;
-    if(!r.part||r.amount===amount)return;
+    if(r.amount===amount)return;
+    if(r.nativeParts){applyNativeFurnitureParts(r.nativeParts,amount);r.amount=amount;return;}
+    if(!r.part)return;
     r.amount=amount;
     if(r.sku==='fixture.fridge')r.part.setLocalEulerAngles(0,68*amount,0);
     if(r.sku==='fixture.shower')r.part.setLocalPosition(-r.travel*amount,0,0);
     if(r.sku==='fixture.toilet')r.part.setLocalPosition(0,-.024*amount,0);
+  }
+  function fixtureContactFrame(node,predictedAmount=null){
+    const r=instances.get(node);
+    if(!r||r.phase!=='ready'||!r.visual?.enabled||!r.nativeParts||!effectiveVisible(node))return null;
+    if(predictedAmount!==null&&(!Number.isFinite(predictedAmount)||predictedAmount<0||predictedAmount>1))return null;
+    const handles=[];
+    for(const b of r.nativeParts){
+      if(!b.handles.length)continue;
+      if(!b.part.parent||!effectiveVisible(b.part))return null;
+      const xyz=p=>[p.x,p.y,p.z];
+      let world=b.part.getWorldTransform();
+      // Predict from the same declared part motion, without changing the scene.
+      if(predictedAmount!==null){
+        const position=new pc.Vec3(...b.rest.map((v,i)=>v+b.translation[i]*predictedAmount));
+        const rotation=new pc.Quat().setFromEulerAngles(...b.rotation.map(v=>v*predictedAmount));
+        const local=new pc.Mat4().setTRS(position,rotation,new pc.Vec3(1,1,1));
+        world=new pc.Mat4().mul2(b.part.parent.getWorldTransform(),local);
+      }
+      for(const h of b.handles){
+        const f=storageHandleFrame(h,p=>xyz(world.transformPoint(new pc.Vec3(...p))),p=>xyz(world.transformVector(new pc.Vec3(...p))));
+        if(!f)return null;
+        handles.push({...f,part:b.part.name});
+      }
+    }
+    return handles.length?{sku:r.sku,modelId:r.modelId,amount:predictedAmount??r.amount,handles}:null;
   }
   // Read-only QA receipt, computed on demand from actual render components.
   function presentationStatus(node){
@@ -355,12 +447,13 @@ export function createMeshyFurnitureVisual({pc,app,onError=()=>{},onReady=()=>{}
       modelMeshes:visibleMeshes(model),fallbackMeshes:visibleMeshes(r.fallback),
       fallbackEnabled:r.fallback.filter(c=>c.enabled).length,
       missingParts:[...r.missingParts],
+      nativeParts:(r.nativeParts||[]).map(b=>{const p=b.part.getLocalPosition(),q=b.part.getLocalEulerAngles();return {name:b.part.name,position:[p.x,p.y,p.z],rotation:[q.x,q.y,q.z]};}),
       assetHold:FURNITURE_ASSET_HOLDS[r.sku]??null,
       overlays:r.overlays.map(o=>({name:o.name,visible:visibleMeshes(o.findComponents('render'))>0,
         role:SURFACE_ROLES.find(role=>o.tags.has(OVERLAY_TAG+':'+role))||'effect'}))};
   }
   return Object.freeze({
-    attach,setBedCover,setCasBedCover,casBedCoverStatus,presentationStatus,
+    attach,setBedCover,setCasBedCover,casBedCoverStatus,presentationStatus,fixtureContactFrame,
     bedBeddingFitStatus(node){const r=node&&instances.get(node);return r?.bedding?{...r.bedding,visible:!!r.visual?.enabled}:null;},
     setFixtureMotion(node,amount){
       const r=instances.get(node);
