@@ -51,7 +51,7 @@ qualify='''def qualify(s,identity=None):
 '''
 t=t[:start]+qualify+t[end:]
 
-# Test camera correction through the ordinary wheel input, preserving the
+# Test camera correction through the ordinary wheel handler, preserving the
 # original 41-degree lens. The taller fixture needs the normal 8.9m view;
 # only camera distance changes. No actor, model or action is edited.
 t=once(t,"helper=runpy.run_path('game/tests/prep-worktop-browser.py');focus=helper['focus_ready']","""helper=runpy.run_path('game/tests/prep-worktop-browser.py');original_focus=helper['focus_ready']
@@ -59,8 +59,9 @@ t=once(t,"helper=runpy.run_path('game/tests/prep-worktop-browser.py');focus=help
   first=await original_focus(page,fixture,yaw,native_tap=native_tap)
   assert first['ok'],first
   canvas=await page.locator('#game-canvas').bounding_box();assert canvas,first
-  await page.mouse.move(canvas['x']+canvas['width']/2,canvas['y']+canvas['height']/2)
-  await page.mouse.wheel(0,200)
+  # Mobile WebKit cannot inject a native mouse wheel. This synthetic event
+  # changes the test camera only; gameplay commands still use trusted touch.
+  await page.locator('#game-canvas').dispatch_event('wheel',{'deltaY':200,'deltaX':0,'bubbles':True,'cancelable':True})
   observation=await page.evaluate('''async()=>{const pc=await import('playcanvas'),app=pc.Application.getApplication();await new Promise(r=>{let n=0;const done=()=>{if(++n===3){app.off('frameend',done);r();}};app.on('frameend',done)});const c=app.root.findByName('Camera');return {position:[c.getPosition().x,c.getPosition().y,c.getPosition().z],fov:c.camera.fov};}''')
   assert observation['fov']==first['after']['fov']==41,observation
   first['ordinaryWheelCamera']=observation
