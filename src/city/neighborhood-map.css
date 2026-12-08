@@ -1,0 +1,26 @@
+/* WORLD-03: phone-sized map owns its gestures and only its internal lists scroll. */
+.world03-map{box-sizing:border-box;width:min(560px,calc(100vw - 20px));max-width:calc(100vw - 20px);height:min(740px,calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px));max-height:calc(100dvh - 24px);margin:auto;padding:16px;border:1px solid #d5dfd1;border-radius:20px;background:#f8faf2;color:#253d31;overflow:hidden;font:inherit;overscroll-behavior:contain}
+.world03-map[open]{display:flex;flex-direction:column;gap:10px}
+.world03-map::backdrop{background:rgba(22,37,29,.58)}
+.world03-map-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0}
+.world03-map-head small{font-size:11px;letter-spacing:.07em;color:#67806b}
+.world03-map-head h2{margin:2px 0;font-size:23px;line-height:1.2;color:#30483d}
+.world03-map button{font:inherit;min-height:44px;min-width:44px;box-sizing:border-box;border:1px solid #cfdbca;border-radius:12px;background:#fff;color:#2d4a3b;touch-action:manipulation;cursor:pointer}
+.world03-map button:disabled{opacity:.55;cursor:default}
+.world03-map-close{font-size:27px!important;flex-shrink:0}
+.world03-map-surface{position:relative;min-height:124px;flex:1 1 270px;background:#e8eee1;border:1px solid #d5dfd1;border-radius:14px;overflow:hidden}
+.world03-map-surface svg{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:contain}
+.world03-map-tools{position:absolute;right:8px;top:8px;display:grid;gap:5px}
+.world03-map-tools button{font-size:22px;background:#fafcf6eb;border-color:#ccd7c5}
+.world03-destinations{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:38%;overflow:auto;overscroll-behavior:contain;flex:0 1 auto}
+.world03-destination{display:flex;flex-direction:column;justify-content:center;text-align:left;padding:7px 9px;min-width:0!important}
+.world03-destination strong{font-size:13px;font-weight:650;line-height:1.2}
+.world03-destination small{font-size:10px;line-height:1.2;color:#6d7f6f;margin-top:3px}
+.world03-map button[aria-pressed=true]{border:2px solid #557a62;background:#e6f0df}
+.world03-member-label{font-size:12px;font-weight:650}
+.world03-members{display:flex;gap:5px;flex-wrap:wrap;overflow:auto;max-height:100px;flex:0 1 auto}
+.world03-member{padding:4px 11px;font-size:13px!important}
+.world03-map-footer{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.world03-map-status{font-size:12px;line-height:1.25;margin:0;flex:1;color:#586b5b}
+.world03-map .world03-go{background:#355f49;color:#fff;border-color:#355f49;padding:0 19px;font-weight:700}
+@media(max-height:590px){.world03-map{padding:10px;gap:6px}.world03-map-head h2{font-size:19px}.world03-map-surface{min-height:96px}.world03-destination small{font-size:9px}.world03-destination{padding:3px 6px}.world03-members{flex-wrap:nowrap;max-height:50px;overflow-x:auto}.world03-member-label{display:none}}

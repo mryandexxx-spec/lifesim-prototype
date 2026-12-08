@@ -13,7 +13,7 @@ function describe(summary){
  if(Number.isSafeInteger(summary.items))parts.push('Предметов: '+summary.items);
  return parts.length?parts.join(' · '):'Данные проверены перед заменой.';
 }
-export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,mapping,allowRestore=true,
+export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,mapping,spatial=null,legacyCatalog=null,allowRestore=true,
  getLease,requestLease,beforeRestore,onRestored,getWitness,getUncertaintyNotice,onOpen,onClose}){
  const win=document.defaultView;
  let panel=null,dialog=null,status=null,receipt=null,preview=null,localWitness=null,latestCapture=null;
@@ -46,7 +46,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   refreshControls();
  }
  function capture(){
-  return captureRecovery(storage,{sourceKey,key,catalog,mapping,
+  return captureRecovery(storage,{sourceKey,key,catalog,mapping,spatial,legacyCatalog,
    witness:localWitness??getWitness?.()});
  }
  function download(){
@@ -94,7 +94,7 @@ export function createSaveRecoveryUI({document,storage,sourceKey,key,catalog,map
   const lease=acquired?.lease;
   if(acquired?.status!=='held'||!lease){say('Закройте другую вкладку игры и выберите сохранение ещё раз. Копия данных уже подготовлена.');return;}
   if(!opened||!controls||exportReceipt!==receipt){say('Проверка устарела. Скачайте свежую копию данных.');return;}
-  const checked=previewRecoveryRestore(storage,{sourceKey,key,lease,catalog,mapping,exportReceipt,text});
+  const checked=previewRecoveryRestore(storage,{sourceKey,key,lease,catalog,mapping,spatial,legacyCatalog,exportReceipt,text});
   if(!checked.ok){
    if(/stale|changed|receipt|predecessor|unreadable/.test(checked.reason??'')){
     receipt=null;say('Данные на устройстве изменились или недоступны. Скачайте свежую копию данных перед заменой.');

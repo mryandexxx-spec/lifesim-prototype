@@ -51,7 +51,7 @@ def qa(site):
         sources=args[1:-1]
         if not sources or not all(
             (re.fullmatch(r'src/(?:city/)?[A-Za-z0-9_.-]+\.(?:js|mjs)',p)
-             or p=='src/graphics-settings.css')
+             or p in {'src/graphics-settings.css','src/city/neighborhood-map.css'})
             and dest=='site/'+posixpath.dirname(p) for p in sources
         ):
             raise RuntimeError('Unsupported Pages source copy '+line)

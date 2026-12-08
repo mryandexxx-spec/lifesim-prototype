@@ -46,6 +46,7 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  assert.ok(browser.includes("assert admitted_pair['source']==admission_source"));
  assert.ok(browser.includes("actual=await fault.evaluate(\"(key)=>({source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')})\",seed['key'])"));
  assert.ok(browser.includes("assert actual==admitted_pair,'failed 3D startup must not write either storage string'"));
+ assert.ok(browser.includes('assert moved_save[\'pair\'][\'source\']==admitted_pair[\'source\']'));
  assert.ok(read('tests/a5-world-seed.mjs').includes('admittedRoot:world'));
  assert.ok(w.includes('python -u game/tests/a5-seat-browser.py'));
 });

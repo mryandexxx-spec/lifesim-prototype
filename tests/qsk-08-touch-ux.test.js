@@ -100,7 +100,13 @@ test('QSK-08: production browser uses real module, iPhone safe 44px hit targets,
   assert.match(game,/queuedActionStatus\(index\+1/);
   assert.match(game,/blockedActionMessage\(task\.blockedReason\)/);
   assert.match(game,/window\.confirm\(interruptionQuestion/);
-  assert.match(game,/cancelAdditionalResidentAction\(game,id\)/);
+  assert.match(game,/executeLocalSpecialStop\(specialOwner,specialTarget,'queue',stop\)/);
+  assert.match(game,/executeOrdinaryStop\(queueStopGate,stopToken,'queue'\)/);
+  const special=game.slice(game.indexOf('function executeLocalSpecialStop('),game.indexOf('function executePlayerPoolStop('));
+  assert.match(special,/current.ready&&button.isConnected\?localSpecialStopKind\(owner,game,mapping,expected\):null/);
+  assert.match(special,/if\(!intent\|\|intent.residentId!==current.residentId\)/);
+  assert.match(special,/independentStorageSession.stopLocalSpecialAction\(game,owner,mapping,expected\)/);
+  assert.match(special,/commitV1LocalSpecialStop\(owner,game,mapping,expected,next=>writeGameCandidate\(next\),fenceUncertainV1Write\)/);
   assert.match(game,/queueGate\.issue\('retry-blocked',task\)/);
   assert.match(css,/queue-items li button,[\s\S]*?min-width:44px;min-height:44px/);
   assert.match(css,/\.queue-panel\{top:auto;bottom:calc\(env\(safe-area-inset-bottom\)/);

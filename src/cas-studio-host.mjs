@@ -57,7 +57,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
   }
   const refresh=()=>{const r=preview?.receipt();if(creator)creator.refresh(r,working||lease?.state().phase!=='ready',closing||committed);else if(controls.length){for(const b of controls)b.disabled=closing||working||!r?.ready;controls.at(-1).disabled=closing||working||!r?.error;controls.at(-2).disabled=closing||working||!r?.history||!!r?.pending;controls.at(-3).disabled=closing||working||!r?.reactionsAllowed||!!r?.reaction?.busy}};
   function showState(r){if(closing)return;status.textContent=r.error?'Не удалось примерить образ: '+r.error:r.liveDraft?'Примерка внешности…':r.ready?'Модель готова':'Готовим персонажа…';refresh()}
-  async function work(fn){if(closing||working||!lease||!preview)return;working=true;refresh();try{await lease.run(fn)}catch(e){if(!closing)void shutdown('preview-fault')}finally{working=false;refresh()}}
+  async function work(fn){if(closing||working||!lease||!preview)return;working=true;refresh();try{await lease.run(fn)}catch(e){if(!closing)void shutdown('preview-fault',e)}finally{working=false;refresh()}}
   async function captureCurrentPortrait(){
    if(closing||working||!lease||!preview||lease.state().phase!=='ready'||graphicsLost(app.graphicsDevice))return null;
    working=true;refresh();
@@ -92,10 +92,24 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
    }catch(e){writeBlocked=true;reload.hidden=false;if(!closing)status.textContent='Не удалось подтвердить результат операции. Перезагрузите игру без новой записи.';return {ok:false,writeState:'uncertain'}}
    finally{working=false;refresh()}
   }
-  if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,resume:resume?.creator??null,request:r=>work(sc=>preview.request(r,sc)),previewAxis:(i,v)=>!working&&!closing&&lease?.state().phase==='ready'&&preview?.previewAxis(i,v),resetAxes:()=>{try{return preview?.resetAxes()}catch(e){void shutdown('preview-fault');return false}},undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
-  async function shutdown(reason){
+  if(creation)creator=mountStudioCreator({doc,dlg,foot,stage,resume:resume?.creator??null,request:r=>work(sc=>preview.request(r,sc)),previewAxis:(i,v)=>!working&&!closing&&lease?.state().phase==='ready'&&preview?.previewAxis(i,v),resetAxes:()=>{try{return preview?.resetAxes()}catch(e){void shutdown('preview-fault',e);return false}},undo:()=>work(sc=>preview.undo(sc)),retry:()=>work(sc=>preview.retry(sc)),cancel:()=>preview?.cancel(),view:v=>preview?.view(v),wave:()=>preview?.wave(),interrupt:()=>preview?.interrupt(),submit});
+  // A transient rotation fault must not disappear behind ordinary registry
+  // return. Observe only the first close request; never change lease behavior,
+  // deadlines, save authority, or geometry guards to obtain this receipt.
+  function reportShutdown(reason,error){
+   try{
+    const rect=node=>{const r=node.getBoundingClientRect();return [r.left,r.top,r.width,r.height,r.right,r.bottom]};
+    const win=doc.defaultView,v=win.visualViewport,device=app.graphicsDevice;
+    const fault=error?{name:String(error.name??'Error').slice(0,80),message:String(error.message??error).slice(0,240)}:null;
+    console.info('STUDIO_SHUTDOWN_WITNESS '+JSON.stringify({cycle,reason,fault,phase:lease.state().phase,
+     errors:lease.state().errors.slice(-3).map(e=>String(e).slice(0,240)),view:[win.innerWidth,win.innerHeight],
+     visual:v?[v.width,v.height,v.offsetLeft,v.offsetTop,v.scale]:null,stage:rect(stage),canvas:rect(canvas),dialog:rect(dlg),open:dlg.open,
+     buffer:[canvas.width,canvas.height],backend:device.deviceType,contextLost:device.contextLost===true,hidden:doc.hidden}));
+   }catch{/* Diagnostics cannot veto or delay the existing safe shutdown. */}
+  }
+  async function shutdown(reason,error=null){
    if(!lease||terminalCleanup)return;
-   if(!closing&&!['user','created','escape','pagehide','pagehide-persisted'].includes(reason))console.warn('CAS_STUDIO_SHUTDOWN',reason);
+   if(!closing)reportShutdown(reason,error);
    if(!closing&&!committed&&creation&&reason==='context-lost'){
     const appearance=preview?.recovery();
     recovered=appearance?{appearance,creator:creator.snapshot()}:resume??{appearance:{recipe:initialRecipe(sex),history:[],camera:{yaw:15,focus:'body'}},creator:creator.snapshot()};
@@ -137,7 +151,7 @@ export function createNativeStudioHost({pc,app,canvas,worldCamera,document:doc,m
      if(graphicsLost(app.graphicsDevice))throw Error('Studio graphics device lost');
      s.pauseAnimations();
      app.scene.ambientLight=new pc.Color(.40,.41,.39);
-     preview=createStudioPreview({pc,app,runtime,scope:sc,stage,initial:resume?.appearance.recipe??initialRecipe(sex),resume:resume?.appearance??null,namespace:'native-'+cycle,enableMorph:!!creation,onState:showState,onFault:e=>{console.warn('CAS_STUDIO_FRAME_FAULT',String(e?.message??e));void shutdown('frame-fault')}});s.preview=preview;
+     preview=createStudioPreview({pc,app,runtime,scope:sc,stage,initial:resume?.appearance.recipe??initialRecipe(sex),resume:resume?.appearance??null,namespace:'native-'+cycle,enableMorph:!!creation,onState:showState,onFault:e=>void shutdown('frame-fault',e)});s.preview=preview;
      await preview.initial();sc.assertLive();refresh();
     }
    });

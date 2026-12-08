@@ -1,4 +1,5 @@
 import {isIndependentSoloHousehold,admittedResidentIds} from './resident-registry.js';
+import {residentAtHome} from './city/spatial-context.js';
 /** LOT-C2b — headless garden wishes and once-only emotional milestones.
  * Every event is emitted only after a real physical garden completion.
  */
@@ -75,7 +76,7 @@ const targeted=w=>w&&Object.hasOwn(GARDEN_WISHES,w.id)&&
 
 export function gardenWishEligible(root,id,w){
   const actor=resident(root,id);
-  if(!actor||!targeted(w)||!root?.world?.outdoors||
+  if(!residentAtHome(root,id)||!actor||!targeted(w)||!root?.world?.outdoors||
     !gardenFeature(root.world,w.targetInstanceId)||
     !validAt(w.plantedAt,root.minutes))return false;
   const view=gardenView(root.world.outdoors,w.targetInstanceId,root.minutes);
@@ -97,6 +98,7 @@ export function refreshGardenWishes(root){
   if(!root?.world?.outdoors||!Number.isFinite(root.minutes))return;
   const now=root.minutes;
   for(const [id,actor] of gardenHouseholdActors(root)){
+    if(!residentAtHome(root,id))continue;
     const wish=actor?.mind?.wish;
     if(!actor||!wish)continue;
     const data=ledger(root,id);

@@ -7,6 +7,7 @@ import {proposeReadyMealPurchase} from '../ready-food.js';
 import {proposeHomeDelivery} from '../marketplace-home.js';
 import {payHouseholdBill} from '../household-bills.js';
 import {requireNativeEffectOwner} from './native-effect-owner.js';
+import {residentAtHome} from './spatial-context.js';
 import {createOwnedEffect} from './effect-address.js';
 
 const intents=new WeakMap(),fail=reason=>({ok:false,reason});
@@ -21,7 +22,7 @@ export function captureEconomyIntent(root,actorId,mapping,raw,ownerToken=undefin
  if(type==='bill'){
   if(!Number.isSafeInteger(raw.cycle)||!Number.isSafeInteger(raw.anchor))return null;
  }else if(typeof raw.itemId!=='string'||!raw.itemId)return null;
- if(type==='ready'&&!['phone','fridge'].includes(raw.channel))return null;
+ if(type==='ready'&&(!['phone','fridge'].includes(raw.channel)||raw.channel==='fridge'&&!residentAtHome(root,actorId)))return null;
  const keys=['shop','financialHistory',...fields[type]],cmd=Object.freeze({type,itemId:raw.itemId,channel:raw.channel,cycle:raw.cycle,anchor:raw.anchor});
  const token=Object.freeze({});
  intents.set(token,{root,actorId,actor,mapping,ownerToken,dwellingId:mapping.dwellingId,householdId:mapping.householdId,
@@ -32,7 +33,7 @@ function currentIntent(token,root,mapping){
  const s=intents.get(token);
  try{if(s?.ownerToken!==undefined)requireNativeEffectOwner(root,s.ownerToken,mapping);}catch{return null;}
  if(!s||s.root!==root||s.mapping!==mapping||s.world!==root.world||
-    s.actor!==activeResidentActor(root,s.actorId)||s.dwellingId!==currentResidenceId(root)||
+    s.actor!==activeResidentActor(root,s.actorId)||s.cmd.type==='ready'&&s.cmd.channel==='fridge'&&!residentAtHome(root,s.actorId)||s.dwellingId!==currentResidenceId(root)||
     s.dwellingId!==mapping.dwellingId||s.householdId!==mapping.householdId||s.lotId!==mapping.lotId||
     s.keys.some((k,i)=>root[k]!==s.refs[i])||JSON.stringify(s.keys.map(k=>root[k]))!==s.bytes)return null;
  return s;

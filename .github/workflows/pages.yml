@@ -421,6 +421,14 @@ jobs:
           node --check src/population-directory.js
           node --check src/resident-eviction.mjs
           node --check src/independent-migration-stage.js
+          node --check src/city/neighborhood-content.js
+          node --check src/city/neighborhood-scene.js
+          node --check src/city/neighborhood-map.js
+          node --check src/city/spatial.js
+          node --check src/city/spatial-context.js
+          node --check src/city/spatial-runtime.js
+          node --check src/city/travel.js
+          node --check src/city/travel-groups.js
           node --check src/city/persisted-state.js
           node --check src/city/persistence-session.js
           node --check src/city/recovery-ui.js
@@ -496,7 +504,7 @@ jobs:
           cp src/cas-f2-c4b-lab.js src/cas-f2-c3-lab.js src/cas-f2-footwear-lab.js src/cas-footwear-standard.js src/cas-footwear-layers.js site/src/
           cp src/ux01-plan-ui.js site/src/
           mkdir -p site/src/city
-          cp src/city/live-owner-read.js src/city/owner-read.js src/city/catalog.js src/city/lot-grid.js src/city/portal-graph.js src/city/command-owner.js src/city/economy-owner.js src/city/native-lot.js src/city/effect-address.js src/city/native-effect-owner.js src/city/persisted-state.js src/city/persistence-session.js src/city/recovery-ui.js site/src/city/
+          cp src/city/neighborhood-content.js src/city/neighborhood-scene.js src/city/neighborhood-map.js src/city/neighborhood-map.css src/city/live-owner-read.js src/city/owner-read.js src/city/catalog.js src/city/lot-grid.js src/city/portal-graph.js src/city/spatial.js src/city/spatial-context.js src/city/spatial-runtime.js src/city/travel.js src/city/travel-groups.js src/city/command-owner.js src/city/economy-owner.js src/city/native-lot.js src/city/effect-address.js src/city/native-effect-owner.js src/city/persisted-state.js src/city/persistence-session.js src/city/recovery-ui.js site/src/city/
           cp src/queue-rescue.js site/src/
           cp src/qsk-07-fairness.js src/legacy-care-walk.js site/src/
           cp src/qsk-08-touch-ux.js site/src/
