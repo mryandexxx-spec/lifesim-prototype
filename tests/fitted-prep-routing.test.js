@@ -6,7 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {newHousehold} from '../src/household.js';
+import {newHousehold,getActor} from '../src/household.js';
+import {restoredTvSeat} from '../src/tv-seating.js';
+import {easelPaintingPose} from '../src/painting-visual.js';
+import {restoredSharedTvSeat,sharedTvStandingPose} from '../src/tv-together.js';
 import {activeResidentActor} from '../src/resident-registry.js';
 import {furniturePose} from '../src/furniture-transform.js';
 import {lotActorHeight} from '../src/lot-surface.js';
@@ -70,7 +73,8 @@ assert.ok(angleSource,'missing actual presentation angle easing');
 const pausedAngle=vm.runInNewContext('('+angleSource[1]+')');
 function actualLegacyRigPose(game){
  return vm.runInNewContext('('+legacyPoseSource[1]+')',{
-  game,sceneActor:id=>activeResidentActor(game,id),poolSwimVisualFrame,
+  game,getActor,restoredTvSeat,restoredSharedTvSeat,sharedTvStandingPose,easelPaintingPose,
+  sceneActor:id=>activeResidentActor(game,id),poolSwimVisualFrame,
   kitchenMotionFrame,hasFittedPrep,hasFittedCookware,nativeStandingKitchenPrefab,furniturePose,
   ACTOR_POSES:actorPoses,lotActorHeight
  });
