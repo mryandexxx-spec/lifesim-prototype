@@ -6,7 +6,7 @@
 import {BUILD_LOT,BUILD_STEP} from '../construction.js';
 import {restoreFinancialHistory} from '../finance-ledger.js';
 import {snapshotIndependentHousehold,isIndependentIntegratedHousehold} from '../resident-registry.js';
-import {restoreIndependentCheckpointBytes,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof,upgradeIndependentCheckpointForTravel} from '../independent-migration-stage.js';
+import {restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,prepareIndependentCheckpointMigration,takeIndependentCheckpointEncodingProof,upgradeIndependentCheckpointForTravel} from '../independent-migration-stage.js';
 import {spatialCatalogSnapshot,spatialHomeLotId} from './spatial.js';
 import {spatialContext} from './spatial-context.js';
 import {createCityCatalog,catalogSnapshot,getDistrict,getLot,resolveLegacyLot} from './catalog.js';
@@ -169,10 +169,16 @@ export function createCityBinding(catalog,mapping,spatial=null){
   });
 }
 function strictLayout(layout,binding){
-  const {spatial}=readBinding(binding);
+  const {spatial,compactTopology}=readBinding(binding);
   jsonTree(layout);
   requireValue(exact(layout,LAYOUT_KEYS)&&layout.schema===binding.schema,'city-native-layout');
   const bytes=encoded({kind:'mob-independent-checkpoint',schema:layout.schema,layout},NATIVE_LIMIT,'city-native-size');
+  if(compactTopology){
+    const checked=validateCompactOwnerCheckpointBytes(bytes,{topology:compactTopology,address:binding.mapping});
+    requireValue(checked.ok,checked.reason||'city-compact-native-invalid');
+    requireValue(equal(layout,checked.layout),'city-native-inverse');
+    return checked;
+  }
   const checked=restoreIndependentCheckpointBytes(bytes,{spatial});
   requireValue(checked.ok,checked.reason||'city-native-invalid');
   // Native tick cursors compare canonical row serialization. Preserve values
@@ -715,29 +721,44 @@ export function restoreCityPartition(state,binding,intake){
 }
 /** WORLD-04 B1: a detached native-sized owner slice, with no legacy mapping,
  * lease, gameplay root or writer capability returned. Non-origin slices cannot
- * introduce legacy-intake effects. Schema2 neighbor geometry is a later gate.
+ * introduce legacy-intake effects. Compact construction uses explicit trusted
+ * prospective geometry and a quiescent native transport, not travel authority.
  * This reuses the actual strict city partition/inverse, not a second codec. */
-function detachedOwnerSliceContext(catalog,address){
+function detachedOwnerSliceContext(catalog,address,topology=null){
   const snapshot=catalogSnapshot(catalog);
   requireValue(snapshot.ok&&exact(address,['householdId','dwellingId','lotId'])&&ownerId(address.householdId)&&dwellingId(address.dwellingId)&&ownerId(address.lotId),'city-owner-slice-address');
   jsonTree(snapshot.value);encoded(snapshot.value,CATALOG_LIMIT,'city-catalog-size');
   const lot=getLot(catalog,address.lotId);
-  requireValue(lot?.kind==='residential'&&lot.available&&getDistrict(catalog,lot.districtId)?.available&&lot.step===BUILD_STEP&&equal(lot.bounds,BUILD_LOT),'city-owner-slice-native-lot');
+  requireValue(lot?.kind==='residential'&&lot.available&&getDistrict(catalog,lot.districtId)?.available&&lot.step===BUILD_STEP,'city-owner-slice-native-lot');
+  const compactTopology=!equal(lot.bounds,BUILD_LOT)?topology:null;
+  // Bounded first compact slice: actual authored neighborhood catalog only.
+  // Existing native-size test slices still use their original strict route.
+  requireValue(equal(lot.bounds,BUILD_LOT)||compactTopology?.ok===true&&compactTopology.catalog===catalog&&
+    compactTopology.spatial&&address.lotId!==compactTopology.mapping?.lotId,'city-owner-slice-native-lot');
   const binding=freeze({schema:1,catalog:copy(snapshot.value),mapping:copy(address)});
   const owner=freeze({cityId:catalog.cityId,...address}),recovery=Object.freeze({kind:'new'});
-  bindingData.set(binding,{owner,spatial:null});
+  bindingData.set(binding,{owner,spatial:null,compactTopology});
   const intake=Object.freeze({kind:'city-detached-owner-slice'});
   intakeData.set(intake,{binding,recovery,rows:new Map()});
   return {binding,intake};
 }
 function ownerSliceResult(state,checked){
-  const directory=createPopulationDirectory(checked.root);
+  const directory=checked.root?createPopulationDirectory(checked.root):null;
   return success({state:freeze(copy(state)),layout:freeze(copy(checked.layout)),
-    identities:freeze(copy(directory.list())),referenceOnlyIds:freeze([...directory.referenceOnlyIds])});
+    identities:freeze(copy(directory?directory.list():checked.identities)),
+    referenceOnlyIds:freeze([...(directory?directory.referenceOnlyIds:checked.referenceOnlyIds)])});
 }
-export function partitionDetachedOwnerSlice(bytes,catalog,address){
+export function partitionDetachedOwnerSlice(bytes,catalog,address,topology=null){
   return guarded(()=>{
-    const {binding,intake}=detachedOwnerSliceContext(catalog,address);
+    const {binding,intake}=detachedOwnerSliceContext(catalog,address,topology);
+    if(readBinding(binding).compactTopology){
+      requireValue(typeof bytes==='string'&&bytes.length<=NATIVE_LIMIT,'city-native-size');
+      const raw=JSON.parse(bytes);
+      requireValue(exact(raw,['kind','schema','layout'])&&raw.kind==='mob-independent-checkpoint'&&raw.schema===1&&
+        raw.layout?.schema===1,'city-owner-slice-inverse');
+      const checked=strictLayout(raw.layout,binding),state=partitionLayout(checked.layout,binding,intake);
+      return ownerSliceResult(state,restorePartition(state,binding,intake));
+    }
     const decoded=restoreIndependentCheckpointBytes(bytes);
     requireValue(decoded.ok,decoded.reason||'city-owner-slice-native');
     const layout=snapshotIndependentHousehold(decoded.root);
@@ -747,9 +768,9 @@ export function partitionDetachedOwnerSlice(bytes,catalog,address){
     return ownerSliceResult(state,restorePartition(state,binding,intake));
   });
 }
-export function restoreDetachedOwnerSlice(state,catalog,address){
+export function restoreDetachedOwnerSlice(state,catalog,address,topology=null){
   return guarded(()=>{
-    const {binding,intake}=detachedOwnerSliceContext(catalog,address);
+    const {binding,intake}=detachedOwnerSliceContext(catalog,address,topology);
     return ownerSliceResult(state,restorePartition(state,binding,intake));
   });
 }

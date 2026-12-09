@@ -225,7 +225,7 @@ function lower(state,hid){
   people,personRows,households:{[hid]:h.domains},dwellings:{[a.dwellingId]:state.dwellings[a.dwellingId]},
   lots:{[a.lotId]:state.lots[a.lotId]},systems,histories:h.histories};
 }
-function checkState(state,parsed,catalog){
+function checkState(state,parsed,catalog,topology){
  jsonTree(state);
  need(state.schema===3&&state.control.householdId===parsed.binding.mapping.householdId,'city3-control-owner');
  same(state.catalog,commonCatalog(parsed,catalog),'city3-catalog-pin');
@@ -233,7 +233,7 @@ function checkState(state,parsed,catalog){
  for(const hid of sorted(Object.keys(state.households))){
   const address=addressOf(state,hid),old=lower(state,hid);
   if(hid===origin)slices.push(originSlice(parsed,old));
-  else slices.push({address,...ok(restoreDetachedOwnerSlice(old,catalog,address))});
+  else slices.push({address,...ok(restoreDetachedOwnerSlice(old,catalog,address,topology))});
  }
  const canonical=assemble(slices,parsed,catalog);
  same(state,canonical,'city3-partition-inverse');
@@ -245,8 +245,8 @@ export function assembleCityOwnerState(sourceBytes,topology,{catalog=topology?.c
  return guarded(()=>{
   const parsed=selected(sourceBytes,topology),first=originSlice(parsed);
   need(Array.isArray(neighbors),'city3-neighbors');
-  const slices=[first,...neighbors.map(n=>{need(exact(n,['address','bytes']),'city3-neighbor-shape');return {address:copy(n.address),...ok(partitionDetachedOwnerSlice(n.bytes,catalog,n.address))};})];
-  const state=assemble(slices,parsed,catalog),checked=checkState(state,parsed,catalog);
+  const slices=[first,...neighbors.map(n=>{need(exact(n,['address','bytes']),'city3-neighbor-shape');return {address:copy(n.address),...ok(partitionDetachedOwnerSlice(n.bytes,catalog,n.address,topology))};})];
+  const state=assemble(slices,parsed,catalog),checked=checkState(state,parsed,catalog,topology);
   for(const slice of slices)same(checked.layouts[slice.address.householdId],slice.layout,'city3-native-inverse');
   return Object.freeze({ok:true,state:checked.state,bytes:JSON.stringify(checked.state)});
  });
@@ -254,7 +254,7 @@ export function assembleCityOwnerState(sourceBytes,topology,{catalog=topology?.c
 /** The selected origin is used only for the existing immutable legacy intake
  * and trusted spatial inverse. Structural validity is NOT save provenance. */
 export function restoreCityOwnerState(sourceBytes,candidateBytes,topology,catalog=topology?.catalog){
- return guarded(()=>checkState(decode(candidateBytes),selected(sourceBytes,topology),catalog));
+ return guarded(()=>checkState(decode(candidateBytes),selected(sourceBytes,topology),catalog,topology));
 }
 export function prepareCityOwnerMigration(sourceBytes,topology){
  return assembleCityOwnerState(sourceBytes,topology);
@@ -273,7 +273,7 @@ export function verifyCityOwnerMigration(sourceBytes,candidateBytes,topology){
  * storage capability is granted by this structural projection. */
 export function projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,topology,catalog=topology?.catalog){
  return guarded(()=>{
-  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog);
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
   const old=previous.state,ids=sorted(Object.keys(old.households));
   need(exact(layouts,ids),'city3-layout-owner-set');
   const slices=[];
@@ -286,12 +286,12 @@ export function projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,t
     slice=originSlice(parsed,made.state);
    }else{
     const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
-    slice={address,...ok(partitionDetachedOwnerSlice(bytes,catalog,address))};
+    slice={address,...ok(partitionDetachedOwnerSlice(bytes,catalog,address,topology))};
    }
    same(slice.layout,layout,'city3-projected-native-inverse');
    slices.push(slice);
   }
-  const state=assemble(slices,parsed,catalog),validated=checkState(state,parsed,catalog);
+  const state=assemble(slices,parsed,catalog),validated=checkState(state,parsed,catalog,topology);
   for(const hid of ids)same(validated.layouts[hid],layouts[hid],'city3-projected-native-inverse');
   return Object.freeze({ok:true,state:validated.state,bytes:JSON.stringify(validated.state),layouts:validated.layouts});
  });

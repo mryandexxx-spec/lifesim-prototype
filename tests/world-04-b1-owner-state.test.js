@@ -17,8 +17,9 @@ import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {snapshotIndependentHousehold} from '../src/resident-registry.js';
-import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes} from '../src/independent-migration-stage.js';
-import {partitionDetachedOwnerSlice} from '../src/city/persisted-state.js';
+import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes} from '../src/independent-migration-stage.js';
+import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice} from '../src/city/persisted-state.js';
+import {createProspectiveResidentialGeometry,createCompactResidentialWorld,compactNativeLotView} from '../src/city/native-lot.js';
 import {ownedEffectKey} from '../src/city/effect-address.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from '../src/city/economy-owner.js';
@@ -201,7 +202,7 @@ function hire(r,id,n){
  const offer=ok(acceptCareerOffer(r,id,'editorial'));r.careerSystem=offer.careerSystem;
  assert.equal(r.careerSystem.byResident[id].employmentId,'e'+n);
 }
-function nativeB(oracle,n=2){
+function syntheticNeighborRoot(address){
  const four=fourResidentFixture(),created=ok(proposeCharacterCreation(four.root,{
   identity:{firstName:'Waiting',lastName:'Fixture',lifeStage:'adult'},
   personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',
@@ -211,8 +212,11 @@ function nativeB(oracle,n=2){
  const store={getItem:k=>map.get(k)??null,setItem:(k,v)=>{assert.equal(k,'candidate');map.set(k,v);}};
  const session=openIndependentStorageSession(store,'source','candidate');assert.equal(session.status,'ready',session.reason);ok(session.write());
  for(const id of ['alex','mira','resident_4'])ok(session.residence({type:'move-out',id,confirmed:true}));
- const root=cleanSyntheticB(session.root,B);
- assert.equal(map.get('source'),raw);hire(root,'resident_3',n);
+ const root=cleanSyntheticB(session.root,address);
+ assert.equal(map.get('source'),raw);return root;
+}
+function nativeB(oracle,n=2){
+ const root=syntheticNeighborRoot(B);hire(root,'resident_3',n);
  buyNative(root,oracle,'resident_3','home','legacy.plant');
  buyNative(root,oracle,'resident_3','pantry','grains');
  return {address:copy(B),bytes:ok(prepareIndependentCheckpointWrite(root)).bytes};
@@ -413,10 +417,10 @@ test('WORLD-04 B2b.2 legacy intake can be retired but cannot be resurrected by a
 
 // B2b.3: actual same-key storage/session tests with the existing fault/lock
 // adapter. The already-admitted two-owner setup remains a synthetic fixture.
-async function city3SessionFixture(t,{multi=true}={}){
+async function city3SessionFixture(t,{multi=true,compact=false}={}){
  let source,bytes,catalog,fixtureRecord;
  if(multi){
-  const x=await two(t),f=currentFixture(x);
+  const x=compact?await compactTwo(t):await two(t),f=currentFixture(x);
   source=x.f.original;bytes=f.bytes;catalog=x.catalog;fixtureRecord=x;
  }else{
   const f=await fixture(t,fresh());
@@ -569,4 +573,109 @@ test('WORLD-04 B2b.3 lease lost during final predecessor read refuses physical w
  refused(failure,'lease-retired');assert.equal(failure.writeState,'not-attempted');
  assert.equal(boundReads,2);assert.equal(x.storage.boundWrites(),0);assert.equal(x.storage.sourceWrites(),0);
  assert.equal(s.state,old);assert.equal(s.locked,true);assert.equal(x.storage.pair().bound,x.bytes);
+});
+
+
+// B2c.3: synthetic already-admitted CAS owner at a real compact lot.
+// All identities come from the actual CAS/lifecycle fixture. This is NOT a
+// new family admission operation, and no existing user's identity is moved.
+const compactAddress=lotId=>({...B,lotId});
+function compactNeighbor(lotId,{legacyPaid=false}={}){
+ const address=compactAddress(lotId),root=syntheticNeighborRoot(address);
+ hire(root,'resident_3',2);
+ if(legacyPaid){
+  const paid=ok(proposeHomeDelivery(root,'legacy.plant','resident_3'));
+  root.shop=paid.shop;root.financialHistory=paid.financialHistory;root.homeMarket=paid.homeMarket;
+ }
+ const source=snapshotIndependentHousehold(root),layout=copy(source);
+ const geometry=ok(createProspectiveResidentialGeometry(top,lotId)).geometry;
+ const world=ok(createCompactResidentialWorld(geometry)).world,view=compactNativeLotView(geometry,world);
+ layout.shared.world=copy(world);
+ layout.people.resident_3.actor.position=copy(view.sites.find(s=>s.id==='interior').point);
+ const bytes=JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout});
+ return {address,bytes,layout,source};
+}
+async function compactTwo(t){
+ const root=fresh();root.careerSystem=ok(acceptCareerOffer(root,'alex','editorial')).careerSystem;
+ const f=await fixture(t,root),s=f.session,r=s.root;
+ const owner=captureNativeEffectOwner(r,top);
+ ok(s.checkoutEconomy(r,captureEconomyIntent(r,'alex',top.mapping,{type:'home',itemId:'legacy.plant'},owner),top.mapping));
+ const source=f.storage.getItem('bound'),a=ok(parseCityEnvelope(source,top.catalog,top.mapping,undefined,top.spatial));
+ const b=compactNeighbor('sage-cottage');
+ assert.deepEqual(a.layout.clock,b.layout.clock);
+ return {f,source,a,b,catalog:top.catalog};
+}
+test('WORLD-04 B2c.3 real compact parcels restore exact native CAS identities, clocks, history and waiting profile without exposing roots',()=>{
+ for(const lotId of ['birch-court','sage-cottage','sun-court']){
+  const b=compactNeighbor(lotId),options={topology:top,address:b.address};
+  const native=ok(validateCompactOwnerCheckpointBytes(b.bytes,options));
+  assert.equal(native.root,undefined);
+  assert.deepEqual(native.layout,b.layout);assert.deepEqual(native.layout.people.resident_4,b.source.people.resident_4);
+  assert.deepEqual(native.layout.runtimeClockByResident,b.source.runtimeClockByResident);
+  assert.deepEqual(native.layout.shared.characterLibrary,b.source.shared.characterLibrary);
+  assert.deepEqual(native.layout.people.resident_3.identity,b.source.people.resident_3.identity);
+  assert.deepEqual(native.layout.people.resident_3.visual,b.source.people.resident_3.visual);
+  assert.ok(Object.isFrozen(native.layout)&&Object.isFrozen(native.identities));
+  assert.ok(native.identities.some(row=>row.id==='resident_5'));
+  refused(restoreIndependentCheckpointBytes(b.bytes));
+  refused(partitionDetachedOwnerSlice(b.bytes,top.catalog,b.address),'city-owner-slice-native-lot');
+  const partition=ok(partitionDetachedOwnerSlice(b.bytes,top.catalog,b.address,top));
+  assert.equal(partition.root,undefined);assert.deepEqual(partition.layout,b.layout);
+  assert.equal(partition.state.lots[lotId].construction.schema,2);
+  assert.deepEqual(partition.state.people.resident_4.clock,{kind:'frozen',value:b.layout.runtimeClockByResident.resident_4});
+  const restored=ok(restoreDetachedOwnerSlice(copy(partition.state),top.catalog,b.address,top));
+  assert.deepEqual(restored.layout,b.layout);assert.deepEqual(restored.identities,native.identities);
+ }
+});
+test('WORLD-04 B2c.3 compact owner inverse rejects foreign context, invalid physical actor and unsupported active intent',()=>{
+ const b=compactNeighbor('sage-cottage'),options={topology:top,address:b.address};
+ refused(validateCompactOwnerCheckpointBytes(b.bytes,{...options,topology:{...top,spatial:copy(top.spatial)}}),'checkpoint-compact-context');
+ refused(validateCompactOwnerCheckpointBytes(b.bytes,{...options,topology:{...top,mapping:{...top.mapping,householdId:'foreign-house'}}}),'checkpoint-compact-context');
+ refused(validateCompactOwnerCheckpointBytes(b.bytes,{...options,address:{...b.address,dwellingId:'wrong-dwelling'}}),'checkpoint-compact-residence');
+ refused(validateCompactOwnerCheckpointBytes(b.bytes,{...options,address:{...b.address,lotId:'sun-court'}}));
+ refused(validateCompactOwnerCheckpointBytes(b.bytes,{...options,address:{...b.address,lotId:top.mapping.lotId}}),'checkpoint-compact-address');
+ for(const edit of [
+  l=>{l.people.resident_3.actor.position={x:12,z:0};},
+  l=>{l.people.resident_3.actor.position={x:-3.8,z:-2.1};},
+  l=>{l.people.resident_3.actor.action={id:'move',phase:'walking',elapsed:0,automatic:false,goal:{x:0,z:0}};},
+  l=>{assert.ok(enqueueAction(l.shared.actionQueues,'resident_3',{type:'object',actionId:'sofa'}));},
+  l=>{l.shared.world.construction.lot.maxX=23;},
+  l=>{l.shared.world.furniture.instances=l.shared.world.furniture.instances.filter(i=>i.prefabId!=='toilet');}
+ ]){
+  const bad=JSON.parse(b.bytes);edit(bad.layout);
+  refused(validateCompactOwnerCheckpointBytes(JSON.stringify(bad),options));
+  refused(partitionDetachedOwnerSlice(JSON.stringify(bad),top.catalog,b.address,top));
+ }
+ const legacy=compactNeighbor('sage-cottage',{legacyPaid:true});
+ // Native structural validity alone cannot admit new untagged legacy
+ // receipt rows into a non-origin compact household.
+ ok(validateCompactOwnerCheckpointBytes(legacy.bytes,{topology:top,address:legacy.address}));
+ refused(partitionDetachedOwnerSlice(legacy.bytes,top.catalog,legacy.address,top));
+});
+test('WORLD-04 B2c.3 actual compact owner and original City2 owner invert together and survive real City3 purchase/reopen',async t=>{
+ const x=await city3SessionFixture(t,{compact:true}),s=x.session,old=s.state,hid=top.mapping.householdId;
+ const b=x.fixtureRecord.b,address=b.address;
+ assert.equal(old.dwellings[address.dwellingId].lotId,address.lotId);
+ assert.equal(old.households[address.householdId].nativeSchema,1);
+ assert.equal(old.lots[address.lotId].construction.schema,2);
+ assert.deepEqual(x.before.layouts[address.householdId],b.layout);
+ assert.equal(old.registry.identityHistoryOwner.resident_5,address.householdId);
+ assert.equal(old.registry.linksByResident.resident_4.dwellingId,null);
+ assert.equal(old.registry.allocators.nextEmploymentId,3);
+ const oracle=nativeFromLayout(x.before.layouts[hid],top.spatial);
+ buyNative(oracle,top,'alex','pantry','grains');
+ refused(s.prepareEconomy(old,'resident_3',{type:'home',itemId:'legacy.plant'}),'city3-foreign-or-inactive-actor');
+ ok(s.commitEconomy(purchase(s,'pantry','grains')));
+ const saved=x.storage.pair().bound,read=ok(parseCity3Envelope(saved,top));
+ assert.deepEqual(read.layouts[address.householdId],b.layout);
+ assert.deepEqual(read.layouts[hid],snapshotIndependentHousehold(oracle));
+ assert.deepEqual(read.envelope.state.lots[address.lotId],old.lots[address.lotId]);
+ assert.deepEqual(read.envelope.state.households[address.householdId],old.households[address.householdId]);
+ assert.deepEqual(read.envelope.state.people.resident_4,old.people.resident_4);
+ assert.equal(read.envelope.recovery.bytes,x.before.envelope.recovery.bytes);
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);assert.equal(x.storage.pair().source,x.source);
+ assert.equal(s.retire(),true);
+ const again=x.open();assert.equal(again.status,'ready',again.reason);assert.deepEqual(again.state,read.envelope.state);
+ assert.equal(openIndependentStorageSession(x.storage,SOURCE_KEY,BOUND_KEY,{...top,lease:x.lease}).status,'locked');
+ assert.equal(x.storage.boundWrites(),1);
 });

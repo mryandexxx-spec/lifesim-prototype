@@ -41,6 +41,8 @@ import {restoreEventRecords} from './calendar-events.js';
 import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
 import {restoreConstructionWorld} from './construction.js';
+import {createProspectiveResidentialGeometry,restoreCompactResidentialWorld} from './city/native-lot.js';
+import {createNeighborhoodTopology} from './city/neighborhood-content.js';
 import {restoreFurnitureWorld} from './furniture-catalog.js';
 import {migrateWindowMounts} from './window-mount.js';
 import {restoreOutdoorsWorld} from './lot-surface.js';
@@ -314,7 +316,7 @@ function validatePersonalOwner(root,id,row,clock){
  if(raw.workRecovery!=null)assert(exact(raw.workRecovery,['until','strain'])&&timeAt(raw.workRecovery.until,clock.minutes+180)&&
    Number.isFinite(raw.workRecovery.strain)&&raw.workRecovery.strain>=0,'checkpoint-work-recovery');
 }
-function validateSharedOwners(root,layout,index){
+function validateSharedOwners(root,layout,index,compactWorld=null){
  const s=layout.shared,at=root.minutes,ids=index.ids;
  const compare=(key,safe)=>nativeEqual(s[key],safe,key);
  const ownerView={nextResidentSerial:layout.nextResidentSerial,residentsById:layout.people};
@@ -335,9 +337,16 @@ function validateSharedOwners(root,layout,index){
  compare('calendar',{...restoreCalendar(c,at),...restoreEventRecords(c),
   holidays:Array.isArray(c?.holidays)?holidayDefinitions({holidays:c.holidays}).filter(h=>c.holidays.some(saved=>saved?.id===h.id)):[],
   reminderReceipts:restoreReminderReceipts(c?.reminderReceipts),weekendDays:restoreWeekendDays(c?.weekendDays)});
- const construction=restoreConstructionWorld(s.world?.construction);
- compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture)),
-  outdoors:restoreOutdoorsWorld(s.world?.outdoors,construction,at)});
+ if(compactWorld){
+  // The trusted compact restorer already performed the exact native
+  // floor/furniture/route inverse; never feed schema2 into the v1 sanitizer.
+  compare('world',compactWorld);
+  assert(root.world===compactWorld,'checkpoint-compact-world-context');
+ }else{
+  const construction=restoreConstructionWorld(s.world?.construction);
+  compare('world',{construction,furniture:migrateWindowMounts(construction,restoreFurnitureWorld(s.world?.furniture)),
+   outdoors:restoreOutdoorsWorld(s.world?.outdoors,construction,at)});
+ }
  compare('shop',restoreFurnitureShop(s.shop));
  compare('financialHistory',restoreFinancialHistory(s.financialHistory));
  compare('homeMarket',restoreHomeMarket(s.homeMarket));
@@ -386,7 +395,7 @@ function validateCheckpointWork(root,index){
   if(s.incident)assert(s.incident.createdAt<=at&&(s.incident.resolvedAt===null||s.incident.resolvedAt<=at),'checkpoint-work-incident');
  }
 }
-function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null,spatial=null){
+function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null,spatial=null,compactWorld=null){
  assertJsonTree(layout);
  assert(exact(layout,['kind','schema','clock','autonomyEnabled','selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','people','shared','runtimeClockByResident']),'checkpoint-layout');
  const index=createDetachedHouseholdIndex(layout,spatial),ids=index.activeIds,s=layout.shared;
@@ -423,12 +432,18 @@ function restoreNativeCheckpoint(layout,returningId=null,newAspiration=null,spat
    detached.shared.careerSystem.byResident[id]={...s.careerSystem.byResident[id],currentShift:null};
  }
  const root=createIndependentSoloHousehold(detached,spatial);
+ // The native constructor performs its usual detached JSON copy. Restore
+ // the qualified world brand only inside this transient strict inverse.
+ if(compactWorld){
+  assert(!spatial&&equal(root.world,compactWorld),'checkpoint-compact-world-context');
+  root.world=compactWorld;
+ }
  for(const id of index.ids){
   const c=layout.runtimeClockByResident[id];
   assert(c.minutes<=root.minutes&&(!ids.includes(id)||equal(c,layout.clock)),'checkpoint-clock-scope');
   validatePersonalOwner(root,id,layout.people[id],c);
  }
- validateSharedOwners(root,layout,index);
+ validateSharedOwners(root,layout,index,compactWorld);
  // Restore the original career owner map BEFORE the native scope binding;
  // only the detached bootstrap copy was stripped of current shift state.
  root.careerSystem=copy(s.careerSystem);
@@ -493,6 +508,53 @@ export function restoreIndependentCheckpointBytes(raw,{spatial=null}={}){
   assert(exact(envelope,['kind','schema','layout'])&&envelope.kind===CHECKPOINT_KIND&&envelope.schema===(spatial?2:CHECKPOINT_SCHEMA)&&envelope.layout?.schema===envelope.schema,'checkpoint-envelope');
   return {ok:true,root:restoreNativeCheckpoint(envelope.layout,null,null,spatial)};
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
+}
+/** WORLD-04 B2c.3. Strict compact native checkpoint qualification.
+ * This is a detached, quiescent owner slice, not a second live game.
+ * The legacy native reader still rejects compact construction. Trusted
+ * current topology selects the plan; JSON never grants geometry or a lease.
+ * The temporary integrated native root does not escape this function.
+ */
+export function validateCompactOwnerCheckpointBytes(raw,{topology,address}={}){
+ try{
+  assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
+  const envelope=JSON.parse(raw);
+  assert(exact(envelope,['kind','schema','layout'])&&envelope.kind===CHECKPOINT_KIND&&envelope.schema===1&&
+   envelope.layout?.schema===1,'checkpoint-compact-envelope');
+  const trusted=createNeighborhoodTopology();
+  assert(trusted.ok&&topology?.ok===true&&topology.catalog===trusted.catalog&&topology.spatial===trusted.spatial&&
+   equal(topology.mapping,trusted.mapping),'checkpoint-compact-context');
+  assert(exact(address,['householdId','dwellingId','lotId'])&&
+   /^[a-z][a-z0-9._-]{0,95}$/.test(address.householdId)&&typeof address.householdId==='string'&&
+   /^[a-z][a-z0-9_-]{0,47}$/.test(address.dwellingId)&&typeof address.dwellingId==='string'&&
+   typeof address.lotId==='string'&&address.householdId!==trusted.mapping.householdId&&
+   address.dwellingId!==trusted.mapping.dwellingId&&address.lotId!==trusted.mapping.lotId,'checkpoint-compact-address');
+  const layout=envelope.layout,s=layout.shared;
+  assertJsonTree(layout);
+  const index=createDetachedHouseholdIndex(layout);
+  assert(layout.activeDwellingId===address.dwellingId&&index.ids.every(id=>
+   layout.linksByResident[id].dwellingId===null||layout.linksByResident[id].dwellingId===address.dwellingId),
+   'checkpoint-compact-residence');
+  assert(index.activeIds.every(id=>layout.people[id].visual.kind==='cas'),'checkpoint-compact-cas-required');
+  // Until compact active command/travel/effect ownership is qualified, do
+  // not silently cancel or normalize a live intent to admit an image.
+  assert(index.ids.every(id=>layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession&&
+   !s.careerSystem?.byResident?.[id]?.currentShift)&&
+   !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
+   !(s.familyPlans?.mealTracks?.length)&&
+   Object.values(s.actionQueues?.byResident??{}).every(rows=>Array.isArray(rows)&&!rows.length)&&
+   Object.values(s.actionQueues?.blockedByResident??{}).every(rows=>Array.isArray(rows)&&!rows.length),
+   'checkpoint-compact-active-intent-pending');
+  const context=createProspectiveResidentialGeometry(topology,address.lotId);
+  assert(context.ok,'checkpoint-compact-context');
+  const world=restoreCompactResidentialWorld(s.world,context.geometry);
+  assert(world.ok,'checkpoint-compact-'+(world.reason||'world'));
+  const root=restoreNativeCheckpoint(layout,null,null,null,world.world);
+  const directory=createPopulationDirectory(root),restored=snapshotIndependentHousehold(root);
+  nativeEqual(layout,restored,'compact-inverse');
+  return Object.freeze({ok:true,layout:freezeCheckpointLayout(restored),
+   identities:freezeCheckpointLayout(copy(directory.list())),referenceOnlyIds:freezeCheckpointLayout([...directory.referenceOnlyIds])});
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-unqualified');}
 }
 function prepareCheckpointWrite(root,retainCityCandidate=false){
  try{
