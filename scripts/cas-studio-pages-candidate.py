@@ -8,6 +8,9 @@ spec=importlib.util.spec_from_file_location('release',root/'scripts/ci-cd-r1-c-r
 release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
 start=time.monotonic()
 release.run('node scripts/ci-guard.mjs')
+# The Pages workflow stages these pinned furniture releases before its Node
+# gate. The candidate shell helper must provide the same inputs in that order.
+release.run('python3 scripts/stage-furniture-a2.py')
 timing={}
 for name,cmd in release.release_steps():
     if name=='Check game rules and browser source syntax':

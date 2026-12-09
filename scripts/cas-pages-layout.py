@@ -69,7 +69,6 @@ def qa(site):
         if not (ROOT/name).is_dir(): raise RuntimeError('Missing staged '+name)
         (site/name).symlink_to(ROOT/name,target_is_directory=True)
     # Same immutable public package for real browser QA.
-    import subprocess
     subprocess.run([sys.executable,str(ROOT/'scripts/stage-hunter-art.py'),str(site/'assets/hunter-art-v1')],check=True)
     verify(site)
     # Negative control: remove the exact dependency omitted in the incident.
