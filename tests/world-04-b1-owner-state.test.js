@@ -318,7 +318,7 @@ test('WORLD-04 B1 closed multi-owner inverse rejects dropped/orphaned or readdre
 // B2b.2 qualification: this synthetic already-admitted two-owner image is
 // ONLY a pure codec fixture. No production admission command exists yet.
 function currentFixture(x){
- const initial=ok(prepareCity3InitialEnvelope(x.source,top)),state=ok(assembleCityOwnerState(x.source,top,{catalog:x.catalog,neighbors:[x.b]})).state;
+ const initial=ok(prepareCity3InitialEnvelope(x.source,top)),state=ok(assembleCityOwnerState(x.source,top,{catalog:x.catalog,neighbors:[{address:x.b.address,bytes:x.b.bytes}]})).state;
  const envelope={...copy(initial.envelope),phase:'current',meta:{...initial.envelope.meta,generation:initial.envelope.meta.generation+1},
   currentCatalog:copy(ok(catalogSnapshot(x.catalog)).value),state};
  return {initial,bytes:JSON.stringify(envelope),state};
