@@ -103,12 +103,17 @@ export function restoreProfessionalGoals(raw,system){
       const old=legacy?null:raw.byResident[id]?.[career.id];
       const contract=system.byResident?.[id];
       const stories=system.incidentHistory?.[id]||[];
-      const relevant=stories.some(h=>h.careerId===career.id&&h.performanceDelta>0);
+      const relevant=legacy&&stories.some(h=>h.careerId===career.id&&h.performanceDelta>0);
       if(!old&&!(legacy&&contract?.careerId===career.id&&contract.workedShifts>0)&&!relevant)continue;
       const item=cleanCareer(old,career.id);
       if(legacy&&contract?.careerId===career.id)
         item.shifts=Math.min(MAX_SHIFTS,Math.max(0,contract.workedShifts||0));
-      for(const h of stories){
+      // An existing schema1 record is authoritative, including sparse proof
+      // maps written before fractional timestamps were retained. Backfilling
+      // it on read changes a valid checkpoint and breaks its strict inverse.
+      // Only pre-goal saves need journal-derived migration; native decisions
+      // continue recording all new proofs, including fractional timestamps.
+      for(const h of legacy?stories:[]){
         if(h.careerId!==career.id||h.performanceDelta<=0||
           !workScenario(career.id,h.scenarioId)||!properId(h.id)||
           !VALID_TIME(h.at))continue;
