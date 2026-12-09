@@ -179,6 +179,18 @@ function assemble(slices,parsed,catalog){
   need(historicalGraphs<=1,'city3-social-history-collision');
   graph.nextSeq=Math.max(graph.nextSeq,g.nextSeq);graph.persons.push(...g.persons);graph.familyLinks.push(...g.familyLinks);
   merge(graph.pairs,g.pairs,'city3-duplicate-pair');merge(graph.lifeStages,g.lifeStages,'city3-duplicate-life-stage');
+  if(own(g,'reputation')){
+   need(exact(g.reputation,['schema','byPair'])&&g.reputation.schema===1&&record(g.reputation.byPair),
+    'city3-reputation-shape');
+   if(!own(graph,'reputation'))graph.reputation={schema:1,byPair:{}};
+   for(const [key,rows] of Object.entries(g.reputation.byPair)){
+    let pair;try{pair=JSON.parse(key);}catch{throw Error('city3-reputation-owner');}
+    need(Array.isArray(pair)&&pair.length===2&&pair[0]!==pair[1]&&JSON.stringify(pair)===key&&pair.every(belongs)&&
+     Array.isArray(rows)&&rows.length>0&&rows.every(row=>Array.isArray(row)&&
+      (row.length===3||row.length===7&&belongs(row[3])&&belongs(row[4]))),'city3-reputation-owner');
+    insert(graph.reputation.byPair,key,rows,'city3-reputation-duplicate');
+   }
+  }
   for(const [system,field] of ALLOC){
    if(!own(local,system))continue;
    const n=local[system][field];need(Number.isSafeInteger(n)&&n>=1,'city3-allocator-missing');
@@ -228,6 +240,13 @@ function lower(state,hid){
  const g=state.systems.socialGraph;
  systems.socialGraph={schema:1,persons:p.graph.persons,nextSeq:p.graph.nextSeq,pairs:pick(g.pairs,p.graph.pairKeys),
   lifeStages:pick(g.lifeStages,p.graph.stageKeys),familyLinks:g.familyLinks.filter(e=>graphOwner(e.from)&&graphOwner(e.to))};
+ if(own(g,'reputation')){
+  const rows=select(g.reputation.byPair,key=>{
+   let pair;try{pair=JSON.parse(key);}catch{throw Error('city3-reputation-owner');}
+   return Array.isArray(pair)&&pair.length===2&&pair.every(graphOwner);
+  });
+  if(Object.keys(rows).length)systems.socialGraph.reputation={schema:1,byPair:rows};
+ }
  for(const [system,field] of ALLOC){
   if(own(systems,system)){
    need(own(p.allocators,field)&&!own(systems[system],field),'city3-allocator-scope');systems[system][field]=p.allocators[field];
