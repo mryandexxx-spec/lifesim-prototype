@@ -511,7 +511,7 @@ export function restoreIndependentCheckpointBytes(raw,{spatial=null}={}){
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-unqualified');}
 }
 /** WORLD-04 B2c.3. Strict compact native checkpoint qualification.
- * This is a detached, quiescent owner slice, not a second live game.
+ * This is a detached, narrowly admitted owner slice, not a second live game.
  * The legacy native reader still rejects compact construction. Trusted
  * current topology selects the plan; JSON never grants geometry or a lease.
  * The temporary integrated native root does not escape this function.
@@ -537,9 +537,28 @@ export function validateCompactOwnerCheckpointBytes(raw,{topology,address}={}){
    layout.linksByResident[id].dwellingId===null||layout.linksByResident[id].dwellingId===address.dwellingId),
    'checkpoint-compact-residence');
   assert(index.activeIds.every(id=>layout.people[id].visual.kind==='cas'),'checkpoint-compact-cas-required');
-  // Until compact active command/travel/effect ownership is qualified, do
-  // not silently cancel or normalize a live intent to admit an image.
-  assert(index.ids.every(id=>layout.people[id].actor.action===null&&!layout.people[id].actor.activitySession&&
+  // B2c.8 admits only the already qualified single-person native care
+  // actions. Native strict restore still verifies the actual furniture,
+  // position, phase, duration, route, collision and complete inverse.
+  // This is transport validity, NOT authorization to start or advance it.
+  const active=index.ids.filter(id=>layout.people[id].actor.action!==null);
+  if(active.length){
+   const id=active[0],a=layout.people[id].actor.action;
+   assert(active.length===1&&index.ids.length===1&&index.activeIds.includes(id)&&
+    !layout.autonomyEnabled&&s.careerSystem?.byResident?.[id]===null&&
+    !s.recruitmentSystem?.byResident?.[id]&&record(a)&&
+    ['shower','toilet','sofa'].includes(a.id)&&a.automatic===false&&
+    typeof a.targetInstanceId==='string'&&
+    exact(a,['id','phase','elapsed','automatic','targetInstanceId',
+     ...(a.phase==='using'&&a.id==='sofa'?['manualFullLeisure']:
+        a.phase==='using'&&own(a,'shortSelfCare')?['shortSelfCare']:[])])&&
+    (a.phase!=='using'||a.id!=='sofa'||a.manualFullLeisure===true)&&
+    s.actionQueues?.nextSeq>1,
+    'checkpoint-compact-active-intent-pending');
+  }
+  // Unsupported activity, queues, work, travel and cross-owner sessions
+  // still fail closed; never normalize away an active intent.
+  assert(index.ids.every(id=>!layout.people[id].actor.activitySession&&
    !s.careerSystem?.byResident?.[id]?.currentShift)&&
    !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
    !(s.familyPlans?.mealTracks?.length)&&
@@ -559,8 +578,8 @@ export function validateCompactOwnerCheckpointBytes(raw,{topology,address}={}){
 }
 /** B2c.7: a bounded, non-persistable compact local-phase witness.
  * Both paths run the existing native FIFO/actor executor. The intermediate
- * checkpoint is restored by the SAME strict inverse, only inside this
- * diagnostic function. Ordinary compact/City3 readers remain quiescent.
+ * checkpoint is restored by the SAME strict inverse. B2c.8 admits the
+ * qualified care states as transport, not independent city time.
  * The temporary clock represents a test interval, NOT city time authority.
  * Do not call this from the installed game, UI or scheduler.
  */
@@ -573,7 +592,7 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
    target.kind==='furniture'&&typeof target.id==='string'&&target.slot===null&&
    ['shower','toilet','sofa'].includes(target.actionId),'checkpoint-compact-local-target');
   assert(typeof id==='string'&&own(before.people,id)&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
-   Object.keys(before.people).length===1&&!before.autonomyEnabled&&!before.clock.paused&&
+   Object.keys(before.people).length===1&&before.people[id].actor.action===null&&!before.autonomyEnabled&&!before.clock.paused&&
    s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
    Math.floor(before.clock.minutes/1440)===Math.floor((before.clock.minutes+120)/1440),
    'checkpoint-compact-local-scope');
@@ -593,6 +612,7 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
    assert(started.length===1&&started[0].residentId===id&&actor.action?.id===actionId&&
     actor.action.targetInstanceId===target.id&&actor.action.phase==='walking','checkpoint-compact-local-start');
    const start=copy(actor.position),initialNeed=actor.needs[needKey];
+   const walkingSnapshot=snapshotIndependentHousehold(root);let midpointSteps=0;
    // Fixed native reference step; no alternate need or walking formula.
    for(;steps<400&&actor.action;steps++){
     const prior=actor.action;
@@ -605,7 +625,8 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
      'checkpoint-compact-local-action');
     if(!midpoint&&actor.action?.phase==='using'&&actor.action.elapsed>=.6){
      midpoint=snapshotIndependentHousehold(root);
-     // A real active native snapshot, explicitly NOT an admissible public save.
+     midpointSteps=steps+1;
+     // A real active native snapshot; it is not standalone city time authority.
      const rebuilt=makeRoot(midpoint);
      nativeEqual(midpoint,snapshotIndependentHousehold(rebuilt),'compact-local-midpoint');
      if(reload){root=rebuilt;actor=savedResidentActor(root,id);}
@@ -630,7 +651,7 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
    nativeEqual(before.people[id].identity,after.people[id].identity,'compact-local-identity');
    nativeEqual(before.people[id].visual,after.people[id].visual,'compact-local-visual');
    nativeEqual(before.linksByResident,after.linksByResident,'compact-local-membership');
-   return {layout:checked.layout,midpoint:freezeCheckpointLayout(midpoint),steps,walking,using,
+   return {layout:checked.layout,walkingSnapshot:freezeCheckpointLayout(walkingSnapshot),midpoint:freezeCheckpointLayout(midpoint),midpointSteps,steps,walking,using,
     initialNeed,finalNeed:actor.needs[needKey],start,end:copy(actor.position),event:actor.event};
   }
   const uninterrupted=run(false),resumed=run(true);

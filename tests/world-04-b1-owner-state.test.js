@@ -1009,7 +1009,10 @@ test('WORLD-04 B2c.7 native compact care lifecycle and resumed parity without ad
   const address={householdId:req.householdId,dwellingId:req.dwellingId,lotId:req.lotId};
   const nativeBytes=l=>JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:l});
   ok(validateCompactOwnerCheckpointBytes(nativeBytes(result.layout),{topology:top,address}));
-  refused(validateCompactOwnerCheckpointBytes(nativeBytes(result.midpoint),{topology:top,address}),'checkpoint-compact-active-intent-pending');
+  // B2c.8: the narrow care transport is now admitted, but its independent
+  // clock still cannot become a city save.
+  assert.deepEqual(ok(validateCompactOwnerCheckpointBytes(nativeBytes(result.midpoint),{topology:top,address})).layout,result.midpoint);
+  refused(projectCityOwnerLayouts(x.source,JSON.stringify(state),{...read.layouts,[req.householdId]:result.midpoint},top),'city3-common-clock');
   refused(projectCityOwnerLayouts(x.source,JSON.stringify(state),{...read.layouts,[req.householdId]:result.layout},top),'city3-common-clock');
  }
  assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
@@ -1026,5 +1029,74 @@ test('WORLD-04 B2c.7 local action witness refuses forged and foreign contexts an
  refused(qualifyCity3CompactHomeAction(proof,{...req,residentId:waiting},target),'city3-compact-home-resident');
  refused(qualifyCity3CompactHomeAction(proof,req,{...target,lotId:'sun-court'}),'city3-compact-home-target');
  refused(qualifyCity3CompactHomeAction(proof,req,{...target,id:'compact-fridge-1',actionId:'fridge'}),'city3-compact-local-checkpoint-compact-local-target');
+ assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
+});
+
+
+// B2c.8: real care snapshots at a single common time, no new writer.
+test('WORLD-04 B2c.8 common-clock City3 envelope preserves native walking, using and completed compact care',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,id=x.ids[0],hid=top.mapping.householdId;
+ const p=ok(s.prepareResidence(s.state,{id,lotId:'sage-cottage'}));ok(s.commitResidence(p.preview,{confirmed:true}));
+ const state=s.state,bytes=ok(s.exportBound()).text,count=x.f.writes(),read=ok(parseCity3Envelope(bytes,top));
+ const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(state),top));
+ const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId:id};
+ const target={lotId:req.lotId,kind:'furniture',id:'compact-shower-1',actionId:'shower',slot:null};
+ const local=ok(qualifyCity3CompactHomeAction(proof,req,target)),address={householdId:req.householdId,dwellingId:req.dwellingId,lotId:req.lotId};
+ const root=nativeFromLayout(read.layouts[hid],top.spatial),owner=captureNativeEffectOwner(root,top);
+ let previous=bytes,previousState=state,at=0,generation=read.envelope.meta.generation;
+ for(const [layout,steps,phase] of [[local.walkingSnapshot,0,'walking'],[local.midpoint,local.midpointSteps,'using'],[local.layout,local.steps,null]]){
+  while(at<steps){advanceHouseholdRuntime(root,.3,null,owner);at++;}
+  const layouts={[hid]:snapshotIndependentHousehold(root),[req.householdId]:layout};
+  assert.deepEqual(layouts[hid].clock,layout.clock);
+  const projected=ok(projectCityOwnerLayouts(x.source,JSON.stringify(previousState),layouts,top));
+  assert.deepEqual(projected.layouts,layouts);
+  const next=ok(prepareCity3CurrentEnvelope(previous,projected.bytes,top));
+  assert.equal(next.changed,true);
+  assert.equal(next.parsed.envelope.meta.generation,++generation);
+  const cold=ok(parseCity3Envelope(next.bytes,top));
+  assert.deepEqual(cold.layouts,layouts);
+  assert.equal(cold.layouts[req.householdId].people[id].actor.action?.phase??null,phase);
+  assert.equal(cold.envelope.recovery.bytes,x.source);
+  assert.deepEqual(cold.envelope.sourceFence,read.envelope.sourceFence);
+  assert.deepEqual(cold.envelope.state.registry.identityHistoryOwner,state.registry.identityHistoryOwner);
+  assert.deepEqual(cold.envelope.state.registry.linksByResident,state.registry.linksByResident);
+  assert.deepEqual(cold.envelope.state.people[id].identity,state.people[id].identity);
+  refused(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout})));
+  assert.deepEqual(ok(validateCompactOwnerCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout}),{topology:top,address})).layout,layout);
+  previous=next.bytes;previousState=cold.envelope.state;
+ }
+ assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
+ assert.equal(x.f.storage.getItem('source'),x.f.original);
+});
+test('WORLD-04 B2c.8 active compact transport refuses unsupported intents and corrupt native physical state',async t=>{
+ const x=await draftResidenceFixture(t),s=x.session,id=x.ids[0],p=ok(s.prepareResidence(s.state,{id,lotId:'sage-cottage'}));
+ ok(s.commitResidence(p.preview,{confirmed:true}));
+ const bytes=ok(s.exportBound()).text,count=x.f.writes(),state=s.state;
+ const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(state),top));
+ const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId:id};
+ const target={lotId:req.lotId,kind:'furniture',id:'compact-toilet-1',actionId:'toilet',slot:null};
+ const witness=ok(qualifyCity3CompactHomeAction(proof,req,target));
+ const address={householdId:req.householdId,dwellingId:req.dwellingId,lotId:req.lotId};
+ const encode=layout=>JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout});
+ const validate=layout=>validateCompactOwnerCheckpointBytes(encode(layout),{topology:top,address});
+ assert.deepEqual(ok(validate(witness.midpoint)).layout,witness.midpoint);
+ for(const edit of [
+  l=>{l.people[id].actor.action.id='fridge';},
+  l=>{l.people[id].actor.action.automatic=true;},
+  l=>{l.people[id].actor.action.targetInstanceId='home-toilet-1';},
+  l=>{l.people[id].actor.action.elapsed=999;},
+  l=>{l.people[id].actor.action.foreign=true;},
+  l=>{l.people[id].actor.position={x:12,z:0};},
+  l=>{l.people[id].actor.position=copy(witness.start);},
+  l=>{l.people[id].actor.action.phase='walking';},
+  l=>{l.shared.actionQueues.nextSeq=1;},
+  l=>{assert.ok(enqueueAction(l.shared.actionQueues,id,{type:'object',actionId:'sofa'}));}
+ ]){
+  const corrupt=copy(witness.midpoint);edit(corrupt);
+  refused(validate(corrupt));
+  refused(partitionDetachedOwnerSlice(encode(corrupt),top.catalog,address,top));
+ }
+ const paused=copy(witness.midpoint);paused.clock.paused=true;paused.runtimeClockByResident[id].paused=true;
+ assert.deepEqual(ok(validate(paused)).layout,paused);
  assert.equal(s.state,state);assert.equal(x.f.writes(),count);assert.equal(ok(s.exportBound()).text,bytes);
 });
