@@ -9,12 +9,12 @@ assert.equal(hash(inputs),FROZEN_INPUT_HASH,'exact pre-experiment frozen native 
 const idle=rows=>rows.every(r=>!r.action&&!r.pending.length&&!r.blocked.length);
 const careBlocked=(row,kind)=>row.blocked.filter(t=>t.type==='object'&&t.actionId===kind);
 function save(){if(process.env.WORLD_M2_RECEIPTS)writeFileSync(process.env.WORLD_M2_RECEIPTS,JSON.stringify({inputHash:hash(inputs),totals,receipts},null,2));}
-function step(w){totals.quanta++;assert.ok(totals.quanta<=29196);return ok(w.step());}
+function step(w){totals.quanta++;assert.ok(totals.quanta<=29196);const r=w.step();if(!r.ok){const e=new Error(r.reason);e.nativeFailure=r;throw e;}return r;}
 function start(f,bytes=f.bytes,max=800){return ok(beginCompactManualQualification(bytes,{topology,address:f.address,maximumSteps:max})).workset;}
 function branch(f,kind,{mode='care',queued=null,probes=false}={}){
  totals.fullBranches++;const w=start(f,queued??f.bytes),trace=[],used=new Set(),done=new Set(),slots=new Set(),retry=[],snapshots=[];
  let observed,steps=0,ops=0,phase='staging',cancelled=false,expected=null,maxReservations=0,firstUse=null,last=[],minStoredPoseDistance=Infinity;const sampled=new Set(),crossings=[],completionMemories=[];
- const snapshot=label=>{const s=ok(w.snapshot());snapshots.push({label,steps:s.steps,hash:hash(s.bytes)});return s;};
+ const snapshot=label=>{const s=ok(w.snapshot());snapshots.push({label,steps:s.steps,hash:hash(s.bytes),bytes:s.bytes});return s;};
  const enqueue=(id,c)=>{ops++;const r=ok(w.enqueue(id,c));trace.push({op:'enqueue',id,task:r.task,steps});return r;};
  const probe=label=>{const s=snapshot(label),cold=start(f,s.bytes,1);totals.shortBranches++;try{step(cold);expected=ok(cold.snapshot()).layout;}finally{cold.dispose();}sampled.add(label);};
  try{
@@ -100,8 +100,8 @@ function branch(f,kind,{mode='care',queued=null,probes=false}={}){
   if(probes)assert.equal(sampled.has(mode==='cancel'?'cancel-next':'walking'),true);
   const final=ok(w.close());
   if(mode!=='door')for(let i=0;i<f.ids.length;i++)assert.equal(final.layout.people[f.ids[i]].actor.mind.memories.filter(m=>m.id===kind).length,mode==='cancel'&&i===0?0:1);
-  return {ok:true,queued,layout:final.layout,summary:{steps,ops,phase,maxReservations,minStoredPoseDistance,slots:[...slots],used:[...used],done:[...done],completionMemories,crossings,firstUse,retry,snapshots,trace}};
- }catch(e){return {ok:false,queued,error:e.message,summary:{steps,ops,phase,used:[...used],done:[...done],completionMemories,crossings,retry,snapshots,trace,last}};}
+  return {ok:true,queued,layout:final.layout,bytes:final.bytes,summary:{steps,ops,phase,maxReservations,minStoredPoseDistance,slots:[...slots],used:[...used],done:[...done],completionMemories,crossings,firstUse,retry,snapshots,trace}};
+ }catch(e){return {ok:false,queued,error:e.message,summary:{steps,ops,phase,used:[...used],done:[...done],completionMemories,crossings,retry,snapshots,trace,last,nativeFailure:e.nativeFailure}};}
  finally{w.dispose();}
 }
 function positive(f,kind,mode='care'){
@@ -109,7 +109,7 @@ function positive(f,kind,mode='care'){
  const b=a.queued?branch(f,kind,{mode,queued:a.queued}):{ok:false,error:'no valid queued checkpoint; control not started'};
  let equal=false,error;
  if(a.ok&&b.ok)try{assert.deepEqual(a.layout,b.layout);equal=true;}catch(e){error=e.message;}
- receipts.push({name,sourceHash:f.sourceHash,continuous:a.summary,cold:b.summary,ok:a.ok&&b.ok&&equal,error:a.error??b.error??error});save();
+ receipts.push({name,sourceHash:f.sourceHash,continuous:a.summary,cold:b.summary,continuousBytes:a.bytes,coldBytes:b.bytes,ok:a.ok&&b.ok&&equal,error:a.error??b.error??error});save();
  console.log('WORLD_M2_CASE '+JSON.stringify({name,ok:a.ok&&b.ok&&equal,steps:[a.summary?.steps,b.summary?.steps],error:a.error??b.error??error}));
  return a.ok&&b.ok&&equal;
 }

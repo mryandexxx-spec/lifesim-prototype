@@ -698,8 +698,13 @@ export function beginCompactManualQualification(raw,{topology,address,maximumSte
      const observed=observe();
      for(let i=0;i<ids.length;i++){
       const a=observed[i],b=prior[i],distance=Math.hypot(a.position.x-b.position.x,a.position.z-b.position.z);
-      assert(distance<=extraRouteTravelBudget(b.action??a.action,.3)+.065+1e-8&&
-       isClearLine(b.position,a.position,root.world)&&residentCollisionFree(root,a.id,a.position),'checkpoint-compact-manual-physical');
+      const budget=extraRouteTravelBudget(b.action??a.action,.3)+.065+1e-8,
+       staticClear=isClearLine(b.position,a.position,root.world),peerClear=residentCollisionFree(root,a.id,a.position);
+      if(!(distance<=budget&&staticClear&&peerClear)){
+       dispose();
+       return freezeCheckpointLayout({ok:false,reason:'checkpoint-compact-manual-physical',steps,prior,observed,
+        failedResidentId:a.id,physical:{distance,budget,staticClear,peerClear}});
+      }
      }
      nativeEqual(root.shop,s.shop,'compact-manual-finance');nativeEqual(root.financialHistory,s.financialHistory,'compact-manual-ledger');
      nativeEqual(root.socialGraph,s.socialGraph,'compact-manual-graph');
