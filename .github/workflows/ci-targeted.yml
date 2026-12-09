@@ -913,7 +913,7 @@ jobs:
           if-no-files-found: warn
   cas-studio-pages-candidate:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.cas_studio_native == 'true' || needs.targeted.outputs.c_probe == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     strategy:
       fail-fast: false
       matrix:

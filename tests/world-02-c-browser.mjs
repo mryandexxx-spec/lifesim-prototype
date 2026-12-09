@@ -93,6 +93,30 @@ async function download(p,selector){
  const path=await event.path();assert.ok(path);const text=readFileSync(path,'utf8');
  return {text,name:event.suggestedFilename()};
 }
+async function portableDownload(p){
+ // File delivery is asynchronous. Observe the exact durable pair in the
+ // same call that turns the native JSON Blob into its download URL; a later
+ // autosave may legitimately persist the subsequent export notification.
+ await p.evaluate(({source,key})=>{
+  const create=URL.createObjectURL;window.__cPortableWitnesses=[];
+  URL.createObjectURL=function(blob){
+   const url=create.call(this,blob);
+   if(blob instanceof Blob&&blob.type==='application/json;charset=utf-8')
+    __cPortableWitnesses.push({url,pair:{source:localStorage.getItem(source),bound:localStorage.getItem(key)},
+     ready:window.__LifeSimWorldReadQA.status(),rootBytes:window.__LifeSimWorldReadQA.rootBytes()});
+   return url;
+  };
+  window.__cRestorePortableObserver=()=>{URL.createObjectURL=create;delete window.__cRestorePortableObserver;return __cPortableWitnesses;};
+ },{source:SOURCE_KEY,key:BOUND_KEY});
+ let out,witnesses;
+ try{out=await download(p,'#backup-export-btn');}
+ finally{witnesses=await p.evaluate(()=>__cRestorePortableObserver());}
+ assert.equal(witnesses.length,1,'one actual native JSON export Blob');
+ const witness=witnesses[0];assert.ok(witness.ready.ready&&!witness.ready.locked&&witness.ready.lease);
+ assert.equal(out.text,witness.pair.bound,'download is the exact durable city at native Blob creation');
+ recordResult({stage:'portable-export-same-call',witness,laterPair:await stored(p)});
+ return {...out,witness};
+}
 async function rawExport(p){
  const before=await stored(p),count=await counters(p);
  const out=await download(p,'#city-recovery-export'),bundle=JSON.parse(out.text);
@@ -315,8 +339,8 @@ async function boundedWork(){
  await oneTrustedFlowerEdit(main.p);
 
  await tap(main.p,'#view-toggle');
- const portable=await download(main.p,'#backup-export-btn');
- const exportedPair=await stored(main.p);assert.equal(portable.text,exportedPair.bound,'download is the current durable city');
+ const portable=await portableDownload(main.p);
+ assert.equal(portable.witness.pair.source,f.pair.source,'portable export preserves original source fence');
  const exported=ok(state.parseCityEnvelope(portable.text,top.catalog,top.mapping)),expected=registry.snapshotIndependentHousehold(exported.root);
  assert.ok(exported.root.phoneCalls.active&&exported.root.additionalSocial);
  await tap(main.p,'#view-close');
