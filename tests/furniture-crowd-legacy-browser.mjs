@@ -9,6 +9,8 @@ import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
 import {R2_SOURCE_SHA256} from './furniture-crowd-fixture.mjs';
 import {furnitureSnapshotActor} from './furniture-snapshot-actor.mjs';
+import {findPath} from '../src/navigation.js';
+import {residentCollisionFree} from '../src/resident-activity-runtime.js';
 const source=readFileSync(new URL('./fixtures/furniture-crowd-r2.json',import.meta.url),'utf8');assert.equal(createHash('sha256').update(source).digest('hex'),R2_SOURCE_SHA256);
 const original=JSON.parse(source),key=SAVE_KEY,bound=key+'.population-v1',out='artifacts/furniture-owner';mkdirSync(out,{recursive:true});
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim();assert.equal(head,process.env.FURNITURE_OWNER_SHA??head);
@@ -50,8 +52,27 @@ try{
   // Follow with a real ground command to demonstrate that explicit escape
   // released the owner, not merely a visual panel. Camera change is QA-only.
   await tap('#queue-close');await tap('#pick-mira');await p.evaluate(()=>__LifeSimFocusObjectQA('home-toilet-1',0));
-  const point=await p.evaluate(async()=>{const {Application,Vec3}=await import('playcanvas'),app=Application.getApplication(),cam=app.root.findComponent('camera'),rect=app.graphicsDevice.canvas.getBoundingClientRect(),at=cam.worldToScreen(new Vec3(-1.65,-.53,2.2));return {x:rect.left+at.x,y:rect.top+at.y};});
-  await p.touchscreen.tap(point.x,point.y);await p.locator('#ground-walk-action').waitFor({state:'visible'});assert.match(await p.locator('#ground-walk-action-label').innerText(),/Идти сюда/);await tap('#ground-walk-action');
+  // A floor projection can be occluded by an installed shower or the HUD.
+  // Preview only real reachable floor points; then touch the actual canvas
+  // and require the native ground offer before issuing the one command.
+  const candidates=[];
+  for(const z of [1.2,1.7,2.2,2.7])for(const x of [-2.8,-2.3,-1.8,-1.3,-.8,0]){
+   const at={x,z};if(Math.hypot(x-actor(cancelled).position.x,z-actor(cancelled).position.z)>.65&&
+    residentCollisionFree(cancelled,'mira',at)&&findPath(actor(cancelled).position,at,cancelled.world))candidates.push(at);
+  }
+  const points=await p.evaluate(async candidates=>{const {Application,Vec3}=await import('playcanvas'),app=Application.getApplication(),cam=app.root.findComponent('camera'),canvas=app.graphicsDevice.canvas,rect=canvas.getBoundingClientRect();return candidates.map(at=>{const q=cam.worldToScreen(new Vec3(at.x,-.53,at.z));return {x:rect.left+q.x,y:rect.top+q.y,at};}).filter(q=>document.elementFromPoint(q.x,q.y)===canvas);},candidates);
+  let offered=false;report.groundAttempts=[];
+  for(const point of points){
+   const touches=await p.evaluate(()=>__legacyCrowdTouches);await p.touchscreen.tap(point.x,point.y);
+   assert.ok(await p.evaluate(n=>__legacyCrowdTouches>n,touches));
+   await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+   offered=await p.locator('#ground-walk-action').isVisible()&&await p.locator('#ground-walk-action').isEnabled()&&/Идти сюда/.test(await p.locator('#ground-walk-action-label').innerText());
+   report.groundAttempts.push({point,offered});if(offered)break;
+   if(await p.locator('#close-action').isVisible())await tap('#close-action');
+   if(await p.locator('#ground-walk-close').isVisible())await tap('#ground-walk-close');
+  }
+  assert.ok(offered,'reachable visible floor must expose the actual native move offer');
+  assert.deepEqual(await root(),cancelled,'floor preview cannot mutate the native root');await tap('#ground-walk-action');
   const queued=await root();assert.ok(queued.actionQueues.byResident.mira.some(c=>c.type==='move'));await tap('#pause-btn');let moved=false;
   for(let i=0;i<240;i++){const r=await root(),a=actor(r);if(!a.action&&r.actionQueues.byResident.mira.length===0&&Math.hypot(a.position.x-actor(cancelled).position.x,a.position.z-actor(cancelled).position.z)>.5){moved=true;break;}await p.waitForTimeout(70);}
   assert.ok(moved,'subsequent trusted native move completes after shared stop');await tap('#pause-btn');report.disposition=using?'EXACT_INGRESS_USING_AND_ESCAPE':'LEGACY_RETRY_AND_ESCAPE';report.manualContinuation=true;report.status='PASS';await p.screenshot({path:out+'/legacy-crowd-escape.png'});
