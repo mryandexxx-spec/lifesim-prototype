@@ -8,6 +8,8 @@ import {furnitureSnapshotActor} from './furniture-snapshot-actor.mjs';
 import {createNativeStorageReader} from './world-02-c-storage-fixture.mjs';
 import {SAVE_KEY} from '../src/simulation.js';
 import {UI_TOUR_STORAGE_KEY} from '../src/ui-onboarding.js';
+import {upgradeActionQueuesForTravel} from '../src/action-queue.js';
+import {createNeighborhoodTopology} from '../src/city/neighborhood-content.js';
 const {readStoredPair}=await createNativeStorageReader(),key=SAVE_KEY,bound=key+'.population-v1',out='artifacts/furniture-owner';mkdirSync(out,{recursive:true});
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim();assert.equal(head,process.env.FURNITURE_OWNER_SHA??head);
 const report={head,tree,engine:'webkit',physicalIPhone:false,scope:'matched current native owner; old exact raw refusal retained, not a legacy navigation repair',cases:[]},browser=await webkit.launch();
@@ -23,7 +25,8 @@ try{
   try{
    await p.goto((process.env.BASE_URL||'http://127.0.0.1:8765/')+'?furniture=qa&world03=qa&world-read=qa&garden-start-paused=1',{waitUntil:'domcontentloaded'});
    await p.waitForFunction(()=>document.getElementById('loading')?.hidden===true&&window.__LifeSimWorldReadQA?.status().ready,null,{timeout:110000});
-   const before=await read();assert.equal(before.paused,true);assert.equal(before.socialAction,null);assert.deepEqual(before.actionQueues,f.root.actionQueues);assert.deepEqual(before.world,f.root.world,'exact same fixture geometry and outdoor context');
+   const topology=createNeighborhoodTopology();assert.ok(topology.ok,topology.reason);const expectedQueues=upgradeActionQueuesForTravel(f.root.actionQueues,f.ids,topology.mapping.lotId);assert.ok(expectedQueues);
+   const before=await read();assert.equal(before.paused,true);assert.equal(before.socialAction,null);assert.deepEqual(before.actionQueues,expectedQueues,'exact native WORLD-03 queue upgrade; ordinary intent/seq/rows unchanged');assert.deepEqual(before.world,f.root.world,'exact same fixture geometry and outdoor context');
    for(const id of f.ids)assert.deepEqual(furnitureSnapshotActor(before,id).position,furnitureSnapshotActor(f.root,id).position,'same frozen physical start');
    await p.evaluate(()=>__LifeSimFocusObjectQA('home-tv-1',30));await tap('#pause-btn');let walking=false,using=false;
    for(let i=0;i<450;i++){const state=await frame();row.frames.push(state);assert.equal(state.social,null,'ordinary main owns addressed shared action');walking ||= state.additional?.phase==='walking';if(state.additional?.phase==='using'){using=true;break;}await p.waitForTimeout(80);}
