@@ -691,8 +691,8 @@ function waitingDraft(root,name){
   personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',
   appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold));
 }
-async function draftResidenceFixture(t){
- const first=waitingDraft(fresh(),'Existing'),second=waitingDraft(first.root,'Waiting'),third=waitingDraft(second.root,'StillWaiting');
+async function draftResidenceFixture(t,root=fresh()){
+ const first=waitingDraft(root,'Existing'),second=waitingDraft(first.root,'Waiting'),third=waitingDraft(second.root,'StillWaiting');
  const f=await fixture(t,third.root),r=f.session.root;
  const owner=captureNativeEffectOwner(r,top);
  ok(f.session.checkoutEconomy(r,captureEconomyIntent(r,'alex',top.mapping,{type:'home',itemId:'legacy.plant'},owner),top.mapping));
@@ -1544,4 +1544,72 @@ test('WORLD-04 B2c.15 exact native output proof is one-use and wrong bytes, iden
  const fallback=ok(partitionDetachedOwnerSliceForCity3Projection(bytes,top.catalog,address,top,stepped));
  assert.equal(fallback.verifiedCompactInputReused,false);
  assert.equal(JSON.stringify(fallback.layout),JSON.stringify(cold.layout));
+});
+
+test('WORLD-04 B2c.16 full City3 batch refuses second or third step at the day boundary without adopting any earlier progress',async t=>{
+ // Construct two legitimate late-day synthetic V1 seeds through the native
+ // loader before creating/admitting actual CAS identities. No test hooks in
+ // the runtime, no clock edits to City3, and no fabricated failing callback.
+ for(const [at,successfulSteps] of [[1439.55,1],[1439.25,2]]){
+  const seed=copy(newHousehold('2026-11-21'));seed.minutes=at;
+  const root=loadHousehold(seed);setHouseholdAutonomy(root,false);
+  assert.equal(root.minutes,at);assert.equal(root.otherSim.minutes,at);
+  const x=await draftResidenceFixture(t,root),s=x.session;
+  for(const [id,lotId] of [[x.ids[0],'sage-cottage'],[x.ids[1],'birch-court']]){
+   const p=ok(s.prepareResidence(s.state,{id,lotId}));ok(s.commitResidence(p.preview,{confirmed:true}));
+  }
+  const old=s.state,meta=s.meta,bytes=ok(s.exportBound()).text,source=x.f.storage.getItem('source'),writes=x.f.writes();
+  assert.equal(old.clock.minutes,at);assert.equal(Object.keys(old.households).length,3);
+  assert.equal(ok(parseCity3Envelope(bytes,top)).envelope.state.clock.minutes,at);
+  const seq=ok(beginCity3CompactCareSequence(x.source,JSON.stringify(old),top));
+  let prior=old,first=null;
+  try{
+   for(let i=0;i<successfulSteps;i++){
+    const expected=ok(projectCity3CompactCareStep(x.source,JSON.stringify(prior),top));
+    const actual=ok(seq.next());
+    assert.equal(JSON.stringify(actual.state),JSON.stringify(expected.state));
+    assert.equal(JSON.stringify(actual.layouts),JSON.stringify(expected.layouts));
+    assert.deepEqual(actual.summary,expected.summary);
+    assert.equal(actual.state.clock.minutes,prior.clock.minutes+.3);
+    assert.equal(actual.summary.owners,3);
+    if(i===0)first=expected;
+    prior=actual.state;
+   }
+   assert.equal(Math.floor(prior.clock.minutes/1440),0);
+   assert.equal(Math.floor((prior.clock.minutes+.3)/1440),1);
+   refused(projectCity3CompactCareStep(x.source,JSON.stringify(prior),top),'city3-care-step-scope');
+   refused(seq.next(),'city3-care-step-scope');
+   refused(seq.next(),'city3-care-sequence-request');
+  }finally{seq.close();}
+  assert.notEqual(prior.clock.minutes,old.clock.minutes);
+  for(let attempt=0;attempt<2;attempt++){
+   const denied=s.prepareCareBatch(old);
+   refused(denied,'city3-care-step-scope');
+   assert.equal(denied.writeState,'not-attempted');
+   assert.equal(denied.preview,undefined);assert.equal(denied.bytes,undefined);
+   assert.equal(s.cancelCareBatch(denied.preview),false);
+   refused(s.commitCareBatch(denied.preview),'invalid-city3-command-preview');
+   assert.equal(s.state,old);assert.equal(s.meta,meta);
+   assert.equal(s.locked,false);assert.equal(s.uncertain,false);assert.equal(s.verify(),true);
+   assert.equal(ok(s.exportBound()).text,bytes);
+   assert.equal(x.f.storage.getItem('source'),source);
+   assert.equal(x.f.storage.getItem('bound'),bytes);assert.equal(x.f.writes(),writes);
+  }
+  assert.equal(s.retire(),true);
+  const cold=x.open();assert.equal(cold.status,'ready',cold.reason);
+  assert.deepEqual(cold.state,old);assert.deepEqual(cold.meta,meta);
+  assert.equal(ok(cold.exportBound()).text,bytes);
+  assert.equal(x.f.writes(),writes);
+  // A separately requested valid single step still works exactly once
+  // from the original predecessor, not from either discarded partial result.
+  const p=ok(cold.prepareCareStep(cold.state)),committed=ok(cold.commitCareStep(p.preview));
+  assert.equal(committed.writeState,'confirmed');
+  assert.deepEqual(cold.state,first.state);
+  assert.equal(cold.meta.generation,meta.generation+1);
+  assert.equal(x.f.writes(),writes+1);assert.equal(x.f.storage.getItem('source'),source);
+  refused(cold.commitCareStep(p.preview),'invalid-city3-command-preview');
+  assert.equal(x.f.writes(),writes+1);
+  console.log('WORLD_B2C16_ATOMIC '+JSON.stringify({start:at,successfulDetachedSteps:successfulSteps,
+   refusedStep:successfulSteps+1,partialWrites:0,partialAdoptions:0,explicitRetryWrites:1}));
+ }
 });
