@@ -493,7 +493,7 @@ INSTALL=r'''async ({who,fixtureId,profile})=>{
   const stoveFaces=geometry(model),potFaces=geometry(pot),spoonFaces=geometry(spoon);
   if(profile.sku==='stove.copper'){
   if(stoveFaces.length!==2852||potFaces.length!==228||spoonFaces.length!==56||geometry(prop).length!==56||!model.findByName('oven_door'))throw Error('Wrong source geometry or duplicate representation');
-  }else if(profile.triangles!==2794||profile.requiredNode!=='geometry_0'||stoveFaces.length!==2794||potFaces.length!==228||spoonFaces.length!==56||geometry(prop).length!==56||!model.findByName('geometry_0'))throw Error('Wrong modern source geometry or duplicate representation');
+  }else if(profile.contact!=='exact-bottom'||profile.requiredNode!=='geometry_0'||stoveFaces.length!==profile.triangles||potFaces.length!==228||spoonFaces.length!==56||geometry(prop).length!==56||!model.findByName('geometry_0'))throw Error('Wrong modern source geometry or duplicate representation');
   if(visible(fixture.findByName('F4G cooking pot'))||visible(fixture.findByName('F4G stirring spoon')))throw Error('Duplicate fixture cookware');
   const top=(x,z,faces)=>{let y=-Infinity;for(const [a,b,c] of faces){
    const dx=b.x-a.x,dz=b.z-a.z,ex=c.x-a.x,ez=c.z-a.z,det=dx*ez-ex*dz;
