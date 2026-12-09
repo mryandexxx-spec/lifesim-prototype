@@ -1997,3 +1997,104 @@ test('WORLD-04 B2c.20 exact durable midnight rollover is a distinct atomic comma
   completedManualNeighbors:1,controlledBillsIssued:1,establishedNeighborBillsIssued:1,newNeighborBillsIssued:0,
   wrongScopeWrites:0,staleWrites:0,quotaUnchanged:true,uncertainExactImage:true,recoveredWithoutReplay:true,sourceWrites:0}));
 });
+
+
+test('WORLD-04 B2c.21 durable midnight and same-day batches retain exact native continuity through repeated cold reopen',async t=>{
+ // A command-chain integration witness, not a scheduler: seven exact native
+ // .30 steps, with a durable/cold boundary after 1, 4 and 7 steps. The
+ // separately restored owner roots below are only the independent oracle.
+ const f=await midnightCompletionFixture(t),initial=f.image.bytes;
+ const storage=memory({source:f.source,bound:initial});
+ const grant=await acquireSaveLease(lockProvider(),BOUND_KEY);
+ assert.equal(grant.status,'held');const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
+ const options={...top,sourceKey:SOURCE_KEY,key:BOUND_KEY,lease};
+ const open=()=>{
+  const s=openCity3StorageSession(storage,options);assert.equal(s.status,'ready',s.reason);return s;
+ };
+ let session=open();storage.arm();
+ const startGeneration=session.meta.generation,origin=session.state;
+ const references=[[f.hid,f.controlled,f.owner],...f.neighbors.map(n=>[n.address.householdId,n.native,undefined])];
+ const dueId=f.due.address.householdId,newId=f.notDue.address.householdId;
+ let totalSteps=0,totalBills=0,retiredPreview,retiredSession,firstBills;
+ for(const [index,steps] of [1,3,3].entries()){
+  const before=session.state,bytes=ok(session.exportBound()).text;
+  const prepare=index===0?'prepareCareDayRollover':'prepareCareBatch';
+  const commit=index===0?'commitCareDayRollover':'commitCareBatch';
+  const generation=session.meta.generation,writes=storage.boundWrites();
+  if(index===0){
+   refused(session.prepareCareBatch(before),'city3-care-step-scope');
+   retiredPreview=ok(session.prepareCareDayRollover(before)).preview;retiredSession=session;
+  }
+  if(index===1){
+   // Cancellation discards detached work, including any completion progress.
+   const cancelled=ok(session.prepareCareBatch(before));
+   assert.equal(session.cancelCareBatch(cancelled.preview),true);
+   refused(session.commitCareBatch(cancelled.preview),'invalid-city3-command-preview');
+   assert.equal(session.state,before);assert.equal(storage.pair().bound,bytes);
+   assert.equal(storage.boundWrites(),writes);
+  }
+  const prepared=ok(session[prepare](before));
+  assert.equal(prepared.summary.steps,steps);assert.equal(prepared.summary.owners,3);
+  assert.equal(session.state,before);assert.equal(storage.boundWrites(),writes);
+  const expected={},counts={},bills={};
+  for(const [id,native,owner] of references){
+   counts[id]=0;bills[id]=0;
+   for(let i=0;i<steps;i++){
+    const events=advanceHouseholdRuntime(native,.3,null,owner);
+    counts[id]+=events.length;bills[id]+=events.filter(e=>e.type==='bill-issued').length;
+   }
+   expected[id]=snapshotIndependentHousehold(native);
+  }
+  assert.equal(bills[f.hid],index===0?1:0);
+  assert.equal(bills[dueId],index===0?1:0);assert.equal(bills[newId],0);
+  totalBills+=Object.values(bills).reduce((a,b)=>a+b,0);
+  assert.deepEqual(prepared.summary.eventCounts,counts);
+  const stateImage=ok(projectCityOwnerLayouts(f.x.source,JSON.stringify(before),expected,top));
+  const expectedImage=ok(prepareCity3CurrentEnvelope(bytes,stateImage.bytes,top));
+  const committed=ok(session[commit](prepared.preview));
+  totalSteps+=steps;
+  assert.equal(committed.writeState,'confirmed');assert.equal(committed.changed,true);
+  assert.deepEqual(committed.summary,prepared.summary);
+  assert.equal(storage.boundWrites(),writes+1);assert.equal(storage.sourceWrites(),0);
+  assert.equal(session.meta.generation,generation+1);
+  assert.equal(storage.pair().bound,expectedImage.bytes);
+  const coldImage=ok(parseCity3Envelope(storage.pair().bound,top));
+  assert.deepEqual(coldImage.layouts,expected);assert.deepEqual(session.state,stateImage.state);
+  for(const [id,p] of Object.entries(origin.people))if(p.clock.kind==='frozen'){
+   assert.deepEqual(session.state.people[id],p);
+   for(const [table,rows] of Object.entries(origin.personRows))
+    assert.deepEqual(session.state.personRows[table]?.[id],rows[id]);
+  }
+  assert.equal(expected[dueId].people[f.due.id].actor.action,null);
+  assert.equal(expected[newId].people[f.notDue.id].actor.action.phase,'using');
+  if(index===0)firstBills=Object.fromEntries(Object.entries(expected).map(([id,l])=>[id,copy(l.shared.householdBills)]));
+  for(const [id,l] of Object.entries(expected)){
+   assert.deepEqual(l.shared.householdBills,firstBills[id]);
+   assert.deepEqual(l.shared.financialHistory,f.layouts[id].shared.financialHistory);
+   assert.deepEqual(l.shared.shop,f.layouts[id].shared.shop);
+  }
+  assert.equal(session.retire(),true);
+  // Reopening never advances the clock, reissues bills, finishes another
+  // action or rewrites storage. Old brands cannot cross a session boundary.
+  const saved=storage.pair().bound,prior=session;session=open();
+  assert.equal(storage.pair().bound,saved);assert.equal(storage.boundWrites(),writes+1);
+  assert.deepEqual(session.state,coldImage.envelope.state);
+  assert.equal(session.meta.generation,startGeneration+index+1);
+  refused(session.commitCareDayRollover(retiredPreview),'invalid-city3-command-preview');
+  // The first retired attempt consumes the brand before checking freshness;
+  // every later attempt is therefore invalid, still with zero writes.
+  refused(retiredSession.commitCareDayRollover(retiredPreview),index===0?'stale-city3-session':'invalid-city3-command-preview');
+  refused(prior[commit](prepared.preview),'invalid-city3-command-preview');
+  refused(session.prepareCareDayRollover(session.state),'city3-care-step-scope');
+  assert.equal(storage.boundWrites(),writes+1);
+ }
+ assert.equal(totalSteps,7);assert.equal(totalBills,2);
+ assert.equal(storage.boundWrites(),3);assert.equal(storage.sourceWrites(),0);
+ assert.equal(storage.pair().source,f.source);assert.equal(session.meta.generation,startGeneration+3);
+ assert.equal(session.state.clock.minutes,f.controlled.minutes);
+ assert.equal(f.x.f.storage.getItem('source'),f.source);
+ assert.equal(f.x.f.storage.getItem('bound'),f.bytes);assert.equal(f.x.f.writes(),f.writes);
+ console.log('WORLD_B2C21_CONTINUITY '+JSON.stringify({owners:3,nativeSteps:totalSteps,commits:3,coldReopens:3,
+  generationDelta:3,boundWrites:3,sourceWrites:0,billReceipts:totalBills,completedManualNeighbors:1,
+  canceledWrites:0,retiredPreviewWrites:0,exactNativeBoundaries:3,syntheticBillEpoch:true}));
+});
