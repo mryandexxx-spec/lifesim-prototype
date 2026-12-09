@@ -9,8 +9,8 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {residentIdsForSimulation,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
-import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
+import {residentIdsForSimulation,cancelAdditionalResidentAction,extraRouteTravelBudget,residentCollisionFree,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {sanitizeQueueCommand,retryBlockedAction,newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
 import {spatialHomeLotId} from './city/spatial.js';
@@ -43,7 +43,9 @@ import {restoreReminderReceipts} from './calendar-reminders.js';
 import {restoreConstructionWorld,BUILD_WALL_HEIGHTS} from './construction.js';
 import {createProspectiveResidentialGeometry,createCompactResidentialWorld,restoreCompactResidentialWorld,compactNativeLotView} from './city/native-lot.js';
 import {createNeighborhoodTopology} from './city/neighborhood-content.js';
-import {restoreFurnitureWorld} from './furniture-catalog.js';
+import {restoreFurnitureWorld,resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
+import {BED_SLOTS} from './bed-layout.js';
+import {furniturePoint} from './furniture-transform.js';
 import {migrateWindowMounts} from './window-mount.js';
 import {restoreOutdoorsWorld} from './lot-surface.js';
 import {newKitchen,restoreKitchen} from './kitchen.js';
@@ -72,7 +74,7 @@ import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
 import {restoreRecurringTasks} from './recurring-tasks.js';
 import {restoreFamilyPlans} from './family-plans.js';
-import {isWalkable} from './navigation.js';
+import {isWalkable,findPath,isClearLine} from './navigation.js';
 import {findResidentAdmissionPoint,restoreResidentAppearance} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {cancelIndependentResidenceIntents} from './resident-eviction.mjs';
@@ -517,6 +519,39 @@ export function restoreIndependentCheckpointBytes(raw,{spatial=null}={}){
  * current topology selects the plan; JSON never grants geometry or a lease.
  * The temporary integrated native root does not escape this function.
  */
+const COMPACT_MANUAL_ACTIONS=new Set(['move','bed','fridge','shower','toilet','sofa']);
+function compactQueuesEmpty(q){
+ return record(q?.byResident)&&record(q?.blockedByResident)&&
+  [...Object.values(q.byResident),...Object.values(q.blockedByResident)].every(rows=>Array.isArray(rows)&&!rows.length);
+}
+function compactManualCommand(command){
+ return record(command)&&!own(command,'showerSinging')&&
+  (command.type==='move'||command.type==='object'&&command.actionId!=='move'&&COMPACT_MANUAL_ACTIONS.has(command.actionId));
+}
+function compactCommandWorld(root,id,command){
+ if(!compactManualCommand(command))return false;
+ const actor=savedResidentActor(root,id);
+ if(!actor)return false;
+ if(command.type==='move')return isWalkable(command.x,command.z,root.world)&&Boolean(findPath(actor.position,{x:command.x,z:command.z},root.world));
+ const item=resolveActionFurniture(root.world,command.actionId,command.targetInstanceId??null);
+ if(!item)return false;
+ const goals=command.actionId==='bed'?Object.values(BED_SLOTS).map(slot=>furniturePoint(root.world,'bed',slot.approach,item.instanceId)):
+  [furnitureActionApproach(root.world,command.actionId,item.instanceId)];
+ return goals.some(p=>p&&isWalkable(p.x,p.z,root.world)&&findPath(actor.position,p,root.world));
+}
+// Preserve the original single-care transport contract at its old executors.
+// A broader read-only manual transport proof is not new tick authority.
+function legacyCompactCareIntent(layout){
+ const ids=Object.keys(layout.people),active=ids.filter(id=>layout.people[id].actor.action!==null),s=layout.shared;
+ if(!active.length)return true;
+ const id=active[0],a=layout.people[id].actor.action;
+ return active.length===1&&ids.length===1&&layout.linksByResident[id].dwellingId===layout.activeDwellingId&&
+  !layout.autonomyEnabled&&s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&record(a)&&
+  ['shower','toilet','sofa'].includes(a.id)&&a.automatic===false&&typeof a.targetInstanceId==='string'&&
+  exact(a,['id','phase','elapsed','automatic','targetInstanceId',
+   ...(a.phase==='using'&&a.id==='sofa'?['manualFullLeisure']:a.phase==='using'&&own(a,'shortSelfCare')?['shortSelfCare']:[])])&&
+  (a.phase!=='using'||a.id!=='sofa'||a.manualFullLeisure===true)&&s.actionQueues?.nextSeq>1;
+}
 function readCompactOwnerCheckpoint(raw,{topology,address}={}){
  try{
   assert(typeof raw==='string'&&raw.length<=LIMIT,'checkpoint-size');
@@ -538,42 +573,36 @@ function readCompactOwnerCheckpoint(raw,{topology,address}={}){
    layout.linksByResident[id].dwellingId===null||layout.linksByResident[id].dwellingId===address.dwellingId),
    'checkpoint-compact-residence');
   assert(index.activeIds.every(id=>layout.people[id].visual.kind==='cas'),'checkpoint-compact-cas-required');
-  // B2c.8 admits only the already qualified single-person native care
-  // actions. Native strict restore still verifies the actual furniture,
-  // position, phase, duration, route, collision and complete inverse.
-  // This is transport validity, NOT authorization to start or advance it.
-  const active=index.ids.filter(id=>layout.people[id].actor.action!==null);
-  if(active.length){
-   const id=active[0],a=layout.people[id].actor.action;
-   assert(active.length===1&&index.ids.length===1&&index.activeIds.includes(id)&&
-    !layout.autonomyEnabled&&s.careerSystem?.byResident?.[id]===null&&
-    !s.recruitmentSystem?.byResident?.[id]&&record(a)&&
-    ['shower','toilet','sofa'].includes(a.id)&&a.automatic===false&&
-    typeof a.targetInstanceId==='string'&&
-    exact(a,['id','phase','elapsed','automatic','targetInstanceId',
-     ...(a.phase==='using'&&a.id==='sofa'?['manualFullLeisure']:
-        a.phase==='using'&&own(a,'shortSelfCare')?['shortSelfCare']:[])])&&
-    (a.phase!=='using'||a.id!=='sofa'||a.manualFullLeisure===true)&&
-    s.actionQueues?.nextSeq>1,
-    'checkpoint-compact-active-intent-pending');
+  const active=index.ids.filter(id=>layout.people[id].actor.action!==null),emptyQueues=compactQueuesEmpty(s.actionQueues);
+  const manual=active.length>0||!emptyQueues;
+  if(manual){
+   assert(index.activeIds.length>=1&&index.activeIds.length<=4&&!layout.autonomyEnabled&&
+    index.activeIds.every(id=>layout.people[id].actor.autonomy?.enabled===false&&s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id])&&
+    active.every(id=>index.activeIds.includes(id)&&record(layout.people[id].actor.action)&&
+     layout.people[id].actor.action.automatic===false&&COMPACT_MANUAL_ACTIONS.has(layout.people[id].actor.action.id)&&
+     !own(layout.people[id].actor.action,'showerSinging'))&&
+    record(s.actionQueues?.byResident)&&record(s.actionQueues?.blockedByResident)&&
+    [...Object.values(s.actionQueues.byResident),...Object.values(s.actionQueues.blockedByResident)]
+     .every(rows=>Array.isArray(rows)&&rows.every(compactManualCommand)),
+    'checkpoint-compact-manual-scope');
   }
-  // Unsupported activity, queues, work, travel and cross-owner sessions
-  // still fail closed; never normalize away an active intent.
-  const careerOnly=index.ids.length===1&&index.activeIds.length===1&&active.length===0&&
+  // Keep the earlier single employed cohort exactly separate from manual
+  // queues/actions. Quiescent owner data still gets the full native inverse.
+  const careerOnly=index.ids.length===1&&index.activeIds.length===1&&active.length===0&&emptyQueues&&
    !layout.autonomyEnabled&&s.careerSystem?.byResident?.[index.activeIds[0]]&&
    !s.recruitmentSystem?.byResident?.[index.activeIds[0]];
   assert(index.ids.every(id=>!layout.people[id].actor.activitySession&&
    (!s.careerSystem?.byResident?.[id]?.currentShift||careerOnly))&&
    !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
-   !(s.familyPlans?.mealTracks?.length)&&
-   Object.values(s.actionQueues?.byResident??{}).every(rows=>Array.isArray(rows)&&!rows.length)&&
-   Object.values(s.actionQueues?.blockedByResident??{}).every(rows=>Array.isArray(rows)&&!rows.length),
-   'checkpoint-compact-active-intent-pending');
+   !(s.familyPlans?.mealTracks?.length),'checkpoint-compact-active-intent-pending');
   const context=createProspectiveResidentialGeometry(topology,address.lotId);
   assert(context.ok,'checkpoint-compact-context');
   const world=restoreCompactResidentialWorld(s.world,context.geometry);
   assert(world.ok,'checkpoint-compact-'+(world.reason||'world'));
   const root=restoreNativeCheckpoint(layout,null,null,null,world.world);
+  if(manual)for(const lane of [s.actionQueues.byResident,s.actionQueues.blockedByResident])
+   for(const [id,rows] of Object.entries(lane))for(const command of rows)
+    assert(index.activeIds.includes(id)&&compactCommandWorld(root,id,command),'checkpoint-compact-queue-world');
   const directory=createPopulationDirectory(root),restored=snapshotIndependentHousehold(root);
   nativeEqual(layout,restored,'compact-inverse');
   const proof=Object.freeze({ok:true,layout:freezeCheckpointLayout(restored),
@@ -586,6 +615,105 @@ export function validateCompactOwnerCheckpointBytes(raw,options={}){
  const read=readCompactOwnerCheckpoint(raw,options);
  return read.ok?read.proof:read;
 }
+/** M2 bounded actor-kernel qualification, never city time/save authority.
+ * Typed manual inputs are explicit diagnostic user operations. Nothing here
+ * automatically retries, runs a timer, exposes a root, or adopts city state.
+ */
+export function beginCompactManualQualification(raw,{topology,address,maximumSteps=800}={}){
+ try{
+  assert(Number.isSafeInteger(maximumSteps)&&maximumSteps>=1&&maximumSteps<=800,'checkpoint-compact-manual-budget');
+  const context=Object.freeze({...topology,mapping:freezeCheckpointLayout(copy(topology.mapping))}),owner=freezeCheckpointLayout(copy(address));
+  let read=readCompactOwnerCheckpoint(raw,{topology:context,address:owner});
+  if(!read.ok)return read;
+  let root=read.root;
+  const before=read.proof.layout,ids=residentIdsForSimulation(root),s=before.shared;
+  assert(!before.clock.paused&&!before.autonomyEnabled&&ids.length>=1&&ids.length<=4&&
+   ids.every(id=>root.people[id].actor.autonomy.enabled===false&&s.careerSystem.byResident[id]===null&&!s.recruitmentSystem.byResident[id])&&
+   !s.familyPlans?.plans?.length&&s.homeMarket?.orders?.length===0&&s.kitchen?.deliveries?.length===0&&s.kitchen?.pantryDeliveries?.length===0&&
+   Math.floor(before.clock.minutes/1440)===Math.floor((before.clock.minutes+maximumSteps*.3)/1440)&&before.clock.minutes+maximumSteps*.3<=10000000,
+   'checkpoint-compact-manual-qualification-scope');
+  const dormant=Object.keys(before.people).filter(id=>!ids.includes(id));
+  read=null; // The retained workset has one root reference, released on retirement.
+  let steps=0,busy=false;
+  function dispose(){root=null;}
+  function run(fn){
+   if(!root||busy)return fail('checkpoint-compact-manual-retired-or-busy');
+   busy=true;
+   try{return fn();}catch(e){dispose();return fail(/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-manual-unqualified');}
+   finally{busy=false;}
+  }
+  function observe(){return ids.map(id=>{
+   const a=savedResidentActor(root,id);
+   return {id,position:copy(a.position),action:copy(a.action),needs:copy(a.needs),event:a.event,
+    pending:copy(root.actionQueues.byResident[id]),blocked:copy(root.actionQueues.blockedByResident[id])};
+  });}
+  function snapshot(){
+   const layout=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout});
+   const checked=validateCompactOwnerCheckpointBytes(bytes,{topology:context,address:owner});
+   assert(checked.ok,checked.reason||'checkpoint-compact-manual-output');
+   nativeEqual(layout,checked.layout,'compact-manual-inverse');
+   for(const key of new Set([...Object.keys(s),...Object.keys(layout.shared)]))
+    if(!['actionQueues','kitchen','recurringTasks'].includes(key))nativeEqual(s[key],layout.shared[key],'compact-manual-fixed-'+key);
+   for(const key of ['selectedId','activeDwellingId','nextResidentSerial','linksByResident','kinship','autonomyEnabled'])
+    nativeEqual(before[key],layout[key],'compact-manual-fixed-'+key);
+   for(const id of Object.keys(before.people)){
+    nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-manual-identity');
+    nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-manual-visual');
+   }
+   for(const id of dormant){
+    nativeEqual(before.people[id],layout.people[id],'compact-manual-frozen-person');
+    nativeEqual(before.runtimeClockByResident[id],layout.runtimeClockByResident[id],'compact-manual-frozen-clock');
+    nativeEqual(s.recurringTasks?.byResident?.[id],layout.shared.recurringTasks?.byResident?.[id],'compact-manual-frozen-task');
+   }
+   return freezeCheckpointLayout({ok:true,qualificationOnly:true,layout:checked.layout,bytes,steps,observed:observe()});
+  }
+  const workset=Object.freeze({
+   enqueue(residentId,command){
+    if(arguments.length!==2)return fail('checkpoint-compact-manual-request');
+    return run(()=>{
+     if(!ids.includes(residentId)||!compactManualCommand(command))return fail('checkpoint-compact-manual-command');
+     const safe=sanitizeQueueCommand(residentId,command,ids);
+     if(!safe||!exact(command,Object.keys(safe))||!compactCommandWorld(root,residentId,safe))return fail('checkpoint-compact-manual-command');
+     const task=enqueueAction(root.actionQueues,residentId,safe);
+     return task?freezeCheckpointLayout({ok:true,task:copy(task)}):fail('checkpoint-compact-manual-queue-full');
+    });
+   },
+   retry(residentId,seq){
+    if(arguments.length!==2)return fail('checkpoint-compact-manual-request');
+    return run(()=>{
+     if(!ids.includes(residentId))return fail('checkpoint-compact-manual-actor');
+     const task=retryBlockedAction(root.actionQueues,residentId,seq,root.minutes);
+     return task?freezeCheckpointLayout({ok:true,task:copy(task),previousSeq:seq}):fail('checkpoint-compact-manual-no-blocked');
+    });
+   },
+   cancelActor(residentId){
+    if(arguments.length!==1)return fail('checkpoint-compact-manual-request');
+    return run(()=>ids.includes(residentId)?Object.freeze({ok:true,cancelled:cancelAdditionalResidentAction(root,residentId)}):fail('checkpoint-compact-manual-actor'));
+   },
+   step(){
+    if(arguments.length!==0)return fail('checkpoint-compact-manual-request');
+    return run(()=>{
+     if(steps>=maximumSteps)return fail('checkpoint-compact-manual-budget');
+     const prior=observe();root.minutes+=.3;tickAdditionalResidents(root,.3);steps++;
+     const observed=observe();
+     for(let i=0;i<ids.length;i++){
+      const a=observed[i],b=prior[i],distance=Math.hypot(a.position.x-b.position.x,a.position.z-b.position.z);
+      assert(distance<=extraRouteTravelBudget(b.action??a.action,.3)+.065+1e-8&&
+       isClearLine(b.position,a.position,root.world)&&residentCollisionFree(root,a.id,a.position),'checkpoint-compact-manual-physical');
+     }
+     nativeEqual(root.shop,s.shop,'compact-manual-finance');nativeEqual(root.financialHistory,s.financialHistory,'compact-manual-ledger');
+     nativeEqual(root.socialGraph,s.socialGraph,'compact-manual-graph');
+     return freezeCheckpointLayout({ok:true,qualificationOnly:true,steps,minutes:root.minutes,prior,observed});
+    });
+   },
+   snapshot(){if(arguments.length!==0)return fail('checkpoint-compact-manual-request');return run(snapshot);},
+   close(){if(arguments.length!==0)return fail('checkpoint-compact-manual-request');return run(()=>{const result=snapshot();dispose();return result;});},
+   dispose(){if(busy||!root)return false;dispose();return true;}
+  });
+  return Object.freeze({ok:true,qualificationOnly:true,maximumSteps,workset});
+ }catch(e){return fail(/^checkpoint-/.test(e?.message??'')?e.message:'checkpoint-compact-manual-unqualified');}
+}
+
 /** B2c.7: a bounded, non-persistable compact local-phase witness.
  * Both paths run the existing native FIFO/actor executor. The intermediate
  * checkpoint is restored by the SAME strict inverse. B2c.8 admits the
@@ -602,7 +730,7 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
    target.kind==='furniture'&&typeof target.id==='string'&&target.slot===null&&
    ['shower','toilet','sofa'].includes(target.actionId),'checkpoint-compact-local-target');
   assert(typeof id==='string'&&own(before.people,id)&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
-   Object.keys(before.people).length===1&&before.people[id].actor.action===null&&!before.autonomyEnabled&&!before.clock.paused&&
+   Object.keys(before.people).length===1&&before.people[id].actor.action===null&&compactQueuesEmpty(s.actionQueues)&&!before.autonomyEnabled&&!before.clock.paused&&
    s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
    Math.floor(before.clock.minutes/1440)===Math.floor((before.clock.minutes+120)/1440),
    'checkpoint-compact-local-scope');
@@ -683,6 +811,7 @@ export function qualifyCompactLocalAction(raw,{topology,address,residentId,targe
 function requireCompactCareStepScope(before,address,after,rollover=false){
  const s=before.shared,id=before.selectedId;
  assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId&&
+  compactQueuesEmpty(s.actionQueues)&&legacyCompactCareIntent(before)&&
   !before.autonomyEnabled&&!before.clock.paused&&after===before.clock.minutes+.3&&
   Math.floor(before.clock.minutes/1440)+(rollover?1:0)===Math.floor(after/1440)&&
   s.careerSystem?.byResident?.[id]===null&&!s.recruitmentSystem?.byResident?.[id]&&
@@ -775,6 +904,7 @@ export function beginDetachedCompactCareWorkset(raw,{topology,address}={}){
   const owner=freezeCheckpointLayout(copy(address));
   let read=readCompactOwnerCheckpoint(raw,{topology:context,address:owner});
   if(!read.ok)return read;
+  assert(compactQueuesEmpty(read.proof.layout.shared.actionQueues)&&legacyCompactCareIntent(read.proof.layout),'checkpoint-compact-workset-scope');
   let root=read.root,geometry=read.geometry,before=read.proof.layout,remaining=3,busy=false;
   read=null;
   function close(){root=null;geometry=null;before=null;remaining=0;}
@@ -1138,7 +1268,7 @@ export function prepareCompactDraftJoinLayout(raw,{topology,address,profile,next
   if(!read.ok)return read;
   const before=read.proof.layout,id=requireCompactFirstDraft(profile,nextResidentSerial),root=read.root;
   const ids=residentIdsForSimulation(root),s=before.shared;
-  assert(ids.length>=1&&ids.length<4&&!before.autonomyEnabled&&
+  assert(ids.length>=1&&ids.length<4&&!before.autonomyEnabled&&compactQueuesEmpty(s.actionQueues)&&
    Object.values(before.people).every(p=>p.actor.action===null&&!p.actor.activitySession)&&
    Object.values(s.careerSystem.byResident).every(c=>!c?.currentShift)&&
    !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active,
@@ -2048,7 +2178,7 @@ function advanceCompactCareerOwnerAtCityClockImpl(raw,{topology,address,after,sp
  try{
   const read=readCompactOwnerCheckpoint(raw,{topology,address});assert(read.ok,read.reason||'checkpoint-compact-career-input');
   const {root,geometry}=read,before=read.proof.layout,id=before.selectedId;
-  assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId,
+  assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId&&compactQueuesEmpty(before.shared.actionQueues),
    'checkpoint-compact-career-scope');
   const cursor=captureNativeFinanceCursor(root),events=[];
   (rollover?tickDetachedCompactCareerDayRolloverAtClock:tickDetachedCompactCareerAtClock)(root,geometry,after,sportsWorld,events);
