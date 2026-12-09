@@ -1,7 +1,7 @@
 name: WORLD-04 B3 local fan and reputation integrated qualification qualification
 on:
   push:
-    branches: [diagnostic/world-04-fan-reputation-r1]
+    branches: [diagnostic/world-04-fan-reputation-r2]
 permissions:
   contents: read
 jobs:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: '1258ebd9fa68eef493a58b97129e5ef7ff964968'
-          fetch-depth: 4
+          fetch-depth: 8
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
