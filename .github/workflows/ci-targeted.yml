@@ -2599,6 +2599,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       furniture_surfaces: ${{ steps.surface_plan.outputs.required }}
+      furniture_owner: ${{ steps.surface_plan.outputs.owner_required }}
       c_corpus_enabled: ${{ steps.c_corpus.outputs.enabled }}
       c_corpus_name: ${{ steps.c_seal.outputs.artifact_name }}
       c_corpus_sha256: ${{ steps.c_seal.outputs.sha256 }}
@@ -2896,6 +2897,9 @@ jobs:
           required=false
           if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-attachments.js src/furniture-placeables.js src/furniture-support-picking.js src/furniture-support-surfaces.js src/furniture-shop.js src/furniture-catalog.js src/furniture-editor.js src/furniture-layout.js src/meshy-furniture-visual.js scripts/stage-coffee-table-s2.py tests/furniture-surfaces-browser.mjs tests/furniture-attachments-browser.mjs tests/furniture-placeables-browser.mjs; then required=true; fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
+          owner_required=false
+          if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-editor.js src/resident-activity-runtime.js src/independent-migration-stage.js src/storage-contact.mjs tests/b3-main-integration.test.js tests/furniture-owner-integration-browser.mjs tests/furniture-attachments-browser.mjs tests/furniture-snapshot-actor.mjs; then owner_required=true; fi
+          echo "owner_required=$owner_required" >> "$GITHUB_OUTPUT"
       - name: WORLD B2 exact native source differential
         if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'feature/world-02-b2-phases' || github.head_ref == 'feature/world-02-b3-effects') && github.event.pull_request.head.repo.full_name == github.repository }}
         run: node tests/world-02-b2-differential.mjs
@@ -3162,6 +3166,72 @@ jobs:
           path: |
             artifacts/ci-boot/
           if-no-files-found: ignore
+  furniture-owner-webkit:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.furniture_owner == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [stop, composition]
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact furniture, CAS and patched engine
+        run: |
+          set -euo pipefail
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          python3 scripts/cas-pages-layout.py --qa site
+      - name: Native confirmed stop and composition ownership
+        env:
+          FURNITURE_SCOPE: ${{ matrix.scope }}
+          FURNITURE_OWNER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/furniture-owner-http.log 2>&1 &
+          sleep 2
+          if [[ "$FURNITURE_SCOPE" == stop ]]; then
+            timeout 240s node tests/furniture-owner-integration-browser.mjs
+          else
+            BROWSER_ENGINE=webkit timeout 240s node tests/furniture-attachments-browser.mjs
+            BROWSER_ENGINE=webkit FURNITURE_CITY_ONLY=1 timeout 180s node tests/furniture-attachments-browser.mjs
+          fi
+      - name: Preserve exact owner and composition evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 7
+          name: furniture-owner-${{ matrix.scope }}
+          path: |
+            artifacts/furniture-owner/
+            artifacts/furniture-surfaces/
+          if-no-files-found: error
   furniture-surfaces-webkit:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && needs.targeted.outputs.furniture_surfaces == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
