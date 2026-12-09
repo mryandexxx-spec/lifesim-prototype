@@ -1,0 +1,43 @@
+name: WORLD-04 B2c.13 transient native workset qualification
+on:
+  push:
+    branches: [diagnostic/world-04-b2c13-r1]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '69bddedda6a1f3724e3f1a6a687d14c7a1d30e9c'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and unchanged shared contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '69bddedda6a1f3724e3f1a6a687d14c7a1d30e9c'
+          test "$(git rev-parse 'HEAD^{tree}')" = '9fe3c922b3b26164c179507195fc134a502d9832'
+          test "$(git rev-parse HEAD^)" = 'b0eb5f76d9e1a2fd8e967f47ccf5c30f9df4d73d'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/city/city3-owner-state.js
+          node --check src/city/city3-envelope.js
+          node --check src/independent-migration-stage.js
+          node --check tests/world-04-b1-owner-state.test.js
+          git diff --stat HEAD^ HEAD
+      - name: Install existing locked dependencies for startup graph verification
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: City3 workset, exact native inverse and affected save regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 160s node --test tests/world-04-b1-owner-state.test.js tests/world-04-b2a-migration.test.js tests/world-02-save-bound.test.js tests/world-03-native-integration.test.js tests/browser-startup-graph.test.js
+          test -z "$(git status --porcelain --untracked-files=all)"
