@@ -143,6 +143,18 @@ def phase_runtime(stage):
     feet:a.bones.filter(b=>/ankle|foot|toe/i.test(b.name)).map(b=>({name:b.name,world:xyz(b.getPosition())}))};
   },
   distinctBones()''')
+ # Observe the existing serialized build queue, not a second runtime.
+ runtime=replace_exact(runtime,"  remove,carryAnchor,\n","  remove,carryAnchor,\n  whenIdle(){return queue;},\n")
+ # F3B2: additional authored states only on owned studio rows; world bank and
+ # all world motion policy remain at the recovery baseline. Lazy import is
+ # reached only from the isolated studio creation path.
+ runtime=replace_exact(runtime,"async function create(spec,x,configured=null,selected=null){","async function create(spec,x,configured=null,selected=null,studio=false){")
+ runtime=replace_exact(runtime,"const bank=await bankFor(p.sex,receipt.banks[p.sex]);const mapped={...bank,tracks:bank.tracks.map","const bank=await bankFor(p.sex,receipt.banks[p.sex]);const studioBank=studio?await (await import('../src/cas-studio-reaction-bank.mjs')).prepareStudioReactionBank(pc,bank):null;const selectedBank=studioBank?.bank??bank;const mapped={...selectedBank,tracks:selectedBank.tracks.map")
+ runtime=replace_exact(runtime,"for(const name of clips){const track=tracks.find(t=>t.name===name);check(track,'clip');model.anim.assignAnimation(name,track,undefined,1,name!==CLIP)}","const assigned=studioBank?[...clips,...studioBank.clips]:clips;for(const name of assigned){const track=tracks.find(t=>t.name===name);check(track,'clip');model.anim.assignAnimation(name,track,undefined,1,name!==CLIP&&!studioBank?.clips.includes(name))}")
+ runtime=replace_exact(runtime,"const a={p,wrapper,owner,model,bones,","const a={p,wrapper,owner,model,bones,studioReactions:studioBank?.clips??null,")
+ runtime=replace_exact(runtime,"candidate=await create([p.name,p.sex==='male'?(r.slots.beard?.model||'viking'):null,'brown',null],0,p,r);","const studio=typeof row.id==='string'&&/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(row.id)&&row.motion?.studioPreview===true;\n   candidate=await create([p.name,p.sex==='male'?(r.slots.beard?.model||'viking'):null,'brown',null],0,p,r,studio);")
+ runtime=replace_exact(runtime,"const mode=row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle);","const mode=a.studioReactions?.includes(row.motion?.studioReaction)?row.motion.studioReaction:(row.motion?.clip||(row.moving?A5_MOTION_CLIPS.walk:A5_MOTION_CLIPS.idle));")
+ runtime=replace_exact(runtime,"mode:row.current?.worldMode||null,carry:","...(row.current?.studioReactions?{studioReactions:row.current.studioReactions}:{}),mode:row.current?.worldMode||null,carry:")
  (stage/'world-g2-runtime-phase.mjs').write_text(runtime)
 
 def compact_editor_donor(raw):
@@ -233,10 +245,15 @@ def editor_runtime(stage,files):
  root_modules=sorted(n for n in ROOT if n.endswith('.mjs') and not n.startswith('world-'))
  mapping={n:'editor-'+n for n in root_modules}
  for n in root_modules:
-  source=(stage/n).read_text()
+  source=(P(__file__).resolve().parents[1]/'src/appearance-recipe.mjs').read_text() if n=='recipe.mjs' else (stage/n).read_text()
   for old,new in mapping.items():
    source=source.replace("'./"+old+"'","'./"+new+"'").replace('"./'+old+'"','"./'+new+'"')
   if n=='browser_lab.mjs':
+   # Shared versioned face recipe; legacy preview/portrait must not erase a saved face.
+   source="import {appearanceFaceWeights} from './editor-recipe.mjs';\n"+source
+   old="({jaw_pos:.5,eyes_neg:.65,smile:.4,neck_pos:.3}[n]??0)"
+   require(source.count(old)==1,'editor face weight anchor')
+   source=source.replace(old,"(appearanceFaceWeights(a.r.base)[n]??0)")
    # Resolve the selected semantic profile, never an array position.
    old="await clear();actors.push(await create(specs[sex==='male'?0:1],0));"
    require(source.count(old)==1,'editor semantic profile anchor')
@@ -505,6 +522,9 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
   w=w.replace(old,new,1)
  world_patch("import {verifiedFetch} from './verified-cache.mjs';","import {verifiedFetch,worldAssetSession} from './editor-verified-cache.mjs';")
  world_patch("'./profiles.json'","'./editor-profiles-mob2.json'")
+ world_patch("'./recipe.mjs'","'../src/appearance-recipe.mjs?v=face1'")
+ w="import {appearanceFaceWeights,faceAxes,identityWeights} from '../src/appearance-recipe.mjs?v=face1';\n"+w
+ world_patch("({jaw_pos:.5,eyes_neg:.65,smile:.4,neck_pos:.3}[n]??0)","(appearanceFaceWeights(a.r.base)[n]??0)")
  world_patch("new URL('./body-worker.mjs',import.meta.url)","new URL('./editor-body-worker.mjs?mob=2e&cas-world-session='+encodeURIComponent(worldAssetSession||'')+(new URL(location.href).searchParams.get('cas-recovery')==='network'?'&cas-recovery=network':''),import.meta.url)")
  world_patch("if(p.hat){","if(p.hat&&(selected?selected.slots.headwear:color)){")
  world_patch("(r.slots.beard?.model||'viking')","(r.slots.beard?.model||(r.slots.moustache?'viking':null))")
@@ -513,6 +533,21 @@ export async function fetchOriginal(key,m,url,allowPacked=true){
  world_patch("const q=await configureBody(base.sex,base.axes,base.outfitId);", """const exact=profiles.find(p=>p.sex===base.sex&&p.outfit===base.outfitId&&p.axes.every((v,i)=>v===base.axes[i]));
    const q=exact?{bytes:new Uint8Array(await (await verifiedFetch('./models/'+exact.name+'-body.glb')).arrayBuffer()),bodyPaths:exact.bodyPaths,garmentWeights:exact.garmentWeights}:await configureBody(base.sex,base.axes,base.outfitId);""")
  w=w.replace("},45000);","},240000);")
+ # Studio-only verified live morph derivative. Original archive remains immutable.
+ (stage/'studio-live-morph.mjs').write_bytes(P(__file__).with_name('cas-studio-live-morph.mjs').read_bytes())
+ world_patch("const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',q.bytes)))","const morphStudio=/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(row.id)&&row.motion?.studioPreview===true&&row.motion?.studioMorph===true;\n   const liveModule=morphStudio?await import('./studio-live-morph.mjs?v=studio-morph1'):null;\n   const live=liveModule?await liveModule.prepare(q,base,verifiedFetch):null;\n   if(rows.get(row.id)!==row)return;\n   const renderBytes=live?.bytes??q.bytes;\n   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',renderBytes)))")
+ world_patch("body:{sha256:digest,bytes:q.bytes.byteLength},bodyPaths:q.bodyPaths,garmentWeights:q.garmentWeights,generated:{id:'configured-'+digest,bytes:q.bytes}","body:{sha256:digest,bytes:renderBytes.byteLength},bodyPaths:q.bodyPaths,garmentWeights:q.garmentWeights,generated:{id:live?'studio-live-'+row.id+'-'+digest:'configured-'+digest,bytes:renderBytes},liveMorph:live?{module:liveModule,rig:live.rig,budget:live.budget}:null")
+ world_patch("await apply(a);return a;","await apply(a);if(p.liveMorph)a.liveMorph=p.liveMorph.module.attach(a,mapped,tracks,p.liveMorph.rig,p.liveMorph.budget);return a;")
+ world_patch("try{\n    if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter","if(!live)try{\n    if(qualifiedGrid(p.sex,p.axes))candidate.seatAdapter")
+ world_patch("  whenIdle(){return queue;},","  whenIdle(){return queue;},\n  studioMorph(id,axes){const row=rows.get(id),a=row?.current;if(typeof id!=='string'||!/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(id)||!row?.motion?.studioPreview||!row.motion.studioMorph||!a?.liveMorph||!a.wrapper.enabled)return null;return a.liveMorph.set(axes);},")
+ world_patch("...(row.current?.studioReactions?","...(row.current?.liveMorph?{liveMorph:row.current.liveMorph.state()}:{}),...(row.current?.studioReactions?")
+ # Face identity uses existing GPU targets, not a second model or body lattice.
+ world_patch("  whenIdle(){return queue;},", """  whenIdle(){return queue;},
+  studioFace(id,axes){const row=rows.get(id),a=row?.current;if(typeof id!=='string'||!/^__studio:[a-z0-9-]{1,48}:[1-9][0-9]*$/.test(id)||!row?.motion?.studioPreview||!row.motion.studioMorph||!a?.liveMorph||!a.wrapper.enabled)return null;
+   const weights=identityWeights(axes),draws=[...a.baseMeshes,...a.extra].filter(m=>!a.outfit.includes(m));
+   for(const m of draws){const targets=m.morphInstance.morph.targets;for(const [i,t] of targets.entries())if(Object.hasOwn(weights,t.name)){m.morphInstance.setWeight(i,weights[t.name]);check(Math.abs(m.morphInstance.getWeight(i)-weights[t.name])<1e-6,'face target '+t.name)}}
+   a.faceDraft=axes.slice();return {axes:a.faceDraft.slice(),draws:draws.length};},""")
+ world_patch("...(row.current?.liveMorph?", "...(row.current?{faceIdentity:{axes:row.current.faceDraft??faceAxes(row.current.r.base),draft:!!row.current.faceDraft}}:{}),...(row.current?.liveMorph?")
  world.write_text(w)
  # Cache the actual composed body bytes, not a second GPU entity. A bounded
  # pair of entries per outfit separates canonical contact-reference builds
@@ -573,13 +608,20 @@ self.onmessage=async""",1)
   # per-document import-map resolution after iframe recreation. The shared
   # editor modules imported by world runtime must use that SAME engine URL.
   if module!=world:
-   source=source.replace("'playcanvas'","'../vendor/playcanvas.mjs'").replace('"playcanvas"','"../vendor/playcanvas.mjs"')
+   source=source.replace("'playcanvas'","'../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b'").replace('"playcanvas"','"../vendor/playcanvas.mjs?v=2.24.1-skin-93350c8b"')
    require(not re.search(r'''(?:from\s*|import\s*\(\s*)['"]playcanvas['"]''',source),'bare editor engine import '+module.name)
   for target in mapping.values():
    if target.endswith('body-worker.mjs'):continue
-   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r12-portrait3'").replace('"./'+target+'"','"./'+target+'?mob=2e-r12-portrait3"')
+   source=source.replace("'./"+target+"'","'./"+target+"?mob=2e-r13-skin1'").replace('"./'+target+'"','"./'+target+'?mob=2e-r13-skin1"')
+  source=source.replace("./editor-recipe.mjs?mob=2e-r13-skin1", "./editor-recipe.mjs?mob=2e-r13-skin1-face1")
   module.write_text(source)
- html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r12-portrait3'))
+ html=stage/'editor.html';html.write_text(html.read_text().replace(mapping['browser_lab.mjs'],mapping['browser_lab.mjs']+'?mob=2e-r13-skin1-face1'))
+ # Independently versioned, allowlisted footwear assets; same composer in every view.
+ import importlib.util
+ spec=importlib.util.spec_from_file_location('cas_footwear',P(__file__).with_name('stage-cas-footwear.py'))
+ footwear=importlib.util.module_from_spec(spec);spec.loader.exec_module(footwear);footwear.install(stage)
+ spec=importlib.util.spec_from_file_location('cas_wardrobe',P(__file__).with_name('stage-cas-wardrobe.py'))
+ wardrobe=importlib.util.module_from_spec(spec);spec.loader.exec_module(wardrobe);wardrobe.install(stage)
 
 def restore(archive,dest,notices):
  require(archive.stat().st_size==SIZE and sha(archive.read_bytes())==DIGEST,'release archive digest')

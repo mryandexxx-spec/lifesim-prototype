@@ -11,6 +11,7 @@ import {pendingActions} from './action-queue.js';
 import {liveSharedTv,liveAddressedTv,validSharedTvPlan} from './tv-together.js';
 import {sharedDuration} from './gifts-leisure.js';
 import {residentUnavailableForHome} from './career-work.js';
+import {residentAtHome} from './city/spatial-context.js';
 export const SPORTS_SHARED_MINUTES=15;
 export const SPORTS_SHARED_HISTORY_LIMIT=8;
 const validNumber=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=10000000;
@@ -59,7 +60,7 @@ function sessionEvidence(root,addressed=false,now=root.minutes){
  const ids=addressed?pairOf(root,[s?.initiator,s?.partner]):LEGACY_PAIR;
  if(!plan||s?.automatic===true||s?.phase!=='using'||root?.paused||
    root?.phoneCalls?.active||
-   !ids||ids.some(id=>residentUnavailableForHome(root,id)||!poolResident(root,id))||
+   !ids||ids.some(id=>!residentAtHome(root,id)||residentUnavailableForHome(root,id)||!poolResident(root,id))||
    (addressed&&ids.some(id=>poolResident(root,id)?.action||pendingActions(root.actionQueues,id).length))||
    !validSharedTvPlan(root,plan,s.initiator,addressed?{partner:s.partner}:undefined)||!actorsInPlace(root,plan,ids))return null;
  if(!validNumber(s.elapsed)||s.elapsed>=sharedDuration(s.shared))return null;

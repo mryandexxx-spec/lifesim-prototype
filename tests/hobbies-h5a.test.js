@@ -135,7 +135,7 @@ test('H5a: Safari artwork pick, brush, cached imports and Pages deploy are conne
     yml=text('../.github/workflows/pages.yml'),html=text('../index.html');
   assert.match(game,/const alexActor=sceneActor\('alex'\),miraActor=sceneActor\('mira'\)/);
   assert.match(game,/const alexAction=alexActor\?\.action\?\?null,miraAction=miraActor\?\.action\?\?null/);
-  assert.match(game,/const alexPosition=alexActor\?\.position\?\?display,miraPosition=miraActor\?\.position\?\?miraDisplay/);
+  assert.match(game,/const alexPosition=residentRenderPoint\(game,'alex',alexActor\?\.position\)\?\?display,miraPosition=residentRenderPoint\(game,'mira',miraActor\?\.position\)\?\?miraDisplay/);
   assert.match(game,/easelPaintingPose\(game\.world,alexAction\?\.targetInstanceId,alexPosition\)/);
   assert.match(game,/easelPaintingPose\(game\.world,miraAction\?\.targetInstanceId,miraPosition\)/);
   assert.match(game,/H5a artwork \/ /);

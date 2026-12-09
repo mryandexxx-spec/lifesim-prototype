@@ -12,6 +12,8 @@ import {PARCEL_SECTIONS,areaBuildTool,parcelCamera,balanceQuote,outdoorSectionFo
 import {createParcelJournal} from './parcel-journal.js';
 import {gardenMotionFrame} from './outdoor-character-motion.js';
 import * as pc from 'playcanvas';
+import {prepareGraphicsApplication,watchGraphicsContext} from './graphics-runtime.mjs';
+import {readGraphicsPreference,recoverGraphicsMode,restartGraphicsPage,mountGraphicsSettings} from './graphics-settings.mjs';
 import {dialogueNeedsDecision,applyDialogueDecision} from './dialogue-decision.js';
 import {pickWorldRayTarget} from './world-interactions.js';
 import {planPreview,planTaskIcon} from './plan-preview.js';
@@ -40,9 +42,12 @@ import {createTimeUI} from './qsk-11-time-ui.js';
 import {HUD_COMPACT_KEY,createHudPanel,mountR91Hud} from './hud-panel.js?v=ux3-r92-portrait1';
 import {readV1Save,writeV1Save} from './qsk-09-save-safety.js';
 import {openIndependentStorageSession,prepareIndependentCheckpointMigration} from './independent-migration-stage.js';
+import {acquireSaveLease,saveLeaseHeld,releaseSaveLease as releaseCitySaveLease,createCityNewGameSeed,captureCityMigration,prepareCityMigration,commitCityMigration} from './city/persistence-session.js';
+import {createSaveRecoveryUI} from './city/recovery-ui.js';
 import {createPopulationDirectory,readPopulationProfile} from './population-directory.js';
 import {casCreationEnabled} from './cas-release.mjs';
-import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2b-r3';
+import {createNativeStudioHost} from './cas-studio-host.mjs';
+import {mountCharacterCreation,captureRegistryCanvas,registryPortraitKey,sharedRegistryPortraitCache} from './cas-create-ui.js?v=registry-9-ux3-r92-portrait3-save-p2c-r3-studio9';
 import {captureCasPortraitCanvas,createActivePortraitHydrator} from './cas-portrait-capture.mjs?v=portrait3';
 import {characterDirectory,proposeCharacterCreation,commitCharacterCreation,proposeCharacterDeletion} from './character-library.js';
 import {proposeResidentAdmission,commitResidentAdmission} from './a5-admission.mjs';
@@ -52,10 +57,14 @@ import {appendNotification} from './notification-history.js';
 import {createToastUI} from './qsk-11-toast-ui.js';
 import { ACTIONS, NEEDS, SAVE_KEY, AUTONOMY_WAIT_SECONDS, newGame, loadGame, chooseAction, arrive, actionDuration, mirrorActionLabel, showerActionLabel, tick, autonomousChoice, setAutonomyEnabled, advanceAutonomyWait, readableTime } from './simulation.js';
 import {calendarAt,formatCalendarDay,setCurrentCalendarDate,toISODate,parseCivilDate,DEFAULT_CIVIL_DATE} from './calendar-core.js';
-import {createDayNightRenderer} from './day-night-render.js';
+import {createDayNightRenderer,createWorldShadowBudget} from './day-night-render.js';
+import {createInteriorMaterialPack} from './world-material-render.js';
+import {createWorldContactShadows} from './world-contact-render.js';
+import {createWorldColorProfile} from './world-color-render.js';
 import {createCalendarUI} from './calendar-ui.js';
 import {consumeCalendarReminders} from './calendar-reminders.js';
 import {createCareerPhoneUI} from './career-phone-ui.js';
+import {cloneCareerApplicationState,prepareCareerApplication,prepareCareerDeparture,prepareRecruitmentStep} from './career-application-command.js';
 import {startPhoneCall,cancelPhoneCall} from './phone-calls.js';
 import {selectSportsClub,readSportsNews} from './sports-fandom.js';
 import {pendingWorkIncident} from './career-incidents.js';
@@ -65,14 +74,14 @@ import {residentWorkPhase,residentUnavailableForHome,residentAwayAtWork,
   residentWorkStatus,arriveCareerPortal,finishCareerReturn,socialCommandBlockedByWork} from './career-work.js';
 import {workPresenceView} from './work-presence-ui.js';
 import { findPath, nearestWalkable, isWalkable } from './navigation.js';
-import {lotRaySurface,lotActorHeight,outdoorCellAt,OUTDOOR_GRID_WIDTH} from './lot-surface.js';
+import {lotRaySurface,lotActorHeight,lotSurfaceAt,outdoorCellAt,OUTDOOR_GRID_WIDTH} from './lot-surface.js';
 import {previewOutdoorPaint,commitOutdoorPreview,
   previewOutdoorFeatureEdit,commitOutdoorFeatureEdit,flowerBatchQuote} from './outdoor-proposals.js';
 import {OUTDOOR_PRODUCTS,OUTDOOR_CATALOG,outdoorFeatureRect} from './outdoor-catalog.js';
 import {poolBoundaryEdges,poolCellBounds} from './pool-topology.js';
 import {protectPoolFromWorldEdit} from './pool-cross-editor.js';
 import {canBeginPoolSwim,beginPoolSwim,arrivePoolApproach,
-  requestPoolExit,SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
+  SWIM_MAX_WAIT_MINUTES} from './pool-swim-runtime.js';
 import {poolSwimVisualFrame} from './pool-swim-visual.js';
 import {poolActionStatus,poolActivityLabel,poolWishCommand} from './pool-touch-policy.js';
 import {POOL_FIXTURE_PRICES,poolHasExit} from './pool-equipment.js';
@@ -125,11 +134,11 @@ import {PAINT_ACTIVITY_ID,PAINT_CONTENT_IDS,PAINT_SUBJECTS,PAINT_SKILL_ID,PAINT_
   paintingSeedFromSession} from './painting.js';
 import {COOKING_SKILL_ID,kitchenRecipe,KITCHEN_RECIPES,KITCHEN_QUALITIES,cookingQuality,canCookRecipe,kitchenSummary,
   preparedKitchenMeals,hasKitchenServing,chooseKitchenPlan} from './kitchen.js';
-import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,proposeKitchenRestock,
-  quoteCookingRecipe,proposePantryDelivery} from './kitchen-market.js';
+import {KITCHEN_RESTOCK_LABELS,quoteKitchenRestock,quoteCookingRecipe} from './kitchen-market.js';
 import {READY_MEAL_IDS,readyMeal} from './ready-meal-catalog.js';
-import {quoteReadyMeal,proposeReadyMealPurchase} from './ready-food.js';
-import {proposeHomeDelivery} from './marketplace-home.js';
+import {quoteReadyMeal} from './ready-food.js';
+import {captureEconomyIntent,commitV1EconomyIntent} from './city/economy-owner.js';
+import {captureNativeEffectOwner} from './city/native-effect-owner.js';
 import {dirtyDishVisualPlan,DISH_VISUAL_CAP} from './dirty-dishes-visual.js';
 import {easelPaintingPose,studioArtworkPose} from './painting-visual.js';
 import {PAINT_WALL_SLOTS,availablePaintingWallSlots,artworkDisplayPose,
@@ -152,7 +161,7 @@ import {furnitureProduct,FURNITURE_APPEARANCES,FURNITURE_SHOP_TYPES,
 import {proceduralFurnitureModel} from './furniture-procedural-library.js';
 import {createMeshyFurnitureVisual,markFurnitureOverlay,CAS_FOLDED_BEDDING} from './meshy-furniture-visual.js';
 import {meshyStarterFurnitureSku,meshyFurnitureDisplaySku,meshyFurnitureThumbnailUrl,meshyFurnitureSpec} from './meshy-furniture-policy.js';
-import {storageInspectionState,storageExitElapsed} from './storage-contact.mjs';
+import {storageInspectionState} from './storage-contact.mjs';
 import {createStorageReachPreview} from './storage-reach-preview.mjs';
 import {ofInteriorDiningPlateY,ofInteriorOverlay} from './of-interior-assets.js';
 import {createOutdoorVegetationVisual} from './of-vegetation-visual.js?v=pf-12';
@@ -183,6 +192,9 @@ import {visibleActionPhase,queuedActionStatus,blockedActionMessage,
   interruptionQuestion,verifiedLastEvent} from './qsk-08-touch-ux.js';
 import {planButtonLabel,queueViewerResident,commandReceipt,offerForName} from './ux01-plan-ui.js';
 import {createLegacyLocalOwnerTopology,createLiveOwnerReader} from './city/live-owner-read.js';
+import {qualifyNativePopulationIntent} from './city/owner-read.js';
+import {localNativeLot,captureNativeLotEdit,matchesNativeLotEdit} from './city/native-lot.js';
+import {captureLocalCommandOwner,qualifyLocalInteraction,localSpecialStopKind,commitV1LocalSpecialStop,applyLocalAutonomy} from './city/command-owner.js';
 import {createHouseholdSpeedController} from './sleep-acceleration.js?v=pf-15';
 import {GIFT_CATALOG,LEISURE_CATALOG,inventoryFor,sharedDuration} from './gifts-leisure.js';
 import {CONVERSATION_TOPICS,conversationOptions,conversationTranscript,
@@ -232,8 +244,14 @@ import {SHOWER_LAYOUT,createShowerTransition,advanceShowerTransition} from './sh
 import {TOILET_LAYOUT,createToiletTransition,advanceToiletTransition} from './toilet-interaction.js';
 import {createPrivacyMosaicMaterial} from './privacy-mosaic.js';
 import {proposeFurnishedRoomMove,createHouseholdConstructionEditor} from './furnished-room.js';
-import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls} from './resident-activity-runtime.js';
-import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus} from './resident-hud.js';
+import {residentSegmentClear,residentIdsForSimulation,cancelAdditionalResidentAction,setIndependentHouseholdControls,ordinaryPersonalStopKind,createOrdinaryStopGate,commitV1OrdinaryPersonalStop,createPlayerPoolStopIntent,commitV1PlayerPoolStop} from './resident-activity-runtime.js';
+import {residentRoster,residentDisplayName,effectiveHudSelection,residentScenePose,residentSceneOccupants,CAS_ACTIONS,syncResidentPickerWorkStatus,residentRenderPoint} from './resident-hud.js';
+import {createNeighborhoodTopology} from './city/neighborhood-content.js';
+import {createNeighborhoodScene,neighborhoodSceneKey} from './city/neighborhood-scene.js';
+import {createNeighborhoodMapUI} from './city/neighborhood-map.js';
+import {spatialContext,residentAtHome,residentEnvironment} from './city/spatial-context.js';
+import {requireDurableTravelHandoffs,prepareNativeTravelHandoff} from './city/spatial-runtime.js';
+import {cityToLocal} from './city/catalog.js';
 import {addressedSocialPeers,addressedBranchChoices,queueAddressedSocial,queueAddressedShared,queueAddressedConversation,finishAddressedConversation,cancelAddressedSocial} from './resident-social-runtime.js';
 import { HOUSEHOLD_IDS, RESIDENT_NAMES, newHousehold, loadHousehold, getActor, getActorName,
   selectResident, furnitureAvailable, chooseResidentAction, setHouseholdAutonomy, advanceHouseholdRuntime,
@@ -287,7 +305,16 @@ function suggestedGameDate(){
   }catch{return DEFAULT_CIVIL_DATE;}
 }
 const calendarSuggestion=suggestedGameDate();
+let legacyOwnerTopology=createLegacyLocalOwnerTopology();
+const world03QA=new URLSearchParams(location.search).get('world03')==='qa'&&new URLSearchParams(location.search).get('furniture')==='qa';
+const neighborhoodTopology=createNeighborhoodTopology();
+// Recovery can still report inaccessible storage without inventing an empty save.
+const saveStorage=(()=>{try{return localStorage;}catch{return Object.freeze({getItem(){throw new Error('storage-unavailable');},setItem(){throw new Error('storage-unavailable');}});}})();
 let game;
+let world03MapPause=false,world03VisualFault=false,openWorld03Map=()=>false;
+let executeWorld03Travel=()=>({ok:false,reason:'travel-unavailable'});
+let portablePreviewPaused=false,pendingCityMigration=null,cityNewGameSeed=null,cityRecoveryWitness=null;
+let beforeCityRecoveryRestore=()=>{},runtimeInitialised=false;
 const householdSpeed=createHouseholdSpeedController();
 let calendarNeedsPersistence=false;
 let billsNeedsPersistence=false;
@@ -302,46 +329,103 @@ let v1WriteUncertain=false,boundWriteUncertain=false;
 const mobDiagnostic=new URLSearchParams(location.search).get('mob')==='qa';
 const registryReleaseKey=SAVE_KEY+'.population-v1';
 const legacyDiagnostic=new URLSearchParams(location.search).get('furniture')==='qa';
+// Normal entry upgrades the selected city1 owner after native preflight.
+// Keep the isolated furniture/legacy and MOB diagnostic controls intact.
+const world03Activation=!mobDiagnostic&&(world03QA||!legacyDiagnostic);
 // Both production formats share the original production registry lock.
 // The native root must not be read/adopted before the exclusive grant.
 let releaseSaveLease=null,saveLeaseRetired=false;
-const saveLeaseAdmission=await new Promise(resolve=>{
- try{
-  if(!navigator.locks?.request){resolve('unavailable');return;}
-  navigator.locks.request('lifesim:'+registryReleaseKey,{mode:'exclusive',ifAvailable:true},lock=>{
-   if(!lock){resolve('busy');return;}
-   return new Promise(release=>{releaseSaveLease=release;resolve('held');});
-  }).catch(()=>resolve('unavailable'));
- }catch{resolve('unavailable');}
-});
+let cityLeaseAdmission;
+try{cityLeaseAdmission=await acquireSaveLease(navigator.locks,registryReleaseKey);}
+catch{cityLeaseAdmission={status:'unavailable'};}
+const saveLeaseAdmission=cityLeaseAdmission.status;
+let citySaveLease=cityLeaseAdmission.lease??null;
 let saveWriteLease=saveLeaseAdmission==='held';
+if(saveWriteLease)releaseSaveLease=()=>releaseCitySaveLease(citySaveLease);
+async function requestRecoveryLease(){
+ if(saveLeaseHeld(citySaveLease))return {status:'held',lease:citySaveLease};
+ let result;try{result=await acquireSaveLease(navigator.locks,registryReleaseKey);}catch{return {status:'unavailable'};}
+ if(result.status==='held'){
+  citySaveLease=result.lease;saveWriteLease=true;saveLeaseRetired=false;
+  releaseSaveLease=()=>releaseCitySaveLease(citySaveLease);
+ }
+ return result;
+}
+// Startup recovery has no normal game lifecycle handlers yet.
+window.addEventListener('pagehide',event=>{
+ if(event.isTrusted&&!runtimeInitialised){saveWriteLease=false;releaseCitySaveLease(citySaveLease);}
+});
 let mobR4QA=mobDiagnostic;
-if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=localStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
+if(saveWriteLease&&!mobDiagnostic){try{mobR4QA=saveStorage.getItem(registryReleaseKey)!==null;}catch{saveStorageLocked=true;}}
 const mobR4Key=mobDiagnostic?SAVE_KEY+'.mob-r4-qa':registryReleaseKey;
+// Never interpret a selected city2 envelope using the old one-lot catalog.
+// Already selected city2 is never downgraded by diagnostic query flags.
+if(saveWriteLease&&mobR4QA&&!mobDiagnostic){
+ try{
+  const header=JSON.parse(saveStorage.getItem(mobR4Key));
+  if(header?.kind==='lifesim-city-save'&&header.schema===2){
+   if(!neighborhoodTopology.ok)saveStorageLocked=true;
+   else legacyOwnerTopology=neighborhoodTopology;
+  }
+ }catch{/* The strict session reports malformed bytes. */}
+}
+const recoveryTopology=world03Activation&&neighborhoodTopology.ok?neighborhoodTopology:legacyOwnerTopology;
 let independentStorageSession=null,mobStartupError=null;
+const saveRecoveryUI=createSaveRecoveryUI({
+ document,storage:saveStorage,sourceKey:SAVE_KEY,key:mobR4Key,allowRestore:!mobDiagnostic,
+ catalog:recoveryTopology.catalog,mapping:recoveryTopology.mapping,spatial:recoveryTopology.spatial,legacyCatalog:recoveryTopology.legacyCatalog,
+ getLease:()=>citySaveLease,requestLease:requestRecoveryLease,
+ getWitness:()=>cityRecoveryWitness??independentStorageSession?.recoveryWitness,
+ getUncertaintyNotice:()=>v1WriteUncertain||boundWriteUncertain?$('save-uncertainty'):null,
+ onOpen:()=>{portablePreviewPaused=true;},
+ onClose:()=>{portablePreviewPaused=false;},
+ beforeRestore:()=>{beforeCityRecoveryRestore();},
+ onRestored:()=>{saveWriteLease=false;releaseCitySaveLease(citySaveLease);window.location.reload();}
+});
 try {
   if(!saveWriteLease)throw new Error('save-lease-'+saveLeaseAdmission);
+  if(saveStorageLocked)throw new Error('storage-unreadable');
   if(mobR4QA){
-    const opened=openIndependentStorageSession(localStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic});
+    const opened=openIndependentStorageSession(saveStorage,SAVE_KEY,mobR4Key,{allowPortableBackup:!mobDiagnostic,...(!mobDiagnostic?{lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,spatial:legacyOwnerTopology.spatial,legacyCatalog:legacyOwnerTopology.legacyCatalog}:{})});
     if(opened.status!=='ready'){mobStartupError=opened.reason;throw new Error(opened.reason);}
     independentStorageSession=opened;game=opened.root;
   }else{
-  const storedSnapshot=readV1Save(localStorage,SAVE_KEY);
+  const storedSnapshot=readV1Save(saveStorage,SAVE_KEY);
   if(storedSnapshot.status==='locked')
     throw new Error('Unsupported or damaged saved game');
   const stored=storedSnapshot.value;
   billsNeedsPersistence=stored?.householdBills?.schema!==1;
   calendarNeedsPersistence=stored?.calendar?.schema!==1||
     !parseCivilDate(stored.calendar.startCivilDate);
-  game=loadHousehold(stored,calendarSuggestion);
+  if(storedSnapshot.status==='missing'&&!mobDiagnostic){
+   const fresh=createCityNewGameSeed(calendarSuggestion);game=fresh.root;cityNewGameSeed=fresh.seed;
+  }else game=loadHousehold(stored,calendarSuggestion);
+  }
+  if(!mobDiagnostic&&independentStorageSession?.format!=='city'&&legacyOwnerTopology.ok){
+   const captured=captureCityMigration(saveStorage,{
+    sourceKey:SAVE_KEY,key:registryReleaseKey,lease:citySaveLease,
+    catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping,
+    expectedRuntimeRoot:game,newGameSeed:cityNewGameSeed
+   });
+   if(captured.ok){
+    const prepared=prepareCityMigration(captured.capture);
+    if(prepared.ok)pendingCityMigration=prepared.proposal;
+    else if(prepared.recoveryRequired)throw new Error(prepared.reason);
+   }else if(captured.recoveryRequired)throw new Error(captured.reason);
   }
 } catch (error) {
-  if(mobR4QA)mobStartupError=mobStartupError||error?.message||'storage-failed';
+  mobStartupError=mobStartupError||error?.message||'storage-failed';
   saveStorageLocked=true;
-  game=newHousehold(calendarSuggestion);
-  calendarNeedsPersistence=true;
-  billsNeedsPersistence=true;
 }
+// Never initialize a substitute world for a failed authority read.
+if(saveStorageLocked){
+ saveRecoveryUI.mount($('loading'),{
+  reason:mobStartupError||'storage-unreadable',
+  message:saveLeaseAdmission==='busy'?'Игра открыта в другой вкладке. Закройте её и повторите загрузку. Скачать данные можно и сейчас.':
+   saveLeaseAdmission==='unavailable'?'Браузер не предоставил безопасную запись. Откройте игру в Safari. Доступные данные можно скачать для восстановления.':undefined
+ });
+}else{
+runtimeInitialised=true;
 // OF-C deterministic browser evidence: the normal v1 loader resumes time.
  // Only an explicit QA URL starts paused; production save semantics are unchanged.
  if(new URLSearchParams(location.search).get('furniture')==='qa'&&
@@ -383,7 +467,7 @@ const selectedActor = () => getActor(game,game.selectedSim);
 const contextActor=()=>getActor(game,activeHudResident());
 const independentRuntime=()=>isIndependentIntegratedHousehold(game);
 const sceneActor=id=>activeResidentActor(game,id);
-const refreshLocalMoods=()=>{for(const [,actor] of activeResidentEntries(game))refreshMind(actor,game.world);};
+const refreshLocalMoods=()=>{for(const [id,actor] of activeResidentEntries(game))refreshMind(actor,residentEnvironment(game,id));};
 const selectedName = () => residentDisplayName(game,game.selectedSim)||getActorName(game.selectedSim);
 const visualQuery = new URLSearchParams(window.location.search).get('model') || '';
 // The photographed 0.7c contact solver moved Alex outside the couch by
@@ -547,11 +631,14 @@ const toast=createToastUI({
 // Never serialize a not-yet-rendered fallback household during a failed 3D boot.
 // The last valid on-device save stays byte-for-byte untouched until startup succeeds.
 let bootReadyToSave=false;
+// Native WebGPU loss permanently retires this document; recovery reads storage.
+let graphicsRestartRequired=false;
 let casStartupPending=false;
 // After confirmed backup import, pagehide/visibility/timer must NEVER write the old live family.
 let restoreReloadPending=false;
 // READ-P2: observation only, never a new save authority.
-const legacyOwnerTopology=createLegacyLocalOwnerTopology();
+
+const currentNativeLot=()=>localNativeLot(game,legacyOwnerTopology);
 const ownerReadQA=new URLSearchParams(location.search).get('world-read')==='qa';
 // QA-only matched control: same native game and UI, no adopted owner or projection.
 const ownerReadControl=ownerReadQA&&new URLSearchParams(location.search).get('world-read-control')==='1';
@@ -562,8 +649,8 @@ const ownerReader=createLiveOwnerReader(()=>({
  ready:!ownerReadControl&&legacyOwnerTopology.ok&&bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease,
  hudId:hudResidentId,queueActorId:queueVisible?queueInspectResident:null
 }));
-function retireOwnerReadForReload(){restoreReloadPending=true;queueGate.clear();ownerReader.revoke();}
-function markOwnerStorageLocked(){saveStorageLocked=true;queueGate.clear();ownerReader.revoke();}
+function retireOwnerReadForReload(){restoreReloadPending=true;queueGate.clear();clearStopGates();ownerReader.revoke();}
+function markOwnerStorageLocked(){saveStorageLocked=true;queueGate.clear();clearStopGates();ownerReader.revoke();}
 function fenceUncertainV1Write(){
  if(v1WriteUncertain)return;
  v1WriteUncertain=true;markOwnerStorageLocked();showSaveUncertainty();
@@ -585,8 +672,8 @@ function showSaveUncertainty(){
  const modal=$('cas-create-dialog');
  if(modal?.open){const copy=warning.cloneNode(true);copy.removeAttribute('id');copy.classList.add('save-uncertainty-inline');modal.querySelector('.cas-shell')?.prepend(copy);}
 }
-function replaceOwnerReadRoot(next){queueGate.clear();ownerReader.revoke();game=next;ownerReader.adopt();}
-function replaceOwnerReadLibrary(next){queueGate.clear();ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
+function replaceOwnerReadRoot(next){queueGate.clear();clearStopGates();ownerReader.revoke();game=next;ownerReader.adopt();}
+function replaceOwnerReadLibrary(next){queueGate.clear();clearStopGates();ownerReader.revoke();game.characterLibrary=next;ownerReader.adopt();}
 if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  status:()=>({requests:ownerReadRequestCount,last:ownerReadLast,ready:bootReadyToSave,
   locked:saveStorageLocked,lease:saveWriteLease,v1WriteUncertain,boundWriteUncertain,sessionLocked:independentStorageSession?.locked??null,adopted:ownerReader.isAdopted(),control:ownerReadControl,reloading:restoreReloadPending,selected:game.selectedSim,hud:activeHudResident(),
@@ -595,7 +682,7 @@ if(ownerReadQA)window.__LifeSimWorldReadQA=Object.freeze({
  nativeDirectory:()=>{const d=createPopulationDirectory(game);return {people:d.ids.length,kinship:d.kinship.length,references:d.referenceOnlyIds.length};},
  rootBytes:()=>JSON.stringify(game)
 });
-const canWriteGameSave=()=>bootReadyToSave&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease;
+const canWriteGameSave=()=>bootReadyToSave&&!graphicsRestartRequired&&!saveStorageLocked&&!restoreReloadPending&&saveWriteLease&&!portablePreviewPaused;
 // COMMAND uses the same native root, lease and explicit local mapping. The
 // inspected queue owner is independent of the currently controlled actor.
 const queueGate=createQueueEditGate(()=>{
@@ -606,10 +693,30 @@ const queueGate=createQueueEditGate(()=>{
   currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId&&
   (!mobR4QA||independentStorageSession?.root===game&&!independentStorageSession.locked)};
 });
+// Two existing presentation surfaces share the same operation, not a new
+// independent owner or save writer. Retire each handle set on its own redraw.
+function stopContext(surface){
+ const residentId=surface==='queue'?queueViewerResident(activeHudResident(),queueInspectResident,residentIdsForSimulation(game)):activeHudResident();
+ const actor=activeResidentActor(game,residentId);
+ const visible=surface==='queue'?queueVisible:surface==='ground'?!$('ground-walk-menu').hidden:casDetailsOpenId===residentId&&!casDetails.hidden;
+ return {root:game,residentId,actor,surface,ready:!!actor&&visible&&canWriteGameSave()&&
+  !dialogueNeedsDecision(game)&&legacyOwnerTopology.ok&&
+  currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId&&
+  (!mobR4QA||independentStorageSession?.root===game&&!independentStorageSession.locked)};
+}
+const queueStopGate=createOrdinaryStopGate(()=>stopContext('queue'));
+const profileStopGate=createOrdinaryStopGate(()=>stopContext('profile'));
+function clearStopGates(){queueStopGate.clear();profileStopGate.clear();}
 function lockIndependentStorage(){
   markOwnerStorageLocked();independentStorageSession?.lock();
   if(isIndependentIntegratedHousehold(game))setIndependentHouseholdControls(game,{paused:true});
+  if(independentStorageSession?.format==='city')saveRecoveryUI.open({reason:'city-save-conflict'});
 }
+beforeCityRecoveryRestore=()=>{
+ markOwnerStorageLocked();retireOwnerReadForReload();
+ independentStorageSession?.retire?.();
+};
+
 // Backup operations may lock the native session internally before any storage event.
 // This bridge reads only the native in-memory flag; no extra storage verification.
 function propagateIndependentStorageLock(){
@@ -618,7 +725,14 @@ function propagateIndependentStorageLock(){
 }
 // All normal autosaves and detached editor transactions share this boundary.
 // A QA root cannot enter the v1 serializer even on an accidental old caller.
-function writeGameCandidate(next=game){
+let careerApplicationWriting=false,queueEditWriting=false;
+// Installed only by the real lot-editor handlers after native boot.
+let writeLiveEditorCandidate=null;
+const queueEditWriteToken=Object.freeze({});
+const careerApplicationWriteToken=Object.freeze({});
+function writeGameCandidate(next=game,permit=null){
+ if(careerApplicationWriting&&permit!==careerApplicationWriteToken)return {ok:false,reason:'storage-busy'};
+ if(queueEditWriting&&permit!==queueEditWriteToken)return {ok:false,reason:'storage-busy'};
  if(!canWriteGameSave())return {ok:false,reason:'storage-locked'};
  if(!mobR4QA){
   // A tab opened before activation must never overwrite the source of a
@@ -630,7 +744,9 @@ function writeGameCandidate(next=game){
   return result;
  }
  if(!independentStorageSession||!isIndependentIntegratedHousehold(game))return {ok:false,reason:'storage-locked'};
- const result=next===game?independentStorageSession.write(game):independentStorageSession.writeSharedEdit(game,next);
+ const result=next===game?independentStorageSession.write(game):independentStorageSession.format==='city'
+  ?writeLiveEditorCandidate?.(next)??{ok:false,reason:'editor-unavailable'}
+  :independentStorageSession.writeSharedEdit(game,next);
  if(!result.ok&&!independentStorageSession.verify())propagateIndependentStorageLock();
  return result;
 }
@@ -655,6 +771,7 @@ window.addEventListener('pageshow',event=>{
 });
 let saveFailureNotified=false;
 function save(silent = false) {
+  if(careerApplicationWriting||queueEditWriting)return false;
   if(!canWriteGameSave()){
     if(saveStorageLocked&&!silent)toast((v1WriteUncertain||boundWriteUncertain)?'Запись заблокирована: результат предыдущего сохранения не подтверждён. Перезагрузите игру.':'Сохранение заблокировано: исходный файл не будет перезаписан');
     return false;
@@ -699,58 +816,38 @@ const ART_REASON={
  'invalid-market':'Рынок пока недоступен'
 };
 const artReason=reason=>ART_REASON[reason]||'Условия изменились — выберите действие заново';
-// FOOD-R1: both checkout channels share one snapshot commit. Failed storage
-// restores all three parts, so no meal or debit can survive alone.
-let readyFoodPurchaseLocked=false;
-function buyReadyMeal(recipeId,channel,actorId=game.selectedSim){
-  if(readyFoodPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  readyFoodPurchaseLocked=true;
-  try{
-    const tx=proposeReadyMealPurchase(game,recipeId,channel,actorId);
-    if(!tx.ok)return tx;
-    const old={kitchen:game.kitchen,shop:game.shop,financialHistory:game.financialHistory};
-    game.kitchen=tx.kitchen;game.shop=tx.shop;game.financialHistory=tx.financialHistory;
-    if(!save(true)){
-      Object.assign(game,old);
-      return {ok:false,reason:'save-failed'};
-    }
-    updateFamilyBalance();
-    return tx;
-  }finally{readyFoodPurchaseLocked=false;}
+// All local checkouts use native projections and the existing confirmed writer.
+let economyWriting=false;
+function executeLocalEconomy(actorId,command){
+ if(economyWriting||careerApplicationWriting||queueEditWriting||!canWriteGameSave()||
+    !legacyOwnerTopology.ok||activeHudResident()!==actorId||dialogueNeedsDecision(game)||
+    buildMode||furnishMode||outdoorMode)return {ok:false,reason:'economy-unavailable'};
+ const mapping=legacyOwnerTopology.mapping;
+ const ownerToken=captureNativeEffectOwner(game,legacyOwnerTopology);
+ const token=captureEconomyIntent(game,actorId,mapping,command,ownerToken);
+ if(!token)return {ok:false,reason:'economy-unavailable'};
+ economyWriting=true;
+ try{
+  let result;
+  if(mobR4QA){
+   if(independentStorageSession?.root!==game||independentStorageSession.initial)return {ok:false,reason:'storage-locked'};
+   result=independentStorageSession.checkoutEconomy(game,token,mapping);
+   if(!result.ok&&!independentStorageSession.verify())propagateIndependentStorageLock();
+  }else result=commitV1EconomyIntent(token,game,mapping,next=>writeGameCandidate(next),fenceUncertainV1Write);
+  if(!result.ok)return result;
+  saveFailureNotified=false;
+  try{updateFamilyBalance();}catch(error){console.warn('Economy presentation failed after commit',error);}
+  return result;
+ }finally{economyWriting=false;}
 }
-// Batch2-E1: paid grocery orders use the same atomic snapshot/rollback
-// guarantees as ready meals. No purchase remains without its receipt.
-let pantryPurchaseLocked=false;
-function buyPantryDelivery(ingredientId,actorId=game.selectedSim){
-  if(pantryPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  pantryPurchaseLocked=true;
-  try{
-    const tx=proposePantryDelivery(game,ingredientId,actorId);
-    if(!tx.ok)return tx;
-    const old={kitchen:game.kitchen,shop:game.shop,financialHistory:game.financialHistory};
-    game.kitchen=tx.kitchen;game.shop=tx.shop;game.financialHistory=tx.financialHistory;
-    if(!save(true)){Object.assign(game,old);return {ok:false,reason:'save-failed'};}
-    updateFamilyBalance();
-    return tx;
-  }finally{pantryPurchaseLocked=false;}
+function buyReadyMeal(recipeId,channel,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'ready',itemId:recipeId,channel});
 }
-// STAVKA-R2: phone furniture purchases are paid once, then delivered into
-// existing owned warehouse via simulation; never directly placed in the room.
-let homeDeliveryPurchaseLocked=false;
-function buyHomeDelivery(itemId,actorId=game.selectedSim){
-  if(homeDeliveryPurchaseLocked)return {ok:false,reason:'purchase-busy'};
-  homeDeliveryPurchaseLocked=true;
-  try{
-    const tx=proposeHomeDelivery(game,itemId,actorId);
-    if(!tx.ok)return tx;
-    const old={homeMarket:game.homeMarket,shop:game.shop,
-      financialHistory:game.financialHistory};
-    game.homeMarket=tx.homeMarket;game.shop=tx.shop;
-    game.financialHistory=tx.financialHistory;
-    if(!save(true)){Object.assign(game,old);return {ok:false,reason:'save-failed'};}
-    updateFamilyBalance();
-    return tx;
-  }finally{homeDeliveryPurchaseLocked=false;}
+function buyPantryDelivery(ingredientId,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'pantry',itemId:ingredientId});
+}
+function buyHomeDelivery(itemId,actorId=activeHudResident()){
+ return executeLocalEconomy(actorId,{type:'home',itemId});
 }
 // Fix the epoch at first migration, not on some later autosave after a phone date change.
 // Save date/bill migrations only after graphics startup succeeds, never on a failed boot.
@@ -781,8 +878,29 @@ $('calendar-anchor-apply').addEventListener('click',()=>{
   }catch{toast('Дату нельзя менять после планирования событий.');}
 });
 const taskLabel=task=>labelQueuedTask(game,task);
+function localCommandOwner(id){
+ if(!legacyOwnerTopology.ok||!canWriteGameSave()||buildMode||furnishMode||outdoorMode||
+    (mobR4QA&&(independentStorageSession?.root!==game||independentStorageSession.locked)))return null;
+ return captureLocalCommandOwner(game,id,legacyOwnerTopology.mapping);
+}
+function qualifiedLocalCommand(id,command){
+ return qualifyLocalInteraction(localCommandOwner(id),game,legacyOwnerTopology.mapping,command);
+}
+function queueLocalSocial(id,target,actionId){
+ const request={type:['talk','argue'].includes(actionId)?'social':'branch',targetId:target,actionId};
+ return qualifiedLocalCommand(id,request).ok?queueAddressedSocial(game,id,target,actionId):null;
+}
+function queueLocalConversation(id,target,topicId){
+ return qualifiedLocalCommand(id,{type:'conversation',targetId:target,topicId}).ok?
+  queueAddressedConversation(game,id,target,topicId):null;
+}
+function queueLocalShared(id,target,mode,choiceId,targetInstanceId=null){
+ const request={type:'shared',targetId:target,mode,choiceId,...(targetInstanceId?{targetInstanceId}:{})};
+ return qualifiedLocalCommand(id,request).ok?queueAddressedShared(game,id,target,mode,choiceId,targetInstanceId):null;
+}
 function scheduleCommand(command,residentId=activeHudResident()){
   if(!residentIdsForSimulation(game).includes(residentId)||dialogueNeedsDecision(game)||buildMode||furnishMode||outdoorMode)return false;
+  if(!residentAtHome(game,residentId)){toast('Для домашнего действия сначала вернись домой');return false;}
   if(['social','conversation','branch'].includes(command.type)&&socialCommandBlockedByWork(game,residentId,command)){
     toast('Общение недоступно: участник на работе или в дороге');return false;
   }
@@ -830,7 +948,7 @@ function scheduleCommand(command,residentId=activeHudResident()){
     const person=getActor(game,residentId);
     if(!person||residentUnavailableForHome(game,residentId)||
       !isWalkable(command.x,command.z,game.world)||
-      !findPath(person.position,{x:command.x,z:command.z},game.world)){
+      !currentNativeLot()?.localRoute(person.position,{x:command.x,z:command.z})){
       toast('Путь к этой точке недоступен');return false;
     }
   }
@@ -900,8 +1018,9 @@ function scheduleCommand(command,residentId=activeHudResident()){
     toast('Этот подарок уже ожидает передачи');return false;
   }
   const queued=command.type==='pool'?{...command,queuedAt:game.minutes}:command;
-  if(mobR4QA&&!canWriteGameSave())return false;
-  const task=enqueueAction(game.actionQueues,residentId,queued);
+  const admitted=qualifiedLocalCommand(residentId,queued);
+  if(!admitted.ok){toast('Действие недоступно: проверь персонажа и цель',{record:false});return false;}
+  const task=enqueueAction(game.actionQueues,admitted.residentId,admitted.command);
   if(!task){
     toast(pendingActions(game.actionQueues,residentId).length>=MAX_ACTION_QUEUE
       ?'План заполнен: убери ненужное задание в «Плане»'
@@ -1137,6 +1256,7 @@ function renderSkillsTab(force=false){
   renderPaintingPortfolio($('mind-painting-works'),actor,mindInspectResident,mindInspectResident===game.selectedSim,()=>renderSkillsTab(true));
 }
 function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
+  const renderedRoot=game;
   const works=Array.isArray(actor.createdWorks)?actor.createdWorks:[];
   portfolio.replaceChildren();
   const heading=document.createElement('strong');
@@ -1160,12 +1280,17 @@ function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
     const command=(label,operation,slot=null,offer=null)=>{
       const button=document.createElement('button');
       button.type='button';button.textContent=label;
+      const currentOwner=()=>button.isConnected&&game===renderedRoot&&canWriteGameSave()&&
+        activeHudResident()===ownerId&&activeResidentActor(game,ownerId)===actor&&
+        legacyOwnerTopology.ok&&currentResidenceId(game)===legacyOwnerTopology.mapping.dwellingId;
       button.addEventListener('click',()=>{
+        if(!currentOwner())return;
         if(operation==='sell'&&game.artMarket){
           const owner=ownerId;
           if(owner!==work.ownerId||!offer?.ok)return;
           if(!window.confirm((offer.kind==='commission'?'Выполнить заказ за ':'Продать картину за ')+
             offer.amount+' кр.?'+(offer.belowMaterialCost?' Цена ниже стоимости материалов.':'')))return;
+          if(!currentOwner())return;
           const tx=projectArtSale(game,owner,work.id,offer);
           if(!tx.ok){toast(artReason(tx.reason));refresh();return;}
           const a=getActor(game,owner),old={shop:game.shop,financialHistory:game.financialHistory,artMarket:game.artMarket,works:a.createdWorks,tasks:game.recurringTasks,aspirations:game.lifeAspirations,biography:game.lifeBiography,stories:game.lifeStories,chains:game.lifeChains};
@@ -1185,6 +1310,7 @@ function renderPaintingPortfolio(portfolio,actor,ownerId,canControl,refresh){
         }
         if(operation==='sell'&&!window.confirm('Продать картину за '+
           paintingResaleCredits(work)+' пробных кредитов?'))return;
+        if(!currentOwner())return;
         const result=transactPainting(game,ownerId,work.id,operation,slot===null
           ?null:Number(slot.value));
         if(!result.ok){toast('Картина: действие недоступно ('+result.reason+')');return;}
@@ -1286,7 +1412,7 @@ function handleOpportunity(id,key,mode){
  }else if(HOUSEHOLD_IDS.includes(id)&&HOUSEHOLD_IDS.includes(o.target)){
   accepted=scheduleCommand({type:o.kind==='intro'?'social':'branch',targetId:o.target,actionId:o.kind==='intro'?'talk':'rival.truce'},id);
  }else{
-  accepted=!!queueAddressedSocial(game,id,o.target,o.kind==='intro'?'talk':'rival.truce');
+  accepted=!!queueLocalSocial(id,o.target,o.kind==='intro'?'talk':'rival.truce');
   if(accepted){save(true);renderQueuePanel(true);}
  }
  if(accepted){rememberOpportunity(game,o,'queued');if(!save(true)){if(old)game.lifeOpportunities=old;else delete game.lifeOpportunities;}}
@@ -1330,6 +1456,7 @@ function updateReadingContentChoice(){
 }
 updateReadingContentChoice();
 function closeMindPanel() {
+  profileStopGate.clear();
   $('mind-panel').hidden = true;
   casDetailsOpenId=null;
   const extra=$('cas-resident-details');if(extra)extra.hidden=true;
@@ -1394,7 +1521,7 @@ const fridgeR2UI=createFridgeR2UI({
 });
 const renderFridgeR2=()=>fridgeR2UI.render();
 function select(id,instanceId=null) {
-  if(id&&residentUnavailableForHome(game,activeHudResident())){toast('Персонаж сейчас не на участке');return;}
+  if(id&&(!residentAtHome(game,activeHudResident())||residentUnavailableForHome(game,activeHudResident()))){toast('Персонаж сейчас не на участке');return;}
   if (id){
     closeInsightPanel();closeMindPanel();closeSocialContext();setViewOpen(false);
     queueVisible=false;renderQueuePanel(true);
@@ -1552,16 +1679,8 @@ $('fridge-buy-button').addEventListener('click',()=>{
   const quote=quoteKitchenRestock(game,itemId);
   if(!quote.ok){renderKitchenRestock();toast('Покупка недоступна');return;}
   if(!window.confirm('Купить «'+quote.label+'» · +'+quote.units+' за '+quote.price+' кредитов?'))return;
-  const transaction=proposeKitchenRestock(game,itemId,activeHudResident());
-  if(!transaction.ok){renderKitchenRestock();toast('Баланс или запас изменились');return;}
-  const oldKitchen=game.kitchen,oldShop=game.shop,oldHistory=game.financialHistory;
-  game.kitchen=transaction.kitchen;game.shop=transaction.shop;
-  game.financialHistory=transaction.financialHistory;
-  // The whole monetary and stock state is committed as ONE localStorage snapshot.
-  if(!save(true)){
-    game.kitchen=oldKitchen;game.shop=oldShop;game.financialHistory=oldHistory;
-    toast('Не удалось сохранить покупку · списания нет');return;
-  }
+  const transaction=executeLocalEconomy(activeHudResident(),{type:'restock',itemId});
+  if(!transaction.ok){renderKitchenRestock();if(transaction.reason!=='uncertain-write')toast('Покупка не подтверждена');return;}
   updateFamilyBalance();select('fridge');
   $('fridge-staple-select').value=itemId;renderKitchenRestock();
   toast('Куплено: '+quote.label+' +'+quote.units+' · −'+quote.price+' кредитов');
@@ -1925,7 +2044,7 @@ function renderRelationshipCard(force=false){
    if(request.type==='shared'&&request.mode==='leisure'&&request.choiceId==='music'&&!musicMutedByPlayer&&(!musicAudio.status().enabled||!musicAudio.status().running))
      void musicAudio.enable().then(()=>refreshMusicAudioButton());
    if(legacy)return scheduleCommand({targetId:target,...request},id);
-   let result=request.type==='conversation'?queueAddressedConversation(game,id,target,request.topicId):request.type==='shared'?queueAddressedShared(game,id,target,request.mode,request.choiceId,request.targetInstanceId):queueAddressedSocial(game,id,target,request.actionId);
+   let result=request.type==='conversation'?queueLocalConversation(id,target,request.topicId):request.type==='shared'?queueLocalShared(id,target,request.mode,request.choiceId,request.targetInstanceId):queueLocalSocial(id,target,request.actionId);
    if(result){save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');}
    return Boolean(result);
  };
@@ -2279,6 +2398,7 @@ function executeOwnerQueueEdit(token){
   renderQueuePanel(true);
   return {ok:false,reason};
  };
+ if(careerApplicationWriting||queueEditWriting)return {ok:false,reason:'storage-busy'};
  const intent=queueGate.take(token);if(!intent.ok)return reject(intent.reason);
  const command=intent.command;
  if(command.type==='retry-blocked'){
@@ -2286,6 +2406,7 @@ function executeOwnerQueueEdit(token){
   if(task&&socialCommandBlockedByWork(game,command.residentId,task))return reject('work-blocked');
  }
  let result;
+ queueEditWriting=true;
  try{
   if(mobR4QA){
    result=independentStorageSession.editQueue(game,command);
@@ -2293,10 +2414,11 @@ function executeOwnerQueueEdit(token){
   }else{
    const edited=prepareQueueEdit(game.actionQueues,command,game.minutes);
    if(!edited.ok)return reject(edited.reason);
-   result=writeGameCandidate({...game,actionQueues:edited.queues});
+   result=writeGameCandidate({...game,actionQueues:edited.queues},queueEditWriteToken);
    if(result.ok){game.actionQueues=edited.queues;result={...result,task:edited.task};}
   }
  }catch{result={ok:false,reason:'unavailable'};}
+ finally{queueEditWriting=false;}
  if(!result.ok)return reject(result.reason);
  saveFailureNotified=false;
  // A successful candidate-first write already persisted the current biography.
@@ -2304,6 +2426,93 @@ function executeOwnerQueueEdit(token){
  const added=[...nextKeys].filter(k=>!savedBiographyKeys.has(k));savedBiographyKeys=nextKeys;
  if(added.length)toast('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)]+(added.length>1?' и ещё '+(added.length-1):''));
  return result;
+}
+function executeOrdinaryStop(gate,token,surface){
+ const refresh=()=>{renderQueuePanel(true);if(surface==='profile')renderCasDetails(true);};
+ const reject=reason=>{
+  if(reason!=='uncertain-write')toast(reason==='quota'?'Недостаточно места для сохранения':
+    reason==='stale-or-unsupported-stop'?'Действие изменилось. Выбери его ещё раз.':'Не удалось подтвердить отмену',{record:false});
+  refresh();return false;
+ };
+ // Share the existing exclusive owner-command writer with queue edits.
+ if(careerApplicationWriting||queueEditWriting)return false;
+ const intent=gate.take(token);if(!intent.ok)return reject(intent.reason);
+ const {residentId:id,action}=intent;
+ let result;queueEditWriting=true;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.stopOrdinaryPersonalAction(game,id,action);
+   if(!result.ok)verifyIndependentStorage();
+  }else{
+   result=commitV1OrdinaryPersonalStop(game,id,action,next=>writeGameCandidate(next,queueEditWriteToken),fenceUncertainV1Write);
+  }
+ }catch{result={ok:false,reason:'unavailable'};}
+ finally{queueEditWriting=false;}
+ if(!result.ok)return reject(result.reason);
+ saveFailureNotified=false;
+ const nextKeys=new Set(biographyFactKeys(game));
+ savedBiographyKeys=nextKeys;
+ refresh();
+ const releasing=getActor(game,id)?.action===action&&['dresser','wardrobe'].includes(action.id);
+ toast(releasing?'Закрываем мебель и отпускаем ручку':'Текущее действие остановлено по твоей команде',{record:false});
+ if(surface==='queue'){
+  $('queue-feedback').textContent=residentDisplayName(game,id)+(releasing?': закрываем мебель и отпускаем ручку':': текущее действие остановлено');
+  $('queue-'+id)?.focus({preventScroll:true});
+ }else $('cas-details-close')?.focus({preventScroll:true});
+ return true;
+}
+function executeLocalSpecialStop(owner,expected,surface,button){
+ const refresh=()=>{renderQueuePanel(true);if(surface==='profile')renderCasDetails(true);};
+ const current=stopContext(surface),mapping=legacyOwnerTopology.mapping;
+ const intent=current.ready&&button.isConnected?localSpecialStopKind(owner,game,mapping,expected):null;
+ if(!intent||intent.residentId!==current.residentId){refresh();return false;}
+ let result;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.stopLocalSpecialAction(game,owner,mapping,expected);
+   if(!result.ok)verifyIndependentStorage();
+  }else result=commitV1LocalSpecialStop(owner,game,mapping,expected,next=>writeGameCandidate(next),fenceUncertainV1Write);
+ }catch{result={ok:false,reason:'unavailable'};}
+ refresh();
+ if(!result.ok){
+  if(result.reason!=='uncertain-write')toast(result.reason==='quota'?'Недостаточно места для сохранения':'Не удалось подтвердить отмену',{record:false});
+  return false;
+ }
+ saveFailureNotified=false;savedBiographyKeys=new Set(biographyFactKeys(game));
+ toast('Текущее действие остановлено по твоей команде',{record:false});
+ if(surface==='queue'){
+  $('queue-feedback').textContent=residentDisplayName(game,intent.residentId)+': текущее действие остановлено';
+  $('queue-'+intent.residentId)?.focus({preventScroll:true});
+ }else $('cas-details-close')?.focus({preventScroll:true});
+ return true;
+}
+function executePlayerPoolStop(intent,surface,button){
+ const refresh=()=>{renderQueuePanel(true);if(surface==='profile')renderCasDetails(true);};
+ const reject=reason=>{
+  if(reason!=='uncertain-write')toast(reason==='quota'?'Недостаточно места для сохранения':
+    reason==='stale-or-unsupported-pool-stop'?'Плавание изменилось. Выбери действие ещё раз.':'Не удалось подтвердить отмену плавания',{record:false});
+  refresh();return false;
+ };
+ const context=stopContext(surface);
+ const command=intent?.({...context,ready:context.ready&&button.isConnected});
+ if(!command?.ok)return reject(command?.reason||'stale-or-unsupported-pool-stop');
+ const {residentId:id,action}=command;
+ let result;
+ try{
+  if(mobR4QA){
+   result=independentStorageSession.stopPlayerPoolAction(game,id,action);
+   if(!result.ok)verifyIndependentStorage();
+  }else result=commitV1PlayerPoolStop(game,id,action,next=>writeGameCandidate(next),fenceUncertainV1Write);
+ }catch{result={ok:false,reason:'unavailable'};}
+ if(!result.ok)return reject(result.reason);
+ saveFailureNotified=false;savedBiographyKeys=new Set(biographyFactKeys(game));
+ const message=getActor(game,id).action?.id==='swim'?'Запрошен безопасный выход из бассейна':'Плавание отменено до входа';
+ refresh();toast(message,{record:false});
+ if(surface==='queue'){
+  $('queue-feedback').textContent=residentDisplayName(game,id)+': '+message;
+  $('queue-'+id)?.focus({preventScroll:true});
+ }else if(surface==='profile')$('cas-details-close')?.focus({preventScroll:true});
+ return true;
 }
 function renderQueuePanel(force=true,ownerReadRequested=false){
   renderPlanPeek();
@@ -2335,6 +2544,7 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     renderPersonalTaskCards($('queue-recurring-cards'),residentId);
   }
   if(!force&&!ownerReadRequested&&key===queueDisplayKey)return;
+  queueStopGate.clear();
   queueGate.clear();
   queueDisplayKey=key;
   $('queue-panel').hidden=!queueVisible;
@@ -2406,38 +2616,31 @@ function renderQueuePanel(force=true,ownerReadRequested=false){
     const stop=document.createElement('button');stop.type='button';
     stop.textContent='Прервать текущее действие';
     stop.setAttribute('aria-label','Прервать текущее действие: '+active);
+    const renderedRoot=game,renderedAction=actor.action,renderedSocial=socialInvolved?social:null;
+    const ordinary=!renderedSocial&&ordinaryPersonalStopKind(renderedAction);
+    const stopToken=ordinary?queueStopGate.issue():null;
+    const poolStop=!renderedSocial&&renderedAction?.id==='swim';
+    const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('queue')):null;
+    const specialOwner=!ordinary&&!poolStop?localCommandOwner(residentId):null;
+    const specialTarget=renderedSocial||renderedAction;
+    if(poolStop&&!poolIntent||!ordinary&&!poolStop&&!localSpecialStopKind(specialOwner,game,legacyOwnerTopology.mapping,specialTarget))stop.disabled=true;
     stop.addEventListener('click',()=>{
-      const addressed=game.additionalSocial;
-      const social=addressed&&[addressed.initiator,addressed.partner].includes(residentId)?addressed:game.socialAction;
-      const shared=Boolean(social&&(social.initiator===residentId||social.partner===residentId));
-      if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active,{shared})))return;
-      const storageAction=getActor(game,residentId)?.action;
-      const storageItem=storageAction&&resolveActionFurniture(game.world,storageAction.id,storageAction.targetInstanceId);
-      const storageExit=storageExitElapsed(storageAction,storageItem?.instanceId,storageItem&&meshyFurnitureSpec(storageItem.itemDefinitionId)?.articulation);
-      if(storageExit!==null){
-        storageAction.elapsed=storageExit;
-        renderQueuePanel(true);save(true);
-        toast('Закрываем мебель и отпускаем ручку');
-        return;
+      // A detached old special-action callback must never fall through and
+      // cancel a newly running ordinary action or a different resident.
+      const current=stopContext('queue');
+      if(!stop.isConnected||!current.ready||current.root!==renderedRoot||current.actor!==actor||
+         current.residentId!==residentId||actor.action!==renderedAction||
+         (renderedSocial&&renderedSocial!==game.additionalSocial&&renderedSocial!==game.socialAction))return;
+      if(ordinary){
+        if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active)))return;
+        executeOrdinaryStop(queueStopGate,stopToken,'queue');return;
       }
-      if(social&&(social.initiator===residentId||social.partner===residentId)){
-        if(social===addressed){if(!cancelAddressedSocial(game,residentId))return;}
-        else cancelSocial(game);
+      if(poolStop){
+        if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active)))return;
+        executePlayerPoolStop(poolIntent,'queue',stop);return;
       }
-      else if(getActor(game,residentId).action?.id==='swim'){
-        requestPoolExit(game,residentId,'cancelled');
-        renderQueuePanel(true);save(true);
-        toast('Запрошен безопасный выход из бассейна');
-        return;
-      }else if(independentRuntime()||!HOUSEHOLD_IDS.includes(residentId)){
-        if(!cancelAdditionalResidentAction(game,residentId))return;
-      }else {
-        getActor(game,residentId).action=null;
-        getActor(game,residentId).activitySession=null;
-      }
-      getActor(game,residentId).event='Действие прервано по команде игрока';
-      renderQueuePanel(true);save(true);
-      toast('Текущее действие остановлено по твоей команде');
+      if(!window.confirm(interruptionQuestion(residentDisplayName(game,residentId),active,{shared:Boolean(renderedSocial)})))return;
+      executeLocalSpecialStop(specialOwner,specialTarget,'queue',stop);
     });
     activeEl.append(stop);
   }
@@ -2873,10 +3076,11 @@ renderQueuePanel();
 renderSocialContext();
 const timeUI=createTimeUI({element:$,onPause:togglePause,onSpeed:toggleSpeed,onAutonomy:toggleAutonomy});
 function renderPauseButton(){
-  const blocked=dialogueNeedsDecision(game);
+  const blocked=world03MapPause||dialogueNeedsDecision(game);
   timeUI.renderPause({blocked,paused:game.paused,furnishMode,buildMode,outdoorMode});
 }
 function togglePause(){
+  if(world03MapPause)return;
   if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||furnishMode)return;
   if(buildMode||outdoorMode)return;
   if(independentRuntime())setIndependentHouseholdControls(game,{paused:!game.paused});
@@ -2888,6 +3092,7 @@ function togglePause(){
   if(game.paused)save(true);
 }
 function toggleSpeed(){
+  if(world03MapPause)return;
   if(furnishMode||buildMode||outdoorMode)return;
   const speed=householdSpeed.toggle(game,{blocked:dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()});
   timeUI.renderSpeed(speed);
@@ -2898,7 +3103,9 @@ function updateAutoButton() {
 }
 function toggleAutonomy(){
   if(furnishMode||buildMode||outdoorMode)return;
-  const enabled = setHouseholdAutonomy(game, !game.autonomy.enabled);
+  const changed=applyLocalAutonomy(localCommandOwner(activeHudResident()),game,legacyOwnerTopology.mapping,!game.autonomy.enabled);
+  if(!changed.ok)return;
+  const enabled=changed.enabled;
   restartAutonomyWait();
   if(enabled){const actor=contextActor();if(actor&&!actor.action)actor.event='Свободное время';}
   updateAutoButton();
@@ -3016,7 +3223,7 @@ function appendAddressedSharedPicker(host,id,peers,existingPeer=null){
  const label=document.createElement('strong');label.textContent='Подарки и совместный досуг';panel.append(label);
  const queue=(mode,choiceId,targetInstanceId=null)=>{
    if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return;
-   if(!queueAddressedShared(game,id,peer.value,mode,choiceId,targetInstanceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
+   if(!queueLocalShared(id,peer.value,mode,choiceId,targetInstanceId)){toast('Действие недоступно: проверь предмет и собеседника');return;}
    save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');
  };
  for(const item of inventoryFor(game,id))panel.append(conversationButton('Подарить: '+GIFT_CATALOG[item.type].label,()=>queue('gift',item.id)));
@@ -3060,7 +3267,7 @@ function appendAddressedBranchPicker(host,id,peers,existingPeer=null,category=nu
      const action=addressedBranchChoices(game,id,target).find(x=>x.id===select.value&&x.enabled);
      if(!action){toast('Условия общения изменились');refresh();return false;}
      if(['romance.date','romance.propose','romance.marry','romance.breakup','romance.divorce'].includes(action.id)&&!window.confirm(action.label+'?'))return false;
-     if(!queueAddressedSocial(game,id,target,action.id)){toast('Действие сейчас недоступно');refresh();return false;}
+     if(!queueLocalSocial(id,target,action.id)){toast('Действие сейчас недоступно');refresh();return false;}
      save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);toast('Действие добавлено в очередь');return true;
    });
    const sync=()=>{const selected=choices.find(x=>x.id===select.value);button.disabled=!selected?.enabled;
@@ -3102,7 +3309,7 @@ function appendAddressedTopicPicker(host,id,peers,existingPeer=null){
  }
  const button=conversationButton('В очередь · беседа',()=>{
    if(dialogueNeedsDecision(game)||activeHudResident()!==id||buildMode||furnishMode||outdoorMode)return false;
-   const task=queueAddressedConversation(game,id,peer.value,topic.value);
+   const task=queueLocalConversation(id,peer.value,topic.value);
    if(!task){toast('Беседа недоступна: собеседник отсутствует или занят');return false;}
    save(true);closeSocialPickers();renderCasDetails(true);renderQueuePanel(true);
    toast('Беседа добавлена в очередь');return true;
@@ -3114,7 +3321,7 @@ function renderCasDetails(force=false){
  const id=activeHudResident(),row=residentRoster(game,id).find(x=>x.id===id);
  casDetails.hidden=!row||!independentRuntime()&&row.legacy||casDetailsOpenId!==id;
  if(independentRuntime()||!row?.legacy)$('mind-toggle').setAttribute('aria-expanded',String(!casDetails.hidden));
- if(casDetails.hidden){lastCasDetailsKey='';return;}
+ if(casDetails.hidden){profileStopGate.clear();lastCasDetailsKey='';return;}
  renderLearnedInterests(extraLearnedInterests,id);
  const reason=currentAutonomyReason(game,id,getActor(game,id));
  extraLearnedReason.hidden=!reason;
@@ -3134,6 +3341,7 @@ function renderCasDetails(force=false){
  // Native iOS select remains mounted while its picker is open.
  if(!force&&casDetails.contains(document.activeElement)&&
     document.activeElement?.tagName==='SELECT')return;
+ profileStopGate.clear();
  lastCasDetailsKey=key;
  const heading=document.createElement('div');heading.className='cas-detail-heading';
  const name=document.createElement('strong');name.textContent=row.name;
@@ -3192,16 +3400,28 @@ function renderCasDetails(force=false){
    },blocked||!resolveActionFurniture(game.world,'hobby'),blocked?unavailableReason:'Нужен книжный шкаф');
  }
  if(game.additionalSocial&&[game.additionalSocial.initiator,game.additionalSocial.partner].includes(id)&&!game.additionalSocial.conversation){
-   add('Прервать общение',()=>{if(window.confirm('Прервать общение?')&&cancelAddressedSocial(game,id)){save(true);renderCasDetails(true);}});
+   const session=game.additionalSocial,owner=localCommandOwner(id);
+   const stop=add('Прервать общение',()=>{
+     if(stop.isConnected&&window.confirm('Прервать общение?'))executeLocalSpecialStop(owner,session,'profile',stop);
+   });
+   if(!localSpecialStopKind(owner,game,legacyOwnerTopology.mapping,session))stop.disabled=true;
  }
  if(activeExtra&&!row.away){
-   add('Прервать',()=>{
+   const renderedRoot=game,ordinary=ordinaryPersonalStopKind(activeExtra);
+   const stopToken=ordinary?profileStopGate.issue():null;
+   const poolStop=activeExtra.id==='swim';
+   const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('profile')):null;
+   const specialOwner=!ordinary&&!poolStop?localCommandOwner(id):null;
+   const stop=add('Прервать',()=>{
+     const current=stopContext('profile');
+     if(!stop.isConnected||!current.ready||current.root!==renderedRoot||current.residentId!==id||
+        current.actor!==currentActor||currentActor.action!==activeExtra)return;
      if(!window.confirm(interruptionQuestion(row.name,extraLabel)))return;
-     if(cancelAdditionalResidentAction(game,id)){
-       save(true);renderCasDetails(true);
-       toast(row.name+': действие прервано по твоей команде');
-     }
+     if(ordinary){executeOrdinaryStop(profileStopGate,stopToken,'profile');return;}
+     if(poolStop){executePlayerPoolStop(poolIntent,'profile',stop);return;}
+     executeLocalSpecialStop(specialOwner,activeExtra,'profile',stop);
    });
+   if(poolStop&&!poolIntent||!ordinary&&!poolStop&&!localSpecialStopKind(specialOwner,game,legacyOwnerTopology.mapping,activeExtra))stop.disabled=true;
  }
  const portfolio=document.createElement('div');portfolio.className='mind-painting-works';
  renderPaintingPortfolio(portfolio,currentActor,id,!blocked,()=>renderCasDetails(true));
@@ -3235,7 +3455,7 @@ function updateResidentPicker(){
  renderCasDetails(true);
 }
 function chooseHudResident(id,{focus=true}={}){
- if(!residentIdsForSimulation(game).includes(id)||dialogueNeedsDecision(game))return false;
+ if(!residentIdsForSimulation(game).includes(id)||!currentNativeLot()||dialogueNeedsDecision(game))return false;
  careerPhone.close({focus:false});setHomeOpen(false);setViewOpen(false);
  if(independentRuntime()||HOUSEHOLD_IDS.includes(id))selectResident(game,id);
  hudResidentId=id;casDetailsOpenId=null;queueVisible=false;
@@ -3269,6 +3489,127 @@ updateResidentPicker();
  // Camera focus remains on the resident picker's deliberate double tap and
  // the explicit find-resident control; do not nest a second touch action.
 // W1-B.3a: the existing phone now shows live shift presence, pay and attendance.
+// RC01: this composition root remains the only browser save authority.
+// All live mutations happen after the existing writer verifies its bytes.
+function executeCareerApplication(expectedRoot,id,careerId){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||queueEditWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('application-unavailable');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.submitCareerApplication(game,id,careerId,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareCareerApplication(game,candidate,id,careerId,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('application-unavailable');
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();
+  }catch(error){console.warn('Career application presentation failed after commit',error);}
+  return {ok:true};
+ }finally{careerApplicationWriting=false;}
+}
+// WK01 uses the same exclusive career/queue/STOP writer.
+function executeCareerDeparture(expectedRoot,id,employmentId,shiftId){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||queueEditWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('departure-unavailable');
+ const contract=game.careerSystem?.byResident?.[id],shift=contract?.currentShift;
+ if(!contract||!shift||contract.employmentId!==employmentId||shift.id!==shiftId)return rejected('stale-departure');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.requestCareerDeparture(game,id,employmentId,shiftId,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareCareerDeparture(game,candidate,id,employmentId,shiftId,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('departure-unavailable');
+   if(game.careerSystem?.byResident?.[id]!==contract||contract.currentShift!==shift)return rejected('stale-departure');
+   try{plan.validate();}catch{return rejected('stale-departure');}
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();renderQueuePanel(true);
+  }catch(error){console.warn('Career departure presentation failed after commit',error);}
+  return {ok:true};
+ }finally{careerApplicationWriting=false;}
+}
+function executeRecruitmentStep(expectedRoot,id,expectedApp,command){
+ const rejected=reason=>({ok:false,reason});
+ if(careerApplicationWriting||queueEditWriting||expectedRoot!==game||!canWriteGameSave()||
+   activeHudResident()!==id||!residentIdsForSimulation(game).includes(id)||
+   furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||!careerPhone.isOpen())
+  return rejected('recruitment-unavailable');
+ if(game.recruitmentSystem?.byResident?.[id]!==expectedApp)return rejected('stale-recruitment');
+ careerApplicationWriting=true;
+ try{
+  const known=[...savedBiographyKeys];let result;
+  if(mobR4QA){
+   if(!isIndependentIntegratedHousehold(game)||!independentStorageSession||
+      independentStorageSession.root!==game||independentStorageSession.initial)return rejected('storage-locked');
+   result=independentStorageSession.recruitmentStep(game,id,expectedApp,command,known);
+   if(!result.ok){
+    if(!independentStorageSession.verify())propagateIndependentStorageLock();
+    return result;
+   }
+  }else{
+   const detached=cloneCareerApplicationState(game);
+   if(!detached.ok)return detached;
+   const candidate=detached.candidate,plan=prepareRecruitmentStep(game,candidate,id,expectedApp,command,known);
+   if(!plan.ok)return plan;
+   if(expectedRoot!==game||activeHudResident()!==id||!canWriteGameSave())return rejected('recruitment-unavailable');
+   if(game.recruitmentSystem?.byResident?.[id]!==expectedApp)return rejected('stale-recruitment');
+   try{plan.validate();}catch{return rejected('stale-recruitment');}
+   const saved=writeGameCandidate(candidate,careerApplicationWriteToken);
+   if(!saved.ok)return saved;
+   try{plan.adopt();}catch{fenceUncertainV1Write();return rejected('uncertain-write');}
+   result={ok:true,messages:plan.messages,nextBiographyKeys:plan.nextBiographyKeys,feedback:plan.feedback};
+  }
+  // Verified commit is final. Presentation cannot turn it into a retry.
+  savedBiographyKeys=new Set(result.nextBiographyKeys);saveFailureNotified=false;
+  try{
+   for(const message of result.messages)toast(message,{record:false});
+   refreshNotificationPhone();
+  }catch(error){console.warn('Recruitment step presentation failed after commit',error);}
+  return {ok:true,feedback:result.feedback};
+ }finally{careerApplicationWriting=false;}
+}
 const careerPhone=createCareerPhoneUI({
   host:document.querySelector('.app-shell'),trigger:$('career-phone-toggle'),
   financeTrigger:$('family-balance-chip'),getRoot:()=>game,
@@ -3277,9 +3618,18 @@ const careerPhone=createCareerPhoneUI({
     game.careerSystem=state;applyWorkMoodContext(game);calendarUI.refresh();
   },
   save,notify:toast,onFundsChanged:updateFamilyBalance,
+  onSubmitCareerApplication:executeCareerApplication,
+  onRequestCareerDeparture:executeCareerDeparture,
+  onRecruitmentStep:executeRecruitmentStep,
+  portraitKey:id=>registryPortraitKey(id,(!HOUSEHOLD_IDS.includes(id)||meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready'))?residentVisualOwner(game,id):null),
+  peekPortrait:key=>sharedRegistryPortraitCache(window).peek(key),
+  readPortrait:key=>sharedRegistryPortraitCache(window).read(key),
+  originalPortrait:id=>HOUSEHOLD_IDS.includes(id)&&meshyPreferred&&loadingProgress.stages().some(stage=>stage.id===id&&stage.status==='ready')?r91Hud?.originalPortrait(id):null,
   onBuyReadyMeal:buyReadyMeal,
   onBuyPantryDelivery:buyPantryDelivery,
   onBuyHomeDelivery:buyHomeDelivery,
+  onPayHouseholdBill:(root,id,cycle,anchor)=>root===game&&careerPhone.isOpen()?
+    executeLocalEconomy(id,{type:'bill',cycle,anchor}):{ok:false,reason:'stale-invoice'},
   onStartCall:(from,to)=>{
     const previous=structuredClone(game.phoneCalls);
     const result=startPhoneCall(game,from,to);
@@ -3371,6 +3721,10 @@ createHudPanel({
 $('save-btn').addEventListener('click', () => {
   if(save())setViewOpen(false,{restoreFocus:true});
 });
+$('save-recovery-btn').addEventListener('click',()=>{setViewOpen(false);saveRecoveryUI.open();});
+document.addEventListener('click',event=>{
+ if(event.target?.closest?.('[data-save-recovery]'))saveRecoveryUI.open({reason:'write-not-confirmed'});
+});
 // QSK-09: manual file backup with explicit read-only preview and atomic restore.
 let pendingBackup=null;
 const backupDialog=$('backup-review');
@@ -3381,7 +3735,8 @@ function backupText(summary){
     ' · очередь: '+summary.queued;
 }
 const closeBackup=()=>{
-  pendingBackup=null;
+  independentStorageSession?.cancelBackupPreview?.(pendingBackup);
+  portablePreviewPaused=false;pendingBackup=null;
   if(backupDialog.open)backupDialog.close();
 };
 $('backup-export-btn').addEventListener('click',()=>{
@@ -3392,7 +3747,7 @@ $('backup-export-btn').addEventListener('click',()=>{
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
   link.href=url;
-  link.download=(mobR4QA?'blins-lifesim-registry-':'blins-lifesim-v1-')+new Date().toISOString().slice(0,10)+'.json';
+  link.download=(independentStorageSession?.format==='city'?'blins-lifesim-city-':mobR4QA?'blins-lifesim-registry-':'blins-lifesim-v1-')+new Date().toISOString().slice(0,10)+'.json';
   document.body.append(link);
   link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -3411,14 +3766,15 @@ $('backup-file').addEventListener('change',async event=>{
   closeBackup();
   const file=event.target.files?.[0];
   if(!file)return;
-  if(file.size>(mobR4QA?48_003_072:MAX_V1_BACKUP_BYTES)){toast('Файл слишком большой');return;}
+  if(file.size>(independentStorageSession?.format==='city'?96_000_000:mobR4QA?48_003_072:MAX_V1_BACKUP_BYTES)){toast('Файл слишком большой');return;}
   let text;
   try{text=await file.text();}catch{toast('Не удалось прочитать файл');return;}
   if(!canRestoreGameSave())return;
   const checked=mobR4QA?independentStorageSession.previewBound(text):validateV1BackupText(text);
   if(!checked.ok){propagateIndependentStorageLock();toast(checked.reason==='bound-source-mismatch'?'Копия не относится к исходному сохранению этого сеанса MOB':'Файл повреждён или несовместим с текущей версией');return;}
   pendingBackup=checked;
-  $('backup-current').textContent=backupText(mobR4QA?{...backupSummary(game),residents:residentIdsForSimulation(game).length}:backupSummary(game));
+  if(independentStorageSession?.format==='city')portablePreviewPaused=true;
+  $('backup-current').textContent=backupText(independentStorageSession?.format==='city'?checked.currentSummary:mobR4QA?{...backupSummary(game),residents:residentIdsForSimulation(game).length}:backupSummary(game));
   $('backup-incoming').textContent=backupText(checked.summary);
   $('backup-filename').textContent=file.name;
   setViewOpen(false);
@@ -3426,7 +3782,7 @@ $('backup-file').addEventListener('change',async event=>{
   $('backup-apply').focus({preventScroll:true});
 });
 $('backup-cancel').addEventListener('click',closeBackup);
-backupDialog.addEventListener('close',()=>{pendingBackup=null;});
+backupDialog.addEventListener('close',()=>{independentStorageSession?.cancelBackupPreview?.(pendingBackup);pendingBackup=null;portablePreviewPaused=false;});
 $('backup-apply').addEventListener('click',()=>{
   if(!canRestoreGameSave()||!pendingBackup)return;
   if(!bootReadyToSave){toast('Дождись готовности игры');return;}
@@ -3450,7 +3806,7 @@ $('reset-btn').addEventListener('click', () => {
   if(!saveWriteLease||!bootReadyToSave||restoreReloadPending)return;
   if(v1WriteUncertain||boundWriteUncertain){toast('Перезагрузите игру перед сбросом');return;}
   if(mobR4QA){
-    if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущее сохранение MOB будет заменено, исходный сейв останется нетронутым.'))return;
+    if(!canWriteGameSave()||!window.confirm('Начать новую жизнь? Текущий прогресс будет заменён. Рекомендуем сначала скачать резервную копию.'))return;
     const result=independentStorageSession.reset({confirmed:true});
     if(!result.ok){verifyIndependentStorage();toast('Не удалось подтвердить сохранение новой игры');return;}
     retireOwnerReadForReload();window.location.reload();return;
@@ -3460,7 +3816,7 @@ $('reset-btn').addEventListener('click', () => {
   const previous=game,previousHud=hudResidentId,enabled=game.autonomy.enabled;
   const fresh=newHousehold();
   setHouseholdAutonomy(fresh,enabled);
-  queueGate.clear();ownerReader.revoke();game=fresh;hudResidentId='alex';
+  queueGate.clear();clearStopGates();ownerReader.revoke();game=fresh;hudResidentId='alex';
   enableArtMarketPilot(game);
   if(!save(true)){
     game=previous;hudResidentId=previousHud;ownerReader.adopt();
@@ -3487,9 +3843,29 @@ window.addEventListener('pagehide',event=>{
 window.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 setInterval(() => { if(!casCreation?.isOpen())save(true); }, 8000);
 
-// Graphics setup. WebGL2 is preferred for predictability on mobile Safari.
-function boot() {
-  const app = new pc.Application(canvas, { graphicsDeviceOptions: { alpha: false, antialias: true, preserveDrawingBuffer: false } });
+// Graphics setup. WebGL2 remains the default; WebGPU is an explicit setting.
+async function boot() {
+  let studioSuspended=false,studioHost=null;
+  let neighborhoodScene=null,neighborhoodMap=null,cityFollow=false,cityRetryAt=0,cityEditing=false;
+  const studioQA=mobDiagnostic&&new URLSearchParams(location.search).get('cas-studio')==='qa';
+  const studioEnabled=studioQA||(!mobDiagnostic&&casCreationEnabled(location.search)&&new URLSearchParams(location.search).get('cas-studio')!=='legacy');
+  const graphicsRequested=readGraphicsPreference(saveStorage,location.search);
+  // Device negotiation can remain pending. A safe escape must exist before
+  // awaiting it; do not abandon or destroy an allocation still in flight.
+  let graphicsStartupEscape=null;
+  if(graphicsRequested==='webgpu'){
+    graphicsStartupEscape=document.createElement('button');graphicsStartupEscape.type='button';
+    graphicsStartupEscape.id='graphics-startup-webgl2';graphicsStartupEscape.className='startup-retry';
+    graphicsStartupEscape.textContent='Запустить в WebGL2';
+    graphicsStartupEscape.addEventListener('click',()=>recoverGraphicsMode({storage:saveStorage,href:location.href,
+      beforeNavigate:()=>{loadingAborted=true;pendingCityMigration=null;retireOwnerReadForReload();independentStorageSession?.retire?.();retireSaveLease();},
+      navigate:href=>restartGraphicsPage(location,href)}));
+    $('loading').append(graphicsStartupEscape);
+  }
+  const graphicsBinding=await prepareGraphicsApplication({pc,canvas,requested:graphicsRequested});
+  graphicsStartupEscape?.remove();
+  if(!saveWriteLease||loadingAborted||restoreReloadPending){graphicsBinding.disposeUnclaimed();return;}
+  const app = new graphicsBinding.Application(canvas, { graphicsDeviceOptions: { alpha: false, antialias: true, preserveDrawingBuffer: false } });
   app.graphicsDevice.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   loadingProgress.finish('engine');
   // LOT-E1: read-only PlayCanvas 2.24 AppStats probe for automated profiling.
@@ -3513,7 +3889,7 @@ function boot() {
   app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
   app.scene.ambientLight = new pc.Color(0.69, 0.70, 0.70);
-  window.addEventListener('resize', () => app.resizeCanvas());
+  window.addEventListener('resize', () => {if(!graphicsRestartRequired)app.resizeCanvas();});
 
   // Q0: game simulation can pause intentionally while PlayCanvas must keep
   // rendering. Observe engine update and real postrender independently, even
@@ -3527,7 +3903,7 @@ function boot() {
   let activeViewportPointers=()=>0;
   let viewportReport='';
   const viewportSnapshot=()=>viewportHealth.inspect(performance.now(),{
-    hidden:document.hidden,paused:game.paused||furnishMode||buildMode||outdoorMode||
+    hidden:document.hidden,paused:game.paused||world03MapPause||world03VisualFault||furnishMode||buildMode||outdoorMode||
       dialogueNeedsDecision(game)||shiftSummary.isOpen(),
     mode:outdoorMode?'outdoors':buildMode?'build':furnishMode?'furnish':'play',
     pointers:activeViewportPointers(),
@@ -3537,6 +3913,8 @@ function boot() {
     furniture:game.world.furniture?.instances?.length||0
   });
   const refreshViewportPanel=()=>{
+    if(graphicsRestartRequired){viewportPanel.hidden=true;return;}
+    if(studioSuspended)return;
     const snapshot=viewportSnapshot(),status=snapshot.status;
     const bad=['webgl-lost','update-stall','render-stall'].includes(status);
     if(bad&&viewportIssue!==status){viewportIssue=status;viewportDismissed=null;
@@ -3584,14 +3962,53 @@ function boot() {
     }
     retireOwnerReadForReload();window.location.reload();
   });
-  canvas.addEventListener('webglcontextlost',event=>{
-    event.preventDefault(); // Permit WebGL's context-restoration mechanism.
-    viewportHealth.loseContext(performance.now());refreshViewportPanel();
-  },false);
-  canvas.addEventListener('webglcontextrestored',()=>{
-    viewportHealth.restoreContext(performance.now());refreshViewportPanel();
-  },false);
+  const retireGraphicsDocument=()=>{
+    retireOwnerReadForReload();independentStorageSession?.retire?.();retireSaveLease();
+  };
+  const canChangeGraphics=()=>{
+    if(graphicsRestartRequired)return 'Графический экран остановлен. Нужен перезапуск.';
+    if(!bootReadyToSave||casStartupPending)return 'Дождитесь загрузки игры.';
+    if(!canWriteGameSave()||v1WriteUncertain||boundWriteUncertain||independentStorageSession?.locked||independentStorageSession?.uncertain)
+      return 'Смена режима недоступна: игра должна подтвердить сохранение в этой вкладке.';
+    if(casCreation?.isOpen()||studioHost?.active()||buildMode||furnishMode||outdoorMode||document.querySelector('.app-shell').dataset.parcel)
+      return 'Завершите редактирование персонажа, дома или участка.';
+    if(portablePreviewPaused||backupDialog.open||independentStorageSession?.backupPreviewPending)
+      return 'Сначала закройте восстановление из резервной копии.';
+    if(careerApplicationWriting||queueEditWriting||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen())
+      return 'Сначала завершите текущее действие или ответьте в открытом диалоге.';
+    return '';
+  };
+  const graphicsSettings=mountGraphicsSettings({
+    document,window,storage:saveStorage,readReceipt:graphicsBinding.receipt,
+    canChange:canChangeGraphics,save:()=>save(true),beforeNavigate:retireGraphicsDocument,
+    onOpen:()=>setViewOpen(false)
+  });
+  // This fence precedes every await, CAS callback and lifecycle autosave.
+  // Keep the native writer grant until the user deliberately restarts.
+  const fenceGraphicsLoss=()=>{
+    if(graphicsRestartRequired)return;
+    graphicsRestartRequired=true;loadingAborted=true;bootReadyToSave=false;pendingCityMigration=null;
+    retireOwnerReadForReload();independentStorageSession?.retire?.();
+    app.autoRender=false;app.renderNextFrame=false;
+    viewportPanel.hidden=true;sleepPerf.discontinuity();sleepPerfFrame=null;
+    graphicsSettings.showRecovery();
+  };
+  const stopGraphicsContext=watchGraphicsContext({
+    device:app.graphicsDevice,canvas,
+    onLost:()=>{
+      viewportHealth.loseContext(performance.now());
+      if(app.graphicsDevice.isWebGPU)fenceGraphicsLoss();
+      refreshViewportPanel();
+    },
+    onRestored:()=>{if(!graphicsRestartRequired){viewportHealth.restoreContext(performance.now());refreshViewportPanel();}}
+  });
+  app.once('destroy',stopGraphicsContext);
+  app.on('framerender',()=>{
+    if(graphicsRestartRequired){app.autoRender=false;app.renderNextFrame=false;}
+  });
+  if(graphicsRestartRequired)return;
   app.on('postrender',()=>{
+    if(studioSuspended||graphicsRestartRequired)return;
     const now=performance.now();viewportHealth.markRender(now);
     const f=sleepPerfFrame;sleepPerfFrame=null;
     if(f&&Number.isFinite(f.end)&&!document.hidden){
@@ -3603,6 +4020,11 @@ function boot() {
   // cannot silence the watchdog while ordinary HTML controls still function.
   window.setInterval(refreshViewportPanel,2600);
 
+  // GFX-02: enhanced colors are the default mobile profile. Real shadow maps
+  // remain explicitly opt-in until physical iPhone cost is established.
+  const worldLightingMode=new URLSearchParams(location.search).get('gfx');
+  const enhancedWorldLighting=worldLightingMode!=='legacy';
+  const experimentalWorldShadows=worldLightingMode==='shadows';
   const mat = (hex, opts = {}) => {
     const color = new pc.Color().fromString(hex);
     const m = new pc.StandardMaterial();
@@ -3678,6 +4100,11 @@ function boot() {
   // DISH-R1 porcelain: fixed 32-plate renderer pool for the entire scene.
   // No plate is allocated by simulation ticks, saves or bought item clones.
   const dishPorcelain=mat('#eee1ca'),dishLeftovers=mat('#aa7958');
+  const materialMode=new URLSearchParams(location.search).get('materials');
+  const starterFloorMaterial=materialMode==='legacy'?M.floor:mat('#e4cdb4');
+  const interiorMaterials=createInteriorMaterialPack({pc,device:app.graphicsDevice,
+    materials:M,starterFloor:starterFloorMaterial,porcelain:dishPorcelain,enabled:materialMode!=='legacy'});
+  if(materialMode==='qa')window.__LifeSimInteriorMaterials=()=>interiorMaterials;
   const dirtyDishNodes=Array.from({length:DISH_VISUAL_CAP},(_,i)=>{
     const plate=new pc.Entity('DISH-R1 porcelain '+i);
     const rim=new pc.Entity('DISH-R1 ceramic rim '+i);
@@ -3914,7 +4341,7 @@ function boot() {
   };
   const primitive = (type,name,x,y,z,sx,sy,sz,material,parent=app.root) => {
     const entity = new pc.Entity(name);
-    entity.addComponent('render',{ type, material });
+    entity.addComponent('render',{ type, material,...(experimentalWorldShadows&&material.opacity<1?{castShadows:false}:{}) });
     // Authored world-space geometry is converted once to a stable prefab-local
     // scene transform. Existing animation roots remain unchanged and fixed.
     const grouped=decorDrawing&&parent===app.root;
@@ -4005,7 +4432,7 @@ function boot() {
   // Room platform: visible cutaway walls, planks, and sunlight accents.
   // F4D: double the navigable area eastward; never move legacy furnishings.
   // Old floor starts at x=-5; the new wing ends at x=14.25.  box('foundation',4.65,-0.28,0,19.8,.47,9.2,M.edge);
-  const starterFloorSurface=box('floor',4.625,-0.032,0,19.25,.12,8.65,M.floor);
+  const starterFloorSurface=box('floor',4.625,-0.032,0,19.25,.12,8.65,interiorMaterials.enabled?starterFloorMaterial:M.floor);
   for (let i=0;i<19;i++) box('floor plank',-4.45+i*.99,.034,0,.021,.008,8.6,M.line);
 
   const starterBackDecor=new pc.Entity('Starter back-wall art anchor');
@@ -5371,12 +5798,17 @@ function boot() {
     }
     return contact;
   }
+  // One shared lazy initialization; explicit studio entry can retry a failed metadata fetch.
+  function ensureA5World(){
+    if(a5World)return Promise.resolve(a5World);
+    if(a5WorldLoading)return a5WorldLoading;
+    a5WorldInitError=null;
+    a5WorldLoading=import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),sleepQuilt(id){const c=casCareFrames.get(id);return c?.kind==='bed'?{targetId:c.targetId,...meshyFurniture.casBedCoverStatus(decorNodes.get(c.targetId),c.slot)}:null;},bedQuilt:(id,slot)=>meshyFurniture.casBedCoverStatus(decorNodes.get(id),slot),bedBeddingFit:id=>meshyFurniture.bedBeddingFitStatus(decorNodes.get(id)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7,pitch=32){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance,pitch].every(Number.isFinite)||distance<=0||pitch<6||pitch>85)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError);return null;}).finally(()=>{a5WorldLoading=false});
+    return a5WorldLoading;
+  }
   function syncCasFigures(dt,rawDt=dt){
-    const paused=game.paused||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
-    if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))){
-      a5WorldLoading=true;
-      import('../a5-preview/world-g2-runtime-phase.mjs?mob=2e-recovery1').then(m=>m.createWorldRuntime(app)).then(r=>{a5World=r;if(new URLSearchParams(location.search).get('furniture')==='qa')window.__A5World={stats:()=>r.stats(),distinctBones:()=>r.distinctBones(),locomotionTrace(id){const input=casFrameInputs.get(id),rig=r.locomotionTrace(id);return input&&rig?{input,rig,paused:game.paused,speed:game.speed,minutes:game.minutes}:null;},careFrame(id){const input=casFrameInputs.get(id),rig=r.stats().find(v=>v.id===id);return input&&rig?{input,rig,currentPosition:residentScenePose(game,id),paused:game.paused,currentAction:getActor(game,id)?.action?.id??null,privacy:this.carePrivacy(id)}:null;},carePrivacy:id=>({node:casFigures.get(id)?.enabled??false,tagHidden:casTags.get(id)?.hidden??true,shower:showerPrivacy.enabled,toilet:toiletPrivacy.enabled}),snapshot:()=>JSON.parse(JSON.stringify(game)),sleepEyeStatus:id=>r.sleepEyeStatus(id),sleepQuilt(id){const c=casCareFrames.get(id);return c?.kind==='bed'?{targetId:c.targetId,...meshyFurniture.casBedCoverStatus(decorNodes.get(c.targetId),c.slot)}:null;},bedQuilt:(id,slot)=>meshyFurniture.casBedCoverStatus(decorNodes.get(id),slot),bedBeddingFit:id=>meshyFurniture.bedBeddingFitStatus(decorNodes.get(id)),moodFrame:id=>moodFrames.get(id)??null,focusMood(id,yaw=30,distance=7,pitch=32){const h=r.headPosition(id);if(!h?.visible||!h.position||![h.position.x,h.position.y,h.position.z,yaw,distance,pitch].every(Number.isFinite)||distance<=0||pitch<6||pitch>85)return false;cameraFocus=null;setView({centerX:h.position.x,centerY:h.position.y,centerZ:h.position.z,yaw,pitch,distance});return true;},facingFrame(id){const p=id==='alex'?avatar:id==='mira'?miraAvatar:null;const f=p?.getRotation().transformVector(new pc.Vec3(0,0,1));return {yaw:f?Math.atan2(f.x,f.z)*180/Math.PI:r.facingYaw(id),target:standingSocialYaw(game,id)};},focusResident(id){const actor=getActor(game,id),p=poolSwimVisualFrame(game.world,actor?.action)||residentScenePose(game,id);if(!p)return false;cameraFocus=null;setView({centerX:p.x,centerY:.6,centerZ:p.z,yaw:30,pitch:32,distance:5.5});return true;},focusSeat(id){const action=getActor(game,id)?.action||addressedTvVisualAction(id),contact=casSeatContact(action),seat=contact?.seat;if(!seat)return false;cameraFocus=null;setView({centerX:seat.contact.x,centerY:.95,centerZ:seat.contact.z,yaw:seat.yaw+25,pitch:32,distance:5.5});return true;}};}).catch(e=>{a5WorldInitError=String(e);console.warn('A5_WORLD_INIT',a5WorldInitError)});
-    }
+    const paused=game.paused||world03MapPause||world03VisualFault||casCreation?.isOpen()||casStartupPending||furnishMode||buildMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.hidden;
+    if(a5WorldEnabled&&!a5World&&!a5WorldLoading&&!a5WorldInitError&&(residentCasSceneIds(game).some(id=>residentCasAppearance(game,id))||studioEnabled&&casCreation?.isOpen()))void ensureA5World();
     const ids=residentCasSceneIds(game),present=new Set(ids);
     for(const [id,node] of casFigures)if(!present.has(id)){
       a5World?.remove(id);casFrameInputs?.delete(id);casCarePresentation.delete(id);casCareFrames.delete(id);casDryTravel.delete(id);moodFrames.delete(id);node.destroy();casFigures.delete(id);casTags.get(id)?.remove();casTags.delete(id);
@@ -5433,7 +5865,7 @@ function boot() {
       // The parent scene node also owns the skinned wrapper. Do not dirty
       // its identical static bed transform every render during full hold.
       if(pose&&!sameHeld){
-        node.setPosition(rendered.x,motion?.care?.pose?.y??swimFrame?.y??lotActorHeight(game.world,rendered),rendered.z);
+        node.setPosition(rendered.x,motion?.care?.pose?.y??swimFrame?.y??(residentAtHome(game,id)?lotActorHeight(game.world,rendered):0),rendered.z);
         // Temporary CAS stand-ins share the canonical music phase/pose.
         // Rotate the display only; never move the simulation/collision root.
         const action=getActor(game,id)?.action;
@@ -5476,6 +5908,7 @@ function boot() {
     if(casFrameInputs)moodFrames.set(id,{head:{x:p.x,y:p.y,z:p.z},screen:{x:projected.x,y:projected.y},crown:{x:crown.x,y:crown.y},point:pos,hidden:tag.hidden,viewport:{width:canvas.clientWidth,height:canvas.clientHeight},camera:{yaw:view.yaw,distance:view.distance},viewZ:camera.camera.viewMatrix.transformPoint(centre).z,reason:pos?null:'clipped'});
   }
   app.on('prerender',()=>{
+    if(studioSuspended)return;
     const active=activeHudResident(),rig=reactionRigs[active],mesh=active==='alex'?meshyAlex:meshyMira;
     const blocked=buildMode||furnishMode||outdoorMode;
     if(!sceneActor(active)||!rig||blocked||showerStates[active]?.active||toiletStates[active]?.active||
@@ -5620,7 +6053,7 @@ function boot() {
     }
     const actor=sceneActor(id),swim=poolSwimVisualFrame(game.world,actor?.action);
     if(swim)return {...swim,roll:0};
-    const kitchen=kitchenMotionFrame(game.world,actor);
+    const kitchen=residentAtHome(game,id)?kitchenMotionFrame(game.world,actor):null;
     if(kitchen?.kind==='cook'&&hasFittedCookware(kitchen.frame?.sku)){
       const pose=furniturePose(game.world,'stove',ACTOR_POSES.cook,actor.action.targetInstanceId);
       if(pose)return {...pose,roll:0};
@@ -5630,8 +6063,8 @@ function boot() {
       const pose=furniturePose(game.world,standing,ACTOR_POSES[kitchen.kind],kitchen.frame.targetId);
       if(pose)return {...pose,roll:0};
     }
-    const p=actor?.position;
-    return {x:p?.x??0,y:p?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
+    const p=residentRenderPoint(game,id,actor?.position);
+    return {x:p?.x??0,y:p&&residentAtHome(game,id)?lotActorHeight(game.world,p):0,z:p?.z??0,yaw:0,pitch:0,roll:0};
   };
   const display=legacyRigPose('alex'),miraDisplay=legacyRigPose('mira');
   const legacyScenePresence={alex:Boolean(sceneActor('alex')),mira:Boolean(sceneActor('mira'))};
@@ -6356,13 +6789,103 @@ function boot() {
   const camera = new pc.Entity('Camera');
   camera.addComponent('camera',{ clearColor:new pc.Color(0.85,0.91,0.86), fov:41, nearClip:.1, farClip:180 });
   app.root.addChild(camera);
-  // W1-A.2: physically varying environment uses ONLY the existing two
-  // non-shadow directional lights and one camera. Saved lamp states stay manual.
-  const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color});
+  // GFX-05 owns only this world camera. Studio/portrait cameras keep their
+  // existing color settings; legacy lighting also preserves its original output.
+  const colorMode=new URLSearchParams(location.search).get('color');
+  const worldColorProfile=createWorldColorProfile({pc,camera:camera.camera,
+    enabled:enhancedWorldLighting&&colorMode!=='legacy'});
+  if(colorMode==='qa')window.__LifeSimWorldColor=worldColorProfile.status;
+  // GFX-02: the existing Sun is the sole world shadow source, with one
+  // bounded map. Fill/lamps stay shadow-free; CAS owns its separate layer.
+  const dayNightRenderer=createDayNightRenderer({scene:app.scene,sun,fill,camera,Color:pc.Color,
+    profile:enhancedWorldLighting?'enhanced':'legacy',shadowType:experimentalWorldShadows?pc.SHADOW_PCF5_32F:null});
+  const worldShadowBudget=experimentalWorldShadows&&Number.isInteger(pc.LAYERID_WORLD)
+    ?createWorldShadowBudget(pc.LAYERID_WORLD):null;
+  // Refresh only while the world sun casts shadows. No full traversal on
+  // every frame, and no mutations during the separate borrowed CAS scene.
+  if(worldShadowBudget){
+    let lastBudget=-Infinity,wasActive=false;
+    app.on('prerender',()=>{
+      const active=!studioSuspended&&dayNightRenderer.lightingStatus().shadowEnabled;
+      if(!active){wasActive=false;return;}
+      const now=performance.now();
+      if(wasActive&&now-lastBudget<250)return;
+      wasActive=true;lastBudget=now;
+      worldShadowBudget.apply([...app.root.findComponents('render'),...app.root.findComponents('model')]);
+    });
+  }
+  if(worldLightingMode==='qa')
+    window.__LifeSimWorldLighting=()=>({...dayNightRenderer.lightingStatus(),budget:worldShadowBudget?.status()??null});
   currentOutdoorDaylight=dayNightRenderer.update(game.calendar,game.minutes);
+  worldColorProfile.update(currentOutdoorDaylight.normalizedDaylight);
   syncOutdoorLights(currentOutdoorDaylight);
   setCameraBuildBounds(CAMERA_LOT_BOUNDS);
   const view={...CAMERA_INITIAL};
+  const selectedCityPlace=()=>getActor(game,activeHudResident())?.place;
+  function fenceWorld03VisualFault(message){
+    if(world03VisualFault)return;
+    world03VisualFault=true;
+    // The durable native outcome remains authoritative. Stop writers and
+    // input in this document, rather than reverting a confirmed handoff.
+    retireOwnerReadForReload();
+    independentStorageSession?.retire?.();
+    retireSaveLease();
+    neighborhoodScene?.dispose();
+    const dialog=document.createElement('dialog');
+    dialog.id='world03-visual-recovery';dialog.className='city-recovery-dialog';
+    dialog.setAttribute('aria-label','Восстановление 3D-сцены');
+    const title=document.createElement('h2');title.textContent='Не удалось показать участок';
+    const detail=document.createElement('p');detail.textContent=message;
+    const retry=document.createElement('button');retry.type='button';retry.id='world03-visual-reload';
+    retry.className='startup-retry';retry.textContent='Перезагрузить игру';
+    retry.addEventListener('click',()=>window.location.reload());
+    dialog.append(title,detail,retry);document.body.append(dialog);
+    dialog.addEventListener('cancel',e=>e.preventDefault());
+    dialog.showModal();retry.focus({preventScroll:true});
+  }
+  function syncCityScene(place){
+    if(!neighborhoodScene||!place)return false;
+    if(neighborhoodScene.status().key===neighborhoodSceneKey(place,legacyOwnerTopology.mapping.lotId))return true;
+    const prepared=neighborhoodScene.prepare(place);
+    return prepared.ok&&neighborhoodScene.activate(prepared.token,place);
+  }
+  function applyCityCameraBounds(){
+    if(!neighborhoodScene)return;
+    const b=neighborhoodScene.projection.bounds;
+    setCameraBuildBounds({minX:b.minX,maxX:b.maxX,minZ:b.minZ,maxZ:b.maxZ,minDistance:CAMERA_LOT_BOUNDS.minDistance,maxDistance:120});
+  }
+  if(spatialContext(game)){
+    neighborhoodScene=createNeighborhoodScene({pc,app,topology:legacyOwnerTopology});
+    if(!requireDurableTravelHandoffs(game)||!syncCityScene(selectedCityPlace()))throw Error('world03-scene-startup');
+    applyCityCameraBounds();
+    if(!residentAtHome(game,activeHudResident())){
+      const point=residentRenderPoint(game,activeHudResident());
+      if(point){view.centerX=point.x;view.centerZ=point.z;cityFollow=true;}
+    }
+    app.once('destroy',()=>{neighborhoodMap?.dispose();neighborhoodScene?.dispose();});
+  }
+  // GFX-04: bounded floor contacts; legacy query or real shadow map disables them.
+  const contactMode=new URLSearchParams(location.search).get('contact');
+  const contactShadows=createWorldContactShadows({pc,app,enabled:contactMode!=='legacy'&&enhancedWorldLighting&&!experimentalWorldShadows,
+    surfaceAt:(x,z)=>lotSurfaceAt(game.world,x,z)});
+  if(contactMode==='qa')window.__LifeSimContactShadows=contactShadows.status;
+  if(contactShadows.status().enabled){
+    app.on('prerender',()=>{
+      if(studioSuspended||document.hidden||buildMode||furnishMode||outdoorMode||view.distance>30){
+        contactShadows.update([],true);return;
+      }
+      const rows=residentIdsForSimulation(game).map(id=>{
+        const actor=getActor(game,id),legacy=id==='alex'||id==='mira';
+        const node=legacy?(id==='alex'?avatar:miraAvatar):casFigures.get(id);
+        const care=legacy?(sofaStates[id]?.progress>0||bedStates[id]?.progress>0||
+          showerStates[id]?.active||toiletStates[id]?.active):casCareFrames.has(id);
+        return {id,visible:!!actor&&!!node?.enabled&&!residentAwayAtWork(game,id),
+          blocked:!!care||!!physicalPairFrame(game,id)||!!addressedTvVisualAction(id)||sleepZzzVisible(actor),
+          action:actor?.action?.id??null,position:node?.getPosition()};
+      });
+      contactShadows.update(rows);
+    });
+  }
   const cameraTarget=new pc.Vec3(view.centerX,view.centerY,view.centerZ);
   function cameraUpdate(){
     const y=view.yaw*Math.PI/180,p=view.pitch*Math.PI/180;
@@ -6371,6 +6894,7 @@ function boot() {
       view.centerY+Math.sin(p)*view.distance,
       view.centerZ+Math.cos(y)*Math.cos(p)*view.distance);
     camera.lookAt(cameraTarget);
+    dayNightRenderer.setViewDistance(view.distance);
   }
   function setView(next){Object.assign(view,next);cameraUpdate();}
   let cameraFocus=null;
@@ -6382,7 +6906,8 @@ function boot() {
       toast((residentDisplayName(game,id)||'Житель')+' сейчас на работе — камера осталась на участке');
       return false;
     }
-    const point=getActor(game,id)?.position;
+    const point=residentRenderPoint(game,id);
+    if(neighborhoodScene)cityFollow=true;
     if(!Number.isFinite(point?.x)||!Number.isFinite(point?.z))return false;
     cameraFocus={id,remaining:1.35,revealDistance:reveal?Math.max(12,Math.min(view.distance,CAMERA_INITIAL.distance)):null};
     return true;
@@ -6396,6 +6921,8 @@ function boot() {
   const performIndependentResidence=command=>{
     if(!mobR4QA||!canWriteGameSave()||buildMode||furnishMode||outdoorMode||dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||document.querySelector('.app-shell').dataset.parcel)
       return {ok:false,reason:'storage-or-modal-locked'};
+    const admission=qualifyNativePopulationIntent(game,legacyOwnerTopology,command);
+    if(!admission.ok)return admission;
     const result=independentStorageSession.residence(command);
     if(!result.ok){verifyIndependentStorage();return result;}
     retireOwnerReadForReload();window.location.reload();return {ok:true,id:result.id};
@@ -6408,6 +6935,7 @@ function boot() {
     return !!actor&&actor.action?.id!=='swim'&&!casCareFrames.has(id)&&!sleepZzzVisible(actor)&&!!casFigures.get(id)?.enabled&&!!actual?.visible&&!!actual.position;
   }
   async function captureWorldPortrait(id,{explicit=false}={}){
+    if(studioSuspended)return null;
     const actor=getActor(game,id),node=casFigures.get(id),actual=a5World?.headPosition(id),yaw=a5World?.facingYaw(id);
     if(!actor||residentAwayAtWork(game,id)||casCareFrames.has(id)||sleepZzzVisible(actor)||actor.action?.id==='swim'||!node?.enabled||!actual?.visible||!actual.position||!Number.isFinite(yaw)||(!explicit&&!portraitEligible(id)))return null;
     const row=a5World.stats().find(r=>r.id===id);
@@ -6423,6 +6951,21 @@ function boot() {
     eligible:portraitEligible,capture:id=>captureWorldPortrait(id),retryMs:2000,
     onReady:()=>{if(r91Hud)updateCareerHud();}
   });
+  if(studioEnabled){
+    studioHost=createNativeStudioHost({pc,app,canvas,worldCamera:camera,document,
+      mayOpen:()=>Boolean(casCreation?.isOpen())&&canWriteGameSave()&&!buildMode&&!furnishMode&&!outdoorMode&&!restoreReloadPending,
+      readRuntime:()=>a5World,
+      setSuspended:value=>{studioSuspended=value;cameraGesture.clear();residentDoubleTap.clear();if(value){musicAudio.update(null);sleepPerf.discontinuity();sleepPerfFrame=null;}else if(!graphicsRestartRequired)viewportHealth.resume(performance.now());},
+      recover:()=>{if(graphicsRestartRequired)return graphicsSettings.recoverWithoutWrite();if(!save(true))return false;retireGraphicsDocument();location.reload();return true},
+      reloadWithoutWrite:()=>{if(graphicsRestartRequired){graphicsSettings.recoverWithoutWrite();return;}retireGraphicsDocument();location.reload();},
+      readWorld:()=>({root:JSON.stringify(game),minutes:game.minutes,paused:game.paused,selected:activeHudResident()})});
+    if(studioQA){
+      let worldFrames=0,worldUpdates=0;
+      app.on('postrender',()=>{if(!studioSuspended)worldFrames++});
+      app.on('update',()=>{if(!studioSuspended)worldUpdates++});
+      window.__CASStudioQA=Object.freeze({state:studioHost.state,joints:studioHost.joints,trace:studioHost.trace,counts:()=>({worldFrames,worldUpdates})});
+    }
+  }
   if(casCreationEnabled(location.search)){
     const trigger=document.createElement('button');
     trigger.id='menu-cas-create-btn';trigger.type='button';trigger.textContent=mobR4QA||!legacyDiagnostic?'Персонажи':'Семья · Персонажи';
@@ -6456,7 +6999,7 @@ function boot() {
           const prepared=prepareIndependentCheckpointMigration(candidate);
           if(!prepared.ok){fallback(prepared.reason);return;}
           if(!save(true)){fallback('storage-failed');return;}
-          const opened=openIndependentStorageSession(localStorage,SAVE_KEY,registryReleaseKey,{allowPortableBackup:true});
+          const opened=openIndependentStorageSession(saveStorage,SAVE_KEY,registryReleaseKey,{allowPortableBackup:true,lease:citySaveLease,catalog:legacyOwnerTopology.catalog,mapping:legacyOwnerTopology.mapping});
           if(opened.status!=='ready'){fallback(opened.reason);return;}
           const result=opened.write();
           if(!result.ok){if(opened.uncertain)fenceUncertainBoundWrite();fallback(result.reason);return;}
@@ -6465,13 +7008,20 @@ function boot() {
     },true);
     casCreation=mountCharacterCreation({
       document,trigger,returnFocus:$('view-toggle'),r91Registry:r91Candidate,
+      onStudioCreate:studioHost?async callbacks=>{
+        if(!callbacks.isLive())return false;
+        await ensureA5World();
+        return callbacks.isLive()&&studioHost.open('female',callbacks);
+      }:null,
+      onStudioPreview:studioQA&&studioHost?()=>{if(!studioHost.open(new URLSearchParams(location.search).get('studio-sex')==='male'?'male':'female'))toast('3D-студия пока недоступна. Дождитесь загрузки жителей.');}:null,
       onSelectResident:r91Candidate?id=>chooseHudResident(id,{focus:false}):null,
       registryPortraitFallback:r91Candidate?id=>r91Hud?.originalPortrait(id):null,
       directory:()=>characterDirectory(game),
       population:mobR4QA?()=>createPopulationDirectory(game):null,
       readProfile:mobR4QA?id=>readPopulationProfile(game,id):null,
       portraitOwner:mobR4QA?id=>residentVisualOwner(game,id)??(game.characterLibrary?.profilesById?.[id]?.appearance?{kind:'cas',appearance:game.characterLibrary.profilesById[id].appearance}:null):null,
-      captureActivePortrait:mobR4QA?id=>{
+      captureActivePortrait:mobR4QA?async id=>{
+        if(studioSuspended||graphicsRestartRequired)return null;
         if(!HOUSEHOLD_IDS.includes(id))return captureWorldPortrait(id,{explicit:true});
         if(!activeResidentActor(game,id)||residentAwayAtWork(game,id)||casCareFrames.get(id)?.private)return null;
         const legacy=id==='alex'||id==='mira',node=legacy?(id==='alex'?avatar:miraAvatar):casFigures.get(id);
@@ -6484,10 +7034,15 @@ function boot() {
         const front=node.getRotation().transformVector(new pc.Vec3(0,0,1));
         const yaw=legacy?Math.atan2(front.x,front.z)*180/Math.PI:a5World?.facingYaw(id);
         if(!Number.isFinite(yaw))return null;
+        if(app.graphicsDevice.isWebGPU){
+          const portrait=await captureCasPortraitCanvas({pc,app,subject:node,head:pos,yaw,document});
+          if(graphicsRestartRequired||!canWriteGameSave())return null;
+          return captureRegistryCanvas(document,portrait);
+        }
         const old={...view};
         try{setView({centerX:pos.x,centerY:pos.y-.12,centerZ:pos.z,yaw,pitch:6,distance:1.55});
           app.render();return captureRegistryCanvas(document,canvas);
-        }catch{return null;}finally{setView(old);try{app.render()}catch{}}
+        }catch{return null;}finally{setView(old);if(!graphicsRestartRequired)try{app.render()}catch{}}
       }:null,
       onResidence:mobR4QA?performIndependentResidence:null,
       onDeleteFormer:mobR4QA?id=>{
@@ -6511,6 +7066,8 @@ function boot() {
       },
       onAdmit:id=>{
         if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
+        const admission=qualifyNativePopulationIntent(game,legacyOwnerTopology,{type:'admit',id});
+        if(!admission.ok)return admission;
         if(mobR4QA){const result=independentStorageSession.profile({type:'admit',id});if(result.ok){retireOwnerReadForReload();window.location.reload();}else verifyIndependentStorage();return result;}
         const proposal=proposeResidentAdmission(game,id);
         const result=commitResidentAdmission(game,proposal,bytes=>canWriteGameSave()&&writeGameCandidate(JSON.parse(bytes)).ok);
@@ -6518,17 +7075,33 @@ function boot() {
         return result;
       },
       onCreate:draft=>{
-        if(!canWriteGameSave())return {ok:false,reason:'storage-failed'};
-        if(mobR4QA){const result=independentStorageSession.profile({type:'create',draft});if(result.ok)replaceOwnerReadRoot(result.root);else verifyIndependentStorage();return result;}
-        const proposal=proposeCharacterCreation(game,draft,loadHousehold);
-        const result=commitCharacterCreation(game,proposal,bytes=>{
-          if(!canWriteGameSave())return false;
-          return writeGameCandidate(JSON.parse(bytes)).ok;
-        });
-        if(!result.ok)return result;
-        // The live household reference and every active subsystem remain unchanged.
-        replaceOwnerReadLibrary(result.root.characterLibrary);
-        return {ok:true,id:proposal.id};
+        if(!canWriteGameSave())return {ok:false,reason:'storage-failed',writeState:'blocked'};
+        try{
+          if(mobR4QA){
+            const result=independentStorageSession.profile({type:'create',draft});
+            if(result.ok){replaceOwnerReadRoot(result.root);return result;}
+            verifyIndependentStorage();
+            // The canonical bound session distinguishes ambiguity from a stale or
+            // unavailable preflight. Keep its exact outcome, not a second writer.
+            return {...result,writeState:boundWriteUncertain||independentStorageSession.uncertain||result.reason==='uncertain-write'?'uncertain':!canWriteGameSave()?'blocked':'rejected'};
+          }
+          const proposal=proposeCharacterCreation(game,draft,loadHousehold);
+          let writeResult=null;
+          const result=commitCharacterCreation(game,proposal,bytes=>{
+            if(!canWriteGameSave()){writeResult={ok:false,reason:'storage-locked'};return false;}
+            writeResult=writeGameCandidate(JSON.parse(bytes));return writeResult.ok;
+          });
+          if(!result.ok)return {...result,reason:writeResult?.reason??result.reason,
+            writeState:v1WriteUncertain?'uncertain':!canWriteGameSave()?'blocked':writeResult?.ok?'uncertain':'rejected'};
+          // The live household reference and every active subsystem remain unchanged.
+          replaceOwnerReadLibrary(result.root.characterLibrary);
+          return {ok:true,id:proposal.id};
+        }catch(e){
+          // An exception crossing the writer boundary may be post-commit.
+          // Revoke authority rather than allowing a second candidate write.
+          if(mobR4QA)fenceUncertainBoundWrite();else fenceUncertainV1Write();
+          return {ok:false,reason:'storage-failed',writeState:'uncertain'};
+        }
       }
     });
   }
@@ -6588,11 +7161,137 @@ function boot() {
   // A second pointer disqualifies the whole touch until BOTH are released.
   const cameraGesture=createCameraGestureSession();
   activeViewportPointers=()=>cameraGesture.count();
+  if(neighborhoodScene){
+    const canOpenCity=()=>canWriteGameSave()&&!studioSuspended&&!world03VisualFault&&!buildMode&&!furnishMode&&!outdoorMode&&!dialogueNeedsDecision(game)&&!careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!casCreation?.isOpen();
+    executeWorld03Travel=command=>{
+      if(!canOpenCity()||queueEditWriting||careerApplicationWriting)return {ok:false,reason:'storage-locked'};
+      queueEditWriting=true;
+      try{
+        const result=independentStorageSession.travelCommand(game,command);
+        if(!result.ok)verifyIndependentStorage();
+        else if(command.type==='enqueue'){cityFollow=true;renderQueuePanel(true);}
+        return result;
+      }finally{queueEditWriting=false;}
+    };
+    neighborhoodMap=createNeighborhoodMapUI({document,topology:legacyOwnerTopology,getRoot:()=>game,getSelected:activeHudResident,canOpen:canOpenCity,
+      onPause:paused=>{world03MapPause=paused;cameraGesture.clear();renderPauseButton();},
+      onTravel:request=>executeWorld03Travel({type:'enqueue',request}),
+      onClose:()=>{}});
+    openWorld03Map=lotId=>{
+      if(!canOpenCity())return false;
+      closeGroundWalkMenu();select(null);setViewOpen(false);setHomeOpen(false);
+      const opened=neighborhoodMap.open($('view-toggle'));
+      if(opened&&lotId)neighborhoodMap.select(lotId);
+      return opened;
+    };
+    $('menu-world03-map').hidden=false;
+    $('menu-world03-home').hidden=false;
+    $('menu-world03-place').hidden=false;
+    $('menu-world03-map').addEventListener('click',()=>openWorld03Map());
+    $('menu-world03-home').addEventListener('click',()=>openWorld03Map(legacyOwnerTopology.mapping.lotId));
+    $('menu-world03-stop').addEventListener('click',()=>{
+      const id=activeHudResident(),a=getActor(game,id),q=game.actionQueues?.byResident?.[id]??[];
+      const travelId=a?.action?.id==='travel'?a.action.travelId:q.find(x=>x.type==='travel')?.travelId;
+      if(travelId){const result=executeWorld03Travel({type:'cancel',travelId});if(result.ok){toast('Маршрут остановлен');renderQueuePanel(true);}}
+      setViewOpen(false);
+    });
+    $('menu-world03-park').addEventListener('click',()=>{
+      const id=activeHudResident(),head=game.actionQueues?.byResident?.[id]?.[0];
+      if(head&&head.type!=='travel'&&!residentAtHome(game,id)){
+        const result=executeWorld03Travel({type:'park-home-head',residentId:id,seq:head.seq});
+        if(result.ok){toast('Домашнее действие отложено');renderQueuePanel(true);}
+      }
+      setViewOpen(false);
+    });
+    if(world03QA)window.__LifeSimWorld03QA=Object.freeze({
+      observe:()=>({ready:bootReadyToSave,minutes:game.minutes,manualPause:game.paused,mapPause:world03MapPause,
+        visualFault:world03VisualFault,locked:saveStorageLocked,selected:activeHudResident(),scene:neighborhoodScene.status(),
+        residents:activeResidentEntries(game).map(([id,a])=>({id,place:JSON.parse(JSON.stringify(a.place)),position:{...a.position},
+          city:residentRenderPoint(game,id),action:a.action?.id??null,event:a.event,needs:{...a.needs}})),
+        camera:{...view}})
+    });
+  }
+  function cityDestinationAt(pos){
+    if(!neighborhoodScene)return null;
+    const {near,far}=furnitureRay(pos),dy=far.y-near.y,t=-near.y/dy;
+    if(!Number.isFinite(t)||t<0||t>1)return null;
+    const point={x:near.x+(far.x-near.x)*t,z:near.z+(far.z-near.z)*t};
+    for(const lot of neighborhoodScene.projection.lots){
+      const p=cityToLocal(legacyOwnerTopology.catalog,lot.id,point);
+      if(p.ok&&p.point.x>=lot.bounds.minX&&p.point.x<=lot.bounds.maxX&&p.point.z>=lot.bounds.minZ&&p.point.z<=lot.bounds.maxZ)return lot.id;
+    }
+    return null;
+  }
+  function advanceWorld03Quantum(receipts){
+    // Native sweep advances the clock/needs once. A cross-frame step remains
+    // at its physical endpoint until the scene is staged and native save read
+    // back. The root and actor objects retain their canonical identities.
+    const events=advanceHouseholdRuntime(game,.30,receipts,captureNativeEffectOwner(game,legacyOwnerTopology))||[];
+    if(!neighborhoodScene||performance.now()<cityRetryAt)return events;
+    for(const [id,actor] of activeResidentEntries(game)){
+      if(actor.action?.id!=='travel'||actor.event!=='Ожидает подтверждения перехода')continue;
+      const proposal=prepareNativeTravelHandoff(game,id);
+      if(!proposal.ok)continue;
+      // Only the controlled resident changes the currently visible scene;
+      // other residents still receive an exact guarded physical handoff.
+      const displayPlace=id===activeHudResident()?proposal.place:selectedCityPlace();
+      const stage=neighborhoodScene.prepare(displayPlace);
+      if(!stage.ok){
+        if(neighborhoodScene.status().disposed){fenceWorld03VisualFault('Сцена недоступна. Последнее подтверждённое сохранение не изменено.');return null;}
+        cityRetryAt=performance.now()+1500;toast('Не удалось подготовить участок');break;
+      }
+      const committed=independentStorageSession.commitTravelHandoff(game,proposal.token);
+      if(!committed.ok){
+        const canceled=neighborhoodScene.cancel(stage.token);
+        verifyIndependentStorage();
+        if(saveStorageLocked||boundWriteUncertain)return null;
+        if(!canceled){fenceWorld03VisualFault('Не удалось освободить сцену. Перезагрузи игру.');return null;}
+        cityRetryAt=performance.now()+1500;toast('Переход не подтверждён: '+committed.reason);break;
+      }
+      if(!neighborhoodScene.activate(stage.token,displayPlace)){
+        fenceWorld03VisualFault('Переход сохранён. Перезагрузи игру для восстановления 3D.');return null;
+      }
+    }
+    return events;
+  }
   // User may view the entire lot from the same camera in touch Build mode.
   const gesturePoint=e=>({id:e.pointerId,x:e.clientX,y:e.clientY});
   // F1 edit mode: UI state is ephemeral; only confirmed domain transactions
   // change the optional v1 world.furniture save extension. No action is consumed.
   let editSession=null,editSelectedId=null,editDrag=null;
+  let furnitureLotEdit=null,buildLotEdit=null,outdoorLotEdit=null;
+  const lotEditCurrent=token=>matchesNativeLotEdit(token,game,legacyOwnerTopology);
+  // Native editors produce these detached previews inside this private game
+  // closure. A public city session never admits a caller-built replacement.
+  writeLiveEditorCandidate=next=>{
+    const reject=reason=>({ok:false,reason});
+    if(!canWriteGameSave()||independentStorageSession?.format!=='city'||
+      independentStorageSession.root!==game||
+      ![furnitureLotEdit,buildLotEdit,outdoorLotEdit,parcel?.lotEdit].some(lotEditCurrent))
+      return reject('stale-editor-owner');
+    const fields=['world','shop','financialHistory'],keys=Object.keys(game);
+    if(!next||typeof next!=='object'||Array.isArray(next)||Object.keys(next).length!==keys.length||
+      keys.some(key=>!Object.hasOwn(next,key)||!fields.includes(key)&&next[key]!==game[key])||
+      fields.some(key=>Object.getOwnPropertyDescriptor(next,key)?.writable!==true))
+      return reject('invalid-editor-candidate');
+    const before={world:game.world,shop:game.shop,financialHistory:game.financialHistory};
+    const restore=()=>{for(const key of fields)game[key]=before[key];};
+    let confirmed=false;
+    try{
+      for(const key of fields)game[key]=next[key];
+      const saved=independentStorageSession.write(game);
+      if(!saved.ok){restore();return saved;}
+      confirmed=true;
+      // The native handler subsequently adopts its own returned preview.
+      // Give it the exact durable finance annotations, never the older copy.
+      next.financialHistory=game.financialHistory;
+      return saved;
+    }catch{
+      if(!confirmed)restore();
+      fenceUncertainBoundWrite();
+      return {ok:false,reason:'uncertain-write',writeState:'uncertain',recoveryRequired:true};
+    }
+  };
   let buildSession=null,buildDrag=null,buildTool='camera',pendingBuild=null,buildPreviousView=null,selectedBuildWall=null;
   let selectedBuildRoom=null,selectedBuildRoomInfo=null,buildRoomRotation=0;
   let finishFloor='floor.oak',finishWall='wall.sage',finishCeiling='ceiling.chalk',
@@ -6862,6 +7561,7 @@ function boot() {
   $('furnish-commands').append(lightControl);
   lightModeSelect.addEventListener('change',()=>{
     if(!furnishMode||!editSession)return;
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return;}
     const item=game.world.furniture.instances.find(x=>x.instanceId===editSelectedId);
     if(!item||!MOUNTED_LIGHTS[item.itemDefinitionId])return;
     const changed=setMountedLightMode(game.world.furniture,item.instanceId,lightModeSelect.value);
@@ -7341,29 +8041,55 @@ function boot() {
     shopPose=findMarketPlacement(game.world.furniture,game.shop,shopSelectedItemId,editorContext());
     shopSwipeRawPose=null;shopManualPose=false;renderMarket();
   });
+  // Monetary furniture edits keep the native editor timeline unadvanced until
+  // the existing protected writer confirms the complete native snapshot.
+  const currentFurnitureEconomy=()=>editSession?.matches(game.world.furniture,game.shop)&&
+    canWriteGameSave()&&lotEditCurrent(furnitureLotEdit);
+  function persistFurnitureEconomy(candidate,finance,transaction=null){
+    if(!currentFurnitureEconomy()||!finance?.ok)return false;
+    const old={furniture:game.world.furniture,shop:game.shop,history:game.financialHistory,biography:game.lifeBiography};
+    const restore=()=>{
+      game.world.furniture=old.furniture;game.shop=old.shop;game.financialHistory=old.history;
+      if(old.biography)game.lifeBiography=old.biography;else delete game.lifeBiography;
+    };
+    let confirmed=false;
+    try{
+      game.world.furniture=candidate.world;game.shop=finance.shop;game.financialHistory=finance.financialHistory;
+      if(finance.recorded&&transaction?.amount<0){
+        const item=candidate.world.instances.find(i=>i.instanceId===candidate.instanceId);
+        if(item)recordBiographyHome(game,item,compatibleFurnitureProduct(item.prefabId,item.itemDefinitionId),finance.entry);
+      }
+      const result=writeGameCandidate(game);
+      if(!result.ok){restore();return false;}
+      confirmed=true;
+    }catch(error){
+      if(!confirmed){restore();if(mobR4QA)fenceUncertainBoundWrite();else fenceUncertainV1Write();return false;}
+    }
+    saveFailureNotified=false;
+    try{
+      const keys=new Set(biographyFactKeys(game)),added=[...keys].filter(k=>!savedBiographyKeys.has(k));
+      savedBiographyKeys=keys;
+      if(added.length)toast('Биография · '+BIOGRAPHY_DEFINITIONS[added[0].split(':').at(-1)],{record:false});
+    }catch(error){console.warn('Furniture payment presentation failed after commit',error);}
+    return true;
+  }
   const applyMarketTransaction=(transaction,success)=>{
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return false;}
     if(!transaction.ok){editorFeedback(editorMessage(transaction.reason),true);return false;}
     const finance=recordFinanceChange(game,transaction.shop,{
       kind:transaction.amount<0?'purchase':transaction.amount>0?'sale':'undo',
       sourceId:transaction.instanceId||'furniture',
       atGameMinute:Math.floor(game.minutes)});
     if(!finance.ok){editorFeedback('Финансовая операция отклонена',true);return false;}
-    const result=editSession.transactMarket(transaction,{beforeCommit:(world)=>{
-      if(!canWriteGameSave())return false;
-      return writeGameCandidate({...game,world:{...game.world,furniture:world},shop:finance.shop,financialHistory:finance.financialHistory}).ok;
-    }});
+    const result=editSession.transactMarket(transaction,candidate=>persistFurnitureEconomy(candidate,finance,transaction));
     if(!result.ok){editorFeedback(editorMessage(result.reason),true);return false;}
-    game.world.furniture=result.world;game.shop=finance.shop;
-    game.financialHistory=finance.financialHistory;
-    if(finance.recorded&&transaction.amount<0){const item=result.world.instances.find(i=>i.instanceId===result.instanceId);
-      if(item)recordBiographyHome(game,item,compatibleFurnitureProduct(item.prefabId,item.itemDefinitionId),finance.entry);}
     updateFamilyBalance();refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
     updateDecorNodes();renderWarehouse();
     editSelectedId=result.world.instances.some(i=>i.instanceId===result.instanceId)
       ?result.instanceId:null;
     renderFurnitureSelection();renderMarket();
-    editorFeedback(success);save(true);return true;
+    editorFeedback(success);return true;
   };
   $('furnish-buy').addEventListener('click',()=>{
     if(!furnishMode||!shopOpen||!shopSelected)return;
@@ -7467,16 +8193,16 @@ function boot() {
   });
   const commitFurniture=(instanceId,pose)=>{
     if(!editSession||!furnishMode)return false;
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return false;}
     const result=editSession.commit(instanceId,pose,editorContext(true),{beforeCommit:world=>{
-      if(!canWriteGameSave())return false;
-      return writeGameCandidate({...game,world:{...game.world,furniture:world}}).ok;
+      return persistFurnitureEconomy({world,shop:game.shop},{ok:true,shop:game.shop,financialHistory:game.financialHistory});
     }});
     if(!result.ok){
       editorFeedback(editorMessage(result.reason),true);
       updateDecorNodes();renderFurnitureSelection();return false;
     }
     game.world.furniture=result.world;
-    if(result.shop)game.shop=result.shop;
+    // A free move must not copy the editor's historical wallet to the live root.
     // M5 is causal: moving an instance recalculates both residents' live mood.
     refreshLocalMoods();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
@@ -7490,22 +8216,15 @@ function boot() {
   };
   const editorHistory=type=>{
     if(!editSession||!furnishMode)return;
-    const proposal=editSession.previewHistory(type==='undo'?-1:1);
-    if(!proposal.ok){editorFeedback(editorMessage(proposal.reason),true);return;}
-    const finance=recordFinanceChange(game,proposal.shop,{
-      kind:type,sourceId:'furniture-revision-'+proposal.world.revision,
-      atGameMinute:Math.floor(game.minutes)});
-    if(!finance.ok){
-      editorFeedback('Не удалось сохранить финансовое изменение',true);return;
-    }
-    const result=editSession[type]({beforeCommit:world=>{
-      if(!canWriteGameSave())return false;
-      return writeGameCandidate({...game,world:{...game.world,furniture:world},shop:finance.shop,financialHistory:finance.financialHistory}).ok;
-    }});
+    if(!currentFurnitureEconomy()){editorFeedback('Баланс или участок изменились. Открой редактор заново.',true);return;}
+    const persist=candidate=>{
+      const finance=recordFinanceChange(game,candidate.shop,{
+        kind:type,sourceId:'furniture-revision-'+candidate.world.revision,
+        atGameMinute:Math.floor(game.minutes)});
+      return persistFurnitureEconomy(candidate,finance);
+    };
+    const result=type==='undo'?editSession.undo(persist):editSession.redo(persist);
     if(!result.ok){editorFeedback(editorMessage(result.reason),true);return;}
-    game.world.furniture=result.world;
-    if(result.shop)game.shop=finance.shop;
-    game.financialHistory=finance.financialHistory;
     updateFamilyBalance();renderWarehouse();
     // M5 is causal: moving an instance recalculates both residents' live mood.
     refreshLocalMoods();
@@ -7515,7 +8234,6 @@ function boot() {
     shopPose=null;shopManualPose=false;
     renderMarket();
     editorFeedback(type==='undo'?'Действие отменено':'Действие восстановлено');
-    save(true);
   };
   $('furnish-undo').addEventListener('click',()=>editorHistory('undo'));
   $('furnish-redo').addEventListener('click',()=>editorHistory('redo'));
@@ -7533,7 +8251,7 @@ function boot() {
     if(ownedPlacement)cancelOwnedPlacement(false);
     editDrag=null;canvas.dataset.furnitureGrab='false';
     cameraGesture.clear();
-    furnishMode=false;editSelectedId=null;editSession=null;
+    furnishMode=false;editSelectedId=null;editSession=null;furnitureLotEdit=null;
     setCameraBuildBounds(CAMERA_LOT_BOUNDS);
     furnitureGhost.enabled=false;marketGhost.enabled=false;
     setEditorView('edit');
@@ -7548,6 +8266,9 @@ function boot() {
     save(true);
   };
   const enterFurniture=()=>{
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
+    const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
+    const lotBounds=lot.bounds;
     if(furnishMode)return;
     if(intimacyFrame(physicalSocialView(game)).active){
       toast('Сначала завершите личное время вдвоём');return;
@@ -7555,6 +8276,8 @@ function boot() {
     if(dialogueNeedsDecision(game)){
       toast('Сначала выбери ответ или заверши разговор');return;
     }
+    furnitureLotEdit=captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!furnitureLotEdit)return;
     editSession=createFurnitureEditor(game.world.furniture,game.shop);
     editSession.setValidator(furniture=>{
       const supportGuard=validateSupportHeight(furniture,editorContext().ceilingY);if(!supportGuard.ok)return supportGuard;
@@ -7562,8 +8285,8 @@ function boot() {
       return guard.ok?protectPoolFromWorldEdit(game,{furniture}):guard;
     });
     // F5-D.2: reach built rooms across the 32×24 lot while arranging items.
-    setCameraBuildBounds({minX:BUILD_LOT.minX+1,maxX:BUILD_LOT.maxX-1,
-      minZ:BUILD_LOT.minZ+1,maxZ:BUILD_LOT.maxZ-1,maxDistance:100});
+    setCameraBuildBounds({minX:lotBounds.minX+1,maxX:lotBounds.maxX-1,
+      minZ:lotBounds.minZ+1,maxZ:lotBounds.maxZ-1,maxDistance:100});
     furnishMode=true;
     document.querySelector('.app-shell').dataset.furnishMode='true';
     $('furniture-editor').hidden=false;
@@ -7758,7 +8481,7 @@ function boot() {
     return true;
   };
   const buildEdit=cmd=>{
-    if(!buildSession)return false;
+    if(!buildSession||!lotEditCurrent(buildLotEdit)){buildFeedback('Участок изменился. Открой редактор заново.',true);return false;}
     const candidate=buildProposal(cmd);
     if(!candidate.ok){buildFeedback(buildingReason[candidate.reason]||candidate.reason,true);return false;}
     // Verify the essential pathways from BOTH residents after each transaction.
@@ -8146,7 +8869,7 @@ function boot() {
   });
   for(const type of ['undo','redo'])$('build-'+type).addEventListener('click',()=>{
     clearBuildPending();
-    if(!buildSession)return;
+    if(!buildSession||!lotEditCurrent(buildLotEdit)){buildFeedback('Участок изменился. Открой редактор заново.',true);return;}
     const result=buildSession[type]();
     applyBuildChange(result,type==='undo'?'Стройка отменена':'Стройка возвращена');
   });
@@ -8159,7 +8882,7 @@ function boot() {
       btn.setAttribute('aria-pressed',String(btn.dataset.buildWalls==='cut')));
     $('build-roof-toggle').setAttribute('aria-pressed','false');
     $('build-ceiling-toggle').setAttribute('aria-pressed','false');
-    buildDrag=null;buildSession=null;clearBuildPending();resetBuildWallSelection();
+    buildDrag=null;buildSession=null;buildLotEdit=null;clearBuildPending();resetBuildWallSelection();
     cameraGesture.clear();setCameraBuildBounds(CAMERA_LOT_BOUNDS);
     if(buildPreviousView)setView(buildPreviousView);
     buildPreviousView=null;
@@ -8171,11 +8894,16 @@ function boot() {
     syncConstructionRender(true);updateDecorNodes();renderPauseButton();save(true);
   };
   const enterBuild=()=>{
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
+    const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
+    const lotBounds=lot.bounds;
     if(buildMode)return;
     if(intimacyFrame(physicalSocialView(game)).active||dialogueNeedsDecision(game)){
       toast('Сначала закончи текущее взаимодействие');return;
     }
     if(furnishMode)exitFurniture();
+    buildLotEdit=captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!buildLotEdit)return;
     buildSession=createHouseholdConstructionEditor(game.world.construction,game.world.furniture);
     buildSession.setValidator((construction,furniture)=>{
       const supportGuard=validateSupportHeight(furniture,BUILD_WALL_HEIGHTS[construction.wallHeightClass||'normal'].value);if(!supportGuard.ok)return supportGuard;
@@ -8194,8 +8922,8 @@ function boot() {
     // entering Build explicitly selects pan, without altering shop VM listeners.
     oneFingerMode='pan';showCameraMode();
     buildPreviousView={...view};
-    buildMode=true;setCameraBuildBounds({minX:BUILD_LOT.minX+1,maxX:BUILD_LOT.maxX-1,
-      minZ:BUILD_LOT.minZ+1,maxZ:BUILD_LOT.maxZ-1,maxDistance:100});
+    buildMode=true;setCameraBuildBounds({minX:lotBounds.minX+1,maxX:lotBounds.maxX-1,
+      minZ:lotBounds.minZ+1,maxZ:lotBounds.maxZ-1,maxDistance:100});
     // Show the eastern expansion area within the narrow portrait viewport.
     setView({...view,centerX:14.5,centerZ:0,distance:36,pitch:64});
     document.querySelector('.app-shell').dataset.buildMode='true';
@@ -8766,6 +9494,7 @@ function boot() {
         'Установка оборудования '+(POOL_FIXTURE_PRICES[kind]||0)+' кр.');
   };
   const applyCommittedPool=(draft,{historyTarget=null}={})=>{
+    if(!lotEditCurrent(outdoorLotEdit)){outdoorFeedback('Участок изменился. Открой редактор заново.',true);return false;}
     // Commit domain revalidates exact revision, wallet and canonical anchors,
     // THEN attempts ONE localStorage write before any in-memory mutation.
     const result=commitPoolPreviewPersisted(game,draft,next=>{
@@ -8837,25 +9566,30 @@ function boot() {
   };
   const exitOutdoor=()=>{
     if(!outdoorMode)return;
-    outdoorMode=false;clearOutdoorPending(true);outdoorTimeline=[];
+    outdoorMode=false;outdoorLotEdit=null;clearOutdoorPending(true);outdoorTimeline=[];
     cameraGesture.clear();setCameraBuildBounds(CAMERA_LOT_BOUNDS);
     $('outdoor-editor').hidden=true;
     document.querySelector('.app-shell').dataset.outdoorMode='false';
     renderPauseButton();save(true);
   };
   const enterOutdoor=()=>{
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
+    const lot=currentNativeLot();if(!lot){toast('Участок недоступен');return;}
+    const lotBounds=lot.bounds;
     if(intimacyFrame(physicalSocialView(game)).active||dialogueNeedsDecision(game)||
       careerPhone.interviewNeedsDecision()){
       toast('Сначала закончи текущее взаимодействие');return;
     }
     if(buildMode)exitBuild();
     if(furnishMode)exitFurniture();
+    outdoorLotEdit=captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!outdoorLotEdit)return;
     outdoorMode=true;outdoorTool='paint';outdoorCategory='ground';
     poolHistory=[poolEditorSnapshot(game)];poolHistoryIndex=0;syncPoolOwned();
     $('outdoor-category').value='ground';syncOutdoorFeatureCatalog();syncOutdoorOwned();
     setView({...view,centerX:7,centerZ:0,distance:43,pitch:60});
-    setCameraBuildBounds({minX:BUILD_LOT.minX+1,maxX:BUILD_LOT.maxX-1,
-      minZ:BUILD_LOT.minZ+1,maxZ:BUILD_LOT.maxZ-1,maxDistance:100});
+    setCameraBuildBounds({minX:lotBounds.minX+1,maxX:lotBounds.maxX-1,
+      minZ:lotBounds.minZ+1,maxZ:lotBounds.maxZ-1,maxDistance:100});
     document.querySelector('.app-shell').dataset.outdoorMode='true';
     $('outdoor-editor').hidden=false;
     setHomeOpen(false);setViewOpen(false);
@@ -8934,6 +9668,7 @@ function boot() {
   $('outdoor-cancel').addEventListener('click',()=>clearOutdoorPending());
   $('outdoor-apply').addEventListener('click',()=>{
     if(!outdoorMode||!outdoorPending?.ok)return;
+    if(!lotEditCurrent(outdoorLotEdit)){outdoorFeedback('Участок изменился. Открой редактор заново.',true);return;}
     if(poolMode()){applyCommittedPool(outdoorPending);return;}
     const feature=Boolean(outdoorPending.operation);
     const p=feature?previewOutdoorFeatureEdit(game,{
@@ -9014,6 +9749,8 @@ function boot() {
     progress.hidden=!Number.isFinite(options.progress);
     if(Number.isFinite(options.progress))progress.value=options.progress;
     const more=$('ground-walk-more');more.replaceChildren();
+    groundWalkPanel.hidden=false;
+    const renderedOffer=groundWalkOffer;
     for(const choice of options.choices||[]){
       const button=document.createElement('button');
       button.type='button';button.className='garden-choice';
@@ -9022,15 +9759,18 @@ function boot() {
       const title=document.createElement('span');title.textContent=choice.label;
       const note=document.createElement('small');
       note.textContent=choice.available?'Добавить в очередь':choice.reason;
+      const poolStop=choice.actionId==='cancel-swim';
+      const poolIntent=poolStop?createPlayerPoolStopIntent(stopContext('ground')):null;
+      if(poolStop){
+        button.disabled=!poolIntent;
+        note.textContent=poolIntent?'Запросить безопасный выход':'Выход уже запрошен или недоступен';
+      }
       button.append(title,note);
       button.addEventListener('click',()=>{
-        if(choice.actionId==='cancel-swim'&&groundWalkOffer){
-          const residentId=groundWalkOffer.residentId;
-          closeGroundWalkMenu();
-          if(requestPoolExit(game,residentId,'cancelled')){
-            renderQueuePanel(true);save(true);
-            toast('Персонаж безопасно выходит из бассейна');
-          }
+        if(poolStop){
+          if(!button.isConnected||groundWalkOffer!==renderedOffer)return;
+          if(executePlayerPoolStop(poolIntent,'ground',button))closeGroundWalkMenu();
+          else closeGroundWalkMenu();
           return;
         }
         confirmWorldOffer(groundWalkOffer,choice.command);
@@ -9096,7 +9836,7 @@ function boot() {
     if(!nearest||(!valid&&Math.hypot(nearest.x-requested.x,nearest.z-requested.z)>.35)){
       closeGroundWalkMenu();toast('Здесь нельзя пройти — выбери свободное место');return;
     }
-    if(!findPath(actor.position,nearest,game.world)){
+    if(!currentNativeLot()?.localRoute(actor.position,nearest)){
       closeGroundWalkMenu();toast('Путь к этой точке недоступен');return;
     }
     offerWorldAction(point,'Действия на земле','↗ Идти сюда',
@@ -9187,6 +9927,7 @@ function boot() {
   });
   const navigateOutdoorHistory=direction=>{
     if(!outdoorMode)return;
+    if(!lotEditCurrent(outdoorLotEdit)){outdoorFeedback('Участок изменился. Открой редактор заново.',true);return;}
     if(poolMode()){
       const target=poolHistoryIndex+direction;
       if(target<0||target>=poolHistory.length)return;
@@ -9220,15 +9961,21 @@ function boot() {
       kind:direction<0?'undo':'redo',sourceId:'outdoors-history-'+revision,
       atGameMinute:Math.floor(game.minutes)});
     if(!finance.ok){outdoorFeedback('Ошибка записи финансовой операции',true);return;}
-    game.world.outdoors={...after.outdoors,revision};
-    game.shop=finance.shop;game.financialHistory=finance.financialHistory;
+    const next={...game,world:{...game.world,outdoors:{...after.outdoors,revision}},
+      shop:finance.shop,financialHistory:finance.financialHistory};
+    if(!canWriteGameSave()||!legacyOwnerTopology.ok||currentResidenceId(game)!==legacyOwnerTopology.mapping.dwellingId){
+      outdoorFeedback('Сохранение недоступно',true);return;
+    }
+    try{if(!writeGameCandidate(next).ok){outdoorFeedback('Изменение не сохранено',true);return;}}
+    catch{if(mobR4QA)fenceUncertainBoundWrite();else fenceUncertainV1Write();return;}
+    game.world=next.world;game.shop=next.shop;game.financialHistory=next.financialHistory;
     outdoorHistoryIndex=target;
     // Snapshot's revision tracks the latest canonical topology for the next
     // undo/redo, while credits and old states remain stable.
     outdoorTimeline[target]={...after,outdoors:JSON.parse(JSON.stringify(game.world.outdoors))};
     renderOutdoorGround();renderOutdoorFeatures();syncOutdoorOwned();updateFamilyBalance();
     for(const id of HOUSEHOLD_IDS)paths[id]={points:null,index:0,id:null};
-    save(true);clearOutdoorPending(true);
+    clearOutdoorPending(true);
     outdoorFeedback(direction<0?'Отменено: объект/покрытие и баланс восстановлены':
       'Повторено: объект/покрытие и баланс восстановлены');
     updateOutdoorPanel();
@@ -9297,12 +10044,15 @@ function boot() {
     else if(buildMode)exitBuild();
   }
   function openParcel(section){
+    if(!residentAtHome(game,activeHudResident())){toast('Для редактора выбери жителя дома');return;}
     if(!Object.hasOwn(PARCEL_SECTIONS,section))return;
     if(dialogueNeedsDecision(game)||intimacyFrame(physicalSocialView(game)).active||careerPhone.interviewNeedsDecision()){
       toast('Сначала закончи текущее взаимодействие');return;
     }
+    const lotEdit=parcel?.lotEdit||captureNativeLotEdit(game,legacyOwnerTopology);
+    if(!lotEditCurrent(lotEdit)){toast('Участок изменился. Открой редактор заново.');return;}
     const cameraBefore={...view},fresh=!parcel,previousSection=parcel?.section;
-    if(fresh)parcel={oldView:cameraBefore,oldFinger:oneFingerMode,
+    if(fresh)parcel={lotEdit,oldView:cameraBefore,oldFinger:oneFingerMode,
       oldCameraRect:camera.camera.rect.clone(),oldCanvasClip:canvas.style.clipPath,
       plan:section!=='furniture',journal:createParcelJournal()};
     // Furniture starts tilted, both on fresh entry and on tab transition.
@@ -9529,7 +10279,9 @@ function boot() {
     }
   }
   function navigateParcelJournal(direction){
-    const p=parcel,step=p.journal.preview(game,direction);
+    const p=parcel;
+    if(!p||!lotEditCurrent(p.lotEdit)){toast('Участок изменился. Открой редактор заново.');return;}
+    const step=p.journal.preview(game,direction);
     const fail=reason=>{
       p.message=({
         'balance-changed':'Семейный баланс изменился. Историю этой сессии больше нельзя применить.',
@@ -9602,6 +10354,7 @@ function boot() {
   function parcelAction(action){
     if(!parcel)return;
     const p=parcel,[verb,value]=action.split(':');
+    if(action!=='exit'&&!lotEditCurrent(p.lotEdit)){toast('Участок изменился. Открой редактор заново.');return;}
     if(verb==='section'){
       if(value!==p.section){
         if(p.stage==='draft'&&!window.confirm('Сменить раздел и отменить текущий черновик?'))return;
@@ -9703,6 +10456,7 @@ function boot() {
     }
   }
   function parcelTap(pos){
+    if(!parcel||!lotEditCurrent(parcel.lotEdit))return;
     const p=parcel;
     if(p.stage==='draft'){
       p.message='';
@@ -9767,6 +10521,8 @@ function boot() {
   },true);
 
   canvas.addEventListener('pointerdown',event=>{
+    if(studioSuspended||world03MapPause||world03VisualFault)return;
+    if(neighborhoodScene)cityFollow=false;
     cameraFocus=null;
     viewportHealth.markInput(performance.now());
     if(event.pointerType==='mouse'&&event.button!==0)return;
@@ -9884,6 +10640,7 @@ function boot() {
     event.stopImmediatePropagation?.();
   },true);
   window.addEventListener('pointermove',event=>{
+    if(studioSuspended)return;
     if(furnishMode&&editDrag?.pointerId===event.pointerId){
       if(event.cancelable)event.preventDefault();
       moveEditorDrag(event);return;
@@ -10178,6 +10935,7 @@ function boot() {
     tapCueTimeout=setTimeout(()=>{cue.hidden=true;},450);
   };
   const endPointer=event=>{
+    if(studioSuspended)return;
     viewportHealth.markInput(performance.now());
     if(outdoorMode){
       if(outdoorDrag?.pointerId===event.pointerId){
@@ -10200,7 +10958,8 @@ function boot() {
     const hadOptionalMenu=selected!==null||socialContextVisible||!groundWalkPanel.hidden;
     shopSwipeRawPose=null; // next gesture starts from last snapped object pose
     ownedSwipeRawPose=null;
-    if(!pos||dialogueNeedsDecision(game))return;
+    if(!pos||dialogueNeedsDecision(game)||world03MapPause||world03VisualFault)return;
+    if(neighborhoodScene&&!buildMode&&!furnishMode&&!outdoorMode&&!residentAtHome(game,activeHudResident())){openWorld03Map(cityDestinationAt(pos));return;}
     if(furnishMode){
       if(shopOpen&&shopPlacing&&shopSelected){
         const floor=editorFloorAt(pos);
@@ -10263,7 +11022,7 @@ function boot() {
         editing:false,menuOpen:hadOptionalMenu}))return;
       const {near,far}=furnitureRay(pos);
       const ground=lotRaySurface(near,far,game.world);
-      if(!ground)return; // Sky / off-lot: do not manufacture movement.
+      if(!ground){const lotId=cityDestinationAt(pos);if(lotId)openWorld03Map(lotId);return;} // Off-lot taps open the authored map, never teleport.
       openGroundWalkMenu(pos,ground);
     }
   };
@@ -10337,6 +11096,7 @@ function boot() {
   window.addEventListener('blur',()=>parcelGesture.clear());
   document.addEventListener('visibilitychange',()=>{if(document.hidden)parcelGesture.clear();});
   canvas.addEventListener('wheel',event=>{
+    if(studioSuspended)return;
     cameraFocus=null;event.preventDefault();
     setView(wheelCamera(view,event.deltaY));
   },{passive:false});
@@ -10347,6 +11107,7 @@ function boot() {
   const approachAngle=(a,b,rate,dt)=>a+((((b-a+540)%360)+360)%360-180)*(1-Math.exp(-rate*dt));
   let vegetationTimer=0;
   app.on('update',dt=>{
+    if(studioSuspended||graphicsRestartRequired)return;
     storageReachPreview.beginFrame();
     const trace=bootReadyToSave&&casFigures.size>0&&!document.hidden&&!buildMode&&!furnishMode&&!outdoorMode;
     const perf=trace?{start:performance.now(),cas:0,simulation:0,quilt:0,quanta:0,quiltUpdates:0}:null;
@@ -10372,7 +11133,7 @@ function boot() {
           const rig=cameraFocus.id==='alex'?avatar:cameraFocus.id==='mira'?miraAvatar:casFigures.get(cameraFocus.id);
           const rendered=rig?.getPosition?.();
           const target=Number.isFinite(rendered?.x)&&Number.isFinite(rendered?.z)
-            ?rendered:actor.position;
+            ?rendered:residentRenderPoint(game,cameraFocus.id,actor.position);
           const next=stepCameraFocus(view,target,dt);
           // Explicit recovery restores useful scale; the established portrait
           // double-tap remains center-only and preserves the player's zoom.
@@ -10405,13 +11166,13 @@ function boot() {
     // Mandatory dialogue decisions freeze clock/needs/autonomy/animation
     // without altering the player's saved manual pause preference.
     shiftSummary.flush();
-    const active=saveWriteLease&&bootReadyToSave&&!restoreReloadPending&&!v1WriteUncertain&&(!mobR4QA||!saveStorageLocked)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
+    const active=saveWriteLease&&bootReadyToSave&&!portablePreviewPaused&&!restoreReloadPending&&!v1WriteUncertain&&(!mobR4QA||!saveStorageLocked)&&!game.paused&&!casCreation?.isOpen()&&!casStartupPending&&!furnishMode&&!dialogueNeedsDecision(game)&&
       !careerPhone.interviewNeedsDecision()&&!shiftSummary.isOpen()&&!boundWriteUncertain&&!document.hidden;
-    const frameActive=active&&!buildMode&&!outdoorMode;
+    const frameActive=active&&!buildMode&&!outdoorMode&&!world03MapPause&&!world03VisualFault;
     const sharedSound=frameActive&&(livePairedHobby(game)||liveAddressedPairedHobby(game))?.choiceId==='music'?'music.calm':null;
     musicAudio.update(audibleMusicStyle(residentIdsForSimulation(game).map(id=>getActor(game,id)),{
       paused:!frameActive,hidden:document.hidden,editing:furnishMode||buildMode||outdoorMode})||sharedSound);
-    const animDt=active?dt:0;
+    const animDt=active&&!world03MapPause&&!world03VisualFault?dt:0;
     const frameAnimDt=buildMode||outdoorMode?0:animDt;
     const legacyCareFrameStart=game.minutes;
     const simStart=perf?performance.now():0;
@@ -10422,7 +11183,7 @@ function boot() {
       // quantum resamples the household, so waking/returning stops x3
       // before the next quantum, even during a long rendering frame.
       while(accumulator>=.10/3){
-        if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()){
+        if(dialogueNeedsDecision(game)||careerPhone.interviewNeedsDecision()||shiftSummary.isOpen()||world03MapPause||world03VisualFault||saveStorageLocked){
           accumulator=0;break;
         }
         const speed=householdSpeed.read(game);
@@ -10446,7 +11207,8 @@ function boot() {
         const priorRecurringTasks=game.recurringTasks,priorAspirations=game.lifeAspirations,priorBiography=game.lifeBiography,priorStories=game.lifeStories,priorChains=game.lifeChains;
         automaticMealReceipts.length=0;
         if(perf)perf.quanta++;
-        const careerEvents=advanceHouseholdRuntime(game,.30,automaticMealReceipts)||[];
+        const careerEvents=advanceWorld03Quantum(automaticMealReceipts);
+        if(careerEvents===null){accumulator=0;break;}
         for(const id of automaticMealReceipts){
           // Successful storage is already a completed step, not a new idle
           // episode. Skip only the repeated real-time wait, not Utility or FIFO.
@@ -10934,6 +11696,20 @@ function boot() {
     }
     // Read the actual active owners of the original visual assets. A remote
     // person keeps their saved state but owns no on-lot render/interaction.
+    if(neighborhoodScene&&bootReadyToSave&&!world03VisualFault){
+      const editing=buildMode||furnishMode||outdoorMode;
+      if(cityEditing!==editing){cityEditing=editing;if(!editing)applyCityCameraBounds();}
+      if(!editing&&!syncCityScene(selectedCityPlace())){fenceWorld03VisualFault('Местоположение сохранено. Перезагрузи игру для восстановления 3D.');return;}
+      const actor=getActor(game,activeHudResident()),point=residentRenderPoint(game,activeHudResident());
+      if(point&&cityFollow&&!editing&&!world03MapPause&&!cameraGesture.count()&&(actor?.action?.id==='travel'||!residentAtHome(game,activeHudResident()))){
+        setView(stepCameraFocus(view,point,dt,6.5));
+      }
+      const label=actor?.place?.kind==='street'?'На улице':neighborhoodScene.projection.lots.find(l=>l.id===actor?.place?.lotId)?.name??'Участок';
+      if($('menu-world03-place').textContent!==label)$('menu-world03-place').textContent=label;
+      const head=game.actionQueues?.byResident?.[activeHudResident()]?.[0];
+      $('menu-world03-stop').hidden=!(actor?.action?.id==='travel'||(game.actionQueues?.byResident?.[activeHudResident()]??[]).some(a=>a.type==='travel'));
+      $('menu-world03-park').hidden=residentAtHome(game,activeHudResident())||!head||head.type==='travel';
+    }
     const alexActor=sceneActor('alex'),miraActor=sceneActor('mira');
     const alexPresent=Boolean(alexActor)&&!residentAwayAtWork(game,'alex');
     const miraPresent=Boolean(miraActor)&&!residentAwayAtWork(game,'mira');
@@ -10953,7 +11729,7 @@ function boot() {
       }
     }
     const alexAction=alexActor?.action??null,miraAction=miraActor?.action??null;
-    const alexPosition=alexActor?.position??display,miraPosition=miraActor?.position??miraDisplay;
+    const alexPosition=residentRenderPoint(game,'alex',alexActor?.position)??display,miraPosition=residentRenderPoint(game,'mira',miraActor?.position)??miraDisplay;
     const socialUsing=game.socialAction?.phase==='using';
     const dateSocial=game.socialAction;
     const dateAllowed=dateSocial?.branchAction?.id==='romance.evening'&&
@@ -10983,7 +11759,7 @@ function boot() {
     intimacyVeil.classList.toggle('visible',privateFrame.active);
     intimacyVeil.setAttribute('aria-hidden',String(!privateFrame.active));
     $('intimacy-progress').textContent=privateFrame.active
-      ?Math.round(privateFrame.progress*100)+'%':''; 
+      ?Math.round(privateFrame.progress*100)+'%':'';
     const kissAlexFrame={...kissFrame,initiator:game.socialAction?.initiator==='alex'};
     const kissMiraFrame={...kissFrame,initiator:game.socialAction?.initiator==='mira'};
     const pairTargets=hugTargets||kissTargets;
@@ -11084,7 +11860,7 @@ function boot() {
     const pose=pairedTvStand||(useId&&!pairedHobby&&!seating&&useId!=='sofa'&&useId!=='bed'&&useId!=='shower'&&useId!=='toilet'&&useId!=='swim'
       ?(useId==='grill'
         ?{x:alexPosition.x,z:alexPosition.z,
-          y:lotActorHeight(game.world,alexPosition),pitch:0,
+          y:(residentAtHome(game,'alex')?lotActorHeight(game.world,alexPosition):0),pitch:0,
           yaw:game.world.outdoors.features.find(f=>
             f.instanceId===alexAction?.targetInstanceId)?.yaw||0}
         :useId==='paint'
@@ -11099,7 +11875,7 @@ function boot() {
     const previousAlexXZ={x:display.x,z:display.z};
     const desired=alexToilet?alexToilet.pose:alexShower?alexShower.pose:bedding?bedPose:seating?seatPose:alexSwimFrame||{
       x:pose?pose.x:legacyPhysicalPosition('alex')?.x??pairTargets?.a.x??alexPosition.x,
-      y:pose?pose.y:animationStates.alex.walkBob+lotActorHeight(game.world,alexPosition),
+      y:pose?pose.y:animationStates.alex.walkBob+(residentAtHome(game,'alex')?lotActorHeight(game.world,alexPosition):0),
       z:pose?pose.z:legacyPhysicalPosition('alex')?.z??pairTargets?.a.z??alexPosition.z,
       pitch:pose?pose.pitch:0,
       yaw:alexWater?alexWater.yaw:pose?pose.yaw:legacyPhysicalPosition('alex')?.yaw??standingSocialYaw(game,'alex')??(socialUsing
@@ -11186,7 +11962,7 @@ function boot() {
     // Never override the directly controlled bed/sofa/shower interaction root.
     if(!alexShower&&!alexToilet&&!bedding&&!seating&&!pose&&!socialUsing&&!alexSwimFrame){
       display.y=approach(display.y,animationStates.alex.walkBob+
-        lotActorHeight(game.world,alexPosition),10,frameAnimDt);
+        (residentAtHome(game,'alex')?lotActorHeight(game.world,alexPosition):0),10,frameAnimDt);
       avatar.setPosition(display.x,display.y,display.z);
     }
     applyCharacterAnimation(alexRig,animationStates.alex);
@@ -11289,7 +12065,7 @@ function boot() {
     const miraPose=pairedTvMiraStand||(miraUseId&&!pairedHobby&&!miraSeating&&miraUseId!=='sofa'&&miraUseId!=='bed'&&miraUseId!=='shower'&&miraUseId!=='toilet'&&miraUseId!=='swim'
       ?(miraUseId==='grill'
         ?{x:miraPosition.x,z:miraPosition.z,
-          y:lotActorHeight(game.world,miraPosition),pitch:0,
+          y:(residentAtHome(game,'mira')?lotActorHeight(game.world,miraPosition):0),pitch:0,
           yaw:game.world.outdoors.features.find(f=>
             f.instanceId===miraAction?.targetInstanceId)?.yaw||0}
         :miraUseId==='paint'
@@ -11306,7 +12082,7 @@ function boot() {
     const miraWater=gardenMotionFrame(game.world,miraActor);
     const miraDesired=miraToilet?miraToilet.pose:miraShower?miraShower.pose:miraBedding?miraBedPose:miraSeating?miraSeatPose:miraSwimFrame||{
       x:miraPose?miraPose.x:legacyPhysicalPosition('mira')?.x??pairTargets?.b.x??miraPosition.x,
-      y:miraPose?miraPose.y:animationStates.mira.walkBob+lotActorHeight(game.world,miraPosition),
+      y:miraPose?miraPose.y:animationStates.mira.walkBob+(residentAtHome(game,'mira')?lotActorHeight(game.world,miraPosition):0),
       z:miraPose?miraPose.z:legacyPhysicalPosition('mira')?.z??pairTargets?.b.z??miraPosition.z,
       pitch:miraPose?miraPose.pitch:0,
       yaw:miraWater?miraWater.yaw:miraPose?miraPose.yaw:legacyPhysicalPosition('mira')?.yaw??standingSocialYaw(game,'mira')??(socialUsing
@@ -11386,7 +12162,7 @@ function boot() {
     },frameAnimDt);
     if(!miraShower&&!miraToilet&&!miraBedding&&!miraSeating&&!miraPose&&!socialUsing&&!miraSwimFrame){
       miraDisplay.y=approach(miraDisplay.y,animationStates.mira.walkBob+
-        lotActorHeight(game.world,miraPosition),10,frameAnimDt);
+        (residentAtHome(game,'mira')?lotActorHeight(game.world,miraPosition):0),10,frameAnimDt);
       miraAvatar.setPosition(miraDisplay.x,miraDisplay.y,miraDisplay.z);
     }
     applyCharacterAnimation(miraRig,animationStates.mira);
@@ -12005,6 +12781,7 @@ function boot() {
     // Apply scene colors after the authoritative fixed-step clock tick.
     // No visual time advancement while paused, hidden or in Build/Furnish.
     const daylight=dayNightRenderer.update(game.calendar,game.minutes);
+    worldColorProfile.update(daylight.normalizedDaylight);
     currentOutdoorDaylight=daylight;syncOutdoorLights(daylight);
     uiTimer+=dt;autosaveTime+=dt;
     if(uiTimer>.14){
@@ -12250,7 +13027,14 @@ function boot() {
   app.start();
   // An 18-second limit applies to optional model requests only. Never
   // manufacture a successful 3D frame from a wall-clock timer.
+  const startupRecoveryButton=(id,reason)=>{
+    const button=document.createElement('button');button.type='button';button.id=id;button.className='startup-retry';
+    button.textContent='Восстановить сохранение';
+    button.addEventListener('click',()=>saveRecoveryUI.open({reason,message:'Мир не загрузился. Запись остановлена; можно скачать доступные данные или восстановить сохранение.'}));
+    return button;
+  };
   const loadingWatchdog=setTimeout(()=>{
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return;
     if(loadingProgress.snapshot().completed<loadingProgress.snapshot().total){
       if(!loadingProgress.requiredReady()){
         loadingAborted=true;
@@ -12265,7 +13049,7 @@ function boot() {
         retry.type='button';retry.id='startup-retry';retry.className='startup-retry';
         retry.textContent='Повторить';
         retry.addEventListener('click',()=>window.location.reload());
-        el.append(heading,hint,retry);
+        el.append(heading,hint,retry,startupRecoveryButton('startup-recovery-open','required-frame-unavailable'));
         return;
       }
       console.warn('Optional 3D models timed out; keeping procedural fallbacks');
@@ -12274,11 +13058,13 @@ function boot() {
   },18000);
   // CAS is a real startup stage, not an optional legacy placeholder.
   async function awaitCasStartup(){
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return false;
     if(!casStartupIds.length)return true;
     const started=performance.now(),list=$('loading-stages'),row=document.createElement('li');row.dataset.stage='cas-residents';row.dataset.status='pending';list.append(row);
     $('loading-count').textContent=loadingProgress.snapshot().total+' / '+(loadingProgress.snapshot().total+1);
     $('loading-bar').style.width=(loadingProgress.snapshot().total/(loadingProgress.snapshot().total+1)*100)+'%';
     for(;;){
+      if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return false;
       const stats=a5World?.stats()||[],ready=casStartupIds.filter(id=>stats.some(r=>r.id===id&&r.status==='ready'&&r.bones===104&&(!residentScenePose(game,id)||getActor(game,id)?.action||r.visible&&!r.fallback))).length;
       const current=[...casStartupAssets.values()].find(d=>!['done','cached','error'].includes(d.state));
       const detail=current?' · '+current.key.split('/').pop()+(current.total?' · '+(current.loaded/1048576).toFixed(2)+' / '+(current.total/1048576).toFixed(2)+' МБ':''):'';
@@ -12300,30 +13086,85 @@ function boot() {
         diagnostic.textContent='Причина: '+code+(assetErrors.length?' · '+assetErrors.join(', '):'');
         const retry=document.createElement('button');retry.type='button';retry.id='cas-startup-retry';retry.className='startup-retry';retry.textContent='Повторить без кеша';
         retry.addEventListener('click',()=>{const url=new URL(location.href);url.searchParams.set('cas-recovery','network');location.replace(url.href)});
-        const skip=document.createElement('button');skip.type='button';skip.id='cas-startup-reserve';skip.className='startup-retry';skip.textContent='Войти с резервными обликами';
-        panel.append(diagnostic,retry,skip);list.hidden=true;$('loading').classList.add('cas-startup-failed');$('loading').append(panel);
-        await new Promise(resolve=>skip.addEventListener('click',resolve,{once:true}));return false;
+        const recover=startupRecoveryButton('cas-startup-recovery-open','required-cas-unavailable');
+        panel.append(diagnostic,retry,recover);list.hidden=true;$('loading').classList.add('cas-startup-failed');$('loading').append(panel);
+        return false;
       }
       await new Promise(resolve=>setTimeout(resolve,200));
     }
   }
   void loadingProgress.wait().then(async()=>{
     clearTimeout(loadingWatchdog);
-    if(!saveWriteLease||loadingAborted||!loadingProgress.requiredReady())return;
+    if(graphicsRestartRequired||restoreReloadPending||!saveWriteLease||loadingAborted||!loadingProgress.requiredReady())return;
     const casReady=await awaitCasStartup();
-    if(!saveWriteLease)return;
+    if(!casReady){pendingCityMigration=null;loadingAborted=true;return;}
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return;
     if(casReady&&r91Candidate&&casStartupIds.length){
       $('loading-status').textContent='Подготавливаем портреты жителей…';
       let timer;try{await Promise.race([activePortraits.pump(casStartupIds),new Promise(resolve=>{timer=setTimeout(resolve,5000)})]);}catch(e){console.warn('CAS_PORTRAIT_STARTUP',String(e))}finally{clearTimeout(timer);}
     }
-    if(!saveWriteLease)return;
+    if(graphicsRestartRequired||restoreReloadPending||loadingAborted||!saveWriteLease)return;
     casStartupPending=false;window.removeEventListener('cas-world-asset-progress',onCasStartupAsset);
     if(casReady&&new URLSearchParams(location.search).has('cas-recovery')){const url=new URL(location.href);url.searchParams.delete('cas-recovery');history.replaceState(null,'',url.href);}
+    // C cutover is prepared from the original durable capture. Required 3D
+    // must succeed first; neither boot decoration nor elapsed loading time
+    // can become the migration authority.
+    if(casReady&&pendingCityMigration){
+      const proposal=pendingCityMigration;pendingCityMigration=null;
+      const migrated=commitCityMigration(proposal,{expectedRuntimeRoot:game});
+      cityRecoveryWitness=migrated.recoveryWitness??migrated.witness??cityRecoveryWitness;
+      if(migrated.ok){
+        independentStorageSession?.retire?.();retireOwnerReadForReload();
+        retireSaveLease();window.location.reload();return;
+      }
+      if(migrated.recoveryRequired||!['unchanged','not-attempted'].includes(migrated.writeState)){
+        markOwnerStorageLocked();independentStorageSession?.lock();
+        $('loading').hidden=true;
+        saveRecoveryUI.open({reason:migrated.reason||'migration-unconfirmed'});
+        return;
+      }
+      // Only a genuinely unchanged refusal keeps this same native writer.
+    }
+    // Render the selected native root synchronously. The first throttled UI
+    // frame may arrive after readiness has already dismissed loading.
+    const initialDate=calendarAt(game.calendar,game.minutes);
+    $('day-label').textContent=formatCalendarDay(initialDate);
+    $('calendar-anchor-toggle').title=formatCalendarDay(initialDate,{includeYear:true})+' · День '+initialDate.gameDay+' · открыть календарь и события';
+    $('time-label').textContent=readableTime(game.minutes).time;
+    renderPauseButton();timeUI.renderSpeed(game.speed);updateAutoButton();
     bootReadyToSave=true;
     if(mobR4QA){
       if(!casReady||!independentStorageSession.verify()||!save(true)){
         lockIndependentStorage();toast('Реестр: запись не допущена, исходное сохранение не изменено');
       }
+    }
+    if(world03Activation&&casReady&&canWriteGameSave()&&!boundWriteUncertain&&!spatialContext(game)&&neighborhoodTopology.ok&&mobR4QA&&!mobDiagnostic&&independentStorageSession?.format==='city'){
+      let candidateScene=null,cutoverStarted=false;
+      try{
+        candidateScene=createNeighborhoodScene({pc,app,topology:neighborhoodTopology});
+        // Preflight the genuine destination resource builder before upgrading.
+        const sample=neighborhoodTopology.art.find(a=>a.style==='interior');
+        const staged=candidateScene.prepare({kind:'lot',lotId:sample.id});
+        if(!staged.ok)throw Error(staged.reason);
+        candidateScene.cancel(staged.token);
+        const captured=captureCityMigration(saveStorage,{
+          sourceKey:SAVE_KEY,key:registryReleaseKey,lease:citySaveLease,catalog:neighborhoodTopology.catalog,mapping:neighborhoodTopology.mapping,
+          spatial:neighborhoodTopology.spatial,legacyCatalog:neighborhoodTopology.legacyCatalog,expectedRuntimeRoot:game
+        });
+        const prepared=captured.ok?prepareCityMigration(captured.capture):captured;
+        cutoverStarted=prepared.ok;
+        const migrated=prepared.ok?commitCityMigration(prepared.proposal,{expectedRuntimeRoot:game}):prepared;
+        cityRecoveryWitness=migrated.recoveryWitness??migrated.witness??cityRecoveryWitness;
+        if(migrated.ok){
+          independentStorageSession.retire();retireOwnerReadForReload();retireSaveLease();window.location.reload();return;
+        }
+        if(migrated.recoveryRequired||!['unchanged','not-attempted'].includes(migrated.writeState)){markOwnerStorageLocked();independentStorageSession.lock();$('loading').hidden=true;saveRecoveryUI.open({reason:migrated.reason||'migration-unconfirmed'});return;}
+        console.warn('WORLD03_CUTOVER',migrated.reason);
+      }catch(error){
+        if(cutoverStarted){fenceUncertainBoundWrite();$('loading').hidden=true;return;}
+        console.warn('WORLD03_SCENE',error);
+      }
+      finally{candidateScene?.dispose();}
     }
     if(saveStorageLocked)toast('Сейв не удалось загрузить — запись заблокирована для защиты данных');
     else tryEnableArtMarket();
@@ -12356,8 +13197,9 @@ void (async()=>{
   ]);
   if(!saveWriteLease)return;
   loadingProgress.finish('cache',cacheReady);
-  boot();
+  await boot();
 })().catch(error=>{
+  loadingAborted=true;pendingCityMigration=null;
   console.error('Блин’С startup failed',error);
   const el=$('loading');
   el.replaceChildren();
@@ -12373,5 +13215,16 @@ void (async()=>{
   retry.textContent='Повторить';
   // No save(true) here: pagehide/visibility autosave is gated until ready.
   retry.addEventListener('click',()=>window.location.reload());
-  el.append(heading,hint,details,retry);
+  const recover=document.createElement('button');recover.type='button';recover.id='startup-recovery-open';recover.className='startup-retry';
+  recover.textContent='Восстановить сохранение';
+  recover.addEventListener('click',()=>saveRecoveryUI.open({reason:!saveWriteLease?'save-lease-unavailable':'required-startup-failed',message:'Мир не загрузился. Запись остановлена; можно скачать доступные данные или восстановить сохранение.'}));
+  el.append(heading,hint,details,retry,recover);
+  if(readGraphicsPreference(saveStorage,location.search)==='webgpu'){
+    const safe=document.createElement('button');safe.type='button';safe.id='startup-webgl2';safe.className='startup-retry';safe.textContent='Запустить в WebGL2';
+    safe.addEventListener('click',()=>recoverGraphicsMode({storage:saveStorage,href:location.href,
+      beforeNavigate:()=>{retireOwnerReadForReload();independentStorageSession?.retire?.();retireSaveLease();},navigate:href=>restartGraphicsPage(location,href)}));
+    el.append(safe);
+  }
 });
+
+} // end of successfully selected native/city authority initialization

@@ -99,7 +99,7 @@ export function renderCareerMap({root,residentId,onBack,onChooseTrack}){
     if(!map.goals.length)goals.append(el('li',null,'Нет профессиональных достижений'));
     inspector.append(goals);
     inspector.append(btn('↑ Вернуться к схеме',()=>{
-      buttons.get(currentSelected)?.focus({preventScroll:false});
+      const selected=buttons.get(currentSelected);if(selected){const d=selected.closest('details');if(d)d.open=true;selected.focus({preventScroll:false});}
     },'career-map-back-to-graph'));
     if(focus){
       h.focus({preventScroll:true});
@@ -128,7 +128,8 @@ export function renderCareerMap({root,residentId,onBack,onChooseTrack}){
     return li;
   }
   for(const node of map.common)shared.append(makeNode(node));
-  graph.append(shared);
+  const sharedDetails=el('details','hunter-map-disclosure');
+  sharedDetails.append(el('summary',null,'Общие ступени · 1–5'),shared);graph.append(sharedDetails);
   const fork=el('div','career-map-fork');
   fork.setAttribute('aria-label','Две специализации');
   for(const track of map.tracks){
@@ -142,12 +143,16 @@ export function renderCareerMap({root,residentId,onBack,onChooseTrack}){
     const roles=el('ol','career-map-track-roles');
     roles.start=6;
     for(const node of track.nodes)roles.append(makeNode(node));
-    area.append(roles);
+    const endpoint=track.nodes.at(-1);
+    if(endpoint)area.append(el('p','hunter-map-endpoint',endpoint.title+' · '+endpoint.hourlyCredits+' кр./ч'));
+    const disclosure=el('details','hunter-map-disclosure');
+    disclosure.append(el('summary',null,'Ступени 6–8'),roles);area.append(disclosure);
     fork.append(area);
   }
   graph.append(fork);
   shell.append(btn('Показать мою должность',()=>{
     const active=[...buttons.values()].find(b=>b.dataset.current==='true');
+    const d=active?.closest('details');if(d)d.open=true;
     active?.focus({preventScroll:false});
     active?.scrollIntoView({block:'center',behavior:'instant'});
   },'career-map-jump'));

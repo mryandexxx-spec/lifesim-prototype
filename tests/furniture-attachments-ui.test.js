@@ -49,7 +49,11 @@ test('B1.5 production adapters use shared plane draft, derived Y, and persistenc
  assert.match(game,/furnitureSupportModel\.preview\(game\.world\.furniture/);
  assert.match(game,/node\.setPosition\(mounted\?\.x\?\?pose\.x,mounted\?\.y\?\?pose\.y\?\?0/);
  const market=game.slice(game.indexOf('const applyMarketTransaction='),game.indexOf("$('furnish-buy').addEventListener"));
- assert.ok(market.indexOf('writeGameCandidate')>0&&market.indexOf('writeGameCandidate')<market.indexOf('game.world.furniture=result.world'));
+ const persist=game.slice(game.indexOf('  function persistFurnitureEconomy('),game.indexOf('  const applyMarketTransaction='));
+ assert.match(market,/editSession\.transactMarket\(transaction,candidate=>persistFurnitureEconomy\(candidate,finance,transaction\)\)/);
+ assert.ok(persist.indexOf('writeGameCandidate(game)')>persist.indexOf('game.world.furniture=candidate.world'));
+ assert.match(persist,/if\(!result.ok\)\{restore\(\);return false;\}/);
+ assert.match(market,/if\(!result.ok\)\{editorFeedback\(editorMessage\(result.reason\),true\);return false;\}/);
  const pages=readFileSync(new URL('../.github/workflows/pages.yml',import.meta.url),'utf8');
  assert.match(pages,/cp src\/furniture-attachments\.js src\/furniture-placeables\.js src\/furniture-support-picking\.js site\/src\//);
 });

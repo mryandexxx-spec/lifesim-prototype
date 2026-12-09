@@ -686,7 +686,7 @@ jobs:
           if-no-files-found: warn
   save-p2b-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'fix/world-02-save-p2b' || github.head_ref == 'fix/world-02-save-p2c' || github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'fix/furniture-visual-ownership-b0') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.cas_studio_native == 'true' || (needs.targeted.outputs.domain_phase == 'true' && (github.head_ref == 'fix/world-02-save-p2b' || github.head_ref == 'fix/world-02-save-p2c' || github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'fix/furniture-visual-ownership-b0' || github.head_ref == 'feature/world-02-command-stop' || github.head_ref == 'fix/world-02-disjoint-sessions' || github.head_ref == 'feature/world-02-stop-pool' || github.head_ref == 'feature/world-02-command-final' || github.head_ref == 'feature/world-02-economy' || github.head_ref == 'feature/world-02-lot'))) && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -694,7 +694,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 12
+    timeout-minutes: 20
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -717,6 +717,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           python3 scripts/cas-pages-layout.py --qa site
@@ -725,12 +726,28 @@ jobs:
           set -euo pipefail
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/world-read-http.log 2>&1 &
           sleep 2
-          node tests/world-02-save-bound-browser.mjs
-          if [[ "$SAVE_LEASE_PROBE" == "true" ]]; then node tests/world-02-save-lease-browser.mjs; fi
-          if [[ "$QUEUE_COMMAND_PROBE" == "true" ]]; then node tests/world-02-command-queue-browser.mjs; fi
+          if [[ "$STOP_ONLY" != "true" && "$DISJOINT_ONLY" != "true" && "$POOL_ONLY" != "true" && "$LOT_PROBE" != "true" ]]; then
+            node tests/world-02-save-bound-browser.mjs
+            if [[ "$SAVE_LEASE_PROBE" == "true" ]]; then node tests/world-02-save-lease-browser.mjs; fi
+            if [[ "$QUEUE_COMMAND_PROBE" == "true" ]]; then node tests/world-02-command-queue-browser.mjs; fi
+          fi
+          if [[ "$STOP_COMMAND_PROBE" == "true" && "$POOL_ONLY" != "true" ]]; then node tests/world-02-command-stop-browser.mjs; fi
+          if [[ "$DISJOINT_SESSION_PROBE" == "true" && "$POOL_ONLY" != "true" ]]; then node tests/world-02-disjoint-sessions-browser.mjs; fi
+          if [[ "$POOL_ONLY" == "true" ]]; then node tests/world-02-stop-pool-browser.mjs; fi
+          if [[ "$COMMAND_FINAL_PROBE" == "true" ]]; then node tests/world-02-command-final-browser.mjs; fi
+          if [[ "$ECONOMY_PROBE" == "true" ]]; then node tests/world-02-economy-browser.mjs; fi
+          if [[ "$LOT_PROBE" == "true" ]]; then node tests/world-02-native-lot-browser.mjs; fi
         env:
-          SAVE_LEASE_PROBE: ${{ github.head_ref == 'fix/world-02-save-p2c' }}
-          QUEUE_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'fix/furniture-visual-ownership-b0' }}
+          SAVE_LEASE_PROBE: ${{ github.head_ref == 'fix/world-02-save-p2c' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          QUEUE_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-queue' || github.head_ref == 'fix/furniture-visual-ownership-b0' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          STOP_COMMAND_PROBE: ${{ github.head_ref == 'feature/world-02-command-stop' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          STOP_ONLY: ${{ github.head_ref == 'feature/world-02-command-stop' && needs.targeted.outputs.cas_studio_native != 'true' }}
+          DISJOINT_SESSION_PROBE: ${{ github.head_ref == 'fix/world-02-disjoint-sessions' || needs.targeted.outputs.cas_studio_native == 'true' }}
+          DISJOINT_ONLY: ${{ github.head_ref == 'fix/world-02-disjoint-sessions' && needs.targeted.outputs.cas_studio_native != 'true' }}
+          POOL_ONLY: ${{ github.head_ref == 'feature/world-02-stop-pool' }}
+          COMMAND_FINAL_PROBE: ${{ github.head_ref == 'feature/world-02-command-final' || github.head_ref == 'feature/world-02-lot' }}
+          LOT_PROBE: ${{ github.head_ref == 'feature/world-02-lot' }}
+          ECONOMY_PROBE: ${{ github.head_ref == 'feature/world-02-economy' }}
           WORLD_BOUND_SHA: ${{ github.sha }}
   save-p2a-webkit:
     needs: targeted
@@ -765,6 +782,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           python3 scripts/cas-pages-layout.py --qa site
@@ -778,7 +796,7 @@ jobs:
           WORLD_SAVE_SHA: ${{ github.sha }}
   read-p2-webkit:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'feature/world-02-owner-live-read' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feature/world-02-owner-live-read' || github.head_ref == 'feature/world-02-population' || github.head_ref == 'feature/world-02-integration' || github.head_ref == 'feature/world-02-b2-phases' || github.head_ref == 'feature/world-02-b3-effects') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -809,6 +827,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           python3 scripts/cas-pages-layout.py --qa site
@@ -817,9 +836,226 @@ jobs:
           set -euo pipefail
           python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/world-read-http.log 2>&1 &
           sleep 2
-          node tests/world-02-owner-live-browser.mjs
+          if [[ "$B3_PROBE" == "true" ]]; then node tests/world-02-b3-browser.mjs; elif [[ "$B2_PROBE" == "true" ]]; then node tests/world-02-b2-browser.mjs; elif [[ "$INTEGRATION_PROBE" == "true" ]]; then node tests/world-02-integration-browser.mjs; elif [[ "$POPULATION_PROBE" == "true" ]]; then node tests/world-02-population-browser.mjs; else node tests/world-02-owner-live-browser.mjs; fi
         env:
           WORLD_READ_SHA: ${{ github.sha }}
+          POPULATION_PROBE: ${{ github.head_ref == 'feature/world-02-population' }}
+          INTEGRATION_PROBE: ${{ github.head_ref == 'feature/world-02-integration' }}
+          B2_PROBE: ${{ github.head_ref == 'feature/world-02-b2-phases' }}
+          B3_PROBE: ${{ github.head_ref == 'feature/world-02-b3-effects' }}
+  cas-studio-native:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    # Includes the real ten-minute soak plus create, cold and ordinary-entry gates.
+    # Chromium reached the last recovery check at the former 30-minute job cap;
+    # retain every scenario deadline and allow that slower software lane to finish.
+    timeout-minutes: ${{ matrix.engine == 'chromium' && 40 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, chromium]
+        suite: [host, entry]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble verified runtime and actual game
+        run: |
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          node tests/cas-studio-engine-patch-negative.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          if [[ '${{ matrix.engine }}' == 'webkit' && '${{ matrix.suite }}' == 'host' ]]; then node tests/cas-studio-live-morph-parity.mjs a5-preview; fi
+          grep -nE 'createWorldRuntime|new Worker|function dispose|function remove|async function build|rows.get\(row.id\)|queue=|whenIdle|\.destroy\(|\.unload\(|createObjectURL|revokeObjectURL|terminate\(' a5-preview/world-g2-runtime-phase.mjs
+          node tests/mob-r4-browser-seed.mjs seed.json
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 scripts/cas-pages-layout.py --qa site
+      - name: Actual same-document studio and world restore
+        run: |
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-native-http.log 2>&1 &
+          sleep 2
+          if [[ '${{ matrix.suite }}' == 'host' ]]; then
+            exec node tests/cas-studio-host-browser.mjs ${{ matrix.engine }}
+          fi
+          node tests/cas-studio-create-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-cold-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-engine-cache-browser.mjs ${{ matrix.engine }}
+          node tests/cas-studio-production-browser.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cas-studio-native-${{ matrix.engine }}-${{ matrix.suite }}
+          path: artifacts/cas-studio-host/
+          retention-days: 3
+          if-no-files-found: warn
+  cas-studio-pages-candidate:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.cas_studio_native == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.targeted.outputs.cas_candidate_lanes) }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    # Twenty-seven declared native wardrobe cases; no coverage reduction.
+    timeout-minutes: 60
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      CAS_CANDIDATE_LANE: ${{ matrix.lane }}
+      C_PROBE: ${{ needs.targeted.outputs.c_probe }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download same-run original C corpus
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.targeted.outputs.c_corpus_name }}
+          path: .world02-c-corpus
+      - name: Verify original C corpus before candidate assembly
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
+      - name: Exact production Pages assembly without deployment or full regression
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/cas-studio-pages-candidate.py
+      - name: Actual ordinary entry on production assembly
+        run: |
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          node tests/mob-r4-browser-seed.mjs studio-cold-seed.json --cold-studio
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/studio-pages-http.log 2>&1 &
+          sleep 2
+          if [[ "$CAS_CANDIDATE_LANE" != baseline ]]; then
+            exec node tests/cas-studio-wardrobe-browser.mjs webkit
+          fi
+          node tests/cas-studio-engine-cache-browser.mjs webkit
+          node tests/cas-studio-production-browser.mjs webkit
+          if [[ "$C_PROBE" == 'true' ]]; then
+            WORLD_BOUND_SHA="$GITHUB_SHA" timeout 240s node tests/world-02-c-browser.mjs
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.lane == 'baseline' && 'cas-studio-pages-candidate' || format('cas-studio-pages-candidate-{0}', matrix.lane) }}
+          path: |
+            artifacts/cas-studio-host/
+            artifacts/ci-cd-r1-c/site-passport.json
+            artifacts/world-02-c/
+          retention-days: 7
+          if-no-files-found: warn
+  hunter-rc01-browser:
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && github.head_ref == 'feature/ux3-hunter-rc01' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble existing native module inventory
+        run: |
+          timeout 120s npm ci
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p vendor
+          cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
+          python3 scripts/cas-pages-layout.py --qa site
+      - name: Real native Hunter N1 interface and existing interview
+        run: |
+          python3 -m http.server 8765 --directory site --bind 127.0.0.1 >/tmp/hunter-rc01-http.log 2>&1 &
+          sleep 2
+          node tests/hunter-rc01-browser.mjs ${{ matrix.engine }} n1
+        env:
+          HUNTER_EXPECTED_SHA: ${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hunter-rc01-${{ matrix.engine }}
+          path: artifacts/hunter-rc01/
+          retention-days: 3
+          if-no-files-found: warn
   ux3-r91-candidate:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && github.event_name == 'pull_request' && (github.head_ref == 'feat/ux3-r91-native-hud' || github.head_ref == 'fix/ux3-r91-home-panel-fit' || github.head_ref == 'fix/ux3-r91-phone-touch' || github.head_ref == 'feat/ux3-phone-device-r2' || github.head_ref == 'feat/ux3-button-press') && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -857,6 +1093,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py a5-preview
           node tests/mob-r4-browser-seed.mjs seed.json
@@ -913,6 +1150,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls14-http.log 2>&1 &
           sleep 3
           node tests/ls-14-reputation-browser.mjs
@@ -968,6 +1206,11 @@ jobs:
           name: ls10-calendar-webkit
           path: artifacts/ls10-calendar/
           if-no-files-found: warn
+  world03-webkit:
+    # WORLD-03 candidate and W09 one-time reconciliation with the merged travel/save contract.
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && github.event_name == 'pull_request' && (github.head_ref == 'feature/world-03-native-travel' || github.head_ref == 'feature/cas-wardrobe-09-lower-template') && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: ./.github/workflows/world-03-browser.yml
   cas-world-qa:
     needs: targeted
     # This held cooking-only qualification uses the stricter seven original and
@@ -1025,6 +1268,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           test -s vendor/playcanvas.mjs
       - uses: actions/setup-python@v5
         with:
@@ -1141,6 +1385,7 @@ jobs:
           echo "CI_LEAN_C1 scoped_node_seconds=$SECONDS"
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-lean-replay-http.log 2>&1 &
           sleep 3
           node tests/ci-lean-pilot-only.mjs
@@ -1241,7 +1486,8 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor frozen-care-baseline/vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
-          cp vendor/playcanvas.mjs frozen-care-baseline/vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
+          cp node_modules/playcanvas/build/playcanvas.mjs frozen-care-baseline/vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/care-candidate-http.log 2>&1 &
           python3 -m http.server 8766 --bind 127.0.0.1 --directory frozen-care-baseline >/tmp/care-baseline-http.log 2>&1 &
           sleep 3
@@ -1258,7 +1504,7 @@ jobs:
           if-no-files-found: warn
   ls06-dialogue:
     needs: targeted
-    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'ls06-dialogue') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.targeted.result == 'success' && (github.head_ref == 'revert/social-ux-r8-20261205' || (needs.targeted.outputs.domain_phase == 'true' && contains(fromJSON(needs.targeted.outputs.domain_plan || '[]'), 'ls06-dialogue'))) && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
@@ -1294,6 +1540,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ls06-http.log 2>&1 &
           sleep 3
           node tests/ls-06-dialogue-browser.mjs
@@ -1343,6 +1590,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc08-http.log 2>&1 &
           sleep 3
           node tests/gc-08-life-biography-browser.mjs
@@ -1397,6 +1645,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc07-http.log 2>&1 &
           sleep 3
       - name: Execute independent UI or matched motive pair
@@ -1458,6 +1707,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc06-http.log 2>&1 &
           sleep 3
           node tests/gc-06-recurring-tasks-browser.mjs
@@ -1614,6 +1864,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-c4-http.log 2>&1 &
           sleep 3
           node tests/gc-04-09-c4-browser.mjs
@@ -1647,6 +1898,28 @@ jobs:
           node-version: '22'
       - name: Confirm exact merge-test commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Download same-run original C corpus
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.targeted.outputs.c_corpus_name }}
+          path: .world02-c-corpus
+      - name: Verify original C corpus before candidate assembly
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
       - name: Full matched release build
         env:
           MODE: ${{ matrix.mode }}
@@ -1717,6 +1990,28 @@ jobs:
           node-version: '22'
       - name: Confirm exact PR merge-test commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Download same-run original C corpus
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.targeted.outputs.c_corpus_name }}
+          path: .world02-c-corpus
+      - name: Verify original C corpus before candidate assembly
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
       - name: Full exact-tree Pages assembly and all existing gates
         run: python3 scripts/ci-cd-r1-c-rehearsal.py
       - name: Archive site file hash passport (not a deployable artifact)
@@ -1764,6 +2059,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-06-http.log 2>&1 &
           sleep 3
           node tests/ux3-06-browser.mjs
@@ -1814,6 +2110,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ux3-15-http.log 2>&1 &
           sleep 3
           node tests/ux3-15-browser.mjs
@@ -1864,6 +2161,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gc-food-http.log 2>&1 &
           sleep 3
           node tests/gc-04-09-food-browser.mjs
@@ -1916,6 +2214,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pf-14-http.log 2>&1 &
           sleep 3
           node tests/pf-14-browser-smoke.mjs
@@ -1982,6 +2281,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor artifacts/lot-d2c
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-e-http.log 2>&1 &
           sleep 3
           node tests/of-e-browser-smoke.mjs
@@ -2037,6 +2337,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-d-http.log 2>&1 &
           sleep 3
           node tests/of-d-browser-smoke.mjs
@@ -2085,6 +2386,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-c-http.log 2>&1 &
           sleep 3
           node tests/of-c-browser-smoke.mjs
@@ -2135,6 +2437,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-b-http.log 2>&1 &
           sleep 3
           node tests/of-b-browser-smoke.mjs
@@ -2196,6 +2499,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/of-a-http.log 2>&1 &
           sleep 3
           node tests/of-a-browser-smoke.mjs
@@ -2288,9 +2592,19 @@ jobs:
           if-no-files-found: warn
   targeted:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     timeout-minutes: 25
     outputs:
       furniture_surfaces: ${{ steps.surface_plan.outputs.required }}
+      c_corpus_enabled: ${{ steps.c_corpus.outputs.enabled }}
+      c_corpus_name: ${{ steps.c_seal.outputs.artifact_name }}
+      c_corpus_sha256: ${{ steps.c_seal.outputs.sha256 }}
+      c_corpus_origin_run: ${{ steps.c_corpus.outputs.origin_run }}
+      c_corpus_attempts: ${{ steps.c_corpus.outputs.observed_attempts }}
+      c_probe: ${{ steps.c_corpus.outputs.probe }}
       mobile_matrix: ${{ steps.mobile_plan.outputs.matrix }}
       mobile_required: ${{ steps.mobile_plan.outputs.required }}
       infra_qualification: ${{ steps.mobile_plan.outputs.qualification }}
@@ -2298,9 +2612,13 @@ jobs:
       ls14_reputation: ${{ steps.ls14_plan.outputs.required }}
       lean_iteration: ${{ steps.phase.outputs.mode }}
       domain_phase: ${{ steps.phase.outputs.domain_phase }}
+      gfx09_publish: ${{ steps.gfx09_plan.outputs.required }}
+      gfx09_main: ${{ steps.gfx09_main_plan.outputs.required }}
       lp03_browser: ${{ steps.impact.outputs.lp03_browser }}
       lp02_picker: ${{ steps.lp02_plan.outputs.required }}
       cas_create_qa: ${{ steps.cas_create_plan.outputs.required }}
+      cas_candidate_lanes: ${{ steps.cas_candidate.outputs.lanes }}
+      cas_studio_native: ${{ steps.cas_studio_plan.outputs.required }}
       cas_world_qa: ${{ steps.cas_world_plan.outputs.required }}
       cas_world_scopes: ${{ steps.cas_world_plan.outputs.scopes }}
       lp03_probes: ${{ steps.lp03_plan.outputs.probes }}
@@ -2341,6 +2659,200 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Resolve immutable C corpus and affected browser probe
+        id: c_corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          enabled=false
+          if test -f scripts/world-02-c-prepare.mjs && test -f tests/world-02-c-persistence.test.js; then enabled=true; fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          required=false
+          if test "$enabled" = true && test -f tests/world-02-c-browser.mjs; then
+            if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" ||
+               ! git diff --quiet "$CI_BASE_SHA...HEAD" -- src/city/persisted-state.js src/city/persistence-session.js src/city/recovery-ui.js src/independent-migration-stage.js src/outdoor-proposals.js src/pool-editor.js src/pool-cross-editor.js src/game.js index.html styles.css tests/world-02-c-persistence.test.js tests/world-02-c-browser.mjs tests/world-02-c-storage-fixture.mjs scripts/world-02-c-prepare.mjs 'tests/fixtures/world-02-c-*.json'; then
+              required=true
+            fi
+          fi
+          echo "probe=$required" >> "$GITHUB_OUTPUT"
+          if test "$enabled" != true; then exit 0; fi
+          python3 - <<'PY'
+          import json, os, re, urllib.parse, urllib.request
+          from pathlib import Path
+          repo=os.environ['GITHUB_REPOSITORY']
+          api_root=os.environ['GITHUB_API_URL'].rstrip('/')
+          prefix='world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-'
+          pattern=re.compile(re.escape(prefix)+r'([0-9a-f]{64})-a([1-9][0-9]*)$')
+          def api(path,query=None):
+              url=api_root+'/repos/'+repo+'/'+path
+              if query:url+='?'+urllib.parse.urlencode(query)
+              request=urllib.request.Request(url,headers={
+                  'Accept':'application/vnd.github+json',
+                  'Authorization':'Bearer '+os.environ['GH_TOKEN'],
+                  'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(request,timeout=30) as response:
+                  return json.load(response)
+          def pages(path,key,query=None):
+              rows=[]
+              for page in range(1,21):
+                  data=api(path,{**(query or {}),'per_page':100,'page':page})
+                  items=data if key is None else data[key]
+                  rows.extend(items)
+                  if len(items)<100:return rows
+              raise RuntimeError('C corpus discovery exceeded the bounded API inventory')
+          def output(**values):
+              with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+                  for key,value in values.items():out.write(str(key)+'='+str(value)+'\n')
+          def artifacts(run):
+              result=[]
+              for item in pages('actions/runs/'+str(run['id'])+'/artifacts','artifacts'):
+                  match=pattern.fullmatch(item['name'])
+                  if match:
+                      result.append({**item,'manifest_sha256':match[1],'attempt':int(match[2]),'run_id':run['id']})
+              return result
+          def published_missing(run):
+              jobs=pages('actions/runs/'+str(run['id'])+'/jobs','jobs',{'filter':'all'})
+              return any(step.get('name')=='Archive immutable C corpus before candidate execution' and step.get('conclusion')=='success'
+                  for job in jobs for step in job.get('steps',[]))
+
+
+          def pr_run_identity(run,pr,workflow):
+              head_repo=pr['head'].get('repo')
+              return bool(head_repo and run.get('event')=='pull_request'
+                  and run.get('workflow_id')==workflow['id']
+                  and run.get('path')=='.github/workflows/ci-targeted.yml'
+                  and run.get('head_branch')==pr['head']['ref']
+                  and (run.get('head_repository') or {}).get('id')==head_repo['id']
+                  and run['created_at']>=pr['created_at'])
+
+          event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          current_id=int(os.environ['GITHUB_RUN_ID'])
+          current_attempt=int(os.environ['GITHUB_RUN_ATTEMPT'])
+          event_pr=event.get('pull_request')
+          current=api('actions/runs/'+str(current_id))
+          workflow=api('actions/workflows/ci-targeted.yml')
+          pr=None
+          if event_pr:
+              pr=api('pulls/'+str(event_pr['number']))
+              if pr['base']['repo']['full_name']!=repo or not pr['head'].get('repo'):
+                  raise RuntimeError('Cannot bind the C corpus to the canonical PR repository')
+              commit_shas={item['sha'] for item in pages('pulls/'+str(pr['number'])+'/commits',None)}
+              commit_shas.add(pr['head']['sha'])
+              all_runs=pages('actions/workflows/ci-targeted.yml/runs','workflow_runs',{'event':'pull_request','branch':pr['head']['ref']})
+              if not any(run['id']==current_id for run in all_runs):all_runs.append(current)
+              runs=[]
+              for run in all_runs:
+                  if not pr_run_identity(run,pr,workflow):continue
+                  numbers=[row['number'] for row in run.get('pull_requests',[])]
+                  if numbers and pr['number'] not in numbers:continue
+                  if run['head_sha'] not in commit_shas:
+                      raise RuntimeError('Cannot bind an earlier C qualification head to this PR commit history')
+                  runs.append(run)
+              if not any(run['id']==current_id for run in runs):
+                  raise RuntimeError('Current C qualification run does not match the canonical PR history')
+          else:
+              if current.get('event')!='workflow_dispatch' or current.get('workflow_id')!=workflow['id'] or current.get('path')!='.github/workflows/ci-targeted.yml':
+                  raise RuntimeError('Current C qualification run does not match this workflow')
+              runs=[current]
+          runs.sort(key=lambda run:(run['created_at'],run['id']))
+          count=sum(int(run.get('run_attempt',1)) for run in runs)
+          found=[]
+          for run in runs:found.extend(artifacts(run))
+          hashes={item['manifest_sha256'] for item in found}
+          if len(hashes)>1:raise RuntimeError('Conflicting original C corpus hashes for this PR/input seal')
+          record={'inputSeal':'1af0ccc6530c3f49205b31ca62484bcf2bc402ac',
+              'pullRequest':pr['number'] if pr else None,'observedRunAttempts':count,
+              'runs':[{'id':run['id'],'attempts':run.get('run_attempt',1),'status':run['status'],'conclusion':run.get('conclusion')} for run in runs]}
+          if found:
+              found.sort(key=lambda item:(item['created_at'],item['id']))
+              original=found[0]
+              live=[item for item in found if not item['expired']]
+              if not live:raise RuntimeError('Original C corpus expired; a repair must not regenerate expected state')
+              selected=live[0]
+              output(source_run=selected['run_id'],source_name=selected['name'],expected_sha=selected['manifest_sha256'],
+                  origin_run=original['run_id'],observed_attempts=count)
+              record.update(originalRun=original['run_id'],selectedRun=selected['run_id'],
+                  selectedArtifact=selected['id'],manifestSha256=selected['manifest_sha256'])
+          else:
+              for run in runs:
+                  if published_missing(run):
+                      raise RuntimeError('A previously sealed C corpus is unavailable; refusing regeneration')
+              output(source_run='',source_name='',expected_sha='',origin_run=current_id,observed_attempts=count)
+              record.update(originalRun=current_id,selectedRun=None,selectedArtifact=None,manifestSha256=None)
+          dest=Path('artifacts/world-02-c');dest.mkdir(parents=True,exist_ok=True)
+          (dest/'corpus-lineage.json').write_text(json.dumps(record,indent=2)+'\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
+              summary.write('C corpus: '+json.dumps(record,separators=(',',':'))+'\n')
+          PY
+      - name: Download original C corpus
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' && steps.c_corpus.outputs.source_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.c_corpus.outputs.source_run }}
+          name: ${{ steps.c_corpus.outputs.source_name }}
+          path: .world02-c-corpus
+      - name: Prepare baseline C corpus before candidate execution
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' && steps.c_corpus.outputs.source_run == '' }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          for ref in beedb74f6f479e298c75e24e2b236f01376af071 aa783f0a6f02e9b2be21463b7925a524cb7f50a8 22e1c26c022694db4bc62d03d8f42c12be163ef7; do
+            git fetch --no-tags origin "$ref"
+            git cat-file -e "$ref^{commit}"
+          done
+          CI=true node scripts/world-02-c-prepare.mjs --prepare --input-ref 1af0ccc6530c3f49205b31ca62484bcf2bc402ac --out .world02-c-corpus
+      - name: Verify and seal original C corpus
+        id: c_seal
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ steps.c_corpus.outputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          python3 - <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          root=Path(os.environ['GITHUB_WORKSPACE'])/'.world02-c-corpus'
+          seal=(root/'manifest.sha256').read_text().strip()
+          assert re.fullmatch(r'[0-9a-f]{64}',seal)
+          assert hashlib.sha256((root/'manifest.json').read_bytes()).hexdigest()==seal
+          expected=os.environ.get('WORLD02_C_CORPUS_SHA256')
+          assert not expected or expected==seal
+          name='world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-'+seal+'-a'+os.environ['GITHUB_RUN_ATTEMPT']
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              out.write('sha256='+seal+'\nartifact_name='+name+'\n')
+          with open(os.environ['GITHUB_ENV'],'a') as out:
+              out.write('WORLD02_C_CORPUS_DIR='+str(root)+'\nWORLD02_C_CORPUS_SHA256='+seal+'\n')
+          path=Path('artifacts/world-02-c/corpus-lineage.json')
+          record=json.loads(path.read_text())
+          record.update(manifestSha256=seal,currentRun=int(os.environ['GITHUB_RUN_ID']),currentAttempt=int(os.environ['GITHUB_RUN_ATTEMPT']),currentArtifact=name)
+          path.write_text(json.dumps(record,indent=2)+'\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
+              summary.write('Sealed C corpus '+seal+'; original run '+str(record['originalRun'])+'; current artifact '+name+'\n')
+          PY
+          chmod -R a-w .world02-c-corpus
+      - name: Archive immutable C corpus before candidate execution
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.c_seal.outputs.artifact_name }}
+          path: .world02-c-corpus/
+          include-hidden-files: true
+          retention-days: 90
+          if-no-files-found: error
       - run: npm ci
       - name: Restore exact furniture release before affected Node tests
         run: python3 scripts/stage-furniture-a2.py
@@ -2384,6 +2896,9 @@ jobs:
           required=false
           if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}" || ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/furniture-attachments.js src/furniture-placeables.js src/furniture-support-picking.js src/furniture-support-surfaces.js src/furniture-shop.js src/furniture-catalog.js src/furniture-editor.js src/furniture-layout.js src/meshy-furniture-visual.js scripts/stage-coffee-table-s2.py tests/furniture-surfaces-browser.mjs tests/furniture-attachments-browser.mjs tests/furniture-placeables-browser.mjs; then required=true; fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: WORLD B2 exact native source differential
+        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'feature/world-02-b2-phases' || github.head_ref == 'feature/world-02-b3-effects') && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: node tests/world-02-b2-differential.mjs
       - name: Resolve affected LS14 reputation browser qualification
         id: ls14_plan
         env:
@@ -2416,6 +2931,64 @@ jobs:
           required=false
           if test -f tests/cas-create-browser.mjs && [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$CI_BASE_SHA^{commit}"; then
             if ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/cas-create-ui.js tests/cas-create-browser.mjs src/character-library.js scripts/stage-cas-runtime.py scripts/cas-pages-layout.py; then
+              required=true
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: Resolve affected native CAS Studio qualification
+        id: cas_studio_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_DOMAIN_PHASE: ${{ steps.phase.outputs.domain_phase }}
+        run: |
+          required=false
+          if test -f tests/cas-studio-host-browser.mjs; then
+            if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
+              required=true
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- 'src/cas-studio-*.mjs' 'tests/cas-studio-*.mjs' 'tests/cas-studio-*.test.js' src/cas-create-ui.js src/a5-mixamo-standing.mjs src/character-library.js src/independent-migration-stage.js src/qsk-09-save-safety.js src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs scripts/stage-cas-runtime.py scripts/stage-cas-wardrobe.py scripts/stage-cas-wardrobe-batch-assets.py tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py assets/cas-wardrobe-template-v1 assets/cas-wardrobe-template-v2 assets/cas-wardrobe-template-v3 assets/cas-wardrobe-template-v4 scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-seat.mjs scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-wardrobe-lower-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/stage-cas-elegant.py assets/cas-elegant-v1 scripts/patch-playcanvas-skin.mjs scripts/cas-pages-layout.py tests/mob-r4-browser-seed.mjs assets/cas-studio-v1; then
+              required=true
+            elif [ "$CI_DOMAIN_PHASE" = true ] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- src/game.js index.html package.json package-lock.json .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
+              required=true
+            fi
+          fi
+          if [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && ! git diff --quiet "$CI_BASE_SHA" HEAD -- scripts/ci-studio-candidate.mjs tests/ci-studio-candidate.test.js; then
+            required=true
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+      - name: Partition selected production browser cases
+        id: cas_candidate
+        if: steps.cas_studio_plan.outputs.required == 'true'
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-studio-candidate.mjs
+      - name: Resolve affected ordinary-entry graphics qualification
+        id: gfx09_main_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-gfx09-main.mjs "$CI_BASE_SHA"
+      - name: Resolve affected published WebGPU laboratory qualification
+        id: gfx09_plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          required=false
+          if test -f scripts/gfx-09-publish.py; then
+            if ! [[ "$CI_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$CI_BASE_SHA^{commit}"; then
+              required=true
+            elif ! git diff --quiet "$CI_BASE_SHA" HEAD -- \
+              experiments/gfx-09 'scripts/gfx-09-*' 'tests/gfx-09-*' ':(exclude)tests/gfx-09-main-*' \
+              src/game.js src/cas-create-ui.js src/cas-portrait-capture.mjs \
+              src/cas-studio-host.mjs src/cas-studio-preview.mjs src/model-cache.js \
+              src/independent-migration-stage.js src/qsk-09-save-safety.js src/qsk-09-backup.js \
+              src/ui-onboarding.js src/hud-panel.js src/meshy-visual-policy.js \
+              src/world-material-render.js src/world-color-render.js src/world-contact-render.js src/day-night-render.js \
+              index.html styles.css sw.js package.json package-lock.json \
+              'scripts/stage-cas-*.py' assets/cas-wardrobe-template-v1 assets/cas-wardrobe-template-v2 assets/cas-wardrobe-template-v3 assets/cas-wardrobe-template-v4 tests/test_cas_wardrobe_items.py tests/test_cas_wardrobe_transport.py scripts/cas-wardrobe-derive.py scripts/cas-wardrobe-items.py scripts/cas-wardrobe-compose.mjs scripts/cas-wardrobe-qualification.mjs scripts/cas-wardrobe-lower-qualification.mjs scripts/cas-footwear-compose.mjs assets/cas-footwear-v1 scripts/patch-playcanvas-skin.mjs \
+              src/appearance-recipe.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs \
+              scripts/stage-hunter-art.py scripts/cas-pages-layout.py \
+              scripts/cas-studio-pages-candidate.py scripts/ci-cd-r1-c-rehearsal.py \
+              .github/workflows/pages.yml .github/workflows/ci-targeted.yml; then
               required=true
             fi
           fi
@@ -2506,6 +3079,14 @@ jobs:
           name: cas-00-source-inventory
           path: artifacts/cas-00/resident-dependency-inventory.json
           if-no-files-found: error
+      - name: Archive C corpus lineage and Node evidence
+        if: ${{ always() && steps.c_corpus.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-02-c-node-${{ github.run_attempt }}
+          path: artifacts/world-02-c/
+          retention-days: 90
+          if-no-files-found: warn
   mobile-webgl-smoke:
     needs: targeted
     if: ${{ needs.targeted.result == 'success' && (needs.targeted.outputs.browser == 'true' || needs.targeted.outputs.infra_qualification == 'true') }}
@@ -2527,7 +3108,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - name: Trust only this runner's checked-out repository
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -2536,6 +3118,28 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Download same-run original C corpus
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.targeted.outputs.c_corpus_name }}
+          path: .world02-c-corpus
+      - name: Verify original C corpus before real mobile smoke
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
       - name: Install Chromium and start real PlayCanvas server
         run: |
           python3 scripts/stage-furniture-a2.py
@@ -2544,6 +3148,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
       - name: Real PlayCanvas boot, touch, HUD, v1 save and reload (60s budget)
@@ -2650,6 +3255,7 @@ jobs:
           node scripts/ci-browser-ready.mjs
           mkdir -p vendor
           cp node_modules/playcanvas/build/playcanvas.mjs vendor/playcanvas.mjs
+          node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ci-target-http.log 2>&1 &
           sleep 3
       - name: LP-03 affected hobby browser qualification
@@ -3113,3 +3719,109 @@ jobs:
           path: artifacts/cas-02-1-f2-c4/source-audit.json
           if-no-files-found: warn
 
+  gfx-09-publish:
+    # One exact Pages assembly; independent affected main and laboratory gates.
+    needs: targeted
+    if: ${{ needs.targeted.result == 'success' && needs.targeted.outputs.domain_phase == 'true' && (needs.targeted.outputs.gfx09_publish == 'true' || needs.targeted.outputs.gfx09_main == 'true') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      GFX09_BOUND_SHA: ${{ github.sha }}
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      DEBUG: 'pw:browser'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download same-run original C corpus
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.targeted.outputs.c_corpus_name }}
+          path: .world02-c-corpus
+      - name: Verify original C corpus before candidate assembly
+        if: ${{ needs.targeted.outputs.c_corpus_enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ needs.targeted.outputs.c_corpus_sha256 }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
+      - name: Exact current-tree graphics contracts and actual Pages assembly
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GFX09_BOUND_SHA"
+          node scripts/ci-guard.mjs
+          node --test tests/gfx-09-runtime.test.mjs tests/gfx-09-storage.test.js tests/gfx-09-publish.test.mjs tests/graphics-runtime.test.js tests/graphics-settings.test.js tests/gfx-09-main-integration.test.js tests/ci-gfx09-main.test.js
+          python3 scripts/cas-studio-pages-candidate.py
+          node --check site/src/graphics-runtime.mjs
+          node --check site/src/graphics-settings.mjs
+          node --check site/src/game.js
+          node --check site/gfx09/src/game.js
+          node --check site/gfx09/src/cas-portrait-capture.mjs
+          node --check site/gfx09/src/cas-studio-host.mjs
+          node --check site/gfx09/src/cas-studio-preview.mjs
+          node --check site/gfx09/bootstrap.mjs
+          node --check site/gfx09/adapter.mjs
+          node --check site/gfx09/sw.js
+      - name: Prepare the exact Pages server for independent browser gates
+        id: gfx09_server
+        run: |
+          set -euo pipefail
+          timeout 120s npm install --no-save --ignore-scripts playwright@1.56.1
+          node scripts/ci-browser-ready.mjs
+          mkdir -p artifacts/gfx-09-publish
+          cp artifacts/ci-cd-r1-c/site-passport.json artifacts/gfx-09-publish/site-passport.json
+          mkdir -p .gfx09-server
+          ln -s "$GITHUB_WORKSPACE/site" .gfx09-server/lifesim-prototype
+          python3 -m http.server 8765 --directory .gfx09-server --bind 127.0.0.1 >artifacts/gfx-09-publish/http.log 2>&1 &
+          curl --fail --silent --show-error --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8765/lifesim-prototype/gfx09/build.mjs >/dev/null
+      - name: Ordinary settings, owner checkpoint, CAS and real native GPU loss
+        if: ${{ always() && !cancelled() && steps.gfx09_server.outcome == 'success' && needs.targeted.outputs.gfx09_main == 'true' }}
+        run: |
+          xvfb-run -a -e artifacts/gfx-09-publish/main-xvfb.log -s "-screen 0 1280x1024x24" node tests/gfx-09-main-browser.mjs
+      - name: Actual scoped WebGPU scenes, WebGL control and WebKit fallback
+        if: ${{ always() && !cancelled() && steps.gfx09_server.outcome == 'success' && needs.targeted.outputs.gfx09_publish == 'true' }}
+        run: |
+          xvfb-run -a -e artifacts/gfx-09-publish/xvfb.log -s "-screen 0 1280x1024x24" node tests/gfx-09-publish-browser.mjs
+      - name: Same-browser owner storage, cache and worker isolation
+        if: ${{ always() && !cancelled() && steps.gfx09_server.outcome == 'success' && needs.targeted.outputs.gfx09_publish == 'true' }}
+        run: node tests/gfx-09-isolation-browser.mjs webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gfx-09-owner-lab-evidence
+          path: |
+            artifacts/gfx-09-publish/
+            artifacts/gfx-09-isolation/
+            artifacts/gfx-09-main/
+          retention-days: 90
+          if-no-files-found: warn

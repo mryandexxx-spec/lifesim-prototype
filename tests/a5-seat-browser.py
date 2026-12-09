@@ -64,7 +64,7 @@ async def main():
       assert chair_in_view(projected),('chair outside gameplay camera before action',projected)
       print('CHAIR_CAMERA_VISIBLE_START',f['key'],json.dumps(projected),flush=True)
      await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(f.action!=='dining'||a.diningStage==='eating')&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=100000 if (f.get('leisure') or f['action']=='dining') else 65000)
+     await page.wait_for_function("(f)=>{const a=__A5World.snapshot().people[f.id].actor.action,r=__A5World.stats().find(x=>x.id===f.id);return a?.id===f.action&&a.phase==='using'&&(f.action!=='dining'||a.diningStage==='eating')&&(r.contactError||r.contact?.weight===1)}",arg=f,timeout=100000 if (f.get('leisure') or f['action']=='dining') else 65000)
      # Wait for the authoritative paused render input, not just the UI flag.
      before_pause=await page.evaluate('(id)=>__A5World.careFrame(id).input.sequence',f['id'])
      await page.locator('#pause-btn').tap()
@@ -93,10 +93,27 @@ async def main():
      assert c['footChains']==2 and len(c['feet'])==2 and all(x['residual']<.035 for x in c['feet']),c
      assert len(c['soles'])==2 and all(x['finite'] and -.01<=x['heelMin']<=.03 and -.01<=x['toeMin']<=.03 and abs(x['heelMin']-x['toeMin'])<.025 for x in c['soles']),c
      if f['action']=='dining':
-      a=await page.evaluate('(id)=>__A5World.snapshot().population.residentsById[id].actor.action',f['id']);assert a['diningStage']=='eating' and a['diningSeatInstanceId']==f['contactTarget'] and a['portionTaken'] is True,a
-     before,saved=await page.evaluate("(key)=>[JSON.stringify(__A5World.snapshot()),localStorage.getItem(key)]",seed['key'])
-     # Compare both in one browser turn; report differing field names, not save contents.
-     live_root,saved_root=json.loads(before),json.loads(saved)
+      a=await page.evaluate('(id)=>__A5World.snapshot().people[id].actor.action',f['id']);assert a['diningStage']=='eating' and a['diningSeatInstanceId']==f['contactTarget'] and a['portionTaken'] is True,a
+     # Inspect the canonical City envelope, not its frozen V1 lineage.
+     # Capture the live snapshot and both storage strings in the same browser turn.
+     async def durable_snapshot():
+      return await page.evaluate("""async key=>{
+       const [state,owners]=await Promise.all([import('/src/city/persisted-state.js'),import('/src/city/live-owner-read.js')]);
+       const topology=owners.createLegacyLocalOwnerTopology();
+       if(!topology.ok)throw Error('City topology: '+topology.reason);
+       const pair={source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')};
+       if(typeof pair.source!=='string'||typeof pair.bound!=='string')throw Error('Expected migrated City storage pair');
+       const live=JSON.stringify(__A5World.snapshot()),decoded=state.parseCityEnvelope(pair.bound,topology.catalog,topology.mapping);
+       if(!decoded.ok)throw Error('City read: '+decoded.reason);
+       const fence=state.readCitySourceFence(decoded.envelope);
+       if(!fence.ok||fence.source!==pair.source)throw Error('City source fence mismatch');
+       return {live,root:JSON.parse(JSON.stringify(decoded.root)),pair};
+     }""",seed['key'])
+     durable=await durable_snapshot()
+     before,saved=durable['live'],durable['pair']
+     # Report differing field names, not save contents.
+     live_root,saved_root=json.loads(before),durable['root']
+     assert live_root['kind']==saved_root['kind']=='independent-solo-household-candidate'
      differing=sorted(k for k in live_root.keys()|saved_root.keys() if live_root.get(k)!=saved_root.get(k))
      assert not differing, ('paused live state must already be persisted',f['key'],differing)
      await page.wait_for_timeout(350)
@@ -109,7 +126,7 @@ async def main():
      assert delta<.0001,'paused seated motion must not drift'
      assert math.dist(c['contact'],again['contact'])<.005 and all(abs(x[k]-y[k])<.005 for x,y in zip(c['soles'],again['soles']) for k in ('heelMin','toeMin'))
      assert await page.evaluate("()=>JSON.stringify(__A5World.snapshot())")==before
-     assert await page.evaluate("(key)=>localStorage.getItem(key)",seed['key'])==saved
+     assert await page.evaluate("(key)=>({source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')})",seed['key'])==saved
      if f.get('recovery'):
       # This exact localStorage value came from the live paused action above.
       # The init script only seeds missing storage, so a reload must recover it.
@@ -117,10 +134,10 @@ async def main():
       await page.locator('#loading').wait_for(state='hidden',timeout=90000)
       await page.wait_for_function("()=>window.__A5World?.stats().length===2&&__A5World.stats().every(r=>r.status==='ready')&&__A5World.distinctBones()===208",timeout=150000)
       await page.wait_for_function("(ids)=>ids.every(id=>{const s=window.__LifeSimFurnitureVisualQA?.()[id];return s?.phase==='ready'&&s.sku==='chair.cross'&&s.modelMeshes===1&&!s.fallbackEnabled})",arg=visual_ids,timeout=30000)
-      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().population.residentsById[f.id].actor.action,r=__A5World.careFrame(f.id);return __A5World.snapshot().paused&&a?.id===f.action&&a.phase==='using'&&r?.paused&&r.input.paused&&r.rig.contact?.weight===1}",arg=f,timeout=30000)
+      await page.wait_for_function("(f)=>{const a=__A5World.snapshot().people[f.id].actor.action,r=__A5World.careFrame(f.id);return __A5World.snapshot().paused&&a?.id===f.action&&a.phase==='using'&&r?.paused&&r.input.paused&&r.rig.contact?.weight===1}",arg=f,timeout=30000)
       restored=await page.evaluate("()=>__A5World.snapshot()")
-      old_action=live_root['population']['residentsById'][f['id']]['actor']['action']
-      new_action=restored['population']['residentsById'][f['id']]['actor']['action']
+      old_action=live_root['people'][f['id']]['actor']['action']
+      new_action=restored['people'][f['id']]['actor']['action']
       for key in ('id','phase','elapsed','targetInstanceId','diningStage','diningSeatInstanceId','portionTaken'):
        assert new_action.get(key)==old_action.get(key),(f['key'],key,old_action,new_action)
       assert restored['minutes']==live_root['minutes'] and restored['paused']
@@ -144,13 +161,15 @@ async def main():
        async def accept_dialog(dialog):await dialog.accept()
        page.once('dialog',accept_dialog)
        await page.locator('#queue-active button[aria-label^="Прервать текущее действие:"]').tap()
-       await page.wait_for_function("(x)=>!JSON.parse(localStorage.getItem(x.key)).population.residentsById[x.id].actor.action",arg={'key':seed['key'],'id':f['id']},timeout=15000)
+       await page.wait_for_function("(id)=>!__A5World.snapshot().people[id].actor.action",arg=f['id'],timeout=15000)
+       after_stop=await durable_snapshot();assert after_stop['root']==json.loads(after_stop['live']) and not after_stop['root']['people'][f['id']]['actor']['action']
        if await page.locator('#queue-panel').is_visible():await page.locator('#queue-close').tap()
       await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
-      await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000)
+      await page.wait_for_function("(id)=>{const a=__A5World.snapshot().people[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000)
       await page.locator('#pause-btn').tap()
-      await page.wait_for_function("(x)=>{const s=JSON.parse(localStorage.getItem(x.key));return s.paused&&!s.population.residentsById[x.id].actor.action}",arg={'key':seed['key'],'id':f['id']},timeout=15000)
-      end=await page.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",seed['key'])
+      await page.wait_for_function("(id)=>{const s=__A5World.snapshot();return s.paused&&!s.people[id].actor.action}",arg=f['id'],timeout=15000)
+      persisted_end=await durable_snapshot();end=persisted_end['root']
+      assert end==json.loads(persisted_end['live'])
       assert item(end)==item(live_root)
       assert end['kitchen']['prepared']==live_root['kitchen']['prepared'],'meal portion consumed again'
       assert end['kitchen']['dirtyDishes']==live_root['kitchen']['dirtyDishes']+(1 if f['recovery']=='complete' else 0)
@@ -164,7 +183,7 @@ async def main():
       assert clip.stat().st_size>10000,('empty recovery camera recording',f['key'])
       continue
      await page.locator('#speed-btn').tap();await page.locator('#pause-btn').tap()
-     await page.wait_for_function("(id)=>{const a=__A5World.snapshot().population.residentsById[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000 if (f.get('leisure') or f['action']=='dining') else 100000)
+     await page.wait_for_function("(id)=>{const a=__A5World.snapshot().people[id].actor,r=__A5World.stats().find(x=>x.id===id);return !a.action&&!__A5World.snapshot().actionQueues.byResident[id].length&&r.visible&&!r.fallback&&!r.contact}",arg=f['id'],timeout=150000 if (f.get('leisure') or f['action']=='dining') else 100000)
      after=await row();assert after['bones']==104 and after['recipe']==initial['recipe'] and not errors,(after,errors)
      final_visual=await page.evaluate("(ids)=>Object.fromEntries(ids.map(id=>[id,__LifeSimFurnitureVisualQA()[id]]))",visual_ids)
      violations=await page.evaluate("()=>window.__furnitureViolations")

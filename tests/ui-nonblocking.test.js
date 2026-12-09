@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {enqueueAction,newActionQueues,pendingActions} from '../src/action-queue.js';
-import {HOUSEHOLD_IDS} from '../src/household.js';
+import {HOUSEHOLD_IDS,newHousehold,loadHousehold} from '../src/household.js';
+import {createLegacyLocalOwnerTopology} from '../src/city/live-owner-read.js';
+import {captureLocalCommandOwner,qualifyLocalInteraction,applyLocalSpecialStop} from '../src/city/command-owner.js';
+import {createProfile} from '../src/trait-catalog.js';
+import {proposeCharacterCreation} from '../src/character-library.js';
+import {proposeResidentAdmission} from '../src/a5-admission.mjs';
 import {activeConversationAction} from '../src/conversation-engine.js';
 import {labelQueuedTask} from '../src/qsk-11-task-labels.js';
+import {residentAtHome} from '../src/city/spatial-context.js';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const game=read('../src/game.js');
@@ -37,7 +43,13 @@ function elements(){
   return $;
 }
 test('1.0o: successful enqueue is acknowledged in queue counter and never makes a large toast',()=>{
-  const $=elements(),queues=newActionQueues(['alex','mira','resident_3']);
+  const $=elements();
+  const seed=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));
+  const created=proposeCharacterCreation(seed,{identity:{firstName:'Test',lastName:'Resident',lifeStage:'adult'},personality:createProfile(['temperament.calm','habits.neat']),aspirationId:'career',appearance:{sex:'female',axes:[0,0,0],outfitId:'female_casualsuit02'}},loadHousehold);
+  assert.ok(created.ok,created.reason);assert.equal(created.id,'resident_3');
+  const admitted=proposeResidentAdmission(created.root,created.id);
+  assert.ok(admitted.ok,admitted.reason);
+  const root=admitted.root,queues=root.actionQueues;
   const calls={queue:0,saves:0,toasts:[],priority:0};
   const scope={
     mobR4QA:false,independentRuntime:()=>false,
@@ -46,7 +58,9 @@ test('1.0o: successful enqueue is acknowledged in queue counter and never makes 
     residentIdsForSimulation:()=>['alex','mira','resident_3'],dialogueNeedsDecision:()=>false,
     buildMode:false,furnishMode:false,outdoorMode:false,
     residentDisplayName:()=> 'Алекс',
-    game:{selectedSim:'alex',actionQueues:queues},enqueueAction,pendingActions,
+    game:root,enqueueAction,pendingActions,residentAtHome,
+    legacyOwnerTopology:createLegacyLocalOwnerTopology(),canWriteGameSave:()=>true,
+    captureLocalCommandOwner,qualifyLocalInteraction,
     preemptAutomaticForManual:()=>{calls.priority++;return null;},
     onManualCommandQueued:()=>{},
     resolveActionFurniture:()=>({instanceId:'home-bed-1'}),
@@ -151,7 +165,17 @@ test('1.0o: all three close buttons only dismiss presentation and preserve activ
   assert.deepEqual(rendered,['conversation','shared','branch']);
   // The deliberate queue control still has the sole user-facing stop command.
   assert.ok(game.includes("stop.textContent='Прервать текущее действие'"));
-  assert.ok(game.includes("if(social&&(social.initiator===residentId||social.partner===residentId))"));
+  assert.ok(game.includes("executeLocalSpecialStop(specialOwner,specialTarget,'queue',stop)"));
+  assert.ok(game.includes('const specialTarget=renderedSocial||renderedAction'));
+  // Exact live session and participant, not whatever interaction is current.
+  const native=loadHousehold(JSON.parse(JSON.stringify(newHousehold('2026-11-21'))));
+  const mapping=createLegacyLocalOwnerTopology().mapping;
+  native.socialAction=running;
+  const owner=captureLocalCommandOwner(native,'alex',mapping);
+  assert.equal(applyLocalSpecialStop(owner,native,mapping,{...running}).ok,false);
+  assert.equal(native.socialAction,running);
+  assert.equal(applyLocalSpecialStop(owner,native,mapping,running).ok,true);
+  assert.equal(native.socialAction,null);
 });
 test('1.0o: tapping Беседа reopens an active multi-turn conversation on demand',()=>{
   const scope={

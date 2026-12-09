@@ -1,6 +1,8 @@
+import {WARDROBE_CATALOG,WARDROBE_SOURCES,WARDROBE_SLOT_SOURCES,WARDROBE_MIXES,compatibleWardrobe,wardrobeLabel,wardrobeSelection,wardrobeBaseSource} from './cas-wardrobe-catalog.mjs';
+export {WARDROBE_SOURCES,WARDROBE_SLOT_SOURCES,WARDROBE_MIXES,compatibleWardrobe,wardrobeLabel,wardrobeSelection,wardrobeBaseSource};
 // A5A isolated semantic contract. No production assets are admitted by green diagnostic CI.
 export const SCHEMA=2;
-export const SLOTS=Object.freeze(['skin','iris','hair','brows','lashes','beard','moustache','stubble','footwear','socks','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
+export const SLOTS=Object.freeze(['skin','iris','hair','brows','lashes','beard','moustache','stubble','footwear','upper','lower','socks','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
 const own=(o,k)=>Object.hasOwn(o,k);
 const plain=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&[Object.prototype,null].includes(Object.getPrototypeOf(o));
 const exact=(o,keys)=>plain(o)&&Object.keys(o).length===keys.length&&keys.every(k=>own(o,k));
@@ -17,6 +19,7 @@ export const CATALOG=freeze([
  ...['short02','afro01','ponytail01'].map(m=>candidate('hair',m,['male','female'],['original','black','brown','blond','copper','grey'],['hair-1','hair-2','hair-female','hair-male','pigment-male','pigment-female'])),
  ...['eyebrow001','eyebrow005'].map(m=>candidate('brows',m,['male','female'],['original','black','brown','blond','copper','grey'],['brow-male','brow-female'])),
  ...['eyelashes01','eyelashes02'].map(m=>candidate('lashes',m,['male','female'],['original'],['hair-1','hair-2','hair-female','hair-male'])),
+ ...Object.entries(WARDROBE_CATALOG.sources).flatMap(([model,source])=>Object.keys(source.parts).map(slot=>candidate(slot,model,[source.sex],['original'],['wardrobe-original-parts']))),
  hold('hair','long01','unqualified long hair'),
  candidate('beard','viking',['male'],['original'],['viking']),
  candidate('beard','faun',['male'],['original'],['faun']),
@@ -24,13 +27,22 @@ export const CATALOG=freeze([
  candidate('stubble','reference_stubble',['male'],['brown','black','blond','copper','grey'],['viking','pigment-male'],{reason:'exact precomposited texture with selected skin; combined visual gate pending'}),
  candidate('headwear','cloche',['male','female'],['original','blue','red'],['hat-short','hat-afro','hat-pony','hat-runtime-webkit'],{reason:'red exercised during playback; visual A/B color evidence blue only; exact pair gate'}),
  hold('headwear','newsboy','rights conflict'),
- hold('footwear','mary_jane','contact/layer gates open'),hold('footwear','boots','contact/trouser gates open'),hold('footwear','ballet','contact gates open'),hold('footwear','heels','heel stance gate open'),hold('socks','ankle','independent sock gate open')
+ candidate('footwear','mary_jane',['female'],['original'],['footwear-v1']),candidate('footwear','ballet',['female'],['original'],['footwear-v1']),candidate('footwear','sneakers',['male'],['original'],['footwear-v1']),hold('footwear','boots','trouser intersection'),hold('footwear','heels','heel stance gate open'),hold('socks','ankle','independent sock gate open')
 ]);
+export function wardrobeKey(r){const u=r.slots.upper?.model,l=r.slots.lower?.model;return u&&l&&u!==l?WARDROBE_MIXES[u+'__'+l]??null:null;}
 const lookup=(slot,model)=>CATALOG.find(x=>x.slot===slot&&x.model===model);
-const noneAllowed=new Set(['beard','moustache','stubble','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
-function base(a){
- if(!exact(a,['sex','axes','outfitId'])||!['male','female'].includes(a.sex)||!Array.isArray(a.axes)||a.axes.length!==3||Object.keys(a.axes).length!==3||!a.axes.every(v=>Number.isFinite(v)&&v>=-1&&v<=1)||!id(a.outfitId)||a.outfitId.length<3||!a.outfitId.startsWith(a.sex+'_'))fail('legacy recipe');
- return copy(a);
+const noneAllowed=new Set(['footwear','beard','moustache','stubble','headwear','eyewear','earLeft','earRight','neckJewelry','wristLeft','wristRight','handJewelry']);
+export const FACE_DEFAULT=Object.freeze([.5,0,0]);
+export const FACE_RANGES=Object.freeze([Object.freeze([-1,1]),Object.freeze([-.5,.6]),Object.freeze([0,1])]);
+export function validFaceAxes(a){return Array.isArray(a)&&a.length===3&&Object.keys(a).length===3&&a.every((v,i)=>Number.isFinite(v)&&v>=FACE_RANGES[i][0]&&v<=FACE_RANGES[i][1]);}
+export function faceAxes(b){return b.face===undefined?FACE_DEFAULT.slice():b.face.axes.slice()}
+export function withFaceAxes(b,axes){if(!validFaceAxes(axes))fail('face axes');const next=copy(b);if(axes.every((v,i)=>v===FACE_DEFAULT[i]))delete next.face;else next.face={version:1,axes:axes.slice()};return next;}
+export function identityWeights(axes){if(!validFaceAxes(axes))fail('face axes');const w={};['jaw','cheeks','nose'].forEach((n,i)=>{w[n+'_neg']=Math.max(0,-axes[i]);w[n+'_pos']=Math.max(0,axes[i])});return w;}
+export function appearanceFaceWeights(b){return {...identityWeights(faceAxes(b)),eyes_neg:.65,smile:.4,neck_pos:.3};}
+function base(a,extended=false){
+ if(!exact(a,extended&&own(a,'face')?['sex','axes','outfitId','face']:['sex','axes','outfitId'])||!['male','female'].includes(a.sex)||!Array.isArray(a.axes)||a.axes.length!==3||Object.keys(a.axes).length!==3||!a.axes.every(v=>Number.isFinite(v)&&v>=-1&&v<=1)||!id(a.outfitId)||a.outfitId.length<3||!a.outfitId.startsWith(a.sex+'_'))fail('legacy recipe');
+ if(own(a,'face')&&(!extended||!exact(a.face,['version','axes'])||a.face.version!==1||!validFaceAxes(a.face.axes)))fail('face version or axes');
+ return own(a,'face')?withFaceAxes(a,a.face.axes):copy(a);
 }
 function choice(s){
  if(s===null)return null; // explicit none; missing property means inherit legacy
@@ -42,7 +54,7 @@ export function migrateLegacy(a){return {schema:SCHEMA,base:base(a),slots:{}}}
 export function restoreRecipe(raw){
  if(!exact(raw,['schema','base','slots'])||raw.schema!==SCHEMA||!plain(raw.slots)||Object.keys(raw.slots).length>64)fail('schema');
  const entries=Object.entries(raw.slots).map(([k,v])=>{if(!slotId(k))fail('slot id');return [k,choice(v)]});
- return {schema:SCHEMA,base:base(raw.base),slots:Object.fromEntries(entries)};
+ return {schema:SCHEMA,base:base(raw.base,true),slots:Object.fromEntries(entries)};
 }
 const pair=(sex,hair)=>sex==='male'&&['short02','afro01'].includes(hair)||sex==='female'&&hair==='ponytail01';
 export function project(raw,{mode='production'}={}){
@@ -64,6 +76,10 @@ export function project(raw,{mode='production'}={}){
  for(const slot of ['brows','lashes'])if(effective[slot].kind==='asset'){
   const h=effective.hair;const expected=h.kind==='asset'?(slot==='brows'?(h.model==='short02'?'eyebrow001':'eyebrow005'):(h.model==='short02'?'eyelashes01':'eyelashes02')):null;
   if(effective[slot].model!==expected){effective[slot]={kind:'legacy'};issues.push({slot,reason:'unqualified-hair-profile'})}
+ }
+ const u=effective.upper,l=effective.lower;
+ if(own(r.slots,'upper')||own(r.slots,'lower')){
+  if(u.kind!=='asset'||l.kind!=='asset'||r.base.outfitId!==wardrobeBaseSource(r.base.sex,l.model)||!compatibleWardrobe(r.base.sex,u.model,l.model)){issues.push({slot:'upper',reason:'unqualified-wardrobe-pair'},{slot:'lower',reason:'unqualified-wardrobe-pair'});effective.upper={kind:'legacy'};effective.lower={kind:'legacy'};}
  }
  for(const k of Object.keys(r.slots))if(!SLOTS.includes(k))issues.push({slot:k,reason:'unknown-slot'});
  return {effective,issues};

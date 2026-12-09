@@ -186,7 +186,8 @@ export function createFinancePhoneUI({body,payBill=()=>({ok:false,reason:'unavai
             const response=payBill(root,bill.oldestCycle,anchor);
             billError=response.ok?'':response.reason==='insufficient-credits'?
               'Недостаточно кредитов для оплаты.':response.reason==='no-bill'?
-              'Неоплаченных счетов нет.':'Не удалось провести платёж.';
+              'Неоплаченных счетов нет.':response.reason==='uncertain-write'?
+              'Результат записи не подтверждён. Перезагрузите игру.':'Не удалось провести платёж.';
             if(pay.isConnected)render(root);
           }),'finance-bill-pay');
           pay.disabled=!bill.canPay;

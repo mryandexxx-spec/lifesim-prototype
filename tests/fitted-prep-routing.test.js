@@ -1,3 +1,5 @@
+import {residentAtHome} from '../src/city/spatial-context.js';
+import {residentRenderPoint} from '../src/resident-hud.js';
 /** B2.3 fitted-prep routing and native hold state; no renderer qualification.
  * Execute the actual overlay/controller functions with controlled render writers.
  * Geometry, skin, grip, reach and browser lifecycle remain under their own gates.
@@ -73,7 +75,7 @@ assert.ok(angleSource,'missing actual presentation angle easing');
 const pausedAngle=vm.runInNewContext('('+angleSource[1]+')');
 function actualLegacyRigPose(game){
  return vm.runInNewContext('('+legacyPoseSource[1]+')',{
-  game,getActor,restoredTvSeat,restoredSharedTvSeat,sharedTvStandingPose,easelPaintingPose,
+  game,getActor,residentAtHome,residentRenderPoint,restoredTvSeat,restoredSharedTvSeat,sharedTvStandingPose,easelPaintingPose,
   sceneActor:id=>activeResidentActor(game,id),poolSwimVisualFrame,
   kitchenMotionFrame,hasFittedPrep,hasFittedCookware,nativeStandingKitchenPrefab,furniturePose,
   ACTOR_POSES:actorPoses,lotActorHeight

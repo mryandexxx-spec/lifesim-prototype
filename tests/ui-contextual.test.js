@@ -10,7 +10,7 @@ test('1.0s: social controls are not permanently visible on the 3D scene',()=>{
 });
 test('1.0s: tapping ONLY the inactive resident opens social categories',()=>{
   assert.match(src,/return pickWorldRayTarget\(near,far,\s*\[\.\.\.residents,\.\.\.finishedArt,\.\.\.sofaCopies,\.\.\.bedCopies,\.\.\.tvCopies,\.\.\.bookshelves,\.\.\.diningTables,\.\.\.chairSeats,\.\.\.musicStations,\.\.\.kitchenAppliances,\.\.\.easels,\.\.\.outdoorTargets,\.\.\.poolTargets,\.\.\.movedVolumes,\.\.\.blockers\]\)/);
-  assert.match(src,/if\(target\?\.kind==='resident'\)openSocialContext\(pos\)/);
+  assert.match(src,/if\(target\?\.kind==='resident'\)\{\s*if\(!independentRuntime\(\)&&HOUSEHOLD_IDS.includes\(activeHudResident\(\)\)&&HOUSEHOLD_IDS.includes\(target.id\)\)openSocialContext\(pos\);\s*else openRelationshipCard\(target.id\);/);
   assert.match(src,/if\(dialogueNeedsDecision\(game\)\)return;/);
   assert.match(src,/\$\('social-context-close'\).addEventListener\('click',closeSocialContext\)/);
 });
@@ -37,7 +37,7 @@ test('1.0s: modal is a compact centred window over a non-dismissable backdrop',(
   assert.ok(!css.includes('width:100vw;height:100vh;height:100dvh'));
 });
 test('1.0s: mandatory dialogue still freezes time and allows Finish',()=>{
-  assert.match(src,/const active=!game.paused&&!furnishMode&&!dialogueNeedsDecision\(game\)/);
+  assert.match(src,/const active=saveWriteLease&&bootReadyToSave[^;]*!game.paused[^;]*!furnishMode&&!dialogueNeedsDecision\(game\)/);
   assert.match(src,/options.append\(conversationButton\('Завершить разговор',endPlayerConversation,true\)\)/);
   assert.match(src,/if\(dialogueNeedsDecision\(game\)\)return; \/\/ Mandatory decisions have no close path/);
 });

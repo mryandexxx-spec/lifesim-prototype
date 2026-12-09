@@ -23,6 +23,7 @@ import {creditCompletedSocialNeed} from './social-need.js';
 import {recordSocialTaskOutcome} from './recurring-tasks.js';
 import {feelMemory} from './emotion-engine.js';
 import {refreshMind} from './psychology.js';
+import {residentAtHome} from './city/spatial-context.js';
 import {createConversation,restoreConversation,conversationOutcome,CONVERSATION_TOPICS,dialogueSemanticId,conversationSemanticTurns,conversationHasSports,conversationCreditOutcome,conversationIsSportsOnly} from './conversation-engine.js';
 import {learnSocialPreference,learnSocialCue,branchDialogueReply,sharedDialogueReply,briefDialogueReply} from './social-graph.js';
 import {CONVERSATION_DISCOVERY_TAGS} from './social-compatibility.js';
@@ -75,7 +76,7 @@ export function independentSocialStateSupported(root){
  return !s||independentSocialEnabled(root)&&independentSessionOwners.get(s)===root&&
   (isIndependentIntegratedHousehold(root)?validAction(s.actionId)&&(!s.shared||validShared(s.shared)):['talk','argue'].includes(s.actionId)&&!s.shared&&!s.conversation&&!s.automatic&&!s.physicalPlan&&!s.familyPlan)&&
   ['walking','using'].includes(s.phase)&&Number.isFinite(s.elapsed)&&s.elapsed>=0&&
-  residentIdsForSimulation(root).includes(s.initiator)&&residentIdsForSimulation(root).includes(s.partner)&&s.initiator!==s.partner;
+  residentIdsForSimulation(root).includes(s.initiator)&&residentIdsForSimulation(root).includes(s.partner)&&residentAtHome(root,s.initiator)&&residentAtHome(root,s.partner)&&s.initiator!==s.partner;
 }
 const isExtra=id=>typeof id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(id);
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -98,10 +99,10 @@ const sharedAvailable=(root,a,b,s)=>validShared(s)&&(paired(s)?Boolean(resolveAc
 const validPair=(root,a,b)=>Boolean((isIndependentSoloHousehold(root)?independentSocialEnabled(root)&&root.socialGraph?.persons?.includes(a)&&root.socialGraph?.persons?.includes(b):root?.population&&(isExtra(a)||isExtra(b)))&&a!==b&&
   residentIdsForSimulation(root).includes(a)&&
   residentIdsForSimulation(root).includes(b)&&actor(root,a)?.position&&actor(root,b)?.position);
-const available=(root,id)=>!['departing','working','waiting','returning'].includes(
+const available=(root,id)=>residentAtHome(root,id)&&!['departing','working','waiting','returning'].includes(
   root?.careerSystem?.byResident?.[id]?.currentShift?.phase);
 const canMeet=(root,a,b)=>validPair(root,a,b)&&available(root,a)&&available(root,b);
-const allActors=root=>Object.fromEntries(residentIdsForSimulation(root)
+const allActors=root=>Object.fromEntries(residentIdsForSimulation(root).filter(id=>residentAtHome(root,id))
   .map(id=>[id,actor(root,id)]).filter(([,p])=>p?.position));
 
 /** Optional population IDs participate in the SAME canonical N-person graph.
@@ -294,6 +295,7 @@ export function dispatchAddressedSocial(root){
   if(!(independent?independentSocialEnabled(root):root?.population)||root.paused||root.additionalSocial)return false;
   for(const {residentId,command} of queueHeads(root.actionQueues)){
     if(independent?!independentSocialCommand(command,root):!['social','branch','conversation','shared'].includes(command.type)||!isExtra(residentId)&&!isExtra(command.targetId))continue;
+    if(!residentAtHome(root,residentId)||!residentAtHome(root,command.targetId))continue;
     if(command.type==='shared'&&command.mode==='gift'&&!inventoryFor(root,residentId).some(item=>item.id===command.choiceId)){
       parkQueuedHead(root.actionQueues,residentId,command.seq,'unavailable-gift',root.minutes);continue;
     }
@@ -325,6 +327,7 @@ export function startFamilyAddressedSocial(root){
  if(!(isIndependentIntegratedHousehold(root)?independentSocialEnabled(root):root?.population)||root.additionalSocial||root.socialAction||root.paused||!root.autonomy?.enabled||!root.familyPlans?.plans.length)return false;
  const residents=allActors(root);
  for(const id of residentIdsForSimulation(root)){
+  if(!residentAtHome(root,id))continue;
   const options=familySocialOptions(root,id).filter(p=>isIndependentIntegratedHousehold(root)||isExtra(id)||isExtra(p.targetId));
   if(!options.length)continue;
   const choice=proposeAutonomousSocial({graph:root.socialGraph,actorId:id,residents,queues:root.actionQueues,minutes:root.minutes,enabled:true,familyOptions:options});
@@ -403,7 +406,7 @@ export function startDiscretionaryAddressedSocial(root){
  companyRetry.set(root,now);
  // Do not jump ahead of an incoming manual invitation, even when its route
  // currently cannot be admitted. Existing family dispatch has already run.
- const reserved=new Set(queueHeads(root.actionQueues).filter(({command})=>['social','branch','conversation','shared'].includes(command.type)).flatMap(({residentId,command})=>[residentId,command.targetId]));
+ const reserved=new Set(queueHeads(root.actionQueues).filter(({residentId,command})=>residentAtHome(root,residentId)&&residentAtHome(root,command.targetId)&&['social','branch','conversation','shared'].includes(command.type)).flatMap(({residentId,command})=>[residentId,command.targetId]));
  const all=allActors(root),residents=Object.fromEntries(Object.entries(all).filter(([id,p])=>!reserved.has(id)&&companyReady(root,id,p)));
  if(!isIndependentIntegratedHousehold(root)&&!Object.keys(residents).some(isExtra))return false;
  for(const id of Object.keys(residents)){

@@ -37,7 +37,7 @@ test('real game pointermove moves shop preview only, not camera; 2-finger orbit 
  let lastMode=null;
  const ctx={
    window:{addEventListener(kind,fn){handlers[kind]=fn;}},
-   furnishMode:true,editDrag:null,ownedPlacement:null,holdGesture:{pending:false},
+   furnishMode:true,studioSuspended:false,editDrag:null,ownedPlacement:null,holdGesture:{pending:false},
    cameraGesture:{count:()=>1,move(point,v,h,options){
       lastMode=options.oneFinger;
       return {view:v,changed:false,placementDelta:{dx:95,dy:45}};

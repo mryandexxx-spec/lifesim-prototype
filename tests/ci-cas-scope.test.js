@@ -13,7 +13,9 @@ test('CAS affected lane planning is conservative and retains milestone coverage'
  assert.deepEqual(planCasScopes(['tests/a5-f3b-utility.test.js']),['kitchen','care']);
  for(const p of ['src/a5-admission.mjs','tests/a5-seat-browser.py','tests/a5-f3b-utility.test.js','licenses/cas-a5/notice.txt'])
   assert.deepEqual(planCasScopes([p],{milestone:true}),CAS_SCOPES,p);
- for(const p of ['src/resident-activity-runtime.js','a5-preview/world-motion.mjs','tests/a5-world-seed.mjs','tests/a5-unknown.test.js','scripts/ci-cas-scope.mjs','.github/workflows/cas-a5-world.yml'])
+ for(const p of ['src/resident-activity-runtime.js','a5-preview/world-motion.mjs','tests/a5-world-seed.mjs','tests/a5-unknown.test.js','scripts/ci-cas-scope.mjs','scripts/patch-playcanvas-skin.mjs','.github/workflows/cas-a5-world.yml'])
+  assert.deepEqual(planCasScopes([p]),CAS_SCOPES,p);
+ for(const p of ['src/cas-wardrobe-catalog.mjs','scripts/stage-cas-wardrobe.py','scripts/stage-cas-wardrobe-batch-assets.py','tests/test_cas_wardrobe_items.py','tests/test_cas_wardrobe_transport.py','tests/cas-studio-wardrobe-transport.test.js','assets/cas-wardrobe-batch-v1/lock.json','assets/cas-wardrobe-template-v1/lock.json','assets/cas-wardrobe-template-v2/lock.json','assets/cas-wardrobe-template-v3/lock.json','assets/cas-wardrobe-template-v4/lock.json','scripts/cas-wardrobe-items.py','scripts/cas-wardrobe-compose.mjs','scripts/cas-wardrobe-qualification.mjs','scripts/cas-wardrobe-lower-qualification.mjs','scripts/cas-wardrobe-derive.py','scripts/cas-wardrobe-seat.mjs','scripts/cas-footwear-compose.mjs','assets/cas-footwear-v1/sneakers.glb'])
   assert.deepEqual(planCasScopes([p]),CAS_SCOPES,p);
  assert.deepEqual(planCasScopes(['src/a5-admission.mjs','src/household.js']),CAS_SCOPES);
  assert.deepEqual(planCasScopes([],{knownBase:false}),CAS_SCOPES);
@@ -38,7 +40,13 @@ test('CAS world workflow keeps native tests, all browser lanes, pinned WebKit an
  }
  assert.ok(browser.includes('assert completed==expected'));
  assert.ok(browser.includes("snapshot=seed['admittedRoot']"));
- assert.ok(browser.includes('assert actual==snapshot'));
+ // The live recovery fixture now checks both original V1 and bound storage strings,
+ // rather than comparing an obsolete decoded snapshot object.
+ assert.ok(browser.includes("admitted_pair=admitted['pair']"));
+ assert.ok(browser.includes("assert admitted_pair['source']==admission_source"));
+ assert.ok(browser.includes("actual=await fault.evaluate(\"(key)=>({source:localStorage.getItem(key),bound:localStorage.getItem(key+'.population-v1')})\",seed['key'])"));
+ assert.ok(browser.includes("assert actual==admitted_pair,'failed 3D startup must not write either storage string'"));
+ assert.ok(browser.includes('assert moved_save[\'pair\'][\'source\']==admitted_pair[\'source\']'));
  assert.ok(read('tests/a5-world-seed.mjs').includes('admittedRoot:world'));
  assert.ok(w.includes('python -u game/tests/a5-seat-browser.py'));
 });
@@ -138,4 +146,16 @@ test('B2.4 real farm release has a separate bounded exact-head wash gate and bot
  assert.ok(block.includes('tests/wash-retail-browser.py --prepare')&&block.includes('tests/sink-farm-contact.test.js'));
  assert.ok(block.includes('timeout --kill-after=15s 430s python -u game/tests/a5-world-browser.py webkit kitchen'));
  assert.ok(w.slice(w.indexOf('  prep-oak-webkit:'),w.indexOf('  chair-legacy-recovery:')).includes("github.head_ref == 'feat/furniture-b2-4-sink-farm'"));
+});
+test('world regression uses the same pinned derivative as Pages and a single versioned engine identity',()=>{
+ const w=read('.github/workflows/cas-a5-world.yml'),html=read('index.html'),stage=read('scripts/stage-cas-runtime.py'),game=read('src/game.js');
+ const alias='playcanvas.mjs?v=2.24.1-skin-93350c8b',digest='93350c8b02595872b6efc975185ceb4544e890122a2169b5f423fe51b9c80994';
+ assert.ok(w.includes('node scripts/patch-playcanvas-skin.mjs vendor/playcanvas.mjs'));
+ assert.ok(w.includes('game/site/vendor/playcanvas.mjs\' | sha256sum -c -')&&w.includes(digest));
+ assert.ok(w.includes('GET /vendor/'+alias+' HTTP/')&&w.includes('CAS_WORLD_RELEASE_ENGINE_PASS'));
+ const importmap=html.match(/<script type="importmap">\s*([\s\S]*?)<\/script>/);assert.ok(importmap,'actual importmap');
+ assert.equal(JSON.parse(importmap[1]).imports.playcanvas,'./vendor/'+alias);
+ assert.ok(stage.includes('../vendor/'+alias)&&stage.includes('2e-r13-skin1'));
+ assert.ok(game.includes('world-g2-runtime-phase.mjs?mob=2e-recovery1-skin1'));
+ assert.ok(read('src/cas-create-ui.js').includes('&rev=13'));
 });

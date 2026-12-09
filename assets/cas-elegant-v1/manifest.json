@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "package": "cas-wardrobe-elegant-v1",
+  "asset": "male_elegantsuit01",
+  "status": "integration-candidate",
+  "productionReady": false,
+  "bodySourceSHA256": "64f179519c2a392695192fdc9af0dcc492969e1ec50a3f39709081547bf08c3e",
+  "geometry": {
+    "triangles": 14956,
+    "upperTriangles": 12330,
+    "lowerTriangles": 2626,
+    "joints": 104,
+    "morphTargets": 26,
+    "exactAccessors": 59
+  },
+  "files": {
+    "coverage/male_elegantsuit01-coverage.json": {
+      "bytes": 328750,
+      "sha256": "c2ca3379ac56b370604acf885702d0876f36a949fd08e38127d44edee729a1b1"
+    },
+    "licenses/CC0-1.0.md": {
+      "bytes": 6962,
+      "sha256": "f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c"
+    },
+    "licenses/NOTICE.md": {
+      "bytes": 2444,
+      "sha256": "3d46d7672b6398b81373c0779759f7a0647ff5429e32b2435b9642660b60ca9f"
+    },
+    "models/male_elegantsuit01-morph.glb": {
+      "bytes": 6336052,
+      "sha256": "a5f4840fd8cc2e251826a3f28a3bb0c316eac0e9a010cf14877512c88250f18f"
+    }
+  }
+}

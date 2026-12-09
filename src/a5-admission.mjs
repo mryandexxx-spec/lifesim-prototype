@@ -3,6 +3,7 @@ import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {restoreCharacterLibrary,normalizeLibrarySchema} from './character-library.js';
 import {restorePopulation,commitPopulationSave} from './resident-population.js';
 import {newGame} from './simulation.js';
+import {createMind,refreshMind} from './psychology.js';
 import {MAX_PEOPLE,MAX_PAIRS} from './social-graph.js';
 import {loadHousehold} from './household.js';
 import {prepareNewResidentAspiration} from './life-aspirations.js';
@@ -11,14 +12,18 @@ import {residentCollisionFree,residentIdsForSimulation} from './resident-activit
 import {DEFAULT_FAMILY_ID,DEFAULT_DWELLING_ID} from './resident-membership.js';
 import {restoreRecipe,migrateLegacy,SCHEMA} from './appearance-recipe.mjs';
 import {isIndependentSoloHousehold,activeResidentEntries} from './resident-registry.js';
+import {residentAtHome,spatialContext} from './city/spatial-context.js';
+import {spatialHomeLotId,spatialLotPortals} from './city/spatial.js';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function restoreResidentAppearance(a){
  return a?.schema===SCHEMA?restoreRecipe(a):migrateLegacy(a).base;
 }
 export function findResidentAdmissionPoint(root,id){
+ const spatial=spatialContext(root),home=spatial&&spatialHomeLotId(spatial);
+ const entries=isIndependentSoloHousehold(root)?activeResidentEntries(root).filter(([who])=>residentAtHome(root,who)):[];
  const anchor=isIndependentSoloHousehold(root)
-   ?activeResidentEntries(root).find(([who])=>who===root.selectedSim)?.[1]?.position
+   ?entries.find(([who])=>who===root.selectedSim)?.[1]?.position??entries[0]?.[1]?.position??(spatial?spatialLotPortals(spatial,home)[0]?.point:null)
    :root.position;
  if(!anchor)return null;
  const start=nearestWalkable(anchor,root.world);
@@ -53,6 +58,9 @@ export function proposeResidentAdmission(root,id){
   pop.linksByResident[id]={...link};
   const actor=newGame(profile.personality);actor.minutes=root.minutes;actor.paused=root.paused;actor.speed=root.speed;
   actor.position={x:point.x,z:point.z};actor.autonomy={enabled:root.autonomy.enabled,nextAt:root.minutes};
+ // A new resident starts at the actual admission time, not newGame's demo
+ // 08:00 clock. Match independent first admission; never reset an old life.
+ actor.mind=createMind(root.minutes);refreshMind(actor,root.world);
   pop.residentsById[id]={id,identity:clone(profile.identity),appearance:restoreResidentAppearance(profile.appearance),actor};
   pop.nextResidentSerial=Math.max(pop.nextResidentSerial,lib.nextResidentSerial);
   delete lib.profilesById[id];

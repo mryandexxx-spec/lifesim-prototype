@@ -111,7 +111,9 @@ test('F2.1 / OF-C startup pause requires both explicit QA parameters and never m
     for(const initial of [false,true]){
       const state={paused:initial,otherSim:{paused:initial},minutes:9360,shop:{credits:5000}};
       const before=copy(state);
-      runInNewContext(startup,{isIndependentIntegratedHousehold:()=>false,game:state,location:{search},URLSearchParams},{timeout:1000});
+      runInNewContext(startup,{game:state,location:{search},URLSearchParams,
+        isIndependentIntegratedHousehold:()=>false,
+        setIndependentHouseholdControls:()=>assert.fail('legacy startup must not call bound controls')},{timeout:1000});
       if(expected){before.paused=true;before.otherSim.paused=true;}
       assert.deepEqual(state,before,search+' initial='+initial);
     }

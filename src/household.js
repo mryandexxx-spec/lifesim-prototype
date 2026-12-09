@@ -1,3 +1,5 @@
+import {prepareHouseholdEffectStep} from './household-clock.js';
+import {requireNativeEffectOwner,captureNativeFinanceCursor,scopeNativeFinanceSince} from './city/native-effect-owner.js';
 import {restoreFamilyPlans,reconcileFamilySocial,captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,familyMealCandidates} from './family-plans.js';
 import {restorePoolRecall,recordManualPoolRecall,memoryOptionalOrder} from './life-memory.js';
 import {restoreLifeChains} from './life-chains.js';
@@ -18,9 +20,8 @@ import {holidayDefinitions,restoreWeekendDays} from './calendar-holidays.js';
 import {restoreReminderReceipts} from './calendar-reminders.js';
 import {newCareerSystem,restoreCareerSystem} from './career-state.js';
 import {migrateLegacyCareerSchedules} from './career-rank-schedules.js';
-import {newRecruitmentSystem,restoreRecruitmentSystem,assertRecruitmentArchiveOwnership,progressCareerRecruitment} from './career-recruitment.js';
-import {progressCareerWork,residentUnavailableForHome,residentAwayAtWork,cancelUnavailableSocialCommands} from './career-work.js';
-import {progressWorkNeeds} from './career-work-needs.js';
+import {newRecruitmentSystem,restoreRecruitmentSystem,assertRecruitmentArchiveOwnership} from './career-recruitment.js';
+import {residentUnavailableForHome,residentAwayAtWork,cancelUnavailableSocialCommands} from './career-work.js';
 import {applyWorkMoodContext} from './career-worklife.js';
 import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,restoreKitchen,
   KITCHEN_RECIPES,preparedKitchenMeals,canCookRecipe,chooseKitchenPlan,cookingSourceValid,finishKitchenRecipe,
@@ -28,13 +29,13 @@ import {DISH_AUTO_WASH_THRESHOLD,COOKING_SKILL_ID,kitchenRecipe,newKitchen,resto
   recordDirtyDish,settlePhysicalDishWash} from './kitchen.js';
 import {currentSkillLevel,scaleSkillXP} from './skills-engine.js';
 import {creditGardenPractice} from './garden-skill.js';
-import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
+import {beginHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
 import {newHomeMarket,restoreHomeMarket} from './marketplace-home.js';
 import {newNotificationHistory,restoreNotificationHistory} from './notification-history.js';
 import {residentHistoryIds,archivedResidentIds} from './resident-history-ids.js';
 import {newPhoneCalls,restorePhoneCalls,progressPhoneCalls} from './phone-calls.js';
-import {newSportsWorld,restoreSportsWorld,advanceSportsWorld,sportsFixtures} from './sports-league.js';
-import {newSportsFan,restoreSportsFan,readSportsNews} from './sports-fandom.js';
+import {newSportsWorld,restoreSportsWorld} from './sports-league.js';
+import {newSportsFan,restoreSportsFan} from './sports-fandom.js';
 import {sportsAutoIntent} from './sports-autonomy.js';
 import {newSportsSharedWatch,restoreSportsSharedWatch,observeSharedSportsWatch} from './sports-shared-watch.js';
 import {refreshMind,completePoolSwimMind,restorePoolFirstSwimAt} from './psychology.js';
@@ -910,9 +911,20 @@ export function chooseResidentAction(root,itemId,automatic=false,residentId='ale
  */
 export function preemptAutomaticForManual(root,residentId){
   if(!root?.actionQueues||!residentIdsForSimulation(root).includes(residentId))return null;
-  cancelAddressedSocial(root,residentId);
   const resident=getActor(root,residentId);
   const removed={residentId,objectId:null,objectPhase:null,socialInitiator:null};
+  // A queued manual instruction outranks spontaneous work, not an already
+  // admitted manual rendezvous. Addressed and legacy sessions obey one rule.
+  const addressed=root.additionalSocial;
+  if(addressed?.automatic===true&&
+    [addressed.initiator,addressed.partner].includes(residentId)&&
+    cancelAddressedSocial(root,residentId)){
+    removed.socialInitiator=addressed.initiator;
+    for(const id of [addressed.initiator,addressed.partner]){
+      const actor=getActor(root,id);
+      if(actor)actor.event=id===residentId?'Выполняет поручение игрока':'Свободное время';
+    }
+  }
   if(resident?.action?.automatic===true){
     removed.objectId=resident.action.id;
     removed.objectPhase=resident.action.phase;
@@ -1059,15 +1071,20 @@ function advancePainting(root,id,minutes){
 /** Runtime-facing common clock/event seam. Legacy remains the production
  * executor. The independent executor requires an explicitly integrated root;
  * a plain parsed layout or an incomplete candidate cannot enter this path. */
-export function advanceHouseholdRuntime(root,minutes,automaticMealReceipts=null){
+export function advanceHouseholdRuntime(root,minutes,automaticMealReceipts=null,ownerToken=undefined){
+ const owner=requireNativeEffectOwner(root,ownerToken);
+ const cursor=owner?captureNativeFinanceCursor(root):null;
+ let events;
  if(isIndependentIntegratedHousehold(root)){
-  const events=[];tickIndependentSoloHousehold(root,minutes,events);return events;
- }
- return tickHousehold(root,minutes,automaticMealReceipts);
+  events=[];tickIndependentSoloHousehold(root,minutes,events,ownerToken);
+ }else events=tickHousehold(root,minutes,automaticMealReceipts,ownerToken);
+ if(owner)scopeNativeFinanceSince(root,cursor,owner);
+ return events;
 }
 /** A single time step, applied to both actors without doubling the household clock. */
 // Optional ephemeral receipt sink for the scene; never serialized or used to admit an action.
-export function tickHousehold(root,minutes,automaticMealReceipts=null) {
+export function tickHousehold(root,minutes,automaticMealReceipts=null,ownerToken=undefined) {
+  prepareHouseholdEffectStep(root,ownerToken);
   if(root?.kind===INDEPENDENT_SOLO_KIND||root?.kind===DETACHED_HOUSEHOLD_KIND)
     throw new Error('Unsupported detached household runtime');
   // A paused or invalid tick must be completely side-effect free, including Mira's fields.
@@ -1087,9 +1104,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   const other=root.otherSim;
   if (!other) return tick(root,minutes);
   // Care must run BEFORE settlement if this tick crosses the end of a shift.
-  progressWorkNeeds(root,root.minutes,root.minutes+minutes);
-  const careerEvents=[...progressCareerWork(root,root.minutes,root.minutes+minutes),
-    ...progressCareerRecruitment(root,root.minutes,root.minutes+minutes)];
+  const careerEvents=beginHouseholdCareerTime(root,root.minutes,root.minutes+minutes);
   other.minutes=root.minutes;
   other.paused=root.paused;
   other.speed=root.speed;
@@ -1372,7 +1387,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   }
   // FOOD-R1: only elapsed game time can fulfill a paid delivery, once.
   // The shared phase does not depend on how many residents occupy the home.
-  settleHouseholdStockTime(root);
+  settleHouseholdStockTime(root,ownerToken);
   for(const id of HOUSEHOLD_IDS){
     const actor=getActor(root,id),completed=readyPaint[id],music=readyMusic[id];
     if(music&&!residentAwayAtWork(root,id)&&!actor.action)
@@ -1482,20 +1497,7 @@ export function tickHousehold(root,minutes,automaticMealReceipts=null) {
   reconcileFamilySocial(root);
   const phoneEvents=progressPhoneCalls(root,root.minutes);
   // One sports timeline for the whole household; UI and both residents only read it.
-  const sportsCompleted=advanceSportsWorld(root);
-  if(sportsCompleted.length){
-    const fixtureById=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
-    for(const matchId of sportsCompleted){
-      const match=fixtureById.get(matchId);
-      if(!match)continue;
-      for(const id of residentIdsForSimulation(root)){
-        const watching=sportsViewing[id];
-        if(watching>0&&match.end>previousSportMinute&&
-          match.end<=previousSportMinute+Math.min(minutes,watching))
-          readSportsNews(root,id,matchId);
-      }
-    }
-  }
+  settleHouseholdSportsTime(root,previousSportMinute,minutes,sportsViewing);
   applyWorkMoodContext(root,{additional:true});
   refreshGardenWishes(root);
   // One family calendar, one weekly bill cycle, never one charge per resident.

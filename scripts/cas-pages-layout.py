@@ -51,7 +51,8 @@ def qa(site):
         dest=args[-1].rstrip('/')
         sources=args[1:-1]
         if not sources or not all(
-            re.fullmatch(r'src/(?:city/)?[A-Za-z0-9_.-]+\.(?:js|mjs)',p)
+            (re.fullmatch(r'src/(?:city/)?[A-Za-z0-9_.-]+\.(?:js|mjs)',p)
+             or p in {'src/graphics-settings.css','src/city/neighborhood-map.css'})
             and dest=='site/'+posixpath.dirname(p) for p in sources
         ):
             raise RuntimeError('Unsupported Pages source copy '+line)
@@ -67,6 +68,9 @@ def qa(site):
     for name in ['assets','a5-preview']:
         if not (ROOT/name).is_dir(): raise RuntimeError('Missing staged '+name)
         (site/name).symlink_to(ROOT/name,target_is_directory=True)
+    # Same immutable public package for real browser QA.
+    import subprocess
+    subprocess.run([sys.executable,str(ROOT/'scripts/stage-hunter-art.py'),str(site/'assets/hunter-art-v1')],check=True)
     verify(site)
     # Negative control: remove the exact dependency omitted in the incident.
     target=site/'src/a5-g2-marker.mjs'
@@ -87,3 +91,4 @@ if __name__=='__main__':
     if mode=='--qa': qa(site)
     elif mode=='--verify': verify(site)
     else: raise ValueError(mode)
+

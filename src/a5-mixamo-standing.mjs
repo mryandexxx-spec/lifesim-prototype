@@ -20,13 +20,16 @@ export function a5MixamoStandingReceipt(sex,name){
 }
 // No runtime bone writes or per-frame CPU sampling; build ordinary shared
 // PlayCanvas AnimData once per pinned sex bank, use stock AnimComponent.
-export function withA5MixamoStanding(pc,bank){
- if(cache.has(bank))return cache.get(bank);
+export function withA5MixamoStanding(pc,bank,names=A5_MIXAMO_STANDING_NAMES){
+ check(Array.isArray(names)&&names.length>0&&new Set(names).size===names.length&&names.every(n=>A5_MIXAMO_STANDING_NAMES.includes(n)),'clip selection');
+ const key=names.join('|');let variants=cache.get(bank);
+ if(variants?.has(key))return variants.get(key);
  const sex=bank.meta.sex,records=BAKED[sex];
  const idle=bank.tracks.find(t=>t.name==='Toyxyz_Idle_relaxed');
  check(records&&idle?.channels?.length===105&&bank.meta.jointNames.length===104,'base bank');
  const mask=new Set(NAMES);check(NAMES.every(n=>bank.meta.jointNames.includes(n)),'joint names');
- const add=Object.entries(records).map(([name,r])=>{
+ const add=names.map(name=>{
+  const r=records[name];check(r,'sex clip selection');
   const raw=Uint8Array.from(atob(r.data),c=>c.charCodeAt(0));
   check(raw.byteLength===r.bytes&&r.frames>=2,'packed bytes');
   const view=new DataView(raw.buffer),duration=(r.frames-1)/30;
@@ -62,5 +65,5 @@ export function withA5MixamoStanding(pc,bank){
   return {name,duration,channels};
  });
  const result={...bank,tracks:[...bank.tracks,...add]};
- cache.set(bank,result);return result;
+ if(!variants){variants=new Map();cache.set(bank,variants)}variants.set(key,result);return result;
 }

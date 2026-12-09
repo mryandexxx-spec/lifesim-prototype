@@ -3204,3 +3204,68 @@ button.time-card:active {transform:translateY(1px);}
 #career-phone-panel .phone-device-wallpaper{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.42;display:none}
 #career-phone-panel .phone-device-r2[data-route="home"] .phone-device-wallpaper{display:block}
 #career-phone-panel .phone-device-r2[data-route="home"] .career-phone-body,#career-phone-panel .phone-device-r2[data-route="home"] .phone-platform-bottom,#career-phone-panel .phone-device-r2[data-route="home"] .career-phone-incident-banner-slot{position:relative}
+
+/* Hunter N1 — scoped to the existing work application, not the phone shell. */
+#career-phone-panel [data-route="work"] .career-phone-body{background:#fbfaf4;color:#243930}
+#career-phone-panel .hunter-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px 0 8px;position:sticky;top:0;z-index:2;background:#fbfaf4;border-bottom:1px solid #dfe5d6}
+#career-phone-panel .hunter-tabs .career-phone-tab{position:relative;display:grid;justify-items:center;gap:3px;min-height:60px;background:transparent;color:#316551;border:0;border-radius:0;border-bottom:3px solid transparent;padding:4px;font-size:12px;font-weight:650;box-shadow:none}
+#career-phone-panel .hunter-tabs .career-phone-tab-active{border-bottom-color:#316551;background:transparent;color:#243930}
+#career-phone-panel .hunter-tabs svg{width:30px;height:30px;display:block}
+#career-phone-panel .hunter-unread{position:absolute;top:5px;right:13%;font-size:11px;color:#a86a29}
+#career-phone-panel .hunter-eyebrow{font-size:10px;font-weight:750;letter-spacing:.12em;color:#567260}
+#career-phone-panel [data-route="work"] .career-phone-hero{background:#edf1e4;border:1px solid #d3ddc9;border-radius:16px;overflow:hidden}
+#career-phone-panel .hunter-art{display:grid;place-items:center;min-height:100px;border-radius:12px;background:linear-gradient(145deg,#d9e7d4,#a7c3a9 55%,#e0ca95);overflow:hidden}
+#career-phone-panel .hunter-art svg{width:52px;height:52px}
+#career-phone-panel .hunter-art-cover{min-height:126px;background:linear-gradient(135deg,#d9e7d4,#85a995 62%,#d7bb79)}
+#career-phone-panel .hunter-profile{display:flex;align-items:center;gap:12px;padding:14px;background:#edf1e4;border-radius:16px;margin:12px 0}
+#career-phone-panel .hunter-portrait{flex:none;display:grid;place-items:center;width:68px;height:68px;border-radius:16px;background:#316551;color:#fff;font-size:30px;font-weight:700;overflow:hidden}
+#career-phone-panel .hunter-portrait-image{width:100%;height:100%;object-fit:cover}
+#career-phone-panel .hunter-profile-name{min-width:0;overflow-wrap:anywhere}
+#career-phone-panel .hunter-resume-group{padding:10px 12px;border:1px solid #dbe3d3;border-radius:13px;margin:10px 0;background:#fff}
+#career-phone-panel .hunter-resume-row{margin:5px 0;padding:4px 0;font-size:13px;overflow-wrap:anywhere}
+#career-phone-panel .hunter-filters{display:grid;grid-template-columns:1fr;gap:6px;margin:8px 0}
+#career-phone-panel .hunter-search,#career-phone-panel .hunter-select{box-sizing:border-box;min-width:0;width:100%;min-height:44px;border:1px solid #c9d6c6;border-radius:10px;background:#fff;color:#243930;font:inherit;padding:8px;font-size:16px}
+#career-phone-panel .hunter-vacancies .career-phone-card{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:10px;border-radius:13px;background:#fff;border:1px solid #dbe3d3}
+#career-phone-panel .hunter-vacancies .hunter-art{width:64px;height:64px;min-height:0}
+#career-phone-panel .hunter-vacancies .hunter-art svg{width:34px;height:34px}
+#career-phone-panel .hunter-vacancy-info{display:grid;gap:4px;min-width:0;text-align:left;overflow-wrap:anywhere}
+#career-phone-panel .hunter-rate{font-variant-numeric:tabular-nums;color:#316551;font-weight:650}
+#career-phone-panel .hunter-launcher{background:#316551;color:#d7bb79}
+#career-phone-panel .hunter-launcher svg{width:30px;height:30px}
+
+/* Hunter approved R8 art, immutable same-origin runtime package. */
+#career-phone-panel .hunter-art{position:relative;display:block;min-height:0;aspect-ratio:16/9}
+#career-phone-panel .hunter-art .hunter-image{display:block;width:100%;height:100%;object-fit:cover}
+#career-phone-panel .hunter-art:not(.hunter-art-cover){aspect-ratio:2/1}
+#career-phone-panel .hunter-vacancies .hunter-art{aspect-ratio:1/1}
+#career-phone-panel .hunter-tabs .hunter-tab-image{display:block;width:34px;height:34px;object-fit:contain}
+#career-phone-panel .hunter-launcher{padding:0;overflow:hidden}
+#career-phone-panel .hunter-launch-image{width:100%;height:100%;object-fit:contain}
+#career-phone-panel .hunter-header-mark{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;margin-right:6px;background:#316551;color:#e3c587;font-weight:800;font-size:16px;vertical-align:middle}
+#career-phone-panel .hunter-map-disclosure summary{min-height:44px;padding:10px 4px;box-sizing:border-box;font-size:12px;color:#316551;cursor:pointer}
+#career-phone-panel .hunter-map-endpoint{font-weight:650;font-size:12px;color:#316551;overflow-wrap:anywhere}
+
+
+/* City save recovery: same native palette, contained scrolling and explicit
+   touch confirmation, available even when no playable world can start. */
+.city-recovery-dialog{position:fixed;box-sizing:border-box;width:min(460px,calc(100vw - max(24px,env(safe-area-inset-left)) - max(24px,env(safe-area-inset-right))));max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);overflow-y:auto;overscroll-behavior:contain;border:1px solid #d8e7dc;border-radius:19px;background:#fffdf8;color:#294b39;box-shadow:0 18px 60px #152f2355;padding:16px}
+.city-recovery-dialog::backdrop{background:#162c23b8}
+.loading.city-recovery-host{box-sizing:border-box;justify-content:center;overflow:hidden;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.city-save-recovery{box-sizing:border-box;width:100%;max-width:440px;min-width:0;margin:0 auto;text-align:left;overflow-wrap:anywhere;color:#294b39;font-size:14px;line-height:1.45}
+.city-recovery-host>.city-save-recovery{max-height:100%;overflow-y:auto;overscroll-behavior:contain;padding:16px;border:1px solid #d8e7dc;border-radius:19px;background:#fffdf8}
+.city-save-recovery h2{margin:0 0 12px;font-size:20px;line-height:1.25}
+.city-save-recovery p{margin:10px 0}
+.city-recovery-actions{display:flex;flex-direction:column;gap:8px;min-width:0}
+.city-save-recovery button,.city-recovery-close,.save-uncertainty [data-save-recovery]{box-sizing:border-box;min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:10px 12px;border:1px solid #bad4c3;border-radius:12px;background:#edf5ef;color:#285c42;font:inherit;font-weight:700;touch-action:manipulation;cursor:pointer}
+.city-save-recovery button:disabled{opacity:.55;cursor:default}
+.city-save-recovery [hidden]{display:none!important}
+.city-recovery-preview{margin-top:16px;padding:12px;border-radius:12px;background:#edf5ee}
+.city-recovery-ack{display:flex;align-items:flex-start;gap:9px;min-height:44px;margin:12px 0;cursor:pointer}
+.city-recovery-ack input{flex:0 0 22px;width:22px;height:22px;margin:3px 0;accent-color:#346e55}
+#city-recovery-apply{background:#346e55;color:#fff}
+.city-recovery-close{width:100%;margin-top:12px}
+.city-recovery-code{display:block;margin-top:12px;color:#627369;font-size:11px}
+.save-uncertainty [data-save-recovery]{display:block;width:100%;margin-top:8px;pointer-events:auto;font-size:12px}
+@media(max-height:500px){.loading.city-recovery-host{justify-content:flex-start}.city-recovery-host>.city-save-recovery{padding:12px}}
+
+.city-save-recovery select{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:8px 0;padding:8px;border:1px solid #bad4c3;border-radius:10px;background:#fffdf8;color:#294b39;font:inherit}

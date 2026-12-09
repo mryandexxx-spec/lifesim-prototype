@@ -1,0 +1,17 @@
+{
+  "accepted": [
+    "male_crewneck01",
+    "male_sweater01"
+  ],
+  "manifest": {
+    "bytes": 1369,
+    "sha256": "290b10b6e9b7fce9fbe98b7f59e81a314ef8fc00e0137050de51693c57e3dd13"
+  },
+  "package": "cas-wardrobe-template-v1",
+  "release": {
+    "bytes": 2910571,
+    "sha256": "5e5a62408309bb755489198cb920d0dee8f8f8ad514b34f82b4f8165cdb9360d",
+    "url": "https://github.com/mryandexxx-spec/lifesim-prototype/releases/download/cas-wardrobe-template-v1/cas-wardrobe-template-v1.zip"
+  },
+  "schema": 1
+}

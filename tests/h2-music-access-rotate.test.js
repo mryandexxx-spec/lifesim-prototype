@@ -165,7 +165,8 @@ test('Safari import map busts every modified H2 dependency, not only the game en
   const match=html.match(/<script type="importmap">\s*([\s\S]*?)\s*<\/script>/);
   assert.ok(match,'browser must receive import map before JS entry');
   const imports=JSON.parse(match[1]).imports;
-  assert.equal(imports.playcanvas,'./vendor/playcanvas.mjs');
+  assert.match(imports.playcanvas,/^\.\/vendor\/playcanvas\.mjs\?v=2\.24\.1-skin-[a-f0-9]+$/,
+    'patched PlayCanvas runtime must retain an explicit cache version');
   const base='https://example.org/lifesim-prototype/';
   for(const name of ['household','furniture-layout','furniture-editor','furniture-shop']){
     const key='./src/'+name+'.js';

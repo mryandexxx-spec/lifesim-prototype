@@ -1,16 +1,16 @@
+import {prepareHouseholdEffectStep} from './household-clock.js';
+import {spatialContext,residentAtHome} from './city/spatial-context.js';
+import {validateSpatialRuntime,dispatchNativeTravel,tickNativeSpatialResident,outsidePeersClearForHome} from './city/spatial-runtime.js';
 import {progressPhoneCalls,phoneCallEngaged} from './phone-calls.js';
-import {advanceSportsWorld,sportsFixtures} from './sports-league.js';
-import {readSportsNews} from './sports-fandom.js';
 import {gameDayIndex} from './calendar-core.js';
 import {dialogueNeedsDecision} from './dialogue-decision.js';
 import {independentSocialEnabled,independentSocialCommand,independentSocialStateSupported,dispatchAddressedSocial,tickAddressedSocial,enableIndependentAddressedSocial,startFamilyAddressedSocial,startDiscretionaryAddressedSocial,cancelAddressedSocial} from './resident-social-runtime.js';
 import {residentMealSequence} from './household.js';
 import {bindIndependentCareerScope,independentCareerScopeMatches} from './career-state.js';
-import {restoreRecruitmentSystem,progressCareerRecruitment} from './career-recruitment.js';
-import {progressCareerWork} from './career-work.js';
-import {progressWorkNeeds} from './career-work-needs.js';
+import {restoreRecruitmentSystem} from './career-recruitment.js';
+import {residentUnavailableForHome} from './career-work.js';
 import {applyWorkMoodContext} from './career-worklife.js';
-import {beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdBillTime} from './household-clock.js';
+import {beginHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
 import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,reconcileFamilySocial} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
@@ -30,6 +30,8 @@ import {ACTIONS,actionDuration,chooseAction,arrive,tick,evaluateAutonomy,rankEli
 import {recordTaskOutcome,captureTaskLeisure,settleTaskLeisure,syncRecurringTasks} from './recurring-tasks.js';
 import {ACTOR_RADIUS,findPath,isWalkable,isClearLine,nearestWalkable} from './navigation.js';
 import {resolveActionFurniture,furnitureActionApproach} from './furniture-catalog.js';
+import {storageExitElapsed} from './storage-contact.mjs';
+import {meshyFurnitureSpec} from './meshy-furniture-policy.js';
 import {MIRROR_SPEECH_DURATION,MIRROR_SPEECH_XP,switchLampAtArrival} from './furniture-interactions.js';
 import {DISH_AUTO_WASH_THRESHOLD,settlePhysicalDishWash,chooseKitchenPlan,cookingSourceValid,canCookRecipe,finishKitchenRecipe,kitchenRecipe,kitchenQualityId,COOKING_SKILL_ID,KITCHEN_RECIPES,hasKitchenServing,takeKitchenServingDetails,recordDirtyDish,shouldEatFreshKitchenMeal} from './kitchen.js';
 import {chooseDiningSeat,diningSeatApproach} from './dining.js';
@@ -149,13 +151,189 @@ function interruptAdditionalAction(root,id,actor,reason){
 export function cancelAdditionalResidentAction(root,id){
   if(!nativeSoloIds(root).includes(id))return false;
   const actor=savedAdditionalActor(root,id);
-  if(!actor?.action)return false;
+  if(!actor?.action||actor.action.id==='travel')return false;
   if(actor.action.id==='swim')return requestPoolExit(root,id,'player');
   cancelPaidPainting(root,id,actor);
   actor.action=null;actor.activitySession=null;
   actor.event='Действие прервано по команде игрока';
   resetWalkGuard(residentGuards(root,id).walk);
   return true;
+}
+// Remaining structured personal stops use the existing native semantics.
+// Resolve paid-art cancellation before deleting the action: a mismatched
+// market/session must not leave a ghost order or erase another owner's work.
+const specialStopIds=new Set(['dining','cook','grill','garden','music','hobby','paint']);
+export function playerSpecialPersonalStopAllowed(root,id,expectedAction){
+ if(!root||!expectedAction||!activeResidenceIds(root).includes(id)||
+   residentUnavailableForHome(root,id)||dialogueNeedsDecision(root))return false;
+ const actor=savedResidentActor(root,id);
+ if(!actor||actor.action!==expectedAction||!specialStopIds.has(expectedAction.id))return false;
+ if(expectedAction.id==='paint'){
+  const active=root.artMarket?.byResident?.[id]?.active;
+  if(active)return actor.activitySession?.sessionId===active.sessionId&&
+    actor.activitySession?.actorId===id&&projectArtCancellation(root,id,active.sessionId).ok;
+  if(['speculative','commission'].includes(expectedAction.paintMode))return false;
+ }
+ return true;
+}
+export function applyPlayerSpecialPersonalStop(root,id,expectedAction){
+ if(!playerSpecialPersonalStopAllowed(root,id,expectedAction))return false;
+ const actor=savedResidentActor(root,id);
+ const active=expectedAction.id==='paint'?root.artMarket?.byResident?.[id]?.active:null;
+ if(active){
+  const next=projectArtCancellation(root,id,active.sessionId);
+  if(!next.ok)return false;
+  root.artMarket=next.artMarket;
+ }
+ actor.action=null;actor.activitySession=null;
+ actor.event='Действие прервано по команде игрока';
+ if(nativeSoloIds(root).includes(id))resetWalkGuard(residentGuards(root,id).walk);
+ return true;
+}
+// COMMAND / STOP: narrow ordinary personal stop. Shared sessions, water,
+// paid/structured activities and their receipts need their own contracts.
+const ordinaryStopIds=new Set([...ADDITIONAL_OBJECT_ACTIONS,'move','bench']);
+export const ordinaryPersonalStopKind=action=>Boolean(action&&ordinaryStopIds.has(action.id));
+function ordinaryStopOwner(root,id,expectedAction){
+ if(!root||!expectedAction||!activeResidenceIds(root).includes(id)||
+   residentUnavailableForHome(root,id)||dialogueNeedsDecision(root))return null;
+ const actor=savedResidentActor(root,id);
+ if(!actor||actor.action!==expectedAction||actor.activitySession!=null||
+   !ordinaryStopIds.has(expectedAction.id)||!validAdditionalAction(expectedAction)||
+   [root.socialAction,root.additionalSocial].some(s=>s&&[s.initiator,s.partner].includes(id)))return null;
+ return actor;
+}
+export function ordinaryPersonalStopAllowed(root,id,expectedAction){
+ return ordinaryStopOwner(root,id,expectedAction)!==null;
+}
+export function ordinaryPersonalStopRelease(root,id,expectedAction){
+ if(!ordinaryStopOwner(root,id,expectedAction))return null;
+ const fixture=resolveActionFurniture(root.world,expectedAction.id,expectedAction.targetInstanceId);
+ return storageExitElapsed(expectedAction,fixture?.instanceId,
+   fixture&&meshyFurnitureSpec(fixture.itemDefinitionId)?.articulation);
+}
+export function applyOrdinaryPersonalStop(root,id,expectedAction){
+ const actor=ordinaryStopOwner(root,id,expectedAction);
+ if(!actor)return false;
+ // The confirmed owner command retains the furniture branch's safe hand/part
+ // release. Plan and adopt the same elapsed-only change through the existing
+ // V1/City writer; the UI must never mutate a live action before persistence.
+ const release=ordinaryPersonalStopRelease(root,id,expectedAction);
+ if(release!==null){actor.action.elapsed=release;return true;}
+ if(nativeSoloIds(root).includes(id))return cancelAdditionalResidentAction(root,id);
+ // Retain the established v1 Alex/Mira cancellation behavior.
+ actor.action=null;actor.activitySession=null;
+ actor.event='Действие прервано по команде игрока';
+ return true;
+}
+export function prepareV1OrdinaryPersonalStop(root,id,expectedAction){
+ if(root?.version!==1||isIndependentSoloHousehold(root)||
+   !ordinaryPersonalStopAllowed(root,id,expectedAction))return {ok:false,reason:'stale-or-unsupported-stop'};
+ try{
+  const next=JSON.parse(JSON.stringify(root));
+  if(!applyOrdinaryPersonalStop(next,id,savedResidentActor(next,id)?.action))return {ok:false,reason:'stop-unqualified'};
+  return {ok:true,next};
+ }catch{return {ok:false,reason:'stop-unqualified'};}
+}
+// V1 uses the existing confirmed writer. Once it reports success, neither
+// a rejected nor a throwing live adoption may leave that writer authorized.
+// Never roll the confirmed durable candidate back from the stale live root.
+export function commitV1OrdinaryPersonalStop(root,id,expectedAction,write,fence){
+ const candidate=prepareV1OrdinaryPersonalStop(root,id,expectedAction);
+ if(!candidate.ok)return candidate;
+ const saved=write(candidate.next);
+ if(!saved.ok)return saved;
+ try{
+  if(applyOrdinaryPersonalStop(root,id,expectedAction))return saved;
+ }catch{}
+ fence();
+ return {ok:false,reason:'uncertain-write'};
+}
+// COMMAND / STOP-POOL A: explicit player intent for one native swim.
+// The dry cancel may clear the actor; a wet cancel must keep the native
+// action and its resources until the existing safe-exit state machine ends.
+export function playerPoolStopAllowed(root,id,expectedAction){
+ const actor=savedResidentActor(root,id);
+ return Boolean(root&&expectedAction&&activeResidenceIds(root).includes(id)&&
+   !residentUnavailableForHome(root,id)&&!dialogueNeedsDecision(root)&&
+   actor?.action===expectedAction&&expectedAction.id==='swim'&&
+   expectedAction.exitRequested===null&&validateCheckpointPoolSwim(root,id));
+}
+// Single-use rendered intent. The caller supplies the current actual surface
+// after confirmation; no lookup of a replacement swim by resident alone.
+export function createPlayerPoolStopIntent(context,now=()=>performance.now()){
+ const {root,residentId:id,actor,surface}=context||{},action=actor?.action;
+ if(!context?.ready||!surface||actor!==savedResidentActor(root,id)||
+    !playerPoolStopAllowed(root,id,action))return null;
+ const run=action.runId,pool=action.poolId,at=now();let consumed=false;
+ return current=>{
+  if(consumed)return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+  consumed=true;
+  if(!current?.ready||current.root!==root||current.residentId!==id||
+     current.actor!==actor||current.surface!==surface||now()-at>30000||
+     action.runId!==run||action.poolId!==pool||!playerPoolStopAllowed(root,id,action))
+    return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+  return {ok:true,residentId:id,action};
+ };
+}
+export function applyPlayerPoolStop(root,id,expectedAction){
+ if(!playerPoolStopAllowed(root,id,expectedAction))return false;
+ // An already planned natural exit needs no second path or wait reset.
+ // Mark it as player cancellation, retaining the native route and progress.
+ if(['exiting','recovering'].includes(expectedAction.stage)){
+  expectedAction.exitRequested='cancelled';
+  return true;
+ }
+ return requestPoolExit(root,id,'cancelled');
+}
+export function prepareV1PlayerPoolStop(root,id,expectedAction){
+ if(root?.version!==1||isIndependentSoloHousehold(root)||
+   !playerPoolStopAllowed(root,id,expectedAction))return {ok:false,reason:'stale-or-unsupported-pool-stop'};
+ try{
+  const next=JSON.parse(JSON.stringify(root));
+  if(!applyPlayerPoolStop(next,id,savedResidentActor(next,id)?.action))return {ok:false,reason:'pool-stop-unqualified'};
+  const actor=savedResidentActor(next,id);
+  if(actor.action!==null&&!validateCheckpointPoolSwim(next,id))return {ok:false,reason:'pool-stop-unqualified'};
+  return {ok:true,next};
+ }catch{return {ok:false,reason:'pool-stop-unqualified'};}
+}
+export function commitV1PlayerPoolStop(root,id,expectedAction,write,fence){
+ const candidate=prepareV1PlayerPoolStop(root,id,expectedAction);
+ if(!candidate.ok)return candidate;
+ const saved=write(candidate.next);
+ if(!saved.ok)return saved;
+ try{
+  if(applyPlayerPoolStop(root,id,expectedAction)&&
+     JSON.stringify(root)===JSON.stringify(candidate.next))return saved;
+ }catch{}
+ fence();
+ return {ok:false,reason:'uncertain-write'};
+}
+// A rendered handle is only usable on the same live action, local actor,
+// root and currently admitted surface. Time/phase progression is not a new
+// task; target or task replacement is. Clear when that surface is retired.
+export function createOrdinaryStopGate(current,now=()=>performance.now()){
+ const pending=new Map(),clear=()=>pending.clear();
+ const fingerprint=a=>JSON.stringify([a.id,a.automatic,a.targetInstanceId,a.goal,a.bedSlot]);
+ function issue(){
+  const c=current(),actor=c?.actor,a=actor?.action;
+  if(!c?.ready||!c.surface||pending.size>=4||
+    actor!==savedResidentActor(c.root,c.residentId)||
+    !ordinaryPersonalStopAllowed(c.root,c.residentId,a))return null;
+  const token=Object.freeze({});
+  pending.set(token,{root:c.root,id:c.residentId,actor,action:a,signature:fingerprint(a),surface:c.surface,at:now()});
+  return token;
+ }
+ function take(token){
+  const r=pending.get(token);pending.delete(token);
+  const c=current();
+  if(!r||!c?.ready||c.root!==r.root||c.residentId!==r.id||
+    c.actor!==r.actor||c.surface!==r.surface||now()-r.at>30000||
+    !ordinaryPersonalStopAllowed(r.root,r.id,r.action)||fingerprint(r.action)!==r.signature)
+    return {ok:false,reason:'stale-or-unsupported-stop'};
+  return {ok:true,residentId:r.id,action:r.action};
+ }
+ return Object.freeze({issue,take,clear});
 }
 function additionalHeadBlockReason(root,id,command){
   const actor=savedAdditionalActor(root,id);
@@ -211,7 +389,7 @@ export function residentIdsForSimulation(root){return activeResidenceIds(root);}
 const nativeSoloIds=root=>isIndependentSoloHousehold(root)?activeResidenceIds(root):activeAdditionalIds(root);
 const hasSoloRuntime=root=>isIndependentSoloHousehold(root)||Boolean(root?.population);
 export function savedAdditionalActor(root,id){return isIndependentSoloHousehold(root)||extraPattern.test(id)?savedResidentActor(root,id):null;}
-const actors=root=>residentIdsForSimulation(root).map(id=>[
+const actors=root=>residentIdsForSimulation(root).filter(id=>residentAtHome(root,id)).map(id=>[
   id,savedResidentActor(root,id)
 ]).filter(([,actor])=>actor?.position);
 const others=(root,id)=>actors(root).filter(([other])=>other!==id);
@@ -238,17 +416,17 @@ const peerPresent=(root,id,actor=savedResidentActor(root,id))=>!['working','wait
 function snapshotPeerClear(root,id){
   const positions=others(root,id).filter(([other,actor])=>peerPresent(root,other,actor))
     .map(([,actor])=>({...actor.position}));
-  return (from,to)=>positions.every(p=>segmentDistance(p,from,to)>=gap);
+  return (from,to)=>positions.every(p=>segmentDistance(p,from,to)>=gap)&&outsidePeersClearForHome(root,id,from,to);
 }
 export function residentCollisionFree(root,id,point){
   if(!Number.isFinite(point?.x)||!Number.isFinite(point?.z))return false;
-  return others(root,id).every(([other,actor])=>{
+  return outsidePeersClearForHome(root,id,point,point)&&others(root,id).every(([other,actor])=>{
     return !peerPresent(root,other,actor)||distance(actor.position,point)>=gap;
   });
 }
 export function residentSegmentClear(root,id,from,to,{additionalOnly=false}={}){
   if(!Number.isFinite(from?.x)||!Number.isFinite(to?.x))return false;
-  return others(root,id).every(([other,actor])=>{
+  return outsidePeersClearForHome(root,id,from,to)&&others(root,id).every(([other,actor])=>{
     if(additionalOnly&&!isIndependentSoloHousehold(root)&&!extraPattern.test(other))return true;
     return !peerPresent(root,other,actor)||segmentDistance(actor.position,from,to)>=gap;
   });
@@ -637,6 +815,7 @@ function advanceMusic(root,id,actor,minutes){
     {authorized:true,resourceAvailable:true,paused:root.paused}).session;
 }
 function prepareCommand(root,id,command,{automatic=false}={}){
+  if(!residentAtHome(root,id))return null;
   if(isIndependentSoloHousehold(root)&&(!independentSoloCommand(root,command)||automatic&&!independentAutonomyRoots.has(root)))return null;
   const actor=savedAdditionalActor(root,id);
   if(!actor||actor.action)return null;
@@ -757,11 +936,11 @@ export function dispatchAdditionalResidentQueues(root){
   const prepared=new Map();
   return dispatchActionQueues(root.actionQueues,{
     canStart(id,command){
-      if(!ids.has(id)||isIndependentIntegratedHousehold(root)&&phoneCallEngaged(root,id)||['departing','waiting','working','returning'].includes(
+      if(!ids.has(id)||!residentAtHome(root,id)||isIndependentIntegratedHousehold(root)&&phoneCallEngaged(root,id)||['departing','waiting','working','returning'].includes(
         root.careerSystem?.byResident?.[id]?.currentShift?.phase)||root.socialAction||
         [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))return false;
       if(queueHeads(root.actionQueues).some(({residentId,command:invite})=>
-        residentId!==id&&invite.type==='conversation'&&invite.targetId===id&&
+        residentId!==id&&residentAtHome(root,residentId)&&invite.type==='conversation'&&invite.targetId===id&&
         invite.seq<command.seq&&residentIdsForSimulation(root).includes(residentId)&&
         !['departing','waiting','working','returning'].includes(root.careerSystem?.byResident?.[residentId]?.currentShift?.phase)&&
         !(savedResidentActor(root,residentId))?.action))return false;
@@ -812,6 +991,7 @@ export function extraRouteTravelBudget(action,minutes){
   return Math.min(2,Math.max(0,minutes*mealRouteMetersPerSecond(action)/3));
 }
 export function advanceExtraPosition(root,id,actor,goal,minutes){
+  if(!residentAtHome(root,id))return false;
   if(!isWalkable(goal?.x,goal?.z,root.world))return false;
   const peerClear=snapshotPeerClear(root,id);
   // A precise point between grid nodes may need the connected-start query
@@ -860,6 +1040,7 @@ export function prepareAdditionalResidents(root){
     actor.paused=root.paused;
     actor.speed=root.speed;
     actor.autonomy.enabled=root.autonomy.enabled;
+    if(spatialContext(root)&&(!residentAtHome(root,id)||actor.action?.id==='travel'))continue;
     if(!Number.isFinite(actor.autonomy.nextAt))
       actor.autonomy.nextAt=root.minutes;
     if(!root.autonomy.enabled&&actor.action?.automatic){
@@ -920,13 +1101,14 @@ export function prepareAdditionalResidents(root){
 function additionalAutonomyBlock(root,id){
   if(isIndependentSoloHousehold(root)&&!independentAutonomyRoots.has(root))return 'disabled';
   if(!root?.autonomy?.enabled)return 'disabled';
+  if(!residentAtHome(root,id))return 'outside-home';
   if(root.paused)return 'paused';
   if(!root.actionQueues||!hasSoloRuntime(root))return 'missing-household';
   if(root.socialAction||root.phoneCalls?.active||
     [root.additionalSocial?.initiator,root.additionalSocial?.partner].includes(id))
     return 'social-or-phone-busy';
-  if(queueHeads(root.actionQueues).some(({command})=>
-    ['social','branch','conversation',...(isIndependentIntegratedHousehold(root)?['shared']:[])].includes(command.type)&&command.targetId===id))
+  if(queueHeads(root.actionQueues).some(({residentId,command})=>
+    residentAtHome(root,residentId)&&['social','branch','conversation',...(isIndependentIntegratedHousehold(root)?['shared']:[])].includes(command.type)&&command.targetId===id))
     return 'incoming-social-command';
   if(!nativeSoloIds(root).includes(id))return 'outside-household';
   if(['departing','waiting','working','returning'].includes(
@@ -1074,7 +1256,7 @@ export function admitAdditionalCareProposal(root,id,proposal){
 // Same spare-time veto as the legacy preference selector: never displace care.
 export function optionalResidentHobbyEligible(root,id,actor){
   const now=root.minutes;
-  if(!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
+  if(!residentAtHome(root,id)||!actor||actor.action||!Number.isFinite(now)||!Number.isFinite(actor.autonomy?.nextAt)||
     now<actor.autonomy.nextAt||actor.workRecovery?.until>now||pendingWorkIncident(root,id))return false;
   const hour=now%1440/60;
   if(hour<7||hour>=20||!Number.isFinite(actor.mind?.mood?.value)||actor.mind.mood.value<50||
@@ -1214,6 +1396,7 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
       actor.minutes=root.minutes;
       continue;
     }
+    if(tickNativeSpatialResident(root,id,actor,minutes))continue;
     // Newly queued manual commands interrupt only this resident's automatic
     // routine. Blocked FIFO heads still suppress autonomous replacements.
     if(actor.action?.automatic&&
@@ -1413,6 +1596,7 @@ export function tickAdditionalResidents(root,minutes,mealSequence=null,optionalO
   // Dispatch manual heads before considering a new autonomous action.
   // Both paths recheck reservation/physical A* access at actual start.
   dispatchAdditionalResidentQueues(root);
+  if(spatialContext(root))dispatchNativeTravel(root);
   for(const id of nativeSoloIds(root))
     startAdditionalResidentAutonomy(root,id,mealSequence,optionalOrder);
 }
@@ -1479,11 +1663,13 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
+export function tickIndependentSoloHousehold(root,minutes,eventSink=null,ownerToken=undefined){
+ prepareHouseholdEffectStep(root,ownerToken);
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
  if(root.paused||dialogueNeedsDecision(root)||!Number.isFinite(minutes)||minutes<=0)return false;
- const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root);
+ const ids=nativeSoloIds(root),q=root.actionQueues,career=independentCareerRoots.has(root),spatial=spatialContext(root);
+ if(spatial&&!validateSpatialRuntime(root))throw new Error('Unsupported spatial household state');
  if(career&&!independentCareerScopeMatches(root))throw new Error('Unsupported independent career scope');
  const social=independentSocialEnabled(root),autonomy=independentAutonomyRoots.has(root),integrated=isIndependentIntegratedHousehold(root);
  if(root.autonomy.enabled&&!autonomy||root.socialAction||!independentSocialStateSupported(root)||!integrated&&root.phoneCalls?.active||
@@ -1495,9 +1681,9 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
     ids.some(id=>{
      const a=savedAdditionalActor(root,id),action=a?.action;
      return !a||!Array.isArray(q.byResident[id])||!Array.isArray(q.blockedByResident[id])||
-       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!independentSoloCommand(root,cmd)&&!(social&&independentSocialCommand(cmd,root)&&ids.includes(cmd.targetId)&&cmd.targetId!==id))||
+       [...q.byResident[id],...q.blockedByResident[id]].some(cmd=>!(spatial&&cmd.type==='travel')&&!independentSoloCommand(root,cmd)&&!(social&&independentSocialCommand(cmd,root)&&ids.includes(cmd.targetId)&&cmd.targetId!==id))||
        (!career&&root.careerSystem?.byResident?.[id]?.currentShift)||
-       (action&&(integrated?!validAdditionalAction(action):action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
+       (action&&(integrated?!(spatial&&action.id==='travel')&&!validAdditionalAction(action):action.automatic&&!autonomy||action.id!=='move'&&!(autonomy?INDEPENDENT_CARE_ACTIONS:INDEPENDENT_SOLO_ACTIONS).has(action.id)));
     }))throw new Error('Unsupported independent solo qualification state');
  // The same native shared clock phases used by v1; they run once for
  // the dwelling, never once per resident. Legacy production phase order
@@ -1511,12 +1697,11 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
  })):null;
  const events=[];
  if(career){
-  progressWorkNeeds(root,before,before+minutes);
-  events.push(...progressCareerWork(root,before,before+minutes),...progressCareerRecruitment(root,before,before+minutes));
+  events.push(...beginHouseholdCareerTime(root,before,before+minutes));
  }
  beginHouseholdStockTime(root);
  root.minutes+=minutes;
- settleHouseholdStockTime(root);
+ settleHouseholdStockTime(root,ownerToken);
  settleHouseholdGardenTime(root);
  tickAdditionalResidents(root,minutes,autonomy?residentMealSequence:null,null,meals);
  if(social){dispatchAddressedSocial(root);tickAddressedSocial(root,minutes);}
@@ -1524,12 +1709,7 @@ export function tickIndependentSoloHousehold(root,minutes,eventSink=null){
    settleFamilyMeals(root,meals,before,root.minutes);
    reconcileFamilySocial(root);
    events.push(...progressPhoneCalls(root,root.minutes));
-   const completed=advanceSportsWorld(root);
-   if(completed.length){const fixtures=new Map(sportsFixtures(root.sportsWorld).map(m=>[m.id,m]));
-    for(const matchId of completed){const match=fixtures.get(matchId);if(!match)continue;
-     for(const id of ids)if(watching[id]>0&&match.end>before&&match.end<=before+Math.min(minutes,watching[id]))readSportsNews(root,id,matchId);
-    }
-   }
+   settleHouseholdSportsTime(root,before,minutes,watching,ids);
    refreshGardenWishes(root);
    if(gameDayIndex(before)!==gameDayIndex(root.minutes)){
     syncRecurringTasks(root);
@@ -1618,8 +1798,14 @@ function checkpointKitchen(root,id,actor,a){
  * kitchen portion watermarks; never start a second purchase or grant food. */
 export function validateIndependentCheckpointActions(root){
  if(!isIndependentIntegratedHousehold(root))return false;
+ const spatial=spatialContext(root);
+ if(spatial&&!validateSpatialRuntime(root,{physical:true}))return false;
  for(const id of nativeSoloIds(root)){
   const actor=savedAdditionalActor(root,id),a=actor?.action;
+  if(spatial&&actor&&(!residentAtHome(root,id)||a?.id==='travel')){
+   if(residentAtHome(root,id)&&!residentCollisionFree(root,id,actor.position))return false;
+   continue;
+  }
   if(!actor||!isWalkable(actor.position.x,actor.position.z,root.world))return false;
   if(a?.id==='swim'){
    if(!validAdditionalAction(a)||a.automatic&&!root.autonomy.enabled&&!a.exitRequested||

@@ -319,7 +319,7 @@ test('H1 browser boot builds hidden bookcase prefab without an installed origin.
   // Run the actual renderer factory from game.js, not a duplicate test helper.
   // H1 previously crashed here before Safari could render a single frame.
   const gameSource=source('../src/game.js');
-  const start=gameSource.indexOf('  const decorNodes=new Map();');
+  const start=gameSource.indexOf('  const withDecor=(prefabId,render)=>{');
   const end=gameSource.indexOf('  const updateDecorNodes=',start);
   assert.ok(start>=0&&end>start,'renderer factory remains available');
   const added=[];
@@ -328,7 +328,7 @@ test('H1 browser boot builds hidden bookcase prefab without an installed origin.
     setPosition(x,y,z){this.position={x,y,z};}
     setEulerAngles(x,y,z){this.rotation={x,y,z};}
   }
-  const factory=runInNewContext(gameSource.slice(start,end)+
+  const factory=runInNewContext('const decorNodes=new Map(),decorTemplates=new Map();let decorDrawing=null;\n'+gameSource.slice(start,end)+
     '\n({withDecor,decorNodes,decorTemplates})',{
       furnitureVisualMode:'legacy',pc:{Entity},app:{root:{addChild:node=>added.push(node)}},
       game:{world:{furniture:world}},furnitureRenderOrigin,

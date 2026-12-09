@@ -15,6 +15,8 @@ jobs:
     permissions:
       contents: read
       pages: read
+      actions: read
+      pull-requests: read
     env:
       CI_BASE_SHA: ${{ github.event.before }}
     outputs:
@@ -35,12 +37,146 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Resolve qualified C corpus for exact merged PR
+        id: c_corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          enabled=false
+          if test -f scripts/world-02-c-prepare.mjs && test -f tests/world-02-c-persistence.test.js; then enabled=true; fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          if test "$enabled" != true; then exit 0; fi
+          python3 - <<'PY'
+          import json, os, re, urllib.parse, urllib.request
+          from pathlib import Path
+          repo=os.environ['GITHUB_REPOSITORY']
+          api_root=os.environ['GITHUB_API_URL'].rstrip('/')
+          prefix='world-02-c-corpus-1af0ccc6530c3f49205b31ca62484bcf2bc402ac-'
+          pattern=re.compile(re.escape(prefix)+r'([0-9a-f]{64})-a([1-9][0-9]*)$')
+          def api(path,query=None):
+              url=api_root+'/repos/'+repo+'/'+path
+              if query:url+='?'+urllib.parse.urlencode(query)
+              request=urllib.request.Request(url,headers={
+                  'Accept':'application/vnd.github+json',
+                  'Authorization':'Bearer '+os.environ['GH_TOKEN'],
+                  'X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(request,timeout=30) as response:
+                  return json.load(response)
+          def pages(path,key,query=None):
+              rows=[]
+              for page in range(1,21):
+                  data=api(path,{**(query or {}),'per_page':100,'page':page})
+                  items=data if key is None else data[key]
+                  rows.extend(items)
+                  if len(items)<100:return rows
+              raise RuntimeError('C corpus discovery exceeded the bounded API inventory')
+          def output(**values):
+              with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+                  for key,value in values.items():out.write(str(key)+'='+str(value)+'\n')
+          def artifacts(run):
+              result=[]
+              for item in pages('actions/runs/'+str(run['id'])+'/artifacts','artifacts'):
+                  match=pattern.fullmatch(item['name'])
+                  if match:
+                      result.append({**item,'manifest_sha256':match[1],'attempt':int(match[2]),'run_id':run['id']})
+              return result
+          def published_missing(run):
+              jobs=pages('actions/runs/'+str(run['id'])+'/jobs','jobs',{'filter':'all'})
+              return any(step.get('name')=='Archive immutable C corpus before candidate execution' and step.get('conclusion')=='success'
+                  for job in jobs for step in job.get('steps',[]))
+
+
+          def pr_run_identity(run,pr,workflow):
+              head_repo=pr['head'].get('repo')
+              return bool(head_repo and run.get('event')=='pull_request'
+                  and run.get('workflow_id')==workflow['id']
+                  and run.get('path')=='.github/workflows/ci-targeted.yml'
+                  and run.get('head_branch')==pr['head']['ref']
+                  and (run.get('head_repository') or {}).get('id')==head_repo['id']
+                  and run['created_at']>=pr['created_at'])
+
+          sha=os.environ['GITHUB_SHA']
+          prs=pages('commits/'+sha+'/pulls',None)
+          merged=[pr for pr in prs if pr.get('merged_at') and pr.get('merge_commit_sha')==sha
+              and pr['base']['ref']=='main' and pr['base']['repo']['full_name']==repo]
+          if len(merged)!=1:
+              raise RuntimeError('C publication requires one exact merged PR with a qualified corpus')
+          pr=api('pulls/'+str(merged[0]['number']))
+          if not pr.get('merged') or pr.get('merge_commit_sha')!=sha or pr['base']['ref']!='main' or pr['base']['repo']['full_name']!=repo or not pr['head'].get('repo'):
+              raise RuntimeError('Publication PR does not match the canonical merged commit')
+          head=pr['head']['sha']
+          parents=api('commits/'+sha)['parents']
+          if len(parents)==2 and parents[1]['sha']!=head:
+              raise RuntimeError('Merged second parent differs from the qualified PR head')
+          workflow=api('actions/workflows/ci-targeted.yml')
+          runs=pages('actions/workflows/ci-targeted.yml/runs','workflow_runs',{'event':'pull_request','head_sha':head})
+          qualified=[run for run in runs if pr_run_identity(run,pr,workflow) and run['head_sha']==head
+              and run.get('status')=='completed' and run.get('conclusion')=='success'
+              and (not run.get('pull_requests') or any(row['number']==pr['number'] for row in run['pull_requests']))]
+          if not qualified:
+              raise RuntimeError('No successful C qualification for the exact merged PR head')
+          qualified.sort(key=lambda run:(run['created_at'],run['id']),reverse=True)
+          run=qualified[0]
+          found=artifacts(run)
+          hashes={item['manifest_sha256'] for item in found}
+          if len(hashes)!=1:
+              raise RuntimeError('Qualified run has no unique original C corpus')
+          live=[item for item in found if not item['expired']]
+          if not live:
+              raise RuntimeError('Qualified C corpus is unavailable; publication must not regenerate it')
+          live.sort(key=lambda item:(item['attempt'],item['id']),reverse=True)
+          selected=live[0]
+          output(source_run=run['id'],source_name=selected['name'],expected_sha=selected['manifest_sha256'])
+          record={'inputSeal':'1af0ccc6530c3f49205b31ca62484bcf2bc402ac','mergedSha':sha,
+              'pullRequest':pr['number'],'qualifiedHead':head,'qualifiedRun':run['id'],
+              'runAttempt':run.get('run_attempt',1),'artifactAttempt':selected['attempt'],
+              'artifactId':selected['id'],'manifestSha256':selected['manifest_sha256']}
+          dest=Path('artifacts/world-02-c');dest.mkdir(parents=True,exist_ok=True)
+          (dest/'publication-corpus.json').write_text(json.dumps(record,indent=2)+'\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
+              summary.write('Qualified C publication corpus: '+json.dumps(record,separators=(',',':'))+'\n')
+          PY
+      - name: Download original C corpus
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' && steps.c_corpus.outputs.source_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.c_corpus.outputs.source_run }}
+          name: ${{ steps.c_corpus.outputs.source_name }}
+          path: .world02-c-corpus
+      - name: Verify qualified C corpus before publication tests
+        if: ${{ steps.c_corpus.outputs.enabled == 'true' }}
+        env:
+          WORLD02_C_CORPUS_SHA256: ${{ steps.c_corpus.outputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          input_ref=1af0ccc6530c3f49205b31ca62484bcf2bc402ac
+          git cat-file -e "$input_ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$input_ref"
+          for path in scripts/world-02-c-prepare.mjs tests/fixtures/world-02-c-input-plan.json tests/fixtures/world-02-c-d2.json tests/fixtures/world-02-c-d3.json; do
+            git show "$input_ref:$path" | cmp - "$path"
+          done
+          test -n "$WORLD02_C_CORPUS_SHA256"
+          node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          echo "WORLD02_C_CORPUS_DIR=$GITHUB_WORKSPACE/.world02-c-corpus" >> "$GITHUB_ENV"
+          echo "WORLD02_C_CORPUS_SHA256=$WORLD02_C_CORPUS_SHA256" >> "$GITHUB_ENV"
+          chmod -R a-w .world02-c-corpus
       - name: Reject automatic historical workflow reactivation
         run: node scripts/ci-guard.mjs
       - name: Restore exact rights-qualified sofa release
         run: python3 scripts/stage-furniture-a2.py
       - name: Check game rules and browser source syntax
         run: |
+          if test -f scripts/world-02-c-prepare.mjs; then
+            test -n "$WORLD02_C_CORPUS_DIR"
+            test -n "$WORLD02_C_CORPUS_SHA256"
+            test "$WORLD02_C_CORPUS_DIR" = "$GITHUB_WORKSPACE/.world02-c-corpus"
+            node scripts/world-02-c-prepare.mjs --verify --out .world02-c-corpus
+          fi
           npm ci
           node --check scripts/build-cas-modular-mannequin.mjs
           node scripts/build-cas-modular-mannequin.mjs
@@ -114,6 +250,7 @@ jobs:
           node --check src/ux06-phone-state.js
           node --check src/career-shift-summary-ui.js
           node --check src/career-recruitment.js
+          node --check src/career-application-command.js
           node --check src/career-interview-content.js
           node --check src/career-work-needs.js
           node --check src/career-work.js
@@ -138,6 +275,8 @@ jobs:
           node --check src/calendar-ui.js
           node --check src/day-night-cycle.js
           node --check src/day-night-render.js
+          node --check src/world-material-render.js
+          node --check src/world-contact-render.js
           node --check src/need-balance.js
           node --check src/sleep-acceleration.js
           node --check src/navigation.js
@@ -288,6 +427,17 @@ jobs:
           node --check src/population-directory.js
           node --check src/resident-eviction.mjs
           node --check src/independent-migration-stage.js
+          node --check src/city/neighborhood-content.js
+          node --check src/city/neighborhood-scene.js
+          node --check src/city/neighborhood-map.js
+          node --check src/city/spatial.js
+          node --check src/city/spatial-context.js
+          node --check src/city/spatial-runtime.js
+          node --check src/city/travel.js
+          node --check src/city/travel-groups.js
+          node --check src/city/persisted-state.js
+          node --check src/city/persistence-session.js
+          node --check src/city/recovery-ui.js
           node --check src/household-clock.js
           node --check src/household.js
           node --check src/relationships.js
@@ -349,6 +499,7 @@ jobs:
           mkdir -p site/src site/vendor
           test -s node_modules/playcanvas/build/playcanvas.mjs
           cp node_modules/playcanvas/build/playcanvas.mjs site/vendor/
+          node scripts/patch-playcanvas-skin.mjs site/vendor/playcanvas.mjs
           mkdir -p site/src
           cp index.html character-lab.html character-lab-mira.html cas-modular-lab.html cas-alex-wardrobe-lab.html cas-resident-footwear-lab.html cas-cc0-shoe-fit-lab.html cas-cc0-shoe-rig-lab.html cas-f2-footwear-lab.html cas-f2-c3-lab.html cas-f2-c4b-lab.html cas-02-2-lab.html styles.css favicon.svg manifest.webmanifest sw.js .nojekyll site/
           mkdir -p site/src
@@ -359,14 +510,15 @@ jobs:
           cp src/cas-f2-c4b-lab.js src/cas-f2-c3-lab.js src/cas-f2-footwear-lab.js src/cas-footwear-standard.js src/cas-footwear-layers.js site/src/
           cp src/ux01-plan-ui.js site/src/
           mkdir -p site/src/city
-          cp src/city/live-owner-read.js src/city/owner-read.js src/city/catalog.js src/city/lot-grid.js src/city/portal-graph.js site/src/city/
+          cp src/city/neighborhood-content.js src/city/neighborhood-scene.js src/city/neighborhood-map.js src/city/neighborhood-map.css src/city/live-owner-read.js src/city/owner-read.js src/city/catalog.js src/city/lot-grid.js src/city/portal-graph.js src/city/spatial.js src/city/spatial-context.js src/city/spatial-runtime.js src/city/travel.js src/city/travel-groups.js src/city/command-owner.js src/city/economy-owner.js src/city/native-lot.js src/city/effect-address.js src/city/native-effect-owner.js src/city/persisted-state.js src/city/persistence-session.js src/city/recovery-ui.js site/src/city/
           cp src/queue-rescue.js site/src/
           cp src/qsk-07-fairness.js src/legacy-care-walk.js site/src/
           cp src/qsk-08-touch-ux.js site/src/
           cp src/household-clock.js src/independent-migration-stage.js site/src/
           cp src/population-directory.js src/resident-eviction.mjs site/src/
           cp src/resident-history-ids.js src/resident-population.js src/character-library.js src/cas-create-ui.js src/cas-portrait-capture.mjs src/trait-picker.js src/resident-membership.js src/resident-registry.js src/resident-activity-runtime.js src/resident-social-runtime.js src/resident-hud.js site/src
-          cp src/appearance-recipe.mjs src/a5-admission.mjs src/cas-runtime-catalog.mjs src/cas-release.mjs src/a5-care-presentation.mjs src/a5-physical-social.mjs src/a5-world-motion-policy.mjs src/a5-world-special-motion.mjs src/a5-bed-sleep.mjs src/a5-bed-transition-core.mjs src/a5-kitchen-motion.mjs src/wash-workspace.mjs src/cook-workspace-profile.mjs src/prep-worktop-profile.mjs src/prep-board-visual.mjs src/prep-bowl-visual.mjs src/prep-ingredients-visual.mjs src/a5-g2-phase.mjs src/a5-g2-marker.mjs src/a5-mixamo-policy.mjs src/a5-mixamo-standing.mjs src/a5-mixamo-walk.mjs src/a5-mixamo-seat.mjs src/a5-mixamo-dance.mjs src/a5-mixamo-transitions.mjs src/a5-locomotion-transitions.mjs site/src/
+          cp src/cas-studio-lifecycle.mjs src/cas-studio-session.mjs src/cas-studio-native-scope.mjs src/cas-studio-room.mjs src/cas-studio-preview.mjs src/cas-studio-host.mjs src/cas-studio-creator-model.mjs src/cas-studio-creator-ui.mjs src/cas-studio-reactions.mjs src/cas-studio-reaction-bank.mjs site/src/
+          cp src/appearance-recipe.mjs src/a5-admission.mjs src/cas-runtime-catalog.mjs src/cas-wardrobe-catalog.mjs src/cas-release.mjs src/a5-care-presentation.mjs src/a5-physical-social.mjs src/a5-world-motion-policy.mjs src/a5-world-special-motion.mjs src/a5-bed-sleep.mjs src/a5-bed-transition-core.mjs src/a5-kitchen-motion.mjs src/wash-workspace.mjs src/cook-workspace-profile.mjs src/prep-worktop-profile.mjs src/prep-board-visual.mjs src/prep-bowl-visual.mjs src/prep-ingredients-visual.mjs src/a5-g2-phase.mjs src/a5-g2-marker.mjs src/a5-mixamo-policy.mjs src/a5-mixamo-standing.mjs src/a5-mixamo-walk.mjs src/a5-mixamo-seat.mjs src/a5-mixamo-dance.mjs src/a5-mixamo-transitions.mjs src/a5-locomotion-transitions.mjs site/src/
           cp licenses/cas-a5/PlayCanvas-v2.24.1-MIT.txt site/vendor/PlayCanvas-LICENSE.txt
           python3 -m pip install --target "$RUNNER_TEMP/cas-pillow" Pillow==11.3.0
           PYTHONPATH="$RUNNER_TEMP/cas-pillow" python3 scripts/stage-cas-runtime.py site/a5-preview/
@@ -378,6 +530,7 @@ jobs:
           cp src/camera-gestures.js site/src/
           cp src/mobile-gesture-policy.js site/src/
           cp src/viewport-health.js site/src/
+          cp src/graphics-runtime.mjs src/graphics-settings.mjs src/graphics-settings.css site/src/
           cp src/construction.js site/src/
           cp src/build-tool-palette.js site/src/
           cp src/parcel-editor-ui.js site/src/
@@ -422,6 +575,8 @@ jobs:
           cp src/activity-registry.js site/src/
           mkdir -p site/assets/paintings
           cp assets/paintings/*.webp site/assets/paintings/
+          mkdir -p site/assets/cas-studio-v1
+          cp assets/cas-studio-v1/*.webp assets/cas-studio-v1/manifest.json site/assets/cas-studio-v1/
           cp src/painted-canvas.js site/src/
           cp src/painting.js site/src/
           cp src/painting-gallery.js site/src/
@@ -445,7 +600,7 @@ jobs:
           cp src/career-rank-schedules.js site/src/
           cp src/career-catalog.js src/career-scheduler.js src/career-state.js src/career-job-board.js src/career-phone-ui.js src/career-shift-summary-ui.js site/src/
           cp src/career-discipline.js src/career-timeoff.js src/career-worklife.js src/career-worklife-conflict.js site/src/
-          cp src/career-work-needs.js src/career-work.js src/career-r1-scenes.js src/career-r2-scenes.js src/career-pf09b-scenes.js src/career-incidents.js src/career-progression.js src/career-recruitment.js src/career-interview-content.js src/finance-ledger.js src/finance-presentation.js src/finance-phone-ui.js src/household-bills.js site/src/
+          cp src/career-work-needs.js src/career-work.js src/career-r1-scenes.js src/career-r2-scenes.js src/career-pf09b-scenes.js src/career-incidents.js src/career-progression.js src/career-recruitment.js src/career-application-command.js src/career-interview-content.js src/finance-ledger.js src/finance-presentation.js src/finance-phone-ui.js src/household-bills.js site/src/
           cp src/career-goals.js src/career-specializations.js src/career-seniority.js src/career-map.js src/career-map-ui.js site/src/
           cp src/ux06-phone-state.js site/src/
           cp src/ux07-finance-summary.js site/src/
@@ -453,6 +608,9 @@ jobs:
           cp src/calendar-core.js src/calendar-events.js src/calendar-holidays.js src/calendar-reminders.js src/calendar-ui.js site/src/
           cp src/calendar-projection.js site/src/
           cp src/day-night-cycle.js src/day-night-render.js site/src/
+          cp src/world-material-render.js site/src/
+          cp src/world-contact-render.js site/src/
+          cp src/world-color-render.js site/src/
           cp src/game.js src/simulation.js src/navigation.js src/psychology.js src/trait-catalog.js src/sim-events.js src/emotion-engine.js src/mood-presentation.js src/social-perspective.js src/social-graph.js src/action-queue.js src/conversation-engine.js src/dialogue-decision.js src/world-interactions.js src/gifts-leisure.js src/household.js src/relationships.js src/social-reactions.js src/social-feedback.js src/social-episodes.js src/social-compatibility.js src/social-boundaries.js src/social-dynamics.js src/romance.js src/reaction-badges.js src/characters.js src/animations.js src/pose-config.js src/sofa-transition.js src/camera-controls.js src/locomotion.js src/bed-layout.js src/bed-transition.js src/fridge-interaction.js src/shower-interaction.js src/privacy-mosaic.js src/character-lab.js src/character-lab-config.js src/cas-cc0-shoe-fit-lab.js src/cas-cc0-shoe-rig-lab.js src/cas-cc0-shoe-fit-policy.js src/meshy-visual.js src/meshy-visual-policy.js src/meshy-sofa-pose.js src/interaction-anchors.js src/meshy-seat-runtime.js src/meshy-fridge-runtime.js src/meshy-bed-runtime.js src/meshy-shower-runtime.js src/loading-progress.js src/model-cache.js src/meshy-mira-visual.js src/meshy-mira-sofa.js src/meshy-mira-bed.js src/meshy-mira-policy.js site/src/
           cp src/dialogue-catalog.js src/dialogue-context.js src/relationship-context.js src/reputation.js site/src/
           cp src/qsk-11-task-labels.js site/src/
@@ -539,6 +697,18 @@ jobs:
           name: qsk-04-pinned-asset-passport-pages
           path: artifacts/qsk-04/asset-passport.json
           if-no-files-found: warn
+      - name: Archive qualified C publication evidence
+        if: ${{ always() && steps.c_corpus.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-02-c-pages-${{ github.run_attempt }}
+          path: artifacts/world-02-c/
+          retention-days: 90
+          if-no-files-found: warn
+      - name: Stage verified Hunter artwork
+        run: |
+          python3 scripts/stage-hunter-art.py site/assets/hunter-art-v1
+          python3 scripts/gfx-09-publish.py site
       - name: Verify actual published CAS module closure
         run: python3 scripts/cas-pages-layout.py --verify site
       - name: Record exact site file SHA-256 passport
@@ -583,4 +753,3 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
-

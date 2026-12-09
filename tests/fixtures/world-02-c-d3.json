@@ -1,0 +1,212 @@
+{
+  "catalog": {
+    "schema": 1,
+    "cityId": "town-q7",
+    "revision": 19,
+    "districts": [
+      {
+        "id": "precinct-m4",
+        "nameKey": "district.r4q9",
+        "transform": {
+          "x": -217.375,
+          "z": 109.625,
+          "yaw": -2.435
+        },
+        "available": true
+      },
+      {
+        "id": "precinct-v2",
+        "nameKey": "district.x1b6",
+        "transform": {
+          "x": 48.875,
+          "z": -193.25,
+          "yaw": 0.785
+        },
+        "available": true
+      },
+      {
+        "id": "precinct-c9",
+        "nameKey": "district.n7s3",
+        "transform": {
+          "x": 311.125,
+          "z": 67.375,
+          "yaw": 1.975
+        },
+        "available": true
+      }
+    ],
+    "lots": [
+      {
+        "id": "plot-v9",
+        "districtId": "precinct-c9",
+        "addressKey": "address.6",
+        "kind": "residential",
+        "transform": {
+          "x": -19.375,
+          "z": 22.125,
+          "yaw": -1.415
+        },
+        "bounds": {
+          "minX": -9,
+          "maxX": 23,
+          "minZ": -12,
+          "maxZ": 12
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "native-home"
+      },
+      {
+        "id": "plot-k2",
+        "districtId": "precinct-v2",
+        "addressKey": "address.6",
+        "kind": "residential",
+        "transform": {
+          "x": 12.625,
+          "z": -15.375,
+          "yaw": 2.665
+        },
+        "bounds": {
+          "minX": -9,
+          "maxX": 23,
+          "minZ": -12,
+          "maxZ": 12
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "native-home"
+      },
+      {
+        "id": "plot-t6",
+        "districtId": "precinct-m4",
+        "addressKey": "address.6",
+        "kind": "residential",
+        "transform": {
+          "x": 7.875,
+          "z": 31.625,
+          "yaw": -0.335
+        },
+        "bounds": {
+          "minX": -9,
+          "maxX": 23,
+          "minZ": -12,
+          "maxZ": 12
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "native-home"
+      },
+      {
+        "id": "plot-a4",
+        "districtId": "precinct-v2",
+        "addressKey": "address.41",
+        "kind": "residential",
+        "transform": {
+          "x": -43.125,
+          "z": 8.875,
+          "yaw": 0.175
+        },
+        "bounds": {
+          "minX": -9,
+          "maxX": 23,
+          "minZ": -12,
+          "maxZ": 12
+        },
+        "step": 0.5,
+        "available": true,
+        "manifestId": "native-home"
+      }
+    ],
+    "portals": [
+      {
+        "id": "gate-t6",
+        "lotId": "plot-t6",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      },
+      {
+        "id": "gate-a4",
+        "lotId": "plot-a4",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      },
+      {
+        "id": "gate-v9",
+        "lotId": "plot-v9",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      },
+      {
+        "id": "gate-k2",
+        "lotId": "plot-k2",
+        "point": {
+          "x": 0,
+          "z": 0
+        }
+      },
+      {
+        "id": "gate-public-c9",
+        "districtId": "precinct-c9",
+        "point": {
+          "x": 28.375,
+          "z": -7.625
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "link-kv",
+        "from": "gate-k2",
+        "to": "gate-v9",
+        "cost": 4,
+        "enabled": true
+      },
+      {
+        "id": "link-vp",
+        "from": "gate-v9",
+        "to": "gate-public-c9",
+        "cost": 3,
+        "enabled": false
+      },
+      {
+        "id": "link-ak",
+        "from": "gate-a4",
+        "to": "gate-k2",
+        "cost": 1,
+        "enabled": true
+      },
+      {
+        "id": "link-tk",
+        "from": "gate-t6",
+        "to": "gate-k2",
+        "cost": 13,
+        "enabled": true
+      },
+      {
+        "id": "link-ta",
+        "from": "gate-t6",
+        "to": "gate-a4",
+        "cost": 5,
+        "enabled": true
+      }
+    ],
+    "legacyMappings": [
+      {
+        "sourceSchema": 1,
+        "lotId": "plot-k2"
+      }
+    ]
+  },
+  "mapping": {
+    "sourceSchema": 1,
+    "dwellingId": "dwelling_1",
+    "householdId": "household-h72",
+    "lotId": "plot-k2"
+  }
+}

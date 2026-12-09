@@ -29,8 +29,11 @@ export function createFurnitureEditor(initial,initialShop=null,validateCandidate
   const results=()=>({world:copy(current),shop:shop?restoreFurnitureShop(shop):null,
     canUndo:index>0,canRedo:index<timeline.length-1});
   const persisted=(options,world,shop)=>{
-    if(!options?.beforeCommit)return true;
-    try{return options.beforeCommit(world,shop)===true;}catch{return false;}
+    try{
+      if(typeof options==='function')return options({world,shop})===true;
+      if(!options?.beforeCommit)return true;
+      return options.beforeCommit(world,shop)===true;
+    }catch{return false;}
   };
   const remember=(nextWorld,nextShop=shop,options={})=>{
     const candidate=copy({...nextWorld,revision:revision+1}),candidateShop=nextShop?restoreFurnitureShop(nextShop):null;
@@ -56,6 +59,10 @@ export function createFurnitureEditor(initial,initialShop=null,validateCandidate
     if(!remember(changed.world,shop,options))return {ok:false,reason:'save-failed',...results()};
     return {ok:true,...results()};
   }
+  function matches(world,wallet){
+    return world?.revision===current.revision&&wallet?.schema===shop?.schema&&
+      wallet?.credits===shop?.credits&&wallet?.nextId===shop?.nextId;
+  }
   function previewHistory(direction){
     const target=index+direction;
     if(target<0||target>=timeline.length)return {ok:false,reason:'empty-history',...results()};
@@ -75,10 +82,10 @@ export function createFurnitureEditor(initial,initialShop=null,validateCandidate
       return {ok:false,reason:'invalid-transaction',...results()};
     const safe=validator?.(transaction.world);
     if(safe&&!safe.ok)return {...safe,...results()};
-    if(!remember(transaction.world,transaction.shop,options))return {ok:false,reason:'save-failed',...results()};
+    if(!remember(transaction.world,transaction.shop,typeof options==='function'?candidate=>options({...candidate,instanceId:transaction.instanceId,amount:transaction.amount}):options))return {ok:false,reason:'save-failed',...results()};
     return {ok:true,instanceId:transaction.instanceId,amount:transaction.amount,...results()};
   }
-  return {state:results,commit,transactMarket,previewHistory,
+  return {state:results,commit,transactMarket,previewHistory,matches,
     setValidator(fn){validator=typeof fn==='function'?fn:null;},
     undo:options=>traverse(-1,options),redo:options=>traverse(1,options)};
 }

@@ -1,3 +1,5 @@
+import {residentAtHome} from '../src/city/spatial-context.js';
+import {residentRenderPoint} from '../src/resident-hud.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -25,7 +27,7 @@ test('READY02 existing easel is the exact original single mesh, with actor-side 
 test('READY02 real legacy bootstrap restores using painter facing without changing a paused save',()=>{
  const game=newHousehold();game.paused=true;const item={instanceId:'shop-easel-1',itemDefinitionId:'easel.starter',prefabId:'easel',location:'home',x:8,z:0,yaw:90};game.world.furniture.instances.push(item);
  const source=readFileSync(new URL('../src/game.js',import.meta.url),'utf8'),body=source.match(/const legacyRigPose=id=>\{([\s\S]*?)\n  \};\n  const display=/)?.[1];assert.ok(body);
- const context={game,getActor,easelPaintingPose,restoredTvSeat:()=>null,restoredSharedTvSeat:()=>null,sharedTvStandingPose:()=>null,sceneActor:id=>getActor(game,id),poolSwimVisualFrame:()=>null,kitchenMotionFrame:()=>null,nativeStandingKitchenPrefab:()=>null,lotActorHeight:()=>0};
+ const context={game,getActor,residentAtHome,residentRenderPoint,easelPaintingPose,restoredTvSeat:()=>null,restoredSharedTvSeat:()=>null,sharedTvStandingPose:()=>null,sceneActor:id=>getActor(game,id),poolSwimVisualFrame:()=>null,kitchenMotionFrame:()=>null,nativeStandingKitchenPrefab:()=>null,lotActorHeight:()=>0};
  const project=vm.runInNewContext('(id=>{'+body+'})',context);
  for(const id of ['alex','mira']){
   const a=getActor(game,id);a.position={x:9,z:0};a.action={id:'paint',phase:'using',elapsed:9,targetInstanceId:item.instanceId};const before=JSON.stringify(game),p=project(id);
