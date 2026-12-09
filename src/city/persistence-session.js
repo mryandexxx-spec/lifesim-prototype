@@ -9,7 +9,7 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CareerDayRollover,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
+import {prepareCity3CompactDraftJoinEnvelope,prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep,prepareCity3CareerStep,prepareCity3CareerDayRollover,prepareCity3CompactCareDayRolloverStep,prepareCity3CompactCareBatch,CITY3_CARE_BATCH_STEPS} from './city3-envelope.js';
 import {projectCityOwnerLayouts,deriveCity3ControlledAccess} from './city3-owner-state.js';
 import {previewNativeDestination} from './spatial-runtime.js';
 import {catalogSnapshot} from './catalog.js';
@@ -616,6 +616,27 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
      return {ok:true,preview,summary};
     }catch{return fail('city3-residence-unqualified');}
     finally{slot.busy=false;}
+   },
+   cancelJoinResidence(preview){return previews.get(preview)?.kind==='join-residence'&&previews.delete(preview);},
+   prepareJoinResidence(expectedState,command){
+    if(slot.busy)return fail('city3-session-busy',{writeState:'not-attempted'});
+    slot.busy=true;
+    try{
+     const fresh=checkPair();if(!fresh.ok)return fresh;
+     if(expectedState!==current.envelope.state)return fail('stale-city3-state');
+     const made=prepareCity3CompactDraftJoinEnvelope(outer,command,topology,topology.currentCatalog);
+     if(!made.ok)return made;
+     if(!made.changed||made.parsed.source!==source)return fail('city3-join-inverse');
+     const still=checkPair();if(!still.ok)return still;
+     const preview=token(),summary=made.summary;
+     previews.set(preview,{kind:'join-residence',previous:outer,state:expectedState,bytes:made.bytes,layouts:made.parsed.layouts,summary});
+     return {ok:true,preview,summary};
+    }catch{return fail('city3-join-unqualified');}
+    finally{slot.busy=false;}
+   },
+   commitJoinResidence(preview,{confirmed=false}={}){
+    if(confirmed!==true)return fail('confirmation-required',{writeState:'not-attempted'});
+    return commitPreview(preview,'join-residence');
    },
    commitResidence(preview,{confirmed=false}={}){
     if(confirmed!==true)return fail('confirmation-required',{writeState:'not-attempted'});

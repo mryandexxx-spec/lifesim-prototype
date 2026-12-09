@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CareerStep,projectCity3CareerDayRollover,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
+import {projectCity3CompactDraftJoin,prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CareerStep,projectCity3CareerDayRollover,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -219,6 +219,18 @@ export function prepareCity3DraftResidenceEnvelope(previousBytes,command,topolog
  return guarded(()=>{
   const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
   const built=checked(projectCity3DraftResidence(old.recovery.bytes,JSON.stringify(old.state),topology,command,catalog));
+  return encodeCity3ResidenceTransition(previous,built,topology,catalog);
+ });
+}
+export function prepareCity3CompactDraftJoinEnvelope(previousBytes,command,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
+  const built=checked(projectCity3CompactDraftJoin(old.recovery.bytes,JSON.stringify(old.state),topology,command,catalog));
+  return encodeCity3ResidenceTransition(previous,built,topology,catalog);
+ });
+}
+function encodeCity3ResidenceTransition(previous,built,topology,catalog){
+ const old=previous.envelope;
   globalFloors(old.state,built.state);
   for(const hid of Object.keys(old.state.households))localFloors(old.state.households[hid],built.state.households[hid]);
   continuedEffects(old.state,built.state);
@@ -230,8 +242,7 @@ export function prepareCity3DraftResidenceEnvelope(previousBytes,command,topolog
   same(parsed.layouts,built.layouts,'city3-residence-native-inverse');
   need(parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
   return Object.freeze({ok:true,changed:true,bytes,parsed,summary:built.summary});
- });
-}
+ }
 
 /** B2c.9 qualification-only all-owner continuation. The predecessor is the
  * sole input to execution. No arbitrary candidate layout or elapsed-time

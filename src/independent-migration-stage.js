@@ -9,7 +9,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {residentIdsForSimulation,enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareerDayRolloverAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -72,6 +72,7 @@ import {restoreLifeChains} from './life-chains.js';
 import {restoreLifeOpportunities} from './life-opportunities.js';
 import {restoreRecurringTasks} from './recurring-tasks.js';
 import {restoreFamilyPlans} from './family-plans.js';
+import {isWalkable} from './navigation.js';
 import {findResidentAdmissionPoint,restoreResidentAppearance} from './a5-admission.mjs';
 import {qualifiedRuntimeAppearance} from './cas-runtime-catalog.mjs';
 import {cancelIndependentResidenceIntents} from './resident-eviction.mjs';
@@ -1067,14 +1068,18 @@ function initializeNewOwner(layout,id,profile,point,familyId){
  * The economic seed is a deliberately bounded qualification policy, not the
  * production neighbor provisioning decision.
  */
-export function prepareCompactDraftResidenceLayout({topology,address,profile,clock,nextResidentSerial,globals,allocators}={}){
- try{
+function requireCompactFirstDraft(profile,nextResidentSerial){
   assert(exact(profile,['id','identity','personality','aspirationId','appearance'])&&
    typeof profile.id==='string'&&/^resident_(?:[3-9]|[1-9][0-9]{1,7})$/.test(profile.id),'checkpoint-compact-draft-required');
-  const id=profile.id,at=clock?.minutes;
+  const id=profile.id;
   const library=normalizeLibrarySchema({schema:1,nextResidentSerial,profilesById:{[id]:copy(profile)}});
   nativeEqual(library,restoreCharacterLibrary(library,{nextResidentSerial,residentsById:{}}),'compact-draft');
   assert(qualifiedRuntimeAppearance(profile.appearance),'checkpoint-compact-appearance');
+  return id;
+}
+export function prepareCompactDraftResidenceLayout({topology,address,profile,clock,nextResidentSerial,globals,allocators}={}){
+ try{
+  const id=requireCompactFirstDraft(profile,nextResidentSerial),at=clock?.minutes;
   assert(exact(address,['householdId','dwellingId','lotId'])&&Number.isFinite(at)&&
    exact(globals,Object.hasOwn(globals??{},'artMarket')?['calendar','sportsWorld','artMarket']:['calendar','sportsWorld']),
    'checkpoint-compact-provision');
@@ -1122,6 +1127,65 @@ export function prepareCompactDraftResidenceLayout({topology,address,profile,clo
    'checkpoint-compact-admission-result');
   return Object.freeze({ok:true,bytes,layout:verified.layout,identities:verified.identities});
  }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-admission-unqualified');}
+}
+/** Explicit first admission into an existing compact home. This computes
+ * detached native data only; the City3 caller owns source/target authority.
+ * Existing lives/world/economy are copied, never provisioned a second time.
+ */
+export function prepareCompactDraftJoinLayout(raw,{topology,address,profile,nextResidentSerial}={}){
+ try{
+  const read=readCompactOwnerCheckpoint(raw,{topology,address});
+  if(!read.ok)return read;
+  const before=read.proof.layout,id=requireCompactFirstDraft(profile,nextResidentSerial),root=read.root;
+  const ids=residentIdsForSimulation(root),s=before.shared;
+  assert(ids.length>=1&&ids.length<4&&!before.autonomyEnabled&&
+   Object.values(before.people).every(p=>p.actor.action===null&&!p.actor.activitySession)&&
+   Object.values(s.careerSystem.byResident).every(c=>!c?.currentShift)&&
+   !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active,
+   'checkpoint-compact-join-scope');
+  assert(!own(before.people,id)&&!own(s.characterLibrary?.profilesById,id)&&
+   !own(s.deletedCharacters?.byId,id)&&!s.socialGraph.persons.includes(id)&&
+   s.socialGraph.persons.length<MAX_PEOPLE&&Object.keys(s.socialGraph.pairs).length<MAX_PAIRS&&
+   Number.isSafeInteger(nextResidentSerial)&&nextResidentSerial>=before.nextResidentSerial,
+   'checkpoint-compact-join-identity');
+  const point=findResidentAdmissionPoint(root,id);
+  assert(point,'checkpoint-compact-join-no-safe-start');
+  const view=compactNativeLotView(read.geometry,root.world);
+  assert(view&&isWalkable(point.x,point.z,root.world),'checkpoint-compact-join-position');
+  const candidate=copy(before),familyId=before.linksByResident[before.selectedId]?.familyId;
+  assert(typeof familyId==='string','checkpoint-compact-join-family');
+  candidate.nextResidentSerial=nextResidentSerial;
+  initializeNewOwner(candidate,id,profile,point,familyId);
+  const next=restoreNativeCheckpoint(candidate,id,profile.aspirationId,null,root.world),saved=snapshotIndependentHousehold(next);
+  for(const who of Object.keys(before.people)){
+   nativeEqual(before.people[who],saved.people[who],'compact-join-existing-person');
+   nativeEqual(before.linksByResident[who],saved.linksByResident[who],'compact-join-existing-link');
+   nativeEqual(before.runtimeClockByResident[who],saved.runtimeClockByResident[who],'compact-join-existing-clock');
+  }
+  for(const key of ['clock','selectedId','activeDwellingId','autonomyEnabled','kinship'])
+   nativeEqual(before[key],saved[key],'compact-join-existing-'+key);
+  // Only native new-person keyed rows can extend these owner tables. All
+  // old entries and every other shared domain must remain exact.
+  const extended=new Set(['careerSystem','recruitmentSystem','actionQueues','gardenRoutine',
+   'poolAutoRoutine','artMarket','lifeAspirations','recurringTasks']);
+  function withoutNewRow(value){
+   const v=copy(value);
+   function walk(x){if(record(x)){delete x[id];for(const child of Object.values(x))walk(child);}}
+   walk(v);return v;
+  }
+  const expectedGraph=copy(s.socialGraph);
+  assert(registerPerson(expectedGraph,id)&&setLifeStage(expectedGraph,id,'adult'),'checkpoint-compact-join-graph');
+  nativeEqual(expectedGraph,saved.shared.socialGraph,'compact-join-graph');
+  for(const [key,value] of Object.entries(s))if(key!=='socialGraph')
+   nativeEqual(value,extended.has(key)?withoutNewRow(saved.shared[key]):saved.shared[key],'compact-join-'+key);
+  assert(Object.keys(saved.shared).every(k=>own(s,k)),'checkpoint-compact-join-new-domain');
+  const bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout:saved});
+  const verified=validateCompactOwnerCheckpointBytes(bytes,{topology,address});
+  if(!verified.ok)return verified;
+  nativeEqual(saved,verified.layout,'compact-join-inverse');
+  assert(verified.identities.some(row=>row.id===id&&row.status==='resident'),'checkpoint-compact-join-result');
+  return Object.freeze({ok:true,bytes,layout:verified.layout,identities:verified.identities});
+ }catch(e){return fail(typeof e?.message==='string'&&e.message.startsWith('checkpoint-')?e.message:'checkpoint-compact-join-unqualified');}
 }
 /** Readmit a genuine v2/v3 dormant transport without re-creating its life.
  * Transfer the canonical archive owner map and repartition existing kinship;
