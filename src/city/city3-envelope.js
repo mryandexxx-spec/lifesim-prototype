@@ -5,7 +5,7 @@
  * Only the separate guarded migration factory may authorize storage writes.
  */
 import {parseCityEnvelope,readCitySourceFence} from './persisted-state.js';
-import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
+import {prepareCityOwnerMigration,verifyCityOwnerMigration,restoreCityOwnerState,projectCity3DraftResidence,projectCity3CompactCareStep,projectCity3CareerStep,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence,CITY3_CARE_BATCH_STEPS} from './city3-owner-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {ownedEffectKey} from './effect-address.js';
 
@@ -300,5 +300,17 @@ export function prepareCity3CompactCareBatch(previousBytes,topology,catalog=topo
   need(next.parsed.envelope.recovery.bytes===old.recovery.bytes,'city3-recovery-bytes');
   return Object.freeze({...next,summary:freeze({qualificationOnly:true,steps:CITY3_CARE_BATCH_STEPS,
    owners:Object.keys(state.households).length,minutes:state.clock.minutes-old.state.clock.minutes,eventCounts:counts})});
+ });
+}
+
+
+export function prepareCity3CareerStep(previousBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const previous=readAny(previousBytes,topology,catalog),old=previous.envelope;
+  const built=checked(projectCity3CareerStep(old.recovery.bytes,JSON.stringify(old.state),topology,catalog));
+  const next=encodeCheckedCurrentContinuation(previousBytes,previous,built,topology,catalog);
+  need(next.changed,'city3-career-step-unchanged');
+  same(next.parsed.layouts,built.layouts,'city3-career-step-native-inverse');
+  return Object.freeze({...next,summary:built.summary});
  });
 }

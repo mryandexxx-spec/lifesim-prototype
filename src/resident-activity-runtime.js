@@ -11,7 +11,7 @@ import {bindIndependentCareerScope,independentCareerScopeMatches} from './career
 import {restoreRecruitmentSystem} from './career-recruitment.js';
 import {residentUnavailableForHome} from './career-work.js';
 import {applyWorkMoodContext} from './career-worklife.js';
-import {beginHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
+import {beginHouseholdCareerTime,beginProtectedHouseholdCareerTime,beginHouseholdStockTime,settleHouseholdStockTime,settleHouseholdGardenTime,settleHouseholdSportsTime,settleHouseholdBillTime} from './household-clock.js';
 import {savedResidentActor,activeResidenceIds,activeAdditionalIds,isIndependentSoloHousehold,isIndependentIntegratedHousehold,markIndependentIntegratedHousehold} from './resident-registry.js';
 import {captureFamilyMeal,collectFamilyMeal,settleFamilyMeals,reconcileFamilySocial} from './family-plans.js';
 import {recordStoryDrawing} from './life-stories.js';
@@ -1664,7 +1664,7 @@ export function setIndependentHouseholdControls(root,controls){
  if(controls.autonomy===false&&root.additionalSocial?.automatic)cancelAddressedSocial(root);
  return true;
 }
-function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=undefined){
+function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=undefined,protectCareer=false){
  prepareHouseholdEffectStep(root,ownerToken);
  if(!isIndependentSoloHousehold(root))throw new TypeError('Expected independent solo qualification');
  if(eventSink!==null&&!Array.isArray(eventSink))throw new TypeError('Invalid independent event sink');
@@ -1698,7 +1698,7 @@ function* independentHouseholdPhases(root,minutes,eventSink=null,ownerToken=unde
  })):null;
  const events=[];
  if(career){
-  events.push(...beginHouseholdCareerTime(root,before,before+minutes));
+  events.push(...(protectCareer?beginProtectedHouseholdCareerTime:beginHouseholdCareerTime)(root,before,before+minutes));
  }
  beginHouseholdStockTime(root);
  yield {phase:'clock',before,after:before+minutes};
@@ -1771,7 +1771,24 @@ function tickDetachedCompactCareAtClockImpl(root,geometry,after,sportsWorld,even
     !Array.isArray(root.kitchen?.deliveries)||root.kitchen.deliveries.length||
     !Array.isArray(root.kitchen?.pantryDeliveries)||root.kitchen.pantryDeliveries.length||
     !sportsWorld||!Array.isArray(eventSink))throw Error('city3-compact-step-scope');
- const phases=independentHouseholdPhases(root,.3,eventSink);
+ return runDetachedCompactPhases(root,after,sportsWorld,eventSink,false);
+}
+/** Closed career-only phase. The City3 caller binds its actual owner;
+ * this function grants no city/session/write authority. */
+export function tickDetachedCompactCareerAtClock(root,geometry,after,sportsWorld,eventSink){
+ const ids=nativeSoloIds(root),id=ids[0],actor=savedAdditionalActor(root,id),q=root.actionQueues;
+ if(!isIndependentIntegratedHousehold(root)||spatialContext(root)||!compactNativeLotView(geometry,root.world)||
+  ids.length!==1||!actor||actor.action||actor.activitySession||root.paused||root.autonomy.enabled||
+  after!==root.minutes+.3||gameDayIndex(root.minutes)!==gameDayIndex(after)||
+  !root.careerSystem?.byResident?.[id]||root.recruitmentSystem?.byResident?.[id]||
+  root.socialAction||root.additionalSocial||root.phoneCalls?.active||root.sportsSharedWatch?.active||
+  root.familyPlans?.mealTracks?.length||q?.byResident?.[id]?.length||q?.blockedByResident?.[id]?.length||
+  root.homeMarket?.orders?.length!==0||root.kitchen?.deliveries?.length!==0||root.kitchen?.pantryDeliveries?.length!==0||
+  !sportsWorld||!Array.isArray(eventSink))throw Error('city3-compact-career-scope');
+ return runDetachedCompactPhases(root,after,sportsWorld,eventSink,true);
+}
+function runDetachedCompactPhases(root,after,sportsWorld,eventSink,protectCareer){
+ const phases=independentHouseholdPhases(root,.3,eventSink,undefined,protectCareer);
  const clock=phases.next();
  if(clock.done||clock.value.phase!=='clock'||clock.value.after!==after)throw Error('city3-compact-step-clock');
  root.minutes=after;

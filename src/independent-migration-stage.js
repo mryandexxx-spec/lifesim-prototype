@@ -9,7 +9,7 @@ import {projectEconomyIntent,adoptEconomyIntent} from './city/economy-owner.js';
 import {inspectV1Save} from './qsk-09-save-safety.js';
 import {loadHousehold,newHousehold,setHouseholdAutonomy,advanceHouseholdRuntime} from './household.js';
 import {detachLoadedV1Household,reassembleLoadedV1Household,createIndependentSoloHousehold,createDetachedHouseholdIndex,savedResidentActor,snapshotIndependentHousehold,isIndependentIntegratedHousehold} from './resident-registry.js';
-import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
+import {enableIndependentIntegratedRuntime,validateIndependentLiveActions,validateIndependentCheckpointActions,ordinaryPersonalStopAllowed,ordinaryPersonalStopRelease,applyOrdinaryPersonalStop,playerPoolStopAllowed,applyPlayerPoolStop,dispatchAdditionalResidentQueues,tickAdditionalResidents,tickDetachedCompactCareAtClock,tickDetachedCompactCareerAtClock,tickDetachedCompactCareDayRolloverAtClock,tickIndependentSoloHousehold} from './resident-activity-runtime.js';
 import {newActionQueues,restoreActionQueues,prepareQueueEdit,blockedActions,upgradeActionQueuesForTravel,restoreTravelActionQueues,enqueueAction} from './action-queue.js';
 import {spatialContext,residentAtHome} from './city/spatial-context.js';
 import {enqueueNativeTravel,cancelNativeTravel,parkAwayHomeHead,applyNativeTravelHandoff} from './city/spatial-runtime.js';
@@ -558,8 +558,11 @@ function readCompactOwnerCheckpoint(raw,{topology,address}={}){
   }
   // Unsupported activity, queues, work, travel and cross-owner sessions
   // still fail closed; never normalize away an active intent.
+  const careerOnly=index.ids.length===1&&index.activeIds.length===1&&active.length===0&&
+   !layout.autonomyEnabled&&s.careerSystem?.byResident?.[index.activeIds[0]]&&
+   !s.recruitmentSystem?.byResident?.[index.activeIds[0]];
   assert(index.ids.every(id=>!layout.people[id].actor.activitySession&&
-   !s.careerSystem?.byResident?.[id]?.currentShift)&&
+   (!s.careerSystem?.byResident?.[id]?.currentShift||careerOnly))&&
    !s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&!s.sportsSharedWatch?.active&&
    !(s.familyPlans?.mealTracks?.length)&&
    Object.values(s.actionQueues?.byResident??{}).every(rows=>Array.isArray(rows)&&!rows.length)&&
@@ -1964,4 +1967,29 @@ export function openIndependentStorageSession(storage,sourceKey,key,{allowPortab
   };
   return Object.freeze(session);
  }catch{return {status:'locked',reason:'unreadable-bound-save'};}
+}
+
+
+/** Detached protected career computation; canonical city ownership and the
+ * selected transaction must be proven separately by its caller. */
+export function advanceCompactCareerOwnerAtCityClock(raw,{topology,address,after,sportsWorld}={}){
+ try{
+  const read=readCompactOwnerCheckpoint(raw,{topology,address});assert(read.ok,read.reason||'checkpoint-compact-career-input');
+  const {root,geometry}=read,before=read.proof.layout,id=before.selectedId;
+  assert(Object.keys(before.people).length===1&&before.linksByResident[id]?.dwellingId===address.dwellingId,
+   'checkpoint-compact-career-scope');
+  const cursor=captureNativeFinanceCursor(root),events=[];
+  tickDetachedCompactCareerAtClock(root,geometry,after,sportsWorld,events);
+  scopeNativeFinanceSince(root,cursor,{cityId:topology.catalog.cityId,...address});
+  const layout=snapshotIndependentHousehold(root),bytes=JSON.stringify({kind:CHECKPOINT_KIND,schema:1,layout});
+  const checked=validateCompactOwnerCheckpointBytes(bytes,{topology,address});assert(checked.ok,checked.reason||'checkpoint-compact-career-output');
+  nativeEqual({...before.clock,minutes:after},layout.clock,'compact-career-clock');
+  for(const key of ['world','homeMarket','characterLibrary','deletedCharacters','dormantKinship','socialGraph','calendar','artMarket','actionQueues'])
+   nativeEqual(before.shared[key],layout.shared[key],'compact-career-'+key);
+  nativeEqual(sportsWorld,layout.shared.sportsWorld,'compact-career-sports');
+  nativeEqual(before.linksByResident,layout.linksByResident,'compact-career-links');
+  nativeEqual(before.people[id].identity,layout.people[id].identity,'compact-career-identity');
+  nativeEqual(before.people[id].visual,layout.people[id].visual,'compact-career-visual');
+  return freezeCheckpointLayout({ok:true,layout:checked.layout,eventCount:events.length});
+ }catch(e){return fail(/^(checkpoint-|city3-)/.test(e?.message??'')?e.message:'checkpoint-compact-career-unqualified');}
 }

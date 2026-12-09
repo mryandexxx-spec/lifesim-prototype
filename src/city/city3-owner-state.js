@@ -11,7 +11,7 @@ import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from
 import {createPopulationDirectory} from '../population-directory.js';
 import {indexPopulationIdentities} from '../population-directory.js';
 import {MAX_PEOPLE,MAX_PAIRS} from '../social-graph.js';
-import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
+import {prepareCompactDraftResidenceLayout,qualifyCompactLocalAction,restoreIndependentCheckpointBytes,advanceCompactCareOwnerAtCityClock,advanceCompactCareerOwnerAtCityClock,advanceCompactCareOwnerDayRolloverAtCityClock,beginDetachedCompactCareWorkset} from '../independent-migration-stage.js';
 import {advanceHouseholdRuntime} from '../household.js';
 import {snapshotIndependentHousehold} from '../resident-registry.js';
 import {captureNativeEffectOwner} from './native-effect-owner.js';
@@ -647,5 +647,74 @@ export function beginCity3CompactCareSequence(sourceBytes,previousStateBytes,top
     return result;
    }finally{busy=false;}
   },close(){if(busy)return false;release();return true;}});
+ });
+}
+
+
+// Snapshot policy provenance only; never city/session/write authority.
+const careerPolicies=new WeakMap();
+export function captureCity3CareerPolicy(verified,request){
+ return guarded(()=>{
+  const trusted=checkedOwnerStates.get(verified);
+  need(trusted&&exact(request,['householdId','dwellingId','lotId']),'city3-career-policy-context');
+  const {state,layouts}=verified,hid=request.householdId;
+  need(own(state.households,hid),'city3-career-policy-owner');
+  const address=addressOf(state,hid);same(request,{householdId:hid,...address},'city3-career-policy-address');
+  const layout=layouts[hid],ids=Object.keys(layout.people).filter(id=>layout.linksByResident[id]?.dwellingId===address.dwellingId);
+  need(ids.length>0&&ids.every(id=>state.registry.identityHistoryOwner[id]===hid&&state.people[id]?.clock.kind==='shared'),
+   'city3-career-policy-membership');
+  const summary=freeze({householdId:hid,...address,residentIds:ids,
+   disposition:hid===state.control.householdId?'ordinary':'protected',before:state.clock.minutes,after:state.clock.minutes+.3});
+  const policy=Object.freeze({});careerPolicies.set(policy,{verified,...trusted,summary});
+  return Object.freeze({ok:true,policy,summary});
+ });
+}
+export function readCity3CareerPolicy(verified,policy){
+ return guarded(()=>{
+  const trusted=checkedOwnerStates.get(verified),saved=careerPolicies.get(policy);
+  need(trusted&&saved?.verified===verified&&saved.topology===trusted.topology&&saved.catalog===trusted.catalog,
+   'city3-career-policy-stale');
+  return Object.freeze({ok:true,summary:saved.summary});
+ });
+}
+/** Closed exact all-owner career step. No caller-supplied time, root, owner
+ * subset, policy or replacement layout; every role comes from canonical state.
+ * No installed timer or enrollment. One native city clock/league invocation. */
+export function projectCity3CareerStep(sourceBytes,previousStateBytes,topology,catalog=topology?.catalog){
+ return guarded(()=>{
+  const parsed=selected(sourceBytes,topology),previous=checkState(decode(previousStateBytes),parsed,catalog,topology);
+  need(catalog===topology.catalog,'city3-career-catalog');
+  const old=previous.state,ids=sorted(Object.keys(old.households)),hid=old.control.householdId;
+  const before=old.clock.minutes,after=before+.3;
+  need(!old.clock.paused&&ids.length>=2&&ids.length<=4&&Math.floor(before/1440)===Math.floor(after/1440),
+   'city3-career-step-scope');
+  const policies=new Map(ids.map(id=>{
+   const request={householdId:id,...addressOf(old,id)},made=ok(captureCity3CareerPolicy(previous,request));
+   return [id,ok(readCity3CareerPolicy(previous,made.policy)).summary];
+  }));
+  const layout=previous.layouts[hid],s=layout.shared,active=policies.get(hid).residentIds;
+  need(layout.schema===2&&!layout.autonomyEnabled&&!s.socialAction&&!s.additionalSocial&&!s.phoneCalls?.active&&
+   !s.sportsSharedWatch?.active&&!s.familyPlans?.mealTracks?.length&&!Object.keys(s.travelGroups?.byId??{}).length&&
+   active.every(id=>!layout.people[id].actor.action&&!layout.people[id].actor.activitySession&&!s.recruitmentSystem?.byResident?.[id])&&
+   Object.values(s.actionQueues.byResident).every(rows=>!rows.length)&&Object.values(s.actionQueues.blockedByResident).every(rows=>!rows.length),
+   'city3-career-controlled-scope');
+  const access=ok(deriveCity3ControlledAccess(old,layout,topology));
+  const root=ok(restoreIndependentCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout}),{spatial:access.spatial})).root;
+  const events=advanceHouseholdRuntime(root,.3,null,captureNativeEffectOwner(root,topology));
+  const controlled=snapshotIndependentHousehold(root),layouts={[hid]:controlled},counts={[hid]:events.length};
+  same(controlled.clock,{...old.clock,minutes:after},'city3-career-clock');
+  for(const key of ['calendar','socialGraph','artMarket'])same(controlled.shared[key],s[key],'city3-career-global-domain');
+  for(const id of ids){
+   if(id===hid)continue;
+   need(policies.get(id).disposition==='protected','city3-career-policy-owner');
+   const local=previous.layouts[id],address=addressOf(old,id);
+   const stepped=ok(advanceCompactCareerOwnerAtCityClock(JSON.stringify({kind:'mob-independent-checkpoint',schema:local.schema,layout:local}),
+    {topology,address,after,sportsWorld:controlled.shared.sportsWorld}));
+   layouts[id]=stepped.layout;counts[id]=stepped.eventCount;
+  }
+  const made=projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog);
+  same(made.layouts,layouts,'city3-career-native-inverse');
+  return Object.freeze({ok:true,state:made.state,bytes:JSON.stringify(made.state),layouts:made.layouts,
+   summary:freeze({qualificationOnly:true,steps:1,owners:ids.length,minutes:.3,eventCounts:counts})});
  });
 }
