@@ -18,7 +18,7 @@ import {acceptCareerOffer} from '../src/career-job-board.js';
 import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
 import {snapshotIndependentHousehold,savedResidentActor} from '../src/resident-registry.js';
 import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,beginDetachedCompactCareWorkset} from '../src/independent-migration-stage.js';
-import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint} from '../src/city/persisted-state.js';
+import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint,sameDetachedOwnerSliceNativeInput,sameCityPartitionNativeInput} from '../src/city/persisted-state.js';
 import {previewNativeDestination,enqueueNativeTravel,dispatchNativeTravel} from '../src/city/spatial-runtime.js';
 import {spatialEdge,spatialPortal,canEnterSpatialLot} from '../src/city/spatial.js';
 import {createProspectiveResidentialGeometry,createCompactResidentialWorld,compactNativeLotView} from '../src/city/native-lot.js';
@@ -1455,5 +1455,43 @@ test('WORLD-04 B2c.13 transient native workset matches every cold step for three
  refused(direct.next(expected[1].state.clock.minutes,expected[1].state.systems.sportsWorld),'checkpoint-compact-workset-request');
  assert.equal(JSON.stringify(stepped.layout),saved);
  assert.equal(f.x.f.storage.getItem('bound'),selected);assert.equal(f.x.f.writes(),writes);
+ const verifiedSlicesReused=actual.reduce((n,x)=>n+x.diagnostics.verifiedSlicesReused,0);
+ const coldSlicesRestored=actual.reduce((n,x)=>n+x.diagnostics.coldSlicesRestored,0);
+ assert.equal(verifiedSlicesReused+coldSlicesRestored,9);
+ assert.ok(verifiedSlicesReused>0,'must demonstrate actual redundant inverse elimination');
+ for(let i=0;i<3;i++){
+  assert.equal(JSON.stringify(actual[i].layouts),JSON.stringify(expected[i].layouts));
+  assert.equal(Object.isFrozen(actual[i].diagnostics),true);
+ }
  console.log('WORLD_B2C13_WORKSET '+JSON.stringify({steps:3,owners:3,coldProjectionMs,worksetProjectionMs}));
+ console.log('WORLD_B2C14_REUSE '+JSON.stringify({steps:3,owners:3,verifiedSlicesReused,coldSlicesRestored,coldProjectionMs,worksetProjectionMs}));
+});
+
+test('WORLD-04 B2c.14 exact partition input comparator refuses value and native order changes without minting a root',async t=>{
+ const x=await careStepSessionFixture(t),{householdId,dwellingId,lotId,residentId}=x.req;
+ const address={householdId,dwellingId,lotId},layout=x.start.parsed.layouts[householdId];
+ const raw=JSON.stringify({kind:'mob-independent-checkpoint',schema:layout.schema,layout});
+ const slice=ok(partitionDetachedOwnerSlice(raw,top.catalog,address,top)),state=slice.state;
+ const compare=(a,b)=>sameDetachedOwnerSliceNativeInput(a,b,top.catalog,address,top);
+ const match=ok(compare(state,copy(state)));assert.equal(match.same,true);
+ assert.equal(match.root,undefined);assert.equal(match.layout,undefined);
+ const changed=copy(state);changed.clock.minutes+=.3;
+ assert.equal(ok(compare(state,changed)).same,false);
+ // Reordering the outer partition fields is harmless because the inverse
+ // has a defined top-level order. Reordering an actor record survives the
+ // inverse and must not silently borrow byte-order qualification.
+ const outer=Object.fromEntries(Object.entries(copy(state)).reverse());
+ assert.equal(ok(compare(state,outer)).same,true);
+ const reordered=copy(state),actor=reordered.people[residentId].actor;
+ assert.ok(Object.keys(actor.needs).length>1);
+ actor.needs=Object.fromEntries(Object.entries(actor.needs).reverse());
+ assert.deepEqual(reordered,state);
+ assert.equal(ok(compare(state,reordered)).same,false);
+ assert.equal(compare({},{}).ok,false);
+ const origin=ok(parseCityEnvelope(x.x.source,top.catalog,top.mapping,undefined,top.spatial));
+ const old=origin.envelope.state,origCompare=(a,b)=>sameCityPartitionNativeInput(a,b,origin.binding,origin.intake);
+ assert.equal(ok(origCompare(old,copy(old))).same,true);
+ assert.equal(origCompare({},{}).ok,false);
+ const changedOrigin=copy(old);changedOrigin.clock.minutes+=.3;
+ assert.equal(ok(origCompare(old,changedOrigin)).same,false);
 });

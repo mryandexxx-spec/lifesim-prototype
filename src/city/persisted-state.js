@@ -774,6 +774,25 @@ export function restoreDetachedOwnerSlice(state,catalog,address,topology=null){
     return ownerSliceResult(state,restorePartition(state,binding,intake));
   });
 }
+/** B2c.14: comparison only, NOT a native proof or permission to write.
+ * Both partition images must reconstruct the exact same serialized native
+ * input (including insertion order). The caller must separately possess
+ * a strictly restored slice in the same binding/intake. Unknown or invalid
+ * inputs never report equality; callers retain the full cold fallback. */
+export function sameCityPartitionNativeInput(a,b,binding,intake){
+  return guarded(()=>{
+    if(!equal(a,b))return success({same:false});
+    const left=stateLayout(a,binding,intake),right=stateLayout(b,binding,intake);
+    return success({same:JSON.stringify(left)===JSON.stringify(right)});
+  });
+}
+export function sameDetachedOwnerSliceNativeInput(a,b,catalog,address,topology=null){
+  return guarded(()=>{
+    const {binding,intake}=detachedOwnerSliceContext(catalog,address,topology);
+    return sameCityPartitionNativeInput(a,b,binding,intake);
+  });
+}
+
 function stateEffects(state,binding){
   const h=state.households[binding.mapping.householdId],groups=[],result=new Map();
   if(own(h,'financialHistory'))groups.push(['finance',h.financialHistory.entries]);

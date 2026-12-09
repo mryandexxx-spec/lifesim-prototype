@@ -5,7 +5,7 @@
  * native-sized geometry only. All native projection metadata is read-only
  * transport, never an allocator or an independent gameplay root.
  */
-import {parseCityEnvelope,restoreCityPartition,partitionNativeCheckpoint,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice} from './persisted-state.js';
+import {parseCityEnvelope,restoreCityPartition,partitionNativeCheckpoint,partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,sameCityPartitionNativeInput,sameDetachedOwnerSliceNativeInput} from './persisted-state.js';
 import {catalogSnapshot} from './catalog.js';
 import {createSpatialGeometry,spatialPortal,spatialEdge,canEnterSpatialLot} from './spatial.js';
 import {createPopulationDirectory} from '../population-directory.js';
@@ -284,13 +284,25 @@ export function deriveCity3ControlledAccess(state,layout,topology){
   return Object.freeze({ok:true,spatial,lots:freeze(lots)});
  });
 }
-function checkState(state,parsed,catalog,topology){
+function checkState(state,parsed,catalog,topology,reuse=null){
  jsonTree(state);
  need(state.schema===3&&state.control.householdId===parsed.binding.mapping.householdId,'city3-control-owner');
  same(state.catalog,commonCatalog(parsed,catalog),'city3-catalog-pin');
  const origin=state.control.householdId,slices=[];
  for(const hid of sorted(Object.keys(state.households))){
   const address=addressOf(state,hid),old=lower(state,hid);
+  // Only private callers pass freshly, strictly restored slices from this
+  // same projection. Prove exact lowered value AND native input byte order
+  // before skipping a duplicate restore. A mismatch takes the cold path.
+  const prior=reuse?.slices.get(hid);
+  if(prior&&equal(address,prior.address)&&equal(old,prior.state)){
+   const match=hid===origin?sameCityPartitionNativeInput(old,prior.state,parsed.binding,parsed.intake):
+    sameDetachedOwnerSliceNativeInput(old,prior.state,catalog,address,topology);
+   if(match.ok&&match.same===true){
+    slices.push(prior);reuse.reused++;continue;
+   }
+  }
+  if(reuse)reuse.cold++;
   if(hid===origin)slices.push(originSlice(parsed,old));
   else slices.push({address,...ok(restoreDetachedOwnerSlice(old,catalog,address,topology))});
  }
@@ -347,7 +359,7 @@ export function projectCityOwnerLayouts(sourceBytes,previousStateBytes,layouts,t
 /** Only called with the exact checked predecessor from this module's
  * current detached computation; caller-supplied layouts still get the
  * entire new-state partition/native inverse and bounds checks. */
-function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog){
+function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog,stats=null){
  const trusted=checkedOwnerStates.get(previous);
  need(trusted?.topology===topology&&trusted.catalog===catalog,'city3-checked-predecessor');
  const old=previous.state,ids=sorted(Object.keys(old.households));
@@ -367,8 +379,11 @@ function projectCheckedOwnerLayouts(parsed,previous,layouts,topology,catalog){
   same(slice.layout,layout,'city3-projected-native-inverse');
   slices.push(slice);
  }
- const state=assemble(slices,parsed,catalog),validated=checkState(state,parsed,catalog,topology);
+ const state=assemble(slices,parsed,catalog);
+ const reuse=stats?{slices:new Map(slices.map(s=>[s.address.householdId,s])),reused:0,cold:0}:null;
+ const validated=checkState(state,parsed,catalog,topology,reuse);
  for(const hid of ids)same(validated.layouts[hid],layouts[hid],'city3-projected-native-inverse');
+ if(reuse){stats.reused+=reuse.reused;stats.cold+=reuse.cold;}
  return validated;
 }
 
@@ -601,11 +616,13 @@ export function beginCity3CompactCareSequence(sourceBytes,previousStateBytes,top
    busy=true;
    try{
     const result=guarded(()=>{
+     const stats={reused:0,cold:0};
      const {made,summary}=advanceCheckedCareStep(previous,context,layouts=>
-      projectCheckedOwnerLayouts(parsed,previous,layouts,context,catalog),working);
+      projectCheckedOwnerLayouts(parsed,previous,layouts,context,catalog,stats),working);
      previous=made;remaining--;
      if(remaining===0)release();
-     return Object.freeze({ok:true,state:made.state,layouts:made.layouts,summary});
+     return Object.freeze({ok:true,state:made.state,layouts:made.layouts,summary,
+      diagnostics:Object.freeze({verifiedSlicesReused:stats.reused,coldSlicesRestored:stats.cold})});
     });
     if(!result.ok)release();
     return result;
