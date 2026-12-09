@@ -15,19 +15,23 @@ import {parseCityEnvelope,readCitySourceFence} from '../src/city/persisted-state
 import {prepareCityOwnerMigration,verifyCityOwnerMigration,assembleCityOwnerState,restoreCityOwnerState,projectCityOwnerLayouts,captureCity3CompactHome,qualifyCity3CompactHomeAction,projectCity3CompactCareStep,projectCity3CompactCareDayRolloverStep,beginCity3CompactCareSequence} from '../src/city/city3-owner-state.js';
 import {catalogSnapshot,createCityCatalog} from '../src/city/catalog.js';
 import {acceptCareerOffer} from '../src/career-job-board.js';
-import {residentIdsForSimulation,setIndependentHouseholdControls} from '../src/resident-activity-runtime.js';
-import {snapshotIndependentHousehold,savedResidentActor} from '../src/resident-registry.js';
+import {residentIdsForSimulation,setIndependentHouseholdControls,enableIndependentIntegratedRuntime,dispatchAdditionalResidentQueues} from '../src/resident-activity-runtime.js';
+import {snapshotIndependentHousehold,savedResidentActor,createIndependentSoloHousehold} from '../src/resident-registry.js';
 import {prepareIndependentCheckpointWrite,restoreIndependentCheckpointBytes,validateCompactOwnerCheckpointBytes,beginDetachedCompactCareWorkset,takeVerifiedCompactCareOutput} from '../src/independent-migration-stage.js';
 import {partitionDetachedOwnerSlice,restoreDetachedOwnerSlice,partitionNativeCheckpoint,sameDetachedOwnerSliceNativeInput,sameCityPartitionNativeInput,city3ProjectionPartitionInput,partitionDetachedOwnerSliceForCity3Projection} from '../src/city/persisted-state.js';
 import {previewNativeDestination,enqueueNativeTravel,dispatchNativeTravel} from '../src/city/spatial-runtime.js';
 import {spatialEdge,spatialPortal,canEnterSpatialLot} from '../src/city/spatial.js';
-import {createProspectiveResidentialGeometry,createCompactResidentialWorld,compactNativeLotView} from '../src/city/native-lot.js';
+import {createProspectiveResidentialGeometry,createCompactResidentialWorld,compactNativeLotView,restoreCompactResidentialWorld} from '../src/city/native-lot.js';
 import {ownedEffectKey} from '../src/city/effect-address.js';
 import {captureNativeEffectOwner} from '../src/city/native-effect-owner.js';
 import {captureEconomyIntent,projectEconomyIntent,adoptEconomyIntent} from '../src/city/economy-owner.js';
 import {homeMarketListing,proposeHomeDelivery} from '../src/marketplace-home.js';
 import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep} from '../src/city/city3-envelope.js';
 import {enqueueAction} from '../src/action-queue.js';
+import {calendarAt} from '../src/calendar-core.js';
+import {advanceSportsWorld} from '../src/sports-league.js';
+import {SPORTS_SEASON_DAYS} from '../src/sports-catalog.js';
+import {progressHouseholdBills,BILL_PERIOD_DAYS} from '../src/household-bills.js';
 
 const copy=x=>JSON.parse(JSON.stringify(x));
 const ok=x=>{assert.equal(x?.ok,true,x?.reason);return x;};
@@ -1660,4 +1664,101 @@ test('WORLD-04 B2c.17 detached native day rollover advances three owners once wh
  assert.equal(s.state,old);assert.equal(s.meta,meta);assert.equal(ok(s.exportBound()).text,bytes);
  assert.equal(x.f.storage.getItem('source'),source);assert.equal(x.f.storage.getItem('bound'),bytes);assert.equal(x.f.writes(),writes);
  console.log('WORLD_B2C17_ROLLOVER '+JSON.stringify({before:at,after:next.clock.minutes,owners:3,compactReferenceMatches:2,localDayIndex:1,physicalWrites:0,sessionStillRefuses:true}));
+});
+
+test('WORLD-04 B2c.18 native manual care survives weekly bill and league season boundary without retroactive neighbor bills',async t=>{
+ // Deliberately synthetic late native V1 ingress, not a claim that six
+ // weeks of complete gameplay were simulated. Only native bill/league
+ // functions materialize the predecessor receipts; no fabricated results.
+ const day=SPORTS_SEASON_DAYS,at=day*1440-.15;
+ assert.equal(day,42);assert.equal(day%BILL_PERIOD_DAYS,0);
+ const seed=copy(newHousehold('2026-04-20'));seed.minutes=at;
+ const root=loadHousehold(seed);setHouseholdAutonomy(root,false);
+ assert.equal(root.sportsWorld.seasonStartDay,0);
+ advanceSportsWorld(root);progressHouseholdBills(root,at-.3,at);
+ assert.equal(root.sportsWorld.seasonId,0);
+ assert.ok(root.sportsWorld.results.length>0);
+ assert.equal(root.householdBills.lastIssuedCycle,day/BILL_PERIOD_DAYS-1);
+ const x=await draftResidenceFixture(t,root),s=x.session,hid=top.mapping.householdId,requests=[];
+ for(const [id,lotId,actionId] of [[x.ids[0],'sage-cottage','shower'],[x.ids[1],'birch-court','sofa']]){
+  const p=ok(s.prepareResidence(s.state,{id,lotId}));ok(s.commitResidence(p.preview,{confirmed:true}));
+  requests.push({address:{householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId},id,actionId});
+ }
+ const selected=s.state,meta=s.meta,bytes=ok(s.exportBound()).text,source=x.f.storage.getItem('source'),writes=x.f.writes();
+ const read=ok(parseCity3Envelope(bytes,top)),layouts={...read.layouts},references={},counts={};
+ // Start real native FIFO actions without advancing time or bypassing the
+ // compact checkpoint reader. Bootstrap only a validated quiescent slice;
+ // the existing strict compact inverse must admit each resulting action.
+ for(const {address,id,actionId} of requests){
+  const before=layouts[address.householdId],geometry=ok(createProspectiveResidentialGeometry(top,address.lotId)).geometry;
+  const native=createIndependentSoloHousehold(before);
+  native.world=ok(restoreCompactResidentialWorld(before.shared.world,geometry)).world;
+  assert.equal(enableIndependentIntegratedRuntime(native,{autonomy:false}),true);
+  assert.deepEqual(snapshotIndependentHousehold(native),before);
+  assert.ok(enqueueAction(native.actionQueues,id,{type:'object',actionId,targetInstanceId:'compact-'+actionId+'-1'}));
+  const started=dispatchAdditionalResidentQueues(native),actor=savedResidentActor(native,id);
+  assert.equal(started.length,1);assert.equal(started[0].residentId,id);
+  assert.equal(actor.action?.id,actionId);assert.equal(actor.action.phase,'walking');
+  const active=snapshotIndependentHousehold(native);
+  const checked=ok(validateCompactOwnerCheckpointBytes(JSON.stringify({kind:'mob-independent-checkpoint',schema:1,layout:active}),{topology:top,address}));
+  assert.deepEqual(checked.layout,active);
+  layouts[address.householdId]=checked.layout;
+  const events=advanceHouseholdRuntime(native,.3);
+  references[address.householdId]=snapshotIndependentHousehold(native);
+  counts[address.householdId]=events?.length??0;
+  assert.equal(references[address.householdId].clock.minutes,at+.3);
+ }
+ const started=ok(projectCityOwnerLayouts(x.source,JSON.stringify(selected),layouts,top));
+ const image=ok(prepareCity3CurrentEnvelope(bytes,started.bytes,top));
+ const before=ok(parseCity3Envelope(image.bytes,top)),old=before.envelope.state;
+ assert.deepEqual(before.layouts,layouts);
+ const oracle=nativeFromLayout(before.layouts[hid],top.spatial);
+ const events=advanceHouseholdRuntime(oracle,.3,null,captureNativeEffectOwner(oracle,top));
+ references[hid]=snapshotIndependentHousehold(oracle);counts[hid]=events?.length??0;
+ assert.equal(events.filter(e=>e.type==='bill-issued').length,1);
+ const run=()=>ok(projectCity3CompactCareDayRolloverStep(x.source,JSON.stringify(old),top));
+ const actual=run(),next=actual.state;
+ assert.equal(actual.summary.qualificationOnly,true);assert.equal(actual.summary.owners,3);
+ assert.deepEqual(actual.summary.eventCounts,counts);assert.equal(next.clock.minutes,at+.3);
+ assert.deepEqual(actual.layouts,references);
+ assert.equal(calendarAt(old.systems.calendar,at).iso,'2026-05-31');
+ const civil=calendarAt(next.systems.calendar,next.clock.minutes);
+ assert.equal(civil.iso,'2026-06-01');assert.equal(civil.weekday,0);
+ assert.equal(next.systems.sportsWorld.seasonId,old.systems.sportsWorld.seasonId+1);
+ assert.equal(next.systems.sportsWorld.seasonStartDay,day);
+ assert.equal(next.systems.sportsWorld.history.length,old.systems.sportsWorld.history.length+1);
+ assert.equal(next.systems.sportsWorld.history.at(-1).seasonId,old.systems.sportsWorld.seasonId);
+ assert.equal(next.systems.sportsWorld.history.at(-1).matches,old.systems.sportsWorld.results.length);
+ assert.equal(actual.layouts[hid].shared.householdBills.lastIssuedCycle,day/BILL_PERIOD_DAYS);
+ for(const [id,l] of Object.entries(actual.layouts)){
+  assert.deepEqual(l.shared.sportsWorld,next.systems.sportsWorld);
+  const p=before.layouts[id];
+  assert.deepEqual(l.shared.shop,p.shared.shop);
+  assert.deepEqual(l.shared.financialHistory,p.shared.financialHistory);
+  assert.equal(l.shared.householdBills.lastPaidCycle,p.shared.householdBills.lastPaidCycle);
+  assert.equal(l.shared.kitchen.lastPantryDay,day);
+  assert.equal(l.shared.gardenRoutine.dayIndex,day);
+  assert.equal(l.shared.poolAutoRoutine.dayIndex,day);
+  if(id!==hid){
+   assert.equal(p.shared.householdBills.activatedDayIndex,day-1);
+   assert.deepEqual(l.shared.householdBills,p.shared.householdBills);
+   const person=l.selectedId,a=l.people[person].actor,b=p.people[person].actor;
+   assert.equal(a.action?.id,b.action.id);assert.equal(a.action.targetInstanceId,b.action.targetInstanceId);
+   assert.equal(a.action.automatic,false);
+   assert.ok(a.action.phase!==b.action.phase||a.action.elapsed!==b.action.elapsed||JSON.stringify(a.position)!==JSON.stringify(b.position));
+   assert.deepEqual(l.shared.actionQueues,p.shared.actionQueues);
+  }
+ }
+ for(const key of ['calendar','socialGraph','artMarket'])assert.deepEqual(next.systems[key],old.systems[key]);
+ assert.deepEqual(next.registry,old.registry);assert.deepEqual(next.dwellings,old.dwellings);
+ const output=ok(prepareCity3CurrentEnvelope(image.bytes,actual.bytes,top)),cold=ok(parseCity3Envelope(output.bytes,top));
+ assert.equal(output.changed,true);assert.equal(cold.envelope.meta.generation,meta.generation+2);
+ assert.deepEqual(cold.envelope.state,next);assert.deepEqual(cold.layouts,actual.layouts);
+ assert.equal(run().bytes,actual.bytes);
+ refused(projectCity3CompactCareStep(x.source,JSON.stringify(old),top),'city3-care-step-scope');
+ refused(projectCity3CompactCareDayRolloverStep(x.source,actual.bytes,top),'city3-care-step-scope');
+ refused(s.prepareCareStep(selected),'city3-care-step-scope');refused(s.prepareCareBatch(selected),'city3-care-step-scope');
+ assert.equal(s.state,selected);assert.equal(s.meta,meta);assert.equal(ok(s.exportBound()).text,bytes);
+ assert.equal(x.f.storage.getItem('source'),source);assert.equal(x.f.storage.getItem('bound'),bytes);assert.equal(x.f.writes(),writes);
+ console.log('WORLD_B2C18_BOUNDARY '+JSON.stringify({before:at,after:next.clock.minutes,date:civil.iso,owners:3,activeManualNeighbors:2,controlledBillsIssued:1,neighborBillsIssued:0,seasonAdvance:1,physicalWrites:0}));
 });
