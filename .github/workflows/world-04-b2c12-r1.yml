@@ -1,0 +1,42 @@
+name: WORLD-04 B2c.12 finite checked care sequence qualification
+on:
+  push:
+    branches: [diagnostic/world-04-b2c12-r1]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'b0eb5f76d9e1a2fd8e967f47ccf5c30f9df4d73d'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate identity and unchanged shared contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'b0eb5f76d9e1a2fd8e967f47ccf5c30f9df4d73d'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'd5bf94c42855f9d52436b100804b5ac7860c3e89'
+          test "$(git rev-parse HEAD^)" = 'da84e0c669cd3d31b924ad32498e9e14a1acad83'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          test "$(node --version)" = v22.23.5
+          node scripts/ci-guard.mjs
+          node --check src/city/city3-owner-state.js
+          node --check src/city/city3-envelope.js
+          node --check tests/world-04-b1-owner-state.test.js
+          git diff --stat HEAD^ HEAD
+      - name: Install existing locked dependencies for startup graph verification
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: City3 owner inverse, migration, same-key sequence and startup graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 160s node --test tests/world-04-b1-owner-state.test.js tests/world-04-b2a-migration.test.js tests/browser-startup-graph.test.js
+          test -z "$(git status --porcelain --untracked-files=all)"
