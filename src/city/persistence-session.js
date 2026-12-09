@@ -9,7 +9,7 @@ import {spatialContext} from './spatial-context.js';
 import {loadHousehold,newHousehold} from '../household.js';
 import {inspectV1Save} from '../qsk-09-save-safety.js';
 import {createCityBinding,createCityLegacyIntake,parseCityEnvelope,encodeCityEnvelope,readCitySourceFence,nativeRecoveryMaterial,upgradeCityEnvelopeForTravel} from './persisted-state.js';
-import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope} from './city3-envelope.js';
+import {prepareCity3InitialEnvelope,parseCity3InitialEnvelope,parseCity3Envelope,prepareCity3CurrentEnvelope,prepareCity3DraftResidenceEnvelope,prepareCity3CompactCareStep} from './city3-envelope.js';
 import {projectCityOwnerLayouts,deriveCity3ControlledAccess} from './city3-owner-state.js';
 import {previewNativeDestination} from './spatial-runtime.js';
 import {catalogSnapshot} from './catalog.js';
@@ -529,6 +529,42 @@ export function openCity3StorageSession(storage,{sourceKey,key,lease,...options}
      return {ok:true,request:copy(route.request),routes:copy(route.routes)};
     }catch{return fail('city3-access-unqualified');}
     finally{slot.busy=false;}
+   },
+   /** B2c.10: bounded same-key care step from the exact selected image.
+    * This is an opt-in qualification session, not an installed timer.
+    * No caller-supplied interval, root, owner selection or replacement state.
+    * Reuse the one existing physical writer and uncertainty recovery.
+    */
+   prepareCareStep(expectedState){
+    if(slot.busy)return fail('city3-session-busy',{writeState:'not-attempted'});
+    slot.busy=true;
+    try{
+     const fresh=checkPair();if(!fresh.ok)return fresh;
+     if(arguments.length!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
+     if(expectedState!==current.envelope.state)return fail('stale-city3-state',{writeState:'not-attempted'});
+     const made=prepareCity3CompactCareStep(outer,topology,topology.currentCatalog);
+     if(!made.ok)return {...made,writeState:'not-attempted'};
+     if(made.parsed.source!==source)return fail('city3-care-step-inverse',{writeState:'not-attempted'});
+     const still=checkPair();if(!still.ok)return still;
+     // A paused predecessor is exactly unchanged: no token, generation
+     // advance, state replacement or physical write.
+     if(!made.changed){
+      if(made.bytes!==outer||!equal(made.parsed.layouts,current.layouts)||made.summary.steps!==0)
+       return fail('city3-care-step-inverse',{writeState:'not-attempted'});
+      return Object.freeze({ok:true,changed:false,preview:null,writeState:'not-attempted',summary:made.summary});
+     }
+     if(made.summary.steps!==1||made.bytes===outer)
+      return fail('city3-care-step-inverse',{writeState:'not-attempted'});
+     const preview=token(),summary=made.summary;
+     previews.set(preview,{kind:'care-step',previous:outer,state:expectedState,bytes:made.bytes,layouts:made.parsed.layouts,summary});
+     return Object.freeze({ok:true,changed:true,preview,summary});
+    }catch{return fail('city3-care-step-unqualified',{writeState:'not-attempted'});}
+    finally{slot.busy=false;}
+   },
+   cancelCareStep(preview){return previews.get(preview)?.kind==='care-step'&&previews.delete(preview);},
+   commitCareStep(preview){
+    if(arguments.length!==1)return fail('city3-care-step-request',{writeState:'not-attempted'});
+    return commitPreview(preview,'care-step');
    },
    cancelEconomy(preview){return previews.get(preview)?.kind==='economy'&&previews.delete(preview);},
    cancelResidence(preview){return previews.get(preview)?.kind==='residence'&&previews.delete(preview);},

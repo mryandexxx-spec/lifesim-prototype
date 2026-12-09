@@ -1173,3 +1173,112 @@ test('WORLD-04 B2c.9 paused city is an exact no-op and unsupported second compac
  assert.equal(s.state,state);assert.equal(ok(s.exportBound()).text,bytes);assert.equal(x.f.writes(),count);
  assert.equal(x.f.storage.getItem('source'),x.f.original);
 });
+
+
+// B2c.10: active compact transport is a fixture built from real admission
+// and actual native care dispatch. Only the session performs physical writes.
+async function careStepSessionFixture(t){
+ const x=await draftResidenceFixture(t),s=x.session,id=x.ids[0];
+ const p=ok(s.prepareResidence(s.state,{id,lotId:'sage-cottage'}));
+ ok(s.commitResidence(p.preview,{confirmed:true}));
+ const bytes=ok(s.exportBound()).text,read=ok(parseCity3Envelope(bytes,top));
+ const proof=ok(restoreCityOwnerState(x.source,JSON.stringify(s.state),top));
+ const req={householdId:p.summary.householdId,dwellingId:p.summary.dwellingId,lotId:p.summary.lotId,residentId:id};
+ const target={lotId:req.lotId,kind:'furniture',id:'compact-shower-1',actionId:'shower',slot:null};
+ const witness=ok(qualifyCity3CompactHomeAction(proof,req,target));
+ const layouts={...read.layouts,[req.householdId]:witness.walkingSnapshot};
+ const build=rows=>ok(prepareCity3CurrentEnvelope(bytes,ok(projectCityOwnerLayouts(x.source,JSON.stringify(s.state),rows,top)).bytes,top));
+ const start=build(layouts);
+ async function openFixture(bound){
+  const storage=memory({source:x.f.original,bound}),grant=await acquireSaveLease(lockProvider(),BOUND_KEY);
+  assert.equal(grant.status,'held');const lease=grant.lease;t.after(()=>releaseSaveLease(lease));
+  const options={...top,sourceKey:SOURCE_KEY,key:BOUND_KEY,lease};
+  const open=()=>openCity3StorageSession(storage,options),session=open();
+  assert.equal(session.status,'ready',session.reason);storage.arm();
+  return {storage,options,open,session,lease};
+ }
+ return {x,req,start,layouts,build,openFixture};
+}
+test('WORLD-04 B2c.10 same-key care step adopts exact all-owner image once and reopens without clock or FIFO replay',async t=>{
+ const f=await careStepSessionFixture(t),x=await f.openFixture(f.start.bytes),s=x.session,old=s.state;
+ const expected=ok(prepareCity3CompactCareStep(f.start.bytes,top));
+ const p=ok(s.prepareCareStep(old)),stale=ok(s.prepareCareStep(old));
+ assert.equal(p.changed,true);assert.equal(p.summary.steps,1);assert.equal(p.summary.owners,2);
+ assert.equal(p.bytes,undefined);assert.equal(p.layouts,undefined);assert.equal(s.root,undefined);
+ assert.equal(s.state,old);assert.equal(x.storage.boundWrites(),0);assert.equal(ok(s.exportBound()).text,f.start.bytes);
+ refused(s.prepareCareStep(copy(old)),'stale-city3-state');
+ refused(s.prepareCareStep(old,{minutes:50}),'city3-care-step-request');
+ refused(s.commitCareStep({...p.preview}),'invalid-city3-command-preview');
+ refused(s.commitEconomy(p.preview),'invalid-city3-command-preview');
+ refused(s.commitResidence(p.preview,{confirmed:true}),'invalid-city3-command-preview');
+ assert.equal(s.cancelEconomy(p.preview),false);
+ const cancelled=ok(s.prepareCareStep(old));assert.equal(s.cancelCareStep(cancelled.preview),true);
+ refused(s.commitCareStep(cancelled.preview),'invalid-city3-command-preview');
+ let nested=null,nestedPrepare=null;
+ x.storage.onWrite(()=>{nested=s.commitCareStep(stale.preview);nestedPrepare=s.prepareCareStep(old);});
+ const committed=ok(s.commitCareStep(p.preview));assert.equal(committed.changed,true);assert.equal(committed.writeState,'confirmed');
+ refused(nested,'city3-session-busy');refused(nestedPrepare,'city3-session-busy');
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.sourceWrites(),0);
+ assert.equal(x.storage.pair().bound,expected.bytes);assert.equal(s.meta.generation,f.start.parsed.envelope.meta.generation+1);
+ assert.deepEqual(s.state,expected.parsed.envelope.state);
+ assert.deepEqual(ok(parseCity3Envelope(x.storage.pair().bound,top)).layouts,expected.parsed.layouts);
+ assert.equal(s.state.clock.minutes,old.clock.minutes+.3);
+ refused(s.commitCareStep(p.preview),'invalid-city3-command-preview');
+ refused(s.commitCareStep(stale.preview),'stale-city3-command-preview');
+ refused(s.prepareCareStep(old),'stale-city3-state');
+ assert.equal(s.retire(),true);
+ const cold=x.open();assert.equal(cold.status,'ready',cold.reason);assert.deepEqual(cold.state,s.state);
+ assert.equal(cold.meta.generation,s.meta.generation);
+ assert.equal(x.storage.boundWrites(),1);assert.equal(x.storage.pair().source,f.x.f.original);
+});
+test('WORLD-04 B2c.10 paused and unsupported care steps are exact no-write refusals or no-ops; retired lease refuses',async t=>{
+ const f=await careStepSessionFixture(t),paused=copy(f.layouts);
+ for(const l of Object.values(paused)){
+  l.clock.paused=true;
+  for(const [person,link] of Object.entries(l.linksByResident))
+   if(link.dwellingId===l.activeDwellingId)l.runtimeClockByResident[person].paused=true;
+ }
+ const stop=f.build(paused),x=await f.openFixture(stop.bytes),s=x.session,old=s.state,meta=s.meta;
+ const p=ok(s.prepareCareStep(old));
+ assert.equal(p.changed,false);assert.equal(p.preview,null);assert.equal(p.summary.steps,0);
+ assert.equal(s.state,old);assert.equal(s.meta,meta);assert.equal(x.storage.pair().bound,stop.bytes);
+ refused(s.commitCareStep(p.preview),'invalid-city3-command-preview');assert.equal(x.storage.boundWrites(),0);
+ const unsupported=copy(f.layouts),neighbor=unsupported[f.req.householdId];
+ neighbor.people[f.req.residentId].actor.action=null;neighbor.autonomyEnabled=true;
+ neighbor.people[f.req.residentId].actor.autonomy.enabled=true;
+ const bad=f.build(unsupported),y=await f.openFixture(bad.bytes),before=y.session.state;
+ refused(y.session.prepareCareStep(before),'city3-care-step-checkpoint-compact-step-scope');
+ assert.equal(y.session.state,before);assert.equal(y.storage.pair().bound,bad.bytes);assert.equal(y.storage.boundWrites(),0);
+ const z=await f.openFixture(f.start.bytes),q=ok(z.session.prepareCareStep(z.session.state));
+ releaseSaveLease(z.lease);
+ refused(z.session.commitCareStep(q.preview),'stale-city3-session');
+ assert.equal(z.storage.boundWrites(),0);assert.equal(z.storage.pair().bound,f.start.bytes);
+});
+test('WORLD-04 B2c.10 quota, stale predecessor and uncertain physical write keep exact recovery branches',async t=>{
+ const f=await careStepSessionFixture(t),x=await f.openFixture(f.start.bytes),s=x.session,old=s.state;
+ const expected=ok(prepareCity3CompactCareStep(f.start.bytes,top)),p=ok(s.prepareCareStep(old));
+ x.storage.arm('quota');
+ const quota=s.commitCareStep(p.preview);refused(quota,'quota');assert.equal(quota.writeState,'unchanged');
+ assert.equal(s.state,old);assert.equal(s.verify(),true);assert.equal(x.storage.pair().bound,f.start.bytes);
+ refused(s.commitCareStep(p.preview),'invalid-city3-command-preview');
+ x.storage.arm('after-throw');
+ const fresh=ok(s.prepareCareStep(old)),failure=s.commitCareStep(fresh.preview);refused(failure,'uncertain-write');
+ assert.equal(failure.writeState,'uncertain');assert.equal(s.state,old);assert.equal(s.locked,true);
+ assert.equal(x.storage.pair().bound,expected.bytes);assert.equal(x.storage.sourceWrites(),0);
+ assert.equal(x.open().reason,'city3-recovery-required');
+ const inspected=ok(captureCity3Recovery(x.storage,{...x.options,witness:failure.witness}));
+ assert.equal(ok(exportRecoveryBranch(inspected.capture,'bound-0')).text,expected.bytes);
+ assert.ok(inspected.summary.branches.filter(b=>b.format==='city3-current').length>=2);
+ const receipt=ok(recordRecoveryExport(inspected.capture)).receipt;
+ const recovery=ok(previewCity3RecoveryRestore(x.storage,{...x.options,exportReceipt:receipt,branchId:'bound-0'})).preview;
+ refused(commitCity3RecoveryRestore(recovery),'export-confirmation-required');
+ ok(commitCity3RecoveryRestore(recovery,{savedExportConfirmed:true}));
+ const cold=x.open();assert.equal(cold.status,'ready',cold.reason);
+ assert.deepEqual(cold.state,expected.parsed.envelope.state);
+ assert.equal(cold.meta.generation,expected.parsed.envelope.meta.generation);
+ assert.equal(x.storage.pair().source,f.x.f.original);assert.equal(x.storage.sourceWrites(),0);
+ const y=await f.openFixture(f.start.bytes),token=ok(y.session.prepareCareStep(y.session.state));
+ y.storage.values.set(BOUND_KEY,expected.bytes);
+ refused(y.session.commitCareStep(token.preview),'stale-predecessor');
+ assert.equal(y.storage.boundWrites(),0);assert.equal(y.storage.pair().bound,expected.bytes);
+});
